@@ -596,6 +596,12 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         timeout_ = option("timeout", 30.0);
         return 0;
     }
+    if (verb_ == "galaxy") {
+        // The galaxy map screen's planet pick: `galaxy <planetary.2da row>` once the map is up (OK when the pick was
+        // accepted, FAIL: not-open, planet-unavailable); `galaxy list` prints the planets the map offers.
+        timeout_ = option("timeout", 30.0);
+        return 0;
+    }
     if (verb_ == "note") {
         return done(game, true, "");
     }
@@ -686,6 +692,27 @@ int WalkDriver::poll(GameSession& game)
         return sim_ >= idleUntil_ ? done(game, true, "") : 0;
     }
     if (verb_ == "partyselect") return pollPartySelect(game);
+    if (verb_ == "galaxy") {
+        if (!game.galaxyMapOpen()) {
+            return sim_ - stepStart_ > timeout_ ? done(game, false, "reason=map-not-open") : 0;
+        }
+        const std::vector<std::string> args = positional();
+        if (args.empty() || args[0] == "list") {
+            const GalaxyMapState& map = game.galaxyMap();
+            std::string listed;
+            for (std::size_t i = 0; i < kPlanetSlots; ++i) {
+                if (map.available[i]) {
+                    listed += concat(listed.empty() ? "" : ",", i, map.selectable[i] ? "" : "(not-selectable)");
+                }
+            }
+            return done(game, true, concat("available=[", listed, "] highlighted=", map.highlighted));
+        }
+        const int planet = std::atoi(args[0].c_str());
+        if (!game.selectPlanet(planet)) {
+            return done(game, false, concat("reason=planet-unavailable planet=", planet));
+        }
+        return done(game, true, concat("planet=", planet));
+    }
     if (verb_ == "loot") {
         if (game.activePanel() == UiPanel::Loot || !game.loot().empty()) {
             const std::size_t items = game.loot().size();

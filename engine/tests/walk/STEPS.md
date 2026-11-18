@@ -26,6 +26,7 @@ Steps run in order; each holds the script until it reports done. A failed step e
 | `idle <seconds>` | Let the game run (services conversations from `autodialogue`). |
 | `partyselect` | Wait for the party-selection screen a script opened and press Accept (the exit script runs). |
 | `list [kinds=door,creature,...] [range=<m>]` | Print the objects around the leader (route authoring; changes nothing). |
+| `galaxy list\|<row>` | The galaxy map screen: `list` prints the planets on offer, a planetary.2da row number picks one (the map's own script then runs). FAIL: `map-not-open`, `planet-unavailable`. |
 | `note <text>` | A line in the report. |
 
 ### Dialogue policies
