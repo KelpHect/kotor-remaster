@@ -899,6 +899,7 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     ++dialogueGeneration_;
     combatTarget_ = UINT32_MAX;
     selectedEntity_ = UINT32_MAX;
+    followerInside_.clear();
     triggerInside_.assign(scene_.triggers.size(), false);
     if (playerHp_ <= 0) {
         playerHp_ = playerMaxHp_;
@@ -6063,6 +6064,41 @@ void GameSession::updateTriggers()
             logEvent("trigger " + entity.tag + ": exit " + entity.scriptOnExit);
         }
     }
+    // The party members that are not steered enter and leave a trigger too: the trigger's event handler FUN_0058f140
+    // (event 0xc, the entering object id carried by the event) runs ScriptOnEnter for whichever creature enters, and the
+    // shipped scripts rely on it (k_ptar_closegate in tar_m04aa acts only when the LAST party member enters). Only the
+    // enter and exit scripts run for them: a transition or a trap needs the steered creature.
+    const std::uint32_t steered = controlledObject();
+    for (const std::uint32_t member : partyObjects()) {
+        if (member == steered) {
+            continue;
+        }
+        const std::size_t memberEntity = entityOfObject(member);
+        if (memberEntity >= scene_.entities.size()) {
+            continue;
+        }
+        const kotor::Vec3 at = scene_.entities[memberEntity].position;
+        std::vector<bool>& inside = followerInside_[member];
+        const bool fresh = inside.size() != scene_.triggers.size();
+        if (fresh) {
+            inside.assign(scene_.triggers.size(), false);
+        }
+        for (std::size_t i = 0; i < scene_.triggers.size(); ++i) {
+            const kotor::TriggerVolume& trigger = scene_.triggers[i];
+            if (trigger.entity >= scene_.entities.size() || scene_.entities[trigger.entity].dead) {
+                continue;
+            }
+            const bool now = pointInTrigger(trigger, at.x, at.y);
+            if (now == inside[i]) {
+                continue;
+            }
+            inside[i] = now;
+            if (fresh) {
+                continue; // first sight of this member: where it stands on arrival is not an entry
+            }
+            runHook(now ? "ScriptOnEnter" : "ScriptOnExit", trigger.entity, member);
+        }
+    }
 }
 
 std::int32_t GameSession::journalState(const std::string& plotId) const
@@ -7971,6 +8007,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     }
     // Loading a game is not walking in. Measured on retail: the Taris save loads with the player inside
     // tar02_carstr and no conversation starts (its k_ptar_carstr_en would start one).
+    followerInside_.clear();
     triggerInside_.assign(scene_.triggers.size(), false);
     for (std::size_t i = 0; i < scene_.triggers.size(); ++i) {
         triggerInside_[i] = pointInTrigger(scene_.triggers[i], position_.x, position_.y);

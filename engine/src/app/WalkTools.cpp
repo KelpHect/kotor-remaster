@@ -153,6 +153,7 @@ std::string WalkDriver::blockReason(GameSession& game) const
     if (game.controlLocked()) return "control-locked";
     if (game.controlledDead()) return "dead";
     if (game.scriptPauseActive()) return "script-pause";
+    if (game.controlledRunsScriptActions()) return "script-actions";
     if (game.creditsActive()) return "credits";
     return {};
 }

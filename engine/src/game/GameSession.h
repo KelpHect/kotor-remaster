@@ -506,6 +506,8 @@ public:
     // ChangeToStandardFaction / ChangeFaction: sets the faction, refreshes hostility.
     bool setObjectFaction(std::uint32_t object, int faction);
     bool controlLocked() const;
+    // The steered creature still has a script's actions queued (a cutscene walking it): a click would replace them.
+    bool controlledRunsScriptActions() const;
     void releaseControl();  // clears NoClicksFor and restrict mode, ends the fade
     const FadeState& fade() const { return sim_->fade; }
     const GalaxyMapState& galaxyMap() const { return sim_->galaxy; }
@@ -1374,6 +1376,8 @@ private:
     float footstepTimer_ = 0.0f;
     std::int32_t forceJumpBonus_ = 0;
     std::vector<bool> triggerInside_;
+    std::map<std::uint32_t, std::vector<bool>> followerInside_; // per party member that is not steered
+
     bool saveModuleStartPending_ = false;
     // After a game is loaded the followers keep their saved places until the leader moves (retail traces of 11 saves
     // show no follower move in two seconds of game time with an idle leader; PositionParty 00565b00 resets the
