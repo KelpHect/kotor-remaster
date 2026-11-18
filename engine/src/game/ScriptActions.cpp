@@ -251,6 +251,7 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
     case ActorActionKind::PauseConversation:
         pop();
         api.setDialoguePaused(true);
+        api.sim().dialoguePauseOwner = self;
         return true;
     case ActorActionKind::ResumeConversation:
         pop();
@@ -834,8 +835,16 @@ void tickActors(ScriptApi api, float dt)
     for (const std::uint32_t id : busy) {
         tickOneActor(api, id, dt);
     }
-    for (const std::uint32_t id : busy) {
-        anyPending = anyPending || !api.actor(id).queue.empty();
+    // The pause belongs to the queue that ran it: the cutscenes that pause without a resume (tar_m03aa's gang fight,
+    // k_ptar_gangcs1b: the fighters it sets on each other stay in combat for ever) go on when that queue is done.
+    const auto owner = api.sim().actors.find(api.sim().dialoguePauseOwner);
+    const bool ownerKnown = api.sim().dialoguePaused && owner != api.sim().actors.end();
+    if (ownerKnown) {
+        anyPending = anyPending || !owner->second.queue.empty();
+    } else {
+        for (const std::uint32_t id : busy) {
+            anyPending = anyPending || !api.actor(id).queue.empty();
+        }
     }
     // A pause nothing will ever resume would freeze the conversation, so release
     // it once the world has nothing left in flight.
