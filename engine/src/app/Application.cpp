@@ -3240,6 +3240,41 @@ int runScriptTest(GameSession& game)
                        " still_hostile=", game.scene().entities[hostile].hostile ? 1 : 0));
         check(game.scene().entities[hostile].dead, "hostile_died");
         check(scriptLogHas(game, "hook ScriptDeath"), "death_hook_ran");
+        // GetFirst/NextObjectInShape never returns an object GetIsObjectValid rejects: the shipped loops
+        // end on the first invalid object, and a dead creature returned from the middle of the list
+        // ended a nested iteration early, so k_ai_master hit the VM step budget (ScriptObjects.cpp).
+        {
+            const std::uint32_t pc = game.scriptWorld().pc;
+            const std::uint32_t corpse = game.objectForEntityIndex(hostile);
+            const auto where = game.actionAsForTest(pc, 213, {{script::Value::makeObject(pc)}});
+            bool sawCorpse = false;
+            bool sawInvalid = false;
+            int visited = 0;
+            if (where.has_value() && !where->empty()) {
+                const auto shape = [&](std::uint16_t id) {
+                    return game.actionAsForTest(
+                        pc, id,
+                        {{script::Value::makeInt(4)},
+                         {script::Value::makeFloat(200.0)},
+                         {where->front()},
+                         {script::Value::makeInt(0)},
+                         {script::Value::makeInt(1)},
+                         {script::Value::makeFloat(0.0), script::Value::makeFloat(0.0), script::Value::makeFloat(0.0)}});
+                };
+                auto found = shape(128);
+                while (found.has_value() && !found->empty() && found->front().integer != script::kObjectInvalid
+                       && visited < 1000) {
+                    const std::uint32_t id = static_cast<std::uint32_t>(found->front().integer);
+                    sawCorpse = sawCorpse || id == corpse;
+                    sawInvalid = sawInvalid || !game.scriptWorld().valid(id);
+                    ++visited;
+                    found = shape(129);
+                }
+            }
+            logInfo(concat("script test: shape visited=", visited));
+            check(visited > 0 && visited < 1000, "shape_loop_ends");
+            check(!sawCorpse && !sawInvalid, "shape_skips_invalid");
+        }
     }
 
     // Dialogue conditions: the shipped DLG has 19 StartingList.Active entries.
