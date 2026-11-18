@@ -324,6 +324,36 @@ if(KOTOR_ENGINE_BUILD_TESTS)
             ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
             PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
             TIMEOUT 300)
+        # Walks that start from one of the user's retail saves (never committed): saves/<set>/<folder> under the
+        # retail saves root (KOTOR_RETAIL_SAVES, else the first saves folder found beside the checkout).
+        set(KOTOR_RETAIL_SAVES "" CACHE PATH "Folder holding the retail saves the save-start walks load")
+        if(NOT KOTOR_RETAIL_SAVES)
+            foreach(candidate "$ENV{KOTOR_RETAIL_SAVES}" "${CMAKE_SOURCE_DIR}/../saves"
+                    "${CMAKE_SOURCE_DIR}/../../../kotor-remaster/saves" "E:/Projects/kotor-remaster/kotor-remaster/saves")
+                if(candidate AND IS_DIRECTORY "${candidate}")
+                    set(KOTOR_RETAIL_SAVES "${candidate}")
+                    break()
+                endif()
+            endforeach()
+        endif()
+        function(kotor_add_save_walk name walk saveFolder timeout)
+            if(NOT IS_DIRECTORY "${KOTOR_RETAIL_SAVES}/${saveFolder}")
+                return()
+            endif()
+            add_test(NAME ${name}
+                     COMMAND kotor_engine --module end_m01aa --state-trace-load "${KOTOR_RETAIL_SAVES}/${saveFolder}"
+                             --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/${walk}"
+                             --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
+                             --saves-dir "${CMAKE_BINARY_DIR}/test_profile/${name}/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/test_profile/${name}/settings.ini")
+            set_tests_properties(${name} PROPERTIES
+                ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+                PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+                TIMEOUT ${timeout})
+        endfunction()
+        # Taris, save by save (the user's K1_TarisSaves set): every file starts from a real save and ends where the next starts.
+        kotor_add_save_walk(kotor_walk_taris_start taris_start.walk "K1_TarisSaves_1of2/000014 - Game13" 600)
+        kotor_add_save_walk(kotor_walk_taris_1 taris_1.walk "K1_TarisSaves_1of2/000049 - Game48" 600)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding

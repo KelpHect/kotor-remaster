@@ -3,8 +3,8 @@
 #   kotor_engine --module end_m01aa --state-trace-load <save dir> --input-script this file ...
 # (the retail "BEGIN" save of the user's set; no new-game route reaches here without opening_full.walk).
 # Blockers on the way, none a route trick: the cantina door of tar_m02ab is crossed by walking through the open linked
-# door (goto ... through, retail 005890d0 linked doors); in tar_m02ad the planner ends short near the Power Conductor
-# placeable, so the route detours via 88,106.
+# door (goto ... through, retail 005890d0 linked doors); in tar_m02ad the planner used to end short near the Power Conductor
+# placeable (a planned leg ran into the prop's walls); NavMesh::detourWalls now routes round it.
 autodialogue first
 idle 12
 goto tar02_aptdoor stop=1.5 timeout=60
@@ -24,8 +24,6 @@ goto tar02_door02ad stop=1.5 timeout=240
 use tar02_door02ad timeout=60
 module tar_m02ad timeout=60
 idle 5
-goto 88,106,0 timeout=60
-goto 88,125,0 timeout=60
 goto tar02_sithcommander stop=2.5 timeout=240
 expect module tar_m02ad
 list range=30

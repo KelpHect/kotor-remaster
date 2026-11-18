@@ -487,6 +487,8 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
     stepStart_ = sim_;
     phase_ = 0;
     retries_ = 0;
+    takeoverSeen_ = false;
+    lockedAt_ = -1.0;
     lastBlock_.clear();
     settledSince_ = -1.0;
     stepPolicyOn_ = false;
@@ -806,7 +808,7 @@ int WalkDriver::pollGoto(GameSession& game)
         }
         return done(game, false, concat("reason=blocked target=", targetText_, " remaining=", fixed(remaining), " blocker=", blocker));
     }
-    if (game.moveOutcome() == GameSession::MoveOutcome::Unreachable) {
+    if (game.moveOutcome() == GameSession::MoveOutcome::Unreachable && !(game.moveAborted() && retries_ < 6)) {
         return done(game, false, concat("reason=unreachable target=", targetText_, " remaining=", fixed(remaining)));
     }
     // The walk ended short without a verdict: a scene or script took the control (the player would click again).
@@ -814,7 +816,8 @@ int WalkDriver::pollGoto(GameSession& game)
     if (retries_ < 6) {
         ++retries_;
         logInfo(concat("WALK note step=", stepNo_, " goto interrupted block=", block.empty() ? "-" : block, " remaining=",
-                       fixed(remaining), " retry=", retries_));
+                       fixed(remaining), " retry=", retries_, " move=", static_cast<int>(game.moveOutcome()), " at=",
+                       fixed(at.x), ",", fixed(at.y)));
         phase_ = 0;
         return 0;
     }
@@ -889,6 +892,9 @@ int WalkDriver::pollUse(GameSession& game)
         return 0;
     }
     const kotor::Vec3 at = game.controlledPosition();
+    if (!talk_ && !blockReason(game).empty()) {
+        takeoverSeen_ = true; // a scene took the control mid-walk: the player would click the object again
+    }
     if (game.usePending() || game.movePending()) {
         if (dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
             lastProgressX_ = at.x;
@@ -908,11 +914,35 @@ int WalkDriver::pollUse(GameSession& game)
         if (outcome == 4 || outcome == 5 || outcome == 6 || outcome == 7 || outcome == 8) {
             return done(game, true, concat("tag=", useTag_, " outcome=", useOutcomeName(outcome)));
         }
-        if (outcome >= 0) {
+        if (outcome >= 0 && std::string(useOutcomeName(outcome)) == "locked" && lockedAt_ < 0.0) {
+            // The door's OnFailToOpen hook may open it (k_ptar_alertsith, the Sith guard's lift): give it a moment.
+            lockedAt_ = sim_;
+        } else if (outcome >= 0) {
             return done(game, false, concat("reason=", useOutcomeName(outcome), " tag=", useTag_, " locked=", entity.locked ? 1 : 0,
                                             " key=", entity.keyName.empty() ? "-" : entity.keyName, " distance=",
                                             fixed(dist2D(at, entity.position))));
         }
+        if (lockedAt_ >= 0.0) {
+            if (entity.kind == kotor::EntityKind::Door && entity.open) {
+                return done(game, true, concat("tag=", useTag_, " outcome=opened-by-hook"));
+            }
+            if (sim_ - lockedAt_ < 3.0) {
+                return 0;
+            }
+            return done(game, false, concat("reason=locked tag=", useTag_, " locked=", entity.locked ? 1 : 0, " key=",
+                                            entity.keyName.empty() ? "-" : entity.keyName, " distance=",
+                                            fixed(dist2D(at, entity.position))));
+        }
+    }
+    if (takeoverSeen_ && !blockReason(game).empty()) {
+        return 0; // the scene still holds the control: wait it out (autodialogue answers it)
+    }
+    if (takeoverSeen_ && retries_ < 6) {
+        ++retries_;
+        takeoverSeen_ = false;
+        logInfo(concat("WALK note step=", stepNo_, " use interrupted by a scene, clicking again retry=", retries_));
+        phase_ = 0;
+        return 0;
     }
     // Settled with nothing to show for it yet: a script reply (OnDialogue, OnUsed) gets two seconds.
     if (settledSince_ < 0.0) {

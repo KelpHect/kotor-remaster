@@ -143,6 +143,8 @@ private:
     bool search(int start, int goal, kotor::Vec3 from, kotor::Vec3 to, float radius,
                 const std::vector<char>* closed, std::vector<int>& corridor,
                 std::vector<int>& viaLink, std::vector<char>* reached) const;
+    // Routes the legs of a path round the placeable walls they would run into (the plan ignores them; a step does not).
+    void detourWalls(PathResult& path, float radius, const std::vector<char>& closed) const;
     void funnel(const std::vector<int>& corridor, const std::vector<int>& viaLink,
                 kotor::Vec3 from, kotor::Vec3 to, float radius, PathResult& out) const;
 
