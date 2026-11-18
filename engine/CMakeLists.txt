@@ -324,6 +324,28 @@ if(KOTOR_ENGINE_BUILD_TESTS)
             ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
             PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
             TIMEOUT 300)
+        # Dantooine end-to-end stretches (tests/walk/dantooine_*.walk), each from one of the retail saves of
+        # "My kotor saves 1.1/2. Dantooine"; skipped when the saves are not on this machine.
+        if(NOT KOTOR_TEST_SAVES)
+            set(KOTOR_TEST_SAVES "E:/Projects/kotor-remaster/kotor-remaster/saves/My kotor saves 1.1/2. Dantooine")
+        endif()
+        foreach(stretch IN ITEMS "a|000135 - Game134" "b|000145 - Game144" "c|000153 - Game152")
+            string(REPLACE "|" ";" stretchParts "${stretch}")
+            list(GET stretchParts 0 stretchId)
+            list(GET stretchParts 1 stretchSave)
+            if(EXISTS "${KOTOR_TEST_SAVES}/${stretchSave}/SAVEGAME.sav")
+                add_test(NAME kotor_walk_dantooine_${stretchId}
+                         COMMAND kotor_engine --module end_m01aa --state-trace-load "${KOTOR_TEST_SAVES}/${stretchSave}"
+                                 --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/dantooine_${stretchId}.walk"
+                                 --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
+                                 --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_dantooine_${stretchId}/saves"
+                                 --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_dantooine_${stretchId}/settings.ini")
+                set_tests_properties(kotor_walk_dantooine_${stretchId} PROPERTIES
+                    ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+                    PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+                    TIMEOUT 600)
+            endif()
+        endforeach()
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding
