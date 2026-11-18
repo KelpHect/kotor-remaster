@@ -324,6 +324,28 @@ if(KOTOR_ENGINE_BUILD_TESTS)
             ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
             PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
             TIMEOUT 300)
+        # Tatooine walks start from the user's retail saves (never committed): KOTOR_TEST_SAVES is the "saves" folder
+        # of the repository checkout that holds them. Each walk starts from one real save and runs through the
+        # player's own actions (tests/walk/STEPS.md).
+        if(NOT KOTOR_TEST_SAVES)
+            set(KOTOR_TEST_SAVES "E:/Projects/kotor-remaster/kotor-remaster/saves")
+        endif()
+        set(KOTOR_TATOOINE_SAVES "${KOTOR_TEST_SAVES}/My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin")
+        function(kotor_add_save_walk name walk save timeout)
+            if(EXISTS "${KOTOR_TATOOINE_SAVES}/${save}/SAVEGAME.sav")
+                add_test(NAME ${name}
+                         COMMAND kotor_engine --module end_m01aa --state-trace-load "${KOTOR_TATOOINE_SAVES}/${save}"
+                                 --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/${walk}"
+                                 --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
+                                 --saves-dir "${CMAKE_BINARY_DIR}/test_profile/${name}/saves"
+                                 --settings-file "${CMAKE_BINARY_DIR}/test_profile/${name}/settings.ini")
+                set_tests_properties(${name} PROPERTIES
+                    ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+                    PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+                    TIMEOUT ${timeout})
+            endif()
+        endfunction()
+        kotor_add_save_walk(kotor_walk_tatooine_anchorhead tatooine_anchorhead.walk "000178 - Game177" 900)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding
