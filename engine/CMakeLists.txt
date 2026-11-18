@@ -355,6 +355,8 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_taris_start taris_start.walk "K1_TarisSaves_1of2/000014 - Game13" 600)
         kotor_add_save_walk(kotor_walk_taris_1 taris_1.walk "K1_TarisSaves_1of2/000049 - Game48" 600)
         kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 600)
+        kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 600)
+        kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 600)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding

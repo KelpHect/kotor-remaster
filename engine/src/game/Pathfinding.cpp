@@ -943,9 +943,12 @@ void NavMesh::funnel(const std::vector<int>& corridor, const std::vector<int>& v
 
 // The plan runs over the triangles and knows nothing of a placeable's non-walk faces, which a step is stopped by
 // (stepAgainstWalls, retail 00506650): a leg through a prop left the walker standing against it for ever (tar_m02ad,
-// the Power Conductor). Retail plans on its PTH graph, whose nodes the level design keeps clear of the props, so a
-// planned leg never runs into one. Each leg that touches a wall is replaced by the shorter way round the convex hull
-// of that placeable's walls, pushed out by the body radius.
+// the Power Conductor). Each leg that touches a wall is replaced by the shorter way round the convex hull of that
+// placeable's walls, pushed out by the body radius.
+// NOT a retail rule. Retail plans with FUN_004c1a00, a depth-limited iterative search over its own walkmesh data (its
+// log lines: "Exceeded limits:Max search deapth", "Time limit", "Distance to goal"; it can return the closest result),
+// and how it keeps a planned route off a placeable's faces was not recovered. This detour only keeps the walker from
+// standing against a prop; replace it once the retail rule is known.
 void NavMesh::detourWalls(PathResult& path, float radius, const std::vector<char>& closed) const
 {
     if (walls_.empty() || path.points.size() < 2) {
