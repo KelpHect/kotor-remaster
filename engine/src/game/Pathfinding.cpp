@@ -2197,7 +2197,9 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
     const auto abortWalk = [&](const char* why, const Blocker& by, bool announce) {
         if (announce && route.abortLogLeft <= 0.0f) {
             route.abortLogLeft = 2.0f;
-            logInfo(concat("actor ", nameOfWalker(), " aborted walking, ", why, " at ", elapsed_));
+            const std::size_t blockerEntity = by.hit && by.object != 0 ? api.entityFor(by.object) : scene_.entities.size();
+            logInfo(concat("actor ", nameOfWalker(), " aborted walking, ", why, " at ", elapsed_, " by ",
+                           blockerEntity < scene_.entities.size() ? scene_.entities[blockerEntity].tag : std::string("-")));
         }
         route.valid = false;
         route.bumps = 0;
