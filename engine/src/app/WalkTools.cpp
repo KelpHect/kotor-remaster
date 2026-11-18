@@ -758,6 +758,29 @@ int WalkDriver::beginGoto(GameSession& game)
         targetX_ = entity.position.x;
         targetY_ = entity.position.y;
         targetZ_ = entity.position.z;
+        if (entity.kind == kotor::EntityKind::Trigger) {
+            // The trigger object's position is not always inside its volume (Dantooine's to14dw is an off-centre
+            // strip); the walker aims at the centroid of its biggest triangle, a point a player can stand on.
+            for (const kotor::TriggerVolume& volume : game.scene().triggers) {
+                if (volume.entity != best || volume.indices.size() < 3) {
+                    continue;
+                }
+                float bestArea = -1.0f;
+                for (std::size_t t = 0; t + 2 < volume.indices.size(); t += 3) {
+                    const kotor::Vec3& a = volume.vertices[volume.indices[t]];
+                    const kotor::Vec3& b = volume.vertices[volume.indices[t + 1]];
+                    const kotor::Vec3& c = volume.vertices[volume.indices[t + 2]];
+                    const float area = std::fabs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+                    if (area > bestArea) {
+                        bestArea = area;
+                        targetX_ = (a.x + b.x + c.x) / 3.0f;
+                        targetY_ = (a.y + b.y + c.y) / 3.0f;
+                        targetZ_ = (a.z + b.z + c.z) / 3.0f;
+                    }
+                }
+                break;
+            }
+        }
         switch (entity.kind) {
         case kotor::EntityKind::Waypoint: defaultStop = 0.4f; break;
         case kotor::EntityKind::Trigger: defaultStop = 0.3f; break;
@@ -786,7 +809,7 @@ int WalkDriver::pollGoto(GameSession& game)
     }
     if (phase_ == 0) {
         lastBlock_ = blockReason(game);
-        if (!lastBlock_.empty()) {
+        if (!lastBlock_.empty() || sim_ < retryWaitUntil_) {
             return 0;
         }
         const kotor::Vec3 target{targetX_, targetY_, targetZ_};
@@ -866,6 +889,7 @@ int WalkDriver::pollGoto(GameSession& game)
             logInfo(concat("WALK note step=", stepNo_, " goto aborted against a creature remaining=", fixed(remaining),
                            " retry=", retries_));
             phase_ = 0;
+            retryWaitUntil_ = sim_ + 2.0;
             return 0;
         }
         return done(game, false, concat("reason=unreachable target=", targetText_, " remaining=", fixed(remaining)));
@@ -883,6 +907,7 @@ int WalkDriver::pollGoto(GameSession& game)
         logInfo(concat("WALK note step=", stepNo_, " goto interrupted block=", block.empty() ? "-" : block, " remaining=",
                        fixed(remaining), " outcome=", static_cast<int>(game.moveOutcome()), " retry=", retries_));
         phase_ = 0;
+        retryWaitUntil_ = sim_ + 2.0; // the player clicks again a moment later, not in the same frame
         return 0;
     }
     return done(game, false, concat("reason=ended-short target=", targetText_, " remaining=", fixed(remaining), " block=",
