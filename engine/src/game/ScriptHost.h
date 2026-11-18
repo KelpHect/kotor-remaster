@@ -749,6 +749,7 @@ struct WorldSim {
     std::string pendingLinkedTo;
     std::vector<std::string> pendingMovies;
     bool dialoguePaused = false;
+    std::uint32_t dialoguePauseOwner = 0; // the actor whose queue ran the ActionPauseConversation
     bool noStartLink = false;
     bool restoringSave = false;
 

@@ -561,6 +561,13 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         timeout_ = option("timeout", 5.0);
         return 0;
     }
+    if (verb_ == "equip" && !positional().empty() && positional()[0] != "all") {
+        // The inventory screen's Equip on one item (it takes the place of what is worn in that slot).
+        const std::string resref = positional()[0];
+        const bool ok = game.equipItem(resref);
+        logInfo(concat("WALK equip step=", stepNo_, " item=", resref, " ok=", ok ? 1 : 0));
+        return done(game, ok, concat("item=", resref));
+    }
     if (verb_ == "equip") {
         // The inventory screen's Equip on everything not worn.
         std::vector<std::string> gear;
@@ -1111,7 +1118,7 @@ int WalkDriver::doExpect(GameSession& game)
     };
     const std::vector<std::string> args = positional();
     if (args.empty()) {
-        return done(game, false, "reason=usage: expect module|global|journal|alive|dead|near|credits|party ...");
+        return done(game, false, "reason=usage: expect module|global|journal|item|alive|dead|near|credits|party ...");
     }
     const std::string& what = args[0];
     if (what == "module" && args.size() >= 2) {
@@ -1148,6 +1155,16 @@ int WalkDriver::doExpect(GameSession& game)
         }
         const float distance = dist2D(game.controlledPosition(), game.scene().entities[index].position);
         return verdict(distance <= std::atof(args[2].c_str()), concat("distance=", fixed(distance)));
+    }
+    if (what == "item" && args.size() >= 4) {
+        // How many of an item the party carries or wears (the stacks of the inventory with that resref).
+        std::int64_t count = 0;
+        for (const InventoryItem& item : game.inventory()) {
+            if (lowerText(item.resref) == lowerText(args[1])) {
+                count += std::max(item.stack, 1);
+            }
+        }
+        return verdict(compare(static_cast<double>(count), args[2], std::atof(args[3].c_str())), concat("count=", count));
     }
     if (what == "credits") {
         return verdict(game.creditsActive() || game.gameEnded(), "");

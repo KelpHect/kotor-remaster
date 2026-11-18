@@ -17,12 +17,12 @@ Steps run in order; each holds the script until it reports done. A failed step e
 | `use <tag> [timeout=<s>]` | The player's default action on a door or placeable: walk into reach, then open / use / transition (`performDefaultAction`). OK outcomes: opened, closed, transition, looted, used. FAIL: `locked` (with key name), `refused`, `walk-ended-short`, `not-usable`, `stuck`, `timeout`. |
 | `talk <tag> [timeout=<s>]` | The same for a creature: walk to it and start its conversation (through its OnDialogue hook when it has one). OK once a conversation is up. FAIL: `no-conversation`, `hostile`. |
 | `opendoor <tag> [must]` | ActionOpenDoor as the controlled creature, in reach (for doors the mouse cannot target; a locked door runs its OnFailToOpen hook). `must`: only an opened door passes. |
-| `leader <player\|n>`, `unlock <tag>` (Security, up to 25 tries), `loot`, `equip all` | Party and inventory helpers. |
+| `leader <player\|n>`, `unlock <tag>` (Security, up to 25 tries), `loot`, `equip all|<resref>` | Party and inventory helpers. |
 | `dialogue <policy> [timeout=<s>]` | Run the conversation that is up, or starts next, to its end with the policy; OK when it has ended. FAIL: `stalled` (30 s without progress), `timeout`. |
 | `autodialogue <policy>` / `autodialogue off` | Answer every conversation that starts while any later step runs (scripted cutscenes, arrival conversations). |
 | `fight [range=<m>] [timeout=<s>]` | Combat with the real rules: while an enemy is within range (default 20 m) the controlled creature attacks the nearest (`attackNearestHostile`, the attack command the HUD sends) and the party fights on its own AI. OK after 1.5 s with no enemy in range. FAIL: `party-wiped`, `timeout` (lists remaining enemies and distance). |
 | `module <name> [timeout=<s>]` | Wait until the game is in this module. |
-| `expect module <name>` | The state assertions: `expect global <NAME> <op> <n>`, `expect journal <TAG> <op> <n>`, `expect alive\|dead <tag>`, `expect near <tag> <m>`, `expect party <NPC tag>`, `expect credits`. Ops: `= != < > <= >=`. |
+| `expect module <name>` | The state assertions: `expect global <NAME> <op> <n>`, `expect journal <TAG> <op> <n>`, `expect alive\|dead <tag>`, `expect near <tag> <m>`, `expect party <NPC tag>`, `expect credits`, `expect item <resref> <op> <n>` (inventory stack count). Ops: `= != < > <= >=`. |
 | `idle <seconds>` | Let the game run (services conversations from `autodialogue`). |
 | `partyselect` | Wait for the party-selection screen a script opened and press Accept (the exit script runs). |
 | `list [kinds=door,creature,...] [range=<m>]` | Print the objects around the leader (route authoring; changes nothing). |
