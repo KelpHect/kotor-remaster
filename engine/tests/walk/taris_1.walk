@@ -1,0 +1,24 @@
+# Taris 1: North Apartments (tar_m02ad) to the Lower City (tar_m03aa), through the Sith lift.
+# Start state: the retail save "tar-Sith Party" (K1_TarisSaves_1of2/000049, tar_m02ad), loaded with
+#   kotor_engine --module end_m01aa --state-trace-load <save dir> --input-script this file ...
+# The lift guard of tar_m02ab (tar02_sithguard) lets only Sith patrols down: the Sith armour in the party-goers' backpack
+# (tar02_sithbp, loot + equip) makes the guard's start entry k_ptar_sithdis/k_ptar_disguard pass (tag ptar_sitharmor worn),
+# and his OnFailToOpen hook then opens tar02_lowdoor, which is crossed on foot (linked door, retail 0051bb10 sends the
+# door event when the walker passes it).
+# Engine notes: a conversation the party starts when the PC walks up (tar02_sarna021) takes the control mid-walk, the
+# step clicks again; tar_m02ad's exit door ptar_stnddr stands open and cannot be clicked (004fc4c0), it is walked through;
+# the Power Conductor's walls no longer stop the planned walk (Pathfinding detourWalls).
+autodialogue first
+idle 3
+use tar02_sithbp timeout=120
+loot
+equip all
+goto 112.5,79.5 through timeout=120
+module tar_m02ab timeout=60
+goto sithguard stop=4 timeout=240
+dialogue first timeout=5 optional
+idle 5
+use tar02_lowdoor timeout=60
+goto 134,131 through timeout=60
+module tar_m03aa timeout=60
+expect module tar_m03aa

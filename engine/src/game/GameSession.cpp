@@ -5979,12 +5979,22 @@ void GameSession::updateDoorWalkThrough()
         const float along = dx * nx + dy * ny;
         const float lateral = std::fabs(dx * ny - dy * nx);
         int& side = doorApproachSide_[i];
-        if (lateral > 2.0f || std::fabs(along) > 6.0f) {
+        // The side the PC came from is remembered while it stays within 8 m of the door (it may wander along the wall
+        // while the door opens); the crossing counts within 2.0 m of the axis.
+        if (lateral > 8.0f || std::fabs(along) > 8.0f) {
             side = 0;
             continue;
         }
+        if (side == 0 && std::fabs(along) > 0.3f && lateral > 2.0f) {
+            side = along > 0.0f ? 1 : -1;
+        }
+        if (lateral > 2.0f || std::fabs(along) > 6.0f) {
+            continue;
+        }
         if (!door.open || side == 0) {
-            if (std::fabs(along) > 0.3f && !door.open) {
+            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0) is first seen
+            // from the side the PC came from; that side is the one to cross from.
+            if (std::fabs(along) > 0.3f) {
                 side = along > 0.0f ? 1 : -1;
             }
             continue;

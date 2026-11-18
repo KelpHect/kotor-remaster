@@ -941,6 +941,163 @@ void NavMesh::funnel(const std::vector<int>& corridor, const std::vector<int>& v
     }
 }
 
+// The plan runs over the triangles and knows nothing of a placeable's non-walk faces, which a step is stopped by
+// (stepAgainstWalls, retail 00506650): a leg through a prop left the walker standing against it for ever (tar_m02ad,
+// the Power Conductor). Retail plans on its PTH graph, whose nodes the level design keeps clear of the props, so a
+// planned leg never runs into one. Each leg that touches a wall is replaced by the shorter way round the convex hull
+// of that placeable's walls, pushed out by the body radius.
+void NavMesh::detourWalls(PathResult& path, float radius, const std::vector<char>& closed) const
+{
+    if (walls_.empty() || path.points.size() < 2) {
+        return;
+    }
+    const auto hits = [&](Vec3 a, Vec3 b, const DoorLine** first) {
+        float stop = 2.0f;
+        const DoorLine* hit = nullptr;
+        for (const DoorLine& wall : walls_) {
+            if (a.z < wall.zMin - 0.5f || a.z > wall.zMax + 0.1f) {
+                continue;
+            }
+            const float t = wallTouch(a, b, wall.a, wall.b, radius);
+            if (t <= 1.0f && t < stop) {
+                stop = t;
+                hit = &wall;
+            }
+        }
+        if (first != nullptr) {
+            *first = hit;
+        }
+        return hit != nullptr;
+    };
+    const auto walkable = [&](Vec3 a, Vec3 b) {
+        const int tri = locate(a);
+        if (tri < 0) {
+            return false;
+        }
+        return ray(a, tri, b, closed).clear && !hits(a, b, nullptr);
+    };
+    for (int pass = 0; pass < 12; ++pass) {
+        bool changed = false;
+        for (std::size_t leg = 0; leg + 1 < path.points.size() && !changed; ++leg) {
+            const Vec3 from = path.points[leg];
+            const Vec3 to = path.points[leg + 1];
+            const DoorLine* wall = nullptr;
+            if (!hits(from, to, &wall) || wall == nullptr) {
+                continue;
+            }
+            // Convex hull (monotone chain) of the blocking placeable's wall end points.
+            std::vector<Vec3> cloud;
+            for (const DoorLine& other : walls_) {
+                if (other.entity == wall->entity) {
+                    cloud.push_back(other.a);
+                    cloud.push_back(other.b);
+                }
+            }
+            std::sort(cloud.begin(), cloud.end(), [](const Vec3& l, const Vec3& r) {
+                return l.x < r.x || (l.x == r.x && l.y < r.y);
+            });
+            const auto cross = [](const Vec3& o, const Vec3& a, const Vec3& b) {
+                return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+            };
+            std::vector<Vec3> hull(cloud.size() * 2 + 2);
+            std::size_t k = 0;
+            for (std::size_t i = 0; i < cloud.size(); ++i) {
+                while (k >= 2 && cross(hull[k - 2], hull[k - 1], cloud[i]) <= 0.0f) {
+                    --k;
+                }
+                hull[k++] = cloud[i];
+            }
+            for (std::size_t i = cloud.size() - 1, lower = k + 1; i-- > 0;) {
+                while (k >= lower && cross(hull[k - 2], hull[k - 1], cloud[i]) <= 0.0f) {
+                    --k;
+                }
+                hull[k++] = cloud[i];
+            }
+            if (k < 4) {
+                break;
+            }
+            hull.resize(k - 1); // counter-clockwise, the first point not repeated
+            const std::size_t n = hull.size();
+            const float margin = radius * 1.15f + 0.05f;
+            std::vector<Vec3> ring;
+            for (std::size_t i = 0; i < n; ++i) {
+                const Vec3 prev = hull[(i + n - 1) % n];
+                const Vec3 here = hull[i];
+                const Vec3 next = hull[(i + 1) % n];
+                // Outward normals of the two edges (counter-clockwise: right of the direction).
+                const auto normal = [](Vec3 a, Vec3 b) {
+                    const float dx = b.x - a.x;
+                    const float dy = b.y - a.y;
+                    const float len = std::max(std::hypot(dx, dy), 1.0e-6f);
+                    return Vec3{dy / len, -dx / len, 0.0f};
+                };
+                const Vec3 n1 = normal(prev, here);
+                const Vec3 n2 = normal(here, next);
+                float bx = n1.x + n2.x;
+                float by = n1.y + n2.y;
+                const float bl = std::max(std::hypot(bx, by), 1.0e-6f);
+                bx /= bl;
+                by /= bl;
+                const float scale = margin / std::max(0.5f, bx * n1.x + by * n1.y);
+                Vec3 v{here.x + bx * scale, here.y + by * scale, from.z};
+                const int tri = locate(v);
+                if (tri >= 0) {
+                    v.z = height(tri, v.x, v.y);
+                }
+                ring.push_back(v);
+            }
+            float bestLength = std::numeric_limits<float>::max();
+            std::vector<Vec3> best;
+            for (std::size_t s = 0; s < n; ++s) {
+                if (!walkable(from, ring[s])) {
+                    continue;
+                }
+                for (const int dir : {1, -1}) {
+                    std::vector<Vec3> route{from};
+                    float length = 0.0f;
+                    std::size_t at = s;
+                    bool ok = false;
+                    for (std::size_t steps = 0; steps <= n; ++steps) {
+                        route.push_back(ring[at]);
+                        length += length2D(route[route.size() - 2], ring[at]);
+                        if (walkable(ring[at], to)) {
+                            length += length2D(ring[at], to);
+                            route.push_back(to);
+                            ok = true;
+                            break;
+                        }
+                        const std::size_t nextAt = dir > 0 ? (at + 1) % n : (at + n - 1) % n;
+                        if (!walkable(ring[at], ring[nextAt])) {
+                            break;
+                        }
+                        at = nextAt;
+                    }
+                    if (ok && length < bestLength) {
+                        bestLength = length;
+                        best = route;
+                    }
+                }
+            }
+            if (best.empty()) {
+                break; // no clean way round: leave the leg (the walker's own bump handling takes over)
+            }
+            std::vector<Vec3> merged(path.points.begin(), path.points.begin() + static_cast<std::ptrdiff_t>(leg));
+            merged.insert(merged.end(), best.begin(), best.end());
+            merged.insert(merged.end(), path.points.begin() + static_cast<std::ptrdiff_t>(leg) + 2, path.points.end());
+            path.points = std::move(merged);
+            changed = true;
+        }
+        if (!changed) {
+            break;
+        }
+    }
+    float length = 0.0f;
+    for (std::size_t i = 1; i < path.points.size(); ++i) {
+        length += length3D(path.points[i - 1], path.points[i]);
+    }
+    path.length = length;
+}
+
 PathResult NavMesh::findPath(Vec3 from, Vec3 to, float radius,
                              const std::vector<char>& closed) const
 {
@@ -973,6 +1130,7 @@ PathResult NavMesh::findPath(Vec3 from, Vec3 to, float radius,
     if (search(start, goal, from, target, radius, &closed, corridor, viaLink, &reached)) {
         result.status = adjusted ? PathStatus::Adjusted : PathStatus::Reached;
         funnel(corridor, viaLink, from, target, radius, result);
+        detourWalls(result, radius, closed);
         return result;
     }
     // Would it connect if the doors were open?
@@ -2202,6 +2360,9 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
         route.valid = false;
         route.bumps = 0;
         route.hasLastBump = false;
+        if (object == controlledObject()) {
+            moveAborted_ = true;
+        }
         // GetBlockingCreature 00546e00. When retail fills it was not traced; the creature a walk was aborted
         // against is this engine's moment.
         if (by.hit && by.object != 0) {
@@ -2510,6 +2671,7 @@ bool GameSession::moveTo(kotor::Vec3 target, float stopDistance, bool run)
         return false;
     }
     moveOutcome_ = MoveOutcome::Moving;
+    moveAborted_ = false;
     moveBlockingDoor_ = static_cast<std::size_t>(-1);
     return true;
 }

@@ -1023,6 +1023,9 @@ public:
     bool pathExists(kotor::Vec3 from, kotor::Vec3 to, std::size_t* blockingDoor = nullptr);
     bool movePending() const;
     MoveOutcome moveOutcome() const { return moveOutcome_; }
+    // The click walk was ended by the walk step (bumps, a creature in the way) rather than found unreachable: the
+    // player clicks again.
+    bool moveAborted() const { return moveAborted_; }
     std::size_t moveBlockingDoor() const { return moveBlockingDoor_; }
     // Opens a door as a player's click does. False when it is locked.
     bool openDoorAsPlayer(std::size_t entityIndex);
@@ -1458,6 +1461,7 @@ private:
     std::unique_ptr<WorldSim> sim_;
     std::unique_ptr<nav::Runtime> nav_;
     MoveOutcome moveOutcome_ = MoveOutcome::None;
+    bool moveAborted_ = false;
     std::size_t moveBlockingDoor_ = static_cast<std::size_t>(-1);
     bool quietWorldForTest_ = false; // The navigation gate: no triggers, scripts or combat.
     // Retail's load-complete fade (00602eb0 at 006031be) and its deferral (client +0xb98): see
