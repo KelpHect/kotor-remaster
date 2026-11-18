@@ -133,6 +133,9 @@ private:
     // fight
     double calm_ = 0.0;
     double lastAttack_ = 0.0;
+    double lastHeal_ = 0.0;
+    double lastAttackClick_ = 0.0;
+    int healParty(GameSession& game, int below, int limit);
     std::set<std::string> fightSeen_;
     int fightKilled_ = 0;
     // idle / partyselect

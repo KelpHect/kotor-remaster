@@ -1696,7 +1696,10 @@ bool GameSession::useItem(std::uint32_t item, std::uint32_t user, std::uint32_t 
         context["itemActivated"] = item;
         context["itemActivator"] = user;
         context["itemTarget"] = target;
-        api.runScript(script, user, context);
+        // The medpac impact script k_sup_healing applies its heal to OBJECT_SELF and never reads
+        // GetSpellTargetObject (NCS: EffectHeal applied to object 0), so an item's impact script runs with the
+        // item's target as OBJECT_SELF; a use without a valid target runs it on the user.
+        api.runScript(script, (target != 0 && target != script::kObjectInvalid) ? target : user, context);
     }
     // Spend a charge; when none are left the use consumes one of the stack. An
     // item with no charges (equipment with an activation) is not consumed.

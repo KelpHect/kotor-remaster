@@ -2304,7 +2304,7 @@ void GameSession::updateScripts(float dt)
 void GameSession::logEvent(std::string line)
 {
     combatLog_.push_back(concat("[t=", elapsed_, "] ", line));
-    if (combatLog_.size() > 32) {
+    if (combatLog_.size() > 400) {
         combatLog_.erase(combatLog_.begin());
     }
 }
@@ -5984,7 +5984,9 @@ void GameSession::updateDoorWalkThrough()
             continue;
         }
         if (!door.open || side == 0) {
-            if (std::fabs(along) > 0.3f && !door.open) {
+            // The side the PC first stood on when it came into the door's zone; a door a script opened before the PC
+            // arrived (Dantooine's dan13_door03, opened by the Enclave droid's k_pdan_droid14) counts the same way.
+            if (std::fabs(along) > 0.3f) {
                 side = along > 0.0f ? 1 : -1;
             }
             continue;
@@ -6314,13 +6316,13 @@ bool GameSession::learnFeat(std::int32_t featId)
         || !rules_.canTakeFeat(character_, featId)) {
         return false;
     }
+    const std::int32_t toughnessBefore = rules_.loaded() ? rules_.toughnessBonus(character_) : 0;
     character_.feats.insert(featId);
     --character_.featPoints;
     if (rules_.loaded()) {
-        const std::int32_t oldMax = character_.maxHp;
-        character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                               character_.con)
-            + rules_.toughnessBonus(character_);
+        // Only the change counts: a saved character's maximum is not rebuilt from the class tables.
+        const std::int32_t oldMax = std::max(character_.maxHp, playerMaxHp_);
+        character_.maxHp = oldMax + (rules_.toughnessBonus(character_) - toughnessBefore);
         character_.hp += std::max<std::int32_t>(0, character_.maxHp - oldMax);
         playerMaxHp_ = character_.maxHp;
         playerHp_ = std::min(playerHp_ + std::max<std::int32_t>(0, character_.maxHp - oldMax),
@@ -6402,8 +6404,10 @@ bool GameSession::spendAttributePoint(std::int32_t index)
     ++*value;
     --character_.attributePoints;
     if (index == 2 && rules_.loaded()) {
-        character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                               character_.con);
+        // One more Constitution point: the per-level modifier change times the levels, added to the current maximum.
+        const std::int32_t perLevelNow = rules_.maxHitPoints(character_.classId, 1, character_.con);
+        const std::int32_t perLevelBefore = rules_.maxHitPoints(character_.classId, 1, character_.con - 1);
+        character_.maxHp = std::max(character_.maxHp, playerMaxHp_) + (perLevelNow - perLevelBefore) * character_.level;
         playerMaxHp_ = character_.maxHp;
         playerHp_ = std::min(playerMaxHp_, playerHp_ + 1);
     }
@@ -6429,6 +6433,7 @@ void GameSession::giveXp(std::int32_t amount){
     const std::int32_t level = rules_.loaded() ? rules_.levelForXp(character_.xp)
                                                : character_.level;
     if (level > character_.level) {
+        const std::int32_t previousLevel = std::max(character_.level, rules_.loaded() ? rules_.levelForXp(character_.xp - amount) : 0);
         for (std::int32_t next = character_.level + 1; next <= level; ++next) {
             if (rules_.loaded()) {
                 character_.skillPoints += rules_.skillPointsForLevel(character_.classId,
@@ -6442,8 +6447,13 @@ void GameSession::giveXp(std::int32_t amount){
         }
         character_.level = level;
         if (rules_.loaded()) {
-            character_.maxHp = rules_.maxHitPoints(character_.classId, level,
-                                                   character_.con);
+            // Each new level adds its own hit die plus the Constitution modifier to the maximum the character
+            // already has (a saved character keeps the points its earlier levels gave, and a multiclass Jedi
+            // levels on top of them); recomputing the whole sum from the current class threw those away (a
+            // saved 100 HP became 63 at the first Dantooine level-up). The per-level amount is Rules::maxHitPoints
+            // for one level. The retail level-up body was not traced.
+            const std::int32_t gained = rules_.maxHitPoints(character_.classId, 1, character_.con);
+            character_.maxHp = std::max(std::max(character_.maxHp, 0), playerMaxHp_) + gained * (level - previousLevel);
             character_.hp = character_.maxHp;
         }
         playerMaxHp_ = character_.maxHp;
