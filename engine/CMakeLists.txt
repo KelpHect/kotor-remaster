@@ -380,6 +380,8 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 600)
         kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 600)
         kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 600)
+        # Manaan, save by save (My kotor saves 1.1/3. Manaan, tatooine, kashyk and Yavin): each walk ends where the next save starts.
+        kotor_add_save_walk(kotor_walk_manaan_a manaan_a.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyk and Yavin/000235 - Game234" 900)
         # The same walk under null and under Vulkan (a hidden window) must leave equal state traces.
         find_package(Python3 COMPONENTS Interpreter QUIET)
         set(KOTOR_PARITY_SAVE "${KOTOR_RETAIL_SAVES}/K1_TarisSaves_1of2/000014 - Game13")
