@@ -24,7 +24,8 @@ Steps run in order; each holds the script until it reports done. A failed step e
 | `module <name> [timeout=<s>]` | Wait until the game is in this module. |
 | `expect module <name>` | The state assertions: `expect global <NAME> <op> <n>`, `expect journal <TAG> <op> <n>`, `expect alive\|dead <tag>`, `expect near <tag> <m>`, `expect party <NPC tag>`, `expect credits`, `expect item <resref> <op> <n>` (inventory stack count). Ops: `= != < > <= >=`. |
 | `idle <seconds>` | Let the game run (services conversations from `autodialogue`). |
-| `partyselect` | Wait for the party-selection screen a script opened and press Accept (the exit script runs). |
+| `partyselect [<NPC tag> ...]` | Wait for the party-selection screen a script opened, optionally choose the named companions (unticks the others, ticks the named, as the screen's clicks do; FAIL `unknown-companion`, `cannot-tick`), and press Accept (the exit script runs). |
+| `heal` | The player's medpac use: for each party member below 60 percent of its hit points, uses a `g_i_medeqpmnt*` item from the inventory on it through `GameSession::useItem` (the inventory screen's Use, the item's own spell and effect). It never sets hit points; with no medpacs it does nothing and is OK with `medpacs=0`. Safe in committed walks (unlike `--walk-godmode`). |
 | `list [kinds=door,creature,...] [range=<m>]` | Print the objects around the leader (route authoring; changes nothing). |
 | `note <text>` | A line in the report. |
 
