@@ -153,6 +153,7 @@ std::string WalkDriver::blockReason(GameSession& game) const
     if (game.controlLocked()) return "control-locked";
     if (game.controlledDead()) return "dead";
     if (game.scriptPauseActive()) return "script-pause";
+    if (game.controlledRunsScriptActions()) return "script-actions";
     if (game.creditsActive()) return "credits";
     return {};
 }
@@ -178,6 +179,14 @@ void WalkDriver::tick(GameSession& game)
             logInfo(concat("WALK load step=", stepNo_, " from=", lastModule_, " module=", game.module(), " ms=", fixed(wallMs, 0)));
         }
         lastModule_ = game.module();
+    }
+    // The player's OK on the boxes that hold the world.
+    if (game.pendingTutorialWindow() >= 0) {
+        logInfo(concat("WALK note step=", stepNo_, " tutorial ", game.pendingTutorialWindow(), " dismissed"));
+        game.dismissTutorialWindow();
+    }
+    if (game.statusSummaryOpen()) {
+        game.dismissStatusSummary();
     }
     scanScripts(game);
     if (godmode_) {
@@ -546,6 +555,8 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
     stepStart_ = sim_;
     phase_ = 0;
     retries_ = 0;
+    takeoverSeen_ = false;
+    lockedAt_ = -1.0;
     lastBlock_.clear();
     settledSince_ = -1.0;
     stepPolicyOn_ = false;
@@ -623,6 +634,13 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
     if (verb_ == "loot") {
         timeout_ = option("timeout", 5.0);
         return 0;
+    }
+    if (verb_ == "equip" && !positional().empty() && positional()[0] != "all") {
+        // The inventory screen's Equip on one item (it takes the place of what is worn in that slot).
+        const std::string resref = positional()[0];
+        const bool ok = game.equipItem(resref);
+        logInfo(concat("WALK equip step=", stepNo_, " item=", resref, " ok=", ok ? 1 : 0));
+        return done(game, ok, concat("item=", resref));
     }
     if (verb_ == "equip") {
         // The inventory screen's Equip on everything not worn.
@@ -919,18 +937,7 @@ int WalkDriver::pollGoto(GameSession& game)
         }
         return done(game, false, concat("reason=blocked target=", targetText_, " remaining=", fixed(remaining), " blocker=", blocker));
     }
-    if (game.moveOutcome() == GameSession::MoveOutcome::Unreachable) {
-        // A walk aborted against a creature in its way (005d0840 "totally blocked", the bump limit): the way is still
-        // open and the player clicks again once the creature has moved on. Only a goal without a way is unreachable.
-        std::size_t unusedDoor = kNone;
-        if (retries_ < 6 && game.pathExists(at, {targetX_, targetY_, targetZ_}, &unusedDoor)) {
-            ++retries_;
-            logInfo(concat("WALK note step=", stepNo_, " goto aborted against a creature remaining=", fixed(remaining),
-                           " retry=", retries_));
-            phase_ = 0;
-            retryWaitUntil_ = sim_ + 2.0;
-            return 0;
-        }
+    if (game.moveOutcome() == GameSession::MoveOutcome::Unreachable && !(game.moveAborted() && retries_ < 6)) {
         return done(game, false, concat("reason=unreachable target=", targetText_, " remaining=", fixed(remaining)));
     }
     // The walk ended short without a verdict: a scene or script took the control (the player would click again).
@@ -944,7 +951,8 @@ int WalkDriver::pollGoto(GameSession& game)
             }
         }
         logInfo(concat("WALK note step=", stepNo_, " goto interrupted block=", block.empty() ? "-" : block, " remaining=",
-                       fixed(remaining), " outcome=", static_cast<int>(game.moveOutcome()), " retry=", retries_));
+                       fixed(remaining), " retry=", retries_, " move=", static_cast<int>(game.moveOutcome()), " at=",
+                       fixed(at.x), ",", fixed(at.y)));
         phase_ = 0;
         retryWaitUntil_ = sim_ + 2.0; // the player clicks again a moment later, not in the same frame
         return 0;
@@ -1024,7 +1032,12 @@ int WalkDriver::pollUse(GameSession& game)
         return 0;
     }
     const kotor::Vec3 at = game.controlledPosition();
-    if (game.usePending() || game.movePending()) {
+    if (!talk_ && !blockReason(game).empty()) {
+        takeoverSeen_ = true; // a scene took the control mid-walk: the player would click the object again
+    }
+    // An open container holds the world, so the rest of the walk to it stays pending: the use is done.
+    const bool opened = !talk_ && game.activePanel() != UiPanel::None;
+    if (!opened && (game.usePending() || game.movePending())) {
         if (dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
             lastProgressX_ = at.x;
             lastProgressY_ = at.y;
@@ -1053,11 +1066,35 @@ int WalkDriver::pollUse(GameSession& game)
         if (outcome == 4 || outcome == 5 || outcome == 6 || outcome == 7 || outcome == 8) {
             return done(game, true, concat("tag=", useTag_, " outcome=", useOutcomeName(outcome)));
         }
-        if (outcome >= 0) {
+        if (outcome >= 0 && std::string(useOutcomeName(outcome)) == "locked" && lockedAt_ < 0.0) {
+            // The door's OnFailToOpen hook may open it (k_ptar_alertsith, the Sith guard's lift): give it a moment.
+            lockedAt_ = sim_;
+        } else if (outcome >= 0) {
             return done(game, false, concat("reason=", useOutcomeName(outcome), " tag=", useTag_, " locked=", entity.locked ? 1 : 0,
                                             " key=", entity.keyName.empty() ? "-" : entity.keyName, " distance=",
                                             fixed(dist2D(at, entity.position))));
         }
+        if (lockedAt_ >= 0.0) {
+            if (entity.kind == kotor::EntityKind::Door && entity.open) {
+                return done(game, true, concat("tag=", useTag_, " outcome=opened-by-hook"));
+            }
+            if (sim_ - lockedAt_ < 3.0) {
+                return 0;
+            }
+            return done(game, false, concat("reason=locked tag=", useTag_, " locked=", entity.locked ? 1 : 0, " key=",
+                                            entity.keyName.empty() ? "-" : entity.keyName, " distance=",
+                                            fixed(dist2D(at, entity.position))));
+        }
+    }
+    if (takeoverSeen_ && !blockReason(game).empty()) {
+        return 0; // the scene still holds the control: wait it out (autodialogue answers it)
+    }
+    if (takeoverSeen_ && retries_ < 6) {
+        ++retries_;
+        takeoverSeen_ = false;
+        logInfo(concat("WALK note step=", stepNo_, " use interrupted by a scene, clicking again retry=", retries_));
+        phase_ = 0;
+        return 0;
     }
     // Settled with nothing to show for it yet: a script reply (OnDialogue, OnUsed) gets two seconds.
     if (settledSince_ < 0.0) {
@@ -1241,7 +1278,7 @@ int WalkDriver::doExpect(GameSession& game)
     };
     const std::vector<std::string> args = positional();
     if (args.empty()) {
-        return done(game, false, "reason=usage: expect module|global|journal|alive|dead|near|credits|party ...");
+        return done(game, false, "reason=usage: expect module|global|journal|item|alive|dead|near|credits|party ...");
     }
     const std::string& what = args[0];
     if (what == "module" && args.size() >= 2) {
@@ -1278,6 +1315,16 @@ int WalkDriver::doExpect(GameSession& game)
         }
         const float distance = dist2D(game.controlledPosition(), game.scene().entities[index].position);
         return verdict(distance <= std::atof(args[2].c_str()), concat("distance=", fixed(distance)));
+    }
+    if (what == "item" && args.size() >= 4) {
+        // How many of an item the party carries or wears (the stacks of the inventory with that resref).
+        std::int64_t count = 0;
+        for (const InventoryItem& item : game.inventory()) {
+            if (lowerText(item.resref) == lowerText(args[1])) {
+                count += std::max(item.stack, 1);
+            }
+        }
+        return verdict(compare(static_cast<double>(count), args[2], std::atof(args[3].c_str())), concat("count=", count));
     }
     if (what == "credits") {
         return verdict(game.creditsActive() || game.gameEnded(), "");
