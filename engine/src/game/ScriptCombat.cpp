@@ -2035,6 +2035,14 @@ bool runAttackAction(ScriptApi api, std::uint32_t self, float dt)
         // The special attack covers the round it was queued for; the action then goes
         // on with ordinary rounds.
         action.spell = -1;
+        // 005bbbf0 AIActionPhysicalAttacks ends by launching the round and returns DAT_00745dc0 (2, the value the
+        // finished resume action 0057b320 returns); it returns DAT_00745dbc (1, still busy) while the previous round
+        // runs. So an AI-driven attacker's action completes when its round starts, and the queue behind it (a script's
+        // ActionDoCommand) runs while the round plays; the next round comes from the end-of-round script
+        // (k_ai_master). The creature the player steers keeps its attack action across rounds (continueLeaderAttack).
+        if (!ops.playerControlled(self)) {
+            api.actor(self).queue.pop_front();
+        }
     }
     return false;
 }
