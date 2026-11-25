@@ -1359,6 +1359,13 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
     if (!result.error.empty()) {
         line << " error=" << result.error;
     }
+    if (resref == "k_ai_master") {
+        const std::size_t at = entityOfObject(actualSelf);
+        if (at != static_cast<std::size_t>(-1) && scene_.entities[at].partyAvatar) {
+            logInfo("AIMASTER " + scene_.entities[at].tag + " " + line.str()
+                    + " at " + std::to_string(elapsed_));
+        }
+    }
     scriptLog_.push_back(line.str());
     if (scriptLog_.size() > 8192) {
         scriptLog_.erase(scriptLog_.begin(), scriptLog_.begin() + 4096);
