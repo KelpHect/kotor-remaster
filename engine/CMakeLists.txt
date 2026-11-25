@@ -346,6 +346,28 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                     TIMEOUT 600)
             endif()
         endforeach()
+        # Kashyyyk end-to-end stretches (tests/walk/kashyyyk_*.walk), each from one of the retail saves of
+        # "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin"; skipped when the saves are not on this machine.
+        if(NOT KOTOR_TEST_SAVES_KAS)
+            set(KOTOR_TEST_SAVES_KAS "E:/Projects/kotor-remaster/kotor-remaster/saves/My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin")
+        endif()
+        foreach(stretch IN ITEMS "a|000267 - Game266" "b|000277 - Game276" "c|000289 - Game288" "d|000294 - Game293" "e|000311 - Game310" "f|000312 - Game311")
+            string(REPLACE "|" ";" stretchParts "${stretch}")
+            list(GET stretchParts 0 stretchId)
+            list(GET stretchParts 1 stretchSave)
+            if(EXISTS "${KOTOR_TEST_SAVES_KAS}/${stretchSave}/SAVEGAME.sav")
+                add_test(NAME kotor_walk_kashyyyk_${stretchId}
+                         COMMAND kotor_engine --module end_m01aa --state-trace-load "${KOTOR_TEST_SAVES_KAS}/${stretchSave}"
+                                 --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/kashyyyk_${stretchId}.walk"
+                                 --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
+                                 --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_kashyyyk_${stretchId}/saves"
+                                 --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_kashyyyk_${stretchId}/settings.ini")
+                set_tests_properties(kotor_walk_kashyyyk_${stretchId} PROPERTIES
+                    ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+                    PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+                    TIMEOUT 900)
+            endif()
+        endforeach()
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding
