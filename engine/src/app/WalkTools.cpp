@@ -7,6 +7,7 @@
 #include "kotor/ResourceMisses.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1311,7 +1312,43 @@ int WalkDriver::doList(GameSession& game)
 int WalkDriver::pollPartySelect(GameSession& game)
 {
     if (game.partySelection().active) {
-        // The screen's own Accept: the exit script runs as it does for the player.
+        // `partyselect <NPC> ...`: the player's tile clicks first (an NPC name or its slot number 0..8), so the
+        // chosen set is exactly the named ones (the forced ones stay); then the screen's own Accept.
+        const std::vector<std::string> wanted = positional();
+        if (!wanted.empty()) {
+            static const char* const kNames[] = {"bastila", "canderous", "carth", "hk47", "jolee", "juhani", "mission", "t3m4", "zaalbar"};
+            std::vector<int> want;
+            for (const std::string& word : wanted) {
+                std::string low = word;
+                std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                low.erase(std::remove(low.begin(), low.end(), '-'), low.end());
+                int npc = -1;
+                for (int i = 0; i < 9; ++i) {
+                    if (low == kNames[i] || low == std::to_string(i)) {
+                        npc = i;
+                    }
+                }
+                if (npc < 0 && low == "cand") {
+                    npc = 1;
+                }
+                if (npc < 0) {
+                    return done(game, false, concat("reason=unknown-npc ", word));
+                }
+                want.push_back(npc);
+            }
+            const std::vector<int> have = game.partySelection().chosen;
+            for (const int npc : have) {
+                if (std::find(want.begin(), want.end(), npc) == want.end()) {
+                    game.partySelectionToggle(npc);
+                }
+            }
+            for (const int npc : want) {
+                const std::vector<int>& now = game.partySelection().chosen;
+                if (std::find(now.begin(), now.end(), npc) == now.end() && !game.partySelectionToggle(npc)) {
+                    return done(game, false, concat("reason=cannot-select npc=", npc));
+                }
+            }
+        }
         const std::size_t chosen = game.partySelection().chosen.size();
         const bool ok = game.acceptPartySelection();
         return done(game, ok, concat("chosen=", chosen));

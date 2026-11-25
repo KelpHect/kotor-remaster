@@ -1,0 +1,7 @@
+# Kashyyyk E: from the save after Freyyr (kas_m25aa, "000311") back down the Upper Shadowlands to the Shadowlands
+# (kas_m24aa), the basket up to the walkway.
+autodialogue first
+idle 3
+goto 186,245 timeout=400 through
+module kas_m24aa timeout=60
+idle 5

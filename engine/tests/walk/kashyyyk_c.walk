@@ -1,0 +1,15 @@
+# Kashyyyk C: from the retail save "3. ..." 000289 (kas_m24aa, Jolee just joined the party, at the Lower Shadowlands
+# crossroads): east along the Shadowlands to the force field, Jolee opens it (kas24_force_01), into the Upper
+# Shadowlands (kas_m25aa).
+autodialogue first
+idle 2
+fight range=40 timeout=200 heal=50
+goto 296,195 timeout=300
+fight range=40 timeout=200 heal=50
+goto 335,166 timeout=300
+fight range=40 timeout=200 heal=50
+autodialogue off
+use kas24_fieldspeak timeout=100
+dialogue first timeout=200
+module kas_m25aa timeout=60
+idle 5

@@ -24,8 +24,8 @@ Steps run in order; each holds the script until it reports done. A failed step e
 | `module <name> [timeout=<s>]` | Wait until the game is in this module. |
 | `expect module <name>` | The state assertions: `expect global <NAME> <op> <n>`, `expect journal <TAG> <op> <n>`, `expect alive\|dead <tag>`, `expect near <tag> <m>`, `expect party <NPC tag>`, `expect credits`. Ops: `= != < > <= >=`. |
 | `idle <seconds>` | Let the game run (services conversations from `autodialogue`). |
-| `partyselect` | Wait for the party-selection screen a script opened and press Accept (the exit script runs). |
 | `list [kinds=door,creature,...] [range=<m>]` | Print the objects around the leader (route authoring; changes nothing). |
+| `partyselect [<NPC> ...] [timeout=<s>]` | The party-selection screen a script opened: the named NPCs (name or slot 0..8) are the player's tile clicks (the chosen set becomes exactly those; the forced ones stay), then Accept (the exit script runs). Without names, Accept on what is chosen. FAIL: `unknown-npc`, `cannot-select`, `timeout`. |
 | `galaxy list\|<row>` | The galaxy map screen: `list` prints the planets on offer, a planetary.2da row number picks one (the map's own script then runs). FAIL: `map-not-open`, `planet-unavailable`. |
 | `note <text>` | A line in the report. |
 
