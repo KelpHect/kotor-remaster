@@ -357,6 +357,21 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 600)
         kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 600)
         kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 600)
+        # The same walk under null and under Vulkan (a hidden window) must leave equal state traces.
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        set(KOTOR_PARITY_SAVE "${KOTOR_RETAIL_SAVES}/K1_TarisSaves_1of2/000014 - Game13")
+        if(Python3_Interpreter_FOUND AND IS_DIRECTORY "${KOTOR_PARITY_SAVE}")
+            add_test(NAME kotor_backend_parity
+                     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/backend_parity.py"
+                             --engine $<TARGET_FILE:kotor_engine>
+                             --out "${CMAKE_BINARY_DIR}/test_profile/kotor_backend_parity" --
+                             --module end_m01aa --state-trace-load "${KOTOR_PARITY_SAVE}"
+                             --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/backend_parity.walk"
+                             --fixed-dt 0.0166667 --no-audio --no-movies)
+            set_tests_properties(kotor_backend_parity PROPERTIES
+                ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+                TIMEOUT 600)
+        endif()
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding
