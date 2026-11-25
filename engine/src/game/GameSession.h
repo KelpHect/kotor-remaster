@@ -1039,6 +1039,10 @@ public:
     bool moveTo(kotor::Vec3 target, float stopDistance, bool run = true);
     bool pathExists(kotor::Vec3 from, kotor::Vec3 to, std::size_t* blockingDoor = nullptr);
     bool movePending() const;
+    // Debug: kinds of the controlled creature's queued actions, front first.
+    std::string controlledQueueText() const;
+    // Stunned, paralysed, knocked down, whirlwinded...: the controlled creature's queue waits (retail 005b4880).
+    bool controlledDisabled() const;
     MoveOutcome moveOutcome() const { return moveOutcome_; }
     // The click walk was ended by the walk step (bumps, a creature in the way) rather than found unreachable: the
     // player clicks again.

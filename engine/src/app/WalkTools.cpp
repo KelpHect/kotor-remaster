@@ -921,12 +921,12 @@ int WalkDriver::pollGoto(GameSession& game)
         return 0;
     }
     if (game.movePending()) {
-        if (dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
+        if (game.controlledDisabled() || dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
             lastProgressX_ = at.x;
             lastProgressY_ = at.y;
             lastProgressAt_ = sim_;
         } else if (sim_ - lastProgressAt_ > 6.0) {
-            return done(game, false, concat("reason=stuck target=", targetText_, " remaining=",
+            return done(game, false, concat("reason=stuck queue=", game.controlledQueueText(), " target=", targetText_, " remaining=",
                                             fixed(dist2D(at, {targetX_, targetY_, 0.0f}))));
         }
         return 0;
@@ -1027,6 +1027,28 @@ int WalkDriver::beginUse(GameSession& game, bool talk)
         if (kindOk) {
             candidates.emplace_back(distance, i);
         }
+    }
+    // `use BodyBag <resref>`: the bag the player opens is the one that holds the item (the bags a fight leaves are all
+    // tagged BodyBag and the player opens them one by one until the item shows; which bag is which depends on where
+    // each creature fell).
+    const std::vector<std::string> useArgs = positional();
+    if (!talk && useArgs.size() > 1) {
+        const std::string held = lowerText(useArgs[1]);
+        std::size_t holder = kNone;
+        float holderGap = 1.0e9f;
+        for (const auto& [distance, index] : candidates) {
+            for (const std::string& item : game.scene().entities[index].lootItems) {
+                if (lowerText(item) == held && distance < holderGap) {
+                    holder = index;
+                    holderGap = distance;
+                }
+            }
+        }
+        if (holder == kNone) {
+            return done(game, false, "reason=no-container-holds item=" + useArgs[1]);
+        }
+        useIndex_ = holder;
+        return 0;
     }
     if (nth > 0 && !candidates.empty()) {
         std::stable_sort(candidates.begin(), candidates.end(),
@@ -1279,6 +1301,13 @@ int WalkDriver::pollFight(GameSession& game)
                 for (std::size_t i = 0; i < combatLog.size(); ++i) {
                     logInfo(concat("WALK combat-log ", combatLog[i]));
                 }
+            }
+            // A fight that ended with nothing killed did not happen (nothing in range, or skipped): it fails unless
+            // the line says `optional`; kills=<n> sets how many must fall (default 1).
+            const int required = flag("optional") ? 0 : static_cast<int>(option("kills", 1.0));
+            if (fightKilled_ < required) {
+                return done(game, false, concat("reason=no-enemy killed=", fightKilled_, " required=", required, " hp=",
+                                                game.controlledHp(), "/", game.controlledMaxHp()));
             }
             return done(game, true, concat("killed=", fightKilled_, " hp=", game.controlledHp(), "/", game.controlledMaxHp()));
         }
