@@ -1096,6 +1096,10 @@ struct CreatureItem {
     std::string resref;
     bool droppable = true;
     std::int32_t slot = -1; // INVENTORY_SLOT_* for worn items, -1 for carried
+    // A worn item taken from a saved creature (AVAILNPC<n>): its own Upgrades and PropertiesList, not the template's.
+    bool fromSave = false;
+    std::uint32_t upgrades = 0;
+    std::vector<ItemTemplate::Property> properties;
 };
 
 struct StoreTemplate {
@@ -1229,6 +1233,7 @@ struct CreatureStats {
     std::vector<std::int32_t> powers;                              // ClassList[].KnownList0
     std::int32_t forcePoints = 0;                                  // CurrentForce
     std::int32_t maxForcePoints = 0;                               // ForcePoints
+    bool fromSavedCreature = false; // the fields above were replaced by a saved AVAILNPC<n> creature
     // Filled by Rules::deriveCreatureCombat from the fields above and the items.
     bool combatDerived = false;
     std::int32_t baseAttack = 0;

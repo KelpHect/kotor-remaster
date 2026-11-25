@@ -673,6 +673,22 @@ SavedNpc readNpcNode(const Gff& gff)
                     break;
                 }
             }
+            // The item's own Upgrades and PropertiesList (a companion fights with what the save holds, 0055fcd0).
+            item.upgrades = static_cast<std::uint32_t>(numberInt(gff, structure, "Upgrades", 0));
+            for (const std::uint32_t entry : list(gff, structure, "PropertiesList")) {
+                ItemTemplate::Property property;
+                property.name = numberInt(gff, entry, "PropertyName", 0);
+                property.subtype = numberInt(gff, entry, "Subtype", 0);
+                property.costTable = numberInt(gff, entry, "CostTable", 0);
+                property.costValue = numberInt(gff, entry, "CostValue", 0);
+                property.param1 = numberInt(gff, entry, "Param1", 0);
+                property.param1Value = numberInt(gff, entry, "Param1Value", 0);
+                property.chanceAppear = numberInt(gff, entry, "ChanceAppear", 100);
+                property.usesPerDay = numberInt(gff, entry, "UsesPerDay", 255);
+                property.useable = numberInt(gff, entry, "Useable", 1) != 0;
+                property.upgradeType = numberInt(gff, entry, "UpgradeType", 255);
+                item.properties.push_back(property);
+            }
             if (!item.resref.empty()) {
                 npc.inventory.push_back(std::move(item));
             }
