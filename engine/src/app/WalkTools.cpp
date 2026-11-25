@@ -536,6 +536,8 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         timeout_ = option("timeout", 180.0);
         calm_ = 0.0;
         lastAttack_ = -10.0;
+        lastDoorClick_ = -10.0;
+        doorClicks_ = 0;
         fightSeen_.clear();
         fightKilled_ = 0;
         return 0;
@@ -1139,6 +1141,20 @@ int WalkDriver::pollFight(GameSession& game)
                                         game.controlledHp(), "/", game.controlledMaxHp()));
     }
     const std::string block = blockReason(game);
+    // The attack walk met a closed door: the player clicks it open (as goto does), then the attack goes on.
+    if (count > 0 && block.empty() && game.moveOutcome() == GameSession::MoveOutcome::DoorBlocked && sim_ - lastDoorClick_ >= 1.0) {
+        const std::size_t door = game.moveBlockingDoor();
+        if (door != kNone && door < game.scene().entities.size() && !game.scene().entities[door].locked
+            && !game.scene().entities[door].open && doorClicks_ < 8) {
+            ++doorClicks_;
+            lastDoorClick_ = sim_;
+            game.takeLastUseOutcome();
+            if (game.performDefaultAction(door)) {
+                logInfo(concat("WALK note step=", stepNo_, " fight opens door=", game.scene().entities[door].tag));
+                return 0;
+            }
+        }
+    }
     if (count == 0) {
         calm_ += fixedDt_ > 0.0 ? fixedDt_ : 0.016;
         if (block.empty() && sim_ - stepStart_ >= 1.0 && calm_ >= 1.5 && game.controlledQueueSize() == 0) {
