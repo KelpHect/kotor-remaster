@@ -1011,7 +1011,9 @@ int WalkDriver::pollUse(GameSession& game)
         game.takeLastUseOutcome();
         if (!game.performDefaultAction(useIndex_)) {
             return done(game, false, concat("reason=not-usable tag=", useTag_, " kind=", kindName(entity.kind), " dead=", entity.dead ? 1 : 0,
-                                            " useable=", entity.useable ? 1 : 0));
+                                            " useable=", entity.useable ? 1 : 0,
+                                            " control_locked=", game.controlLocked() ? 1 : 0, " dialogue=", game.dialogue().active ? 1 : 0,
+                                            " controlled_dead=", game.controlledDead() ? 1 : 0, " index=", useIndex_));
         }
         phase_ = 1;
         lastAttackClick_ = sim_;
