@@ -227,7 +227,19 @@ int WalkDriver::healParty(GameSession& game, int below, int limit)
             if (pack == 0) {
                 continue;
             }
-            if (game.useItem(pack, game.controlledObject(), object)) {
+            // The medpac heals its user (005b6210 case 10, 004cdf50 event 8): to heal a companion the player takes
+            // control of it, uses the medpac, and takes control back.
+            const int previous = game.npcForObject(game.controlledObject());
+            const int member = game.npcForObject(object);
+            const bool switched = object != game.controlledObject();
+            if (switched && !game.selectLeaderNpc(member)) {
+                continue;
+            }
+            const bool healed = game.useItem(pack, game.controlledObject(), game.controlledObject());
+            if (switched) {
+                game.selectLeaderNpc(previous);
+            }
+            if (healed) {
                 ++used;
                 again = true;
                 logInfo(concat("WALK heal object=", object, " hp=", hp, "/", maxHp, " controlled=", game.controlledObject()));

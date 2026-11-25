@@ -1388,6 +1388,23 @@ void GameSession::syncPlayerToScriptWorld()
     pc->attrs["faction"] = static_cast<std::int64_t>(0);
 }
 
+void GameSession::recomputePlayerMaxHp(bool refill)
+{
+    if (rules_.loaded() && !character_.hitDice.empty()) {
+        const std::int32_t old = std::max(1, playerMaxHp_);
+        const std::int32_t now = rules_.maxHitPointsFromDice(character_);
+        character_.maxHp = now;
+        playerMaxHp_ = now;
+        if (!refill) {
+            playerHp_ = std::clamp(playerHp_ + std::max<std::int32_t>(0, now - old), 0, now);
+        }
+    }
+    if (refill) {
+        playerHp_ = playerMaxHp_;
+    }
+    character_.hp = playerHp_;
+}
+
 void GameSession::applyCharacter(const CharacterSheet& sheet)
 {
     character_ = sheet;
@@ -6320,13 +6337,8 @@ bool GameSession::learnFeat(std::int32_t featId)
     character_.feats.insert(featId);
     --character_.featPoints;
     if (rules_.loaded()) {
-        // Only the change counts: a saved character's maximum is not rebuilt from the class tables.
-        const std::int32_t oldMax = std::max(character_.maxHp, playerMaxHp_);
-        character_.maxHp = oldMax + (rules_.toughnessBonus(character_) - toughnessBefore);
-        character_.hp += std::max<std::int32_t>(0, character_.maxHp - oldMax);
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerHp_ + std::max<std::int32_t>(0, character_.maxHp - oldMax),
-                            playerMaxHp_);
+        recomputePlayerMaxHp(false);
+        (void)toughnessBefore;
     }
     logEvent("learn feat " + rules_.featName(featId));
     return true;
@@ -6404,12 +6416,7 @@ bool GameSession::spendAttributePoint(std::int32_t index)
     ++*value;
     --character_.attributePoints;
     if (index == 2 && rules_.loaded()) {
-        // One more Constitution point: the per-level modifier change times the levels, added to the current maximum.
-        const std::int32_t perLevelNow = rules_.maxHitPoints(character_.classId, 1, character_.con);
-        const std::int32_t perLevelBefore = rules_.maxHitPoints(character_.classId, 1, character_.con - 1);
-        character_.maxHp = std::max(character_.maxHp, playerMaxHp_) + (perLevelNow - perLevelBefore) * character_.level;
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerMaxHp_, playerHp_ + 1);
+        recomputePlayerMaxHp(false);
     }
     syncPlayerToScriptWorld();
     return true;
@@ -6447,14 +6454,16 @@ void GameSession::giveXp(std::int32_t amount){
         }
         character_.level = level;
         if (rules_.loaded()) {
-            // Each new level adds its own hit die plus the Constitution modifier to the maximum the character
-            // already has (a saved character keeps the points its earlier levels gave, and a multiclass Jedi
-            // levels on top of them); recomputing the whole sum from the current class threw those away (a
-            // saved 100 HP became 63 at the first Dantooine level-up). The per-level amount is Rules::maxHitPoints
-            // for one level. The retail level-up body was not traced.
-            const std::int32_t gained = rules_.maxHitPoints(character_.classId, 1, character_.con);
-            character_.maxHp = std::max(std::max(character_.maxHp, 0), playerMaxHp_) + gained * (level - previousLevel);
-            character_.hp = character_.maxHp;
+            // 005b27e0 / 005aabf0: each new level records the class's fixed hit die (classes.2da HitDie, not
+            // rolled) in its level entry; the maximum is then the sum over the entries (004ed310) and the
+            // current value becomes the new maximum.
+            while (static_cast<std::int32_t>(character_.hitDice.size()) < previousLevel) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            for (std::int32_t added = previousLevel; added < level; ++added) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            recomputePlayerMaxHp(true);
         }
         playerMaxHp_ = character_.maxHp;
         playerHp_ = playerMaxHp_;
@@ -7575,6 +7584,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     character_.wis = saved.wis;
     character_.cha = saved.cha;
     character_.hp = std::max(1, saved.hp);
+    character_.hitDice = saved.hitDice;
     character_.maxHp = std::max(character_.hp, saved.maxHp);
     character_.feats.clear();
     for (const std::int32_t feat : saved.feats) {
@@ -8109,6 +8119,7 @@ bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
     save.xp = character_.xp;
     save.hp = playerHp_;
     save.maxHp = std::max(playerHp_, playerMaxHp_);
+    save.hitDice = character_.hitDice;
     save.level = character_.level;
     save.classId = character_.classId;
     save.alignment = character_.alignment;
