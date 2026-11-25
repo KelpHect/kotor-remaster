@@ -2913,6 +2913,10 @@ int runPlaythrough(GameSession& game)
     int kills = 0;
     std::set<std::size_t> gaveUpOn;
     const auto fightNearby = [&] {
+        // The player takes a level the experience has earned from the sheet's Level Up (005af480: XP alone never does).
+        if (game.levelUpPending() && !game.dialogue().active) {
+            game.autoLevelUp();
+        }
         for (;;) {
             std::size_t nearest = static_cast<std::size_t>(-1);
             float nearestGap = 12.0f;
