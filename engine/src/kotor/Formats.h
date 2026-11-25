@@ -2194,6 +2194,8 @@ struct SceneHitFaces {
     std::vector<std::array<Vec3, 3>> faces;
 };
 SceneHitFaces gatherSceneHitFaces(const Scene& scene, Vec3 boxMin, Vec3 boxMax);
+// Whether sceneHitCheck tests this mesh (Scene::ObjectHitCheck 0044fe00 skips by visibility and classification).
+bool sceneHitTested(const EntityMesh& mesh);
 int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEntity, Vec3& hit,
                   const SceneHitFaces* area = nullptr);
 
