@@ -28,4 +28,18 @@ expect journal kas22_starmap > 55
 expect global K_STAR_MAP_KASHYYYK = 1
 autodialogue first
 goto 188,52 timeout=400
-expect near kas25_ritualvine 12
+idle 10
+fight range=16 timeout=100 heal=50
+idle 3
+heal
+goto 185.7,51.5 timeout=30
+use BodyBag timeout=40
+loot
+autodialogue off
+use kas25_ritualvine timeout=100
+dialogue first timeout=120
+autodialogue first
+idle 5
+fight range=30 timeout=300 heal=50
+idle 5
+expect journal kas23_mainwookplot >= 55
