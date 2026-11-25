@@ -195,6 +195,7 @@ add_executable(kotor_engine
     src/game/Effects.cpp
     src/game/EffectsFamily.cpp
     src/game/Pathfinding.cpp
+    src/game/RoutePlanner.cpp
     src/game/QuestGraph.cpp
     src/game/QuestTrace.cpp
     src/game/QuestFlow.cpp
