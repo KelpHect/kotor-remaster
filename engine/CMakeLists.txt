@@ -372,6 +372,10 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                 ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
                 TIMEOUT 600)
         endif()
+        # Tatooine, save by save.
+        kotor_add_save_walk(kotor_walk_tatooine_anchorhead tatooine_anchorhead.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000178 - Game177" 900)
+        kotor_add_save_walk(kotor_walk_tatooine_dunesea_fodder tatooine_dunesea_fodder.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000189 - Game188" 900)
+        kotor_add_save_walk(kotor_walk_tatooine_hunt_departure tatooine_hunt_departure.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000211 - Game210" 1800)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding

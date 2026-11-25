@@ -1383,6 +1383,11 @@ bool insideShape(std::int64_t shape, float size, kotor::Vec3 centre, kotor::Vec3
 // them, and it would not terminate with a cursor per query. Shape 0's range here is the
 // box around its ends, where retail takes the rectangle's corners: an evidence-backed
 // simplification, as it only widens where a walk may stop.
+// An object GetIsObjectValid rejects (a dead creature: the sync clears its validity) is not returned:
+// the shipped loops end on the first invalid object, and one returned from the middle of the sorted
+// list ended a nested iteration early. The cursor then sat before the outer object, which the outer
+// Next found again without end, until k_ai_master hit the VM step budget (shape loops of
+// k_inc_gensupport GN_CheckFriendlyFireOnTarget and GN_FindGrenadeTarget).
 Cells nextInShape(ActionCall& call, bool first)
 {
     ScriptApi api = call.api();
@@ -1419,7 +1424,7 @@ Cells nextInShape(ActionCall& call, bool first)
     }
     for (; index < sorted.size() && sorted[index].x <= high; ++index) {
         const Sorted& row = sorted[index];
-        if (!row.entry.destroyed && (row.entry.type & mask) != 0 && insideShape(shape, size, centre, origin, row.at)) {
+        if (!row.entry.destroyed && api.world().valid(row.entry.id) && (row.entry.type & mask) != 0 && insideShape(shape, size, centre, origin, row.at)) {
             call.world.setCursor(kShapeCursor, static_cast<std::int64_t>(index));
             return ActionCall::retObject(row.entry.id);
         }
