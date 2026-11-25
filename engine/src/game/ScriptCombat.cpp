@@ -3151,10 +3151,12 @@ int CombatOps::gate()
         s.character_.maxHp = 124;
         s.playerMaxHp_ = 124;
         s.giveXp(1);
+        s.applyLevelUp();
         check(s.character_.level == 2 && s.character_.maxHp >= 124 && s.playerMaxHp_ >= 124,
               "multiclass_levels_held_and_max_hp_never_shrinks");
         s.character_.xp = 46000; // level 10: one level more than the nine held, credited to the first class
         s.giveXp(1);
+        s.applyLevelUp();
         check(s.character_.level == 3 && s.character_.secondClassLevel == 7 && s.character_.maxHp >= 124,
               "multiclass_gain_goes_to_first_class");
         s.character_ = saved;

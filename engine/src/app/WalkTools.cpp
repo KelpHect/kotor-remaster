@@ -658,6 +658,17 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         }
         return done(game, true, concat("worn=", worn, " of=", gear.size()));
     }
+    if (verb_ == "levelup") {
+        // The sheet's Level Up with Recommended on every step and Accept, or the Auto Level Up button (005af480:
+        // experience alone never gives the player the level). OK when the XP has earned a level and it was taken;
+        // `optional` passes with nothing waiting.
+        const bool waiting = game.levelUpPending();
+        const bool took = game.autoLevelUp();
+        const bool optional = !positional().empty() && positional()[0] == "optional";
+        logInfo(concat("WALK levelup step=", stepNo_, " waiting=", waiting ? 1 : 0, " level=", game.character().level,
+                       " hp=", game.playerHp(), "/", game.playerMaxHp()));
+        return done(game, took || optional || !waiting, concat("level=", game.character().level));
+    }
     if (verb_ == "heal") {
         const int used = healParty(game, static_cast<int>(option("below", 50.0)), 40);
         return done(game, true, concat("medpacs=", used));
@@ -1199,16 +1210,11 @@ int WalkDriver::pollFight(GameSession& game)
         return done(game, false, concat("reason=party-wiped hp=", game.controlledHp(), "/", game.controlledMaxHp(), " player_dead=",
                                         game.playerDead() ? 1 : 0, " godmode=", godmode_ ? 1 : 0));
     }
-    if (game.playerDead() || game.controlledHp() <= 0) {
-        // The leader went down: a real player would have lost this fight or had it carried by the companions. The retail
-        // temp-death recovery (004b6da0) would stand the party up again after the fight, which hides a lost fight, so
-        // the walk fails here instead of passing with the leader at 1 hit point.
-        const std::vector<std::string>& combatLog = game.combatLog();
-        for (std::size_t i = combatLog.size() > 14 ? combatLog.size() - 14 : 0; i < combatLog.size(); ++i) {
-            logInfo(concat("WALK combat-log ", combatLog[i]));
-        }
-        return done(game, false, concat("reason=leader-down hp=", game.controlledHp(), "/", game.controlledMaxHp(), " player_dead=",
-                                        game.playerDead() ? 1 : 0, " killed=", fightKilled_, " godmode=", godmode_ ? 1 : 0));
+    // A downed leader is not a loss in retail: 004b6da0 (the party-table loop) calls the all-dead handler 005edc40
+    // only when every party member is down, and otherwise stands the downed members up once the rest are out of
+    // combat; the player steers a member who still stands (passControlIfDown). Only a wiped party fails the step.
+    if (game.controlledHp() <= 0 && !game.playerDead()) {
+        return 0; // control is passing to a standing member this tick
     }
     const float range = static_cast<float>(option("range", 20.0));
     const kotor::Vec3 at = game.controlledPosition();
