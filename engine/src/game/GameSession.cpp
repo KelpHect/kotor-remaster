@@ -3936,6 +3936,20 @@ bool GameSession::performDefaultAction(std::size_t index)
         return true;
     }
     const kotor::Entity& entity = scene_.entities[index];
+    // Retail AIActionDialogObject (0057a470): a conversation starts at once when the 3D distance squared to the
+    // target is within the float at 00747450 (10.0 m, squared); only beyond it is a move issued (004ee440).
+    // No walkable-path test applies, so a creature behind a desk is talked to from the normal side.
+    if (entity.kind == kotor::EntityKind::Creature) {
+        const kotor::Vec3 at = controlledPosition();
+        const float dx = entity.position.x - at.x;
+        const float dy = entity.position.y - at.y;
+        const float dz = entity.position.z - at.z;
+        if (dx * dx + dy * dy + dz * dz <= 100.0f) {
+            return finishUse(index);
+        }
+        pendingUse_ = static_cast<std::uint32_t>(index);
+        return moveTo(entity.position, 9.0f);
+    }
     const float reach = entity.kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
     if (inReach(index, reach)) {
         return finishUse(index);
@@ -3973,6 +3987,18 @@ void GameSession::tickPendingUse()
     const std::size_t index = pendingUse_;
     if (index >= scene_.entities.size() || controlLocked() || controlledDead() || dialogueView_.active) {
         pendingUse_ = UINT32_MAX;
+        return;
+    }
+    if (scene_.entities[index].kind == kotor::EntityKind::Creature) {
+        const kotor::Vec3 at = controlledPosition();
+        const kotor::Vec3 to = scene_.entities[index].position;
+        const float dx = to.x - at.x, dy = to.y - at.y, dz = to.z - at.z;
+        if (dx * dx + dy * dy + dz * dz <= 100.0f) { // 0057a470 range test, see performDefaultAction
+            pendingUse_ = UINT32_MAX;
+            finishUse(index);
+        } else if (!movePending()) {
+            pendingUse_ = UINT32_MAX;
+        }
         return;
     }
     const float reach = scene_.entities[index].kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
