@@ -556,7 +556,8 @@ int NavMesh::nearest(Vec3 point, Vec3& out) const
     return best;
 }
 
-RayResult NavMesh::ray(Vec3 from, int fromTri, Vec3 to, const std::vector<char>& closed) const
+RayResult NavMesh::ray(Vec3 from, int fromTri, Vec3 to, const std::vector<char>& closed,
+                       std::vector<RoomSpan>* spans) const
 {
     RayResult result;
     result.end = from;
@@ -570,8 +571,24 @@ RayResult NavMesh::ray(Vec3 from, int fromTri, Vec3 to, const std::vector<char>&
     int current = fromTri;
     int previous = -1;
     float reached = 0.0f;
+    const auto cover = [&](int tri, float x, float y) {
+        const float z = height(tri, x, y);
+        if (spans->empty() || spans->back().room != tris_[tri].room) {
+            spans->push_back({tris_[tri].room, {x, y, z}, {x, y, z}, z, z});
+        }
+        RoomSpan& span = spans->back();
+        span.to = {x, y, z};
+        span.zMin = std::min(span.zMin, z);
+        span.zMax = std::max(span.zMax, z);
+    };
     for (int guard = 0; guard < 2048; ++guard) {
         const Tri& tri = tris_[current];
+        if (spans != nullptr) {
+            cover(current, from.x + dx * reached, from.y + dy * reached);
+            if (containsPoint(current, to.x, to.y)) {
+                cover(current, to.x, to.y);
+            }
+        }
         if (containsPoint(current, to.x, to.y)) {
             result.clear = true;
             result.end = {to.x, to.y, height(current, to.x, to.y)};
@@ -604,6 +621,9 @@ RayResult NavMesh::ray(Vec3 from, int fromTri, Vec3 to, const std::vector<char>&
         }
         const float t = std::clamp(exitT, reached, 1.0f);
         const Vec3 hit{from.x + dx * t, from.y + dy * t, 0.0f};
+        if (spans != nullptr) {
+            cover(current, hit.x, hit.y);
+        }
         // The neighbour across that edge. A line through a vertex leaves through
         // two edges at once, so every edge at this parameter is a candidate.
         int nextTri = -1;
@@ -941,166 +961,6 @@ void NavMesh::funnel(const std::vector<int>& corridor, const std::vector<int>& v
     }
 }
 
-// The plan runs over the triangles and knows nothing of a placeable's non-walk faces, which a step is stopped by
-// (stepAgainstWalls, retail 00506650): a leg through a prop left the walker standing against it for ever (tar_m02ad,
-// the Power Conductor). Each leg that touches a wall is replaced by the shorter way round the convex hull of that
-// placeable's walls, pushed out by the body radius.
-// NOT a retail rule. Retail plans with FUN_004c1a00, a depth-limited iterative search over its own walkmesh data (its
-// log lines: "Exceeded limits:Max search deapth", "Time limit", "Distance to goal"; it can return the closest result),
-// and how it keeps a planned route off a placeable's faces was not recovered. This detour only keeps the walker from
-// standing against a prop; replace it once the retail rule is known.
-void NavMesh::detourWalls(PathResult& path, float radius, const std::vector<char>& closed) const
-{
-    if (walls_.empty() || path.points.size() < 2) {
-        return;
-    }
-    const auto hits = [&](Vec3 a, Vec3 b, const DoorLine** first) {
-        float stop = 2.0f;
-        const DoorLine* hit = nullptr;
-        for (const DoorLine& wall : walls_) {
-            if (a.z < wall.zMin - 0.5f || a.z > wall.zMax + 0.1f) {
-                continue;
-            }
-            const float t = wallTouch(a, b, wall.a, wall.b, radius);
-            if (t <= 1.0f && t < stop) {
-                stop = t;
-                hit = &wall;
-            }
-        }
-        if (first != nullptr) {
-            *first = hit;
-        }
-        return hit != nullptr;
-    };
-    const auto walkable = [&](Vec3 a, Vec3 b) {
-        const int tri = locate(a);
-        if (tri < 0) {
-            return false;
-        }
-        return ray(a, tri, b, closed).clear && !hits(a, b, nullptr);
-    };
-    for (int pass = 0; pass < 12; ++pass) {
-        bool changed = false;
-        for (std::size_t leg = 0; leg + 1 < path.points.size() && !changed; ++leg) {
-            const Vec3 from = path.points[leg];
-            const Vec3 to = path.points[leg + 1];
-            const DoorLine* wall = nullptr;
-            if (!hits(from, to, &wall) || wall == nullptr) {
-                continue;
-            }
-            // Convex hull (monotone chain) of the blocking placeable's wall end points.
-            std::vector<Vec3> cloud;
-            for (const DoorLine& other : walls_) {
-                if (other.entity == wall->entity) {
-                    cloud.push_back(other.a);
-                    cloud.push_back(other.b);
-                }
-            }
-            std::sort(cloud.begin(), cloud.end(), [](const Vec3& l, const Vec3& r) {
-                return l.x < r.x || (l.x == r.x && l.y < r.y);
-            });
-            const auto cross = [](const Vec3& o, const Vec3& a, const Vec3& b) {
-                return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-            };
-            std::vector<Vec3> hull(cloud.size() * 2 + 2);
-            std::size_t k = 0;
-            for (std::size_t i = 0; i < cloud.size(); ++i) {
-                while (k >= 2 && cross(hull[k - 2], hull[k - 1], cloud[i]) <= 0.0f) {
-                    --k;
-                }
-                hull[k++] = cloud[i];
-            }
-            for (std::size_t i = cloud.size() - 1, lower = k + 1; i-- > 0;) {
-                while (k >= lower && cross(hull[k - 2], hull[k - 1], cloud[i]) <= 0.0f) {
-                    --k;
-                }
-                hull[k++] = cloud[i];
-            }
-            if (k < 4) {
-                break;
-            }
-            hull.resize(k - 1); // counter-clockwise, the first point not repeated
-            const std::size_t n = hull.size();
-            const float margin = radius * 1.15f + 0.05f;
-            std::vector<Vec3> ring;
-            for (std::size_t i = 0; i < n; ++i) {
-                const Vec3 prev = hull[(i + n - 1) % n];
-                const Vec3 here = hull[i];
-                const Vec3 next = hull[(i + 1) % n];
-                // Outward normals of the two edges (counter-clockwise: right of the direction).
-                const auto normal = [](Vec3 a, Vec3 b) {
-                    const float dx = b.x - a.x;
-                    const float dy = b.y - a.y;
-                    const float len = std::max(std::hypot(dx, dy), 1.0e-6f);
-                    return Vec3{dy / len, -dx / len, 0.0f};
-                };
-                const Vec3 n1 = normal(prev, here);
-                const Vec3 n2 = normal(here, next);
-                float bx = n1.x + n2.x;
-                float by = n1.y + n2.y;
-                const float bl = std::max(std::hypot(bx, by), 1.0e-6f);
-                bx /= bl;
-                by /= bl;
-                const float scale = margin / std::max(0.5f, bx * n1.x + by * n1.y);
-                Vec3 v{here.x + bx * scale, here.y + by * scale, from.z};
-                const int tri = locate(v);
-                if (tri >= 0) {
-                    v.z = height(tri, v.x, v.y);
-                }
-                ring.push_back(v);
-            }
-            float bestLength = std::numeric_limits<float>::max();
-            std::vector<Vec3> best;
-            for (std::size_t s = 0; s < n; ++s) {
-                if (!walkable(from, ring[s])) {
-                    continue;
-                }
-                for (const int dir : {1, -1}) {
-                    std::vector<Vec3> route{from};
-                    float length = 0.0f;
-                    std::size_t at = s;
-                    bool ok = false;
-                    for (std::size_t steps = 0; steps <= n; ++steps) {
-                        route.push_back(ring[at]);
-                        length += length2D(route[route.size() - 2], ring[at]);
-                        if (walkable(ring[at], to)) {
-                            length += length2D(ring[at], to);
-                            route.push_back(to);
-                            ok = true;
-                            break;
-                        }
-                        const std::size_t nextAt = dir > 0 ? (at + 1) % n : (at + n - 1) % n;
-                        if (!walkable(ring[at], ring[nextAt])) {
-                            break;
-                        }
-                        at = nextAt;
-                    }
-                    if (ok && length < bestLength) {
-                        bestLength = length;
-                        best = route;
-                    }
-                }
-            }
-            if (best.empty()) {
-                break; // no clean way round: leave the leg (the walker's own bump handling takes over)
-            }
-            std::vector<Vec3> merged(path.points.begin(), path.points.begin() + static_cast<std::ptrdiff_t>(leg));
-            merged.insert(merged.end(), best.begin(), best.end());
-            merged.insert(merged.end(), path.points.begin() + static_cast<std::ptrdiff_t>(leg) + 2, path.points.end());
-            path.points = std::move(merged);
-            changed = true;
-        }
-        if (!changed) {
-            break;
-        }
-    }
-    float length = 0.0f;
-    for (std::size_t i = 1; i < path.points.size(); ++i) {
-        length += length3D(path.points[i - 1], path.points[i]);
-    }
-    path.length = length;
-}
-
 PathResult NavMesh::findPath(Vec3 from, Vec3 to, float radius,
                              const std::vector<char>& closed) const
 {
@@ -1133,7 +993,6 @@ PathResult NavMesh::findPath(Vec3 from, Vec3 to, float radius,
     if (search(start, goal, from, target, radius, &closed, corridor, viaLink, &reached)) {
         result.status = adjusted ? PathStatus::Adjusted : PathStatus::Reached;
         funnel(corridor, viaLink, from, target, radius, result);
-        detourWalls(result, radius, closed);
         return result;
     }
     // Would it connect if the doors were open?
@@ -1568,6 +1427,128 @@ std::vector<nav::DoorLine> buildPlaceableWalls(const kotor::Scene& scene, kotor:
     return walls;
 }
 
+// What a route is planned against (00506650, 004bbe20): a placeable's <model>.pwk (00585350) and a door's walkmesh of
+// each open state, <model>0, 1 and 2.dwk (005890f0), non-walk faces only.
+std::vector<nav::SolidObject> buildSolids(const kotor::Scene& scene, kotor::Install& install,
+                                          const std::vector<nav::DoorLine>& doorLines)
+{
+    std::vector<nav::SolidObject> solids;
+    std::vector<char> surfaceWalk;
+    if (auto table = install.find("surfacemat", 2017); table.has_value()) {
+        const kotor::TwoDa surfaces = kotor::TwoDa::parse(std::move(*table), "surfacemat.2da");
+        const int walk = surfaces.columnIndex("walk");
+        for (std::size_t row = 0; row < surfaces.rowCount() && walk >= 0; ++row) {
+            surfaceWalk.push_back(surfaces.cell(row, static_cast<std::size_t>(walk)) == "1" ? 1 : 0);
+        }
+    }
+    const auto add = [&](std::size_t index, const std::string& name, std::uint16_t type, int door, char state) {
+        auto data = install.find(name, type);
+        if (!data.has_value()) {
+            return;
+        }
+        kotor::Wok wok;
+        try {
+            wok = kotor::parseWok(std::move(*data), name);
+        } catch (const kotor::FormatError&) {
+            return;
+        }
+        const kotor::Entity& entity = scene.entities[index];
+        const float c = std::cos(entity.bearing);
+        const float s = std::sin(entity.bearing);
+        const auto world = [&](const Vec3& v) {
+            return Vec3{entity.position.x + c * v.x - s * v.y, entity.position.y + s * v.x + c * v.y,
+                        entity.position.z + v.z};
+        };
+        nav::SolidObject solid;
+        solid.entity = index;
+        solid.door = door;
+        solid.doorState = state;
+        for (const kotor::WokFace& face : wok.faces) {
+            if (face.a >= wok.vertices.size() || face.b >= wok.vertices.size() || face.c >= wok.vertices.size()
+                || (face.surface < surfaceWalk.size() ? surfaceWalk[face.surface] != 0 : face.floor)) {
+                continue;
+            }
+            const nav::SolidFace made = nav::makeSolidFace(
+                {world(wok.vertices[face.a]), world(wok.vertices[face.b]), world(wok.vertices[face.c])});
+            if (solid.faces.empty()) {
+                solid.min = made.min;
+                solid.max = made.max;
+            }
+            solid.min = {std::min(solid.min.x, made.min.x), std::min(solid.min.y, made.min.y),
+                         std::min(solid.min.z, made.min.z)};
+            solid.max = {std::max(solid.max.x, made.max.x), std::max(solid.max.y, made.max.y),
+                         std::max(solid.max.z, made.max.z)};
+            solid.faces.push_back(made);
+        }
+        if (!solid.faces.empty()) {
+            solids.push_back(std::move(solid));
+        }
+    };
+    const auto modelOf = [](const kotor::Entity& entity) {
+        std::string model = entity.model;
+        for (char& ch : model) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        return model;
+    };
+    for (std::size_t i = 0; i < scene.entities.size(); ++i) {
+        const kotor::Entity& placeable = scene.entities[i];
+        if (placeable.kind == kotor::EntityKind::Placeable && !placeable.dead && !placeable.model.empty()) {
+            add(i, modelOf(placeable), 2053, -1, 0);
+        }
+    }
+    for (std::size_t d = 0; d < doorLines.size(); ++d) {
+        const std::string model = modelOf(scene.entities[doorLines[d].entity]);
+        for (char state = 0; state < 3 && !model.empty(); ++state) {
+            add(doorLines[d].entity, model + std::to_string(static_cast<int>(state)), 2052, static_cast<int>(d), state);
+        }
+    }
+    return solids;
+}
+
+// The module's PTH (resource 3003), as 00508400 reads it.
+std::vector<nav::Waypoint> readWaypoints(const kotor::Scene& scene, kotor::Install& install)
+{
+    std::vector<nav::Waypoint> waypoints;
+    auto data = install.find(scene.area, 3003);
+    if (!data.has_value()) {
+        return waypoints;
+    }
+    const kotor::Gff gff = kotor::Gff::parse(std::move(*data), scene.area + ".pth");
+    const auto number = [&](std::uint32_t row, const char* name) {
+        const kotor::GffField* field = gff.field(row, name);
+        return field != nullptr ? static_cast<float>(gff.number(*field)) : 0.0f;
+    };
+    const auto integer = [&](std::uint32_t row, const char* name) {
+        const kotor::GffField* field = gff.field(row, name);
+        return field != nullptr ? static_cast<int>(gff.integer(*field)) : 0;
+    };
+    std::vector<int> destinations;
+    if (const kotor::GffField* list = gff.field(gff.rootIndex(), "Path_Conections")) {
+        for (const std::uint32_t row : gff.list(*list)) {
+            destinations.push_back(integer(row, "Destination"));
+        }
+    }
+    if (const kotor::GffField* list = gff.field(gff.rootIndex(), "Path_Points")) {
+        for (const std::uint32_t row : gff.list(*list)) {
+            nav::Waypoint waypoint;
+            waypoint.point.x = number(row, "X");
+            waypoint.point.y = number(row, "Y");
+            const int count = integer(row, "Conections");
+            const int first = integer(row, "First_Conection");
+            for (int i = 0; i < count && first >= 0 && first + i < static_cast<int>(destinations.size()); ++i) {
+                waypoint.neighbours.push_back(destinations[static_cast<std::size_t>(first + i)]);
+            }
+            waypoints.push_back(std::move(waypoint));
+        }
+    }
+    const int size = static_cast<int>(waypoints.size());
+    for (nav::Waypoint& waypoint : waypoints) {
+        std::erase_if(waypoint.neighbours, [&](int other) { return other < 0 || other >= size; });
+    }
+    return waypoints;
+}
+
 // A door ordered open whose opening clip has not finished. Its open state is committed when the clip reports
 // done (client event handler 00683f00 -> CSWSDoor::MoveToNextOpenState 00589680 copies the target state at
 // +0x2cd to the live one at +0x2cc), so until then it blocks the way as a closed door does.
@@ -1658,9 +1639,12 @@ nav::NavMesh* GameSession::navMesh()
         if (!cached) {
             cached = std::make_shared<nav::NavMesh>(scene_, buildDoorLines(scene_, install_),
                                                      buildPlaceableWalls(scene_, install_));
+            cached->setPlanData(scene_, buildSolids(scene_, install_, cached->doors()),
+                                readWaypoints(scene_, install_));
         }
         nav_->mesh = cached;
         nav_->closed.assign(nav_->mesh->doors().size(), 0);
+        nav_->doorStates.assign(nav_->mesh->doors().size(), 0);
         ++nav_->doorVersion;
     }
     const std::vector<nav::DoorLine>& doors = nav_->mesh->doors();
@@ -1669,6 +1653,8 @@ nav::NavMesh* GameSession::navMesh()
         const bool opening = doorStillOpening(scene_, index);
         const bool closed = index < scene_.entities.size() && (!scene_.entities[index].open || opening)
             && !scene_.entities[index].dead;
+        const bool gone = index >= scene_.entities.size() || scene_.entities[index].dead;
+        nav_->doorStates[d] = gone ? 3 : closed ? 0 : scene_.entities[index].openState == 2 ? 2 : 1;
         if ((nav_->closed[d] != 0) != closed) {
             if (index < scene_.entities.size() && scene_.entities[index].open) {
                 // The open state commits when the opening clip is done: the times a walker waits on.
@@ -2053,6 +2039,45 @@ float GameSession::creatureRadius(std::uint32_t object)
     return found != nav_->personalSpace.end() ? found->second : kDefaultPersonalSpace;
 }
 
+// Retail skips the walker itself, the creature it walks to (path data +0x30), what is dead and any creature whose space
+// overlaps that target (004bba40). A creature standing on the goal is left out here, and one the walker already
+// overlaps: retail moves such a walker to a safe spot first (004be860), this engine lets it walk out. The friend rule
+// 004f62a0 is off in the shipped game (007a1b34 is 1 and nothing writes it).
+nav::RouteTest GameSession::routeTest(const nav::NavMesh& mesh, std::uint32_t object, kotor::Vec3 goal)
+{
+    const float radius = creatureRadius(object);
+    const std::size_t index = object == scriptWorld_.pc ? playerEntity_ : ScriptApi{*this}.entityFor(object);
+    float height = 1.8f;
+    if (index < scene_.entities.size()) {
+        if (const auto found = nav_->bodyHeight.find(scene_.entities[index].appearance); found != nav_->bodyHeight.end()) {
+            height = found->second;
+        }
+    }
+    const auto spaceOf = [&](const std::map<std::uint32_t, float>& table, std::size_t of) {
+        const auto found = of < scene_.entities.size() ? table.find(scene_.entities[of].appearance) : table.end();
+        return found != table.end() ? found->second : of == playerEntity_ ? kPlayerPersonalSpace : kDefaultPersonalSpace;
+    };
+    nav::RouteTest test{mesh, radius, height, nav_->closed, nav_->doorStates, spaceOf(nav_->creatureSpace, index), {}};
+    const Vec3 from = ScriptApi{*this}.position(object);
+    const auto add = [&](std::size_t of, Vec3 position) {
+        const nav::RouteBody body{position, spaceOf(nav_->creatureSpace, of), spaceOf(nav_->personalSpace, of)};
+        const float reach = test.space + 0.01f + body.space;
+        if (length2D(position, from) >= reach && length2D(position, goal) >= reach) {
+            test.bodies.push_back(body);
+        }
+    };
+    if (object != scriptWorld_.pc) {
+        add(playerEntity_, position_);
+    }
+    for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
+        const kotor::Entity& other = scene_.entities[i];
+        if (other.kind == kotor::EntityKind::Creature && !other.dead && i != index && i != playerEntity_) {
+            add(i, other.position);
+        }
+    }
+    return test;
+}
+
 // Retail 004ee440, per target kind. It also aims at a door or placeable's nearest
 // use point; here the position is the object's own and the path ends where it can.
 float GameSession::creatureApproachRange(std::uint32_t self, std::uint32_t target, float range)
@@ -2174,6 +2199,10 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
                            " re-plans after a door change at ", elapsed_));
         }
         route.path = mesh->findPath(from, target, radius, nav_->closed);
+        // 0051f4f0: a creature with an attack target (+0x50c) that has less than 5 m to go plans on the local grid.
+        const bool fights = scriptWorld_.get(object) != nullptr
+            && api.actor(object).combat.attackTarget != script::kObjectInvalid;
+        mesh->planRoute(route.path, routeTest(*mesh, object, target), fights && std::hypot(from.x - target.x, from.y - target.y, from.z - target.z) < 5.0f);
         route.next = 1;
         route.target = target;
         route.doorVersion = nav_->doorVersion;
@@ -3000,6 +3029,33 @@ int runPathfindingFamilyTest(GameSession& game)
                           tag.c_str(), buildMs, total / kRuns, worst, kRuns, longest.length);
             info(line);
             check(worst < 1667.0, tag + ".long_query_under_tenth_of_frame");
+            // The retail plan between every pair of waypoints, the long ones among them.
+            const std::vector<char> openDoors(closed.size(), 1);
+            const nav::RouteTest planTest{*mesh, 0.35f, 1.8f, allOpen, openDoors};
+            double planWorst = 0.0;
+            double planTotal = 0.0;
+            int plans = 0;
+            std::array<int, 4> kinds{};
+            for (std::size_t a = 0; a < pth.size(); a += 3) {
+                for (std::size_t b = 0; b < pth.size(); b += 5) {
+                    nav::PathResult route = mesh->findPath(pth[a].point, pth[b].point, 0.35f, allOpen);
+                    if (a == b || route.status != nav::PathStatus::Reached) {
+                        continue;
+                    }
+                    const auto t0 = Clock::now();
+                    const nav::RouteKind kind = mesh->planRoute(route, planTest, false);
+                    const double us = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+                    planWorst = std::max(planWorst, us);
+                    planTotal += us;
+                    ++plans;
+                    ++kinds[static_cast<std::size_t>(kind)];
+                }
+            }
+            std::snprintf(line, sizeof line, "%s plans=%d avg %.1f us, max %.1f us, kept %d straight %d grid %d waypoints %d",
+                          tag.c_str(), plans, plans > 0 ? planTotal / plans : 0.0, planWorst, kinds[0], kinds[1], kinds[2], kinds[3]);
+            info(line);
+            check(plans > 0 && planTotal / plans < 1667.0, tag + ".plan_under_tenth_of_frame");
+            check(kinds[0] * 20 <= plans, tag + ".waypoint_routes_are_planned");
         }
 
         // ---- walk it, all doors open ---------------------------------------------
@@ -3456,6 +3512,78 @@ int runPathfindingFamilyTest(GameSession& game)
             check(followed.jumps == 0, tag + ".companion_no_teleport(" + std::to_string(followed.jumps) + ")");
             check(followed.offFloor == 0, tag + ".companion_on_floor(" + std::to_string(followed.offFloor) + ")");
         }
+    }
+
+    // ---- the route goes round a placeable -------------------------------------------
+    {
+        const std::string tag = "tar_m02ad";
+        check(game.loadModule(tag, nullptr, ""), tag + ".load");
+        for (kotor::Entity& entity : game.scene_.entities) {
+            if (entity.kind == kotor::EntityKind::Door) {
+                entity.open = true;
+            } else if (entity.kind == kotor::EntityKind::Creature) {
+                entity.dead = true; // A bump detours on its own (005d0840); this is about the placeable.
+            }
+        }
+        nav::NavMesh* mesh = game.navMesh();
+        const std::uint32_t pc = game.scriptWorld_.pc;
+        const nav::RouteTest test = game.routeTest(*mesh, pc, game.position_);
+        const float limit = game.creatureMoveRate(pc, true);
+        int conductors = 0;
+        int pairs = 0;
+        int clearPlans = 0;
+        int arrived = 0;
+        int planned = 0;
+        float slowest = 0.0f;
+        for (const nav::SolidObject& solid : mesh->solids()) {
+            if (solid.door >= 0 || game.scene_.entities[solid.entity].name.find("Power Conductor") == std::string::npos) {
+                continue;
+            }
+            ++conductors;
+            const Vec3 centre = game.scene_.entities[solid.entity].position;
+            info(tag + " conductor box " + std::to_string(solid.min.x) + "," + std::to_string(solid.min.y) + " to "
+                 + std::to_string(solid.max.x) + "," + std::to_string(solid.max.y));
+            for (int pair = 0; pair < 256; ++pair) {
+                const float first = static_cast<float>(pair / 16) * 0.3926991f;
+                const float second = static_cast<float>(pair % 16) * 0.3926991f;
+                const Vec3 middle{(solid.min.x + solid.max.x) * 0.5f, (solid.min.y + solid.max.y) * 0.5f, centre.z};
+                const float ring = 0.5f * length2D(solid.min, solid.max) + 1.0f;
+                const Vec3 from{middle.x + std::cos(first) * ring, middle.y + std::sin(first) * ring, centre.z};
+                const Vec3 to{middle.x + std::cos(second) * ring, middle.y + std::sin(second) * ring, centre.z};
+                if (mesh->locate(from) < 0 || mesh->locate(to) < 0 || !test.stands(from) || !test.stands(to)
+                    || test.objects(from, to) != nav::LineHit::Placeable) {
+                    continue;
+                }
+                nav::PathResult path = mesh->findPath(from, to, test.radius, test.closed);
+                if (path.status != nav::PathStatus::Reached || path.length > 15.0f) {
+                    continue;
+                }
+                ++pairs;
+                const auto begin = Clock::now();
+                const nav::RouteKind kind = mesh->planRoute(path, test, false);
+                slowest = std::max(slowest, std::chrono::duration<float, std::micro>(Clock::now() - begin).count());
+                planned += kind != nav::RouteKind::Kept ? 1 : 0;
+                bool clear = true;
+                for (std::size_t i = 1; i < path.points.size(); ++i) {
+                    clear = clear && test.objects(path.points[i - 1], path.points[i]) == nav::LineHit::Clear;
+                }
+                clearPlans += clear ? 1 : 0;
+                game.position_ = from;
+                walkPc(to, 0.0f, true, path.length / limit * 1.25f + 2.0f);
+                const bool there = length2D(game.position(), to) < 0.5f;
+                arrived += there ? 1 : 0;
+                info(tag + " conductor " + std::to_string(solid.entity) + " pair " + std::to_string(pair) + " kind="
+                     + std::to_string(static_cast<int>(kind)) + " points=" + std::to_string(path.points.size()) + " length="
+                     + std::to_string(path.length) + " clear=" + std::to_string(clear ? 1 : 0) + " arrived="
+                     + std::to_string(there ? 1 : 0));
+            }
+        }
+        info(tag + " power conductors " + std::to_string(conductors) + ", routes past one " + std::to_string(pairs)
+             + ", slowest plan " + std::to_string(slowest) + " us");
+        check(conductors > 0 && pairs > 0, tag + ".placeable_avoidance_not_vacuous");
+        check(planned == pairs, tag + ".placeable_avoidance_planned");
+        check(clearPlans == pairs, tag + ".route_keeps_off_the_placeable");
+        check(arrived == pairs, tag + ".walks_round_the_placeable");
     }
     game.quietWorldForTest_ = false;
     std::printf("pathfinding gate: %s\n", ok ? "PASS" : "FAIL");
