@@ -1173,8 +1173,13 @@ int WalkDriver::pollFight(GameSession& game)
         }
     }
     if (sim_ - stepStart_ > timeout_) {
+        const std::vector<std::string>& combatLog = game.combatLog();
+        for (std::size_t i = combatLog.size() > 14 ? combatLog.size() - 14 : 0; i < combatLog.size(); ++i) {
+            logInfo(concat("WALK combat-log ", combatLog[i]));
+        }
         return done(game, false, concat("reason=timeout hostiles=", count, " [", alive, "] killed=", fightKilled_, " player_hp=",
-                                        game.controlledHp(), "/", game.controlledMaxHp()));
+                                        game.controlledHp(), "/", game.controlledMaxHp(), " block=", blockReason(game),
+                                        " queue=", game.controlledQueueSize()));
     }
     const std::string block = blockReason(game);
     if (option("heal", 0.0) > 0.0 && block.empty() && sim_ - lastHeal_ >= 1.5) {
