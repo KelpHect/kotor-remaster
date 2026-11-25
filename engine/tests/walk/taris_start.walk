@@ -4,7 +4,7 @@
 # (the retail "BEGIN" save of the user's set; no new-game route reaches here without opening_full.walk).
 # Blockers on the way, none a route trick: the cantina door of tar_m02ab is crossed by walking through the open linked
 # door (goto ... through, retail 005890d0 linked doors); in tar_m02ad the planner used to end short near the Power Conductor
-# placeable (a planned leg ran into the prop's walls); NavMesh::detourWalls now routes round it.
+# placeable (a planned leg ran into the prop's walls); the route planner (RoutePlanner.cpp) goes round it.
 autodialogue first
 idle 12
 goto tar02_aptdoor stop=1.5 timeout=60

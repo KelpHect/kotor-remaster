@@ -141,6 +141,7 @@ const char* combatModeName(CombatMode mode);
 // on the engine's own NCS VM and mutate the same world the renderer uses.
 namespace nav {
 class NavMesh;
+struct RouteTest;
 struct Runtime;
 } // namespace nav
 namespace quest {
@@ -1172,6 +1173,8 @@ private:
     // The velocity the drive controller holds for `object` after a blocked step: what the walkmesh left of the move.
     void driveSetVelocity(std::uint32_t object, float vx, float vy);
     float creatureRadius(std::uint32_t object);
+    // The line test a creature's route is planned with.
+    nav::RouteTest routeTest(const nav::NavMesh& mesh, std::uint32_t object, kotor::Vec3 goal);
     float creatureApproachRange(std::uint32_t self, std::uint32_t target, float range);
     kotor::Vec3 slidePlayer(kotor::Vec3 from, kotor::Vec3 to, bool& moved, float radius = -1.0f);
     kotor::Vec3 formationSlot(kotor::Vec3 anchor, float anchorYaw, int slot, float baseDistance);
