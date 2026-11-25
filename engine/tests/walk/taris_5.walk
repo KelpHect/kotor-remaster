@@ -1,0 +1,23 @@
+# Taris 5: Undercity Mission (tar_m04aa) through the Zaalbar cell and the forcefield to the rancor level (tar_m05ab).
+# Start state: the retail save K1_TarisSaves_1of2/000095 (tar_m04aa, Mission joined). The cell fight is cleared before the
+# cell talker is used; Zaalbar is chosen on the party screen; the PC drinks medpacs (heal: the item use path) before the
+# forcefield control, whose use opens the forcefield door; the walk passes through the door into tar_m05ab.
+autodialogue first
+goto 239.4,260.1 through timeout=200
+module tar_m05aa timeout=60
+idle 2
+goto 244,188 timeout=300
+fight timeout=200
+idle 3
+use tar05_celltalker timeout=100
+dialogue first timeout=200
+idle 3
+partyselect Zaalbar Mission
+expect party Zaalbar
+heal
+goto 276,134 timeout=400
+use tar05_ffcontrol timeout=100
+dialogue first timeout=100
+idle 5
+goto 286,128.5 through timeout=100
+module tar_m05ab timeout=60
