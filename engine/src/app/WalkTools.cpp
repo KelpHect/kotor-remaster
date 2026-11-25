@@ -642,6 +642,14 @@ int WalkDriver::poll(GameSession& game)
             for (const InventoryItem& item : game.loot()) {
                 listed += concat(listed.empty() ? "" : ",", item.resref, "x", item.stack);
             }
+            // `loot <resref>`: the container has to hold that item (the step fails otherwise).
+            for (const std::string& wanted : positional()) {
+                if (listed.find(wanted) == std::string::npos) {
+                    game.closeLoot();
+                    game.setUiPanel(UiPanel::None);
+                    return done(game, false, concat("reason=missing-item want=", wanted, " items=", items, " [", listed, "]"));
+                }
+            }
             game.takeAllLoot(); // the container screen's Take All, then its Close
             game.closeLoot();
             game.setUiPanel(UiPanel::None);
