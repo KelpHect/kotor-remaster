@@ -307,6 +307,10 @@ struct OriginalSave {
 
 // Parse a save folder. Throws FormatError with a precise reason when the
 // container/GFF layout is invalid. Never writes to the source folder.
+// The saved state of one module kept in the outer SAVEGAME.sav beside the current one (retail keeps every visited
+// module there): its GIT bytes, the per-object states and the area's script locals. Other fields stay empty.
+OriginalSave readSavedModuleState(const SavedResource& module);
+
 OriginalSave readOriginalSave(const std::filesystem::path& folder,
                               const std::filesystem::path& rsvRoot = {});
 
