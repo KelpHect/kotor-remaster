@@ -141,6 +141,7 @@ const char* combatModeName(CombatMode mode);
 // on the engine's own NCS VM and mutate the same world the renderer uses.
 namespace nav {
 class NavMesh;
+struct RouteTest;
 struct Runtime;
 } // namespace nav
 namespace quest {
@@ -203,6 +204,8 @@ public:
     // A frame the world does not tick (pause, a screen over the world): retail's server loop
     // (004babb0) still runs TempDeathUpdate (004b6da0) on the real clock.
     void tickWhilePaused(float realDt);
+    // A screen over the world is asked for by the game's own state (GameScreens::wanted), whether or not one is drawn.
+    bool screenHoldsWorld() const;
     void runPendingModule();
     SceneCamera camera() const;
     SceneCamera cinematicCamera(std::int32_t cameraId) const;
@@ -506,6 +509,8 @@ public:
     // ChangeToStandardFaction / ChangeFaction: sets the faction, refreshes hostility.
     bool setObjectFaction(std::uint32_t object, int faction);
     bool controlLocked() const;
+    // The steered creature still has a script's actions queued (a cutscene walking it): a click would replace them.
+    bool controlledRunsScriptActions() const;
     void releaseControl();  // clears NoClicksFor and restrict mode, ends the fade
     const FadeState& fade() const { return sim_->fade; }
     const GalaxyMapState& galaxyMap() const { return sim_->galaxy; }
@@ -1023,6 +1028,9 @@ public:
     bool pathExists(kotor::Vec3 from, kotor::Vec3 to, std::size_t* blockingDoor = nullptr);
     bool movePending() const;
     MoveOutcome moveOutcome() const { return moveOutcome_; }
+    // The click walk was ended by the walk step (bumps, a creature in the way) rather than found unreachable: the
+    // player clicks again.
+    bool moveAborted() const { return moveAborted_; }
     std::size_t moveBlockingDoor() const { return moveBlockingDoor_; }
     // Opens a door as a player's click does. False when it is locked.
     bool openDoorAsPlayer(std::size_t entityIndex);
@@ -1165,6 +1173,8 @@ private:
     // The velocity the drive controller holds for `object` after a blocked step: what the walkmesh left of the move.
     void driveSetVelocity(std::uint32_t object, float vx, float vy);
     float creatureRadius(std::uint32_t object);
+    // The line test a creature's route is planned with.
+    nav::RouteTest routeTest(const nav::NavMesh& mesh, std::uint32_t object, kotor::Vec3 goal);
     float creatureApproachRange(std::uint32_t self, std::uint32_t target, float range);
     kotor::Vec3 slidePlayer(kotor::Vec3 from, kotor::Vec3 to, bool& moved, float radius = -1.0f);
     kotor::Vec3 formationSlot(kotor::Vec3 anchor, float anchorYaw, int slot, float baseDistance);
@@ -1371,6 +1381,8 @@ private:
     float footstepTimer_ = 0.0f;
     std::int32_t forceJumpBonus_ = 0;
     std::vector<bool> triggerInside_;
+    std::map<std::uint32_t, std::vector<bool>> followerInside_; // per party member that is not steered
+
     bool saveModuleStartPending_ = false;
     // After a game is loaded the followers keep their saved places until the leader moves (retail traces of 11 saves
     // show no follower move in two seconds of game time with an idle leader; PositionParty 00565b00 resets the
@@ -1458,6 +1470,7 @@ private:
     std::unique_ptr<WorldSim> sim_;
     std::unique_ptr<nav::Runtime> nav_;
     MoveOutcome moveOutcome_ = MoveOutcome::None;
+    bool moveAborted_ = false;
     std::size_t moveBlockingDoor_ = static_cast<std::size_t>(-1);
     bool quietWorldForTest_ = false; // The navigation gate: no triggers, scripts or combat.
     // Retail's load-complete fade (00602eb0 at 006031be) and its deferral (client +0xb98): see
