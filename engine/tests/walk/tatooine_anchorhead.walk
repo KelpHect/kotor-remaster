@@ -24,8 +24,12 @@ module tat_m17aa timeout=60
 goto 125,108,3.75 stop=0.5 timeout=30
 goto 124,100,3.75 stop=0.5 timeout=30
 goto 123,86,3.75 stop=0.5 timeout=40
-goto 150,80,3.75 stop=1 timeout=120
-fight range=25 timeout=400
+goto 147,76.7,3.75 stop=1 timeout=120
+idle 4
+fight range=30 kills=3 timeout=400
+expect dead tat17_darkjedi01
+expect dead tat17_darkjedi02
+expect dead tat17_darkjedi03
 goto tat17_11guard_01 stop=2.5 timeout=300
 talk tat17_11guard_01 timeout=60
 module tat_m18aa timeout=60

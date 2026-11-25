@@ -926,9 +926,56 @@ struct CombatOps {
         s.logEvent("auto target " + nameOf(next));
     }
 
+    // Once a second while any party member is in combat: queue, flags and effects of each member, to find why a
+    // companion does not act. Diagnostic only.
+    void traceParty(float dt)
+    {
+        ScriptApi a = api();
+        traceClock_ += dt;
+        if (traceClock_ < 1.0f) {
+            return;
+        }
+        traceClock_ = 0.0f;
+        bool fighting = false;
+        for (const auto& [object, actor] : a.sim().actors) {
+            fighting = fighting || ((actor.combat.inCombat || actor.combat.roundActive) && inParty(object));
+        }
+        if (!fighting) {
+            return;
+        }
+        for (const auto& [object, actor] : a.sim().actors) {
+            if (!inParty(object)) {
+                continue;
+            }
+            std::string queue;
+            for (const ActorAction& action : actor.queue) {
+                queue += std::to_string(static_cast<int>(action.kind)) + (action.userIssued ? "u" : "s") + ":"
+                    + std::to_string(action.object) + ",";
+            }
+            std::string fx;
+            for (const AppliedEffect& held : actor.effects) {
+                fx += std::to_string(held.type) + (isDisablingEffect(held.type) ? "!" : "") + ",";
+            }
+            std::string seen;
+            for (const auto& [other, bits] : actor.perceived) {
+                if (bits != 0 && a.isAlive(other) && reputation(object, other) <= 10) {
+                    seen += nameOf(other) + ",";
+                }
+            }
+            logInfo(concat("PARTYAI ", nameOf(object), " alive=", a.isAlive(object) ? 1 : 0, " cmd=", actor.commandable ? 1 : 0,
+                           " style=", a.sim().partyAiStyle, " npcStyle=", actor.combat.npcAiStyle,
+                           " inCombat=", actor.combat.inCombat ? 1 : 0, " round=", actor.combat.roundActive ? 1 : 0,
+                           " atkTarget=", actor.combat.attackTarget, " roundTarget=", actor.combat.roundTarget,
+                           " attackedBy=", actor.combat.attackedBy, " lastHostile=", actor.combat.lastHostileTarget,
+                           " pending=", actor.combat.pendingAction, " queue=", queue, " fx=", fx, " sees=", seen));
+        }
+    }
+    float traceClock_ = 0.0f;
+
     void tick(float dt)
     {
         ScriptApi a = api();
+        traceParty(dt);
         std::vector<std::uint32_t> fighters;
         for (const auto& [object, actor] : a.sim().actors) {
             if (actor.combat.inCombat || actor.combat.roundActive) {
