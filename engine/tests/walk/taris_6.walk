@@ -1,0 +1,16 @@
+# Taris 6: rancor level (tar_m05ab) from the arrival to the elevator into the Vulkar base (tar_m10aa).
+# Start state: the retail save K1_TarisSaves_1of2/000112 (tar_m05ab, Mission and Zaalbar in the party). Each hostile
+# group is fought where the party meets it (the fight step waits for the party to win), the rancor included.
+autodialogue first
+idle 3
+goto 82,368 timeout=100
+fight timeout=200
+goto 215.4,334.3 timeout=400
+goto 227,306 timeout=300
+fight timeout=300
+goto 285.4,310.6 timeout=300
+fight timeout=300
+idle 5
+use tar05_elevator timeout=100
+module tar_m10aa timeout=60
+idle 2
