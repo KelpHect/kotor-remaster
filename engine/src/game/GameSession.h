@@ -934,6 +934,9 @@ public:
     // Apply a fully-built character sheet (character generation/level-up) to
     // the live session and refresh the script world and rendered avatar.
     void applyCharacter(const CharacterSheet& sheet);
+    // The player's maximum hit points from the per-level hit dice (004ed310); `refill` sets the current value to it
+    // (a level-up, 005aabf0), otherwise the current value rises by what the maximum gained.
+    void recomputePlayerMaxHp(bool refill);
     void setPlayerAppearance(std::uint32_t appearance, const std::string& name = {});
     std::uint32_t playerAppearance() const { return playerAppearance_; }
     // The map's pins (retail 00692c70): waypoints with a note that is enabled, by entity index, in

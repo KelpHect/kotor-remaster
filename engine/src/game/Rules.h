@@ -40,6 +40,9 @@ struct CharacterSheet {
     std::int32_t xp = 0;
     std::int32_t hp = 1;
     std::int32_t maxHp = 1;
+    // Hit die of each level taken (retail LvlStat +0x2b); maxHp is their sum with the Constitution and Toughness
+    // bonus per level (004ed310). Empty: maxHp stands as set.
+    std::vector<std::int32_t> hitDice;
     std::int32_t fp = 0;
     std::int32_t maxFp = 0;
     std::int32_t gold = 0;
@@ -195,6 +198,10 @@ public:
     std::int32_t featDamageBonus(const CharacterSheet& sheet) const;
     std::int32_t twoWeaponPenalty(const CharacterSheet& sheet) const;
     std::int32_t toughnessBonus(const CharacterSheet& sheet) const;
+    std::int32_t toughnessPerLevel(const CharacterSheet& sheet) const;
+    // 004ed310 player branch: sum over the level entries of max(1, die + CON modifier + Toughness per level).
+    std::int32_t maxHitPointsFromDice(const CharacterSheet& sheet) const;
+    std::int32_t classHitDieOf(std::int32_t classId) const { return classHitDie(classId); }
     std::int32_t damageReduction(const CharacterSheet& sheet) const;
     std::int32_t sneakAttackDice(const CharacterSheet& sheet) const;
     std::int32_t skillBonus(const CharacterSheet& sheet, const std::string& skill) const;

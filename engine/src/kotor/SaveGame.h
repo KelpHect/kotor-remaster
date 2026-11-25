@@ -236,6 +236,9 @@ struct OriginalSave {
     std::int32_t xp = 0;
     std::int32_t hp = 1;
     std::int32_t maxHp = 1;
+    // LvlStatHitDie of each LvlStatList entry (retail LvlStat +0x2b). The player's maximum is the sum of these
+    // (005afce0 never reads MaxHitPoints); empty when the player struct has none.
+    std::vector<std::int32_t> hitDice;
     std::int32_t level = 1;
     std::int32_t classId = 0;
     std::int32_t alignment = 50;
