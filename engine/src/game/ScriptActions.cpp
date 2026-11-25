@@ -251,6 +251,7 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
     case ActorActionKind::PauseConversation:
         pop();
         api.setDialoguePaused(true);
+        api.sim().dialoguePauseOwner = self;
         return true;
     case ActorActionKind::ResumeConversation:
         pop();
@@ -834,8 +835,20 @@ void tickActors(ScriptApi api, float dt)
     for (const std::uint32_t id : busy) {
         tickOneActor(api, id, dt);
     }
-    for (const std::uint32_t id : busy) {
-        anyPending = anyPending || !api.actor(id).queue.empty();
+    // Retail's two commands are 0052d330 (ActionPauseConversation: for the owner creature it sets a flag, creature +0x50 = 1
+    // and +0xa00 |= 4, or queues an action when the owner is a PC/party creature) and 0052d520 (ActionResumeConversation:
+    // posts a 0x20 action to the owner's dialog). So the pause is per owner. When retail drops a pause that nothing resumes
+    // was NOT recovered; the release below is an engine rule, kept as narrow as the shipped cutscenes need.
+    // The pause belongs to the queue that ran it: the cutscenes that pause without a resume (tar_m03aa's gang fight,
+    // k_ptar_gangcs1b: the fighters it sets on each other stay in combat for ever) go on when that queue is done.
+    const auto owner = api.sim().actors.find(api.sim().dialoguePauseOwner);
+    const bool ownerKnown = api.sim().dialoguePaused && owner != api.sim().actors.end();
+    if (ownerKnown) {
+        anyPending = anyPending || !owner->second.queue.empty();
+    } else {
+        for (const std::uint32_t id : busy) {
+            anyPending = anyPending || !api.actor(id).queue.empty();
+        }
     }
     // A pause nothing will ever resume would freeze the conversation, so release
     // it once the world has nothing left in flight.

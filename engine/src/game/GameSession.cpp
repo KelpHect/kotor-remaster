@@ -524,17 +524,11 @@ std::uint32_t GameSession::effectsTopologyRevision() const
 
 void GameSession::updateAnimations(float dt)
 {
-    if (!animationEnabled_) {
-        // No pose is built, but a door's opening clip still runs on the logical clock: its done event commits the
-        // open state (retail 00683f00 -> 00589680), which the walkers wait for, so a headless run follows the
-        // same timeline as a drawn one.
-        for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
-            if (mesh.model && !mesh.fx && !mesh.animationLoop && mesh.animation.rfind("opening", 0) == 0) {
-                mesh.animationTime = std::min(mesh.animationTime + dt, mesh.model->animationDuration(mesh.animation));
-            }
-        }
-        return;
-    }
+    // The clip clock (which clip, its time, its blend, its MDL events, the stance controller that picks walk, run and
+    // attack clips) is game state and runs the same for every backend and camera: a null run and a drawn run of one
+    // walk must play the same game. Only building the pose (refreshEntityMesh) is a drawing job, done when animation
+    // is on (a GPU backend) and only for a room the camera can see, or for a mesh the camera's hit check tests.
+    const bool pose = animationEnabled_;
     updateCreatureStances(dt);
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
         if (!mesh.model) {
@@ -542,8 +536,10 @@ void GameSession::updateAnimations(float dt)
         }
         if (mesh.fx) {
             mesh.animationTime = std::fmod(mesh.animationTime + dt, 10.0f);
-            kotor::refreshEntityMesh(mesh);
-            ++animationRevision_;
+            if (pose) {
+                kotor::refreshEntityMesh(mesh);
+                ++animationRevision_;
+            }
             continue;
         }
         if (effects_ && !mesh.attachModel && mesh.entity < scene_.entities.size()) {
@@ -566,11 +562,6 @@ void GameSession::updateAnimations(float dt)
             } else {
                 mesh.animationTime = std::min(mesh.animationTime, duration);
             }
-        }
-        // A room the camera cannot see needs no new pose this frame.
-        if (mesh.room >= 0 && static_cast<std::size_t>(mesh.room) < scene_.visibleRooms.size()
-            && scene_.visibleRooms[static_cast<std::size_t>(mesh.room)] == 0u) {
-            continue;
         }
         if (mesh.clipPlaced && mesh.entity < scene_.entities.size()) {
             scene_.entities[mesh.entity].lightOffset = mesh.center;
@@ -607,11 +598,21 @@ void GameSession::updateAnimations(float dt)
                 mesh.previousAnimation.clear();
             }
         }
+        // A room the camera cannot see needs no new pose this frame.
+        const bool culled = mesh.room >= 0 && static_cast<std::size_t>(mesh.room) < scene_.visibleRooms.size()
+            && scene_.visibleRooms[static_cast<std::size_t>(mesh.room)] == 0u;
+        // The chase camera's hit check (0063b050) tests doors and such at their current pose: those are game state too.
+        if (!kotor::sceneHitTested(mesh) && (!pose || culled)) {
+            continue;
+        }
         kotor::refreshEntityMesh(mesh);
         if (mesh.scriptLoop) {
             kotor::poseRoomScriptLights(scene_, mesh);
         }
         ++animationRevision_;
+    }
+    if (!pose) {
+        return;
     }
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
         if (!mesh.attachModel) {
@@ -899,6 +900,7 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     ++dialogueGeneration_;
     combatTarget_ = UINT32_MAX;
     selectedEntity_ = UINT32_MAX;
+    followerInside_.clear();
     triggerInside_.assign(scene_.triggers.size(), false);
     if (playerHp_ <= 0) {
         playerHp_ = playerMaxHp_;
@@ -2807,6 +2809,13 @@ void GameSession::bakeMiniGame()
     if (sim_->miniGame && sim_->miniGame->bake(scene_) != 0) {
         ++animationRevision_;
     }
+}
+
+bool GameSession::screenHoldsWorld() const
+{
+    return gameOverMessage() || statusSummaryOpen() || pendingTutorialWindow() >= 0 || pazaakActive() || upgradeScreenOpen()
+        || partySelection().active || galaxyMapOpen()
+        || (activePanel() != UiPanel::None && (activePanel() != UiPanel::Merchant || activeMerchant() >= 0));
 }
 
 void GameSession::tickWhilePaused(float realDt)
@@ -6010,13 +6019,23 @@ void GameSession::updateDoorWalkThrough()
         const float along = dx * nx + dy * ny;
         const float lateral = std::fabs(dx * ny - dy * nx);
         int& side = doorApproachSide_[i];
-        if (lateral > 2.0f || std::fabs(along) > 6.0f) {
+        // The side the PC came from is remembered while it stays within 8 m of the door (it may wander along the wall
+        // while the door opens); the crossing counts within 2.0 m of the axis.
+        if (lateral > 8.0f || std::fabs(along) > 8.0f) {
             side = 0;
+            continue;
+        }
+        if (side == 0 && std::fabs(along) > 0.3f && lateral > 2.0f) {
+            side = along > 0.0f ? 1 : -1;
+        }
+        if (lateral > 2.0f || std::fabs(along) > 6.0f) {
             continue;
         }
         if (!door.open || side == 0) {
             // The side the PC first stood on when it came into the door's zone; a door a script opened before the PC
             // arrived (Dantooine's dan13_door03, opened by the Enclave droid's k_pdan_droid14) counts the same way.
+            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0) is first seen
+            // from the side the PC came from; that side is the one to cross from.
             if (std::fabs(along) > 0.3f) {
                 side = along > 0.0f ? 1 : -1;
             }
@@ -6084,6 +6103,41 @@ void GameSession::updateTriggers()
             runHook("ScriptOnExit", index, controlledObject());
             const kotor::Entity& entity = scene_.entities[index];
             logEvent("trigger " + entity.tag + ": exit " + entity.scriptOnExit);
+        }
+    }
+    // The party members that are not steered enter and leave a trigger too: the trigger's event handler FUN_0058f140
+    // (event 0xc, the entering object id carried by the event) runs ScriptOnEnter for whichever creature enters, and the
+    // shipped scripts rely on it (k_ptar_closegate in tar_m04aa acts only when the LAST party member enters). Only the
+    // enter and exit scripts run for them: a transition or a trap needs the steered creature.
+    const std::uint32_t steered = controlledObject();
+    for (const std::uint32_t member : partyObjects()) {
+        if (member == steered) {
+            continue;
+        }
+        const std::size_t memberEntity = entityOfObject(member);
+        if (memberEntity >= scene_.entities.size()) {
+            continue;
+        }
+        const kotor::Vec3 at = scene_.entities[memberEntity].position;
+        std::vector<bool>& inside = followerInside_[member];
+        const bool fresh = inside.size() != scene_.triggers.size();
+        if (fresh) {
+            inside.assign(scene_.triggers.size(), false);
+        }
+        for (std::size_t i = 0; i < scene_.triggers.size(); ++i) {
+            const kotor::TriggerVolume& trigger = scene_.triggers[i];
+            if (trigger.entity >= scene_.entities.size() || scene_.entities[trigger.entity].dead) {
+                continue;
+            }
+            const bool now = pointInTrigger(trigger, at.x, at.y);
+            if (now == inside[i]) {
+                continue;
+            }
+            inside[i] = now;
+            if (fresh) {
+                continue; // first sight of this member: where it stands on arrival is not an entry
+            }
+            runHook(now ? "ScriptOnEnter" : "ScriptOnExit", trigger.entity, member);
         }
     }
 }
@@ -8002,6 +8056,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     }
     // Loading a game is not walking in. Measured on retail: the Taris save loads with the player inside
     // tar02_carstr and no conversation starts (its k_ptar_carstr_en would start one).
+    followerInside_.clear();
     triggerInside_.assign(scene_.triggers.size(), false);
     for (std::size_t i = 0; i < scene_.triggers.size(); ++i) {
         triggerInside_[i] = pointInTrigger(scene_.triggers[i], position_.x, position_.y);
