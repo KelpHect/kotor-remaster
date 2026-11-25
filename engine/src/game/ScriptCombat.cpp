@@ -931,6 +931,7 @@ struct CombatOps {
     void traceParty(float dt)
     {
         ScriptApi a = api();
+        static float traceClock_ = 0.0f; // CombatOps is built per call
         traceClock_ += dt;
         if (traceClock_ < 1.0f) {
             return;
@@ -938,7 +939,7 @@ struct CombatOps {
         traceClock_ = 0.0f;
         bool fighting = false;
         for (const auto& [object, actor] : a.sim().actors) {
-            fighting = fighting || ((actor.combat.inCombat || actor.combat.roundActive) && inParty(object));
+            fighting = fighting || actor.combat.inCombat || actor.combat.roundActive;
         }
         if (!fighting) {
             return;
@@ -967,10 +968,22 @@ struct CombatOps {
                            " inCombat=", actor.combat.inCombat ? 1 : 0, " round=", actor.combat.roundActive ? 1 : 0,
                            " atkTarget=", actor.combat.attackTarget, " roundTarget=", actor.combat.roundTarget,
                            " attackedBy=", actor.combat.attackedBy, " lastHostile=", actor.combat.lastHostileTarget,
-                           " pending=", actor.combat.pendingAction, " queue=", queue, " fx=", fx, " sees=", seen));
+                           " pending=", actor.combat.pendingAction, " queue=", queue, " fx=", fx, " sees=", seen, " scripts=", scriptText(object)));
         }
     }
-    float traceClock_ = 0.0f;
+    std::string scriptText(std::uint32_t object) const
+    {
+        const kotor::Entity* found = entity(object);
+        std::string text;
+        if (found != nullptr) {
+            for (const auto& [label, resref] : found->scripts) {
+                if (!resref.empty()) {
+                    text += label + "=" + resref + ";";
+                }
+            }
+        }
+        return text;
+    }
 
     void tick(float dt)
     {
