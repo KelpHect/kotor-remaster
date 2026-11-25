@@ -7,7 +7,7 @@
 # door event when the walker passes it).
 # Engine notes: a conversation the party starts when the PC walks up (tar02_sarna021) takes the control mid-walk, the
 # step clicks again; tar_m02ad's exit door ptar_stnddr stands open and cannot be clicked (004fc4c0), it is walked through;
-# the Power Conductor's walls no longer stop the planned walk (Pathfinding detourWalls).
+# the planned walk goes round the Power Conductor (RoutePlanner.cpp).
 autodialogue first
 idle 3
 use tar02_sithbp timeout=120

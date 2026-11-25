@@ -2,13 +2,11 @@
 
 // Walkmesh navigation: every actor's path planning and collision.
 //
-// Retail plans on the module's PTH waypoint graph (loaded by 00508400; nearest
-// usable node 004bd770; neighbour expansion and A* 004bdb00/004c2200), then checks
-// straight segments against the room walkmeshes. This engine plans on the walkmesh
-// triangles instead, which keep the retail constraints (walkable materials from
-// surfacemat.2da, room seams, closed doors) and need no second graph. The family
-// gate checks the PTH graph against it, node by node, so a disagreement with what
-// retail would walk shows up as a failure.
+// The search over the walkmesh triangles (walkable materials from surfacemat.2da,
+// room seams, closed doors) decides whether a target can be reached and which door
+// is in the way. The way a creature then walks is retail's own plan over the PTH
+// waypoints and its local grid (RoutePlanner.cpp); where that plan fails the search's
+// way stands. The family gate checks the PTH graph against the search, node by node.
 
 #include "kotor/Formats.h"
 
@@ -77,6 +75,102 @@ struct RayResult {
     kotor::Vec3 edge;  // Direction of the edge that stopped it.
 };
 
+// The part of a line inside one room, with the floor heights it crosses.
+struct RoomSpan {
+    int room = -1;
+    kotor::Vec3 from;
+    kotor::Vec3 to;
+    float zMin = 0.0f;
+    float zMax = 0.0f;
+};
+
+// A waypoint of the module's PTH (00508400). The file is 2D; the height is that of the floor under it.
+struct Waypoint {
+    kotor::Vec3 point;
+    std::vector<int> neighbours;
+};
+
+// A non-walk face of a walkmesh, with its box.
+struct SolidFace {
+    std::array<kotor::Vec3, 3> v;
+    kotor::Vec3 min;
+    kotor::Vec3 max;
+};
+SolidFace makeSolidFace(std::array<kotor::Vec3, 3> v);
+
+// The non-walk faces of one room in square cells.
+struct RoomFaces {
+    static constexpr float kCell = 2.0f;
+
+    std::vector<SolidFace> faces;
+    float x = 0.0f;
+    float y = 0.0f;
+    int columns = 0;
+    int rows = 0;
+    std::vector<std::vector<std::uint32_t>> cells;
+
+    void index();
+    // The cells from one corner to the other, clamped to the room.
+    int column(float at) const;
+    int row(float at) const;
+};
+
+// The non-walk faces of a placeable's walkmesh, or of a door's in one open state (0 closed, 1 and 2 open).
+struct SolidObject {
+    std::size_t entity = 0;
+    int door = -1; // Door line index, -1 for a placeable.
+    char doorState = 0;
+    kotor::Vec3 min;
+    kotor::Vec3 max;
+    std::vector<SolidFace> faces;
+};
+
+enum class LineHit {
+    Clear,     // 004bcb70 returns 1.
+    OffMesh,   // 0.
+    Room,      // -1, a non-walk face of a room walkmesh.
+    Placeable, // -2, 00506650.
+    Door,      // -2.
+    Creature,  // -3, 004bc590.
+};
+
+enum class RouteKind {
+    Kept, // Nothing planned: the search's way stands.
+    Straight,
+    Grid,
+    Waypoints,
+};
+
+class NavMesh;
+
+// Another creature a route goes round.
+struct RouteBody {
+    kotor::Vec3 position;
+    float space = 0.6f;    // CREPERSPACE.
+    float personal = 0.6f; // PERSPACE.
+};
+
+// The line test 004bcb70 of one body.
+struct RouteTest {
+    const NavMesh& mesh;
+    float radius = 0.6f; // Path data +0x4, appearance PERSPACE (004ed6e0).
+    float height = 1.0f; // Path data +0x14, appearance HEIGHT.
+    const std::vector<char>& closed;     // By door line.
+    const std::vector<char>& doorStates; // By door line: 0 closed, 1 or 2 the side it opened to, 3 gone.
+    float space = 0.6f;                  // Path data +0x8, appearance CREPERSPACE.
+    std::vector<RouteBody> bodies = {};  // Empty where retail turns the creature test off (+0x210).
+
+    LineHit line(kotor::Vec3 from, kotor::Vec3 to, int fromTri = -1, int* endTri = nullptr) const;
+    bool clear(kotor::Vec3 from, kotor::Vec3 to) const { return line(from, to) == LineHit::Clear; }
+    LineHit objects(kotor::Vec3 from, kotor::Vec3 to) const;
+    // The first body the line meets, or null.
+    const RouteBody* body(kotor::Vec3 from, kotor::Vec3 to) const;
+    bool edgeOpen(int a, int b) const;
+    // What walking a waypoint edge costs (004bdb00).
+    float edgeCost(int a, int b) const;
+    bool stands(kotor::Vec3 point) const;
+};
+
 // Retail 005d0840 detours a creature round whatever it bumped by a hexagon about the blocker (005cf1f0): the
 // walker's route is cut where it enters and leaves the hexagon and the way round (005cf7a0 forward, 005cf650
 // backward) is spliced in (005cecc0).
@@ -125,9 +219,17 @@ public:
 
     // Marches a straight line over the triangles. `closed` is indexed by door line.
     RayResult ray(kotor::Vec3 from, int fromTri, kotor::Vec3 to,
-                  const std::vector<char>& closed) const;
+                  const std::vector<char>& closed, std::vector<RoomSpan>* spans = nullptr) const;
     PathResult findPath(kotor::Vec3 from, kotor::Vec3 to, float radius,
                         const std::vector<char>& closed) const;
+    // What a route is planned against besides the triangles.
+    void setPlanData(const kotor::Scene& scene, std::vector<SolidObject> solids, std::vector<Waypoint> waypoints);
+    const std::vector<SolidObject>& solids() const { return solids_; }
+    const std::vector<Waypoint>& waypoints() const { return waypoints_; }
+    const std::vector<RoomFaces>& roomFaces() const { return roomFaces_; }
+    // Replaces the points of a found path by the way a body walks it (RoutePlanner.cpp). `grid`: the creature fights
+    // (0051f4f0) and plans on the local grid.
+    RouteKind planRoute(PathResult& path, const RouteTest& test, bool grid) const;
     // ray() for a body of `radius`: the step also stops where the body would touch a placeable's non-walk
     // face (00506650 tests the step segment with the creature's radius against those faces). A body
     // already closer than its radius may move parallel to the face or away, not closer. With `slide`
@@ -143,8 +245,8 @@ private:
     bool search(int start, int goal, kotor::Vec3 from, kotor::Vec3 to, float radius,
                 const std::vector<char>* closed, std::vector<int>& corridor,
                 std::vector<int>& viaLink, std::vector<char>* reached) const;
-    // Routes the legs of a path round the placeable walls they would run into (the plan ignores them; a step does not).
-    void detourWalls(PathResult& path, float radius, const std::vector<char>& closed) const;
+    int nearestWaypoint(const RouteTest& test, kotor::Vec3 point) const;
+    bool waypointRoute(const RouteTest& test, kotor::Vec3 start, kotor::Vec3 goal, std::vector<kotor::Vec3>& out) const;
     void funnel(const std::vector<int>& corridor, const std::vector<int>& viaLink,
                 kotor::Vec3 from, kotor::Vec3 to, float radius, PathResult& out) const;
 
@@ -152,6 +254,9 @@ private:
     std::vector<Link> links_;
     std::vector<DoorLine> doors_;
     std::vector<DoorLine> walls_;
+    std::vector<SolidObject> solids_;
+    std::vector<Waypoint> waypoints_;
+    std::vector<RoomFaces> roomFaces_; // Non-walk faces by room.
     float gridMinX_ = 0.0f;
     float gridMinY_ = 0.0f;
     int gridW_ = 0;
@@ -185,6 +290,7 @@ struct Runtime {
     std::shared_ptr<NavMesh> mesh;
     std::map<std::uint32_t, ActorPath> actors;
     std::vector<char> closed;
+    std::vector<char> doorStates; // RouteTest::doorStates.
     std::uint64_t doorVersion = 1;
     bool playerStepped = false;
 
