@@ -140,6 +140,7 @@ CharacterSheet Rules::createCharacter(std::int32_t classId, std::int32_t level,
     for (const std::int32_t feat : grantedFeats(classId, sheet.level)) {
         sheet.feats.insert(feat);
     }
+    sheet.hitDice.assign(static_cast<std::size_t>(std::max(1, sheet.level)), classHitDie(sheet.classId));
     sheet.maxHp = maxHitPoints(sheet.classId, sheet.level, sheet.con);
     sheet.hp = sheet.maxHp;
     sheet.alignment = 50;
@@ -719,6 +720,21 @@ std::int32_t Rules::featDamageBonus(const CharacterSheet& sheet) const
 
 std::int32_t Rules::toughnessBonus(const CharacterSheet& sheet) const
 {
+    return toughnessPerLevel(sheet) * sheet.level;
+}
+
+std::int32_t Rules::maxHitPointsFromDice(const CharacterSheet& sheet) const
+{
+    const std::int32_t perLevel = static_cast<std::int32_t>(abilityModifier(sheet.con)) + toughnessPerLevel(sheet);
+    std::int32_t sum = 0;
+    for (const std::int32_t die : sheet.hitDice) {
+        sum += std::max<std::int32_t>(1, die + perLevel);
+    }
+    return std::max<std::int32_t>(1, sum);
+}
+
+std::int32_t Rules::toughnessPerLevel(const CharacterSheet& sheet) const
+{
     std::int32_t perLevel = 0;
     if (hasFeatLabel(sheet, "TOUGHNESS")) {
         perLevel = 1;
@@ -729,7 +745,7 @@ std::int32_t Rules::toughnessBonus(const CharacterSheet& sheet) const
     if (hasFeatLabel(sheet, "WOOKIE_ENDURANCE")) {
         perLevel += 2;
     }
-    return perLevel * sheet.level;
+    return perLevel;
 }
 
 std::int32_t Rules::damageReduction(const CharacterSheet& sheet) const
