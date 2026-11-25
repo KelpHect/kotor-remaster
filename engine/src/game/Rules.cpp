@@ -1442,7 +1442,15 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
             if (!cached->second.has_value()) {
                 continue;
             }
-            const kotor::ItemTemplate& item = *cached->second;
+            // A worn item of a saved companion carries the save's own Upgrades and PropertiesList (retail loads both
+            // from the stored item, 0055fcd0); the template is only the base.
+            kotor::ItemTemplate savedItem;
+            if (carried.fromSave) {
+                savedItem = *cached->second;
+                savedItem.upgrades = carried.upgrades;
+                savedItem.properties = carried.properties;
+            }
+            const kotor::ItemTemplate& item = carried.fromSave ? savedItem : *cached->second;
             const std::string row = std::to_string(item.baseItem);
             if (carried.slot == 4) { // INVENTORY_SLOT_RIGHTWEAPON
                 readWeapon(stats.mainHand, item);
@@ -1589,6 +1597,26 @@ float Rules::perceptionRange(std::int32_t row, bool hearing) const
     } catch (const std::exception&) {
         return 20.0f;
     }
+}
+
+std::vector<std::int32_t> Rules::levelGrantedFeats(const CharacterSheet& sheet) const
+{
+    std::vector<std::int32_t> granted;
+    const std::string prefix = classColumnPrefix(sheet.classId);
+    if (!feat_ || prefix.empty()) {
+        return granted;
+    }
+    const int listColumn = feat_->columnIndex(prefix + "_list");
+    const int levelColumn = feat_->columnIndex(prefix + "_granted");
+    const std::string level = std::to_string(sheet.level);
+    for (std::size_t row = 0; listColumn >= 0 && levelColumn >= 0 && row < feat_->rowCount(); ++row) {
+        const auto id = static_cast<std::int32_t>(row);
+        if (feat_->cell(row, static_cast<std::size_t>(listColumn)) == "3"
+            && feat_->cell(row, static_cast<std::size_t>(levelColumn)) == level && !sheet.feats.contains(id)) {
+            granted.push_back(id);
+        }
+    }
+    return granted;
 }
 
 float Rules::partyDamageMultiplier() const
