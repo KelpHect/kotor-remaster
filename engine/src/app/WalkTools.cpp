@@ -585,6 +585,51 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         }
         return done(game, true, concat("worn=", worn, " of=", gear.size()));
     }
+    if (verb_ == "heal") {
+        // The player's use of a medpac from the inventory on every party member below 60 percent of its hit points,
+        // until the members are above it or the medpacs run out (GameSession::useItem, the inventory screen's Use).
+        int used = 0;
+        for (int round = 0; round < 40; ++round) {
+            std::uint32_t weakest = script::kObjectInvalid;
+            for (const std::uint32_t object : game.partyObjects()) {
+                std::int32_t hp = 0;
+                std::int32_t maxHp = 0;
+                if (object == game.controlledObject()) {
+                    hp = game.controlledHp();
+                    maxHp = game.controlledMaxHp();
+                } else {
+                    const std::size_t index = game.bodyOfObject(object);
+                    if (index == kNone || index >= game.scene().entities.size()) {
+                        continue;
+                    }
+                    hp = game.scene().entities[index].hitPoints;
+                    maxHp = game.scene().entities[index].maxHitPoints;
+                }
+                if (maxHp > 0 && hp > 0 && hp * 10 < maxHp * 6) {
+                    weakest = object;
+                    break;
+                }
+            }
+            if (weakest == script::kObjectInvalid) {
+                break;
+            }
+            bool applied = false;
+            const std::vector<InventoryItem>& items = game.inventory();
+            for (std::size_t i = 0; i < items.size() && !applied; ++i) {
+                if (items[i].resref.rfind("g_i_medeqpmnt", 0) != 0) {
+                    continue;
+                }
+                const std::uint32_t item = game.inventoryObject(i);
+                applied = item != script::kObjectInvalid && game.useItem(item, game.controlledObject(), weakest);
+            }
+            if (!applied) {
+                break;
+            }
+            ++used;
+        }
+        logInfo(concat("WALK heal step=", stepNo_, " medpacs=", used));
+        return done(game, true, concat("medpacs=", used));
+    }
     if (verb_ == "leader") {
         // The party screen's / Tab key's choice of who is controlled: an NPC slot number or `player`.
         const std::vector<std::string> args = positional();
@@ -1218,6 +1263,30 @@ int WalkDriver::doList(GameSession& game)
 int WalkDriver::pollPartySelect(GameSession& game)
 {
     if (game.partySelection().active) {
+        // `partyselect <NPC tag> ...`: the player ticks exactly these companions (the others are unticked) before Accept.
+        const std::vector<std::string> wanted = positional();
+        if (!wanted.empty()) {
+            std::vector<int> npcs;
+            for (const std::string& tag : wanted) {
+                const int npc = GameSession::npcIdForTag(tag);
+                if (npc < 0) {
+                    return done(game, false, concat("reason=unknown-companion tag=", tag));
+                }
+                npcs.push_back(npc);
+            }
+            const std::vector<int> now = game.partySelection().chosen;
+            for (const int npc : now) {
+                if (std::find(npcs.begin(), npcs.end(), npc) == npcs.end()) {
+                    game.partySelectionToggle(npc);
+                }
+            }
+            for (const int npc : npcs) {
+                const std::vector<int>& chosenNow = game.partySelection().chosen;
+                if (std::find(chosenNow.begin(), chosenNow.end(), npc) == chosenNow.end() && !game.partySelectionToggle(npc)) {
+                    return done(game, false, concat("reason=cannot-tick npc=", npc));
+                }
+            }
+        }
         // The screen's own Accept: the exit script runs as it does for the player.
         const std::size_t chosen = game.partySelection().chosen.size();
         const bool ok = game.acceptPartySelection();
