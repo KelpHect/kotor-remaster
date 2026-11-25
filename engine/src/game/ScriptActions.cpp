@@ -250,12 +250,10 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
     }
     case ActorActionKind::PauseConversation:
         pop();
-        api.setDialoguePaused(true);
-        api.sim().dialoguePauseOwner = self;
         return true;
     case ActorActionKind::ResumeConversation:
         pop();
-        api.setDialoguePaused(false);
+        api.setObjectPaused(self, false);
         return true;
     case ActorActionKind::PlayAnimation: {
         const std::size_t index = api.entityFor(self);
@@ -806,6 +804,13 @@ Cells plainAction(ActionCall& call)
 {
     ActorAction action;
     action.kind = Kind;
+    if (Kind == ActorActionKind::ResumeConversation) {
+        std::string held;
+        for (const ActorAction& queued : call.api().actor(call.self()).queue) {
+            held += std::to_string(static_cast<int>(queued.kind)) + " ";
+        }
+        logWarn("PAUSEDBG Resume enqueued self=" + std::to_string(call.self()) + " queue=[" + held + "]");
+    }
     call.api().enqueue(call.self(), std::move(action));
     return ActionCall::none();
 }
@@ -817,8 +822,7 @@ Cells plainAction(ActionCall& call)
 Cells actionPauseConversation(ActionCall& call)
 {
     if (call.api().session.dialogue().active && call.api().isAlive(call.self())) {
-        call.api().setDialoguePaused(true);
-        call.api().sim().dialoguePauseOwner = call.self();
+        call.api().setObjectPaused(call.self(), true);
     }
     return ActionCall::none();
 }
