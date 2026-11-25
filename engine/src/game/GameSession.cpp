@@ -6482,8 +6482,11 @@ void GameSession::giveXp(std::int32_t amount){
     }
     const std::int32_t level = rules_.loaded() ? rules_.levelForXp(character_.xp)
                                                : character_.level;
-    if (level > character_.level) {
-        for (std::int32_t next = character_.level + 1; next <= level; ++next) {
+    // A multi-class sheet (a PC saved as Scoundrel 2 / Sentinel 7) holds its levels in two classes: the XP level is
+    // compared with their sum, and the levels gained are credited to the first class.
+    const std::int32_t heldLevels = character_.level + (character_.secondClassId >= 0 ? character_.secondClassLevel : 0);
+    if (level > heldLevels) {
+        for (std::int32_t next = heldLevels + 1; next <= level; ++next) {
             if (rules_.loaded()) {
                 character_.skillPoints += rules_.skillPointsForLevel(character_.classId,
                                                                      character_.intel);
@@ -6494,10 +6497,12 @@ void GameSession::giveXp(std::int32_t amount){
                 ++character_.attributePoints;
             }
         }
-        character_.level = level;
+        character_.level += level - heldLevels;
         if (rules_.loaded()) {
-            character_.maxHp = rules_.maxHitPoints(character_.classId, level,
-                                                   character_.con);
+            // Never below the maximum already held: a saved character's maximum carries feats, items and its second
+            // class, which this single-class recomputation does not know.
+            character_.maxHp = std::max(character_.maxHp, rules_.maxHitPoints(character_.classId, character_.level,
+                                                                                 character_.con));
             character_.hp = character_.maxHp;
         }
         playerMaxHp_ = character_.maxHp;
@@ -7592,6 +7597,8 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     }
     character_.classId = saved.classId;
     character_.level = std::max(1, saved.level);
+    character_.secondClassId = saved.secondClassLevel > 0 ? saved.secondClassId : -1;
+    character_.secondClassLevel = saved.secondClassLevel > 0 ? saved.secondClassLevel : 0;
     character_.xp = saved.xp;
     character_.alignment = std::clamp(saved.alignment, 0, 100);
     character_.gender = std::clamp(saved.gender, 0, 1);
@@ -7649,6 +7656,14 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     playerHp_ = character_.hp;
     playerMaxHp_ = character_.maxHp;
     playerDead_ = false;
+    {
+        // A loaded save builds the player's creature from the saved struct: Min1HP and Plot come from it, not from
+        // whatever the module this process booted into (the Endar Spire sets SetMinOneHP on the PC) left on the
+        // actor (CSWSCreature::LoadCreature 005afce0).
+        ActorCombat& pcCombat = ScriptApi{*this}.actor(scriptWorld_.pc).combat;
+        pcCombat.min1Hp = saved.min1Hp;
+        pcCombat.plot = saved.plot;
+    }
 
     scriptWorld_.globals.clear();
     globalKinds_.clear();

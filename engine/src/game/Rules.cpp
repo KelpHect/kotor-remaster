@@ -1,4 +1,5 @@
 #include "game/Rules.h"
+#include "core/Log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1354,6 +1355,15 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
         weapon.ranged = cellInt(*baseitems_, row, "rangedweapon", 0) != 0
             || cellInt(*baseitems_, row, "weapontype", 0) == 4;
         for (const kotor::ItemTemplate::Property& property : item.properties) {
+            // A property tied to an upgrade row (UpgradeType below 255) counts only while the item's Upgrades bit for
+            // that row is set, as for the player's own items (weaponPropertyBonus). Retail 0055fcd0 loads Upgrades
+            // (item +0x294) and each property's UpgradeType (+0x11) from the UTI; the apply site was not traced. A stock
+            // lightsaber UTI lists the properties of every crystal, lens and cell it can take, one UpgradeType
+            // each, with Upgrades 0: counting them all gave the Dark Jedi +35 to hit and +34 damage.
+            if (property.upgradeType != 255
+                && (property.upgradeType >= 32 || ((item.upgrades >> property.upgradeType) & 1u) == 0)) {
+                continue;
+            }
             switch (property.name) {
             case 5: // Enhancement
                 weapon.attackBonus += propertyValue(property);
@@ -1435,6 +1445,10 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
                     hasArmorCap = true;
                 }
                 for (const kotor::ItemTemplate::Property& property : item.properties) {
+                    if (property.upgradeType != 255
+                        && (property.upgradeType >= 32 || ((item.upgrades >> property.upgradeType) & 1u) == 0)) {
+                        continue;
+                    }
                     if (property.name == 1) { // Armor
                         armorAc += propertyValue(property);
                     } else if (property.name == 20) { // DecreaseAC
@@ -1506,6 +1520,10 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
     if (stats.offHand.present) {
         finishWeapon(stats.offHand, true);
     }
+    logInfo("DERIVE " + entity.tag + " base_attack " + std::to_string(stats.baseAttack) + " str " + std::to_string(stats.abilities[0])
+            + " strMod " + std::to_string(strMod) + " main attack " + std::to_string(stats.mainHand.attackBonus) + " flat "
+            + std::to_string(stats.mainHand.flatDamage) + " dice " + std::to_string(stats.mainHand.dice) + "d"
+            + std::to_string(stats.mainHand.die) + " ac " + std::to_string(10 + classAc + stats.naturalAC + armorAc));
     entity.attackBonus = stats.mainHand.attackBonus;
     entity.damageMin = std::max(1, stats.mainHand.dice + stats.mainHand.flatDamage);
     entity.damageMax = std::max(entity.damageMin, stats.mainHand.maxDamage);

@@ -1422,6 +1422,7 @@ private:
     float partyWipeTimer_ = 0.0f;
     std::vector<UpgradeRow> upgradeRows_;
     bool upgradeRowsLoaded_ = false;
+    bool pcSheetLogged_ = false; // one-time combat diagnostic line
     bool gameOverShown_ = false;
     void updatePartyWipe(float dt);
     bool classicBugs_ = true;

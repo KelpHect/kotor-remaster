@@ -1074,6 +1074,7 @@ struct ItemTemplate {
     std::int32_t charges = 0;
     std::int32_t addCost = 0;
     std::int32_t modelVariation = 0;
+    std::uint32_t upgrades = 0; // UTI Upgrades: bit N = upgrade.2da row N installed (retail 0055fcd0, item +0x294)
     // UTI PropertiesList, in file order (ScriptItems.cpp reads these for item use).
     struct Property {
         std::int32_t name = 0;
