@@ -804,13 +804,6 @@ Cells plainAction(ActionCall& call)
 {
     ActorAction action;
     action.kind = Kind;
-    if (Kind == ActorActionKind::ResumeConversation) {
-        std::string held;
-        for (const ActorAction& queued : call.api().actor(call.self()).queue) {
-            held += std::to_string(static_cast<int>(queued.kind)) + " ";
-        }
-        logWarn("PAUSEDBG Resume enqueued self=" + std::to_string(call.self()) + " queue=[" + held + "]");
-    }
     call.api().enqueue(call.self(), std::move(action));
     return ActionCall::none();
 }

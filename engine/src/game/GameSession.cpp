@@ -1284,9 +1284,6 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
                                                         std::uint32_t self,
                                                         const ScriptContext& context)
 {
-    if (sim_->dialoguePaused || !sim_->pausedObjects.empty() || resref.rfind("k_ptar_gang", 0) == 0) {
-        logWarn("PAUSEDBG script " + resref + " self=" + std::to_string(self));
-    }
     // Retail runs events from a queue, so the only script inside a script is ExecuteScript,
     // and it refuses a ninth nested run (005d2260). This engine also runs hooks and dialogue
     // scripts synchronously, which retail sees as separate outermost runs: those start fresh
