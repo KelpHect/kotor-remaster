@@ -276,7 +276,6 @@ void ScriptApi::clearQueue(std::uint32_t object) const
     ActorState& state = actor(object);
     for (const ActorAction& action : state.queue) {
         if (action.kind == ActorActionKind::ResumeConversation) {
-            logWarn("PAUSEDBG queue clear removes a queued Resume of object=" + std::to_string(object));
             setObjectPaused(object, false); // 004cc390: removing a queued 0x20 clears the flag
         }
         if (action.functor >= 0) {
@@ -430,8 +429,6 @@ void ScriptApi::setObjectPaused(std::uint32_t object, bool paused) const
     }
     const std::uint32_t owner = session.activeDialogue_.has_value() ? session.activeDialogue_->npcObject : 0;
     session.sim_->dialoguePaused = owner != 0 && set.count(owner) != 0;
-    logWarn("PAUSEDBG object=" + std::to_string(object) + " paused=" + std::to_string(paused) + " owner="
-            + std::to_string(owner) + " gate=" + std::to_string(session.sim_->dialoguePaused));
 }
 
 bool ScriptApi::playAnimation(std::size_t entity, const std::string& name, bool loop) const
