@@ -84,7 +84,7 @@ const char* kindName(kotor::EntityKind kind)
 // The keys a step line may carry as key=value; everything else stays positional.
 bool isOptionKey(const std::string& key)
 {
-    return key == "timeout" || key == "stop" || key == "range" || key == "kinds";
+    return key == "timeout" || key == "stop" || key == "range" || key == "kinds" || key == "nth";
 }
 
 bool isFlagWord(const std::string& word)
@@ -900,6 +900,10 @@ int WalkDriver::beginUse(GameSession& game, bool talk)
     const kotor::Vec3 from = game.controlledPosition();
     useIndex_ = kNone;
     float bestDistance = 1.0e9f;
+    // nth=<k>: the k-th nearest of several objects sharing the tag (the body bags a fight leaves are all
+    // tagged BodyBag), counted from 0.
+    const std::size_t nth = static_cast<std::size_t>(std::max(0.0, option("nth", 0.0)));
+    std::vector<std::pair<float, std::size_t>> candidates;
     for (std::size_t i = 0; i < game.scene().entities.size(); ++i) {
         const kotor::Entity& entity = game.scene().entities[i];
         if (lowerText(entity.tag) != wanted || entity.dead) {
@@ -915,6 +919,14 @@ int WalkDriver::beginUse(GameSession& game, bool talk)
             bestDistance = distance;
             useIndex_ = i;
         }
+        if (kindOk) {
+            candidates.emplace_back(distance, i);
+        }
+    }
+    if (nth > 0 && !candidates.empty()) {
+        std::stable_sort(candidates.begin(), candidates.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        useIndex_ = candidates[std::min(nth, candidates.size() - 1)].second;
     }
     if (useIndex_ == kNone) {
         return done(game, false, "reason=unknown-target tag=" + useTag_ + " (alive " + (talk ? "creature" : "door/placeable") + ")");
@@ -1142,7 +1154,10 @@ int WalkDriver::pollFight(GameSession& game)
         && (game.controlledQueueSize() == 0 || game.combatTarget() == UINT32_MAX
             || game.combatTarget() >= game.scene().entities.size() || game.scene().entities[game.combatTarget()].dead)) {
         lastAttack_ = sim_;
-        game.attackNearestHostile();
+        // The attack command names the chosen hostile (a click on it) and the controlled creature walks
+        // to it; attackNearestHostile only looks 20 m out, so a hostile 20 to range metres away was
+        // never attacked and the fight timed out with it standing there.
+        game.attackEntity(nearest);
     }
     return 0;
 }
