@@ -897,6 +897,7 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     activeDialogue_.reset();
     dialogueView_ = {};
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     combatTarget_ = UINT32_MAX;
     selectedEntity_ = UINT32_MAX;
@@ -1283,6 +1284,9 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
                                                         std::uint32_t self,
                                                         const ScriptContext& context)
 {
+    if (sim_->dialoguePaused || !sim_->pausedObjects.empty() || resref.rfind("k_ptar_gang", 0) == 0) {
+        logWarn("PAUSEDBG script " + resref + " self=" + std::to_string(self));
+    }
     // Retail runs events from a queue, so the only script inside a script is ExecuteScript,
     // and it refuses a ninth nested run (005d2260). This engine also runs hooks and dialogue
     // scripts synchronously, which retail sees as separate outermost runs: those start fresh
@@ -4266,6 +4270,7 @@ bool GameSession::startConversation(std::uint32_t owner, const std::string& resr
     active.dlg = std::move(dlg);
     activeDialogue_ = std::move(active);
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     if (audio_ && entityIndex != static_cast<std::size_t>(-1)) {
         effects_->speak(entityIndex, 6, EffectDirector::VoiceKind::Direct); // select, 005f4d60
     }
@@ -4352,6 +4357,7 @@ void GameSession::setDialogueForTest(kotor::Dlg dlg, std::string resref,
     activeDialogue_ = std::move(active);
     dialogueView_ = {};
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     showDialogueEntry(0);
 }
@@ -5082,6 +5088,7 @@ void GameSession::clearDialogueState()
     dialogueView_ = {};
     headFollow_.clear();
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     dialogueCameraModel_.reset();
     dialogueCameraClip_.clear();
