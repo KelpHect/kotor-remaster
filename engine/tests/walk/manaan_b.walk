@@ -1,0 +1,15 @@
+autodialogue first
+idle 3
+use man26aa_door05 timeout=120
+module manm26ac timeout=30
+idle 3
+goto -12,-2 timeout=300
+use man26ac_to26ae timeout=60
+module manm26ae timeout=30
+idle 3
+goto 106,27.7 timeout=400
+use man26ae_to26ab timeout=60
+module manm26ab timeout=30
+idle 3
+goto 42.8,15.9 timeout=400
+expect item w_sithkey = 0
