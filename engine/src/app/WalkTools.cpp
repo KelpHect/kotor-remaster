@@ -595,6 +595,8 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         timeout_ = option("timeout", 180.0);
         calm_ = 0.0;
         lastAttack_ = -10.0;
+        lastDoorClick_ = -10.0;
+        doorClicks_ = 0;
         fightSeen_.clear();
         fightKilled_ = 0;
         return 0;
@@ -1293,6 +1295,20 @@ int WalkDriver::pollFight(GameSession& game)
         lastHeal_ = sim_;
         healParty(game, static_cast<int>(option("heal", 0.0)), 1);
     }
+    // The attack walk met a closed door: the player clicks it open (as goto does), then the attack goes on.
+    if (count > 0 && block.empty() && game.moveOutcome() == GameSession::MoveOutcome::DoorBlocked && sim_ - lastDoorClick_ >= 1.0) {
+        const std::size_t door = game.moveBlockingDoor();
+        if (door != kNone && door < game.scene().entities.size() && !game.scene().entities[door].locked
+            && !game.scene().entities[door].open && doorClicks_ < 8) {
+            ++doorClicks_;
+            lastDoorClick_ = sim_;
+            game.takeLastUseOutcome();
+            if (game.performDefaultAction(door)) {
+                logInfo(concat("WALK note step=", stepNo_, " fight opens door=", game.scene().entities[door].tag));
+                return 0;
+            }
+        }
+    }
     if (count == 0) {
         calm_ += fixedDt_ > 0.0 ? fixedDt_ : 0.016;
         if (block.empty() && sim_ - stepStart_ >= 1.0 && calm_ >= 1.5 && game.controlledQueueSize() == 0) {
@@ -1455,6 +1471,30 @@ int WalkDriver::doList(GameSession& game)
 int WalkDriver::pollPartySelect(GameSession& game)
 {
     if (game.partySelection().active) {
+        // `partyselect <NPC tag> ...`: the player ticks exactly these companions (the others are unticked) before Accept.
+        const std::vector<std::string> wanted = positional();
+        if (!wanted.empty()) {
+            std::vector<int> npcs;
+            for (const std::string& tag : wanted) {
+                const int npc = GameSession::npcIdForTag(tag);
+                if (npc < 0) {
+                    return done(game, false, concat("reason=unknown-companion tag=", tag));
+                }
+                npcs.push_back(npc);
+            }
+            const std::vector<int> now = game.partySelection().chosen;
+            for (const int npc : now) {
+                if (std::find(npcs.begin(), npcs.end(), npc) == npcs.end()) {
+                    game.partySelectionToggle(npc);
+                }
+            }
+            for (const int npc : npcs) {
+                const std::vector<int>& chosenNow = game.partySelection().chosen;
+                if (std::find(chosenNow.begin(), chosenNow.end(), npc) == chosenNow.end() && !game.partySelectionToggle(npc)) {
+                    return done(game, false, concat("reason=cannot-tick npc=", npc));
+                }
+            }
+        }
         // The screen's own Accept: the exit script runs as it does for the player.
         const std::size_t chosen = game.partySelection().chosen.size();
         const bool ok = game.acceptPartySelection();

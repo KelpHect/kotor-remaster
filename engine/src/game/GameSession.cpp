@@ -897,6 +897,7 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     activeDialogue_.reset();
     dialogueView_ = {};
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     combatTarget_ = UINT32_MAX;
     selectedEntity_ = UINT32_MAX;
@@ -4283,6 +4284,7 @@ bool GameSession::startConversation(std::uint32_t owner, const std::string& resr
     active.dlg = std::move(dlg);
     activeDialogue_ = std::move(active);
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     if (audio_ && entityIndex != static_cast<std::size_t>(-1)) {
         effects_->speak(entityIndex, 6, EffectDirector::VoiceKind::Direct); // select, 005f4d60
     }
@@ -4369,6 +4371,7 @@ void GameSession::setDialogueForTest(kotor::Dlg dlg, std::string resref,
     activeDialogue_ = std::move(active);
     dialogueView_ = {};
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     showDialogueEntry(0);
 }
@@ -5099,6 +5102,7 @@ void GameSession::clearDialogueState()
     dialogueView_ = {};
     headFollow_.clear();
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     dialogueCameraModel_.reset();
     dialogueCameraClip_.clear();
