@@ -203,6 +203,8 @@ public:
     // A frame the world does not tick (pause, a screen over the world): retail's server loop
     // (004babb0) still runs TempDeathUpdate (004b6da0) on the real clock.
     void tickWhilePaused(float realDt);
+    // A screen over the world is asked for by the game's own state (GameScreens::wanted), whether or not one is drawn.
+    bool screenHoldsWorld() const;
     void runPendingModule();
     SceneCamera camera() const;
     SceneCamera cinematicCamera(std::int32_t cameraId) const;

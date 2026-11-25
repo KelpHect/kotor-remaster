@@ -180,6 +180,14 @@ void WalkDriver::tick(GameSession& game)
         }
         lastModule_ = game.module();
     }
+    // The player's OK on the boxes that hold the world.
+    if (game.pendingTutorialWindow() >= 0) {
+        logInfo(concat("WALK note step=", stepNo_, " tutorial ", game.pendingTutorialWindow(), " dismissed"));
+        game.dismissTutorialWindow();
+    }
+    if (game.statusSummaryOpen()) {
+        game.dismissStatusSummary();
+    }
     scanScripts(game);
     if (godmode_) {
         godmode(game);
@@ -903,7 +911,9 @@ int WalkDriver::pollUse(GameSession& game)
     if (!talk_ && !blockReason(game).empty()) {
         takeoverSeen_ = true; // a scene took the control mid-walk: the player would click the object again
     }
-    if (game.usePending() || game.movePending()) {
+    // An open container holds the world, so the rest of the walk to it stays pending: the use is done.
+    const bool opened = !talk_ && game.activePanel() != UiPanel::None;
+    if (!opened && (game.usePending() || game.movePending())) {
         if (dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
             lastProgressX_ = at.x;
             lastProgressY_ = at.y;

@@ -524,17 +524,11 @@ std::uint32_t GameSession::effectsTopologyRevision() const
 
 void GameSession::updateAnimations(float dt)
 {
-    if (!animationEnabled_) {
-        // No pose is built, but a door's opening clip still runs on the logical clock: its done event commits the
-        // open state (retail 00683f00 -> 00589680), which the walkers wait for, so a headless run follows the
-        // same timeline as a drawn one.
-        for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
-            if (mesh.model && !mesh.fx && !mesh.animationLoop && mesh.animation.rfind("opening", 0) == 0) {
-                mesh.animationTime = std::min(mesh.animationTime + dt, mesh.model->animationDuration(mesh.animation));
-            }
-        }
-        return;
-    }
+    // The clip clock (which clip, its time, its blend, its MDL events, the stance controller that picks walk, run and
+    // attack clips) is game state and runs the same for every backend and camera: a null run and a drawn run of one
+    // walk must play the same game. Only building the pose (refreshEntityMesh) is a drawing job, done when animation
+    // is on (a GPU backend) and only for a room the camera can see, or for a mesh the camera's hit check tests.
+    const bool pose = animationEnabled_;
     updateCreatureStances(dt);
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
         if (!mesh.model) {
@@ -542,8 +536,10 @@ void GameSession::updateAnimations(float dt)
         }
         if (mesh.fx) {
             mesh.animationTime = std::fmod(mesh.animationTime + dt, 10.0f);
-            kotor::refreshEntityMesh(mesh);
-            ++animationRevision_;
+            if (pose) {
+                kotor::refreshEntityMesh(mesh);
+                ++animationRevision_;
+            }
             continue;
         }
         if (effects_ && !mesh.attachModel && mesh.entity < scene_.entities.size()) {
@@ -566,11 +562,6 @@ void GameSession::updateAnimations(float dt)
             } else {
                 mesh.animationTime = std::min(mesh.animationTime, duration);
             }
-        }
-        // A room the camera cannot see needs no new pose this frame.
-        if (mesh.room >= 0 && static_cast<std::size_t>(mesh.room) < scene_.visibleRooms.size()
-            && scene_.visibleRooms[static_cast<std::size_t>(mesh.room)] == 0u) {
-            continue;
         }
         if (mesh.clipPlaced && mesh.entity < scene_.entities.size()) {
             scene_.entities[mesh.entity].lightOffset = mesh.center;
@@ -607,11 +598,21 @@ void GameSession::updateAnimations(float dt)
                 mesh.previousAnimation.clear();
             }
         }
+        // A room the camera cannot see needs no new pose this frame.
+        const bool culled = mesh.room >= 0 && static_cast<std::size_t>(mesh.room) < scene_.visibleRooms.size()
+            && scene_.visibleRooms[static_cast<std::size_t>(mesh.room)] == 0u;
+        // The chase camera's hit check (0063b050) tests doors and such at their current pose: those are game state too.
+        if (!kotor::sceneHitTested(mesh) && (!pose || culled)) {
+            continue;
+        }
         kotor::refreshEntityMesh(mesh);
         if (mesh.scriptLoop) {
             kotor::poseRoomScriptLights(scene_, mesh);
         }
         ++animationRevision_;
+    }
+    if (!pose) {
+        return;
     }
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
         if (!mesh.attachModel) {
@@ -2808,6 +2809,13 @@ void GameSession::bakeMiniGame()
     if (sim_->miniGame && sim_->miniGame->bake(scene_) != 0) {
         ++animationRevision_;
     }
+}
+
+bool GameSession::screenHoldsWorld() const
+{
+    return gameOverMessage() || statusSummaryOpen() || pendingTutorialWindow() >= 0 || pazaakActive() || upgradeScreenOpen()
+        || partySelection().active || galaxyMapOpen()
+        || (activePanel() != UiPanel::None && (activePanel() != UiPanel::Merchant || activeMerchant() >= 0));
 }
 
 void GameSession::tickWhilePaused(float realDt)
