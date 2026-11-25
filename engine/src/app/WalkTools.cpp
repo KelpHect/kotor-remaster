@@ -1056,6 +1056,17 @@ int WalkDriver::pollFight(GameSession& game)
         return done(game, false, concat("reason=party-wiped hp=", game.controlledHp(), "/", game.controlledMaxHp(), " player_dead=",
                                         game.playerDead() ? 1 : 0, " godmode=", godmode_ ? 1 : 0));
     }
+    if (game.playerDead() || game.controlledHp() <= 0) {
+        // The leader went down: a real player would have lost this fight or had it carried by the companions. The retail
+        // temp-death recovery (004b6da0) would stand the party up again after the fight, which hides a lost fight, so
+        // the walk fails here instead of passing with the leader at 1 hit point.
+        const std::vector<std::string>& combatLog = game.combatLog();
+        for (std::size_t i = combatLog.size() > 14 ? combatLog.size() - 14 : 0; i < combatLog.size(); ++i) {
+            logInfo(concat("WALK combat-log ", combatLog[i]));
+        }
+        return done(game, false, concat("reason=leader-down hp=", game.controlledHp(), "/", game.controlledMaxHp(), " player_dead=",
+                                        game.playerDead() ? 1 : 0, " killed=", fightKilled_, " godmode=", godmode_ ? 1 : 0));
+    }
     const float range = static_cast<float>(option("range", 20.0));
     const kotor::Vec3 at = game.controlledPosition();
     ScriptApi api{game};

@@ -522,6 +522,19 @@ struct CombatOps {
         if (isPc(attacker)) {
             s.forceJumpBonus_ = 0;
         }
+        if (isPc(attacker) && !s.pcSheetLogged_) {
+            s.pcSheetLogged_ = true;
+            std::string equipped;
+            for (const InventoryItem& item : s.character_.inventory) {
+                if (item.equipped) {
+                    equipped += item.resref + "@" + std::to_string(item.slot) + "/up" + std::to_string(item.upgrades) + " ";
+                }
+            }
+            logInfo(concat("PCSHEET class ", s.character_.classId, " lvl ", s.character_.level, " xp ", s.character_.xp, " str ",
+                           s.character_.str, " dex ", s.character_.dex, " con ", s.character_.con, " hp ", s.playerHp_, "/",
+                           s.playerMaxHp_, " attack ", s.rules_.attackBonus(s.character_), " ac ", s.rules_.armorClass(s.character_),
+                           " feats ", s.character_.feats.size(), " equipped ", equipped));
+        }
         const std::int32_t ac = armorClass(target, attacker);
         const std::int32_t natural = roll(20);
         const std::int32_t total = natural + weapon.attack;
@@ -625,6 +638,10 @@ struct CombatOps {
                 }
             }
         }
+        logInfo(concat("ATK ", attackerName, " -> ", targetName, " roll ", natural, "+", weapon.attack, "=", total, " vs ac ", ac,
+                       " dice ", weapon.dice, "d", weapon.die, " flat ", weapon.flat, " range ", weapon.minDamage, "..",
+                       weapon.maxDamage, " crit ", critical ? 1 : 0, " x", weapon.critMult, " sneak ", sneakDamage,
+                       " final ", damage, offhand ? " offhand" : ""));
         s.logEvent(attackerName + " hits " + targetName + " for " + std::to_string(damage)
                    + (sneakDamage > 0 ? " (sneak)" : "") + (critical ? " (critical)" : "")
                    + (coupDeGrace ? " (coup de grace)" : ""));
@@ -1000,10 +1017,13 @@ struct CombatOps {
         }
         if (pc) {
             const bool min1 = state.combat.min1Hp;
+            const std::int32_t before = s.playerHp_;
             s.playerHp_ -= dealt;
             if (min1 && s.playerHp_ < 1) {
                 s.playerHp_ = 1; // retail 004cc280 +0x200
             }
+            logInfo(concat("DMG pc ", nameOf(target), " amount ", amount, " dealt ", dealt, " type ", type, " hp ", before, "->",
+                           s.playerHp_, min1 ? " MIN1HP" : "", " by ", nameOf(attacker)));
             s.character_.hp = std::max(0, s.playerHp_);
             s.logEvent("player hp " + std::to_string(std::max(0, s.playerHp_)) + "/"
                        + std::to_string(s.playerMaxHp_));
@@ -1012,9 +1032,14 @@ struct CombatOps {
             }
             return;
         }
+        const std::int32_t hpBefore = found->hitPoints;
         found->hitPoints -= dealt;
         if (found->min1Hp && found->hitPoints < 1) {
             found->hitPoints = 1;
+        }
+        if (inParty(target)) {
+            logInfo(concat("DMG party ", found->tag, " amount ", amount, " dealt ", dealt, " type ", type, " hp ", hpBefore, "->",
+                           found->hitPoints, found->min1Hp ? " MIN1HP" : "", " by ", nameOf(attacker)));
         }
         const std::size_t index = a.entityFor(target);
         if (found->hitPoints <= 0) {
@@ -2322,6 +2347,7 @@ Cells setMinOneHp(ActionCall& call)
     ScriptApi api = call.api();
     const std::uint32_t object = call.objectArgOrInvalid(0);
     const bool value = call.intArg(1) != 0;
+    logInfo(concat("SetMinOneHP ", object == api.pc() ? std::string("PC") : std::to_string(object), " ", value ? 1 : 0, " from script ", call.vm.scriptName()));
     if (object == api.pc()) {
         api.actor(object).combat.min1Hp = value;
     } else if (const std::size_t index = api.entityFor(object); index != kNone) {
@@ -3087,6 +3113,33 @@ int CombatOps::gate()
         apply(pc, kInstant, makeEffect(79, {num(100000), num(8), num(0)}), survivor, 0.0);
         check(a.isAlive(survivor) && hpOf(survivor) == 1, "min1hp_holds_at_one");
         call(pc, 716, {obj(survivor), num(0)});
+    }
+
+    // ---- multi-class sheets and the level-up maximum --------------------------
+    {
+        // A saved Scoundrel 2 / Sentinel 7 holds nine levels: the XP level of its 55730 XP is compared with
+        // those, and gaining one must not drop a saved maximum below what it held (the single-class recomputation
+        // took a 124 hit point maximum down to 77 on the first kill).
+        const CharacterSheet saved = s.character_;
+        const std::int32_t savedMax = s.playerMaxHp_;
+        const std::int32_t savedHp = s.playerHp_;
+        s.character_.classId = 2;
+        s.character_.level = 2;
+        s.character_.secondClassId = 4;
+        s.character_.secondClassLevel = 7;
+        s.character_.xp = 36000; // level 9 (xptable)
+        s.character_.maxHp = 124;
+        s.playerMaxHp_ = 124;
+        s.giveXp(1);
+        check(s.character_.level == 2 && s.character_.maxHp >= 124 && s.playerMaxHp_ >= 124,
+              "multiclass_levels_held_and_max_hp_never_shrinks");
+        s.character_.xp = 46000; // level 10: one level more than the nine held, credited to the first class
+        s.giveXp(1);
+        check(s.character_.level == 3 && s.character_.secondClassLevel == 7 && s.character_.maxHp >= 124,
+              "multiclass_gain_goes_to_first_class");
+        s.character_ = saved;
+        s.playerMaxHp_ = savedMax;
+        s.playerHp_ = savedHp;
     }
 
     // ---- effects apply and expire ---------------------------------------------

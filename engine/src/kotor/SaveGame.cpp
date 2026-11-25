@@ -370,6 +370,8 @@ void readPlayer(const Gff& gff, std::uint32_t structure, OriginalSave& save)
     save.maxHp = std::max(1, numberInt(gff, structure, "MaxHitPoints", baseHp));
     const bool isPc = numberInt(gff, structure, "IsPC", 1) != 0;
     save.hp = isPc ? currentHp + (save.maxHp - baseHp) : currentHp;
+    save.min1Hp = numberInt(gff, structure, "Min1HP", 0) != 0;
+    save.plot = numberInt(gff, structure, "Plot", 0) != 0;
     save.xp = numberInt(gff, structure, "Experience", 0);
     save.alignment = std::clamp(numberInt(gff, structure, "GoodEvil", 50), 0, 100);
     save.gender = std::clamp(numberInt(gff, structure, "Gender", 0), 0, 1);
@@ -385,6 +387,10 @@ void readPlayer(const Gff& gff, std::uint32_t structure, OriginalSave& save)
     if (!classes.empty()) {
         save.classId = numberInt(gff, classes.front(), "Class", 0);
         save.level = std::max(1, numberInt(gff, classes.front(), "ClassLevel", 1));
+        if (classes.size() > 1) {
+            save.secondClassId = numberInt(gff, classes[1], "Class", -1);
+            save.secondClassLevel = std::max(0, numberInt(gff, classes[1], "ClassLevel", 0));
+        }
     }
     for (const std::uint32_t feat : list(gff, structure, "FeatList")) {
         save.feats.push_back(numberInt(gff, feat, "Feat", 0));
@@ -575,12 +581,15 @@ SavedNpc readNpcNode(const Gff& gff)
     npc.forcePoints = numberInt(gff, root, "CurrentForce", 0);
     npc.maxForcePoints = numberInt(gff, root, "MaxForcePoints",
                                    numberInt(gff, root, "ForcePoints", 0));
-    // A multi-class NPC (a Jedi who started as a soldier) keeps only its first
-    // class here; the engine character sheet has one class.
+    // A multi-class NPC (a Jedi who started as a soldier) keeps its first two classes (the sheet holds two).
     const auto classes = list(gff, root, "ClassList");
     if (!classes.empty()) {
         npc.classId = numberInt(gff, classes.front(), "Class", 0);
         npc.level = std::max(1, numberInt(gff, classes.front(), "ClassLevel", 1));
+        if (classes.size() > 1) {
+            npc.secondClassId = numberInt(gff, classes[1], "Class", -1);
+            npc.secondClassLevel = std::max(0, numberInt(gff, classes[1], "ClassLevel", 0));
+        }
         for (const std::uint32_t spell : list(gff, classes.front(), "KnownList0")) {
             const std::int32_t id = numberInt(gff, spell, "Spell", -1);
             if (id >= 0) {
