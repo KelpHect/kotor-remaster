@@ -1,0 +1,26 @@
+# Taris 2: Lower City arrival (tar_m03aa) to Gadon Thek in the Hidden Bek base (tar_m11aa), with the Sith papers.
+# Start state: the retail save "tar-Gang Fight" (K1_TarisSaves_1of2/000057, tar_m03aa, the arrival at the lift), loaded with
+#   kotor_engine --module end_m01aa --state-trace-load <save dir> --input-script this file ...
+# The Hidden Bek guard (tar03_hidbekguar) turns away anyone wearing the Sith armour (k_ptar_sithdis), so the PC dresses
+# in civilian clothes again; the guard's talk (persuade-free route: "I need Gadon's help", "an ally against the
+# enemies") opens the door through its script. Gadon's conversation takes the armour (k_ptar_takearmor, tar11_gadon112)
+# and gives the security papers the Undercity gate wants. The gang-fight cutscene of the arrival pauses its conversation
+# with nothing to resume it: the pause ends with the queue that ran it (tickActors).
+autodialogue first
+idle 3
+equip g_a_clothes01
+goto tar03_hiddenbek stop=3 timeout=400
+idle 10
+talk tar03_hiddenbek timeout=60
+dialogue index 1 1 timeout=120
+idle 3
+use tar03_bekdoor timeout=60
+goto 362,197.6 through timeout=60
+module tar_m11aa timeout=30
+goto GadonThek112 stop=3 timeout=300
+talk GadonThek112 timeout=60
+dialogue first timeout=200
+idle 3
+expect item ptar_sithpapers >= 1
+expect item ptar_sitharmor = 0
+expect journal tar_bastsearch >= 30

@@ -1090,6 +1090,20 @@ SceneHitFaces gatherSceneHitFaces(const Scene& scene, Vec3 boxMin, Vec3 boxMax)
     return area;
 }
 
+// A gob is skipped when hidden (+0x17c), when its model's classification (word at model +0x50) has bit 0 (effect),
+// 1 (tile) or 7, bit 2 (character) or 4 (lightsaber), or 0x20 (placeable) without 0x400 (subclassification bit 2).
+bool sceneHitTested(const EntityMesh& mesh)
+{
+    if (!mesh.visible || mesh.fx || mesh.roomAnimated || mesh.attachModel) {
+        return false;
+    }
+    if (mesh.model) {
+        const std::uint32_t word = mesh.model->classification() | (std::uint32_t{mesh.model->subclassification()} << 8);
+        return (word & 0x97u) == 0u && ((word & 0x20u) == 0u || (word & 0x400u) != 0u);
+    }
+    return true;
+}
+
 int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEntity, Vec3& hit,
                   const SceneHitFaces* area)
 {
@@ -1142,14 +1156,8 @@ int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEn
     // without 0x400 (subclassification bit 2), or when it is on the ignore list (the followed creature).
     // Gob::HitCheck 0043eb80 tests its parts' faces with 004ab750 (faceHitOneSided) at their current pose.
     for (const EntityMesh& mesh : scene.entityMeshes) {
-        if (!mesh.visible || mesh.fx || mesh.roomAnimated || mesh.attachModel) {
+        if (!sceneHitTested(mesh)) {
             continue;
-        }
-        if (mesh.model) {
-            const std::uint32_t word = mesh.model->classification() | (std::uint32_t{mesh.model->subclassification()} << 8);
-            if ((word & 0x97u) != 0u || ((word & 0x20u) != 0u && (word & 0x400u) == 0u)) {
-                continue;
-            }
         }
         if (mesh.entity == UINT32_MAX) {
             // A world-placed model: its vertices are in world space already.

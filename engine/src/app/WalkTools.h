@@ -125,6 +125,8 @@ private:
     std::string useTag_;
     bool talk_ = false;
     double settledSince_ = -1.0;
+    bool takeoverSeen_ = false;
+    double lockedAt_ = -1.0;
     // dialogue
     Policy stepPolicy_;
     bool stepPolicyOn_ = false;

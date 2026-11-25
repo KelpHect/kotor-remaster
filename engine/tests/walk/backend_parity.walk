@@ -1,0 +1,12 @@
+# Backend parity (scripts/backend_parity.py): the first stretch of taris_start.walk, which crosses a module, plays a
+# conversation, meets a tutorial box and an enemy sighting and fights.
+autodialogue first
+idle 12
+goto tar02_aptdoor stop=1.5 timeout=60
+use tar02_aptdoor
+module tar_m02aa timeout=60
+dialogue first timeout=120 optional
+idle 20
+fight range=25 timeout=120
+idle 10
+goto ptar_stnddr stop=1.5 timeout=120

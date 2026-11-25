@@ -1,0 +1,14 @@
+# Taris 3: Lower City (tar_m03aa) with the Sith papers to the Undercity (tar_m04aa) through the lift guarded by the
+# patrol. Start state: the retail save K1_TarisSaves_1of2/000087 (tar_m03aa). The patrol officer checks the papers
+# (his conversation), then the lift door tar04_elevdoor (reached through the door tar03_underdoor that the walk opens
+# on its way) takes the party down.
+autodialogue first
+idle 3
+goto sithpatrol031 stop=3 timeout=300
+talk sithpatrol031 timeout=60
+dialogue first timeout=60
+idle 3
+goto tar04_elevdoor stop=1.5 timeout=60
+use tar04_elevdoor timeout=60
+module tar_m04aa timeout=60
+expect module tar_m04aa

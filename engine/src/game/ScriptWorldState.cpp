@@ -647,6 +647,20 @@ bool GameSession::controlLocked() const
     return sim_->noClicksRemaining > 0.0f || sim_->restrictMode;
 }
 
+bool GameSession::controlledRunsScriptActions() const
+{
+    const auto found = sim_->actors.find(controlledObject());
+    if (found == sim_->actors.end()) {
+        return false;
+    }
+    for (const ActorAction& action : found->second.queue) {
+        if (!action.userIssued) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void GameSession::releaseControl()
 {
     sim_->noClicksRemaining = 0.0f;
