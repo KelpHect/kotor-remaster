@@ -358,6 +358,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 600)
         kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 600)
         kotor_add_save_walk(kotor_walk_taris_5 taris_5.walk "K1_TarisSaves_1of2/000095 - Game94" 600)
+        kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_1of2/000112 - Game111" 900)
         # The same walk under null and under Vulkan (a hidden window) must leave equal state traces.
         find_package(Python3 COMPONENTS Interpreter QUIET)
         set(KOTOR_PARITY_SAVE "${KOTOR_RETAIL_SAVES}/K1_TarisSaves_1of2/000014 - Game13")
