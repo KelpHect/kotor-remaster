@@ -5,6 +5,8 @@ autodialogue first
 idle 2
 goto 136,197 timeout=200
 goto 117,179 timeout=200
+idle 3
+goto 108,167 timeout=100
 goto 99,154 timeout=200
 goto 90,151 timeout=200
 goto 74,99 timeout=200

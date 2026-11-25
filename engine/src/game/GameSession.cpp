@@ -4051,33 +4051,7 @@ bool GameSession::performDefaultAction(std::size_t index)
         return finishUse(index);
     }
     pendingUse_ = static_cast<std::uint32_t>(index);
-    if (moveTo(entity.position, reach - 1.0f)) {
-        return true;
-    }
-    // The object stands off the walkmesh (a terminal on a pedestal: kas24_computer in kas_m25aa): the walk
-    // goes to the nearest reachable point within reach of it instead. NOT TRACED in retail: its approach point
-    // for an object the pathfinder cannot reach was not read; this ring search is this engine's.
-    const kotor::Vec3 from = controlledPosition();
-    float best = 1.0e9f;
-    kotor::Vec3 bestPoint = entity.position;
-    for (int ring = 0; ring < 2; ++ring) {
-        const float radius = ring == 0 ? reach - 1.0f : reach - 0.5f;
-        for (int step = 0; step < 16; ++step) {
-            const float angle = static_cast<float>(step) * 0.3926991f;
-            const kotor::Vec3 candidate{entity.position.x + std::cos(angle) * radius, entity.position.y + std::sin(angle) * radius,
-                                        entity.position.z};
-            const float away = std::hypot(candidate.x - from.x, candidate.y - from.y);
-            if (away < best && pathExists(from, candidate)) {
-                best = away;
-                bestPoint = candidate;
-            }
-        }
-    }
-    if (best < 1.0e8f && moveTo(bestPoint, 0.3f)) {
-        return true;
-    }
-    pendingUse_ = UINT32_MAX;
-    return false;
+    return moveTo(entity.position, reach - 1.0f);
 }
 
 bool GameSession::finishUse(std::size_t index)
@@ -4129,11 +4103,6 @@ void GameSession::tickPendingUse()
         finishUse(index);
     } else if (!movePending()) {
         pendingUse_ = UINT32_MAX; // the walk ended short of it
-        // Close enough as the crow flies, but the straight walk to its centre has no floor (a terminal on a
-        // pedestal): the approach ended as near as the floor goes, so the use goes ahead. NOT TRACED in retail.
-        if (distance2D(controlledPosition(), scene_.entities[index].position) <= reach) {
-            finishUse(index);
-        }
     }
 }
 

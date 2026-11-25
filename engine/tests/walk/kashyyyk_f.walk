@@ -14,5 +14,4 @@ goto 231,86 timeout=20
 goto 222,80 timeout=40
 goto 206,71 timeout=120 through
 module kas_m23ad timeout=120
-partyselect Jolee Canderous
 idle 5

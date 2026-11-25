@@ -1,7 +1,14 @@
-# Kashyyyk E: from the save after Freyyr (kas_m25aa, "000311") back down the Upper Shadowlands to the Shadowlands
-# (kas_m24aa), the basket up to the walkway.
+# Kashyyyk E: from the save before Freyyr (kas_m25aa, "000310"): Freyyr turns on the party and yields (his OnDamaged
+# surrender, k_pkas_freyyuser event 1006), then back down the Upper Shadowlands to the Shadowlands (kas_m24aa).
+autodialogue off
+idle 1
+talk kas25_freyyr_01 timeout=200
+dialogue first timeout=200
 autodialogue first
 idle 3
+fight range=25 timeout=300 heal=50
+idle 10
+expect journal kas23_mainwookplot >= 95
 goto 186,245 timeout=400 through
 module kas_m24aa timeout=60
 idle 5
