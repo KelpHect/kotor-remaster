@@ -1596,6 +1596,23 @@ void patchGit(GffNode& git, const OriginalSave& save, Install& install)
 
 } // namespace
 
+OriginalSave readSavedModuleState(const SavedResource& module)
+{
+    OriginalSave save;
+    const std::vector<ErfEntry> nested = parseErf(module.data, module.resref + ".sav");
+    if (const ErfEntry* gitEntry = findEntryType(nested, kGit); gitEntry != nullptr) {
+        const Gff git = Gff::parse(gitEntry->data, module.resref + ".git");
+        save.gitBytes = gitEntry->data;
+        if (const GffField* useTemplates = git.field(git.rootIndex(), "UseTemplates")) {
+            save.hasUseTemplates = true;
+            save.useTemplates = git.integer(*useTemplates) != 0;
+        }
+        readObjects(git, save);
+    }
+    save.module = module.resref;
+    return save;
+}
+
 OriginalSave readOriginalSave(const std::filesystem::path& folder,
                               const std::filesystem::path& rsvRoot)
 {
