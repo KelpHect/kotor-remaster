@@ -2663,6 +2663,7 @@ int runItemsFamilyTest(GameSession& game)
         sheet.hp = 50;
         game.setCharacterForTest(sheet);
         game.giveXp(game.rules().xpForLevel(12) - sheet.xp);
+        game.applyLevelUp();
         const std::int32_t die = game.rules().classHitDieOf(3);
         logInfo(concat("items family: level-up hp max ", game.character().maxHp, " hit die ", die));
         check(game.character().level == 12 && game.character().hitDice.size() == 12, "levelup_adds_hit_die_entry");
