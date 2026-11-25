@@ -15,7 +15,7 @@ Steps run in order; each holds the script until it reports done. A failed step e
 |---|---|
 | `goto <waypoint\|tag\|x,y[,z]> [stop=<m>] [walk] [through] [timeout=<s>]` | Walk the leader there with the real pathfinder (`moveTo`). `through`: the walk goes through a linked door that stands open, and the step is OK when the module changes under it. A tag prefers a waypoint, else the nearest object of that tag. Waits for control first (no conversation, cutscene, movie, minigame, party screen). Retries up to 6 times when a scene takes the control mid-walk. FAIL reasons: `unreachable`, `blocked` (names the door, open/locked/key), `stuck` (no 0.3 m progress in 6 s), `ended-short`, `timeout`, `unknown-target`. |
 | `use <tag> [nth=<k>] [timeout=<s>]` | The player's default action on a door or placeable: walk into reach, then open / use / transition (`performDefaultAction`). OK outcomes: opened, closed, transition, looted, used. `nth=<k>`: the k-th nearest of several objects sharing the tag (body bags). FAIL: `locked` (with key name), `refused`, `walk-ended-short`, `not-usable`, `stuck`, `timeout`. |
-| `talk <tag> [timeout=<s>]` | The same for a creature: walk to it and start its conversation (through its OnDialogue hook when it has one). OK once a conversation is up. FAIL: `no-conversation`, `hostile`. |
+| `talk <tag> [timeout=<s>]` | The same for a creature: walk to it and start its conversation (through its OnDialogue hook when it has one). OK once a conversation is up. FAIL: `no-conversation`, `hostile`. With the word `attack` a hostile creature is clicked (default action = attack, repeated every 3 s) until its conversation starts, for creatures that yield in their damage hook. |
 | `opendoor <tag> [must]` | ActionOpenDoor as the controlled creature, in reach (for doors the mouse cannot target; a locked door runs its OnFailToOpen hook). `must`: only an opened door passes. |
 | `leader <player\|n>`, `unlock <tag>` (Security, up to 25 tries), `loot [<resref>...]` (Take All on the open container; fails when a named item is not in it), `equip all|<resref>` | Party and inventory helpers. |
 | `dialogue <policy> [timeout=<s>]` | Run the conversation that is up, or starts next, to its end with the policy; OK when it has ended. FAIL: `stalled` (30 s without progress), `timeout`. |
@@ -26,6 +26,7 @@ Steps run in order; each holds the script until it reports done. A failed step e
 | `idle <seconds>` | Let the game run (services conversations from `autodialogue`). |
 | `partyselect` | Wait for the party-selection screen a script opened and press Accept (the exit script runs). |
 | `list [kinds=door,creature,...] [range=<m>]` | Print the objects around the leader (route authoring; changes nothing). |
+| `galaxy list\|<row>` | The galaxy map screen: `list` prints the planets on offer, a planetary.2da row number picks one (the map's own script then runs). FAIL: `map-not-open`, `planet-unavailable`. |
 | `note <text>` | A line in the report. |
 
 ### Dialogue policies

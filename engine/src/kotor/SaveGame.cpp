@@ -368,6 +368,33 @@ void readPlayer(const Gff& gff, std::uint32_t structure, OriginalSave& save)
     const std::int32_t baseHp = numberInt(gff, structure, "HitPoints", 1);
     const std::int32_t currentHp = numberInt(gff, structure, "CurrentHitPoints", baseHp);
     save.maxHp = std::max(1, numberInt(gff, structure, "MaxHitPoints", baseHp));
+    // 004ed310, player branch: the maximum is the sum over the level entries of max(1, hit die + Constitution
+    // modifier + the Toughness feats' bonus); the stored MaxHitPoints is only what retail wrote from the same sum
+    // (every Dantooine save agrees). Saves without per-level hit dice keep the stored value.
+    for (const std::uint32_t level : list(gff, structure, "LvlStatList")) {
+        save.hitDice.push_back(numberInt(gff, level, "LvlStatHitDie", 0));
+    }
+    if (std::any_of(save.hitDice.begin(), save.hitDice.end(), [](std::int32_t die) { return die > 0; })) {
+        bool feat124 = false;
+        bool feat84 = false;
+        bool feat95 = false;
+        for (const std::uint32_t feat : list(gff, structure, "FeatList")) {
+            const std::int32_t id = numberInt(gff, feat, "Feat", -1);
+            feat124 = feat124 || id == 0x7c;
+            feat84 = feat84 || id == 0x54;
+            feat95 = feat95 || id == 0x5f;
+        }
+        const std::int32_t score = save.con & 0xff;
+        const std::int32_t conMod = (score + (score < 10 ? -11 : -10)) / 2;
+        const std::int32_t perLevel = conMod + (feat124 ? 2 : (feat84 ? 1 : 0)) + (feat95 ? 2 : 0);
+        std::int32_t sum = 0;
+        for (const std::int32_t die : save.hitDice) {
+            sum += std::max(1, die + perLevel);
+        }
+        save.maxHp = std::max(1, sum);
+    } else {
+        save.hitDice.clear();
+    }
     const bool isPc = numberInt(gff, structure, "IsPC", 1) != 0;
     save.hp = isPc ? currentHp + (save.maxHp - baseHp) : currentHp;
     save.min1Hp = numberInt(gff, structure, "Min1HP", 0) != 0;
@@ -1098,7 +1125,9 @@ GffNodePtr buildPlayerNode(const OriginalSave& save)
     const std::int32_t levelCount = std::max<std::int32_t>(1, save.level);
     for (std::int32_t level = 0; level < levelCount; ++level) {
         auto entry = std::make_shared<GffNode>(0);
-        entry->addUInt8("LvlStatHitDie", 0);
+        entry->addUInt8("LvlStatHitDie", level < static_cast<std::int32_t>(save.hitDice.size())
+                                               ? static_cast<std::uint32_t>(std::max(0, save.hitDice[static_cast<std::size_t>(level)]))
+                                               : 0u);
         entry->addUInt8("LvlStatForce", 0);
         entry->addUInt8("LvlStatClass", static_cast<std::uint32_t>(save.classId));
         entry->addList("SkillList", {});

@@ -1390,6 +1390,23 @@ void GameSession::syncPlayerToScriptWorld()
     pc->attrs["faction"] = static_cast<std::int64_t>(0);
 }
 
+void GameSession::recomputePlayerMaxHp(bool refill)
+{
+    if (rules_.loaded() && !character_.hitDice.empty()) {
+        const std::int32_t old = std::max(1, playerMaxHp_);
+        const std::int32_t now = rules_.maxHitPointsFromDice(character_);
+        character_.maxHp = now;
+        playerMaxHp_ = now;
+        if (!refill) {
+            playerHp_ = std::clamp(playerHp_ + std::max<std::int32_t>(0, now - old), 0, now);
+        }
+    }
+    if (refill) {
+        playerHp_ = playerMaxHp_;
+    }
+    character_.hp = playerHp_;
+}
+
 void GameSession::applyCharacter(const CharacterSheet& sheet)
 {
     character_ = sheet;
@@ -2306,7 +2323,7 @@ void GameSession::updateScripts(float dt)
 void GameSession::logEvent(std::string line)
 {
     combatLog_.push_back(concat("[t=", elapsed_, "] ", line));
-    if (combatLog_.size() > 32) {
+    if (combatLog_.size() > 400) {
         combatLog_.erase(combatLog_.begin());
     }
 }
@@ -6001,8 +6018,9 @@ void GameSession::updateDoorWalkThrough()
             continue;
         }
         if (!door.open || side == 0) {
-            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0) is first seen
-            // from the side the PC came from; that side is the one to cross from.
+            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0; Dantooine's
+            // dan13_door03, opened by the Enclave droid's k_pdan_droid14) is first seen from the side the PC came
+            // from; that side is the one to cross from.
             if (std::fabs(along) > 0.3f) {
                 side = along > 0.0f ? 1 : -1;
             }
@@ -6368,17 +6386,12 @@ bool GameSession::learnFeat(std::int32_t featId)
         || !rules_.canTakeFeat(character_, featId)) {
         return false;
     }
+    const std::int32_t toughnessBefore = rules_.loaded() ? rules_.toughnessBonus(character_) : 0;
     character_.feats.insert(featId);
     --character_.featPoints;
     if (rules_.loaded()) {
-        const std::int32_t oldMax = character_.maxHp;
-        character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                               character_.con)
-            + rules_.toughnessBonus(character_);
-        character_.hp += std::max<std::int32_t>(0, character_.maxHp - oldMax);
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerHp_ + std::max<std::int32_t>(0, character_.maxHp - oldMax),
-                            playerMaxHp_);
+        recomputePlayerMaxHp(false);
+        (void)toughnessBefore;
     }
     logEvent("learn feat " + rules_.featName(featId));
     return true;
@@ -6456,10 +6469,7 @@ bool GameSession::spendAttributePoint(std::int32_t index)
     ++*value;
     --character_.attributePoints;
     if (index == 2 && rules_.loaded()) {
-        character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                               character_.con);
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerMaxHp_, playerHp_ + 1);
+        recomputePlayerMaxHp(false);
     }
     syncPlayerToScriptWorld();
     return true;
@@ -6499,11 +6509,17 @@ void GameSession::giveXp(std::int32_t amount){
         }
         character_.level += level - heldLevels;
         if (rules_.loaded()) {
-            // Never below the maximum already held: a saved character's maximum carries feats, items and its second
-            // class, which this single-class recomputation does not know.
-            character_.maxHp = std::max(character_.maxHp, rules_.maxHitPoints(character_.classId, character_.level,
-                                                                                 character_.con));
-            character_.hp = character_.maxHp;
+            // 005b27e0 / 005aabf0: each new level records the class's fixed hit die (classes.2da HitDie, not
+            // rolled) in its level entry; the maximum is then the sum over all level entries of both classes
+            // (004ed310) and the current value becomes the new maximum. Entries a sheet lacks are filled with the
+            // first class's die so the sum covers every held level.
+            while (static_cast<std::int32_t>(character_.hitDice.size()) < heldLevels) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            for (std::int32_t added = heldLevels; added < level; ++added) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            recomputePlayerMaxHp(true);
         }
         playerMaxHp_ = character_.maxHp;
         playerHp_ = playerMaxHp_;
@@ -7626,6 +7642,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     character_.wis = saved.wis;
     character_.cha = saved.cha;
     character_.hp = std::max(1, saved.hp);
+    character_.hitDice = saved.hitDice;
     character_.maxHp = std::max(character_.hp, saved.maxHp);
     character_.feats.clear();
     for (const std::int32_t feat : saved.feats) {
@@ -8169,6 +8186,7 @@ bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
     save.xp = character_.xp;
     save.hp = playerHp_;
     save.maxHp = std::max(playerHp_, playerMaxHp_);
+    save.hitDice = character_.hitDice;
     save.level = character_.level;
     save.classId = character_.classId;
     save.alignment = character_.alignment;

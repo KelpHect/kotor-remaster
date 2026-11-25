@@ -376,6 +376,13 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_tatooine_anchorhead tatooine_anchorhead.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000178 - Game177" 900)
         kotor_add_save_walk(kotor_walk_tatooine_dunesea_fodder tatooine_dunesea_fodder.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000189 - Game188" 900)
         kotor_add_save_walk(kotor_walk_tatooine_hunt_departure tatooine_hunt_departure.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000211 - Game210" 1800)
+        # Dantooine, save by save ("My kotor saves 1.1/2. Dantooine"; stretches a..f of tests/walk/dantooine_*.walk).
+        kotor_add_save_walk(kotor_walk_dantooine_a dantooine_a.walk "My kotor saves 1.1/2. Dantooine/000135 - Game134" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_b dantooine_b.walk "My kotor saves 1.1/2. Dantooine/000145 - Game144" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_c dantooine_c.walk "My kotor saves 1.1/2. Dantooine/000153 - Game152" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_d dantooine_d.walk "My kotor saves 1.1/2. Dantooine/000170 - Game169" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_e dantooine_e.walk "My kotor saves 1.1/2. Dantooine/000165 - Game164" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_f dantooine_f.walk "My kotor saves 1.1/2. Dantooine/000157 - Game156" 600)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding

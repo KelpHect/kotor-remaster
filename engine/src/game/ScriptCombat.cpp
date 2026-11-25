@@ -2682,14 +2682,34 @@ Cells surrenderByFaction(ActionCall& call)
     return ActionCall::none();
 }
 
-// ACT_476/762 00544830 -> 00518990, ACT_379 queues the same. The creature's
-// reaction beyond stopping (buff handling inside 00518990) was not traced.
+// ACT_476/762 00544830 -> 00518990 (ACT_379 queues the same): the surrenderer drops its combat state
+// and action queue (004fdaa0, 004d0940), and so does every other object within 250 m (DAT_00747440 =
+// 250.0) whose standing toward it is <= 10 (0057cb80, `jg` at 00518ab5): the enemies stop too.
 Cells surrenderToEnemies(ActionCall& call)
 {
     ScriptApi api = call.api();
     const std::uint32_t self = call.self();
+    CombatOps ops{call.session};
+    const kotor::Vec3 from = api.position(self);
+    constexpr float kRadius = 250.0f;
+    for (std::size_t i = 0; i < api.scene().entities.size(); ++i) {
+        const std::uint32_t other = api.objectFor(i);
+        if (other == self || other == script::kObjectInvalid
+            || api.scene().entities[i].kind != kotor::EntityKind::Creature) {
+            continue;
+        }
+        const kotor::Vec3 at = api.position(other);
+        const float dx = at.x - from.x;
+        const float dy = at.y - from.y;
+        const float dz = at.z - from.z;
+        if (dx * dx + dy * dy + dz * dz > kRadius * kRadius || ops.reputation(self, other) > 10) {
+            continue;
+        }
+        api.clearQueue(other);
+        ops.leaveCombat(other);
+    }
     api.clearQueue(self);
-    CombatOps{call.session}.leaveCombat(self);
+    ops.leaveCombat(self);
     return ActionCall::none();
 }
 

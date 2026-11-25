@@ -240,6 +240,9 @@ struct OriginalSave {
     std::int32_t maxHp = 1;
     bool min1Hp = false; // the PC's Min1HP and Plot as saved (retail 005afce0 reads them from the creature struct)
     bool plot = false;
+    // LvlStatHitDie of each LvlStatList entry (retail LvlStat +0x2b). The player's maximum is the sum of these
+    // (005afce0 never reads MaxHitPoints); empty when the player struct has none.
+    std::vector<std::int32_t> hitDice;
     std::int32_t level = 1;
     std::int32_t classId = 0;
     std::int32_t secondClassId = -1; // the second ClassList entry (a Jedi who began as a soldier or scoundrel)
