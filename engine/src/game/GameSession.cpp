@@ -2049,17 +2049,26 @@ void GameSession::spawnEncounters()
             : std::max(0, data.respawns - data.currentSpawns); // AIUpdate 00593fb0: a respawn needs CurrentSpawns < Respawns
         state.resetTime = static_cast<float>(std::max(0, data.resetTime));
         // Counters of a saved encounter (ReadEncounterFromGff 00592430). SpawnIfAppropriate 00593be0 spawns only while
-        // Started is not 1; the wave's creatures are the AreaList objects. Exhausted (+0x27c) is written by
-        // SaveEncounter 00591350 but no spawn code reads it, so it is not restored.
+        // Started is not 1; the wave's creatures are the AreaList objects. Exhausted (+0x27c) is read back and
+        // saved again (00592e51, 00591350); no spawn rule reads it. The SpawnList creatures still come one per
+        // update, placed against LastEntered.
         state.spawnedCount = data.numberSpawned;
         state.triggered = data.started;
         state.spawned = data.started;
+        state.exhausted = data.exhausted;
+        state.pending = data.spawnList;
         for (const std::uint32_t id : data.areaObjects) {
             for (std::size_t e = 0; e < scene_.entities.size(); ++e) {
                 if (id != 0 && scene_.entities[e].savedObjectId == id) {
                     state.entities.push_back(e);
                     break;
                 }
+            }
+        }
+        for (std::size_t e = 0; data.lastEntered != 0 && e < scene_.entities.size(); ++e) {
+            if (scene_.entities[e].savedObjectId == data.lastEntered && scene_.entities[e].partyAvatar) {
+                state.entrant = e;
+                break;
             }
         }
         // 00593fb0 wakes a reset encounter once LastSpawnDay and LastSpawnTime are both set and ResetTime has passed.
@@ -2075,6 +2084,13 @@ std::int32_t GameSession::spawnEncounterCreatures(std::size_t encounterIndex)
 void GameSession::updateEncounters(float dt)
 {
     updateEncounterVolumes(dt);
+    // CSWSEncounter::AIUpdate 00593fb0 calls SpawnCreatureFromSpawnList 00591ca0 first thing on each update: one
+    // creature of the spawn list per update, not the whole wave on one frame.
+    for (std::size_t i = 0; i < encounterStates_.size() && i < scene_.encounters.size(); ++i) {
+        if (!encounterStates_[i].pending.empty()) {
+            spawnNextEncounterCreature(i);
+        }
+    }
 }
 
 void GameSession::updateParty(float dt)

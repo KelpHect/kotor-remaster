@@ -1162,6 +1162,7 @@ private:
     std::int32_t scaledPrice(std::int32_t baseItem, std::int32_t cost, std::int32_t percent) const;
     void spawnEncounters();
     std::int32_t spawnEncounterCreatures(std::size_t index);
+    bool spawnNextEncounterCreature(std::size_t index); // 00591ca0: the spawn list's first creature
     // Encounter entry/spawn rules and trap/trigger helpers live in ScriptWorldState.cpp.
     std::int32_t spawnEncounterWave(std::size_t index);
     void updateEncounterVolumes(float dt);
