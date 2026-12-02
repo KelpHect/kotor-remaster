@@ -1425,9 +1425,10 @@ struct CombatOps {
     // retail 005b92b0 SavingThrowRoll: d20 + base + effect bonus (capped at 20) >= DC is 1.
     // A failed save against a save type the creature is immune to returns 2: type 10
     // (mind) -> immunity 1, 12 (poison) -> 2, 5 (disease) -> 3, 8 (fear) -> 4, 14 (trap) -> 5.
-    // Type 4 (death) needs the casting spell's +0x140 flag, which is not modelled.
+    // Type 4 (death): immunity 0x20 (DAT_00746974) when the casting spell's +0x140 byte
+    // (spells.2da usertype) is 1 or 2, so `spell` is the spell id of the running script, -1 for none.
     std::int32_t savingThrow(std::uint32_t object, std::int32_t which, std::int32_t dc,
-                             std::int32_t saveType = 0)
+                             std::int32_t saveType = 0, std::int32_t spell = -1)
     {
         ScriptApi a = api();
         // 004f3fe0 case 3: the increases and the decreases are each capped at 20 before they are subtracted.
@@ -1453,8 +1454,12 @@ struct CombatOps {
         if (natural + saveBase(object, which) + bonus >= dc) {
             return 1;
         }
-        const std::int32_t immunity = saveType == 10 ? 1 : saveType == 12 ? 2 : saveType == 5 ? 3
+        std::int32_t immunity = saveType == 10 ? 1 : saveType == 12 ? 2 : saveType == 5 ? 3
             : saveType == 8 ? 4 : saveType == 14 ? 5 : -1;
+        if (saveType == 4) {
+            const std::int32_t kind = spell >= 0 ? s.rules_.spellUserType(spell) : 0;
+            immunity = kind == 1 || kind == 2 ? 32 : -1;
+        }
         return immunity >= 0 && holdsImmunity(a, object, immunity) ? 2 : 0;
     }
 
@@ -2710,15 +2715,48 @@ Cells getSpellSaveDc(ActionCall& call)
 Cells savingThrow(ActionCall& call)
 {
     const std::int32_t which = call.id == 108 ? 1 : call.id == 109 ? 2 : 3;
+    const ScriptContext& context = call.api().context();
+    const auto spell = context.find("spellId");
     return ActionCall::retInt(CombatOps{call.session}.savingThrow(
         call.objectArg(0), which, static_cast<std::int32_t>(call.intArg(1)),
-        call.hasArg(2) ? static_cast<std::int32_t>(call.intArg(2)) : 0));
+        call.hasArg(2) ? static_cast<std::int32_t>(call.intArg(2)) : 0,
+        spell != context.end() ? static_cast<std::int32_t>(spell->second) : -1));
 }
 
 Cells savingThrowValue(ActionCall& call)
 {
     const std::int32_t which = call.id == 491 ? 1 : call.id == 493 ? 2 : 3;
     return ActionCall::retInt(CombatOps{call.session}.saveBase(call.objectArg(0), which));
+}
+
+// ACT_146 TouchAttackMelee / ACT_147 TouchAttackRanged 00548ca0 (command id 0x92 melee, 0x93 ranged):
+// the caller's attack bonus (005a7770 melee, 005a7b60 ranged) + d20 against the target's AC
+// (005ad0e0). A bolt a lightsaber deflects is a miss (005b8e50), a natural 1 misses, a natural
+// 20 hits and then rolls the confirm: 2 on a confirmed critical, else 1. Returns 0 miss, 1 hit,
+// 2 critical hit. A target that is not a creature returns 0. NOT YET: the attacker that is not a
+// creature (retail returns 1 for two object types of DAT_00746638/9) and the attack-feedback event.
+Cells touchAttack(ActionCall& call)
+{
+    CombatOps ops{call.session};
+    ScriptApi a = call.api();
+    const std::uint32_t attacker = call.self();
+    const std::uint32_t target = call.objectArgOrInvalid(0);
+    if (!a.isCreature(target) || !a.isCreature(attacker)) {
+        return ActionCall::retInt(0);
+    }
+    const std::int32_t bonus = ops.profile(attacker, false, -1).attack;
+    const std::int32_t ac = ops.armorClass(target, attacker);
+    const std::int32_t natural = ops.roll(20);
+    if (call.id == 147 && ops.tryDeflect(target, natural + bonus) != 0) {
+        return ActionCall::retInt(0);
+    }
+    if (natural == 1 || (natural != 20 && natural + bonus < ac)) {
+        return ActionCall::retInt(0);
+    }
+    if (natural != 20) {
+        return ActionCall::retInt(1);
+    }
+    return ActionCall::retInt(ops.roll(20) + bonus >= ac ? 2 : 1);
 }
 
 // ACT_299: half on a Reflex success. Evasion feats are not modelled.
@@ -3909,6 +3947,12 @@ int CombatOps::gate()
                   && savingThrow(hostile, 3, -500, 8) == 1,
               "save_immune_returns_2_005b92b0");
         std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == 15; });
+        // Death save (type 4): immunity 0x20 only for a Force power or special ability spell (005b92b0).
+        applyEngineEffect(hostile, 15, {script::Value::makeInt(32)}, 6.0f, pc);
+        check(savingThrow(hostile, 3, 500, 4, 23) == 2 && savingThrow(hostile, 3, 500, 4, 52) == 2
+                  && savingThrow(hostile, 3, 500, 4, -1) == 0 && savingThrow(hostile, 3, 500, 4, 70) == 0,
+              "save_death_type_005b92b0");
+        std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == 15; });
     }
 
     // ---- the leader picks the next enemy after a kill (004d4620 -> 005b6980) -------
@@ -4048,6 +4092,8 @@ void registerCombatActions(HandlerTable& table)
     table.add(480, awardStealthXp);
     table.add(481, getStealthXp);
     table.add(482, setStealthXp);
+    table.add(146, touchAttack);
+    table.add(147, touchAttack);
     table.add(491, savingThrowValue);
     table.add(492, savingThrowValue);
     table.add(493, savingThrowValue);

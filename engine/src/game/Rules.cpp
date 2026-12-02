@@ -25,22 +25,6 @@ int abilityModifier(std::int32_t score)
     return static_cast<int>(std::floor((static_cast<double>(score) - 10.0) / 2.0));
 }
 
-std::uint32_t nextRandom(std::uint32_t& state)
-{
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    return state;
-}
-
-int rollDie(std::uint32_t& state, int sides)
-{
-    if (sides <= 1) {
-        return 1;
-    }
-    return 1 + static_cast<int>(nextRandom(state) % static_cast<std::uint32_t>(sides));
-}
-
 } // namespace
 
 Rules::Rules(kotor::Install& install)
@@ -635,6 +619,15 @@ std::int32_t Rules::adjustedForceCost(std::int32_t powerId, std::int32_t goodEvi
     return static_cast<std::int32_t>(static_cast<float>(base) * multiplier);
 }
 
+std::int32_t Rules::spellUserType(std::int32_t powerId) const
+{
+    if (!spells_ || powerId < 0) {
+        return 0;
+    }
+    const std::string row = std::to_string(powerId);
+    return spells_->rowIndex(row) < 0 ? 0 : cellInt(*spells_, row, "usertype", 0);
+}
+
 Rules::SpellTimes Rules::spellTimes(std::int32_t powerId) const
 {
     SpellTimes times;
@@ -692,25 +685,6 @@ bool Rules::hasFeatLabel(const CharacterSheet& sheet, const std::string& needle)
         }
     }
     return false;
-}
-
-std::int32_t Rules::featAttackBonus(const CharacterSheet& sheet) const
-{
-    bool weaponFocus = false;
-    std::int32_t dueling = 0;
-    for (const std::int32_t feat : sheet.feats) {
-        const std::string label = featName(feat);
-        if (label.find("WEAPON_FOCUS") != std::string::npos) {
-            weaponFocus = true;
-        } else if (label == "DUELING") {
-            dueling = std::max<std::int32_t>(dueling, 1);
-        } else if (label == "ADVANCED_DUELING") {
-            dueling = std::max<std::int32_t>(dueling, 2);
-        } else if (label == "MASTER_DUELING") {
-            dueling = std::max<std::int32_t>(dueling, 3);
-        }
-    }
-    return (weaponFocus ? 1 : 0) + dueling;
 }
 
 std::int32_t Rules::featDamageBonus(const CharacterSheet& sheet) const
@@ -1130,36 +1104,6 @@ void Rules::handDamageRange(const CharacterSheet& sheet, bool offhand, std::int3
     high = std::max<std::int32_t>(1, high);
 }
 
-std::int32_t Rules::twoWeaponPenalty(const CharacterSheet& sheet) const
-{
-    if (!baseitems_) {
-        return 0;
-    }
-    int weapons = 0;
-    for (const InventoryItem& item : sheet.inventory) {
-        if (!item.equipped) {
-            continue;
-        }
-        const std::string row = std::to_string(item.baseItem);
-        if (cellInt(*baseitems_, row, "weapontype", 0) != 0) {
-            ++weapons;
-        }
-    }
-    if (weapons < 2) {
-        return 0;
-    }
-    if (hasFeatLabel(sheet, "TWO_WEAPON_MASTERY")) {
-        return 0;
-    }
-    if (hasFeatLabel(sheet, "TWO_WEAPON_ADVANCED")) {
-        return -2;
-    }
-    if (hasFeatLabel(sheet, "TWO_WEAPON_FIGHTING")) {
-        return -4;
-    }
-    return -6;
-}
-
 std::int32_t Rules::attackBonus(const CharacterSheet& sheet) const
 {
     return handAttackBonus(sheet, false);
@@ -1169,38 +1113,6 @@ std::int32_t Rules::damageBonus(const CharacterSheet& sheet) const
 {
     return static_cast<std::int32_t>(abilityModifier(sheet.str))
         + featDamageBonus(sheet);
-}
-
-std::int32_t Rules::initiativeBonus(const CharacterSheet& sheet) const
-{
-    return static_cast<std::int32_t>(abilityModifier(sheet.dex));
-}
-
-AttackResult Rules::resolveAttack(const CharacterSheet& attacker, std::int32_t targetAc,
-                                  std::uint32_t& rng, std::int32_t damageDice,
-                                  std::int32_t damageDie, std::int32_t damageBonus,
-                                  std::int32_t criticalThreat, std::int32_t attackModifier) const
-{
-    AttackResult result;
-    result.roll = rollDie(rng, 20);
-    result.total = result.roll + attackBonus(attacker) + attackModifier;
-    if (result.roll == 1) {
-        return result;
-    }
-    result.hit = result.roll == 20 || result.total >= targetAc;
-    if (!result.hit) {
-        return result;
-    }
-    if (result.roll >= std::max<std::int32_t>(2, std::min<std::int32_t>(20, criticalThreat))) {
-        const int confirm = rollDie(rng, 20) + attackBonus(attacker) + attackModifier;
-        result.critical = confirm >= targetAc;
-    }
-    std::int32_t damage = damageBonus;
-    for (std::int32_t die = 0; die < std::max<std::int32_t>(1, damageDice); ++die) {
-        damage += rollDie(rng, std::max<std::int32_t>(1, damageDie));
-    }
-    result.damage = std::max<std::int32_t>(1, result.critical ? damage * 2 : damage);
-    return result;
 }
 
 void Rules::weaponDamage(const CharacterSheet& sheet, std::int32_t& dice, std::int32_t& die,
