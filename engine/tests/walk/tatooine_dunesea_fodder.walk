@@ -3,7 +3,7 @@
 autodialogue first
 idle 5
 goto 200,96,27 stop=2 timeout=300
-fight range=30 timeout=300
+fight range=30 kills=5 timeout=300
 use BodyBag tat20_banthafod timeout=30
 loot tat20_banthafod timeout=5
 expect module tat_m18aa
