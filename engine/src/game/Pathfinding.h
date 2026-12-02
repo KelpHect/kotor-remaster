@@ -293,6 +293,7 @@ struct Runtime {
     std::vector<char> doorStates; // RouteTest::doorStates.
     std::uint64_t doorVersion = 1;
     bool playerStepped = false;
+    std::size_t deadPlaceables = 0; // Placeables DestroyObject removed: their pwk walls leave the plan (rebuilt on change).
 
     bool tablesLoaded = false;
     std::vector<float> walkRates; // By creaturespeed.2da row.

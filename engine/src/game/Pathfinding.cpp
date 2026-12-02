@@ -1634,6 +1634,20 @@ nav::NavMesh* GameSession::navMesh()
     if (!nav_) {
         nav_ = std::make_unique<nav::Runtime>();
     }
+    {
+        // A destroyed placeable (DestroyObject, e.g. the acid wall of k_pkor_destacid) no longer blocks a walk: the
+        // cached plan holds the pwk walls of the placeables alive when it was built, so it is rebuilt when the
+        // count of destroyed ones changes.
+        std::size_t destroyed = 0;
+        for (const kotor::Entity& entity : scene_.entities) {
+            destroyed += entity.kind == kotor::EntityKind::Placeable && entity.dead && !entity.model.empty() ? 1u : 0u;
+        }
+        if (destroyed != nav_->deadPlaceables) {
+            nav_->deadPlaceables = destroyed;
+            nav_->cache.erase(module_);
+            nav_->mesh.reset();
+        }
+    }
     if (!nav_->mesh) {
         std::shared_ptr<nav::NavMesh>& cached = nav_->cache[module_];
         if (!cached) {

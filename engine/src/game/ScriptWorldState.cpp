@@ -273,6 +273,7 @@ bool GameSession::closeDoor(std::size_t index)
         return false;
     }
     scene_.entities[index].open = false;
+    scene_.entities[index].openState = 0; // door state setter 00589600 with 0 (close handler 0058c47f)
     playAnimation(index, "closing1", false);
     effects_->objectSound(index, ObjectSound::Closed);
     runHook("OnClosed", index, controlledObject());
