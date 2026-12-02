@@ -12,7 +12,7 @@ use tar02_aptdoor
 module tar_m02aa timeout=60
 dialogue first timeout=120 optional
 idle 20
-fight range=25 timeout=120
+fight range=25 kills=3 timeout=120
 idle 10
 goto ptar_stnddr stop=1.5 timeout=120
 use ptar_stnddr
