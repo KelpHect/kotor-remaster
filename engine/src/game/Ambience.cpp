@@ -38,9 +38,8 @@
 //    scale linearly by group/127 * source/127 (005dc930).
 //  - 0068db30: a stinger is chosen at random among the non-empty Stinger1..3 columns
 //    of the battle row and played once as its own stream.
-//  - 004f3580 / 004ed110: a creature entering combat arms a timer that starts the
-//    battle track; when the timer expires the track stops (ScriptCombat's 8 s combat
-//    state stands in for that timer: the DURATION 2DA it reads was not traced).
+//  - 004f3580 / 004ed110: a creature entering combat arms a timer of ExcitedDuration.2da's
+//    DURATION column that starts the battle track; when the timer expires the track stops.
 //  - swkotor.ini [Sound Options] "Number 3D Voices=16".
 // Inferred (no retail trace): the fade-in length, the MusicDelay replay rule (the area track plays once, then waits
 // MusicDelay ms before it plays again; 0 loops without a gap), and the hand-off of a
