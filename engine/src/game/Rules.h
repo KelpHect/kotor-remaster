@@ -57,6 +57,9 @@ struct CharacterSheet {
     std::int32_t portraitRow = -1; // portraits.2da row, -1 = unset
     std::map<std::string, std::int32_t> skills;
     std::set<std::int32_t> feats;
+    // Feats an equipped item grants (item property 9, BonusFeats); rebuilt on every equip change, never saved.
+    std::set<std::int32_t> itemFeats;
+    bool hasFeat(std::int32_t feat) const { return feats.contains(feat) || itemFeats.contains(feat); }
     std::set<std::int32_t> powers;
     std::int32_t skillPoints = 0;
     std::int32_t featPoints = 0;
@@ -235,6 +238,31 @@ public:
                          bool doubleWeapon = false) const;
     // To-hit and damage the equipped weapon's own item properties add (004f3fe0 effect bonuses).
     void weaponPropertyBonus(const InventoryItem& item, std::int32_t& attack, std::int32_t& damage) const;
+    // What an item property becomes on the wearer: the effects the held-effect readers (ScriptCombat.cpp) already
+    // consume, in their own argument order. `playerSheet`: the wearer's AC comes from Rules::armorClass, which reads
+    // only the base armor, so Armor (1) and DecreaseAC (20) travel as AC effects; a UTC creature's derive already
+    // counts them in its defense (deriveCreatureCombat). `feat` is set for BonusFeats (9).
+    static constexpr std::int32_t kItemForceRegen = 227; // effect::kItemForceRegen (ScriptHost.h)
+    struct ItemEffectSpec {
+        std::int32_t type = 0;
+        std::vector<std::int32_t> args;
+        float interval = 0.0f; // type 3 / kItemForceRegen: seconds between ticks
+    };
+    void itemPropertyEffects(const kotor::ItemTemplate::Property& property, bool playerSheet,
+                             std::vector<ItemEffectSpec>& out, std::int32_t& bonusFeat) const;
+    // baseitems.2da damageflags (DAMAGE_TYPE_* bits); retail 004ed5e0 / 00554050: unarmed 1 (bludgeoning), a base
+    // item with no flags 8 (universal).
+    std::int32_t baseItemDamageFlags(std::int32_t baseItem) const;
+    // Massive Criticals (49) on a weapon: the dice its cost row adds on a critical hit (retail 005a9050).
+    void weaponMassiveCritical(const InventoryItem& item, std::int32_t& dice, std::int32_t& die,
+                               std::int32_t& flat) const;
+    void massiveCriticalOf(const kotor::ItemTemplate::Property& property, std::int32_t& dice, std::int32_t& die,
+                           std::int32_t& flat) const;
+    // The item template for a resref, cached (nullptr when there is none).
+    const kotor::ItemTemplate* itemTemplate(const std::string& resref) const;
+    // Does the item carry property `name` (an upgrade-tagged one only while its Upgrades bit is set)? Keen 28 and
+    // DamageNone 31 are queried off the swinging weapon (retail 005a5130, 005a9050).
+    bool itemHasProperty(const InventoryItem& item, std::int32_t name) const;
     std::int32_t attackBonus(const CharacterSheet& sheet) const;
     std::int32_t damageBonus(const CharacterSheet& sheet) const;
     std::int32_t initiativeBonus(const CharacterSheet& sheet) const;

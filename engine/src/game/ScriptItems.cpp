@@ -943,11 +943,160 @@ struct ItemOps {
         return true;
     }
 
+
+    // ---- item properties as held effects --------------------------------------
+
+    // What a creature wears turns into effects the combat readers already consume (ability, save, skill, AC,
+    // regeneration, immunity, resistance, reduction, force resistance, true seeing, disguise, deflection, bonus feats).
+    // Retail's stat paths (005aa570 GetSkillRank, 004f3fe0 GetTotalEffectBonus) read only creature effects and carry no
+    // item scan, while the weapon-only properties (Massive Criticals, DamageNone, Keen, damage type) are queried off the
+    // swinging weapon (005a9050, 005a5130, 004ed5e0); those stay in Rules and the Profile. Which property makes which
+    // effect follows itempropdef.2da; the retail routine that builds them on equip was not located.
+    // A property tied to an upgrade row counts only while that Upgrades bit is set (0055fcd0 loads the bit mask).
+    void syncEffects(std::uint32_t creature) const
+    {
+        const Kind kind = kindOf(creature);
+        if ((kind != Kind::Party && kind != Kind::Creature) || !s.rules_.loaded()) {
+            return;
+        }
+        struct Worn {
+            std::uint32_t object = 0;
+            std::string resref;
+            std::uint32_t upgrades = 0;
+            std::int32_t slot = -1;
+            const std::vector<kotor::ItemTemplate::Property>* properties = nullptr;
+        };
+        std::vector<Worn> worn;
+        const std::size_t entityIndex = api().entityFor(creature);
+        const auto fromSave = [&](const std::string& resref, std::int32_t slot) -> const kotor::CreatureItem* {
+            if (entityIndex == kNone || creature == pc()) {
+                return nullptr;
+            }
+            for (const kotor::CreatureItem& entry : s.scene_.entities[entityIndex].creatureItems) {
+                if (entry.fromSave && entry.slot == slot && lowerStr(entry.resref) == lowerStr(resref)) {
+                    return &entry;
+                }
+            }
+            return nullptr;
+        };
+        const auto addWorn = [&](std::uint32_t object, const std::string& resref, std::uint32_t upgrades,
+                                 std::int32_t slot) {
+            Worn one;
+            one.object = object;
+            one.resref = resref;
+            one.upgrades = upgrades;
+            one.slot = slot;
+            if (const kotor::CreatureItem* saved = fromSave(resref, slot); saved != nullptr) {
+                one.upgrades = saved->upgrades; // a saved companion's own Upgrades and PropertiesList
+                one.properties = &saved->properties;
+            } else if (const kotor::ItemTemplate* templ = s.rules_.itemTemplate(resref); templ != nullptr) {
+                one.properties = &templ->properties;
+            }
+            if (one.properties != nullptr) {
+                worn.push_back(std::move(one));
+            }
+        };
+        if (creature == pc()) {
+            for (const InventoryItem& row : s.character_.inventory) {
+                if (row.equipped && row.slot >= 0) {
+                    addWorn(row.object, row.resref, row.upgrades, row.slot);
+                }
+            }
+        } else {
+            if (kind == Kind::Party) {
+                syncCompanion(creature);
+            }
+            const script::GameObject* holder = object(creature);
+            if (holder == nullptr) {
+                return;
+            }
+            for (const std::uint32_t id : holder->inventory) {
+                const script::GameObject* item = object(id);
+                if (item == nullptr || !item->valid || attrInt(*item, "item_slot", -1) < 0) {
+                    continue;
+                }
+                addWorn(id, attrStr(*item, "item_resref"),
+                        static_cast<std::uint32_t>(attrInt(*item, "item_upgrades", 0)),
+                        static_cast<std::int32_t>(attrInt(*item, "item_slot")));
+            }
+        }
+        std::uint64_t hash = 1469598103934665603ull;
+        const auto mix = [&](std::uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
+        for (const Worn& one : worn) {
+            for (const char c : one.resref) {
+                mix(static_cast<unsigned char>(c));
+            }
+            mix(one.upgrades);
+            mix(static_cast<std::uint64_t>(one.slot + 1));
+            mix(one.properties->size());
+        }
+        std::vector<AppliedEffect>& held = api().actor(creature).effects;
+        const std::size_t present = static_cast<std::size_t>(std::count_if(
+            held.begin(), held.end(), [](const AppliedEffect& e) { return e.itemProperty; }));
+        const auto known = s.itemEffectState_.find(creature);
+        if (known != s.itemEffectState_.end() && known->second.hash == hash && known->second.count == present) {
+            return;
+        }
+        std::erase_if(held, [](const AppliedEffect& e) { return e.itemProperty; });
+        std::set<std::int32_t> feats;
+        const bool playerSheet = creature == pc();
+        std::vector<Rules::ItemEffectSpec> specs;
+        for (const Worn& one : worn) {
+            for (const kotor::ItemTemplate::Property& property : *one.properties) {
+                if (property.upgradeType != 255
+                    && (property.upgradeType >= 32 || ((one.upgrades >> property.upgradeType) & 1u) == 0)) {
+                    continue;
+                }
+                specs.clear();
+                std::int32_t bonusFeat = -1;
+                s.rules_.itemPropertyEffects(property, playerSheet, specs, bonusFeat);
+                if (bonusFeat >= 0) {
+                    feats.insert(bonusFeat);
+                }
+                for (const Rules::ItemEffectSpec& spec : specs) {
+                    std::string key = std::to_string(spec.type) + ":" + std::to_string(spec.interval);
+                    for (const std::int32_t arg : spec.args) {
+                        key += "," + std::to_string(arg);
+                    }
+                    auto [record, added] = s.itemEffectRecords_.try_emplace(key, 0);
+                    if (added) {
+                        EffectData data;
+                        data.type = spec.type;
+                        for (std::size_t i = 0; i < spec.args.size(); ++i) {
+                            data.args.push_back(spec.type == 3 && i == 1 ? script::Value::makeFloat(spec.interval)
+                                                                         : script::Value::makeInt(spec.args[i]));
+                        }
+                        data.subType = 24; // SUBTYPE_EXTRAORDINARY
+                        record->second = api().sim().engine.add(std::move(data));
+                    }
+                    AppliedEffect effect;
+                    effect.effect = record->second;
+                    effect.type = spec.type;
+                    effect.durationType = 2; // permanent while worn
+                    effect.interval = spec.interval;
+                    effect.creator = one.object;
+                    effect.itemProperty = true;
+                    if (spec.type == 1 || spec.type == 7) {
+                        effect.pool = spec.args.size() > 2 ? spec.args[2] : 0;
+                    }
+                    held.push_back(effect);
+                }
+            }
+        }
+        if (CharacterSheet* sheet = sheetOf(creature); sheet != nullptr) {
+            sheet->itemFeats = std::move(feats);
+        }
+        const std::size_t now = static_cast<std::size_t>(std::count_if(
+            held.begin(), held.end(), [](const AppliedEffect& e) { return e.itemProperty; }));
+        s.itemEffectState_[creature] = {hash, now};
+    }
+
     // Weapons in the right and left hand slots show on a creature entity's model
     // (the loader's weapon attach is rebuilt). Armour and other slots have no
     // runtime model in the existing pipeline.
     void refreshModel(std::uint32_t creature) const
     {
+        syncEffects(creature); // every equip and unequip lands here
         const std::size_t index = s.bodyOfObject(creature);
         if (index == kNone || index >= s.scene_.entities.size()) {
             return;
@@ -1096,6 +1245,57 @@ bool equipMostDamaging(GameSession& session, std::uint32_t creature, bool ranged
 bool GameSession::equipItemObject(std::uint32_t creature, std::uint32_t item, std::int32_t slot)
 {
     return ItemOps(*this).equip(creature, item, slot);
+}
+
+void GameSession::syncItemEffects(std::uint32_t creature)
+{
+    ItemOps(*this).syncEffects(creature);
+}
+
+// The party's worn items stay in step with the rows the equip screen edits directly, and item property 54
+// (Regeneration_Force_Points) gives its force points back every interval.
+void GameSession::tickItemEffects(float dt)
+{
+    itemEffectTimer_ += dt;
+    if (itemEffectTimer_ >= 0.25f) {
+        itemEffectTimer_ = 0.0f;
+        ItemOps ops(*this);
+        ops.syncEffects(scriptWorld_.pc);
+        for (const std::uint32_t member : std::vector<std::uint32_t>(scriptWorld_.party)) {
+            if (member != scriptWorld_.pc) {
+                ops.syncEffects(member);
+            }
+        }
+    }
+    ScriptApi api{*this};
+    std::vector<std::uint32_t> holders;
+    for (const auto& [object, actor] : api.sim().actors) {
+        for (const AppliedEffect& held : actor.effects) {
+            if (held.type == effect::kItemForceRegen) {
+                holders.push_back(object);
+                break;
+            }
+        }
+    }
+    for (const std::uint32_t object : holders) {
+        std::int32_t force = 0;
+        for (AppliedEffect& held : api.actor(object).effects) {
+            if (held.type != effect::kItemForceRegen || !api.isAlive(object)) {
+                continue;
+            }
+            held.interval -= dt;
+            if (held.interval <= 0.0f) {
+                held.interval += 6.0f;
+                if (const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+                    data != nullptr && !data->args.empty()) {
+                    force += static_cast<std::int32_t>(data->args[0].asInt());
+                }
+            }
+        }
+        if (force > 0) {
+            changeForcePoints(api, object, force);
+        }
+    }
 }
 
 void GameSession::refreshHeldItems(std::uint32_t creature)
