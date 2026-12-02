@@ -3892,7 +3892,8 @@ std::size_t GameSession::pickEntity(kotor::Vec3 eye, kotor::Vec3 dir) const
     std::size_t best = static_cast<std::size_t>(-1);
     float bestDistance = 1.0e9f;
     for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
-        if (!targetableKind(i) || i == controlledEntity()) {
+        // A trap has no model for the box stand-in; retail's hit test of its outline is not traced.
+        if (!targetableKind(i) || i == controlledEntity() || scene_.entities[i].kind == kotor::EntityKind::Trigger) {
             continue;
         }
         const kotor::Entity& entity = scene_.entities[i];
@@ -4017,6 +4018,10 @@ bool GameSession::finishUse(std::size_t index)
 {
     if (index >= scene_.entities.size()) {
         return false;
+    }
+    if (scene_.entities[index].kind == kotor::EntityKind::Trigger) {
+        // GetDefaultActions 00620620 for a trap: Disable Mine first (i_disablemine, 00691900), Recover Mine second.
+        return disarmTrap(index);
     }
     if (scene_.entities[index].kind == kotor::EntityKind::Creature) {
         // As interact() does: the OnDialogue handler of a creature decides, with none it converses.
@@ -5522,8 +5527,11 @@ void GameSession::attackNearestHostile()
 // scanner. A creature counts when it is alive and the scanner can perceive it (the line of sight is asked
 // later, as retail's flag at +4 of the +0x2a8 entries is); a door when its Static flag (+0x3c0) is clear and
 // it is closed (+0x2cc, the state it keeps, is 0); a placeable when it is Useable (+0x328). hostile is the
-// creature's standing against the controlled creature.
-// NOT YET: the trigger case (a detected trap or mine) and the creature perception rules.
+// creature's standing against the controlled creature. A trigger counts when it is a trap (+0x2bc, set by the UTT
+// loader 0058da80 for Type 2) and the scanner is on its detect list (+0x2a8, 004af240), or the trap's reputation
+// toward the scanner is 90 or more (0057cb80), or the trap's Faction (+0x2b8) is the scanner's. This engine keeps
+// one party-wide detected flag in place of the per-creature list.
+// NOT YET: the creature perception rules.
 bool GameSession::targetableKind(std::size_t index) const
 {
     if (index >= scene_.entities.size()) {
@@ -5537,6 +5545,18 @@ bool GameSession::targetableKind(std::size_t index) const
         return !entity.isStatic && entity.openState == 0 && !entity.open && !entity.dead;
     case kotor::EntityKind::Placeable:
         return entity.useable && !entity.dead;
+    case kotor::EntityKind::Trigger: {
+        if (entity.triggerType != 2 || entity.trapDisarmed) {
+            return false;
+        }
+        if (entity.trapDetected) {
+            return true;
+        }
+        // The scanner is the controlled party member; the party stands in the player's faction (0).
+        const int scannerFaction = 0;
+        const int trapFaction = static_cast<int>(entity.faction);
+        return factions_.reputation(trapFaction, scannerFaction) >= 90 || trapFaction == scannerFaction;
+    }
     default:
         return false;
     }
