@@ -1020,6 +1020,9 @@ public:
         return object == scriptWorld_.pc ? playerEntity_ : entityOfObject(object);
     }
     void refreshHeldItems(std::uint32_t creature);
+    // Rebuilds the effects a creature's worn items make (ability, save, skill, AC, regeneration, immunity ...).
+    void syncItemEffects(std::uint32_t creature);
+    void tickItemEffects(float dt);
     void setAnimationEnabled(bool enabled) { animationEnabled_ = enabled; }
     bool animationEnabled() const { return animationEnabled_; }
     // Test hook invocation without moving the player; returns false if the
@@ -1483,6 +1486,13 @@ private:
     std::int32_t storeBonusMarkUp_ = 0;
     std::int32_t storeBonusMarkDown_ = 0;
     std::map<std::int32_t, float> itemCostScale_; // ChangeItemCost, by base item
+    struct ItemEffectState {
+        std::uint64_t hash = 0;
+        std::size_t count = 0;
+    };
+    std::map<std::uint32_t, ItemEffectState> itemEffectState_; // per creature: what the worn items last produced
+    std::map<std::string, std::int64_t> itemEffectRecords_;    // effect store records shared by identical item effects
+    float itemEffectTimer_ = 0.0f;
     std::map<std::string, kotor::ItemTemplate> itemTemplates_;
 
     script::World scriptWorld_;

@@ -5940,6 +5940,7 @@ void GameSession::updateCombat(float dt)
         }
     }
     tickScriptEffects(ScriptApi{*this}, dt);
+    tickItemEffects(dt);
     updateCorpses(dt);
     if (combatModeTimer_ > 0.0f) {
         combatModeTimer_ -= dt;
@@ -7118,7 +7119,7 @@ std::optional<std::vector<script::Value>> GameSession::action(
         statusFeedback(4, static_cast<std::int32_t>(intArg(1))); // ACT_201
         return std::vector<script::Value>{};
     case 285: // GetHasFeat
-        return intCells(character_.feats.contains(static_cast<std::int32_t>(intArg(0))) ? 1 : 0);
+        return intCells(character_.hasFeat(static_cast<std::int32_t>(intArg(0))) ? 1 : 0);
     case 287: // ActionUseFeat
         useFeat(static_cast<std::int32_t>(intArg(0)), objectArg(1));
         return std::vector<script::Value>{};

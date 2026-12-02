@@ -112,33 +112,19 @@ bool GameSession::playerHasKey(const std::string& keyTag)
 
 std::int32_t GameSession::skillRank(const char* skill) const
 {
+    // The controlled creature does the work (end_trask01 tells the player to put Trask in the lead to slice a door),
+    // through the one GetSkillRank (005aa570): ranks, key ability with its effects, skill effects, armor penalty, feats.
+    static constexpr const char* kSkillOrder[] = {"computeruse", "demolitions", "stealth", "awareness",
+                                                  "persuade", "repair", "security", "treatinjury"};
     const std::string wanted = lowerText(skill);
-    // The controlled creature does the work: end_trask01 tells the player to put Trask in
-    // the lead to slice a door. Its ranks are the UTC SkillList, in SKILL_* order; ability
-    // bonuses are not added for a companion here.
-    if (const std::size_t led = entityOfObject(controlledObject());
-        controlledObject() != scriptWorld_.pc && led < scene_.entities.size()) {
-        static constexpr const char* kSkillOrder[] = {"computeruse", "demolitions", "stealth", "awareness",
-                                                      "persuade", "repair", "security", "treatinjury"};
-        const std::vector<std::int32_t>& ranks = scene_.entities[led].stats.skills;
-        for (std::size_t i = 0; i < ranks.size() && i < std::size(kSkillOrder); ++i) {
-            if (wanted == kSkillOrder[i]) {
-                return ranks[i];
-            }
-        }
-        return 0;
-    }
-    std::int32_t rank = 0;
-    for (const auto& [name, value] : character_.skills) {
-        if (lowerText(name) == wanted) {
-            rank = value;
-            break;
+    for (std::size_t i = 0; i < std::size(kSkillOrder); ++i) {
+        if (wanted == kSkillOrder[i]) {
+            const std::int32_t rank = creatureSkillRank(ScriptApi{const_cast<GameSession&>(*this)},
+                                                        controlledObject(), static_cast<std::int32_t>(i));
+            return rank; // retail returns -1 for a non-creature and a negative total as is
         }
     }
-    if (rank > 0 && rules_.loaded()) {
-        rank += rules_.skillBonus(character_, wanted);
-    }
-    return rank;
+    return 0;
 }
 
 // Roll plus rank against the DC. An untrained skill (rank 0) cannot be used: skills.2da
