@@ -3593,12 +3593,20 @@ bool enterEncounterVolume(GameSession& game, std::size_t volumeIndex)
                                     : volume.spawnPoints.front().position);
         for (int tick = 0; tick < 4; ++tick) {
             game.update(0.05f, InputState{});
-        }
-        if (game.encounters()[volumeIndex].triggered) {
-            return true;
+            if (game.encounters()[volumeIndex].triggered) {
+                return true;
+            }
         }
     }
     return false;
+}
+
+// AIUpdate 00593fb0 spawns one creature of the spawn list per update (00591ca0): tick until the list is empty.
+void finishEncounterWave(GameSession& game, std::size_t volumeIndex)
+{
+    for (int tick = 0; tick < 64 && !game.encounters()[volumeIndex].pending.empty(); ++tick) {
+        game.update(0.05f, InputState{});
+    }
 }
 
 int runEncounterTest(GameSession& game)
@@ -3633,6 +3641,18 @@ int runEncounterTest(GameSession& game)
     // 005935d0: the budget picks up to MaxCreatures, PadOutCreatureCount (00590b10) tops up to RecCreatures.
     const std::int32_t expected = data.recCreatures;
     check(enterEncounterVolume(game, volumeIndex), "entry_triggers_spawn");
+    // The update that saw the entry picked the wave and spawned its first creature only (00591ca0 per AI update).
+    const std::size_t waiting = game.encounters()[volumeIndex].pending.size();
+    logInfo(concat("encounter test: first update spawned=", game.encounters()[volumeIndex].spawnedCount,
+                   " waiting=", waiting));
+    check(game.encounters()[volumeIndex].spawnedCount == 1, "one_creature_per_update");
+    if (waiting > 0) {
+        game.update(0.05f, InputState{});
+        check(game.encounters()[volumeIndex].spawnedCount == 2
+                  && game.encounters()[volumeIndex].pending.size() == waiting - 1,
+              "next_update_spawns_the_next");
+    }
+    finishEncounterWave(game, volumeIndex);
     std::int32_t total = 0;
     std::size_t firstEntity = static_cast<std::size_t>(-1);
     for (const EncounterState& state : game.encounters()) {
@@ -3702,6 +3722,7 @@ int runEncounterResetTest(GameSession& game)
     game.scene().encounters[target].templateData.spawnOption = 1;
     check(!game.encounters()[target].spawned, "idle_until_entry");
     check(enterEncounterVolume(game, target), "entry_spawns");
+    finishEncounterWave(game, target);
     const EncounterState before = game.encounters()[target];
     logInfo(concat("encounter reset test: volume=", target, " spawned=", before.spawnedCount,
                    " reset_time=", before.resetTime, " respawns=", before.respawnsRemaining));

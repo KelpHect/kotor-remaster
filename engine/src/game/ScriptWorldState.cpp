@@ -1086,12 +1086,9 @@ std::int32_t utcTotalLevel(kotor::Install& install, const std::string& resref)
 // 00591af0: every creature hostile to the encounter's faction, 1.5^level, a creature that is not in
 // the party counts at half its level), turns it into an encounter level (CalculateSpawnPool, 005931d0)
 // and a point budget, and picks list creatures to spend it (BuildSpawnList, 005935d0; see
-// EncounterPlanner.cpp). All of them appear at the spawn point farthest from the entrant, each at the
-// nearest safe spot within 20 m of it (SpawnCreatureFromSpawnList 00591ca0, ComputeSafeLocation
-// 004be860: the point itself, then square rings from 1 m growing by a body width).
-// Not ported: retail spawns one creature per AI update (here they appear on one frame); the
-// ComputeNonVisibleLocation fallback when no spawn point has a safe spot (004bee30) is a ring search
-// without its line-of-sight test.
+// EncounterPlanner.cpp). The picks become the spawn list (SpawnIfAppropriate 00593be0 sets Started);
+// AIUpdate 00593fb0 then spawns one of them per update (spawnNextEncounterCreature). Returns the
+// number of creatures picked.
 std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
 {
     if (encounterIndex >= scene_.encounters.size() || encounterIndex >= encounterStates_.size()) {
@@ -1106,10 +1103,13 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
 
     // The entrant: the controlled character, or a party member inside the volume when it is not.
     kotor::Vec3 entrant = controlledPosition();
+    std::size_t entrantEntity = kNone;
     if (!pointInEncounter(volume, entrant)) {
-        for (const kotor::Entity& entity : scene_.entities) {
+        for (std::size_t e = 0; e < scene_.entities.size(); ++e) {
+            const kotor::Entity& entity = scene_.entities[e];
             if (entity.partyAvatar && !entity.dead && pointInEncounter(volume, entity.position)) {
                 entrant = entity.position;
+                entrantEntity = e;
                 break;
             }
         }
@@ -1210,6 +1210,35 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
     const std::vector<EncounterPick> picks = planner.build();
     logEvent("encounter " + encounter.resref + " level " + std::to_string(level) + " pool "
              + std::to_string(planner.pool) + " picks " + std::to_string(picks.size()));
+    state.entrant = entrantEntity;
+    for (const EncounterPick& pickEntry : picks) {
+        state.pending.push_back(pickEntry.resref);
+    }
+    state.resetTimer = 0.0f;
+    return static_cast<std::int32_t>(picks.size());
+}
+
+// SpawnCreatureFromSpawnList 00591ca0, once per encounter AI update while the spawn list is not empty: its first
+// creature appears at the spawn point farthest from the entrant (LastEntered +0x2e0, where it stands now) at the
+// nearest safe spot within 20 m of it (ComputeSafeLocation 004be860: the point itself, then square rings from
+// 1 m growing by a body width). Not ported: the ComputeNonVisibleLocation fallback when the spawn point has no safe
+// spot (004bee30, 40 m around the encounter) is a ring search without its line-of-sight test, and a creature with no
+// place is dropped where retail leaves it on the list to try again next update.
+bool GameSession::spawnNextEncounterCreature(std::size_t encounterIndex)
+{
+    if (encounterIndex >= scene_.encounters.size() || encounterIndex >= encounterStates_.size()) {
+        return false;
+    }
+    const kotor::EncounterVolume volume = scene_.encounters[encounterIndex];
+    const kotor::EncounterTemplate& encounter = volume.templateData;
+    EncounterState& state = encounterStates_[encounterIndex];
+    if (state.pending.empty()) {
+        return false;
+    }
+    const std::string resref = state.pending.front();
+    state.pending.erase(state.pending.begin());
+    const kotor::Vec3 entrant = state.entrant < scene_.entities.size() ? scene_.entities[state.entrant].position
+                                                                        : controlledPosition();
 
     // The spawn point farthest from the entrant (00591ca0).
     const kotor::Vec3 centre = volume.vertices.empty() ? entrant : volume.vertices.front();
@@ -1286,7 +1315,7 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
 
     ScriptApi api{*this};
     std::int32_t spawnedCount = 0;
-    for (const EncounterPick& pickEntry : picks) {
+    {
         kotor::Vec3 position = origin;
         if (!safeLocation(origin, position)) {
             // 004bee30: a safe spot within 30 m of the encounter.
@@ -1301,13 +1330,13 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
                 }
             }
             if (!found) {
-                continue;
+                return false;
             }
         }
-        const std::uint32_t object = spawnScriptCreature(pickEntry.resref, position, bearing);
+        const std::uint32_t object = spawnScriptCreature(resref, position, bearing);
         const std::size_t entityIndex = api.entityFor(object);
         if (entityIndex == kNone) {
-            continue;
+            return false;
         }
         if (encounter.faction > 0) {
             scene_.entities[entityIndex].faction = static_cast<std::uint32_t>(encounter.faction);
@@ -1316,19 +1345,16 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
         if (script::GameObject* entry = scriptWorld_.get(object); entry != nullptr) {
             entry->attrs["faction"] = static_cast<std::int64_t>(scene_.entities[entityIndex].faction);
             entry->attrs["encounter_creature"] = static_cast<std::int64_t>(1);
-            applyCreatureTemplate(*entry, install_, pickEntry.resref, scene_.entities[entityIndex]);
+            applyCreatureTemplate(*entry, install_, resref, scene_.entities[entityIndex]);
         }
         state.entities.push_back(entityIndex);
         ++spawnedCount;
     }
+    // 00591ca0 counts NumberSpawned (+0x264) per creature.
     state.spawnedCount += spawnedCount;
     state.spawned = state.spawnedCount > 0;
-    state.resetTimer = 0.0f;
-    if (spawnedCount > 0) {
-        state.exhausted = false;
-        refreshHostility();
-    }
-    return spawnedCount;
+    refreshHostility();
+    return true;
 }
 
 // Encounters spawn when the player (or, for !PlayerOnly, a party member) walks
@@ -1358,7 +1384,8 @@ void GameSession::updateEncounterVolumes(float dt)
         state.inside = inside;
         const kotor::EncounterTemplate& data = scene_.encounters[i].templateData;
         const auto enter = [&]() {
-            if (!data.active || state.exhausted) {
+            // SpawnIfAppropriate 00593be0 asks only Active (+0x238) and Started (+0x278); Exhausted is not read.
+            if (!data.active) {
                 return;
             }
             if (state.triggered) {
@@ -1369,14 +1396,14 @@ void GameSession::updateEncounterVolumes(float dt)
             const std::int32_t spawned = spawnEncounterWave(i);
             if (spawned > 0) {
                 state.triggered = true;
-                logEvent("encounter " + resref + " spawned " + std::to_string(spawned));
+                logEvent("encounter " + resref + " picked " + std::to_string(spawned));
                 runHook("OnEntered", entityIndex, controlledObject());
             }
         };
         if (entered) {
             enter();
         }
-        if (state.triggered && allDead(scene_, state)) {
+        if (state.triggered && state.pending.empty() && allDead(scene_, state)) {
             scene_.encounters[i].templateData.active = false;
             state.triggered = false;
             state.wiped = true;

@@ -111,6 +111,10 @@ struct EncounterState {
     float resetTime = 0.0f;
     float resetTimer = 0.0f;
     std::vector<std::size_t> entities;
+    // The spawn list (+0x258): picked creatures still to come, one per AI update (00591ca0), and the entity whose
+    // entry started the wave (LastEntered +0x2e0; SIZE_MAX for the controlled character).
+    std::vector<std::string> pending;
+    std::size_t entrant = static_cast<std::size_t>(-1);
 };
 
 struct CompanionState {

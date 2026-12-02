@@ -1139,6 +1139,9 @@ struct EncounterTemplate {
     std::int32_t currentSpawns = 0;      // CurrentSpawns (+0x2c8): respawns already used
     std::uint32_t lastSpawnDay = 0;      // LastSpawnDay / LastSpawnTime (+0x270 / +0x274)
     std::uint32_t lastSpawnTime = 0;
+    bool exhausted = false;              // Exhausted (+0x27c): stored and saved back, read by no spawn rule
+    std::uint32_t lastEntered = 0;       // LastEntered (+0x2e0): the object whose entry spawned the wave
+    std::vector<std::string> spawnList;  // SpawnList.SpawnResRef (+0x258): creatures picked but not yet spawned
     std::vector<std::uint32_t> areaObjects; // AreaList.AreaObject: object ids of the creatures it spawned
     std::vector<EncounterCreature> creatures;
 };
