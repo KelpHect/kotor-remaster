@@ -1408,6 +1408,11 @@ struct CombatOps {
         if (isPc(object)) {
             const CharacterSheet& sheet = s.character_;
             const int table = which == 1 ? 0 : which == 2 ? 1 : 2;
+            if (script::aiTraceEnabled()) {
+                logInfo(concat("PCSAVE class ", sheet.classId, " level ", sheet.level, " second ", sheet.secondClassId, ":",
+                               sheet.secondClassLevel, " wis ", sheet.wis, " con ", sheet.con, " dex ", sheet.dex, " which ", which,
+                               " table ", s.rules_.savingThrow(sheet, table)));
+            }
             total = s.rules_.savingThrow(sheet, table)
                 + modifier(which == 1 ? sheet.con : which == 2 ? sheet.dex : sheet.wis);
         } else if (const kotor::Entity* found = entity(object); found != nullptr) {
@@ -3231,6 +3236,12 @@ int CombatOps::gate()
         // (004ed310; 005b27e0 / 005aabf0 add one entry per level), so a sheet that holds nine levels
         // carries nine entries: Scoundrel d6 twice, Sentinel d8 seven times.
         s.character_.hitDice = {6, 6, 8, 8, 8, 8, 8, 8, 8};
+        // 005aa1b0 / 005aa2f0 sum the saving-throw table value of every class held at that class's level.
+        check(s.rules_.savingThrow(s.character_, 2)
+                  == s.rules_.savingThrow(2, 2, 2) + s.rules_.savingThrow(4, 7, 2)
+                  && s.rules_.savingThrow(s.character_, 0)
+                  == s.rules_.savingThrow(2, 2, 0) + s.rules_.savingThrow(4, 7, 0),
+              "multiclass_saves_sum_every_class_005aa2f0");
         const std::int32_t held = s.rules_.maxHitPointsFromDice(s.character_);
         s.character_.maxHp = held;
         s.playerMaxHp_ = held;
