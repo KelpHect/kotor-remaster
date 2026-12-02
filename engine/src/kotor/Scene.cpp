@@ -680,7 +680,9 @@ Scene loadModule(Install& install, const std::string& moduleStem, const std::vec
     grass.windPower = static_cast<int>(number(are, areRoot, "WindPower", 0.0f));
     grass.ambient = packedColor(are, areRoot, "Grass_Ambient", Vec3{});
     grass.diffuse = packedColor(are, areRoot, "Grass_Diffuse", Vec3{});
-    addGrass(scene, install, grass, grassWalkmesh, surfaceGrass);
+    if (grassEnabled()) {
+        addGrass(scene, install, grass, grassWalkmesh, surfaceGrass);
+    }
 
     const Mat3 identity{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
     for (std::size_t i = 0; i < roomModels.size(); ++i) {

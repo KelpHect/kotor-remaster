@@ -124,6 +124,20 @@ const char* retailHudFile(int width, int height)
 
 } // namespace
 
+std::string Hud::tooltipFile(int width, int height)
+{
+    if (width == 1600) {
+        return "tooltip16x12";
+    }
+    if (width == 1280) {
+        return height == 960 ? "tooltip12x9" : height == 1024 ? "tooltip12x10" : std::string{};
+    }
+    if (width == 1024) {
+        return "tooltip10x8";
+    }
+    return width == 800 ? "tooltip8x6" : "tooltip6x4";
+}
+
 std::string Hud::layoutFor(float windowWidth, float windowHeight, float& designWidth, float& designHeight)
 {
     const int width = static_cast<int>(windowWidth);

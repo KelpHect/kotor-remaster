@@ -107,6 +107,9 @@ public:
     // to the 3D scene only; the UI is drawn after it and is never tinted.
     virtual void setVideoEffect(const VideoEffectState& effect) { (void)effect; }
     virtual void refreshEntityMeshes(const kotor::Scene& scene) { (void)scene; }
+    // The options' V-Sync box (CB_VSYNC, swkotor.ini "V-Sync"), applied while running: GL sets the swap interval, Vulkan
+    // picks FIFO or MAILBOX when it rebuilds the swapchain.
+    virtual void setVsync(bool on) { (void)on; }
     // Area mesh vertices [first, first + count) changed in place (grass wind, 004a68b0).
     virtual void refreshSceneVertices(const kotor::Scene& scene, std::size_t first, std::size_t count)
     {

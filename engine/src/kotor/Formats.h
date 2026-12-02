@@ -2190,6 +2190,10 @@ Vec3 grassPointWind(const GrassField& field, Vec3 point);
 // One frame of retail's grass wind (WindManager 004a5e30, then 004a68b0 for each bin closer than
 // 15 m): moves the blade tops in Scene::vertices. Returns the [first, end) vertex range it changed.
 std::pair<std::size_t, std::size_t> stepGrassWind(Scene& scene, float frameSeconds, Vec3 eye);
+// The options' Grass box (CB_GRASS, swkotor.ini "Grass"; string "Grass" at 0x74efc0). Off: the next area load grows no
+// grass field. On by default.
+void setGrassEnabled(bool enabled);
+bool grassEnabled();
 bool captureCameraPose(const Scene& scene, const std::string& spec, Vec3& eye, Vec3& target, float& fov);
 // The scene cast 00456b60 (Scene vtable +0x38) with the chase camera's CHitInfo(0, 0xbfffffff, 0), +0x5c set
 // and the entity `ignoreEntity` on its ignore list (0063b050): rooms, then objects. Returns 0 for no hit, 1
