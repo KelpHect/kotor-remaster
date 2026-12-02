@@ -350,7 +350,7 @@ std::string aiTraceCell(const Value& v)
 std::vector<Value> ActionRuntime::call(std::uint16_t actionId, const Args& args, Vm& vm)
 {
     auto result = callInner(actionId, args, vm);
-    if (aiTraceEnabled() && vm.scriptName() == "k_ai_master") {
+    if (aiTraceEnabled() && (vm.scriptName() == "k_ai_master" || vm.scriptName() == "k_sp1_generic")) {
         std::string line = "AICALL self=o" + std::to_string(contextObject("self")) + " " + actionSpec(actionId).name + "(";
         for (const auto& a : args) { for (const Value& v : a) { line += aiTraceCell(v); } line += ","; }
         line += ") ->";
