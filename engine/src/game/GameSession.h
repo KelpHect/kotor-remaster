@@ -893,6 +893,7 @@ public:
     // Combat/Force/alignment core.
     bool useFeat(std::int32_t featId, std::uint32_t target = 0);
     bool useForcePower(std::int32_t powerId, std::uint32_t target = 0);
+    std::string rulesPowerName(std::int32_t powerId) const { return rules_.powerName(powerId); }
     CombatMode combatMode() const { return combatMode_; }
     std::int32_t forcePoints() const { return character_.fp; }
     std::int32_t maxForcePoints() const { return character_.maxFp; }

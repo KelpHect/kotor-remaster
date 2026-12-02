@@ -7,6 +7,7 @@
 #include "kotor/ResourceMisses.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -84,7 +85,8 @@ const char* kindName(kotor::EntityKind kind)
 // The keys a step line may carry as key=value; everything else stays positional.
 bool isOptionKey(const std::string& key)
 {
-    return key == "timeout" || key == "stop" || key == "range" || key == "kinds" || key == "nth";
+    return key == "timeout" || key == "stop" || key == "range" || key == "kinds" || key == "nth" || key == "kills" || key == "powers" || key == "heal" || key == "below"
+        || key == "on";
 }
 
 bool isFlagWord(const std::string& word)
@@ -670,6 +672,107 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         logInfo(concat("WALK levelup step=", stepNo_, " waiting=", waiting ? 1 : 0, " level=", game.character().level,
                        " hp=", game.playerHp(), "/", game.playerMaxHp()));
         return done(game, took || optional || !waiting, concat("level=", game.character().level));
+    }
+    if (verb_ == "sheet") {
+        // The controlled character as the sheet and inventory screens show it: route authoring (what powers, feats and
+        // items the player has); changes nothing.
+        std::string powers;
+        for (const std::int32_t power : game.character().powers) {
+            powers += std::to_string(power) + ":" + game.rulesPowerName(power) + ",";
+        }
+        std::string feats;
+        for (const std::int32_t feat : game.character().feats) {
+            feats += std::to_string(feat) + ",";
+        }
+        std::string items;
+        for (const InventoryItem& item : game.inventory()) {
+            items += item.resref + "x" + std::to_string(item.stack) + (item.equipped ? "(worn)" : "") + ",";
+        }
+        logInfo(concat("WALK sheet step=", stepNo_, " class=", game.character().classId, " level=", game.character().level, " second=",
+                       game.character().secondClassId, ":", game.character().secondClassLevel, " fp=", game.forcePoints(), "/",
+                       game.character().maxFp, " alignment=", game.character().alignment, " powers=[", powers, "] feats=[", feats,
+                       "] items=[", items, "]"));
+        for (const std::uint32_t object : game.partyObjects()) {
+            const std::size_t body = game.bodyOfObject(object);
+            if (body != kNone && body < game.scene().entities.size()) {
+                const kotor::Entity& member = game.scene().entities[body];
+                std::string known;
+                for (const std::int32_t power : member.stats.powers) {
+                    known += std::to_string(power) + ",";
+                }
+                logInfo(concat("WALK sheet member=", member.tag, " hp=", member.hitPoints, "/", member.maxHitPoints, " fp=",
+                               member.stats.forcePoints, " powers=[", known, "]"));
+            }
+        }
+        return done(game, true, "");
+    }
+    if (verb_ == "cast") {
+        // A known Force power through the radial menu's path (GameSession::useForcePower -> the cast action 00514af0):
+        // `cast <power id or name> [on=<tag>]` (the target defaults to the caster). FAIL: unknown-power, unknown-target,
+        // refused (not known, or not enough Force points).
+        const std::vector<std::string> args = positional();
+        if (args.empty()) {
+            return done(game, false, "reason=usage: cast <power> [on=<tag>]");
+        }
+        std::int32_t power = -1;
+        if (std::isdigit(static_cast<unsigned char>(args[0][0]))) {
+            power = std::atoi(args[0].c_str());
+        } else {
+            for (const std::int32_t known : game.character().powers) {
+                std::string label = game.rulesPowerName(known);
+                std::string wanted = args[0];
+                for (char& c : label) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+                for (char& c : wanted) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+                if (label.find(wanted) != std::string::npos) {
+                    power = known;
+                }
+            }
+        }
+        if (power < 0) {
+            return done(game, false, "reason=unknown-power");
+        }
+        std::uint32_t target = 0;
+        const auto on = opts_.find("on");
+        if (on != opts_.end() && on->second != "self") {
+            const std::size_t index = game.findEntity(on->second);
+            if (index == kNone) {
+                return done(game, false, "reason=unknown-target");
+            }
+            target = game.objectForEntityIndex(index);
+        }
+        const bool ok = game.useForcePower(power, target);
+        logInfo(concat("WALK cast step=", stepNo_, " power=", power, " target=", target, " ok=", ok ? 1 : 0, " fp=", game.forcePoints()));
+        return done(game, ok, ok ? concat("power=", power) : concat("reason=refused power=", power, " fp=", game.forcePoints()));
+    }
+    if (verb_ == "item") {
+        // An inventory item used on a creature as the inventory screen's Use does (GameSession::useItem, the item's own
+        // spell, retail 004f8c70): `item <resref> [on=<tag>]`, the target defaults to the controlled creature.
+        const std::vector<std::string> args = positional();
+        if (args.empty()) {
+            return done(game, false, "reason=usage: item <resref> [on=<tag>]");
+        }
+        std::uint32_t pack = 0;
+        for (std::size_t i = 0; i < game.inventory().size() && pack == 0; ++i) {
+            const InventoryItem& item = game.inventory()[i];
+            if (item.resref == args[0] && item.stack > 0) {
+                pack = game.inventoryObject(i);
+            }
+        }
+        if (pack == 0) {
+            return done(game, false, "reason=no-item");
+        }
+        std::uint32_t target = game.controlledObject();
+        const auto on = opts_.find("on");
+        if (on != opts_.end() && on->second != "self") {
+            const std::size_t index = game.findEntity(on->second);
+            if (index == kNone) {
+                return done(game, false, "reason=unknown-target");
+            }
+            target = game.objectForEntityIndex(index);
+        }
+        const bool ok = game.useItem(pack, game.controlledObject(), target);
+        logInfo(concat("WALK item step=", stepNo_, " item=", args[0], " target=", target, " ok=", ok ? 1 : 0));
+        return done(game, ok, ok ? concat("item=", args[0]) : "reason=refused");
     }
     if (verb_ == "heal") {
         const int used = healParty(game, static_cast<int>(option("below", 50.0)), 40);
@@ -1337,6 +1440,51 @@ int WalkDriver::pollFight(GameSession& game)
         && (game.controlledQueueSize() == 0 || game.combatTarget() == UINT32_MAX
             || game.combatTarget() >= game.scene().entities.size() || game.scene().entities[game.combatTarget()].dead)) {
         lastAttack_ = sim_;
+        // `powers=a,b,c`: the player's Force powers (names or ids of known powers) are cast in turn on the nearest
+        // hostile through the radial menu's path (useForcePower) while Force points last; the attack command goes
+        // out when a power is refused.
+        const auto powerList = opts_.find("powers");
+        if (powerList != opts_.end() && sim_ - lastCast_ >= 1.0) {
+            std::vector<std::string> names;
+            std::string current;
+            for (const char c : powerList->second + ",") {
+                if (c == ',') {
+                    if (!current.empty()) {
+                        names.push_back(current);
+                    }
+                    current.clear();
+                } else {
+                    current += c;
+                }
+            }
+            for (std::size_t tries = 0; tries < names.size(); ++tries) {
+                const std::string& name = names[(powerCursor_ + tries) % names.size()];
+                std::int32_t power = -1;
+                if (std::isdigit(static_cast<unsigned char>(name[0]))) {
+                    power = std::atoi(name.c_str());
+                } else {
+                    for (const std::int32_t known : game.character().powers) {
+                        std::string label = game.rulesPowerName(known);
+                        std::string wanted = name;
+                        for (char& c : label) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+                        for (char& c : wanted) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+                        if (label.find(wanted) != std::string::npos) {
+                            power = known;
+                            break;
+                        }
+                    }
+                }
+                if (power >= 0 && game.useForcePower(power, game.objectForEntityIndex(nearest))) {
+                    powerCursor_ = (powerCursor_ + tries + 1) % names.size();
+                    lastCast_ = sim_;
+                    logInfo(concat("WALK fight cast power=", power, " on=", game.scene().entities[nearest].tag, " fp=", game.forcePoints()));
+                    return 0;
+                }
+            }
+        }
+        if (sim_ - lastCast_ < 2.5 && game.controlledQueueSize() > 0) {
+            return 0; // the cast is still playing; a new attack command would cancel it
+        }
         // The attack command names the chosen hostile (a click on it) and the controlled creature walks
         // to it; attackNearestHostile only looks 20 m out, so a hostile 20 to range metres away was
         // never attacked and the fight timed out with it standing there.
