@@ -1,0 +1,17 @@
+# Korriban C: from the save in the Academy where Uthar has declared the player worthy (korr_m35aa, "5. Korriban" save
+# 000441, journal kor35_waysith 30): the talk with Uthar, the trip to the tomb of Naga Sadow (korr_m39aa), the
+# Uthar/Yuthura arrival scene, the rockfall corridor and the g_wraid02 fight (combat unproven on this branch; kill
+# asserted), up to the acid door. The acid pool needs the cold grenade from a side chamber: open item, see below.
+autodialogue off
+idle 2
+goto kor35_utharwynn timeout=400
+talk kor35_utharwynn timeout=100
+dialogue first timeout=300
+autodialogue first
+idle 10
+expect module korr_m39aa
+expect journal kor35_waysith = 40
+goto 52,108 timeout=300
+fight range=30 timeout=200 heal=50
+expect dead g_wraid02
+goto 78,108 timeout=300
