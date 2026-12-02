@@ -143,6 +143,7 @@ enum class ActorActionKind {
     RandomWalk,
     FollowObject,
     MoveAwayFromObject,
+    MoveAwayFromLocation,
     BarkString,
     EquipMostDamaging,
     CutsceneAttack,
