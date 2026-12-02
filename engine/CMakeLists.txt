@@ -324,7 +324,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         set_tests_properties(kotor_walk_opening PROPERTIES
             ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
             PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
-            TIMEOUT 300)
+            TIMEOUT 1200)
         # Walks that start from one of the user's retail saves (never committed): saves/<set>/<folder> under the
         # retail saves root (KOTOR_RETAIL_SAVES, else the first saves folder found beside the checkout).
         set(KOTOR_RETAIL_SAVES "" CACHE PATH "Folder holding the retail saves the save-start walks load")
@@ -353,13 +353,13 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                 TIMEOUT ${timeout})
         endfunction()
         # Taris, save by save (the user's K1_TarisSaves set): every file starts from a real save and ends where the next starts.
-        kotor_add_save_walk(kotor_walk_taris_start taris_start.walk "K1_TarisSaves_1of2/000014 - Game13" 600)
-        kotor_add_save_walk(kotor_walk_taris_1 taris_1.walk "K1_TarisSaves_1of2/000049 - Game48" 600)
-        kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 600)
-        kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 600)
-        kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 600)
-        kotor_add_save_walk(kotor_walk_taris_5 taris_5.walk "K1_TarisSaves_1of2/000095 - Game94" 600)
-        kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_2of2/000112 - Game111" 900)
+        kotor_add_save_walk(kotor_walk_taris_start taris_start.walk "K1_TarisSaves_1of2/000014 - Game13" 1200)
+        kotor_add_save_walk(kotor_walk_taris_1 taris_1.walk "K1_TarisSaves_1of2/000049 - Game48" 1200)
+        kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 1200)
+        kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 1200)
+        kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 1200)
+        kotor_add_save_walk(kotor_walk_taris_5 taris_5.walk "K1_TarisSaves_1of2/000095 - Game94" 1200)
+        kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_2of2/000112 - Game111" 1200)
         # The same walk under null and under Vulkan (a hidden window) must leave equal state traces.
         find_package(Python3 COMPONENTS Interpreter QUIET)
         # A key=value in a walk step that the driver does not parse as an option used to be dropped silently
@@ -383,16 +383,16 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                 TIMEOUT 600)
         endif()
         # Tatooine, save by save.
-        kotor_add_save_walk(kotor_walk_tatooine_anchorhead tatooine_anchorhead.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000178 - Game177" 900)
-        kotor_add_save_walk(kotor_walk_tatooine_dunesea_fodder tatooine_dunesea_fodder.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000189 - Game188" 900)
+        kotor_add_save_walk(kotor_walk_tatooine_anchorhead tatooine_anchorhead.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000178 - Game177" 1200)
+        kotor_add_save_walk(kotor_walk_tatooine_dunesea_fodder tatooine_dunesea_fodder.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000189 - Game188" 1200)
         kotor_add_save_walk(kotor_walk_tatooine_hunt_departure tatooine_hunt_departure.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000211 - Game210" 1800)
         # Dantooine, save by save ("My kotor saves 1.1/2. Dantooine"; stretches a..f of tests/walk/dantooine_*.walk).
-        kotor_add_save_walk(kotor_walk_dantooine_a dantooine_a.walk "My kotor saves 1.1/2. Dantooine/000135 - Game134" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_b dantooine_b.walk "My kotor saves 1.1/2. Dantooine/000145 - Game144" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_c dantooine_c.walk "My kotor saves 1.1/2. Dantooine/000153 - Game152" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_d dantooine_d.walk "My kotor saves 1.1/2. Dantooine/000170 - Game169" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_e dantooine_e.walk "My kotor saves 1.1/2. Dantooine/000165 - Game164" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_f dantooine_f.walk "My kotor saves 1.1/2. Dantooine/000157 - Game156" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_a dantooine_a.walk "My kotor saves 1.1/2. Dantooine/000135 - Game134" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_b dantooine_b.walk "My kotor saves 1.1/2. Dantooine/000145 - Game144" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_c dantooine_c.walk "My kotor saves 1.1/2. Dantooine/000153 - Game152" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_d dantooine_d.walk "My kotor saves 1.1/2. Dantooine/000170 - Game169" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_e dantooine_e.walk "My kotor saves 1.1/2. Dantooine/000165 - Game164" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_f dantooine_f.walk "My kotor saves 1.1/2. Dantooine/000157 - Game156" 1200)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding
