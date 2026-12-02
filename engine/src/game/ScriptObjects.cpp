@@ -149,6 +149,10 @@ int factionOf(const ScriptApi& api, std::uint32_t object)
     }
     const std::size_t entity = api.entityFor(object);
     if (entity != kNone) {
+        // Party members stand in the player's faction (same rule as the combat code, ScriptCombat factionOf).
+        if (api.scene().entities[entity].partyAvatar) {
+            return 0;
+        }
         return static_cast<int>(api.scene().entities[entity].faction);
     }
     return api.session.factionOfObject(object);

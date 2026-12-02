@@ -1412,6 +1412,10 @@ int factionOf(const ScriptApi& api, std::uint32_t object)
     }
     const std::size_t index = api.entityFor(object);
     if (index != kNone) {
+        // Party members stand in the player's faction (same rule as the combat code, ScriptCombat factionOf).
+        if (api.scene().entities[index].partyAvatar) {
+            return 0;
+        }
         return static_cast<int>(api.scene().entities[index].faction);
     }
     return api.session.factionOfObject(object);
@@ -1557,7 +1561,12 @@ int standing(ActionCall& call)
     ScriptApi api = call.api();
     const std::uint32_t target = call.objectArg(0);
     const std::uint32_t source = call.hasArg(1) ? call.objectArg(1) : call.self();
-    return call.session.factions().reputation(factionOf(api, source), factionOf(api, target));
+    const int from = factionOf(api, source);
+    const int to = factionOf(api, target);
+    if (from == to) {
+        return 100; // retail 0057cb80: the same faction stands at 100 (the combat code's reputation() does the same).
+    }
+    return call.session.factions().reputation(from, to);
 }
 
 Cells getIsEnemy(ActionCall& call)
@@ -3582,6 +3591,8 @@ int runRemainingActionsFamilyTest(GameSession& game)
         check(!api.actor(trask).queue.empty()
                   && api.actor(trask).queue.front().kind == ActorActionKind::FollowObject,
               "follow_leader_queued");
+        // 0057a2b0 maps internal action 0x3d (ActionFollowLeader) to ACTION_FOLLOWLEADER 38; 0x37 stays 35.
+        check(callAction(game, 522, {obj(trask)}) == 38, "follow_leader_reports_action_followleader_0057a2b0");
         as(trask, 9, {});
     }
 
