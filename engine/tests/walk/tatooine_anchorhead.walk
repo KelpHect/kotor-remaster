@@ -26,7 +26,8 @@ goto 124,100,3.75 stop=0.5 timeout=30
 goto 123,86,3.75 stop=0.5 timeout=40
 goto 147,76.7,3.75 stop=1 timeout=120
 idle 4
-fight range=30 kills=3 timeout=400
+cast speed_burst
+fight range=30 kills=3 heal=50 powers=lightning,choke,drain_life,wound timeout=400
 expect dead tat17_darkjedi01
 expect dead tat17_darkjedi02
 expect dead tat17_darkjedi03

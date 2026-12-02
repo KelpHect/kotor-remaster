@@ -90,6 +90,8 @@ private:
     bool godmode_ = false;
     double fixedDt_ = 0.0;
     double sim_ = 0.0;
+    double lastCast_ = -10.0;      // fight powers=: when the last power went out
+    std::size_t powerCursor_ = 0;  // fight powers=: the next power of the cycle
     std::chrono::steady_clock::time_point lastTick_{};
     bool haveLastTick_ = false;
     std::vector<float> frameMs_;
