@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -1230,6 +1231,23 @@ constexpr float kFormationArrive = 0.35f;
 // A caller that starts a little off the mesh walks back on; farther than this, a
 // jump's settle leaves it where the script put it.
 constexpr float kSettleSnap = 3.0f;
+// 004c3260: 0073d708 (0.001) and 00745824 (1e-8).
+constexpr float kRangeEpsilon = 0.001f;
+constexpr float kRangeSquareEpsilon = 1.0e-8f;
+
+// Diagnostic only: KOTOR_PATHTRACE prints every route the controlled creature plans (status, kind, points).
+bool pathTraceOn()
+{
+    static const bool on = [] {
+        char* value = nullptr;
+        std::size_t size = 0;
+        const bool set = _dupenv_s(&value, &size, "KOTOR_PATHTRACE") == 0 && value != nullptr;
+        std::free(value);
+        return set;
+    }();
+    return on;
+}
+
 
 float parseCell(const std::string& text, float fallback)
 {
@@ -2057,7 +2075,8 @@ nav::RouteTest GameSession::routeTest(const nav::NavMesh& mesh, std::uint32_t ob
         const auto found = of < scene_.entities.size() ? table.find(scene_.entities[of].appearance) : table.end();
         return found != table.end() ? found->second : of == playerEntity_ ? kPlayerPersonalSpace : kDefaultPersonalSpace;
     };
-    nav::RouteTest test{mesh, radius, height, nav_->closed, nav_->doorStates, spaceOf(nav_->creatureSpace, index), {}};
+    nav::RouteTest test{mesh, radius, height, nav_->closed, nav_->doorStates, spaceOf(nav_->creatureSpace, index), {},
+                        &scene_.entities};
     const Vec3 from = ScriptApi{*this}.position(object);
     const auto add = [&](std::size_t of, Vec3 position) {
         const nav::RouteBody body{position, spaceOf(nav_->creatureSpace, of), spaceOf(nav_->personalSpace, of)};
@@ -2198,11 +2217,38 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
             logInfo(concat("actor ", who < scene_.entities.size() ? scene_.entities[who].tag : std::string("?"),
                            " re-plans after a door change at ", elapsed_));
         }
-        route.path = mesh->findPath(from, target, radius, nav_->closed);
+        // 004c3260: a walk with a range (path data +0x68 over 0.001, 0073d708) that does not stop by itself at the range
+        // (+0x240 clear) plans to the point range - 0.001 short of its goal on the plan-view line from where the walker
+        // stands; within the range that point is the walker's own spot.
+        Vec3 goal = target;
+        if (stopDistance > kRangeEpsilon) {
+            const float gapX = from.x - target.x;
+            const float gapY = from.y - target.y;
+            const float square = gapX * gapX + gapY * gapY;
+            if (square >= kRangeSquareEpsilon) {
+                const float gap = std::sqrt(square);
+                const float pull = square <= stopDistance * stopDistance ? gap : stopDistance - kRangeEpsilon;
+                goal.x = target.x + gapX / gap * pull;
+                goal.y = target.y + gapY / gap * pull;
+            }
+        }
+        route.shortOfTarget = stopDistance > kRangeEpsilon;
+        route.path = mesh->findPath(from, goal, radius, nav_->closed);
         // 0051f4f0: a creature with an attack target (+0x50c) that has less than 5 m to go plans on the local grid.
         const bool fights = scriptWorld_.get(object) != nullptr
             && api.actor(object).combat.attackTarget != script::kObjectInvalid;
-        mesh->planRoute(route.path, routeTest(*mesh, object, target), fights && std::hypot(from.x - target.x, from.y - target.y, from.z - target.z) < 5.0f);
+        const nav::RouteKind kind = mesh->planRoute(route.path, routeTest(*mesh, object, target),
+                                                    fights && std::hypot(from.x - target.x, from.y - target.y, from.z - target.z) < 5.0f);
+        if (pathTraceOn() && object == controlledObject()) {
+            const std::size_t who = object == scriptWorld_.pc ? playerEntity_ : api.entityFor(object);
+            std::string text = concat("PATHTRACE ", who < scene_.entities.size() ? scene_.entities[who].tag : std::string("?"),
+                                      " t=", elapsed_, " status=", static_cast<int>(route.path.status), " kind=",
+                                      static_cast<int>(kind), " stop=", stopDistance, " pts");
+            for (const Vec3& p : route.path.points) {
+                text += concat(" (", p.x, ",", p.y, ",", p.z, ")");
+            }
+            logInfo(text);
+        }
         route.next = 1;
         route.target = target;
         route.doorVersion = nav_->doorVersion;
@@ -2231,7 +2277,8 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
         return finish(ActorStep::Arrived, MoveOutcome::Arrived, kNoDoor);
     }
     if (reachable && stopDistance > 0.0f) {
-        const Vec3 last = points.back();
+        // The range counts from the walk's goal, not from the planned point short of it.
+        const Vec3 last = route.shortOfTarget ? target : points.back();
         const float gapX = last.x - from.x;
         const float gapY = last.y - from.y;
         if (gapX * gapX + gapY * gapY <= stopDistance * stopDistance) {
@@ -2330,6 +2377,13 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
     // +0x268); six bumps, or a second bump on the same creature at the same spot, end the walk; otherwise 005d0840
     // plans a detour round a hexagon about the blocker and splices it into the route.
     const std::size_t selfEntity = object == scriptWorld_.pc ? playerEntity_ : api.entityFor(object);
+    float bodyHeight = 1.8f; // appearance.2da HEIGHT, path data +0x14.
+    if (selfEntity < scene_.entities.size()) {
+        if (const auto found = nav_->bodyHeight.find(scene_.entities[selfEntity].appearance);
+            found != nav_->bodyHeight.end()) {
+            bodyHeight = found->second;
+        }
+    }
     struct Blocker {
         bool hit = false;
         Vec3 position;
@@ -2454,13 +2508,15 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
         // 005d0770: every leg of the arc must be walkable; a leg a creature stands on ranks below a clear one
         // and above a wall.
         std::array<int, 2> rank{0, 0};
+        const nav::RouteTest legTest{*mesh, radius, bodyHeight, nav_->closed, nav_->doorStates, 0.6f, {}, &scene_.entities};
         for (std::size_t a = 0; a < arcs.size(); ++a) {
             int result = 2;
             for (std::size_t i = 1; i < arcs[a].size() && result > 0; ++i) {
                 const Vec3 legFrom = arcs[a][i - 1];
                 const Vec3 legTo = arcs[a][i];
-                const int tri = mesh->locate(legFrom);
-                if (tri < 0 || !mesh->stepAgainstWalls(legFrom, tri, legTo, radius, nav_->closed, true).clear) {
+                // 005cf8d0 tests each leg with the planner's line test (004bcb70): walkmesh, room faces, placeables
+                // and doors; the creatures are ranked below.
+                if (legTest.line(legFrom, legTo) != nav::LineHit::Clear) {
                     result = 0;
                     break;
                 }
@@ -2531,7 +2587,43 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
         return finish(ActorStep::Moving, MoveOutcome::Moving, kNoDoor);
     }
 
-    const nav::RayResult walked = mesh->stepAgainstWalls(from, startTri, desired, radius, nav_->closed, true);
+    // 00516630 tests each stride with 00512fd0: 00506650 against the placeables and doors (the body's radius, from 0.1
+    // (0073e798) under the lower end to the body's height over the higher end) and 004bc590 against the creatures (above).
+    // It is the planner's own test (004bcb70 runs 00506650 at any height), so a planned route passes it. A placeable or
+    // door in the way ends the walk where the walker stands: the hit names no creature, and 00516630 takes the abort
+    // "Bumped into this creature at this position already." ("Maximum number of bumps happened" at the sixth bump).
+    const nav::RayResult walked = mesh->ray(from, startTri, desired, nav_->closed);
+    if (walked.clear) {
+        constexpr float kStepBelow = 0.1f;
+        const nav::RouteTest stepTest{*mesh, radius, bodyHeight, nav_->closed, nav_->doorStates, 0.6f, {}, &scene_.entities};
+        std::size_t hitEntity = static_cast<std::size_t>(-1);
+        const nav::LineHit stepHit = stepTest.objects(from, desired, std::min(from.z, desired.z) - kStepBelow,
+                                                      std::max(from.z, desired.z) + bodyHeight + kStepBelow, &hitEntity);
+        // 00512fd0 sends the door it bumps event 0x1f (004d7540, 004aed80): the walker has come to the door, as at the
+        // end of a route that stops at a closed one (DoorBlocked, the wait at a door that is opening included).
+        if (stepHit == nav::LineHit::Door && doorStillOpening(scene_, hitEntity)) {
+            route.waitLeft = object == controlledObject() ? 0.1f : 0.3f;
+            return finish(ActorStep::Moving, MoveOutcome::Moving, kNoDoor);
+        }
+        if (stepHit == nav::LineHit::Door && hitEntity < scene_.entities.size() && !scene_.entities[hitEntity].open) {
+            return finish(ActorStep::Blocked, MoveOutcome::DoorBlocked, hitEntity);
+        }
+        if (stepHit != nav::LineHit::Clear) {
+            if (pathTraceOn() && object == controlledObject()) {
+                const bool planClear = stepTest.objects(from, desired) == nav::LineHit::Clear;
+                const nav::LineHit leg = route.next < points.size() ? stepTest.line(from, points[route.next])
+                                                                    : nav::LineHit::Clear;
+                logInfo(concat("PATHTRACE step hit ",
+                               hitEntity < scene_.entities.size() ? scene_.entities[hitEntity].tag : std::string("?"),
+                               " from (", from.x, ",", from.y, ",", from.z, ") to (", desired.x, ",", desired.y, ",",
+                               desired.z, ") anyHeight=", planClear ? "clear" : "hit", " leg=", static_cast<int>(leg)));
+            }
+            ++route.bumps;
+            return abortWalk(route.bumps >= kMaxBumps ? "Maximum number of bumps happened"
+                                                      : "Bumped into this creature at this position already.",
+                             Blocker{}, true);
+        }
+    }
     const float moved = length2D(from, walked.end);
     if (!walked.clear) {
         route.valid = false;
@@ -3563,6 +3655,8 @@ int runPathfindingFamilyTest(GameSession& game)
         int clearPlans = 0;
         int arrived = 0;
         int planned = 0;
+        int approaches = 0;
+        int approached = 0;
         float slowest = 0.0f;
         for (const nav::SolidObject& solid : mesh->solids()) {
             if (solid.door >= 0 || game.scene_.entities[solid.entity].name.find("Power Conductor") == std::string::npos) {
@@ -3605,6 +3699,31 @@ int runPathfindingFamilyTest(GameSession& game)
                      + std::to_string(static_cast<int>(kind)) + " points=" + std::to_string(path.points.size()) + " length="
                      + std::to_string(path.length) + " clear=" + std::to_string(clear ? 1 : 0) + " arrived="
                      + std::to_string(there ? 1 : 0));
+                // The walk to the placeable itself, with the range a click gives (moveTo's stop): 004c3260 plans to the
+                // point that range short of it, and each stride passes 00512fd0, the planner's own placeable test. The
+                // walk must end there and never stand still while it is under way (it used to replan every frame against
+                // a wall line the plan did not know).
+                if (pair % 16 == 0) {
+                    game.position_ = from;
+                    ++approaches;
+                    if (game.moveTo(centre, 1.5f, true)) {
+                        Vec3 last = game.position();
+                        float still = 0.0f;
+                        float longestStill = 0.0f;
+                        for (int frame = 0; frame < static_cast<int>(20.0f / kFrame) && game.movePending(); ++frame) {
+                            game.update(kFrame, InputState{});
+                            still = length2D(game.position(), last) < 1.0e-4f ? still + kFrame : 0.0f;
+                            longestStill = std::max(longestStill, still);
+                            last = game.position();
+                        }
+                        const float gap = length2D(game.position(), centre);
+                        const bool ended = !game.movePending() && game.moveOutcome() == GameSession::MoveOutcome::Arrived;
+                        approached += ended && longestStill < 1.0f ? 1 : 0;
+                        info(tag + " conductor " + std::to_string(solid.entity) + " approach from pair " + std::to_string(pair)
+                             + " gap=" + std::to_string(gap) + " still=" + std::to_string(longestStill)
+                             + " ended=" + std::to_string(ended ? 1 : 0));
+                    }
+                }
             }
         }
         info(tag + " power conductors " + std::to_string(conductors) + ", routes past one " + std::to_string(pairs)
@@ -3613,6 +3732,7 @@ int runPathfindingFamilyTest(GameSession& game)
         check(planned == pairs, tag + ".placeable_avoidance_planned");
         check(clearPlans == pairs, tag + ".route_keeps_off_the_placeable");
         check(arrived == pairs, tag + ".walks_round_the_placeable");
+        check(approaches > 0 && approached == approaches, tag + ".walk_to_placeable_ends_at_range");
     }
     game.quietWorldForTest_ = false;
     std::printf("pathfinding gate: %s\n", ok ? "PASS" : "FAIL");

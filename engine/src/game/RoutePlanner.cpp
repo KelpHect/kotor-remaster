@@ -705,9 +705,18 @@ float RouteTest::edgeCost(int a, int b) const
 LineHit RouteTest::objects(Vec3 from, Vec3 to) const
 {
     constexpr float kAnyHeight = 1.0e6f;
-    const Sweep sweep(from, to, radius, -kAnyHeight, kAnyHeight);
+    return objects(from, to, -kAnyHeight, kAnyHeight);
+}
+
+LineHit RouteTest::objects(Vec3 from, Vec3 to, float zLo, float zHi, std::size_t* hitEntity) const
+{
+    const Sweep sweep(from, to, radius, zLo, zHi);
     for (const SolidObject& object : mesh.solids()) {
-        if (sweep.misses(object.min, object.max)) {
+        if (sweep.misses(object.min, object.max) || object.min.z > zHi || object.max.z < zLo) {
+            continue;
+        }
+        if (object.door < 0 && entities != nullptr && object.entity < entities->size()
+            && (*entities)[object.entity].dead) {
             continue;
         }
         if (object.door >= 0) {
@@ -719,6 +728,9 @@ LineHit RouteTest::objects(Vec3 from, Vec3 to) const
         }
         for (const SolidFace& face : object.faces) {
             if (sweep.meets(face)) {
+                if (hitEntity != nullptr) {
+                    *hitEntity = object.entity;
+                }
                 return object.door >= 0 ? LineHit::Door : LineHit::Placeable;
             }
         }
@@ -890,10 +902,11 @@ RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid)
         path.length = gap3D(start, end);
         return RouteKind::Straight;
     }
-    // Retail walks to a use point of a door or placeable, or moves a goal nobody can stand on to a safe spot (004be860).
-    // The callers here pass the object's own position, so the plan runs to the last spot of the search's way where the
-    // body can stand, and the walk keeps that way's end. At the start 004be860 moves the creature; here the search's
-    // way leads it out.
+    // Retail walks to a use point of a door or placeable, or moves a goal nobody can stand on to a safe spot (004be860,
+    // called by 004c2200 at 004c2347). The callers here pass the object's own position, so the plan runs to the last spot
+    // of the search's way where the body can stand, and the route ends there: the walking step tests the placeables as
+    // the plan does (00512fd0), so a stride past that spot would end the walk. At the start 004be860 moves the creature
+    // (004c22b8); here the search's way leads it out.
     std::vector<Vec3> head;
     std::vector<Vec3> tail;
     const auto trim = [&](std::vector<Vec3>& way, std::vector<Vec3>& cut) {
@@ -932,12 +945,12 @@ RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid)
     std::reverse(way.begin(), way.end());
     const Vec3 from = way.front();
     const Vec3 to = way.back();
-    if (!tail.empty() && gap2D(from, to) <= test.radius) {
-        return RouteKind::Kept; // At the object already: nothing to plan.
-    }
     std::vector<Vec3> route;
     RouteKind kind = RouteKind::Kept;
-    if (test.clear(from, to)) {
+    if (!tail.empty() && gap2D(from, to) <= test.radius) {
+        route = {from, to}; // At the object already.
+        kind = RouteKind::Straight;
+    } else if (test.clear(from, to)) {
         route = {from, to};
         kind = RouteKind::Straight;
     } else if (grid || waypoints_.empty()) {
@@ -970,7 +983,6 @@ RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid)
     }
     std::vector<Vec3> points(head.begin(), head.end());
     points.insert(points.end(), route.begin(), route.end());
-    points.insert(points.end(), tail.rbegin(), tail.rend());
     path.points.clear();
     path.length = 0.0f;
     for (const Vec3& point : points) {
