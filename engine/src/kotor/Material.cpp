@@ -861,13 +861,11 @@ void fillGrassNoise(std::array<float, 256>& field, std::uint32_t& random)
     random = rand.state;
 }
 
-// WindManager::GetGlobalWindNoPoint 004a5950 at `point`, scale 1: the global wind times the
-// noise under the point, turned by two angles of up to the maximum deviations.
-Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
+// The noise under `point` and the turn by the two deviation angles (WindManager 004a5950 and 004a6050 alike):
+// `base(noise)` is the vector turned.
+template <typename Base>
+Vec3 windTurned(const GrassField& field, Vec3 point, Base base)
 {
-    if (field.wind.x == 0.0f && field.wind.y == 0.0f && field.wind.z == 0.0f) {
-        return field.wind;
-    }
     // ftol (truncate), times 4, absolute, modulo 16.
     const int cellX = std::abs(static_cast<int>(point.x) * 4) & 15;
     const int cellY = std::abs(static_cast<int>(point.y) * 4) & 15;
@@ -876,7 +874,7 @@ Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
              + (1.0f - field.blend) * field.noise[static_cast<std::size_t>(index)];
     };
     const float noise = noiseAt(cellX * 16 + cellY);
-    const Vec3 wind = field.wind * noise;
+    const Vec3 wind = base(noise);
     float first = 0.0f;
     float second = 0.0f;
     if (field.deviation != 0.0f) {
@@ -905,7 +903,28 @@ Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
     return grassRotate(turn, wind);
 }
 
+// WindManager::GetGlobalWindNoPoint 004a5950 at `point`, scale 1: the global wind times the
+// noise under the point, turned by two angles of up to the maximum deviations.
+Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
+{
+    if (field.wind.x == 0.0f && field.wind.y == 0.0f && field.wind.z == 0.0f) {
+        return field.wind;
+    }
+    return windTurned(field, point, [&](float noise) { return field.wind * noise; });
+}
+
 } // namespace
+
+Vec3 sceneWind(const GrassField& field, Vec3 point, float scale)
+{
+    // 004a6050: no global wind and no point source push here gives the (zero) global wind back.
+    const Vec3 push = grassPointWind(field, point);
+    if (field.wind.x == 0.0f && field.wind.y == 0.0f && field.wind.z == 0.0f && push.x == 0.0f && push.y == 0.0f
+        && push.z == 0.0f) {
+        return field.wind;
+    }
+    return windTurned(field, point, [&](float noise) { return field.wind * (noise * scale) + push; });
+}
 
 std::size_t addGrass(Scene& scene, Install& install, const GrassParams& params,
                      const std::map<std::uint32_t, std::vector<MdlMeshTriangle>>& walkmesh,

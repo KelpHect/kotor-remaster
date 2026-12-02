@@ -682,7 +682,19 @@ void refreshEntityMeshImpl(EntityMesh& mesh)
     } else if (mesh.roomAnimated) {
         posedTriangles = mesh.model->loopMeshTriangles(mesh.animation, mesh.animationTime, mesh.origin);
     } else {
-        posedTriangles = mesh.model->posedTrianglesFor(bodyPoseRequest(mesh));
+        MdlPoseRequest body = bodyPoseRequest(mesh);
+        DanglyFeed danglyFeed;
+        if (mesh.danglyPlaced) {
+            danglyFeed.state = &mesh.danglyState;
+            danglyFeed.origin = mesh.danglyPosition;
+            danglyFeed.bearing = mesh.danglyBearing;
+            danglyFeed.dt = mesh.danglyDt;
+            danglyFeed.step = mesh.danglyStep;
+            danglyFeed.wind = mesh.danglyWind;
+            mesh.danglyStep = false;
+            body.dangly = &danglyFeed;
+        }
+        posedTriangles = mesh.model->posedTrianglesFor(body);
     }
     mesh.shadowParts.clear();
     if (!mesh.referenceHolder && !mesh.scriptLoop && !mesh.roomAnimated) {

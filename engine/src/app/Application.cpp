@@ -8041,26 +8041,48 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
     check(danglyModel.has_value(), "dangly_loaded");
     if (danglyModel.has_value()) {
         check(danglyModel->danglyNodeCount() > 0, "dangly_nodes");
-        const std::vector<kotor::MdlMeshTriangle> bindDangly = danglyModel->meshTriangles();
-        const std::vector<kotor::MdlMeshTriangle> posedDangly =
-            danglyModel->posedTriangles({}, 0.0f, 2.0f);
-        check(!bindDangly.empty() && bindDangly.size() == posedDangly.size(), "dangly_mesh");
-        std::size_t danglyMoved = 0;
-        bool danglyFinite = true;
-        for (std::size_t i = 0; i < bindDangly.size(); ++i) {
-            for (int v = 0; v < 3; ++v) {
-                const kotor::Vec3 a = bindDangly[i].v[v].position;
-                const kotor::Vec3 b = posedDangly[i].v[v].position;
-                danglyFinite = danglyFinite && std::isfinite(b.x) && std::isfinite(b.y)
-                    && std::isfinite(b.z);
-                if (std::fabs(a.x - b.x) > 0.0001f || std::fabs(a.y - b.y) > 0.0001f
-                    || std::fabs(a.z - b.z) > 0.0001f) {
-                    ++danglyMoved;
+        // PartDanglyMesh 00484290: still, the parts hang at rest; a body moving 0.1 m a frame leaves them behind
+        // (they move in the model's frame, within displacement x (1 - c / 255)); a jump past 5 m puts them back.
+        const kotor::MdlPoseRequest plain;
+        const std::vector<kotor::MdlMeshTriangle> restDangly = danglyModel->posedTrianglesFor(plain);
+        kotor::DanglyState danglyState;
+        kotor::DanglyFeed feed;
+        feed.state = &danglyState;
+        feed.dt = 0.03f;
+        kotor::MdlPoseRequest swinging;
+        swinging.dangly = &feed;
+        const auto movedFromRest = [&](const std::vector<kotor::MdlMeshTriangle>& posed, bool& finite) {
+            std::size_t moved = 0;
+            for (std::size_t i = 0; i < restDangly.size() && i < posed.size(); ++i) {
+                for (int v = 0; v < 3; ++v) {
+                    const kotor::Vec3 a = restDangly[i].v[v].position;
+                    const kotor::Vec3 b = posed[i].v[v].position;
+                    finite = finite && std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.z);
+                    if (std::fabs(a.x - b.x) > 0.0001f || std::fabs(a.y - b.y) > 0.0001f
+                        || std::fabs(a.z - b.z) > 0.0001f) {
+                        ++moved;
+                    }
                 }
             }
+            return moved;
+        };
+        bool danglyFinite = true;
+        feed.step = true;
+        const std::vector<kotor::MdlMeshTriangle> stillDangly = danglyModel->posedTrianglesFor(swinging);
+        check(!restDangly.empty() && stillDangly.size() == restDangly.size(), "dangly_mesh");
+        check(movedFromRest(stillDangly, danglyFinite) == 0, "dangly_still_at_rest");
+        std::size_t danglyMoved = 0;
+        for (int frame = 0; frame < 6; ++frame) {
+            feed.origin.x += 0.1f;
+            feed.step = true;
+            danglyMoved = movedFromRest(danglyModel->posedTrianglesFor(swinging), danglyFinite);
         }
+        logInfo(concat("animation test: dangly vertices moved=", danglyMoved));
         check(danglyFinite, "dangly_finite");
-        check(danglyMoved > 0, "dangly_vertices");
+        check(danglyMoved > 0, "dangly_lags_a_move");
+        feed.origin.x += 10.0f;
+        feed.step = true;
+        check(movedFromRest(danglyModel->posedTrianglesFor(swinging), danglyFinite) == 0, "dangly_resets_past_5m");
     }
 
     const std::optional<kotor::Mdl> saberModel = loadModel("w_lghtsbr_001");

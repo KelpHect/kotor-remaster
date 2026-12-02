@@ -571,8 +571,15 @@ void GameSession::updateAnimations(float dt)
             effects_->animationAdvanced(mesh.entity, mesh.model, mesh.animation, clipBefore,
                                         mesh.animationTime, duration, mesh.animationLoop);
         }
-        if (dangly) {
-            mesh.danglyTime += dt;
+        if (dangly && mesh.entity < scene_.entities.size()) {
+            // The danglymesh parts step once a frame (00484290) with the body's place in the world.
+            const kotor::Entity& owner = scene_.entities[mesh.entity];
+            mesh.danglyPlaced = true;
+            mesh.danglyPosition = owner.position;
+            mesh.danglyBearing = owner.drawBearing();
+            mesh.danglyDt = dt;
+            mesh.danglyStep = true;
+            mesh.danglyWind = &scene_.grassField;
         }
         if (mesh.blendRemaining > 0.0f && !mesh.previousAnimation.empty()) {
             const float previousDuration = mesh.model->animationDuration(mesh.previousAnimation);
