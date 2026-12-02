@@ -289,6 +289,8 @@ struct OriginalSave {
     std::uint32_t pauseTime = 0;
     std::uint32_t areaObjectId = 0;
     std::uint32_t playerObjectId = 0;
+    // IFO Mod_PlayerList event scripts (ScriptAttacked, ScriptEndRound, ...): the PC runs the henchman AI hooks too.
+    std::map<std::string, std::string> playerScripts;
     std::string playerSpawnScript; // IFO Mod_PlayerList ScriptSpawn (k_hen_spawn01 in every save checked)
     std::vector<SavedScriptEvent> events;
     std::vector<std::uint8_t> gitBytes; // the module GIT as the save holds it (every object whole)

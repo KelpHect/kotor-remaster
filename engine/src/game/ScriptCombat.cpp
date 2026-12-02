@@ -927,9 +927,12 @@ struct CombatOps {
     }
 
     // Once a second while any party member is in combat: queue, flags and effects of each member, to find why a
-    // companion does not act. Diagnostic only.
+    // companion does not act. Diagnostic only, printed when KOTOR_AITRACE is set.
     void traceParty(float dt)
     {
+        if (!script::aiTraceEnabled()) {
+            return;
+        }
         ScriptApi a = api();
         static float traceClock_ = 0.0f; // CombatOps is built per call
         traceClock_ += dt;

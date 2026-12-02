@@ -1361,7 +1361,7 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
     }
     if (resref == "k_ai_master") {
         const std::size_t at = entityOfObject(actualSelf);
-        if (at != static_cast<std::size_t>(-1) && scene_.entities[at].partyAvatar) {
+        if (script::aiTraceEnabled() && at != static_cast<std::size_t>(-1) && scene_.entities[at].partyAvatar) {
             logInfo("AIMASTER " + scene_.entities[at].tag + " " + line.str()
                     + " at " + std::to_string(elapsed_));
         }
@@ -1509,6 +1509,9 @@ void GameSession::spawnPlayerAvatar()
                                              playerName_, position_, playerBearing_, wornBodyVariant());
     refreshHeldItems(scriptWorld_.pc); // The new body holds what the PC wears.
     if (playerEntity_ != static_cast<std::size_t>(-1)) {
+        for (const auto& [label, resref] : playerScripts_) {
+            scene_.entities[playerEntity_].scripts[label] = resref;
+        }
         scene_.entities[playerEntity_].stats.gender = character_.gender;
         // The player's sound set: the class-select creatures the chargen builds carry soundset.2da row
         // 85 (Player_Male_W) for a male and 83 (Player_Female_W) for a female (table at 007a2684,
@@ -7780,6 +7783,12 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     // Measured on retail: 2 spawn runs at load in a Taris save with Carth, 3 in a Kashyyyk save with two members.
     // The PC is built from IFO Mod_PlayerList the same way and runs its own ScriptSpawn too (k_hen_spawn01 in the
     // three saves read; the retail trace shows one more spawn run than there are companions).
+    playerScripts_ = saved.playerScripts;
+    if (playerEntity_ < scene_.entities.size()) {
+        for (const auto& [label, resref] : playerScripts_) {
+            scene_.entities[playerEntity_].scripts[label] = resref;
+        }
+    }
     if (!saved.playerSpawnScript.empty() && spawnRan_.insert(scriptWorld_.pc).second) {
         runScript(saved.playerSpawnScript, scriptWorld_.pc, scriptWorld_.pc, scriptWorld_.pc, scriptWorld_.pc);
     }

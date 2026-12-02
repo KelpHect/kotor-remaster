@@ -902,6 +902,14 @@ void readEventQueue(const Gff& ifo, OriginalSave& save)
     for (const std::uint32_t player : list(ifo, root, "Mod_PlayerList")) {
         save.playerObjectId = dword(player, "ObjectId");
         save.playerSpawnScript = text(ifo, player, "ScriptSpawn");
+        for (const char* label : {"ScriptHeartbeat", "ScriptOnNotice", "ScriptSpellAt", "ScriptAttacked",
+                                  "ScriptDamaged", "ScriptDisturbed", "ScriptEndRound", "ScriptEndDialogu",
+                                  "ScriptDialogue", "ScriptDeath", "ScriptUserDefine", "ScriptOnBlocked"}) {
+            std::string resref = text(ifo, player, label);
+            if (!resref.empty()) {
+                save.playerScripts[label] = std::move(resref);
+            }
+        }
         break;
     }
     for (const std::uint32_t entry : list(ifo, root, "EventQueue")) {
