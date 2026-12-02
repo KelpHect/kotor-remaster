@@ -222,7 +222,12 @@ std::int32_t Rules::savingThrow(std::int32_t classId, std::int32_t level, int wh
 
 std::int32_t Rules::savingThrow(const CharacterSheet& sheet, int which) const
 {
+    // Retail 005aa1b0 / 005aa2f0 (fort / will; reflex alike) add the table value of every class the creature holds, one
+    // per class entry at its own level (005bcd10: level 1..60, else 0).
     std::int32_t bonus = savingThrow(sheet.classId, sheet.level, which);
+    if (sheet.secondClassId >= 0 && sheet.secondClassLevel > 0) {
+        bonus += savingThrow(sheet.secondClassId, sheet.secondClassLevel, which);
+    }
     if (hasFeatLabel(sheet, "MASTER_CONDITIONING")) {
         bonus += 3;
     } else if (hasFeatLabel(sheet, "IMPROVED_CONDITIONING")) {
