@@ -675,7 +675,9 @@ Cells getCurrentAction(ActionCall& call)
     case ActorActionKind::DoCommand:
         return ActionCall::retInt(kActionDoCommand);
     case ActorActionKind::FollowObject:
-        return ActionCall::retInt(kActionFollow);
+        // Internal action 0x3d (ActionFollowLeader, 0052cbe0) maps to ACTION_FOLLOWLEADER 38 and 0x37
+        // (ActionForceFollowObject) to ACTION_FOLLOW 35 in the type table at 0057a2b0 that GetCurrentAction (00549040) reads.
+        return ActionCall::retInt(state.queue.front().object == script::kObjectInvalid ? 38 : kActionFollow);
     case ActorActionKind::RandomWalk:
     case ActorActionKind::MoveAwayFromObject:
         return ActionCall::retInt(kActionMoveToPoint);
