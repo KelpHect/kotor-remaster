@@ -396,6 +396,18 @@ bool GameSession::hasEffect(const std::string& label) const
     return hasEffectLabel(character_.effects, label);
 }
 
+void GameSession::setGameOptions(const GameOptions& options)
+{
+    if (options == gameOptions_) {
+        return;
+    }
+    gameOptions_ = options;
+    gameOptions_.difficulty = std::clamp(options.difficulty, 0, 2);
+    // 004f3830 reads the MULTIPLIER row of the options' difficulty byte; GetGameDifficulty reads it back.
+    rules_.setDifficulty(gameOptions_.difficulty);
+    scriptWorld_.attrs["difficulty"] = static_cast<std::int64_t>(gameOptions_.difficulty);
+}
+
 bool GameSession::enterStealth()
 {
     if (!canStealth() || playerDead_ || dialogueView_.active) {
@@ -831,6 +843,11 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     // the install, after which the old module's scripts can no longer be found.
     if (runtime_ != nullptr && !sim_->restoringSave && !previousModule.empty() && !newGameStart_) {
         leaveModule();
+        // Entering a new area by a transition asks for an autosave when the option is on and none was written in
+        // the last fifteen minutes (the CB_AUTOSAVE help text, strref 38038).
+        if (gameOptions_.autosave && (autosaveLast_ < 0.0f || elapsed_ - autosaveLast_ >= 900.0f)) {
+            autosaveRequest_ = true;
+        }
     }
     if (newGameStart_) {
         newGameStart_ = false;
@@ -2129,7 +2146,7 @@ void GameSession::initScriptWorld()
     }
     scriptWorld_.clearObjects();
     scriptWorld_.attrs["module"] = module_;
-    scriptWorld_.attrs["difficulty"] = static_cast<std::int64_t>(1);
+    scriptWorld_.attrs["difficulty"] = static_cast<std::int64_t>(gameOptions_.difficulty);
     spawnRan_.clear();
     sim_->heartbeatDue.clear();
     sim_->events.clear();
@@ -5293,6 +5310,29 @@ void GameSession::floatingText(std::uint32_t object, int type, std::int32_t valu
         return;
     }
     // 0068b7c0: this object's older lines move up one; the sixth goes.
+    for (std::size_t i = floating_.size(); i-- > 0;) {
+        if (floating_[i].object == object && ++floating_[i].line >= 6) {
+            floating_.erase(floating_.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+    floating_.push_back(std::move(line));
+}
+
+std::string GameSession::tlkString(std::uint32_t strref) const
+{
+    return localization_ ? localization_->tlk().text(strref) : std::string{};
+}
+
+void GameSession::floatingTextLine(std::uint32_t object, const std::string& text)
+{
+    if (text.empty()) {
+        return;
+    }
+    // The client handler of message 0xb / 0x5d and 0x5e was not located; the line takes the white colour
+    // (007a23a8) and 1.5 s of the miss and heal lines, and the same stacking of 0068b7c0.
+    FloatingText line;
+    line.object = object;
+    line.text = text;
     for (std::size_t i = floating_.size(); i-- > 0;) {
         if (floating_[i].object == object && ++floating_[i].line >= 6) {
             floating_.erase(floating_.begin() + static_cast<std::ptrdiff_t>(i));

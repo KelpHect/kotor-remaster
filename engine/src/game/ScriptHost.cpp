@@ -40,6 +40,7 @@ WorldSim::WorldSim()
     registerEventActions(handlers);
     registerVideoEffectActions(handlers);
     registerMiniGameActions(handlers);
+    registerUiActions(handlers);
     registerAmbienceActions(handlers); // last: replaces the older audio stubs
 }
 

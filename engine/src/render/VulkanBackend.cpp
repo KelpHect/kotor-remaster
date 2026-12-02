@@ -444,6 +444,14 @@ public:
 
     void setCamera(const SceneCamera& camera) override { camera_ = camera; }
 
+    void setVsync(bool on) override
+    {
+        if (on != options_.vsync) {
+            options_.vsync = on;
+            pendingRecreate_ = true; // createSwapchain picks FIFO or MAILBOX from the option
+        }
+    }
+
     void setVideoEffect(const VideoEffectState& effect) override
     {
         postRenderer_.setEffect(effect);

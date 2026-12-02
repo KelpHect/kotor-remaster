@@ -1629,8 +1629,8 @@ float Rules::partyDamageMultiplier() const
     if (!difficultyopt_) {
         return 1.0f;
     }
-    // Row 1 is the shipped default setting; the engine has no difficulty option yet.
-    const std::string text = difficultyopt_->cell("1", "multiplier");
+    // 004f3830: the MULTIPLIER cell of the row the options' difficulty byte names.
+    const std::string text = difficultyopt_->cell(std::to_string(difficulty_), "multiplier");
     try {
         return text.empty() || text == "****" ? 1.0f : std::stof(text);
     } catch (const std::exception&) {

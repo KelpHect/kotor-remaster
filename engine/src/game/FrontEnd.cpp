@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -545,6 +546,42 @@ void FrontEnd::bind(const std::string& screen)
         bindCredits();
     } else if (screen == "confirm") {
         bindConfirm();
+    } else if (screen == "savename") {
+        bindSaveName();
+    }
+}
+
+void FrontEnd::bindSaveName()
+{
+    gui_.setText("LBL_TITLE", tlk(49078));
+    gui_.setText("BTN_OK", tlk(1580));
+    gui_.setText("BTN_CANCEL", tlk(1581));
+    gui_.setText("EDITBOX", nameText_);
+}
+
+void FrontEnd::nameInput(const char* utf8)
+{
+    if (!naming_ || utf8 == nullptr) {
+        return;
+    }
+    for (const char* c = utf8; *c != '\0'; ++c) {
+        const unsigned char byte = static_cast<unsigned char>(*c);
+        // Printable ASCII only; a folder name cannot carry the path characters.
+        if (byte < 0x20 || byte >= 0x7f || std::strchr("\\/:*?\"<>|", *c) != nullptr) {
+            continue;
+        }
+        if (nameText_.size() < 16) {
+            nameText_.push_back(*c);
+        }
+    }
+    gui_.setText("EDITBOX", nameText_);
+}
+
+void FrontEnd::nameBackspace()
+{
+    if (naming_ && !nameText_.empty()) {
+        nameText_.pop_back();
+        gui_.setText("EDITBOX", nameText_);
     }
 }
 
@@ -666,9 +703,9 @@ void FrontEnd::bindOptions(const std::string& screen)
         // sizes this desktop holds, the current window size, and first a borderless fullscreen
         // row (ENGINE CHOICE: retail had no fullscreen toggle in this screen).
         resolutionRows_.clear();
-        static const int kSizes[][2] = {{800, 600},   {1024, 768},  {1280, 720},  {1280, 1024}, {1600, 900},
-                                        {1920, 1080}, {1920, 1200}, {2560, 1080}, {2560, 1440}, {3440, 1440},
-                                        {3840, 2160}};
+        // The modes retail knows by name (0040a3e0: 800x600, 1024x768, 1280x960, 1280x1024, 1600x1200). The Fullscreen row
+        // above them is the engine's own (retail has none), and a window size the player reached by hand is appended.
+        static const int kSizes[][2] = {{800, 600}, {1024, 768}, {1280, 960}, {1280, 1024}, {1600, 1200}};
         for (const auto& size : kSizes) {
             if (desktopWidth_ <= 0 || (size[0] <= desktopWidth_ && size[1] <= desktopHeight_)) {
                 resolutionRows_.push_back({size[0], size[1]});
@@ -897,6 +934,25 @@ void FrontEnd::bindConfirm()
 bool FrontEnd::action(const std::string& tag)
 {
     const std::string& screen = gui_.screenName();
+    if (screen == "savename") {
+        if (tag == "BTN_OK") {
+            const std::string name = nameText_.empty() ? "Game " + std::to_string(namingId_ - 1) : nameText_;
+            char folder[96];
+            std::snprintf(folder, sizeof(folder), "%06d - %s", namingId_, name.c_str());
+            outcome_.saveFolder = saveRoot_ / folder;
+            outcome_.saveName = name;
+            naming_ = false;
+            gui_.popModal();
+            return true;
+        }
+        if (tag == "BTN_CANCEL") {
+            naming_ = false;
+            outcome_.saveFolder.clear();
+            gui_.popModal();
+            return true;
+        }
+        return tag == "EDITBOX";
+    }
     if (screen == "confirm") {
         if (tag == "BTN_OK") {
             const std::string what = confirmOk_;
@@ -1085,11 +1141,14 @@ bool FrontEnd::action(const std::string& tag)
                         id = std::max(id, slot.id);
                     }
                     ++id;
-                    char name[64];
-                    std::snprintf(name, sizeof(name), "%06d - Game%d", id, id - 1);
-                    folder = saveRoot_ / name;
-                    outcome_.saveFolder = folder;
-                    outcome_.saveName = "Game " + std::to_string(id - 1);
+                    // 006cb820 opens savename (ctor 006cae70) for the new slot; the name it returns makes the
+                    // folder "%06d - <name>" (006cc160 builds the listing from those names).
+                    namingId_ = id;
+                    nameText_.clear();
+                    naming_ = true;
+                    gui_.pushModal("savename");
+                    bound_.clear(); // re-bind
+                    return true;
                 } else {
                     outcome_.saveFolder = slots_[static_cast<std::size_t>(item.value)].folder;
                     outcome_.saveName = slots_[static_cast<std::size_t>(item.value)].name;

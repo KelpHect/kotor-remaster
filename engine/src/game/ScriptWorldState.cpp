@@ -413,6 +413,7 @@ bool GameSession::detectTrap(std::size_t index)
     }
     entity.trapDetected = true;
     scriptWorld_.attrs["last_trap_detected"] = static_cast<std::int64_t>(objectForEntity(index));
+    autoPauseRequest_ = 0xb; // Mine Sighted: 005fa5a0 raises reason 0xb under options bit 0x2000
     return true;
 }
 
@@ -509,6 +510,7 @@ void GameSession::updateMineChecks(float dt)
                     if (!entity.trapDetected) {
                         scene_.entities[i].trapDetected = true;
                         scriptWorld_.attrs["last_trap_detected"] = static_cast<std::int64_t>(objectForEntity(i));
+                        autoPauseRequest_ = 0xb; // Mine Sighted (005fa5a0, option bit 0x2000)
                     }
                 }
             }

@@ -318,8 +318,12 @@ public:
                         std::int32_t partyCount) const;
     // ranges.2da PrimaryRange (sight) / SecondaryRange (hearing). retail 005afce0.
     float perceptionRange(std::int32_t row, bool hearing) const;
-    // difficultyopt.2da MULTIPLIER for the default setting row. retail 004f3830.
+    // difficultyopt.2da MULTIPLIER for the row the options' difficulty byte names (client options +4, read
+    // by 004f3830 and by GetDifficultyModifier 005474f0 through the accessor 005ed700).
     float partyDamageMultiplier() const;
+    // The difficulty row the options hold (0 Easy, 1 Normal, 2 Difficult); the shipped default is 1.
+    void setDifficulty(std::int32_t row) { difficulty_ = row; }
+    std::int32_t difficulty() const { return difficulty_; }
     // A spells.2da or feat.2da cell (`power` picks the table).
     std::int32_t talentInt(bool power, std::int32_t id, const std::string& column,
                            std::int32_t fallback = -1) const;
@@ -349,6 +353,7 @@ private:
     std::optional<kotor::TwoDa> ranges_;
     std::optional<kotor::TwoDa> acbonus_;
     std::optional<kotor::TwoDa> difficultyopt_;
+    std::int32_t difficulty_ = 1;
     std::optional<kotor::TwoDa> forceadjust_;
     std::optional<kotor::TwoDa> costTables_;
     kotor::Install* install_ = nullptr;

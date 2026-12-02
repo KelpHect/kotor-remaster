@@ -610,6 +610,10 @@ public:
     void feedback(const std::string& line);
     // Retail 006027c0, gated by option bit 0x10. Types as its switch: 0 damage, 1 heal, 2 miss, 3 XP, 4 level.
     void floatingText(std::uint32_t object, int type, std::int32_t value);
+    // FloatingTextStrRefOnCreature / FloatingTextStringOnCreature (535db0): a script's own line over a creature.
+    void floatingTextLine(std::uint32_t object, const std::string& text);
+    // A talk-table string; empty when the table is not loaded.
+    std::string tlkString(std::uint32_t strref) const;
     const std::vector<FloatingText>& floatingTexts() const { return floating_; }
     // The point a line stands on: the object's head; false when it has no place in this area.
     bool floatingAnchor(std::uint32_t object, kotor::Vec3& at);
@@ -966,6 +970,20 @@ public:
         }
         feedbackOptions_ = bits;
     }
+    // The client options the session reads (retail's CClientOptions, accessor 005ed700; swkotor.ini
+    // [Game Options]): difficulty byte +4, Auto Level Up NPCs bit 0 of +8, AutoSave bit 2 of +8.
+    struct GameOptions {
+        std::int32_t difficulty = 1; // difficultyopt.2da row, 0 Easy, 1 Normal, 2 Difficult
+        bool autoLevelUp = false;
+        bool autosave = true;
+        bool operator==(const GameOptions&) const = default;
+    };
+    const GameOptions& gameOptions() const { return gameOptions_; }
+    void setGameOptions(const GameOptions& options);
+    // A pending autosave (CB_AUTOSAVE: "each time you move to a new area, if you have not had an Autosave in the
+    // last fifteen minutes"), taken once by the frame loop.
+    bool takeAutosaveRequest() { return std::exchange(autosaveRequest_, false); }
+    void noteAutosaveWritten() { autosaveLast_ = elapsed_; }
     // What the PC's Body slot gives its model (retail 00697610).
     kotor::BodyVariant wornBodyVariant();
     void setThirdPerson(bool enabled) {
@@ -1411,6 +1429,9 @@ private:
     std::vector<std::string> combatLog_;
     bool playerDead_ = false;
     int autoPauseRequest_ = 0;
+    GameOptions gameOptions_;
+    bool autosaveRequest_ = false;
+    float autosaveLast_ = -1.0f;
     bool enemySighted_ = false;      // retail client +0x324: a hostile has been in sight
     bool enemySightedPauseForTest_ = false;
     float enemySightedTimer_ = 0.0f; // retail +0x394: 10 s after the last one
