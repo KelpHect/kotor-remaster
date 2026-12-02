@@ -908,6 +908,8 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
         playerDead_ = false;
     }
     install_.addLips();
+    appearanceRows(); // cameraFollowHeight reads CameraHeightOffset from it in the const camera()
+    deathCamera_.active = false; // a loaded world gets a new scene camera
     if (audio_) {
         std::string audioError;
         audio_->loadScene(scene_, audioError);
@@ -1555,7 +1557,7 @@ void GameSession::updateAudioListener()
         // CSWCameraOnAStick::GetTargetHeadPosition 005f5180 (called at 005f5478): the followed
         // creature's position raised by +0x6c, its camera hook height (SetCameraFollow 0063f9d0); the
         // camerastyle HEIGHT is the eye's own lift (+0x120) and is not part of it.
-        target.z += cameraHookHeight(scene_, controlledEntity());
+        target.z += cameraFollowHeight(controlledEntity());
     }
     constexpr float kFollowed = 0.75f;
     const kotor::Vec3 at{eye.eye.x + (target.x - eye.eye.x) * kFollowed,
@@ -2880,6 +2882,9 @@ void GameSession::update(float dt, const InputState& rawInput)
     // The voice plays in real time, so the track it belongs to must not lose a long frame.
     const float voiceDt = dt;
     dt = std::min(dt, 0.08f);
+    // UpdateDeathSequence 005f7330 slows every world and client timer (005f2f60) while the death sequence runs.
+    const float realDt = dt;
+    dt *= deathGameSpeed();
     elapsed_ += dt;
     // Object light fades (004a3f70): 3 x frame time per frame (007a1940 = 3.0, 0078e574).
     scene_.lightFades = true;
@@ -3043,7 +3048,7 @@ void GameSession::update(float dt, const InputState& rawInput)
     tickActors(ScriptApi{*this}, dt);
     tickWorldState(ScriptApi{*this}, dt);
     tickTempDeathRecovery(ScriptApi{*this}, dt);
-    updatePartyWipe(dt);
+    updatePartyWipe(realDt);
     updateScripts(dt);
     updateEncounters(dt);
     syncPlayerToScriptWorld();
@@ -3274,6 +3279,28 @@ static float cameraHookHeight(const kotor::Scene& scene, std::size_t entity)
         break;
     }
     return 1.634f;
+}
+
+// SetCameraFollow 0063f9d0 stores the followed creature's +0x6c as its camera hook height (vfunc +0xd8) plus
+// 0060f010 -> 00697580: appearance.2da CameraHeightOffset (column name at 007a20c8) for the creature's appearance,
+// 0 when the cell is blank (0073d700). GetTargetHeadPosition 005f5180 raises the position by it.
+float GameSession::cameraFollowHeight(std::size_t entity) const
+{
+    float offset = 0.0f;
+    if (appearanceHeads_ && entity < scene_.entities.size()) {
+        const kotor::TwoDa& table = *appearanceHeads_;
+        const int column = table.columnIndex("cameraheightoffset");
+        const std::size_t row = scene_.entities[entity].appearance;
+        if (column >= 0) {
+            const std::string text = table.cell(row, static_cast<std::size_t>(column));
+            char* end = nullptr;
+            const float value = std::strtof(text.c_str(), &end);
+            if (end != text.c_str()) {
+                offset = value;
+            }
+        }
+    }
+    return cameraHookHeight(scene_, entity) + offset;
 }
 
 namespace {
@@ -3508,6 +3535,21 @@ SceneCamera GameSession::camera() const
     if (sim_->miniGame && !dialogueView_.active) {
         return sim_->miniGame->camera();
     }
+    if (deathCamera_.active) {
+        // CSWCameraDeath (tickDeathCamera): the eye and the yaw-about-Z, pitch-about-X orientation; the camera
+        // looks along its -Z with +Y up.
+        constexpr float kRadians = kPi / 180.0f;
+        const float sy = std::sin(deathCamera_.yaw * kRadians);
+        const float cy = std::cos(deathCamera_.yaw * kRadians);
+        const float sp = std::sin(deathCamera_.pitch * kRadians);
+        const float cp = std::cos(deathCamera_.pitch * kRadians);
+        SceneCamera camera;
+        camera.eye = deathCamera_.eye;
+        camera.forward = {-sp * sy, sp * cy, -cp};
+        camera.up = {-cp * sy, cp * cy, sp};
+        camera.fovYDegrees = deathCamera_.fov;
+        return camera;
+    }
     if (dialogueView_.active && dialogueCameraModel_ && !dialogueCameraClip_.empty()) {
         const float time = std::min(dialogueCameraTime_, dialogueCameraDuration_);
         const std::optional<kotor::Mdl::Pose> pose = dialogueCameraModel_->nodePose(
@@ -3598,7 +3640,7 @@ SceneCamera GameSession::camera() const
         // modules: the eye is 3.2000 behind the entry point and 2.1297 above it (pmbal's camerahook
         // 1.68 + height 0.45), the view 7 degrees below level (pitch 83), fovy 55.
         const kotor::Scene::CameraStyle& style = scene_.cameraStyle;
-        const float hookHeight = cameraHookHeight(scene_, controlledEntity());
+        const float hookHeight = cameraFollowHeight(controlledEntity());
         const float belowLevel = (90.0f - style.pitch) * kPi / 180.0f;
         // Inferred: free look tilts the view about the eye, within the style's fl_ limits.
         const float elevation = std::clamp(pitch_, -style.lookDown * kPi / 180.0f,
@@ -3606,7 +3648,7 @@ SceneCamera GameSession::camera() const
         // GetTargetHeadPosition 005f5180: the followed object's position raised by +0x6c, which SetCameraFollow
         // 0063f9d0 sets to the creature's camera hook height (vfunc +0xd8) plus its appearance.2da CameraHeightOffset
         // (00697580, column 0x7a20c8). The eye sits camerastyle HEIGHT (+0x120, read at 006381c3) above that point
-        // (006398f0 adds it to the head's z). CameraHeightOffset is not read here yet.
+        // (006398f0 adds it to the head's z).
         const kotor::Vec3 head{focus.x, focus.y, focus.z + hookHeight};
         const kotor::Vec3 target{focus.x, focus.y, head.z + style.height};
         const kotor::Vec3 back{std::cos(yaw_), std::sin(yaw_), 0.0f};

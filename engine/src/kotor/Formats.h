@@ -2202,8 +2202,10 @@ struct SceneHitFaces {
 SceneHitFaces gatherSceneHitFaces(const Scene& scene, Vec3 boxMin, Vec3 boxMax);
 // Whether sceneHitCheck tests this mesh (Scene::ObjectHitCheck 0044fe00 skips by visibility and classification).
 bool sceneHitTested(const EntityMesh& mesh);
+// `normal`, when given, gets the nearest crossed face's unit normal (the side the segment came from), which retail
+// copies to CHitInfo +0x40 (00441496).
 int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEntity, Vec3& hit,
-                  const SceneHitFaces* area = nullptr);
+                  const SceneHitFaces* area = nullptr, Vec3* normal = nullptr);
 
 // `savedGit`: the GIT of a retail save's module, used in place of the area's own GIT (retail 0050dd80 reads
 // the saved GIT when a game is loaded; a save writes every object whole, with no UseTemplates).
