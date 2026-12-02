@@ -38,6 +38,7 @@ goto 170,204 timeout=300
 idle 20
 fight range=30 timeout=150 heal=50
 expect dead kor33b_murderer
+goto 201.5,186 timeout=100
 use BodyBag timeout=60
 loot
 expect item k33_itm_sithmdln > 0
