@@ -7,7 +7,9 @@
 #include "core/Log.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
+#include <optional>
 
 namespace ke {
 
@@ -155,6 +157,106 @@ void dispelEffects(ScriptApi api, std::uint32_t target, bool best)
 }
 
 void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std::uint32_t target,
+                 float duration, std::uint32_t creator, std::int32_t spellId);
+
+bool holdsImmunityKind(ScriptApi api, std::uint32_t object, std::int32_t immunity)
+{
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != 15) {
+            continue;
+        }
+        const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+        if (data != nullptr && !data->args.empty() && data->args.front().asInt() == immunity) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const kotor::TwoDa* forceShieldsTable(ScriptApi api)
+{
+    static std::optional<kotor::TwoDa> table;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        try {
+            auto data = api.install().find("forceshields", 2017);
+            if (data.has_value()) {
+                table = kotor::TwoDa::parse(std::move(*data), "forceshields");
+            }
+        } catch (const kotor::FormatError&) {
+            table.reset();
+        }
+    }
+    return table.has_value() ? &*table : nullptr;
+}
+
+std::int32_t tableInt(const kotor::TwoDa& table, std::size_t row, const char* column)
+{
+    const int index = table.columnIndex(column);
+    if (index < 0) {
+        return 0;
+    }
+    const std::string text = table.cell(row, static_cast<std::size_t>(index));
+    return text.empty() || text == "****" ? 0 : std::atoi(text.c_str());
+}
+
+// Retail OnApplyForceShield (004df540): row nShield of forceshields.2da yields a visual effect (the
+// Appearance_NN column that matches the wearer's appearance picks VisualEffect_NN, else VisualEffectDef)
+// and a damage-resistance style effect (type 2) with slots DamageFlags, Resistance, Amount, VulnerFlags.
+// It is held as the EffectDamageResistance record (flags, per-hit resistance, pool).
+void applyForceShield(ScriptApi api, std::int32_t durationType, const EffectData& data, std::uint32_t target,
+                      float duration, std::uint32_t creator, std::int32_t spellId)
+{
+    const kotor::TwoDa* table = forceShieldsTable(api);
+    const std::int32_t row = argInt(data, 0);
+    if (table == nullptr || row < 0 || static_cast<std::size_t>(row) >= table->rowCount()) {
+        return;
+    }
+    const std::size_t index = static_cast<std::size_t>(row);
+    EffectData resist;
+    resist.type = 1;
+    resist.subType = 16;
+    resist.args.push_back(script::Value::makeInt(tableInt(*table, index, "damageflags")));
+    resist.args.push_back(script::Value::makeInt(tableInt(*table, index, "resistance")));
+    resist.args.push_back(script::Value::makeInt(tableInt(*table, index, "amount")));
+    resist.args.push_back(script::Value::makeInt(tableInt(*table, index, "vulnerflags")));
+    const std::int64_t resistId = api.sim().engine.add(std::move(resist));
+    applyEffect(api, durationType, resistId, target, duration, creator, spellId);
+    // The bubble: the creature's appearance selects the visual.
+    if (api.isCreature(target)) {
+        std::int32_t appearance = -1;
+        if (target == api.pc()) {
+            appearance = static_cast<std::int32_t>(api.session.playerAppearance());
+        } else if (const std::size_t entity = api.entityFor(target); entity != static_cast<std::size_t>(-1)) {
+            appearance = static_cast<std::int32_t>(api.scene().entities[entity].appearance);
+        }
+        std::int32_t vfx = tableInt(*table, index, "visualeffectdef");
+        for (const char* suffix : {"01", "02", "03", "04"}) {
+            const int column = table->columnIndex(std::string("appearance_") + suffix);
+            if (column >= 0) {
+                const std::string text = table->cell(index, static_cast<std::size_t>(column));
+                if (!text.empty() && text != "****" && std::atoi(text.c_str()) == appearance) {
+                    vfx = tableInt(*table, index, (std::string("visualeffect_") + suffix).c_str());
+                    break;
+                }
+            }
+        }
+        if (vfx > 0) {
+            EffectDirector::Spawn request;
+            request.vfx = vfx;
+            request.target = api.session.bodyOfObject(target);
+            request.targetObject = target;
+            request.temporary = durationType == 1;
+            request.seconds = duration;
+            request.permanent = durationType == 2;
+            request.ownerEffect = (durationType == 1 || durationType == 2) ? resistId : 0;
+            api.session.effects().spawn(request);
+        }
+    }
+}
+
+void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std::uint32_t target,
                  float duration, std::uint32_t creator, std::int32_t spellId)
 {
     const EffectData* found = api.sim().engine.get<EffectData>(id);
@@ -242,6 +344,16 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
             changeForcePoints(api, target, -argInt(data, 0));
         }
         return;
+    case effect::kForceShield: // retail 00532690 builds it, OnApplyForceShield 004df540 reads forceshields.2da
+        if (creature) {
+            applyForceShield(api, durationType, data, target, duration, creator, spellId);
+        }
+        return;
+    case 49: // OnApplyMovementSpeedDecrease 004da990 stops at once on an IMMUNITY_TYPE_MOVEMENT_SPEED_DECREASE (24)
+        if (holdsImmunityKind(api, target, 24)) {
+            return;
+        }
+        break;
     case 59: // EffectDispelMagicAll
         dispelEffects(api, target, false);
         return;
@@ -425,10 +537,34 @@ Cells setSubType(ActionCall& call)
     return ActionCall::retEngine(call.api().sim().engine.add(std::move(copy)));
 }
 
-// Versus*: the condition is kept out of the resolver (stated gap); the effect stands.
+// VersusTrapEffect: the condition is kept out of the resolver (stated gap); the effect stands.
 Cells passEffect(ActionCall& call)
 {
     return ActionCall::retEngine(call.engineArg(0));
+}
+
+// VersusAlignmentEffect(eEffect, nLawChaos, nGoodEvil) and VersusRacialTypeEffect(eEffect, nRacialType):
+// 005ad0e0 compares the effect's slots [4] and [2] with the attacker's alignment group and race.
+Cells versusAlignment(ActionCall& call)
+{
+    const EffectData* data = call.api().sim().engine.get<EffectData>(call.engineArg(0));
+    if (data == nullptr) {
+        return ActionCall::retEngine(call.engineArg(0));
+    }
+    EffectData copy = *data;
+    copy.versusAlignment = static_cast<std::int32_t>(call.intArg(2));
+    return ActionCall::retEngine(call.api().sim().engine.add(std::move(copy)));
+}
+
+Cells versusRacial(ActionCall& call)
+{
+    const EffectData* data = call.api().sim().engine.get<EffectData>(call.engineArg(0));
+    if (data == nullptr) {
+        return ActionCall::retEngine(call.engineArg(0));
+    }
+    EffectData copy = *data;
+    copy.versusRace = static_cast<std::int32_t>(call.intArg(1));
+    return ActionCall::retEngine(call.api().sim().engine.add(std::move(copy)));
 }
 
 // ACT_199 EffectLinkEffects(eChild, eParent)
@@ -549,6 +685,97 @@ bool hasEffectOfType(ScriptApi api, std::uint32_t object, std::int32_t type)
     return false;
 }
 
+// 004da910 / 004da990, clamp 004ec3b0 (stored rate in [0.125, 1.5]).
+float movementSpeedFactor(ScriptApi api, std::uint32_t object)
+{
+    float rate = 1.0f;
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != 48 && held.type != 49) {
+            continue;
+        }
+        const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+        if (data == nullptr || data->args.empty()) {
+            continue;
+        }
+        std::int32_t percent = static_cast<std::int32_t>(data->args[0].asInt());
+        float factor;
+        if (held.type == 48) {
+            if (percent < 100) {
+                percent += 100;
+            }
+            factor = static_cast<float>(percent) * 0.01f;
+        } else {
+            factor = 1.0f - static_cast<float>(percent) * 0.01f;
+        }
+        rate = std::clamp(rate * factor, 0.125f, 1.5f);
+    }
+    return rate;
+}
+
+std::int32_t abilityEffectDelta(ScriptApi api, std::uint32_t object, std::int32_t ability)
+{
+    std::int32_t gain = 0;
+    std::int32_t loss = 0;
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != 38 && held.type != 39) {
+            continue;
+        }
+        const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+        if (data != nullptr && data->args.size() > 1 && data->args[0].asInt() == ability) {
+            (held.type == 38 ? gain : loss) += static_cast<std::int32_t>(data->args[1].asInt());
+        }
+    }
+    return std::min(gain, 20) - std::min(loss, 30);
+}
+
+// 005ad0e0: the effects of AC increase (type 46) and decrease (47). Slots are modifier type, value; an effect
+// counts when its race filter is ALL or the attacker's race and its alignment filter is ALL or the attacker's
+// group. Dodge and natural bonuses add; armor, shield and deflection each keep the largest increase and
+// the largest decrease.
+AcEffectBonus acEffectBonus(ScriptApi api, std::uint32_t object, std::int32_t attackerRace,
+                            std::int32_t attackerAlignment)
+{
+    AcEffectBonus out;
+    std::int32_t maxInc[5] = {0, 0, 0, 0, 0};
+    std::int32_t maxDec[5] = {0, 0, 0, 0, 0};
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != 46 && held.type != 47) {
+            continue;
+        }
+        const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+        if (data == nullptr || data->args.empty()) {
+            continue;
+        }
+        if ((data->versusRace != 7 && data->versusRace != attackerRace)
+            || (data->versusAlignment != 0 && data->versusAlignment != attackerAlignment)) {
+            continue;
+        }
+        const std::int32_t value = static_cast<std::int32_t>(data->args[0].asInt());
+        const std::int32_t kind = data->args.size() > 1 ? static_cast<std::int32_t>(data->args[1].asInt()) : 0;
+        const bool increase = held.type == 46;
+        switch (kind) {
+        case 0:
+            out.dodge += increase ? value : -value;
+            break;
+        case 1:
+            out.natural += increase ? value : -value;
+            break;
+        case 2:
+        case 3:
+        case 4:
+            (increase ? maxInc : maxDec)[kind] = std::max((increase ? maxInc : maxDec)[kind], value);
+            break;
+        default:
+            out.dodge += increase ? value : -value;
+            break;
+        }
+    }
+    out.armor = maxInc[2] - maxDec[2];
+    out.shield = maxInc[3] - maxDec[3];
+    out.deflection = maxInc[4] - maxDec[4];
+    return out;
+}
+
 void tickScriptEffects(ScriptApi api, float dt)
 {
     std::vector<std::uint32_t> objects;
@@ -605,8 +832,8 @@ void registerEffectActions(HandlerTable& table)
     table.add(220, applyEffectToObject);
     table.add(304, getHasSpellEffect);
     table.add(305, getEffectSpellId);
-    table.add(355, passEffect);
-    table.add(356, passEffect);
+    table.add(355, versusAlignment);
+    table.add(356, versusRacial);
     table.add(357, passEffect);
     table.add(552, setEffectIcon);
     table.add(710, clearAllEffects);

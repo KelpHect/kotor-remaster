@@ -80,6 +80,10 @@ struct EffectData {
     std::vector<std::int64_t> links; // EffectLinkEffects: applied and removed together.
     std::int32_t subType = 8;        // SUBTYPE_MAGICAL by default; retail effect ctor.
     std::int32_t icon = 0;           // SetEffectIcon
+    // VersusRacialTypeEffect / VersusAlignmentEffect (retail slots [2] and [4] read by 005ad0e0):
+    // RACIAL_TYPE_ALL (7) and ALIGNMENT_ALL (0) mean no filter.
+    std::int32_t versusRace = 7;
+    std::int32_t versusAlignment = 0;
 };
 
 // A constructed event. `hook` is the logical hook name raiseHook resolves.
@@ -628,6 +632,26 @@ void changeForcePoints(ScriptApi api, std::uint32_t object, std::int32_t delta);
 std::int32_t effectTotal(ScriptApi api, std::uint32_t object, std::int32_t type,
                          std::size_t arg = 0);
 bool hasEffectOfType(ScriptApi api, std::uint32_t object, std::int32_t type);
+// Retail 004da910 / 004da990 (OnApplyMovementSpeedIncrease / Decrease) multiply the creature's movement rate
+// (+0xa08) by pct/100 (an increase below 100 counts as pct+100) or by 1 - pct/100, each step clamped to
+// [0.125, 1.5] by 004ec3b0. The product over the held speed effects, in apply order.
+float movementSpeedFactor(ScriptApi api, std::uint32_t object);
+// 004f3fe0 case 4: EffectAbilityIncrease sums cap at 20, EffectAbilityDecrease sums cap at 30.
+std::int32_t abilityEffectDelta(ScriptApi api, std::uint32_t object, std::int32_t ability);
+// Race (RACIAL_TYPE_*) and base ability score of a creature (ScriptObjects.cpp).
+std::int32_t creatureRace(ScriptApi api, std::uint32_t object);
+std::int32_t creatureBaseAbility(ScriptApi api, std::uint32_t object, std::int32_t ability);
+// 005ad0e0: the effect part of armor class, by modifier type. attackerAlignment is 1 neutral, 2 light, 3 dark.
+struct AcEffectBonus {
+    std::int32_t dodge = 0;
+    std::int32_t natural = 0;
+    std::int32_t armor = 0;
+    std::int32_t shield = 0;
+    std::int32_t deflection = 0;
+    std::int32_t total() const { return dodge + natural + armor + shield + deflection; }
+};
+AcEffectBonus acEffectBonus(ScriptApi api, std::uint32_t object, std::int32_t attackerRace,
+                            std::int32_t attackerAlignment);
 // ApplyEffectToObject's core (ScriptEffects.cpp): durationType 1 temporary, 2 permanent.
 void applyEffectRecord(ScriptApi api, std::int32_t durationType, std::int64_t id,
                        std::uint32_t target, float duration, std::uint32_t creator,

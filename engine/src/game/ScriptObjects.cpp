@@ -400,7 +400,8 @@ Cells getSkillRank(ActionCall& call)
     }
     std::int32_t total = rank;
     if (info.ability >= 0) {
-        total += abilityModifier(sheet->abilities[static_cast<std::size_t>(info.ability)]);
+        total += abilityModifier(sheet->abilities[static_cast<std::size_t>(info.ability)]
+                                 + abilityEffectDelta(api, target, info.ability));
     }
     const Rules& rules = api.session.rules();
     if (rules.loaded()) {
@@ -546,8 +547,8 @@ Cells getLevelByClass(ActionCall& call)
     return ActionCall::retInt(0);
 }
 
-// GetAbilityScore(creature, ability): the base score; item and effect bonuses are
-// not added (evidence gap).
+// GetAbilityScore(creature, ability): the base score plus the held ability effects (004f3fe0 case 4,
+// increases capped at 20, decreases at 30); item bonuses are not added (fx-items).
 Cells getAbilityScore(ActionCall& call)
 {
     const std::optional<Sheet> sheet = sheetOf(call.api(), call.objectArg(0));
@@ -555,7 +556,9 @@ Cells getAbilityScore(ActionCall& call)
     if (!sheet.has_value() || ability < 0 || ability > 5) {
         return ActionCall::retInt(0);
     }
-    return ActionCall::retInt(sheet->abilities[static_cast<std::size_t>(ability)]);
+    return ActionCall::retInt(std::max<std::int32_t>(
+        0, sheet->abilities[static_cast<std::size_t>(ability)]
+               + abilityEffectDelta(call.api(), call.objectArg(0), static_cast<std::int32_t>(ability))));
 }
 
 Cells getAbilityModifier(ActionCall& call)
@@ -565,7 +568,9 @@ Cells getAbilityModifier(ActionCall& call)
     if (!sheet.has_value() || ability < 0 || ability > 5) {
         return ActionCall::retInt(0);
     }
-    return ActionCall::retInt(abilityModifier(sheet->abilities[static_cast<std::size_t>(ability)]));
+    return ActionCall::retInt(abilityModifier(
+        sheet->abilities[static_cast<std::size_t>(ability)]
+        + abilityEffectDelta(call.api(), call.objectArg(1), static_cast<std::int32_t>(ability))));
 }
 
 // retail 00539610: 0 for an invalid object; creatures report their own hit points;
@@ -1877,6 +1882,21 @@ std::int32_t creatureTotalLevel(ScriptApi api, std::uint32_t object)
 {
     const std::optional<Sheet> sheet = sheetOf(api, object);
     return sheet.has_value() ? totalLevels(*sheet) : 0;
+}
+
+std::int32_t creatureRace(ScriptApi api, std::uint32_t object)
+{
+    const std::optional<Sheet> sheet = sheetOf(api, object);
+    return sheet.has_value() ? sheet->race : 0;
+}
+
+std::int32_t creatureBaseAbility(ScriptApi api, std::uint32_t object, std::int32_t ability)
+{
+    const std::optional<Sheet> sheet = sheetOf(api, object);
+    if (!sheet.has_value() || ability < 0 || ability > 5) {
+        return 10;
+    }
+    return sheet->abilities[static_cast<std::size_t>(ability)];
 }
 
 void registerObjectActions(HandlerTable& table)
