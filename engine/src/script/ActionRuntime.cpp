@@ -329,7 +329,38 @@ std::uint32_t ActionRuntime::contextObject(const std::string& name) const
     return it == context_.end() ? kObjectInvalid : it->second;
 }
 
+bool aiTraceEnabled()
+{
+    static const bool on = [] { char* v = nullptr; std::size_t n = 0; const bool r = _dupenv_s(&v, &n, "KOTOR_AITRACE") == 0 && v != nullptr; std::free(v); return r; }();
+    return on;
+}
+
+namespace {
+std::string aiTraceCell(const Value& v)
+{
+    switch (v.type) {
+    case ValueType::Object: return "o" + std::to_string(v.integer);
+    case ValueType::Float: return std::to_string(v.real);
+    case ValueType::String: return "'" + v.text.str() + "'";
+    default: return std::to_string(v.asInt());
+    }
+}
+} // namespace
+
 std::vector<Value> ActionRuntime::call(std::uint16_t actionId, const Args& args, Vm& vm)
+{
+    auto result = callInner(actionId, args, vm);
+    if (aiTraceEnabled() && vm.scriptName() == "k_ai_master") {
+        std::string line = "AICALL self=o" + std::to_string(contextObject("self")) + " " + actionSpec(actionId).name + "(";
+        for (const auto& a : args) { for (const Value& v : a) { line += aiTraceCell(v); } line += ","; }
+        line += ") ->";
+        for (const Value& r : result) { line += " " + aiTraceCell(r); }
+        std::fprintf(stdout, "%s\n", line.c_str());
+    }
+    return result;
+}
+
+std::vector<Value> ActionRuntime::callInner(std::uint16_t actionId, const Args& args, Vm& vm)
 {
     const ActionSpec& spec = actionSpec(actionId);
     const std::string name = spec.name;

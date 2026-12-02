@@ -1280,6 +1280,8 @@ private:
     float yaw_ = 0.0f;
     float pitch_ = 0.0f;
     std::size_t playerEntity_ = static_cast<std::size_t>(-1);
+    // IFO Mod_PlayerList event scripts, re-applied to every body spawnPlayerAvatar builds.
+    std::map<std::string, std::string> playerScripts_;
     std::uint32_t playerAppearance_ = 92;
     std::string playerName_ = "Player";
     std::vector<std::string> spokenReplies_;
