@@ -97,6 +97,7 @@ public:
     static std::uint64_t coverageKey(const std::string& script, std::uint32_t offset);
     // Names the running script so captured closures can be persisted.
     void setScriptName(std::string name) { scriptName_ = std::move(name); }
+    const std::string& scriptName() const { return scriptName_; }
     // Live sessions resolve the two reserved object constants when CONST runs:
     // 0 is OBJECT_SELF and 1 is OBJECT_INVALID (shipped scripts encode them this
     // way). The pinned corpus oracle leaves this off and keeps the raw cells.

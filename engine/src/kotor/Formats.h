@@ -1074,6 +1074,7 @@ struct ItemTemplate {
     std::int32_t charges = 0;
     std::int32_t addCost = 0;
     std::int32_t modelVariation = 0;
+    std::uint32_t upgrades = 0; // UTI Upgrades: bit N = upgrade.2da row N installed (retail 0055fcd0, item +0x294)
     // UTI PropertiesList, in file order (ScriptItems.cpp reads these for item use).
     struct Property {
         std::int32_t name = 0;
@@ -1095,6 +1096,10 @@ struct CreatureItem {
     std::string resref;
     bool droppable = true;
     std::int32_t slot = -1; // INVENTORY_SLOT_* for worn items, -1 for carried
+    // A worn item taken from a saved creature (AVAILNPC<n>): its own Upgrades and PropertiesList, not the template's.
+    bool fromSave = false;
+    std::uint32_t upgrades = 0;
+    std::vector<ItemTemplate::Property> properties;
 };
 
 struct StoreTemplate {
@@ -1228,6 +1233,7 @@ struct CreatureStats {
     std::vector<std::int32_t> powers;                              // ClassList[].KnownList0
     std::int32_t forcePoints = 0;                                  // CurrentForce
     std::int32_t maxForcePoints = 0;                               // ForcePoints
+    bool fromSavedCreature = false; // the fields above were replaced by a saved AVAILNPC<n> creature
     // Filled by Rules::deriveCreatureCombat from the fields above and the items.
     bool combatDerived = false;
     std::int32_t baseAttack = 0;
@@ -2194,6 +2200,8 @@ struct SceneHitFaces {
     std::vector<std::array<Vec3, 3>> faces;
 };
 SceneHitFaces gatherSceneHitFaces(const Scene& scene, Vec3 boxMin, Vec3 boxMax);
+// Whether sceneHitCheck tests this mesh (Scene::ObjectHitCheck 0044fe00 skips by visibility and classification).
+bool sceneHitTested(const EntityMesh& mesh);
 int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEntity, Vec3& hit,
                   const SceneHitFaces* area = nullptr);
 

@@ -1,0 +1,17 @@
+# Taris 4: the Outcast gate in the Undercity (tar_m04aa) to Mission Vao joining the party. Start state: the retail save
+# K1_TarisSaves_1of2/000092 (tar_m04aa, before the Hendar scene). The walk goes in on the gate's side; the
+# scene (tar04_outwom043: the party is walked out through the opened gate by k_ptar_opengate) is answered with the
+# first answer ("open the gate, I will kill the rakghouls"), the rakghoul HendarsFate turns hostile when the last
+# party member crosses tar04 ta04_closegate (k_ptar_closegate, event 3000) and the walk kills it (its death sets
+# Tar_Hendar to 98, k_ptar_hdfate_ud). When it is gone the trigger tar04_miscrt (k_ptar_miscrt_en) spawns Mission, whose
+# conversation ends with the party selection.
+autodialogue first
+goto 256,211 timeout=100
+fight timeout=200
+idle 40
+goto 262,218 timeout=100
+goto 259,196 timeout=100
+idle 15
+expect global TAR_HENDAR = 98
+partyselect
+expect party Mission

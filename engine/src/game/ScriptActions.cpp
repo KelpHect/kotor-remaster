@@ -250,11 +250,10 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
     }
     case ActorActionKind::PauseConversation:
         pop();
-        api.setDialoguePaused(true);
         return true;
     case ActorActionKind::ResumeConversation:
         pop();
-        api.setDialoguePaused(false);
+        api.setObjectPaused(self, false);
         return true;
     case ActorActionKind::PlayAnimation: {
         const std::size_t index = api.entityFor(self);
@@ -809,6 +808,18 @@ Cells plainAction(ActionCall& call)
     return ActionCall::none();
 }
 
+// ActionPauseConversation 0052d330: not queued. While the owner is alive and in a conversation the command sets the
+// pause flag at once (obj+0x50 = 1, creature +0xa00 |= 4), with no timer and no test of the owner's queue.
+// ActionResumeConversation 0052d520 queues action 0x20 on the owner; its handler 0057b320 clears both flags, so the
+// resume takes effect after the actions queued before it. No queue-empty release was found in retail.
+Cells actionPauseConversation(ActionCall& call)
+{
+    if (call.api().session.dialogue().active && call.api().isAlive(call.self())) {
+        call.api().setObjectPaused(call.self(), true);
+    }
+    return ActionCall::none();
+}
+
 Cells actionPlayAnimation(ActionCall& call)
 {
     ActorAction action;
@@ -825,7 +836,6 @@ Cells actionPlayAnimation(ActionCall& call)
 void tickActors(ScriptApi api, float dt)
 {
     std::vector<std::uint32_t> busy;
-    bool anyPending = !api.world().timers.empty();
     for (const auto& [id, state] : api.sim().actors) {
         if (!state.queue.empty()) {
             busy.push_back(id);
@@ -833,14 +843,6 @@ void tickActors(ScriptApi api, float dt)
     }
     for (const std::uint32_t id : busy) {
         tickOneActor(api, id, dt);
-    }
-    for (const std::uint32_t id : busy) {
-        anyPending = anyPending || !api.actor(id).queue.empty();
-    }
-    // A pause nothing will ever resume would freeze the conversation, so release
-    // it once the world has nothing left in flight.
-    if (api.sim().dialoguePaused && !anyPending) {
-        api.setDialoguePaused(false);
     }
 }
 
@@ -866,7 +868,7 @@ void registerActorActions(HandlerTable& table)
     table.add(196, actionJumpToObject);
     table.add(202, actionWait);
     table.add(204, actionStartConversation);
-    table.add(205, plainAction<ActorActionKind::PauseConversation>);
+    table.add(205, actionPauseConversation);
     table.add(206, plainAction<ActorActionKind::ResumeConversation>);
     table.add(214, actionJumpToLocation);
     table.add(294, actionDoCommand);

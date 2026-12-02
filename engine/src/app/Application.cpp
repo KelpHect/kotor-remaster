@@ -2913,6 +2913,10 @@ int runPlaythrough(GameSession& game)
     int kills = 0;
     std::set<std::size_t> gaveUpOn;
     const auto fightNearby = [&] {
+        // The player takes a level the experience has earned from the sheet's Level Up (005af480: XP alone never does).
+        if (game.levelUpPending() && !game.dialogue().active) {
+            game.autoLevelUp();
+        }
         for (;;) {
             std::size_t nearest = static_cast<std::size_t>(-1);
             float nearestGap = 12.0f;
@@ -3240,6 +3244,41 @@ int runScriptTest(GameSession& game)
                        " still_hostile=", game.scene().entities[hostile].hostile ? 1 : 0));
         check(game.scene().entities[hostile].dead, "hostile_died");
         check(scriptLogHas(game, "hook ScriptDeath"), "death_hook_ran");
+        // GetFirst/NextObjectInShape never returns an object GetIsObjectValid rejects: the shipped loops
+        // end on the first invalid object, and a dead creature returned from the middle of the list
+        // ended a nested iteration early, so k_ai_master hit the VM step budget (ScriptObjects.cpp).
+        {
+            const std::uint32_t pc = game.scriptWorld().pc;
+            const std::uint32_t corpse = game.objectForEntityIndex(hostile);
+            const auto where = game.actionAsForTest(pc, 213, {{script::Value::makeObject(pc)}});
+            bool sawCorpse = false;
+            bool sawInvalid = false;
+            int visited = 0;
+            if (where.has_value() && !where->empty()) {
+                const auto shape = [&](std::uint16_t id) {
+                    return game.actionAsForTest(
+                        pc, id,
+                        {{script::Value::makeInt(4)},
+                         {script::Value::makeFloat(200.0)},
+                         {where->front()},
+                         {script::Value::makeInt(0)},
+                         {script::Value::makeInt(1)},
+                         {script::Value::makeFloat(0.0), script::Value::makeFloat(0.0), script::Value::makeFloat(0.0)}});
+                };
+                auto found = shape(128);
+                while (found.has_value() && !found->empty() && found->front().integer != script::kObjectInvalid
+                       && visited < 1000) {
+                    const std::uint32_t id = static_cast<std::uint32_t>(found->front().integer);
+                    sawCorpse = sawCorpse || id == corpse;
+                    sawInvalid = sawInvalid || !game.scriptWorld().valid(id);
+                    ++visited;
+                    found = shape(129);
+                }
+            }
+            logInfo(concat("script test: shape visited=", visited));
+            check(visited > 0 && visited < 1000, "shape_loop_ends");
+            check(!sawCorpse && !sawInvalid, "shape_skips_invalid");
+        }
     }
 
     // Dialogue conditions: the shipped DLG has 19 StartingList.Active entries.
@@ -3368,6 +3407,8 @@ int runSystemsTest(GameSession& game)
     const std::int32_t levelBefore = game.character().level;
     game.giveXp(1000);
     check(game.character().xp >= 1000, "xp_granted");
+    check(game.character().level == levelBefore && game.levelUpPending(), "level_waits_for_the_screen"); // 005af480
+    game.applyLevelUp();
     check(game.character().level > levelBefore, "level_up");
     logInfo(concat("systems test: xp=", game.character().xp, " level=",
                    game.character().level, " hp=", game.playerHp(), "/", game.playerMaxHp()));
@@ -4896,6 +4937,7 @@ int runChargenTest(GameSession& game)
 
     const std::int32_t oldLevel = game.character().level;
     game.giveXp(game.rules().xpForLevel(2) + 1);
+    game.applyLevelUp(); // the level-up screen takes the level (005af480 only raises the XP)
     check(game.character().level == oldLevel + 1, "level_up");
     check(game.character().skillPoints > 0, "level_skill_points");
     check(game.character().featPoints > 0, "level_feat_points");
@@ -4905,6 +4947,7 @@ int runChargenTest(GameSession& game)
     check(game.spendSkillPoint("Awareness"), "spend_skill");
     check(game.character().skills.at("Awareness") == rankBefore + 1, "skill_spent");
     game.giveXp(game.rules().xpForLevel(4) + 1);
+    game.applyLevelUp();
     check(game.character().level >= 4, "level_four");
     check(game.character().attributePoints > 0, "attribute_points");
     const std::int32_t strBefore = game.character().str;
@@ -11042,6 +11085,27 @@ int runApplication(const Options& options)
         state.backend->setScene(nullptr);
         chargenStage = true;
     };
+    // The player's options (autopause, feedback bits such as subtitles) feed the simulation, so they are read for every
+    // backend, not only when the GUI is up: a null run and a windowed run of the same walk must play the same game.
+    if (game) {
+        std::filesystem::path userDir;
+        if (char* pref = SDL_GetPrefPath("kotor-remaster", "engine")) {
+            userDir = pref;
+            SDL_free(pref);
+        }
+        settingsPath = options.settingsFile.empty() ? userDir / "settings.ini"
+                                                    : std::filesystem::path(options.settingsFile);
+        userSettings = std::make_unique<UserSettings>();
+        if (!userSettings->load(settingsPath)) {
+            // First run: start from the volumes the install's swkotor.ini carries.
+            const AudioSystem::UserVolumes& ini = game->audio().userVolumes();
+            userSettings->set("sound.music", ini.music * 100.0f);
+            userSettings->set("sound.voice", ini.voice * 100.0f);
+            userSettings->set("sound.effects", ini.effects * 100.0f);
+            userSettings->set("sound.movie", ini.movie * 100.0f);
+            userSettings->dirty = false;
+        }
+    }
     if (game && state.imguiReady) {
         portraitImages = std::make_unique<PortraitImages>(game->install());
         visuals.backend = state.backend.get();
@@ -11059,20 +11123,8 @@ int runApplication(const Options& options)
                     userDir = pref;
                     SDL_free(pref);
                 }
-                settingsPath = options.settingsFile.empty() ? userDir / "settings.ini"
-                                                            : std::filesystem::path(options.settingsFile);
                 const std::filesystem::path savesRoot = options.savesDir.empty()
                     ? userDir / "saves" : std::filesystem::path(options.savesDir);
-                userSettings = std::make_unique<UserSettings>();
-                if (!userSettings->load(settingsPath)) {
-                    // First run: start from the volumes the install's swkotor.ini carries.
-                    const AudioSystem::UserVolumes& ini = game->audio().userVolumes();
-                    userSettings->set("sound.music", ini.music * 100.0f);
-                    userSettings->set("sound.voice", ini.voice * 100.0f);
-                    userSettings->set("sound.effects", ini.effects * 100.0f);
-                    userSettings->set("sound.movie", ini.movie * 100.0f);
-                    userSettings->dirty = false;
-                }
                 frontEnd = std::make_unique<FrontEnd>(*state.guiSystem, *game, *state.guiPainter,
                                                       *userSettings, savesRoot);
                 frontEnd->applyAudio();
@@ -11303,6 +11355,9 @@ int runApplication(const Options& options)
     InputScript inputScript;
     std::vector<std::string> inputScriptShots;
     std::uint64_t inputScriptStart = 0;
+    // With --fixed-dt the script's clock is the logical one (frames x dt), not the wall clock: a windowed GPU run paced
+    // by vsync and a null run spinning free must see each `wait` cover the same simulated frames.
+    double inputScriptLogicalMs = 0.0;
     // Walk steps (app/WalkTools.h): the script plays the game and the run reports each step.
     WalkDriver walkDriver(options.walkGodmode, options.fixedDt);
     bool walkActive = false;
@@ -11426,7 +11481,9 @@ int runApplication(const Options& options)
             const InputScript::WalkHook walkHook = [&](const std::string& line, bool first) -> int {
                 return game ? walkDriver.step(*game, line, first) : -1;
             };
-            inputScriptShots = inputScript.advance(SDL_GetTicks() - inputScriptStart, state.window, walkCondition, walkHook);
+            inputScriptShots = inputScript.advance(options.fixedDt > 0.0 ? static_cast<std::uint64_t>(inputScriptLogicalMs + 0.5)
+                                                                     : SDL_GetTicks() - inputScriptStart,
+                                                 state.window, walkCondition, walkHook);
             if (const InputScript::WaitResult waited = inputScript.takeWaitResult(); waited.fresh) {
                 logInfo(concat("input script: waitfor ", waited.condition, waited.timedOut ? " TIMED OUT after " : " met after ",
                                waited.waitedMs, " ms"));
@@ -11637,13 +11694,15 @@ int runApplication(const Options& options)
                 // Autopause (004e0ac0 reason 9 with option bit 0x4000, the Party Killed box; 005fa5a0
                 // reason 1 with bit 0x1000, Enemy Sighted).
                 if (const int reason = game->takeAutoPauseRequest(); reason != 0) {
-                    const bool wanted = (reason == 9 && userSettings->get("autopause.partykilled") != 0.0f)
+                    // ENGINE CHOICE: a walk (--input-script with walk steps) plays as a player who presses on through
+                    // every autopause, so no backend stops on one.
+                    const bool wanted = !walkActive && ((reason == 9 && userSettings->get("autopause.partykilled") != 0.0f)
                         || (reason == 1 && userSettings->get("autopause.enemysighted") != 0.0f
                             // ENGINE CHOICE: scripted runs (gate, soak, fixed frames) would stop at every
                             // enemy; they pause for it only when a check asks for it.
                             // A state-trace load compares against a retail recording made with the option on (retail
                             // paused itself at the first enemy sighted), so it keeps the pause.
-                            && (!offlineRun || game->enemySightedPauseForTest() || !options.stateTraceLoad.empty()));
+                            && (!offlineRun || game->enemySightedPauseForTest() || !options.stateTraceLoad.empty())));
                     if (wanted && !userPause) {
                         userPause = true;
                         pauseReason = reason;
@@ -11655,7 +11714,9 @@ int runApplication(const Options& options)
             }
             // Retail's clock here is the frame's own (DAT_0078e574), running through a pause.
             const std::uint64_t feedbackNow = SDL_GetTicks();
-            game->stepFeedback(static_cast<float>(feedbackNow - feedbackTicks) * 0.001f, !worldKeys());
+            game->stepFeedback(options.fixedDt > 0.0 ? static_cast<float>(options.fixedDt)
+                                                     : static_cast<float>(feedbackNow - feedbackTicks) * 0.001f,
+                               !worldKeys());
             feedbackTicks = feedbackNow;
         }
 
@@ -11668,6 +11729,9 @@ int runApplication(const Options& options)
             ? options.fixedDt * 1000.0
             : static_cast<double>(now - previousTicks) / 1'000'000.0;
         previousTicks = now;
+        if (inputScriptStart != 0) {
+            inputScriptLogicalMs += deltaMs;
+        }
         if (game && !audioOutput) {
             // No audio device (--no-audio or --headless): advance the mixer on the
             // frame clock so voices retire and the bus meters keep moving.
@@ -11741,7 +11805,9 @@ int runApplication(const Options& options)
                 if (pauseMenuOpen && !(state.guiSystem && state.guiSystem->active())) {
                     pauseMenuOpen = false;
                 }
-                const bool uiPause = pauseMenuOpen || (gameScreens && gameScreens->open());
+                // A walk asks the game's state, so a run with no screens to draw pauses on the same frames.
+                const bool uiPause = pauseMenuOpen
+                    || (walkActive ? game->screenHoldsWorld() : gameScreens && gameScreens->open());
                 // A shipped screen over the world pauses it; a conversation keeps the world
                 // running but, like a screen, frees the mouse for the panel.
                 const bool mouseFreed = uiPause || (dialogueScreen && game->dialogue().active);
@@ -12951,7 +13017,8 @@ int runApplication(const Options& options)
             traceFrame.userPause = userPause;
             traceFrame.pauseReason = pauseReason;
             traceFrame.pauseGui = userPause && pauseGui && pauseGui->screen() != nullptr ? pauseGui.get() : nullptr;
-            traceFrame.uiPause = pauseMenuOpen || (gameScreens && gameScreens->open());
+            traceFrame.uiPause = pauseMenuOpen
+                || (walkActive && game ? game->screenHoldsWorld() : gameScreens && gameScreens->open());
             if (state.window != nullptr) {
                 SDL_GetWindowSizeInPixels(state.window, &traceFrame.windowWidth, &traceFrame.windowHeight);
             }

@@ -4182,7 +4182,8 @@ void FrontEndGate::build()
             const CharacterSheet& now = game.character();
             logInfo(concat("front_end: scoundrel class ", scoundrel, " level ", now.level, " xp ", now.xp, " sneak 2d6 feat ",
                            *grantFeat, " owned ", now.feats.contains(*grantFeat)));
-            return now.level == 3 && game.canLevelUp() && !now.feats.contains(*grantFeat);
+            // 005af480: the XP alone does not raise the level; the sheet's Level Up button takes it.
+            return now.level == 2 && game.levelUpPending() && game.canLevelUp() && !now.feats.contains(*grantFeat);
         }));
         ops_.push_back(key(SDL_SCANCODE_P, SDLK_P));
         ops_.push_back(screenIs("character"));

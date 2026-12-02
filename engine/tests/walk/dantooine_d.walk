@@ -1,0 +1,13 @@
+# Dantooine departure: from the Vandar return save (danm13, save 000170), walk to the Ebon Hawk
+# transition, open the galaxy map and travel to the next planet (the Leviathan cutscene module).
+autodialogue first
+idle 3
+goto dan13_tom12aa timeout=300 through
+module ebo_m12aa timeout=60
+idle 5
+goto GalaxyMap timeout=200
+idle 5
+use GalaxyMap timeout=60
+galaxy list timeout=30
+galaxy 4 timeout=30
+module STUNT_12 timeout=60

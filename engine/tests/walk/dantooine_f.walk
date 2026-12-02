@@ -1,0 +1,43 @@
+# Dantooine F: from the retail save "2. Dantooine/000157" (after the kinrath cave, danm14ae) back through the Mandalorian camp,
+# the canyons and the ruins road to the Enclave (danm13), the Zhar talk and the Vandar return (DAN_RUINS_GONE).
+autodialogue first
+idle 2
+goto to14ad timeout=300 through
+module danm14ad timeout=30
+idle 2
+goto to14ce timeout=300 through
+module danm14ac timeout=30
+idle 2
+goto to14bw timeout=300 through
+module danm14ab timeout=30
+idle 2
+goto to14aw timeout=300 through
+module danm14aa timeout=30
+idle 2
+goto 166.3,112.7 timeout=100
+goto 164,132 timeout=100
+goto 152,137 timeout=100
+goto 112,96 timeout=100
+use man14aa_door03 timeout=300
+module danm13 timeout=30
+idle 3
+autodialogue first
+goto 82,105 timeout=100
+goto 82,80 timeout=100
+goto 75,60 timeout=100
+goto 73,48 timeout=100
+autodialogue off
+talk dan13_zhar timeout=300
+dialogue first timeout=200
+idle 2
+expect global DAN_JEDI_PLOT = 7
+autodialogue first
+goto 100,34 timeout=300
+autodialogue off
+idle 2
+talk dan13_vandar timeout=200
+dialogue first timeout=300
+idle 3
+expect global DAN_RUINS_GONE = 1
+list kinds=door,trigger range=40
+

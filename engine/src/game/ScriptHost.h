@@ -505,6 +505,7 @@ struct ScriptApi {
     // the perception passes of 004eb6e0 and 0051b050 skip.
     bool inConversation(std::uint32_t object) const;
     void setDialoguePaused(bool paused) const;
+    void setObjectPaused(std::uint32_t object, bool paused) const;
 
     bool playAnimation(std::size_t entity, const std::string& name, bool loop) const;
     void stopAnimation(std::size_t entity) const;
@@ -748,7 +749,9 @@ struct WorldSim {
     float tempDeathClock = 0.0f;
     std::string pendingLinkedTo;
     std::vector<std::string> pendingMovies;
-    bool dialoguePaused = false;
+    bool dialoguePaused = false; // the dialog owner's pause flag (obj+0x50), derived from pausedObjects
+    std::set<std::uint32_t> pausedObjects; // objects whose pause flag is set (0052d330 writes the script's OBJECT_SELF)
+    std::uint32_t dialoguePauseOwner = 0; // the actor whose queue ran the ActionPauseConversation
     bool noStartLink = false;
     bool restoringSave = false;
 

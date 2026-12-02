@@ -141,6 +141,7 @@ const char* combatModeName(CombatMode mode);
 // on the engine's own NCS VM and mutate the same world the renderer uses.
 namespace nav {
 class NavMesh;
+struct RouteTest;
 struct Runtime;
 } // namespace nav
 namespace quest {
@@ -203,6 +204,8 @@ public:
     // A frame the world does not tick (pause, a screen over the world): retail's server loop
     // (004babb0) still runs TempDeathUpdate (004b6da0) on the real clock.
     void tickWhilePaused(float realDt);
+    // A screen over the world is asked for by the game's own state (GameScreens::wanted), whether or not one is drawn.
+    bool screenHoldsWorld() const;
     void runPendingModule();
     SceneCamera camera() const;
     SceneCamera cinematicCamera(std::int32_t cameraId) const;
@@ -391,10 +394,19 @@ public:
     // One action with `self` as the caller, as a family gate needs it (ScriptWorldState.cpp).
     std::optional<std::vector<script::Value>> actionAsForTest(
         std::uint32_t self, std::uint16_t id, const std::vector<std::vector<script::Value>>& args);
-    // Level-up points waiting to be spent. Levels themselves arrive with the XP.
+    // Retail 005af480: experience only raises the XP total; a level is added at once (005aabf0) only for a creature
+    // whose level-stat list already holds the entry, which the player's does not. The player takes the level on the
+    // level-up screen (006e88a0 -> 00678280), so XP past the next threshold is a level waiting (005a6810).
+    bool levelUpPending() const;
+    std::int32_t heldPlayerLevels() const;
+    // Take every level the XP has earned: points, hit dice (005b27e0), maximum and current hit points (005aabf0).
+    bool applyLevelUp();
+    // The sheet's "Auto Level Up" (BTN_AUTO): the level, then the recommended picks and the class-granted feats.
+    bool autoLevelUp();
+    // Level-up points waiting to be spent, or a level the XP has earned and the player has not yet taken.
     bool canLevelUp() const {
-        return character_.attributePoints > 0 || character_.skillPoints > 0 || character_.featPoints > 0
-            || character_.powerPoints > 0;
+        return levelUpPending() || character_.attributePoints > 0 || character_.skillPoints > 0
+            || character_.featPoints > 0 || character_.powerPoints > 0;
     }
     void addPlayerClass(std::int32_t classId);
     AudioSystem* audioOrNull() { return audio_.get(); }
@@ -506,6 +518,8 @@ public:
     // ChangeToStandardFaction / ChangeFaction: sets the faction, refreshes hostility.
     bool setObjectFaction(std::uint32_t object, int faction);
     bool controlLocked() const;
+    // The steered creature still has a script's actions queued (a cutscene walking it): a click would replace them.
+    bool controlledRunsScriptActions() const;
     void releaseControl();  // clears NoClicksFor and restrict mode, ends the fade
     const FadeState& fade() const { return sim_->fade; }
     const GalaxyMapState& galaxyMap() const { return sim_->galaxy; }
@@ -934,6 +948,9 @@ public:
     // Apply a fully-built character sheet (character generation/level-up) to
     // the live session and refresh the script world and rendered avatar.
     void applyCharacter(const CharacterSheet& sheet);
+    // The player's maximum hit points from the per-level hit dice (004ed310); `refill` sets the current value to it
+    // (a level-up, 005aabf0), otherwise the current value rises by what the maximum gained.
+    void recomputePlayerMaxHp(bool refill);
     void setPlayerAppearance(std::uint32_t appearance, const std::string& name = {});
     std::uint32_t playerAppearance() const { return playerAppearance_; }
     // The map's pins (retail 00692c70): waypoints with a note that is enabled, by entity index, in
@@ -1022,7 +1039,14 @@ public:
     bool moveTo(kotor::Vec3 target, float stopDistance, bool run = true);
     bool pathExists(kotor::Vec3 from, kotor::Vec3 to, std::size_t* blockingDoor = nullptr);
     bool movePending() const;
+    // Debug: kinds of the controlled creature's queued actions, front first.
+    std::string controlledQueueText() const;
+    // Stunned, paralysed, knocked down, whirlwinded...: the controlled creature's queue waits (retail 005b4880).
+    bool controlledDisabled() const;
     MoveOutcome moveOutcome() const { return moveOutcome_; }
+    // The click walk was ended by the walk step (bumps, a creature in the way) rather than found unreachable: the
+    // player clicks again.
+    bool moveAborted() const { return moveAborted_; }
     std::size_t moveBlockingDoor() const { return moveBlockingDoor_; }
     // Opens a door as a player's click does. False when it is locked.
     bool openDoorAsPlayer(std::size_t entityIndex);
@@ -1165,6 +1189,8 @@ private:
     // The velocity the drive controller holds for `object` after a blocked step: what the walkmesh left of the move.
     void driveSetVelocity(std::uint32_t object, float vx, float vy);
     float creatureRadius(std::uint32_t object);
+    // The line test a creature's route is planned with.
+    nav::RouteTest routeTest(const nav::NavMesh& mesh, std::uint32_t object, kotor::Vec3 goal);
     float creatureApproachRange(std::uint32_t self, std::uint32_t target, float range);
     kotor::Vec3 slidePlayer(kotor::Vec3 from, kotor::Vec3 to, bool& moved, float radius = -1.0f);
     kotor::Vec3 formationSlot(kotor::Vec3 anchor, float anchorYaw, int slot, float baseDistance);
@@ -1371,6 +1397,8 @@ private:
     float footstepTimer_ = 0.0f;
     std::int32_t forceJumpBonus_ = 0;
     std::vector<bool> triggerInside_;
+    std::map<std::uint32_t, std::vector<bool>> followerInside_; // per party member that is not steered
+
     bool saveModuleStartPending_ = false;
     // After a game is loaded the followers keep their saved places until the leader moves (retail traces of 11 saves
     // show no follower move in two seconds of game time with an idle leader; PositionParty 00565b00 resets the
@@ -1413,6 +1441,7 @@ private:
     float partyWipeTimer_ = 0.0f;
     std::vector<UpgradeRow> upgradeRows_;
     bool upgradeRowsLoaded_ = false;
+    bool pcSheetLogged_ = false; // one-time combat diagnostic line
     bool gameOverShown_ = false;
     void updatePartyWipe(float dt);
     bool classicBugs_ = true;
@@ -1458,6 +1487,7 @@ private:
     std::unique_ptr<WorldSim> sim_;
     std::unique_ptr<nav::Runtime> nav_;
     MoveOutcome moveOutcome_ = MoveOutcome::None;
+    bool moveAborted_ = false;
     std::size_t moveBlockingDoor_ = static_cast<std::size_t>(-1);
     bool quietWorldForTest_ = false; // The navigation gate: no triggers, scripts or combat.
     // Retail's load-complete fade (00602eb0 at 006031be) and its deferral (client +0xb98): see

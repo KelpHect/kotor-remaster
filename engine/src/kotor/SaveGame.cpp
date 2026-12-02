@@ -368,8 +368,37 @@ void readPlayer(const Gff& gff, std::uint32_t structure, OriginalSave& save)
     const std::int32_t baseHp = numberInt(gff, structure, "HitPoints", 1);
     const std::int32_t currentHp = numberInt(gff, structure, "CurrentHitPoints", baseHp);
     save.maxHp = std::max(1, numberInt(gff, structure, "MaxHitPoints", baseHp));
+    // 004ed310, player branch: the maximum is the sum over the level entries of max(1, hit die + Constitution
+    // modifier + the Toughness feats' bonus); the stored MaxHitPoints is only what retail wrote from the same sum
+    // (every Dantooine save agrees). Saves without per-level hit dice keep the stored value.
+    for (const std::uint32_t level : list(gff, structure, "LvlStatList")) {
+        save.hitDice.push_back(numberInt(gff, level, "LvlStatHitDie", 0));
+    }
+    if (std::any_of(save.hitDice.begin(), save.hitDice.end(), [](std::int32_t die) { return die > 0; })) {
+        bool feat124 = false;
+        bool feat84 = false;
+        bool feat95 = false;
+        for (const std::uint32_t feat : list(gff, structure, "FeatList")) {
+            const std::int32_t id = numberInt(gff, feat, "Feat", -1);
+            feat124 = feat124 || id == 0x7c;
+            feat84 = feat84 || id == 0x54;
+            feat95 = feat95 || id == 0x5f;
+        }
+        const std::int32_t score = save.con & 0xff;
+        const std::int32_t conMod = (score + (score < 10 ? -11 : -10)) / 2;
+        const std::int32_t perLevel = conMod + (feat124 ? 2 : (feat84 ? 1 : 0)) + (feat95 ? 2 : 0);
+        std::int32_t sum = 0;
+        for (const std::int32_t die : save.hitDice) {
+            sum += std::max(1, die + perLevel);
+        }
+        save.maxHp = std::max(1, sum);
+    } else {
+        save.hitDice.clear();
+    }
     const bool isPc = numberInt(gff, structure, "IsPC", 1) != 0;
     save.hp = isPc ? currentHp + (save.maxHp - baseHp) : currentHp;
+    save.min1Hp = numberInt(gff, structure, "Min1HP", 0) != 0;
+    save.plot = numberInt(gff, structure, "Plot", 0) != 0;
     save.xp = numberInt(gff, structure, "Experience", 0);
     save.alignment = std::clamp(numberInt(gff, structure, "GoodEvil", 50), 0, 100);
     save.gender = std::clamp(numberInt(gff, structure, "Gender", 0), 0, 1);
@@ -385,6 +414,10 @@ void readPlayer(const Gff& gff, std::uint32_t structure, OriginalSave& save)
     if (!classes.empty()) {
         save.classId = numberInt(gff, classes.front(), "Class", 0);
         save.level = std::max(1, numberInt(gff, classes.front(), "ClassLevel", 1));
+        if (classes.size() > 1) {
+            save.secondClassId = numberInt(gff, classes[1], "Class", -1);
+            save.secondClassLevel = std::max(0, numberInt(gff, classes[1], "ClassLevel", 0));
+        }
     }
     for (const std::uint32_t feat : list(gff, structure, "FeatList")) {
         save.feats.push_back(numberInt(gff, feat, "Feat", 0));
@@ -575,12 +608,15 @@ SavedNpc readNpcNode(const Gff& gff)
     npc.forcePoints = numberInt(gff, root, "CurrentForce", 0);
     npc.maxForcePoints = numberInt(gff, root, "MaxForcePoints",
                                    numberInt(gff, root, "ForcePoints", 0));
-    // A multi-class NPC (a Jedi who started as a soldier) keeps only its first
-    // class here; the engine character sheet has one class.
+    // A multi-class NPC (a Jedi who started as a soldier) keeps its first two classes (the sheet holds two).
     const auto classes = list(gff, root, "ClassList");
     if (!classes.empty()) {
         npc.classId = numberInt(gff, classes.front(), "Class", 0);
         npc.level = std::max(1, numberInt(gff, classes.front(), "ClassLevel", 1));
+        if (classes.size() > 1) {
+            npc.secondClassId = numberInt(gff, classes[1], "Class", -1);
+            npc.secondClassLevel = std::max(0, numberInt(gff, classes[1], "ClassLevel", 0));
+        }
         for (const std::uint32_t spell : list(gff, classes.front(), "KnownList0")) {
             const std::int32_t id = numberInt(gff, spell, "Spell", -1);
             if (id >= 0) {
@@ -636,6 +672,22 @@ SavedNpc readNpcNode(const Gff& gff)
                     item.slot = bit;
                     break;
                 }
+            }
+            // The item's own Upgrades and PropertiesList (a companion fights with what the save holds, 0055fcd0).
+            item.upgrades = static_cast<std::uint32_t>(numberInt(gff, structure, "Upgrades", 0));
+            for (const std::uint32_t entry : list(gff, structure, "PropertiesList")) {
+                ItemTemplate::Property property;
+                property.name = numberInt(gff, entry, "PropertyName", 0);
+                property.subtype = numberInt(gff, entry, "Subtype", 0);
+                property.costTable = numberInt(gff, entry, "CostTable", 0);
+                property.costValue = numberInt(gff, entry, "CostValue", 0);
+                property.param1 = numberInt(gff, entry, "Param1", 0);
+                property.param1Value = numberInt(gff, entry, "Param1Value", 0);
+                property.chanceAppear = numberInt(gff, entry, "ChanceAppear", 100);
+                property.usesPerDay = numberInt(gff, entry, "UsesPerDay", 255);
+                property.useable = numberInt(gff, entry, "Useable", 1) != 0;
+                property.upgradeType = numberInt(gff, entry, "UpgradeType", 255);
+                item.properties.push_back(property);
             }
             if (!item.resref.empty()) {
                 npc.inventory.push_back(std::move(item));
@@ -1089,7 +1141,9 @@ GffNodePtr buildPlayerNode(const OriginalSave& save)
     const std::int32_t levelCount = std::max<std::int32_t>(1, save.level);
     for (std::int32_t level = 0; level < levelCount; ++level) {
         auto entry = std::make_shared<GffNode>(0);
-        entry->addUInt8("LvlStatHitDie", 0);
+        entry->addUInt8("LvlStatHitDie", level < static_cast<std::int32_t>(save.hitDice.size())
+                                               ? static_cast<std::uint32_t>(std::max(0, save.hitDice[static_cast<std::size_t>(level)]))
+                                               : 0u);
         entry->addUInt8("LvlStatForce", 0);
         entry->addUInt8("LvlStatClass", static_cast<std::uint32_t>(save.classId));
         entry->addList("SkillList", {});

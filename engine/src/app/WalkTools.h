@@ -116,6 +116,7 @@ private:
     float stop_ = 0.5f;
     std::string targetText_;
     int doorClicks_ = 0;
+    double lastDoorClick_ = -10.0;
     std::string gotoModule_; // goto ... through: the module the walk started in
     float lastProgressX_ = 0.0f;
     float lastProgressY_ = 0.0f;
@@ -125,6 +126,8 @@ private:
     std::string useTag_;
     bool talk_ = false;
     double settledSince_ = -1.0;
+    bool takeoverSeen_ = false;
+    double lockedAt_ = -1.0;
     // dialogue
     Policy stepPolicy_;
     bool stepPolicyOn_ = false;
@@ -133,6 +136,10 @@ private:
     // fight
     double calm_ = 0.0;
     double lastAttack_ = 0.0;
+    double lastHeal_ = 0.0;
+    double retryWaitUntil_ = 0.0;
+    double lastAttackClick_ = 0.0;
+    int healParty(GameSession& game, int below, int limit);
     std::set<std::string> fightSeen_;
     int fightKilled_ = 0;
     // idle / partyselect

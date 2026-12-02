@@ -84,7 +84,7 @@ const char* kindName(kotor::EntityKind kind)
 // The keys a step line may carry as key=value; everything else stays positional.
 bool isOptionKey(const std::string& key)
 {
-    return key == "timeout" || key == "stop" || key == "range" || key == "kinds";
+    return key == "timeout" || key == "stop" || key == "range" || key == "kinds" || key == "nth";
 }
 
 bool isFlagWord(const std::string& word)
@@ -153,6 +153,7 @@ std::string WalkDriver::blockReason(GameSession& game) const
     if (game.controlLocked()) return "control-locked";
     if (game.controlledDead()) return "dead";
     if (game.scriptPauseActive()) return "script-pause";
+    if (game.controlledRunsScriptActions()) return "script-actions";
     if (game.creditsActive()) return "credits";
     return {};
 }
@@ -179,6 +180,14 @@ void WalkDriver::tick(GameSession& game)
         }
         lastModule_ = game.module();
     }
+    // The player's OK on the boxes that hold the world.
+    if (game.pendingTutorialWindow() >= 0) {
+        logInfo(concat("WALK note step=", stepNo_, " tutorial ", game.pendingTutorialWindow(), " dismissed"));
+        game.dismissTutorialWindow();
+    }
+    if (game.statusSummaryOpen()) {
+        game.dismissStatusSummary();
+    }
     scanScripts(game);
     if (godmode_) {
         godmode(game);
@@ -188,6 +197,65 @@ void WalkDriver::tick(GameSession& game)
     } else if (backgroundOn_) {
         serviceDialogue(game, background_);
     }
+}
+
+int WalkDriver::healParty(GameSession& game, int below, int limit)
+{
+    // The player's use of the medpacs in the inventory: each party member at or below `below` percent of its hit
+    // points gets one medpac (ActivateItem through useItem, the spell the item names), until none is left or all
+    // are above the mark. Nothing is healed for free.
+    int used = 0;
+    int rounds = 0;
+    bool again = true;
+    while (again && rounds++ < limit) {
+        again = false;
+        for (const std::uint32_t object : game.partyObjects()) {
+            std::int32_t hp = 0;
+            std::int32_t maxHp = 0;
+            if (object == game.controlledObject()) {
+                hp = game.controlledHp();
+                maxHp = game.controlledMaxHp();
+            } else {
+                const std::size_t body = game.bodyOfObject(object);
+                if (body == kNone || body >= game.scene().entities.size()) {
+                    continue;
+                }
+                hp = game.scene().entities[body].hitPoints;
+                maxHp = game.scene().entities[body].maxHitPoints;
+            }
+            if (maxHp <= 0 || hp <= 0 || hp * 100 > maxHp * below) {
+                continue;
+            }
+            std::uint32_t pack = 0;
+            for (std::size_t i = 0; i < game.inventory().size() && pack == 0; ++i) {
+                const InventoryItem& item = game.inventory()[i];
+                if (!item.equipped && item.resref.rfind("g_i_medeqpmnt", 0) == 0 && item.stack > 0) {
+                    pack = game.inventoryObject(i);
+                }
+            }
+            if (pack == 0) {
+                continue;
+            }
+            // The medpac heals its user (005b6210 case 10, 004cdf50 event 8): to heal a companion the player takes
+            // control of it, uses the medpac, and takes control back.
+            const int previous = game.npcForObject(game.controlledObject());
+            const int member = game.npcForObject(object);
+            const bool switched = object != game.controlledObject();
+            if (switched && !game.selectLeaderNpc(member)) {
+                continue;
+            }
+            const bool healed = game.useItem(pack, game.controlledObject(), game.controlledObject());
+            if (switched) {
+                game.selectLeaderNpc(previous);
+            }
+            if (healed) {
+                ++used;
+                again = true;
+                logInfo(concat("WALK heal object=", object, " hp=", hp, "/", maxHp, " controlled=", game.controlledObject()));
+            }
+        }
+    }
+    return used;
 }
 
 void WalkDriver::godmode(GameSession& game)
@@ -487,6 +555,8 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
     stepStart_ = sim_;
     phase_ = 0;
     retries_ = 0;
+    takeoverSeen_ = false;
+    lockedAt_ = -1.0;
     lastBlock_.clear();
     settledSince_ = -1.0;
     stepPolicyOn_ = false;
@@ -525,6 +595,8 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         timeout_ = option("timeout", 180.0);
         calm_ = 0.0;
         lastAttack_ = -10.0;
+        lastDoorClick_ = -10.0;
+        doorClicks_ = 0;
         fightSeen_.clear();
         fightKilled_ = 0;
         return 0;
@@ -549,6 +621,12 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         timeout_ = option("timeout", 30.0);
         return 0;
     }
+    if (verb_ == "galaxy") {
+        // The galaxy map screen's planet pick: `galaxy <planetary.2da row>` once the map is up (OK when the pick was
+        // accepted, FAIL: not-open, planet-unavailable); `galaxy list` prints the planets the map offers.
+        timeout_ = option("timeout", 30.0);
+        return 0;
+    }
     if (verb_ == "note") {
         return done(game, true, "");
     }
@@ -558,6 +636,13 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
     if (verb_ == "loot") {
         timeout_ = option("timeout", 5.0);
         return 0;
+    }
+    if (verb_ == "equip" && !positional().empty() && positional()[0] != "all") {
+        // The inventory screen's Equip on one item (it takes the place of what is worn in that slot).
+        const std::string resref = positional()[0];
+        const bool ok = game.equipItem(resref);
+        logInfo(concat("WALK equip step=", stepNo_, " item=", resref, " ok=", ok ? 1 : 0));
+        return done(game, ok, concat("item=", resref));
     }
     if (verb_ == "equip") {
         // The inventory screen's Equip on everything not worn.
@@ -574,6 +659,21 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
             logInfo(concat("WALK equip step=", stepNo_, " item=", resref, " ok=", ok ? 1 : 0));
         }
         return done(game, true, concat("worn=", worn, " of=", gear.size()));
+    }
+    if (verb_ == "levelup") {
+        // The sheet's Level Up with Recommended on every step and Accept, or the Auto Level Up button (005af480:
+        // experience alone never gives the player the level). OK when the XP has earned a level and it was taken;
+        // `optional` passes with nothing waiting.
+        const bool waiting = game.levelUpPending();
+        const bool took = game.autoLevelUp();
+        const bool optional = !positional().empty() && positional()[0] == "optional";
+        logInfo(concat("WALK levelup step=", stepNo_, " waiting=", waiting ? 1 : 0, " level=", game.character().level,
+                       " hp=", game.playerHp(), "/", game.playerMaxHp()));
+        return done(game, took || optional || !waiting, concat("level=", game.character().level));
+    }
+    if (verb_ == "heal") {
+        const int used = healParty(game, static_cast<int>(option("below", 50.0)), 40);
+        return done(game, true, concat("medpacs=", used));
     }
     if (verb_ == "leader") {
         // The party screen's / Tab key's choice of who is controlled: an NPC slot number or `player`.
@@ -635,12 +735,41 @@ int WalkDriver::poll(GameSession& game)
         return sim_ >= idleUntil_ ? done(game, true, "") : 0;
     }
     if (verb_ == "partyselect") return pollPartySelect(game);
+    if (verb_ == "galaxy") {
+        if (!game.galaxyMapOpen()) {
+            return sim_ - stepStart_ > timeout_ ? done(game, false, "reason=map-not-open") : 0;
+        }
+        const std::vector<std::string> args = positional();
+        if (args.empty() || args[0] == "list") {
+            const GalaxyMapState& map = game.galaxyMap();
+            std::string listed;
+            for (std::size_t i = 0; i < kPlanetSlots; ++i) {
+                if (map.available[i]) {
+                    listed += concat(listed.empty() ? "" : ",", i, map.selectable[i] ? "" : "(not-selectable)");
+                }
+            }
+            return done(game, true, concat("available=[", listed, "] highlighted=", map.highlighted));
+        }
+        const int planet = std::atoi(args[0].c_str());
+        if (!game.selectPlanet(planet)) {
+            return done(game, false, concat("reason=planet-unavailable planet=", planet));
+        }
+        return done(game, true, concat("planet=", planet));
+    }
     if (verb_ == "loot") {
         if (game.activePanel() == UiPanel::Loot || !game.loot().empty()) {
             const std::size_t items = game.loot().size();
             std::string listed;
             for (const InventoryItem& item : game.loot()) {
                 listed += concat(listed.empty() ? "" : ",", item.resref, "x", item.stack);
+            }
+            // `loot <resref>`: the container has to hold that item (the step fails otherwise).
+            for (const std::string& wanted : positional()) {
+                if (listed.find(wanted) == std::string::npos) {
+                    game.closeLoot();
+                    game.setUiPanel(UiPanel::None);
+                    return done(game, false, concat("reason=missing-item want=", wanted, " items=", items, " [", listed, "]"));
+                }
             }
             game.takeAllLoot(); // the container screen's Take All, then its Close
             game.closeLoot();
@@ -707,6 +836,29 @@ int WalkDriver::beginGoto(GameSession& game)
         targetX_ = entity.position.x;
         targetY_ = entity.position.y;
         targetZ_ = entity.position.z;
+        if (entity.kind == kotor::EntityKind::Trigger) {
+            // The trigger object's position is not always inside its volume (Dantooine's to14dw is an off-centre
+            // strip); the walker aims at the centroid of its biggest triangle, a point a player can stand on.
+            for (const kotor::TriggerVolume& volume : game.scene().triggers) {
+                if (volume.entity != best || volume.indices.size() < 3) {
+                    continue;
+                }
+                float bestArea = -1.0f;
+                for (std::size_t t = 0; t + 2 < volume.indices.size(); t += 3) {
+                    const kotor::Vec3& a = volume.vertices[volume.indices[t]];
+                    const kotor::Vec3& b = volume.vertices[volume.indices[t + 1]];
+                    const kotor::Vec3& c = volume.vertices[volume.indices[t + 2]];
+                    const float area = std::fabs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+                    if (area > bestArea) {
+                        bestArea = area;
+                        targetX_ = (a.x + b.x + c.x) / 3.0f;
+                        targetY_ = (a.y + b.y + c.y) / 3.0f;
+                        targetZ_ = (a.z + b.z + c.z) / 3.0f;
+                    }
+                }
+                break;
+            }
+        }
         switch (entity.kind) {
         case kotor::EntityKind::Waypoint: defaultStop = 0.4f; break;
         case kotor::EntityKind::Trigger: defaultStop = 0.3f; break;
@@ -735,7 +887,7 @@ int WalkDriver::pollGoto(GameSession& game)
     }
     if (phase_ == 0) {
         lastBlock_ = blockReason(game);
-        if (!lastBlock_.empty()) {
+        if (!lastBlock_.empty() || sim_ < retryWaitUntil_) {
             return 0;
         }
         const kotor::Vec3 target{targetX_, targetY_, targetZ_};
@@ -771,12 +923,12 @@ int WalkDriver::pollGoto(GameSession& game)
         return 0;
     }
     if (game.movePending()) {
-        if (dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
+        if (game.controlledDisabled() || dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
             lastProgressX_ = at.x;
             lastProgressY_ = at.y;
             lastProgressAt_ = sim_;
         } else if (sim_ - lastProgressAt_ > 6.0) {
-            return done(game, false, concat("reason=stuck target=", targetText_, " remaining=",
+            return done(game, false, concat("reason=stuck queue=", game.controlledQueueText(), " target=", targetText_, " remaining=",
                                             fixed(dist2D(at, {targetX_, targetY_, 0.0f}))));
         }
         return 0;
@@ -806,16 +958,35 @@ int WalkDriver::pollGoto(GameSession& game)
         }
         return done(game, false, concat("reason=blocked target=", targetText_, " remaining=", fixed(remaining), " blocker=", blocker));
     }
-    if (game.moveOutcome() == GameSession::MoveOutcome::Unreachable) {
+    if (game.moveOutcome() == GameSession::MoveOutcome::Unreachable && !(game.moveAborted() && retries_ < 6)) {
+        // A walk aborted against a creature in its way (005d0840 "totally blocked", the bump limit): the way is still
+        // open and the player clicks again once the creature has moved on. Only a goal without a way is unreachable.
+        std::size_t unusedDoor = kNone;
+        if (retries_ < 6 && game.pathExists(at, {targetX_, targetY_, targetZ_}, &unusedDoor)) {
+            ++retries_;
+            logInfo(concat("WALK note step=", stepNo_, " goto aborted against a creature remaining=", fixed(remaining),
+                           " retry=", retries_));
+            phase_ = 0;
+            retryWaitUntil_ = sim_ + 2.0;
+            return 0;
+        }
         return done(game, false, concat("reason=unreachable target=", targetText_, " remaining=", fixed(remaining)));
     }
     // The walk ended short without a verdict: a scene or script took the control (the player would click again).
     const std::string block = blockReason(game);
     if (retries_ < 6) {
         ++retries_;
+        {
+            const std::vector<std::string>& events = game.combatLog();
+            for (std::size_t i = events.size() > 4 ? events.size() - 4 : 0; i < events.size(); ++i) {
+                logInfo(concat("WALK note step=", stepNo_, " event ", events[i]));
+            }
+        }
         logInfo(concat("WALK note step=", stepNo_, " goto interrupted block=", block.empty() ? "-" : block, " remaining=",
-                       fixed(remaining), " retry=", retries_));
+                       fixed(remaining), " retry=", retries_, " move=", static_cast<int>(game.moveOutcome()), " at=",
+                       fixed(at.x), ",", fixed(at.y)));
         phase_ = 0;
+        retryWaitUntil_ = sim_ + 2.0; // the player clicks again a moment later, not in the same frame
         return 0;
     }
     return done(game, false, concat("reason=ended-short target=", targetText_, " remaining=", fixed(remaining), " block=",
@@ -836,6 +1007,10 @@ int WalkDriver::beginUse(GameSession& game, bool talk)
     const kotor::Vec3 from = game.controlledPosition();
     useIndex_ = kNone;
     float bestDistance = 1.0e9f;
+    // nth=<k>: the k-th nearest of several objects sharing the tag (the body bags a fight leaves are all
+    // tagged BodyBag), counted from 0.
+    const std::size_t nth = static_cast<std::size_t>(std::max(0.0, option("nth", 0.0)));
+    std::vector<std::pair<float, std::size_t>> candidates;
     for (std::size_t i = 0; i < game.scene().entities.size(); ++i) {
         const kotor::Entity& entity = game.scene().entities[i];
         if (lowerText(entity.tag) != wanted || entity.dead) {
@@ -851,6 +1026,36 @@ int WalkDriver::beginUse(GameSession& game, bool talk)
             bestDistance = distance;
             useIndex_ = i;
         }
+        if (kindOk) {
+            candidates.emplace_back(distance, i);
+        }
+    }
+    // `use BodyBag <resref>`: the bag the player opens is the one that holds the item (the bags a fight leaves are all
+    // tagged BodyBag and the player opens them one by one until the item shows; which bag is which depends on where
+    // each creature fell).
+    const std::vector<std::string> useArgs = positional();
+    if (!talk && useArgs.size() > 1) {
+        const std::string held = lowerText(useArgs[1]);
+        std::size_t holder = kNone;
+        float holderGap = 1.0e9f;
+        for (const auto& [distance, index] : candidates) {
+            for (const std::string& item : game.scene().entities[index].lootItems) {
+                if (lowerText(item) == held && distance < holderGap) {
+                    holder = index;
+                    holderGap = distance;
+                }
+            }
+        }
+        if (holder == kNone) {
+            return done(game, false, "reason=no-container-holds item=" + useArgs[1]);
+        }
+        useIndex_ = holder;
+        return 0;
+    }
+    if (nth > 0 && !candidates.empty()) {
+        std::stable_sort(candidates.begin(), candidates.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        useIndex_ = candidates[std::min(nth, candidates.size() - 1)].second;
     }
     if (useIndex_ == kNone) {
         return done(game, false, "reason=unknown-target tag=" + useTag_ + " (alive " + (talk ? "creature" : "door/placeable") + ")");
@@ -873,7 +1078,8 @@ int WalkDriver::pollUse(GameSession& game)
         if (!lastBlock_.empty()) {
             return 0;
         }
-        if (talk_ && entity.hostile) {
+        const bool attackWord = std::find(words_.begin(), words_.end(), "attack") != words_.end();
+        if (talk_ && entity.hostile && !attackWord) {
             return done(game, false, "reason=hostile (the default action is an attack) tag=" + useTag_);
         }
         game.takeLastUseOutcome();
@@ -882,6 +1088,7 @@ int WalkDriver::pollUse(GameSession& game)
                                             " useable=", entity.useable ? 1 : 0));
         }
         phase_ = 1;
+        lastAttackClick_ = sim_;
         lastProgressAt_ = sim_;
         const kotor::Vec3 at = game.controlledPosition();
         lastProgressX_ = at.x;
@@ -889,7 +1096,12 @@ int WalkDriver::pollUse(GameSession& game)
         return 0;
     }
     const kotor::Vec3 at = game.controlledPosition();
-    if (game.usePending() || game.movePending()) {
+    if (!talk_ && !blockReason(game).empty()) {
+        takeoverSeen_ = true; // a scene took the control mid-walk: the player would click the object again
+    }
+    // An open container holds the world, so the rest of the walk to it stays pending: the use is done.
+    const bool opened = !talk_ && game.activePanel() != UiPanel::None;
+    if (!opened && (game.usePending() || game.movePending())) {
         if (dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
             lastProgressX_ = at.x;
             lastProgressY_ = at.y;
@@ -903,16 +1115,50 @@ int WalkDriver::pollUse(GameSession& game)
         if (game.dialogue().active) {
             return done(game, true, concat("tag=", useTag_, " dlg=", game.dialogueResref()));
         }
+        // `talk <tag> attack`: a hostile creature's default action is an attack, and a creature that yields
+        // (SurrenderToEnemies then ActionStartConversation in its damage hook) opens its conversation after a hit.
+        // The click repeats every 3 s until the conversation is up.
+        if (entity.hostile && std::find(words_.begin(), words_.end(), "attack") != words_.end() && !entity.dead) {
+            if (sim_ - lastAttackClick_ > 3.0) {
+                lastAttackClick_ = sim_;
+                game.performDefaultAction(useIndex_);
+            }
+            return 0;
+        }
     } else {
         const int outcome = game.takeLastUseOutcome();
         if (outcome == 4 || outcome == 5 || outcome == 6 || outcome == 7 || outcome == 8) {
             return done(game, true, concat("tag=", useTag_, " outcome=", useOutcomeName(outcome)));
         }
-        if (outcome >= 0) {
+        if (outcome >= 0 && std::string(useOutcomeName(outcome)) == "locked" && lockedAt_ < 0.0) {
+            // The door's OnFailToOpen hook may open it (k_ptar_alertsith, the Sith guard's lift): give it a moment.
+            lockedAt_ = sim_;
+        } else if (outcome >= 0) {
             return done(game, false, concat("reason=", useOutcomeName(outcome), " tag=", useTag_, " locked=", entity.locked ? 1 : 0,
                                             " key=", entity.keyName.empty() ? "-" : entity.keyName, " distance=",
                                             fixed(dist2D(at, entity.position))));
         }
+        if (lockedAt_ >= 0.0) {
+            if (entity.kind == kotor::EntityKind::Door && entity.open) {
+                return done(game, true, concat("tag=", useTag_, " outcome=opened-by-hook"));
+            }
+            if (sim_ - lockedAt_ < 3.0) {
+                return 0;
+            }
+            return done(game, false, concat("reason=locked tag=", useTag_, " locked=", entity.locked ? 1 : 0, " key=",
+                                            entity.keyName.empty() ? "-" : entity.keyName, " distance=",
+                                            fixed(dist2D(at, entity.position))));
+        }
+    }
+    if (takeoverSeen_ && !blockReason(game).empty()) {
+        return 0; // the scene still holds the control: wait it out (autodialogue answers it)
+    }
+    if (takeoverSeen_ && retries_ < 6) {
+        ++retries_;
+        takeoverSeen_ = false;
+        logInfo(concat("WALK note step=", stepNo_, " use interrupted by a scene, clicking again retry=", retries_));
+        phase_ = 0;
+        return 0;
     }
     // Settled with nothing to show for it yet: a script reply (OnDialogue, OnUsed) gets two seconds.
     if (settledSince_ < 0.0) {
@@ -988,6 +1234,12 @@ int WalkDriver::pollFight(GameSession& game)
         return done(game, false, concat("reason=party-wiped hp=", game.controlledHp(), "/", game.controlledMaxHp(), " player_dead=",
                                         game.playerDead() ? 1 : 0, " godmode=", godmode_ ? 1 : 0));
     }
+    // A downed leader is not a loss in retail: 004b6da0 (the party-table loop) calls the all-dead handler 005edc40
+    // only when every party member is down, and otherwise stands the downed members up once the rest are out of
+    // combat; the player steers a member who still stands (passControlIfDown). Only a wiped party fails the step.
+    if (game.controlledHp() <= 0 && !game.playerDead()) {
+        return 0; // control is passing to a standing member this tick
+    }
     const float range = static_cast<float>(option("range", 20.0));
     const kotor::Vec3 at = game.controlledPosition();
     ScriptApi api{game};
@@ -1030,13 +1282,49 @@ int WalkDriver::pollFight(GameSession& game)
         }
     }
     if (sim_ - stepStart_ > timeout_) {
+        const std::vector<std::string>& combatLog = game.combatLog();
+        for (std::size_t i = combatLog.size() > 14 ? combatLog.size() - 14 : 0; i < combatLog.size(); ++i) {
+            logInfo(concat("WALK combat-log ", combatLog[i]));
+        }
         return done(game, false, concat("reason=timeout hostiles=", count, " [", alive, "] killed=", fightKilled_, " player_hp=",
-                                        game.controlledHp(), "/", game.controlledMaxHp()));
+                                        game.controlledHp(), "/", game.controlledMaxHp(), " block=", blockReason(game),
+                                        " queue=", game.controlledQueueSize()));
     }
     const std::string block = blockReason(game);
+    if (option("heal", 0.0) > 0.0 && block.empty() && sim_ - lastHeal_ >= 1.5) {
+        lastHeal_ = sim_;
+        healParty(game, static_cast<int>(option("heal", 0.0)), 1);
+    }
+    // The attack walk met a closed door: the player clicks it open (as goto does), then the attack goes on.
+    if (count > 0 && block.empty() && game.moveOutcome() == GameSession::MoveOutcome::DoorBlocked && sim_ - lastDoorClick_ >= 1.0) {
+        const std::size_t door = game.moveBlockingDoor();
+        if (door != kNone && door < game.scene().entities.size() && !game.scene().entities[door].locked
+            && !game.scene().entities[door].open && doorClicks_ < 8) {
+            ++doorClicks_;
+            lastDoorClick_ = sim_;
+            game.takeLastUseOutcome();
+            if (game.performDefaultAction(door)) {
+                logInfo(concat("WALK note step=", stepNo_, " fight opens door=", game.scene().entities[door].tag));
+                return 0;
+            }
+        }
+    }
     if (count == 0) {
         calm_ += fixedDt_ > 0.0 ? fixedDt_ : 0.016;
         if (block.empty() && sim_ - stepStart_ >= 1.0 && calm_ >= 1.5 && game.controlledQueueSize() == 0) {
+            if (flag("log")) {
+                const std::vector<std::string>& combatLog = game.combatLog();
+                for (std::size_t i = 0; i < combatLog.size(); ++i) {
+                    logInfo(concat("WALK combat-log ", combatLog[i]));
+                }
+            }
+            // A fight that ended with nothing killed did not happen (nothing in range, or skipped): it fails unless
+            // the line says `optional`; kills=<n> sets how many must fall (default 1).
+            const int required = flag("optional") ? 0 : static_cast<int>(option("kills", 1.0));
+            if (fightKilled_ < required) {
+                return done(game, false, concat("reason=no-enemy killed=", fightKilled_, " required=", required, " hp=",
+                                                game.controlledHp(), "/", game.controlledMaxHp()));
+            }
             return done(game, true, concat("killed=", fightKilled_, " hp=", game.controlledHp(), "/", game.controlledMaxHp()));
         }
         return 0;
@@ -1049,7 +1337,10 @@ int WalkDriver::pollFight(GameSession& game)
         && (game.controlledQueueSize() == 0 || game.combatTarget() == UINT32_MAX
             || game.combatTarget() >= game.scene().entities.size() || game.scene().entities[game.combatTarget()].dead)) {
         lastAttack_ = sim_;
-        game.attackNearestHostile();
+        // The attack command names the chosen hostile (a click on it) and the controlled creature walks
+        // to it; attackNearestHostile only looks 20 m out, so a hostile 20 to range metres away was
+        // never attacked and the fight timed out with it standing there.
+        game.attackEntity(nearest);
     }
     return 0;
 }
@@ -1081,7 +1372,7 @@ int WalkDriver::doExpect(GameSession& game)
     };
     const std::vector<std::string> args = positional();
     if (args.empty()) {
-        return done(game, false, "reason=usage: expect module|global|journal|alive|dead|near|credits|party ...");
+        return done(game, false, "reason=usage: expect module|global|journal|item|alive|dead|near|credits|party ...");
     }
     const std::string& what = args[0];
     if (what == "module" && args.size() >= 2) {
@@ -1118,6 +1409,16 @@ int WalkDriver::doExpect(GameSession& game)
         }
         const float distance = dist2D(game.controlledPosition(), game.scene().entities[index].position);
         return verdict(distance <= std::atof(args[2].c_str()), concat("distance=", fixed(distance)));
+    }
+    if (what == "item" && args.size() >= 4) {
+        // How many of an item the party carries or wears (the stacks of the inventory with that resref).
+        std::int64_t count = 0;
+        for (const InventoryItem& item : game.inventory()) {
+            if (lowerText(item.resref) == lowerText(args[1])) {
+                count += std::max(item.stack, 1);
+            }
+        }
+        return verdict(compare(static_cast<double>(count), args[2], std::atof(args[3].c_str())), concat("count=", count));
     }
     if (what == "credits") {
         return verdict(game.creditsActive() || game.gameEnded(), "");
@@ -1170,6 +1471,30 @@ int WalkDriver::doList(GameSession& game)
 int WalkDriver::pollPartySelect(GameSession& game)
 {
     if (game.partySelection().active) {
+        // `partyselect <NPC tag> ...`: the player ticks exactly these companions (the others are unticked) before Accept.
+        const std::vector<std::string> wanted = positional();
+        if (!wanted.empty()) {
+            std::vector<int> npcs;
+            for (const std::string& tag : wanted) {
+                const int npc = GameSession::npcIdForTag(tag);
+                if (npc < 0) {
+                    return done(game, false, concat("reason=unknown-companion tag=", tag));
+                }
+                npcs.push_back(npc);
+            }
+            const std::vector<int> now = game.partySelection().chosen;
+            for (const int npc : now) {
+                if (std::find(npcs.begin(), npcs.end(), npc) == npcs.end()) {
+                    game.partySelectionToggle(npc);
+                }
+            }
+            for (const int npc : npcs) {
+                const std::vector<int>& chosenNow = game.partySelection().chosen;
+                if (std::find(chosenNow.begin(), chosenNow.end(), npc) == chosenNow.end() && !game.partySelectionToggle(npc)) {
+                    return done(game, false, concat("reason=cannot-tick npc=", npc));
+                }
+            }
+        }
         // The screen's own Accept: the exit script runs as it does for the player.
         const std::size_t chosen = game.partySelection().chosen.size();
         const bool ok = game.acceptPartySelection();

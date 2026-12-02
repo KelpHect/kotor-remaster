@@ -1,0 +1,37 @@
+# Dantooine E: from the retail save "2. Dantooine/000165" (Rakatan ruins, danm15): the ancient droid, the Life and Death
+# consoles (each guarded), the opened door, the Star Map, and back out to the Dantooine plains (danm14aa).
+# The console conversations are walked with hints (entry=option) down the path that sets DAN_LIFE_DONE / DAN_DEATH_DONE.
+idle 2
+autodialogue off
+talk dan15_ancientdrd timeout=100
+dialogue first timeout=200
+goto 125,135 timeout=100
+fight range=40 timeout=200 heal=50
+heal
+use dan15_compb timeout=100
+dialogue hint dan15_compb:13=2,dan15_compb:17=0,dan15_compb:18=4,dan15_compb:21=0,dan15_compb:22=2,dan15_compb:25=0,dan15_compb:26=0,dan15_compb:27=0,dan15_compb:1=0,dan15_compb:9=0,dan15_compb:11=2 timeout=200
+idle 3
+expect global DAN_LIFE_DONE = 1
+goto 170,135 timeout=100
+fight range=40 timeout=300 heal=50
+heal
+use dan15_compw timeout=100
+dialogue hint dan15_compw:13=2,dan15_compw:17=0,dan15_compw:18=4,dan15_compw:21=0,dan15_compw:22=2,dan15_compw:25=0,dan15_compw:26=0,dan15_compw:27=0,dan15_compw:1=2,dan15_compw:9=2,dan15_compw:11=3 timeout=200
+idle 2
+expect global DAN_DEATH_DONE = 1
+goto dan15_opendoor timeout=200
+idle 3
+goto 147.5,165 timeout=100
+idle 2
+autodialogue first
+goto 147.5,180 timeout=150
+idle 5
+idle 20
+goto 147.5,186 timeout=60
+goto 147.5,188.5 timeout=60
+use dan15_starmap timeout=100
+idle 10
+expect global DAN_STARMAP_DONE = 1
+use man15_door02 timeout=300
+module danm14aa timeout=30
+idle 3
