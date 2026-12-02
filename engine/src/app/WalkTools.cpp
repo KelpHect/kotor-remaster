@@ -600,7 +600,9 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         lastDoorClick_ = -10.0;
         doorClicks_ = 0;
         fightSeen_.clear();
-        fightKilled_ = 0;
+        fightEver_.clear();
+        fightKilled_ = carriedKills_;
+        carriedKills_ = 0;
         return 0;
     }
     if (verb_ == "module") {
@@ -826,8 +828,34 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
     return done(game, false, "reason=unknown verb");
 }
 
+// The party fights on its own AI while a goto or an idle runs, so an enemy can fall before the next `fight` step
+// begins; the fight step counts those falls (hostiles within 40 m of the leader) toward its kills.
+void WalkDriver::scanFallen(GameSession& game)
+{
+    ScriptApi api{game};
+    const std::uint32_t self = game.controlledObject();
+    const kotor::Vec3 at = game.controlledPosition();
+    for (std::size_t i = 0; i < game.scene().entities.size(); ++i) {
+        const kotor::Entity& entity = game.scene().entities[i];
+        if (!entity.dead || entity.kind != kotor::EntityKind::Creature || entity.partyAvatar) {
+            continue;
+        }
+        const std::string key = entity.tag + "#" + std::to_string(i);
+        if (!deadSeen_.insert(key).second) {
+            continue;
+        }
+        const std::uint32_t object = game.objectForEntityIndex(i);
+        if (deadScanned_ && verb_ != "fight" && object != script::kObjectInvalid && isEnemy(api, self, object)
+            && dist2D(at, entity.position) <= 40.0f) {
+            ++carriedKills_;
+        }
+    }
+    deadScanned_ = true;
+}
+
 int WalkDriver::poll(GameSession& game)
 {
+    scanFallen(game);
     if (verb_ == "goto") return pollGoto(game);
     if (verb_ == "use" || verb_ == "talk") return pollUse(game);
     if (verb_ == "dialogue") return pollDialogue(game);
@@ -1360,7 +1388,15 @@ int WalkDriver::pollFight(GameSession& game)
         if (object == script::kObjectInvalid || !isEnemy(api, self, object)) {
             continue;
         }
-        const float distance = dist2D(at, entity.position);
+        // The fight is the party's: range counts from the nearest member standing, so the PC going down (control
+        // passes to a companion elsewhere) does not end the step while the party still fights.
+        float distance = dist2D(at, entity.position);
+        for (const std::uint32_t member : game.partyObjects()) {
+            const std::size_t body = game.bodyOfObject(member);
+            if (body != kNone && body < game.scene().entities.size() && !game.scene().entities[body].dead) {
+                distance = std::min(distance, dist2D(game.scene().entities[body].position, entity.position));
+            }
+        }
         if (distance > range) {
             if (entity.dead && fightSeen_.erase(entity.tag + "#" + std::to_string(i)) > 0) {
                 ++fightKilled_;
@@ -1375,6 +1411,7 @@ int WalkDriver::pollFight(GameSession& game)
             continue;
         }
         fightSeen_.insert(key);
+        fightEver_.insert(key);
         ++count;
         if (alive.size() < 200) {
             alive += (alive.empty() ? "" : ",") + entity.tag + "@" + fixed(distance, 1) + "/hp" + std::to_string(entity.hitPoints);
@@ -1414,6 +1451,9 @@ int WalkDriver::pollFight(GameSession& game)
     }
     if (count == 0) {
         calm_ += fixedDt_ > 0.0 ? fixedDt_ : 0.016;
+        if (!block.empty()) {
+            calm_ = 0.0; // a conversation or scene is still playing: the encounter has not begun or ended
+        }
         if (block.empty() && sim_ - stepStart_ >= 1.0 && calm_ >= 1.5 && game.controlledQueueSize() == 0) {
             if (flag("log")) {
                 const std::vector<std::string>& combatLog = game.combatLog();
@@ -1428,7 +1468,7 @@ int WalkDriver::pollFight(GameSession& game)
                 return done(game, false, concat("reason=no-enemy killed=", fightKilled_, " required=", required, " hp=",
                                                 game.controlledHp(), "/", game.controlledMaxHp()));
             }
-            return done(game, true, concat("killed=", fightKilled_, " hp=", game.controlledHp(), "/", game.controlledMaxHp()));
+            return done(game, true, concat("killed=", fightKilled_, " met=", fightEver_.size(), " hp=", game.controlledHp(), "/", game.controlledMaxHp()));
         }
         return 0;
     }
