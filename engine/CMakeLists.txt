@@ -362,6 +362,13 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_2of2/000112 - Game111" 900)
         # The same walk under null and under Vulkan (a hidden window) must leave equal state traces.
         find_package(Python3 COMPONENTS Interpreter QUIET)
+        # A key=value in a walk step that the driver does not parse as an option used to be dropped silently
+        # (fight kills=3 required one kill, fight heal=50 never healed).
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME kotor_walk_options
+                     COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_walk_options.py")
+            set_tests_properties(kotor_walk_options PROPERTIES TIMEOUT 60)
+        endif()
         set(KOTOR_PARITY_SAVE "${KOTOR_RETAIL_SAVES}/K1_TarisSaves_1of2/000014 - Game13")
         if(Python3_Interpreter_FOUND AND IS_DIRECTORY "${KOTOR_PARITY_SAVE}")
             add_test(NAME kotor_backend_parity

@@ -72,6 +72,7 @@ private:
     int beginDialogue(GameSession& game);
     int pollDialogue(GameSession& game);
     int pollFight(GameSession& game);
+    void scanFallen(GameSession& game);
     int pollModule(GameSession& game);
     int doExpect(GameSession& game);
     int doList(GameSession& game);
@@ -143,6 +144,10 @@ private:
     double lastAttackClick_ = 0.0;
     int healParty(GameSession& game, int below, int limit);
     std::set<std::string> fightSeen_;
+    std::set<std::string> deadSeen_;   // hostiles already known dead (their fall is counted once)
+    bool deadScanned_ = false;
+    int carriedKills_ = 0;             // hostiles that fell near the leader since the last fight step began
+    std::set<std::string> fightEver_; // every hostile this fight step has met (the audit count)
     int fightKilled_ = 0;
     // idle / partyselect
     double idleUntil_ = 0.0;
