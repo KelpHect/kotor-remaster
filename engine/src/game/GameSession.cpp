@@ -524,17 +524,11 @@ std::uint32_t GameSession::effectsTopologyRevision() const
 
 void GameSession::updateAnimations(float dt)
 {
-    if (!animationEnabled_) {
-        // No pose is built, but a door's opening clip still runs on the logical clock: its done event commits the
-        // open state (retail 00683f00 -> 00589680), which the walkers wait for, so a headless run follows the
-        // same timeline as a drawn one.
-        for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
-            if (mesh.model && !mesh.fx && !mesh.animationLoop && mesh.animation.rfind("opening", 0) == 0) {
-                mesh.animationTime = std::min(mesh.animationTime + dt, mesh.model->animationDuration(mesh.animation));
-            }
-        }
-        return;
-    }
+    // The clip clock (which clip, its time, its blend, its MDL events, the stance controller that picks walk, run and
+    // attack clips) is game state and runs the same for every backend and camera: a null run and a drawn run of one
+    // walk must play the same game. Only building the pose (refreshEntityMesh) is a drawing job, done when animation
+    // is on (a GPU backend) and only for a room the camera can see, or for a mesh the camera's hit check tests.
+    const bool pose = animationEnabled_;
     updateCreatureStances(dt);
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
         if (!mesh.model) {
@@ -542,8 +536,10 @@ void GameSession::updateAnimations(float dt)
         }
         if (mesh.fx) {
             mesh.animationTime = std::fmod(mesh.animationTime + dt, 10.0f);
-            kotor::refreshEntityMesh(mesh);
-            ++animationRevision_;
+            if (pose) {
+                kotor::refreshEntityMesh(mesh);
+                ++animationRevision_;
+            }
             continue;
         }
         if (effects_ && !mesh.attachModel && mesh.entity < scene_.entities.size()) {
@@ -566,11 +562,6 @@ void GameSession::updateAnimations(float dt)
             } else {
                 mesh.animationTime = std::min(mesh.animationTime, duration);
             }
-        }
-        // A room the camera cannot see needs no new pose this frame.
-        if (mesh.room >= 0 && static_cast<std::size_t>(mesh.room) < scene_.visibleRooms.size()
-            && scene_.visibleRooms[static_cast<std::size_t>(mesh.room)] == 0u) {
-            continue;
         }
         if (mesh.clipPlaced && mesh.entity < scene_.entities.size()) {
             scene_.entities[mesh.entity].lightOffset = mesh.center;
@@ -607,11 +598,21 @@ void GameSession::updateAnimations(float dt)
                 mesh.previousAnimation.clear();
             }
         }
+        // A room the camera cannot see needs no new pose this frame.
+        const bool culled = mesh.room >= 0 && static_cast<std::size_t>(mesh.room) < scene_.visibleRooms.size()
+            && scene_.visibleRooms[static_cast<std::size_t>(mesh.room)] == 0u;
+        // The chase camera's hit check (0063b050) tests doors and such at their current pose: those are game state too.
+        if (!kotor::sceneHitTested(mesh) && (!pose || culled)) {
+            continue;
+        }
         kotor::refreshEntityMesh(mesh);
         if (mesh.scriptLoop) {
             kotor::poseRoomScriptLights(scene_, mesh);
         }
         ++animationRevision_;
+    }
+    if (!pose) {
+        return;
     }
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
         if (!mesh.attachModel) {
@@ -896,9 +897,11 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     activeDialogue_.reset();
     dialogueView_ = {};
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     combatTarget_ = UINT32_MAX;
     selectedEntity_ = UINT32_MAX;
+    followerInside_.clear();
     triggerInside_.assign(scene_.triggers.size(), false);
     if (playerHp_ <= 0) {
         playerHp_ = playerMaxHp_;
@@ -1356,6 +1359,13 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
     if (!result.error.empty()) {
         line << " error=" << result.error;
     }
+    if (resref == "k_ai_master") {
+        const std::size_t at = entityOfObject(actualSelf);
+        if (at != static_cast<std::size_t>(-1) && scene_.entities[at].partyAvatar) {
+            logInfo("AIMASTER " + scene_.entities[at].tag + " " + line.str()
+                    + " at " + std::to_string(elapsed_));
+        }
+    }
     scriptLog_.push_back(line.str());
     if (scriptLog_.size() > 8192) {
         scriptLog_.erase(scriptLog_.begin(), scriptLog_.begin() + 4096);
@@ -1386,6 +1396,23 @@ void GameSession::syncPlayerToScriptWorld()
     pc->attrs["force_points"] = static_cast<std::int64_t>(character_.fp);
     pc->attrs["max_force_points"] = static_cast<std::int64_t>(character_.maxFp);
     pc->attrs["faction"] = static_cast<std::int64_t>(0);
+}
+
+void GameSession::recomputePlayerMaxHp(bool refill)
+{
+    if (rules_.loaded() && !character_.hitDice.empty()) {
+        const std::int32_t old = std::max(1, playerMaxHp_);
+        const std::int32_t now = rules_.maxHitPointsFromDice(character_);
+        character_.maxHp = now;
+        playerMaxHp_ = now;
+        if (!refill) {
+            playerHp_ = std::clamp(playerHp_ + std::max<std::int32_t>(0, now - old), 0, now);
+        }
+    }
+    if (refill) {
+        playerHp_ = playerMaxHp_;
+    }
+    character_.hp = playerHp_;
 }
 
 void GameSession::applyCharacter(const CharacterSheet& sheet)
@@ -2304,7 +2331,7 @@ void GameSession::updateScripts(float dt)
 void GameSession::logEvent(std::string line)
 {
     combatLog_.push_back(concat("[t=", elapsed_, "] ", line));
-    if (combatLog_.size() > 32) {
+    if (combatLog_.size() > 400) {
         combatLog_.erase(combatLog_.begin());
     }
 }
@@ -2807,6 +2834,13 @@ void GameSession::bakeMiniGame()
     if (sim_->miniGame && sim_->miniGame->bake(scene_) != 0) {
         ++animationRevision_;
     }
+}
+
+bool GameSession::screenHoldsWorld() const
+{
+    return gameOverMessage() || statusSummaryOpen() || pendingTutorialWindow() >= 0 || pazaakActive() || upgradeScreenOpen()
+        || partySelection().active || galaxyMapOpen()
+        || (activePanel() != UiPanel::None && (activePanel() != UiPanel::Merchant || activeMerchant() >= 0));
 }
 
 void GameSession::tickWhilePaused(float realDt)
@@ -4257,6 +4291,7 @@ bool GameSession::startConversation(std::uint32_t owner, const std::string& resr
     active.dlg = std::move(dlg);
     activeDialogue_ = std::move(active);
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     if (audio_ && entityIndex != static_cast<std::size_t>(-1)) {
         effects_->speak(entityIndex, 6, EffectDirector::VoiceKind::Direct); // select, 005f4d60
     }
@@ -4343,6 +4378,7 @@ void GameSession::setDialogueForTest(kotor::Dlg dlg, std::string resref,
     activeDialogue_ = std::move(active);
     dialogueView_ = {};
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     showDialogueEntry(0);
 }
@@ -5073,6 +5109,7 @@ void GameSession::clearDialogueState()
     dialogueView_ = {};
     headFollow_.clear();
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     dialogueCameraModel_.reset();
     dialogueCameraClip_.clear();
@@ -5979,12 +6016,23 @@ void GameSession::updateDoorWalkThrough()
         const float along = dx * nx + dy * ny;
         const float lateral = std::fabs(dx * ny - dy * nx);
         int& side = doorApproachSide_[i];
-        if (lateral > 2.0f || std::fabs(along) > 6.0f) {
+        // The side the PC came from is remembered while it stays within 8 m of the door (it may wander along the wall
+        // while the door opens); the crossing counts within 2.0 m of the axis.
+        if (lateral > 8.0f || std::fabs(along) > 8.0f) {
             side = 0;
             continue;
         }
+        if (side == 0 && std::fabs(along) > 0.3f && lateral > 2.0f) {
+            side = along > 0.0f ? 1 : -1;
+        }
+        if (lateral > 2.0f || std::fabs(along) > 6.0f) {
+            continue;
+        }
         if (!door.open || side == 0) {
-            if (std::fabs(along) > 0.3f && !door.open) {
+            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0; Dantooine's
+            // dan13_door03, opened by the Enclave droid's k_pdan_droid14) is first seen from the side the PC came
+            // from; that side is the one to cross from.
+            if (std::fabs(along) > 0.3f) {
                 side = along > 0.0f ? 1 : -1;
             }
             continue;
@@ -6051,6 +6099,41 @@ void GameSession::updateTriggers()
             runHook("ScriptOnExit", index, controlledObject());
             const kotor::Entity& entity = scene_.entities[index];
             logEvent("trigger " + entity.tag + ": exit " + entity.scriptOnExit);
+        }
+    }
+    // The party members that are not steered enter and leave a trigger too: the trigger's event handler FUN_0058f140
+    // (event 0xc, the entering object id carried by the event) runs ScriptOnEnter for whichever creature enters, and the
+    // shipped scripts rely on it (k_ptar_closegate in tar_m04aa acts only when the LAST party member enters). Only the
+    // enter and exit scripts run for them: a transition or a trap needs the steered creature.
+    const std::uint32_t steered = controlledObject();
+    for (const std::uint32_t member : partyObjects()) {
+        if (member == steered) {
+            continue;
+        }
+        const std::size_t memberEntity = entityOfObject(member);
+        if (memberEntity >= scene_.entities.size()) {
+            continue;
+        }
+        const kotor::Vec3 at = scene_.entities[memberEntity].position;
+        std::vector<bool>& inside = followerInside_[member];
+        const bool fresh = inside.size() != scene_.triggers.size();
+        if (fresh) {
+            inside.assign(scene_.triggers.size(), false);
+        }
+        for (std::size_t i = 0; i < scene_.triggers.size(); ++i) {
+            const kotor::TriggerVolume& trigger = scene_.triggers[i];
+            if (trigger.entity >= scene_.entities.size() || scene_.entities[trigger.entity].dead) {
+                continue;
+            }
+            const bool now = pointInTrigger(trigger, at.x, at.y);
+            if (now == inside[i]) {
+                continue;
+            }
+            inside[i] = now;
+            if (fresh) {
+                continue; // first sight of this member: where it stands on arrival is not an entry
+            }
+            runHook(now ? "ScriptOnEnter" : "ScriptOnExit", trigger.entity, member);
         }
     }
 }
@@ -6314,17 +6397,12 @@ bool GameSession::learnFeat(std::int32_t featId)
         || !rules_.canTakeFeat(character_, featId)) {
         return false;
     }
+    const std::int32_t toughnessBefore = rules_.loaded() ? rules_.toughnessBonus(character_) : 0;
     character_.feats.insert(featId);
     --character_.featPoints;
     if (rules_.loaded()) {
-        const std::int32_t oldMax = character_.maxHp;
-        character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                               character_.con)
-            + rules_.toughnessBonus(character_);
-        character_.hp += std::max<std::int32_t>(0, character_.maxHp - oldMax);
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerHp_ + std::max<std::int32_t>(0, character_.maxHp - oldMax),
-                            playerMaxHp_);
+        recomputePlayerMaxHp(false);
+        (void)toughnessBefore;
     }
     logEvent("learn feat " + rules_.featName(featId));
     return true;
@@ -6402,10 +6480,7 @@ bool GameSession::spendAttributePoint(std::int32_t index)
     ++*value;
     --character_.attributePoints;
     if (index == 2 && rules_.loaded()) {
-        character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                               character_.con);
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerMaxHp_, playerHp_ + 1);
+        recomputePlayerMaxHp(false);
     }
     syncPlayerToScriptWorld();
     return true;
@@ -6426,10 +6501,38 @@ void GameSession::giveXp(std::int32_t amount){
         }
         feedback(text);
     }
-    const std::int32_t level = rules_.loaded() ? rules_.levelForXp(character_.xp)
-                                               : character_.level;
-    if (level > character_.level) {
-        for (std::int32_t next = character_.level + 1; next <= level; ++next) {
+    // 005af480: the XP total rises and the player's level waits for the level-up screen (applyLevelUp).
+    if (levelUpPending() && rules_.loaded() && rules_.levelForXp(character_.xp - amount) <= heldPlayerLevels()) {
+        if (localization_) {
+            feedback(localization_->tlk().text(1460)); // "Level Up!"
+        }
+        floatingText(scriptWorld_.pc, 4, rules_.levelForXp(character_.xp));
+    }
+    awardPartyXp(amount);
+    logEvent("xp +" + std::to_string(amount) + " = " + std::to_string(character_.xp));
+}
+
+std::int32_t GameSession::heldPlayerLevels() const
+{
+    // A multi-class sheet (a PC saved as Scoundrel 2 / Sentinel 7) holds its levels in two classes.
+    return character_.level + (character_.secondClassId >= 0 ? character_.secondClassLevel : 0);
+}
+
+bool GameSession::levelUpPending() const
+{
+    return rules_.loaded() && rules_.levelForXp(character_.xp) > heldPlayerLevels();
+}
+
+bool GameSession::applyLevelUp()
+{
+    if (!levelUpPending()) {
+        return false;
+    }
+    const std::int32_t level = rules_.levelForXp(character_.xp);
+    // The XP level is compared with the sum of both classes' levels, and the levels gained are credited to the first.
+    const std::int32_t heldLevels = heldPlayerLevels();
+    {
+        for (std::int32_t next = heldLevels + 1; next <= level; ++next) {
             if (rules_.loaded()) {
                 character_.skillPoints += rules_.skillPointsForLevel(character_.classId,
                                                                      character_.intel);
@@ -6440,24 +6543,68 @@ void GameSession::giveXp(std::int32_t amount){
                 ++character_.attributePoints;
             }
         }
-        character_.level = level;
+        character_.level += level - heldLevels;
         if (rules_.loaded()) {
-            character_.maxHp = rules_.maxHitPoints(character_.classId, level,
-                                                   character_.con);
-            character_.hp = character_.maxHp;
+            // 005b27e0 / 005aabf0: each new level records the class's fixed hit die (classes.2da HitDie, not
+            // rolled) in its level entry; the maximum is then the sum over all level entries of both classes
+            // (004ed310) and the current value becomes the new maximum. Entries a sheet lacks are filled with the
+            // first class's die so the sum covers every held level.
+            while (static_cast<std::int32_t>(character_.hitDice.size()) < heldLevels) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            for (std::int32_t added = heldLevels; added < level; ++added) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            recomputePlayerMaxHp(true);
         }
         playerMaxHp_ = character_.maxHp;
         playerHp_ = playerMaxHp_;
         logEvent("level up " + std::to_string(level));
-        if (localization_) {
-            feedback(localization_->tlk().text(1460)); // "Level Up!"
-        }
-        floatingText(scriptWorld_.pc, 4, level);
         ScriptApi{*this}.raiseHook(sim_->moduleObject, "Mod_OnPlrLvlUp",
                                    {{"pcLevellingUp", scriptWorld_.pc}});
     }
-    awardPartyXp(amount);
-    logEvent("xp +" + std::to_string(amount) + " = " + std::to_string(character_.xp));
+    return true;
+}
+
+bool GameSession::autoLevelUp()
+{
+    const bool took = applyLevelUp();
+    if (!rules_.loaded()) {
+        return took;
+    }
+    // Recommended on each step (006f7390, 006f4e20, 006f3a80, 006f1f30), then Accept's class-granted feats.
+    if (character_.attributePoints > 0) {
+        const std::int32_t primary = rules_.primaryAbility(character_.classId);
+        while (primary >= 0 && spendAttributePoint(primary)) {
+        }
+    }
+    for (std::int32_t rank = 1; rank <= 8; ++rank) {
+        const std::int32_t skill = rules_.skillForRecommendRank(character_.classId, rank);
+        while (skill >= 0 && spendSkillRank(skill)) {
+        }
+    }
+    for (std::int32_t rank = 1; rank <= rules_.featCount() && character_.featPoints > 0; ++rank) {
+        const std::int32_t id = rules_.featForRecommendRank(character_.classId, rank);
+        if (id >= 0 && rules_.featIsAvailable(character_.classId, id)) {
+            learnFeat(id);
+        }
+    }
+    const bool dark = character_.alignment < 41;
+    for (std::int32_t rank = 1; rank <= static_cast<std::int32_t>(rules_.powerCount()) && character_.powerPoints > 0;
+         ++rank) {
+        const std::int32_t id = rules_.powerForRecommendRank(dark, rank);
+        if (id >= 0) {
+            learnLevelUpPower(id);
+        }
+    }
+    CharacterSheet sheet = character_;
+    for (const std::int32_t feat : rules_.levelGrantedFeats(character_)) {
+        sheet.feats.insert(feat);
+    }
+    if (sheet.feats.size() != character_.feats.size()) {
+        applyCharacter(sheet);
+    }
+    return took;
 }
 
 bool GameSession::useFeat(std::int32_t featId, std::uint32_t target)
@@ -7538,6 +7685,8 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     }
     character_.classId = saved.classId;
     character_.level = std::max(1, saved.level);
+    character_.secondClassId = saved.secondClassLevel > 0 ? saved.secondClassId : -1;
+    character_.secondClassLevel = saved.secondClassLevel > 0 ? saved.secondClassLevel : 0;
     character_.xp = saved.xp;
     character_.alignment = std::clamp(saved.alignment, 0, 100);
     character_.gender = std::clamp(saved.gender, 0, 1);
@@ -7565,6 +7714,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     character_.wis = saved.wis;
     character_.cha = saved.cha;
     character_.hp = std::max(1, saved.hp);
+    character_.hitDice = saved.hitDice;
     character_.maxHp = std::max(character_.hp, saved.maxHp);
     character_.feats.clear();
     for (const std::int32_t feat : saved.feats) {
@@ -7595,6 +7745,14 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     playerHp_ = character_.hp;
     playerMaxHp_ = character_.maxHp;
     playerDead_ = false;
+    {
+        // A loaded save builds the player's creature from the saved struct: Min1HP and Plot come from it, not from
+        // whatever the module this process booted into (the Endar Spire sets SetMinOneHP on the PC) left on the
+        // actor (CSWSCreature::LoadCreature 005afce0).
+        ActorCombat& pcCombat = ScriptApi{*this}.actor(scriptWorld_.pc).combat;
+        pcCombat.min1Hp = saved.min1Hp;
+        pcCombat.plot = saved.plot;
+    }
 
     scriptWorld_.globals.clear();
     globalKinds_.clear();
@@ -7961,6 +8119,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     }
     // Loading a game is not walking in. Measured on retail: the Taris save loads with the player inside
     // tar02_carstr and no conversation starts (its k_ptar_carstr_en would start one).
+    followerInside_.clear();
     triggerInside_.assign(scene_.triggers.size(), false);
     for (std::size_t i = 0; i < scene_.triggers.size(); ++i) {
         triggerInside_[i] = pointInTrigger(scene_.triggers[i], position_.x, position_.y);
@@ -8099,6 +8258,7 @@ bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
     save.xp = character_.xp;
     save.hp = playerHp_;
     save.maxHp = std::max(playerHp_, playerMaxHp_);
+    save.hitDice = character_.hitDice;
     save.level = character_.level;
     save.classId = character_.classId;
     save.alignment = character_.alignment;

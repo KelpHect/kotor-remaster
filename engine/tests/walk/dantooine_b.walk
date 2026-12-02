@@ -1,0 +1,22 @@
+# Dantooine B: from the retail save "2. Dantooine/000145" (Enclave courtyard, danm14aa) through the settlers and the
+# grove (danm14ab, danm14ac): the Kath hound packs of the grove road, up to the murder trigger of the Juhani scene.
+autodialogue first
+idle 8
+goto 152,137 timeout=40
+goto 164,132 timeout=40
+goto 166.3,112.7 timeout=60
+goto to14bw timeout=300 through
+module danm14ab timeout=30
+idle 3
+list kinds=creature,trigger range=60
+goto to14cw timeout=300 through
+module danm14ac timeout=30
+idle 3
+goto 285,420 timeout=60
+fight range=20 timeout=240 heal=50
+heal below=70
+idle 25
+goto dan14_murder timeout=120
+fight range=25 timeout=240 heal=50
+heal below=70
+idle 25

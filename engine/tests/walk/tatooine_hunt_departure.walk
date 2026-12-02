@@ -1,0 +1,37 @@
+# Tatooine part 3: the krayt dragon hunt at Komad's camp (save 000211, tat_m18ac) -> bait the banthas with the
+# fodder -> the ambush -> the dragon -> the Star Map -> back across the Dune Sea and Anchorhead -> the Ebon Hawk.
+# No godmode. Dialogue hints are entry=option index among the sayable replies.
+autodialogue hint tat18_bantha:*=0,tat18_hunter_01:*=0,tat18_11komad_01:95=3,tat18_11komad_01:38=1,tat18_11komad_01:48=1,tat18_11komad_01:53=0,tat18_11komad_01:59=0,tat18_11komad_01:61=2,tat18_11komad_01:8=0,tat18_11komad_01:6=1
+idle 3
+goto tat18_11komad_01 stop=2.5 timeout=200
+talk tat18_11komad_01 timeout=60
+idle 3
+goto tat18_banthspeak stop=2.5 timeout=400
+use tat18_banthspeak timeout=60
+idle 3
+fight range=40 timeout=400
+talk tat18_bantha1 timeout=60
+idle 30
+goto tat18_11komad_01 stop=2.5 timeout=100
+talk tat18_11komad_01 timeout=90
+idle 40
+goto 345,320,81.3 stop=2 timeout=200
+goto 357,329,81.3 stop=2 timeout=100
+goto 366,335,81.3 stop=2 timeout=100
+goto 377,338.2,81.3 stop=0.5 timeout=100
+use k_tat_star_map timeout=60
+idle 25
+expect journal tat17_starmap >= 90
+goto 86.9,238.2,82 stop=0.3 timeout=600
+module tat_m18aa timeout=60
+idle 3
+goto 34.8,367.3,37 stop=0.3 through timeout=900
+module tat_m17aa timeout=60
+idle 3
+goto 92,146,3.75 stop=1 timeout=600
+use tatooinetransition timeout=90
+module tat_m17ab timeout=60
+idle 3
+goto -5,-8.1,0 stop=0.3 through timeout=200
+module ebo_m12aa timeout=60
+expect module ebo_m12aa

@@ -1,0 +1,10 @@
+# Dantooine C: from the retail save "2. Dantooine/000153" (Mandalorian camp, danm14ad) to the Kinrath caves (danm14ae)
+# and the kinrath pack that holds the cave.
+autodialogue first
+idle 2
+goto to14ae timeout=200 through
+module danm14ae timeout=20
+idle 2
+goto 90,190 timeout=120
+goto 100,190 timeout=60
+fight range=30 timeout=240 heal=50

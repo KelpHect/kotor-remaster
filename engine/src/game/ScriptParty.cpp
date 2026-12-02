@@ -477,6 +477,43 @@ std::size_t GameSession::ensureNpcEntity(int npc, const kotor::Vec3* position, f
         slot.lastEntityHp = entity.hitPoints;
         slot.lastSheetHp = sheet->hp;
     }
+    // A member loaded from a save fights with the stored creature (AVAILNPC<n>: ClassList, abilities, FeatList,
+    // SkillList, KnownList0 and the worn items with their saved properties), not with the template it was spawned
+    // from; retail SpawnNPC 00565130 builds the member from the stored creature.
+    if (sheet != nullptr && slot.sheetFromSave && entity.kind == kotor::EntityKind::Creature
+        && !entity.stats.fromSavedCreature) {
+        kotor::CreatureStats& stats = entity.stats;
+        stats.parsed = true;
+        stats.fromSavedCreature = true;
+        stats.classes.clear();
+        stats.classes.emplace_back(sheet->classId, sheet->level);
+        if (sheet->secondClassId >= 0 && sheet->secondClassLevel > 0) {
+            stats.classes.emplace_back(sheet->secondClassId, sheet->secondClassLevel);
+        }
+        stats.abilities = {sheet->str, sheet->dex, sheet->con, sheet->intel, sheet->wis, sheet->cha};
+        stats.feats.assign(sheet->feats.begin(), sheet->feats.end());
+        stats.powers.assign(sheet->powers.begin(), sheet->powers.end());
+        stats.forcePoints = sheet->fp;
+        stats.maxForcePoints = sheet->maxFp;
+        if (rules_.loaded()) {
+            stats.skills.assign(static_cast<std::size_t>(rules_.skillCount()), 0);
+            for (std::int32_t row = 0; row < rules_.skillCount(); ++row) {
+                const auto found = sheet->skills.find(rules_.skillName(row));
+                if (found != sheet->skills.end()) {
+                    stats.skills[static_cast<std::size_t>(row)] = found->second;
+                }
+            }
+        }
+        std::erase_if(entity.creatureItems, [](const kotor::CreatureItem& item) { return item.slot >= 0; });
+        for (const kotor::CreatureItem& worn : slot.wornFromSave) {
+            entity.creatureItems.push_back(worn);
+        }
+        stats.combatDerived = false;
+        entity.attackBonus = 0;
+        entity.defense = 0;
+        entity.fortSave = entity.refSave = entity.willSave = 0;
+        rules_.deriveCreatureCombat(entity);
+    }
     // Object binding. The id a creature had before a module change is reused.
     std::uint32_t id = script::kObjectInvalid;
     if (const std::uint32_t current = objectForEntity(index);
@@ -1678,6 +1715,8 @@ void GameSession::readPartyFromOriginalSave(const kotor::OriginalSave& save)
         sheet.name = saved.name;
         sheet.classId = saved.classId;
         sheet.level = saved.level;
+        sheet.secondClassId = saved.secondClassId;
+        sheet.secondClassLevel = saved.secondClassLevel;
         sheet.xp = saved.xp;
         sheet.hp = saved.hp;
         sheet.maxHp = saved.maxHp;
@@ -1707,10 +1746,19 @@ void GameSession::readPartyFromOriginalSave(const kotor::OriginalSave& save)
             item.slot = source.slot;
             item.equipped = source.equipped;
             item.identified = source.identified;
+            item.upgrades = source.upgrades;
             sheet.inventory.push_back(std::move(item));
+            kotor::CreatureItem worn;
+            worn.resref = source.resref;
+            worn.slot = source.slot;
+            worn.fromSave = true;
+            worn.upgrades = source.upgrades;
+            worn.properties = source.properties;
+            slot.wornFromSave.push_back(std::move(worn));
         }
         slot.sheet = std::move(sheet);
         slot.hasSheet = true;
+        slot.sheetFromSave = true;
         slot.name = slot.sheet.name;
         if (slot.tag.empty()) {
             slot.tag = slot.sheet.name;
