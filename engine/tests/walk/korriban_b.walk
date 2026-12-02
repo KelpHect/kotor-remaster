@@ -1,0 +1,32 @@
+# Korriban B: the Academy prestige tasks, from save 000404 (korr_m35aa, enteracademy 50). Yuthura's introduction, Master
+# Uthar (the Code of the Sith), the Mandalorian prisoner's cache (whisper/persuade path; the torturer fights over the
+# credit: combat unproven on this branch, asserted with `expect dead`).
+autodialogue first
+idle 3
+goto 46.9,95 timeout=200
+idle 15
+autodialogue off
+talk kor35_yuthura timeout=100
+dialogue first timeout=300
+autodialogue first
+idle 5
+expect journal kor35_doublecross = 10
+goto 118,76 timeout=300
+idle 5
+autodialogue off
+talk kor35_utharwynn timeout=100
+dialogue first timeout=300
+autodialogue first
+idle 3
+expect journal kor35_waysith = 20
+expect journal kor35_renegadesith = 10
+goto 183,91 timeout=400
+idle 15
+autodialogue off
+use kor35_torturecomp timeout=100
+dialogue index 2 0 0 0 0 0 timeout=300
+autodialogue first
+idle 5
+expect journal kor35_mandalorian = 30
+fight range=30 timeout=150 heal=50
+expect dead kor35_torturer
