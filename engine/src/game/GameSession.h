@@ -208,6 +208,8 @@ public:
     bool screenHoldsWorld() const;
     void runPendingModule();
     SceneCamera camera() const;
+    // The followed creature's camera hook plus appearance.2da CameraHeightOffset (SetCameraFollow 0063f9d0).
+    float cameraFollowHeight(std::size_t entity) const;
     SceneCamera cinematicCamera(std::int32_t cameraId) const;
     SceneCamera presetCamera(std::int32_t angle, float camHeight, float targetHeight,
                              kotor::Vec3 speaker, kotor::Vec3 target, std::int32_t side = 1) const;
@@ -1447,6 +1449,30 @@ private:
     bool pcSheetLogged_ = false; // one-time combat diagnostic line
     bool gameOverShown_ = false;
     void updatePartyWipe(float dt);
+    // The death sequence's orbit camera (CSWCameraDeath: ctor 0063bbd0, Update 0063a810) and the game-speed ramp of
+    // UpdateDeathSequence 005f7330.
+    struct DeathCamera {
+        bool active = false;
+        std::size_t target = static_cast<std::size_t>(-1);
+        kotor::Vec3 eye{};
+        float yaw = 0.0f;       // degrees, the camera quaternion's yaw (004a9f40)
+        float pitch = 0.0f;     // degrees from straight down, the quaternion's pitch (004aa020)
+        float fov = 55.0f;
+        float yawTarget = 0.0f; // +0x18
+        float lift = 0.75f;     // +0x34
+    };
+    DeathCamera deathCamera_;
+    void startDeathCamera();
+    void tickDeathCamera(float dt);
+    float deathRampSeconds_ = 0.0f; // +0x2cc, real seconds since the sequence began
+    float deathRampScale_ = 0.0f;   // +0x2d0
+    bool deathRampFirst_ = true;    // +0x2c4
+    float deathGameSpeed_ = 1.0f;
+public:
+    // The game-speed factor of the death sequence (005f7330): 1 outside it.
+    float deathGameSpeed() const { return gameOverShown_ ? deathGameSpeed_ : 1.0f; }
+    bool deathCameraActive() const { return deathCamera_.active; }
+private:
     bool classicBugs_ = true;
     bool traceActions_ = false;
     std::vector<DialogueChoiceEvent> dialogueChoices_;
