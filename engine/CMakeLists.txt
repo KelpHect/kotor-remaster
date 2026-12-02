@@ -369,6 +369,28 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                     TIMEOUT 900)
             endif()
         endforeach()
+        # Korriban end-to-end stretches (tests/walk/korriban_*.walk), each from one of the retail saves of
+        # "My kotor saves 1.1/5. Korriban"; skipped when the saves are not on this machine.
+        if(NOT KOTOR_TEST_SAVES_KOR)
+            set(KOTOR_TEST_SAVES_KOR "E:/Projects/kotor-remaster/kotor-remaster/saves/My kotor saves 1.1/5. Korriban")
+        endif()
+        foreach(stretch IN ITEMS "a|000392 - Game391")
+            string(REPLACE "|" ";" stretchParts "${stretch}")
+            list(GET stretchParts 0 stretchId)
+            list(GET stretchParts 1 stretchSave)
+            if(EXISTS "${KOTOR_TEST_SAVES_KOR}/${stretchSave}/SAVEGAME.sav")
+                add_test(NAME kotor_walk_korriban_${stretchId}
+                         COMMAND kotor_engine --module end_m01aa --state-trace-load "${KOTOR_TEST_SAVES_KOR}/${stretchSave}"
+                                 --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/korriban_${stretchId}.walk"
+                                 --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
+                                 --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_korriban_${stretchId}/saves"
+                                 --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_korriban_${stretchId}/settings.ini")
+                set_tests_properties(kotor_walk_korriban_${stretchId} PROPERTIES
+                    ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+                    PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+                    TIMEOUT 1800)
+            endif()
+        endforeach()
         # Walks that start from one of the user's retail saves (never committed): saves/<set>/<folder> under the
         # retail saves root (KOTOR_RETAIL_SAVES, else the first saves folder found beside the checkout).
         set(KOTOR_RETAIL_SAVES "" CACHE PATH "Folder holding the retail saves the save-start walks load")
