@@ -1771,6 +1771,8 @@ void loadEntityAssets(Scene& scene, Install& install, const Gff& git)
                     entity.scriptOnExit = textField(utt, srcRoot, "ScriptOnExit");
                     applyGameplayFields(entity, utt, srcRoot);
                     entity.triggerType = intField(utt, srcRoot, "Type", 0);
+                    // The trigger loader 0058da80 reads Faction into +0x2b8 (the trap's faction).
+                    entity.faction = static_cast<std::uint32_t>(intField(utt, srcRoot, "Faction", 0));
                 } catch (const FormatError&) {
                 }
             }
