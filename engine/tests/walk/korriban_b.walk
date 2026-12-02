@@ -30,3 +30,13 @@ idle 5
 expect journal kor35_mandalorian = 30
 fight range=30 timeout=150 heal=50
 expect dead kor35_torturer
+goto 118,76 timeout=400
+idle 5
+autodialogue off
+talk kor35_utharwynn timeout=100
+dialogue first timeout=300
+autodialogue first
+idle 3
+expect journal kor35_mandalorian = 50
+# Open: waysith stays 20; the further prestige (Code quiz is already counted, Kel's doubt, renegades, Ajunta Pall's sword)
+# is not played yet, so the walk ends here, before the trip to the tomb.
