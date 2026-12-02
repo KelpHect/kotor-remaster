@@ -4,6 +4,7 @@
 #include "game/ScriptHost.h"
 
 #include "game/GameSession.h"
+#include "core/Log.h"
 
 #include <algorithm>
 #include <map>
@@ -162,6 +163,11 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
     }
     // Copy: an effect script can add store records, and a damage path runs scripts.
     const EffectData data = *found;
+    if (script::aiTraceEnabled() && isDisablingEffect(data.type)) {
+        logInfo("FXAPPLY type " + std::to_string(data.type) + " durationType " + std::to_string(durationType)
+                + " seconds " + std::to_string(duration) + " target " + std::to_string(target) + " creator "
+                + std::to_string(creator) + " spell " + std::to_string(spellId) + " at " + std::to_string(api.session.elapsedSeconds()));
+    }
     for (const std::int64_t link : data.links) {
         applyEffect(api, durationType, link, target, duration, creator, spellId);
     }

@@ -1440,7 +1440,12 @@ struct CombatOps {
             }
         }
         const std::int32_t bonus = std::min(gain, 20) - std::min(loss, 20);
-        if (roll(20) + saveBase(object, which) + bonus >= dc) {
+        const std::int32_t natural = roll(20);
+        if (script::aiTraceEnabled()) {
+            logInfo(concat("SAVE object ", object, " which ", which, " d20 ", natural, " base ", saveBase(object, which), " bonus ", bonus,
+                           " dc ", dc, " type ", saveType));
+        }
+        if (natural + saveBase(object, which) + bonus >= dc) {
             return 1;
         }
         const std::int32_t immunity = saveType == 10 ? 1 : saveType == 12 ? 2 : saveType == 5 ? 3
@@ -1857,6 +1862,9 @@ struct CombatOps {
         }
         changeForce(self, -forceCost(self, action.spell));
         const std::string script = s.rules_.powerImpactScript(action.spell);
+        if (script::aiTraceEnabled()) {
+            logInfo(concat("CAST caster ", self, " target ", action.object, " spell ", action.spell, " script ", script));
+        }
         if (script.empty()) {
             return;
         }
@@ -3219,16 +3227,25 @@ int CombatOps::gate()
         s.character_.secondClassId = 4;
         s.character_.secondClassLevel = 7;
         s.character_.xp = 36000; // level 9 (xptable)
-        s.character_.maxHp = 124;
-        s.playerMaxHp_ = 124;
+        // The maximum is the sum over the level entries of max(1, die + CON modifier [+ toughness])
+        // (004ed310; 005b27e0 / 005aabf0 add one entry per level), so a sheet that holds nine levels
+        // carries nine entries: Scoundrel d6 twice, Sentinel d8 seven times.
+        s.character_.hitDice = {6, 6, 8, 8, 8, 8, 8, 8, 8};
+        const std::int32_t held = s.rules_.maxHitPointsFromDice(s.character_);
+        s.character_.maxHp = held;
+        s.playerMaxHp_ = held;
         s.giveXp(1);
         s.applyLevelUp();
-        check(s.character_.level == 2 && s.character_.maxHp >= 124 && s.playerMaxHp_ >= 124,
+        check(s.character_.level == 2 && s.character_.maxHp == held && s.playerMaxHp_ == held,
               "multiclass_levels_held_and_max_hp_never_shrinks");
         s.character_.xp = 46000; // level 10: one level more than the nine held, credited to the first class
+        CharacterSheet grown = s.character_;
+        grown.hitDice.push_back(s.rules_.classHitDieOf(2));
+        const std::int32_t expected = s.rules_.maxHitPointsFromDice(grown);
         s.giveXp(1);
         s.applyLevelUp();
-        check(s.character_.level == 3 && s.character_.secondClassLevel == 7 && s.character_.maxHp >= 124,
+        check(s.character_.level == 3 && s.character_.secondClassLevel == 7 && expected > held
+                  && s.character_.maxHp == expected,
               "multiclass_gain_goes_to_first_class");
         s.character_ = saved;
         s.playerMaxHp_ = savedMax;
