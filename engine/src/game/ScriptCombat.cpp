@@ -3572,6 +3572,26 @@ int CombatOps::gate()
         s.playerHp_ = savedHp;
     }
 
+    // ---- one source of truth for the PC's hit points ----------------------------
+    {
+        // The PC's body entity is a 30/30 placeholder; it must mirror playerHp_/playerMaxHp_ so every entity reader
+        // (walk heal, death checks, HUD ratios) sees the session's values (script GetCurrentHitPoints reads them too).
+        const std::int32_t savedMax = s.playerMaxHp_;
+        const std::int32_t savedHp = s.playerHp_;
+        if (s.playerEntity_ < s.scene_.entities.size()) {
+            s.playerMaxHp_ = 232;
+            s.playerHp_ = 77;
+            s.mirrorPlayerHitPoints();
+            const kotor::Entity& body = s.scene_.entities[s.playerEntity_];
+            check(body.hitPoints == 77 && body.maxHitPoints == 232
+                      && callInt(pc, 49, {obj(pc)}) == 77 && callInt(pc, 50, {obj(pc)}) == 232,
+                  "pc_body_mirrors_session_hit_points");
+            s.playerMaxHp_ = savedMax;
+            s.playerHp_ = savedHp;
+            s.mirrorPlayerHitPoints();
+        }
+    }
+
     // ---- effects apply and expire ---------------------------------------------
     {
         const std::int32_t ac = armorClass(survivor);
