@@ -2199,6 +2199,10 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
                     uv1 = {mdxFloat(o + node.uv1Offset, "MDX u1"),
                            mdxFloat(o + node.uv1Offset + 4u, "MDX v1")};
                 }
+                if (dangling != nullptr) {
+                    // 00484290 copies the simulated positions into the vertex buffer's position slot.
+                    local = dangling->position[i];
+                }
             }
             if (skinned) {
                 const Skin& skin = *node.skin;

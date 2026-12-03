@@ -8056,6 +8056,9 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
         kotor::DanglyFeed feed;
         feed.state = &danglyState;
         feed.dt = 0.03f;
+        // Turned: 00484290 takes a part whose orientation has no turn (quaternion x, y, z all 0) as unrecorded and
+        // re-anchors it each frame, so a body facing exactly 0 would feel no move.
+        feed.bearing = 0.5f;
         kotor::MdlPoseRequest swinging;
         swinging.dangly = &feed;
         const auto movedFromRest = [&](const std::vector<kotor::MdlMeshTriangle>& posed, bool& finite) {
