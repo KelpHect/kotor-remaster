@@ -1,10 +1,6 @@
 # Leviathan A: from the retail save "4. Leviathan/000365" (Ebon Hawk, ebo_m12aa) through the capture, the prison block (lev_m40aa).
 autodialogue first
 idle 3
-talk Bastila timeout=60
-dialogue first timeout=200
-idle 5
-note after-bastila
 goto areatransition timeout=300 through
 idle 20
 list kinds=creature,door,placeable,trigger range=60
