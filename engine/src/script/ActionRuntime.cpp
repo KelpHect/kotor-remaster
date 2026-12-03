@@ -1,3 +1,4 @@
+#include "core/Env.h"
 #include "script/ActionRuntime.h"
 
 #include <algorithm>
@@ -331,7 +332,7 @@ std::uint32_t ActionRuntime::contextObject(const std::string& name) const
 
 bool aiTraceEnabled()
 {
-    static const bool on = [] { char* v = nullptr; std::size_t n = 0; const bool r = _dupenv_s(&v, &n, "KOTOR_AITRACE") == 0 && v != nullptr; std::free(v); return r; }();
+    static const bool on = [] { return ke::envValue("KOTOR_AITRACE").has_value(); }();
     return on;
 }
 
