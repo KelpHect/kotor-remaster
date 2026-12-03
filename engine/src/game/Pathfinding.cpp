@@ -2730,6 +2730,29 @@ bool GameSession::pathExists(kotor::Vec3 from, kotor::Vec3 to, std::size_t* bloc
     return path.status == nav::PathStatus::Reached;
 }
 
+std::string GameSession::controlledQueueText() const
+{
+    const auto it = sim_->actors.find(controlledObject());
+    if (it == sim_->actors.end()) {
+        return "none";
+    }
+    std::string text;
+    for (const ActorAction& action : it->second.queue) {
+        text += std::to_string(static_cast<int>(action.kind)) + (action.userIssued ? "u" : "s") + ",";
+    }
+    text += " fx=";
+    for (const AppliedEffect& held : it->second.effects) {
+        text += std::to_string(held.type) + (isDisablingEffect(held.type) ? "!" : "") + ",";
+    }
+    return text;
+}
+
+bool GameSession::controlledDisabled() const
+{
+    ScriptApi api{*const_cast<GameSession*>(this)};
+    return isDebilitated(api, controlledObject());
+}
+
 bool GameSession::movePending() const
 {
     const auto it = sim_->actors.find(controlledObject());

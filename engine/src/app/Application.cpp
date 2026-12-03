@@ -2913,6 +2913,10 @@ int runPlaythrough(GameSession& game)
     int kills = 0;
     std::set<std::size_t> gaveUpOn;
     const auto fightNearby = [&] {
+        // The player takes a level the experience has earned from the sheet's Level Up (005af480: XP alone never does).
+        if (game.levelUpPending() && !game.dialogue().active) {
+            game.autoLevelUp();
+        }
         for (;;) {
             std::size_t nearest = static_cast<std::size_t>(-1);
             float nearestGap = 12.0f;
@@ -3403,6 +3407,8 @@ int runSystemsTest(GameSession& game)
     const std::int32_t levelBefore = game.character().level;
     game.giveXp(1000);
     check(game.character().xp >= 1000, "xp_granted");
+    check(game.character().level == levelBefore && game.levelUpPending(), "level_waits_for_the_screen"); // 005af480
+    game.applyLevelUp();
     check(game.character().level > levelBefore, "level_up");
     logInfo(concat("systems test: xp=", game.character().xp, " level=",
                    game.character().level, " hp=", game.playerHp(), "/", game.playerMaxHp()));
@@ -4931,6 +4937,7 @@ int runChargenTest(GameSession& game)
 
     const std::int32_t oldLevel = game.character().level;
     game.giveXp(game.rules().xpForLevel(2) + 1);
+    game.applyLevelUp(); // the level-up screen takes the level (005af480 only raises the XP)
     check(game.character().level == oldLevel + 1, "level_up");
     check(game.character().skillPoints > 0, "level_skill_points");
     check(game.character().featPoints > 0, "level_feat_points");
@@ -4940,6 +4947,7 @@ int runChargenTest(GameSession& game)
     check(game.spendSkillPoint("Awareness"), "spend_skill");
     check(game.character().skills.at("Awareness") == rankBefore + 1, "skill_spent");
     game.giveXp(game.rules().xpForLevel(4) + 1);
+    game.applyLevelUp();
     check(game.character().level >= 4, "level_four");
     check(game.character().attributePoints > 0, "attribute_points");
     const std::int32_t strBefore = game.character().str;
