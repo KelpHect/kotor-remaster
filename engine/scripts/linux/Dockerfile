@@ -3,7 +3,7 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git ninja-build cmake pkg-config ccache python3 python3-numpy \
+        ca-certificates curl git ninja-build cmake pkg-config ccache python3 python3-numpy python3-pil \
         gcc-14 g++-14 clang-18 lld-18 \
         libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
         libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
