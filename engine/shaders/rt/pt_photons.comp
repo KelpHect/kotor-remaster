@@ -39,7 +39,7 @@ const float kWaveHeight = 0.04;
 uint pickTarget(float u)
 {
     uint lo = 0u;
-    uint hi = pt.counts.z - 1u;
+    uint hi = min(pt.counts.z, uint(targets.length())) - 1u;
     while (lo < hi) {
         uint mid = (lo + hi) >> 1u;
         if (targets[mid].p1.w < u) {
@@ -53,7 +53,7 @@ uint pickTarget(float u)
 
 float heightAt(uint texture, vec2 uv)
 {
-    return lum(textureLod(textures[nonuniformEXT(texture)], uv, 0.0).rgb);
+    return lum(textureLod(textures[nonuniformEXT(rtTex(texture))], uv, 0.0).rgb);
 }
 
 void splat(vec3 z, vec3 flux)
@@ -97,7 +97,8 @@ void splat(vec3 z, vec3 flux)
 void main()
 {
     uint id = gl_GlobalInvocationID.x;
-    if (id >= uint(pt.tuning.w) || pt.counts.z == 0u || pt.counts.w == 0u) {
+    uint lightsIn = min(pt.counts.w, uint(causticLights.length()));
+    if (id >= min(uint(pt.tuning.w), kMaxPhotons) || min(pt.counts.z, uint(targets.length())) == 0u || lightsIn == 0u) {
         return;
     }
     rngInit(uvec2(id, id >> 16u), 71u);
@@ -105,7 +106,7 @@ void main()
     // The light.
     float u = rnd();
     uint pick = 0u;
-    while (pick + 1u < pt.counts.w && causticLights[pick].y < u) {
+    while (pick + 1u < lightsIn && causticLights[pick].y < u) {
         ++pick;
     }
     float lightPick = causticLights[pick].y - (pick > 0u ? causticLights[pick - 1u].y : 0.0);
@@ -120,7 +121,7 @@ void main()
     float v = rnd();
     vec3 b = vec3(1.0 - su, su * (1.0 - v), su * v);
     vec3 y = t.p0.xyz * b.x + t.p1.xyz * b.y + t.p2.xyz * b.z;
-    TargetBatch batch = targetBatches[floatBitsToUint(t.p2.w)];
+    TargetBatch batch = targetBatches[min(floatBitsToUint(t.p2.w), uint(targetBatches.length()) - 1u)];
     vec2 rawUv = t.uv01.xy * b.x + t.uv01.zw * b.y + t.uv2.xy * b.z;
     vec2 uv = rawUv * batch.uv.xy + batch.uv.zw;
     vec3 geometric = normalize(cross(t.p1.xyz - t.p0.xyz, t.p2.xyz - t.p0.xyz));
@@ -147,7 +148,7 @@ void main()
     // The surface: water bends its normal by its texture's slope; reflect alpha, pass the rest.
     bool water = (batch.info.y & kMatWater) != 0u;
     float alpha = water ? clamp(uintBitsToFloat(batch.info.w), 0.0, 1.0)
-                        : textureLod(textures[nonuniformEXT(batch.info.x)], uv, 0.0).a;
+                        : textureLod(textures[nonuniformEXT(rtTex(batch.info.x))], uv, 0.0).a;
     vec3 n = geometric;
     if (water) {
         vec3 e1 = t.p1.xyz - t.p0.xyz;
@@ -156,7 +157,7 @@ void main()
         vec2 d2 = (t.uv2.xy - t.uv01.xy) * batch.uv.xy;
         float det = d1.x * d2.y - d2.x * d1.y;
         uint heightMap = batch.info.z != kNone ? batch.info.z : batch.info.x;
-        ivec2 texSize = textureSize(textures[nonuniformEXT(heightMap)], 0);
+        ivec2 texSize = textureSize(textures[nonuniformEXT(rtTex(heightMap))], 0);
         vec2 texel = 1.0 / vec2(max(texSize, ivec2(1)));
         if (abs(det) > 1e-10) {
             vec3 dpdu = (e1 * d2.y - e2 * d1.y) / det;
@@ -188,10 +189,10 @@ void main()
         if (!s.hit) {
             return;
         }
-        PtMaterial m = materials[s.record];
+        PtMaterial m = ptMaterial(s.record);
         if ((m.kind & kMatTransmissive) != 0u) {
             float a = (m.kind & kMatWater) != 0u ? clamp(m.alpha, 0.0, 1.0)
-                : textureLod(textures[nonuniformEXT(records[s.record].texture)], s.uv * m.uv.xy + m.uv.zw, 0.0).a;
+                : textureLod(textures[nonuniformEXT(rtTex(rtRecord(s.record).texture))], s.uv * m.uv.xy + m.uv.zw, 0.0).a;
             flux *= 1.0 - a;
             origin = s.position + dir * 0.01;
             continue;

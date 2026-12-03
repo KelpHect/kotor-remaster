@@ -30,7 +30,7 @@ void main()
     }
     vec4 albedo = imageLoad(gAlbedo, pixel);
     float distance = imageLoad(gPosition, pixel).w;
-    int bounces = int(pt.flags.y);
+    int bounces = min(int(min(pt.flags.y, uint(kMaxBounces))), kMaxBounces);
     vec3 origin = ptOffset(position, normal);
 
     // Mirror lobe (environment-mapped floors and walls): one ray, its miss sees the batch's environment map.
@@ -41,14 +41,14 @@ void main()
         vec3 fp;
         vec3 fn;
         bool fh;
-        specular = albedo.a * tracePath(origin, dir, distance, bounces, true, materials[record].envmap,
+        specular = albedo.a * tracePath(origin, dir, distance, bounces, true, ptMaterial(record).envmap,
                                         fp, fn, fh);
     }
     imageStore(outSpecular, pixel, vec4(specular, 1.0));
 
     GiReservoir r = giEmpty();
     if (maxOf(albedo.rgb) > 0.0) {
-        int samples = int(max(pt.flags.z, 1u));
+        int samples = int(clamp(pt.flags.z, 1u, uint(kMaxSamples)));
         for (int i = 0; i < samples; ++i) {
             vec3 dir = cosineSample(normal, vec2(rnd(), rnd()));
             GiReservoir candidate = giEmpty();

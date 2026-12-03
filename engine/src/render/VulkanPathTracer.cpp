@@ -34,7 +34,16 @@ constexpr std::uint32_t kFlagSun = 32u;
 constexpr std::uint32_t kFlagDebug = 64u;
 constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
-// Caps (engine choices, docs/remaster/pathtracing.md).
+// Caps (engine choices, docs/remaster/pathtracing.md). The shaders clamp to the same numbers
+// (pt_common.glsl kMaxBounces, kMaxSamples, kMaxPhotons).
+constexpr int kMaxBounces = 8;
+constexpr int kMaxSamples = 4;
+constexpr int kMinPhotonsLog2 = 14;
+constexpr int kMaxPhotonsLog2 = 20;
+// Path segments per frame at most (pixels x (samples + the mirror path) x (bounces + 3)): keeps one
+// frame's submission far under the Windows GPU watchdog (2 s). The reference mode is the same frame
+// repeated, each its own submission and fence, so it accumulates in bounded chunks.
+constexpr std::uint64_t kMaxPathSegments = 1ull << 26;
 constexpr std::size_t kMaxTargets = 262144;
 constexpr std::size_t kMaxCausticLights = 64;
 // The photons' fixed point (pt_photons.comp splat, pt_caustic.comp accumAt).
@@ -266,10 +275,11 @@ bool VulkanPathTracer::create(VulkanRemaster& owner, std::string& error)
 #endif
     ready_ = true;
     logInfo(concat("remaster path tracer: ", pathTracing_ ? (reference_ ? "reference" : "real time") : "off",
-                   " caustics=", caustics_ ? "on" : "off", pathTracing_ ? concat(" bounces=", std::clamp(settings_.ptBounces, 1, 16),
-                   " spp=", std::clamp(settings_.ptSamples, 1, 16), " restir=", settings_.ptRestir ? "on" : "off",
+                   " caustics=", caustics_ ? "on" : "off", pathTracing_ ? concat(" bounces=", std::clamp(settings_.ptBounces, 1, kMaxBounces),
+                   " spp=", std::clamp(settings_.ptSamples, 1, kMaxSamples), " restir=", settings_.ptRestir ? "on" : "off",
                    " sun=", settings_.ptSun ? "on" : "off", " denoiser=", denoiser_ ? denoiser_->name() : "none") : std::string(),
-                   caustics_ ? concat(" photons=2^", std::clamp(settings_.causticPhotons, 14, 20)) : std::string()));
+                   caustics_ ? concat(" photons=2^", std::clamp(settings_.causticPhotons, kMinPhotonsLog2, kMaxPhotonsLog2))
+                             : std::string()));
     return true;
 }
 
@@ -677,7 +687,7 @@ void VulkanPathTracer::writeMaterial(std::uint32_t record, const kotor::TextureB
         TargetBatch target;
         target.firstIndex = batch.firstIndex;
         target.indexCount = batch.indexCount - batch.indexCount % 3u;
-        target.texture = batch.texture;
+        target.texture = valid(batch.texture) ? batch.texture : 0u; // read through the bindless array
         target.kind = m.kind;
         target.bumpmap = m.bumpmap;
         target.alpha = m.alpha;
@@ -842,8 +852,11 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     // ---- lights: [0] the sun, [1 + i] rm-rt's lights[i], then rm-rt's emissive[] triangles ----
     const auto& rtLights = owner_->lightSummaries();
     const auto& rtEmissive = owner_->emissiveSummaries();
-    lightCount_ = static_cast<std::uint32_t>(1u + rtLights.size());
-    emitterCount_ = pathTracing_ ? static_cast<std::uint32_t>(rtEmissive.size()) : 0u;
+    // What rm-rt uploaded this frame (its buffers may have failed to grow: then fewer than the summaries).
+    const std::size_t rtLightCount = std::min<std::size_t>(rtLights.size(), owner_->lightCount());
+    lightCount_ = static_cast<std::uint32_t>(1u + rtLightCount);
+    emitterCount_ = pathTracing_ ? static_cast<std::uint32_t>(std::min<std::size_t>(rtEmissive.size(), owner_->emissiveCount()))
+                                 : 0u;
     const std::uint32_t total = lightCount_ + emitterCount_;
     if (!ensureHostBuffer(data.lightCdf, total * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
         return false;
@@ -857,7 +870,7 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     // The sun weighs as much as a bright lamp at arm's length: inside, its rays mostly end on a roof.
     weights[0] = luminance(sunColour) * 0.5f;
     const float reach = 400.0f;
-    for (std::size_t i = 0; i < rtLights.size(); ++i) {
+    for (std::size_t i = 0; i < rtLightCount; ++i) {
         const VulkanRemaster::LightSummary& light = rtLights[i];
         const float radius = light.radius;
         const float k = 9.0f / (2.0f * radius * radius);
@@ -920,7 +933,7 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
         if (sunOn && luminance(sunColour) > 0.0f) {
             candidates.emplace_back(luminance(sunColour), 0u);
         }
-        for (std::size_t i = 0; i < rtLights.size(); ++i) {
+        for (std::size_t i = 0; i < rtLightCount; ++i) {
             const VulkanRemaster::LightSummary& light = rtLights[i];
             const float radius = light.radius;
             const float gap = std::max(kotor::length(light.position - centre) - halfDiagonal, 0.0f);
@@ -951,7 +964,7 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
             }
             out[(candidates.size() - 1u) * 4u + 1u] = 1.0f;
             causticLightCount_ = static_cast<std::uint32_t>(candidates.size());
-            photonCount_ = 1u << std::clamp(settings_.causticPhotons, 14, 20);
+            photonCount_ = 1u << std::clamp(settings_.causticPhotons, kMinPhotonsLog2, kMaxPhotonsLog2);
         }
     }
 
@@ -967,8 +980,27 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     params.flags[0] = (pathTracing_ ? kFlagPathTracing : 0u) | (reference_ ? kFlagReference : 0u)
         | (caustics_ && photonCount_ > 0 ? kFlagCaustics : 0u) | (settings_.ptRestir ? kFlagRestir : 0u)
         | (frameReset_ ? kFlagReset : 0u) | (sunOn ? kFlagSun : 0u) | (debug_ ? kFlagDebug : 0u);
-    params.flags[1] = static_cast<std::uint32_t>(std::clamp(settings_.ptBounces, 1, 16));
-    params.flags[2] = static_cast<std::uint32_t>(std::clamp(settings_.ptSamples, 1, 16));
+    // Bounces and samples: the caps, then the per-frame budget (fewer samples first, then bounces).
+    int bounces = std::clamp(settings_.ptBounces, 1, kMaxBounces);
+    int samples = std::clamp(settings_.ptSamples, 1, kMaxSamples);
+    const std::uint64_t pixels = static_cast<std::uint64_t>(extent_.width) * extent_.height;
+    const auto segments = [&] {
+        return pixels * static_cast<std::uint64_t>(samples + 1) * static_cast<std::uint64_t>(bounces + 3);
+    };
+    while (samples > 1 && segments() > kMaxPathSegments) {
+        --samples;
+    }
+    while (bounces > 1 && segments() > kMaxPathSegments) {
+        --bounces;
+    }
+    if (pathTracing_ && (bounces != settings_.ptBounces || samples != settings_.ptSamples) && !budgetLogged_) {
+        budgetLogged_ = true;
+        logInfo(concat("remaster path tracer: ", extent_.width, "x", extent_.height, " runs bounces=", bounces, " spp=",
+                       samples, " (asked ", settings_.ptBounces, " / ", settings_.ptSamples, "; caps ", kMaxBounces, " / ",
+                       kMaxSamples, " and ", kMaxPathSegments, " path segments per frame)"));
+    }
+    params.flags[1] = static_cast<std::uint32_t>(bounces);
+    params.flags[2] = static_cast<std::uint32_t>(samples);
     params.flags[3] = static_cast<std::uint32_t>(owner_->frameNumber());
     params.tuning[0] = std::clamp(settings_.ptExposure, 0.05f, 8.0f);
     params.tuning[1] = std::clamp(settings_.causticStrength, 0.0f, 4.0f);

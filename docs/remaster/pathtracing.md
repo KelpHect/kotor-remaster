@@ -23,8 +23,8 @@ row). Everything is off by default.
 | `--pt` | `pt=1` | Path tracing replaces the raster lighting of the 3D scene |
 | `--pt-reference` | `pt_reference=1` | Offline reference: accumulates without limit while the view is still (screenshots) |
 | `--rt-caustics` | `rt_caustics=1` | Caustics through and off water and glass, with the hybrid RT modes, with `--pt`, or alone |
-| `--pt-bounces n` | `pt_bounces=n` | Indirect bounces with next-event estimation (1..16, default 3) |
-| `--pt-spp n` | `pt_spp=n` | Indirect paths per pixel per frame (1..16, default 1) |
+| `--pt-bounces n` | `pt_bounces=n` | Indirect bounces with next-event estimation (1..8 run, default 3; see "Caps") |
+| `--pt-spp n` | `pt_spp=n` | Indirect paths per pixel per frame (1..4 run, default 1; see "Caps") |
 | `--pt-no-restir` | `pt_restir=0` | Plain next-event estimation and paths, no reservoir reuse |
 | `--pt-no-sun` | `pt_sun=0` | Leaves the ARE sun out of the light list |
 | `--pt-exposure x` | `pt_exposure=x` (percent above 8) | Scales the path-traced radiance (0.05..8, default 1) |
@@ -37,6 +37,24 @@ row). Everything is off by default.
 tracer computes all of their light. It also replaces the stencil shadows. The log names the mode, for
 example `remaster: ... pt=on caustics=on denoiser=svgf`. The path tracer then logs its own line:
 `remaster path tracer: real time caustics=on bounces=3 spp=1 restir=on sun=on denoiser=svgf photons=2^18`.
+
+### Caps
+
+Every frame is one GPU submission, and Windows resets a GPU that runs one for about 2 seconds (a black
+screen, a device loss). So the work of a frame is bounded, whatever the settings say:
+
+- bounces at most 8, paths per pixel at most 4, photons at most 2^20 (VulkanPathTracer.cpp and the same
+  constants in pt_common.glsl, which clamps again);
+- pixels x (paths + the mirror path) x (bounces + 3) at most 2^26 path segments a frame: past it the
+  path tracer runs fewer paths, then fewer bounces, and logs once what it runs;
+- a path ends after bounces + 2 vertices (water and pane crossings count), Russian roulette ends most
+  sooner; one ray query looks at 64 non-opaque candidate triangles at most;
+- the reference mode is the same bounded frame repeated: each frame is its own submission with its own
+  fence, so the accumulation advances in small chunks.
+
+Every buffer and texture index the shaders take is clamped to what its buffer or the bindless set
+holds (rt_common.glsl `rtRecord`, `rtTex`; pt_common.glsl `ptMaterial`, the light counts), and pixel
+indices never pass the path tracer's own images (pt_screen.glsl `screenSize`).
 
 ## Where it runs in the frame
 
