@@ -1,4 +1,5 @@
 #include "kotor/Localization.h"
+#include "kotor/CaseFs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -19,7 +20,7 @@ std::string lower(std::string text)
 
 std::vector<std::uint8_t> readFile(const std::filesystem::path& path)
 {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    std::ifstream file(caseResolve(path), std::ios::binary | std::ios::ate);
     if (!file) {
         return {};
     }
@@ -272,7 +273,8 @@ std::filesystem::path Localization::voiceFile(const std::string& resref) const
     }
     candidates.push_back(root_ / "streamwaves" / (key + ".wav"));
     candidates.push_back(root_ / "streamsounds" / (key + ".wav"));
-    for (const std::filesystem::path& candidate : candidates) {
+    for (const std::filesystem::path& candidateIn : candidates) {
+        const std::filesystem::path candidate = caseResolve(candidateIn);
         std::error_code error;
         if (std::filesystem::is_regular_file(candidate, error)) {
             return candidate;
@@ -284,7 +286,7 @@ std::filesystem::path Localization::voiceFile(const std::string& resref) const
 std::size_t Localization::localizedLipArchives() const
 {
     std::error_code error;
-    const std::filesystem::path lips = root_ / "lips";
+    const std::filesystem::path lips = caseResolve(root_ / "lips");
     if (!std::filesystem::is_directory(lips, error)) {
         return 0;
     }
