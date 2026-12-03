@@ -87,6 +87,9 @@ void VideoEffectController::enable(kotor::Install& install, std::int32_t row)
 VideoEffectController::NodeResult VideoEffectController::applyDialogueNode(
     kotor::Install& install, std::int32_t camVidEffect, bool staticCamera)
 {
+    // Retail 006306e0 (the dialogue camera switch): a static camera (CameraAngle 6) node enables its CamVidEffect
+    // row through 005edf10 -> 005f7710 unless it is -1 or -2 (0059eaa0 reads it with default -1); the other
+    // camera paths call 005edf20 -> 005f40e0, which turns the effect off.
     if (!staticCamera) {
         const bool wasActive = state_.active();
         disable();

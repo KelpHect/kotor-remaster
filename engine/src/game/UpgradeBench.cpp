@@ -15,9 +15,11 @@
 // can take, each tagged with that row in UpgradeType (255 for the item's own properties). The save
 // stores which are installed as the item's `Upgrades` bit mask (bit N = upgrade.2da row N).
 //
-// What is NOT modelled: the property an installed upgrade adds is not applied to combat, because the
-// engine applies no weapon or armor properties anywhere; installing changes the item (what it shows,
-// what is saved) and spends the upgrade item, nothing more.
+// What an installed upgrade changes: the property tagged with its row turns on. Weapon bonuses (enhancement, attack,
+// damage, Keen, Massive Criticals) come through Rules::weaponPropertyBonus and the swing's Profile; every other
+// property (ability, saves, skills, AC, regeneration, immunity, resistance ...) becomes held effects through
+// GameSession::syncItemEffects, which assembleUpgrades calls after the bits change. Upgrades on a saved companion's
+// gear are read from the save's own Upgrades and PropertiesList.
 
 namespace ke {
 
@@ -187,6 +189,7 @@ bool GameSession::assembleUpgrades(std::size_t inventoryIndex, const std::map<in
             }
         }
         syncInventoryObjects(); // the item object carries the bits too (the next sync reads them)
+        syncItemEffects(scriptWorld_.pc); // the bits turn the item's upgrade-tagged properties on or off
         logEvent("upgrades " + target.resref + " = " + std::to_string(bits));
     }
     return changed;

@@ -97,7 +97,21 @@ else()
 endif()
 
 set(KOTOR_HAVE_FFMPEG OFF)
-if(EXISTS "${KOTOR_FFMPEG_ROOT}/include/libavcodec/avcodec.h")
+if(NOT WIN32 AND NOT DEFINED ENV{KOTOR_FFMPEG_ROOT})
+    # Linux: the distribution FFmpeg development packages (libavcodec-dev, libavformat-dev, libswscale-dev).
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(KOTOR_FFMPEG_PC QUIET IMPORTED_TARGET libavcodec libavformat libavutil libswscale)
+    endif()
+    if(TARGET PkgConfig::KOTOR_FFMPEG_PC)
+        set(KOTOR_HAVE_FFMPEG ON)
+        add_library(kotor_ffmpeg INTERFACE)
+        target_link_libraries(kotor_ffmpeg INTERFACE PkgConfig::KOTOR_FFMPEG_PC)
+        target_compile_definitions(kotor_ffmpeg INTERFACE KOTOR_HAVE_FFMPEG=1)
+        message(STATUS "FFmpeg Bink decoder (system): ${KOTOR_FFMPEG_PC_VERSION}")
+    endif()
+endif()
+if(NOT KOTOR_HAVE_FFMPEG AND EXISTS "${KOTOR_FFMPEG_ROOT}/include/libavcodec/avcodec.h")
     find_library(KOTOR_AVCODEC_LIBRARY NAMES avcodec
                  PATHS "${KOTOR_FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
     find_library(KOTOR_AVFORMAT_LIBRARY NAMES avformat

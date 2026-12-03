@@ -72,6 +72,7 @@ private:
     int beginDialogue(GameSession& game);
     int pollDialogue(GameSession& game);
     int pollFight(GameSession& game);
+    void scanFallen(GameSession& game);
     int pollModule(GameSession& game);
     int doExpect(GameSession& game);
     int doList(GameSession& game);
@@ -90,6 +91,8 @@ private:
     bool godmode_ = false;
     double fixedDt_ = 0.0;
     double sim_ = 0.0;
+    double lastCast_ = -10.0;      // fight powers=: when the last power went out
+    std::size_t powerCursor_ = 0;  // fight powers=: the next power of the cycle
     std::chrono::steady_clock::time_point lastTick_{};
     bool haveLastTick_ = false;
     std::vector<float> frameMs_;
@@ -141,6 +144,10 @@ private:
     double lastAttackClick_ = 0.0;
     int healParty(GameSession& game, int below, int limit);
     std::set<std::string> fightSeen_;
+    std::set<std::string> deadSeen_;   // hostiles already known dead (their fall is counted once)
+    bool deadScanned_ = false;
+    int carriedKills_ = 0;             // hostiles that fell near the leader since the last fight step began
+    std::set<std::string> fightEver_; // every hostile this fight step has met (the audit count)
     int fightKilled_ = 0;
     // idle / partyselect
     double idleUntil_ = 0.0;
