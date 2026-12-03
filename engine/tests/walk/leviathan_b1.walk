@@ -1,0 +1,6 @@
+# Leviathan B1: from the retail save "4. Leviathan/000374" (lev_m40ab command deck): discovery.
+autodialogue first
+idle 5
+note start
+sheet
+list kinds=creature,door,placeable,trigger,waypoint range=80
