@@ -2150,7 +2150,10 @@ struct ShadowFrame {
 };
 ShadowFrame buildShadowFrame(const Scene& scene, const ShadowView& view);
 // Light of a room mesh without a lightmap: the nearby lights but not the ARE's DynAmbientColor.
-SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended = false);
+SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended = false, const Vec3* focus = nullptr);
+// Re-picks the room parts' lights from the scene focus (scene +0xa8, Scene::SetSceneFocus 00458ba0), as retail
+// does once per frame.
+void relightRoomParts(Scene& scene, Vec3 focus);
 // The light a batch's material lets through (both backends draw with this).
 SampledLight materialLight(const TextureBatch& batch, const SampledLight& light);
 // The environment step of scene.frag and GlScene.cpp, for the checks. `lighting` is the vertex lighting the

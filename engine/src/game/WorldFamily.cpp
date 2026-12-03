@@ -350,6 +350,17 @@ int runWorldFamilyTest(GameSession& game)
         const kotor::SampledLight glowing = kotor::sampleSceneLight(glow, {0.0f, 0.0f, 0.0f});
         check(std::abs(glowing.ambient.x - 1.0f / 5.5f) < 1e-4f, "ambient_only_light_adds_ambient");
         check(glowing.lights[0].colour.x == 0.0f, "ambient_only_light_has_no_diffuse");
+        // 004a3cf0 drops only an exactly black light: a darkening (negative) light is bound.
+        kotor::Scene dark;
+        dark.ambient = {};
+        dark.diffuse = {};
+        kotor::Scene::WorldLight darkLight;
+        darkLight.position = {1.0f, 0.0f, 0.0f};
+        darkLight.colour = {-0.5f, -0.5f, -0.5f};
+        darkLight.radius = 10.0f;
+        dark.lights.push_back(darkLight);
+        const kotor::SampledLight darkened = kotor::sampleSceneLight(dark, {0.0f, 0.0f, 0.0f});
+        check(darkened.lights[0].colour.x == -0.5f, "negative_light_is_bound");
     }
     return ok ? 0 : 1;
 }

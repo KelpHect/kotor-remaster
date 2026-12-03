@@ -863,6 +863,7 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     kotor::Scene loaded = kotor::loadModule(install_, module, savedGit_);
     module_ = module;
     scene_ = std::move(loaded);
+    roomFocusSet_ = false;
     if (effects_) {
         effects_->resetScene();
     }
@@ -2989,6 +2990,14 @@ void GameSession::update(float dt, const InputState& rawInput)
     }
     updateFacialMeshes();
     tickHeadFollow(dt);
+    // The client's frame update (00602eb0) sets the scene focus to the party leader's position (Scene::SetSceneFocus
+    // 00458ba0); the room parts' lights are picked from it each frame (0046e5c0).
+    if (const kotor::Vec3 focus = controlledPosition();
+        !roomFocusSet_ || focus.x != roomFocus_.x || focus.y != roomFocus_.y || focus.z != roomFocus_.z) {
+        roomFocus_ = focus;
+        roomFocusSet_ = true;
+        kotor::relightRoomParts(scene_, focus);
+    }
     advanceMovie(dt);
     tickDialogueAdvance(dt);
     updateAnimations(dt);

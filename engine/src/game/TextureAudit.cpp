@@ -700,6 +700,29 @@ int runMaterialFamilyTest(GameSession& game)
                   "object_light_fades_in_004a3f70");
         }
         check(kotor::length(kotor::roomMeshLight(lit, {}, false).ambient) > 0.1f, "solid_room_mesh_keeps_dynamic_ambient");
+        {
+            // 0046e5c0 sorts the room lights from the scene focus (scene +0xa8, 00458ba0), not from the part.
+            kotor::Scene focused;
+            focused.ambient = {};
+            focused.diffuse = {};
+            const auto add = [&](float x) {
+                kotor::Scene::WorldLight light;
+                light.position = {x, 0.0f, 0.0f};
+                light.colour = {1.0f, 1.0f, 1.0f};
+                light.radius = 10.0f;
+                light.priority = 2;
+                light.dynamicType = 1;
+                focused.lights.push_back(light);
+            };
+            add(1.0f);
+            add(2.0f);
+            add(3.0f);
+            add(100.0f);
+            const kotor::Vec3 focus{99.0f, 0.0f, 0.0f};
+            check(kotor::roomMeshLight(focused, {}, false).lights[2].position.x == 3.0f
+                      && kotor::roomMeshLight(focused, {}, false, &focus).lights[0].position.x == 100.0f,
+                  "room_lights_sorted_from_the_scene_focus");
+        }
         lit.ambient = {0.5f, 0.5f, 0.5f};
         lit.diffuse = {1.0f, 1.0f, 1.0f};
         const kotor::SampledLight withSun = kotor::sampleSceneLight(lit, {});

@@ -12964,8 +12964,9 @@ int runApplication(const Options& options)
             effect.distortEntities = game->effects().distortionEntities();
             effect.distortPhase = game->effects().distortionPhase();
             // Options CB_SHADOWS: CClientOptions::SetShadows 0061d6b0 sets 0078e3a8, the gate on
-            // Scene::RenderShadows in Scene::Render (00451750). The scene focus (scene +0xa8, set
-            // through 00458ba0) is taken as the controlled creature's place: not proven, RETAIL row 46.
+            // Scene::RenderShadows in Scene::Render (00451750). The scene focus (scene +0xa8) is set by the
+            // client's frame update 00602eb0 through Scene::SetSceneFocus 00458ba0 to the party leader's
+            // position (party slot 0, +0x24); not ported: 5 m ahead of the camera (0062ed30) in its +0xb4 mode.
             effect.shadows = !userSettings || userSettings->get("graphics.shadows") != 0.0f;
             const kotor::Vec3 focus = game->controlledPosition();
             effect.shadowFocus = {focus.x, focus.y, focus.z};

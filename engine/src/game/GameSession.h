@@ -1266,6 +1266,8 @@ private:
     void faceDialogueParticipants();
     bool appearanceRows(); // Loads appearanceHeads_.
     void tickHeadFollow(float dt);
+    kotor::Vec3 roomFocus_{};   // the scene focus the room parts were last lit from (scene +0xa8)
+    bool roomFocusSet_ = false;
     void syncEntityToScriptWorld(std::size_t index);
     std::string scriptSource(const std::string& resref);
 
