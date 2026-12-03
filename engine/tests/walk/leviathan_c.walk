@@ -1,6 +1,7 @@
 # Leviathan C: from the retail save "4. Leviathan/000384" (lev_m40ac) discovery
 autodialogue first
-idle 5
-note start
-list kinds=creature,door,placeable,trigger,waypoint range=80
 sheet
+idle 3
+fight kills=3 heal=50 timeout=200
+heal
+list kinds=creature,door,placeable,trigger range=40
