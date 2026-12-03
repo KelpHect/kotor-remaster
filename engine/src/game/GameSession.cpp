@@ -5507,6 +5507,11 @@ bool GameSession::targetableKind(std::size_t index) const
         return !entity.isStatic && entity.openState == 0 && !entity.open && !entity.dead;
     case kotor::EntityKind::Placeable:
         return entity.useable && !entity.dead;
+    case kotor::EntityKind::Trigger:
+        // 004f2c30 case 7: a trap the scanner has detected and that is still armed. The trap-hostile test of
+        // the same case only refuses a scanner that is neither a party member nor friendly to the trap's
+        // faction, and the targeting scan here only runs for the controlled party member.
+        return entity.trapFlag && entity.trapDetected && !entity.trapDisarmed;
     default:
         return false;
     }
@@ -5651,6 +5656,25 @@ void GameSession::tickEnemySighted(float dt)
     bool seen = false;
     if (!controlledDead() && !dialogueView_.active) {
         buildTargetLists(angular, forward);
+        // 005fa5a0 (the mine entry of the loop): the first detected mine in sight selects itself and, with the
+        // Mine Sighted autopause option (bit 0x2000), pauses with reason 11 (SetAutoPaused 005f3f10). The
+        // flag stays while one is in the list.
+        bool anyMine = false;
+        for (const TargetCandidate& candidate : angular) {
+            if (scene_.entities[candidate.index].kind != kotor::EntityKind::Trigger) {
+                continue;
+            }
+            anyMine = true;
+            if (!mineSighted_ && targetVisible(candidate.index)) {
+                mineSighted_ = true;
+                autoPauseRequest_ = 11;
+                selectedEntity_ = static_cast<std::uint32_t>(candidate.index);
+                targetLosTimer_ = 0.0f;
+            }
+        }
+        if (!anyMine) {
+            mineSighted_ = false;
+        }
         std::size_t sighted = static_cast<std::size_t>(-1);
         bool anyHostile = false;
         for (const TargetCandidate& candidate : angular) {

@@ -1217,6 +1217,25 @@ struct ActiveEffect {
 // UTC sheet fields that script queries read (GetRacialType, GetGender,
 // GetAbilityScore, GetLevelByPosition, GetSkillRank, ...). `parsed` is false for
 // entities that did not come from a UTC.
+// Retail 004fd490 CSWSCreature::GetMaxForcePoints, the branch for a creature without level-up records (a UTC
+// template or a stored companion): base Force points (the UTC / save "ForcePoints", stats +0x122) +
+// (WIS modifier + CHA modifier) x total class levels + 40 with Force Sensitive (feat 116), at least the level;
+// 0 when none of its classes is a Jedi class (ids 3, 4, 5, 005a6060). Checked against the stored
+// MaxForcePoints of Jedi companions in saves (base 60, level 10, WIS 13, CHA 16 -> 100). The player's
+// sheet, which keeps level records, takes the other branch (Rules::maxForcePoints).
+inline std::int32_t retailMaxForcePoints(std::int32_t base, std::int32_t level, std::int32_t wisScore,
+                                         std::int32_t chaScore, bool forceSensitive, bool jediClass)
+{
+    if (!jediClass) {
+        return 0;
+    }
+    const auto modifier = [](std::int32_t score) {
+        return static_cast<std::int32_t>(std::floor((static_cast<double>(score) - 10.0) / 2.0));
+    };
+    const std::int32_t total = base + (modifier(wisScore) + modifier(chaScore)) * level + (forceSensitive ? 40 : 0);
+    return total >= level ? total : level;
+}
+
 struct CreatureStats {
     bool parsed = false;
     std::int32_t race = 0;
@@ -1231,6 +1250,15 @@ struct CreatureStats {
     std::vector<std::int32_t> skills;                              // SkillList ranks, row order
     std::vector<std::int32_t> feats;                               // FeatList
     std::vector<std::int32_t> powers;                              // ClassList[].KnownList0
+    // SpecAbilityList: the creature's special abilities (spells.2da rows 51-63 and the monster rows). Retail
+    // keeps 12-byte entries (spell, ready flag, caster level) at creature +0x128; casting one sets the flag to 0
+    // (005a6880), and the talent search takes only ready entries (005ab9e0).
+    struct SpecialAbility {
+        std::int32_t spell = -1;
+        std::int32_t flags = 0; // SpellFlags, 1 ready
+        std::int32_t level = 0; // SpellCasterLevel
+    };
+    std::vector<SpecialAbility> specialAbilities;
     std::int32_t forcePoints = 0;                                  // CurrentForce
     std::int32_t maxForcePoints = 0;                               // ForcePoints
     bool fromSavedCreature = false; // the fields above were replaced by a saved AVAILNPC<n> creature
@@ -1384,6 +1412,7 @@ struct Entity {
     bool trapDetected = false;
     bool trapDisarmed = false;
     bool trapSprung = false;
+    bool trapFlagged = false; // retail trigger +0x2c8, set by the Flag Mine action (0050e400)
     // Merchant template data for Store entities.
     std::int32_t storeMarkUp = 100;
     std::int32_t storeMarkDown = 40;

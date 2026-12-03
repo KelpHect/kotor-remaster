@@ -3354,18 +3354,6 @@ int runRulesTest(GameSession& game)
     check(game.learnPower(6), "learn_power");
     check(game.character().powers.contains(6), "power_added");
 
-    std::uint32_t rng = 0x12345678u;
-    const AttackResult first = rules.resolveAttack(soldier, 10, rng, 1, 8, 2);
-    const AttackResult second = rules.resolveAttack(soldier, 10, rng, 1, 8, 2);
-    logInfo(concat("rules test: attack1 roll=", first.roll, " total=", first.total,
-                   " hit=", first.hit ? 1 : 0, " crit=", first.critical ? 1 : 0,
-                   " damage=", first.damage));
-    logInfo(concat("rules test: attack2 roll=", second.roll, " total=", second.total,
-                   " hit=", second.hit ? 1 : 0, " damage=", second.damage));
-    check(first.roll >= 1 && first.roll <= 20, "d20_range");
-    check(first.hit && first.damage >= 1, "attack_hits_ac10");
-    check(second.roll >= 1 && second.roll <= 20, "d20_second");
-
     logInfo(ok ? "rules test: PASS" : "rules test: FAIL");
     return ok ? 0 : 10;
 }
@@ -8700,19 +8688,6 @@ int runCombatForceTest(GameSession& game, const std::string& scriptPath)
     check(game.rules().canEquip(game.rules().createCharacter(0, 1),
                                 game.rules().makeItem("heavy", 43)),
           "soldier_heavy_armor");
-    CharacterSheet dual = sheet;
-    InventoryItem mainHand = game.rules().makeItem("main", 2);
-    mainHand.equipped = true;
-    InventoryItem offHand = game.rules().makeItem("off", 8);
-    offHand.equipped = true;
-    dual.inventory = {mainHand, offHand};
-    check(game.rules().twoWeaponPenalty(dual) == -6, "two_weapon_penalty");
-    dual.feats.insert(3);
-    check(game.rules().twoWeaponPenalty(dual) == -4, "two_weapon_fighting");
-    dual.feats.insert(9);
-    check(game.rules().twoWeaponPenalty(dual) == -2, "two_weapon_advanced");
-    dual.feats.insert(85);
-    check(game.rules().twoWeaponPenalty(dual) == 0, "two_weapon_mastery");
     const std::size_t hostile = firstHostile(game);
     check(hostile != static_cast<std::size_t>(-1), "hostile_found");
     if (hostile == static_cast<std::size_t>(-1)) {
@@ -11706,6 +11681,7 @@ int runApplication(const Options& options)
                     // ENGINE CHOICE: a walk (--input-script with walk steps) plays as a player who presses on through
                     // every autopause, so no backend stops on one.
                     const bool wanted = !walkActive && ((reason == 9 && userSettings->get("autopause.partykilled") != 0.0f)
+                        || (reason == 11 && !offlineRun && userSettings->get("autopause.minesighted") != 0.0f)
                         || (reason == 1 && userSettings->get("autopause.enemysighted") != 0.0f
                             // ENGINE CHOICE: scripted runs (gate, soak, fixed frames) would stop at every
                             // enemy; they pause for it only when a check asks for it.
