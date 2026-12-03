@@ -1851,6 +1851,7 @@ struct EmitterInstance {
     std::vector<Vec3> bolt;
     bool boltTargetSet = false;
     Vec3 boltTarget;
+    Vec3 boltTargetZ{0.0f, 0.0f, 1.0f}; // the Z axis of the target node the beam ends on
     bool lightningReady = false;    // +0x1f7: the first frame with a target set the bolt up
     LightningBolt lightning;
     std::vector<LightningBolt> branches; // +0x258
