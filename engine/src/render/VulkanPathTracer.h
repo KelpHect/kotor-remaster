@@ -190,6 +190,7 @@ private:
     std::size_t materialCapacity_ = 0;
     std::uint64_t materialsFrame_ = ~0ull; // the frame beginMaterials last ran in
     std::vector<float> weights_;           // the light CDF's weights (reused every frame)
+    bool budgetLogged_ = false;
 
     // Timestamps (--rt-stats).
     VkQueryPool queryPool_ = VK_NULL_HANDLE;

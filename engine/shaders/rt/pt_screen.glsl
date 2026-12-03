@@ -25,8 +25,11 @@ layout(set = 1, binding = 25, rgba16f) uniform image2D outCaustic;
 layout(set = 1, binding = 26) uniform sampler2D prevCaustic;
 layout(set = 1, binding = 27) uniform sampler2D colourCopy;
 
-uint pixelIndex(ivec2 p) { return uint(p.y) * rtFrame.frame.z + uint(p.x); }
-uint pixelCount() { return rtFrame.frame.z * rtFrame.frame.w; }
+// The frame block's size, never past the path tracer's own images: the reservoir and caustic buffers
+// are sized from those (VulkanPathTracer::createImages), so no pixel index reaches past them.
+ivec2 screenSize() { return min(ivec2(rtFrame.frame.zw), imageSize(gPosition)); }
+uint pixelIndex(ivec2 p) { return uint(p.y) * uint(screenSize().x) + uint(p.x); }
+uint pixelCount() { ivec2 s = screenSize(); return uint(s.x) * uint(s.y); }
 
 bool loadPrimary(ivec2 pixel, out vec3 position, out vec3 normal, out uint record)
 {

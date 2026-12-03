@@ -46,6 +46,16 @@ layout(set = 1, binding = 0, std140) uniform PtParams {
 layout(set = 1, binding = 1, std430) readonly buffer PtMaterials { PtMaterial materials[]; };
 layout(set = 1, binding = 4, std430) readonly buffer PtLightCdf { float lightCdf[]; };
 
+// Hard caps, whatever the parameter block says (VulkanPathTracer.cpp holds the same numbers; the C++
+// side also keeps pixels x samples x bounces under a per-frame budget, docs/remaster/pathtracing.md).
+const int kMaxBounces = 8;
+const int kMaxSamples = 4;
+const uint kMaxPhotons = 1u << 20;
+// Candidate (non-opaque) triangles one ray query looks at, at most: past it the ray keeps what it has.
+const uint kPtMaxCandidates = 64u;
+
+PtMaterial ptMaterial(uint record) { return materials[min(record, uint(materials.length()) - 1u)]; }
+
 layout(push_constant) uniform PtPush {
     uint pass;
     uint parity;   // which of the ping-pong images is this frame's
@@ -131,7 +141,7 @@ const uint kRayPath = 1u;    // transmissive surfaces are hits (the path decides
 
 bool ptCandidate(uint record, uint primitive, vec2 bary, uint mode)
 {
-    if ((records[record].flags & kGeomTransmissive) != 0u) {
+    if ((rtRecord(record).flags & kGeomTransmissive) != 0u) {
         return mode == kRayPath;
     }
     return candidateSolid(record, primitive, bary);
@@ -144,7 +154,15 @@ Surface ptSurfaceAt(vec3 origin, vec3 dir, float t, uint record, uint primitive,
     s.hit = true;
     s.t = t;
     s.record = record;
-    GeomRecord r = records[record];
+    GeomRecord r = rtRecord(record);
+    s.position = origin + dir * t;
+    s.normal = -dir;
+    s.uv = vec2(0.0);
+    s.uv1 = vec2(0.0);
+    s.selfIllum = vec3(0.0);
+    if (!rtGeomValid(r)) {
+        return s;
+    }
     uvec3 tri = triangleIndices(r, primitive);
     VertexData data = VertexData(r.vertices);
     vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
@@ -177,8 +195,10 @@ Surface ptSurfaceAt(vec3 origin, vec3 dir, float t, uint record, uint primitive,
 Surface ptTrace(vec3 origin, vec3 dir, float tmax, uint mode)
 {
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, kMaskAll, origin, 0.0, dir, tmax);
-    while (rayQueryProceedEXT(rq)) {
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, kMaskAll, origin, 0.0, dir, max(tmax, 0.0));
+    uint visits = 0u;
+    while (visits < kPtMaxCandidates && rayQueryProceedEXT(rq)) {
+        ++visits;
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))
                 + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, false));
@@ -211,16 +231,19 @@ Surface ptTrace(vec3 origin, vec3 dir, float tmax, uint mode)
 // (water: the Classic envOnlyAlpha, its reflectance; a pane: the texel's alpha, its coverage).
 float transmissiveAlpha(uint record, uint primitive, vec2 bary)
 {
-    PtMaterial m = materials[record];
+    PtMaterial m = ptMaterial(record);
     if ((m.kind & kMatWater) != 0u) {
         return clamp(m.alpha, 0.0, 1.0);
     }
-    GeomRecord r = records[record];
+    GeomRecord r = rtRecord(record);
+    if (!rtGeomValid(r)) {
+        return 1.0;
+    }
     uvec3 tri = triangleIndices(r, primitive);
     VertexData data = VertexData(r.vertices);
     vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
     vec2 uv = vertexUv(data, tri.x, 6u) * w.x + vertexUv(data, tri.y, 6u) * w.y + vertexUv(data, tri.z, 6u) * w.z;
-    return clamp(textureLod(textures[nonuniformEXT(r.texture)], uv * m.uv.xy + m.uv.zw, 0.0).a, 0.0, 1.0);
+    return clamp(textureLod(textures[nonuniformEXT(rtTex(r.texture))], uv * m.uv.xy + m.uv.zw, 0.0).a, 0.0, 1.0);
 }
 
 // The share of light that gets from origin along dir to tmax: 0 behind solid geometry. Transmissive
@@ -230,14 +253,16 @@ float ptVisibility(vec3 origin, vec3 dir, float tmax)
     float transmit = 1.0;
     bool blockTransmissive = ptHas(kFlagCaustics);
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, kMaskAll, origin, 0.0, dir, tmax);
-    while (rayQueryProceedEXT(rq)) {
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, kMaskAll, origin, 0.0, dir, max(tmax, 0.0));
+    uint visits = 0u;
+    while (visits < kPtMaxCandidates && rayQueryProceedEXT(rq)) {
+        ++visits;
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))
                 + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, false));
             uint primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
             vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
-            if ((records[record].flags & kGeomTransmissive) != 0u) {
+            if ((rtRecord(record).flags & kGeomTransmissive) != 0u) {
                 if (blockTransmissive) {
                     rayQueryConfirmIntersectionEXT(rq);
                 } else {
@@ -268,10 +293,10 @@ struct Shade {
 
 Shade ptShade(Surface s, float coneDistance)
 {
-    GeomRecord r = records[s.record];
-    PtMaterial m = materials[s.record];
+    GeomRecord r = rtRecord(s.record);
+    PtMaterial m = ptMaterial(s.record);
     vec2 uv = s.uv * m.uv.xy + m.uv.zw;
-    vec4 texel = textureLod(textures[nonuniformEXT(r.texture)], uv, hitLod(r.texture, coneDistance));
+    vec4 texel = textureLod(textures[nonuniformEXT(rtTex(r.texture))], uv, hitLod(r.texture, coneDistance));
     vec3 base = toLinear(texel.rgb);
     Shade o;
     o.kind = m.kind;
@@ -303,14 +328,17 @@ vec3 envRadiance(uint envmap, vec3 dir)
         return pt.sky.rgb;
     }
     vec2 ll = vec2(atan(dir.y, dir.x) / (2.0 * kPi) + 0.5, acos(clamp(dir.z, -1.0, 1.0)) / kPi);
-    return toLinear(textureLod(textures[nonuniformEXT(envmap)], ll, 0.0).rgb);
+    return toLinear(textureLod(textures[nonuniformEXT(rtTex(envmap))], ll, 0.0).rgb);
 }
 
 // ---- lights ----------------------------------------------------------------------------------------
 // Light is measured in the Classic shader's own terms: a surface lit by D shows albedo x D, so a point
 // light gives D = colour x attenuation x cos, the sun colour x cos, and an emitter (1/pi) Le cos cos' A / d^2.
 
-uint lightTotal() { return pt.counts.x + pt.counts.y; }
+// [0] the sun, [1, 1 + lights) rm-rt's lights[], then rm-rt's emissive[]: each part never past its buffer.
+uint ptLightCount() { return min(pt.counts.x, rtLightCount() + 1u); }
+uint ptEmitterCount() { return min(pt.counts.y, rtEmissiveCount()); }
+uint lightTotal() { return min(ptLightCount() + ptEmitterCount(), uint(lightCdf.length())); }
 
 uint pickLight(float u, out float pdf)
 {
@@ -354,7 +382,7 @@ vec3 lightSample(uint id, vec2 u, vec3 p, vec3 n, out vec3 dir, out float dist)
         dist = rtFrame.fogRange.z * 4.0;
         return pt.sunColour.rgb * max(dot(n, dir), 0.0);
     }
-    if (id < pt.counts.x) {
+    if (id < ptLightCount()) {
         // rm-rt's area light: a point on its source (fixture triangles or sphere), rt_lights.glsl.
         RtLight l = lights[id - 1u];
         vec3 to = lightSamplePoint(l, p, u) - p;
@@ -369,7 +397,7 @@ vec3 lightSample(uint id, vec2 u, vec3 p, vec3 n, out vec3 dir, out float dist)
         float window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
         return toLinear(l.colour.rgb) * attenuation * window * window * max(dot(n, dir), 0.0);
     }
-    RtEmissive e = emissive[id - pt.counts.x];
+    RtEmissive e = emissive[id - ptLightCount()];
     vec2 bary;
     vec3 y = emissivePoint(e, u, bary);
     vec3 to = y - p;
@@ -390,7 +418,7 @@ float lightVisibility(uint id, vec3 p, vec3 n, vec3 dir, float dist)
 {
     vec3 origin = ptOffset(p, n);
     float tmax = dist;
-    if (id < pt.counts.x) {
+    if (id < ptLightCount()) {
         if (id != 0u) {
             // rm-rt's rule: the last 10 % of the ray, at least 0.25 and at most 1 unit, is not traced (the lamp's housing).
             tmax = dist - clamp(dist * 0.1, 0.25, 1.0);
@@ -438,6 +466,8 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
     bool specular = neeEmittersCount;
     uint env = missEnv;
     float maxT = rtFrame.fogRange.z;
+    bounces = clamp(bounces, 0, kMaxBounces);
+    // Hard cap: bounces + 2 vertices (transmissive crossings count too), Russian roulette ends most sooner.
     for (int depth = 0; depth <= bounces + 2; ++depth) {
         Surface s = ptTrace(origin, dir, maxT, kRayPath);
         if (!s.hit) {
@@ -450,13 +480,13 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
             firstPosition = s.position;
             firstNormal = s.normal;
         }
-        PtMaterial m = materials[s.record];
+        PtMaterial m = ptMaterial(s.record);
         if ((m.kind & kMatTransmissive) != 0u) {
             // Water and panes: reflect alpha, pass 1 - alpha straight on (no lens; caustics handle focus).
             float a = ((m.kind & kMatWater) != 0u) ? clamp(m.alpha, 0.0, 1.0) : 0.0;
             if ((m.kind & kMatWater) == 0u) {
-                GeomRecord r = records[s.record];
-                a = textureLod(textures[nonuniformEXT(r.texture)], s.uv * m.uv.xy + m.uv.zw, 0.0).a;
+                GeomRecord r = rtRecord(s.record);
+                a = textureLod(textures[nonuniformEXT(rtTex(r.texture))], s.uv * m.uv.xy + m.uv.zw, 0.0).a;
             }
             if (rnd() < a) {
                 dir = reflect(dir, s.normal);
@@ -471,7 +501,7 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
         Shade sh = ptShade(s, coneDistance);
         // rm-rt's emissive[] holds the triangles glowing past its threshold: next-event estimation counts
         // them, a path that meets one by chance adds nothing (unless it came off a mirror).
-        bool inLightList = pt.counts.y > 0u && maxOf(s.selfIllum) >= pt.sky.w;
+        bool inLightList = ptEmitterCount() > 0u && maxOf(s.selfIllum) >= pt.sky.w;
         if (!inLightList || specular) {
             radiance += throughput * sh.emission;
         }
@@ -511,8 +541,6 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
 }
 
 // ---- screen ----------------------------------------------------------------------------------------
-
-ivec2 screenSize() { return ivec2(rtFrame.frame.zw); }
 
 // The last frame's pixel of this one through rm-frame's motion vectors (previous - current, UV units).
 vec2 previousUv(vec2 uv, vec2 motion) { return uv + motion; }
