@@ -2,6 +2,7 @@
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
 #include "kotor/TextureCache.h"
+#include "render/RemasterSettings.h"
 #include "script/ActionTable.h"
 #include "script/Ncs.h"
 #include "script/Random.h"
@@ -345,6 +346,40 @@ ke::kotor::Texture shippedTexture(const char* name, int w, int h, bool alpha)
     return texture;
 }
 
+// rm-post settings: settings.ini keys and --remaster-* options land in RemasterSettings; defaults are off.
+void testRemasterPostSettings()
+{
+    ke::RemasterSettings defaults;
+    expect(!defaults.postAny() && !defaults.ao && !defaults.bloom && !defaults.tonemap && defaults.msaa == 1
+               && defaults.anisotropy == 1 && defaults.hiresTextures.empty(),
+           "rm-post settings default to off");
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "kotor_remaster_post_settings.ini";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "music=1\r\nremaster.msaa=4\r\nremaster.anisotropy=16\r\nremaster.ao=1\r\nremaster.bloom=1\r\n"
+               "remaster.bloom_intensity=6\r\nremaster.tonemap=1\r\nremaster.hires_textures=D:/packs/hd \r\n";
+    }
+    ke::RemasterSettings read;
+    expect(ke::readRemasterSettings(file, read), "remaster.* keys are read");
+    expect(read.msaa == 4 && read.anisotropy == 16 && read.ao && read.bloom && read.tonemap, "rm-post switches read");
+    expect(std::fabs(read.bloomIntensity - 0.06f) < 1e-6f, "bloom_intensity in percent");
+    expect(read.hiresTextures == fs::path("D:/packs/hd"), "hires_textures path, trailing space and CR trimmed");
+    expect(!read.enabled, "rm-post keys do not turn the remaster frame on");
+    std::error_code ec;
+    fs::remove(file, ec);
+    ke::RemasterSettings args;
+    expect(ke::applyRemasterArg("--remaster-msaa", "8", args) && args.msaa == 8, "--remaster-msaa");
+    expect(!ke::applyRemasterArg("--remaster-msaa", "0", args) && !ke::applyRemasterArg("--remaster-msaa", "x", args),
+           "--remaster-msaa rejects 0 and text");
+    expect(ke::applyRemasterArg("--remaster-ao-radius", "2.5", args) && args.aoRadius == 2.5f, "--remaster-ao-radius");
+    expect(ke::applyRemasterArg("--remaster-bloom-knee", "0.5", args) && args.bloomKnee == 0.5f, "--remaster-bloom-knee");
+    expect(ke::applyRemasterArg("--remaster-post-fallback", "msaa,bloom", args) && args.postFalls("msaa")
+               && args.postFalls("bloom") && !args.postFalls("ao") && !args.postFalls("bloo"),
+           "--remaster-post-fallback list");
+    expect(!ke::applyRemasterArg("--remaster-hires-textures", "", args), "--remaster-hires-textures needs a folder");
+}
+
 void testTextureCache()
 {
     namespace fs = std::filesystem;
@@ -445,6 +480,7 @@ int main()
     testNcsVm();
     testPythonRandom();
     testTextureCache();
+    testRemasterPostSettings();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

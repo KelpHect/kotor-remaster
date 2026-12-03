@@ -2,7 +2,9 @@
 #include "render/Backend.h"
 #include "render/Bmp.h"
 #include "render/VulkanScene.h"
+#include "render/VulkanFrame.h"
 #include "render/VulkanPost.h"
+#include "render/VulkanPostFx.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
 
@@ -324,10 +326,10 @@ public:
 
         std::string sceneError;
         VulkanScene::Quality quality;
-        quality.msaa = options.post.msaa;
-        quality.anisotropy = options.post.anisotropy;
-        quality.msaaFallback = options.post.falls("msaa");
-        quality.anisotropyFallback = !anisotropyEnabled_; // absent on the device, or --remaster-fallback
+        quality.msaa = options.remaster.msaa;
+        quality.anisotropy = options.remaster.anisotropy;
+        quality.msaaFallback = options.remaster.postFalls("msaa");
+        quality.anisotropyFallback = !anisotropyEnabled_; // absent on the device, or --remaster-post-fallback
         sceneRenderer_.setQuality(quality);
         if (sceneRenderer_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_, format_, sceneError)) {
             sceneReady_ = true;
@@ -349,6 +351,10 @@ public:
             }
         } else {
             logWarn(concat("Vulkan scene renderer unavailable; HUD-only: ", sceneError));
+        }
+        if (sceneReady_ && options_.remaster.enabled && remasterDevice_) {
+            remaster_ = options_.remaster;
+            enableRemasterFrame();
         }
 
         if (options.gpuTimes) {
@@ -435,9 +441,38 @@ public:
         }
     }
 
+    void setRemaster(const RemasterSettings& settings) override
+    {
+        remaster_ = settings;
+        if (!remasterAvailable_) {
+            return;
+        }
+        vkDeviceWaitIdle(device_);
+        if (!settings.enabled) {
+            remasterActive_ = false;
+            sceneRenderer_.setDepthSampled(false);
+            std::string resizeError;
+            sceneRenderer_.resize(extent_, resizeError);
+            logInfo("Remaster frame off: Classic");
+            return;
+        }
+        configureRemaster();
+    }
+
+    std::string remasterStatus() const override
+    {
+        if (!remasterActive_) {
+            return {};
+        }
+        const VkExtent2D render = frame_.renderExtent();
+        return concat("remaster ", frame_.upscalerLabel(), " render ", render.width, "x", render.height, " output ",
+                      extent_.width, "x", extent_.height);
+    }
+
     void setScene(const kotor::Scene* scene) override
     {
         scene_ = scene;
+        sceneChanged_ = true;
         if (scene_ != nullptr && sceneReady_) {
             // The previous scene's buffers and images may still be in flight.
             vkDeviceWaitIdle(device_);
@@ -473,6 +508,7 @@ public:
     void setVideoEffect(const VideoEffectState& effect) override
     {
         postRenderer_.setEffect(effect);
+        remasterPost_.setEffect(effect);
         sceneRenderer_.setDistortion(effect.distortEntities, effect.distortPhase);
         sceneRenderer_.setShadows(effect.shadows, {effect.shadowFocus[0], effect.shadowFocus[1], effect.shadowFocus[2]});
     }
@@ -898,6 +934,11 @@ public:
         previewScene_ = nullptr;
         previewViews_.clear();
         postRenderer_.shutdown();
+        remasterPost_.shutdown();
+        postFx_.shutdown();
+        frame_.shutdown();
+        remasterActive_ = false;
+        remasterAvailable_ = false;
         if (sceneReady_) {
             sceneRenderer_.shutdown();
             sceneReady_ = false;
@@ -1188,6 +1229,61 @@ private:
         return true;
     }
 
+    // Device features the remaster frame and FSR use. The FSR runtimes (upscaler 4.x ML, 3.1, frame
+    // generation) need 16-bit/8-bit shader types, subgroup size control, cooperative matrices (FSR 4 ML) and
+    // more; the FSR sample enables what the device supports, and so does this, minus the robustness
+    // features (which only cost time). The scene's remaster pipelines need independentBlend.
+    struct RemasterDeviceFeatures {
+        VkPhysicalDeviceFeatures2 features2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        VkPhysicalDeviceVulkan11Features features11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+        VkPhysicalDeviceVulkan12Features features12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceVulkan13Features features13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+        VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+        VkPhysicalDeviceShaderFloat8FeaturesEXT float8{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
+        std::vector<const char*> extensions;
+    };
+
+    void prepareRemasterDevice(RemasterDeviceFeatures& f, VkDeviceCreateInfo& createInfo)
+    {
+        std::uint32_t count = 0;
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> available(count);
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
+        f.extensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        const bool cooperative = hasExtension(available, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+        const bool float8 = hasExtension(available, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+        f.features2.pNext = &f.features11;
+        f.features11.pNext = &f.features12;
+        f.features12.pNext = &f.features13;
+        void** tail = &f.features13.pNext;
+        if (cooperative) {
+            *tail = &f.cooperative;
+            tail = &f.cooperative.pNext;
+            f.extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+        }
+        if (float8) {
+            *tail = &f.float8;
+            tail = &f.float8.pNext;
+            f.extensions.push_back(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+        }
+        vkGetPhysicalDeviceFeatures2(physicalDevice_, &f.features2);
+        f.features2.features.robustBufferAccess = VK_FALSE;
+        f.features13.robustImageAccess = VK_FALSE;
+        f.features12.bufferDeviceAddressCaptureReplay = VK_FALSE;
+        f.features12.bufferDeviceAddressMultiDevice = VK_FALSE;
+        f.features13.dynamicRendering = VK_TRUE;
+        f.cooperative.cooperativeMatrixRobustBufferAccess = VK_FALSE;
+        createInfo.pNext = &f.features2;
+        createInfo.enabledExtensionCount = static_cast<std::uint32_t>(f.extensions.size());
+        createInfo.ppEnabledExtensionNames = f.extensions.data();
+        remasterDevice_ = true;
+        logInfo(concat("Vulkan remaster device: independentBlend ", f.features2.features.independentBlend == VK_TRUE,
+                       " cooperativeMatrix ", cooperative && f.cooperative.cooperativeMatrix == VK_TRUE, " float8 ",
+                       float8 && f.float8.shaderFloat8 == VK_TRUE, " float16 ", f.features12.shaderFloat16 == VK_TRUE,
+                       " subgroupSizeControl ", f.features13.subgroupSizeControl == VK_TRUE));
+    }
+
     bool createDevice(std::string& error)
     {
         const float priority = 1.0f;
@@ -1214,8 +1310,8 @@ private:
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
         VkPhysicalDeviceFeatures enabled{};
-        anisotropyEnabled_ = options_.post.anisotropy > 1 && supported.samplerAnisotropy == VK_TRUE
-            && !options_.post.falls("anisotropy");
+        anisotropyEnabled_ = options_.remaster.anisotropy > 1 && supported.samplerAnisotropy == VK_TRUE
+            && !options_.remaster.postFalls("anisotropy");
         enabled.samplerAnisotropy = anisotropyEnabled_ ? VK_TRUE : VK_FALSE;
 
         VkDeviceCreateInfo createInfo{};
@@ -1226,6 +1322,13 @@ private:
         createInfo.pQueueCreateInfos = queueInfos.data();
         createInfo.enabledExtensionCount = 1;
         createInfo.ppEnabledExtensionNames = deviceExtensions;
+
+        // Remaster (docs/remaster/frame.md): only when the settings ask for it at start; Classic keeps the
+        // create info above untouched.
+        RemasterDeviceFeatures remasterFeatures;
+        if (options_.remaster.enabled) {
+            prepareRemasterDevice(remasterFeatures, createInfo);
+        }
 
         const VkResult result = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
         if (result != VK_SUCCESS) {
@@ -1470,6 +1573,9 @@ private:
             if (!postResizeError.empty()) {
                 logError(concat("Vulkan video effect target resize failed: ", postResizeError));
             }
+            if (remasterActive_) {
+                configureRemaster();
+            }
         }
 
         info_.swapchain =
@@ -1519,9 +1625,321 @@ private:
         }
     }
 
+    // The remaster frame (docs/remaster/frame.md): built only when the settings ask for it at start.
+    void enableRemasterFrame()
+    {
+        std::string error;
+        // Test hook: behave as a device without the remaster frame (the fallback must be Classic).
+        if (const char* forced = SDL_getenv("KOTOR_REMASTER_FORCE_FALLBACK"); forced != nullptr && *forced == '1') {
+            logWarn("Remaster frame unavailable, Classic kept: KOTOR_REMASTER_FORCE_FALLBACK");
+            return;
+        }
+        if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), error)
+            || !sceneRenderer_.enableRemaster(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
+                                              VulkanFrame::kReactiveFormat, error)
+            || !remasterPost_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_,
+                                         VulkanFrame::kColourFormat, error)) {
+            logWarn(concat("Remaster frame unavailable, Classic kept: ", error));
+            frame_.shutdown();
+            remasterPost_.shutdown();
+            return;
+        }
+        remasterAvailable_ = true;
+        enablePostFx();
+        configureRemaster();
+    }
+
+    // rm-post S16-04: AO, bloom and the SDR tone map on the remaster frame's HDR target. Each is opt-in;
+    // a forced fallback (--remaster-post-fallback) or a device that cannot build them keeps the frame
+    // without them, so the result is the remaster frame with the option off.
+    void enablePostFx()
+    {
+        VulkanPostFx::Settings settings;
+        settings.ao = remaster_.ao && !remaster_.postFalls("ao");
+        settings.aoRadius = remaster_.aoRadius;
+        settings.aoStrength = remaster_.aoStrength;
+        settings.bloom = remaster_.bloom && !remaster_.postFalls("bloom");
+        settings.bloomIntensity = remaster_.bloomIntensity;
+        settings.bloomKnee = remaster_.bloomKnee;
+        settings.tonemap = remaster_.tonemap && !remaster_.postFalls("tonemap");
+        std::string error;
+        if ((settings.ao || settings.bloom || settings.tonemap)
+            && !postFx_.initialize(device_, physicalDevice_, VulkanFrame::kColourFormat, settings, kMaxFramesInFlight,
+                                   error)) {
+            logWarn(concat("Remaster post unavailable, frame kept without it: ", error));
+            postFx_.shutdown();
+            settings = {};
+        }
+        const auto report = [](const char* name, bool requested, bool used) {
+            if (requested) {
+                logInfo(concat("Remaster ", name, ": requested on, using ", used ? "on" : "off"));
+            }
+        };
+        report("AO", remaster_.ao, settings.ao);
+        report("bloom", remaster_.bloom, settings.bloom);
+        report("tonemap", remaster_.tonemap, settings.tonemap);
+    }
+
+    void recordDepthLayout(VkCommandBuffer commandBuffer, VkImageLayout from, VkImageLayout to)
+    {
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.oldLayout = from;
+        barrier.newLayout = to;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = sceneRenderer_.depthImage();
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+        const bool toRead = to == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = toRead ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT;
+        barrier.dstAccessMask = toRead ? VK_ACCESS_SHADER_READ_BIT
+                                       : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                           | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        const VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        vkCmdPipelineBarrier(commandBuffer, toRead ? tests : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             toRead ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : tests, 0, 0, nullptr, 0, nullptr, 1,
+                             &barrier);
+    }
+
+    // Sizes the remaster targets for the swapchain and the settings (idle device).
+    void configureRemaster()
+    {
+        std::string error;
+        sceneRenderer_.setDepthSampled(true);
+        if (!frame_.configure(remaster_, extent_, error)) {
+            logError(concat("Remaster frame targets failed, Classic kept: ", error));
+            remasterActive_ = false;
+            sceneRenderer_.setDepthSampled(false);
+            sceneRenderer_.resize(extent_, error);
+            return;
+        }
+        sceneRenderer_.resize(frame_.renderExtent(), error);
+        std::string postError;
+        if (!postFx_.resize(frame_.renderExtent(), postError)) {
+            logWarn(concat("Remaster post targets failed, frame kept without them: ", postError));
+            postFx_.shutdown();
+            postError.clear();
+        }
+        remasterPost_.resize(frame_.renderExtent(), postError);
+        if (!postError.empty()) {
+            logWarn(concat("Remaster video effect target failed: ", postError));
+        }
+        remasterActive_ = sceneRenderer_.depthSampleView() != VK_NULL_HANDLE;
+        sceneChanged_ = true;
+        logInfo(concat("Remaster frame on: ", describeRemaster(remaster_)));
+    }
+
+    bool recordRemasterFrame(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, std::string& error)
+    {
+        VkCommandBufferBeginInfo beginInfo{};
+        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
+            error = "vkBeginCommandBuffer failed";
+            return false;
+        }
+        if (gpuTimes_ != VK_NULL_HANDLE) { // --gpu-times: the whole frame's GPU time
+            vkCmdResetQueryPool(commandBuffer, gpuTimes_, currentFrame_ * 2u, 2u);
+            vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u);
+        }
+        VkImageMemoryBarrier toColor{};
+        toColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        toColor.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        toColor.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        toColor.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toColor.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toColor.image = swapchainImages_[imageIndex];
+        toColor.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        toColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &toColor);
+        sceneRenderer_.prepareDepth(commandBuffer);
+        sceneRenderer_.updateProceduralTextures(commandBuffer, currentFrame_, kMaxFramesInFlight);
+        frame_.prepareTargets(commandBuffer);
+
+        const std::uint64_t nowNs = SDL_GetTicksNS();
+        const double frameMs = lastFrameNs_ != 0 ? static_cast<double>(nowNs - lastFrameNs_) / 1e6 : 16.7;
+        lastFrameNs_ = nowNs;
+        const SceneMotion& motion = frame_.beginFrame(camera_, sceneChanged_, frameMs);
+        sceneChanged_ = false;
+
+        const VkExtent2D render = frame_.renderExtent();
+        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(frameIndex_) * 0.02f);
+        VkClearValue sky{};
+        sky.color = {{0.06f, 0.07f + 0.05f * pulse, 0.10f + 0.08f * pulse, 1.0f}};
+        if (sceneRenderer_.hasScene()) {
+            const kotor::Vec3 clear = sceneRenderer_.clearColour();
+            sky.color = {{clear.x, clear.y, clear.z, 1.0f}};
+        }
+        std::array<VkRenderingAttachmentInfo, 3> targets{};
+        const VkImageView views[3] = {frame_.colourView(), frame_.motionView(), frame_.reactiveView()};
+        for (std::size_t i = 0; i < 3; ++i) {
+            targets[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            targets[i].imageView = views[i];
+            targets[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            targets[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            targets[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        }
+        targets[0].clearValue = sky;
+        VkRenderingAttachmentInfo depthAttachment{};
+        depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        depthAttachment.imageView = sceneRenderer_.depthView();
+        depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        depthAttachment.clearValue.depthStencil = {1.0f, 0};
+        VkRenderingInfo renderingInfo{};
+        renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        renderingInfo.renderArea.extent = render;
+        renderingInfo.layerCount = 1;
+        renderingInfo.colorAttachmentCount = 3;
+        renderingInfo.pColorAttachments = targets.data();
+        renderingInfo.pDepthAttachment = &depthAttachment;
+        renderingInfo.pStencilAttachment = &depthAttachment;
+        VkViewport viewport{0.0f, 0.0f, static_cast<float>(render.width), static_cast<float>(render.height), 0.0f, 1.0f};
+        VkRect2D scissor{{0, 0}, render};
+        const auto begin = [&](bool sceneTargets, bool withDepth) {
+            renderingInfo.colorAttachmentCount = sceneTargets ? 3u : 1u;
+            renderingInfo.pDepthAttachment = withDepth ? &depthAttachment : nullptr;
+            renderingInfo.pStencilAttachment = renderingInfo.pDepthAttachment;
+            vkCmdBeginRendering(commandBuffer, &renderingInfo);
+            vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+            vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+        };
+        const auto resume = [&](bool sceneTargets, bool withDepth) {
+            VkMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(commandBuffer,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+                                 0, 1, &barrier, 0, nullptr, 0, nullptr);
+            for (VkRenderingAttachmentInfo& target : targets) {
+                target.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            }
+            depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            begin(sceneTargets, withDepth);
+        };
+        begin(true, true);
+        const bool drawScene = sceneReady_ && scene_ != nullptr;
+        if (drawScene) {
+            sceneRenderer_.setRemasterPass(&motion, currentFrame_);
+            sceneRenderer_.draw(commandBuffer, camera_, render);
+        }
+        // The Classic order of FrameBufferModifications (blur, distortion, video effect), on the HDR target.
+        const VkImage colourImage = frame_.colourImage();
+        if (drawScene && remasterPost_.blurReady()) {
+            vkCmdEndRendering(commandBuffer);
+            if (remasterPost_.blurPrimed()) {
+                remasterPost_.recordCopy(commandBuffer, colourImage);
+                resume(false, false);
+                remasterPost_.recordBlur(commandBuffer);
+                vkCmdEndRendering(commandBuffer);
+            }
+            remasterPost_.recordAccumulate(commandBuffer, colourImage);
+            resume(true, true);
+        } else {
+            remasterPost_.blurSkipped();
+        }
+        if (drawScene && remasterPost_.copyView() != VK_NULL_HANDLE && remasterPost_.effect().distorting()
+            && sceneRenderer_.distortionVisible()) {
+            vkCmdEndRendering(commandBuffer);
+            remasterPost_.recordCopy(commandBuffer, colourImage);
+            resume(true, true);
+            sceneRenderer_.drawDistortion(commandBuffer, camera_, render, remasterPost_.copyView());
+        }
+        if (drawScene && remasterPost_.needed()) {
+            vkCmdEndRendering(commandBuffer);
+            remasterPost_.recordCopy(commandBuffer, colourImage);
+            resume(false, false);
+            remasterPost_.recordDraw(commandBuffer);
+        }
+        vkCmdEndRendering(commandBuffer);
+        sceneRenderer_.setRemasterPass(nullptr, 0);
+        if (drawScene && postFx_.active() && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE) {
+            // rm-post: AO, bloom, tone map on the HDR target, reading the scene depth read-only.
+            recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                              VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+            VulkanPostFx::Camera camera;
+            camera.fovYDegrees = camera_.fovYDegrees;
+            camera.aspect = render.height > 0 ? static_cast<float>(render.width) / static_cast<float>(render.height) : 1.0f;
+            camera.nearClip = camera_.nearClip;
+            camera.farClip = camera_.farClip;
+            postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
+                           sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera);
+            recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                              VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        }
+
+        frame_.resolve(commandBuffer, sceneRenderer_, swapchainImages_[imageIndex], swapchainViews_[imageIndex], camera_);
+
+        // The UI pass at the output resolution, over the composed frame, with its own depth for the previews.
+        frame_.prepareOutputDepth(commandBuffer);
+        VkRenderingAttachmentInfo output{};
+        output.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        output.imageView = swapchainViews_[imageIndex];
+        output.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        output.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        output.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingAttachmentInfo outputDepth{};
+        outputDepth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        outputDepth.imageView = frame_.outputDepthView();
+        outputDepth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        outputDepth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        outputDepth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        outputDepth.clearValue.depthStencil = {1.0f, 0};
+        VkRenderingInfo uiInfo{};
+        uiInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        uiInfo.renderArea.extent = extent_;
+        uiInfo.layerCount = 1;
+        uiInfo.colorAttachmentCount = 1;
+        uiInfo.pColorAttachments = &output;
+        uiInfo.pDepthAttachment = &outputDepth;
+        uiInfo.pStencilAttachment = &outputDepth;
+        vkCmdBeginRendering(commandBuffer, &uiInfo);
+        VkViewport full{0.0f, 0.0f, static_cast<float>(extent_.width), static_cast<float>(extent_.height), 0.0f, 1.0f};
+        VkRect2D fullScissor{{0, 0}, extent_};
+        vkCmdSetViewport(commandBuffer, 0, 1, &full);
+        vkCmdSetScissor(commandBuffer, 0, 1, &fullScissor);
+        if (previewReady_ && previewScene_ != nullptr && !previewViews_.empty()) {
+            const std::size_t viewCount = std::min<std::size_t>(previewViews_.size(), kMaxPreviewViews);
+            for (std::size_t i = 0; i < viewCount; ++i) {
+                previewRenderer_.drawView(commandBuffer, previewViews_[i], extent_);
+            }
+        }
+        if (ImDrawData* drawData = ImGui::GetDrawData(); drawData != nullptr) {
+            ImGui_ImplVulkan_RenderDrawData(drawData, commandBuffer);
+        }
+        vkCmdEndRendering(commandBuffer);
+        if (sceneRenderer_.recordShadowProbe(commandBuffer)) {
+            shadowProbeInFlight_ = true;
+        }
+        VkImageMemoryBarrier toPresent = toColor;
+        toPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        toPresent.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        toPresent.dstAccessMask = 0;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &toPresent);
+        if (gpuTimes_ != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u + 1u);
+            gpuTimeWritten_[currentFrame_] = true;
+        }
+        if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
+            error = "vkEndCommandBuffer failed";
+            return false;
+        }
+        return true;
+    }
+
     bool recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex,
                              std::string& error)
     {
+        if (remasterActive_ && sceneReady_) {
+            return recordRemasterFrame(commandBuffer, imageIndex, error);
+        }
         VkCommandBufferBeginInfo beginInfo{};
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
@@ -1876,6 +2294,16 @@ private:
     std::unordered_map<std::uint64_t, VulkanScene::UiImage> uiImages_;
     VulkanPost postRenderer_;
     std::uint32_t lastImageIndex_ = 0;
+    // Remaster frame (docs/remaster/frame.md); untouched while Classic runs.
+    RemasterSettings remaster_;
+    VulkanFrame frame_;
+    VulkanPost remasterPost_; // the Classic post passes on the HDR scene target
+    VulkanPostFx postFx_;     // rm-post AO / bloom / tonemap on the HDR scene target (S16-04)
+    bool remasterDevice_ = false; // the device was created with the remaster features
+    bool remasterAvailable_ = false;
+    bool remasterActive_ = false;
+    bool sceneChanged_ = true;
+    std::uint64_t lastFrameNs_ = 0;
 
     std::string deviceName_ = "unknown";
     std::string deviceTypeName_ = "unknown";

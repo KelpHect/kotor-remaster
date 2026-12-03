@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Remaster rm-post gate (docs/SPRINT16.md S16-01, S16-03): hidden-window Vulkan readback per feature.
+"""Remaster rm-post gate (docs/SPRINT16.md S16-01, S16-03, S16-04): hidden-window Vulkan readback per feature.
 
 For each shot the engine renders a fixed clock and saves the last frame. Checks:
   classic      every remaster option at its off value is bit-identical to no option at all;
   feature on   differs from classic, and twice the same run gives the same bytes (deterministic);
-  fallback     --remaster-fallback <feature> is bit-identical to classic (as on a device without it);
+  fallback     --remaster-post-fallback <feature> is bit-identical to classic (as on a device without it);
   textures     2x copies of the shipped texels (from --texture-dump) stay close to classic; tinted copies
                change the frame; GL with every option keeps Classic;
   resize       a run resized mid-way with every option on ends at the new size with a drawn frame;
   validation   a --validate run with every option on reports no more validation messages than Classic.
+  post         AO, bloom and tonemap on the remaster frame (--remaster): each changes the remaster frame,
+               is deterministic, and its forced fallback is bit-identical to the remaster frame without it;
+               AO only darkens, bloom keeps the mean brightness (energy-conserving), and without the
+               remaster frame the options leave Classic bit-identical; resize and validation as above.
 Frame times (avg ms/frame from the engine's exit line, vsync off, uncapped) go to --report as TSV.
 Every engine run writes only below --out; the install is only read.
 """
@@ -26,7 +30,19 @@ SHOTS = [
     ("grass_sky", ["--module", "danm13", "--capture-camera", "entry"], 90),
     ("env_map", ["--module", "lev_m40aa", "--capture-camera", "entry"], 90),
 ]
-ALL_ON = ["--msaa", "4", "--anisotropy", "16"]
+ALL_ON = ["--remaster-msaa", "4", "--remaster-anisotropy", "16"]
+POST_ON = ["--remaster", "--remaster-ao", "--remaster-bloom", "--remaster-tonemap"]
+
+
+def mean_level(path: Path) -> float:
+    """Mean RGB level (0..255) of a frame."""
+    width, height, step, data = read_bmp(path)
+    stride = (width * step + 3) & ~3
+    total = 0
+    for y in range(height):
+        row = data[y * stride:y * stride + width * step]
+        total += sum(row[0::step]) + sum(row[1::step]) + sum(row[2::step])
+    return total / (3 * width * height)
 
 
 def read_bmp(path: Path) -> tuple[int, int, int, bytes]:
@@ -155,12 +171,17 @@ def below_normal() -> None:
 
 BUDGET = [
     ("classic", []),
-    ("msaa2", ["--msaa", "2"]),
-    ("msaa4", ["--msaa", "4"]),
-    ("msaa8", ["--msaa", "8"]),
-    ("anisotropy16", ["--anisotropy", "16"]),
-    ("hires2x", ["--hires-textures", "{cache}"]),
-    ("all", ["--msaa", "4", "--anisotropy", "16", "--hires-textures", "{cache}"]),
+    ("msaa2", ["--remaster-msaa", "2"]),
+    ("msaa4", ["--remaster-msaa", "4"]),
+    ("msaa8", ["--remaster-msaa", "8"]),
+    ("anisotropy16", ["--remaster-anisotropy", "16"]),
+    ("hires2x", ["--remaster-hires-textures", "{cache}"]),
+    ("all", ["--remaster-msaa", "4", "--remaster-anisotropy", "16", "--remaster-hires-textures", "{cache}"]),
+    ("remaster", ["--remaster"]),
+    ("remaster_ao", ["--remaster", "--remaster-ao"]),
+    ("remaster_bloom", ["--remaster", "--remaster-bloom"]),
+    ("remaster_tonemap", ["--remaster", "--remaster-tonemap"]),
+    ("remaster_post_all", POST_ON + ["--remaster-anisotropy", "16", "--remaster-hires-textures", "{cache}"]),
 ]
 
 
@@ -194,6 +215,60 @@ def budget(run: Runner, shots, report: str) -> int:
     return 1 if run.failures else 0
 
 
+def post_checks(run: Runner, shot, classic: Path) -> None:
+    """S16-04: AO, bloom and tonemap on the remaster frame's HDR target."""
+    name = shot[0]
+    for extra in (["--remaster-ao"], ["--remaster-bloom"], ["--remaster-tonemap"]):
+        alone, _ = run.run(shot, extra, "classic" + extra[0].replace("--remaster", ""))
+        if alone is not None:
+            (run.ok if alone.read_bytes() == classic.read_bytes() else run.fail)(
+                f"{name}: {extra[0]} without the remaster frame keeps Classic bytes")
+    base, _ = run.run(shot, ["--remaster"], "remaster")
+    if base is None:
+        return
+    base_level = mean_level(base)
+    for feature, flag, label in (("ao", "--remaster-ao", "AO"), ("bloom", "--remaster-bloom", "bloom"),
+                                 ("tonemap", "--remaster-tonemap", "tonemap")):
+        on, text = run.run(shot, ["--remaster", flag], "remaster_" + feature)
+        again, _ = run.run(shot, ["--remaster", flag], "remaster_" + feature + "_again")
+        if on is None:
+            continue
+        mean, share = difference(base, on)
+        (run.ok if mean > 0.0 else run.fail)(f"{name}: {feature} changes the remaster frame (mean {mean:.3f}, {share:.1%} px)")
+        line = f"Remaster {label}: requested on, using on"
+        (run.ok if line in text else run.fail)(f"{name}: {feature} reports '{line}'")
+        if again is not None:
+            (run.ok if again.read_bytes() == on.read_bytes() else run.fail)(f"{name}: {feature} is deterministic")
+        level = mean_level(on)
+        if feature == "ao":
+            (run.ok if level <= base_level + 0.05 else run.fail)(
+                f"{name}: AO only darkens (mean level {base_level:.2f} -> {level:.2f})")
+        if feature == "tonemap":
+            (run.ok if mean < 3.0 else run.fail)(
+                f"{name}: tonemap leaves colours below the knee alone (mean difference {mean:.3f})")
+        if feature == "bloom":
+            (run.ok if abs(level - base_level) < 2.0 else run.fail)(
+                f"{name}: bloom keeps the mean level (energy-conserving: {base_level:.2f} -> {level:.2f})")
+        fallback, text = run.run(shot, ["--remaster", flag, "--remaster-post-fallback", feature],
+                                 "remaster_" + feature + "_fallback")
+        if fallback is not None:
+            (run.ok if fallback.read_bytes() == base.read_bytes() else run.fail)(
+                f"{name}: {feature} fallback == remaster frame without it")
+            (run.ok if f"Remaster {label}: requested on, using off" in text else run.fail)(
+                f"{name}: {feature} fallback reports off")
+    resized, _ = run.run(shot, POST_ON + ["--resize-at", "30:960x540"], "remaster_post_resize")
+    if resized is not None:
+        width, height, _, _ = read_bmp(resized)
+        (run.ok if (width, height) == (960, 540) and colours(resized) >= 64 else run.fail)(
+            f"{name}: remaster post resize to 960x540 ({width}x{height})")
+    _, base_text = run.run(shot, ["--remaster"], "validate_remaster", validate=True)
+    _, post_text = run.run(shot, POST_ON, "validate_remaster_post", validate=True)
+    base_count = base_text.count("Vulkan validation:")
+    post_count = post_text.count("Vulkan validation:")
+    (run.ok if post_count <= base_count else run.fail)(
+        f"{name}: validation messages remaster {base_count}, remaster + AO/bloom/tonemap {post_count}")
+
+
 def main() -> int:
     below_normal()
     parser = argparse.ArgumentParser()
@@ -220,13 +295,13 @@ def main() -> int:
             continue
         if colours(classic) < 64:
             run.fail(f"{name}: classic frame is nearly blank")
-        off, _ = run.run(shot, ["--msaa", "1", "--anisotropy", "1"], "off")
+        off, _ = run.run(shot, ["--remaster-msaa", "1", "--remaster-anisotropy", "1"], "off")
         if off is not None:
             (run.ok if off.read_bytes() == classic.read_bytes() else run.fail)(f"{name}: options off == classic")
 
         for feature, extra, log_line in (
-            ("msaa", ["--msaa", "4"], "Remaster MSAA: requested 4x, using 4x"),
-            ("anisotropy", ["--anisotropy", "16"], "Remaster anisotropy: requested 16x, using 16x"),
+            ("msaa", ["--remaster-msaa", "4"], "Remaster MSAA: requested 4x, using 4x"),
+            ("anisotropy", ["--remaster-anisotropy", "16"], "Remaster anisotropy: requested 16x, using 16x"),
         ):
             on, text = run.run(shot, extra, feature)
             again, _ = run.run(shot, extra, feature + "_again")
@@ -236,7 +311,7 @@ def main() -> int:
                 (run.ok if log_line in text else run.fail)(f"{name}: {feature} reports '{log_line}'")
                 if again is not None:
                     (run.ok if again.read_bytes() == on.read_bytes() else run.fail)(f"{name}: {feature} is deterministic")
-            fallback, text = run.run(shot, extra + ["--remaster-fallback", feature], feature + "_fallback")
+            fallback, text = run.run(shot, extra + ["--remaster-post-fallback", feature], feature + "_fallback")
             if fallback is not None:
                 (run.ok if fallback.read_bytes() == classic.read_bytes() else run.fail)(
                     f"{name}: {feature} fallback == classic")
@@ -258,7 +333,7 @@ def main() -> int:
         tint_cache = run.out / f"{name}_hires_tint"
         made = make_cache(dump, same_cache, False)
         make_cache(dump, tint_cache, True)
-        same, text = run.run(shot, ["--hires-textures", str(same_cache)], "hires_same")
+        same, text = run.run(shot, ["--remaster-hires-textures", str(same_cache)], "hires_same")
         if same is not None:
             replaced = re.search(r"hires textures: replaced (\d+) refused (\d+)", text)
             count = int(replaced.group(1)) if replaced else 0
@@ -266,23 +341,23 @@ def main() -> int:
             mean, share = difference(classic, same)
             (run.ok if mean < 3.0 else run.fail)(
                 f"{name}: 2x copies of the shipped texels stay close to classic (mean {mean:.3f}, {share:.1%} px)")
-        tint, _ = run.run(shot, ["--hires-textures", str(tint_cache)], "hires_tint")
+        tint, _ = run.run(shot, ["--remaster-hires-textures", str(tint_cache)], "hires_tint")
         if tint is not None:
             mean, _ = difference(classic, tint)
             (run.ok if mean > 10.0 else run.fail)(f"{name}: tinted replacements reach the frame (mean {mean:.3f})")
-        install_cache, text = run.run(shot, ["--hires-textures", args.install], "hires_install")
+        install_cache, text = run.run(shot, ["--remaster-hires-textures", args.install], "hires_install")
         if install_cache is not None:
             (run.ok if install_cache.read_bytes() == classic.read_bytes() and "inside the game install" in text
              else run.fail)(f"{name}: a cache folder inside the install is refused")
 
         # GL keeps Classic with every option.
         gl_classic, _ = run.run(shot, [], "gl_classic", backend="opengl")
-        gl_all, _ = run.run(shot, ALL_ON + ["--hires-textures", str(tint_cache)], "gl_all", backend="opengl")
+        gl_all, _ = run.run(shot, ALL_ON + ["--remaster-hires-textures", str(tint_cache)], "gl_all", backend="opengl")
         if gl_classic is not None and gl_all is not None:
             (run.ok if gl_classic.read_bytes() == gl_all.read_bytes() else run.fail)(f"{name}: GL keeps Classic")
 
         # Resize with every option on.
-        resized, _ = run.run(shot, ALL_ON + ["--hires-textures", str(same_cache), "--resize-at", "30:960x540"], "resize")
+        resized, _ = run.run(shot, ALL_ON + ["--remaster-hires-textures", str(same_cache), "--resize-at", "30:960x540"], "resize")
         if resized is not None:
             width, height, _, _ = read_bmp(resized)
             (run.ok if (width, height) == (960, 540) and colours(resized) >= 64 else run.fail)(
@@ -290,12 +365,14 @@ def main() -> int:
 
         # Validation layers: no message the Classic run does not also report.
         _, base_text = run.run(shot, [], "validate_classic", validate=True)
-        _, all_text = run.run(shot, ALL_ON + ["--hires-textures", str(same_cache)], "validate_all", validate=True)
+        _, all_text = run.run(shot, ALL_ON + ["--remaster-hires-textures", str(same_cache)], "validate_all", validate=True)
         if "VK_LAYER_KHRONOS_validation is not installed" in all_text:
             run.fail(f"{name}: the validation layer is not installed")
         base = base_text.count("Vulkan validation:")
         extra = all_text.count("Vulkan validation:")
         (run.ok if extra <= base else run.fail)(f"{name}: validation messages classic {base}, every option {extra}")
+
+        post_checks(run, shot, classic)
 
     if args.report:
         with open(args.report, "w", encoding="utf-8") as handle:

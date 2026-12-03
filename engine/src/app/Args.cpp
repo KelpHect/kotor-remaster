@@ -128,6 +128,26 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.backgroundFps = std::atoi(requireValue());
             continue;
         }
+        if (arg == "--remaster" || arg == "--remaster-no-jitter" || arg == "--remaster-no-mv"
+            || arg == "--remaster-framegen" || arg == "--remaster-pillarbox" || arg == "--remaster-ao"
+            || arg == "--remaster-bloom" || arg == "--remaster-tonemap") {
+            result.options.remasterArgs.emplace_back(std::string(arg), std::string());
+            continue;
+        }
+        if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
+            || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
+            || arg == "--remaster-msaa" || arg == "--remaster-anisotropy" || arg == "--remaster-ao-radius"
+            || arg == "--remaster-ao-strength" || arg == "--remaster-bloom-intensity"
+            || arg == "--remaster-bloom-knee" || arg == "--remaster-hires-textures"
+            || arg == "--remaster-post-fallback") {
+            const char* value = requireValue();
+            RemasterSettings probe;
+            if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
+                return fail(std::move(result), std::string(arg) + " has a missing or unknown value");
+            }
+            result.options.remasterArgs.emplace_back(std::string(arg), std::string(value));
+            continue;
+        }
         if (arg == "--start-minimized") {
             result.options.startMinimized = true;
             continue;
@@ -984,36 +1004,6 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.sizeGiven = true;
             continue;
         }
-        if (arg == "--msaa" || arg == "--anisotropy") {
-            const char* value = requireValue();
-            int& target = arg == "--msaa" ? result.options.post.msaa : result.options.post.anisotropy;
-            if (!parseInteger(value, 1, target) || target > 64) {
-                return fail(std::move(result), std::string(arg) + " requires an integer from 1 to 64");
-            }
-            continue;
-        }
-        if (arg == "--ao") {
-            result.options.post.ao = true;
-            continue;
-        }
-        if (arg == "--bloom") {
-            result.options.post.bloom = true;
-            continue;
-        }
-        if (arg == "--ao-radius" || arg == "--ao-strength" || arg == "--bloom-knee"
-            || arg == "--bloom-intensity") {
-            const char* value = requireValue();
-            double number = 0.0;
-            if (!parseDouble(value, 0.0, number) || number > 100.0) {
-                return fail(std::move(result), std::string(arg) + " requires a number from 0 to 100");
-            }
-            float& target = arg == "--ao-radius"     ? result.options.post.aoRadius
-                : arg == "--ao-strength"             ? result.options.post.aoStrength
-                : arg == "--bloom-knee"              ? result.options.post.bloomKnee
-                                                     : result.options.post.bloomIntensity;
-            target = static_cast<float>(number);
-            continue;
-        }
         if (arg == "--gpu-times") {
             result.options.gpuTimes = true;
             continue;
@@ -1024,14 +1014,6 @@ ParseResult parseArguments(int argc, char** argv)
                 return fail(std::move(result), "--texture-dump requires a folder");
             }
             result.options.textureDump = value;
-            continue;
-        }
-        if (arg == "--hires-textures" || arg == "--remaster-fallback") {
-            const char* value = requireValue();
-            if (value == nullptr || *value == '\0') {
-                return fail(std::move(result), std::string(arg) + " requires a value");
-            }
-            (arg == "--hires-textures" ? result.options.post.hiresTextures : result.options.post.fallback) = value;
             continue;
         }
         if (arg == "--resize-at") {
@@ -1113,6 +1095,27 @@ void printUsage()
         << "  --validate            Enable Vulkan validation layers if present\n"
         << "  --vsync / --no-vsync  Swap interval preference\n"
         << "\n"
+        << "Remaster (Vulkan only; every option is off by default, settings.ini keys remaster.*):\n"
+        << "  --remaster            Turn the remaster frame on (offscreen HDR scene, motion vectors)\n"
+        << "  --remaster-upscaler <bilinear|fsr|fsr3>  Upscaler (fsr: FSR 4 ML where supported, else 3.1)\n"
+        << "  --remaster-quality <native|quality|balanced|performance|ultra|custom>\n"
+        << "  --remaster-scale <f>  Render scale for bilinear/custom (0.25..1)\n"
+        << "  --remaster-sharpness <f>  RCAS sharpening 0..1\n"
+        << "  --remaster-no-jitter / --remaster-no-mv  Measurement switches\n"
+        << "  --remaster-framegen   FSR frame generation (presentation only)\n"
+        << "  --remaster-fps <n>    Presentation frame cap (0 keeps the default)\n"
+        << "  --remaster-pillarbox  Keep cutscene cameras at retail's 4:3 inside side bars\n"
+        << "  --remaster-debug-view <mv|reactive|depth>  Show a frame input instead of the frame\n"
+        << "  --remaster-msaa <n>   Multisampled world pass, Classic frame (1 = off; device maximum at most)\n"
+        << "  --remaster-anisotropy <n>  Anisotropic scene texture filtering (1 = off)\n"
+        << "  --remaster-hires-textures <dir>  Texture replacements from a folder outside the install\n"
+        << "  --remaster-ao         Ambient occlusion on the remaster frame (--remaster-ao-radius m,\n"
+        << "                        --remaster-ao-strength k)\n"
+        << "  --remaster-bloom      Energy-conserving bloom on the remaster frame\n"
+        << "                        (--remaster-bloom-intensity k, --remaster-bloom-knee k)\n"
+        << "  --remaster-tonemap    PBR Neutral tone map of the remaster frame for SDR output\n"
+        << "  --remaster-post-fallback <list>  Act as a device without msaa,anisotropy,ao,bloom,tonemap\n"
+        << "\n"
         << "Diagnostics:\n"
         << "  --self-test           Run the ImGui headless self-test and exit\n"
         << "  --version             Print version and exit\n"
@@ -1153,13 +1156,8 @@ void printUsage()
         << "  --minigame-test       Assert the pazaak state machine\n"
         << "  --minigame-render-check  Compare a minigame frame with and without its meshes\n"
         << "  --texture-wrap-check  Render a tiled room triangle under each wrap mode and measure it\n"
-        << "Remaster (Vulkan only, all off by default):\n"
-        << "  --msaa <n>            Multisampled world pass (1 = off; falls back to the device maximum)\n"
-        << "  --anisotropy <n>      Anisotropic scene texture filtering (1 = off)\n"
-        << "  --ao                  Raster ambient occlusion (--ao-radius m, --ao-strength k)\n"
-        << "  --bloom               Energy-conserving HDR bloom (--bloom-intensity k, --bloom-knee k)\n"
-        << "  --hires-textures <dir> High-resolution texture replacements from a folder outside the install\n"
-        << "  --remaster-fallback <list> Act as a device without msaa,anisotropy,ao,bloom (tests)\n"
+        << "  --gpu-times           Vulkan GPU time per frame, summary at exit\n"
+        << "  --texture-dump <dir>  Write the module's scene textures (TGA) and a list, then exit\n"
         << "  --resize-at <frame>:<w>x<h> Resize the window at that frame (tests)\n"
         << "  --localization-test   Assert TLK language and localized paths\n"
         << "  --vfs-test            Assert five-pass VFS and 2DA merges\n"

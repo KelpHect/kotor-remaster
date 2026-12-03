@@ -7,6 +7,7 @@
 
 #include <volk.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -14,6 +15,16 @@
 #include <vector>
 
 namespace ke {
+
+// Per-frame camera inputs of the remaster scene pass (render/VulkanFrame.h builds them). Column-major,
+// Vulkan clip space with the scene's flipped Y, as recordMeshes builds its own matrix.
+struct SceneMotion {
+    float viewProjection[16]{};   // jittered: what the rasteriser uses
+    float unjittered[16]{};       // this frame without the jitter (motion vectors)
+    float previous[16]{};         // the last frame without its jitter (= unjittered after a cut)
+    float jitterClip[2]{};        // the jitter in clip units
+    bool cut = false;             // camera jump or new scene: no object history either
+};
 
 // Vulkan scene pass. The backend owns the device/swapchain; this class owns
 // the scene pipeline, buffers, texture images and the depth attachment.
@@ -69,6 +80,25 @@ public:
     void drawDistortion(VkCommandBuffer commandBuffer, const SceneCamera& camera, VkExtent2D extent,
                         VkImageView frameCopy);
     void shutdown();
+
+    // ---- remaster frame (docs/remaster/frame.md) ------------------------------------------------
+    // Builds the remaster pipelines once: the scene drawn into three colour targets (HDR colour,
+    // motion vectors, reactive mask) plus depth. False (with error) when the device cannot; the
+    // Classic pipelines are never touched.
+    bool enableRemaster(VkFormat colour, VkFormat motion, VkFormat reactive, std::string& error);
+    bool remasterReady() const { return remaster_.opaque != VK_NULL_HANDLE; }
+    // Non-null: the following draw / drawDistortion record the remaster pass for frame slot `slot`
+    // (below kRemasterSlots). nullptr returns to the Classic pipelines.
+    void setRemasterPass(const SceneMotion* motion, std::uint32_t slot);
+    static constexpr std::uint32_t kRemasterSlots = 4;
+    // The scene's view-projection for a camera (Vulkan clip space, Y flipped as recordMeshes draws).
+    static void viewProjectionFor(const SceneCamera& camera, float aspect, float out[16]);
+    // The depth image is also sampled (FSR, debug views): SAMPLED usage and a depth-aspect view.
+    // Takes effect at the next resize.
+    void setDepthSampled(bool sampled) { depthSampled_ = sampled; }
+    VkImage depthImage() const { return depthImage_; }
+    VkImageView depthSampleView() const { return depthSampleView_; }
+    VkExtent2D extent() const { return extent_; }
 
     bool uploadMovieFrame(int width, int height, const std::uint8_t* rgba,
                           std::string& error);
@@ -139,6 +169,20 @@ private:
         bool fx = false; // an effect model: the distortion pass never takes it
         std::uint64_t uid = 0;
         std::size_t indexCount = 0;
+        // Remaster motion history (only kept while the remaster pass runs). A mesh whose vertices the
+        // CPU re-poses (skinned, animated nodes, danglymesh) keeps the positions it was last drawn with;
+        // the others read their own position as the previous one.
+        bool animated = false;
+        std::vector<kotor::Vec3> currentPositions;
+        std::vector<kotor::Vec3> drawnPositions;
+        VkBuffer previousBuffer = VK_NULL_HANDLE; // kRemasterSlots slices of vec3 per vertex
+        VkDeviceMemory previousMemory = VK_NULL_HANDLE;
+        void* previousMapped = nullptr;
+        std::array<float, 16> drawnModel{};
+        bool hasDrawnModel = false;
+        std::uint64_t motionFrame = 0;     // the remaster frame the fields below belong to
+        VkDeviceSize previousOffset = 0;
+        std::array<float, 12> previousModelRows{};
     };
 
     bool addTexture(const kotor::Texture& source, GpuTexture& texture, std::string& error);
@@ -172,6 +216,10 @@ private:
                        const std::vector<kotor::TextureBatch>& batches, std::uint32_t entity,
                        std::string& error);
     void destroyMesh(GpuMesh& mesh);
+    // Binds a mesh's vertices: binding 0 as Classic; in the remaster pass also binding 1 (the vertex as the
+    // last frame drew it) and the motion fields of `push`.
+    void bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh, PushConstants& push, const float* model);
+    void prepareMeshMotion(GpuMesh& mesh, const float* model);
     void drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureBatch& batch, PushConstants& push,
                    const kotor::SampledLight& light, bool indexed);
     std::size_t recordMeshes(VkCommandBuffer commandBuffer, const SceneCamera& camera, float aspect,
@@ -180,6 +228,14 @@ private:
     void destroyDepth();
     bool createShadowPipelines(VkSampleCountFlagBits samples, VkPipeline& volumePipeline, VkPipeline& fanPipeline,
                                std::string& error);
+    // The scene pipelines (opaque, alpha, additive) for a set of colour targets; Classic passes its one
+    // swapchain format, the remaster pass its three targets.
+    bool createScenePipelines(const char* vertexFile, const char* fragmentFile, const VkFormat* formats,
+                              std::uint32_t formatCount, bool remaster, VkPipelineLayout layout,
+                              VkSampleCountFlagBits samples, VkPipeline& opaque, VkPipeline& alpha, VkPipeline& additive, std::string& error);
+    bool createShadowVariants(const VkFormat* formats, std::uint32_t formatCount, VkSampleCountFlagBits samples,
+                              VkPipeline& volume, VkPipeline& fan, std::string& error);
+    void destroyRemaster();
     void drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& camera, const float* viewProjection);
 
     // Matches shaders/shadow.vert and shadow.frag.
@@ -259,7 +315,7 @@ private:
     VkImageView distortView_ = VK_NULL_HANDLE;
     bool distorted(const GpuMesh& mesh) const;
 
-    // Remaster state (S16-01, S16-03); all of it stays empty in Classic.
+    // Remaster MSAA state (S16-03); all of it stays empty in Classic.
     struct MsaaPipelines {
         VkPipeline opaque = VK_NULL_HANDLE;
         VkPipeline alpha = VK_NULL_HANDLE;
@@ -281,6 +337,34 @@ private:
     bool msaaActive_ = false; // inside draw() while the multisampled pass is open
     VkSampler anisoSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     std::shared_ptr<kotor::TextureCache> textureCache_;
+    // Remaster frame state (enableRemaster / setRemasterPass).
+    struct RemasterPipelines {
+        VkPipeline opaque = VK_NULL_HANDLE;
+        VkPipeline alpha = VK_NULL_HANDLE;
+        VkPipeline additive = VK_NULL_HANDLE;
+        VkPipeline shadowVolume = VK_NULL_HANDLE;
+        VkPipeline shadowFan = VK_NULL_HANDLE;
+    } remaster_;
+    VkDescriptorSetLayout frameSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout remasterLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool framePool_ = VK_NULL_HANDLE;
+    VkDescriptorSet frameSet_ = VK_NULL_HANDLE;
+    VkBuffer frameBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory frameMemory_ = VK_NULL_HANDLE;
+    void* frameMapped_ = nullptr;
+    VkDeviceSize frameStride_ = 256;
+    const SceneMotion* motion_ = nullptr;  // set while a remaster pass records
+    std::uint32_t motionSlot_ = 0;
+    std::uint64_t motionFrame_ = 0;        // counts remaster passes
+    float motionSeconds_ = 0.0f;           // scene clock since the last remaster pass
+    float lastMotionClock_ = -1.0f;
+    VkBuffer particleVelocityBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory particleVelocityMemory_ = VK_NULL_HANDLE;
+    void* particleVelocityMapped_ = nullptr;
+    bool depthSampled_ = false;
+    VkImageView depthSampleView_ = VK_NULL_HANDLE;
+    // Classic or remaster: what drawBatch, drawShadows and drawDistortion bind.
+    VkPipelineLayout activeLayout() const { return motion_ != nullptr ? remasterLayout_ : pipelineLayout_; }
 };
 
 } // namespace ke

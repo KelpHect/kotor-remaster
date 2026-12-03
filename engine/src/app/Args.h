@@ -1,9 +1,10 @@
 #pragma once
 
-#include "render/RemasterPost.h"
+#include "render/RemasterSettings.h"
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ke {
@@ -21,6 +22,10 @@ struct Options {
     int maxFps = -1;          // --max-fps N: -1 takes the engine's default, 0 is no cap
     int backgroundFps = 15;   // --background-fps N: minimized or unfocused; 0 keeps the foreground rate
     bool startMinimized = false; // --start-minimized
+    // Remaster options (render/RemasterSettings.h). The application fills `remaster` from settings.ini and
+    // then applies `remasterArgs` (--remaster*, in command-line order) before the backend starts.
+    RemasterSettings remaster;
+    std::vector<std::pair<std::string, std::string>> remasterArgs;
     std::string soak;         // --soak idle|modules|ui: leak gate inside the main loop
     std::string soakModules;  // --soak-modules a,b,c: the varied set of the modules scenario
     std::string soakOut = "."; // --soak-out dir: samples and a scratch save
@@ -185,8 +190,7 @@ struct Options {
     bool vmJsonSummary = false;
     int vmLimit = 0;
     int vmBudget = 0x1FFFF; // Retail's instruction limit (005d2bd0).
-    // Remaster options of the rm-post lane (render/RemasterPost.h); all off by default.
-    RemasterPostOptions post;
+    // rm-post test tools (the rm-post settings themselves live in `remaster`).
     bool gpuTimes = false;   // --gpu-times: Vulkan timestamps around each frame, summary at exit
     std::string textureDump; // --texture-dump DIR: write the module's scene textures and exit (tests)
     // --resize-at FRAME:WxH: the window takes this size at that frame (resize tests).
