@@ -4,12 +4,13 @@
 autodialogue first
 idle 3
 goto 82,368 timeout=100
-fight timeout=200
+fight kills=3 timeout=200
 goto 215.4,334.3 timeout=400
 goto 227,306 timeout=300
-fight timeout=300
+fight timeout=300 heal=60
+heal below=80
 goto 285.4,310.6 timeout=300
-fight timeout=300
+fight timeout=300 heal=60
 idle 5
 use tar05_elevator timeout=100
 module tar_m10aa timeout=60

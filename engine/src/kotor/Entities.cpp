@@ -141,14 +141,35 @@ void applyCreatureStats(Entity& entity, const Gff& utc, std::uint32_t root)
             }
         }
     }
+    stats.specialAbilities.clear();
+    if (const GffField* list = utc.field(root, "SpecAbilityList"); list != nullptr) {
+        for (const std::uint32_t entry : utc.list(*list)) {
+            stats.specialAbilities.push_back({intField(utc, entry, "Spell", -1),
+                                              intField(utc, entry, "SpellFlags", 1),
+                                              intField(utc, entry, "SpellCasterLevel", 0)});
+        }
+    }
     stats.feats.clear();
     if (const GffField* list = utc.field(root, "FeatList"); list != nullptr) {
         for (const std::uint32_t entry : utc.list(*list)) {
             stats.feats.push_back(intField(utc, entry, "Feat", -1));
         }
     }
-    stats.maxForcePoints = intField(utc, root, "ForcePoints");
-    stats.forcePoints = intField(utc, root, "CurrentForce", stats.maxForcePoints);
+    {
+        // 004fd490: the UTC "ForcePoints" is the base; the maximum adds the ability modifiers per level.
+        const std::int32_t base = intField(utc, root, "ForcePoints");
+        std::int32_t levels = 0;
+        bool jedi = false;
+        for (const auto& [classId, classLevel] : stats.classes) {
+            levels += classLevel;
+            jedi = jedi || classId == 3 || classId == 4 || classId == 5;
+        }
+        const bool forceSensitive = std::find(stats.feats.begin(), stats.feats.end(), 116) != stats.feats.end();
+        stats.maxForcePoints = base > 0 || jedi
+            ? retailMaxForcePoints(base, levels, stats.abilities[4], stats.abilities[5], forceSensitive, jedi)
+            : 0;
+        stats.forcePoints = intField(utc, root, "CurrentForce", base);
+    }
     stats.combatDerived = false;
     stats.skills.clear();
     if (const GffField* list = utc.field(root, "SkillList"); list != nullptr) {
@@ -682,7 +703,19 @@ void refreshEntityMeshImpl(EntityMesh& mesh)
     } else if (mesh.roomAnimated) {
         posedTriangles = mesh.model->loopMeshTriangles(mesh.animation, mesh.animationTime, mesh.origin);
     } else {
-        posedTriangles = mesh.model->posedTrianglesFor(bodyPoseRequest(mesh));
+        MdlPoseRequest body = bodyPoseRequest(mesh);
+        DanglyFeed danglyFeed;
+        if (mesh.danglyPlaced) {
+            danglyFeed.state = &mesh.danglyState;
+            danglyFeed.origin = mesh.danglyPosition;
+            danglyFeed.bearing = mesh.danglyBearing;
+            danglyFeed.dt = mesh.danglyDt;
+            danglyFeed.step = mesh.danglyStep;
+            danglyFeed.wind = mesh.danglyWind;
+            mesh.danglyStep = false;
+            body.dangly = &danglyFeed;
+        }
+        posedTriangles = mesh.model->posedTrianglesFor(body);
     }
     mesh.shadowParts.clear();
     if (!mesh.referenceHolder && !mesh.scriptLoop && !mesh.roomAnimated) {
@@ -1037,6 +1070,17 @@ void addEncounterGeometry(Scene& scene, Install& install, const Gff& git)
             encounter.currentSpawns = intField(ute, uteRoot, "CurrentSpawns", 0);
             encounter.lastSpawnDay = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastSpawnDay", 0));
             encounter.lastSpawnTime = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastSpawnTime", 0));
+            encounter.exhausted = intField(ute, uteRoot, "Exhausted", 0) != 0;
+            encounter.lastEntered = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastEntered", 0));
+            // SaveEncounter 00591350 writes the creatures still waiting to spawn as SpawnList (SpawnResRef, SpawnCR).
+            if (const GffField* list = ute.field(uteRoot, "SpawnList"); list != nullptr) {
+                for (const std::uint32_t entry : ute.list(*list)) {
+                    std::string resref = textField(ute, entry, "SpawnResRef");
+                    if (!resref.empty()) {
+                        encounter.spawnList.push_back(std::move(resref));
+                    }
+                }
+            }
             if (const GffField* list = ute.field(uteRoot, "AreaList"); list != nullptr) {
                 for (const std::uint32_t entry : ute.list(*list)) {
                     encounter.areaObjects.push_back(static_cast<std::uint32_t>(intField(ute, entry, "AreaObject", 0)));
@@ -1236,6 +1280,7 @@ std::optional<ItemTemplate> loadItemTemplate(Install& install, const std::string
         item.charges = intField(uti, uti.rootIndex(), "Charges", 0);
         item.addCost = intField(uti, uti.rootIndex(), "AddCost", 0);
         item.modelVariation = intField(uti, uti.rootIndex(), "ModelVariation", 0);
+        item.upgrades = static_cast<std::uint32_t>(intField(uti, uti.rootIndex(), "Upgrades", 0));
         if (const GffField* list = uti.field(uti.rootIndex(), "PropertiesList"); list != nullptr) {
             for (const std::uint32_t entry : uti.list(*list)) {
                 ItemTemplate::Property property;
@@ -1429,6 +1474,64 @@ std::size_t spawnCreature(Scene& scene, Install& install, const std::string& utc
     } catch (const FormatError&) {
         return static_cast<std::size_t>(-1);
     }
+}
+
+bool changeCreatureAppearance(Scene& scene, Install& install, std::size_t index, std::uint32_t appearance)
+{
+    if (index >= scene.entities.size()) {
+        return false;
+    }
+    const std::shared_ptr<const TwoDa> appearances = install.table("appearance");
+    if (appearances == nullptr) {
+        return false;
+    }
+    for (auto it = scene.entityMeshes.begin(); it != scene.entityMeshes.end();) {
+        if (it->entity == index) {
+            it = scene.entityMeshes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    ++scene.meshRevision; // the renderers re-upload on a changed revision
+    Entity& entity = scene.entities[index];
+    entity.appearance = appearance;
+    std::string texture;
+    entity.bodyVariant = wornBodyVariant(install, entity);
+    entity.model = creatureModel(*appearances, appearance, texture, entity.bodyVariant);
+    entity.texture = texture;
+    if (entity.model.empty()) {
+        return true;
+    }
+    std::string error;
+    const std::shared_ptr<Mdl> model = loadModel(install, entity.model, error);
+    if (!model) {
+        scene.warnings.push_back(entity.model + ": " + error);
+        return true;
+    }
+    std::shared_ptr<Mdl> head;
+    const std::string headName = creatureHeadModel(install, *appearances, appearance);
+    if (!headName.empty()) {
+        std::string headError;
+        head = loadModel(install, headName, headError);
+        if (!head && !headError.empty()) {
+            scene.warnings.push_back(headName + ": " + headError);
+        }
+    }
+    buildMesh(scene, install, static_cast<std::uint32_t>(index), model, nullptr, {}, head, head ? "headhook" : "");
+    const Entity& rebuilt = scene.entities[index];
+    for (int hand = 0; hand < 2; ++hand) {
+        const std::string& name = hand == 0 ? rebuilt.weaponModel : rebuilt.offhandModel;
+        const std::string& attach = hand == 0 ? rebuilt.weaponAttach : rebuilt.offhandAttach;
+        if (name.empty()) {
+            continue;
+        }
+        std::string weaponError;
+        if (const std::shared_ptr<Mdl> weapon = loadModel(install, name, weaponError)) {
+            buildMesh(scene, install, static_cast<std::uint32_t>(index), weapon, model, attach);
+        }
+    }
+    attachHeadItem(scene, install, static_cast<std::uint32_t>(index), model, head);
+    return true;
 }
 
 BodyVariant armorBodyVariant(Install& install, const std::string& itemResref)
@@ -1759,6 +1862,8 @@ void loadEntityAssets(Scene& scene, Install& install, const Gff& git)
                     entity.scriptOnExit = textField(utt, srcRoot, "ScriptOnExit");
                     applyGameplayFields(entity, utt, srcRoot);
                     entity.triggerType = intField(utt, srcRoot, "Type", 0);
+                    // The trigger loader 0058da80 reads Faction into +0x2b8 (the trap's faction).
+                    entity.faction = static_cast<std::uint32_t>(intField(utt, srcRoot, "Faction", 0));
                 } catch (const FormatError&) {
                 }
             }

@@ -211,6 +211,13 @@ private:
     float uiVolume_ = 1.0f;
     double delayLeftMs_ = -1.0;
     double musicRetryMs_ = -1.0;
+    // A layer switch (0068dd30 / 0068e1f0) only fades the playing track out; the next one starts once it has
+    // stopped, 10 ms later (+0xd0 = 10, counted by 0068ef80 while no music stream plays).
+    int switchingVoice_ = 0;
+    double switchWaitMs_ = -1.0;
+    bool stingerAhead_ = false; // the battle stinger already played with the deferred switch's request
+    // The layers the area controller (0068dd30 / 0068e1f0 / 0068ef80) plays on its one music stream.
+    static bool controllerLayer(MusicLayer layer) { return layer == MusicLayer::Area || layer == MusicLayer::Battle; }
     struct Excited {
         double leftMs = 0.0;
         float lastTimer = 0.0f;

@@ -46,6 +46,9 @@ struct RuntimeSummary {
 // Stateful action runtime for the 772 NWScript actions. The 344 ids used by
 // the shipped corpus have functional handlers; every other id resolves to a
 // typed default or a mediated effect. No original executable is involved.
+// True when the environment variable KOTOR_AITRACE is set: the party AI traces (AICALL, PARTYAI, AIMASTER) print.
+bool aiTraceEnabled();
+
 class ActionRuntime : public ActionSink {
 public:
     using Args = std::vector<std::vector<Value>>;
@@ -58,6 +61,7 @@ public:
     ActionRuntime& operator=(ActionRuntime&&) = delete;
 
     std::vector<Value> call(std::uint16_t actionId, const Args& args, Vm& vm) override;
+    std::vector<Value> callInner(std::uint16_t actionId, const Args& args, Vm& vm);
 
     World& world() { return *world_; }
     const World& world() const { return *world_; }

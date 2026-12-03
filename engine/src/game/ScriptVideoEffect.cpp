@@ -100,6 +100,15 @@ int runVideoEffectFamilyTest(GameSession& game, const std::string& fixtureDir)
               "row0_blue_row_clamped");
         check(near(fx.noiseScale[0], 0.02f) && near(fx.noiseTranslate[0], 0.0f),
               "noise_txi_params");
+        // 00462800 / 00461060: one random byte per texel, the same in every channel.
+        const std::vector<std::uint8_t> noise = makeScanNoiseTexture();
+        bool grey = !noise.empty();
+        bool varies = false;
+        for (std::size_t i = 0; i + 3 < noise.size(); i += 4) {
+            grey = grey && noise[i] == noise[i + 1] && noise[i] == noise[i + 2] && noise[i + 3] == 255;
+            varies = varies || noise[i] != noise[0];
+        }
+        check(grey && varies, "scan_noise_texture_is_grey");
     }
     // Rendered effect on a synthetic ramp: the colours change and obey the matrix.
     {

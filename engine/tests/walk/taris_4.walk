@@ -7,7 +7,7 @@
 # conversation ends with the party selection.
 autodialogue first
 goto 256,211 timeout=100
-fight timeout=200
+fight kills=1 timeout=200
 idle 40
 goto 262,218 timeout=100
 goto 259,196 timeout=100

@@ -1063,15 +1063,23 @@ void EffectDirector::ensureEmitters(FxInstance& fx)
     fx.emitters = scene.emitters.size() - before;
 }
 
-kotor::Vec3 EffectDirector::beamEnd(std::size_t entity) const
+kotor::Vec3 EffectDirector::beamEnd(std::size_t entity, kotor::Vec3* axisZ) const
 {
-    // The target's impact node (006a0d30 asks the target's model for a node by name).
+    // The target's impact node (006a0d30 asks the target's model for a node by name); the bolt ends along
+    // that node's Z axis.
     const kotor::Scene& scene = session_.scene();
     const kotor::Entity& e = scene.entities[entity];
+    if (axisZ != nullptr) {
+        *axisZ = {0.0f, 0.0f, 1.0f};
+    }
     for (const kotor::EntityMesh& mesh : scene.entityMeshes) {
         if (mesh.entity == entity && !mesh.attachModel && mesh.model) {
             if (const std::optional<kotor::Mdl::Pose> pose = mesh.model->nodePose("impact", "", 0.0f)) {
-                return e.position + rot(yawMatrix(e.bearing), pose->translation);
+                const kotor::Mat3 turn = yawMatrix(e.bearing);
+                if (axisZ != nullptr) {
+                    *axisZ = rot(turn, {pose->rotation.m[0][2], pose->rotation.m[1][2], pose->rotation.m[2][2]});
+                }
+                return e.position + rot(turn, pose->translation);
             }
         }
     }
@@ -1091,7 +1099,7 @@ void EffectDirector::driveEmitters(FxInstance& fx)
         emitter.orientation = fx.orientation;
         if (fx.beamTarget < session_.scene().entities.size()) {
             emitter.boltTargetSet = true;
-            emitter.boltTarget = beamEnd(fx.beamTarget);
+            emitter.boltTarget = beamEnd(fx.beamTarget, &emitter.boltTargetZ);
         }
         // stepParticles samples owner clips for scene entities; a tagged emitter has none,
         // so the clip and time are set here and the sampled stamp is made to match.
