@@ -3987,9 +3987,15 @@ void GameSession::tickPendingUse()
         return;
     }
     const float reach = scene_.entities[index].kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
+    // A walk to open a door ends when a stride meets that door (00512fd0 sends the door it bumps event 0x1f): the
+    // walker stands at it.
+    const bool atTheDoor = !movePending() && moveOutcome_ == MoveOutcome::DoorBlocked && moveBlockingDoor_ == index;
     if (inReach(index, reach)) {
         pendingUse_ = UINT32_MAX;
         finishUse(index);
+    } else if (atTheDoor) {
+        pendingUse_ = UINT32_MAX;
+        lastUseOutcome_ = static_cast<int>(useObjectImpl(index, false));
     } else if (!movePending()) {
         pendingUse_ = UINT32_MAX; // the walk ended short of it
     }
