@@ -1,0 +1,6 @@
+# Leviathan C: from the retail save "4. Leviathan/000384" (lev_m40ac) discovery
+autodialogue first
+idle 5
+note start
+list kinds=creature,door,placeable,trigger,waypoint range=80
+sheet
