@@ -6,6 +6,7 @@
 
 #include <volk.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -50,12 +51,19 @@ struct RemasterModes {
     bool rtGi = false;
     bool stats = false;
     std::string denoiser = "none"; // the denoiser in use: svgf or none
+    // Lane rm-pt (docs/remaster/pathtracing.md): the path tracer replaces the hybrid features above;
+    // caustics run with either.
+    bool pathTracing = false;
+    bool ptReference = false;
+    bool caustics = false;
 
-    bool rayTracing() const { return rtShadows || rtReflections || rtAo || rtGi; }
+    bool rayTracing() const { return rtShadows || rtReflections || rtAo || rtGi || pathTracing || caustics; }
     bool screenPasses() const { return rtAo || rtGi; }
+    // Path tracing or caustics: passes between the scene's solid and blended surfaces (VulkanPathTracer).
+    bool midScene() const { return pathTracing || caustics; }
     // The scene pipelines are swapped for shaders/rt/scene_rt.frag.
     bool sceneVariant() const { return rtShadows || rtReflections || shadowMaps; }
-    bool replacesStencilShadows() const { return rtShadows || shadowMaps; }
+    bool replacesStencilShadows() const { return rtShadows || shadowMaps || pathTracing; }
     bool active() const { return rayTracing() || shadowMaps; }
     std::string describe() const;
 };
@@ -76,10 +84,12 @@ struct RemasterInstance {
     bool dynamic = false;          // a creature, door or placeable (instance mask kMaskDynamic)
 };
 
-// Remaster screen signals a denoiser cleans: AO (r) and GI (rgb).
-enum class RemasterSignal : std::uint32_t { Ao = 0, Gi = 1 };
+// Remaster screen signals a denoiser cleans: AO (r), GI (rgb) and the path tracer's diffuse light (rgb,
+// demodulated by the albedo, already accumulated over time with the motion vectors).
+enum class RemasterSignal : std::uint32_t { Ao = 0, Gi = 1, PathTraced = 2 };
 
 class VulkanRemaster;
+class VulkanPathTracer;
 
 // Denoises one noisy screen signal. SvgfDenoiser is ours (temporal + a-trous). FSR Ray Regeneration
 // plugs in here once AMD ships it for Vulkan (DX12-only in FSR SDK 2.4); "none" passes the signal on.
@@ -94,6 +104,18 @@ public:
     // Records the passes; returns the view the composite reads.
     virtual VkImageView denoise(VulkanRemaster& owner, VkCommandBuffer commandBuffer, std::uint32_t slot,
                                 RemasterSignal signal, VkImageView noisy) = 0;
+};
+// "svgf" or "none" (the names RemasterModes::denoiser holds).
+std::unique_ptr<RemasterDenoiser> createRemasterDenoiser(const std::string& name);
+
+// The remaster scene pass's targets, for the passes that run between its solid and blended surfaces.
+struct RemasterSceneTargets {
+    VkImage colour = VK_NULL_HANDLE;   // HDR colour (COLOR_ATTACHMENT_OPTIMAL, TRANSFER_SRC usage)
+    VkImage motion = VK_NULL_HANDLE;   // motion vectors (COLOR_ATTACHMENT_OPTIMAL, SAMPLED usage)
+    VkImageView motionView = VK_NULL_HANDLE;
+    VkImage depth = VK_NULL_HANDLE;    // depth/stencil (DEPTH_STENCIL_ATTACHMENT_OPTIMAL, SAMPLED usage)
+    VkImageView depthView = VK_NULL_HANDLE; // depth aspect only
+    VkExtent2D extent{};
 };
 
 // The world-space light cache the GI pass reads and writes (shaders/rt/rt_cache.glsl). Ours is a
@@ -161,6 +183,13 @@ public:
     bool prepared() const { return prepared_; }
     // Inside the scene pass, after the solid surfaces: AO and GI onto the colour.
     void composite(VkCommandBuffer commandBuffer, VkExtent2D extent);
+    // Path tracing / caustics (lane rm-pt, VulkanPathTracer): prepared this frame and ready to run.
+    bool midSceneReady() const;
+    // Outside rendering, after the scene's solid surfaces: the path tracing / caustic passes read the
+    // depth and motion targets (left in their attachment layouts again afterwards).
+    void traceMidScene(VkCommandBuffer commandBuffer, const RemasterSceneTargets& targets);
+    // Inside the resumed scene pass, before the blended surfaces: the result onto the HDR colour.
+    void compositeMidScene(VkCommandBuffer commandBuffer, VkExtent2D extent);
     // After the scene pass (timestamps).
     void endScene(VkCommandBuffer commandBuffer);
     void endFrame(VkCommandBuffer commandBuffer);
@@ -199,9 +228,21 @@ public:
     VkDescriptorSet rtSet() const;
     VkDescriptorSetLayout screenSetLayout() const { return screenSetLayout_; }
     VkSampler pointSampler() const { return pointSampler_; }
-    VkImageView gbufferNormalView() const { return gNormal_.view; }
+    VkImageView gbufferNormalView() const;
     VkImageView positionView(bool previous) const;
     void computeBarrier(VkCommandBuffer commandBuffer) const;
+    std::uint32_t slotCount() const { return slots_; }
+    std::uint32_t textureCapacity() const { return textureCapacity_; }
+    VkPhysicalDevice physicalDevice() const { return physicalDevice_; }
+    const RayTracingSettings& settings() const { return settings_; }
+    float timestampPeriod() const { return timestampPeriod_; }
+    const std::array<VkFormat, 3>& sceneFormats() const { return sceneFormats_; }
+    VkFormat depthFormat() const { return depthFormat_; }
+    // Scene textures the bindless array holds, the trailing white one included.
+    std::uint32_t textureCount() const
+    {
+        return static_cast<std::uint32_t>(std::min<std::size_t>(textureViews_.size(), textureCapacity_));
+    }
 
 private:
     struct Blas {
@@ -209,6 +250,7 @@ private:
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkDeviceAddress address = 0;
+        VkDeviceSize storage = 0;      // the size it was created with
         std::uint64_t revision = ~0ull;
         std::uint32_t updates = 0;
         bool built = false;
@@ -220,6 +262,7 @@ private:
         std::uint32_t lightmap = UINT32_MAX;
         std::uint32_t flags = 0;
         float alphaRef = -1.0f;
+        std::uint32_t batch = UINT32_MAX; // index into the instance's batches (the path tracer's material)
     };
     struct BlasEntry {
         VkBuffer vertexBuffer = VK_NULL_HANDLE;
@@ -357,6 +400,15 @@ private:
     std::array<float, 4> shadowLight_{}; // xyz, w = far (0: none this frame)
     float shadowIntensity_ = 0.0f;
     static constexpr std::uint32_t kShadowMapSize = 1024;
+
+    // Path tracing and caustics (lane rm-pt): water and translucent panes join the acceleration
+    // structure as transmissive geometry (kGeomTransmissive) only while these run.
+    std::unique_ptr<VulkanPathTracer> pathTracer_;
+    bool includeTransmissive_ = false;
+    const kotor::Scene* scene_ = nullptr; // the scene of the frame being prepared
+    std::unordered_map<std::uint32_t, bool> paneTextures_; // texture -> translucent over most of its area
+    bool translucentPane(std::uint32_t texture);
+    bool midScenePrepared_ = false;
 
     // Timestamps.
     VkQueryPool queryPool_ = VK_NULL_HANDLE;

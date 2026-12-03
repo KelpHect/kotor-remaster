@@ -1768,10 +1768,27 @@ private:
             // Acceleration structures, shadow map, G-buffer and the AO/GI rays, before the scene pass.
             sceneRenderer_.prepareRayTracing(commandBuffer, camera_, render);
         }
+        if (rayTracing && rayTracing_.modes().midScene()) {
+            // Path tracing / caustics (lane rm-pt) between the solid and the blended surfaces: outside
+            // rendering, reading the depth and motion targets, then the pass resumes.
+            sceneRenderer_.setMidSceneHook([&](VkCommandBuffer commands) {
+                vkCmdEndRendering(commands);
+                RemasterSceneTargets sceneTargets;
+                sceneTargets.colour = frame_.colourImage();
+                sceneTargets.motion = frame_.motionImage();
+                sceneTargets.motionView = frame_.motionView();
+                sceneTargets.depth = sceneRenderer_.depthImage();
+                sceneTargets.depthView = sceneRenderer_.depthSampleView();
+                sceneTargets.extent = render;
+                rayTracing_.traceMidScene(commands, sceneTargets);
+                resume(true, true);
+            });
+        }
         begin(true, true);
         if (drawScene) {
             sceneRenderer_.draw(commandBuffer, camera_, render);
         }
+        sceneRenderer_.setMidSceneHook({});
         if (rayTracing) {
             rayTracing_.endScene(commandBuffer);
         }

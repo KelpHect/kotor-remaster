@@ -52,6 +52,26 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.rayTracing.giStrength = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 2.0f);
     } else if (key == "rt_shadow_strength") {
         out.rayTracing.shadowStrength = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 1.0f);
+    } else if (key == "pt") {
+        out.rayTracing.pathTracing = on;
+    } else if (key == "pt_reference") {
+        out.rayTracing.ptReference = on;
+    } else if (key == "rt_caustics") {
+        out.rayTracing.caustics = on;
+    } else if (key == "pt_bounces") {
+        out.rayTracing.ptBounces = std::clamp(static_cast<int>(value), 1, 16);
+    } else if (key == "pt_spp") {
+        out.rayTracing.ptSamples = std::clamp(static_cast<int>(value), 1, 16);
+    } else if (key == "pt_restir") {
+        out.rayTracing.ptRestir = on;
+    } else if (key == "pt_sun") {
+        out.rayTracing.ptSun = on;
+    } else if (key == "pt_exposure") {
+        out.rayTracing.ptExposure = std::clamp(value > 8.0f ? value / 100.0f : value, 0.05f, 8.0f);
+    } else if (key == "rt_caustic_strength") {
+        out.rayTracing.causticStrength = std::clamp(value > 4.0f ? value / 100.0f : value, 0.0f, 4.0f);
+    } else if (key == "rt_caustic_photons") {
+        out.rayTracing.causticPhotons = std::clamp(static_cast<int>(value), 14, 20);
     } else {
         return false;
     }
@@ -111,6 +131,25 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         out.rayTracing.forceUnsupported = true;
     } else if (name == "--rt-stats") {
         out.rayTracing.stats = true;
+    } else if (name == "--pt") {
+        out.rayTracing.pathTracing = true;
+    } else if (name == "--pt-reference") {
+        out.rayTracing.pathTracing = true;
+        out.rayTracing.ptReference = true;
+    } else if (name == "--rt-caustics") {
+        out.rayTracing.caustics = true;
+    } else if (name == "--pt-no-restir") {
+        out.rayTracing.ptRestir = false;
+    } else if (name == "--pt-no-sun") {
+        out.rayTracing.ptSun = false;
+    } else if (name == "--pt-bounces") {
+        return number(n) && n >= 1.0f && applyRemasterKey("pt_bounces", n, out);
+    } else if (name == "--pt-spp") {
+        return number(n) && n >= 1.0f && applyRemasterKey("pt_spp", n, out);
+    } else if (name == "--pt-exposure") {
+        return number(n) && n > 0.0f && applyRemasterKey("pt_exposure", n, out);
+    } else if (name == "--rt-caustic-strength") {
+        return number(n) && n >= 0.0f && applyRemasterKey("rt_caustic_strength", n, out);
     } else if (name == "--rt-denoiser") {
         if (value != "auto" && value != "svgf" && value != "none" && value != "amd") {
             return false;
@@ -232,7 +271,8 @@ std::string describeRemaster(const RemasterSettings& settings)
     const RayTracingSettings& rt = settings.rayTracing;
     if (rt.anyAsked()) {
         out << ", ray tracing asked:" << (rt.shadows ? " shadows" : "") << (rt.ao ? " ao" : "")
-            << (rt.reflections ? " reflections" : "") << (rt.gi ? " gi" : "") << (rt.shadowMaps ? " shadow-maps" : "");
+            << (rt.reflections ? " reflections" : "") << (rt.gi ? " gi" : "") << (rt.shadowMaps ? " shadow-maps" : "")
+            << (rt.pathTracing ? (rt.ptReference ? " pt-reference" : " pt") : "") << (rt.caustics ? " caustics" : "");
     }
     return out.str();
 }

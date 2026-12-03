@@ -1,0 +1,86 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Path tracing, pass 3: the indirect paths. Per pixel `samples` cosine paths from the primary surface
+// (bounces with next-event estimation and Russian roulette) give ReSTIR GI candidates: the first vertex
+// x_s and the light leaving it towards the pixel. Temporal reuse merges the last frame's reservoir of the
+// same surface. Environment-mapped surfaces also trace their mirror lobe here.
+
+#include "pt_common.glsl"
+#include "pt_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = screenSize();
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    rngInit(uvec2(pixel), 37u);
+    uint index = pixelIndex(pixel);
+    vec3 position;
+    vec3 normal;
+    uint record;
+    if (!ptHas(kFlagPathTracing) || !loadPrimary(pixel, position, normal, record)) {
+        giStore(pixelCount() + index, giEmpty());
+        imageStore(outSpecular, pixel, vec4(0.0));
+        return;
+    }
+    vec4 albedo = imageLoad(gAlbedo, pixel);
+    float distance = imageLoad(gPosition, pixel).w;
+    int bounces = int(pt.flags.y);
+    vec3 origin = ptOffset(position, normal);
+
+    // Mirror lobe (environment-mapped floors and walls): one ray, its miss sees the batch's environment map.
+    vec3 specular = vec3(0.0);
+    if (albedo.a > 0.0) {
+        vec3 view = normalize(position - rtFrame.eye.xyz);
+        vec3 dir = reflect(view, normal);
+        vec3 fp;
+        vec3 fn;
+        bool fh;
+        specular = albedo.a * tracePath(origin, dir, distance, bounces, true, materials[record].envmap,
+                                        fp, fn, fh);
+    }
+    imageStore(outSpecular, pixel, vec4(specular, 1.0));
+
+    GiReservoir r = giEmpty();
+    if (maxOf(albedo.rgb) > 0.0) {
+        int samples = int(max(pt.flags.z, 1u));
+        for (int i = 0; i < samples; ++i) {
+            vec3 dir = cosineSample(normal, vec2(rnd(), rnd()));
+            GiReservoir candidate = giEmpty();
+            bool hit;
+            candidate.radiance = tracePath(origin, dir, distance, bounces, false, kNone, candidate.position,
+                                           candidate.normal, hit);
+            // Source pdf cos / pi; target lum(L) cos / pi: the RIS weight is lum(L).
+            float target = giTarget(candidate, position, normal);
+            float pdf = max(dot(normal, dir), 1e-4) / kPi;
+            giUpdate(r, candidate, target, target / pdf, 1.0);
+        }
+        giFinish(r);
+        if (ptHas(kFlagRestir) && !ptHas(kFlagReference)) {
+            ivec2 q = reprojected(pixel, position, normal);
+            if (q.x >= 0) {
+                GiReservoir previous = giLoad(pixelIndex(q));
+                if (previous.M > 0.0 && previous.W > 0.0) {
+                    GiReservoir merged = giEmpty();
+                    merged.position = r.position;
+                    merged.normal = r.normal;
+                    merged.radiance = r.radiance;
+                    merged.target = r.target;
+                    merged.wSum = r.target * r.W * r.M;
+                    merged.M = r.M;
+                    previous.M = min(previous.M, 30.0);
+                    float target = giTarget(previous, position, normal);
+                    giUpdate(merged, previous, target, target * previous.W * previous.M, previous.M);
+                    giFinish(merged);
+                    r = merged;
+                }
+            }
+        }
+    }
+    giStore(pixelCount() + index, r);
+}

@@ -1,0 +1,80 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Path tracing, pass 5: temporal accumulation through rm-frame's motion vectors. The diffuse light
+// (direct + indirect, demodulated: the albedo multiplies it at the end) and the mirror lobe each keep a
+// history (rgb, a: frames). Real time: up to tuning.z frames, clamped to the neighbourhood so moving light
+// does not smear. Reference: a running mean over every frame since the view last changed.
+
+#include "pt_common.glsl"
+#include "pt_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = screenSize();
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    vec3 position;
+    vec3 normal;
+    uint record;
+    if (!ptHas(kFlagPathTracing) || !loadPrimary(pixel, position, normal, record)) {
+        imageStore(outAccumDiffuse, pixel, vec4(0.0));
+        imageStore(outAccumSpecular, pixel, vec4(0.0));
+        return;
+    }
+    vec3 diffuse = imageLoad(outDirect, pixel).rgb + imageLoad(outIndirect, pixel).rgb;
+    vec3 specular = imageLoad(outSpecular, pixel).rgb;
+    // A firefly from a lucky path would linger for many frames: clamp each sample (engine choice).
+    diffuse = min(diffuse, vec3(64.0));
+    specular = min(specular, vec3(64.0));
+
+    ivec2 q = ivec2(-1);
+    if (ptHas(kFlagReference)) {
+        // Still view (VulkanPathTracer resets on any camera change): the same pixel, unless what it
+        // shows moved by more than a quarter pixel.
+        vec2 motion = texelFetch(sceneMotion, pixel, 0).xy * vec2(size);
+        if (!ptHas(kFlagReset) && dot(motion, motion) < 0.0625) {
+            q = pixel;
+        }
+    } else {
+        q = reprojected(pixel, position, normal);
+    }
+    vec4 historyDiffuse = vec4(0.0);
+    vec4 historySpecular = vec4(0.0);
+    if (q.x >= 0) {
+        historyDiffuse = texelFetch(prevAccumDiffuse, q, 0);
+        historySpecular = texelFetch(prevAccumSpecular, q, 0);
+    }
+    float frames = min(historyDiffuse.a + 1.0, pt.tuning.z);
+    if (!ptHas(kFlagReference) && historyDiffuse.a > 0.0) {
+        // Neighbourhood clamp of the specular history (its reprojection follows the surface, not the image
+        // it mirrors) and a loose one for the diffuse.
+        vec3 lo = vec3(1e9);
+        vec3 hi = vec3(-1e9);
+        vec3 loD = vec3(1e9);
+        vec3 hiD = vec3(-1e9);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                ivec2 t = clamp(pixel + ivec2(x, y), ivec2(0), size - 1);
+                vec3 v = imageLoad(outSpecular, t).rgb;
+                vec3 d = imageLoad(outDirect, t).rgb + imageLoad(outIndirect, t).rgb;
+                lo = min(lo, v);
+                hi = max(hi, v);
+                loD = min(loD, d);
+                hiD = max(hiD, d);
+            }
+        }
+        historySpecular.rgb = clamp(historySpecular.rgb, lo, hi);
+        vec3 span = (hiD - loD) * 2.0 + vec3(0.05);
+        historyDiffuse.rgb = clamp(historyDiffuse.rgb, loD - span, hiD + span);
+    }
+    vec3 outD = historyDiffuse.a > 0.0 ? mix(historyDiffuse.rgb, diffuse, 1.0 / frames) : diffuse;
+    vec3 outS = historySpecular.a > 0.0 ? mix(historySpecular.rgb, specular, 1.0 / min(frames, 8.0 + 1e6 * float(ptHas(kFlagReference))))
+                                        : specular;
+    imageStore(outAccumDiffuse, pixel, vec4(outD, frames));
+    imageStore(outAccumSpecular, pixel, vec4(outS, frames));
+}

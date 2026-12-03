@@ -226,6 +226,7 @@ add_executable(kotor_engine
     src/render/VulkanFsr.cpp
     src/render/VulkanPost.cpp
     src/render/VulkanRemaster.cpp
+    src/render/VulkanPathTracer.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)
@@ -917,6 +918,23 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                              --saves-dir "${CMAKE_BINARY_DIR}/remaster_rt_validation/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/remaster_rt_validation/settings.ini")
             set_tests_properties(kotor_remaster_rt_vulkan_validation PROPERTIES TIMEOUT 2400)
+            # Remaster path tracing and caustics (docs/remaster/pathtracing.md): off / ignored without
+            # --remaster / --rt-stats equal to the remaster frame / on / reference / fallback, plus a resize;
+            # the _validation run fails on any validation message the remaster adds.
+            add_test(NAME kotor_remaster_pt_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_pt.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}"
+                             --out "${CMAKE_BINARY_DIR}/remaster_pt"
+                             --saves-dir "${CMAKE_BINARY_DIR}/remaster_pt/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/remaster_pt/settings.ini")
+            set_tests_properties(kotor_remaster_pt_vulkan PROPERTIES TIMEOUT 1800)
+            add_test(NAME kotor_remaster_pt_vulkan_validation
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_pt.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}" --validate
+                             --out "${CMAKE_BINARY_DIR}/remaster_pt_validation"
+                             --saves-dir "${CMAKE_BINARY_DIR}/remaster_pt_validation/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/remaster_pt_validation/settings.ini")
+            set_tests_properties(kotor_remaster_pt_vulkan_validation PROPERTIES TIMEOUT 2400)
             # The mouth on screen changes with the lip shape. Fails when the backend cannot start.
             foreach(_talk_backend gl vulkan)
                 add_test(NAME kotor_talk_pixels_${_talk_backend}

@@ -32,6 +32,16 @@ SHADERS = [
     ("kRmCompositeFragSpv", "composite.frag", []),
     ("kRmShadowMapVertSpv", "shadowmap.vert", []),
     ("kRmShadowMapFragSpv", "shadowmap.frag", []),
+    # Path tracing and caustics (lane rm-pt, docs/remaster/pathtracing.md)
+    ("kPtPrimaryCompSpv", "pt_primary.comp", []),
+    ("kPtDiCompSpv", "pt_di.comp", []),
+    ("kPtIndirectCompSpv", "pt_indirect.comp", []),
+    ("kPtGiCompSpv", "pt_gi.comp", []),
+    ("kPtAccumulateCompSpv", "pt_accumulate.comp", []),
+    ("kPtPhotonsCompSpv", "pt_photons.comp", []),
+    ("kPtCausticCompSpv", "pt_caustic.comp", []),
+    ("kPtOutputCompSpv", "pt_output.comp", []),
+    ("kPtCompositeFragSpv", "pt_composite.frag", []),
 ]
 
 
