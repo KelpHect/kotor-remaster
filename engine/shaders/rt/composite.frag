@@ -1,7 +1,8 @@
 #version 460
-// Remaster composite, inside the scene pass after the solid surfaces: dual-source blend
-// colour = gi + destination x ao (VulkanRemaster composite pipeline: ONE, SRC1_COLOR).
-// AO darkens everything lit; GI adds albedo x bounce light to the lit surfaces without a lightmap.
+// Remaster composite, inside the scene pass after the solid surfaces, in two full-screen draws:
+//   mode 0 (blend ZERO, SRC_COLOR): colour x AO;
+//   mode 1 (blend ONE, ONE):        + albedo x GI bounce light x strength (x AO), on lit surfaces without a lightmap.
+// Only the HDR colour target is written (VulkanRemaster::createCompositePipelines).
 
 layout(set = 0, binding = 0) uniform sampler2D aoSignal;
 layout(set = 0, binding = 1) uniform sampler2D giSignal;
@@ -12,28 +13,25 @@ layout(push_constant) uniform CompositePush {
     float aoOn;
     float giOn;
     float giStrength;
-    float aoStrength;
+    float mode;
 } cp;
 
-layout(location = 0, index = 0) out vec4 outAdd;
-layout(location = 0, index = 1) out vec4 outScale;
+layout(location = 0) out vec4 outColour;
 
 void main()
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 n = texelFetch(gNormal, pixel, 0);
-    vec3 add = vec3(0.0);
     float scale = 1.0;
+    vec3 add = vec3(0.0);
     if (n.w > 0.3) {
         if (cp.aoOn > 0.5) {
-            float ao = clamp(texelFetch(aoSignal, pixel, 0).r, 0.0, 1.0);
-            scale = mix(1.0, ao, cp.aoStrength);
+            scale = clamp(texelFetch(aoSignal, pixel, 0).r, 0.0, 1.0);
         }
         if (cp.giOn > 0.5 && n.w < 0.75) {
             vec3 albedo = texelFetch(gAlbedo, pixel, 0).rgb;
             add = albedo * max(texelFetch(giSignal, pixel, 0).rgb, vec3(0.0)) * cp.giStrength * scale;
         }
     }
-    outAdd = vec4(add, 0.0);
-    outScale = vec4(vec3(scale), 1.0);
+    outColour = cp.mode < 0.5 ? vec4(vec3(scale), 1.0) : vec4(add, 0.0);
 }

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Remaster ray tracing gate (docs/remaster/raytracing.md): hidden-window Vulkan readbacks per feature.
 
-For each feature (shadows, ao, reflections, gi) on a shot that shows it:
+Ray tracing runs inside rm-frame's remaster frame (docs/remaster/frame.md), so every remaster run has
+--remaster. For each feature (shadows, ao, reflections, gi) on a shot that shows it:
   off       Classic frame (no remaster option).
-  stats     --rt-stats only: the remaster object exists but runs nothing; must equal off exactly.
-  on        --rt-<feature>: the log names the mode, the frame is not blank and differs from off.
-  fallback  --rt-<feature> --rt-unsupported: shadows fall back to shadow maps (logged, frame differs from
-            off); the others fall back to the Classic look and must equal off exactly.
-Plus one resize run (every feature on, the window resized mid-run) and, with --validate, every run has the
-Khronos validation layer on and fails on any validation message. --timing adds GPU timings (--rt-stats)
-per configuration to the JSON report.
+  classic   --rt-<feature> without --remaster: ignored (logged), must equal off exactly.
+  base      --remaster alone: the remaster frame without ray tracing, what the others compare against.
+  stats     --remaster --rt-stats: the ray tracing object exists but runs nothing; must equal base exactly.
+  on        --remaster --rt-<feature>: the log names the mode, the frame is not blank and differs from base.
+  fallback  --remaster --rt-<feature> --rt-unsupported: shadows fall back to shadow maps (logged, frame
+            differs from base); the others fall back to the remaster frame's look and must equal base exactly.
+Plus one resize run (every feature on, the window resized mid-run by the capture action) and, with
+--validate, every run has the Khronos validation layer on; the off and base runs' messages are the baseline
+(Classic's and the remaster frame's own) and any other message fails. --timing adds GPU timings
+(--rt-stats) per configuration to the JSON report.
 """
 from __future__ import annotations
 
@@ -134,7 +138,7 @@ def main() -> int:
     classic_ids: dict[str, str] = {}
 
     def check_validation(name: str, log: str) -> None:
-        if name.endswith("_off"):
+        if name.endswith("_off") or name.endswith("_base"):
             ids = validation_ids(log)
             classic_ids.update(ids)
             report["classic_validation"].update({k: v[:300] for k, v in ids.items()})
@@ -159,48 +163,64 @@ def main() -> int:
         if entry["off_colours"] < MIN_COLOURS:
             failures.append(f"{feature}: Classic frame is nearly blank ({entry['off_colours']} colours)")
 
-        stats, log = run(args, f"{feature}_stats", shot, ["--rt-stats"])
+        classic, log = run(args, f"{feature}_classic", shot, [f"--rt-{feature}"])
+        if classic is None:
+            failures.append(f"{feature}: --rt-{feature} without --remaster run failed")
+        else:
+            check_validation(f"{feature}_classic", log)
+            entry["classic_vs_off"] = compare(off, classic)
+            if not entry["classic_vs_off"]["identical"]:
+                failures.append(f"{feature}: --rt-{feature} without --remaster changed Classic ({entry['classic_vs_off']})")
+
+        base, log = run(args, f"{feature}_base", shot, ["--remaster"])
+        if base is None:
+            failures.append(f"{feature}: --remaster run failed")
+            report["features"][feature] = entry
+            continue
+        check_validation(f"{feature}_base", log)
+
+        stats, log = run(args, f"{feature}_stats", shot, ["--remaster", "--rt-stats"])
         if stats is None:
             failures.append(f"{feature}: --rt-stats run failed")
         else:
             check_validation(f"{feature}_stats", log)
-            entry["stats_vs_off"] = compare(off, stats)
-            if not entry["stats_vs_off"]["identical"]:
-                failures.append(f"{feature}: --rt-stats alone changed the frame ({entry['stats_vs_off']})")
+            entry["stats_vs_base"] = compare(base, stats)
+            if not entry["stats_vs_base"]["identical"]:
+                failures.append(f"{feature}: --rt-stats alone changed the frame ({entry['stats_vs_base']})")
 
-        on, log = run(args, f"{feature}_on", shot, [f"--rt-{feature}"])
+        on, log = run(args, f"{feature}_on", shot, ["--remaster", f"--rt-{feature}"])
         if on is None:
             failures.append(f"{feature}: --rt-{feature} run failed")
         else:
             check_validation(f"{feature}_on", log)
             if MODE_LINE[feature][0] not in log:
                 failures.append(f"{feature}: log lacks '{MODE_LINE[feature][0]}' (no ray tracing on this device?)")
-            entry["on_vs_off"] = compare(off, on)
+            entry["on_vs_base"] = compare(base, on)
             entry["on_colours"] = colours(on)
             if entry["on_colours"] < MIN_COLOURS:
                 failures.append(f"{feature}: --rt-{feature} frame is nearly blank")
-            if entry["on_vs_off"]["changed"] < MIN_CHANGED:
-                failures.append(f"{feature}: --rt-{feature} changed too little ({entry['on_vs_off']})")
+            if entry["on_vs_base"]["changed"] < MIN_CHANGED:
+                failures.append(f"{feature}: --rt-{feature} changed too little ({entry['on_vs_base']})")
 
-        fallback, log = run(args, f"{feature}_fallback", shot, [f"--rt-{feature}", "--rt-unsupported"])
+        fallback, log = run(args, f"{feature}_fallback", shot, ["--remaster", f"--rt-{feature}", "--rt-unsupported"])
         if fallback is None:
             failures.append(f"{feature}: fallback run failed")
         else:
             check_validation(f"{feature}_fallback", log)
             if MODE_LINE[feature][1] not in log:
                 failures.append(f"{feature}: fallback log lacks '{MODE_LINE[feature][1]}'")
-            entry["fallback_vs_off"] = compare(off, fallback)
+            entry["fallback_vs_base"] = compare(base, fallback)
             if feature == "shadows":
-                if entry["fallback_vs_off"]["changed"] < MIN_CHANGED:
-                    failures.append(f"shadows: shadow map fallback changed too little ({entry['fallback_vs_off']})")
-            elif not entry["fallback_vs_off"]["identical"]:
-                failures.append(f"{feature}: fallback differs from Classic ({entry['fallback_vs_off']})")
+                if entry["fallback_vs_base"]["changed"] < MIN_CHANGED:
+                    failures.append(f"shadows: shadow map fallback changed too little ({entry['fallback_vs_base']})")
+            elif not entry["fallback_vs_base"]["identical"]:
+                failures.append(f"{feature}: fallback differs from the remaster frame ({entry['fallback_vs_base']})")
         report["features"][feature] = entry
         print(f"{feature}: {json.dumps(entry)}")
 
     # Resize: every feature on, the window shrinks at frame 30; the frame after it must be whole.
-    all_on = ["--rt-shadows", "--rt-ao", "--rt-reflections", "--rt-gi"]
-    resized, log = run(args, "resize_all", SHOTS["ao"], all_on + ["--resize-at", "30:960x540"])
+    all_on = ["--remaster", "--rt-shadows", "--rt-ao", "--rt-reflections", "--rt-gi"]
+    resized, log = run(args, "resize_all", SHOTS["ao"], all_on + ["--capture-action", "resize:960x540@30"])
     if resized is None:
         failures.append("resize: run failed")
     else:
@@ -216,8 +236,9 @@ def main() -> int:
         print(f"resize: {json.dumps(report['resize'])}")
 
     if args.timing:
-        configs = {"classic": [], "shadows": ["--rt-shadows"], "shadowmaps": ["--shadow-maps"], "ao": ["--rt-ao"],
-                   "reflections": ["--rt-reflections"], "gi": ["--rt-gi"], "all": all_on}
+        configs = {"remaster": ["--remaster"], "shadows": ["--remaster", "--rt-shadows"],
+                   "shadowmaps": ["--remaster", "--shadow-maps"], "ao": ["--remaster", "--rt-ao"],
+                   "reflections": ["--remaster", "--rt-reflections"], "gi": ["--remaster", "--rt-gi"], "all": all_on}
         report["timing"] = {}
         pattern = re.compile(r"remaster gpu ms .*?: (.*)$")
         for name, flags in configs.items():

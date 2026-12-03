@@ -206,7 +206,6 @@ RemasterCaps queryRemasterCaps(VkPhysicalDevice device)
     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     features.pNext = &features12;
     vkGetPhysicalDeviceFeatures2(device, &features);
-    caps.dualSourceBlend = features.features.dualSrcBlend == VK_TRUE;
 
     std::vector<std::string> missing;
     for (const char* name : {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
@@ -236,28 +235,27 @@ RemasterCaps queryRemasterCaps(VkPhysicalDevice device)
     return caps;
 }
 
-void* RemasterDeviceFeatures::chain(void* next)
+void* RayTracingDeviceFeatures::chain(void* next)
 {
     rayQuery = {};
     rayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
-    rayQuery.rayQuery = VK_TRUE;
     rayQuery.pNext = next;
     accelerationStructure = {};
     accelerationStructure.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-    accelerationStructure.accelerationStructure = VK_TRUE;
     accelerationStructure.pNext = &rayQuery;
-    features12 = {};
-    features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    features12.bufferDeviceAddress = VK_TRUE;
-    features12.descriptorIndexing = VK_TRUE;
-    features12.runtimeDescriptorArray = VK_TRUE;
-    features12.descriptorBindingPartiallyBound = VK_TRUE;
-    features12.descriptorBindingVariableDescriptorCount = VK_TRUE;
-    features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-    features12.pNext = &accelerationStructure;
     extensions = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
                   VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
-    return &features12;
+    return &accelerationStructure;
+}
+
+void RayTracingDeviceFeatures::trim()
+{
+    accelerationStructure.accelerationStructure = VK_TRUE;
+    accelerationStructure.accelerationStructureCaptureReplay = VK_FALSE;
+    accelerationStructure.accelerationStructureIndirectBuild = VK_FALSE;
+    accelerationStructure.accelerationStructureHostCommands = VK_FALSE;
+    accelerationStructure.descriptorBindingAccelerationStructureUpdateAfterBind = VK_FALSE;
+    rayQuery.rayQuery = VK_TRUE;
 }
 
 std::string RemasterModes::describe() const
@@ -307,8 +305,6 @@ RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const Rem
         }
         if (!rt) {
             log.push_back(concat("remaster: ray-traced ", name, " unavailable (", why, "); Classic look"));
-        } else if (!caps.dualSourceBlend) {
-            log.push_back(concat("remaster: ray-traced ", name, " unavailable (no dualSrcBlend for the composite)"));
         } else {
             *target = true;
         }
@@ -864,23 +860,21 @@ VkDeviceAddress VulkanRemaster::bufferAddress(VkBuffer buffer) const
 }
 
 bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue,
-                                VkCommandPool commandPool, VkFormat colorFormat, VkFormat depthFormat,
-                                const RemasterModes& modes, const RayTracingSettings& settings,
-                                std::uint32_t framesInFlight, VkDescriptorSetLayout textureSetLayout,
-                                VkPipelineLayout classicLayout, const std::vector<char>& sceneVertexSpv,
-                                std::string& error)
+                                VkCommandPool commandPool, const std::array<VkFormat, 3>& sceneFormats,
+                                VkFormat depthFormat, const RemasterModes& modes, const RayTracingSettings& settings,
+                                std::uint32_t framesInFlight, VkPipelineLayout remasterLayout,
+                                const std::vector<char>& remasterVertexSpv, std::string& error)
 {
     device_ = device;
     physicalDevice_ = physicalDevice;
     queue_ = queue;
     commandPool_ = commandPool;
-    colorFormat_ = colorFormat;
+    sceneFormats_ = sceneFormats;
     depthFormat_ = depthFormat;
     modes_ = modes;
     settings_ = settings;
     slots_ = std::min<std::uint32_t>(std::max<std::uint32_t>(framesInFlight, 1u), kMaxSlots);
-    textureSetLayout_ = textureSetLayout;
-    classicLayout_ = classicLayout;
+    remasterLayout_ = remasterLayout;
     vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memoryProperties_);
 
     VkPhysicalDeviceAccelerationStructurePropertiesKHR accel{};
@@ -960,11 +954,9 @@ bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice
     if (!createSetLayouts(error)) {
         return false;
     }
-    if (!sceneVertexSpv.empty()) {
-        sceneVertex_ = shaderModule(reinterpret_cast<const std::uint32_t*>(sceneVertexSpv.data()), sceneVertexSpv.size());
-    }
-    if (modes_.sceneVariant() && !createScenePipelines(sceneVertexSpv, error)) {
-        return false;
+    if (!remasterVertexSpv.empty()) {
+        sceneVertex_ = shaderModule(reinterpret_cast<const std::uint32_t*>(remasterVertexSpv.data()),
+                                    remasterVertexSpv.size());
     }
     if (modes_.shadowMaps && !createShadowMapResources(error)) {
         return false;
@@ -1061,144 +1053,6 @@ bool VulkanRemaster::createSetLayouts(std::string& error)
     return true;
 }
 
-bool VulkanRemaster::createScenePipelines(const std::vector<char>& vertexSpv, std::string& error)
-{
-    if (vertexSpv.empty()) {
-        error = "scene vertex shader missing";
-        return false;
-    }
-    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kScenePushBytes};
-    const VkDescriptorSetLayout sets[5] = {textureSetLayout_, textureSetLayout_, textureSetLayout_, textureSetLayout_,
-                                           modes_.rayTracing() ? rtSetLayout_ : smSetLayout_};
-    VkPipelineLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layoutInfo.setLayoutCount = 5;
-    layoutInfo.pSetLayouts = sets;
-    layoutInfo.pushConstantRangeCount = 1;
-    layoutInfo.pPushConstantRanges = &push;
-    if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &sceneLayout_) != VK_SUCCESS) {
-        error = "remaster scene pipeline layout failed";
-        return false;
-    }
-    const VkShaderModule vertex =
-        shaderModule(reinterpret_cast<const std::uint32_t*>(vertexSpv.data()), vertexSpv.size());
-    const VkShaderModule fragment = modes_.rayTracing()
-        ? shaderModule(kRmSceneRayQueryFragSpv, sizeof(kRmSceneRayQueryFragSpv))
-        : shaderModule(kRmSceneShadowMapFragSpv, sizeof(kRmSceneShadowMapFragSpv));
-    if (vertex == VK_NULL_HANDLE || fragment == VK_NULL_HANDLE) {
-        error = "remaster scene shader modules failed";
-        return false;
-    }
-    // The Classic scene pipeline's state (VulkanScene::createPipeline), with the remaster fragment shader.
-    VkPipelineShaderStageCreateInfo stages[2]{};
-    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = vertex;
-    stages[0].pName = "main";
-    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = fragment;
-    stages[1].pName = "main";
-    VkVertexInputBindingDescription binding{0, sizeof(kotor::SceneVertex), VK_VERTEX_INPUT_RATE_VERTEX};
-    VkVertexInputAttributeDescription attributes[5]{};
-    attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, position))};
-    attributes[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, normal))};
-    attributes[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv))};
-    attributes[3] = {3, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv1))};
-    attributes[4] = {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, selfIllum))};
-    VkPipelineVertexInputStateCreateInfo vertexInput{};
-    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    vertexInput.vertexBindingDescriptionCount = 1;
-    vertexInput.pVertexBindingDescriptions = &binding;
-    vertexInput.vertexAttributeDescriptionCount = 5;
-    vertexInput.pVertexAttributeDescriptions = attributes;
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    VkPipelineViewportStateCreateInfo viewport{};
-    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-    viewport.viewportCount = 1;
-    viewport.scissorCount = 1;
-    VkPipelineRasterizationStateCreateInfo raster{};
-    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = VK_CULL_MODE_BACK_BIT;
-    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-    raster.lineWidth = 1.0f;
-    VkPipelineMultisampleStateCreateInfo multisample{};
-    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineDepthStencilStateCreateInfo depth{};
-    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depth.depthTestEnable = VK_TRUE;
-    depth.depthWriteEnable = VK_TRUE;
-    depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-    VkPipelineColorBlendAttachmentState blendAttachment{};
-    blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
-        | VK_COLOR_COMPONENT_A_BIT;
-    VkPipelineColorBlendStateCreateInfo blend{};
-    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = 1;
-    blend.pAttachments = &blendAttachment;
-    const VkDynamicState dynamicStates[5] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
-                                             VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-                                             VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE};
-    VkPipelineDynamicStateCreateInfo dynamic{};
-    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic.dynamicStateCount = 5;
-    dynamic.pDynamicStates = dynamicStates;
-    VkPipelineRenderingCreateInfo rendering{};
-    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &colorFormat_;
-    rendering.depthAttachmentFormat = depthFormat_;
-    rendering.stencilAttachmentFormat = depthFormat_;
-    VkGraphicsPipelineCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    info.pNext = &rendering;
-    info.stageCount = 2;
-    info.pStages = stages;
-    info.pVertexInputState = &vertexInput;
-    info.pInputAssemblyState = &inputAssembly;
-    info.pViewportState = &viewport;
-    info.pRasterizationState = &raster;
-    info.pMultisampleState = &multisample;
-    info.pDepthStencilState = &depth;
-    info.pColorBlendState = &blend;
-    info.pDynamicState = &dynamic;
-    info.layout = sceneLayout_;
-    VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &scenePipelines_[0]);
-    const auto createBlend = [&](VkPipeline& target, VkBlendFactor source, VkBlendFactor destination) {
-        VkPipelineColorBlendAttachmentState attachment = blendAttachment;
-        attachment.blendEnable = VK_TRUE;
-        attachment.srcColorBlendFactor = source;
-        attachment.dstColorBlendFactor = destination;
-        attachment.colorBlendOp = VK_BLEND_OP_ADD;
-        attachment.srcAlphaBlendFactor = source;
-        attachment.dstAlphaBlendFactor = destination;
-        attachment.alphaBlendOp = VK_BLEND_OP_ADD;
-        VkPipelineColorBlendStateCreateInfo state = blend;
-        state.pAttachments = &attachment;
-        VkGraphicsPipelineCreateInfo variant = info;
-        variant.pColorBlendState = &state;
-        return vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &variant, nullptr, &target);
-    };
-    if (result == VK_SUCCESS) {
-        result = createBlend(scenePipelines_[1], VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
-    }
-    if (result == VK_SUCCESS) {
-        result = createBlend(scenePipelines_[2], VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE);
-    }
-    vkDestroyShaderModule(device_, fragment, nullptr);
-    if (result != VK_SUCCESS) {
-        vkDestroyShaderModule(device_, vertex, nullptr);
-        error = concat("remaster scene pipelines failed: ", static_cast<int>(result));
-        return false;
-    }
-    vkDestroyShaderModule(device_, vertex, nullptr);
-    return true;
-}
-
 bool VulkanRemaster::createScreenResources(std::string& error)
 {
     const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1250,12 +1104,31 @@ bool VulkanRemaster::createScreenResources(std::string& error)
         }
     }
 
-    // G-buffer pipeline: the Classic layout and vertex shader, two colour targets, its own depth.
+    // G-buffer pipeline: rm-frame's remaster layout and vertex shader, two colour targets, its own depth.
     if (!createGBufferPipeline(error)) {
         return false;
     }
 
-    // Composite: colour = gi + destination x ao (dual-source blend), inside the scene pass.
+    if (!createCompositePipelines(error)) {
+        return false;
+    }
+
+    if (modes_.denoiser == "svgf") {
+        denoiser_ = std::make_unique<SvgfDenoiser>();
+    } else {
+        denoiser_ = std::make_unique<PassThroughDenoiser>();
+    }
+    if (!denoiser_->create(*this, error)) {
+        return false;
+    }
+    screenLayoutsReady_ = true;
+    return true;
+}
+
+// Composite inside the scene pass, after the solid surfaces: colour = colour x AO, then + GI, as two
+// full-screen draws (multiply, add) on the HDR colour target; the motion and reactive targets are left alone.
+bool VulkanRemaster::createCompositePipelines(std::string& error)
+{
     VkPushConstantRange compositePush{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
     VkPipelineLayoutCreateInfo compositeInfo{};
     compositeInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -1296,19 +1169,17 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    VkPipelineColorBlendAttachmentState attachment{};
-    attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
-    attachment.blendEnable = VK_TRUE;
-    attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    attachment.dstColorBlendFactor = VK_BLEND_FACTOR_SRC1_COLOR;
-    attachment.colorBlendOp = VK_BLEND_OP_ADD;
-    attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    std::array<VkPipelineColorBlendAttachmentState, 3> attachments{};
+    attachments[0].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    attachments[0].blendEnable = VK_TRUE;
+    attachments[0].colorBlendOp = VK_BLEND_OP_ADD;
+    attachments[0].srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    attachments[0].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    attachments[0].alphaBlendOp = VK_BLEND_OP_ADD;
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = 1;
-    blend.pAttachments = &attachment;
+    blend.attachmentCount = 3;
+    blend.pAttachments = attachments.data();
     const VkDynamicState dynamicStates[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic{};
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
@@ -1316,8 +1187,8 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     dynamic.pDynamicStates = dynamicStates;
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &colorFormat_;
+    rendering.colorAttachmentCount = 3;
+    rendering.pColorAttachmentFormats = sceneFormats_.data();
     rendering.depthAttachmentFormat = depthFormat_;
     rendering.stencilAttachmentFormat = depthFormat_;
     VkGraphicsPipelineCreateInfo pipeline{};
@@ -1334,23 +1205,20 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     pipeline.pColorBlendState = &blend;
     pipeline.pDynamicState = &dynamic;
     pipeline.layout = compositeLayout_;
-    const VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipeline, nullptr, &compositePipeline_);
+    attachments[0].srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+    attachments[0].dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+    VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipeline, nullptr, &compositeScale_);
+    if (result == VK_SUCCESS) {
+        attachments[0].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        attachments[0].dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipeline, nullptr, &compositeAdd_);
+    }
     vkDestroyShaderModule(device_, vertex, nullptr);
     vkDestroyShaderModule(device_, fragment, nullptr);
     if (result != VK_SUCCESS) {
-        error = concat("remaster composite pipeline failed: ", static_cast<int>(result));
+        error = concat("remaster composite pipelines failed: ", static_cast<int>(result));
         return false;
     }
-
-    if (modes_.denoiser == "svgf") {
-        denoiser_ = std::make_unique<SvgfDenoiser>();
-    } else {
-        denoiser_ = std::make_unique<PassThroughDenoiser>();
-    }
-    if (!denoiser_->create(*this, error)) {
-        return false;
-    }
-    screenLayoutsReady_ = true;
     return true;
 }
 
@@ -1370,18 +1238,21 @@ bool VulkanRemaster::createGBufferPipeline(std::string& error)
     stages[1] = stages[0];
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = fragment;
-    VkVertexInputBindingDescription binding{0, sizeof(kotor::SceneVertex), VK_VERTEX_INPUT_RATE_VERTEX};
-    VkVertexInputAttributeDescription attributes[5]{};
+    // rm-frame's remaster vertex layout (scene_rm.vert): binding 1 is the previous position (stride dynamic).
+    const VkVertexInputBindingDescription bindings[2] = {{0, sizeof(kotor::SceneVertex), VK_VERTEX_INPUT_RATE_VERTEX},
+                                                         {1, 3u * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX}};
+    VkVertexInputAttributeDescription attributes[6]{};
     attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, position))};
     attributes[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, normal))};
     attributes[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv))};
     attributes[3] = {3, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv1))};
     attributes[4] = {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, selfIllum))};
+    attributes[5] = {5, 1, VK_FORMAT_R32G32B32_SFLOAT, 0};
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    vertexInput.vertexBindingDescriptionCount = 1;
-    vertexInput.pVertexBindingDescriptions = &binding;
-    vertexInput.vertexAttributeDescriptionCount = 5;
+    vertexInput.vertexBindingDescriptionCount = 2;
+    vertexInput.pVertexBindingDescriptions = bindings;
+    vertexInput.vertexAttributeDescriptionCount = 6;
     vertexInput.pVertexAttributeDescriptions = attributes;
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -1413,12 +1284,13 @@ bool VulkanRemaster::createGBufferPipeline(std::string& error)
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blend.attachmentCount = 2;
     blend.pAttachments = attachments;
-    const VkDynamicState dynamicStates[5] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+    const VkDynamicState dynamicStates[6] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
                                              VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-                                             VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE};
+                                             VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
+                                             VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE};
     VkPipelineDynamicStateCreateInfo dynamic{};
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic.dynamicStateCount = 5;
+    dynamic.dynamicStateCount = 6;
     dynamic.pDynamicStates = dynamicStates;
     const VkFormat colours[2] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM};
     VkPipelineRenderingCreateInfo rendering{};
@@ -1439,7 +1311,7 @@ bool VulkanRemaster::createGBufferPipeline(std::string& error)
     info.pDepthStencilState = &depth;
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
-    info.layout = classicLayout_;
+    info.layout = remasterLayout_;
     const VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &gbufferPipeline_);
     vkDestroyShaderModule(device_, fragment, nullptr);
     if (result != VK_SUCCESS) {
@@ -1531,7 +1403,7 @@ bool VulkanRemaster::createShadowMapResources(std::string& error)
         return false;
     }
     for (std::uint32_t slot = 0; slot < slots_; ++slot) {
-        // Nearest: scene_rm.frag filters its own four compare taps (R32F need not filter linearly).
+        // Nearest: scene_rt.frag filters its own four compare taps (R32F need not filter linearly).
         writeImage(slotData_[slot].smSet, 4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, shadowCube_.view, pointSampler_);
     }
 
@@ -1727,7 +1599,6 @@ void VulkanRemaster::sceneChanged()
     collectGarbage(true);
     resetHistory_ = true;
     cacheCleared_ = false;
-    hasPrevViewProj_ = false;
 }
 
 void VulkanRemaster::setTextures(const std::vector<VkImageView>& views, const std::vector<VkSampler>& samplers)
@@ -2198,20 +2069,19 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     data.hasFrame = true;
 }
 
-void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent)
+void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
+                                     const float* viewProjection, const float* previousViewProjection)
 {
     SlotResources& data = slotData_[slot_];
     FrameBlock block{};
-    const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / static_cast<float>(extent.height) : 1.0f;
-    Mat4 projection = perspective(camera.fovYDegrees, aspect, camera.nearClip, camera.farClip);
-    projection.m[5] = -projection.m[5]; // as VulkanScene::recordMeshes
-    const Mat4 viewProj = multiply(projection, lookAt(camera.eye, camera.forward, camera.up));
+    // rm-frame's matrices (SceneMotion): the jittered one the scene and the G-buffer draw with, and the
+    // last frame's (the same after a cut), so reconstruction and reprojection match the rasterised depth.
+    Mat4 viewProj;
+    std::memcpy(viewProj.m, viewProjection, sizeof(viewProj.m));
     const Mat4 invViewProj = inverse(viewProj);
     std::memcpy(block.viewProj, viewProj.m, sizeof(block.viewProj));
     std::memcpy(block.invViewProj, invViewProj.m, sizeof(block.invViewProj));
-    std::memcpy(block.prevViewProj, hasPrevViewProj_ ? prevViewProj_.data() : viewProj.m, sizeof(block.prevViewProj));
-    std::memcpy(prevViewProj_.data(), viewProj.m, sizeof(block.viewProj));
-    hasPrevViewProj_ = true;
+    std::memcpy(block.prevViewProj, previousViewProjection, sizeof(block.prevViewProj));
     const float pixelAngle = 2.0f * std::tan(camera.fovYDegrees * 3.14159265f / 360.0f)
         / static_cast<float>(std::max(extent.height, 1u));
     block.eye[0] = camera.eye.x;
@@ -2431,8 +2301,12 @@ void VulkanRemaster::updateSlotSets()
 }
 
 void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& scene, const SceneCamera& camera,
-                             VkExtent2D extent, const std::vector<RemasterInstance>& instances, kotor::Vec3 shadowFocus)
+                             VkExtent2D extent, const float* viewProjection, const float* previousViewProjection,
+                             bool cut, const std::vector<RemasterInstance>& instances, kotor::Vec3 shadowFocus)
 {
+    if (cut) {
+        resetHistory_ = true; // rm-frame's cut (new scene, teleport, camera shot change): no reprojection
+    }
     if (!ready_) {
         return;
     }
@@ -2446,7 +2320,7 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
         renderShadowMap(commandBuffer, scene, instances, shadowFocus);
     }
     stamp(commandBuffer, kStampShadowMap);
-    writeFrameBlock(scene, camera, extent);
+    writeFrameBlock(scene, camera, extent, viewProjection, previousViewProjection);
     prepared_ = slotData_[slot_].hasFrame || !modes_.rayTracing();
     if (!modes_.screenPasses()) {
         stamp(commandBuffer, kStampGBuffer);
@@ -2569,21 +2443,31 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
 
 void VulkanRemaster::composite(VkCommandBuffer commandBuffer, VkExtent2D extent)
 {
-    if (!traced_ || compositePipeline_ == VK_NULL_HANDLE || extent.width != extent_.width
-        || extent.height != extent_.height) {
+    if (!traced_ || compositeScale_ == VK_NULL_HANDLE || compositeAdd_ == VK_NULL_HANDLE
+        || extent.width != extent_.width || extent.height != extent_.height) {
         return;
     }
     struct Push {
         float aoOn;
         float giOn;
         float giStrength;
-        float aoStrength;
-    } push{modes_.rtAo ? 1.0f : 0.0f, modes_.rtGi ? 1.0f : 0.0f, settings_.giStrength, 1.0f};
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, compositePipeline_);
+        float mode;
+    } push{modes_.rtAo ? 1.0f : 0.0f, modes_.rtGi ? 1.0f : 0.0f, settings_.giStrength, 0.0f};
     const VkDescriptorSet set = slotData_[slot_].compositeSet;
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, compositeLayout_, 0, 1, &set, 0, nullptr);
-    vkCmdPushConstants(commandBuffer, compositeLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
-    vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+    for (const VkPipeline pipeline : {compositeScale_, compositeAdd_}) {
+        if (pipeline == compositeScale_ && !modes_.rtAo) {
+            continue;
+        }
+        if (pipeline == compositeAdd_ && !modes_.rtGi) {
+            continue;
+        }
+        push.mode = pipeline == compositeScale_ ? 0.0f : 1.0f;
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, compositeLayout_, 0, 1, &set, 0,
+                                nullptr);
+        vkCmdPushConstants(commandBuffer, compositeLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+        vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+    }
 }
 
 void VulkanRemaster::endScene(VkCommandBuffer commandBuffer)
@@ -2611,16 +2495,12 @@ void VulkanRemaster::endFrame(VkCommandBuffer commandBuffer)
     traced_ = false;
 }
 
-VkPipeline VulkanRemaster::scenePipeline(kotor::BlendMode blend) const
+std::span<const std::uint32_t> VulkanRemaster::sceneFragmentSpv() const
 {
-    switch (blend) {
-    case kotor::BlendMode::Alpha:
-        return scenePipelines_[1];
-    case kotor::BlendMode::Additive:
-        return scenePipelines_[2];
-    default:
-        return scenePipelines_[0];
+    if (modes_.rayTracing()) {
+        return {kRmSceneRayQueryFragSpv, sizeof(kRmSceneRayQueryFragSpv) / sizeof(std::uint32_t)};
     }
+    return {kRmSceneShadowMapFragSpv, sizeof(kRmSceneShadowMapFragSpv) / sizeof(std::uint32_t)};
 }
 
 void VulkanRemaster::shutdown()
@@ -2670,15 +2550,15 @@ void VulkanRemaster::shutdown()
         }
     }
     destroyImage(shadowDepth_);
-    for (VkPipeline* pipeline : {&scenePipelines_[0], &scenePipelines_[1], &scenePipelines_[2], &gbufferPipeline_,
-                                 &aoPipeline_, &giPipeline_, &cacheResolvePipeline_, &compositePipeline_,
+    for (VkPipeline* pipeline : {&gbufferPipeline_, &aoPipeline_, &giPipeline_, &cacheResolvePipeline_,
+                                 &compositeScale_, &compositeAdd_,
                                  &shadowMapPipeline_}) {
         if (*pipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(device_, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
         }
     }
-    for (VkPipelineLayout* layout : {&sceneLayout_, &screenLayout_, &giLayout_, &compositeLayout_, &shadowMapLayout_}) {
+    for (VkPipelineLayout* layout : {&screenLayout_, &giLayout_, &compositeLayout_, &shadowMapLayout_}) {
         if (*layout != VK_NULL_HANDLE) {
             vkDestroyPipelineLayout(device_, *layout, nullptr);
             *layout = VK_NULL_HANDLE;

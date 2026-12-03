@@ -1,34 +1,43 @@
 # Remaster: ray tracing on Vulkan
 
 Lane rm-rt. Code: `engine/src/render/VulkanRemaster.{h,cpp}`, glue in `VulkanScene.cpp` and
-`VulkanBackend.cpp`, shaders in `engine/shaders/rt/`. Settings: `engine/src/render/RayTracingSettings.h`.
-This struct joins the remaster settings struct when lane rm-frame lands it, and settings.ini wiring
-waits for that merge.
+`VulkanBackend.cpp`, shaders in `engine/shaders/rt/`. Settings: `RayTracingSettings` in
+`engine/src/render/RemasterSettings.h` (`RemasterSettings::rayTracing`).
+
+Ray tracing runs inside rm-frame's remaster frame (`docs/remaster/frame.md`): it needs `--remaster`
+(or `remaster.enabled = 1`). The rays shade into the remaster frame's HDR target at render resolution,
+with its jittered view-projection, before the frame's upscaler and resolve. Asked without the remaster
+frame, the options are ignored with a log line and Classic runs unchanged (gate `classic` row).
 
 ## Rules this follows
 
 - **Classic stays the oracle.** With every option off (the default), the backend creates the device
   exactly as before, with no new extensions, features or buffer usage flags. `VulkanRemaster` is never
-  initialised and no draw changes. `--rt-stats` alone creates the object but runs nothing, and its
-  frame equals Classic byte for byte (gate `stats` row).
+  initialised and no draw changes. Even with `--remaster`, the ray query extensions are added only when
+  an `rt_*` option asks. `--remaster --rt-stats` alone creates the object but runs nothing, and its
+  frame equals `--remaster` alone byte for byte (gate `stats` row).
 - **Opt-in per feature, each with a fallback.** Remaster is Vulkan only; GL keeps Classic.
 - **No change to game state, timing or simulation.** Everything here runs in the renderer, after the
   frame's game update.
 
 ## Options
 
-| Flag | What it does | Fallback without ray queries |
-|---|---|---|
-| `--rt-shadows` | Ray-traced shadows from the area's lights and the object lights | Shadow maps (`--shadow-maps`) |
-| `--rt-ao` | Ray-traced ambient occlusion | Classic look (off) |
-| `--rt-reflections` | Ray-traced mirror reflections on environment-mapped surfaces (floors, water) | Classic environment map |
-| `--rt-gi` | One-bounce diffuse GI with a world-space radiance cache | Classic look (off) |
-| `--shadow-maps` | Raster dynamic shadows (S17-01): a distance cube for the shadow light | (raster) |
-| `--rt-denoiser auto\|svgf\|none\|amd` | Denoiser for AO and GI | `amd` logs that it is DX12-only and uses `svgf` |
-| `--rt-ao-rays n` | AO rays per pixel (default 2) | |
-| `--rt-unsupported` | Acts as if the device had no ray queries (tests the fallbacks) | |
-| `--rt-stats` | GPU timestamps per remaster pass, logged every 60 frames | |
-| `--resize-at f:WxH` | Test hook: resizes the window at frame f | |
+All of them need `--remaster`. The settings.ini keys sit beside rm-frame's under `[remaster]`.
+
+| Flag | settings.ini | What it does | Fallback without ray queries |
+|---|---|---|---|
+| `--rt-shadows` | `remaster.rt_shadows=1` | Ray-traced shadows from the area's lights and the object lights | Shadow maps (`--shadow-maps`) |
+| `--rt-ao` | `remaster.rt_ao=1` | Ray-traced ambient occlusion | remaster frame without it |
+| `--rt-reflections` | `remaster.rt_reflections=1` | Ray-traced mirror reflections on environment-mapped surfaces (floors, water) | Classic environment map |
+| `--rt-gi` | `remaster.rt_gi=1` | One-bounce diffuse GI with a world-space radiance cache | remaster frame without it |
+| `--shadow-maps` | `remaster.shadow_maps=1` | Raster dynamic shadows (S17-01): a distance cube for the shadow light | (raster) |
+| `--rt-denoiser auto\|svgf\|none\|amd` | `remaster.rt_denoiser=0..3` | Denoiser for AO and GI | `amd` logs that it is DX12-only and uses `svgf` |
+| `--rt-ao-rays n` | `remaster.rt_ao_rays=n` | AO rays per pixel (default 2) | |
+| | `remaster.rt_gi_strength`, `remaster.rt_shadow_strength` | GI and shadow strength, percent (60, 85) | |
+| `--rt-unsupported` | | Acts as if the device had no ray queries (tests the fallbacks) | |
+| `--rt-stats` | | GPU timestamps per remaster pass, logged every 60 frames | |
+
+The settings are read once, at start, like rm-frame's device features: toggling them needs a restart.
 
 The log always gets one line that names what runs, for example
 `remaster: shadows=rt ao=rt reflections=off gi=off denoiser=svgf textures<=4096`.
@@ -41,7 +50,8 @@ a couple of AO and GI rays. Hit shading is simple: texture × lightmap, or ambie
 There is no material graph that would need hit-group shaders. So we chose
 **`VK_KHR_ray_query`**, used inline:
 
-- in the scene fragment shader (`scene_rm.frag`) for shadows and reflections. That keeps Classic's
+- in the scene fragment shader (`scene_rt.frag`: rm-frame's `scene.frag` built with `REMASTER`, plus the
+  ray terms) for shadows and reflections. That keeps Classic's
   forward shading as it is and changes only the terms that rays replace;
 - in compute (`rt_ao.comp`, `rt_gi.comp`) for AO and GI.
 
@@ -54,8 +64,9 @@ Device requirements, checked by `queryRemasterCaps`:
 
 - extensions: `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`, `VK_KHR_deferred_host_operations`;
 - Vulkan 1.2 features: `bufferDeviceAddress` and descriptor indexing (runtime arrays, partially
-  bound, variable count, non-uniform sampled image indexing);
-- core feature: `dualSrcBlend`, needed by the AO/GI composite.
+  bound, variable count, non-uniform sampled image indexing). rm-frame's remaster device already
+  enables every supported 1.2 feature; the backend chains the acceleration structure and ray query
+  feature structs onto it (`RayTracingDeviceFeatures`).
 
 If any of these is missing, the fallbacks apply.
 
@@ -156,8 +167,9 @@ These cover environment-mapped batches: Taris and Manaan floors, Manaan and Levi
 
 ## AO and GI (screen passes)
 
-1. **G-buffer prepass.** The scene's solid batches are recorded once more, with the Classic vertex
-   shader and layout, into a normal target (RGBA16F) and an albedo target (RGBA8) with their own
+1. **G-buffer prepass.** The scene's solid batches are recorded once more, with rm-frame's remaster
+   vertex shader (`scene_rm.vert`), pipeline layout and frame block, so the geometry matches the scene
+   pass's jittered depth, into a normal target (RGBA16F) and an albedo target (RGBA8) with their own
    D32 depth. `normal.w` holds the surface kind: 1 lightmapped, 0.5 dynamically lit, 0.25 unlit.
 2. **Rays.** `rt_ao.comp` traces `aoRays` cosine rays within `aoRadius` (1.2 m) and stores the open
    fraction. `rt_gi.comp` handles only dynamically lit pixels, since lightmaps already hold their
@@ -165,9 +177,11 @@ These cover environment-mapped batches: Taris and Manaan floors, Manaan and Levi
    albedo × the radiance cache's value at the hit, which gives a second bounce. A miss reads the
    sky (fog colour, or ambient).
 3. **Denoise** (below).
-4. **Composite.** Inside the scene pass, after the solid surfaces and before the blended ones, a
-   full-screen triangle blends with two sources: `colour = gi·albedo·strength + dst × ao`. Glass,
-   particles and water therefore stay un-occluded, as in Classic.
+4. **Composite.** Inside the scene pass, after the solid surfaces and before the blended ones, two
+   full-screen triangles on the HDR colour target only: a multiply (`ZERO, SRC_COLOR`: `dst × ao`)
+   and an add (`ONE, ONE`: `gi·albedo·strength·ao`). The motion and reactive targets are masked out.
+   Two draws replace a dual-source blend, so no extra device feature is needed. Glass, particles and
+   water stay un-occluded, as in Classic.
 
 ### Radiance cache
 
@@ -227,7 +241,7 @@ The fallback covers the same light Classic's stencil shadows use: the scene's sh
 
 - It renders a 1024² R32F distance cube, holding distance / far, with dynamic objects as casters.
   The lightmap already holds static shadows.
-- `scene_rm.frag` (`RM_SHADOW_MAP` variant) takes a 4-tap compare with a slope bias and applies it
+- `scene_rt.frag` (`RM_SHADOW_MAP` variant) takes a 4-tap compare with a slope bias and applies it
   the same subtractive way as the ray-traced shadows.
 - This is what `--rt-shadows` falls back to without ray queries. `--shadow-maps` asks for it directly.
 - Shadow maps cannot run alongside `--rt-reflections`, because one scene shader variant runs per
@@ -236,29 +250,46 @@ The fallback covers the same light Classic's stencil shadows use: the scene's sh
 ## Frame order
 
 ```
-beginFrame (timestamps, barrier after last frame's remaster passes)
-  -> prepare: BLAS builds/refits, TLAS, records, frame UBO, shadow cube
+VulkanBackend::recordRemasterFrame (rm-frame)
+  frame_.prepareTargets
+  -> beginFrame (timestamps, barrier after last frame's remaster passes)
+  frame_.beginFrame -> SceneMotion; setRemasterPass
+  -> prepare: BLAS builds/refits, TLAS, records, frame UBO (SceneMotion's matrices), shadow cube
   -> G-buffer prepass, AO/GI rays, radiance cache resolve, denoise   (only with --rt-ao / --rt-gi)
-  -> scene pass: solid surfaces (remaster scene pipelines), composite, blended surfaces, UI
-endFrame
+  scene pass into HDR / motion / reactive: solid surfaces (ray tracing scene pipelines, set 5),
+     composite, blended surfaces
+  -> endScene (timestamp)
+  rm-frame post passes, setRemasterPass(nullptr)
+  -> endFrame
+  frame_.resolve (upscale), UI at output resolution
 ```
 
-Images stay in `GENERAL` layout. Resizes recreate the screen targets and reset the history
-(`remaster: screen targets WxH` in the log).
+Descriptor sets of the scene variant pipelines: 0-3 the four textures, 4 rm-frame's frame block,
+5 the ray tracing set (TLAS, frame UBO, geometry records, bindless textures; or the shadow cube).
+The push block is rm-frame's (previous model rows in place of the view-projection).
+
+Images stay in `GENERAL` layout. Screen targets follow the remaster frame's render extent: resizes
+and render-scale changes recreate them and reset the history (`remaster: screen targets WxH` in the
+log). A cut in `SceneMotion` also resets the denoiser history. The denoiser reprojects by world
+position through the previous view-projection rather than reading rm-frame's motion target, because
+that target is written in the scene pass, after denoising.
 
 ## Tests
 
 `engine/scripts/check_remaster_rt.py`, registered in ctest, runs hidden-window Vulkan readbacks.
-For each feature it compares four runs:
+For each feature it compares six runs:
 
 - **off**: Classic;
-- **stats**: `--rt-stats`, which must equal off exactly;
-- **on**: the mode is logged, the frame is not blank, and it differs from off;
-- **fallback**: `--rt-unsupported`. Shadows fall back to shadow maps; the others must equal off
+- **classic**: `--rt-<feature>` without `--remaster`, which must equal off exactly;
+- **base**: `--remaster` alone, the reference for the rest;
+- **stats**: `--remaster --rt-stats`, which must equal base exactly;
+- **on**: the mode is logged, the frame is not blank, and it differs from base;
+- **fallback**: `--rt-unsupported`. Shadows fall back to shadow maps; the others must equal base
   exactly.
 
-It adds a resize run with every feature on (`--resize-at 30:960x540`). `--validate` turns on
-`VK_LAYER_KHRONOS_validation` and fails on any message. `--timing` records GPU times.
+It adds a resize run with every feature on (`--capture-action resize:960x540@30`). `--validate` turns
+on `VK_LAYER_KHRONOS_validation`; the off and base runs' messages (Classic's and the remaster frame's
+own) are the baseline, and any other message fails. `--timing` records GPU times.
 
 ## Numbers
 
@@ -269,7 +300,8 @@ See "Measured" below (RX 9070 XT, 1920×1080, `--rt-stats`, averages over 60 fra
 - FSR Ray Regeneration and Radiance Caching for Vulkan (AMD), behind `RemasterDenoiser` and
   `RemasterRadianceCache`.
 - Soft shadows with the FidelityFX shadow denoiser (MIT, Vulkan).
-- rm-frame merge: the settings struct, the settings.ini keys, the HDR scene target (rays then shade
-  in linear HDR), and motion vectors for the temporal pass.
+- Use rm-frame's motion target in the denoiser (needs the scene pass split before denoising, or a
+  motion prepass) instead of world-position reprojection.
+- Changing the `rt_*` settings at runtime (now read at start only).
 - Shadow maps together with ray-traced reflections (needs a third scene variant).
 - Areas with more textures than the bindless limit: alpha tests past it are skipped.

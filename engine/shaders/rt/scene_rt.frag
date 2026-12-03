@@ -1,13 +1,16 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 
-// Remaster variant of shaders/scene.frag (docs/remaster/raytracing.md). Built twice:
+// Ray tracing variant of shaders/scene.frag in the remaster frame (docs/remaster/raytracing.md).
+// The rm-frame REMASTER outputs (motion, reactive) are kept. Built twice:
 //   RM_RAY_QUERY  - traced shadows and reflections (VK_KHR_ray_query),
 //   RM_SHADOW_MAP - the raster fallback: the shadow slot's light through a cube shadow map.
 // Everything the Classic shader does is kept; a light a ray finds blocked is taken back out of the
 // Classic light, so a fully lit pixel matches the Classic one.
+// Set 4 is rm-frame's frame block (scene.vert); the ray tracing set is 5.
 
-#define RT_SET 4
+#define REMASTER 1
+#define RT_SET 5
 #ifdef RM_RAY_QUERY
 #include "rt_common.glsl"
 #else
@@ -20,20 +23,36 @@ layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vTexCoord;
 layout(location = 3) in vec2 vTexCoord1;
 layout(location = 4) in vec4 vTint;
-layout(location = 5) in vec3 vLit;
+layout(location = 5) in vec3 vLit; // scene.vert: lit per vertex, as retail's fixed-function GL
+#ifdef REMASTER
+layout(location = 6) in vec4 vClip;
+layout(location = 7) in vec4 vPreviousClip;
+#endif
 
 layout(location = 0) out vec4 fragColor;
+#ifdef REMASTER
+// Remaster frame targets (docs/remaster/frame.md): the motion to the last frame in UV units (previous - current),
+// and FSR's reactive value. Blended pipelines mask the motion target and take the reactive one with MAX.
+layout(location = 1) out vec2 fragMotion;
+layout(location = 2) out float fragReactive;
+#endif
 
 layout(push_constant) uniform PushConstants {
     vec4 modelRows[3];
+#ifdef REMASTER
+    vec4 previousModelRows[3];
+    vec4 motion;            // x: binding 1 kind, y: reactive class (0 solid, 1 alpha blend, 2 additive), z: seconds
+#else
     mat4 viewProjection;
-    vec4 ambient;
-    vec4 lightPositions[3];
-    uint lightColours[4];
-    vec4 fogColor;
-    vec4 eye;
-    vec4 uv;
-    vec4 params;
+#endif
+    vec4 ambient;           // rgb, w = fog far
+    vec4 lightPositions[3]; // xyz, w = quadratic attenuation (< 0: a direction)
+    uint lightColours[4];   // RGB8 of colour / 4; the last: bump cells x, y, cell x, y (5 bits each; 0 = none), specular (8 bits)
+    vec4 fogColor;          // rgb, w = fog on
+    vec4 eye;               // xyz, w = fog near
+    vec4 uv;                // scale u v, offset u v
+    vec4 params;            // alpha reference, lightmap, environment map (2 + a: map only, at alpha a),
+                            // unlit (2: also output alpha 1, 3: force shell)
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D sceneTexture;
@@ -58,6 +77,17 @@ float ringSample(vec2 st, float phase) {
     float far = mix(ringTexel(ivec2(a.x, b.y), phase), ringTexel(b, phase), f.x);
     return mix(near, far, f.y);
 }
+
+#ifdef REMASTER
+void writeRemasterTargets(vec4 colour) {
+    // Vulkan NDC and UV both run top-down here (the projection's Y is flipped), so UV = NDC / 2.
+    vec2 current = vClip.xy / vClip.w;
+    vec2 previous = vPreviousClip.xy / max(vPreviousClip.w, 1e-6);
+    fragMotion = vPreviousClip.w > 1e-6 ? (previous - current) * 0.5 : vec2(0.0);
+    float strength = pc.motion.y > 1.5 ? max(colour.r, max(colour.g, colour.b)) * colour.a : colour.a;
+    fragReactive = pc.motion.y > 0.5 ? clamp(strength * 0.9, 0.0, 0.9) : 0.0;
+}
+#endif
 
 // The geometric normal of the pixel's triangle, facing the eye: shadow rays leave along it so a
 // smooth-shaded low-poly mesh does not shadow itself at the terminator.
@@ -207,6 +237,9 @@ void main() {
         vec2 uv = gl_FragCoord.xy * pc.lightPositions[0].xy;
         float n = ringSample(uv, pc.lightPositions[0].z) * 2.0 - 1.0;
         fragColor = vec4(texture(envTexture, vec2(uv.x + 0.1 * n, uv.y - 0.1 * n)).rgb, 1.0);
+#ifdef REMASTER
+        writeRemasterTargets(fragColor);
+#endif
         return;
     }
     vec3 normal = normalize(vNormal);
@@ -314,4 +347,7 @@ void main() {
         color = mix(color, pc.fogColor.rgb, fog);
     }
     fragColor = vec4(color, alpha);
+#ifdef REMASTER
+    writeRemasterTargets(fragColor);
+#endif
 }

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
-#include "render/RayTracingSettings.h"
+#include "render/RemasterSettings.h"
 #include "render/SceneView.h"
 
 #include <volk.h>
@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -16,25 +17,28 @@
 namespace ke {
 
 // Remaster ray tracing and its raster fallback on Vulkan (docs/remaster/raytracing.md).
-// Nothing here runs unless a --rt-* / --shadow-maps setting asks for it: the Classic path never
-// creates this object's resources, so its output stays bit-identical.
+// Runs inside rm-frame's remaster frame (docs/remaster/frame.md) and only when a remaster.rt_* /
+// shadow_maps setting asks for it: the Classic path never creates this object, so its output stays
+// bit-identical.
 
 // What the device offers.
 struct RemasterCaps {
     bool rayQuery = false;       // VK_KHR_acceleration_structure + VK_KHR_ray_query + the 1.2 features they need
-    bool dualSourceBlend = false; // the AO/GI composite blends with two sources
     std::string missing;         // why ray queries cannot run, for the log
 };
 RemasterCaps queryRemasterCaps(VkPhysicalDevice device);
 
-// Extensions and features the device must be created with for ray queries. `chain` links the
-// feature structs in front of `next` and returns the new head.
-struct RemasterDeviceFeatures {
-    VkPhysicalDeviceVulkan12Features features12{};
+// Extensions and feature structs the device needs for ray queries, on top of the remaster device's
+// queried Vulkan 1.2 features (bufferDeviceAddress, descriptor indexing). `chain` links the two
+// structs in front of `next` and returns the head; `tail` is the last pNext.
+struct RayTracingDeviceFeatures {
     VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructure{};
     VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{};
     std::vector<const char*> extensions;
     void* chain(void* next);
+    void** tail() { return &rayQuery.pNext; }
+    // After vkGetPhysicalDeviceFeatures2 filled them: keep only what the passes use.
+    void trim();
 };
 
 // What runs this session once the settings meet the device.
@@ -49,7 +53,7 @@ struct RemasterModes {
 
     bool rayTracing() const { return rtShadows || rtReflections || rtAo || rtGi; }
     bool screenPasses() const { return rtAo || rtGi; }
-    // The scene pipelines are swapped for shaders/rt/scene_rm.frag.
+    // The scene pipelines are swapped for shaders/rt/scene_rt.frag.
     bool sceneVariant() const { return rtShadows || rtReflections || shadowMaps; }
     bool replacesStencilShadows() const { return rtShadows || shadowMaps; }
     bool active() const { return rayTracing() || shadowMaps; }
@@ -116,13 +120,14 @@ public:
     VulkanRemaster(const VulkanRemaster&) = delete;
     VulkanRemaster& operator=(const VulkanRemaster&) = delete;
 
-    // `textureSetLayout` / `classicLayout`: the scene's one-texture set layout and pipeline layout;
-    // `sceneVertexSpv`: shaders/scene.vert's SPIR-V (the remaster scene and G-buffer pipelines use it).
+    // `sceneFormats`: the remaster scene pass's three colour targets (VulkanFrame: HDR colour, motion,
+    // reactive) and its depth/stencil format. `remasterLayout`: VulkanScene's remaster pipeline layout
+    // (four texture sets + the frame block); `remasterVertexSpv`: scene_rm.vert.spv. The G-buffer
+    // prepass uses both, so it draws exactly the scene pass's (jittered) geometry.
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue, VkCommandPool commandPool,
-                    VkFormat colorFormat, VkFormat depthFormat, const RemasterModes& modes,
+                    const std::array<VkFormat, 3>& sceneFormats, VkFormat depthFormat, const RemasterModes& modes,
                     const RayTracingSettings& settings, std::uint32_t framesInFlight,
-                    VkDescriptorSetLayout textureSetLayout, VkPipelineLayout classicLayout,
-                    const std::vector<char>& sceneVertexSpv, std::string& error);
+                    VkPipelineLayout remasterLayout, const std::vector<char>& remasterVertexSpv, std::string& error);
     void shutdown();
     bool ready() const { return ready_; }
     const RemasterModes& modes() const { return modes_; }
@@ -139,7 +144,10 @@ public:
     // that orders this frame's remaster work after the last one's.
     void beginFrame(VkCommandBuffer commandBuffer, std::uint32_t slot);
     // Outside any rendering: BLAS / TLAS builds, the frame block, the shadow map.
+    // `viewProjection` / `previousViewProjection`: rm-frame's jittered matrix of this frame (what the
+    // scene and G-buffer draw with) and the last frame's (SceneMotion).
     void prepare(VkCommandBuffer commandBuffer, const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
+                 const float* viewProjection, const float* previousViewProjection, bool cut,
                  const std::vector<RemasterInstance>& instances, kotor::Vec3 shadowFocus);
     // G-buffer prepass for AO / GI: begins rendering on the G-buffer (the scene records its solid
     // batches with gbufferPipeline()), then endGBuffer, then traceScreen runs the ray and denoise passes.
@@ -157,10 +165,11 @@ public:
     void endScene(VkCommandBuffer commandBuffer);
     void endFrame(VkCommandBuffer commandBuffer);
 
-    // ---- scene pipelines -------------------------------------------------------------------------
+    // ---- scene pipelines (VulkanScene builds the scene variants with these) ----------------------
     VkPipeline gbufferPipeline() const { return gbufferPipeline_; }
-    VkPipeline scenePipeline(kotor::BlendMode blend) const;
-    VkPipelineLayout scenePipelineLayout() const { return sceneLayout_; }
+    // The fragment shader of the scene variant (shaders/rt/scene_rt.frag) and its set 5.
+    std::span<const std::uint32_t> sceneFragmentSpv() const;
+    VkDescriptorSetLayout sceneSetLayout() const { return modes_.rayTracing() ? rtSetLayout_ : smSetLayout_; }
     VkDescriptorSet sceneSet() const;
     std::uint32_t slot() const { return slot_; }
 
@@ -253,8 +262,8 @@ private:
     };
 
     bool createSetLayouts(std::string& error);
-    bool createScenePipelines(const std::vector<char>& vertexSpv, std::string& error);
     bool createGBufferPipeline(std::string& error);
+    bool createCompositePipelines(std::string& error);
     bool createScreenResources(std::string& error);
     bool createShadowMapResources(std::string& error);
     void destroyScreenImages();
@@ -266,7 +275,8 @@ private:
                       void** mapped, VkDeviceSize& capacity, bool deviceLocal);
     VkDeviceAddress bufferAddress(VkBuffer buffer) const;
     void buildAccelerationStructures(VkCommandBuffer commandBuffer, const std::vector<RemasterInstance>& instances);
-    void writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent);
+    void writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
+                         const float* viewProjection, const float* previousViewProjection);
     void renderShadowMap(VkCommandBuffer commandBuffer, const kotor::Scene& scene,
                          const std::vector<RemasterInstance>& instances, kotor::Vec3 focus);
     void updateSlotSets();
@@ -277,7 +287,7 @@ private:
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
-    VkFormat colorFormat_ = VK_FORMAT_UNDEFINED;
+    std::array<VkFormat, 3> sceneFormats_{};
     VkFormat depthFormat_ = VK_FORMAT_UNDEFINED;
     RemasterModes modes_;
     RayTracingSettings settings_;
@@ -288,22 +298,17 @@ private:
     bool prepared_ = false; // prepare() ran this frame
     bool traced_ = false;   // traceScreen() ran this frame
     bool resetHistory_ = true;
-    std::array<float, 16> prevViewProj_{};
-    bool hasPrevViewProj_ = false;
-    VkShaderModule sceneVertex_ = VK_NULL_HANDLE;
+    VkShaderModule sceneVertex_ = VK_NULL_HANDLE; // scene_rm.vert (G-buffer prepass)
     VkExtent2D extent_{};
     VkPhysicalDeviceMemoryProperties memoryProperties_{};
     VkDeviceSize scratchAlignment_ = 256;
 
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout textureSetLayout_ = VK_NULL_HANDLE; // the scene's (not owned)
-    VkPipelineLayout classicLayout_ = VK_NULL_HANDLE;         // the scene's (not owned)
+    VkPipelineLayout remasterLayout_ = VK_NULL_HANDLE;        // VulkanScene's remaster layout (not owned)
     VkDescriptorSetLayout rtSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout smSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout screenSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout compositeSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout sceneLayout_ = VK_NULL_HANDLE;
-    VkPipeline scenePipelines_[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE}; // opaque, alpha, additive
     VkPipeline gbufferPipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout screenLayout_ = VK_NULL_HANDLE;   // AO (rt set, screen set)
     VkPipelineLayout giLayout_ = VK_NULL_HANDLE;       // GI (rt set, screen set, cache set)
@@ -311,7 +316,8 @@ private:
     VkPipeline giPipeline_ = VK_NULL_HANDLE;
     VkPipeline cacheResolvePipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout compositeLayout_ = VK_NULL_HANDLE;
-    VkPipeline compositePipeline_ = VK_NULL_HANDLE;
+    VkPipeline compositeScale_ = VK_NULL_HANDLE; // destination x AO (blend ZERO, SRC_COLOR)
+    VkPipeline compositeAdd_ = VK_NULL_HANDLE;   // + GI (blend ONE, ONE)
     VkSampler pointSampler_ = VK_NULL_HANDLE;
     VkSampler cubeSampler_ = VK_NULL_HANDLE;
     std::uint32_t textureCapacity_ = 0;

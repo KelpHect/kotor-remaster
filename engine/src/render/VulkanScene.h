@@ -7,12 +7,24 @@
 
 #include <volk.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace ke {
+
+// Per-frame camera inputs of the remaster scene pass (render/VulkanFrame.h builds them). Column-major,
+// Vulkan clip space with the scene's flipped Y, as recordMeshes builds its own matrix.
+struct SceneMotion {
+    float viewProjection[16]{};   // jittered: what the rasteriser uses
+    float unjittered[16]{};       // this frame without the jitter (motion vectors)
+    float previous[16]{};         // the last frame without its jitter (= unjittered after a cut)
+    float jitterClip[2]{};        // the jitter in clip units
+    bool cut = false;             // camera jump or new scene: no object history either
+};
 
 // Vulkan scene pass. The backend owns the device/swapchain; this class owns
 // the scene pipeline, buffers, texture images and the depth attachment.
@@ -49,6 +61,39 @@ public:
                         VkImageView frameCopy);
     void shutdown();
 
+    // ---- remaster frame (docs/remaster/frame.md) ------------------------------------------------
+    // Builds the remaster pipelines once: the scene drawn into three colour targets (HDR colour,
+    // motion vectors, reactive mask) plus depth. False (with error) when the device cannot; the
+    // Classic pipelines are never touched.
+    bool enableRemaster(VkFormat colour, VkFormat motion, VkFormat reactive, std::string& error);
+    bool remasterReady() const { return remaster_.opaque != VK_NULL_HANDLE; }
+    // Non-null: the following draw / drawDistortion record the remaster pass for frame slot `slot`
+    // (below kRemasterSlots). nullptr returns to the Classic pipelines.
+    void setRemasterPass(const SceneMotion* motion, std::uint32_t slot);
+    static constexpr std::uint32_t kRemasterSlots = 4;
+    // The scene's view-projection for a camera (Vulkan clip space, Y flipped as recordMeshes draws).
+    static void viewProjectionFor(const SceneCamera& camera, float aspect, float out[16]);
+    // The depth image is also sampled (FSR, debug views): SAMPLED usage and a depth-aspect view.
+    // Takes effect at the next resize.
+    void setDepthSampled(bool sampled) { depthSampled_ = sampled; }
+    VkImage depthImage() const { return depthImage_; }
+    VkImageView depthSampleView() const { return depthSampleView_; }
+    VkExtent2D extent() const { return extent_; }
+
+    // ---- remaster ray tracing (docs/remaster/raytracing.md) --------------------------------------------
+    // The backend's ray tracing renderer, or nullptr. Set before upload(); runs only in the remaster pass.
+    void setRayTracing(VulkanRemaster* rayTracing) { rt_ = rayTracing; }
+    // Builds the scene pipelines with the ray tracing fragment shader (sets 0-4 as the remaster
+    // pipelines, set 5 the ray tracing set). After enableRemaster.
+    bool enableRayTracing(VkFormat colour, VkFormat motion, VkFormat reactive, std::string& error);
+    // Between setRemasterPass and the scene pass, outside any rendering: acceleration structures, the
+    // shadow map, then the G-buffer prepass and the ray passes when AO or GI run.
+    void prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCamera& camera, VkExtent2D extent);
+    VkDescriptorSetLayout textureSetLayout() const { return descriptorSetLayout_; }
+    VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
+    VkDescriptorSetLayout frameSetLayout() const { return frameSetLayout_; }
+    static std::vector<char> shaderSpv(const char* file);
+
     bool uploadMovieFrame(int width, int height, const std::uint8_t* rgba,
                           std::string& error);
     void destroyMovieFrame();
@@ -77,17 +122,6 @@ public:
     }
     bool ready() const { return pipeline_ != VK_NULL_HANDLE; }
 
-    // ---- Remaster (docs/remaster/raytracing.md) ----------------------------------------------------
-    // The backend's remaster renderer, or nullptr: the Classic path. Set before upload().
-    void setRemaster(VulkanRemaster* remaster) { remaster_ = remaster; }
-    // Outside any rendering, before draw(): acceleration structures, the shadow map, then the
-    // G-buffer prepass and the ray passes when AO or GI run. `frameSlot` as updateProceduralTextures.
-    void prepareRemaster(VkCommandBuffer commandBuffer, const SceneCamera& camera, VkExtent2D extent);
-    // What the remaster pipelines share with the Classic ones.
-    VkDescriptorSetLayout textureSetLayout() const { return descriptorSetLayout_; }
-    VkPipelineLayout scenePipelineLayout() const { return pipelineLayout_; }
-    static std::vector<char> sceneVertexSpv();
-
     // 3D GUI preview support. A preview instance is initialize()d for its pipelines
     // and descriptors but never resize()d: it draws into the swapchain's depth.
     // Preview scenes may have no static geometry.
@@ -115,7 +149,7 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
         VkDescriptorSet descriptor = VK_NULL_HANDLE;
-        VkSampler sampler = VK_NULL_HANDLE; // the wrap sampler addTexture chose (remaster hit shading)
+        VkSampler sampler = VK_NULL_HANDLE; // the wrap sampler addTexture chose (ray hit shading)
     };
 
     struct GpuMesh {
@@ -131,6 +165,20 @@ private:
         std::uint64_t uid = 0;
         std::size_t indexCount = 0;
         std::uint64_t revision = 0; // bumped when refreshEntityMeshes rewrites the vertices (BLAS refits)
+        // Remaster motion history (only kept while the remaster pass runs). A mesh whose vertices the
+        // CPU re-poses (skinned, animated nodes, danglymesh) keeps the positions it was last drawn with;
+        // the others read their own position as the previous one.
+        bool animated = false;
+        std::vector<kotor::Vec3> currentPositions;
+        std::vector<kotor::Vec3> drawnPositions;
+        VkBuffer previousBuffer = VK_NULL_HANDLE; // kRemasterSlots slices of vec3 per vertex
+        VkDeviceMemory previousMemory = VK_NULL_HANDLE;
+        void* previousMapped = nullptr;
+        std::array<float, 16> drawnModel{};
+        bool hasDrawnModel = false;
+        std::uint64_t motionFrame = 0;     // the remaster frame the fields below belong to
+        VkDeviceSize previousOffset = 0;
+        std::array<float, 12> previousModelRows{};
     };
 
     bool addTexture(const kotor::Texture& source, GpuTexture& texture, std::string& error);
@@ -159,6 +207,10 @@ private:
                        const std::vector<kotor::TextureBatch>& batches, std::uint32_t entity,
                        std::string& error);
     void destroyMesh(GpuMesh& mesh);
+    // Binds a mesh's vertices: binding 0 as Classic; in the remaster pass also binding 1 (the vertex as the
+    // last frame drew it) and the motion fields of `push`.
+    void bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh, PushConstants& push, const float* model);
+    void prepareMeshMotion(GpuMesh& mesh, const float* model);
     void drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureBatch& batch, PushConstants& push,
                    const kotor::SampledLight& light, bool indexed);
     std::size_t recordMeshes(VkCommandBuffer commandBuffer, const SceneCamera& camera, float aspect,
@@ -166,6 +218,15 @@ private:
     void destroyTextures();
     void destroyDepth();
     bool createShadowPipelines(std::string& error);
+    // The scene pipelines (opaque, alpha, additive) for a set of colour targets; Classic passes its one
+    // swapchain format, the remaster pass its three targets.
+    bool createScenePipelines(const char* vertexFile, const char* fragmentFile, const VkFormat* formats,
+                              std::uint32_t formatCount, bool remaster, VkPipelineLayout layout,
+                              VkPipeline& opaque, VkPipeline& alpha, VkPipeline& additive, std::string& error,
+                              std::span<const std::uint32_t> fragmentSpv = {});
+    bool createShadowVariants(const VkFormat* formats, std::uint32_t formatCount, VkPipeline& volume,
+                              VkPipeline& fan, std::string& error);
+    void destroyRemaster();
     void drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& camera, const float* viewProjection);
 
     // Matches shaders/shadow.vert and shadow.frag.
@@ -245,24 +306,56 @@ private:
     VkImageView distortView_ = VK_NULL_HANDLE;
     bool distorted(const GpuMesh& mesh) const;
 
-    // recordMeshes in parts. All is the Classic single pass. The remaster splits it when AO or GI
-    // composite between the solid and the blended surfaces (Opaque, then Blended), and records the
-    // solid batches once more into the G-buffer (GBuffer).
+    // Remaster state (enableRemaster / setRemasterPass).
+    struct RemasterPipelines {
+        VkPipeline opaque = VK_NULL_HANDLE;
+        VkPipeline alpha = VK_NULL_HANDLE;
+        VkPipeline additive = VK_NULL_HANDLE;
+        VkPipeline shadowVolume = VK_NULL_HANDLE;
+        VkPipeline shadowFan = VK_NULL_HANDLE;
+    } remaster_;
+    VkDescriptorSetLayout frameSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout remasterLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool framePool_ = VK_NULL_HANDLE;
+    VkDescriptorSet frameSet_ = VK_NULL_HANDLE;
+    VkBuffer frameBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory frameMemory_ = VK_NULL_HANDLE;
+    void* frameMapped_ = nullptr;
+    VkDeviceSize frameStride_ = 256;
+    const SceneMotion* motion_ = nullptr;  // set while a remaster pass records
+    std::uint32_t motionSlot_ = 0;
+    std::uint64_t motionFrame_ = 0;        // counts remaster passes
+    float motionSeconds_ = 0.0f;           // scene clock since the last remaster pass
+    float lastMotionClock_ = -1.0f;
+    VkBuffer particleVelocityBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory particleVelocityMemory_ = VK_NULL_HANDLE;
+    void* particleVelocityMapped_ = nullptr;
+    bool depthSampled_ = false;
+    VkImageView depthSampleView_ = VK_NULL_HANDLE;
+    // Classic or remaster: what drawBatch, drawShadows and drawDistortion bind.
+    VkPipelineLayout activeLayout() const { return motion_ != nullptr ? remasterLayout_ : pipelineLayout_; }
+
+    // Remaster ray tracing (setRayTracing / enableRayTracing / prepareRayTracing).
+    // recordMeshes in parts: All is the normal single pass. With AO or GI the pass splits around the
+    // composite (Opaque, then Blended), and the solid batches are recorded once more into the
+    // G-buffer (GBuffer).
     enum class Phase { All, Opaque, Blended, GBuffer };
     struct PendingBlend {
-        const GpuMesh* mesh;
+        GpuMesh* mesh;
         const kotor::TextureBatch* batch;
         std::array<float, 16> model;
         kotor::SampledLight light;
         float distance;
     };
-    std::vector<RemasterInstance> collectRemasterInstances() const;
-    void syncRemasterTextures();
+    std::vector<RemasterInstance> collectRayTracingInstances() const;
+    void syncRayTracingTextures();
+    void destroyRayTracing();
+    VulkanRemaster* rt_ = nullptr;
     Phase phase_ = Phase::All;
     std::vector<PendingBlend> blended_;
-    VulkanRemaster* remaster_ = nullptr;
-    bool remasterPrepared_ = false; // prepareRemaster ran this frame
-    bool remasterScene_ = false;    // drawBatch uses the remaster scene pipelines
+    RemasterPipelines rtPipelines_;               // opaque, alpha, additive with the ray tracing fragment shader
+    VkPipelineLayout rtLayout_ = VK_NULL_HANDLE;  // remasterLayout_ + set 5
+    bool rtPrepared_ = false;                     // prepareRayTracing ran this frame
 };
 
 } // namespace ke
