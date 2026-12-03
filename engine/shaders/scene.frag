@@ -41,6 +41,14 @@ layout(set = 0, binding = 0) uniform sampler2D sceneTexture;
 layout(set = 1, binding = 0) uniform sampler2D lightmapTexture;
 layout(set = 2, binding = 0) uniform sampler2D envTexture;
 layout(set = 3, binding = 0) uniform sampler2D bumpTexture;
+#ifdef REMASTER
+layout(set = 4, binding = 0) uniform Frame {
+    mat4 viewProjection;
+    mat4 unjitteredViewProjection;
+    mat4 previousViewProjection;
+    vec4 frameParams; // w: the texture mip bias for the temporal upscaler (log2(render / output) - 1; 0 without)
+} frame;
+#endif
 
 // ProgFX 1800 distortion (params.w 4), same maths as the GLSL in GlScene.cpp. The ring texture
 // (distortiontex.txi: ringtexdistort 32 x 32, built by 00460a90): texel (x, y) holds
@@ -78,7 +86,11 @@ void writeRemasterTargets(vec4 colour) {
 
 // Same maths as the GLSL in GlScene.cpp.
 void main() {
+#ifdef REMASTER
+    vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
+#else
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
+#endif
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
     }

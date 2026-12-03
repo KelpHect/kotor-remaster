@@ -114,6 +114,34 @@ The scene depth (`D32_SFLOAT_S8_UINT` where available) gains SAMPLED usage and a
 the remaster frame (`VulkanScene::setDepthSampled`). Standard (not inverted) depth, near 0.1, far 10000
 (the retail clip range); FSR gets no `DEPTH_INVERTED` / `DEPTH_INFINITE` flags.
 
+## FSR upscaling (AMD FidelityFX SDK 2.4.0)
+
+`remaster.upscaler = fsr` (or `--remaster-upscaler fsr`) with a quality preset (native AA 1.0, quality 1.5,
+balanced 1.7, performance 2.0, ultra performance 3.0, or custom = 1 / `render_scale`). `fsr3` asks the
+runtime for its FSR 3.1 provider by name.
+
+- **Runtime**: `render/VulkanFsr.cpp` loads `amd_fidelityfx_loader_vk.dll` beside the exe at run time
+  (SDL_LoadObject) and goes through the FSR API (`ffxCreateContext` / `ffxDispatch`). The runtime offers
+  every provider the device runs, newest first; on the RX 9070 XT (driver 2.0.416): 4.1.2 (ML), 3.1.6,
+  2.3.4. The default is the newest. The API headers are vendored in `engine/third_party/fidelityfx/`; the
+  signed DLLs are copied by CMake (`docs/versions.md`).
+- **Fallback**: no loader, no provider, or a failed context: logged ("FSR unavailable") and the frame
+  uses the bilinear compose at the same render size, without jitter or mip bias.
+- **Inputs**: the HDR scene colour (display-referred, `FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE` and
+  `FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB`), the sampled depth (standard, not inverted), motion
+  (`motionVectorScale` = render size, UV units), the reactive mask, jitter in pixels, frame time, camera
+  near/far/FOV. Every input is in `SHADER_READ_ONLY_OPTIMAL`; the output is the output-size RGBA16F
+  `upscaled` image, composed to the swapchain afterwards (same pass as the bilinear path).
+- **History reset**: on a cut (see motion vectors), a resize, or an upscaler change.
+- **Sharpening**: `remaster.sharpness` (0 = off, up to 1) is FSR's RCAS in the same dispatch.
+- **Mip bias**: with FSR active the remaster scene shader samples the base texture with
+  `log2(render / output) - 1` (FSR's recommendation; -1.58 at quality). Lightmaps, environment and bump
+  maps are not biased. Classic never sees it (separate shader variant).
+- **Validation**: the engine side is clean. The FSR 4 runtime's own compute shaders trip the layer at
+  `vkCreateShaderModule` (vendor SPIR-V intrinsics, `SPV_NV_cooperative_matrix2` declared on a device
+  without it) and at `vkCmdDispatch` (3-component stores to its internal `rw_*` images). Those are in AMD's
+  binaries; the test counts them apart.
+
 ## Files
 
 - `engine/src/render/RemasterSettings.{h,cpp}` — settings, parsing.
@@ -123,6 +151,7 @@ the remaster frame (`VulkanScene::setDepthSampled`). Standard (not inverted) dep
 - `engine/src/render/VulkanBackend.cpp` — `recordRemasterFrame`, `configureRemaster`.
 - `engine/shaders/scene.{vert,frag}` (`#ifdef REMASTER`), `scene_rm.*.spv`, `remaster_compose.frag`.
 - `engine/src/kotor/Particles.cpp` — `ParticleMesh::velocities`.
+- `engine/src/render/VulkanFsr.{h,cpp}`, `engine/third_party/fidelityfx/` — the FSR API.
 
 ## HFR
 
@@ -141,5 +170,9 @@ shots (door swing, fire emitter, grass and sky):
 - **motion**: the `mv` debug view shows moving pixels where something moves.
 - **gl**: `--opengl --remaster` is byte-identical to `--opengl`.
 - **resize**: the window resized mid-run (`resize:960x600@40` capture action) gives a 960x600 frame.
+- **fsr** (each shot): FSR reports its version and gives a full frame close to Classic; **fsr3**: the 3.1
+  provider; **sharpen**: sharpness 0.8 differs from 0; **fsr-missing**: `KOTOR_FSR_LOADER` at a missing
+  file logs the fallback and is byte-identical to the bilinear upscale at the same ratio; **fsr-resize**.
+  They skip without the runtime DLLs (fail with `--require-fsr`).
 - `--validate`: no validation messages beyond the one the screenshot readback itself causes in Classic
   too (it reads the presented image without acquiring it).
