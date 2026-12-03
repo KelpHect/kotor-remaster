@@ -13,6 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
     && update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100
+# Software rendering so the GL and Vulkan tests run without a GPU: Xvfb for the window system, Mesa llvmpipe for
+# OpenGL and lavapipe for Vulkan.
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri \
+        libglx-mesa0 libegl-mesa0 vulkan-tools mesa-utils-bin \
+    && rm -rf /var/lib/apt/lists/*
 # uid 1000 ("ubuntu") already exists in the base image; builds run as it, never as root.
 USER ubuntu
 WORKDIR /work
