@@ -189,6 +189,8 @@ struct SavedNpc {
     std::string name;
     std::int32_t classId = 0;
     std::int32_t level = 1;
+    std::int32_t secondClassId = -1; // the second ClassList entry of a multi-class creature
+    std::int32_t secondClassLevel = 0;
     std::int32_t xp = 0;
     std::int32_t hp = 1;
     std::int32_t maxHp = 1;
@@ -236,11 +238,15 @@ struct OriginalSave {
     std::int32_t xp = 0;
     std::int32_t hp = 1;
     std::int32_t maxHp = 1;
+    bool min1Hp = false; // the PC's Min1HP and Plot as saved (retail 005afce0 reads them from the creature struct)
+    bool plot = false;
     // LvlStatHitDie of each LvlStatList entry (retail LvlStat +0x2b). The player's maximum is the sum of these
     // (005afce0 never reads MaxHitPoints); empty when the player struct has none.
     std::vector<std::int32_t> hitDice;
     std::int32_t level = 1;
     std::int32_t classId = 0;
+    std::int32_t secondClassId = -1; // the second ClassList entry (a Jedi who began as a soldier or scoundrel)
+    std::int32_t secondClassLevel = 0;
     std::int32_t alignment = 50;
     std::int32_t gender = 0;      // player node "Gender": 0 male, 1 female
     std::int32_t portraitId = -1; // player node "PortraitId" (portraits.2da row)

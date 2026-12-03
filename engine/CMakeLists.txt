@@ -325,28 +325,6 @@ if(KOTOR_ENGINE_BUILD_TESTS)
             ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
             PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
             TIMEOUT 300)
-        # Dantooine end-to-end stretches (tests/walk/dantooine_*.walk), each from one of the retail saves of
-        # "My kotor saves 1.1/2. Dantooine"; skipped when the saves are not on this machine.
-        if(NOT KOTOR_TEST_SAVES)
-            set(KOTOR_TEST_SAVES "E:/Projects/kotor-remaster/kotor-remaster/saves/My kotor saves 1.1/2. Dantooine")
-        endif()
-        foreach(stretch IN ITEMS "a|000135 - Game134" "b|000145 - Game144" "c|000153 - Game152" "d|000170 - Game169" "e|000165 - Game164" "f|000157 - Game156")
-            string(REPLACE "|" ";" stretchParts "${stretch}")
-            list(GET stretchParts 0 stretchId)
-            list(GET stretchParts 1 stretchSave)
-            if(EXISTS "${KOTOR_TEST_SAVES}/${stretchSave}/SAVEGAME.sav")
-                add_test(NAME kotor_walk_dantooine_${stretchId}
-                         COMMAND kotor_engine --module end_m01aa --state-trace-load "${KOTOR_TEST_SAVES}/${stretchSave}"
-                                 --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/dantooine_${stretchId}.walk"
-                                 --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
-                                 --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_dantooine_${stretchId}/saves"
-                                 --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_dantooine_${stretchId}/settings.ini")
-                set_tests_properties(kotor_walk_dantooine_${stretchId} PROPERTIES
-                    ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
-                    PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
-                    TIMEOUT 600)
-            endif()
-        endforeach()
         # Walks that start from one of the user's retail saves (never committed): saves/<set>/<folder> under the
         # retail saves root (KOTOR_RETAIL_SAVES, else the first saves folder found beside the checkout).
         set(KOTOR_RETAIL_SAVES "" CACHE PATH "Folder holding the retail saves the save-start walks load")
@@ -380,6 +358,8 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 600)
         kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 600)
         kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 600)
+        kotor_add_save_walk(kotor_walk_taris_5 taris_5.walk "K1_TarisSaves_1of2/000095 - Game94" 600)
+        kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_2of2/000112 - Game111" 900)
         # Manaan, save by save (My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin): each walk ends where the next save starts.
         kotor_add_save_walk(kotor_walk_manaan_a manaan_a.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000235 - Game234" 900)
         # Gap: saves 256-320 are Tatooine and Kashyyyk (other lanes). Save 321 is the return to Ahto City.
@@ -401,6 +381,17 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                 ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
                 TIMEOUT 600)
         endif()
+        # Tatooine, save by save.
+        kotor_add_save_walk(kotor_walk_tatooine_anchorhead tatooine_anchorhead.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000178 - Game177" 900)
+        kotor_add_save_walk(kotor_walk_tatooine_dunesea_fodder tatooine_dunesea_fodder.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000189 - Game188" 900)
+        kotor_add_save_walk(kotor_walk_tatooine_hunt_departure tatooine_hunt_departure.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000211 - Game210" 1800)
+        # Dantooine, save by save ("My kotor saves 1.1/2. Dantooine"; stretches a..f of tests/walk/dantooine_*.walk).
+        kotor_add_save_walk(kotor_walk_dantooine_a dantooine_a.walk "My kotor saves 1.1/2. Dantooine/000135 - Game134" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_b dantooine_b.walk "My kotor saves 1.1/2. Dantooine/000145 - Game144" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_c dantooine_c.walk "My kotor saves 1.1/2. Dantooine/000153 - Game152" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_d dantooine_d.walk "My kotor saves 1.1/2. Dantooine/000170 - Game169" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_e dantooine_e.walk "My kotor saves 1.1/2. Dantooine/000165 - Game164" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_f dantooine_f.walk "My kotor saves 1.1/2. Dantooine/000157 - Game156" 600)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding

@@ -394,10 +394,19 @@ public:
     // One action with `self` as the caller, as a family gate needs it (ScriptWorldState.cpp).
     std::optional<std::vector<script::Value>> actionAsForTest(
         std::uint32_t self, std::uint16_t id, const std::vector<std::vector<script::Value>>& args);
-    // Level-up points waiting to be spent. Levels themselves arrive with the XP.
+    // Retail 005af480: experience only raises the XP total; a level is added at once (005aabf0) only for a creature
+    // whose level-stat list already holds the entry, which the player's does not. The player takes the level on the
+    // level-up screen (006e88a0 -> 00678280), so XP past the next threshold is a level waiting (005a6810).
+    bool levelUpPending() const;
+    std::int32_t heldPlayerLevels() const;
+    // Take every level the XP has earned: points, hit dice (005b27e0), maximum and current hit points (005aabf0).
+    bool applyLevelUp();
+    // The sheet's "Auto Level Up" (BTN_AUTO): the level, then the recommended picks and the class-granted feats.
+    bool autoLevelUp();
+    // Level-up points waiting to be spent, or a level the XP has earned and the player has not yet taken.
     bool canLevelUp() const {
-        return character_.attributePoints > 0 || character_.skillPoints > 0 || character_.featPoints > 0
-            || character_.powerPoints > 0;
+        return levelUpPending() || character_.attributePoints > 0 || character_.skillPoints > 0
+            || character_.featPoints > 0 || character_.powerPoints > 0;
     }
     void addPlayerClass(std::int32_t classId);
     AudioSystem* audioOrNull() { return audio_.get(); }
@@ -1033,6 +1042,10 @@ public:
     bool moveTo(kotor::Vec3 target, float stopDistance, bool run = true);
     bool pathExists(kotor::Vec3 from, kotor::Vec3 to, std::size_t* blockingDoor = nullptr);
     bool movePending() const;
+    // Debug: kinds of the controlled creature's queued actions, front first.
+    std::string controlledQueueText() const;
+    // Stunned, paralysed, knocked down, whirlwinded...: the controlled creature's queue waits (retail 005b4880).
+    bool controlledDisabled() const;
     MoveOutcome moveOutcome() const { return moveOutcome_; }
     // The click walk was ended by the walk step (bumps, a creature in the way) rather than found unreachable: the
     // player clicks again.
@@ -1432,6 +1445,7 @@ private:
     float partyWipeTimer_ = 0.0f;
     std::vector<UpgradeRow> upgradeRows_;
     bool upgradeRowsLoaded_ = false;
+    bool pcSheetLogged_ = false; // one-time combat diagnostic line
     bool gameOverShown_ = false;
     void updatePartyWipe(float dt);
     bool classicBugs_ = true;
