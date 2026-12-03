@@ -1218,6 +1218,7 @@ using nav::length2D;
 constexpr float kPi = 3.14159265358979323846f;
 // Retail defaults 004ed6e0 when appearance.2da has no value.
 constexpr float kDefaultPersonalSpace = 0.6f;
+
 // The PC without an avatar has no appearance row here. Human rows all hold this.
 constexpr float kPlayerPersonalSpace = 0.35f;
 // Retail 00516630: the sixth bump ends a walk; a second bump on the same creature within 1e-5 (0074 7504) of
@@ -2247,6 +2248,12 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
                                                     fights && std::hypot(from.x - target.x, from.y - target.y, from.z - target.z) < 5.0f);
         // 004c2200 at 004c22b8: the creature is put on the safe spot its route starts from (004cd1a0).
         if (route.path.startMoved && !route.path.points.empty()) {
+            if (pathTraceOn()) {
+                const std::size_t who = object == scriptWorld_.pc ? playerEntity_ : api.entityFor(object);
+                logInfo(concat("PATHTRACE safe start ", who < scene_.entities.size() ? scene_.entities[who].tag : std::string("?"),
+                               " from (", from.x, ",", from.y, ") to (", route.path.points.front().x, ",",
+                               route.path.points.front().y, ")"));
+            }
             from = route.path.points.front();
             api.setPosition(object, from);
         }
@@ -2946,6 +2953,35 @@ int runPathfindingFamilyTest(GameSession& game)
             walk.rooms.insert(mesh->tris()[static_cast<std::size_t>(tri)].room);
         }
     };
+    // Retail 00512fd0 tests each step against every door's walkmesh for its state (the slot by door +0x2cc, 005890f0),
+    // with no object left out (00506650 is passed no list, so 00508010 skips nothing); the open state of the Endar
+    // Spire doors (<model>1/2.dwk) keeps a fin across the middle of the doorway, and 005972b0's end circle (radius
+    // path +4 + 0.001, 004aab50) meets it. 00516630 then ends the walk ("Bumped into this creature at this position
+    // already."): the walk stops at that open door, reported as an aborted walk.
+    const auto stoppedAtOpenDoor = [&](std::size_t* which = nullptr) {
+        if (game.moveOutcome() != GameSession::MoveOutcome::Unreachable || !game.moveAborted()) {
+            return false;
+        }
+        std::size_t nearest = static_cast<std::size_t>(-1);
+        float best = 1.0f;
+        for (std::size_t e = 0; e < game.scene_.entities.size(); ++e) {
+            const kotor::Entity& entity = game.scene_.entities[e];
+            if (entity.kind == kotor::EntityKind::Door && length2D(entity.position, game.position()) < best) {
+                best = length2D(entity.position, game.position());
+                nearest = e;
+            }
+        }
+        if (which != nullptr) {
+            *which = nearest;
+        }
+        return nearest != static_cast<std::size_t>(-1) && game.scene_.entities[nearest].open;
+    };
+    // 004c2200 (004c2347): a goal nobody can stand on (004be5e0) moves to the safe spot 004be860 finds within 2 m.
+    const auto safeGoal = [&](const nav::NavMesh& onMesh, std::uint32_t walker, Vec3 goal) {
+        const nav::RouteTest test = game.routeTest(onMesh, walker, goal);
+        Vec3 safe;
+        return !test.stands(goal) && onMesh.safeSpot(test, goal, 2.0f, true, safe) ? safe : goal;
+    };
     const auto walkPc = [&](Vec3 target, float stop, bool run, float seconds) {
         Walk walk;
         const float limit = game.creatureMoveRate(game.scriptWorld_.pc, run);
@@ -3220,8 +3256,15 @@ int runPathfindingFamilyTest(GameSession& game)
         info(line);
         info(tag + " walk ended at " + std::to_string(game.position().x) + "," + std::to_string(game.position().y)
              + " target " + std::to_string(pth[endB].point.x) + "," + std::to_string(pth[endB].point.y));
-        check(game.moveOutcome() == GameSession::MoveOutcome::Arrived, tag + ".walk_arrived");
-        check(finalGap <= 0.5f, tag + ".walk_reached_target");
+        // The long route passes an open door's fin within the walker's radius where the module has one (end_door15
+        // on end_m01aa): the walk ends there as retail's does (stoppedAtOpenDoor); else it arrives.
+        std::size_t bumpedDoor = static_cast<std::size_t>(-1);
+        const bool bumped = stoppedAtOpenDoor(&bumpedDoor);
+        if (bumped) {
+            info(tag + " walk stopped at open door " + game.scene_.entities[bumpedDoor].tag);
+        }
+        check(bumped || game.moveOutcome() == GameSession::MoveOutcome::Arrived, tag + ".walk_arrived_or_stopped_at_open_door");
+        check(bumped || finalGap <= 0.5f, tag + ".walk_reached_target_or_open_door");
         check(walk.jumps == 0, tag + ".walk_no_teleport(" + std::to_string(walk.jumps) + ")");
         check(walk.offFloor == 0, tag + ".walk_every_step_on_floor(" + std::to_string(walk.offFloor) + ")");
         check(walk.rooms.size() >= 3, tag + ".walk_visited_3_rooms");
@@ -3462,8 +3505,12 @@ int runPathfindingFamilyTest(GameSession& game)
                 check(game.pathExists(sideA, sideB), tag + ".open_door_has_path");
                 game.position_ = sideA;
                 const Walk through = walkPc(sideB, 0.3f, false, 15.0f);
-                check(game.moveOutcome() == GameSession::MoveOutcome::Arrived, tag + ".walks_through_open_door");
-                check(sideOf(game.position()) * sideOf(sideB) > 0.0f, tag + ".reached_far_side");
+                // Through the middle of the doorway the walk meets the open state's fin (stoppedAtOpenDoor) and ends
+                // at this door; a door with no fin is walked through to the far side.
+                std::size_t finDoor = static_cast<std::size_t>(-1);
+                const bool fin = stoppedAtOpenDoor(&finDoor) && finDoor == door.entity;
+                check(fin || game.moveOutcome() == GameSession::MoveOutcome::Arrived, tag + ".walks_through_open_door_or_its_fin");
+                check(fin || sideOf(game.position()) * sideOf(sideB) > 0.0f, tag + ".reached_far_side_or_open_door_fin");
                 check(through.jumps == 0 && through.offFloor == 0, tag + ".through_door_on_floor");
                 // Closing it again blocks the same query.
                 game.scene_.entities[door.entity].open = false;
@@ -3497,10 +3544,12 @@ int runPathfindingFamilyTest(GameSession& game)
                       tag.c_str(), length2D(adjusted.points.back(), nearestPoint), adjusted.length);
         info(line);
         check(!game.pathExists(game.position_, offMesh), tag + ".offmesh_is_not_a_path");
+        // The adjusted end, or the safe spot that replaces it when nobody can stand there (004c2347).
+        const Vec3 offMeshEnd = safeGoal(*mesh, game.scriptWorld_.pc, adjusted.points.back());
         const Walk toEdge = walkPc(offMesh, 0.2f, true, adjusted.length / run * 1.5f + 5.0f);
-        check(game.moveOutcome() == GameSession::MoveOutcome::Arrived
-                  && length2D(game.position(), adjusted.points.back()) < 0.5f,
-              tag + ".offmesh_walks_to_nearest_point");
+        check((game.moveOutcome() == GameSession::MoveOutcome::Arrived && length2D(game.position(), offMeshEnd) < 0.5f)
+                  || stoppedAtOpenDoor(),
+              tag + ".offmesh_walks_to_nearest_safe_point");
         check(toEdge.jumps == 0 && toEdge.offFloor == 0, tag + ".offmesh_walk_on_floor");
         // A walkable island the actor cannot reach, where the module has one.
         int islandTri = -1;
@@ -3566,6 +3615,17 @@ int runPathfindingFamilyTest(GameSession& game)
             api.setPosition(standing, nav::lerp(start, goal, 0.5f));
             api.clearQueue(mover);
             api.clearQueue(standing);
+            // The walk plans to the point its range (the move's 0.25 m arrival tolerance) short of the goal, less
+            // 0.001 (004c3260); a point nobody can stand on moves to the safe spot (004c2347).
+            Vec3 pulled = goal;
+            if (legLength > 0.25f) {
+                const float pull = 0.25f - 0.001f;
+                pulled.x += (start.x - goal.x) / legLength * pull;
+                pulled.y += (start.y - goal.y) / legLength * pull;
+            }
+            const Vec3 moverGoal = safeGoal(*game.navMesh(), mover, pulled);
+            info(tag + " avoidance goal " + std::to_string(goal.x) + "," + std::to_string(goal.y) + " safe "
+                 + std::to_string(moverGoal.x) + "," + std::to_string(moverGoal.y));
             ActorAction walkPast;
             walkPast.kind = ActorActionKind::MoveToPoint;
             walkPast.point = goal;
@@ -3578,10 +3638,11 @@ int runPathfindingFamilyTest(GameSession& game)
                 game.update(kFrame, InputState{});
                 ++frames;
             }
-            std::snprintf(line, sizeof line, "%s avoidance: leg=%.1f rate=%.2f finished in %.2f s, gap to goal %.2f",
-                          tag.c_str(), legLength, rate, frames * kFrame, length2D(api.position(mover), goal));
+            std::snprintf(line, sizeof line, "%s avoidance: leg=%.1f rate=%.2f finished in %.2f s, gap to goal %.2f, to safe goal %.2f queue %zu",
+                          tag.c_str(), legLength, rate, frames * kFrame, length2D(api.position(mover), goal),
+                          length2D(api.position(mover), moverGoal), game.actorQueueSize(mover));
             info(line);
-            check(game.actorQueueSize(mover) == 0 && length2D(api.position(mover), goal) < 0.5f,
+            check(game.actorQueueSize(mover) == 0 && length2D(api.position(mover), moverGoal) < 0.5f,
                   tag + ".creatures_do_not_stick");
 
             // Retail 0051f4f0: "Force Timeout" moves the actor to the point. Before the
