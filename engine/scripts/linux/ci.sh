@@ -39,6 +39,6 @@ if [ "$MODE" = test ] || [ "$MODE" = all ]; then
 fi
 if [ "$MODE" = exec ]; then
     # run an arbitrary command from the engine directory (traces, timings); REGEX carries the command line
-    cd /work/tree/engine && bash -c "$REGEX"
+    cd /work/tree/engine && echo "$REGEX" | base64 -d | bash
     exit $?
 fi
