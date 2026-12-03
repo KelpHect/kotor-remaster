@@ -4,6 +4,7 @@
 #include "render/VulkanScene.h"
 #include "render/VulkanFrame.h"
 #include "render/VulkanRemaster.h"
+#include "render/VulkanFsr.h"
 #include "render/VulkanPost.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
@@ -448,8 +449,8 @@ public:
             return {};
         }
         const VkExtent2D render = frame_.renderExtent();
-        return concat("remaster ", frame_.upscalerLabel(), " render ", render.width, "x", render.height, " output ",
-                      extent_.width, "x", extent_.height);
+        return concat("remaster ", frame_.upscalerLabel(), frame_.temporal() ? " " + fsr_.versionName() : std::string(),
+                      " render ", render.width, "x", render.height, " output ", extent_.width, "x", extent_.height);
     }
 
     void setScene(const kotor::Scene* scene) override
@@ -911,6 +912,8 @@ public:
             rayTracingOn_ = false;
         }
         remasterPost_.shutdown();
+        frame_.setUpscaler(nullptr);
+        fsr_.destroy();
         frame_.shutdown();
         remasterActive_ = false;
         remasterAvailable_ = false;
@@ -1644,6 +1647,17 @@ private:
             return;
         }
         sceneRenderer_.resize(frame_.renderExtent(), error); // also sizes the ray tracing screen targets
+        // The temporal upscaler: FSR when asked for and present, else the bilinear compose.
+        frame_.setUpscaler(nullptr);
+        fsr_.destroy();
+        if (remaster_.upscaler != RemasterUpscaler::Bilinear) {
+            std::string fsrError;
+            if (fsr_.create(device_, physicalDevice_, frame_.renderExtent(), extent_, remaster_.upscaler, fsrError)) {
+                frame_.setUpscaler(&fsr_);
+            } else {
+                logWarn(concat("FSR unavailable, bilinear upscale: ", fsrError));
+            }
+        }
         std::string postError;
         remasterPost_.resize(frame_.renderExtent(), postError);
         if (!postError.empty()) {
@@ -2126,6 +2140,7 @@ private:
     // Remaster frame (docs/remaster/frame.md); untouched while Classic runs.
     RemasterSettings remaster_;
     VulkanFrame frame_;
+    VulkanFsr fsr_;
     VulkanPost remasterPost_; // the Classic post passes on the HDR scene target
     bool remasterDevice_ = false; // the device was created with the remaster features
     bool remasterAvailable_ = false;
