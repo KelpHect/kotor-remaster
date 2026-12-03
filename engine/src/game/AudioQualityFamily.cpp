@@ -8,6 +8,7 @@
 // does not replace listening.
 //
 // Set KE_AUDIO_DIR to a folder to also write the decodes and the session captures as WAV files.
+#include "core/Env.h"
 #include "kotor/CaseFs.h"
 #include "audio/Audio.h"
 #include "audio/AudioReference.h"
@@ -210,12 +211,7 @@ int runAudioQualityFamilyTest(GameSession& game)
     };
     const auto environment = [](const char* name) {
         std::string text;
-        char* value = nullptr;
-        std::size_t length = 0;
-        if (_dupenv_s(&value, &length, name) == 0 && value != nullptr) {
-            text = value;
-            std::free(value);
-        }
+        text = ke::envValue(name).value_or(std::string());
         return text;
     };
     const std::string dumpDir = environment("KE_AUDIO_DIR");
