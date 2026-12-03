@@ -1973,6 +1973,19 @@ void applyScriptDamage(ScriptApi api, std::uint32_t target, std::int32_t amount,
     CombatOps{api.session}.damage(target, amount, damageType, attacker);
 }
 
+bool creatureKnowsFeat(ScriptApi api, std::uint32_t object, std::int32_t feat)
+{
+    if (object == api.pc()) {
+        return api.session.character().feats.contains(feat);
+    }
+    const std::size_t index = api.entityFor(object);
+    if (index == static_cast<std::size_t>(-1)) {
+        return false;
+    }
+    const std::vector<std::int32_t>& feats = api.scene().entities[index].stats.feats;
+    return std::find(feats.begin(), feats.end(), feat) != feats.end();
+}
+
 std::int32_t rollSavingThrow(ScriptApi api, std::uint32_t object, std::int32_t which, std::int32_t dc,
                              std::int32_t saveType)
 {
@@ -3560,6 +3573,30 @@ int CombatOps::gate()
                       && acEffectBonus(a, hostile, -1, -1).dodge == 4,
                   "haste_speed_and_dodge_004db8f0");
             api().actor(hostile).effects.clear();
+            // SetState 004e1c20: stun is cancelled by IMMUNITY_TYPE_STUN; held, it is state 4 and roots.
+            holdTemp(hostile, 15, {12});
+            holdTemp(hostile, 29, {});
+            check(!hasEffectOfType(a, hostile, 29), "stun_blocked_by_immunity_004e1c20");
+            api().actor(hostile).effects.clear();
+            holdTemp(hostile, 29, {});
+            check(heldCreatureState(a, hostile) == 4 && movementSpeedFactor(a, hostile) == 0.0f
+                      && hasEffectOfType(a, hostile, 75),
+                  "stun_state_roots_with_visual_004da330");
+            api().actor(hostile).effects.clear();
+            holdTemp(hostile, 25, {});
+            check(heldCreatureState(a, hostile) == 2 && effectTotal(a, hostile, 51, 1) == 2
+                      && movementSpeedFactor(a, hostile) == 1.0f,
+                  "frightened_saves_minus_2_still_mobile_004da330");
+            api().actor(hostile).effects.clear();
+            // EffectDisguise 004ee010 / 004ee150: the appearance swaps and restores.
+            {
+                const std::uint32_t baseLook = s.playerAppearance();
+                s.setDisguise(5u);
+                const bool swapped = s.playerAppearance() == 5u && s.baseAppearance() == baseLook;
+                s.setDisguise(std::nullopt);
+                check(swapped && s.playerAppearance() == baseLook && s.baseAppearance() == baseLook,
+                      "disguise_swaps_and_restores_004ee010");
+            }
             // Temporary Force points 004dde40: a second pool, spent first.
             holdTemp(hostile, effect::kTemporaryForce, {20});
             check(temporaryForce(a, hostile) == 20 && spendTemporaryForce(a, hostile, 15) == 15

@@ -159,6 +159,27 @@ void dispelEffects(ScriptApi api, std::uint32_t target, bool best)
 void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std::uint32_t target,
                  float duration, std::uint32_t creator, std::int32_t spellId);
 
+// SetState value (retail 004e1c20 slot 0) of a held effect type; 0 for any other effect. The cutscene variants
+// (754 to 756) set the same states with their checks skipped (slot 1).
+std::int32_t stateValueOf(std::int32_t type)
+{
+    switch (type) {
+    case 24: return 1;                           // Confused
+    case 25: return 2;                           // Frightened
+    case effect::kDroidStun: return 3;
+    case 29: return 4;                           // Stunned
+    case 27: return 5;                           // Paralyze
+    case 30: return 6;                           // Sleep
+    case effect::kChoke: return 7;
+    case effect::kHorrified: return 8;
+    case effect::kWhirlwind: return 10;
+    case effect::kCutsceneHorrified: return 8;
+    case effect::kCutsceneParalyze: return 5;
+    case effect::kCutsceneStunned: return 4;
+    default: return 0;
+    }
+}
+
 bool holdsImmunityKind(ScriptApi api, std::uint32_t object, std::int32_t immunity)
 {
     for (const AppliedEffect& held : api.actor(object).effects) {
@@ -342,6 +363,44 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
     // resurrection is the one that needs it.
     if (!api.isAlive(target) && data.type != 14) {
         return;
+    }
+    if (creature && stateValueOf(data.type) != 0) {
+        // OnApplySetState 004e1c20: the target's immunity (and, for stun, paralysis and fear, the Force immunity
+        // feats 99, 100 and 98) cancels the effect; the cutscene variants skip the checks.
+        const std::int32_t state = stateValueOf(data.type);
+        const bool cutscene = data.type >= effect::kCutsceneHorrified && data.type <= effect::kCutsceneStunned;
+        if (!cutscene) {
+            bool blocked = false;
+            switch (state) {
+            case 1: blocked = holdsImmunityKind(api, target, 16); break;
+            case 2: blocked = holdsImmunityKind(api, target, 4); break;
+            case 4:
+                blocked = holdsImmunityKind(api, target, 12) || creatureKnowsFeat(api, target, 99)
+                    || creatureKnowsFeat(api, target, 100);
+                break;
+            case 5:
+                blocked = holdsImmunityKind(api, target, 6) || creatureKnowsFeat(api, target, 100);
+                break;
+            case 6: blocked = holdsImmunityKind(api, target, 13); break;
+            case 8: blocked = creatureKnowsFeat(api, target, 98); break;
+            default: break;
+            }
+            if (blocked) {
+                return;
+            }
+        }
+        // The state's companion effects (004da330): frightened and droid stun drop every save by 2, droid stun
+        // and stun play their visual for as long as the state lasts.
+        if (durationType == 1 || durationType == 2) {
+            if (state == 2 || state == 3) {
+                applyDerived(api, durationType, duration, target, creator, spellId, 51, {0, 2});
+            }
+            if (state == 3) {
+                applyDerived(api, durationType, duration, target, creator, spellId, 75, {1007});
+            } else if (state == 4) {
+                applyDerived(api, durationType, duration, target, creator, spellId, 75, {2002});
+            }
+        }
     }
     std::int32_t poisonRow = -1;
     float poisonPeriod = 0.0f;
@@ -787,6 +846,15 @@ std::int32_t effectTotal(ScriptApi api, std::uint32_t object, std::int32_t type,
     return total;
 }
 
+std::int32_t heldCreatureState(ScriptApi api, std::uint32_t object)
+{
+    std::int32_t state = 0;
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        state = std::max(state, stateValueOf(held.type));
+    }
+    return state;
+}
+
 std::int32_t temporaryForce(ScriptApi api, std::uint32_t object)
 {
     std::int32_t total = 0;
@@ -827,6 +895,10 @@ float movementSpeedFactor(ScriptApi api, std::uint32_t object)
 {
     if (hasEffectOfType(api, object, 11)) {
         return 0.0f; // Entangle clears the move bit of creature +0x9f0 (004d9720); 00510670 fails the move
+    }
+    // 004da330: stun, droid stun, paralysis, sleep, choke, horror and whirlwind all clear the move bit too.
+    if (const std::int32_t state = heldCreatureState(api, object); state >= 3 && state != 9) {
+        return 0.0f;
     }
     float rate = 1.0f;
     for (const AppliedEffect& held : api.actor(object).effects) {
@@ -916,11 +988,109 @@ AcEffectBonus acEffectBonus(ScriptApi api, std::uint32_t object, std::int32_t at
     return out;
 }
 
+namespace {
+
+// statescripts.2da row for a held state: the scripts a confused (row 3) or frightened (row 2) creature runs.
+std::string stateScriptName(ScriptApi api, std::int32_t row)
+{
+    static std::optional<kotor::TwoDa> table;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        try {
+            auto data = api.install().find("statescripts", 2017);
+            if (data.has_value()) {
+                table = kotor::TwoDa::parse(std::move(*data), "statescripts");
+            }
+        } catch (const kotor::FormatError&) {
+            table.reset();
+        }
+    }
+    if (!table.has_value() || row < 0 || static_cast<std::size_t>(row) >= table->rowCount()) {
+        return {};
+    }
+    const int column = table->columnIndex("scriptname");
+    if (column < 0) {
+        return {};
+    }
+    const std::string name = table->cell(static_cast<std::size_t>(row), static_cast<std::size_t>(column));
+    return name == "****" ? std::string() : name;
+}
+
+// Retail 004f0d70 maps the creature's pause variant (set by 004f28d0 from the state) to a dialoganimations.2da id:
+// stunned 10058, choked 10150, horrified 10124, asleep 10137. The other states' ids name no clip there.
+std::string holdClipFor(ScriptApi api, std::int32_t state)
+{
+    std::int32_t animation = 0;
+    switch (state) {
+    case 4: animation = 10058; break;
+    case 6: animation = 10137; break;
+    case 7: animation = 10150; break;
+    case 8: animation = 10124; break;
+    default: return {};
+    }
+    return api.animationName(animation);
+}
+
+// 004f28d0 (pose) and 004eb6e0 (state script every 3000 to 4199 ms) for the creatures holding a state.
+void tickCreatureStates(ScriptApi api, float dt, const std::vector<std::uint32_t>& objects)
+{
+    for (const std::uint32_t object : objects) {
+        if (!api.isCreature(object)) {
+            continue;
+        }
+        ActorState& actor = api.actor(object);
+        const bool alive = api.isAlive(object);
+        const std::int32_t state = alive ? heldCreatureState(api, object) : 0;
+        const std::string clip = holdClipFor(api, state);
+        if (clip != actor.holdClip) {
+            const std::size_t entity = object == api.pc() ? api.session.playerEntity() : api.entityFor(object);
+            if (entity != static_cast<std::size_t>(-1)) {
+                if (!clip.empty()) {
+                    api.playAnimation(entity, clip, true);
+                } else if (alive) {
+                    api.stopAnimation(entity);
+                }
+            }
+            actor.holdClip = clip;
+        }
+        if ((state == 1 || state == 2) && object != api.pc() && !api.dialogueActive()) {
+            actor.stateScriptTimer -= dt;
+            if (actor.stateScriptTimer <= 0.0f) {
+                actor.stateScriptTimer = static_cast<float>(api.world().rng.randint(3000, 4199)) / 1000.0f;
+                const std::string script = stateScriptName(api, state == 1 ? 3 : 2);
+                if (!script.empty()) {
+                    api.runScript(script, object, ScriptContext{});
+                }
+            }
+        } else {
+            actor.stateScriptTimer = -1.0f;
+        }
+    }
+}
+
+// EffectDisguise 004e31d0 / 004dcac0: the PC's appearance type follows the held disguise.
+void reconcileDisguise(ScriptApi api)
+{
+    std::optional<std::uint32_t> disguise;
+    for (const AppliedEffect& held : api.actor(api.pc()).effects) {
+        if (held.type != 62) {
+            continue;
+        }
+        if (const EffectData* data = api.sim().engine.get<EffectData>(held.effect); data != nullptr) {
+            disguise = static_cast<std::uint32_t>(argInt(*data, 0));
+        }
+    }
+    api.session.setDisguise(disguise);
+}
+
+} // namespace
+
 void tickScriptEffects(ScriptApi api, float dt)
 {
     std::vector<std::uint32_t> objects;
     for (const auto& [object, actor] : api.sim().actors) {
-        if (!actor.effects.empty()) {
+        if (!actor.effects.empty() || !actor.holdClip.empty()) {
             objects.push_back(object);
         }
     }
@@ -979,6 +1149,8 @@ void tickScriptEffects(ScriptApi api, float dt)
             poisonTick(api, tick.object, tick.row, tick.n, tick.creator);
         }
     }
+    tickCreatureStates(api, dt, objects);
+    reconcileDisguise(api);
 }
 
 void registerEffectActions(HandlerTable& table)
