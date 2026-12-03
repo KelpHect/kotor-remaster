@@ -34,6 +34,8 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
 #endif
 
 namespace ke {
@@ -87,6 +89,11 @@ inline std::size_t peakMemoryMb()
     counters.cb = sizeof(counters);
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
         return counters.PeakWorkingSetSize / (1024 * 1024);
+    }
+#elif defined(__linux__)
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) == 0) {
+        return static_cast<std::size_t>(usage.ru_maxrss) / 1024; // kilobytes on Linux
     }
 #endif
     return 0;
