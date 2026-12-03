@@ -1,0 +1,9 @@
+# Kashyyyk G: from the save in the village (kas_m23aa, "000275") back out to the Great Walkway (kas_m22ab). The save
+# keeps the walkway's state (the guard trigger has fired), so entering it must not send the party back to Chuundar.
+autodialogue first
+idle 3
+goto kashyyykdoor3 timeout=300 through
+use kashyyykdoor3 timeout=100
+module kas_m22ab timeout=60
+idle 15
+expect module kas_m22ab

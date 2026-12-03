@@ -860,7 +860,28 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     statusPending_ = {};
     statusPopupOwed_ = false;
     arrivalPending_ = true;
-    kotor::Scene loaded = kotor::loadModule(install_, module, savedGit_);
+    // A retail save keeps the state of every module the game visited inside SAVEGAME.sav (the nested module ERF
+    // beside the current one); entering such a module first time in this session loads that saved state instead of
+    // the template's. NOT TRACED: the retail addresses of the module-state load and store.
+    moduleEntryState_.reset();
+    if (!sim_->restoringSave && !originalPreservedModules_.empty() && !sim_->snapshots.contains(module)) {
+        const auto kept = std::find_if(originalPreservedModules_.begin(), originalPreservedModules_.end(),
+                                       [&](const kotor::SavedResource& entry) { return lower(entry.resref) == lower(module); });
+        if (kept != originalPreservedModules_.end()) {
+            try {
+                moduleEntryState_ = kotor::readSavedModuleState(*kept);
+                originalPreservedModules_.erase(kept);
+                logEvent("module " + module + ": entered from the state kept in the retail save");
+            } catch (const std::exception& exception) {
+                logEvent(std::string("kept module state unreadable: ") + exception.what());
+            }
+        }
+    }
+    const std::vector<std::uint8_t>* gitForLoad = savedGit_;
+    if (moduleEntryState_ && !moduleEntryState_->gitBytes.empty()) {
+        gitForLoad = &moduleEntryState_->gitBytes;
+    }
+    kotor::Scene loaded = kotor::loadModule(install_, module, gitForLoad);
     module_ = module;
     scene_ = std::move(loaded);
     roomFocusSet_ = false;
@@ -2238,6 +2259,95 @@ void GameSession::updateParty(float dt)
     }
 }
 
+// Gives the entities of a module entered from a retail save's kept state their saved position, health, doors, loot and
+// script variables (the part of loadOriginalSave's object restore that needs no party or action queue).
+void GameSession::applyModuleEntryState()
+{
+    if (!moduleEntryState_) {
+        return;
+    }
+    const kotor::OriginalSave saved = std::move(*moduleEntryState_);
+    moduleEntryState_.reset();
+    std::vector<bool> objectUsed(scene_.entities.size(), false);
+    std::vector<std::pair<std::size_t, const kotor::SavedObjectState*>> matched;
+    for (const kotor::SavedObjectState& state : saved.objects) {
+        const kotor::EntityKind kind = entityKindForSaved(state.kind);
+        std::size_t index = static_cast<std::size_t>(-1);
+        float bestDistance = 1.0e30f;
+        for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
+            const kotor::Entity& candidate = scene_.entities[i];
+            if (objectUsed[i] || lower(candidate.tag) != lower(state.tag) || candidate.partyAvatar
+                || (kind != kotor::EntityKind::Unknown && candidate.kind != kind)) {
+                continue;
+            }
+            const float dx = candidate.position.x - state.position.x;
+            const float dy = candidate.position.y - state.position.y;
+            const float dz = candidate.position.z - state.position.z;
+            const float distance = dx * dx + dy * dy + dz * dz;
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                index = i;
+            }
+        }
+        if (index == static_cast<std::size_t>(-1)) {
+            continue;
+        }
+        objectUsed[index] = true;
+        matched.emplace_back(index, &state);
+        kotor::Entity& entity = scene_.entities[index];
+        entity.position = state.position;
+        entity.bearing = state.bearing;
+        entity.hitPoints = state.hitPoints;
+        entity.maxHitPoints = std::max(1, state.maxHitPoints);
+        entity.dead = state.dead;
+        entity.open = state.open;
+        entity.locked = state.locked;
+        if (entity.kind == kotor::EntityKind::Placeable) {
+            entity.lootItems = state.loot;
+        }
+        applyObjectStateClip(index);
+    }
+    syncScriptWorld();
+    if (saved.areaVars.present && sim_->areaObject != script::kObjectInvalid) {
+        for (std::int64_t i = 0; i < 96; ++i) {
+            if (((saved.areaVars.bits[static_cast<std::size_t>(i / 32)] >> static_cast<unsigned>(i % 32)) & 1u) != 0u) {
+                scriptWorld_.setLocalBoolean(sim_->areaObject, i, true);
+            }
+        }
+        for (std::int64_t i = 0; i < 8; ++i) {
+            if (saved.areaVars.bytes[static_cast<std::size_t>(i)] != 0) {
+                scriptWorld_.setLocalNumber(sim_->areaObject, i, static_cast<std::int8_t>(saved.areaVars.bytes[static_cast<std::size_t>(i)]));
+            }
+        }
+    }
+    for (const auto& [index, statePtr] : matched) {
+        if (index >= entityObjects_.size() || entityObjects_[index] == 0) {
+            continue;
+        }
+        const std::uint32_t object = entityObjects_[index];
+        for (const kotor::SavedObjectState::Local& local : statePtr->locals) {
+            if (local.type == 1) {
+                scriptWorld_.setLocal(object, local.name, script::Value::makeInt(local.integer));
+            } else if (local.type == 2) {
+                scriptWorld_.setLocal(object, local.name, script::Value::makeFloat(local.number));
+            } else if (local.type == 3) {
+                scriptWorld_.setLocal(object, local.name, script::Value::makeString(local.text));
+            }
+        }
+        for (std::int64_t bit = 0; bit < 96; ++bit) {
+            if ((statePtr->localBits[static_cast<std::size_t>(bit) / 32] >> (bit % 32) & 1u) != 0) {
+                scriptWorld_.setLocalBoolean(object, bit, true);
+            }
+        }
+        for (std::int64_t number = 0; number < 8; ++number) {
+            const std::uint8_t byte = statePtr->localBytes[static_cast<std::size_t>(number)];
+            if (byte != 0) {
+                scriptWorld_.setLocalNumber(object, number, static_cast<std::int8_t>(byte));
+            }
+        }
+    }
+}
+
 void GameSession::initScriptWorld()
 {
     for (kotor::Entity& entity : scene_.entities) {
@@ -2303,6 +2413,9 @@ void GameSession::initScriptWorld()
     syncPartyViews();
     syncScriptWorld();
     createMiniGame(ScriptApi{*this});
+    if (!returning) {
+        applyModuleEntryState();
+    }
     if (returning) {
         refreshHostility();
         if (!sim_->restoringSave) {
@@ -4112,6 +4225,20 @@ bool GameSession::performDefaultAction(std::size_t index)
         return true;
     }
     const kotor::Entity& entity = scene_.entities[index];
+    // Retail AIActionDialogObject (0057a470): a conversation starts at once when the 3D distance squared to the
+    // target is within the float at 00747450 (10.0 m, squared); only beyond it is a move issued (004ee440).
+    // No walkable-path test applies, so a creature behind a desk is talked to from the normal side.
+    if (entity.kind == kotor::EntityKind::Creature) {
+        const kotor::Vec3 at = controlledPosition();
+        const float dx = entity.position.x - at.x;
+        const float dy = entity.position.y - at.y;
+        const float dz = entity.position.z - at.z;
+        if (dx * dx + dy * dy + dz * dz <= 100.0f) {
+            return finishUse(index);
+        }
+        pendingUse_ = static_cast<std::uint32_t>(index);
+        return moveTo(entity.position, 9.0f);
+    }
     const float reach = entity.kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
     if (inReach(index, reach)) {
         return finishUse(index);
@@ -4153,6 +4280,18 @@ void GameSession::tickPendingUse()
     const std::size_t index = pendingUse_;
     if (index >= scene_.entities.size() || controlLocked() || controlledDead() || dialogueView_.active) {
         pendingUse_ = UINT32_MAX;
+        return;
+    }
+    if (scene_.entities[index].kind == kotor::EntityKind::Creature) {
+        const kotor::Vec3 at = controlledPosition();
+        const kotor::Vec3 to = scene_.entities[index].position;
+        const float dx = to.x - at.x, dy = to.y - at.y, dz = to.z - at.z;
+        if (dx * dx + dy * dy + dz * dz <= 100.0f) { // 0057a470 range test, see performDefaultAction
+            pendingUse_ = UINT32_MAX;
+            finishUse(index);
+        } else if (!movePending()) {
+            pendingUse_ = UINT32_MAX;
+        }
         return;
     }
     const float reach = scene_.entities[index].kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
