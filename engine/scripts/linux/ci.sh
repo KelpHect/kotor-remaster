@@ -19,14 +19,18 @@ mkdir -p /work/artifacts_rw && ln -sfn /artifacts/lanes /work/artifacts_rw/lanes
 ln -sfn /saves /work/tree/saves
 cd /work/tree/engine
 BUILD=build/$PRESET
-if [ "$MODE" = build ] || [ "$MODE" = all ] || [ "$MODE" = walk ]; then
+if { [ "$MODE" = build ] || [ "$MODE" = all ] || [ "$MODE" = walk ]; } && [ "${SKIPBUILD:-0}" != 1 ]; then
     t0=$(date +%s)
-    cmake --preset "$PRESET" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > /work/configure.log 2>&1 || { tail -30 /work/configure.log; exit 92; }
+    # No precompiled headers here: ccache would hand back a cached .gch whose recorded header mtimes belong to another checkout,
+    # and GCC then ignores "#pragma once" ("redefinition of struct ..." in every unit). Without PCH ccache is exact.
+    cmake --preset "$PRESET" -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > /work/configure.log 2>&1 || { tail -30 /work/configure.log; exit 92; }
     cmake --build --preset "$PRESET" -- -k 0 -j "$JOBS" > /work/build.log 2>&1
     rc=$?
     echo "build rc=$rc seconds=$(( $(date +%s) - t0 ))"
     ccache -s | grep -E "Hits|Misses" | head -3
     if [ $rc -ne 0 ]; then grep -E "error|Error|FAILED" /work/build.log | head -60; exit 93; fi
+    # how many tests the regex selects, so the runner can reserve that many CPUs for the run phase
+    ctest --test-dir "$BUILD" -N -R "$REGEX" 2>/dev/null | sed -n "s/^Total Tests: *//p" > /work/ntests
 fi
 if [ "$MODE" = test ] || [ "$MODE" = all ]; then
     t0=$(date +%s)
@@ -77,4 +81,8 @@ if [ "$MODE" = walk ]; then
     echo "walk $NAME exit=$rc seconds=$(( $(date +%s) - t0 )) log=$O/log.txt"
     grep -a "WALK step\|WALK RESULT" "$O/log.txt" | tail -15
     exit $rc
+fi
+if [ "$MODE" = count ]; then
+    ctest --test-dir "$BUILD" -N -R "$REGEX" 2>/dev/null | sed -n "s/^Total Tests: *//p" > /work/ntests
+    exit 0
 fi
