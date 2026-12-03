@@ -1731,9 +1731,6 @@ void VulkanScene::draw(VkCommandBuffer commandBuffer, const SceneCamera& camera,
             midSceneHook_(commandBuffer);
             rt_->compositeMidScene(commandBuffer, extent);
         }
-        if (rt_->traced()) {
-            rt_->composite(commandBuffer, extent);
-        }
         phase_ = Phase::Blended;
         recordMeshes(commandBuffer, camera, aspect, nullptr);
         rt_->composite(commandBuffer, extent);
