@@ -38,5 +38,22 @@ dialogue first timeout=300
 autodialogue first
 idle 3
 expect journal kor35_mandalorian = 50
-# Open: waysith stays 20; the further prestige (Code quiz is already counted, Kel's doubt, renegades, Ajunta Pall's sword)
-# is not played yet, so the walk ends here, before the trip to the tomb.
+# Kel Algwinn (kor35_kelal): Force Persuade (the PC has the power) on his doubts sets kor25_doubtsith 10 (a failed
+# Persuade roll or the insult path sends him to a fight); the choice after it is "Everyone has doubts".
+autodialogue off
+goto 55.6,57 timeout=400
+talk kor35_kelalgwinn timeout=100
+dialogue index 0 0 0 0 0 1 2 timeout=300
+expect journal kor25_doubtsith = 10
+# Reporting his doubt to Uthar (hub reply "I have something to tell you about a student") is a worthy act:
+# k35_uth_preskel adds one KOR_SITH_PRESTIGE (mandalorian 1 + code 1 before it), kor25_doubtsith 40.
+goto 118,76 timeout=400
+idle 3
+talk kor35_utharwynn timeout=100
+dialogue first timeout=400
+autodialogue first
+idle 3
+expect global KOR_SITH_PRESTIGE = 3
+expect journal kor35_waysith = 20
+# Open: waysith stays 20. Uthar's final verdict (E62, waysith 30) needs KOR_SITH_PRESTIGE > 4 (script k_pkor_prestige5):
+# two more worthy acts are still to be walked (renegades: Thalia's fight below; Ajunta Pall's sword; Yuthura betrayal needs KOR_BETRAYAL 1).
