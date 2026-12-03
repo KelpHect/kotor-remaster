@@ -8436,16 +8436,26 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
             check(std::fabs(-std::asin(follow.forward.z) * 180.0f / 3.14159265f - (90.0f - style.pitch)) < 0.01f,
                   "camera_follow_pitch_from_style");
             check(follow.eye.z - at.z > style.height + 1.0f, "camera_follow_above_camerahook");
-            // SetCameraFollow 0063f9d0 adds appearance.2da CameraHeightOffset to the hook (00697580): T3-M4's row 2
-            // reads 0.5 and Zaalbar's row 9 -0.26; a blank cell adds nothing.
-            kotor::Entity& body = game.scene().entities[led];
+        }
+        // SetCameraFollow 0063f9d0 adds appearance.2da CameraHeightOffset to the hook (00697580): T3-M4's row 2
+        // reads 0.5 and Zaalbar's row 9 -0.26; a blank cell adds nothing. Any creature of the module will do.
+        std::size_t creature = game.scene().entities.size();
+        for (std::size_t i = 0; i < game.scene().entities.size(); ++i) {
+            if (game.scene().entities[i].kind == kotor::EntityKind::Creature) {
+                creature = i;
+                break;
+            }
+        }
+        check(creature < game.scene().entities.size(), "camera_follow_creature_found");
+        if (creature < game.scene().entities.size()) {
+            kotor::Entity& body = game.scene().entities[creature];
             const std::uint32_t saved = body.appearance;
             body.appearance = 2;
-            const float t3 = game.cameraFollowHeight(led);
+            const float t3 = game.cameraFollowHeight(creature);
             body.appearance = 9;
-            const float zaalbar = game.cameraFollowHeight(led);
+            const float zaalbar = game.cameraFollowHeight(creature);
             body.appearance = 0;
-            const float blank = game.cameraFollowHeight(led);
+            const float blank = game.cameraFollowHeight(creature);
             body.appearance = saved;
             logInfo(concat("animation: camera follow height t3 ", t3, " zaalbar ", zaalbar, " blank ", blank));
             check(std::fabs(t3 - blank - 0.5f) < 0.001f && std::fabs(zaalbar - blank + 0.26f) < 0.001f,
