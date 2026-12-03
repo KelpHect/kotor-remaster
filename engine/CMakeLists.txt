@@ -223,10 +223,14 @@ add_executable(kotor_engine
     src/render/VideoEffect.cpp
     src/render/VulkanBackend.cpp
     src/render/VulkanFrame.cpp
+    src/render/VulkanFsr.cpp
     src/render/VulkanPost.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)
+# AMD FidelityFX SDK 2.4.0 API headers (MIT, engine/third_party/fidelityfx/LICENSE); the runtime DLLs are loaded
+# at run time (render/VulkanFsr.cpp), see KOTOR_FSR_RUNTIME below.
+target_include_directories(kotor_engine PRIVATE third_party/fidelityfx)
 # Precompiled headers: std plus kotor/Formats.h (all data/audio/engine units) and game/GameSession.h (engine).
 # Measured on job CPU time: about -24% on a clean build and -9% when GameSession.h itself is edited, even though
 # that edit now recompiles every engine unit. A unit that never uses the PCH headers pays only a lookup.
@@ -261,6 +265,37 @@ if(TARGET kotor_ffmpeg)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 ${KOTOR_FFMPEG_DLLS} "$<TARGET_FILE_DIR:kotor_engine>"
         COMMENT "Copying FFmpeg runtime DLLs")
+endif()
+
+# AMD FSR runtime (FidelityFX SDK 2.4.0 signedbin, MIT): the Vulkan loader, upscaler and frame generation DLLs
+# beside the exe. Without them the remaster frame falls back to its bilinear compose. KOTOR_FSR_SDK_ROOT: an
+# extracted FidelityFX-SDK-2.4.0 (no download); otherwise the release source archive is fetched once (about 250 MB).
+option(KOTOR_FSR_RUNTIME "Copy the AMD FSR runtime DLLs beside the engine" ON)
+set(KOTOR_FSR_SDK_ROOT "$ENV{KOTOR_FSR_SDK_ROOT}" CACHE PATH "Extracted FidelityFX-SDK-2.4.0 (optional)")
+if(WIN32 AND KOTOR_FSR_RUNTIME)
+    if(KOTOR_FSR_SDK_ROOT STREQUAL "")
+        include(FetchContent)
+        FetchContent_Declare(fidelityfx_sdk
+            URL https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v2.4.0.zip
+            URL_HASH SHA256=27120e3bbe0d0b30213825ad40f19077563f04f04572e252109a392d5fb522cb
+            DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+            SOURCE_SUBDIR no-cmake-here)
+        FetchContent_MakeAvailable(fidelityfx_sdk)
+        set(KOTOR_FSR_SIGNEDBIN "${fidelityfx_sdk_SOURCE_DIR}/Kits/FidelityFX/signedbin")
+    else()
+        set(KOTOR_FSR_SIGNEDBIN "${KOTOR_FSR_SDK_ROOT}/Kits/FidelityFX/signedbin")
+    endif()
+    set(KOTOR_FSR_DLLS
+        "${KOTOR_FSR_SIGNEDBIN}/amd_fidelityfx_loader_vk.dll"
+        "${KOTOR_FSR_SIGNEDBIN}/amd_fidelityfx_upscaler_vk.dll"
+        "${KOTOR_FSR_SIGNEDBIN}/amd_fidelityfx_framegeneration_vk.dll")
+    if(EXISTS "${KOTOR_FSR_SIGNEDBIN}/amd_fidelityfx_loader_vk.dll")
+        add_custom_command(TARGET kotor_engine POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${KOTOR_FSR_DLLS} "$<TARGET_FILE_DIR:kotor_engine>"
+            COMMENT "Copying AMD FSR runtime DLLs")
+    else()
+        message(WARNING "AMD FSR runtime not found in ${KOTOR_FSR_SIGNEDBIN}; FSR falls back to bilinear")
+    endif()
 endif()
 
 # Keep the shader folder beside the executable in sync on every build; the

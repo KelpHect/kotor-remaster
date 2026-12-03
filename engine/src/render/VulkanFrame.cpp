@@ -1,5 +1,6 @@
 #include "render/VulkanFrame.h"
 
+#include "render/VulkanFsr.h"
 #include "core/Log.h"
 
 #include <SDL3/SDL.h>
@@ -324,7 +325,7 @@ bool VulkanFrame::configure(const RemasterSettings& settings, VkExtent2D output,
     destroyTargets();
     render_ = render;
     output_ = output;
-    reset_ = true;
+    resetRequested_ = true;
     const VkImageUsageFlags sampled = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     if (!createImage(colour_, render_, kColourFormat,
                      sampled | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
@@ -381,7 +382,8 @@ const SceneMotion& VulkanFrame::beginFrame(const SceneCamera& camera, bool scene
     VulkanScene::viewProjectionFor(camera, aspect, unjittered);
     // A cut: a new scene, a teleport, or a camera that turned or zoomed too far for any history to apply
     // (dialogue shot changes). Engine thresholds, not retail values.
-    bool cut = sceneChanged || !hasPrevious_ || reset_;
+    bool cut = sceneChanged || !hasPrevious_ || resetRequested_;
+    resetRequested_ = false;
     if (!cut) {
         const kotor::Vec3 moved = camera.eye - previousCamera_.eye;
         const float turn = kotor::dot(kotor::normalize(camera.forward), kotor::normalize(previousCamera_.forward));
@@ -404,6 +406,9 @@ const SceneMotion& VulkanFrame::beginFrame(const SceneCamera& camera, bool scene
     // Pixels to clip units. The scene's projection flips Y, so clip Y already runs down the image.
     m.jitterClip[0] = render_.width > 0 ? 2.0f * jitterPixels_[0] / static_cast<float>(render_.width) : 0.0f;
     m.jitterClip[1] = render_.height > 0 ? 2.0f * jitterPixels_[1] / static_cast<float>(render_.height) : 0.0f;
+    // FSR's recommended texture LOD bias (super-resolution-ml.md "Mipmap biasing"): log2(render / output) - 1.
+    m.mipBias = temporal() && output_.width > 0
+        ? std::log2(static_cast<float>(render_.width) / static_cast<float>(output_.width)) - 1.0f : 0.0f;
     std::memcpy(m.viewProjection, unjittered, sizeof(unjittered));
     for (int column = 0; column < 4; ++column) {
         m.viewProjection[column * 4 + 0] += m.jitterClip[0] * unjittered[column * 4 + 3];
@@ -486,6 +491,52 @@ void VulkanFrame::resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkI
                          0, nullptr, count, barriers);
     updateComposeSet(colour_.view, scene.depthSampleView());
 
+    // FSR: the scene, depth, motion and reactive mask in, the output-size image out (SHADER_READ_ONLY on both
+    // sides of the dispatch; the runtime moves the output to GENERAL and back itself).
+    bool upscaled = false;
+    if (fsr_ != nullptr && fsr_->ready() && settings_.debugView == RemasterDebugView::None) {
+        VkImageMemoryBarrier toRead{};
+        toRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        toRead.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        toRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toRead.image = upscaled_.image;
+        toRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        toRead.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &toRead);
+        VulkanFsr::Inputs in;
+        in.colour = colour_.image;
+        in.colourInfo = colour_.info;
+        in.depth = scene.depthImage();
+        in.depthInfo = scene.depthImageInfo();
+        in.motion = motion_.image;
+        in.motionInfo = motion_.info;
+        in.reactive = reactive_.image;
+        in.reactiveInfo = reactive_.info;
+        in.output = upscaled_.image;
+        in.outputInfo = upscaled_.info;
+        in.render = render_;
+        in.upscale = output_;
+        in.jitterX = jitterPixels_[0];
+        in.jitterY = jitterPixels_[1];
+        in.frameMs = static_cast<float>(frameMs_);
+        in.reset = reset_;
+        in.sharpness = settings_.sharpness;
+        in.nearClip = camera.nearClip;
+        in.farClip = camera.farClip;
+        in.fovYRadians = camera.fovYDegrees * 3.14159265358979323846f / 180.0f;
+        upscaled = fsr_->dispatch(commandBuffer, in);
+        VkMemoryBarrier written{};
+        written.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        written.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0, 1, &written, 0, nullptr, 0, nullptr);
+    }
+
     // Compose over the whole output image.
     VkRenderingAttachmentInfo colour{};
     colour.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -505,11 +556,13 @@ void VulkanFrame::resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkI
     vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, compose_);
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &composeSet_, 0, nullptr);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1,
+                            upscaled ? &upscaledSet_ : &composeSet_, 0, nullptr);
     ComposePush push{};
-    push.source[0] = static_cast<float>(render_.width);
-    push.source[1] = static_cast<float>(render_.height);
-    push.source[2] = render_.width == output_.width && render_.height == output_.height ? 1.0f : 0.0f;
+    const VkExtent2D source = upscaled ? output_ : render_;
+    push.source[0] = static_cast<float>(source.width);
+    push.source[1] = static_cast<float>(source.height);
+    push.source[2] = source.width == output_.width && source.height == output_.height ? 1.0f : 0.0f;
     push.view[0] = static_cast<float>(settings_.debugView);
     vkCmdPushConstants(commandBuffer, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     vkCmdDraw(commandBuffer, 3, 1, 0, 0);
@@ -531,6 +584,7 @@ void VulkanFrame::resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkI
 const char* VulkanFrame::upscalerLabel() const
 {
     return temporal() ? "fsr" : (render_.width == output_.width ? "copy" : "bilinear");
+    // (the FSR version is VulkanFsr::versionName)
 }
 
 void VulkanFrame::shutdown()
