@@ -9,6 +9,12 @@ Checks, each on the same shots and fixed clock:
   gl         --opengl --remaster: byte-identical to --opengl (the remaster is Vulkan-only).
   resize     --remaster, window resized mid-run: the shot has the new size and a full frame.
   motion     --remaster-debug-view mv: moving shots have motion, the static first frame after a cut has none.
+  fsr        --remaster-upscaler fsr, quality preset: FSR reports its version, a full frame close to Classic.
+  fsr3       --remaster-upscaler fsr3: the runtime's FSR 3.1 provider.
+  sharpen    FSR sharpness 0.8 differs from 0.
+  fsr-missing  KOTOR_FSR_LOADER at a missing file: logged fallback, byte-identical to the bilinear upscale.
+  fsr-resize the window resized mid-run with FSR on.
+The FSR checks need amd_fidelityfx_loader_vk.dll beside the exe; without it they SKIP (FAIL with --require-fsr).
 """
 from __future__ import annotations
 
@@ -46,6 +52,7 @@ class Runner:
         self.folder = folder
         self.times: dict[str, float] = {}
         self.validation: dict[str, int] = {}
+        self.runtime_validation: dict[str, int] = {}
 
     def capture(self, tag: str, exe: str, backend: str, shot_args: list[str], frames: int, extra: list[str],
                 env: dict[str, str] | None = None, width: int = 1280, height: int = 720) -> Path | None:
@@ -73,8 +80,24 @@ class Runner:
             text = (self.folder / f"{tag}.log").read_text(encoding="utf-8", errors="replace")
             # The screenshot readback itself (VulkanBackend::readbackPresented, Classic and remaster alike) moves the
             # presented image without acquiring it; that one message is the test harness, not a frame path.
-            self.validation[tag] = sum(1 for line in text.splitlines() if "Vulkan validation:" in line
-                                       and "has not been acquired from VkSwapchainKHR" not in line)
+            # With FSR on, the AMD runtime's own compute shaders trip the layer (vendor SPIR-V intrinsics at
+            # vkCreateShaderModule, 3-component stores to its internal rw_* images at vkCmdDispatch). The engine
+            # records no compute work and the same engine shader modules are checked clean in the non-FSR runs, so
+            # those two sources are counted apart as the runtime's (fsr_runtime_validation).
+            fsr_run = "fsr" in tag
+            own = 0
+            runtime = 0
+            for line in text.splitlines():
+                if "Vulkan validation:" not in line or "has not been acquired from VkSwapchainKHR" in line:
+                    continue
+                if fsr_run and ("vkCmdDispatch()" in line or "vkCreateShaderModule()" in line
+                                or "duplicate_message_limit" in line):
+                    runtime += 1
+                else:
+                    own += 1
+            self.validation[tag] = own
+            if runtime:
+                self.runtime_validation[tag] = runtime
         if code != 0 or not bmp.exists():
             print(f"FAIL {tag}: exit {code}")
             return None
@@ -141,6 +164,7 @@ def main() -> int:
     parser.add_argument("--baseline-exe", help="a build without the remaster frame: Classic must match it byte for byte")
     parser.add_argument("--keep", help="copy the shots here")
     parser.add_argument("--only", help="comma-separated checks")
+    parser.add_argument("--require-fsr", action="store_true", help="fail instead of skipping without the FSR runtime")
     parser.add_argument("--validate", action="store_true",
                         help="run Vulkan with VK_LAYER_KHRONOS_validation; any message fails the run")
     args = parser.parse_args()
@@ -208,6 +232,74 @@ def main() -> int:
                     # apart from the grass (whose wind has no motion history yet) and the sky.
                     ok = fraction > 0.001 if name != "grass_sky" else fraction < 0.05
                     report(ok, f"motion/{name}: moving share {fraction:.4f}")
+        fsr_present = (Path(args.exe).parent / "amd_fidelityfx_loader_vk.dll").exists()
+        fsr_wanted = any(wants(n) for n in ("fsr", "fsr3", "sharpen", "fsr-missing", "fsr-resize"))
+        if fsr_wanted and not fsr_present:
+            print("SKIP fsr: amd_fidelityfx_loader_vk.dll is not beside the exe", flush=True)
+            if args.require_fsr:
+                failed += 1
+        elif fsr_wanted:
+            fsr_args = ["--remaster", "--remaster-upscaler", "fsr", "--remaster-quality", "quality"]
+
+            def fsr_version(tag: str) -> str:
+                for line in (folder / f"{tag}.log").read_text(encoding="utf-8", errors="replace").splitlines():
+                    if "FSR upscaler " in line:
+                        return line.split("FSR upscaler ", 1)[1].split(" ", 1)[0]
+                return ""
+
+            for name, shot_args, frames in SHOTS:
+                if not wants("fsr"):
+                    break
+                classic = folder / f"{name}_classic.bmp"
+                shot = run.capture(f"{name}_fsr", args.exe, "vulkan", shot_args, frames, fsr_args)
+                if shot is None or not classic.exists():
+                    failed += 1
+                    continue
+                mean, block, colours, same = compare(classic, shot)
+                version = fsr_version(f"{name}_fsr")
+                ok = bool(version) and mean <= 12.0 and colours >= MIN_COLOURS and not same
+                report(ok, f"fsr/{name}: version {version or 'none'} mean {mean:.3f} worst block {block:.2f} "
+                           f"colours {colours}")
+            name, shot_args, frames = SHOTS[0]
+            if wants("fsr3"):
+                shot = run.capture(f"{name}_fsr3", args.exe, "vulkan", shot_args, frames,
+                                   ["--remaster", "--remaster-upscaler", "fsr3", "--remaster-quality", "quality"])
+                version = fsr_version(f"{name}_fsr3") if shot is not None else ""
+                report(version.startswith("3."), f"fsr3/{name}: version {version or 'none'}")
+            if wants("sharpen"):
+                soft = folder / f"{name}_fsr.bmp"
+                if not soft.exists():
+                    soft = run.capture(f"{name}_fsr", args.exe, "vulkan", shot_args, frames, fsr_args)
+                sharp = run.capture(f"{name}_fsr_sharp", args.exe, "vulkan", shot_args, frames,
+                                    fsr_args + ["--remaster-sharpness", "0.8"])
+                if soft is None or sharp is None:
+                    failed += 1
+                else:
+                    mean, block, colours, same = compare(soft, sharp)
+                    report(not same and mean <= 6.0, f"sharpen/{name}: mean {mean:.3f} vs sharpness 0")
+            if wants("fsr-missing"):
+                bilinear = run.capture(f"{name}_bilinear_quality", args.exe, "vulkan", shot_args, frames,
+                                       ["--remaster", "--remaster-scale", "0.6666667"])
+                missing = run.capture(f"{name}_fsr_missing", args.exe, "vulkan", shot_args, frames, fsr_args,
+                                      env={"KOTOR_FSR_LOADER": str(folder / "no_such_loader.dll")})
+                if bilinear is None or missing is None:
+                    failed += 1
+                else:
+                    log = (folder / f"{name}_fsr_missing.log").read_text(encoding="utf-8", errors="replace")
+                    same = compare(bilinear, missing)[3]
+                    report(same and "FSR unavailable" in log,
+                           f"fsr-missing/{name}: logged={'FSR unavailable' in log} identical to bilinear={same}")
+            if wants("fsr-resize"):
+                name, shot_args, frames = SHOTS[2]
+                shot = run.capture(f"{name}_fsr_resize", args.exe, "vulkan",
+                                   shot_args + ["--capture-action", "resize:960x600@40"], frames, fsr_args)
+                if shot is None:
+                    failed += 1
+                else:
+                    width, height, _, _ = read_bmp(shot)
+                    colours = colour_count(shot)
+                    ok = (width, height) == (960, 600) and colours >= MIN_COLOURS
+                    report(ok, f"fsr-resize/{name}: {width}x{height} colours {colours}")
         if wants("gl"):
             name, shot_args, frames = SHOTS[0]
             plain = run.capture(f"{name}_gl", args.exe, "opengl", shot_args, frames, [])
@@ -232,6 +324,8 @@ def main() -> int:
         if args.validate:
             noisy = {k: v for k, v in run.validation.items() if v}
             report(not noisy, f"validation: {sum(run.validation.values())} messages in {len(run.validation)} runs {noisy}")
+            if run.runtime_validation:
+                print(f"NOTE fsr_runtime_validation (AMD runtime shaders): {run.runtime_validation}", flush=True)
     return 1 if failed else 0
 
 

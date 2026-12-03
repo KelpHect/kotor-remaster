@@ -44,7 +44,7 @@ layout(set = 4, binding = 0) uniform Frame {
     mat4 viewProjection;           // jittered
     mat4 unjitteredViewProjection;
     mat4 previousViewProjection;   // the last frame's, unjittered
-    vec4 frameParams;              // x, y: jitter in clip units, z: 1 when motion vectors are written
+    vec4 frameParams;              // x, y: jitter in clip units, z: 1 when motion vectors are written, w: mip bias
 } frame;
 #endif
 
