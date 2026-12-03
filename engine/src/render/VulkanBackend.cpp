@@ -2260,7 +2260,7 @@ private:
         std::string upscaler = "off";
         if (remaster_.upscaler != RemasterUpscaler::Bilinear) {
             std::string fsrError;
-            if (fsr_.create(device_, physicalDevice_, frame_.renderExtent(), extent_, fsrError)) {
+            if (fsr_.create(device_, physicalDevice_, frame_.renderExtent(), extent_, hdrMode_ != 0, fsrError)) {
                 frame_.setUpscaler(&fsr_);
                 upscaler = fsr_.label();
             } else {
