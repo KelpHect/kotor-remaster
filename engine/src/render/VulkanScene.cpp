@@ -1545,6 +1545,10 @@ void VulkanScene::destroyDepth()
 
 void VulkanScene::resize(VkExtent2D extent, std::string& error)
 {
+    // The post passes remake their frame copy right after this (idle device), and the new view's handle can
+    // equal the destroyed one: the distortion set is rewritten on its next use instead of trusting the handle
+    // (a stale descriptor would sample a freed image).
+    distortView_ = VK_NULL_HANDLE;
     if (rt_ != nullptr) {
         rt_->resize(extent);
     }
