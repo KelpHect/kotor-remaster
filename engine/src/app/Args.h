@@ -190,6 +190,13 @@ struct Options {
     bool vmJsonSummary = false;
     int vmLimit = 0;
     int vmBudget = 0x1FFFF; // Retail's instruction limit (005d2bd0).
+    // rm-post test tools (the rm-post settings themselves live in `remaster`).
+    bool gpuTimes = false;   // --gpu-times: Vulkan timestamps around each frame, summary at exit
+    std::string textureDump; // --texture-dump DIR: write the module's scene textures and exit (tests)
+    // --resize-at FRAME:WxH: the window takes this size at that frame (resize tests).
+    int resizeFrame = 0;
+    int resizeWidth = 0;
+    int resizeHeight = 0;
 };
 
 enum class ParseAction { Run, Help, Version, Error };

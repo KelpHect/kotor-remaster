@@ -207,8 +207,15 @@ monitor. Classic and the SDR remaster frame never ask for the colour-space exten
   `--screenshot` with a given option set reproduces any remaster screen.
 - **Readback**: in HDR mode `--screenshot x.bmp` also writes `x.bmp.hdr.raw` (header `KHDR`, width, height,
   mode, then the swapchain words); the BMP is a paper-white-normalised sRGB preview.
+- **With rm-post (AO, bloom, tone map)**: the scene target stays gamma-encoded with HDR output too (the
+  world blends in the same space as Classic), so `VulkanPostFx::Settings::sceneGamma` stays 2.2: AO and
+  bloom decode, work in linear light and re-encode, and the output pass decodes the result
+  (`sceneNits`). With AO and bloom neutral the output pass sees the same values. The PBR Neutral tone map
+  squeezes into 0..1 for SDR; with HDR output it stays off (logged "Remaster tonemap: off with HDR
+  output"), because the output pass maps the scene to the display itself.
 - **Tests**: `scripts/check_remaster_hdr.py` (PQ and scRGB decoded to nits: black floor, paper white, hue
-  ramp chromaticity, highlight max <= peak on a fire scene, SDR path without a dump).
+  ramp chromaticity, highlight max <= peak on a fire scene, `--remaster-tonemap` bit-identical under HDR,
+  AO + bloom change the HDR frame and stay <= peak, SDR path without a dump).
 
 ## Files
 

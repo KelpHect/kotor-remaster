@@ -130,14 +130,19 @@ ParseResult parseArguments(int argc, char** argv)
         }
         if (arg == "--remaster" || arg == "--remaster-no-jitter" || arg == "--remaster-no-mv"
             || arg == "--remaster-framegen" || arg == "--remaster-pillarbox" || arg == "--remaster-hdr-calibrate"
-            || arg == "--remaster-hdr-wide-gamut" || arg == "--remaster-options") {
+            || arg == "--remaster-hdr-wide-gamut" || arg == "--remaster-options" || arg == "--remaster-ao"
+            || arg == "--remaster-bloom" || arg == "--remaster-tonemap") {
             result.options.remasterArgs.emplace_back(std::string(arg), std::string());
             continue;
         }
         if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
             || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
             || arg == "--remaster-hdr" || arg == "--remaster-hdr-peak" || arg == "--remaster-hdr-paper-white"
-            || arg == "--remaster-hdr-black") {
+            || arg == "--remaster-hdr-black"
+            || arg == "--remaster-msaa" || arg == "--remaster-anisotropy" || arg == "--remaster-ao-radius"
+            || arg == "--remaster-ao-strength" || arg == "--remaster-bloom-intensity"
+            || arg == "--remaster-bloom-knee" || arg == "--remaster-hires-textures"
+            || arg == "--remaster-post-fallback") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1002,6 +1007,41 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.sizeGiven = true;
             continue;
         }
+        if (arg == "--gpu-times") {
+            result.options.gpuTimes = true;
+            continue;
+        }
+        if (arg == "--texture-dump") {
+            const char* value = requireValue();
+            if (value == nullptr || *value == '\0') {
+                return fail(std::move(result), "--texture-dump requires a folder");
+            }
+            result.options.textureDump = value;
+            continue;
+        }
+        if (arg == "--resize-at") {
+            const char* value = requireValue();
+            int frame = 0;
+            int width = 0;
+            int height = 0;
+            char* end = nullptr;
+            if (value != nullptr) {
+                frame = static_cast<int>(std::strtol(value, &end, 10));
+                if (*end == ':') {
+                    width = static_cast<int>(std::strtol(end + 1, &end, 10));
+                    if (*end == 'x') {
+                        height = static_cast<int>(std::strtol(end + 1, &end, 10));
+                    }
+                }
+            }
+            if (value == nullptr || end == nullptr || *end != '\0' || frame < 1 || width < 64 || height < 64) {
+                return fail(std::move(result), "--resize-at requires FRAME:WIDTHxHEIGHT");
+            }
+            result.options.resizeFrame = frame;
+            result.options.resizeWidth = width;
+            result.options.resizeHeight = height;
+            continue;
+        }
         if (arg == "--title") {
             const char* value = requireValue();
             if (value == nullptr || *value == '\0') {
@@ -1076,6 +1116,15 @@ void printUsage()
         << "  --remaster-hdr-black <nits>  Black floor (default 0)\n"
         << "  --remaster-hdr-wide-gamut  Rec.709 colours unmapped in the Rec.2020 container\n"
         << "  --remaster-hdr-calibrate  HDR calibration pattern and panel\n"
+        << "  --remaster-msaa <n>   Multisampled world pass, Classic frame (1 = off; device maximum at most)\n"
+        << "  --remaster-anisotropy <n>  Anisotropic scene texture filtering (1 = off)\n"
+        << "  --remaster-hires-textures <dir>  Texture replacements from a folder outside the install\n"
+        << "  --remaster-ao         Ambient occlusion on the remaster frame (--remaster-ao-radius m,\n"
+        << "                        --remaster-ao-strength k)\n"
+        << "  --remaster-bloom      Energy-conserving bloom on the remaster frame\n"
+        << "                        (--remaster-bloom-intensity k, --remaster-bloom-knee k)\n"
+        << "  --remaster-tonemap    PBR Neutral tone map of the remaster frame for SDR output\n"
+        << "  --remaster-post-fallback <list>  Act as a device without msaa,anisotropy,ao,bloom,tonemap\n"
         << "\n"
         << "Diagnostics:\n"
         << "  --self-test           Run the ImGui headless self-test and exit\n"
@@ -1117,6 +1166,9 @@ void printUsage()
         << "  --minigame-test       Assert the pazaak state machine\n"
         << "  --minigame-render-check  Compare a minigame frame with and without its meshes\n"
         << "  --texture-wrap-check  Render a tiled room triangle under each wrap mode and measure it\n"
+        << "  --gpu-times           Vulkan GPU time per frame, summary at exit\n"
+        << "  --texture-dump <dir>  Write the module's scene textures (TGA) and a list, then exit\n"
+        << "  --resize-at <frame>:<w>x<h> Resize the window at that frame (tests)\n"
         << "  --localization-test   Assert TLK language and localized paths\n"
         << "  --vfs-test            Assert five-pass VFS and 2DA merges\n"
         << "  --k2-test             Assert KotOR 2 profile, geometry and 001EBO\n"

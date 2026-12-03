@@ -82,6 +82,35 @@ struct RemasterSettings {
 
     RemasterDebugView debugView = RemasterDebugView::None;
 
+    // ---- image quality (rm-post: S16-01, S16-03, S16-04; docs/evidence/s16) -----------------------
+    // These three change the world pass itself, so they also work in the Classic frame (enabled off);
+    // each is opt-in on its own. MSAA applies to the Classic frame only: the remaster frame's
+    // anti-aliasing is its upscaler (FSR native AA at scale 1).
+    int msaa = 1;                         // remaster.msaa: world-pass samples (1 = off), device maximum at most
+    int anisotropy = 1;                   // remaster.anisotropy: scene texture filtering (1 = off)
+    std::filesystem::path hiresTextures;  // remaster.hires_textures: replacement folder outside the install
+    // These run on the remaster frame's HDR scene target (enabled on), in linear light, before the output
+    // stage; display mapping (SDR or HDR10/scRGB) stays the output stage's.
+    bool ao = false;                      // remaster.ao: ground-truth ambient occlusion from the scene depth
+    float aoRadius = 1.0f;                // remaster.ao_radius: world units (metres)
+    float aoStrength = 1.0f;              // remaster.ao_strength: 0..2, exponent on the visibility
+    // remaster.bloom: energy-conserving bloom. The result is a lerp between the scene and its blurred mip
+    // chain (no light added), threshold-free unless a soft knee is set.
+    bool bloom = false;
+    float bloomIntensity = 0.04f;         // remaster.bloom_intensity: lerp weight (0..1)
+    float bloomKnee = 0.0f;               // remaster.bloom_knee: optional soft knee (0 = threshold-free)
+    // remaster.tonemap: Khronos PBR Neutral into 0..1 for an SDR output (identity below ~0.76). An HDR
+    // output stage maps the linear values to the display itself and leaves this off.
+    bool tonemap = false;
+    // Tests: behave as a device without these features ("msaa,anisotropy,ao,bloom,tonemap").
+    std::string postFallback;
+
+    bool postFalls(const std::string& feature) const;
+    bool postAny() const
+    {
+        return msaa > 1 || anisotropy > 1 || ao || bloom || !hiresTextures.empty();
+    }
+
     bool operator==(const RemasterSettings&) const = default;
 
     // True when the frame must leave the Classic path (offscreen scene targets).

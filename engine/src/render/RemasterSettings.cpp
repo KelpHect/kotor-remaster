@@ -56,6 +56,24 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.hdrBlack = std::clamp(value, 0.0f, 1.0f);
     } else if (key == "hdr_wide_gamut") {
         out.hdrWideGamut = on;
+    } else if (key == "msaa") {
+        out.msaa = std::clamp(static_cast<int>(value), 1, 64);
+    } else if (key == "anisotropy") {
+        out.anisotropy = std::clamp(static_cast<int>(value), 1, 64);
+    } else if (key == "ao") {
+        out.ao = on;
+    } else if (key == "ao_radius") {
+        out.aoRadius = std::clamp(value, 0.05f, 10.0f);
+    } else if (key == "ao_strength") {
+        out.aoStrength = std::clamp(value, 0.0f, 2.0f);
+    } else if (key == "bloom") {
+        out.bloom = on;
+    } else if (key == "bloom_intensity") {
+        out.bloomIntensity = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 1.0f);
+    } else if (key == "tonemap") {
+        out.tonemap = on;
+    } else if (key == "bloom_knee") {
+        out.bloomKnee = std::clamp(value, 0.0f, 1.0f);
     } else {
         return false;
     }
@@ -77,6 +95,15 @@ bool readRemasterSettings(const std::filesystem::path& path, RemasterSettings& o
             continue;
         }
         const std::string key = line.substr(prefix.size(), equals - prefix.size());
+        if (key == "hires_textures") {
+            std::string folder = line.substr(equals + 1);
+            while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) {
+                folder.pop_back();
+            }
+            out.hiresTextures = std::filesystem::path(folder);
+            any = true;
+            continue;
+        }
         const float value = std::strtof(line.c_str() + equals + 1, nullptr);
         any = applyRemasterKey(key, value, out) || any;
     }
@@ -115,6 +142,31 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         return number(n) && applyRemasterKey("hdr_paper_white", n, out);
     } else if (name == "--remaster-hdr-black") {
         return number(n) && applyRemasterKey("hdr_black", n, out);
+    } else if (name == "--remaster-ao") {
+        out.ao = true;
+    } else if (name == "--remaster-bloom") {
+        out.bloom = true;
+    } else if (name == "--remaster-tonemap") {
+        out.tonemap = true;
+    } else if (name == "--remaster-hires-textures") {
+        if (value.empty()) {
+            return false;
+        }
+        out.hiresTextures = std::filesystem::path(value);
+    } else if (name == "--remaster-post-fallback") {
+        out.postFallback = value;
+    } else if (name == "--remaster-msaa" || name == "--remaster-anisotropy") {
+        if (!number(n) || n < 1.0f || n > 64.0f) {
+            return false;
+        }
+        return applyRemasterKey(name == "--remaster-msaa" ? "msaa" : "anisotropy", n, out);
+    } else if (name == "--remaster-ao-radius" || name == "--remaster-ao-strength"
+               || name == "--remaster-bloom-intensity" || name == "--remaster-bloom-knee") {
+        return number(n) && applyRemasterKey(name.substr(11) == "ao-radius" ? "ao_radius"
+                                                 : name.substr(11) == "ao-strength" ? "ao_strength"
+                                                 : name.substr(11) == "bloom-intensity" ? "bloom_intensity"
+                                                                                        : "bloom_knee",
+                                             n, out);
     } else if (name == "--remaster-upscaler") {
         return parseRemasterUpscaler(value, out.upscaler);
     } else if (name == "--remaster-quality") {
@@ -262,10 +314,33 @@ float remasterUpscaleRatio(const RemasterSettings& settings)
     return 1.0f;
 }
 
+bool RemasterSettings::postFalls(const std::string& feature) const
+{
+    std::size_t start = 0;
+    while (start <= postFallback.size()) {
+        std::size_t end = postFallback.find(',', start);
+        if (end == std::string::npos) {
+            end = postFallback.size();
+        }
+        if (postFallback.compare(start, end - start, feature) == 0) {
+            return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
 std::string describeRemaster(const RemasterSettings& settings)
 {
+    std::ostringstream post;
+    if (settings.postAny()) {
+        post << "; msaa " << settings.msaa << ", anisotropy " << settings.anisotropy << ", ao "
+             << (settings.ao ? "on" : "off") << ", bloom " << (settings.bloom ? "on" : "off") << ", tonemap " << (settings.tonemap ? "on" : "off")
+             << ", hires textures "
+             << (settings.hiresTextures.empty() ? "off" : settings.hiresTextures.string());
+    }
     if (!settings.enabled) {
-        return "off (Classic)";
+        return "off (Classic frame)" + post.str();
     }
     std::ostringstream out;
     out << "on, upscaler " << remasterUpscalerName(settings.upscaler) << " " << remasterQualityName(settings.quality)
@@ -277,6 +352,7 @@ std::string describeRemaster(const RemasterSettings& settings)
         out << ", hdr " << remasterHdrName(settings.hdr) << " paper white " << settings.hdrPaperWhite << " peak "
             << settings.hdrPeak << " black " << settings.hdrBlack << (settings.hdrWideGamut ? " wide gamut" : "");
     }
+    out << post.str();
     return out.str();
 }
 
