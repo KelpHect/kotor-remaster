@@ -57,6 +57,24 @@ SDL is built statically; Vulkan-Headers and volk are header/loader-glue only (no
 SDK or import library is required). The Vulkan loader is loaded at runtime by volk from
 the system `vulkan-1.dll`.
 
+## Remaster ray tracing: third-party evaluation (lane rm-rt)
+
+No third-party code is vendored for ray tracing. The denoiser (SVGF-style temporal + a-trous) and the
+radiance cache (hash grid) are the engine's own, behind interfaces (`RemasterDenoiser`,
+`RemasterRadianceCache` in `src/render/VulkanRemaster.h`) that AMD's components can implement once they
+run on Vulkan. Evaluated 2026-12-03 (details: `docs/remaster/raytracing.md`):
+
+| Component | Version | Licence | Vulkan | Decision |
+|---|---|---|---|---|
+| AMD FSR SDK: Ray Regeneration | 1.2.1 (FSR SDK 2.4) | MIT | No (DX12 only) | Target for `RemasterDenoiser` once on Vulkan |
+| AMD FSR SDK: Radiance Caching | 0.9.0 preview (FSR SDK 2.4) | MIT | No (DX12 only) | Target for `RemasterRadianceCache` once on Vulkan |
+| AMD FidelityFX Denoiser (shadows, reflections) | FidelityFX SDK 1.x | MIT | Yes | Not used yet; candidate for soft shadows |
+| NVIDIA NRD | 4.x | NVIDIA RTX SDKs licence (proprietary) | Yes | Rejected: not permissive |
+
+Shader compiler for `shaders/rt/` (build-time tool, output committed as
+`src/render/VulkanRemasterShaders.h` by `scripts/build_rt_shaders.py`): glslangValidator from the
+Vulkan SDK 1.4.363.0 (BSD-3-Clause / Apache-2.0), target `vulkan1.2`.
+
 ## Built artifact
 
 - `build/msvc-release/kotor_engine.exe`

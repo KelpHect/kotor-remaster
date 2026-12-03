@@ -1,5 +1,7 @@
 #pragma once
 
+#include "render/RayTracingSettings.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -135,6 +137,11 @@ struct Options {
     bool fullscreen = false;  // --fullscreen: borderless at the desktop size
     int frames = 0;          // 0 = unlimited
     int shadowProbeFrame = 0; // --shadow-probe: count the stencil shadow pixels of this frame
+    // --resize-at <frame>:<w>x<h>: resize the window once at that frame (renderer resize tests).
+    int resizeAtFrame = 0;
+    int resizeWidth = 0;
+    int resizeHeight = 0;
+    RayTracingSettings rayTracing; // --rt-* and --shadow-maps (render/RayTracingSettings.h)
     double seconds = 0.0;    // 0 = unlimited
     std::string title = "KotOR Remaster - Engine Scaffold";
     std::string install;

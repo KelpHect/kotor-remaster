@@ -1,0 +1,2715 @@
+#include "render/VulkanRemaster.h"
+#include "render/VulkanRemasterShaders.h"
+
+#include "core/Log.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <tuple>
+#include <utility>
+#include <cstdio>
+#include <cstring>
+
+namespace ke {
+
+namespace {
+
+// Instance masks and geometry record flags: shaders/rt/rt_common.glsl.
+constexpr std::uint32_t kMaskStatic = 1u;
+constexpr std::uint32_t kMaskDynamic = 2u;
+constexpr std::uint32_t kGeomAlphaTest = 1u;
+constexpr std::uint32_t kGeomLightmap = 2u;
+constexpr std::uint32_t kGeomDynamic = 4u;
+constexpr std::uint32_t kGeomUnlit = 8u;
+
+// shaders/rt/rt_frame.glsl
+constexpr std::uint32_t kFeatureShadows = 1u;
+constexpr std::uint32_t kFeatureReflections = 2u;
+constexpr std::uint32_t kFeatureAo = 4u;
+constexpr std::uint32_t kFeatureGi = 8u;
+constexpr std::uint32_t kFeatureShadowMap = 16u;
+constexpr int kMaxRtLights = 32;
+
+// The Classic scene push block (VulkanScene::PushConstants): the remaster scene pipelines share it.
+constexpr std::uint32_t kScenePushBytes = 256;
+
+// Timestamp markers.
+enum Stamp : std::uint32_t {
+    kStampBegin = 0,
+    kStampAs,
+    kStampShadowMap,
+    kStampGBuffer,
+    kStampRays,
+    kStampDenoise,
+    kStampScene,
+    kStampEnd,
+    kStampCount
+};
+
+struct GeomRecord {
+    std::uint64_t vertices = 0;
+    std::uint64_t indices = 0;
+    std::uint32_t firstIndex = 0;
+    std::uint32_t texture = 0;
+    std::uint32_t lightmap = UINT32_MAX;
+    std::uint32_t flags = 0;
+    float alphaRef = -1.0f;
+    float pad[3]{};
+};
+static_assert(sizeof(GeomRecord) == 48, "GeomRecord must match shaders/rt/rt_common.glsl");
+
+struct FrameBlock {
+    float viewProj[16];
+    float invViewProj[16];
+    float prevViewProj[16];
+    float eye[4];
+    float ambient[4];
+    float fogColour[4];
+    float fogRange[4];
+    float tuning[4];
+    std::uint32_t frame[4];
+    float shadowLight[4];
+    float shadowParams[4];
+    float sky[4];
+    float lightPos[kMaxRtLights][4];
+    float lightColour[kMaxRtLights][4];
+};
+static_assert(sizeof(FrameBlock) == 3 * 64 + 9 * 16 + 2 * kMaxRtLights * 16, "FrameBlock must match rt_frame.glsl");
+
+struct Mat4 {
+    float m[16]{};
+};
+
+Mat4 perspective(float fovYDegrees, float aspect, float nearPlane, float farPlane)
+{
+    // Same as VulkanScene.cpp: GL-style view space, Vulkan 0..1 depth.
+    const float f = 1.0f / std::tan(fovYDegrees * 3.14159265358979323846f / 360.0f);
+    Mat4 out;
+    out.m[0] = f / aspect;
+    out.m[5] = f;
+    out.m[10] = farPlane / (nearPlane - farPlane);
+    out.m[11] = -1.0f;
+    out.m[14] = (farPlane * nearPlane) / (nearPlane - farPlane);
+    return out;
+}
+
+Mat4 lookAt(kotor::Vec3 eye, kotor::Vec3 forward, kotor::Vec3 up)
+{
+    const kotor::Vec3 f = kotor::normalize(forward);
+    const kotor::Vec3 s = kotor::normalize(kotor::cross(f, up));
+    const kotor::Vec3 u = kotor::cross(s, f);
+    Mat4 out;
+    out.m[0] = s.x; out.m[4] = s.y; out.m[8] = s.z; out.m[12] = -kotor::dot(s, eye);
+    out.m[1] = u.x; out.m[5] = u.y; out.m[9] = u.z; out.m[13] = -kotor::dot(u, eye);
+    out.m[2] = -f.x; out.m[6] = -f.y; out.m[10] = -f.z; out.m[14] = kotor::dot(f, eye);
+    out.m[15] = 1.0f;
+    return out;
+}
+
+Mat4 multiply(const Mat4& a, const Mat4& b)
+{
+    Mat4 out;
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) {
+                sum += a.m[k * 4 + row] * b.m[column * 4 + k];
+            }
+            out.m[column * 4 + row] = sum;
+        }
+    }
+    return out;
+}
+
+Mat4 inverse(const Mat4& in)
+{
+    const float* m = in.m;
+    float inv[16];
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    const float det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    Mat4 out;
+    if (std::fabs(det) < 1e-20f) {
+        return out;
+    }
+    for (int i = 0; i < 16; ++i) {
+        out.m[i] = inv[i] / det;
+    }
+    return out;
+}
+
+std::uint64_t mixHash(std::uint64_t h, std::uint64_t v)
+{
+    h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+    return h;
+}
+
+bool hasExtension(const std::vector<VkExtensionProperties>& extensions, const char* name)
+{
+    return std::any_of(extensions.begin(), extensions.end(),
+                       [name](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+}
+
+VkImageMemoryBarrier toGeneral(VkImage image, VkImageAspectFlags aspect, std::uint32_t layers)
+{
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {aspect, 0, 1, 0, layers};
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    return barrier;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// Device capabilities and modes
+// ---------------------------------------------------------------------------------------------
+
+RemasterCaps queryRemasterCaps(VkPhysicalDevice device)
+{
+    RemasterCaps caps;
+    std::uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> extensions(count);
+    if (count > 0) {
+        vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data());
+    }
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{};
+    rayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR accel{};
+    accel.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    accel.pNext = &rayQuery;
+    VkPhysicalDeviceVulkan12Features features12{};
+    features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    features12.pNext = &accel;
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features.pNext = &features12;
+    vkGetPhysicalDeviceFeatures2(device, &features);
+    caps.dualSourceBlend = features.features.dualSrcBlend == VK_TRUE;
+
+    std::vector<std::string> missing;
+    for (const char* name : {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME}) {
+        if (!hasExtension(extensions, name)) {
+            missing.emplace_back(name);
+        }
+    }
+    if (accel.accelerationStructure != VK_TRUE) {
+        missing.emplace_back("accelerationStructure");
+    }
+    if (rayQuery.rayQuery != VK_TRUE) {
+        missing.emplace_back("rayQuery");
+    }
+    if (features12.bufferDeviceAddress != VK_TRUE) {
+        missing.emplace_back("bufferDeviceAddress");
+    }
+    if (features12.runtimeDescriptorArray != VK_TRUE || features12.descriptorBindingPartiallyBound != VK_TRUE
+        || features12.descriptorBindingVariableDescriptorCount != VK_TRUE
+        || features12.shaderSampledImageArrayNonUniformIndexing != VK_TRUE) {
+        missing.emplace_back("descriptor indexing");
+    }
+    caps.rayQuery = missing.empty();
+    for (const std::string& name : missing) {
+        caps.missing += (caps.missing.empty() ? "" : ", ") + name;
+    }
+    return caps;
+}
+
+void* RemasterDeviceFeatures::chain(void* next)
+{
+    rayQuery = {};
+    rayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    rayQuery.rayQuery = VK_TRUE;
+    rayQuery.pNext = next;
+    accelerationStructure = {};
+    accelerationStructure.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    accelerationStructure.accelerationStructure = VK_TRUE;
+    accelerationStructure.pNext = &rayQuery;
+    features12 = {};
+    features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    features12.bufferDeviceAddress = VK_TRUE;
+    features12.descriptorIndexing = VK_TRUE;
+    features12.runtimeDescriptorArray = VK_TRUE;
+    features12.descriptorBindingPartiallyBound = VK_TRUE;
+    features12.descriptorBindingVariableDescriptorCount = VK_TRUE;
+    features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    features12.pNext = &accelerationStructure;
+    extensions = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                  VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+    return &features12;
+}
+
+std::string RemasterModes::describe() const
+{
+    return concat("shadows=", rtShadows ? "rt" : (shadowMaps ? "shadowmap" : "off"), " ao=", rtAo ? "rt" : "off",
+                  " reflections=", rtReflections ? "rt" : "off", " gi=", rtGi ? "rt" : "off",
+                  " denoiser=", screenPasses() ? denoiser : std::string("none"));
+}
+
+RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const RemasterCaps& caps, bool deviceHasRayQuery,
+                                   std::vector<std::string>& log)
+{
+    RemasterModes modes;
+    modes.stats = settings.stats;
+    const bool rt = caps.rayQuery && deviceHasRayQuery && !settings.forceUnsupported;
+    const std::string why = settings.forceUnsupported ? std::string("--rt-unsupported")
+        : !caps.rayQuery ? concat("device lacks ", caps.missing)
+                         : std::string("the device was created without ray queries");
+    if (settings.shadows) {
+        if (rt) {
+            modes.rtShadows = true;
+        } else {
+            modes.shadowMaps = true;
+            log.push_back(concat("remaster: ray-traced shadows unavailable (", why, "); falling back to shadow maps"));
+        }
+    }
+    if (settings.shadowMaps && !modes.rtShadows) {
+        modes.shadowMaps = true;
+    }
+    if (settings.reflections) {
+        if (rt) {
+            modes.rtReflections = true;
+        } else {
+            log.push_back(concat("remaster: ray-traced reflections unavailable (", why, "); Classic environment maps"));
+        }
+    }
+    if (modes.shadowMaps && modes.rtReflections) {
+        // The ray query scene shader has no shadow map input: one scene variant per session.
+        modes.shadowMaps = false;
+        log.push_back("remaster: shadow maps skipped while ray-traced reflections run (enable --rt-shadows)");
+    }
+    for (const auto& [asked, name, target] :
+         {std::tuple<bool, const char*, bool*>{settings.ao, "ambient occlusion", &modes.rtAo},
+          std::tuple<bool, const char*, bool*>{settings.gi, "GI", &modes.rtGi}}) {
+        if (!asked) {
+            continue;
+        }
+        if (!rt) {
+            log.push_back(concat("remaster: ray-traced ", name, " unavailable (", why, "); Classic look"));
+        } else if (!caps.dualSourceBlend) {
+            log.push_back(concat("remaster: ray-traced ", name, " unavailable (no dualSrcBlend for the composite)"));
+        } else {
+            *target = true;
+        }
+    }
+    if (modes.screenPasses()) {
+        if (settings.denoiser == "none") {
+            modes.denoiser = "none";
+        } else {
+            if (settings.denoiser == "amd") {
+                log.push_back("remaster: FSR Ray Regeneration and Radiance Caching are DX12-only in FSR SDK 2.4; "
+                              "using the svgf denoiser and the engine's radiance cache");
+            }
+            modes.denoiser = "svgf";
+        }
+    }
+    return modes;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Denoisers and the radiance cache
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+class PassThroughDenoiser final : public RemasterDenoiser {
+public:
+    const char* name() const override { return "none"; }
+    bool create(VulkanRemaster&, std::string&) override { return true; }
+    void resize(VulkanRemaster&) override {}
+    void destroy(VulkanRemaster&) override {}
+    void reset() override {}
+    VkImageView denoise(VulkanRemaster&, VkCommandBuffer, std::uint32_t, RemasterSignal, VkImageView noisy) override
+    {
+        return noisy;
+    }
+};
+
+// Temporal accumulation through world-position reprojection, then three a-trous passes
+// (shaders/rt/dn_temporal.comp, dn_atrous.comp).
+class SvgfDenoiser final : public RemasterDenoiser {
+public:
+    const char* name() const override { return "svgf"; }
+
+    bool create(VulkanRemaster& owner, std::string& error) override
+    {
+        const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        layout_ = owner.createSetLayout({{sampled, 1}, {sampled, 1}, {sampled, 1}, {sampled, 1}, {sampled, 1},
+                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}},
+                                        VK_SHADER_STAGE_COMPUTE_BIT);
+        if (layout_ == VK_NULL_HANDLE) {
+            error = "denoiser set layout failed";
+            return false;
+        }
+        VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+        const VkDescriptorSetLayout sets[2] = {owner.rtSetLayout(), layout_};
+        VkPipelineLayoutCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        info.setLayoutCount = 2;
+        info.pSetLayouts = sets;
+        info.pushConstantRangeCount = 1;
+        info.pPushConstantRanges = &push;
+        if (vkCreatePipelineLayout(owner.device(), &info, nullptr, &pipelineLayout_) != VK_SUCCESS) {
+            error = "denoiser pipeline layout failed";
+            return false;
+        }
+        if (!owner.createComputePipeline(kRmDenoiseTemporalCompSpv, sizeof(kRmDenoiseTemporalCompSpv), pipelineLayout_,
+                                         temporal_, error)
+            || !owner.createComputePipeline(kRmDenoiseAtrousCompSpv, sizeof(kRmDenoiseAtrousCompSpv), pipelineLayout_,
+                                            atrous_, error)) {
+            return false;
+        }
+        for (auto& signal : signals_) {
+            for (VkDescriptorSet& set : signal.sets) {
+                set = owner.allocateSet(layout_);
+                if (set == VK_NULL_HANDLE) {
+                    error = "denoiser descriptor sets failed";
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    void resize(VulkanRemaster& owner) override
+    {
+        for (auto& signal : signals_) {
+            for (auto* image : {&signal.history[0], &signal.history[1], &signal.temp[0], &signal.temp[1]}) {
+                owner.destroyImage(*image);
+                std::string error;
+                if (!owner.createImage(VK_FORMAT_R16G16B16A16_SFLOAT,
+                                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                                       *image, error)) {
+                    logError(concat("remaster denoiser: ", error));
+                }
+            }
+        }
+        reset_ = true;
+    }
+
+    void destroy(VulkanRemaster& owner) override
+    {
+        for (auto& signal : signals_) {
+            for (auto* image : {&signal.history[0], &signal.history[1], &signal.temp[0], &signal.temp[1]}) {
+                owner.destroyImage(*image);
+            }
+        }
+        const VkDevice device = owner.device();
+        if (temporal_ != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device, temporal_, nullptr);
+        }
+        if (atrous_ != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device, atrous_, nullptr);
+        }
+        if (pipelineLayout_ != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(device, pipelineLayout_, nullptr);
+        }
+        if (layout_ != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(device, layout_, nullptr);
+        }
+        temporal_ = atrous_ = VK_NULL_HANDLE;
+        pipelineLayout_ = VK_NULL_HANDLE;
+        layout_ = VK_NULL_HANDLE;
+    }
+
+    void reset() override { reset_ = true; }
+
+    VkImageView denoise(VulkanRemaster& owner, VkCommandBuffer commandBuffer, std::uint32_t slot, RemasterSignal which,
+                        VkImageView noisy) override
+    {
+        Signal& signal = signals_[static_cast<std::size_t>(which)];
+        if (signal.history[0].view == VK_NULL_HANDLE || signal.temp[1].view == VK_NULL_HANDLE) {
+            return noisy;
+        }
+        const std::uint32_t parity = static_cast<std::uint32_t>(owner.frameNumber() & 1u);
+        const VulkanRemaster::Image& history = signal.history[parity];
+        const VulkanRemaster::Image& previous = signal.history[parity ^ 1u];
+        const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        const VkSampler sampler = owner.pointSampler();
+        struct Push {
+            std::uint32_t step;
+            std::uint32_t channels;
+            float maxHistory;
+            std::uint32_t reset;
+        } push{0u, which == RemasterSignal::Ao ? 1u : 3u, which == RemasterSignal::Ao ? 24.0f : 32.0f,
+               reset_ ? 1u : 0u};
+        const VkExtent2D extent = owner.extent();
+        const std::uint32_t groupsX = (extent.width + 7u) / 8u;
+        const std::uint32_t groupsY = (extent.height + 7u) / 8u;
+        const VkDescriptorSet rtSet = owner.rtSet();
+        const auto run = [&](VkPipeline pipeline, std::uint32_t setIndex, VkImageView input, VkImageView output) {
+            const VkDescriptorSet set = signal.sets[slot * 4u + setIndex];
+            owner.writeImage(set, 0, sampled, input, sampler);
+            owner.writeImage(set, 1, sampled, previous.view, sampler);
+            owner.writeImage(set, 2, sampled, owner.positionView(false), sampler);
+            owner.writeImage(set, 3, sampled, owner.positionView(true), sampler);
+            owner.writeImage(set, 4, sampled, owner.gbufferNormalView(), sampler);
+            owner.writeImage(set, 5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, output);
+            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            const VkDescriptorSet sets[2] = {rtSet, set};
+            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 2, sets, 0, nullptr);
+            vkCmdPushConstants(commandBuffer, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+            vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+            owner.computeBarrier(commandBuffer);
+        };
+        run(temporal_, 0, noisy, history.view);
+        VkImageView input = history.view;
+        for (std::uint32_t i = 0; i < 3; ++i) {
+            push.step = 1u << i;
+            const VkImageView output = signal.temp[i & 1u].view;
+            run(atrous_, 1u + i, input, output);
+            input = output;
+        }
+        if (which == RemasterSignal::Gi) {
+            reset_ = false; // both signals have run this frame (AO first when both are on)
+        } else if (!owner.modes().rtGi) {
+            reset_ = false;
+        }
+        return input;
+    }
+
+private:
+    struct Signal {
+        VulkanRemaster::Image history[2];
+        VulkanRemaster::Image temp[2];
+        std::array<VkDescriptorSet, VulkanRemaster::kMaxSlots * 4> sets{};
+    };
+    std::array<Signal, 2> signals_{};
+    VkDescriptorSetLayout layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline temporal_ = VK_NULL_HANDLE;
+    VkPipeline atrous_ = VK_NULL_HANDLE;
+    bool reset_ = true;
+};
+
+// shaders/rt/rt_cache.glsl: 2^18 cells of key, running sum and value.
+class HashGridRadianceCache final : public RemasterRadianceCache {
+public:
+    static constexpr VkDeviceSize kEntries = 1u << 18u;
+
+    const char* name() const override { return "hashgrid"; }
+
+    bool create(VulkanRemaster& owner, std::string& error) override
+    {
+        const VkDeviceSize sizes[3] = {kEntries * 4u, kEntries * 16u, kEntries * 16u};
+        for (int i = 0; i < 3; ++i) {
+            if (!owner.createBuffer(sizes[i], VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, buffers_[i], memory_[i], error)) {
+                return false;
+            }
+            sizes_[i] = sizes[i];
+        }
+        layout_ = owner.createSetLayout({{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
+                                         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
+                                         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}},
+                                        VK_SHADER_STAGE_COMPUTE_BIT);
+        set_ = layout_ != VK_NULL_HANDLE ? owner.allocateSet(layout_) : VK_NULL_HANDLE;
+        if (set_ == VK_NULL_HANDLE) {
+            error = "radiance cache descriptor set failed";
+            return false;
+        }
+        VkDescriptorBufferInfo infos[3];
+        VkWriteDescriptorSet writes[3]{};
+        for (std::uint32_t i = 0; i < 3; ++i) {
+            infos[i] = {buffers_[i], 0, VK_WHOLE_SIZE};
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet = set_;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo = &infos[i];
+        }
+        vkUpdateDescriptorSets(owner.device(), 3, writes, 0, nullptr);
+        return true;
+    }
+
+    void destroy(VulkanRemaster& owner) override
+    {
+        for (int i = 0; i < 3; ++i) {
+            if (buffers_[i] != VK_NULL_HANDLE) {
+                vkDestroyBuffer(owner.device(), buffers_[i], nullptr);
+            }
+            if (memory_[i] != VK_NULL_HANDLE) {
+                vkFreeMemory(owner.device(), memory_[i], nullptr);
+            }
+            buffers_[i] = VK_NULL_HANDLE;
+            memory_[i] = VK_NULL_HANDLE;
+        }
+        if (layout_ != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(owner.device(), layout_, nullptr);
+            layout_ = VK_NULL_HANDLE;
+        }
+    }
+
+    void clear(VkCommandBuffer commandBuffer) override
+    {
+        for (int i = 0; i < 3; ++i) {
+            vkCmdFillBuffer(commandBuffer, buffers_[i], 0, sizes_[i], 0u);
+        }
+        VkMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+                             &barrier, 0, nullptr, 0, nullptr);
+    }
+
+    VkDescriptorSetLayout setLayout() const override { return layout_; }
+    VkDescriptorSet set() const override { return set_; }
+    std::uint32_t entries() const override { return static_cast<std::uint32_t>(kEntries); }
+
+private:
+    VkBuffer buffers_[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkDeviceMemory memory_[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkDeviceSize sizes_[3] = {0, 0, 0};
+    VkDescriptorSetLayout layout_ = VK_NULL_HANDLE;
+    VkDescriptorSet set_ = VK_NULL_HANDLE;
+};
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// VulkanRemaster: setup
+// ---------------------------------------------------------------------------------------------
+
+VulkanRemaster::VulkanRemaster() = default;
+
+VulkanRemaster::~VulkanRemaster() { shutdown(); }
+
+bool VulkanRemaster::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
+                                  VkBuffer& buffer, VkDeviceMemory& memory, std::string& error)
+{
+    VkBufferCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    info.size = std::max<VkDeviceSize>(size, 16);
+    info.usage = usage;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateBuffer(device_, &info, nullptr, &buffer) != VK_SUCCESS) {
+        error = "vkCreateBuffer failed (remaster)";
+        return false;
+    }
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(device_, buffer, &requirements);
+    std::uint32_t type = UINT32_MAX;
+    for (std::uint32_t i = 0; i < memoryProperties_.memoryTypeCount; ++i) {
+        if ((requirements.memoryTypeBits & (1u << i)) != 0
+            && (memoryProperties_.memoryTypes[i].propertyFlags & properties) == properties) {
+            type = i;
+            break;
+        }
+    }
+    if (type == UINT32_MAX) {
+        error = "no memory type for a remaster buffer";
+        vkDestroyBuffer(device_, buffer, nullptr);
+        buffer = VK_NULL_HANDLE;
+        return false;
+    }
+    VkMemoryAllocateFlagsInfo flags{};
+    flags.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    VkMemoryAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate.pNext = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0 ? &flags : nullptr;
+    allocate.allocationSize = requirements.size;
+    allocate.memoryTypeIndex = type;
+    if (vkAllocateMemory(device_, &allocate, nullptr, &memory) != VK_SUCCESS) {
+        error = "vkAllocateMemory failed (remaster)";
+        vkDestroyBuffer(device_, buffer, nullptr);
+        buffer = VK_NULL_HANDLE;
+        return false;
+    }
+    vkBindBufferMemory(device_, buffer, memory, 0);
+    return true;
+}
+
+bool VulkanRemaster::createImage(VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, Image& out,
+                                 std::string& error)
+{
+    out.format = format;
+    if (extent_.width == 0 || extent_.height == 0) {
+        return true;
+    }
+    VkImageCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.extent = {extent_.width, extent_.height, 1};
+    info.mipLevels = 1;
+    info.arrayLayers = 1;
+    info.format = format;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    info.usage = usage;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateImage(device_, &info, nullptr, &out.image) != VK_SUCCESS) {
+        error = "vkCreateImage failed (remaster)";
+        return false;
+    }
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device_, out.image, &requirements);
+    std::uint32_t type = UINT32_MAX;
+    for (std::uint32_t i = 0; i < memoryProperties_.memoryTypeCount; ++i) {
+        if ((requirements.memoryTypeBits & (1u << i)) != 0
+            && (memoryProperties_.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
+            type = i;
+            break;
+        }
+    }
+    VkMemoryAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate.allocationSize = requirements.size;
+    allocate.memoryTypeIndex = type;
+    if (type == UINT32_MAX || vkAllocateMemory(device_, &allocate, nullptr, &out.memory) != VK_SUCCESS) {
+        error = "vkAllocateMemory failed (remaster image)";
+        return false;
+    }
+    vkBindImageMemory(device_, out.image, out.memory, 0);
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = out.image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = format;
+    view.subresourceRange = {aspect, 0, 1, 0, 1};
+    if (vkCreateImageView(device_, &view, nullptr, &out.view) != VK_SUCCESS) {
+        error = "vkCreateImageView failed (remaster)";
+        return false;
+    }
+    // Every remaster image lives in GENERAL (attachments, storage and sampling alike).
+    VkCommandBufferAllocateInfo commandInfo{};
+    commandInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    commandInfo.commandPool = commandPool_;
+    commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    commandInfo.commandBufferCount = 1;
+    VkCommandBuffer command = VK_NULL_HANDLE;
+    if (vkAllocateCommandBuffers(device_, &commandInfo, &command) != VK_SUCCESS) {
+        error = "vkAllocateCommandBuffers failed (remaster)";
+        return false;
+    }
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(command, &begin);
+    const VkImageMemoryBarrier barrier = toGeneral(out.image, aspect, 1);
+    vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
+                         0, nullptr, 1, &barrier);
+    vkEndCommandBuffer(command);
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &command;
+    vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE);
+    vkQueueWaitIdle(queue_);
+    vkFreeCommandBuffers(device_, commandPool_, 1, &command);
+    return true;
+}
+
+void VulkanRemaster::destroyImage(Image& image)
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    if (image.view != VK_NULL_HANDLE) {
+        vkDestroyImageView(device_, image.view, nullptr);
+    }
+    if (image.image != VK_NULL_HANDLE) {
+        vkDestroyImage(device_, image.image, nullptr);
+    }
+    if (image.memory != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, image.memory, nullptr);
+    }
+    const VkFormat format = image.format;
+    image = Image{};
+    image.format = format;
+}
+
+VkShaderModule VulkanRemaster::shaderModule(const std::uint32_t* code, std::size_t bytes)
+{
+    VkShaderModuleCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    info.codeSize = bytes;
+    info.pCode = code;
+    VkShaderModule module = VK_NULL_HANDLE;
+    vkCreateShaderModule(device_, &info, nullptr, &module);
+    return module;
+}
+
+bool VulkanRemaster::createComputePipeline(const std::uint32_t* code, std::size_t bytes, VkPipelineLayout layout,
+                                           VkPipeline& out, std::string& error)
+{
+    const VkShaderModule module = shaderModule(code, bytes);
+    if (module == VK_NULL_HANDLE) {
+        error = "remaster compute shader module failed";
+        return false;
+    }
+    VkComputePipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    info.stage.module = module;
+    info.stage.pName = "main";
+    info.layout = layout;
+    const VkResult result = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &out);
+    vkDestroyShaderModule(device_, module, nullptr);
+    if (result != VK_SUCCESS) {
+        error = concat("remaster compute pipeline failed: ", static_cast<int>(result));
+        return false;
+    }
+    return true;
+}
+
+VkDescriptorSetLayout VulkanRemaster::createSetLayout(
+    const std::vector<std::pair<VkDescriptorType, std::uint32_t>>& bindings, VkShaderStageFlags stages)
+{
+    std::vector<VkDescriptorSetLayoutBinding> list(bindings.size());
+    for (std::size_t i = 0; i < bindings.size(); ++i) {
+        list[i].binding = static_cast<std::uint32_t>(i);
+        list[i].descriptorType = bindings[i].first;
+        list[i].descriptorCount = bindings[i].second;
+        list[i].stageFlags = stages;
+    }
+    VkDescriptorSetLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    info.bindingCount = static_cast<std::uint32_t>(list.size());
+    info.pBindings = list.data();
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    vkCreateDescriptorSetLayout(device_, &info, nullptr, &layout);
+    return layout;
+}
+
+VkDescriptorSet VulkanRemaster::allocateSet(VkDescriptorSetLayout layout)
+{
+    VkDescriptorSetAllocateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    info.descriptorPool = pool_;
+    info.descriptorSetCount = 1;
+    info.pSetLayouts = &layout;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    if (vkAllocateDescriptorSets(device_, &info, &set) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    return set;
+}
+
+void VulkanRemaster::writeImage(VkDescriptorSet set, std::uint32_t binding, VkDescriptorType type, VkImageView view,
+                                VkSampler sampler)
+{
+    if (set == VK_NULL_HANDLE || view == VK_NULL_HANDLE) {
+        return;
+    }
+    VkDescriptorImageInfo image{};
+    image.imageView = view;
+    image.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    image.sampler = sampler;
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = set;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = type;
+    write.pImageInfo = &image;
+    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+}
+
+VkDescriptorSet VulkanRemaster::rtSet() const { return slotData_[slot_].rtSet; }
+
+VkDescriptorSet VulkanRemaster::sceneSet() const
+{
+    return modes_.rayTracing() ? slotData_[slot_].rtSet : slotData_[slot_].smSet;
+}
+
+VkImageView VulkanRemaster::positionView(bool previous) const
+{
+    const std::size_t parity = static_cast<std::size_t>(frameNumber_ & 1u);
+    return positions_[previous ? parity ^ 1u : parity].view;
+}
+
+void VulkanRemaster::computeBarrier(VkCommandBuffer commandBuffer) const
+{
+    VkMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &barrier,
+                         0, nullptr, 0, nullptr);
+}
+
+VkDeviceAddress VulkanRemaster::bufferAddress(VkBuffer buffer) const
+{
+    VkBufferDeviceAddressInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    info.buffer = buffer;
+    return vkGetBufferDeviceAddress(device_, &info);
+}
+
+bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue,
+                                VkCommandPool commandPool, VkFormat colorFormat, VkFormat depthFormat,
+                                const RemasterModes& modes, const RayTracingSettings& settings,
+                                std::uint32_t framesInFlight, VkDescriptorSetLayout textureSetLayout,
+                                VkPipelineLayout classicLayout, const std::vector<char>& sceneVertexSpv,
+                                std::string& error)
+{
+    device_ = device;
+    physicalDevice_ = physicalDevice;
+    queue_ = queue;
+    commandPool_ = commandPool;
+    colorFormat_ = colorFormat;
+    depthFormat_ = depthFormat;
+    modes_ = modes;
+    settings_ = settings;
+    slots_ = std::min<std::uint32_t>(std::max<std::uint32_t>(framesInFlight, 1u), kMaxSlots);
+    textureSetLayout_ = textureSetLayout;
+    classicLayout_ = classicLayout;
+    vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memoryProperties_);
+
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR accel{};
+    accel.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+    VkPhysicalDeviceVulkan12Properties properties12{};
+    properties12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+    properties12.pNext = modes_.rayTracing() ? &accel : nullptr;
+    VkPhysicalDeviceProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = &properties12;
+    vkGetPhysicalDeviceProperties2(physicalDevice_, &properties);
+    timestampPeriod_ = properties.properties.limits.timestampPeriod;
+    if (modes_.rayTracing()) {
+        scratchAlignment_ = std::max<VkDeviceSize>(accel.minAccelerationStructureScratchOffsetAlignment, 1);
+        textureCapacity_ = std::min<std::uint32_t>(
+            {4096u, properties12.maxDescriptorSetUpdateAfterBindSampledImages,
+             properties.properties.limits.maxDescriptorSetSampledImages > 64
+                 ? properties.properties.limits.maxDescriptorSetSampledImages - 64
+                 : 0u,
+             properties.properties.limits.maxPerStageDescriptorSampledImages > 64
+                 ? properties.properties.limits.maxPerStageDescriptorSampledImages - 64
+                 : 0u});
+        if (textureCapacity_ < 256) {
+            error = concat("too few sampled images per set for ray tracing (", textureCapacity_, ")");
+            return false;
+        }
+    }
+
+    const std::uint32_t textureDescriptors = textureCapacity_ * slots_ + 512u;
+    const VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, textureDescriptors},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
+        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 8},
+    };
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.maxSets = 96;
+    poolInfo.poolSizeCount = modes_.rayTracing() ? 5u : 4u;
+    poolInfo.pPoolSizes = sizes;
+    if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &pool_) != VK_SUCCESS) {
+        error = "remaster descriptor pool failed";
+        return false;
+    }
+
+    VkSamplerCreateInfo sampler{};
+    sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sampler.magFilter = VK_FILTER_NEAREST;
+    sampler.minFilter = VK_FILTER_NEAREST;
+    sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.maxLod = 0.0f;
+    if (vkCreateSampler(device_, &sampler, nullptr, &pointSampler_) != VK_SUCCESS) {
+        error = "remaster sampler failed";
+        return false;
+    }
+    sampler.magFilter = VK_FILTER_LINEAR;
+    sampler.minFilter = VK_FILTER_LINEAR;
+    if (vkCreateSampler(device_, &sampler, nullptr, &cubeSampler_) != VK_SUCCESS) {
+        error = "remaster sampler failed";
+        return false;
+    }
+
+    for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+        SlotResources& data = slotData_[slot];
+        if (!createBuffer(sizeof(FrameBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, data.frameBuffer,
+                          data.frameMemory, error)) {
+            return false;
+        }
+        vkMapMemory(device_, data.frameMemory, 0, VK_WHOLE_SIZE, 0, &data.frameMapped);
+        std::memset(data.frameMapped, 0, sizeof(FrameBlock));
+    }
+
+    if (!createSetLayouts(error)) {
+        return false;
+    }
+    if (!sceneVertexSpv.empty()) {
+        sceneVertex_ = shaderModule(reinterpret_cast<const std::uint32_t*>(sceneVertexSpv.data()), sceneVertexSpv.size());
+    }
+    if (modes_.sceneVariant() && !createScenePipelines(sceneVertexSpv, error)) {
+        return false;
+    }
+    if (modes_.shadowMaps && !createShadowMapResources(error)) {
+        return false;
+    }
+    if (modes_.screenPasses() && !createScreenResources(error)) {
+        return false;
+    }
+    if (modes_.stats) {
+        VkQueryPoolCreateInfo query{};
+        query.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        query.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        query.queryCount = kStampCount * kMaxSlots;
+        if (vkCreateQueryPool(device_, &query, nullptr, &queryPool_) != VK_SUCCESS) {
+            queryPool_ = VK_NULL_HANDLE;
+        }
+    }
+    ready_ = true;
+    logInfo(concat("remaster: ", modes_.describe(), modes_.rayTracing() ? concat(" textures<=", textureCapacity_) : "",
+                   modes_.stats ? " stats=on" : ""));
+    return true;
+}
+
+bool VulkanRemaster::createSetLayouts(std::string& error)
+{
+    const VkShaderStageFlags stages = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+    if (modes_.rayTracing()) {
+        VkDescriptorSetLayoutBinding bindings[4]{};
+        bindings[0] = {0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, stages, nullptr};
+        bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, stages, nullptr};
+        bindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, nullptr};
+        bindings[3] = {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, textureCapacity_, stages, nullptr};
+        const VkDescriptorBindingFlags flags[4] = {0, 0, 0,
+                                                   VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT
+                                                       | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};
+        VkDescriptorSetLayoutBindingFlagsCreateInfo flagInfo{};
+        flagInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+        flagInfo.bindingCount = 4;
+        flagInfo.pBindingFlags = flags;
+        VkDescriptorSetLayoutCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        info.pNext = &flagInfo;
+        info.bindingCount = 4;
+        info.pBindings = bindings;
+        if (vkCreateDescriptorSetLayout(device_, &info, nullptr, &rtSetLayout_) != VK_SUCCESS) {
+            error = "ray tracing set layout failed";
+            return false;
+        }
+        for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+            VkDescriptorSetVariableDescriptorCountAllocateInfo variable{};
+            variable.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO;
+            variable.descriptorSetCount = 1;
+            variable.pDescriptorCounts = &textureCapacity_;
+            VkDescriptorSetAllocateInfo allocate{};
+            allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            allocate.pNext = &variable;
+            allocate.descriptorPool = pool_;
+            allocate.descriptorSetCount = 1;
+            allocate.pSetLayouts = &rtSetLayout_;
+            if (vkAllocateDescriptorSets(device_, &allocate, &slotData_[slot].rtSet) != VK_SUCCESS) {
+                error = "ray tracing descriptor set failed";
+                return false;
+            }
+        }
+    }
+    if (modes_.shadowMaps) {
+        VkDescriptorSetLayoutBinding bindings[2]{};
+        bindings[0] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        bindings[1] = {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        info.bindingCount = 2;
+        info.pBindings = bindings;
+        if (vkCreateDescriptorSetLayout(device_, &info, nullptr, &smSetLayout_) != VK_SUCCESS) {
+            error = "shadow map set layout failed";
+            return false;
+        }
+        for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+            slotData_[slot].smSet = allocateSet(smSetLayout_);
+            if (slotData_[slot].smSet == VK_NULL_HANDLE) {
+                error = "shadow map descriptor set failed";
+                return false;
+            }
+            VkDescriptorBufferInfo frame{slotData_[slot].frameBuffer, 0, sizeof(FrameBlock)};
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = slotData_[slot].smSet;
+            write.dstBinding = 1;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            write.pBufferInfo = &frame;
+            vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        }
+    }
+    return true;
+}
+
+bool VulkanRemaster::createScenePipelines(const std::vector<char>& vertexSpv, std::string& error)
+{
+    if (vertexSpv.empty()) {
+        error = "scene vertex shader missing";
+        return false;
+    }
+    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kScenePushBytes};
+    const VkDescriptorSetLayout sets[5] = {textureSetLayout_, textureSetLayout_, textureSetLayout_, textureSetLayout_,
+                                           modes_.rayTracing() ? rtSetLayout_ : smSetLayout_};
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = 5;
+    layoutInfo.pSetLayouts = sets;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &sceneLayout_) != VK_SUCCESS) {
+        error = "remaster scene pipeline layout failed";
+        return false;
+    }
+    const VkShaderModule vertex =
+        shaderModule(reinterpret_cast<const std::uint32_t*>(vertexSpv.data()), vertexSpv.size());
+    const VkShaderModule fragment = modes_.rayTracing()
+        ? shaderModule(kRmSceneRayQueryFragSpv, sizeof(kRmSceneRayQueryFragSpv))
+        : shaderModule(kRmSceneShadowMapFragSpv, sizeof(kRmSceneShadowMapFragSpv));
+    if (vertex == VK_NULL_HANDLE || fragment == VK_NULL_HANDLE) {
+        error = "remaster scene shader modules failed";
+        return false;
+    }
+    // The Classic scene pipeline's state (VulkanScene::createPipeline), with the remaster fragment shader.
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vertex;
+    stages[0].pName = "main";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fragment;
+    stages[1].pName = "main";
+    VkVertexInputBindingDescription binding{0, sizeof(kotor::SceneVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputAttributeDescription attributes[5]{};
+    attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, position))};
+    attributes[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, normal))};
+    attributes[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv))};
+    attributes[3] = {3, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv1))};
+    attributes[4] = {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, selfIllum))};
+    VkPipelineVertexInputStateCreateInfo vertexInput{};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInput.vertexBindingDescriptionCount = 1;
+    vertexInput.pVertexBindingDescriptions = &binding;
+    vertexInput.vertexAttributeDescriptionCount = 5;
+    vertexInput.pVertexAttributeDescriptions = attributes;
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_BACK_BIT;
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    raster.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo multisample{};
+    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth.depthTestEnable = VK_TRUE;
+    depth.depthWriteEnable = VK_TRUE;
+    depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    VkPipelineColorBlendAttachmentState blendAttachment{};
+    blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
+        | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo blend{};
+    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blend.attachmentCount = 1;
+    blend.pAttachments = &blendAttachment;
+    const VkDynamicState dynamicStates[5] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                             VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+                                             VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = 5;
+    dynamic.pDynamicStates = dynamicStates;
+    VkPipelineRenderingCreateInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachmentFormats = &colorFormat_;
+    rendering.depthAttachmentFormat = depthFormat_;
+    rendering.stencilAttachmentFormat = depthFormat_;
+    VkGraphicsPipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    info.pNext = &rendering;
+    info.stageCount = 2;
+    info.pStages = stages;
+    info.pVertexInputState = &vertexInput;
+    info.pInputAssemblyState = &inputAssembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &multisample;
+    info.pDepthStencilState = &depth;
+    info.pColorBlendState = &blend;
+    info.pDynamicState = &dynamic;
+    info.layout = sceneLayout_;
+    VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &scenePipelines_[0]);
+    const auto createBlend = [&](VkPipeline& target, VkBlendFactor source, VkBlendFactor destination) {
+        VkPipelineColorBlendAttachmentState attachment = blendAttachment;
+        attachment.blendEnable = VK_TRUE;
+        attachment.srcColorBlendFactor = source;
+        attachment.dstColorBlendFactor = destination;
+        attachment.colorBlendOp = VK_BLEND_OP_ADD;
+        attachment.srcAlphaBlendFactor = source;
+        attachment.dstAlphaBlendFactor = destination;
+        attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+        VkPipelineColorBlendStateCreateInfo state = blend;
+        state.pAttachments = &attachment;
+        VkGraphicsPipelineCreateInfo variant = info;
+        variant.pColorBlendState = &state;
+        return vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &variant, nullptr, &target);
+    };
+    if (result == VK_SUCCESS) {
+        result = createBlend(scenePipelines_[1], VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+    }
+    if (result == VK_SUCCESS) {
+        result = createBlend(scenePipelines_[2], VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE);
+    }
+    vkDestroyShaderModule(device_, fragment, nullptr);
+    if (result != VK_SUCCESS) {
+        vkDestroyShaderModule(device_, vertex, nullptr);
+        error = concat("remaster scene pipelines failed: ", static_cast<int>(result));
+        return false;
+    }
+    vkDestroyShaderModule(device_, vertex, nullptr);
+    return true;
+}
+
+bool VulkanRemaster::createScreenResources(std::string& error)
+{
+    const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    screenSetLayout_ = createSetLayout({{sampled, 1}, {sampled, 1}, {sampled, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
+                                        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}},
+                                       VK_SHADER_STAGE_COMPUTE_BIT);
+    compositeSetLayout_ =
+        createSetLayout({{sampled, 1}, {sampled, 1}, {sampled, 1}, {sampled, 1}}, VK_SHADER_STAGE_FRAGMENT_BIT);
+    if (screenSetLayout_ == VK_NULL_HANDLE || compositeSetLayout_ == VK_NULL_HANDLE) {
+        error = "remaster screen set layouts failed";
+        return false;
+    }
+    cache_ = std::make_unique<HashGridRadianceCache>();
+    if (!cache_->create(*this, error)) {
+        return false;
+    }
+    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+    const VkDescriptorSetLayout sets[3] = {rtSetLayout_, screenSetLayout_, cache_->setLayout()};
+    VkPipelineLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    info.setLayoutCount = 2;
+    info.pSetLayouts = sets;
+    info.pushConstantRangeCount = 1;
+    info.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &info, nullptr, &screenLayout_) != VK_SUCCESS) {
+        error = "remaster AO layout failed";
+        return false;
+    }
+    info.setLayoutCount = 3;
+    if (vkCreatePipelineLayout(device_, &info, nullptr, &giLayout_) != VK_SUCCESS) {
+        error = "remaster GI layout failed";
+        return false;
+    }
+    if ((modes_.rtAo && !createComputePipeline(kRmAoCompSpv, sizeof(kRmAoCompSpv), screenLayout_, aoPipeline_, error))
+        || (modes_.rtGi && !createComputePipeline(kRmGiCompSpv, sizeof(kRmGiCompSpv), giLayout_, giPipeline_, error))
+        || (modes_.rtGi
+            && !createComputePipeline(kRmCacheResolveCompSpv, sizeof(kRmCacheResolveCompSpv), giLayout_,
+                                      cacheResolvePipeline_, error))) {
+        return false;
+    }
+    for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+        slotData_[slot].aoSet = allocateSet(screenSetLayout_);
+        slotData_[slot].giSet = allocateSet(screenSetLayout_);
+        slotData_[slot].compositeSet = allocateSet(compositeSetLayout_);
+        if (slotData_[slot].aoSet == VK_NULL_HANDLE || slotData_[slot].giSet == VK_NULL_HANDLE
+            || slotData_[slot].compositeSet == VK_NULL_HANDLE) {
+            error = "remaster screen descriptor sets failed";
+            return false;
+        }
+    }
+
+    // G-buffer pipeline: the Classic layout and vertex shader, two colour targets, its own depth.
+    if (!createGBufferPipeline(error)) {
+        return false;
+    }
+
+    // Composite: colour = gi + destination x ao (dual-source blend), inside the scene pass.
+    VkPushConstantRange compositePush{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+    VkPipelineLayoutCreateInfo compositeInfo{};
+    compositeInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    compositeInfo.setLayoutCount = 1;
+    compositeInfo.pSetLayouts = &compositeSetLayout_;
+    compositeInfo.pushConstantRangeCount = 1;
+    compositeInfo.pPushConstantRanges = &compositePush;
+    if (vkCreatePipelineLayout(device_, &compositeInfo, nullptr, &compositeLayout_) != VK_SUCCESS) {
+        error = "remaster composite layout failed";
+        return false;
+    }
+    const VkShaderModule vertex = shaderModule(kRmCompositeVertSpv, sizeof(kRmCompositeVertSpv));
+    const VkShaderModule fragment = shaderModule(kRmCompositeFragSpv, sizeof(kRmCompositeFragSpv));
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vertex;
+    stages[0].pName = "main";
+    stages[1] = stages[0];
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fragment;
+    VkPipelineVertexInputStateCreateInfo vertexInput{};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
+    raster.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo multisample{};
+    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    VkPipelineColorBlendAttachmentState attachment{};
+    attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    attachment.blendEnable = VK_TRUE;
+    attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    attachment.dstColorBlendFactor = VK_BLEND_FACTOR_SRC1_COLOR;
+    attachment.colorBlendOp = VK_BLEND_OP_ADD;
+    attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    VkPipelineColorBlendStateCreateInfo blend{};
+    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blend.attachmentCount = 1;
+    blend.pAttachments = &attachment;
+    const VkDynamicState dynamicStates[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = dynamicStates;
+    VkPipelineRenderingCreateInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachmentFormats = &colorFormat_;
+    rendering.depthAttachmentFormat = depthFormat_;
+    rendering.stencilAttachmentFormat = depthFormat_;
+    VkGraphicsPipelineCreateInfo pipeline{};
+    pipeline.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipeline.pNext = &rendering;
+    pipeline.stageCount = 2;
+    pipeline.pStages = stages;
+    pipeline.pVertexInputState = &vertexInput;
+    pipeline.pInputAssemblyState = &inputAssembly;
+    pipeline.pViewportState = &viewport;
+    pipeline.pRasterizationState = &raster;
+    pipeline.pMultisampleState = &multisample;
+    pipeline.pDepthStencilState = &depth;
+    pipeline.pColorBlendState = &blend;
+    pipeline.pDynamicState = &dynamic;
+    pipeline.layout = compositeLayout_;
+    const VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipeline, nullptr, &compositePipeline_);
+    vkDestroyShaderModule(device_, vertex, nullptr);
+    vkDestroyShaderModule(device_, fragment, nullptr);
+    if (result != VK_SUCCESS) {
+        error = concat("remaster composite pipeline failed: ", static_cast<int>(result));
+        return false;
+    }
+
+    if (modes_.denoiser == "svgf") {
+        denoiser_ = std::make_unique<SvgfDenoiser>();
+    } else {
+        denoiser_ = std::make_unique<PassThroughDenoiser>();
+    }
+    if (!denoiser_->create(*this, error)) {
+        return false;
+    }
+    screenLayoutsReady_ = true;
+    return true;
+}
+
+bool VulkanRemaster::createGBufferPipeline(std::string& error)
+{
+    const VkShaderModule vertex = sceneVertex_;
+    const VkShaderModule fragment = shaderModule(kRmGBufferFragSpv, sizeof(kRmGBufferFragSpv));
+    if (vertex == VK_NULL_HANDLE || fragment == VK_NULL_HANDLE) {
+        error = "G-buffer shader modules failed";
+        return false;
+    }
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vertex;
+    stages[0].pName = "main";
+    stages[1] = stages[0];
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fragment;
+    VkVertexInputBindingDescription binding{0, sizeof(kotor::SceneVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputAttributeDescription attributes[5]{};
+    attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, position))};
+    attributes[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, normal))};
+    attributes[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv))};
+    attributes[3] = {3, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv1))};
+    attributes[4] = {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, selfIllum))};
+    VkPipelineVertexInputStateCreateInfo vertexInput{};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInput.vertexBindingDescriptionCount = 1;
+    vertexInput.pVertexBindingDescriptions = &binding;
+    vertexInput.vertexAttributeDescriptionCount = 5;
+    vertexInput.pVertexAttributeDescriptions = attributes;
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_BACK_BIT;
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    raster.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo multisample{};
+    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth.depthTestEnable = VK_TRUE;
+    depth.depthWriteEnable = VK_TRUE;
+    depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    VkPipelineColorBlendAttachmentState attachments[2]{};
+    for (auto& attachment : attachments) {
+        attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
+            | VK_COLOR_COMPONENT_A_BIT;
+    }
+    VkPipelineColorBlendStateCreateInfo blend{};
+    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blend.attachmentCount = 2;
+    blend.pAttachments = attachments;
+    const VkDynamicState dynamicStates[5] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                             VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+                                             VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = 5;
+    dynamic.pDynamicStates = dynamicStates;
+    const VkFormat colours[2] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM};
+    VkPipelineRenderingCreateInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering.colorAttachmentCount = 2;
+    rendering.pColorAttachmentFormats = colours;
+    rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+    VkGraphicsPipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    info.pNext = &rendering;
+    info.stageCount = 2;
+    info.pStages = stages;
+    info.pVertexInputState = &vertexInput;
+    info.pInputAssemblyState = &inputAssembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &multisample;
+    info.pDepthStencilState = &depth;
+    info.pColorBlendState = &blend;
+    info.pDynamicState = &dynamic;
+    info.layout = classicLayout_;
+    const VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &gbufferPipeline_);
+    vkDestroyShaderModule(device_, fragment, nullptr);
+    if (result != VK_SUCCESS) {
+        error = concat("G-buffer pipeline failed: ", static_cast<int>(result));
+        return false;
+    }
+    return true;
+}
+
+bool VulkanRemaster::createShadowMapResources(std::string& error)
+{
+    // Cube of distances (R32F, 6 layers) and one depth buffer the faces share.
+    VkImageCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.extent = {kShadowMapSize, kShadowMapSize, 1};
+    info.mipLevels = 1;
+    info.arrayLayers = 6;
+    info.format = VK_FORMAT_R32_SFLOAT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (vkCreateImage(device_, &info, nullptr, &shadowCube_.image) != VK_SUCCESS) {
+        error = "shadow cube image failed";
+        return false;
+    }
+    shadowCube_.format = VK_FORMAT_R32_SFLOAT;
+    const auto bindMemory = [&](VkImage image, VkDeviceMemory& memory) {
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device_, image, &requirements);
+        std::uint32_t type = UINT32_MAX;
+        for (std::uint32_t i = 0; i < memoryProperties_.memoryTypeCount; ++i) {
+            if ((requirements.memoryTypeBits & (1u << i)) != 0
+                && (memoryProperties_.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
+                type = i;
+                break;
+            }
+        }
+        VkMemoryAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocate.allocationSize = requirements.size;
+        allocate.memoryTypeIndex = type;
+        if (type == UINT32_MAX || vkAllocateMemory(device_, &allocate, nullptr, &memory) != VK_SUCCESS) {
+            return false;
+        }
+        vkBindImageMemory(device_, image, memory, 0);
+        return true;
+    };
+    if (!bindMemory(shadowCube_.image, shadowCube_.memory)) {
+        error = "shadow cube memory failed";
+        return false;
+    }
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = shadowCube_.image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
+    view.format = VK_FORMAT_R32_SFLOAT;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 6};
+    if (vkCreateImageView(device_, &view, nullptr, &shadowCube_.view) != VK_SUCCESS) {
+        error = "shadow cube view failed";
+        return false;
+    }
+    for (std::uint32_t face = 0; face < 6; ++face) {
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, face, 1};
+        if (vkCreateImageView(device_, &view, nullptr, &shadowFaces_[face]) != VK_SUCCESS) {
+            error = "shadow face view failed";
+            return false;
+        }
+    }
+    info.flags = 0;
+    info.arrayLayers = 1;
+    info.format = VK_FORMAT_D32_SFLOAT;
+    info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if (vkCreateImage(device_, &info, nullptr, &shadowDepth_.image) != VK_SUCCESS
+        || !bindMemory(shadowDepth_.image, shadowDepth_.memory)) {
+        error = "shadow depth failed";
+        return false;
+    }
+    shadowDepth_.format = VK_FORMAT_D32_SFLOAT;
+    view.image = shadowDepth_.image;
+    view.format = VK_FORMAT_D32_SFLOAT;
+    view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(device_, &view, nullptr, &shadowDepth_.view) != VK_SUCCESS) {
+        error = "shadow depth view failed";
+        return false;
+    }
+    for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+        // Nearest: scene_rm.frag filters its own four compare taps (R32F need not filter linearly).
+        writeImage(slotData_[slot].smSet, 4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, shadowCube_.view, pointSampler_);
+    }
+
+    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128};
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &shadowMapLayout_) != VK_SUCCESS) {
+        error = "shadow map layout failed";
+        return false;
+    }
+    const VkShaderModule vertex = shaderModule(kRmShadowMapVertSpv, sizeof(kRmShadowMapVertSpv));
+    const VkShaderModule fragment = shaderModule(kRmShadowMapFragSpv, sizeof(kRmShadowMapFragSpv));
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vertex;
+    stages[0].pName = "main";
+    stages[1] = stages[0];
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fragment;
+    VkVertexInputBindingDescription binding{0, sizeof(kotor::SceneVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputAttributeDescription attribute{0, 0, VK_FORMAT_R32G32B32_SFLOAT,
+                                                static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, position))};
+    VkPipelineVertexInputStateCreateInfo vertexInput{};
+    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInput.vertexBindingDescriptionCount = 1;
+    vertexInput.pVertexBindingDescriptions = &binding;
+    vertexInput.vertexAttributeDescriptionCount = 1;
+    vertexInput.pVertexAttributeDescriptions = &attribute;
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkViewport viewportRect{0.0f, 0.0f, static_cast<float>(kShadowMapSize), static_cast<float>(kShadowMapSize), 0.0f, 1.0f};
+    VkRect2D scissor{{0, 0}, {kShadowMapSize, kShadowMapSize}};
+    VkPipelineViewportStateCreateInfo viewport{};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1;
+    viewport.pViewports = &viewportRect;
+    viewport.scissorCount = 1;
+    viewport.pScissors = &scissor;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
+    raster.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo multisample{};
+    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth.depthTestEnable = VK_TRUE;
+    depth.depthWriteEnable = VK_TRUE;
+    depth.depthCompareOp = VK_COMPARE_OP_LESS;
+    VkPipelineColorBlendAttachmentState attachment{};
+    attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    VkPipelineColorBlendStateCreateInfo blend{};
+    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blend.attachmentCount = 1;
+    blend.pAttachments = &attachment;
+    const VkFormat colour = VK_FORMAT_R32_SFLOAT;
+    VkPipelineRenderingCreateInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachmentFormats = &colour;
+    rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+    VkGraphicsPipelineCreateInfo pipeline{};
+    pipeline.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipeline.pNext = &rendering;
+    pipeline.stageCount = 2;
+    pipeline.pStages = stages;
+    pipeline.pVertexInputState = &vertexInput;
+    pipeline.pInputAssemblyState = &inputAssembly;
+    pipeline.pViewportState = &viewport;
+    pipeline.pRasterizationState = &raster;
+    pipeline.pMultisampleState = &multisample;
+    pipeline.pDepthStencilState = &depth;
+    pipeline.pColorBlendState = &blend;
+    pipeline.layout = shadowMapLayout_;
+    const VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipeline, nullptr, &shadowMapPipeline_);
+    vkDestroyShaderModule(device_, vertex, nullptr);
+    vkDestroyShaderModule(device_, fragment, nullptr);
+    if (result != VK_SUCCESS) {
+        error = concat("shadow map pipeline failed: ", static_cast<int>(result));
+        return false;
+    }
+    return true;
+}
+
+bool VulkanRemaster::createScreenImages(std::string& error)
+{
+    destroyScreenImages();
+    if (extent_.width == 0 || extent_.height == 0) {
+        return true;
+    }
+    const VkImageUsageFlags storage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (!createImage(VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                     VK_IMAGE_ASPECT_COLOR_BIT, gNormal_, error)
+        || !createImage(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT, gAlbedo_, error)
+        || !createImage(VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_ASPECT_DEPTH_BIT, gDepth_, error)
+        || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, aoNoisy_, error)
+        || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, giNoisy_, error)
+        || !createImage(VK_FORMAT_R32G32B32A32_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, positions_[0], error)
+        || !createImage(VK_FORMAT_R32G32B32A32_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, positions_[1], error)) {
+        return false;
+    }
+    if (denoiser_) {
+        denoiser_->resize(*this);
+    }
+    screenImagesReady_ = true;
+    resetHistory_ = true;
+    return true;
+}
+
+void VulkanRemaster::destroyScreenImages()
+{
+    for (Image* image : {&gNormal_, &gAlbedo_, &gDepth_, &aoNoisy_, &giNoisy_, &positions_[0], &positions_[1]}) {
+        destroyImage(*image);
+    }
+    screenImagesReady_ = false;
+}
+
+void VulkanRemaster::resize(VkExtent2D extent)
+{
+    if (!ready_ || (extent.width == extent_.width && extent.height == extent_.height && screenImagesReady_)) {
+        extent_ = extent;
+        return;
+    }
+    extent_ = extent;
+    if (modes_.screenPasses()) {
+        std::string error;
+        if (!createScreenImages(error)) {
+            logError(concat("remaster: screen images failed: ", error));
+        } else {
+            logInfo(concat("remaster: screen targets ", extent_.width, "x", extent_.height));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scene
+// ---------------------------------------------------------------------------------------------
+
+void VulkanRemaster::destroyBlas(Blas& blas)
+{
+    if (blas.handle != VK_NULL_HANDLE) {
+        vkDestroyAccelerationStructureKHR(device_, blas.handle, nullptr);
+    }
+    if (blas.buffer != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device_, blas.buffer, nullptr);
+    }
+    if (blas.memory != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, blas.memory, nullptr);
+    }
+    blas = Blas{};
+}
+
+void VulkanRemaster::retire(Blas& blas)
+{
+    if (blas.handle != VK_NULL_HANDLE || blas.buffer != VK_NULL_HANDLE) {
+        graveyard_.emplace_back(frameNumber_, blas);
+    }
+    blas = Blas{};
+}
+
+void VulkanRemaster::collectGarbage(bool all)
+{
+    std::size_t kept = 0;
+    for (auto& [frame, blas] : graveyard_) {
+        if (all || frameNumber_ >= frame + slots_ + 1u) {
+            destroyBlas(blas);
+        } else {
+            graveyard_[kept++] = {frame, blas};
+        }
+    }
+    graveyard_.resize(kept);
+}
+
+void VulkanRemaster::sceneChanged()
+{
+    if (!ready_) {
+        return;
+    }
+    for (auto& [key, entry] : blas_) {
+        for (Blas& copy : entry.copies) {
+            destroyBlas(copy);
+        }
+    }
+    blas_.clear();
+    collectGarbage(true);
+    resetHistory_ = true;
+    cacheCleared_ = false;
+    hasPrevViewProj_ = false;
+}
+
+void VulkanRemaster::setTextures(const std::vector<VkImageView>& views, const std::vector<VkSampler>& samplers)
+{
+    textureViews_ = views;
+    textureSamplers_ = samplers;
+    for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+        slotData_[slot].texturesWritten = false;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Frame
+// ---------------------------------------------------------------------------------------------
+
+void VulkanRemaster::stamp(VkCommandBuffer commandBuffer, std::uint32_t marker)
+{
+    if (queryPool_ == VK_NULL_HANDLE) {
+        return;
+    }
+    vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool_, slot_ * kStampCount + marker);
+    stampMask_[slot_] |= 1u << marker;
+}
+
+void VulkanRemaster::readTimestamps(std::uint32_t slot)
+{
+    if (queryPool_ == VK_NULL_HANDLE || stampMask_[slot] != (1u << kStampCount) - 1u) {
+        return;
+    }
+    std::uint64_t values[kStampCount]{};
+    if (vkGetQueryPoolResults(device_, queryPool_, slot * kStampCount, kStampCount, sizeof(values), values,
+                              sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT)
+        != VK_SUCCESS) {
+        return;
+    }
+    const double toMs = static_cast<double>(timestampPeriod_) / 1.0e6;
+    for (std::uint32_t i = 1; i < kStampCount; ++i) {
+        timeSums_[i] += static_cast<double>(values[i] - values[i - 1]) * toMs;
+    }
+    timeSums_[0] += static_cast<double>(values[kStampEnd] - values[kStampBegin]) * toMs;
+    if (++timeFrames_ >= 60u) {
+        const double n = static_cast<double>(timeFrames_);
+        const auto ms = [&](std::uint32_t i) {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%.3f", timeSums_[i] / n);
+            return std::string(text);
+        };
+        logInfo(concat("remaster gpu ms (avg of ", timeFrames_, " frames, ", extent_.width, "x", extent_.height,
+                       "): as ", ms(kStampAs), " shadowmap ", ms(kStampShadowMap), " gbuffer ", ms(kStampGBuffer),
+                       " rays ", ms(kStampRays), " denoise ", ms(kStampDenoise), " scene ", ms(kStampScene),
+                       " post+ui ", ms(kStampEnd), " frame ", ms(0), " | instances ", lastInstanceCount_, " blas ",
+                       blas_.size(), " (", blasBytes_ / (1024u * 1024u), " MiB) builds ", blasBuilds_, " refits ",
+                       blasUpdates_));
+        timeSums_ = {};
+        timeFrames_ = 0;
+        blasBuilds_ = 0;
+        blasUpdates_ = 0;
+    }
+}
+
+void VulkanRemaster::beginFrame(VkCommandBuffer commandBuffer, std::uint32_t slot)
+{
+    if (!ready_) {
+        return;
+    }
+    slot_ = slot % slots_;
+    ++frameNumber_;
+    readTimestamps(slot_);
+    collectGarbage(false);
+    if (queryPool_ != VK_NULL_HANDLE) {
+        vkCmdResetQueryPool(commandBuffer, queryPool_, slot_ * kStampCount, kStampCount);
+        stampMask_[slot_] = 0;
+    }
+    stamp(commandBuffer, kStampBegin);
+    prepared_ = false;
+    if (modes_.active()) {
+        // The last frame's remaster passes (G-buffer, history, cache, shadow map) finish before this
+        // frame's start: they share one set of images.
+        VkMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1,
+                             &barrier, 0, nullptr, 0, nullptr);
+    }
+}
+
+bool VulkanRemaster::ensureBuffer(VkDeviceSize needed, VkBufferUsageFlags usage, VkBuffer& buffer,
+                                  VkDeviceMemory& memory, void** mapped, VkDeviceSize& capacity, bool deviceLocal)
+{
+    if (buffer != VK_NULL_HANDLE && capacity >= needed) {
+        return true;
+    }
+    // Only this slot's earlier frames used the buffer, and its fence has been waited on.
+    if (buffer != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device_, buffer, nullptr);
+        vkFreeMemory(device_, memory, nullptr);
+        buffer = VK_NULL_HANDLE;
+        memory = VK_NULL_HANDLE;
+    }
+    VkDeviceSize size = 64u * 1024u;
+    while (size < needed) {
+        size *= 2u;
+    }
+    std::string error;
+    const VkMemoryPropertyFlags properties = deviceLocal
+        ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+        : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    if (!createBuffer(size, usage, properties, buffer, memory, error)) {
+        logError(concat("remaster: ", error));
+        capacity = 0;
+        return false;
+    }
+    capacity = size;
+    if (mapped != nullptr) {
+        vkMapMemory(device_, memory, 0, VK_WHOLE_SIZE, 0, mapped);
+    }
+    return true;
+}
+
+void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
+                                                 const std::vector<RemasterInstance>& instances)
+{
+    SlotResources& data = slotData_[slot_];
+    const std::uint32_t textureCount = static_cast<std::uint32_t>(textureViews_.size());
+    const std::uint32_t white = textureCount > 0 ? textureCount - 1u : 0u;
+
+    struct Build {
+        BlasEntry* entry;
+        Blas* blas;
+        bool update;
+        std::uint64_t revision;
+        VkDeviceSize scratchOffset;
+        std::size_t geometryFirst;
+    };
+    std::vector<Build> builds;
+    std::vector<VkAccelerationStructureGeometryKHR> geometries;
+    std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+    struct Placed {
+        const RemasterInstance* instance;
+        BlasEntry* entry;
+        Blas* blas;
+    };
+    std::vector<Placed> placed;
+    placed.reserve(instances.size());
+    VkDeviceSize scratchTotal = 0;
+    blasBytes_ = 0;
+
+    const auto describeGeometry = [&](const BlasEntry& entry, std::vector<VkAccelerationStructureGeometryKHR>& out,
+                                      std::vector<std::uint32_t>& counts) {
+        const VkDeviceAddress vertices = bufferAddress(entry.vertexBuffer);
+        const VkDeviceAddress indices = bufferAddress(entry.indexBuffer);
+        for (const Part& part : entry.parts) {
+            VkAccelerationStructureGeometryKHR geometry{};
+            geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+            geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+            geometry.flags = (part.flags & kGeomAlphaTest) != 0 ? VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR
+                                                                : VK_GEOMETRY_OPAQUE_BIT_KHR;
+            auto& triangles = geometry.geometry.triangles;
+            triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+            triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+            triangles.vertexData.deviceAddress = vertices;
+            triangles.vertexStride = sizeof(kotor::SceneVertex);
+            triangles.maxVertex = entry.vertexCount > 0 ? entry.vertexCount - 1u : 0u;
+            triangles.indexType = VK_INDEX_TYPE_UINT32;
+            triangles.indexData.deviceAddress = indices;
+            out.push_back(geometry);
+            counts.push_back(part.indexCount / 3u);
+        }
+    };
+
+    for (const RemasterInstance& instance : instances) {
+        if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE
+            || instance.indexBuffer == VK_NULL_HANDLE || instance.vertexCount == 0) {
+            continue;
+        }
+        // Which batches the rays see (docs/remaster/raytracing.md "What goes into a BLAS").
+        std::vector<Part> parts;
+        std::uint64_t signature = mixHash(instance.vertexCount, instance.dynamic ? 1u : 0u);
+        for (const kotor::TextureBatch& batch : *instance.batches) {
+            // drawBatch draws nothing without a real texture (texture >= the trailing white): neither do rays.
+            if (batch.indexCount < 3u || batch.texture >= white || batch.blend == kotor::BlendMode::Additive
+                || batch.maxDistance > 0.0f
+                || batch.shell != 0u || batch.unlit || !batch.depthTest
+                || (batch.blend == kotor::BlendMode::Alpha && batch.envOnlyAlpha >= 0.0f)) {
+                continue;
+            }
+            Part part;
+            part.firstIndex = batch.firstIndex;
+            part.indexCount = batch.indexCount - batch.indexCount % 3u;
+            part.texture = batch.texture;
+            part.lightmap = batch.lightmap < white ? batch.lightmap : UINT32_MAX; // the last texture is white
+            const bool alphaTest = batch.alphaRef >= 0.0f || batch.blend == kotor::BlendMode::Alpha;
+            part.flags = (alphaTest ? kGeomAlphaTest : 0u) | (part.lightmap != UINT32_MAX ? kGeomLightmap : 0u)
+                | (instance.dynamic ? kGeomDynamic : 0u) | (kotor::batchShadeMode(batch) > 0.5f ? kGeomUnlit : 0u);
+            part.alphaRef = batch.alphaRef >= 0.0f ? batch.alphaRef : 0.5f;
+            if (part.texture >= textureCapacity_) {
+                // Past what the bindless array holds (logged in updateSlotSets): no alpha test, texture 0.
+                part.texture = 0;
+                part.flags &= ~kGeomAlphaTest;
+            }
+            if (part.lightmap != UINT32_MAX && part.lightmap >= textureCapacity_) {
+                part.lightmap = UINT32_MAX;
+                part.flags &= ~kGeomLightmap;
+            }
+            parts.push_back(part);
+            signature = mixHash(signature, (static_cast<std::uint64_t>(part.firstIndex) << 32) | part.indexCount);
+            signature = mixHash(signature, alphaTest ? 1u : 0u);
+        }
+        if (parts.empty()) {
+            continue;
+        }
+        BlasEntry& entry = blas_[instance.key];
+        if (entry.vertexBuffer != instance.vertexBuffer || entry.indexBuffer != instance.indexBuffer
+            || entry.vertexCount != instance.vertexCount || entry.signature != signature
+            || entry.dynamic != instance.dynamic) {
+            for (Blas& copy : entry.copies) {
+                retire(copy);
+            }
+            entry.vertexBuffer = instance.vertexBuffer;
+            entry.indexBuffer = instance.indexBuffer;
+            entry.vertexCount = instance.vertexCount;
+            entry.signature = signature;
+            entry.dynamic = instance.dynamic;
+            entry.parts = parts;
+            std::vector<VkAccelerationStructureGeometryKHR> geometry;
+            std::vector<std::uint32_t> counts;
+            describeGeometry(entry, geometry, counts);
+            VkAccelerationStructureBuildGeometryInfoKHR info{};
+            info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+            info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+            info.flags = entry.dynamic ? (VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+                                          | VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+                                       : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+            info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+            info.geometryCount = static_cast<std::uint32_t>(geometry.size());
+            info.pGeometries = geometry.data();
+            VkAccelerationStructureBuildSizesInfoKHR sizes{};
+            sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+            vkGetAccelerationStructureBuildSizesKHR(device_, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info,
+                                                    counts.data(), &sizes);
+            entry.storage = sizes.accelerationStructureSize;
+            entry.buildScratch = sizes.buildScratchSize;
+            entry.updateScratch = sizes.updateScratchSize;
+        } else {
+            entry.parts = parts; // textures may change without the geometry changing
+        }
+        entry.lastUsed = frameNumber_;
+        Blas& blas = entry.copies[entry.dynamic ? slot_ : 0u];
+        bool build = !blas.built;
+        bool update = false;
+        if (!build && entry.dynamic && blas.revision != instance.revision) {
+            update = blas.updates < 64u;
+            build = !update; // a refit slowly loses quality: rebuild now and then
+        }
+        if (build && blas.handle == VK_NULL_HANDLE) {
+            std::string error;
+            if (!createBuffer(entry.storage,
+                              VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR
+                                  | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, blas.buffer, blas.memory, error)) {
+                logError(concat("remaster BLAS: ", error));
+                continue;
+            }
+            VkAccelerationStructureCreateInfoKHR create{};
+            create.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+            create.buffer = blas.buffer;
+            create.size = entry.storage;
+            create.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+            if (vkCreateAccelerationStructureKHR(device_, &create, nullptr, &blas.handle) != VK_SUCCESS) {
+                destroyBlas(blas);
+                continue;
+            }
+            VkAccelerationStructureDeviceAddressInfoKHR address{};
+            address.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+            address.accelerationStructure = blas.handle;
+            blas.address = vkGetAccelerationStructureDeviceAddressKHR(device_, &address);
+        }
+        if (build || update) {
+            const VkDeviceSize scratch = update ? entry.updateScratch : entry.buildScratch;
+            builds.push_back({&entry, &blas, update, instance.revision, scratchTotal, geometries.size()});
+            std::vector<std::uint32_t> counts;
+            describeGeometry(entry, geometries, counts);
+            for (std::size_t i = 0; i < entry.parts.size(); ++i) {
+                VkAccelerationStructureBuildRangeInfoKHR range{};
+                range.primitiveCount = counts[i];
+                range.primitiveOffset = entry.parts[i].firstIndex * 4u;
+                ranges.push_back(range);
+            }
+            scratchTotal += (scratch + scratchAlignment_ - 1u) / scratchAlignment_ * scratchAlignment_;
+        }
+        if (blas.handle != VK_NULL_HANDLE) {
+            placed.push_back({&instance, &entry, &blas});
+        }
+    }
+    for (const auto& [key, entry] : blas_) {
+        blasBytes_ += entry.storage * (entry.dynamic ? slots_ : 1u);
+    }
+    // Meshes gone for a while (despawned creatures, unequipped items) let their BLAS go.
+    for (auto it = blas_.begin(); it != blas_.end();) {
+        if (it->second.lastUsed + 120u < frameNumber_) {
+            for (Blas& copy : it->second.copies) {
+                retire(copy);
+            }
+            it = blas_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // TLAS sizes.
+    const std::uint32_t instanceCount = static_cast<std::uint32_t>(placed.size());
+    lastInstanceCount_ = instanceCount;
+    if (data.tlasCapacity < std::max(instanceCount, 1u)) {
+        retire(data.tlas);
+        data.tlasCapacity = std::max(64u, instanceCount * 2u);
+    }
+    VkAccelerationStructureGeometryKHR tlasGeometry{};
+    tlasGeometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    tlasGeometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    tlasGeometry.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+    VkAccelerationStructureBuildGeometryInfoKHR tlasInfo{};
+    tlasInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    tlasInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    tlasInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    tlasInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    tlasInfo.geometryCount = 1;
+    tlasInfo.pGeometries = &tlasGeometry;
+    VkAccelerationStructureBuildSizesInfoKHR tlasSizes{};
+    tlasSizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    vkGetAccelerationStructureBuildSizesKHR(device_, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &tlasInfo,
+                                            &data.tlasCapacity, &tlasSizes);
+    if (data.tlas.handle == VK_NULL_HANDLE) {
+        std::string error;
+        if (!createBuffer(tlasSizes.accelerationStructureSize,
+                          VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, data.tlas.buffer, data.tlas.memory, error)) {
+            logError(concat("remaster TLAS: ", error));
+            return;
+        }
+        VkAccelerationStructureCreateInfoKHR create{};
+        create.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+        create.buffer = data.tlas.buffer;
+        create.size = tlasSizes.accelerationStructureSize;
+        create.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+        if (vkCreateAccelerationStructureKHR(device_, &create, nullptr, &data.tlas.handle) != VK_SUCCESS) {
+            destroyBlas(data.tlas);
+            return;
+        }
+    }
+    const VkDeviceSize tlasScratchOffset = scratchTotal;
+    scratchTotal += (tlasSizes.buildScratchSize + scratchAlignment_ - 1u) / scratchAlignment_ * scratchAlignment_;
+    scratchTotal += scratchAlignment_; // room to align the base address
+    VkDeviceSize scratchCapacity = data.scratchCapacity;
+    if (!ensureBuffer(scratchTotal, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                      data.scratchBuffer, data.scratchMemory, nullptr, scratchCapacity, true)) {
+        return;
+    }
+    if (scratchCapacity != data.scratchCapacity || data.scratchAddress == 0) {
+        data.scratchCapacity = scratchCapacity;
+        data.scratchAddress = bufferAddress(data.scratchBuffer);
+    }
+    const VkDeviceAddress scratchBase = (data.scratchAddress + scratchAlignment_ - 1u) / scratchAlignment_ * scratchAlignment_;
+
+    // Instances and geometry records.
+    std::size_t recordCount = 0;
+    for (const Placed& p : placed) {
+        recordCount += p.entry->parts.size();
+    }
+    VkDeviceSize instanceBytes = static_cast<VkDeviceSize>(std::max(instanceCount, 1u))
+        * sizeof(VkAccelerationStructureInstanceKHR);
+    VkDeviceSize instanceCapacity = static_cast<VkDeviceSize>(data.instanceCapacity) * sizeof(VkAccelerationStructureInstanceKHR);
+    if (!ensureBuffer(instanceBytes,
+                      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                          | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                      data.instanceBuffer, data.instanceMemory, &data.instanceMapped, instanceCapacity, false)) {
+        return;
+    }
+    data.instanceCapacity = static_cast<std::uint32_t>(instanceCapacity / sizeof(VkAccelerationStructureInstanceKHR));
+    if (!ensureBuffer(std::max<VkDeviceSize>(recordCount, 1u) * sizeof(GeomRecord), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                      data.recordBuffer, data.recordMemory, &data.recordMapped, data.recordCapacity, false)) {
+        return;
+    }
+    auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(data.instanceMapped);
+    auto* records = static_cast<GeomRecord*>(data.recordMapped);
+    std::uint32_t recordBase = 0;
+    for (std::uint32_t i = 0; i < instanceCount; ++i) {
+        const Placed& p = placed[i];
+        VkAccelerationStructureInstanceKHR instance{};
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                instance.transform.matrix[row][column] = p.instance->model[static_cast<std::size_t>(column * 4 + row)];
+            }
+        }
+        instance.instanceCustomIndex = recordBase & 0xFFFFFFu;
+        instance.mask = p.instance->dynamic ? kMaskDynamic : kMaskStatic;
+        instance.instanceShaderBindingTableRecordOffset = 0;
+        instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        instance.accelerationStructureReference = p.blas->address;
+        out[i] = instance;
+        const VkDeviceAddress vertices = bufferAddress(p.entry->vertexBuffer);
+        const VkDeviceAddress indices = bufferAddress(p.entry->indexBuffer);
+        for (const Part& part : p.entry->parts) {
+            GeomRecord record;
+            record.vertices = vertices;
+            record.indices = indices;
+            record.firstIndex = part.firstIndex;
+            record.texture = part.texture;
+            record.lightmap = part.lightmap;
+            record.flags = part.flags;
+            record.alphaRef = part.alphaRef;
+            records[recordBase++] = record;
+        }
+    }
+
+    // BLAS builds and refits, then the TLAS.
+    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos(builds.size());
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangePointers(builds.size());
+    for (std::size_t i = 0; i < builds.size(); ++i) {
+        const Build& b = builds[i];
+        VkAccelerationStructureBuildGeometryInfoKHR& info = infos[i];
+        info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+        info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        info.flags = b.entry->dynamic ? (VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+                                         | VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+                                      : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        info.mode = b.update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        info.srcAccelerationStructure = b.update ? b.blas->handle : VK_NULL_HANDLE;
+        info.dstAccelerationStructure = b.blas->handle;
+        info.geometryCount = static_cast<std::uint32_t>(b.entry->parts.size());
+        info.pGeometries = geometries.data() + b.geometryFirst;
+        info.scratchData.deviceAddress = scratchBase + b.scratchOffset;
+        rangePointers[i] = ranges.data() + b.geometryFirst;
+        b.blas->built = true;
+        b.blas->revision = b.revision;
+        b.blas->updates = b.update ? b.blas->updates + 1u : 0u;
+        if (b.update) {
+            ++blasUpdates_;
+        } else {
+            ++blasBuilds_;
+        }
+    }
+    if (!infos.empty()) {
+        vkCmdBuildAccelerationStructuresKHR(commandBuffer, static_cast<std::uint32_t>(infos.size()), infos.data(),
+                                            rangePointers.data());
+        VkMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                             VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &barrier, 0, nullptr, 0,
+                             nullptr);
+    }
+    tlasGeometry.geometry.instances.data.deviceAddress = bufferAddress(data.instanceBuffer);
+    tlasInfo.dstAccelerationStructure = data.tlas.handle;
+    tlasInfo.scratchData.deviceAddress = scratchBase + tlasScratchOffset;
+    VkAccelerationStructureBuildRangeInfoKHR tlasRange{};
+    tlasRange.primitiveCount = instanceCount;
+    const VkAccelerationStructureBuildRangeInfoKHR* tlasRangePointer = &tlasRange;
+    vkCmdBuildAccelerationStructuresKHR(commandBuffer, 1, &tlasInfo, &tlasRangePointer);
+    VkMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier,
+                         0, nullptr, 0, nullptr);
+    data.hasFrame = true;
+}
+
+void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent)
+{
+    SlotResources& data = slotData_[slot_];
+    FrameBlock block{};
+    const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / static_cast<float>(extent.height) : 1.0f;
+    Mat4 projection = perspective(camera.fovYDegrees, aspect, camera.nearClip, camera.farClip);
+    projection.m[5] = -projection.m[5]; // as VulkanScene::recordMeshes
+    const Mat4 viewProj = multiply(projection, lookAt(camera.eye, camera.forward, camera.up));
+    const Mat4 invViewProj = inverse(viewProj);
+    std::memcpy(block.viewProj, viewProj.m, sizeof(block.viewProj));
+    std::memcpy(block.invViewProj, invViewProj.m, sizeof(block.invViewProj));
+    std::memcpy(block.prevViewProj, hasPrevViewProj_ ? prevViewProj_.data() : viewProj.m, sizeof(block.prevViewProj));
+    std::memcpy(prevViewProj_.data(), viewProj.m, sizeof(block.viewProj));
+    hasPrevViewProj_ = true;
+    const float pixelAngle = 2.0f * std::tan(camera.fovYDegrees * 3.14159265f / 360.0f)
+        / static_cast<float>(std::max(extent.height, 1u));
+    block.eye[0] = camera.eye.x;
+    block.eye[1] = camera.eye.y;
+    block.eye[2] = camera.eye.z;
+    block.eye[3] = pixelAngle;
+    block.ambient[0] = scene.ambient.x;
+    block.ambient[1] = scene.ambient.y;
+    block.ambient[2] = scene.ambient.z;
+    block.fogColour[0] = scene.fogColor.x;
+    block.fogColour[1] = scene.fogColor.y;
+    block.fogColour[2] = scene.fogColor.z;
+    block.fogColour[3] = scene.fogOn ? 1.0f : 0.0f;
+    block.fogRange[0] = scene.fogNear;
+    block.fogRange[1] = scene.fogFar;
+    block.fogRange[2] = std::clamp(scene.fogOn ? scene.fogFar : 250.0f, 20.0f, 400.0f);
+    block.tuning[0] = std::clamp(settings_.shadowStrength, 0.0f, 1.0f);
+    block.tuning[1] = settings_.aoRadius;
+    block.tuning[2] = settings_.giStrength;
+    block.tuning[3] = static_cast<float>(std::clamp(settings_.aoRays, 1, 16));
+    block.frame[0] = (modes_.rtShadows ? kFeatureShadows : 0u) | (modes_.rtReflections ? kFeatureReflections : 0u)
+        | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u);
+    block.frame[1] = static_cast<std::uint32_t>(frameNumber_);
+    block.frame[2] = extent.width;
+    block.frame[3] = extent.height;
+    std::memcpy(block.shadowLight, shadowLight_.data(), sizeof(block.shadowLight));
+    block.shadowParams[0] = shadowIntensity_;
+    const kotor::Vec3 sky = scene.fogOn ? scene.fogColor : scene.ambient + scene.diffuse * 0.25f;
+    block.sky[0] = sky.x;
+    block.sky[1] = sky.y;
+    block.sky[2] = sky.z;
+
+    // The area lights nearest the eye (object binder colour and attenuation, Material.cpp sampleLights).
+    std::vector<std::pair<float, std::size_t>> order;
+    order.reserve(scene.lights.size());
+    for (std::size_t i = 0; i < scene.lights.size(); ++i) {
+        const kotor::Scene::WorldLight& light = scene.lights[i];
+        if (light.ambientOnly || light.radius <= 0.0f || light.multiplier <= 0.0f
+            || (light.colour.x <= 0.0f && light.colour.y <= 0.0f && light.colour.z <= 0.0f)) {
+            continue;
+        }
+        order.emplace_back(kotor::length(light.position - camera.eye) - light.radius, i);
+    }
+    std::sort(order.begin(), order.end());
+    const std::size_t count = std::min<std::size_t>(order.size(), kMaxRtLights);
+    for (std::size_t n = 0; n < count; ++n) {
+        const kotor::Scene::WorldLight& light = scene.lights[order[n].second];
+        const float radius = std::max(light.radius, 0.1f);
+        block.lightPos[n][0] = light.position.x;
+        block.lightPos[n][1] = light.position.y;
+        block.lightPos[n][2] = light.position.z;
+        block.lightPos[n][3] = 9.0f / (2.0f * radius * radius);
+        // colour x multiplier, as the object binder's lights (Material.cpp, 004a4a3d)
+        block.lightColour[n][0] = light.colour.x * light.multiplier;
+        block.lightColour[n][1] = light.colour.y * light.multiplier;
+        block.lightColour[n][2] = light.colour.z * light.multiplier;
+        block.lightColour[n][3] = light.shadow ? 1.0f : 0.0f;
+    }
+    block.ambient[3] = static_cast<float>(count);
+    std::memcpy(data.frameMapped, &block, sizeof(block));
+}
+
+void VulkanRemaster::renderShadowMap(VkCommandBuffer commandBuffer, const kotor::Scene& scene,
+                                     const std::vector<RemasterInstance>& instances, kotor::Vec3 focus)
+{
+    shadowLight_ = {0.0f, 0.0f, 0.0f, 0.0f};
+    shadowIntensity_ = 0.0f;
+    if (!shadowCubeInitialized_) {
+        VkImageMemoryBarrier barrier = toGeneral(shadowCube_.image, VK_IMAGE_ASPECT_COLOR_BIT, 6);
+        VkImageMemoryBarrier depth = toGeneral(shadowDepth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1);
+        const VkImageMemoryBarrier barriers[2] = {barrier, depth};
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0,
+                             nullptr, 0, nullptr, 2, barriers);
+        shadowCubeInitialized_ = true;
+    }
+    float intensity = 0.0f;
+    const std::size_t index = kotor::pickShadowLight(scene, focus, intensity);
+    if (index >= scene.lights.size() || intensity <= 0.0f) {
+        return;
+    }
+    const kotor::Scene::WorldLight& light = scene.lights[index];
+    // 00451a50: the light casts only while the focus is 1.75 below it (see buildShadowFrame).
+    if (!(focus.z + 1.75f < light.position.z)) {
+        return;
+    }
+    const kotor::Vec3 at{light.position.x, light.position.y, light.position.z + light.verticalDisplacement};
+    const float reach = light.shadowRadius > 0.0f ? light.shadowRadius : light.radius;
+    const float far = std::clamp(reach * 2.0f, 8.0f, 120.0f);
+    shadowLight_ = {at.x, at.y, at.z, far};
+    shadowIntensity_ = intensity;
+
+    struct Push {
+        float faceViewProj[16];
+        float modelRows[12];
+        float light[4];
+    } push{};
+    push.light[0] = at.x;
+    push.light[1] = at.y;
+    push.light[2] = at.z;
+    push.light[3] = far;
+    // GL cube face order and up vectors; the projection is not flipped, so row 0 of each face is the
+    // GL face's t = 0 edge, as a samplerCube reads it.
+    const kotor::Vec3 directions[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const kotor::Vec3 ups[6] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+    const Mat4 projection = perspective(90.0f, 1.0f, 0.05f, far);
+    for (std::uint32_t face = 0; face < 6; ++face) {
+        const Mat4 viewProj = multiply(projection, lookAt(at, directions[face], ups[face]));
+        std::memcpy(push.faceViewProj, viewProj.m, sizeof(push.faceViewProj));
+        VkRenderingAttachmentInfo colour{};
+        colour.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        colour.imageView = shadowFaces_[face];
+        colour.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        colour.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        colour.clearValue.color = {{1.0f, 0.0f, 0.0f, 0.0f}};
+        VkRenderingAttachmentInfo depth{};
+        depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        depth.imageView = shadowDepth_.view;
+        depth.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depth.clearValue.depthStencil = {1.0f, 0};
+        VkRenderingInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering.renderArea.extent = {kShadowMapSize, kShadowMapSize};
+        rendering.layerCount = 1;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &colour;
+        rendering.pDepthAttachment = &depth;
+        vkCmdBeginRendering(commandBuffer, &rendering);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowMapPipeline_);
+        for (const RemasterInstance& instance : instances) {
+            if (!instance.dynamic || instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE) {
+                continue;
+            }
+            for (int row = 0; row < 3; ++row) {
+                for (int column = 0; column < 4; ++column) {
+                    push.modelRows[row * 4 + column] = instance.model[static_cast<std::size_t>(column * 4 + row)];
+                }
+            }
+            vkCmdPushConstants(commandBuffer, shadowMapLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(push), &push);
+            const VkDeviceSize offset = 0;
+            vkCmdBindVertexBuffers(commandBuffer, 0, 1, &instance.vertexBuffer, &offset);
+            vkCmdBindIndexBuffer(commandBuffer, instance.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+            for (const kotor::TextureBatch& batch : *instance.batches) {
+                if (batch.indexCount < 3u || batch.texture + 1u >= textureViews_.size()
+                    || batch.blend == kotor::BlendMode::Additive || batch.shell != 0u
+                    || batch.unlit || !batch.depthTest) {
+                    continue;
+                }
+                vkCmdDrawIndexed(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0, 0);
+            }
+        }
+        vkCmdEndRendering(commandBuffer);
+    }
+    VkMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         0, 1, &barrier, 0, nullptr, 0, nullptr);
+}
+
+void VulkanRemaster::updateSlotSets()
+{
+    SlotResources& data = slotData_[slot_];
+    if (!modes_.rayTracing() || data.rtSet == VK_NULL_HANDLE || data.tlas.handle == VK_NULL_HANDLE) {
+        return;
+    }
+    VkWriteDescriptorSetAccelerationStructureKHR tlas{};
+    tlas.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+    tlas.accelerationStructureCount = 1;
+    tlas.pAccelerationStructures = &data.tlas.handle;
+    VkDescriptorBufferInfo frame{data.frameBuffer, 0, sizeof(FrameBlock)};
+    VkDescriptorBufferInfo records{data.recordBuffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet writes[3]{};
+    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].pNext = &tlas;
+    writes[0].dstSet = data.rtSet;
+    writes[0].dstBinding = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[1].dstSet = data.rtSet;
+    writes[1].dstBinding = 1;
+    writes[1].descriptorCount = 1;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[1].pBufferInfo = &frame;
+    writes[2] = writes[1];
+    writes[2].dstBinding = 2;
+    writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[2].pBufferInfo = &records;
+    vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
+    if (!data.texturesWritten && !textureViews_.empty()) {
+        const std::size_t count = std::min<std::size_t>(textureViews_.size(), textureCapacity_);
+        std::vector<VkDescriptorImageInfo> images(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            images[i].imageView = textureViews_[i];
+            images[i].sampler = textureSamplers_[i];
+            images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = data.rtSet;
+        write.dstBinding = 3;
+        write.descriptorCount = static_cast<std::uint32_t>(count);
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = images.data();
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        data.texturesWritten = true;
+        if (textureViews_.size() > textureCapacity_) {
+            logWarn(concat("remaster: ", textureViews_.size(), " scene textures, ray hits read the first ",
+                           textureCapacity_));
+        }
+    }
+}
+
+void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& scene, const SceneCamera& camera,
+                             VkExtent2D extent, const std::vector<RemasterInstance>& instances, kotor::Vec3 shadowFocus)
+{
+    if (!ready_) {
+        return;
+    }
+    if (modes_.rayTracing()) {
+        // A texture index past what the set holds would read an unwritten descriptor.
+        buildAccelerationStructures(commandBuffer, instances);
+        updateSlotSets();
+    }
+    stamp(commandBuffer, kStampAs);
+    if (modes_.shadowMaps) {
+        renderShadowMap(commandBuffer, scene, instances, shadowFocus);
+    }
+    stamp(commandBuffer, kStampShadowMap);
+    writeFrameBlock(scene, camera, extent);
+    prepared_ = slotData_[slot_].hasFrame || !modes_.rayTracing();
+    if (!modes_.screenPasses()) {
+        stamp(commandBuffer, kStampGBuffer);
+        stamp(commandBuffer, kStampRays);
+        stamp(commandBuffer, kStampDenoise);
+    }
+}
+
+void VulkanRemaster::beginGBuffer(VkCommandBuffer commandBuffer)
+{
+    VkRenderingAttachmentInfo colours[2]{};
+    for (int i = 0; i < 2; ++i) {
+        colours[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        colours[i].imageView = i == 0 ? gNormal_.view : gAlbedo_.view;
+        colours[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        colours[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colours[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        colours[i].clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+    }
+    VkRenderingAttachmentInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depth.imageView = gDepth_.view;
+    depth.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    depth.clearValue.depthStencil = {1.0f, 0};
+    VkRenderingInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    rendering.renderArea.extent = extent_;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 2;
+    rendering.pColorAttachments = colours;
+    rendering.pDepthAttachment = &depth;
+    vkCmdBeginRendering(commandBuffer, &rendering);
+    VkViewport viewport{0.0f, 0.0f, static_cast<float>(extent_.width), static_cast<float>(extent_.height), 0.0f, 1.0f};
+    VkRect2D scissor{{0, 0}, extent_};
+    vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+    vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+}
+
+void VulkanRemaster::endGBuffer(VkCommandBuffer commandBuffer)
+{
+    vkCmdEndRendering(commandBuffer);
+    VkMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(commandBuffer,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &barrier,
+                         0, nullptr, 0, nullptr);
+}
+
+bool VulkanRemaster::screenReady() const
+{
+    return ready_ && prepared_ && modes_.screenPasses() && screenImagesReady_ && screenLayoutsReady_
+        && extent_.width > 0 && extent_.height > 0;
+}
+
+void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
+{
+    stamp(commandBuffer, kStampGBuffer);
+    SlotResources& data = slotData_[slot_];
+    const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    const std::uint32_t groupsX = (extent_.width + 7u) / 8u;
+    const std::uint32_t groupsY = (extent_.height + 7u) / 8u;
+    if (resetHistory_ && denoiser_) {
+        denoiser_->reset();
+    }
+    resetHistory_ = false;
+    const auto screenSet = [&](VkDescriptorSet set, VkImageView signal) {
+        writeImage(set, 0, sampled, gNormal_.view, pointSampler_);
+        writeImage(set, 1, sampled, gAlbedo_.view, pointSampler_);
+        writeImage(set, 2, sampled, gDepth_.view, pointSampler_);
+        writeImage(set, 3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, signal);
+        writeImage(set, 4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, positionView(false));
+    };
+    struct Push {
+        std::uint32_t writePosition;
+        std::uint32_t pad[3];
+    } push{};
+    if (modes_.rtAo) {
+        screenSet(data.aoSet, aoNoisy_.view);
+        push.writePosition = 1u;
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, aoPipeline_);
+        const VkDescriptorSet sets[2] = {data.rtSet, data.aoSet};
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, screenLayout_, 0, 2, sets, 0, nullptr);
+        vkCmdPushConstants(commandBuffer, screenLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+    }
+    if (modes_.rtGi) {
+        if (!cacheCleared_) {
+            cache_->clear(commandBuffer);
+            cacheCleared_ = true;
+        }
+        screenSet(data.giSet, giNoisy_.view);
+        push.writePosition = modes_.rtAo ? 0u : 1u;
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giPipeline_);
+        const VkDescriptorSet sets[3] = {data.rtSet, data.giSet, cache_->set()};
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giLayout_, 0, 3, sets, 0, nullptr);
+        vkCmdPushConstants(commandBuffer, giLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+        computeBarrier(commandBuffer);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, cacheResolvePipeline_);
+        vkCmdDispatch(commandBuffer, (cache_->entries() + 63u) / 64u, 1, 1);
+    }
+    computeBarrier(commandBuffer);
+    stamp(commandBuffer, kStampRays);
+    aoResult_ = modes_.rtAo ? denoiser_->denoise(*this, commandBuffer, slot_, RemasterSignal::Ao, aoNoisy_.view)
+                            : aoNoisy_.view;
+    giResult_ = modes_.rtGi ? denoiser_->denoise(*this, commandBuffer, slot_, RemasterSignal::Gi, giNoisy_.view)
+                            : giNoisy_.view;
+    stamp(commandBuffer, kStampDenoise);
+    writeImage(data.compositeSet, 0, sampled, aoResult_, pointSampler_);
+    writeImage(data.compositeSet, 1, sampled, giResult_, pointSampler_);
+    writeImage(data.compositeSet, 2, sampled, gNormal_.view, pointSampler_);
+    writeImage(data.compositeSet, 3, sampled, gAlbedo_.view, pointSampler_);
+    traced_ = true;
+}
+
+void VulkanRemaster::composite(VkCommandBuffer commandBuffer, VkExtent2D extent)
+{
+    if (!traced_ || compositePipeline_ == VK_NULL_HANDLE || extent.width != extent_.width
+        || extent.height != extent_.height) {
+        return;
+    }
+    struct Push {
+        float aoOn;
+        float giOn;
+        float giStrength;
+        float aoStrength;
+    } push{modes_.rtAo ? 1.0f : 0.0f, modes_.rtGi ? 1.0f : 0.0f, settings_.giStrength, 1.0f};
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, compositePipeline_);
+    const VkDescriptorSet set = slotData_[slot_].compositeSet;
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, compositeLayout_, 0, 1, &set, 0, nullptr);
+    vkCmdPushConstants(commandBuffer, compositeLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+    vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+}
+
+void VulkanRemaster::endScene(VkCommandBuffer commandBuffer)
+{
+    if (!ready_) {
+        return;
+    }
+    if (stampMask_[slot_] != (1u << kStampScene) - 1u) {
+        // No scene was prepared this frame (menus): fill the markers so the frame still times.
+        for (std::uint32_t marker = kStampAs; marker < kStampScene; ++marker) {
+            if ((stampMask_[slot_] & (1u << marker)) == 0) {
+                stamp(commandBuffer, marker);
+            }
+        }
+    }
+    stamp(commandBuffer, kStampScene);
+}
+
+void VulkanRemaster::endFrame(VkCommandBuffer commandBuffer)
+{
+    if (!ready_) {
+        return;
+    }
+    stamp(commandBuffer, kStampEnd);
+    traced_ = false;
+}
+
+VkPipeline VulkanRemaster::scenePipeline(kotor::BlendMode blend) const
+{
+    switch (blend) {
+    case kotor::BlendMode::Alpha:
+        return scenePipelines_[1];
+    case kotor::BlendMode::Additive:
+        return scenePipelines_[2];
+    default:
+        return scenePipelines_[0];
+    }
+}
+
+void VulkanRemaster::shutdown()
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    vkDeviceWaitIdle(device_);
+    for (auto& [key, entry] : blas_) {
+        for (Blas& copy : entry.copies) {
+            destroyBlas(copy);
+        }
+    }
+    blas_.clear();
+    collectGarbage(true);
+    for (SlotResources& data : slotData_) {
+        destroyBlas(data.tlas);
+        using Owned = std::pair<VkBuffer*, VkDeviceMemory*>;
+        const std::array<Owned, 4> owned = {Owned{&data.frameBuffer, &data.frameMemory},
+                                            Owned{&data.recordBuffer, &data.recordMemory},
+                                            Owned{&data.instanceBuffer, &data.instanceMemory},
+                                            Owned{&data.scratchBuffer, &data.scratchMemory}};
+        for (const auto& [buffer, memory] : owned) {
+            if (*buffer != VK_NULL_HANDLE) {
+                vkDestroyBuffer(device_, *buffer, nullptr);
+            }
+            if (*memory != VK_NULL_HANDLE) {
+                vkFreeMemory(device_, *memory, nullptr);
+            }
+        }
+        data = SlotResources{};
+    }
+    if (denoiser_) {
+        denoiser_->destroy(*this);
+        denoiser_.reset();
+    }
+    if (cache_) {
+        cache_->destroy(*this);
+        cache_.reset();
+    }
+    destroyScreenImages();
+    destroyImage(shadowCube_);
+    for (VkImageView& face : shadowFaces_) {
+        if (face != VK_NULL_HANDLE) {
+            vkDestroyImageView(device_, face, nullptr);
+            face = VK_NULL_HANDLE;
+        }
+    }
+    destroyImage(shadowDepth_);
+    for (VkPipeline* pipeline : {&scenePipelines_[0], &scenePipelines_[1], &scenePipelines_[2], &gbufferPipeline_,
+                                 &aoPipeline_, &giPipeline_, &cacheResolvePipeline_, &compositePipeline_,
+                                 &shadowMapPipeline_}) {
+        if (*pipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device_, *pipeline, nullptr);
+            *pipeline = VK_NULL_HANDLE;
+        }
+    }
+    for (VkPipelineLayout* layout : {&sceneLayout_, &screenLayout_, &giLayout_, &compositeLayout_, &shadowMapLayout_}) {
+        if (*layout != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(device_, *layout, nullptr);
+            *layout = VK_NULL_HANDLE;
+        }
+    }
+    for (VkDescriptorSetLayout* layout : {&rtSetLayout_, &smSetLayout_, &screenSetLayout_, &compositeSetLayout_}) {
+        if (*layout != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(device_, *layout, nullptr);
+            *layout = VK_NULL_HANDLE;
+        }
+    }
+    if (pool_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device_, pool_, nullptr);
+        pool_ = VK_NULL_HANDLE;
+    }
+    for (VkSampler* sampler : {&pointSampler_, &cubeSampler_}) {
+        if (*sampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device_, *sampler, nullptr);
+            *sampler = VK_NULL_HANDLE;
+        }
+    }
+    if (sceneVertex_ != VK_NULL_HANDLE) {
+        vkDestroyShaderModule(device_, sceneVertex_, nullptr);
+        sceneVertex_ = VK_NULL_HANDLE;
+    }
+    if (queryPool_ != VK_NULL_HANDLE) {
+        vkDestroyQueryPool(device_, queryPool_, nullptr);
+        queryPool_ = VK_NULL_HANDLE;
+    }
+    ready_ = false;
+    device_ = VK_NULL_HANDLE;
+}
+
+} // namespace ke

@@ -2190,6 +2190,10 @@ struct ShadowFrame {
     bool active() const { return !runs.empty(); }
 };
 ShadowFrame buildShadowFrame(const Scene& scene, const ShadowView& view);
+// The shadow slot's light for this frame, as buildShadowFrame picks it (00451a50 / 004a3f70), its fade
+// advanced once per light frame: an index into scene.lights, or SIZE_MAX. For the remaster shadows,
+// which replace the stencil volumes and still follow the same light.
+std::size_t pickShadowLight(const Scene& scene, Vec3 focus, float& intensity);
 // Light of a room mesh without a lightmap: the nearby lights but not the ARE's DynAmbientColor.
 SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended = false, const Vec3* focus = nullptr);
 // Re-picks the room parts' lights from the scene focus (scene +0xa8, Scene::SetSceneFocus 00458ba0), as retail

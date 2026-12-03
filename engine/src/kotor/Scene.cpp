@@ -868,6 +868,11 @@ std::size_t shadowLight(const Scene& scene, Vec3 focus, float& intensity)
 
 } // namespace
 
+std::size_t pickShadowLight(const Scene& scene, Vec3 focus, float& intensity)
+{
+    return shadowLight(scene, focus, intensity);
+}
+
 ShadowFrame buildShadowFrame(const Scene& scene, const ShadowView& view)
 {
     ShadowFrame frame;

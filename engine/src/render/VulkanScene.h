@@ -3,6 +3,7 @@
 #include "kotor/Formats.h"
 #include "render/Backend.h"
 #include "render/SceneView.h"
+#include "render/VulkanRemaster.h"
 
 #include <volk.h>
 
@@ -76,6 +77,17 @@ public:
     }
     bool ready() const { return pipeline_ != VK_NULL_HANDLE; }
 
+    // ---- Remaster (docs/remaster/raytracing.md) ----------------------------------------------------
+    // The backend's remaster renderer, or nullptr: the Classic path. Set before upload().
+    void setRemaster(VulkanRemaster* remaster) { remaster_ = remaster; }
+    // Outside any rendering, before draw(): acceleration structures, the shadow map, then the
+    // G-buffer prepass and the ray passes when AO or GI run. `frameSlot` as updateProceduralTextures.
+    void prepareRemaster(VkCommandBuffer commandBuffer, const SceneCamera& camera, VkExtent2D extent);
+    // What the remaster pipelines share with the Classic ones.
+    VkDescriptorSetLayout textureSetLayout() const { return descriptorSetLayout_; }
+    VkPipelineLayout scenePipelineLayout() const { return pipelineLayout_; }
+    static std::vector<char> sceneVertexSpv();
+
     // 3D GUI preview support. A preview instance is initialize()d for its pipelines
     // and descriptors but never resize()d: it draws into the swapchain's depth.
     // Preview scenes may have no static geometry.
@@ -103,6 +115,7 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
         VkDescriptorSet descriptor = VK_NULL_HANDLE;
+        VkSampler sampler = VK_NULL_HANDLE; // the wrap sampler addTexture chose (remaster hit shading)
     };
 
     struct GpuMesh {
@@ -117,6 +130,7 @@ private:
         bool fx = false; // an effect model: the distortion pass never takes it
         std::uint64_t uid = 0;
         std::size_t indexCount = 0;
+        std::uint64_t revision = 0; // bumped when refreshEntityMeshes rewrites the vertices (BLAS refits)
     };
 
     bool addTexture(const kotor::Texture& source, GpuTexture& texture, std::string& error);
@@ -230,6 +244,25 @@ private:
     VkDescriptorSet distortSet_ = VK_NULL_HANDLE;
     VkImageView distortView_ = VK_NULL_HANDLE;
     bool distorted(const GpuMesh& mesh) const;
+
+    // recordMeshes in parts. All is the Classic single pass. The remaster splits it when AO or GI
+    // composite between the solid and the blended surfaces (Opaque, then Blended), and records the
+    // solid batches once more into the G-buffer (GBuffer).
+    enum class Phase { All, Opaque, Blended, GBuffer };
+    struct PendingBlend {
+        const GpuMesh* mesh;
+        const kotor::TextureBatch* batch;
+        std::array<float, 16> model;
+        kotor::SampledLight light;
+        float distance;
+    };
+    std::vector<RemasterInstance> collectRemasterInstances() const;
+    void syncRemasterTextures();
+    Phase phase_ = Phase::All;
+    std::vector<PendingBlend> blended_;
+    VulkanRemaster* remaster_ = nullptr;
+    bool remasterPrepared_ = false; // prepareRemaster ran this frame
+    bool remasterScene_ = false;    // drawBatch uses the remaster scene pipelines
 };
 
 } // namespace ke

@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -119,6 +120,13 @@ bool VulkanScene::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMe
     VkMemoryAllocateInfo allocate{};
     allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocate.allocationSize = requirements.size;
+    // Remaster ray tracing reads mesh buffers by device address (uploadMesh adds the usage only then).
+    VkMemoryAllocateFlagsInfo addressFlags{};
+    addressFlags.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    addressFlags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    if ((usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0) {
+        allocate.pNext = &addressFlags;
+    }
     try {
         allocate.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, properties);
     } catch (const std::exception& exception) {
@@ -392,6 +400,10 @@ bool VulkanScene::createShadowPipelines(std::string& error)
 
 void VulkanScene::drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& camera, const float* viewProjection)
 {
+    if (phase_ == Phase::GBuffer
+        || (remaster_ != nullptr && remasterPrepared_ && remaster_->modes().replacesStencilShadows())) {
+        return; // the remaster shadows (ray traced or shadow maps) take the stencil volumes' place
+    }
     if (!shadowsOn_ || scene_ == nullptr || shadowVolumePipeline_ == VK_NULL_HANDLE
         || shadowFanPipeline_ == VK_NULL_HANDLE || extent_.width == 0 || extent_.height == 0) {
         return;
@@ -957,10 +969,15 @@ VulkanScene::GpuMesh VulkanScene::uploadMesh(const std::vector<kotor::SceneVerte
     if (vertices.empty() || indices.empty()) {
         return mesh;
     }
-    if (!createBuffer(vertices.size() * sizeof(kotor::SceneVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+    // Remaster ray tracing builds its acceleration structures from these buffers; Classic adds nothing.
+    const VkBufferUsageFlags rtUsage = remaster_ != nullptr && remaster_->modes().rayTracing()
+        ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+            | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+        : 0u;
+    if (!createBuffer(vertices.size() * sizeof(kotor::SceneVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | rtUsage,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                       mesh.vertexBuffer, mesh.vertexMemory, error)
-        || !createBuffer(indices.size() * sizeof(std::uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+        || !createBuffer(indices.size() * sizeof(std::uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | rtUsage,
                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                          mesh.indexBuffer, mesh.indexMemory, error)) {
         destroyMesh(mesh);
@@ -1023,6 +1040,7 @@ void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
         if (vkMapMemory(device_, mesh.vertexMemory, 0, mesh.vertexBytes, 0, &mapped) == VK_SUCCESS) {
             std::memcpy(mapped, entityMesh.vertices.data(), mesh.vertexBytes);
             vkUnmapMemory(device_, mesh.vertexMemory);
+            ++mesh.revision;
         }
     }
 }
@@ -1112,6 +1130,10 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
         mesh.indexCount = entityMesh.indices.size();
         meshes_.push_back(std::move(mesh));
     }
+    if (remaster_ != nullptr) {
+        remaster_->sceneChanged();
+        syncRemasterTextures();
+    }
     return true;
 }
 
@@ -1134,6 +1156,7 @@ bool VulkanScene::addTexture(const kotor::Texture& source, GpuTexture& texture, 
     imageInfo.imageView = texture.view;
     const std::uint8_t wrap = static_cast<std::uint8_t>(source.clamp & 3u);
     imageInfo.sampler = wrap == 3 ? sampler_ : wrapSamplers_[wrap];
+    texture.sampler = imageInfo.sampler;
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = texture.descriptor;
@@ -1196,6 +1219,9 @@ bool VulkanScene::syncMeshes(const kotor::Scene& scene, std::string& error)
     meshes_ = std::move(next);
     logInfo(concat("scene sync: meshes reused ", reused, " uploaded ", scene.entityMeshes.size() - reused,
                    " textures uploaded ", scene.textures.size() - knownTextures));
+    if (remaster_ != nullptr) {
+        syncRemasterTextures();
+    }
     return true;
 }
 
@@ -1261,6 +1287,9 @@ void VulkanScene::destroyDepth()
 
 void VulkanScene::resize(VkExtent2D extent, std::string& error)
 {
+    if (remaster_ != nullptr) {
+        remaster_->resize(extent);
+    }
     if (extent.width == extent_.width && extent.height == extent_.height && depthView_ != VK_NULL_HANDLE) {
         return;
     }
@@ -1304,6 +1333,9 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (batch.texture + 1u >= textures_.size() || batch.indexCount == 0) {
         return;
     }
+    if (phase_ == Phase::GBuffer && batch.blend != kotor::BlendMode::Opaque) {
+        return;
+    }
     const kotor::SampledLight used = kotor::materialLight(batch, batch.bakedLight ? batch.baked : light);
     push.ambient[0] = used.ambient.x; push.ambient[1] = used.ambient.y; push.ambient[2] = used.ambient.z;
     for (std::size_t i = 0; i < used.lights.size(); ++i) {
@@ -1341,7 +1373,9 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (batch.noFog) {
         push.fogColor[3] = 0.0f;
     }
-    vkCmdPushConstants(commandBuffer, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+    const bool remasterScene = remasterScene_ && phase_ != Phase::GBuffer;
+    const VkPipelineLayout layout = remasterScene ? remaster_->scenePipelineLayout() : pipelineLayout_;
+    vkCmdPushConstants(commandBuffer, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(push), &push);
     push.fogColor[3] = fogOnForFrame;
     VkPipeline activePipeline = pipeline_;
@@ -1349,6 +1383,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         activePipeline = additivePipeline_;
     } else if (batch.blend == kotor::BlendMode::Alpha && alphaPipeline_ != VK_NULL_HANDLE) {
         activePipeline = alphaPipeline_;
+    }
+    if (phase_ == Phase::GBuffer) {
+        activePipeline = remaster_->gbufferPipeline();
+    } else if (remasterScene) {
+        activePipeline = remaster_->scenePipeline(batch.blend);
     }
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activePipeline);
     vkCmdSetCullMode(commandBuffer, batch.twoSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
@@ -1359,7 +1398,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
                                      lightmap ? textures_[batch.lightmap].descriptor : white,
                                      envmap ? textures_[batch.envmap].descriptor : white,
                                      bump ? textures_[batch.bumpmap].descriptor : white};
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 4, sets, 0, nullptr);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 4, sets, 0, nullptr);
+    if (remasterScene) {
+        const VkDescriptorSet remasterSet = remaster_->sceneSet();
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 4, 1, &remasterSet, 0, nullptr);
+    }
     if (indexed) {
         vkCmdDrawIndexed(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0, 0);
     } else {
@@ -1383,20 +1426,20 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
     push.eye[0] = camera.eye.x; push.eye[1] = camera.eye.y; push.eye[2] = camera.eye.z; push.eye[3] = fogNear_;
     const VkDeviceSize offset = 0;
     // Solid surfaces first, then everything that blends, far to near (see GlScene::drawMeshes).
-    struct Pending {
-        const GpuMesh* mesh;
-        const kotor::TextureBatch* batch;
-        std::array<float, 16> model;
-        kotor::SampledLight light;
-        float distance;
-    };
-    std::vector<Pending> blended;
+    // The remaster's phases (Phase) run the two halves apart; Phase::All is the Classic pass.
+    using Pending = PendingBlend;
+    std::vector<Pending>& blended = blended_;
     // Room objects (reference models, "<model>a" parts) solid enough to draw in place: after the shadows.
     std::vector<const kotor::TextureBatch*> roomObjects;
     std::size_t drawnMeshes = 0;
     const std::vector<std::uint8_t>* rooms = scene_ != nullptr && view == nullptr && !scene_->visibleRooms.empty()
         ? &scene_->visibleRooms : nullptr;
-    for (const GpuMesh& mesh : meshes_) {
+    if (phase_ != Phase::Blended) {
+        blended.clear();
+    }
+    const std::span<const GpuMesh> meshList =
+        phase_ == Phase::Blended ? std::span<const GpuMesh>{} : std::span<const GpuMesh>(meshes_);
+    for (const GpuMesh& mesh : meshList) {
         if (!mesh.visible || mesh.vertexBuffer == VK_NULL_HANDLE || mesh.indexBuffer == VK_NULL_HANDLE) {
             continue;
         }
@@ -1474,6 +1517,9 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             }
         }
     }
+    if (phase_ == Phase::Opaque || phase_ == Phase::GBuffer) {
+        return drawnMeshes;
+    }
     std::stable_sort(blended.begin(), blended.end(), [](const Pending& a, const Pending& b) {
         return kotor::blendedDrawsBefore(*a.batch, a.distance, *b.batch, b.distance);
     });
@@ -1523,7 +1569,25 @@ void VulkanScene::draw(VkCommandBuffer commandBuffer, const SceneCamera& camera,
         return;
     }
     const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / extent.height : 1.0f;
-    const std::size_t drawnMeshes = recordMeshes(commandBuffer, camera, aspect, nullptr);
+    std::size_t drawnMeshes = 0;
+    if (remaster_ != nullptr && remasterPrepared_) {
+        // Remaster: its scene pipelines, and AO / GI composited between the solid and blended surfaces.
+        remasterScene_ = remaster_->modes().sceneVariant();
+        if (remaster_->traced()) {
+            phase_ = Phase::Opaque;
+            drawnMeshes = recordMeshes(commandBuffer, camera, aspect, nullptr);
+            remaster_->composite(commandBuffer, extent);
+            phase_ = Phase::Blended;
+            recordMeshes(commandBuffer, camera, aspect, nullptr);
+            phase_ = Phase::All;
+        } else {
+            drawnMeshes = recordMeshes(commandBuffer, camera, aspect, nullptr);
+        }
+        remasterScene_ = false;
+        remasterPrepared_ = false;
+    } else {
+        drawnMeshes = recordMeshes(commandBuffer, camera, aspect, nullptr);
+    }
     static bool logged = false;
     if (!logged) {
         logged = true;
@@ -1805,6 +1869,93 @@ void VulkanScene::shutdown()
         descriptorSetLayout_ = VK_NULL_HANDLE;
     }
     device_ = VK_NULL_HANDLE;
+}
+
+std::vector<char> VulkanScene::sceneVertexSpv()
+{
+    return readFile(shaderDirectory() / "scene.vert.spv");
+}
+
+void VulkanScene::syncRemasterTextures()
+{
+    std::vector<VkImageView> views;
+    std::vector<VkSampler> samplers;
+    views.reserve(textures_.size());
+    samplers.reserve(textures_.size());
+    for (const GpuTexture& texture : textures_) {
+        views.push_back(texture.view);
+        samplers.push_back(texture.sampler != VK_NULL_HANDLE ? texture.sampler : sampler_);
+    }
+    remaster_->setTextures(views, samplers);
+}
+
+// The meshes the remaster's acceleration structure holds: what recordMeshes would draw this frame
+// (visible, alive or a corpse, not an effect model or a distortion pass), VIS ignored, since rays
+// see past what the camera's room shows.
+std::vector<RemasterInstance> VulkanScene::collectRemasterInstances() const
+{
+    std::vector<RemasterInstance> out;
+    out.reserve(meshes_.size());
+    for (const GpuMesh& mesh : meshes_) {
+        if (!mesh.visible || mesh.fx || mesh.vertexBuffer == VK_NULL_HANDLE || mesh.indexBuffer == VK_NULL_HANDLE
+            || distorted(mesh)) {
+            continue;
+        }
+        RemasterInstance instance;
+        instance.vertexBuffer = mesh.vertexBuffer;
+        instance.indexBuffer = mesh.indexBuffer;
+        instance.vertexCount = static_cast<std::uint32_t>(mesh.vertexBytes / sizeof(kotor::SceneVertex));
+        instance.revision = mesh.revision;
+        instance.batches = &mesh.batches;
+        instance.model = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                          0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        if (mesh.entity == UINT32_MAX) {
+            instance.key = VulkanRemaster::kStaticKey;
+            instance.dynamic = false;
+        } else {
+            if (scene_ == nullptr || mesh.entity >= scene_->entities.size()) {
+                continue;
+            }
+            const kotor::Entity& entity = scene_->entities[mesh.entity];
+            if (entity.dead && !entity.corpse()) {
+                continue;
+            }
+            const float c = std::cos(entity.drawBearing());
+            const float s = std::sin(entity.drawBearing());
+            instance.model[0] = c;
+            instance.model[1] = s;
+            instance.model[4] = -s;
+            instance.model[5] = c;
+            instance.model[12] = entity.position.x;
+            instance.model[13] = entity.position.y;
+            instance.model[14] = entity.position.z;
+            instance.key = mesh.uid;
+            instance.dynamic = true;
+        }
+        out.push_back(instance);
+    }
+    return out;
+}
+
+void VulkanScene::prepareRemaster(VkCommandBuffer commandBuffer, const SceneCamera& camera, VkExtent2D extent)
+{
+    remasterPrepared_ = false;
+    if (remaster_ == nullptr || !remaster_->ready() || scene_ == nullptr || meshes_.empty()
+        || pipeline_ == VK_NULL_HANDLE) {
+        return;
+    }
+    const std::vector<RemasterInstance> instances = collectRemasterInstances();
+    remaster_->prepare(commandBuffer, *scene_, camera, extent, instances, shadowFocus_);
+    remasterPrepared_ = remaster_->prepared();
+    if (remaster_->screenReady()) {
+        remaster_->beginGBuffer(commandBuffer);
+        phase_ = Phase::GBuffer;
+        const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / extent.height : 1.0f;
+        recordMeshes(commandBuffer, camera, aspect, nullptr);
+        phase_ = Phase::All;
+        remaster_->endGBuffer(commandBuffer);
+        remaster_->traceScreen(commandBuffer);
+    }
 }
 
 bool VulkanScene::distorted(const GpuMesh& mesh) const

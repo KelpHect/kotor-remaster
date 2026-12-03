@@ -1,0 +1,317 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Remaster variant of shaders/scene.frag (docs/remaster/raytracing.md). Built twice:
+//   RM_RAY_QUERY  - traced shadows and reflections (VK_KHR_ray_query),
+//   RM_SHADOW_MAP - the raster fallback: the shadow slot's light through a cube shadow map.
+// Everything the Classic shader does is kept; a light a ray finds blocked is taken back out of the
+// Classic light, so a fully lit pixel matches the Classic one.
+
+#define RT_SET 4
+#ifdef RM_RAY_QUERY
+#include "rt_common.glsl"
+#else
+#include "rt_frame.glsl"
+layout(set = RT_SET, binding = 4) uniform samplerCube shadowCube;
+#endif
+
+layout(location = 0) in vec3 vWorld;
+layout(location = 1) in vec3 vNormal;
+layout(location = 2) in vec2 vTexCoord;
+layout(location = 3) in vec2 vTexCoord1;
+layout(location = 4) in vec4 vTint;
+layout(location = 5) in vec3 vLit;
+
+layout(location = 0) out vec4 fragColor;
+
+layout(push_constant) uniform PushConstants {
+    vec4 modelRows[3];
+    mat4 viewProjection;
+    vec4 ambient;
+    vec4 lightPositions[3];
+    uint lightColours[4];
+    vec4 fogColor;
+    vec4 eye;
+    vec4 uv;
+    vec4 params;
+} pc;
+
+layout(set = 0, binding = 0) uniform sampler2D sceneTexture;
+layout(set = 1, binding = 0) uniform sampler2D lightmapTexture;
+layout(set = 2, binding = 0) uniform sampler2D envTexture;
+layout(set = 3, binding = 0) uniform sampler2D bumpTexture;
+
+const float kRingBytes[32] = float[32](135.0, 135.0, 134.0, 133.0, 132.0, 131.0, 130.0, 128.0, 127.0, 126.0,
+    124.0, 123.0, 122.0, 121.0, 120.0, 119.0, 119.0, 119.0, 120.0, 121.0, 122.0, 123.0, 124.0, 126.0, 127.0,
+    128.0, 130.0, 131.0, 132.0, 133.0, 134.0, 135.0);
+float ringTexel(ivec2 p, float phase) {
+    vec2 f = vec2(p + 1) / 32.0 - 0.5;
+    float a = 25.0 * phase + 60.0 * sqrt(f.x * f.x + f.y * f.y);
+    return kRingBytes[int(roundEven(a * 5.09295797)) & 31] / 255.0;
+}
+float ringSample(vec2 st, float phase) {
+    vec2 p = st * 32.0 - 0.5;
+    vec2 f = p - floor(p);
+    ivec2 a = clamp(ivec2(floor(p)), ivec2(0), ivec2(31));
+    ivec2 b = clamp(ivec2(floor(p)) + 1, ivec2(0), ivec2(31));
+    float near = mix(ringTexel(a, phase), ringTexel(ivec2(b.x, a.y), phase), f.x);
+    float far = mix(ringTexel(ivec2(a.x, b.y), phase), ringTexel(b, phase), f.x);
+    return mix(near, far, f.y);
+}
+
+// The geometric normal of the pixel's triangle, facing the eye: shadow rays leave along it so a
+// smooth-shaded low-poly mesh does not shadow itself at the terminator.
+vec3 geometricNormal()
+{
+    vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+    if (dot(n, pc.eye.xyz - vWorld) < 0.0) {
+        n = -n;
+    }
+    return n;
+}
+
+bool shadowsOn() { return (rtFrame.frame.x & (kFeatureShadows | kFeatureShadowMap)) != 0u; }
+
+// How much of a light at `lightPos` reaches this pixel. `dynamicOnly`: only creatures, doors and
+// placeables block it (a lightmap already holds the static shadows).
+// The triangle's own normal (main sets it in uniform control flow: derivatives) and the ray offset.
+vec3 gGeoNormal = vec3(0.0, 0.0, 1.0);
+float gRayOffset = 0.02;
+
+float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly)
+{
+#ifdef RM_RAY_QUERY
+    if ((rtFrame.frame.x & kFeatureShadows) == 0u) {
+        return 1.0;
+    }
+    vec3 toLight = lightPos - vWorld;
+    float reach = length(toLight);
+    // Area lights often sit inside their fixture (lamp housings, wall sconces): the last stretch of
+    // the ray is not traced, or every surface would be shadowed by the lamp's own mesh.
+    float margin = clamp(reach * 0.1, 0.25, 1.0);
+    if (reach <= margin) {
+        return 1.0;
+    }
+    vec3 dir = toLight / reach;
+    // Leave from the side of the triangle that faces the light: a surface lit only through its
+    // smoothed normal (the terminator) must not shadow itself with its own triangle.
+    vec3 side = dot(gGeoNormal, dir) >= 0.0 ? gGeoNormal : -gGeoNormal;
+    vec3 start = vWorld + side * gRayOffset;
+    return traceVisibility(start, dir, reach - margin, dynamicOnly ? kMaskDynamic : kMaskAll);
+#else
+    if ((rtFrame.frame.x & kFeatureShadowMap) == 0u || rtFrame.shadowLight.w <= 0.0
+        || distance(lightPos, rtFrame.shadowLight.xyz) > 0.01) {
+        return 1.0;
+    }
+    vec3 fromLight = origin - rtFrame.shadowLight.xyz;
+    float reach = length(fromLight);
+    if (reach >= rtFrame.shadowLight.w) {
+        return 1.0;
+    }
+    // 4 taps around the direction: a softer edge than one compare (texel ~ 0.1 degree).
+    vec3 dir = fromLight / reach;
+    vec3 side = normalize(cross(dir, abs(dir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 up = cross(dir, side);
+    float spread = 0.0025;
+    float lit = 0.0;
+    float bias = 0.03 + reach * 0.004;
+    for (int i = 0; i < 4; ++i) {
+        vec2 o = vec2((i & 1) == 0 ? -1.0 : 1.0, (i & 2) == 0 ? -1.0 : 1.0) * spread;
+        float stored = texture(shadowCube, dir + side * o.x + up * o.y).r * rtFrame.shadowLight.w;
+        lit += reach - bias <= stored ? 0.25 : 0.0;
+    }
+    return mix(1.0, lit, clamp(rtFrame.shadowParams.x, 0.0, 1.0));
+#endif
+}
+
+vec3 lightShare(int i, vec3 normal, out vec3 toLight)
+{
+    toLight = pc.lightPositions[i].xyz;
+    float attenuation = 1.0;
+    if (pc.lightPositions[i].w >= 0.0) {
+        toLight -= vWorld;
+        attenuation = 1.0 / (1.0 + pc.lightPositions[i].w * dot(toLight, toLight));
+        toLight = normalize(toLight);
+    }
+    return unpackUnorm4x8(pc.lightColours[i]).rgb * 4.0 * attenuation * max(dot(normal, toLight), 0.0);
+}
+
+// The object's three lights that the pixel does not see: subtracted from the Classic light.
+// An object light casts only if the area's light it came from has the shadow flag (MdlLight::shadow,
+// the module author's choice). Fill lights are often placed inside rock or under the floor: tracing
+// them would darken every creature in the area.
+bool objectLightCasts(int i)
+{
+    if (pc.lightPositions[i].w < 0.0) {
+        return false;
+    }
+    int count = int(rtFrame.ambient.w);
+    for (int j = 0; j < count; ++j) {
+        if (rtFrame.lightColour[j].w > 0.5 && distance(rtFrame.lightPos[j].xyz, pc.lightPositions[i].xyz) < 0.01) {
+            return true;
+        }
+    }
+    return false;
+}
+
+vec3 blockedObjectLight(vec3 normal, vec3 origin)
+{
+    vec3 blocked = vec3(0.0);
+    if (!shadowsOn()) {
+        return blocked;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (pc.lightColours[i] == 0u || !objectLightCasts(i)) {
+            continue;
+        }
+        vec3 toLight;
+        vec3 share = lightShare(i, normal, toLight);
+        if (max(share.r, max(share.g, share.b)) < 0.004) {
+            continue;
+        }
+        vec3 lightPos = pc.lightPositions[i].w >= 0.0 ? pc.lightPositions[i].xyz : origin + pc.lightPositions[i].xyz * 1000.0;
+        blocked += share * (1.0 - lightVisibility(lightPos, origin, false));
+    }
+    return blocked;
+}
+
+// A lightmapped surface: the area's shadow-casting lights that a creature or object blocks.
+vec3 blockedAreaLight(vec3 normal, vec3 origin)
+{
+    vec3 blocked = vec3(0.0);
+    if (!shadowsOn()) {
+        return blocked;
+    }
+    int count = int(rtFrame.ambient.w);
+    for (int i = 0; i < count; ++i) {
+        if (rtFrame.lightColour[i].w < 0.5) {
+            continue;
+        }
+        vec3 toLight = rtFrame.lightPos[i].xyz - vWorld;
+        float attenuation = 1.0 / (1.0 + rtFrame.lightPos[i].w * dot(toLight, toLight));
+        vec3 share = rtFrame.lightColour[i].rgb * attenuation * max(dot(normal, normalize(toLight)), 0.0);
+        if (max(share.r, max(share.g, share.b)) < 0.01) {
+            continue;
+        }
+        blocked += share * (1.0 - lightVisibility(rtFrame.lightPos[i].xyz, origin, true));
+    }
+    return blocked * rtFrame.tuning.x;
+}
+
+void main() {
+    vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
+    if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
+        discard;
+    }
+    if (pc.params.w > 3.5) {
+        vec2 uv = gl_FragCoord.xy * pc.lightPositions[0].xy;
+        float n = ringSample(uv, pc.lightPositions[0].z) * 2.0 - 1.0;
+        fragColor = vec4(texture(envTexture, vec2(uv.x + 0.1 * n, uv.y - 0.1 * n)).rgb, 1.0);
+        return;
+    }
+    vec3 normal = normalize(vNormal);
+    if (!gl_FrontFacing) {
+        normal = -normal;
+    }
+    gGeoNormal = geometricNormal();
+    gRayOffset = max(length(vWorld - pc.eye.xyz) * 0.002, 0.02);
+    vec3 origin = vWorld + gGeoNormal * gRayOffset;
+    if (pc.lightColours[3] != 0u) {
+        vec2 cells = vec2(float(pc.lightColours[3] & 31u), float((pc.lightColours[3] >> 5u) & 31u));
+        vec2 cell = vec2(float((pc.lightColours[3] >> 10u) & 31u), float((pc.lightColours[3] >> 15u) & 31u));
+        vec3 mapNormal = textureGrad(bumpTexture, (fract(vTexCoord) + cell) / cells, dFdx(vTexCoord) / cells, dFdy(vTexCoord) / cells).rgb * 2.0 - 1.0;
+        vec3 dp1 = dFdx(vWorld);
+        vec3 dp2 = dFdy(vWorld);
+        vec2 d1 = dFdx(vTexCoord);
+        vec2 d2 = dFdy(vTexCoord);
+        float det = d1.x * d2.y - d2.x * d1.y;
+        if (det != 0.0) {
+            float s = det < 0.0 ? -1.0 : 1.0;
+            vec3 t = (dp1 * d2.y - dp2 * d1.y) * s;
+            vec3 b = (dp2 * d1.x - dp1 * d2.x) * s;
+            t -= normal * dot(normal, t);
+            b -= normal * dot(normal, b);
+            if (dot(t, t) > 0.0 && dot(b, b) > 0.0) {
+                normal = normalize(normalize(t) * mapNormal.x + normalize(b) * mapNormal.y + normal * mapNormal.z);
+            }
+        }
+    }
+    vec3 color;
+    vec3 litTerm = vec3(1.0);
+    float alpha = texel.a * vTint.a;
+    if (pc.params.w > 2.5) {
+        color = texel.rgb;
+        alpha = texel.a;
+    } else if (pc.params.w > 0.5) {
+        litTerm = vTint.rgb;
+        color = texel.rgb * vTint.rgb;
+    } else if (pc.params.y < 0.5 && pc.lightColours[3] == 0u) {
+        // Classic lights these per vertex; the share a ray finds blocked comes off per pixel.
+        litTerm = max(vLit - blockedObjectLight(normal, origin), vec3(0.0));
+        color = texel.rgb * litTerm;
+    } else {
+        vec3 light;
+        vec3 specular = vec3(0.0);
+        if (pc.params.y > 0.5) {
+            light = texture(lightmapTexture, vTexCoord1).rgb;
+            light = max(light - blockedAreaLight(normal, origin), light * (1.0 - rtFrame.tuning.x));
+        } else {
+            light = pc.ambient.rgb;
+            float bumpSpecular = float((pc.lightColours[3] >> 20u) & 255u) / 255.0;
+            for (int i = 0; i < 3; ++i) {
+                vec3 toLight;
+                vec3 share = lightShare(i, normal, toLight);
+                float visible = 1.0;
+                if (shadowsOn() && pc.lightColours[i] != 0u && max(share.r, max(share.g, share.b)) >= 0.004
+                    && objectLightCasts(i)) {
+                    vec3 lightPos = pc.lightPositions[i].w >= 0.0 ? pc.lightPositions[i].xyz : origin + pc.lightPositions[i].xyz * 1000.0;
+                    visible = lightVisibility(lightPos, origin, false);
+                }
+                light += share * visible;
+                if (bumpSpecular > 0.0) {
+                    float attenuation = 1.0;
+                    if (pc.lightPositions[i].w >= 0.0) {
+                        vec3 d = pc.lightPositions[i].xyz - vWorld;
+                        attenuation = 1.0 / (1.0 + pc.lightPositions[i].w * dot(d, d));
+                    }
+                    float nh = max(dot(normal, normalize(toLight + normalize(pc.eye.xyz - vWorld))), 0.0);
+                    specular += unpackUnorm4x8(pc.lightColours[i]).rgb * 4.0 * attenuation * bumpSpecular * pow(nh, 8.0) * visible;
+                }
+            }
+        }
+        litTerm = min(light + vTint.rgb, vec3(1.0));
+        color = texel.rgb * litTerm + specular * (1.0 - texel.a);
+    }
+    if (pc.params.z > 0.5) {
+        vec3 r = reflect(normalize(vWorld - pc.eye.xyz), normal);
+        vec2 ll = vec2(atan(r.y, r.x) / 6.2831853 + 0.5, acos(clamp(r.z, -1.0, 1.0)) / 3.14159265);
+        vec3 env = texture(envTexture, ll).rgb;
+#ifdef RM_RAY_QUERY
+        if ((rtFrame.frame.x & kFeatureReflections) != 0u) {
+            // The mirror ray replaces the environment map where it meets the area; past the
+            // longest traced ray the map stays.
+            vec3 from = vWorld + geometricNormal() * max(length(vWorld - pc.eye.xyz) * 0.002, 0.02);
+            Surface s = traceClosest(from, r, rtFrame.fogRange.z, kMaskAll);
+            if (s.hit) {
+                float travelled = length(vWorld - pc.eye.xyz) + s.t;
+                env = applyFog(shadeSurface(s, travelled), s.t);
+            }
+        }
+#endif
+        if (pc.params.z > 1.5) {
+            color = env;
+            alpha = vTint.a * (pc.params.z - 2.0);
+        } else {
+            color = pc.params.y > 0.5 || pc.lightColours[3] != 0u ? color + env * (1.0 - texel.a) : mix(env * (pc.params.z > 1.1 ? vec3(1.0) : litTerm), color, texel.a);
+            alpha = vTint.a;
+        }
+    }
+    if (pc.params.w > 1.5 && pc.params.w < 2.5) {
+        alpha = 1.0;
+    }
+    if (pc.fogColor.w > 0.5) {
+        float fog = clamp((length(vWorld - pc.eye.xyz) - pc.eye.w) / max(pc.ambient.w - pc.eye.w, 1.0), 0.0, 1.0);
+        color = mix(color, pc.fogColor.rgb, fog);
+    }
+    fragColor = vec4(color, alpha);
+}

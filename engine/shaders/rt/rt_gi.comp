@@ -1,0 +1,51 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Diffuse GI, one bounce traced per pixel per frame plus what the radiance cache holds: a cosine ray
+// from each lit surface without a lightmap (creatures, placeables, unlit room parts; a lightmap holds
+// its own bounce light). What the ray meets is lit the Classic way (lightmap, or ambient plus lights);
+// a hit without a lightmap adds its own cached light, so bounces accumulate over frames.
+// Output: the light arriving (irradiance / pi), noisy; composite multiplies it by the albedo.
+
+#define RT_SET 0
+#include "rt_common.glsl"
+#include "rt_screen.glsl"
+#include "rt_cache.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
+        return;
+    }
+    vec3 position;
+    vec3 normal;
+    float kind;
+    bool surface = loadSurface(pixel, position, normal, kind);
+    if (sp.writePosition != 0u) {
+        imageStore(outPosition, pixel, vec4(position, surface ? 1.0 : 0.0));
+    }
+    if (!surface || kind < 0.3 || kind > 0.75) {
+        imageStore(outSignal, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    vec3 origin = offsetOrigin(position, normal);
+    vec3 dir = cosineDirection(normal, sample2(pixel, 0u));
+    Surface s = traceClosest(origin, dir, rtFrame.fogRange.z, kMaskAll);
+    vec3 incoming = rtFrame.sky.rgb;
+    if (s.hit) {
+        incoming = shadeSurface(s, length(position - rtFrame.eye.xyz) + s.t);
+        GeomRecord r = records[s.record];
+        if ((r.flags & (kGeomLightmap | kGeomUnlit)) == 0u) {
+            vec4 cached = cacheLookup(s.position, s.normal, rtFrame.eye.xyz);
+            if (cached.w > 0.0) {
+                vec3 albedo = textureLod(textures[nonuniformEXT(r.texture)], s.uv, hitLod(r.texture, s.t)).rgb;
+                incoming += albedo * cached.rgb * 0.8;
+            }
+        }
+    }
+    cacheAdd(position, normal, rtFrame.eye.xyz, incoming);
+    imageStore(outSignal, pixel, vec4(incoming, 1.0));
+}

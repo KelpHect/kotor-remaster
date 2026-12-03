@@ -1,0 +1,363 @@
+#pragma once
+
+#include "kotor/Formats.h"
+#include "render/RayTracingSettings.h"
+#include "render/SceneView.h"
+
+#include <volk.h>
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace ke {
+
+// Remaster ray tracing and its raster fallback on Vulkan (docs/remaster/raytracing.md).
+// Nothing here runs unless a --rt-* / --shadow-maps setting asks for it: the Classic path never
+// creates this object's resources, so its output stays bit-identical.
+
+// What the device offers.
+struct RemasterCaps {
+    bool rayQuery = false;       // VK_KHR_acceleration_structure + VK_KHR_ray_query + the 1.2 features they need
+    bool dualSourceBlend = false; // the AO/GI composite blends with two sources
+    std::string missing;         // why ray queries cannot run, for the log
+};
+RemasterCaps queryRemasterCaps(VkPhysicalDevice device);
+
+// Extensions and features the device must be created with for ray queries. `chain` links the
+// feature structs in front of `next` and returns the new head.
+struct RemasterDeviceFeatures {
+    VkPhysicalDeviceVulkan12Features features12{};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructure{};
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{};
+    std::vector<const char*> extensions;
+    void* chain(void* next);
+};
+
+// What runs this session once the settings meet the device.
+struct RemasterModes {
+    bool rtShadows = false;
+    bool shadowMaps = false;
+    bool rtReflections = false;
+    bool rtAo = false;
+    bool rtGi = false;
+    bool stats = false;
+    std::string denoiser = "none"; // the denoiser in use: svgf or none
+
+    bool rayTracing() const { return rtShadows || rtReflections || rtAo || rtGi; }
+    bool screenPasses() const { return rtAo || rtGi; }
+    // The scene pipelines are swapped for shaders/rt/scene_rm.frag.
+    bool sceneVariant() const { return rtShadows || rtReflections || shadowMaps; }
+    bool replacesStencilShadows() const { return rtShadows || shadowMaps; }
+    bool active() const { return rayTracing() || shadowMaps; }
+    std::string describe() const;
+};
+// Applies the fallbacks: no ray queries turns --rt-shadows into shadow maps and drops the rest (Classic
+// look); `log` gets one line per fallback.
+RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const RemasterCaps& caps, bool deviceHasRayQuery,
+                                   std::vector<std::string>& log);
+
+// One mesh the acceleration structure holds this frame.
+struct RemasterInstance {
+    std::uint64_t key = 0;        // stable id (the mesh uid; kStaticKey for the area's rooms)
+    VkBuffer vertexBuffer = VK_NULL_HANDLE;
+    VkBuffer indexBuffer = VK_NULL_HANDLE;
+    std::uint32_t vertexCount = 0;
+    std::uint64_t revision = 0;   // changes when the vertices were rewritten (animation)
+    const std::vector<kotor::TextureBatch>* batches = nullptr;
+    std::array<float, 16> model{}; // column major
+    bool dynamic = false;          // a creature, door or placeable (instance mask kMaskDynamic)
+};
+
+// Remaster screen signals a denoiser cleans: AO (r) and GI (rgb).
+enum class RemasterSignal : std::uint32_t { Ao = 0, Gi = 1 };
+
+class VulkanRemaster;
+
+// Denoises one noisy screen signal. SvgfDenoiser is ours (temporal + a-trous). FSR Ray Regeneration
+// plugs in here once AMD ships it for Vulkan (DX12-only in FSR SDK 2.4); "none" passes the signal on.
+class RemasterDenoiser {
+public:
+    virtual ~RemasterDenoiser() = default;
+    virtual const char* name() const = 0;
+    virtual bool create(VulkanRemaster& owner, std::string& error) = 0;
+    virtual void resize(VulkanRemaster& owner) = 0;
+    virtual void destroy(VulkanRemaster& owner) = 0;
+    virtual void reset() = 0;
+    // Records the passes; returns the view the composite reads.
+    virtual VkImageView denoise(VulkanRemaster& owner, VkCommandBuffer commandBuffer, std::uint32_t slot,
+                                RemasterSignal signal, VkImageView noisy) = 0;
+};
+
+// The world-space light cache the GI pass reads and writes (shaders/rt/rt_cache.glsl). Ours is a
+// hash grid; FSR Radiance Caching takes its place once AMD ships it for Vulkan.
+class RemasterRadianceCache {
+public:
+    virtual ~RemasterRadianceCache() = default;
+    virtual const char* name() const = 0;
+    virtual bool create(VulkanRemaster& owner, std::string& error) = 0;
+    virtual void destroy(VulkanRemaster& owner) = 0;
+    virtual void clear(VkCommandBuffer commandBuffer) = 0;
+    virtual VkDescriptorSetLayout setLayout() const = 0;
+    virtual VkDescriptorSet set() const = 0;
+    virtual std::uint32_t entries() const = 0;
+};
+
+class VulkanRemaster {
+public:
+    static constexpr std::uint64_t kStaticKey = ~0ull;
+    static constexpr std::uint32_t kMaxSlots = 2;
+
+    VulkanRemaster();
+    ~VulkanRemaster();
+    VulkanRemaster(const VulkanRemaster&) = delete;
+    VulkanRemaster& operator=(const VulkanRemaster&) = delete;
+
+    // `textureSetLayout` / `classicLayout`: the scene's one-texture set layout and pipeline layout;
+    // `sceneVertexSpv`: shaders/scene.vert's SPIR-V (the remaster scene and G-buffer pipelines use it).
+    bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue, VkCommandPool commandPool,
+                    VkFormat colorFormat, VkFormat depthFormat, const RemasterModes& modes,
+                    const RayTracingSettings& settings, std::uint32_t framesInFlight,
+                    VkDescriptorSetLayout textureSetLayout, VkPipelineLayout classicLayout,
+                    const std::vector<char>& sceneVertexSpv, std::string& error);
+    void shutdown();
+    bool ready() const { return ready_; }
+    const RemasterModes& modes() const { return modes_; }
+
+    // ---- scene ---------------------------------------------------------------------------------
+    // A new scene: every BLAS and the radiance cache go. The caller waited for the device.
+    void sceneChanged();
+    // The scene's textures (index = Scene::textures index) for hit shading and alpha tests.
+    void setTextures(const std::vector<VkImageView>& views, const std::vector<VkSampler>& samplers);
+    void resize(VkExtent2D extent);
+
+    // ---- frame -----------------------------------------------------------------------------------
+    // Start of the frame's command buffer (slot = the frame in flight): timestamps and the barrier
+    // that orders this frame's remaster work after the last one's.
+    void beginFrame(VkCommandBuffer commandBuffer, std::uint32_t slot);
+    // Outside any rendering: BLAS / TLAS builds, the frame block, the shadow map.
+    void prepare(VkCommandBuffer commandBuffer, const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
+                 const std::vector<RemasterInstance>& instances, kotor::Vec3 shadowFocus);
+    // G-buffer prepass for AO / GI: begins rendering on the G-buffer (the scene records its solid
+    // batches with gbufferPipeline()), then endGBuffer, then traceScreen runs the ray and denoise passes.
+    void beginGBuffer(VkCommandBuffer commandBuffer);
+    void endGBuffer(VkCommandBuffer commandBuffer);
+    void traceScreen(VkCommandBuffer commandBuffer);
+    // The G-buffer and ray passes can run this frame (prepared, targets sized).
+    bool screenReady() const;
+    bool traced() const { return traced_; }
+    // prepare() ran this frame and its descriptors are valid (the scene pipelines may bind sceneSet()).
+    bool prepared() const { return prepared_; }
+    // Inside the scene pass, after the solid surfaces: AO and GI onto the colour.
+    void composite(VkCommandBuffer commandBuffer, VkExtent2D extent);
+    // After the scene pass (timestamps).
+    void endScene(VkCommandBuffer commandBuffer);
+    void endFrame(VkCommandBuffer commandBuffer);
+
+    // ---- scene pipelines -------------------------------------------------------------------------
+    VkPipeline gbufferPipeline() const { return gbufferPipeline_; }
+    VkPipeline scenePipeline(kotor::BlendMode blend) const;
+    VkPipelineLayout scenePipelineLayout() const { return sceneLayout_; }
+    VkDescriptorSet sceneSet() const;
+    std::uint32_t slot() const { return slot_; }
+
+    // ---- shared helpers (denoiser / cache implementations) ------------------------------------------
+    struct Image {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+    };
+    VkDevice device() const { return device_; }
+    VkExtent2D extent() const { return extent_; }
+    std::uint64_t frameNumber() const { return frameNumber_; }
+    bool createImage(VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, Image& out, std::string& error);
+    void destroyImage(Image& image);
+    bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer,
+                      VkDeviceMemory& memory, std::string& error);
+    VkShaderModule shaderModule(const std::uint32_t* code, std::size_t bytes);
+    bool createComputePipeline(const std::uint32_t* code, std::size_t bytes, VkPipelineLayout layout, VkPipeline& out,
+                               std::string& error);
+    VkDescriptorSetLayout createSetLayout(const std::vector<std::pair<VkDescriptorType, std::uint32_t>>& bindings,
+                                          VkShaderStageFlags stages);
+    VkDescriptorSet allocateSet(VkDescriptorSetLayout layout);
+    void writeImage(VkDescriptorSet set, std::uint32_t binding, VkDescriptorType type, VkImageView view,
+                    VkSampler sampler = VK_NULL_HANDLE);
+    VkDescriptorSetLayout rtSetLayout() const { return rtSetLayout_; }
+    VkDescriptorSet rtSet() const;
+    VkDescriptorSetLayout screenSetLayout() const { return screenSetLayout_; }
+    VkSampler pointSampler() const { return pointSampler_; }
+    VkImageView gbufferNormalView() const { return gNormal_.view; }
+    VkImageView positionView(bool previous) const;
+    void computeBarrier(VkCommandBuffer commandBuffer) const;
+
+private:
+    struct Blas {
+        VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceAddress address = 0;
+        std::uint64_t revision = ~0ull;
+        std::uint32_t updates = 0;
+        bool built = false;
+    };
+    struct Part {
+        std::uint32_t firstIndex = 0;
+        std::uint32_t indexCount = 0;
+        std::uint32_t texture = 0;
+        std::uint32_t lightmap = UINT32_MAX;
+        std::uint32_t flags = 0;
+        float alphaRef = -1.0f;
+    };
+    struct BlasEntry {
+        VkBuffer vertexBuffer = VK_NULL_HANDLE;
+        VkBuffer indexBuffer = VK_NULL_HANDLE;
+        std::uint32_t vertexCount = 0;
+        std::uint64_t signature = 0;
+        bool dynamic = false;
+        std::vector<Part> parts;
+        std::array<Blas, kMaxSlots> copies{};
+        VkDeviceSize buildScratch = 0;
+        VkDeviceSize updateScratch = 0;
+        VkDeviceSize storage = 0;
+        std::uint64_t lastUsed = 0;
+    };
+    struct SlotResources {
+        VkBuffer frameBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory frameMemory = VK_NULL_HANDLE;
+        void* frameMapped = nullptr;
+        VkBuffer recordBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory recordMemory = VK_NULL_HANDLE;
+        void* recordMapped = nullptr;
+        VkDeviceSize recordCapacity = 0;
+        VkBuffer instanceBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory instanceMemory = VK_NULL_HANDLE;
+        void* instanceMapped = nullptr;
+        std::uint32_t instanceCapacity = 0;
+        Blas tlas;
+        std::uint32_t tlasCapacity = 0;
+        VkBuffer scratchBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory scratchMemory = VK_NULL_HANDLE;
+        VkDeviceSize scratchCapacity = 0;
+        VkDeviceAddress scratchAddress = 0;
+        VkDescriptorSet rtSet = VK_NULL_HANDLE;     // ray tracing set (TLAS, frame, records, textures)
+        VkDescriptorSet smSet = VK_NULL_HANDLE;     // shadow map variant set (frame, cube)
+        VkDescriptorSet aoSet = VK_NULL_HANDLE;     // screen set of the AO pass
+        VkDescriptorSet giSet = VK_NULL_HANDLE;     // screen set of the GI pass
+        VkDescriptorSet compositeSet = VK_NULL_HANDLE;
+        bool texturesWritten = false;
+        bool hasFrame = false;
+    };
+
+    bool createSetLayouts(std::string& error);
+    bool createScenePipelines(const std::vector<char>& vertexSpv, std::string& error);
+    bool createGBufferPipeline(std::string& error);
+    bool createScreenResources(std::string& error);
+    bool createShadowMapResources(std::string& error);
+    void destroyScreenImages();
+    bool createScreenImages(std::string& error);
+    void destroyBlas(Blas& blas);
+    void retire(Blas& blas);
+    void collectGarbage(bool all);
+    bool ensureBuffer(VkDeviceSize needed, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory,
+                      void** mapped, VkDeviceSize& capacity, bool deviceLocal);
+    VkDeviceAddress bufferAddress(VkBuffer buffer) const;
+    void buildAccelerationStructures(VkCommandBuffer commandBuffer, const std::vector<RemasterInstance>& instances);
+    void writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent);
+    void renderShadowMap(VkCommandBuffer commandBuffer, const kotor::Scene& scene,
+                         const std::vector<RemasterInstance>& instances, kotor::Vec3 focus);
+    void updateSlotSets();
+    void stamp(VkCommandBuffer commandBuffer, std::uint32_t marker);
+    void readTimestamps(std::uint32_t slot);
+
+    VkDevice device_ = VK_NULL_HANDLE;
+    VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
+    VkQueue queue_ = VK_NULL_HANDLE;
+    VkCommandPool commandPool_ = VK_NULL_HANDLE;
+    VkFormat colorFormat_ = VK_FORMAT_UNDEFINED;
+    VkFormat depthFormat_ = VK_FORMAT_UNDEFINED;
+    RemasterModes modes_;
+    RayTracingSettings settings_;
+    std::uint32_t slots_ = 2;
+    std::uint32_t slot_ = 0;
+    std::uint64_t frameNumber_ = 0;
+    bool ready_ = false;
+    bool prepared_ = false; // prepare() ran this frame
+    bool traced_ = false;   // traceScreen() ran this frame
+    bool resetHistory_ = true;
+    std::array<float, 16> prevViewProj_{};
+    bool hasPrevViewProj_ = false;
+    VkShaderModule sceneVertex_ = VK_NULL_HANDLE;
+    VkExtent2D extent_{};
+    VkPhysicalDeviceMemoryProperties memoryProperties_{};
+    VkDeviceSize scratchAlignment_ = 256;
+
+    VkDescriptorPool pool_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout textureSetLayout_ = VK_NULL_HANDLE; // the scene's (not owned)
+    VkPipelineLayout classicLayout_ = VK_NULL_HANDLE;         // the scene's (not owned)
+    VkDescriptorSetLayout rtSetLayout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout smSetLayout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout screenSetLayout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout compositeSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout sceneLayout_ = VK_NULL_HANDLE;
+    VkPipeline scenePipelines_[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE}; // opaque, alpha, additive
+    VkPipeline gbufferPipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout screenLayout_ = VK_NULL_HANDLE;   // AO (rt set, screen set)
+    VkPipelineLayout giLayout_ = VK_NULL_HANDLE;       // GI (rt set, screen set, cache set)
+    VkPipeline aoPipeline_ = VK_NULL_HANDLE;
+    VkPipeline giPipeline_ = VK_NULL_HANDLE;
+    VkPipeline cacheResolvePipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout compositeLayout_ = VK_NULL_HANDLE;
+    VkPipeline compositePipeline_ = VK_NULL_HANDLE;
+    VkSampler pointSampler_ = VK_NULL_HANDLE;
+    VkSampler cubeSampler_ = VK_NULL_HANDLE;
+    std::uint32_t textureCapacity_ = 0;
+    std::vector<VkImageView> textureViews_;
+    std::vector<VkSampler> textureSamplers_;
+
+    std::array<SlotResources, kMaxSlots> slotData_{};
+    std::unordered_map<std::uint64_t, BlasEntry> blas_;
+    std::vector<std::pair<std::uint64_t, Blas>> graveyard_;
+    VkDeviceSize blasBytes_ = 0;
+    std::uint32_t blasBuilds_ = 0;
+    std::uint32_t blasUpdates_ = 0;
+    std::uint32_t lastInstanceCount_ = 0;
+
+    // Screen passes.
+    Image gNormal_;
+    Image gAlbedo_;
+    Image gDepth_;
+    Image aoNoisy_;
+    Image giNoisy_;
+    std::array<Image, 2> positions_{};
+    bool screenImagesReady_ = false;
+    bool screenLayoutsReady_ = false;
+    VkImageView aoResult_ = VK_NULL_HANDLE;
+    VkImageView giResult_ = VK_NULL_HANDLE;
+    std::unique_ptr<RemasterDenoiser> denoiser_;
+    std::unique_ptr<RemasterRadianceCache> cache_;
+    bool cacheCleared_ = false;
+
+    // Shadow map (raster fallback).
+    Image shadowCube_;          // R32F, 6 layers, cube compatible
+    std::array<VkImageView, 6> shadowFaces_{};
+    Image shadowDepth_;
+    VkPipelineLayout shadowMapLayout_ = VK_NULL_HANDLE;
+    VkPipeline shadowMapPipeline_ = VK_NULL_HANDLE;
+    bool shadowCubeInitialized_ = false;
+    std::array<float, 4> shadowLight_{}; // xyz, w = far (0: none this frame)
+    float shadowIntensity_ = 0.0f;
+    static constexpr std::uint32_t kShadowMapSize = 1024;
+
+    // Timestamps.
+    VkQueryPool queryPool_ = VK_NULL_HANDLE;
+    float timestampPeriod_ = 1.0f;
+    std::array<std::uint32_t, kMaxSlots> stampMask_{};
+    std::array<double, 8> timeSums_{};
+    std::uint32_t timeFrames_ = 0;
+};
+
+} // namespace ke
