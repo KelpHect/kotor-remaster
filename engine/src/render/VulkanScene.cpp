@@ -219,17 +219,99 @@ bool VulkanScene::initialize(VkDevice device, VkPhysicalDevice physicalDevice, V
             return false;
         }
     }
-    if (!createPipeline(error)) {
+    if (!createPipeline(VK_SAMPLE_COUNT_1_BIT, pipeline_, alphaPipeline_, additivePipeline_, error)) {
         return false;
     }
     std::string shadowError;
-    if (!createShadowPipelines(shadowError)) {
+    if (!createShadowPipelines(VK_SAMPLE_COUNT_1_BIT, shadowVolumePipeline_, shadowFanPipeline_, shadowError)) {
         logWarn(concat("Stencil shadows unavailable on Vulkan: ", shadowError));
+    }
+    if (!previewMode_) {
+        applyQuality(properties);
     }
     return true;
 }
 
-bool VulkanScene::createShadowPipelines(std::string& error)
+// Remaster S16-03, Vulkan only. Classic (msaa 1, anisotropy 1) creates nothing here, so its samplers,
+// pipelines and passes stay the ones above. Each request falls back to the largest the device has.
+void VulkanScene::applyQuality(const VkPhysicalDeviceProperties& properties)
+{
+    VkPhysicalDeviceFeatures features{};
+    vkGetPhysicalDeviceFeatures(physicalDevice_, &features);
+    anisotropy_ = 1.0f;
+    if (quality_.anisotropy > 1) {
+        const bool supported = features.samplerAnisotropy == VK_TRUE && !quality_.anisotropyFallback;
+        const float limit = supported ? properties.limits.maxSamplerAnisotropy : 1.0f;
+        anisotropy_ = std::min(static_cast<float>(quality_.anisotropy), limit);
+        if (anisotropy_ > 1.0f) {
+            VkSamplerCreateInfo samplerInfo{};
+            samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+            samplerInfo.magFilter = VK_FILTER_LINEAR;
+            samplerInfo.minFilter = VK_FILTER_LINEAR;
+            samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            samplerInfo.anisotropyEnable = VK_TRUE;
+            samplerInfo.maxAnisotropy = anisotropy_;
+            samplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
+            samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+            samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
+            for (int flags = 0; flags < 4; ++flags) {
+                samplerInfo.addressModeU = (flags & 1) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                                             : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+                samplerInfo.addressModeV = (flags & 2) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                                             : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+                if (vkCreateSampler(device_, &samplerInfo, nullptr, &anisoSamplers_[flags]) != VK_SUCCESS) {
+                    for (VkSampler& made : anisoSamplers_) {
+                        if (made != VK_NULL_HANDLE) {
+                            vkDestroySampler(device_, made, nullptr);
+                            made = VK_NULL_HANDLE;
+                        }
+                    }
+                    anisotropy_ = 1.0f;
+                    break;
+                }
+            }
+        }
+        logInfo(concat("Remaster anisotropy: requested ", quality_.anisotropy, "x, using ", anisotropy_, "x",
+                       supported ? "" : " (fallback: samplerAnisotropy unavailable)"));
+    }
+    msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
+    if (quality_.msaa > 1) {
+        const VkSampleCountFlags counts = quality_.msaaFallback ? VK_SAMPLE_COUNT_1_BIT
+            : properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts
+                & properties.limits.framebufferStencilSampleCounts;
+        for (int count = std::min(quality_.msaa, 64); count > 1; count /= 2) {
+            if ((counts & static_cast<VkSampleCountFlags>(count)) != 0) {
+                msaaSamples_ = static_cast<VkSampleCountFlagBits>(count);
+                break;
+            }
+        }
+        if (msaaSamples_ != VK_SAMPLE_COUNT_1_BIT) {
+            std::string pipelineError;
+            if (!createPipeline(msaaSamples_, msaa_.opaque, msaa_.alpha, msaa_.additive, pipelineError)) {
+                logWarn(concat("Remaster MSAA pipelines failed, staying single-sample: ", pipelineError));
+                destroyMsaaPipelines();
+                msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
+            } else if (shadowLayout_ != VK_NULL_HANDLE
+                       && !createShadowPipelines(msaaSamples_, msaa_.shadowVolume, msaa_.shadowFan, pipelineError)) {
+                logWarn(concat("Remaster MSAA stencil shadows unavailable: ", pipelineError));
+            }
+        }
+        logInfo(concat("Remaster MSAA: requested ", quality_.msaa, "x, using ", static_cast<int>(msaaSamples_), "x"));
+    }
+}
+
+void VulkanScene::destroyMsaaPipelines()
+{
+    for (VkPipeline* pipeline : {&msaa_.opaque, &msaa_.alpha, &msaa_.additive, &msaa_.shadowVolume, &msaa_.shadowFan}) {
+        if (*pipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device_, *pipeline, nullptr);
+            *pipeline = VK_NULL_HANDLE;
+        }
+    }
+}
+
+bool VulkanScene::createShadowPipelines(VkSampleCountFlagBits samples, VkPipeline& volumePipeline,
+                                        VkPipeline& fanPipeline, std::string& error)
 {
     VkPushConstantRange range{};
     range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -238,7 +320,8 @@ bool VulkanScene::createShadowPipelines(std::string& error)
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &range;
-    if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &shadowLayout_) != VK_SUCCESS) {
+    if (shadowLayout_ == VK_NULL_HANDLE
+        && vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &shadowLayout_) != VK_SUCCESS) {
         error = "vkCreatePipelineLayout(shadow) failed";
         return false;
     }
@@ -296,7 +379,7 @@ bool VulkanScene::createShadowPipelines(std::string& error)
     raster.lineWidth = 1.0f;
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisample.rasterizationSamples = samples;
     // 00451a50: depth test on (GL_LEQUAL), no depth writes, stencil always passing with 0xff written;
     // the volume passes set the depth-fail op (GL_INCR, then GL_DECR) through the dynamic state.
     VkPipelineDepthStencilStateCreateInfo depth{};
@@ -346,7 +429,7 @@ bool VulkanScene::createShadowPipelines(std::string& error)
     info.pDynamicState = &dynamic;
     info.layout = shadowLayout_;
     const VkResult volumeResult = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr,
-                                                            &shadowVolumePipeline_);
+                                                            &volumePipeline);
     // 00450730: the fan, stencil GL_LEQUAL against 1 << (bits - 1) with nothing written (glStencilMask(0)),
     // depth test off, SRC_ALPHA / ONE_MINUS_SRC_ALPHA, as a fan.
     VkPipelineInputAssemblyStateCreateInfo fanAssembly = assembly;
@@ -379,7 +462,7 @@ bool VulkanScene::createShadowPipelines(std::string& error)
     fanInfo.pColorBlendState = &fanBlend;
     fanInfo.pDynamicState = &fanDynamic;
     const VkResult fanResult = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &fanInfo, nullptr,
-                                                         &shadowFanPipeline_);
+                                                         &fanPipeline);
     vkDestroyShaderModule(device_, vertex, nullptr);
     vkDestroyShaderModule(device_, fragment, nullptr);
     if (volumeResult != VK_SUCCESS || fanResult != VK_SUCCESS) {
@@ -392,8 +475,10 @@ bool VulkanScene::createShadowPipelines(std::string& error)
 
 void VulkanScene::drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& camera, const float* viewProjection)
 {
-    if (!shadowsOn_ || scene_ == nullptr || shadowVolumePipeline_ == VK_NULL_HANDLE
-        || shadowFanPipeline_ == VK_NULL_HANDLE || extent_.width == 0 || extent_.height == 0) {
+    const VkPipeline volumePipeline = msaaActive_ ? msaa_.shadowVolume : shadowVolumePipeline_;
+    const VkPipeline fanPipeline = msaaActive_ ? msaa_.shadowFan : shadowFanPipeline_;
+    if (!shadowsOn_ || scene_ == nullptr || volumePipeline == VK_NULL_HANDLE
+        || fanPipeline == VK_NULL_HANDLE || extent_.width == 0 || extent_.height == 0) {
         return;
     }
     kotor::ShadowView view;
@@ -458,7 +543,7 @@ void VulkanScene::drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& 
     rect.layerCount = 1;
     vkCmdClearAttachments(commandBuffer, 1, &clear, 1, &rect);
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, &shadowBuffer_, &sliceOffset);
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowVolumePipeline_);
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, volumePipeline);
     vkCmdPushConstants(commandBuffer, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                        sizeof(push), &push);
     const VkStencilFaceFlags both = VK_STENCIL_FACE_FRONT_AND_BACK;
@@ -473,7 +558,7 @@ void VulkanScene::drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& 
                           VK_STENCIL_OP_DECREMENT_AND_CLAMP, VK_COMPARE_OP_ALWAYS);
         vkCmdDraw(commandBuffer, run.count, 1, run.first, 0);
     }
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowFanPipeline_);
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, fanPipeline);
     vkCmdPushConstants(commandBuffer, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                        sizeof(push), &push);
     vkCmdDraw(commandBuffer, static_cast<std::uint32_t>(frame.disk.size()), 1,
@@ -544,7 +629,8 @@ void VulkanScene::finishShadowProbe()
     shadowProbeReady_ = true;
 }
 
-bool VulkanScene::createPipeline(std::string& error)
+bool VulkanScene::createPipeline(VkSampleCountFlagBits samples, VkPipeline& opaquePipeline, VkPipeline& alphaPipeline,
+                                 VkPipeline& additivePipeline, std::string& error)
 {
     const std::filesystem::path dir = shaderDirectory();
     const std::vector<char> vertexCode = readFile(dir / "scene.vert.spv");
@@ -620,7 +706,7 @@ bool VulkanScene::createPipeline(std::string& error)
     raster.lineWidth = 1.0f;
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisample.rasterizationSamples = samples;
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     depth.depthTestEnable = VK_TRUE;
@@ -663,7 +749,7 @@ bool VulkanScene::createPipeline(std::string& error)
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
     info.layout = pipelineLayout_;
-    const VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_);
+    const VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &opaquePipeline);
     auto createBlend = [&](VkPipeline& target, VkBlendFactor source, VkBlendFactor destination) {
         VkPipelineColorBlendAttachmentState attachment = blendAttachment;
         attachment.blendEnable = VK_TRUE;
@@ -679,9 +765,9 @@ bool VulkanScene::createPipeline(std::string& error)
         variant.pColorBlendState = &blendState;
         return vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &variant, nullptr, &target);
     };
-    const VkResult alphaResult = createBlend(alphaPipeline_, VK_BLEND_FACTOR_SRC_ALPHA,
+    const VkResult alphaResult = createBlend(alphaPipeline, VK_BLEND_FACTOR_SRC_ALPHA,
                                              VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
-    const VkResult additiveResult = createBlend(additivePipeline_, VK_BLEND_FACTOR_SRC_ALPHA,
+    const VkResult additiveResult = createBlend(additivePipeline, VK_BLEND_FACTOR_SRC_ALPHA,
                                                 VK_BLEND_FACTOR_ONE);
     (void)alphaResult;
     (void)additiveResult;
@@ -1117,7 +1203,10 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
 
 bool VulkanScene::addTexture(const kotor::Texture& source, GpuTexture& texture, std::string& error)
 {
-    if (!createTexture(source, texture, error)) {
+    // Remaster S16-01: the user's high-resolution copy of a shipped texture, same material contract.
+    kotor::Texture replaced;
+    const bool hires = textureCache_ != nullptr && textureCache_->replacement(source, replaced);
+    if (!createTexture(hires ? replaced : source, texture, error)) {
         return false;
     }
     VkDescriptorSetAllocateInfo allocate{};
@@ -1134,6 +1223,9 @@ bool VulkanScene::addTexture(const kotor::Texture& source, GpuTexture& texture, 
     imageInfo.imageView = texture.view;
     const std::uint8_t wrap = static_cast<std::uint8_t>(source.clamp & 3u);
     imageInfo.sampler = wrap == 3 ? sampler_ : wrapSamplers_[wrap];
+    if (anisoSamplers_[wrap] != VK_NULL_HANDLE) {
+        imageInfo.sampler = anisoSamplers_[wrap]; // remaster anisotropy
+    }
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = texture.descriptor;
@@ -1240,11 +1332,81 @@ bool VulkanScene::createDepth(std::string& error)
         error = "vkCreateImageView(depth) failed";
         return false;
     }
+    if (msaaSamples_ != VK_SAMPLE_COUNT_1_BIT && !createMsaaTargets(error)) {
+        logWarn(concat("Remaster MSAA targets failed, staying single-sample: ", error));
+        error.clear();
+        destroyMsaaTargets();
+    }
     return true;
+}
+
+// Remaster MSAA: colour and depth/stencil at msaaSamples_, resolved at the end of the world pass
+// into the swapchain image and depthImage_ (sample zero), which every later pass keeps using.
+bool VulkanScene::createMsaaTargets(std::string& error)
+{
+    destroyMsaaTargets();
+    const auto make = [&](MsaaTarget& target, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+        VkImageCreateInfo imageInfo{};
+        imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        imageInfo.imageType = VK_IMAGE_TYPE_2D;
+        imageInfo.extent = {extent_.width, extent_.height, 1};
+        imageInfo.mipLevels = 1;
+        imageInfo.arrayLayers = 1;
+        imageInfo.format = format;
+        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        imageInfo.usage = usage | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+        imageInfo.samples = msaaSamples_;
+        imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateImage(device_, &imageInfo, nullptr, &target.image) != VK_SUCCESS) {
+            return false;
+        }
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device_, target.image, &requirements);
+        VkMemoryAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocate.allocationSize = requirements.size;
+        allocate.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (vkAllocateMemory(device_, &allocate, nullptr, &target.memory) != VK_SUCCESS) {
+            return false;
+        }
+        vkBindImageMemory(device_, target.image, target.memory, 0);
+        VkImageViewCreateInfo viewInfo{};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = target.image;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = format;
+        viewInfo.subresourceRange = {aspect, 0, 1, 0, 1};
+        return vkCreateImageView(device_, &viewInfo, nullptr, &target.view) == VK_SUCCESS;
+    };
+    if (!make(msaaColor_, colorFormat_, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT)
+        || !make(msaaDepth_, depthFormat_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                 VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
+        error = "multisampled image creation failed";
+        return false;
+    }
+    return true;
+}
+
+void VulkanScene::destroyMsaaTargets()
+{
+    for (MsaaTarget* target : {&msaaColor_, &msaaDepth_}) {
+        if (target->view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device_, target->view, nullptr);
+        }
+        if (target->image != VK_NULL_HANDLE) {
+            vkDestroyImage(device_, target->image, nullptr);
+        }
+        if (target->memory != VK_NULL_HANDLE) {
+            vkFreeMemory(device_, target->memory, nullptr);
+        }
+        *target = MsaaTarget{};
+    }
 }
 
 void VulkanScene::destroyDepth()
 {
+    destroyMsaaTargets();
     if (depthView_ != VK_NULL_HANDLE) {
         vkDestroyImageView(device_, depthView_, nullptr);
         depthView_ = VK_NULL_HANDLE;
@@ -1282,8 +1444,27 @@ void VulkanScene::prepareDepth(VkCommandBuffer commandBuffer)
     barrier.image = depthImage_;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
     barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                         VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    VkPipelineStageFlags dstStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    if (msaaReady()) {
+        // The resolve writes depthImage_ from the colour-output stage (its first writer under MSAA).
+        barrier.dstAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        dstStage |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    }
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, dstStage, 0, 0, nullptr, 0, nullptr, 1,
+                         &barrier);
+    if (msaaReady()) {
+        barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        barrier.image = msaaDepth_.image;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        VkImageMemoryBarrier colour = barrier;
+        colour.image = msaaColor_.image;
+        colour.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        colour.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        colour.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &colour);
+    }
 }
 
 namespace {
@@ -1349,6 +1530,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         activePipeline = additivePipeline_;
     } else if (batch.blend == kotor::BlendMode::Alpha && alphaPipeline_ != VK_NULL_HANDLE) {
         activePipeline = alphaPipeline_;
+    }
+    if (msaaActive_) {
+        activePipeline = batch.blend == kotor::BlendMode::Additive ? msaa_.additive
+            : batch.blend == kotor::BlendMode::Alpha                ? msaa_.alpha
+                                                                    : msaa_.opaque;
     }
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activePipeline);
     vkCmdSetCullMode(commandBuffer, batch.twoSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
@@ -1523,7 +1709,10 @@ void VulkanScene::draw(VkCommandBuffer commandBuffer, const SceneCamera& camera,
         return;
     }
     const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / extent.height : 1.0f;
+    // The backend opens the multisampled pass whenever msaaReady() (VulkanBackend::recordCommandBuffer).
+    msaaActive_ = msaaReady();
     const std::size_t drawnMeshes = recordMeshes(commandBuffer, camera, aspect, nullptr);
+    msaaActive_ = false;
     static bool logged = false;
     if (!logged) {
         logged = true;
@@ -1767,6 +1956,14 @@ void VulkanScene::shutdown()
     if (shadowLayout_ != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(device_, shadowLayout_, nullptr);
         shadowLayout_ = VK_NULL_HANDLE;
+    }
+    destroyMsaaPipelines();
+    destroyMsaaTargets();
+    for (VkSampler& anisoSampler : anisoSamplers_) {
+        if (anisoSampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device_, anisoSampler, nullptr);
+            anisoSampler = VK_NULL_HANDLE;
+        }
     }
     for (VkSampler& wrapSampler : wrapSamplers_) {
         if (wrapSampler != VK_NULL_HANDLE) {

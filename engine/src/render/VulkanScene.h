@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "kotor/TextureCache.h"
 #include "render/Backend.h"
 #include "render/SceneView.h"
 
@@ -8,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,6 +19,26 @@ namespace ke {
 // the scene pipeline, buffers, texture images and the depth attachment.
 class VulkanScene {
 public:
+    // Remaster S16-03 (Vulkan only). Set before initialize(); Classic is msaa 1, anisotropy 1. The
+    // fallback flags behave as a device without the feature (tests of the deterministic fallback).
+    struct Quality {
+        int msaa = 1;
+        int anisotropy = 1;
+        bool msaaFallback = false;
+        bool anisotropyFallback = false;
+    };
+    void setQuality(const Quality& quality) { quality_ = quality; }
+    int msaaSamples() const { return static_cast<int>(msaaSamples_); }
+    float anisotropy() const { return anisotropy_; }
+    // The world pass draws multisampled: the backend renders into msaaColorView/msaaDepthView and
+    // resolves into the swapchain image and depthView.
+    bool msaaReady() const { return msaaSamples_ != VK_SAMPLE_COUNT_1_BIT && msaaColor_.view != VK_NULL_HANDLE
+        && msaaDepth_.view != VK_NULL_HANDLE && msaa_.opaque != VK_NULL_HANDLE; }
+    VkImageView msaaColorView() const { return msaaColor_.view; }
+    VkImageView msaaDepthView() const { return msaaDepth_.view; }
+    // Remaster S16-01: high-resolution replacements taken at texture upload (null: Classic).
+    void setTextureCache(std::shared_ptr<kotor::TextureCache> cache) { textureCache_ = std::move(cache); }
+
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkCommandPool commandPool,
                     VkQueue queue, VkFormat colorFormat, std::string& error);
     bool upload(const kotor::Scene& scene, std::string& error);
@@ -138,7 +160,12 @@ private:
     bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
                       VkBuffer& buffer, VkDeviceMemory& memory, std::string& error);
     bool createDepth(std::string& error);
-    bool createPipeline(std::string& error);
+    bool createPipeline(VkSampleCountFlagBits samples, VkPipeline& opaquePipeline, VkPipeline& alphaPipeline,
+                        VkPipeline& additivePipeline, std::string& error);
+    void applyQuality(const VkPhysicalDeviceProperties& properties);
+    void destroyMsaaPipelines();
+    bool createMsaaTargets(std::string& error);
+    void destroyMsaaTargets();
     bool createTexture(const kotor::Texture& texture, GpuTexture& gpu, std::string& error);
     GpuMesh uploadMesh(const std::vector<kotor::SceneVertex>& vertices,
                        const std::vector<std::uint32_t>& indices,
@@ -151,7 +178,8 @@ private:
                              const PreviewView* view);
     void destroyTextures();
     void destroyDepth();
-    bool createShadowPipelines(std::string& error);
+    bool createShadowPipelines(VkSampleCountFlagBits samples, VkPipeline& volumePipeline, VkPipeline& fanPipeline,
+                               std::string& error);
     void drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& camera, const float* viewProjection);
 
     // Matches shaders/shadow.vert and shadow.frag.
@@ -230,6 +258,29 @@ private:
     VkDescriptorSet distortSet_ = VK_NULL_HANDLE;
     VkImageView distortView_ = VK_NULL_HANDLE;
     bool distorted(const GpuMesh& mesh) const;
+
+    // Remaster state (S16-01, S16-03); all of it stays empty in Classic.
+    struct MsaaPipelines {
+        VkPipeline opaque = VK_NULL_HANDLE;
+        VkPipeline alpha = VK_NULL_HANDLE;
+        VkPipeline additive = VK_NULL_HANDLE;
+        VkPipeline shadowVolume = VK_NULL_HANDLE;
+        VkPipeline shadowFan = VK_NULL_HANDLE;
+    };
+    struct MsaaTarget {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+    };
+    Quality quality_;
+    VkSampleCountFlagBits msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
+    float anisotropy_ = 1.0f;
+    MsaaPipelines msaa_;
+    MsaaTarget msaaColor_;
+    MsaaTarget msaaDepth_;
+    bool msaaActive_ = false; // inside draw() while the multisampled pass is open
+    VkSampler anisoSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
+    std::shared_ptr<kotor::TextureCache> textureCache_;
 };
 
 } // namespace ke

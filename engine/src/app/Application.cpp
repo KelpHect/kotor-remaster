@@ -38,6 +38,7 @@
 #include "kotor/ResourceMisses.h"
 #include "kotor/Gui.h"
 #include "kotor/SaveGame.h"
+#include "kotor/TextureCache.h"
 #include "render/Backend.h"
 #include "render/Bmp.h"
 #include "script/Corpus.h"
@@ -110,6 +111,7 @@ struct RuntimeState {
     std::unique_ptr<GuiSystem> guiSystem;
     std::unique_ptr<GuiPainter> guiPainter;
     bool requestChargen = false;
+    std::shared_ptr<kotor::TextureCache> textureCache; // remaster --hires-textures (null: Classic)
 };
 
 // Window-side companions of the chargen screens: portrait art uploaded as backend UI
@@ -10788,6 +10790,39 @@ int runApplication(const Options& options)
             if (options.sceneStats) {
                 return 0;
             }
+            if (!options.textureDump.empty()) {
+                // Remaster texture cache tests: every scene texture as the loader made it (rows in the
+                // order the GPU addresses them) as a top-down TGA, and list.tsv. Test output only.
+                const std::filesystem::path dir = options.textureDump;
+                std::error_code made;
+                std::filesystem::create_directories(dir, made);
+                std::ofstream list(dir / "list.tsv");
+                for (const kotor::Texture& texture : game->scene().textures) {
+                    const kotor::Image& image = texture.image;
+                    list << texture.name << '\t' << image.width << '\t' << image.height << '\t'
+                         << (texture.hasAlpha ? 1 : 0) << '\t' << static_cast<int>(texture.txi.procedure) << '\t'
+                         << (texture.txi.cube ? 1 : 0) << "\n";
+                    if (image.width <= 0 || image.height <= 0 || image.width > 65535 || image.height > 65535) {
+                        continue;
+                    }
+                    std::vector<std::uint8_t> bytes(18u, 0u);
+                    bytes[2] = 2;
+                    bytes[12] = static_cast<std::uint8_t>(image.width & 0xff);
+                    bytes[13] = static_cast<std::uint8_t>(image.width >> 8);
+                    bytes[14] = static_cast<std::uint8_t>(image.height & 0xff);
+                    bytes[15] = static_cast<std::uint8_t>(image.height >> 8);
+                    bytes[16] = 32;
+                    bytes[17] = 0x28; // 8 alpha bits, rows top first
+                    bytes.reserve(bytes.size() + image.rgba.size());
+                    for (std::size_t i = 0; i + 3 < image.rgba.size(); i += 4) {
+                        bytes.insert(bytes.end(), {image.rgba[i + 2], image.rgba[i + 1], image.rgba[i], image.rgba[i + 3]});
+                    }
+                    std::ofstream(dir / (texture.name + ".tga"), std::ios::binary)
+                        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                }
+                logInfo(concat("Texture dump: ", game->scene().textures.size(), " textures to ", dir.string()));
+                return 0;
+            }
             if (options.walkTest) {
                 InputState input;
                 input.forward = true;
@@ -11049,6 +11084,49 @@ int runApplication(const Options& options)
     logInfo(concat("  API:       ", state.backend->info().apiVersion));
     logInfo(concat("  Device:    ", state.backend->info().device));
     logInfo(concat("  Swapchain: ", state.backend->info().swapchain));
+    if (!options.post.hiresTextures.empty()) {
+        // Remaster S16-01 (Vulkan only): the backend takes replacements at upload; GL keeps Classic.
+        if (state.activeBackend != BackendKind::Vulkan) {
+            logWarn("hires textures: Vulkan only; this backend keeps the shipped textures");
+        } else {
+            std::string cacheError;
+            auto cache = kotor::TextureCache::open(options.post.hiresTextures,
+                                                   game ? std::filesystem::path(game->installPath())
+                                                        : std::filesystem::path(options.install),
+                                                   cacheError);
+            if (!cache) {
+                logWarn(concat("hires textures off: ", cacheError));
+            } else {
+                cache->setDecoder(".png", [](const std::filesystem::path& file, kotor::Image& out, std::string& why) {
+                    SDL_Surface* loaded = SDL_LoadPNG(file.string().c_str());
+                    if (loaded == nullptr) {
+                        why = SDL_GetError();
+                        return false;
+                    }
+                    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+                    SDL_DestroySurface(loaded);
+                    if (rgba == nullptr) {
+                        why = SDL_GetError();
+                        return false;
+                    }
+                    out.width = rgba->w;
+                    out.height = rgba->h;
+                    out.rgba.resize(static_cast<std::size_t>(rgba->w) * static_cast<std::size_t>(rgba->h) * 4u);
+                    for (int y = 0; y < rgba->h; ++y) {
+                        std::memcpy(out.rgba.data() + static_cast<std::size_t>(y) * rgba->w * 4u,
+                                    static_cast<const std::uint8_t*>(rgba->pixels) + static_cast<std::size_t>(y) * rgba->pitch,
+                                    static_cast<std::size_t>(rgba->w) * 4u);
+                    }
+                    SDL_DestroySurface(rgba);
+                    return true;
+                });
+                cache->setLogger([](const std::string& line) { logWarn(line); });
+                logInfo(concat("hires textures: ", cache->entries(), " files under ", options.post.hiresTextures));
+                state.textureCache = cache;
+                state.backend->setTextureCache(std::move(cache));
+            }
+        }
+    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -13151,6 +13229,10 @@ int runApplication(const Options& options)
         }
 
         ++frames;
+        if (options.resizeFrame > 0 && frames == static_cast<std::uint64_t>(options.resizeFrame)) {
+            SDL_SetWindowSize(state.window, options.resizeWidth, options.resizeHeight);
+            logInfo(concat("Resize: ", options.resizeWidth, "x", options.resizeHeight, " at frame ", frames));
+        }
 
         if (options.frames > 0 && frames >= static_cast<std::uint64_t>(options.frames)) {
             exitReason = concat("frame limit reached (", options.frames, ")");
@@ -13202,6 +13284,11 @@ int runApplication(const Options& options)
     const double averageMs = frames > 0 ? (totalSeconds * 1000.0) / static_cast<double>(frames) : 0.0;
 
     logInfo(concat("Exit: ", exitReason));
+    if (state.textureCache) {
+        const auto& cacheStats = state.textureCache->stats();
+        logInfo(concat("hires textures: replaced ", cacheStats.replaced, " refused ", cacheStats.refused,
+                       " decoded ", cacheStats.decoded, " resident ", cacheStats.residentBytes / (1024u * 1024u), " MiB"));
+    }
     logInfo(concat("Frames: ", frames, " in ", totalSeconds, " s (avg ", averageMs, " ms/frame)"));
     if (walkActive) {
         const int walkExit = walkDriver.finish(game ? &*game : nullptr, inputScript.finished(), exitReason);
