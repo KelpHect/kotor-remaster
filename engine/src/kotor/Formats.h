@@ -1938,6 +1938,9 @@ int particleFrame(int first, int last, float fps, float age, bool random, std::u
 struct ParticleMesh {
     std::vector<SceneVertex> vertices;
     std::vector<TextureBatch> batches; // firstIndex/indexCount count vertices here
+    // One per vertex: the world velocity (units per second) of the particle the vertex belongs to; zero for
+    // strips and flares. Only the remaster frame reads it (its motion vectors); Classic draws ignore it.
+    std::vector<Vec3> velocities;
 };
 
 // Area grass after retail's CAurTriangleBin (004a9630 builds, 004a68b0 sways) and the scene's

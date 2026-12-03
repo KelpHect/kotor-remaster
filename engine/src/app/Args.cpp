@@ -128,6 +128,21 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.backgroundFps = std::atoi(requireValue());
             continue;
         }
+        if (arg == "--remaster" || arg == "--remaster-no-jitter" || arg == "--remaster-no-mv"
+            || arg == "--remaster-framegen" || arg == "--remaster-pillarbox") {
+            result.options.remasterArgs.emplace_back(std::string(arg), std::string());
+            continue;
+        }
+        if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
+            || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view") {
+            const char* value = requireValue();
+            RemasterSettings probe;
+            if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
+                return fail(std::move(result), std::string(arg) + " has a missing or unknown value");
+            }
+            result.options.remasterArgs.emplace_back(std::string(arg), std::string(value));
+            continue;
+        }
         if (arg == "--start-minimized") {
             result.options.startMinimized = true;
             continue;
@@ -1039,6 +1054,18 @@ void printUsage()
         << "  --title <text>        Window title\n"
         << "  --validate            Enable Vulkan validation layers if present\n"
         << "  --vsync / --no-vsync  Swap interval preference\n"
+        << "\n"
+        << "Remaster (Vulkan only; every option is off by default, settings.ini keys remaster.*):\n"
+        << "  --remaster            Turn the remaster frame on (offscreen HDR scene, motion vectors)\n"
+        << "  --remaster-upscaler <bilinear|fsr|fsr3>  Upscaler (fsr: FSR 4 ML where supported, else 3.1)\n"
+        << "  --remaster-quality <native|quality|balanced|performance|ultra|custom>\n"
+        << "  --remaster-scale <f>  Render scale for bilinear/custom (0.25..1)\n"
+        << "  --remaster-sharpness <f>  RCAS sharpening 0..1\n"
+        << "  --remaster-no-jitter / --remaster-no-mv  Measurement switches\n"
+        << "  --remaster-framegen   FSR frame generation (presentation only)\n"
+        << "  --remaster-fps <n>    Presentation frame cap (0 keeps the default)\n"
+        << "  --remaster-pillarbox  Keep cutscene cameras at retail's 4:3 inside side bars\n"
+        << "  --remaster-debug-view <mv|reactive|depth>  Show a frame input instead of the frame\n"
         << "\n"
         << "Diagnostics:\n"
         << "  --self-test           Run the ImGui headless self-test and exit\n"
