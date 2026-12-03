@@ -5,6 +5,7 @@
 // branch it cannot decide and records, at every interesting action, the constant
 // arguments and the conditions that led there. Nothing is executed and no world exists.
 // An argument it cannot resolve is reported, never guessed.
+#include "kotor/CaseFs.h"
 #include "game/QuestGraph.h"
 
 #include "script/ActionTable.h"
@@ -1835,7 +1836,7 @@ struct Walk {
         ModuleInfo module;
         module.name = stem;
         module.planet = planetOf(stem);
-        const std::filesystem::path root = install.root() / "modules";
+        const std::filesystem::path root = ke::kotor::caseResolve(install.root() / "modules");
         std::map<std::string, ObjectInfo> templates; // "type|resref"
         std::vector<kotor::Gff> gits;
         const auto scan = [&](const std::filesystem::path& path) {
@@ -4021,7 +4022,7 @@ Graph buildGraph(kotor::Install& install)
     // The 117 module stems: every <stem>.rim beside a <stem>_s.rim.
     std::vector<std::string> stems;
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(install.root() / "modules", error)) {
+    for (const auto& entry : std::filesystem::directory_iterator(ke::kotor::caseResolve(install.root() / "modules"), error)) {
         const std::filesystem::path& path = entry.path();
         if (lowered(path.extension().string()) != ".rim") {
             continue;
@@ -4063,7 +4064,7 @@ Graph buildGraph(kotor::Install& install)
         }
     }
     {
-        std::ifstream exe(install.root() / "swkotor.exe", std::ios::binary);
+        std::ifstream exe(ke::kotor::caseResolve(install.root() / "swkotor.exe"), std::ios::binary);
         walk.addRawNames(std::vector<std::uint8_t>(std::istreambuf_iterator<char>(exe), {}));
     }
     // Creatures the game brings in by template are plot too: their conversations and hooks had no host

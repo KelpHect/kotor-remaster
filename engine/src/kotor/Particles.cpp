@@ -918,9 +918,11 @@ void resolveTarget(const Scene& scene, EmitterInstance& emitter)
     emitter.targetValid = false;
     emitter.targetZ = {0.0f, 0.0f, 1.0f};
     if (emitter.boltTargetSet) {
-        // Inferred: the beam's target object orientation is not tracked; its Z is taken as world up.
+        // 006a0d30 hands the beam a node of the target's model (its vtable +0x98 lookup by name), so the
+        // bolt ends on that node, along its Z axis, as with a reference child.
         emitter.targetValid = true;
         emitter.targetPosition = emitter.boltTarget;
+        emitter.targetZ = emitter.boltTargetZ;
         return;
     }
     if (emitter.header.targetNode.empty()) {
@@ -1105,8 +1107,9 @@ bool sceneHitTested(const EntityMesh& mesh)
 }
 
 int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEntity, Vec3& hit,
-                  const SceneHitFaces* area)
+                  const SceneHitFaces* area, Vec3* normal)
 {
+    Vec3 faceNormal{0.0f, 0.0f, 1.0f};
     // Every hit moves the segment's end to the crossing (00456b60 passes its `to` as the out point of each
     // room and object test), so later faces are tested against the shortened segment and the result is the
     // nearest crossing.
@@ -1126,6 +1129,7 @@ int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEn
         if (faceHitOneSidedAt(from, end, a, b, c, along)) {
             end = from + (end - from) * along;
             kind = what;
+            faceNormal = normalize(cross(b - a, c - a));
         }
     };
     // Rooms (0046b4c0 on each room whose bounds the segment meets; the AABB part keeps faces in the mask).
@@ -1188,6 +1192,7 @@ int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEn
         const Vec3 localFrom = toLocal(from);
         Vec3 localEnd = toLocal(end);
         bool met = false;
+        Vec3 localNormal{0.0f, 0.0f, 1.0f};
         for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
             const Vec3& a = mesh.vertices[mesh.indices[i]].position;
             const Vec3& b = mesh.vertices[mesh.indices[i + 1]].position;
@@ -1199,16 +1204,21 @@ int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEn
             if (faceHitOneSidedAt(localFrom, localEnd, a, b, d, along)) {
                 localEnd = localFrom + (localEnd - localFrom) * along;
                 met = true;
+                localNormal = normalize(cross(b - a, d - a));
             }
         }
         if (met) {
             end = {entity.position.x + c * localEnd.x - s * localEnd.y, entity.position.y + s * localEnd.x + c * localEnd.y,
                    entity.position.z + localEnd.z};
             kind = 2;
+            faceNormal = {c * localNormal.x - s * localNormal.y, s * localNormal.x + c * localNormal.y, localNormal.z};
         }
     }
     if (kind != 0) {
         hit = end;
+        if (normal != nullptr) {
+            *normal = faceNormal;
+        }
     }
     return kind;
 }

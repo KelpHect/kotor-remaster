@@ -208,6 +208,8 @@ public:
     bool screenHoldsWorld() const;
     void runPendingModule();
     SceneCamera camera() const;
+    // The followed creature's camera hook plus appearance.2da CameraHeightOffset (SetCameraFollow 0063f9d0).
+    float cameraFollowHeight(std::size_t entity) const;
     SceneCamera cinematicCamera(std::int32_t cameraId) const;
     SceneCamera presetCamera(std::int32_t angle, float camHeight, float targetHeight,
                              kotor::Vec3 speaker, kotor::Vec3 target, std::int32_t side = 1) const;
@@ -510,6 +512,13 @@ public:
     bool detectTrap(std::size_t entityIndex);      // Awareness check
     void updateMineChecks(float dt);               // retail 004fa390 UpdateMineCheck, party members
     bool disarmTrap(std::size_t entityIndex);      // Security check; failure springs it
+    // The mine actions of the controlled creature (ActionUseSkill Demolitions, subskills 100 flag, 101 recover,
+    // 102 examine; retail 0050e400, 00518c40, 0050e900): Demolitions rank + d20 (a flat 20 out of combat)
+    // against the disarm DC less 5 / plus 10 / less 7. Each returns whether the roll made it.
+    bool flagTrap(std::size_t entityIndex);
+    std::int32_t mineRoll(std::int32_t rank); // rank + d20, a flat 20 out of combat
+    bool recoverTrap(std::size_t entityIndex);
+    bool examineTrap(std::size_t entityIndex);
     bool playerHasKey(const std::string& keyTag);
     // Length of the walkmesh path from the player to an entity; negative when
     // the straight walk is blocked by a wall or leaves the walkmesh.
@@ -896,6 +905,7 @@ public:
     // Combat/Force/alignment core.
     bool useFeat(std::int32_t featId, std::uint32_t target = 0);
     bool useForcePower(std::int32_t powerId, std::uint32_t target = 0);
+    std::string rulesPowerName(std::int32_t powerId) const { return rules_.powerName(powerId); }
     CombatMode combatMode() const { return combatMode_; }
     std::int32_t forcePoints() const { return character_.fp; }
     std::int32_t maxForcePoints() const { return character_.maxFp; }
@@ -955,6 +965,10 @@ public:
     // (a level-up, 005aabf0), otherwise the current value rises by what the maximum gained.
     void recomputePlayerMaxHp(bool refill);
     void setPlayerAppearance(std::uint32_t appearance, const std::string& name = {});
+    // EffectDisguise (retail 004ee010 / 004ee150): swaps the body's appearance type and remembers the real one, which
+    // saves keep. nullopt restores it.
+    void setDisguise(std::optional<std::uint32_t> appearance);
+    std::uint32_t baseAppearance() const { return disguiseBase_.value_or(playerAppearance_); }
     std::uint32_t playerAppearance() const { return playerAppearance_; }
     // The map's pins (retail 00692c70): waypoints with a note that is enabled, by entity index, in
     // area order. Still different: retail also requires the pin's fog cell to be explored.
@@ -1022,6 +1036,11 @@ public:
         return object == scriptWorld_.pc ? playerEntity_ : entityOfObject(object);
     }
     void refreshHeldItems(std::uint32_t creature);
+    // Rebuilds the effects a creature's worn items make (ability, save, skill, AC, regeneration, immunity ...).
+    void syncItemEffects(std::uint32_t creature);
+    // Rules::canEquip with the creature's own sheet, race and subrace (the equip screens use it per member).
+    bool canWearItem(std::uint32_t creature, const InventoryItem& item);
+    void tickItemEffects(float dt);
     void setAnimationEnabled(bool enabled) { animationEnabled_ = enabled; }
     bool animationEnabled() const { return animationEnabled_; }
     // Test hook invocation without moving the player; returns false if the
@@ -1162,6 +1181,7 @@ private:
     std::int32_t scaledPrice(std::int32_t baseItem, std::int32_t cost, std::int32_t percent) const;
     void spawnEncounters();
     std::int32_t spawnEncounterCreatures(std::size_t index);
+    bool spawnNextEncounterCreature(std::size_t index); // 00591ca0: the spawn list's first creature
     // Encounter entry/spawn rules and trap/trigger helpers live in ScriptWorldState.cpp.
     std::int32_t spawnEncounterWave(std::size_t index);
     void updateEncounterVolumes(float dt);
@@ -1265,6 +1285,8 @@ private:
     void faceDialogueParticipants();
     bool appearanceRows(); // Loads appearanceHeads_.
     void tickHeadFollow(float dt);
+    kotor::Vec3 roomFocus_{};   // the scene focus the room parts were last lit from (scene +0xa8)
+    bool roomFocusSet_ = false;
     void syncEntityToScriptWorld(std::size_t index);
     std::string scriptSource(const std::string& resref);
 
@@ -1283,7 +1305,11 @@ private:
     float yaw_ = 0.0f;
     float pitch_ = 0.0f;
     std::size_t playerEntity_ = static_cast<std::size_t>(-1);
+    // IFO Mod_PlayerList event scripts, re-applied to every body spawnPlayerAvatar builds.
+    std::map<std::string, std::string> playerScripts_;
     std::uint32_t playerAppearance_ = 92;
+    std::optional<std::uint32_t> disguiseBase_;
+    bool applyingDisguise_ = false;
     std::string playerName_ = "Player";
     std::vector<std::string> spokenReplies_;
     float playerBearing_ = 0.0f;
@@ -1411,6 +1437,7 @@ private:
     std::vector<std::string> combatLog_;
     bool playerDead_ = false;
     int autoPauseRequest_ = 0;
+    bool mineSighted_ = false; // 005fa5a0 +0x328: a detected mine is in sight, the autopause (reason 11) already taken
     bool enemySighted_ = false;      // retail client +0x324: a hostile has been in sight
     bool enemySightedPauseForTest_ = false;
     float enemySightedTimer_ = 0.0f; // retail +0x394: 10 s after the last one
@@ -1448,6 +1475,30 @@ private:
     bool pcSheetLogged_ = false; // one-time combat diagnostic line
     bool gameOverShown_ = false;
     void updatePartyWipe(float dt);
+    // The death sequence's orbit camera (CSWCameraDeath: ctor 0063bbd0, Update 0063a810) and the game-speed ramp of
+    // UpdateDeathSequence 005f7330.
+    struct DeathCamera {
+        bool active = false;
+        std::size_t target = static_cast<std::size_t>(-1);
+        kotor::Vec3 eye{};
+        float yaw = 0.0f;       // degrees, the camera quaternion's yaw (004a9f40)
+        float pitch = 0.0f;     // degrees from straight down, the quaternion's pitch (004aa020)
+        float fov = 55.0f;
+        float yawTarget = 0.0f; // +0x18
+        float lift = 0.75f;     // +0x34
+    };
+    DeathCamera deathCamera_;
+    void startDeathCamera();
+    void tickDeathCamera(float dt);
+    float deathRampSeconds_ = 0.0f; // +0x2cc, real seconds since the sequence began
+    float deathRampScale_ = 0.0f;   // +0x2d0
+    bool deathRampFirst_ = true;    // +0x2c4
+    float deathGameSpeed_ = 1.0f;
+public:
+    // The game-speed factor of the death sequence (005f7330): 1 outside it.
+    float deathGameSpeed() const { return gameOverShown_ ? deathGameSpeed_ : 1.0f; }
+    bool deathCameraActive() const { return deathCamera_.active; }
+private:
     bool classicBugs_ = true;
     bool traceActions_ = false;
     std::vector<DialogueChoiceEvent> dialogueChoices_;
@@ -1484,6 +1535,13 @@ private:
     std::int32_t storeBonusMarkUp_ = 0;
     std::int32_t storeBonusMarkDown_ = 0;
     std::map<std::int32_t, float> itemCostScale_; // ChangeItemCost, by base item
+    struct ItemEffectState {
+        std::uint64_t hash = 0;
+        std::size_t count = 0;
+    };
+    std::map<std::uint32_t, ItemEffectState> itemEffectState_; // per creature: what the worn items last produced
+    std::map<std::string, std::int64_t> itemEffectRecords_;    // effect store records shared by identical item effects
+    float itemEffectTimer_ = 0.0f;
     std::map<std::string, kotor::ItemTemplate> itemTemplates_;
 
     script::World scriptWorld_;

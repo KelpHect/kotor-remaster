@@ -65,6 +65,7 @@ constexpr std::int32_t kDyingHitPoints = 223;
 constexpr std::int32_t kCutsceneHorrified = 224;
 constexpr std::int32_t kCutsceneParalyze = 225;
 constexpr std::int32_t kCutsceneStunned = 226;
+constexpr std::int32_t kItemForceRegen = 227; // item property 54: force points every interval (Rules::kItemForceRegen)
 } // namespace effect
 
 struct LocationData {
@@ -80,6 +81,10 @@ struct EffectData {
     std::vector<std::int64_t> links; // EffectLinkEffects: applied and removed together.
     std::int32_t subType = 8;        // SUBTYPE_MAGICAL by default; retail effect ctor.
     std::int32_t icon = 0;           // SetEffectIcon
+    // VersusRacialTypeEffect / VersusAlignmentEffect (retail slots [2] and [4] read by 005ad0e0):
+    // RACIAL_TYPE_ALL (7) and ALIGNMENT_ALL (0) mean no filter.
+    std::int32_t versusRace = 7;
+    std::int32_t versusAlignment = 0;
 };
 
 // A constructed event. `hook` is the logical hook name raiseHook resolves.
@@ -143,6 +148,7 @@ enum class ActorActionKind {
     RandomWalk,
     FollowObject,
     MoveAwayFromObject,
+    MoveAwayFromLocation,
     BarkString,
     EquipMostDamaging,
     CutsceneAttack,
@@ -188,6 +194,7 @@ struct AppliedEffect {
     std::int32_t pool = 0;         // Temporary HP left, or a resistance's damage limit.
     std::uint32_t creator = script::kObjectInvalid;
     std::int32_t spellId = -1;
+    bool itemProperty = false; // made from an equipped item's property (GameSession::syncItemEffects), not applied by a script
 };
 
 // Per-creature combat fields retail keeps on the creature (offsets in ScriptCombat.cpp).
@@ -224,6 +231,12 @@ struct ActorCombat {
 
 struct ActorState {
     std::deque<ActorAction> queue;
+    // A Force push in flight (retail OnApply of effect type 60, 004e3800, then the slide of 0051c0d0 at 25 m/s
+    // to `dest`).
+    struct Push {
+        bool active = false;
+        kotor::Vec3 dest;
+    } push;
     bool commandable = true; // Retail keeps this at object +0xe8.
     ScriptContext last;      // GetLast* survive between events, as object fields.
     bool seenPc = false;
@@ -257,6 +270,12 @@ struct ActorState {
     float bodyFadeDue = -1.0f; // Seconds until a destroyed body leaves the screen (FadeDelayOnDeath, 004ff263); -1 kept.
     bool raiseable = true;
     bool selectableWhenDead = false;
+    // Retail 4f28d0 / 4da330: the state pose a held disabling effect plays (looped), and the cadence of the
+    // state script (statescripts.2da) a confused or frightened creature runs (4eb6e0).
+    std::string holdClip;
+    float stateScriptTimer = -1.0f;
+    // EffectDisguise on a creature other than the PC: the appearance row it wore before (-1 when none).
+    std::int64_t disguiseBase = -1;
     // SetLightsaberPowered
     bool saberOverride = false;
     bool saberPowered = true;
@@ -614,6 +633,8 @@ bool isDisablingEffect(std::int32_t type);
 bool runCutsceneAttackAction(ScriptApi api, std::uint32_t self, float dt);
 // Sum of class levels (ScriptObjects.cpp).
 std::int32_t creatureTotalLevel(ScriptApi api, std::uint32_t object);
+// retail 005aa570 GetSkillRank (ScriptObjects.cpp): -1 for a non-creature; ranks, key ability, skill effects, feats.
+std::int32_t creatureSkillRank(ScriptApi api, std::uint32_t target, std::int32_t skill);
 // ActionEquipMostDamagingMelee / Ranged (ScriptItems.cpp).
 bool equipMostDamaging(GameSession& session, std::uint32_t creature, bool ranged, bool offHand);
 void healCreature(ScriptApi api, std::uint32_t object, std::int32_t amount);
@@ -628,6 +649,39 @@ void changeForcePoints(ScriptApi api, std::uint32_t object, std::int32_t delta);
 std::int32_t effectTotal(ScriptApi api, std::uint32_t object, std::int32_t type,
                          std::size_t arg = 0);
 bool hasEffectOfType(ScriptApi api, std::uint32_t object, std::int32_t type);
+// Retail 004da910 / 004da990 (OnApplyMovementSpeedIncrease / Decrease) multiply the creature's movement rate
+// (+0xa08) by pct/100 (an increase below 100 counts as pct+100) or by 1 - pct/100, each step clamped to
+// [0.125, 1.5] by 004ec3b0. The product over the held speed effects, in apply order.
+float movementSpeedFactor(ScriptApi api, std::uint32_t object);
+// 004f3fe0 case 4: EffectAbilityIncrease sums cap at 20, EffectAbilityDecrease sums cap at 30.
+std::int32_t abilityEffectDelta(ScriptApi api, std::uint32_t object, std::int32_t ability);
+// Race (RACIAL_TYPE_*) and base ability score of a creature (ScriptObjects.cpp).
+std::int32_t creatureRace(ScriptApi api, std::uint32_t object);
+std::int32_t creatureBaseAbility(ScriptApi api, std::uint32_t object, std::int32_t ability);
+// 005ad0e0: the effect part of armor class, by modifier type. attackerAlignment is 1 neutral, 2 light, 3 dark.
+struct AcEffectBonus {
+    std::int32_t dodge = 0;
+    std::int32_t natural = 0;
+    std::int32_t armor = 0;
+    std::int32_t shield = 0;
+    std::int32_t deflection = 0;
+    std::int32_t total() const { return dodge + natural + armor + shield + deflection; }
+};
+AcEffectBonus acEffectBonus(ScriptApi api, std::uint32_t object, std::int32_t attackerRace,
+                            std::int32_t attackerAlignment);
+// Retail 004dde40 / 004dde80 (EffectTemporaryForcePoints, type 91) add to and take from a second Force point
+// pool (stats +0x126) that counts in the current total and is spent first (005a55c0).
+// Retail +0x8ed (005b4880 IsDebilitated reads it): the highest SetState value among the held disabling
+// effects (004e1c20), 0 when none. 1 confused, 2 frightened, 3 droid stun, 4 stunned, 5 paralyzed, 6 asleep,
+// 7 choked, 8 horrified, 10 whirlwind.
+std::int32_t heldCreatureState(ScriptApi api, std::uint32_t object);
+// Does the creature (PC sheet or UTC feat list) know feat.2da row `feat`?
+bool creatureKnowsFeat(ScriptApi api, std::uint32_t object, std::int32_t feat);
+std::int32_t temporaryForce(ScriptApi api, std::uint32_t object);
+std::int32_t spendTemporaryForce(ScriptApi api, std::uint32_t object, std::int32_t amount);
+// A saving throw as CombatOps rolls it (ScriptCombat.cpp): nonzero on a pass or an immunity return.
+std::int32_t rollSavingThrow(ScriptApi api, std::uint32_t object, std::int32_t which, std::int32_t dc,
+                             std::int32_t saveType);
 // ApplyEffectToObject's core (ScriptEffects.cpp): durationType 1 temporary, 2 permanent.
 void applyEffectRecord(ScriptApi api, std::int32_t durationType, std::int64_t id,
                        std::uint32_t target, float duration, std::uint32_t creator,

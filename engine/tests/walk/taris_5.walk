@@ -7,7 +7,8 @@ goto 239.4,260.1 through timeout=200
 module tar_m05aa timeout=60
 idle 2
 goto 244,188 timeout=300
-fight timeout=200
+heal below=70
+fight timeout=200 heal=50
 idle 3
 use tar05_celltalker timeout=100
 dialogue first timeout=200
