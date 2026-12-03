@@ -147,7 +147,11 @@ void testWok()
     put32(bytes, face + 4, 1);
     put32(bytes, face + 8, 2);
     put32(bytes, header + vertices + faces, 7);
+    putF32(bytes, 0x0C, 0.25f); putF32(bytes, 0x10, 0.5f); putF32(bytes, 0x14, 0.0f);   // relative use point 1
+    putF32(bytes, 0x18, -0.25f); putF32(bytes, 0x1C, -0.5f); putF32(bytes, 0x20, 0.0f); // relative use point 2
     const ke::kotor::Wok wok = ke::kotor::parseWok(bytes, "test.wok");
+    expect(wok.use[0].x == 0.25f && wok.use[0].y == 0.5f && wok.use[1].x == -0.25f && wok.use[1].y == -0.5f,
+           "WOK/PWK use points at 0x0C and 0x18 (retail 00584c20 picks the nearer as the use goal)");
     expect(wok.vertices.size() == 3, "WOK vertices");
     expect(wok.faces.size() == 1 && wok.faces[0].floor, "WOK upward face is floor");
     expect(wok.faces[0].a == 0 && wok.faces[0].b == 1 && wok.faces[0].c == 2, "WOK face indices are u32");

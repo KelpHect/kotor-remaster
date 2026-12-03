@@ -93,6 +93,12 @@ Wok parseWok(std::vector<std::uint8_t> bytes, const std::string& name)
         requireRange(bytes.size(), mo, static_cast<std::size_t>(fc) * 4u, "WOK surfaces");
     }
     Wok wok;
+    for (int h = 0; h < 2; ++h) {
+        const std::size_t o = 0x0Cu + static_cast<std::size_t>(h) * 12u;
+        wok.use[h] = {readF32(bytes.data(), bytes.size(), o, "WOK use x"),
+                      readF32(bytes.data(), bytes.size(), o + 4u, "WOK use y"),
+                      readF32(bytes.data(), bytes.size(), o + 8u, "WOK use z")};
+    }
     wok.vertices.reserve(vc);
     for (std::uint32_t i = 0; i < vc; ++i) {
         const std::size_t o = vo + static_cast<std::size_t>(i) * 12u;

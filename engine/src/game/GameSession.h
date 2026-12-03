@@ -506,6 +506,9 @@ public:
     // the straight walk is blocked by a wall or leaves the walkmesh.
     float pathDistanceTo(std::size_t entityIndex) const;
     bool inReach(std::size_t entityIndex, float range = 2.8f) const;
+    // Retail 00584c20 + 004ee440 (placeable case): the point a use action walks to, the nearer of the
+    // placeable's two PWK use points. False when the model has none (the old reach rule applies).
+    bool placeableUsePoint(std::size_t entityIndex, kotor::Vec3& out);
     // ChangeToStandardFaction / ChangeFaction: sets the faction, refreshes hostility.
     bool setObjectFaction(std::uint32_t object, int faction);
     bool controlLocked() const;
@@ -1400,6 +1403,7 @@ private:
     float enemySightedTimer_ = 0.0f; // retail +0x394: 10 s after the last one
     void tickEnemySighted(float dt);
     std::uint32_t clickedEntity_ = UINT32_MAX; // the object a world click selected
+    std::unordered_map<std::string, std::array<kotor::Vec3, 2>> useHooks_; // lower-case model -> PWK use points
     std::uint32_t pendingUse_ = UINT32_MAX;    // the object a default action walks to
     int lastUseOutcome_ = -1;                  // what finishUse's last use of an object did (UseOutcome), for walk reports
     void tickPendingUse();
