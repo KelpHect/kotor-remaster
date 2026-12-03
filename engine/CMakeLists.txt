@@ -56,6 +56,7 @@ else()
         target_compile_options(kotor_engine_options INTERFACE -Werror)
     endif()
 endif()
+include(cmake/Strict.cmake)
 
 # ---------------------------------------------------------------------------
 # ImGui 1.93.0 (no upstream CMakeLists; compile the core and pinned backends)
@@ -70,7 +71,7 @@ add_library(kotor_imgui STATIC
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
 target_compile_features(kotor_imgui PUBLIC cxx_std_17)
-target_include_directories(kotor_imgui
+target_include_directories(kotor_imgui SYSTEM
     PUBLIC
         ${imgui_SOURCE_DIR}
         ${imgui_SOURCE_DIR}/backends
@@ -922,3 +923,13 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         endif()
     endif()
 endif()
+
+# Strict-build hooks (cmake/Strict.cmake): clang-tidy on the first-party targets, sanitizer options on the tests.
+set(KOTOR_FIRST_PARTY_TARGETS kotor_data kotor_audio kotor_script kotor_engine)
+foreach(target kotor_linux_math kotor_tests kotor_vm_conformance)
+    if(TARGET ${target})
+        list(APPEND KOTOR_FIRST_PARTY_TARGETS ${target})
+    endif()
+endforeach()
+kotor_first_party_checks(${KOTOR_FIRST_PARTY_TARGETS})
+kotor_sanitize_tests()
