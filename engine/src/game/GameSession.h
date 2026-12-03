@@ -574,6 +574,12 @@ public:
     std::uint32_t hudTarget() const;
     // CSWCCreatureStats::GetCanUseSkill(6): Security is a trained-only skill, so it takes a rank.
     bool canUseSecurity() const { return skillRank("security") > 0; }
+    // CSWSCreatureStats::GetCanUseSkill(1), the test 00691f00 makes before offering a mine's actions: Demolitions is trained only.
+    bool canUseDemolitions() const { return skillRank("demolitions") > 0; }
+    // The HUD's mine actions on a detected mine (CSWCTrigger target actions 00691f00): false Disable Mine (action 0x3f4,
+    // callback 00691900), true Recover Mine (action 0x402, callback 00691950). The recover path lands with the
+    // ActionUseSkill Demolitions subskill 101 of lane/fx-combatai (recoverTrap, 00518c40); until merged it is refused.
+    bool useMineAction(std::size_t entityIndex, bool recover);
     std::string hudTargetName() const;
     float hudTargetHealthRatio() const;
     bool hudTargetHostile() const;
