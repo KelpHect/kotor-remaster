@@ -1464,6 +1464,7 @@ void GameSession::setPlayerAppearance(std::uint32_t appearance, const std::strin
     }
     playerEntity_ = static_cast<std::size_t>(-1);
     spawnPlayerAvatar();
+    ++scene_.meshRevision; // the renderers re-upload the new body even when the mesh count is unchanged
 }
 
 void GameSession::setDisguise(std::optional<std::uint32_t> appearance)

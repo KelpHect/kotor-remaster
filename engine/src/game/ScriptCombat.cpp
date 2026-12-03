@@ -3597,6 +3597,18 @@ int CombatOps::gate()
                 check(swapped && s.playerAppearance() == baseLook && s.baseAppearance() == baseLook,
                       "disguise_swaps_and_restores_004ee010");
             }
+            {
+                // The same swap on another creature's body (party members in the shipped scripts).
+                const std::uint32_t before = s.scene_.entities[hostileIndex].appearance;
+                const std::uint32_t look = before == 92u ? 93u : 92u;
+                holdTemp(hostile, 62, {static_cast<std::int64_t>(look)});
+                tickScriptEffects(a, 0.0f);
+                const bool swapped = s.scene_.entities[hostileIndex].appearance == look;
+                api().actor(hostile).effects.clear();
+                tickScriptEffects(a, 0.0f);
+                check(swapped && s.scene_.entities[hostileIndex].appearance == before,
+                      "creature_disguise_swaps_and_restores_004ee010");
+            }
             // Temporary Force points 004dde40: a second pool, spent first.
             holdTemp(hostile, effect::kTemporaryForce, {20});
             check(temporaryForce(a, hostile) == 20 && spendTemporaryForce(a, hostile, 15) == 15

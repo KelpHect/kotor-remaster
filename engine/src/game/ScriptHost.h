@@ -265,6 +265,8 @@ struct ActorState {
     // state script (statescripts.2da) a confused or frightened creature runs (4eb6e0).
     std::string holdClip;
     float stateScriptTimer = -1.0f;
+    // EffectDisguise on a creature other than the PC: the appearance row it wore before (-1 when none).
+    std::int64_t disguiseBase = -1;
     // SetLightsaberPowered
     bool saberOverride = false;
     bool saberPowered = true;
