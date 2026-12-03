@@ -956,7 +956,8 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
             g.info[3] = floatBits(b.alpha);
             batches[i] = g;
         }
-        std::vector<std::pair<float, std::uint32_t>> candidates;
+        std::vector<std::pair<float, std::uint32_t>>& candidates = causticCandidates_; // no per-frame allocation
+        candidates.clear();
         const kotor::Vec3 centre = (targetMin_ + targetMax_) * 0.5f;
         const float halfDiagonal = kotor::length(targetMax_ - targetMin_) * 0.5f;
         if (sunOn && luminance(sunColour) > 0.0f) {
