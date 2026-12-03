@@ -30,6 +30,10 @@ if [ "$MODE" = build ] || [ "$MODE" = all ]; then
 fi
 if [ "$MODE" = test ] || [ "$MODE" = all ]; then
     t0=$(date +%s)
+    # Software GL (llvmpipe) and Vulkan (lavapipe) on a virtual X display, so the window tests run without a GPU.
+    export XDG_RUNTIME_DIR=/tmp/xdg LIBGL_ALWAYS_SOFTWARE=1
+    mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+    xvfb-run -a -s "-screen 0 1280x800x24" \
     ctest --test-dir "$BUILD" -j "$JOBS" -R "$REGEX" --output-on-failure --timeout 1800 -O /work/ctest.log \
         > /work/ctest.summary 2>&1
     rc=$?
