@@ -364,7 +364,32 @@ For each feature it compares six runs:
 
 It adds a resize run with every feature on (`--capture-action resize:960x540@30`). `--validate` turns
 on `VK_LAYER_KHRONOS_validation`; the off and base runs' messages (Classic's and the remaster frame's
-own) are the baseline, and any other message fails. `--timing` records GPU times.
+own) are the baseline, and any other message fails. `--timing` records GPU times (without the
+validation layer, at 1920×1080, 400 frames).
+
+### Comparison captures (Classic | remaster | remaster + feature)
+
+Every shot is deterministic: a fixed module and capture camera, `--fixed-dt`, a fixed frame count
+and window size, so the same options give the same image. `--side-by-side` writes
+`<feature>_compare.bmp` into `--out`; one shot by hand:
+
+```
+kotor_engine --vulkan --hidden --install <game> --width 1920 --height 1080 --frames 90 --fixed-dt 0.0166667
+             --no-audio --no-movies --module end_m01aa --capture-camera entry
+             --remaster --rt-emissive --screenshot emissive.bmp
+```
+
+| Feature | Shot | Switches |
+|---|---|---|
+| shadows | `--module unk_m41aa --third-person` | `--rt-shadows` |
+| soft shadows | `--module unk_m41aa --third-person` | `--rt-shadows --rt-soft-shadows` |
+| AO | `--module end_m01aa --capture-camera entry` | `--rt-ao` |
+| reflections | `--module lev_m40aa --capture-camera entry` | `--rt-reflections` |
+| GI | `--module end_m01aa --capture-camera entry` | `--rt-gi` |
+| emissive | `--module end_m01aa --capture-camera entry` | `--rt-emissive` |
+
+Leave out `--remaster` and the switches for the Classic image. Captures of game content stay local
+and are never committed.
 
 ## Numbers
 
