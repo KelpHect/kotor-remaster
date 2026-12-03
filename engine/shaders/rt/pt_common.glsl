@@ -10,7 +10,6 @@ const uint kMatEnvMap = 1u;       // environment-mapped: a mirror lobe of weight
 const uint kMatEnvAdd = 2u;       // the mirror lobe adds to the texel (lightmap / bump route) instead of mixing
 const uint kMatTransmissive = 4u; // water or a translucent pane
 const uint kMatWater = 8u;
-const uint kMatEmitterNee = 16u;  // its triangles are in the light list: a path that meets it by chance adds nothing
 const uint kMatUnlit = 32u;       // shows its texel (sky domes, unlit parts): emits it, reflects nothing
 
 // PtParams.flags.x
@@ -34,34 +33,17 @@ struct PtMaterial {
     vec4 tint;     // rgb: the GL material diffuse of the lit path
 };
 
-struct PtLight {
-    vec4 position; // xyz; w: 0 point, 1 sun
-    vec4 colour;   // rgb linear colour x multiplier; w: the quadratic attenuation 9 / (2 r^2)
-    vec4 extra;    // x: radius (the window)
-};
-
-struct PtEmitter {
-    vec4 p0;       // w: area
-    vec4 p1;
-    vec4 p2;
-    vec4 uv01;
-    vec4 uv2;      // zw unused
-    vec4 emission; // rgb: linear self illumination; w: texture index (bits)
-};
-
 layout(set = 1, binding = 0, std140) uniform PtParams {
     vec4 sunDir;    // xyz towards the sun; w 1 when the sun is a light
     vec4 sunColour; // rgb linear
-    vec4 sky;       // rgb linear: what a ray that leaves the area sees
-    uvec4 counts;   // x lights (points + sun), y emitters, z caustic targets, w caustic lights
+    vec4 sky;       // rgb linear: what a ray that leaves the area sees; w rm-rt's emissive threshold
+    uvec4 counts;   // x 1 + rm-rt's lights[], y rm-rt's emissive[] in use, z caustic targets, w caustic lights
     uvec4 flags;    // x kFlag*, y bounces, z samples per pixel, w frame
     vec4 tuning;    // x exposure, y caustic strength, z max history (frames), w photons this frame
     vec4 caustic;   // x total target area, y fixed-point scale, z reference frames, w light weight total
 } pt;
 
 layout(set = 1, binding = 1, std430) readonly buffer PtMaterials { PtMaterial materials[]; };
-layout(set = 1, binding = 2, std430) readonly buffer PtLights { PtLight lights[]; };
-layout(set = 1, binding = 3, std430) readonly buffer PtEmitters { PtEmitter emitters[]; };
 layout(set = 1, binding = 4, std430) readonly buffer PtLightCdf { float lightCdf[]; };
 
 layout(push_constant) uniform PtPush {
@@ -367,41 +349,40 @@ vec3 lightSample(uint id, vec2 u, vec3 p, vec3 n, out vec3 dir, out float dist)
     if (id >= lightTotal()) {
         return vec3(0.0);
     }
+    if (id == 0u) {
+        dir = pt.sunDir.xyz;
+        dist = rtFrame.fogRange.z * 4.0;
+        return pt.sunColour.rgb * max(dot(n, dir), 0.0);
+    }
     if (id < pt.counts.x) {
-        PtLight l = lights[id];
-        if (l.position.w > 0.5) {
-            dir = pt.sunDir.xyz;
-            dist = rtFrame.fogRange.z * 4.0;
-            return l.colour.rgb * max(dot(n, dir), 0.0);
-        }
-        vec3 to = l.position.xyz - p;
+        // rm-rt's area light: a point on its source (fixture triangles or sphere), rt_lights.glsl.
+        RtLight l = lights[id - 1u];
+        vec3 to = lightSamplePoint(l, p, u) - p;
         float d2 = max(dot(to, to), 1e-6);
         dist = sqrt(d2);
         dir = to / dist;
         // Retail's quadratic attenuation (004a2a00), matched to the Classic look in display terms, and a
-        // window that takes the light to zero at its radius (engine choice).
-        float attenuation = pow(1.0 / (1.0 + l.colour.w * d2), 2.2);
-        float x = dist / max(l.extra.x, 0.1);
+        // window that takes the light to zero at its radius (engine choice; k = 9 / (2 r^2)).
+        float k = max(l.colour.w, 1e-8);
+        float attenuation = pow(1.0 / (1.0 + k * d2), 2.2);
+        float x = dist / max(sqrt(4.5 / k), 0.1);
         float window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
-        return l.colour.rgb * attenuation * window * window * max(dot(n, dir), 0.0);
+        return toLinear(l.colour.rgb) * attenuation * window * window * max(dot(n, dir), 0.0);
     }
-    PtEmitter e = emitters[id - pt.counts.x];
-    float su = sqrt(u.x);
-    vec3 b = vec3(1.0 - su, su * (1.0 - u.y), su * u.y);
-    vec3 y = e.p0.xyz * b.x + e.p1.xyz * b.y + e.p2.xyz * b.z;
+    RtEmissive e = emissive[id - pt.counts.x];
+    vec2 bary;
+    vec3 y = emissivePoint(e, u, bary);
     vec3 to = y - p;
     float d2 = max(dot(to, to), 1e-6);
     dist = sqrt(d2);
     dir = to / dist;
-    vec3 front = normalize(cross(e.p1.xyz - e.p0.xyz, e.p2.xyz - e.p0.xyz));
-    float cosLight = max(dot(front, -dir), 0.0);
+    float cosLight = dot(emissiveNormal(e), -dir);
     float cosSurface = max(dot(n, dir), 0.0);
-    if (cosLight <= 0.0 || cosSurface <= 0.0) {
+    vec3 radiance = toLinear(emissiveRadiance(e, bary, cosLight));
+    if (cosSurface <= 0.0 || maxOf(radiance) <= 0.0) {
         return vec3(0.0);
     }
-    vec2 uv = e.uv01.xy * b.x + e.uv01.zw * b.y + e.uv2.xy * b.z;
-    vec3 texel = toLinear(textureLod(textures[nonuniformEXT(floatBitsToUint(e.emission.w))], uv, 2.0).rgb);
-    return texel * e.emission.rgb * cosLight * cosSurface * e.p0.w / (kPi * d2);
+    return radiance * abs(cosLight) * cosSurface * e.p0.w / (kPi * d2);
 }
 
 // The shadow ray of a light sample: emitters and lamps do not shadow themselves.
@@ -410,7 +391,7 @@ float lightVisibility(uint id, vec3 p, vec3 n, vec3 dir, float dist)
     vec3 origin = ptOffset(p, n);
     float tmax = dist;
     if (id < pt.counts.x) {
-        if (lights[id].position.w < 0.5) {
+        if (id != 0u) {
             // rm-rt's rule: the last 10 % of the ray, at least 0.25 and at most 1 unit, is not traced (the lamp's housing).
             tmax = dist - clamp(dist * 0.1, 0.25, 1.0);
         }
@@ -488,7 +469,10 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
             continue;
         }
         Shade sh = ptShade(s, coneDistance);
-        if ((sh.kind & kMatEmitterNee) == 0u || specular) {
+        // rm-rt's emissive[] holds the triangles glowing past its threshold: next-event estimation counts
+        // them, a path that meets one by chance adds nothing (unless it came off a mirror).
+        bool inLightList = pt.counts.y > 0u && maxOf(s.selfIllum) >= pt.sky.w;
+        if (!inLightList || specular) {
             radiance += throughput * sh.emission;
         }
         if (depth >= bounces) {

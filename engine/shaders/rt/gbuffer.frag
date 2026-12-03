@@ -41,7 +41,10 @@ void main() {
         vec3 geometric = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
         normal = dot(geometric, toEye) < 0.0 ? -geometric : geometric;
     }
-    float kind = pc.params.w > 0.5 ? 0.25 : (pc.params.y > 0.5 ? 1.0 : 0.5);
+    // A self-illuminated surface (a lamp, a light panel: vertex self-illumination at or above half, the
+    // emissive list's default threshold) glows by itself, so it counts as unlit: no AO, GI or emissive light.
+    bool glowing = max(vTint.r, max(vTint.g, vTint.b)) >= 0.5;
+    float kind = pc.params.w > 0.5 || glowing ? 0.25 : (pc.params.y > 0.5 ? 1.0 : 0.5);
     outNormal = vec4(normal, kind);
     outAlbedo = vec4(texel.rgb, 1.0);
 }

@@ -17,24 +17,33 @@ const uint kGeomAlphaTest = 1u;
 const uint kGeomLightmap = 2u;
 const uint kGeomDynamic = 4u;
 const uint kGeomUnlit = 8u;
-const uint kGeomTransmissive = 16u; // water / translucent pane, only while path tracing or caustics run (rm-pt)
+const uint kGeomEnvMask = 16u;     // TextureBatch::envMask: texture alpha selects the environment map
+const uint kGeomBlendAlpha = 32u;  // drawn SRC_ALPHA / ONE_MINUS_SRC_ALPHA (glass)
+const uint kGeomTransmissive = 64u; // water / translucent pane, only while path tracing or caustics run (rm-pt)
 
+const uint kNoTexture = 0xFFFFFFFFu;
+
+// One per BLAS geometry (= one TextureBatch): where its triangles are and KotOR's material data for
+// them, nothing invented (VulkanRemaster.cpp GeomRecord).
 struct GeomRecord {
     uvec2 vertices;  // device address of the mesh's SceneVertex array
     uvec2 indices;   // device address of the mesh's uint32 indices
     uint firstIndex; // the batch's first index
     uint texture;    // index into textures[]
-    uint lightmap;   // index into textures[], or 0xFFFFFFFF
-    uint flags;
+    uint lightmap;   // index into textures[], or kNoTexture
+    uint flags;      // kGeom*
     float alphaRef;  // alpha test: a texel at or below this is a hole
-    float pad0;
-    float pad1;
-    float pad2;
+    uint envmap;     // TXI envmaptexture / the model's environment map: index into textures[], or kNoTexture
+    uint bumpmap;    // TXI bumpmaptexture: index into textures[], or kNoTexture
+    float bumpSpecular; // the bump map's specular strength (TextureBatch::bumpSpecular)
+    vec4 diffuse;    // rgb GL material diffuse (TextureBatch::materialDiffuse), w = transparency hint
 };
 
 layout(set = RT_SET, binding = 0) uniform accelerationStructureEXT tlas;
 layout(set = RT_SET, binding = 2, std430) readonly buffer GeomRecords { GeomRecord records[]; };
-layout(set = RT_SET, binding = 3) uniform sampler2D textures[];
+layout(set = RT_SET, binding = 5) uniform sampler2D textures[];
+
+#include "rt_lights.glsl"
 
 // kotor::SceneVertex: position 3, normal 3, uv 2, uv1 2, selfIllum 3, alpha 1 = 14 floats.
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer VertexData { float v[]; };
@@ -175,6 +184,36 @@ float hitLod(uint tex, float dist)
     return clamp(log2(max(footprint, 1.0)), 0.0, 12.0);
 }
 
+// What a ray hit is made of, from the batch's KotOR material data (the path tracer reuses this).
+struct HitMaterial {
+    vec3 albedo;    // texel x GL material diffuse
+    float alpha;    // texel alpha
+    vec3 emission;  // vertex self-illumination x texel (screens, lamps); 0 elsewhere
+    bool unlit;     // the texel is the whole colour (particles, decals drawn unlit)
+    bool lightmapped;
+    vec3 lightmap;  // the baked light where lightmapped
+    float reflectivity; // how much of the environment the surface shows (envmap present: 1 - alpha, or alpha
+                        // with envMask), 0 without an environment map
+    uint envmap;
+};
+
+HitMaterial hitMaterial(Surface s, float lod)
+{
+    GeomRecord r = records[s.record];
+    vec4 texel = textureLod(textures[nonuniformEXT(r.texture)], s.uv, lod);
+    HitMaterial m;
+    m.albedo = texel.rgb * r.diffuse.rgb;
+    m.alpha = texel.a;
+    m.unlit = (r.flags & kGeomUnlit) != 0u;
+    m.lightmapped = (r.flags & kGeomLightmap) != 0u && r.lightmap != kNoTexture;
+    m.lightmap = m.lightmapped ? textureLod(textures[nonuniformEXT(r.lightmap)], s.uv1, max(lod - 1.0, 0.0)).rgb
+                               : vec3(0.0);
+    m.emission = texel.rgb * s.selfIllum;
+    m.envmap = r.envmap;
+    m.reflectivity = r.envmap == kNoTexture ? 0.0 : ((r.flags & kGeomEnvMask) != 0u ? texel.a : 1.0 - texel.a);
+    return m;
+}
+
 // Outgoing light of a surface a ray met, Classic-style: the lightmap where the batch has one,
 // else the area ambient plus the frame's lights with GL attenuation (unshadowed: one bounce).
 vec3 shadeSurface(Surface s, float dist)
@@ -185,7 +224,7 @@ vec3 shadeSurface(Surface s, float dist)
     vec3 light;
     if ((r.flags & kGeomUnlit) != 0u) {
         light = vec3(1.0);
-    } else if ((r.flags & kGeomLightmap) != 0u && r.lightmap != 0xFFFFFFFFu) {
+    } else if ((r.flags & kGeomLightmap) != 0u && r.lightmap != kNoTexture) {
         light = textureLod(textures[nonuniformEXT(r.lightmap)], s.uv1, max(lod - 1.0, 0.0)).rgb;
     } else {
         light = rtFrame.ambient.rgb;

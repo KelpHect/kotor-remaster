@@ -25,6 +25,7 @@ SHADERS = [
     ("kRmGBufferFragSpv", "gbuffer.frag", []),
     ("kRmAoCompSpv", "rt_ao.comp", []),
     ("kRmGiCompSpv", "rt_gi.comp", []),
+    ("kRmEmissiveCompSpv", "rt_emissive.comp", []),
     ("kRmCacheResolveCompSpv", "rc_resolve.comp", []),
     ("kRmDenoiseTemporalCompSpv", "dn_temporal.comp", []),
     ("kRmDenoiseAtrousCompSpv", "dn_atrous.comp", []),

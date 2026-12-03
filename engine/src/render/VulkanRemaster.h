@@ -49,6 +49,8 @@ struct RemasterModes {
     bool rtReflections = false;
     bool rtAo = false;
     bool rtGi = false;
+    bool rtEmissive = false;  // glowing surfaces light the scene (ReSTIR DI over emissive[])
+    bool softShadows = false; // ray-traced shadows sample each light's source (with rtShadows)
     bool stats = false;
     std::string denoiser = "none"; // the denoiser in use: svgf or none
     // Lane rm-pt (docs/remaster/pathtracing.md): the path tracer replaces the hybrid features above;
@@ -57,8 +59,8 @@ struct RemasterModes {
     bool ptReference = false;
     bool caustics = false;
 
-    bool rayTracing() const { return rtShadows || rtReflections || rtAo || rtGi || pathTracing || caustics; }
-    bool screenPasses() const { return rtAo || rtGi; }
+    bool rayTracing() const { return rtShadows || rtReflections || rtAo || rtGi || rtEmissive || pathTracing || caustics; }
+    bool screenPasses() const { return rtAo || rtGi || rtEmissive; }
     // Path tracing or caustics: passes between the scene's solid and blended surfaces (VulkanPathTracer).
     bool midScene() const { return pathTracing || caustics; }
     // The scene pipelines are swapped for shaders/rt/scene_rt.frag.
@@ -80,13 +82,17 @@ struct RemasterInstance {
     std::uint32_t vertexCount = 0;
     std::uint64_t revision = 0;   // changes when the vertices were rewritten (animation)
     const std::vector<kotor::TextureBatch>* batches = nullptr;
+    // The CPU copy of the mesh (model space): the emissive triangles are gathered from it.
+    const std::vector<kotor::SceneVertex>* vertices = nullptr;
+    const std::vector<std::uint32_t>* indices = nullptr;
     std::array<float, 16> model{}; // column major
     bool dynamic = false;          // a creature, door or placeable (instance mask kMaskDynamic)
 };
 
-// Remaster screen signals a denoiser cleans: AO (r), GI (rgb) and the path tracer's diffuse light (rgb,
-// demodulated by the albedo, already accumulated over time with the motion vectors).
-enum class RemasterSignal : std::uint32_t { Ao = 0, Gi = 1, PathTraced = 2 };
+// Remaster screen signals a denoiser cleans: AO (r), GI (rgb), the emissive light (rgb) and the path
+// tracer's diffuse light (rgb, demodulated by the albedo, already accumulated with the motion vectors).
+enum class RemasterSignal : std::uint32_t { Ao = 0, Gi = 1, Emissive = 2, PathTraced = 3 };
+constexpr std::size_t kRemasterSignals = 4;
 
 class VulkanRemaster;
 class VulkanPathTracer;
@@ -239,6 +245,21 @@ public:
     const std::array<VkFormat, 3>& sceneFormats() const { return sceneFormats_; }
     VkFormat depthFormat() const { return depthFormat_; }
     // Scene textures the bindless array holds, the trailing white one included.
+    // What rm-rt's lights[] and emissive[] hold this frame, in their order (the path tracer's light CDF
+    // weighs them on the CPU; the shaders read the lists themselves, rt_lights.glsl).
+    struct LightSummary {
+        kotor::Vec3 position;
+        kotor::Vec3 colour; // colour x multiplier (display terms)
+        float radius = 0.0f;
+    };
+    struct EmissiveSummary {
+        kotor::Vec3 centre;
+        float power = 0.0f; // area x the strongest radiance channel (before the texel)
+    };
+    const std::vector<LightSummary>& lightSummaries() const { return lightSummaries_; }
+    const std::vector<EmissiveSummary>& emissiveSummaries() const { return emissiveSummaries_; }
+    std::uint32_t emissiveCount() const { return emissiveCount_; }
+    float emissiveThreshold() const { return std::max(settings_.emissiveThreshold, 0.01f); }
     std::uint32_t textureCount() const
     {
         return static_cast<std::uint32_t>(std::min<std::size_t>(textureViews_.size(), textureCapacity_));
@@ -262,6 +283,10 @@ private:
         std::uint32_t lightmap = UINT32_MAX;
         std::uint32_t flags = 0;
         float alphaRef = -1.0f;
+        std::uint32_t envmap = UINT32_MAX;
+        std::uint32_t bumpmap = UINT32_MAX;
+        float bumpSpecular = 0.0f;
+        std::array<float, 4> diffuse{1.0f, 1.0f, 1.0f, 0.0f};
         std::uint32_t batch = UINT32_MAX; // index into the instance's batches (the path tracer's material)
     };
     struct BlasEntry {
@@ -299,7 +324,18 @@ private:
         VkDescriptorSet smSet = VK_NULL_HANDLE;     // shadow map variant set (frame, cube)
         VkDescriptorSet aoSet = VK_NULL_HANDLE;     // screen set of the AO pass
         VkDescriptorSet giSet = VK_NULL_HANDLE;     // screen set of the GI pass
+        VkDescriptorSet emissiveSet = VK_NULL_HANDLE; // screen set of the emissive pass
+        std::array<VkDescriptorSet, 2> reservoirSets{}; // emissive pass 0 and 1 (set 2)
         VkDescriptorSet compositeSet = VK_NULL_HANDLE;
+        // lights[] and emissive[] (shaders/rt/rt_lights.glsl), host visible, rewritten every frame.
+        VkBuffer lightBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory lightMemory = VK_NULL_HANDLE;
+        void* lightMapped = nullptr;
+        VkDeviceSize lightCapacity = 0;
+        VkBuffer emissiveBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory emissiveMemory = VK_NULL_HANDLE;
+        void* emissiveMapped = nullptr;
+        VkDeviceSize emissiveCapacity = 0;
         bool texturesWritten = false;
         bool hasFrame = false;
     };
@@ -320,6 +356,9 @@ private:
     void buildAccelerationStructures(VkCommandBuffer commandBuffer, const std::vector<RemasterInstance>& instances);
     void writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
                          const float* viewProjection, const float* previousViewProjection);
+    // lights[] and emissive[] for this frame (rt_lights.glsl); fills lightIndex_ (scene light -> lights[]).
+    void writeLights(const kotor::Scene& scene, const std::vector<RemasterInstance>& instances);
+    bool createEmissiveResources(std::string& error);
     void renderShadowMap(VkCommandBuffer commandBuffer, const kotor::Scene& scene,
                          const std::vector<RemasterInstance>& instances, kotor::Vec3 focus);
     void updateSlotSets();
@@ -358,6 +397,9 @@ private:
     VkPipeline aoPipeline_ = VK_NULL_HANDLE;
     VkPipeline giPipeline_ = VK_NULL_HANDLE;
     VkPipeline cacheResolvePipeline_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout reservoirSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout emissiveLayout_ = VK_NULL_HANDLE; // rt set, screen set, reservoir set
+    VkPipeline emissivePipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout compositeLayout_ = VK_NULL_HANDLE;
     VkPipeline compositeScale_ = VK_NULL_HANDLE; // destination x AO (blend ZERO, SRC_COLOR)
     VkPipeline compositeAdd_ = VK_NULL_HANDLE;   // + GI (blend ONE, ONE)
@@ -381,6 +423,17 @@ private:
     Image gDepth_;
     Image aoNoisy_;
     Image giNoisy_;
+    Image emissiveNoisy_;
+    // ReSTIR reservoirs, one per pixel (48 bytes), this frame's and the last (frame parity).
+    std::array<VkBuffer, 2> reservoirBuffers_{};
+    std::array<VkDeviceMemory, 2> reservoirMemory_{};
+    VkImageView emissiveResult_ = VK_NULL_HANDLE;
+    std::vector<std::uint32_t> lightIndex_; // scene light -> lights[] index, or UINT32_MAX
+    std::uint32_t lightCount_ = 0;
+    std::uint32_t emissiveCount_ = 0;
+    std::vector<LightSummary> lightSummaries_;
+    std::vector<EmissiveSummary> emissiveSummaries_;
+    bool emissiveLogged_ = false;   // the per-scene emissive breakdown was logged
     std::array<Image, 2> positions_{};
     bool screenImagesReady_ = false;
     bool screenLayoutsReady_ = false;

@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 namespace ke {
@@ -50,7 +49,7 @@ public:
 
     void resize(VkExtent2D extent);
     void sceneChanged();
-    // Start of VulkanRemaster::prepare: the frame's scene (clock, the emitter list on a new scene).
+    // Start of VulkanRemaster::prepare: the frame's scene (clock).
     void setScene(const kotor::Scene& scene);
 
     // Geometry record materials, written while VulkanRemaster fills its records (same index).
@@ -77,27 +76,15 @@ private:
     struct Slot {
         Buffer params;
         Buffer materials;
-        Buffer lights;
-        Buffer emitters;
         Buffer lightCdf;
         Buffer targets;
         Buffer targetBatches;
         Buffer causticLights;
-        std::uint64_t emitterGeneration = ~0ull;
         std::uint64_t targetGeneration = ~0ull;
         VkDescriptorSet set = VK_NULL_HANDLE;       // the passes before the denoiser
         VkDescriptorSet outputSet = VK_NULL_HANDLE; // after it (binding 22: the denoised light)
         VkDescriptorSet compositeSet = VK_NULL_HANDLE;
         std::uint32_t stampMask = 0;
-    };
-    // The static mesh's triangles the light list holds (PtEmitter in pt_common.glsl).
-    struct Emitter {
-        float p0[4];
-        float p1[4];
-        float p2[4];
-        float uv01[4];
-        float uv2[4];
-        float emission[4];
     };
     // The static mesh's water and pane triangles (pt_photons.comp Target).
     struct Target {
@@ -125,7 +112,6 @@ private:
     bool createDeviceBuffer(Buffer& out, VkDeviceSize size, std::string& error);
     bool ensureHostBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage);
     void destroyBuffer(Buffer& buffer);
-    void buildEmitters(const kotor::Scene& scene);
     void buildTargets(const kotor::Scene& scene);
     void writeSet(VkDescriptorSet set, const RemasterSceneTargets& targets, VkImageView denoised);
     void dispatch(VkCommandBuffer commandBuffer, VkPipeline pipeline, VkDescriptorSet set, std::uint32_t groupsX,
@@ -190,19 +176,15 @@ private:
     // Scene lists.
     const kotor::Scene* scene_ = nullptr;
     float clock_ = 0.0f;
-    std::uint64_t emitterGeneration_ = 0;
     std::uint64_t targetGeneration_ = 0;
-    bool emittersBuilt_ = false;
-    std::vector<Emitter> emitters_;
-    std::vector<float> emitterPower_;                    // per emitter: its CDF weight before the distance
-    std::unordered_set<std::uint32_t> emitterBatches_;   // static batches (firstIndex) in the light list
     std::vector<TargetBatch> frameTargets_;              // this frame's static transmissive batches
     std::vector<TargetBatch> targetBatches_;             // the ones targets_ was built from
     std::vector<Target> targets_;
     float targetArea_ = 0.0f;
     kotor::Vec3 targetMin_{};
     kotor::Vec3 targetMax_{};
-    std::uint32_t lightCount_ = 0;
+    std::uint32_t lightCount_ = 0;   // the sun + rm-rt's lights[]
+    std::uint32_t emitterCount_ = 0; // rm-rt's emissive[] triangles in the light CDF
     std::uint32_t causticLightCount_ = 0;
     std::uint32_t photonCount_ = 0;
     std::size_t materialCapacity_ = 0;

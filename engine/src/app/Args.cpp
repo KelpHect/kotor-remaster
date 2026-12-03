@@ -131,15 +131,16 @@ ParseResult parseArguments(int argc, char** argv)
         if (arg == "--remaster" || arg == "--remaster-no-jitter" || arg == "--remaster-no-mv"
             || arg == "--remaster-framegen" || arg == "--remaster-pillarbox" || arg == "--rt-shadows"
             || arg == "--rt-ao" || arg == "--rt-reflections" || arg == "--rt-gi" || arg == "--shadow-maps"
-            || arg == "--rt-unsupported" || arg == "--rt-stats" || arg == "--pt" || arg == "--pt-reference"
-            || arg == "--rt-caustics" || arg == "--pt-no-restir" || arg == "--pt-no-sun") {
+            || arg == "--rt-unsupported" || arg == "--rt-stats" || arg == "--rt-soft-shadows"
+            || arg == "--rt-emissive" || arg == "--pt" || arg == "--pt-reference" || arg == "--rt-caustics"
+            || arg == "--pt-no-restir" || arg == "--pt-no-sun") {
             result.options.remasterArgs.emplace_back(std::string(arg), std::string());
             continue;
         }
         if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
             || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
-            || arg == "--rt-denoiser" || arg == "--rt-ao-rays" || arg == "--pt-bounces" || arg == "--pt-spp"
-            || arg == "--pt-exposure" || arg == "--rt-caustic-strength") {
+            || arg == "--rt-denoiser" || arg == "--rt-ao-rays" || arg == "--rt-shadow-rays" || arg == "--pt-bounces"
+            || arg == "--pt-spp" || arg == "--pt-exposure" || arg == "--rt-caustic-strength") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1078,6 +1079,9 @@ void printUsage()
         << "  --shadow-maps         Raster shadow maps for the dynamic shadows (needs --remaster)\n"
         << "  --rt-denoiser <auto|svgf|none|amd>  AO/GI denoiser (amd: svgf until AMD ships it for Vulkan)\n"
         << "  --rt-ao-rays <n>      AO rays per pixel per frame (default 2)\n"
+        << "  --rt-soft-shadows     Soft ray-traced shadows from each light's fixture or sphere (with --rt-shadows)\n"
+        << "  --rt-shadow-rays <n>  Shadow rays per light per pixel for soft shadows (default 2)\n"
+        << "  --rt-emissive         Glowing surfaces light the scene, ReSTIR DI (needs --remaster)\n"
         << "  --rt-unsupported      Act as if the device had no ray queries (fallback tests)\n"
         << "  --rt-stats            Log the ray tracing passes' GPU times every 60 frames\n"
         << "  --pt                  Path tracing replaces the raster lighting of the 3D scene (needs --remaster)\n"

@@ -50,6 +50,18 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.rayTracing.aoRays = std::clamp(static_cast<int>(value), 1, 16);
     } else if (key == "rt_gi_strength") {
         out.rayTracing.giStrength = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 2.0f);
+    } else if (key == "rt_soft_shadows") {
+        out.rayTracing.softShadows = on;
+    } else if (key == "rt_shadow_rays") {
+        out.rayTracing.shadowRays = std::clamp(static_cast<int>(value), 1, 16);
+    } else if (key == "rt_light_radius") {
+        out.rayTracing.lightRadius = std::clamp(value / 100.0f, 0.0f, 2.0f);
+    } else if (key == "rt_emissive") {
+        out.rayTracing.emissive = on;
+    } else if (key == "rt_emissive_threshold") {
+        out.rayTracing.emissiveThreshold = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 1.0f);
+    } else if (key == "rt_emissive_strength") {
+        out.rayTracing.emissiveStrength = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 8.0f);
     } else if (key == "rt_shadow_strength") {
         out.rayTracing.shadowStrength = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 1.0f);
     } else if (key == "pt") {
@@ -127,6 +139,10 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         out.rayTracing.gi = true;
     } else if (name == "--shadow-maps") {
         out.rayTracing.shadowMaps = true;
+    } else if (name == "--rt-soft-shadows") {
+        out.rayTracing.softShadows = true;
+    } else if (name == "--rt-emissive") {
+        out.rayTracing.emissive = true;
     } else if (name == "--rt-unsupported") {
         out.rayTracing.forceUnsupported = true;
     } else if (name == "--rt-stats") {
@@ -157,6 +173,8 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         out.rayTracing.denoiser = value;
     } else if (name == "--rt-ao-rays") {
         return number(n) && n >= 1.0f && applyRemasterKey("rt_ao_rays", n, out);
+    } else if (name == "--rt-shadow-rays") {
+        return number(n) && n >= 1.0f && applyRemasterKey("rt_shadow_rays", n, out);
     } else if (name == "--remaster-upscaler") {
         return parseRemasterUpscaler(value, out.upscaler);
     } else if (name == "--remaster-quality") {
@@ -272,6 +290,7 @@ std::string describeRemaster(const RemasterSettings& settings)
     if (rt.anyAsked()) {
         out << ", ray tracing asked:" << (rt.shadows ? " shadows" : "") << (rt.ao ? " ao" : "")
             << (rt.reflections ? " reflections" : "") << (rt.gi ? " gi" : "") << (rt.shadowMaps ? " shadow-maps" : "")
+            << (rt.softShadows ? " soft-shadows" : "") << (rt.emissive ? " emissive" : "")
             << (rt.pathTracing ? (rt.ptReference ? " pt-reference" : " pt") : "") << (rt.caustics ? " caustics" : "");
     }
     return out.str();

@@ -54,6 +54,14 @@ struct RayTracingSettings {
     float aoRadius = 1.2f;    // world units
     float giStrength = 0.6f;  // remaster.rt_gi_strength (percent)
     float shadowStrength = 0.85f; // remaster.rt_shadow_strength (percent): a blocked light's share a lightmap loses
+    bool softShadows = false; // remaster.rt_soft_shadows / --rt-soft-shadows: shadows from the lights' real size
+    int shadowRays = 2;       // remaster.rt_shadow_rays / --rt-shadow-rays: rays per light per pixel (soft shadows)
+    float lightRadius = 0.1f; // remaster.rt_light_radius (cm): the source sphere of a light without fixture triangles
+    bool emissive = false;    // remaster.rt_emissive / --rt-emissive: glowing surfaces light the scene (ReSTIR DI)
+    float emissiveStrength = 1.0f; // remaster.rt_emissive_strength (percent)
+    // remaster.rt_emissive_threshold (percent): the vertex self-illumination (strongest channel) from which a
+    // surface glows. KotOR also uses small values as a light floor on walls; those do not cast light.
+    float emissiveThreshold = 0.5f;
 
     // ---- path tracing and caustics (lane rm-pt, docs/remaster/pathtracing.md) ----------------------
     bool pathTracing = false;  // remaster.pt / --pt: the path tracer replaces the raster lighting of the 3D scene
@@ -67,7 +75,7 @@ struct RayTracingSettings {
     float causticStrength = 1.0f; // remaster.rt_caustic_strength (percent)
     int causticPhotons = 18;   // remaster.rt_caustic_photons (log2 per frame, 14..20)
 
-    bool rayTracingAsked() const { return shadows || ao || reflections || gi || pathTracing || caustics; }
+    bool rayTracingAsked() const { return shadows || ao || reflections || gi || emissive || pathTracing || caustics; }
     bool anyAsked() const { return rayTracingAsked() || shadowMaps; }
 };
 
