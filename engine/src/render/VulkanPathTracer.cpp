@@ -24,7 +24,6 @@ constexpr std::uint32_t kMatEnvMap = 1u;
 constexpr std::uint32_t kMatEnvAdd = 2u;
 constexpr std::uint32_t kMatTransmissive = 4u;
 constexpr std::uint32_t kMatWater = 8u;
-constexpr std::uint32_t kMatEmitterNee = 16u;
 constexpr std::uint32_t kMatUnlit = 32u;
 constexpr std::uint32_t kFlagPathTracing = 1u;
 constexpr std::uint32_t kFlagReference = 2u;
@@ -35,9 +34,7 @@ constexpr std::uint32_t kFlagSun = 32u;
 constexpr std::uint32_t kFlagDebug = 64u;
 constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
-// Light list and emitter caps (engine choices, docs/remaster/pathtracing.md).
-constexpr std::size_t kMaxPointLights = 4095;
-constexpr std::size_t kMaxEmitters = 65536;
+// Caps (engine choices, docs/remaster/pathtracing.md).
 constexpr std::size_t kMaxTargets = 262144;
 constexpr std::size_t kMaxCausticLights = 64;
 // The photons' fixed point (pt_photons.comp splat, pt_caustic.comp accumAt).
@@ -84,12 +81,6 @@ struct PtMaterial {
 };
 static_assert(sizeof(PtMaterial) == 48, "PtMaterial must match shaders/rt/pt_common.glsl");
 
-struct PtLight {
-    float position[4];
-    float colour[4];
-    float extra[4];
-};
-static_assert(sizeof(PtLight) == 48, "PtLight must match shaders/rt/pt_common.glsl");
 
 struct GpuTargetBatch {
     float uv[4];
@@ -121,13 +112,6 @@ float bitsFloat(std::uint32_t bits)
     float value = 0.0f;
     std::memcpy(&value, &bits, sizeof(value));
     return value;
-}
-
-// A point light that reaches: the filter rm-rt's frame block uses (VulkanRemaster::writeFrameBlock).
-bool lightReaches(const kotor::Scene::WorldLight& light)
-{
-    return !light.ambientOnly && light.radius > 0.0f && light.multiplier > 0.0f
-        && (light.colour.x > 0.0f || light.colour.y > 0.0f || light.colour.z > 0.0f);
 }
 
 // The rays see this static batch (VulkanRemaster's BLAS filter, solid and lit).
@@ -170,8 +154,8 @@ bool VulkanPathTracer::create(VulkanRemaster& owner, std::string& error)
     const std::vector<std::pair<VkDescriptorType, std::uint32_t>> bindings = {
         {ubo, 1},     // 0 params
         {ssbo, 1},    // 1 materials
-        {ssbo, 1},    // 2 lights
-        {ssbo, 1},    // 3 emitters
+        {ssbo, 1},    // 2 unused (the lights are rm-rt's lights[] and emissive[], set 0 bindings 3 and 4)
+        {ssbo, 1},    // 3 unused
         {ssbo, 1},    // 4 light CDF
         {ssbo, 1},    // 5 DI reservoirs
         {ssbo, 1},    // 6 GI reservoirs
@@ -242,8 +226,6 @@ bool VulkanPathTracer::create(VulkanRemaster& owner, std::string& error)
         const VkBufferUsageFlags storageUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         if (!ensureHostBuffer(slot.params, sizeof(PtParams), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
             || !ensureHostBuffer(slot.materials, 64u * sizeof(PtMaterial), storageUsage)
-            || !ensureHostBuffer(slot.lights, 64u * sizeof(PtLight), storageUsage)
-            || !ensureHostBuffer(slot.emitters, 64u * sizeof(Emitter), storageUsage)
             || !ensureHostBuffer(slot.lightCdf, 256u * sizeof(float), storageUsage)
             || !ensureHostBuffer(slot.targets, 64u * sizeof(Target), storageUsage)
             || !ensureHostBuffer(slot.targetBatches, 16u * sizeof(GpuTargetBatch), storageUsage)
@@ -559,7 +541,7 @@ void VulkanPathTracer::destroy()
     }
     destroyImages();
     for (Slot& slot : slots_) {
-        for (Buffer* buffer : {&slot.params, &slot.materials, &slot.lights, &slot.emitters, &slot.lightCdf, &slot.targets,
+        for (Buffer* buffer : {&slot.params, &slot.materials, &slot.lightCdf, &slot.targets,
                                &slot.targetBatches, &slot.causticLights}) {
             destroyBuffer(*buffer);
         }
@@ -612,10 +594,6 @@ VkImageView VulkanPathTracer::normalView() const { return normal_[parity()].view
 void VulkanPathTracer::sceneChanged()
 {
     scene_ = nullptr;
-    emittersBuilt_ = false;
-    emitters_.clear();
-    emitterPower_.clear();
-    emitterBatches_.clear();
     targetBatches_.clear();
     targets_.clear();
     targetArea_ = 0.0f;
@@ -628,88 +606,7 @@ void VulkanPathTracer::sceneChanged()
 void VulkanPathTracer::setScene(const kotor::Scene& scene)
 {
     clock_ = scene.clock;
-    if (scene_ != &scene || !emittersBuilt_) {
-        scene_ = &scene;
-        buildEmitters(scene);
-    }
-}
-
-// The static mesh's self-illuminated triangles join the light list (next-event estimation): the area's
-// glowing panels, screens and lamps light what is near them. Lightmapped meshes carry no self
-// illumination (meshEmission zeroes it, retail 00473af6). Per triangle: its mean self illumination
-// (linear) and area; the texel multiplies it in the shader. The strongest kMaxEmitters stay.
-void VulkanPathTracer::buildEmitters(const kotor::Scene& scene)
-{
-    emittersBuilt_ = true;
-    ++emitterGeneration_;
-    emitters_.clear();
-    emitterPower_.clear();
-    emitterBatches_.clear();
-    if (!pathTracing_) {
-        return;
-    }
-    struct Candidate {
-        float power;
-        Emitter emitter;
-        std::uint32_t batch;
-    };
-    std::vector<Candidate> candidates;
-    const std::uint32_t textures = static_cast<std::uint32_t>(scene.textures.size());
-    for (const kotor::TextureBatch& batch : scene.batches) {
-        if (!solidLitBatch(batch) || batch.texture >= textures || batch.firstIndex + batch.indexCount > scene.indices.size()) {
-            continue;
-        }
-        for (std::uint32_t i = 0; i + 2u < batch.indexCount; i += 3u) {
-            const std::uint32_t a = scene.indices[batch.firstIndex + i];
-            const std::uint32_t b = scene.indices[batch.firstIndex + i + 1u];
-            const std::uint32_t c = scene.indices[batch.firstIndex + i + 2u];
-            if (a >= scene.vertices.size() || b >= scene.vertices.size() || c >= scene.vertices.size()) {
-                continue;
-            }
-            const kotor::SceneVertex& va = scene.vertices[a];
-            const kotor::SceneVertex& vb = scene.vertices[b];
-            const kotor::SceneVertex& vc = scene.vertices[c];
-            const kotor::Vec3 self = (va.selfIllum + vb.selfIllum + vc.selfIllum) * (1.0f / 3.0f);
-            const kotor::Vec3 emission = toLinear(kotor::Vec3{std::min(self.x, 1.0f), std::min(self.y, 1.0f),
-                                                              std::min(self.z, 1.0f)});
-            if (luminance(emission) < 0.01f) {
-                continue;
-            }
-            const float area = 0.5f * kotor::length(kotor::cross(vb.position - va.position, vc.position - va.position));
-            if (area < 1e-5f) {
-                continue;
-            }
-            Candidate candidate{};
-            candidate.power = luminance(emission) * area;
-            candidate.batch = batch.firstIndex;
-            Emitter& e = candidate.emitter;
-            copy3(e.p0, va.position, area);
-            copy3(e.p1, vb.position, 0.0f);
-            copy3(e.p2, vc.position, 0.0f);
-            e.uv01[0] = va.uv.x;
-            e.uv01[1] = va.uv.y;
-            e.uv01[2] = vb.uv.x;
-            e.uv01[3] = vb.uv.y;
-            e.uv2[0] = vc.uv.x;
-            e.uv2[1] = vc.uv.y;
-            copy3(e.emission, emission, bitsFloat(batch.texture));
-            candidates.push_back(candidate);
-        }
-    }
-    if (candidates.size() > kMaxEmitters) {
-        std::nth_element(candidates.begin(), candidates.begin() + kMaxEmitters, candidates.end(),
-                         [](const Candidate& x, const Candidate& y) { return x.power > y.power; });
-        candidates.resize(kMaxEmitters);
-    }
-    emitters_.reserve(candidates.size());
-    emitterPower_.reserve(candidates.size());
-    for (const Candidate& candidate : candidates) {
-        emitters_.push_back(candidate.emitter);
-        emitterPower_.push_back(candidate.power);
-        emitterBatches_.insert(candidate.batch);
-    }
-    logInfo(concat("remaster path tracer: ", emitters_.size(), " emissive triangles in the light list (",
-                   emitterBatches_.size(), " batches)"));
+    scene_ = &scene;
 }
 
 void VulkanPathTracer::beginMaterials(std::uint32_t slot, std::size_t records)
@@ -763,9 +660,6 @@ void VulkanPathTracer::writeMaterial(std::uint32_t record, const kotor::TextureB
     }
     if ((geomFlags & kGeomUnlit) != 0u) {
         m.kind |= kMatUnlit;
-    }
-    if (staticMesh && emitterBatches_.count(batch.firstIndex) != 0u) {
-        m.kind |= kMatEmitterNee;
     }
     // The GL material diffuse scales the vertex-lit path only (retail 00473b55); lightmaps ignore it.
     if ((geomFlags & kGeomLightmap) == 0u) {
@@ -887,7 +781,7 @@ void VulkanPathTracer::readTimestamps()
         logInfo(concat("remaster pt gpu ms (avg of ", timeFrames_, " frames, ", extent_.width, "x", extent_.height,
                        "): primary ", ms(kPtPrimary), " di ", ms(kPtDi), " indirect ", ms(kPtIndirect), " gi ",
                        ms(kPtGi), " accumulate+denoise ", ms(kPtDenoise), " caustics ", ms(kPtCaustics), " output ",
-                       ms(kPtOutput), " total ", ms(0), " | lights ", lightCount_, " emitters ", emitters_.size(),
+                       ms(kPtOutput), " total ", ms(0), " | lights ", lightCount_, " emitters ", emitterCount_,
                        " caustic targets ", targets_.size(), " caustic lights ", causticLightCount_));
         timeSums_ = {};
         timeFrames_ = 0;
@@ -938,67 +832,39 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
         }
     }
 
-    // ---- lights: [0] the sun, [1 + i] Scene::lights[i] (ids stay put for ReSTIR) ----
-    const std::size_t points = std::min(scene.lights.size(), kMaxPointLights);
-    lightCount_ = static_cast<std::uint32_t>(1u + points);
-    const std::uint32_t emitterCount = pathTracing_ ? static_cast<std::uint32_t>(emitters_.size()) : 0u;
-    const std::uint32_t total = lightCount_ + emitterCount;
-    if (!ensureHostBuffer(data.lights, lightCount_ * sizeof(PtLight), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
-        || !ensureHostBuffer(data.lightCdf, total * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
-        || !ensureHostBuffer(data.emitters, std::max<std::size_t>(emitterCount, 1u) * sizeof(Emitter),
-                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
+    // ---- lights: [0] the sun, [1 + i] rm-rt's lights[i], then rm-rt's emissive[] triangles ----
+    const auto& rtLights = owner_->lightSummaries();
+    const auto& rtEmissive = owner_->emissiveSummaries();
+    lightCount_ = static_cast<std::uint32_t>(1u + rtLights.size());
+    emitterCount_ = pathTracing_ ? static_cast<std::uint32_t>(rtEmissive.size()) : 0u;
+    const std::uint32_t total = lightCount_ + emitterCount_;
+    if (!ensureHostBuffer(data.lightCdf, total * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
         return false;
     }
     const bool sunOn = settings_.ptSun;
     const kotor::Vec3 sunDir = kotor::normalize(kotor::Vec3{kSunX, kSunY, kSunZ});
     const kotor::Vec3 sunColour = sunOn ? toLinear(scene.diffuse) : kotor::Vec3{};
-    auto* lights = static_cast<PtLight*>(data.lights.mapped);
     auto* cdf = static_cast<float*>(data.lightCdf.mapped);
     std::vector<float> weights(total, 0.0f);
-    {
-        PtLight sun{};
-        copy3(sun.position, sunDir * 100000.0f, 1.0f);
-        copy3(sun.colour, sunColour, 0.0f);
-        sun.extra[0] = 100000.0f;
-        lights[0] = sun;
-        // The sun weighs as much as a bright lamp at arm's length: inside, its rays mostly end on a roof.
-        weights[0] = luminance(sunColour) * 0.5f;
-    }
+    // The sun weighs as much as a bright lamp at arm's length: inside, its rays mostly end on a roof.
+    weights[0] = luminance(sunColour) * 0.5f;
     const float reach = 400.0f;
-    for (std::size_t i = 0; i < points; ++i) {
-        const kotor::Scene::WorldLight& light = scene.lights[i];
-        PtLight out{};
-        const float radius = std::max(light.radius, 0.1f);
+    for (std::size_t i = 0; i < rtLights.size(); ++i) {
+        const VulkanRemaster::LightSummary& light = rtLights[i];
+        const float radius = light.radius;
         const float k = 9.0f / (2.0f * radius * radius);
-        copy3(out.position, light.position, 0.0f);
-        out.extra[0] = radius;
-        if (lightReaches(light)) {
-            const kotor::Vec3 colour = toLinear(light.colour * light.multiplier);
-            copy3(out.colour, colour, k);
-            // Weight: its colour where the eye is (or at its radius, whichever is nearer), so lamps by
-            // the camera get most samples. ReSTIR's reuse spreads what each pixel finds.
-            const float distance = std::max(kotor::length(light.position - camera.eye) - radius * 0.5f, 0.0f);
-            if (distance < reach + radius) {
-                const float attenuation = std::pow(1.0f / (1.0f + k * distance * distance), 2.2f);
-                weights[1 + i] = luminance(colour) * std::max(attenuation, 0.002f);
-            }
-        } else {
-            copy3(out.colour, kotor::Vec3{}, k);
+        // Weight: its colour where the eye is (or at its radius, whichever is nearer), so lamps by
+        // the camera get most samples. ReSTIR's reuse spreads what each pixel finds.
+        const float distance = std::max(kotor::length(light.position - camera.eye) - radius * 0.5f, 0.0f);
+        if (distance < reach + radius) {
+            const float attenuation = std::pow(1.0f / (1.0f + k * distance * distance), 2.2f);
+            weights[1 + i] = luminance(toLinear(light.colour)) * std::max(attenuation, 0.002f);
         }
-        lights[1 + i] = out;
     }
-    if (emitterCount > 0) {
-        if (data.emitterGeneration != emitterGeneration_) {
-            std::memcpy(data.emitters.mapped, emitters_.data(), emitters_.size() * sizeof(Emitter));
-            data.emitterGeneration = emitterGeneration_;
-        }
-        for (std::uint32_t i = 0; i < emitterCount; ++i) {
-            const Emitter& e = emitters_[i];
-            const kotor::Vec3 centre{(e.p0[0] + e.p1[0] + e.p2[0]) / 3.0f, (e.p0[1] + e.p1[1] + e.p2[1]) / 3.0f,
-                                     (e.p0[2] + e.p1[2] + e.p2[2]) / 3.0f};
-            const float d = kotor::length(centre - camera.eye);
-            weights[lightCount_ + i] = d < reach ? emitterPower_[i] * 0.5f / (3.14159265f * std::max(d * d, 1.0f)) : 0.0f;
-        }
+    for (std::uint32_t i = 0; i < emitterCount_; ++i) {
+        const float d = kotor::length(rtEmissive[i].centre - camera.eye);
+        // Its area x radiance (before the texel) over the distance to the eye.
+        weights[lightCount_ + i] = d < reach ? std::max(rtEmissive[i].power, 0.0f) * 0.5f / (3.14159265f * std::max(d * d, 1.0f)) : 0.0f;
     }
     double sum = 0.0;
     for (float w : weights) {
@@ -1046,20 +912,16 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
         if (sunOn && luminance(sunColour) > 0.0f) {
             candidates.emplace_back(luminance(sunColour), 0u);
         }
-        for (std::size_t i = 0; i < points; ++i) {
-            const kotor::Scene::WorldLight& light = scene.lights[i];
-            if (!lightReaches(light)) {
-                continue;
-            }
-            const float radius = std::max(light.radius, 0.1f);
+        for (std::size_t i = 0; i < rtLights.size(); ++i) {
+            const VulkanRemaster::LightSummary& light = rtLights[i];
+            const float radius = light.radius;
             const float gap = std::max(kotor::length(light.position - centre) - halfDiagonal, 0.0f);
             if (gap > radius) {
                 continue;
             }
             const float k = 9.0f / (2.0f * radius * radius);
             const float attenuation = std::pow(1.0f / (1.0f + k * gap * gap), 2.2f);
-            candidates.emplace_back(luminance(toLinear(light.colour * light.multiplier)) * attenuation,
-                                    static_cast<std::uint32_t>(1u + i));
+            candidates.emplace_back(luminance(toLinear(light.colour)) * attenuation, static_cast<std::uint32_t>(1u + i));
         }
         std::sort(candidates.begin(), candidates.end(), std::greater<>());
         if (candidates.size() > kMaxCausticLights) {
@@ -1089,9 +951,9 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     PtParams params{};
     copy3(params.sunDir, sunDir, sunOn ? 1.0f : 0.0f);
     copy3(params.sunColour, sunColour, 0.0f);
-    copy3(params.sky, toLinear(scene.ambient), 0.0f);
+    copy3(params.sky, toLinear(scene.ambient), owner_->emissiveThreshold());
     params.counts[0] = lightCount_;
-    params.counts[1] = emitterCount;
+    params.counts[1] = emitterCount_;
     params.counts[2] = causticLightCount_ > 0 ? static_cast<std::uint32_t>(targets_.size()) : 0u;
     params.counts[3] = causticLightCount_;
     params.flags[0] = (pathTracing_ ? kFlagPathTracing : 0u) | (reference_ ? kFlagReference : 0u)
@@ -1148,8 +1010,8 @@ void VulkanPathTracer::writeSet(VkDescriptorSet set, const RemasterSceneTargets&
     const VkImageLayout general = VK_IMAGE_LAYOUT_GENERAL;
     buffer(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, data.params);
     buffer(1, ssbo, data.materials);
-    buffer(2, ssbo, data.lights);
-    buffer(3, ssbo, data.emitters);
+    buffer(2, ssbo, data.lightCdf);
+    buffer(3, ssbo, data.lightCdf);
     buffer(4, ssbo, data.lightCdf);
     buffer(5, ssbo, diReservoirs_);
     buffer(6, ssbo, giReservoirs_);

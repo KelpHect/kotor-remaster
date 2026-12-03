@@ -135,7 +135,7 @@ void main()
     if (maxOf(d) <= 0.0) {
         return;
     }
-    float reach = lights[light].position.w > 0.5 ? lightDistance
+    float reach = light == 0u ? lightDistance
                                                   : lightDistance - clamp(lightDistance * 0.1, 0.25, 1.0);
     // The light's way to the point: solid geometry blocks it (other panes on the way pass 1 - alpha).
     float visible = ptVisibility(y + geometric * 0.01, toLight, max(reach, 0.0));
