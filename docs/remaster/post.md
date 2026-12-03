@@ -90,6 +90,12 @@ It runs in `VulkanBackend::recordRemasterFrame`:
 
 During the pass the scene depth is read in `DEPTH_STENCIL_READ_ONLY_OPTIMAL`.
 
+Under an upscaler (FSR), the effects run at render resolution on the jittered frame, before FSR. For
+example, render is 853x480 for a 1280x720 output at the quality preset. FSR then accumulates them like
+the rest of the scene. They use no history of their own: AO noise is a fixed pattern of the pixel
+position, and the bloom has no temporal filter. So there is nothing to reset on a camera cut, and the
+camera-cut fix in rm-frame does not change them.
+
 **Linear light.** The HDR scene target stores the Classic shader output gamma-encoded ("HDR scene
 colour" in frame.md). AO, bloom and the tone map work on linear light, using
 `linear = stored^2.2` and back (`VulkanPostFx::Settings::sceneGamma`). When rm-frame makes the scene
@@ -140,6 +146,23 @@ specifications; no third-party code was copied:
   Apache-2.0).
 - **PNG decoding** for texture replacements uses SDL3's `SDL_LoadPNG` (zlib licence), which is already a
   dependency.
+
+## Captures for comparisons
+
+`scripts/capture_remaster_compare.py` makes deterministic Classic vs remaster images. For each shot it
+fixes:
+
+- the module (or a save with `--load`);
+- the camera (`--capture-camera entry` or `x,y,z,lx,ly,lz,fov`);
+- the clock (`--fixed-dt`, `--frames`).
+
+It then runs each option set: classic, msaa4, anisotropy16, hires, remaster, remaster_ao,
+remaster_bloom, remaster_tonemap, fsr_quality, all and fsr_quality_all. For each set it writes a PNG, a
+side-by-side PNG against Classic (and against the remaster frame for AO, bloom and tone map), and a
+`manifest.tsv` with the exact command line of every image.
+
+The same command gives the same bytes; the gate checks this per feature. Images go only under `--out`,
+which is refused inside the install, and they are never committed.
 
 ## Tests
 
