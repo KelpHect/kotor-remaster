@@ -1695,11 +1695,19 @@ void VulkanScene::draw(VkCommandBuffer commandBuffer, const SceneCamera& camera,
     }
     const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / extent.height : 1.0f;
     std::size_t drawnMeshes = 0;
-    if (rt_ != nullptr && rtPrepared_ && motion_ != nullptr && rt_->traced()) {
-        // AO and GI composite between the solid and the blended surfaces.
+    const bool midScene = rt_ != nullptr && rtPrepared_ && motion_ != nullptr && midSceneHook_ && rt_->midSceneReady();
+    if (rt_ != nullptr && rtPrepared_ && motion_ != nullptr && (rt_->traced() || midScene)) {
+        // AO and GI composite between the solid and the blended surfaces; path tracing and caustics run
+        // there too (lane rm-pt), so water and glass are drawn over their result.
         phase_ = Phase::Opaque;
         drawnMeshes = recordMeshes(commandBuffer, camera, aspect, nullptr);
-        rt_->composite(commandBuffer, extent);
+        if (midScene) {
+            midSceneHook_(commandBuffer);
+            rt_->compositeMidScene(commandBuffer, extent);
+        }
+        if (rt_->traced()) {
+            rt_->composite(commandBuffer, extent);
+        }
         phase_ = Phase::Blended;
         recordMeshes(commandBuffer, camera, aspect, nullptr);
         phase_ = Phase::All;
@@ -2338,7 +2346,10 @@ std::vector<RemasterInstance> VulkanScene::collectRayTracingInstances() const
         instance.model = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
                           0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         if (mesh.entity == UINT32_MAX) {
-            instance.key = VulkanRemaster::kStaticKey;
+            // Only the area's room mesh is the static key; other meshes without an entity (rooms a
+            // scriptloop moves) get their own, or they would share its BLAS entry (lane rm-pt fix).
+            instance.key = &mesh == &meshes_.front() ? VulkanRemaster::kStaticKey
+                                                     : mesh.uid != 0 ? mesh.uid : 0x8000000000000000ull + static_cast<std::uint64_t>(&mesh - meshes_.data());
             instance.dynamic = false;
         } else {
             if (scene_ == nullptr || mesh.entity >= scene_->entities.size()) {

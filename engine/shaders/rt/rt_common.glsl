@@ -17,6 +17,7 @@ const uint kGeomAlphaTest = 1u;
 const uint kGeomLightmap = 2u;
 const uint kGeomDynamic = 4u;
 const uint kGeomUnlit = 8u;
+const uint kGeomTransmissive = 16u; // water / translucent pane, only while path tracing or caustics run (rm-pt)
 
 struct GeomRecord {
     uvec2 vertices;  // device address of the mesh's SceneVertex array
@@ -63,6 +64,9 @@ vec3 vertexVec3(VertexData data, uint index, uint offset)
 bool candidateSolid(uint record, uint primitive, vec2 bary)
 {
     GeomRecord r = records[record];
+    if ((r.flags & kGeomTransmissive) != 0u) {
+        return false; // the hybrid passes see through water and panes (the path tracer decides itself)
+    }
     if ((r.flags & kGeomAlphaTest) == 0u) {
         return true;
     }

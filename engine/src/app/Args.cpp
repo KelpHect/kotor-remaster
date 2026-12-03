@@ -131,13 +131,15 @@ ParseResult parseArguments(int argc, char** argv)
         if (arg == "--remaster" || arg == "--remaster-no-jitter" || arg == "--remaster-no-mv"
             || arg == "--remaster-framegen" || arg == "--remaster-pillarbox" || arg == "--rt-shadows"
             || arg == "--rt-ao" || arg == "--rt-reflections" || arg == "--rt-gi" || arg == "--shadow-maps"
-            || arg == "--rt-unsupported" || arg == "--rt-stats") {
+            || arg == "--rt-unsupported" || arg == "--rt-stats" || arg == "--pt" || arg == "--pt-reference"
+            || arg == "--rt-caustics" || arg == "--pt-no-restir" || arg == "--pt-no-sun") {
             result.options.remasterArgs.emplace_back(std::string(arg), std::string());
             continue;
         }
         if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
             || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
-            || arg == "--rt-denoiser" || arg == "--rt-ao-rays") {
+            || arg == "--rt-denoiser" || arg == "--rt-ao-rays" || arg == "--pt-bounces" || arg == "--pt-spp"
+            || arg == "--pt-exposure" || arg == "--rt-caustic-strength") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1078,6 +1080,15 @@ void printUsage()
         << "  --rt-ao-rays <n>      AO rays per pixel per frame (default 2)\n"
         << "  --rt-unsupported      Act as if the device had no ray queries (fallback tests)\n"
         << "  --rt-stats            Log the ray tracing passes' GPU times every 60 frames\n"
+        << "  --pt                  Path tracing replaces the raster lighting of the 3D scene (needs --remaster)\n"
+        << "  --pt-reference        Path tracing reference: accumulates while the view is still (screenshots)\n"
+        << "  --pt-bounces <n>      Path tracing: indirect bounces (default 3)\n"
+        << "  --pt-spp <n>          Path tracing: indirect paths per pixel per frame (default 1)\n"
+        << "  --pt-no-restir        Path tracing without ReSTIR reuse (plain next-event estimation)\n"
+        << "  --pt-no-sun           Path tracing without the ARE sun light\n"
+        << "  --pt-exposure <x>     Path tracing: radiance scale before the display encode (default 1)\n"
+        << "  --rt-caustics         Caustics through and off water and glass (needs --remaster)\n"
+        << "  --rt-caustic-strength <x>  Caustic brightness (default 1)\n"
         << "\n"
         << "Diagnostics:\n"
         << "  --self-test           Run the ImGui headless self-test and exit\n"

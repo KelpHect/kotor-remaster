@@ -1,0 +1,77 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Path tracing, pass 2: ReSTIR DI spatial reuse and the direct light (one shadow ray per pixel).
+// Reads the temporal reservoirs, writes the final ones (next frame's temporal input) and the direct D.
+
+#include "pt_common.glsl"
+#include "pt_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int kNeighbours = 4;
+const float kRadius = 20.0;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = screenSize();
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    rngInit(uvec2(pixel), 23u);
+    uint index = pixelIndex(pixel);
+    vec3 position;
+    vec3 normal;
+    uint record;
+    if (!ptHas(kFlagPathTracing) || !loadPrimary(pixel, position, normal, record)) {
+        diRes[index] = diPack(diEmpty());
+        imageStore(outDirect, pixel, vec4(0.0));
+        return;
+    }
+    DiReservoir own = diUnpack(diRes[pixelCount() + index]);
+    DiReservoir r = diEmpty();
+    vec3 dir;
+    float dist;
+    if (own.light != kNone) {
+        float target = lum(lightSample(own.light, own.u, position, normal, dir, dist));
+        diUpdate(r, own.light, own.u, target, target * own.W * own.M, own.M);
+    }
+    if (ptHas(kFlagRestir) && !ptHas(kFlagReference)) {
+        float distance = length(position - rtFrame.eye.xyz);
+        for (int i = 0; i < kNeighbours; ++i) {
+            float angle = rnd() * 2.0 * kPi;
+            float radius = sqrt(rnd()) * kRadius;
+            ivec2 q = pixel + ivec2(round(vec2(cos(angle), sin(angle)) * radius));
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size)) || q == pixel) {
+                continue;
+            }
+            vec3 qPosition;
+            vec3 qNormal;
+            uint qRecord;
+            if (!loadPrimary(q, qPosition, qNormal, qRecord) || dot(qNormal, normal) < 0.9
+                || abs(dot(qPosition - position, normal)) > 0.05 + 0.01 * distance) {
+                continue;
+            }
+            DiReservoir other = diUnpack(diRes[pixelCount() + pixelIndex(q)]);
+            if (other.light == kNone || other.M <= 0.0) {
+                continue;
+            }
+            float target = lum(lightSample(other.light, other.u, position, normal, dir, dist));
+            diUpdate(r, other.light, other.u, target, target * other.W * other.M, other.M);
+        }
+    }
+    diFinish(r);
+    vec3 direct = vec3(0.0);
+    if (r.light != kNone && r.W > 0.0) {
+        vec3 d = lightSample(r.light, r.u, position, normal, dir, dist);
+        float visible = lightVisibility(r.light, position, normal, dir, dist);
+        direct = d * r.W * visible;
+        if (visible <= 0.0) {
+            r.W = 0.0; // the next frame does not reuse a blocked light
+        }
+    }
+    r.M = min(r.M, 20.0 * 8.0);
+    diRes[index] = diPack(r);
+    imageStore(outDirect, pixel, vec4(direct, 1.0));
+}

@@ -47,6 +47,7 @@ public:
     // Targets in COLOR_ATTACHMENT_OPTIMAL from UNDEFINED (their content is cleared by the pass).
     void prepareTargets(VkCommandBuffer commandBuffer);
     VkImage colourImage() const { return colour_.image; }
+    VkImage motionImage() const { return motion_.image; }
     VkImageView colourView() const { return colour_.view; }
     VkImageView motionView() const { return motion_.view; }
     VkImageView reactiveView() const { return reactive_.view; }

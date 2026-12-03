@@ -85,6 +85,9 @@ public:
     // ---- remaster ray tracing (docs/remaster/raytracing.md) --------------------------------------------
     // The backend's ray tracing renderer, or nullptr. Set before upload(); runs only in the remaster pass.
     void setRayTracing(VulkanRemaster* rayTracing) { rt_ = rayTracing; }
+    // Path tracing / caustics (lane rm-pt): called between the solid and the blended surfaces when the
+    // remaster passes run mid-scene. The hook ends the rendering, records the passes and resumes it.
+    void setMidSceneHook(std::function<void(VkCommandBuffer)> hook) { midSceneHook_ = std::move(hook); }
     // Builds the scene pipelines with the ray tracing fragment shader (sets 0-4 as the remaster
     // pipelines, set 5 the ray tracing set). After enableRemaster.
     bool enableRayTracing(VkFormat colour, VkFormat motion, VkFormat reactive, std::string& error);
@@ -354,6 +357,7 @@ private:
     void syncRayTracingTextures();
     void destroyRayTracing();
     VulkanRemaster* rt_ = nullptr;
+    std::function<void(VkCommandBuffer)> midSceneHook_;
     Phase phase_ = Phase::All;
     std::vector<PendingBlend> blended_;
     RemasterPipelines rtPipelines_;               // opaque, alpha, additive with the ray tracing fragment shader

@@ -1,4 +1,5 @@
 #include "render/VulkanRemaster.h"
+#include "render/VulkanPathTracer.h"
 #include "render/VulkanRemasterShaders.h"
 
 #include "core/Log.h"
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +24,9 @@ constexpr std::uint32_t kGeomAlphaTest = 1u;
 constexpr std::uint32_t kGeomLightmap = 2u;
 constexpr std::uint32_t kGeomDynamic = 4u;
 constexpr std::uint32_t kGeomUnlit = 8u;
+// Water and translucent panes (lane rm-pt, only while path tracing or caustics run): the hybrid passes'
+// candidateSolid lets rays through them, the path tracer and the caustic photons decide per ray.
+constexpr std::uint32_t kGeomTransmissive = 16u;
 
 // shaders/rt/rt_frame.glsl
 constexpr std::uint32_t kFeatureShadows = 1u;
@@ -262,7 +267,8 @@ std::string RemasterModes::describe() const
 {
     return concat("shadows=", rtShadows ? "rt" : (shadowMaps ? "shadowmap" : "off"), " ao=", rtAo ? "rt" : "off",
                   " reflections=", rtReflections ? "rt" : "off", " gi=", rtGi ? "rt" : "off",
-                  " denoiser=", screenPasses() ? denoiser : std::string("none"));
+                  " pt=", pathTracing ? (ptReference ? "reference" : "on") : "off", " caustics=", caustics ? "on" : "off",
+                  " denoiser=", screenPasses() || pathTracing ? denoiser : std::string("none"));
 }
 
 RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const RemasterCaps& caps, bool deviceHasRayQuery,
@@ -309,7 +315,29 @@ RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const Rem
             *target = true;
         }
     }
-    if (modes.screenPasses()) {
+    // Path tracing (lane rm-pt) replaces the raster lighting, so the hybrid features above would only be
+    // overwritten: they are dropped while it runs. Caustics run with either.
+    if (settings.pathTracing) {
+        if (rt) {
+            modes.pathTracing = true;
+            modes.ptReference = settings.ptReference;
+            if (modes.rtShadows || modes.rtReflections || modes.rtAo || modes.rtGi || modes.shadowMaps) {
+                log.push_back("remaster: path tracing replaces the ray-traced shadows, reflections, AO and GI and "
+                              "the shadow maps; those are off");
+            }
+            modes.rtShadows = modes.rtReflections = modes.rtAo = modes.rtGi = modes.shadowMaps = false;
+        } else {
+            log.push_back(concat("remaster: path tracing unavailable (", why, "); remaster frame with raster lighting"));
+        }
+    }
+    if (settings.caustics) {
+        if (rt) {
+            modes.caustics = true;
+        } else {
+            log.push_back(concat("remaster: ray-traced caustics unavailable (", why, "); none"));
+        }
+    }
+    if (modes.screenPasses() || modes.pathTracing) {
         if (settings.denoiser == "none") {
             modes.denoiser = "none";
         } else {
@@ -390,9 +418,14 @@ public:
 
     void resize(VulkanRemaster& owner) override
     {
-        for (auto& signal : signals_) {
+        for (std::size_t index = 0; index < signals_.size(); ++index) {
+            Signal& signal = signals_[index];
             for (auto* image : {&signal.history[0], &signal.history[1], &signal.temp[0], &signal.temp[1]}) {
                 owner.destroyImage(*image);
+                // The path traced signal's images exist only while the path tracer runs, the others as before.
+                if ((index == static_cast<std::size_t>(RemasterSignal::PathTraced)) != owner.modes().pathTracing) {
+                    continue;
+                }
                 std::string error;
                 if (!owner.createImage(VK_FORMAT_R16G16B16A16_SFLOAT,
                                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -448,7 +481,10 @@ public:
             std::uint32_t channels;
             float maxHistory;
             std::uint32_t reset;
-        } push{0u, which == RemasterSignal::Ao ? 1u : 3u, which == RemasterSignal::Ao ? 24.0f : 32.0f,
+        } push{0u, which == RemasterSignal::Ao ? 1u : 3u,
+               // The path tracer accumulates over time itself (motion vectors): the temporal pass only
+               // copies, the a-trous passes filter.
+               which == RemasterSignal::Ao ? 24.0f : which == RemasterSignal::Gi ? 32.0f : 1.0f,
                reset_ ? 1u : 0u};
         const VkExtent2D extent = owner.extent();
         const std::uint32_t groupsX = (extent.width + 7u) / 8u;
@@ -477,7 +513,7 @@ public:
             run(atrous_, 1u + i, input, output);
             input = output;
         }
-        if (which == RemasterSignal::Gi) {
+        if (which == RemasterSignal::Gi || which == RemasterSignal::PathTraced) {
             reset_ = false; // both signals have run this frame (AO first when both are on)
         } else if (!owner.modes().rtGi) {
             reset_ = false;
@@ -491,7 +527,7 @@ private:
         VulkanRemaster::Image temp[2];
         std::array<VkDescriptorSet, VulkanRemaster::kMaxSlots * 4> sets{};
     };
-    std::array<Signal, 2> signals_{};
+    std::array<Signal, 3> signals_{};
     VkDescriptorSetLayout layout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline temporal_ = VK_NULL_HANDLE;
@@ -584,6 +620,14 @@ private:
 };
 
 } // namespace
+
+std::unique_ptr<RemasterDenoiser> createRemasterDenoiser(const std::string& name)
+{
+    if (name == "svgf") {
+        return std::make_unique<SvgfDenoiser>();
+    }
+    return std::make_unique<PassThroughDenoiser>();
+}
 
 // ---------------------------------------------------------------------------------------------
 // VulkanRemaster: setup
@@ -834,8 +878,20 @@ VkDescriptorSet VulkanRemaster::sceneSet() const
     return modes_.rayTracing() ? slotData_[slot_].rtSet : slotData_[slot_].smSet;
 }
 
+VkImageView VulkanRemaster::gbufferNormalView() const
+{
+    // While the path tracer runs, the denoiser filters its signal with its own G-buffer.
+    if (pathTracer_ && modes_.pathTracing) {
+        return pathTracer_->normalView();
+    }
+    return gNormal_.view;
+}
+
 VkImageView VulkanRemaster::positionView(bool previous) const
 {
+    if (pathTracer_ && modes_.pathTracing) {
+        return pathTracer_->positionView(previous);
+    }
     const std::size_t parity = static_cast<std::size_t>(frameNumber_ & 1u);
     return positions_[previous ? parity ^ 1u : parity].view;
 }
@@ -963,6 +1019,13 @@ bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice
     }
     if (modes_.screenPasses() && !createScreenResources(error)) {
         return false;
+    }
+    if (modes_.midScene()) {
+        includeTransmissive_ = true;
+        pathTracer_ = std::make_unique<VulkanPathTracer>();
+        if (!pathTracer_->create(*this, error)) {
+            return false;
+        }
     }
     if (modes_.stats) {
         VkQueryPoolCreateInfo query{};
@@ -1544,6 +1607,9 @@ void VulkanRemaster::resize(VkExtent2D extent)
             logInfo(concat("remaster: screen targets ", extent_.width, "x", extent_.height));
         }
     }
+    if (pathTracer_) {
+        pathTracer_->resize(extent_);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1599,6 +1665,39 @@ void VulkanRemaster::sceneChanged()
     collectGarbage(true);
     resetHistory_ = true;
     cacheCleared_ = false;
+    paneTextures_.clear();
+    if (pathTracer_) {
+        pathTracer_->sceneChanged();
+    }
+}
+
+// A translucent pane (glass, force fields): a blended texture whose alpha lies strictly between clear and
+// solid over most of its texels. Foliage cards and grates are blended too, but their alpha is mostly 0 or
+// 1 (a cutout): those keep rm-rt's alpha test. Engine choice (docs/remaster/pathtracing.md).
+bool VulkanRemaster::translucentPane(std::uint32_t texture)
+{
+    const auto known = paneTextures_.find(texture);
+    if (known != paneTextures_.end()) {
+        return known->second;
+    }
+    bool pane = false;
+    if (scene_ != nullptr && texture < scene_->textures.size()) {
+        const kotor::Image& image = scene_->textures[texture].image;
+        const std::size_t texels = static_cast<std::size_t>(std::max(image.width, 0)) * std::max(image.height, 0);
+        if (texels > 0 && image.rgba.size() >= texels * 4u) {
+            const std::size_t step = std::max<std::size_t>(1u, texels / 4096u);
+            std::size_t partial = 0;
+            std::size_t seen = 0;
+            for (std::size_t i = 0; i < texels; i += step) {
+                const std::uint8_t a = image.rgba[i * 4u + 3u];
+                partial += (a > 10u && a < 245u) ? 1u : 0u;
+                ++seen;
+            }
+            pane = seen > 0 && partial * 2u >= seen;
+        }
+    }
+    paneTextures_.emplace(texture, pane);
+    return pane;
 }
 
 void VulkanRemaster::setTextures(const std::vector<VkImageView>& views, const std::vector<VkSampler>& samplers)
@@ -1744,6 +1843,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     };
     std::vector<Placed> placed;
     placed.reserve(instances.size());
+    std::unordered_set<const Blas*> queued;
     VkDeviceSize scratchTotal = 0;
     blasBytes_ = 0;
 
@@ -1755,8 +1855,9 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             VkAccelerationStructureGeometryKHR geometry{};
             geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
             geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-            geometry.flags = (part.flags & kGeomAlphaTest) != 0 ? VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR
-                                                                : VK_GEOMETRY_OPAQUE_BIT_KHR;
+            geometry.flags = (part.flags & (kGeomAlphaTest | kGeomTransmissive)) != 0
+                ? VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR
+                : VK_GEOMETRY_OPAQUE_BIT_KHR;
             auto& triangles = geometry.geometry.triangles;
             triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
             triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
@@ -1780,20 +1881,28 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         std::uint64_t signature = mixHash(instance.vertexCount, instance.dynamic ? 1u : 0u);
         for (const kotor::TextureBatch& batch : *instance.batches) {
             // drawBatch draws nothing without a real texture (texture >= the trailing white): neither do rays.
+            const bool water = batch.blend == kotor::BlendMode::Alpha && batch.envOnlyAlpha >= 0.0f;
             if (batch.indexCount < 3u || batch.texture >= white || batch.blend == kotor::BlendMode::Additive
                 || batch.maxDistance > 0.0f
                 || batch.shell != 0u || batch.unlit || !batch.depthTest
-                || (batch.blend == kotor::BlendMode::Alpha && batch.envOnlyAlpha >= 0.0f)) {
+                || (water && !includeTransmissive_)) {
                 continue;
             }
+            // Path tracing / caustics: water and translucent panes are transmissive (lane rm-pt).
+            const bool transmissive = includeTransmissive_
+                && (water
+                    || (batch.blend == kotor::BlendMode::Alpha && batch.showsBehind && batch.alphaRef < 0.0f
+                        && translucentPane(batch.texture)));
             Part part;
             part.firstIndex = batch.firstIndex;
             part.indexCount = batch.indexCount - batch.indexCount % 3u;
             part.texture = batch.texture;
             part.lightmap = batch.lightmap < white ? batch.lightmap : UINT32_MAX; // the last texture is white
-            const bool alphaTest = batch.alphaRef >= 0.0f || batch.blend == kotor::BlendMode::Alpha;
+            part.batch = static_cast<std::uint32_t>(&batch - instance.batches->data());
+            const bool alphaTest = !transmissive && (batch.alphaRef >= 0.0f || batch.blend == kotor::BlendMode::Alpha);
             part.flags = (alphaTest ? kGeomAlphaTest : 0u) | (part.lightmap != UINT32_MAX ? kGeomLightmap : 0u)
-                | (instance.dynamic ? kGeomDynamic : 0u) | (kotor::batchShadeMode(batch) > 0.5f ? kGeomUnlit : 0u);
+                | (instance.dynamic ? kGeomDynamic : 0u) | (kotor::batchShadeMode(batch) > 0.5f ? kGeomUnlit : 0u)
+                | (transmissive ? kGeomTransmissive : 0u);
             part.alphaRef = batch.alphaRef >= 0.0f ? batch.alphaRef : 0.5f;
             if (part.texture >= textureCapacity_) {
                 // Past what the bindless array holds (logged in updateSlotSets): no alpha test, texture 0.
@@ -1806,12 +1915,18 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             }
             parts.push_back(part);
             signature = mixHash(signature, (static_cast<std::uint64_t>(part.firstIndex) << 32) | part.indexCount);
-            signature = mixHash(signature, alphaTest ? 1u : 0u);
+            signature = mixHash(signature, (alphaTest ? 1u : 0u) | (transmissive ? 2u : 0u));
         }
         if (parts.empty()) {
             continue;
         }
-        BlasEntry& entry = blas_[instance.key];
+        // Entity meshes copied from one another keep their uid (EntityMesh copies): the vertex buffer
+        // tells them apart, so two meshes never share one entry (lane rm-pt fix: shared entries queued
+        // several builds into one acceleration structure, a device loss).
+        const std::uint64_t key = instance.key == kStaticKey
+            ? kStaticKey
+            : mixHash(instance.key, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(instance.vertexBuffer)));
+        BlasEntry& entry = blas_[key];
         if (entry.vertexBuffer != instance.vertexBuffer || entry.indexBuffer != instance.indexBuffer
             || entry.vertexCount != instance.vertexCount || entry.signature != signature
             || entry.dynamic != instance.dynamic) {
@@ -1854,6 +1969,39 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             update = blas.updates < 64u;
             build = !update; // a refit slowly loses quality: rebuild now and then
         }
+        if (build || update) {
+            // The sizes of exactly the geometry this build describes (lane rm-pt: a stale size let a
+            // build overrun its acceleration structure, a device loss).
+            std::vector<VkAccelerationStructureGeometryKHR> sized;
+            std::vector<std::uint32_t> sizedCounts;
+            describeGeometry(entry, sized, sizedCounts);
+            VkAccelerationStructureBuildGeometryInfoKHR sizeInfo{};
+            sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+            sizeInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+            sizeInfo.flags = entry.dynamic ? (VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+                                              | VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+                                           : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+            sizeInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+            sizeInfo.geometryCount = static_cast<std::uint32_t>(sized.size());
+            sizeInfo.pGeometries = sized.data();
+            VkAccelerationStructureBuildSizesInfoKHR sizes{};
+            sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+            vkGetAccelerationStructureBuildSizesKHR(device_, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &sizeInfo,
+                                                    sizedCounts.data(), &sizes);
+            entry.storage = sizes.accelerationStructureSize;
+            entry.buildScratch = sizes.buildScratchSize;
+            entry.updateScratch = sizes.updateScratchSize;
+        }
+        if ((build || update) && blas.handle != VK_NULL_HANDLE && blas.storage < entry.storage) {
+            static int logged = 0;
+            if (logged++ < 8) {
+                logWarn(concat("remaster BLAS: key ", key, " storage ", blas.storage, " < ", entry.storage, update ? " (refit)" : "",
+                               " parts ", entry.parts.size(), " vertices ", entry.vertexCount));
+            }
+            retire(blas); // created for smaller geometry: a build into it would overrun it
+            build = true;
+            update = false;
+        }
         if (build && blas.handle == VK_NULL_HANDLE) {
             std::string error;
             if (!createBuffer(entry.storage,
@@ -1872,10 +2020,14 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                 destroyBlas(blas);
                 continue;
             }
+            blas.storage = entry.storage;
             VkAccelerationStructureDeviceAddressInfoKHR address{};
             address.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
             address.accelerationStructure = blas.handle;
             blas.address = vkGetAccelerationStructureDeviceAddressKHR(device_, &address);
+        }
+        if ((build || update) && !queued.insert(&blas).second) {
+            build = update = false; // the same geometry twice this frame: one build serves both
         }
         if (build || update) {
             const VkDeviceSize scratch = update ? entry.updateScratch : entry.buildScratch;
@@ -1931,6 +2083,14 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     tlasSizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
     vkGetAccelerationStructureBuildSizesKHR(device_, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &tlasInfo,
                                             &data.tlasCapacity, &tlasSizes);
+    if (data.tlas.handle != VK_NULL_HANDLE && data.tlas.storage < tlasSizes.accelerationStructureSize) {
+        static int logged = 0;
+        if (logged++ < 4) {
+            logWarn(concat("remaster TLAS: storage ", data.tlas.storage, " < ", tlasSizes.accelerationStructureSize,
+                           " for ", data.tlasCapacity, " instances"));
+        }
+        retire(data.tlas);
+    }
     if (data.tlas.handle == VK_NULL_HANDLE) {
         std::string error;
         if (!createBuffer(tlasSizes.accelerationStructureSize,
@@ -1948,6 +2108,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             destroyBlas(data.tlas);
             return;
         }
+        data.tlas.storage = tlasSizes.accelerationStructureSize;
     }
     const VkDeviceSize tlasScratchOffset = scratchTotal;
     scratchTotal += (tlasSizes.buildScratchSize + scratchAlignment_ - 1u) / scratchAlignment_ * scratchAlignment_;
@@ -1984,6 +2145,9 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     }
     auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(data.instanceMapped);
     auto* records = static_cast<GeomRecord*>(data.recordMapped);
+    if (pathTracer_) {
+        pathTracer_->beginMaterials(slot_, recordCount);
+    }
     std::uint32_t recordBase = 0;
     for (std::uint32_t i = 0; i < instanceCount; ++i) {
         const Placed& p = placed[i];
@@ -2010,6 +2174,10 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             record.lightmap = part.lightmap;
             record.flags = part.flags;
             record.alphaRef = part.alphaRef;
+            if (pathTracer_ && part.batch < p.instance->batches->size()) {
+                pathTracer_->writeMaterial(recordBase, (*p.instance->batches)[part.batch], part.flags,
+                                           p.instance->key == kStaticKey);
+            }
             records[recordBase++] = record;
         }
     }
@@ -2310,6 +2478,10 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     if (!ready_) {
         return;
     }
+    scene_ = &scene;
+    if (pathTracer_) {
+        pathTracer_->setScene(scene);
+    }
     if (modes_.rayTracing()) {
         // A texture index past what the set holds would read an unwritten descriptor.
         buildAccelerationStructures(commandBuffer, instances);
@@ -2322,6 +2494,10 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     stamp(commandBuffer, kStampShadowMap);
     writeFrameBlock(scene, camera, extent, viewProjection, previousViewProjection);
     prepared_ = slotData_[slot_].hasFrame || !modes_.rayTracing();
+    midScenePrepared_ = false;
+    if (pathTracer_ && prepared_) {
+        midScenePrepared_ = pathTracer_->prepare(commandBuffer, scene, camera, cut);
+    }
     if (!modes_.screenPasses()) {
         stamp(commandBuffer, kStampGBuffer);
         stamp(commandBuffer, kStampRays);
@@ -2470,6 +2646,27 @@ void VulkanRemaster::composite(VkCommandBuffer commandBuffer, VkExtent2D extent)
     }
 }
 
+bool VulkanRemaster::midSceneReady() const
+{
+    return ready_ && prepared_ && midScenePrepared_ && pathTracer_ != nullptr && pathTracer_->ready();
+}
+
+void VulkanRemaster::traceMidScene(VkCommandBuffer commandBuffer, const RemasterSceneTargets& targets)
+{
+    if (!midSceneReady()) {
+        return;
+    }
+    pathTracer_->trace(commandBuffer, targets);
+}
+
+void VulkanRemaster::compositeMidScene(VkCommandBuffer commandBuffer, VkExtent2D extent)
+{
+    if (!midSceneReady()) {
+        return;
+    }
+    pathTracer_->composite(commandBuffer, extent);
+}
+
 void VulkanRemaster::endScene(VkCommandBuffer commandBuffer)
 {
     if (!ready_) {
@@ -2493,6 +2690,7 @@ void VulkanRemaster::endFrame(VkCommandBuffer commandBuffer)
     }
     stamp(commandBuffer, kStampEnd);
     traced_ = false;
+    midScenePrepared_ = false;
 }
 
 std::span<const std::uint32_t> VulkanRemaster::sceneFragmentSpv() const
@@ -2533,6 +2731,13 @@ void VulkanRemaster::shutdown()
         }
         data = SlotResources{};
     }
+    if (pathTracer_) {
+        pathTracer_->destroy();
+        pathTracer_.reset();
+    }
+    includeTransmissive_ = false;
+    scene_ = nullptr;
+    paneTextures_.clear();
     if (denoiser_) {
         denoiser_->destroy(*this);
         denoiser_.reset();

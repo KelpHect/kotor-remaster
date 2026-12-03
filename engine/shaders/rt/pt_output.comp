@@ -1,0 +1,48 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Path tracing / caustics, last pass: the colour the composite puts on the HDR target.
+//   Path tracing: emission + albedo x (diffuse light + caustics) + mirror, x exposure, display-encoded
+//   like the Classic output; alpha 1 (the composite replaces the raster colour). Pixels the path tracer
+//   did not take (alpha 0) keep the raster colour.
+//   Caustics alone (hybrid): the light added to the raster colour, in linear terms; alpha 0 (the
+//   composite adds it).
+
+#include "pt_common.glsl"
+#include "pt_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = screenSize();
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    vec3 position;
+    vec3 normal;
+    uint record;
+    if (!loadPrimary(pixel, position, normal, record)) {
+        // Debug: magenta where the raster colour stays (no surface confirmed: sky, grass, effects).
+        imageStore(outColour, pixel, ptHas(kFlagDebug) ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(0.0));
+        return;
+    }
+    if (ptHas(kFlagDebug)) {
+        imageStore(outColour, pixel, vec4(normal * 0.5 + 0.5, 1.0));
+        return;
+    }
+    vec3 albedo = imageLoad(gAlbedo, pixel).rgb;
+    vec3 caustic = ptHas(kFlagCaustics) ? imageLoad(outCaustic, pixel).rgb * pt.tuning.y : vec3(0.0);
+    if (ptHas(kFlagPathTracing)) {
+        vec3 diffuse = max(texelFetch(denoisedDiffuse, pixel, 0).rgb, vec3(0.0));
+        vec3 specular = imageLoad(outAccumSpecular, pixel).rgb;
+        vec3 emission = imageLoad(gEmission, pixel).rgb;
+        vec3 radiance = (emission + albedo * (diffuse + caustic) + specular) * pt.tuning.x;
+        imageStore(outColour, pixel, vec4(toDisplay(radiance), 1.0));
+        return;
+    }
+    vec3 raster = texelFetch(colourCopy, pixel, 0).rgb;
+    vec3 lit = toDisplay(toLinear(raster) + albedo * caustic);
+    imageStore(outColour, pixel, vec4(max(lit - raster, vec3(0.0)), 0.0));
+}

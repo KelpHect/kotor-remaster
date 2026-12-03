@@ -55,7 +55,19 @@ struct RayTracingSettings {
     float giStrength = 0.6f;  // remaster.rt_gi_strength (percent)
     float shadowStrength = 0.85f; // remaster.rt_shadow_strength (percent): a blocked light's share a lightmap loses
 
-    bool rayTracingAsked() const { return shadows || ao || reflections || gi; }
+    // ---- path tracing and caustics (lane rm-pt, docs/remaster/pathtracing.md) ----------------------
+    bool pathTracing = false;  // remaster.pt / --pt: the path tracer replaces the raster lighting of the 3D scene
+    bool ptReference = false;  // remaster.pt_reference / --pt-reference: offline reference, accumulates while still
+    bool caustics = false;     // remaster.rt_caustics / --rt-caustics: caustics through and off water and glass
+    int ptBounces = 3;         // remaster.pt_bounces / --pt-bounces: indirect bounces (Russian roulette after 2)
+    int ptSamples = 1;         // remaster.pt_spp / --pt-spp: indirect paths per pixel per frame
+    bool ptRestir = true;      // remaster.pt_restir / --pt-no-restir: ReSTIR DI + GI reuse (off: plain NEE paths)
+    bool ptSun = true;         // remaster.pt_sun / --pt-no-sun: the ARE sun as a light (retail's gidy_sun)
+    float ptExposure = 1.0f;   // remaster.pt_exposure (percent) / --pt-exposure: scale before the display encode
+    float causticStrength = 1.0f; // remaster.rt_caustic_strength (percent)
+    int causticPhotons = 18;   // remaster.rt_caustic_photons (log2 per frame, 14..20)
+
+    bool rayTracingAsked() const { return shadows || ao || reflections || gi || pathTracing || caustics; }
     bool anyAsked() const { return rayTracingAsked() || shadowMaps; }
 };
 
