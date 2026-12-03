@@ -402,6 +402,13 @@ struct CombatOps {
                 result.minDamage = found->damageMin;
                 result.maxDamage = found->damageMax;
             }
+            // Sneak Attack feats 60..69 (SNEAK_ATTACK_1D6..10D6), the same creature statistics as the PC's
+            // (005b8820): the highest one the creature's feat list holds sets the dice.
+            for (const std::int32_t feat : found->stats.feats) {
+                if (feat >= 60 && feat <= 69) {
+                    result.sneakDice = std::max(result.sneakDice, feat - 59);
+                }
+            }
             for (const kotor::ActiveEffect& active : found->effects) {
                 if (active.remaining > 0.0f) {
                     result.attack += active.attackBonus;
@@ -3996,6 +4003,69 @@ int CombatOps::gate()
                   && savingThrow(hostile, 3, 500, 4, -1) == 0 && savingThrow(hostile, 3, 500, 4, 70) == 0,
               "save_death_type_005b92b0");
         std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == 15; });
+    }
+
+    // ---- Force push (004e3800, 0051c0d0): the target slides away from the creator --------------
+    {
+        const kotor::Vec3 before = a.position(hostile);
+        const kotor::Vec3 from = a.position(pc);
+        const float gapBefore = std::hypot(before.x - from.x, before.y - from.y);
+        applyEngineEffect(hostile, effect::kForcePushed, {}, 3.0f, pc);
+        check(a.actor(hostile).push.active, "force_push_starts_a_slide_004e3800");
+        for (int step = 0; step < 20; ++step) {
+            tickScriptEffects(a, 0.05f);
+        }
+        const kotor::Vec3 after = a.position(hostile);
+        const float gapAfter = std::hypot(after.x - from.x, after.y - from.y);
+        logInfo(concat("combat family: force push gap ", gapBefore, " -> ", gapAfter));
+        check(!a.actor(hostile).push.active && gapAfter >= gapBefore - 1.0e-3f && gapAfter <= gapBefore + 5.5f,
+              "force_push_slide_ends_within_5m_0051c0d0");
+        std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == effect::kForcePushed; });
+    }
+
+    // ---- NPC sneak attack dice come from the Sneak Attack feats 60..69 (005b8820) -----------------
+    {
+        kotor::Entity& creature = *entity(hostile);
+        const std::vector<std::int32_t> savedFeats = creature.stats.feats;
+        creature.stats.feats = {61, 63};
+        check(profile(hostile, false, -1).sneakDice == 4, "npc_sneak_dice_from_feats_60_69");
+        creature.stats.feats = savedFeats;
+    }
+
+    // ---- special abilities in the talent pick (005ab9e0) and Body Fuel (004d4620) -------------
+    {
+        kotor::Entity& creature = *entity(hostile);
+        const auto savedAbilities = creature.stats.specialAbilities;
+        const std::int32_t savedMaxFp = creature.stats.maxForcePoints;
+        const std::int32_t category = s.rules_.talentInt(true, 52, "category", -1);
+        creature.stats.specialAbilities = {{52, 1, 0}};
+        creature.stats.maxForcePoints = 40;
+        bool picked = false;
+        for (int tries = 0; tries < 60 && !picked; ++tries) {
+            const TalentPick pick = pickTalent(hostile, category, -1, true, -1, -1);
+            picked = pick.type == 0 && pick.id == 52;
+        }
+        check(picked, "special_ability_is_picked_005ab9e0");
+        ActorAction cast;
+        cast.spell = 52;
+        cast.object = hostile;
+        finishCast(hostile, cast);
+        check(creature.stats.specialAbilities.front().flags == 0, "special_ability_spends_its_flag_005a6880");
+        bool again = false;
+        for (int tries = 0; tries < 60 && !again; ++tries) {
+            const TalentPick pick = pickTalent(hostile, category, -1, true, -1, -1);
+            again = pick.type == 0 && pick.id == 52;
+        }
+        check(!again, "spent_special_ability_is_not_picked");
+        // Body Fuel (type 98): the Force points refill to the maximum when the round ends.
+        applyEngineEffect(hostile, effect::kBodyFuel, {}, 10.0f, hostile);
+        changeForce(hostile, -1000);
+        check(forcePoints(hostile) == 0, "force_points_emptied");
+        endRound(hostile);
+        check(forcePoints(hostile) == 40, "body_fuel_refills_force_points_004d4620");
+        std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == effect::kBodyFuel; });
+        creature.stats.specialAbilities = savedAbilities;
+        creature.stats.maxForcePoints = savedMaxFp;
     }
 
     // ---- the leader picks the next enemy after a kill (004d4620 -> 005b6980) -------
