@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace ke {
 
@@ -190,6 +191,7 @@ private:
     std::size_t materialCapacity_ = 0;
     std::uint64_t materialsFrame_ = ~0ull; // the frame beginMaterials last ran in
     std::vector<float> weights_;           // the light CDF's weights (reused every frame)
+    std::vector<std::pair<float, std::uint32_t>> causticCandidates_; // the caustic light choice (reused every frame)
     bool budgetLogged_ = false;
 
     // Timestamps (--rt-stats).
