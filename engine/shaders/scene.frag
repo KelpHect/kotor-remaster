@@ -6,12 +6,27 @@ layout(location = 2) in vec2 vTexCoord;
 layout(location = 3) in vec2 vTexCoord1;
 layout(location = 4) in vec4 vTint;
 layout(location = 5) in vec3 vLit; // scene.vert: lit per vertex, as retail's fixed-function GL
+#ifdef REMASTER
+layout(location = 6) in vec4 vClip;
+layout(location = 7) in vec4 vPreviousClip;
+#endif
 
 layout(location = 0) out vec4 fragColor;
+#ifdef REMASTER
+// Remaster frame targets (docs/remaster/frame.md): the motion to the last frame in UV units (previous - current),
+// and FSR's reactive value. Blended pipelines mask the motion target and take the reactive one with MAX.
+layout(location = 1) out vec2 fragMotion;
+layout(location = 2) out float fragReactive;
+#endif
 
 layout(push_constant) uniform PushConstants {
     vec4 modelRows[3];
+#ifdef REMASTER
+    vec4 previousModelRows[3];
+    vec4 motion;            // x: binding 1 kind, y: reactive class (0 solid, 1 alpha blend, 2 additive), z: seconds
+#else
     mat4 viewProjection;
+#endif
     vec4 ambient;           // rgb, w = fog far
     vec4 lightPositions[3]; // xyz, w = quadratic attenuation (< 0: a direction)
     uint lightColours[4];   // RGB8 of colour / 4; the last: bump cells x, y, cell x, y (5 bits each; 0 = none), specular (8 bits)
@@ -50,6 +65,17 @@ float ringSample(vec2 st, float phase) {
     return mix(near, far, f.y);
 }
 
+#ifdef REMASTER
+void writeRemasterTargets(vec4 colour) {
+    // Vulkan NDC and UV both run top-down here (the projection's Y is flipped), so UV = NDC / 2.
+    vec2 current = vClip.xy / vClip.w;
+    vec2 previous = vPreviousClip.xy / max(vPreviousClip.w, 1e-6);
+    fragMotion = vPreviousClip.w > 1e-6 ? (previous - current) * 0.5 : vec2(0.0);
+    float strength = pc.motion.y > 1.5 ? max(colour.r, max(colour.g, colour.b)) * colour.a : colour.a;
+    fragReactive = pc.motion.y > 0.5 ? clamp(strength * 0.9, 0.0, 0.9) : 0.0;
+}
+#endif
+
 // Same maths as the GLSL in GlScene.cpp.
 void main() {
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
@@ -64,6 +90,9 @@ void main() {
         vec2 uv = gl_FragCoord.xy * pc.lightPositions[0].xy;
         float n = ringSample(uv, pc.lightPositions[0].z) * 2.0 - 1.0;
         fragColor = vec4(texture(envTexture, vec2(uv.x + 0.1 * n, uv.y - 0.1 * n)).rgb, 1.0);
+#ifdef REMASTER
+        writeRemasterTargets(fragColor);
+#endif
         return;
     }
     vec3 normal = normalize(vNormal);
@@ -157,4 +186,7 @@ void main() {
         color = mix(color, pc.fogColor.rgb, fog);
     }
     fragColor = vec4(color, alpha);
+#ifdef REMASTER
+    writeRemasterTargets(fragColor);
+#endif
 }
