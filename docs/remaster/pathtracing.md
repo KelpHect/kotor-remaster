@@ -53,8 +53,11 @@ screen, a device loss). So the work of a frame is bounded, whatever the settings
   fence, so the accumulation advances in small chunks.
 
 Every buffer and texture index the shaders take is clamped to what its buffer or the bindless set
-holds (rt_common.glsl `rtRecord`, `rtTex`; pt_common.glsl `ptMaterial`, the light counts), and pixel
-indices never pass the path tracer's own images (pt_screen.glsl `screenSize`).
+holds (rt_common.glsl `rtRecordValid`, `rtTex`; pt_common.glsl `ptMaterial`, the light counts), and pixel
+indices never pass the path tracer's own images (pt_screen.glsl `screenSize`). A record must also be one
+of this frame's (the frame block's `tuning2.w`; `counts.w` is the texture count): the records buffer
+keeps older frames' entries, which can point at meshes freed since. A hit on any other record is a miss,
+and its material is material 0.
 
 ## Where it runs in the frame
 

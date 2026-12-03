@@ -109,6 +109,7 @@ add_library(kotor_data STATIC
     src/kotor/Scene.cpp
     src/kotor/Texture.cpp
     src/kotor/Material.cpp
+    src/kotor/TextureCache.cpp
     src/kotor/Particles.cpp
     src/kotor/Tlk.cpp
     src/kotor/TwoDa.cpp)
@@ -219,14 +220,17 @@ add_executable(kotor_engine
     src/render/NullBackend.cpp
     src/render/GlBackend.cpp
     src/render/GlScene.cpp
+    src/render/DisplayHdr.cpp
     src/render/RemasterSettings.cpp
     src/render/VideoEffect.cpp
     src/render/VulkanBackend.cpp
     src/render/VulkanFrame.cpp
+    src/render/VulkanFrameGen.cpp
     src/render/VulkanFsr.cpp
     src/render/VulkanPost.cpp
     src/render/VulkanRemaster.cpp
     src/render/VulkanPathTracer.cpp
+    src/render/VulkanPostFx.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)
@@ -252,7 +256,8 @@ target_compile_definitions(kotor_engine PRIVATE
     KE_ENABLE_OPENGL=1)
 
 if(WIN32)
-    target_link_libraries(kotor_engine PRIVATE opengl32)
+    # dxgi: the monitor's HDR luminance for the remaster HDR output (render/DisplayHdr.cpp).
+    target_link_libraries(kotor_engine PRIVATE opengl32 dxgi)
     set_target_properties(kotor_engine PROPERTIES WIN32_EXECUTABLE OFF)
 endif()
 
@@ -315,7 +320,7 @@ add_custom_command(TARGET kotor_engine POST_BUILD
 # ---------------------------------------------------------------------------
 if(KOTOR_ENGINE_BUILD_TESTS)
     enable_testing()
-    add_executable(kotor_tests tests/test_kotor.cpp)
+    add_executable(kotor_tests tests/test_kotor.cpp src/render/RemasterSettings.cpp)
     target_link_libraries(kotor_tests PRIVATE kotor_engine_options kotor_data kotor_script)
     add_test(NAME kotor_formats COMMAND kotor_tests)
     add_executable(kotor_vm_conformance tests/vm_conformance.cpp)
@@ -895,6 +900,14 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                              --saves-dir "${CMAKE_BINARY_DIR}/backend_parity/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/backend_parity/settings.ini")
             set_tests_properties(kotor_backend_parity_vulkan PROPERTIES TIMEOUT 600)
+            # Remaster rm-post gate (S16-01, S16-03): per feature on/off/fallback/resize readback on a hidden
+            # Vulkan window, Classic bytes unchanged, validation clean. Fails when Vulkan cannot start.
+            add_test(NAME kotor_remaster_post_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_post.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}"
+                             --out "${CMAKE_BINARY_DIR}/remaster_post"
+                             --report "${CMAKE_BINARY_DIR}/remaster_post/frame_times.tsv")
+            set_tests_properties(kotor_remaster_post_vulkan PROPERTIES TIMEOUT 1800)
             # Remaster frame foundation (docs/remaster/frame.md): Classic unchanged with it off, on at scale 1,
             # scaled, forced fallback, GL ignores it, resize, motion vectors. Hidden windows.
             add_test(NAME kotor_remaster_frame_vulkan
@@ -935,6 +948,12 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                              --saves-dir "${CMAKE_BINARY_DIR}/remaster_pt_validation/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/remaster_pt_validation/settings.ini")
             set_tests_properties(kotor_remaster_pt_vulkan_validation PROPERTIES TIMEOUT 2400)
+            # Remaster HDR output (docs/remaster/frame.md "HDR display output"): PQ / scRGB readbacks decoded to
+            # nits. Skips (passes) on a display that offers no HDR swapchain format.
+            add_test(NAME kotor_remaster_hdr_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_hdr.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}" --allow-skip)
+            set_tests_properties(kotor_remaster_hdr_vulkan PROPERTIES TIMEOUT 600)
             # The mouth on screen changes with the lip shape. Fails when the backend cannot start.
             foreach(_talk_backend gl vulkan)
                 add_test(NAME kotor_talk_pixels_${_talk_backend}

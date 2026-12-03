@@ -80,6 +80,7 @@ struct RemasterInstance {
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     std::uint32_t vertexCount = 0;
+    std::uint32_t indexCount = 0; // uint32 indices the index buffer holds (batch ranges are checked against it)
     std::uint64_t revision = 0;   // changes when the vertices were rewritten (animation)
     const std::vector<kotor::TextureBatch>* batches = nullptr;
     // The CPU copy of the mesh (model space): the emissive triangles are gathered from it.
@@ -294,9 +295,9 @@ private:
         VkBuffer vertexBuffer = VK_NULL_HANDLE;
         VkBuffer indexBuffer = VK_NULL_HANDLE;
         std::uint32_t vertexCount = 0;
-        std::uint64_t signature = 0;
+        std::uint64_t signature = 0;   // of the parts asked for (before the index check below)
         bool dynamic = false;
-        std::vector<Part> parts;
+        std::vector<Part> parts;       // what the BLAS holds: the asked parts whose indices are all in range
         std::array<Blas, kMaxSlots> copies{};
         VkDeviceSize buildScratch = 0;
         VkDeviceSize updateScratch = 0;
@@ -338,8 +339,9 @@ private:
         void* emissiveMapped = nullptr;
         VkDeviceSize emissiveCapacity = 0;
         bool texturesWritten = false;
-        std::uint32_t texturesCount = 0; // textures[] descriptors written (rt_frame.glsl counts.w)
-        bool hasFrame = false;           // this frame's TLAS and records are complete (a failed build: no rays)
+        std::uint32_t texturesInSet = 0; // textures[] descriptors written (the shaders check indices against it)
+        std::uint32_t recordCount = 0;   // records[] entries this slot's TLAS refers to
+        bool hasFrame = false;           // this frame's TLAS was built and the set points at it
     };
 
     bool createSetLayouts(std::string& error);
@@ -431,6 +433,9 @@ private:
     std::array<VkDeviceMemory, 2> reservoirMemory_{};
     VkImageView emissiveResult_ = VK_NULL_HANDLE;
     std::vector<std::uint32_t> lightIndex_; // scene light -> lights[] index, or UINT32_MAX
+    VkExtent2D preparedExtent_{}; // the extent the frame block describes (screen passes need extent_)
+    bool duplicateKeyLogged_ = false;
+    bool rangeLogged_ = false;
     std::uint32_t lightCount_ = 0;
     std::uint32_t emissiveCount_ = 0;
     std::vector<LightSummary> lightSummaries_;

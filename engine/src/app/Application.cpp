@@ -38,6 +38,7 @@
 #include "kotor/ResourceMisses.h"
 #include "kotor/Gui.h"
 #include "kotor/SaveGame.h"
+#include "kotor/TextureCache.h"
 #include "render/Backend.h"
 #include "render/Bmp.h"
 #include "script/Corpus.h"
@@ -110,6 +111,7 @@ struct RuntimeState {
     std::unique_ptr<GuiSystem> guiSystem;
     std::unique_ptr<GuiPainter> guiPainter;
     bool requestChargen = false;
+    std::shared_ptr<kotor::TextureCache> textureCache; // remaster.hires_textures (null: Classic)
 };
 
 // Window-side companions of the chargen screens: portrait art uploaded as backend UI
@@ -1656,6 +1658,9 @@ void drawDebugUi(const RuntimeState& state, std::uint64_t frames, double frameMs
     ImGui::Text("Frame: %llu", static_cast<unsigned long long>(frames));
     ImGui::Text("CPU frame time: %.2f ms (%.1f FPS)", frameMs,
                 frameMs > 0.0 ? 1000.0 / frameMs : 0.0);
+    if (state.backend && !state.backend->remasterStatus().empty()) {
+        ImGui::Text("%s", state.backend->remasterStatus().c_str());
+    }
     ImGui::Text("Elapsed: %.2f s", elapsedSeconds);
     ImGui::Text("Exit: %s", exitReason.c_str());
     ImGui::Separator();
@@ -2350,6 +2355,9 @@ void drawWorldStateOverlay(GameSession& game)
     ImGui::End();
 }
 
+// The active remaster upscaler for the performance overlays (set each frame from the backend).
+std::string gRemasterUpscalerLine;
+
 void drawSlicePanel(GameSession& game, float fps, const std::string& prompt)
 {
     ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_FirstUseEver);
@@ -2361,6 +2369,9 @@ void drawSlicePanel(GameSession& game, float fps, const std::string& prompt)
     ImGui::Text("Position: %.2f %.2f %.2f  %s", steeredAt.x, steeredAt.y, steeredAt.z,
                 game.grounded() ? "grounded" : "airborne");
     ImGui::Text("FPS: %.1f", fps);
+    if (!gRemasterUpscalerLine.empty()) {
+        ImGui::Text("Upscaler: %s", gRemasterUpscalerLine.c_str());
+    }
     // The party strip: one button per creature the player may take control of
     // (Tab cycles the same list). The highlighted one is steered.
     for (const int npc : game.selectableLeaders()) {
@@ -10185,6 +10196,96 @@ void runCaptureActions(GameSession& game, IRenderBackend& backend, const std::st
     }
 }
 
+// The remaster options panel (F10, --remaster-options): the single "FSR upscaling" choice (FSR 4 ML preferred)
+// with the active upscaler as live text beside it, the quality preset and sharpness. Changes apply at once.
+void drawRemasterOptionsPanel(RemasterSettings& settings, IRenderBackend& backend, bool& open)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 24.0f, 24.0f), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
+    if (!ImGui::Begin("Remaster options", &open, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::End();
+        return;
+    }
+    bool changed = false;
+    bool fsr = settings.upscaler == RemasterUpscaler::Fsr;
+    if (ImGui::Checkbox("FSR upscaling", &fsr)) {
+        settings.upscaler = fsr ? RemasterUpscaler::Fsr : RemasterUpscaler::Bilinear;
+        changed = true;
+    }
+    ImGui::SameLine();
+    const std::string active = backend.remasterUpscaler();
+    ImGui::TextUnformatted(active.empty() ? "(remaster frame off)" : active.c_str());
+    static const char* const kQualities[] = {"Native AA", "Quality", "Balanced", "Performance", "Ultra performance"};
+    int quality = std::min(static_cast<int>(settings.quality), 4);
+    if (settings.upscaler == RemasterUpscaler::Fsr && ImGui::Combo("Quality", &quality, kQualities, 5)) {
+        settings.quality = static_cast<RemasterQuality>(quality);
+        changed = true;
+    }
+    if (settings.upscaler == RemasterUpscaler::Fsr) {
+        changed |= ImGui::SliderFloat("Sharpness", &settings.sharpness, 0.0f, 1.0f, "%.2f");
+    }
+    if (changed) {
+        backend.setRemaster(settings);
+    }
+    ImGui::End();
+}
+
+// A one-time notice (an upscaler fallback engaged): bottom centre for eight seconds of frames.
+void drawRemasterNotice(const std::string& text, int framesLeft)
+{
+    if (text.empty() || framesLeft <= 0) {
+        return;
+    }
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 48.0f), ImGuiCond_Always,
+                            ImVec2(0.5f, 1.0f));
+    ImGui::SetNextWindowBgAlpha(0.8f);
+    ImGui::Begin("##remaster_notice", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs
+                     | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::End();
+}
+
+// The HDR calibration panel (--remaster-hdr-calibrate): the output pass shows the calibration pattern
+// (shaders/remaster_hdr.frag) while these sliders move its levels live; Save writes remaster.hdr_* to settings.ini.
+void drawHdrCalibrationPanel(RemasterSettings& settings, IRenderBackend& backend, const std::filesystem::path& file)
+{
+    // Top right, clear of the black-floor steps the eye (and check_remaster_hdr.py) reads on the left.
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 24.0f, 24.0f), ImGuiCond_FirstUseEver,
+                            ImVec2(1.0f, 0.0f));
+    ImGui::Begin("HDR calibration", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::TextUnformatted(backend.remasterStatus().c_str());
+    ImGui::Separator();
+    bool changed = false;
+    ImGui::TextUnformatted("Peak: raise until the square inside the bright box disappears, then step back.");
+    changed |= ImGui::SliderFloat("Peak nits (0 = reported)", &settings.hdrPeak, 0.0f, 4000.0f, "%.0f");
+    ImGui::TextUnformatted("Paper white: UI, HUD and movies; the two middle patches should match.");
+    changed |= ImGui::SliderFloat("Paper white nits", &settings.hdrPaperWhite, 80.0f, 500.0f, "%.0f");
+    ImGui::TextUnformatted("Black floor: the first steps of the top band should just separate.");
+    changed |= ImGui::SliderFloat("Black floor nits", &settings.hdrBlack, 0.0f, 1.0f, "%.3f");
+    changed |= ImGui::Checkbox("Wide gamut (unmapped Rec.709 in Rec.2020)", &settings.hdrWideGamut);
+    if (changed) {
+        if (settings.hdrPeak > 0.0f && settings.hdrPeak < 200.0f) {
+            settings.hdrPeak = 200.0f;
+        }
+        backend.setRemaster(settings);
+    }
+    if (ImGui::Button("Save")) {
+        if (file.empty() || !writeRemasterHdrSettings(file, settings)) {
+            logWarn("HDR calibration: settings not saved");
+        } else {
+            logInfo(concat("HDR calibration saved: ", file.string()));
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Close")) {
+        settings.hdrCalibrate = false;
+        backend.setRemaster(settings);
+    }
+    ImGui::End();
+}
+
 int runApplication(const Options& options)
 {
     if (!options.profileInfo.empty()) {
@@ -10788,6 +10889,39 @@ int runApplication(const Options& options)
             if (options.sceneStats) {
                 return 0;
             }
+            if (!options.textureDump.empty()) {
+                // Remaster texture cache tests: every scene texture as the loader made it (rows in the
+                // order the GPU addresses them) as a top-down TGA, and list.tsv. Test output only.
+                const std::filesystem::path dir = options.textureDump;
+                std::error_code made;
+                std::filesystem::create_directories(dir, made);
+                std::ofstream list(dir / "list.tsv");
+                for (const kotor::Texture& texture : game->scene().textures) {
+                    const kotor::Image& image = texture.image;
+                    list << texture.name << '\t' << image.width << '\t' << image.height << '\t'
+                         << (texture.hasAlpha ? 1 : 0) << '\t' << static_cast<int>(texture.txi.procedure) << '\t'
+                         << (texture.txi.cube ? 1 : 0) << "\n";
+                    if (image.width <= 0 || image.height <= 0 || image.width > 65535 || image.height > 65535) {
+                        continue;
+                    }
+                    std::vector<std::uint8_t> bytes(18u, 0u);
+                    bytes[2] = 2;
+                    bytes[12] = static_cast<std::uint8_t>(image.width & 0xff);
+                    bytes[13] = static_cast<std::uint8_t>(image.width >> 8);
+                    bytes[14] = static_cast<std::uint8_t>(image.height & 0xff);
+                    bytes[15] = static_cast<std::uint8_t>(image.height >> 8);
+                    bytes[16] = 32;
+                    bytes[17] = 0x28; // 8 alpha bits, rows top first
+                    bytes.reserve(bytes.size() + image.rgba.size());
+                    for (std::size_t i = 0; i + 3 < image.rgba.size(); i += 4) {
+                        bytes.insert(bytes.end(), {image.rgba[i + 2], image.rgba[i + 1], image.rgba[i], image.rgba[i + 3]});
+                    }
+                    std::ofstream(dir / (texture.name + ".tga"), std::ios::binary)
+                        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                }
+                logInfo(concat("Texture dump: ", game->scene().textures.size(), " textures to ", dir.string()));
+                return 0;
+            }
             if (options.walkTest) {
                 InputState input;
                 input.forward = true;
@@ -10987,8 +11121,8 @@ int runApplication(const Options& options)
     // Remaster options (render/RemasterSettings.h): settings.ini's remaster.* keys, then --remaster*. Read
     // before the backend starts because the Vulkan device is created for them. All off: Classic.
     Options backendOptions = options;
+    std::filesystem::path remasterFile;
     {
-        std::filesystem::path remasterFile;
         if (!options.settingsFile.empty()) {
             remasterFile = options.settingsFile;
         } else if (char* pref = SDL_GetPrefPath("kotor-remaster", "engine")) {
@@ -11001,11 +11135,16 @@ int runApplication(const Options& options)
         for (const auto& [name, value] : options.remasterArgs) {
             applyRemasterArg(name, value, backendOptions.remaster);
         }
-        if (backendOptions.remaster.enabled) {
+        if (backendOptions.remaster.enabled || backendOptions.remaster.postAny()) {
             logInfo(concat("Remaster: ", describeRemaster(backendOptions.remaster)));
         }
     }
     const RemasterSettings& remaster = backendOptions.remaster;
+    // What the HDR calibration and remaster options panels edit, live.
+    RemasterSettings remasterLive = backendOptions.remaster;
+    bool remasterOptionsOpen = remasterLive.optionsPanel;
+    std::string remasterNotice;
+    int remasterNoticeFrames = 0;
 
     std::vector<BackendKind> candidates;
     if (options.backend == BackendKind::Auto) {
@@ -11072,6 +11211,49 @@ int runApplication(const Options& options)
     logInfo(concat("  API:       ", state.backend->info().apiVersion));
     logInfo(concat("  Device:    ", state.backend->info().device));
     logInfo(concat("  Swapchain: ", state.backend->info().swapchain));
+    if (!remaster.hiresTextures.empty()) {
+        // Remaster S16-01 (Vulkan only): the backend takes replacements at upload; GL keeps Classic.
+        if (state.activeBackend != BackendKind::Vulkan) {
+            logWarn("hires textures: Vulkan only; this backend keeps the shipped textures");
+        } else {
+            std::string cacheError;
+            auto cache = kotor::TextureCache::open(remaster.hiresTextures,
+                                                   game ? std::filesystem::path(game->installPath())
+                                                        : std::filesystem::path(options.install),
+                                                   cacheError);
+            if (!cache) {
+                logWarn(concat("hires textures off: ", cacheError));
+            } else {
+                cache->setDecoder(".png", [](const std::filesystem::path& file, kotor::Image& out, std::string& why) {
+                    SDL_Surface* loaded = SDL_LoadPNG(file.string().c_str());
+                    if (loaded == nullptr) {
+                        why = SDL_GetError();
+                        return false;
+                    }
+                    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+                    SDL_DestroySurface(loaded);
+                    if (rgba == nullptr) {
+                        why = SDL_GetError();
+                        return false;
+                    }
+                    out.width = rgba->w;
+                    out.height = rgba->h;
+                    out.rgba.resize(static_cast<std::size_t>(rgba->w) * static_cast<std::size_t>(rgba->h) * 4u);
+                    for (int y = 0; y < rgba->h; ++y) {
+                        std::memcpy(out.rgba.data() + static_cast<std::size_t>(y) * rgba->w * 4u,
+                                    static_cast<const std::uint8_t*>(rgba->pixels) + static_cast<std::size_t>(y) * rgba->pitch,
+                                    static_cast<std::size_t>(rgba->w) * 4u);
+                    }
+                    SDL_DestroySurface(rgba);
+                    return true;
+                });
+                cache->setLogger([](const std::string& line) { logWarn(line); });
+                logInfo(concat("hires textures: ", cache->entries(), " files under ", remaster.hiresTextures.string()));
+                state.textureCache = cache;
+                state.backend->setTextureCache(std::move(cache));
+            }
+        }
+    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -11616,6 +11798,8 @@ int runApplication(const Options& options)
                 }
             } else if (event.type == SDL_EVENT_KEY_UP && event.key.key == SDLK_T && hud) {
                 hud->setInstantToolTips(false); // ToolTips released: 005f4be0(0), 00685710 puts the combat line back
+            } else if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F10 && remasterLive.enabled) {
+                remasterOptionsOpen = !remasterOptionsOpen; // the remaster options panel
             } else if (event.type == SDL_EVENT_KEY_DOWN
                        && (!state.imguiReady || !ImGui::GetIO().WantCaptureKeyboard)) {
                 if (event.key.key == SDLK_ESCAPE) {
@@ -12916,9 +13100,49 @@ int runApplication(const Options& options)
                                                 cy + static_cast<float>(art->height) * fit);
                 }
             }
+            if (remasterLive.enabled && remasterLive.hdrCalibrate && state.backend) {
+                drawHdrCalibrationPanel(remasterLive, *state.backend, remasterFile);
+            }
+            if (state.backend) {
+                gRemasterUpscalerLine = state.backend->remasterUpscaler();
+                if (std::string notice = state.backend->takeRemasterNotice(); !notice.empty()) {
+                    remasterNotice = notice;
+                    remasterNoticeFrames = 480;
+                    logInfo(concat("Remaster notice shown: ", notice));
+                }
+                if (remasterLive.enabled && remasterOptionsOpen) {
+                    drawRemasterOptionsPanel(remasterLive, *state.backend, remasterOptionsOpen);
+                }
+            }
+            drawRemasterNotice(remasterNotice, remasterNoticeFrames);
+            if (remasterNoticeFrames > 0) {
+                --remasterNoticeFrames;
+            }
             ImGui::Render();
             if (!options.captureCamera.empty() && ImGui::GetDrawData() != nullptr) {
-                ImGui::GetDrawData()->Clear();
+                // Captures drop the developer panels. The remaster's own windows (options, HDR calibration, the
+                // upscaler notice) stay: they are what a remaster capture shows.
+                ImDrawData* captured = ImGui::GetDrawData();
+                ImVector<ImDrawList*> kept;
+                for (ImDrawList* list : captured->CmdLists) {
+                    const char* owner = list->_OwnerName != nullptr ? list->_OwnerName : "";
+                    if (std::strcmp(owner, "Remaster options") == 0 || std::strcmp(owner, "HDR calibration") == 0
+                        || std::strcmp(owner, "##remaster_notice") == 0) {
+                        kept.push_back(list);
+                    }
+                }
+                if (kept.empty()) {
+                    captured->Clear();
+                } else {
+                    captured->CmdLists = kept;
+                    captured->CmdListsCount = kept.Size;
+                    captured->TotalVtxCount = 0;
+                    captured->TotalIdxCount = 0;
+                    for (const ImDrawList* list : kept) {
+                        captured->TotalVtxCount += list->VtxBuffer.Size;
+                        captured->TotalIdxCount += list->IdxBuffer.Size;
+                    }
+                }
             }
 
             const ImDrawData* drawData = ImGui::GetDrawData();
@@ -13190,6 +13414,10 @@ int runApplication(const Options& options)
         }
 
         ++frames;
+        if (options.resizeFrame > 0 && frames == static_cast<std::uint64_t>(options.resizeFrame)) {
+            SDL_SetWindowSize(state.window, options.resizeWidth, options.resizeHeight);
+            logInfo(concat("Resize: ", options.resizeWidth, "x", options.resizeHeight, " at frame ", frames));
+        }
 
         if (options.frames > 0 && frames >= static_cast<std::uint64_t>(options.frames)) {
             exitReason = concat("frame limit reached (", options.frames, ")");
@@ -13244,6 +13472,11 @@ int runApplication(const Options& options)
     const double averageMs = frames > 0 ? (totalSeconds * 1000.0) / static_cast<double>(frames) : 0.0;
 
     logInfo(concat("Exit: ", exitReason));
+    if (state.textureCache) {
+        const auto& cacheStats = state.textureCache->stats();
+        logInfo(concat("hires textures: replaced ", cacheStats.replaced, " refused ", cacheStats.refused,
+                       " decoded ", cacheStats.decoded, " resident ", cacheStats.residentBytes / (1024u * 1024u), " MiB"));
+    }
     logInfo(concat("Frames: ", frames, " in ", totalSeconds, " s (avg ", averageMs, " ms/frame)"));
     if (walkActive) {
         const int walkExit = walkDriver.finish(game ? &*game : nullptr, inputScript.finished(), exitReason);

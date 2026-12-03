@@ -14,10 +14,11 @@
 namespace ke {
 
 // What turns the render-resolution scene into the output-resolution image.
+// The only upscaler offered is FSR 4 ML; "off" keeps the render scale with a plain resample.
 enum class RemasterUpscaler : std::uint8_t {
-    Bilinear = 0, // no temporal upscaler: a plain filtered resample (point copy at scale 1)
-    Fsr = 1,      // AMD FSR through the FSR API: the newest version the device runs (4.x ML, else 3.1)
-    Fsr3 = 2,     // AMD FSR 3.1 (analytic), even where FSR 4 would run
+    Bilinear = 0, // "off": no temporal upscaler, a filtered resample (texel copy at scale 1)
+    Fsr = 1,      // AMD FSR 4 ML through the FSR API (VulkanFsr; an internal FSR 3.1 fallback on GPUs without
+                  // FSR 4, logged)
 };
 
 // FSR quality presets (FfxApiUpscaleQualityMode order). Custom uses renderScale.
@@ -28,6 +29,13 @@ enum class RemasterQuality : std::uint8_t {
     Performance = 3,
     UltraPerformance = 4,
     Custom = 5,
+};
+
+// HDR display output (docs/remaster/frame.md "HDR display output").
+enum class RemasterHdr : std::uint8_t {
+    Off = 0,   // SDR swapchain, as Classic
+    Hdr10 = 1, // A2B10G10R10 + ST.2084 (PQ), Rec.2020 container
+    ScRgb = 2, // R16G16B16A16 float, linear Rec.709, 1.0 = 80 nits
 };
 
 // What the remaster path shows instead of the composed frame (tests and tuning only).
@@ -77,6 +85,8 @@ struct RayTracingSettings {
 
     bool rayTracingAsked() const { return shadows || ao || reflections || gi || emissive || pathTracing || caustics; }
     bool anyAsked() const { return rayTracingAsked() || shadowMaps; }
+
+    bool operator==(const RayTracingSettings&) const = default;
 };
 
 struct RemasterSettings {
@@ -84,7 +94,7 @@ struct RemasterSettings {
     bool enabled = false;
 
     // ---- frame foundation (rm-frame) ----------------------------------------------------------
-    RemasterUpscaler upscaler = RemasterUpscaler::Bilinear;
+    RemasterUpscaler upscaler = RemasterUpscaler::Fsr;
     RemasterQuality quality = RemasterQuality::Quality;
     float renderScale = 1.0f;  // Custom quality / Bilinear: render size = output size * scale (0.25..1)
     float sharpness = 0.0f;    // 0..1: RCAS after the upscale (FSR); 0 = none
@@ -95,6 +105,10 @@ struct RemasterSettings {
     bool motionVectors = true;
     // Frame generation (FSR FG through the FSR swapchain); presentation only, never the simulation.
     bool frameGeneration = false;
+    // Tests and captures (not saved): from frame 60 on, the next fgRecordFrames presented frames (rendered
+    // and generated) go to this folder with their present timestamps (fg_frames.csv).
+    std::filesystem::path fgRecord;
+    int fgRecordFrames = 24;
     // ---- presentation (S16-02) -------------------------------------------------------------------
     // Presentation frame cap that replaces the Classic default (60) when > 0; 0 keeps the default.
     // The simulation clock is untouched: see docs/remaster/frame.md "HFR".
@@ -103,10 +117,50 @@ struct RemasterSettings {
     // pillarbox on, cutscene/dialogue cameras keep retail's 4:3 framing inside black side bars.
     bool cinematicPillarbox = false;
 
+    // ---- HDR display output (rm-frame) --------------------------------------------------------------
+    // Needs Windows HDR on for the monitor; without an HDR swapchain format the frame stays SDR.
+    RemasterHdr hdr = RemasterHdr::Off;
+    float hdrPaperWhite = 200.0f; // nits: UI, HUD, movies and the scene's SDR white (never the peak)
+    float hdrPeak = 0.0f;         // nits: 0 = the peak the monitor reports (IDXGIOutput6::GetDesc1)
+    float hdrBlack = 0.0f;        // nits: black floor; 0 = the panel's own black
+    bool hdrWideGamut = false;    // Rec.709 values straight into Rec.2020 (more saturated) instead of mapped
+    bool hdrCalibrate = false;    // the calibration pattern and its panel (peak, paper white, black floor)
+    bool optionsPanel = false;    // the remaster options panel open at start (F10 toggles it; not saved)
+
     RemasterDebugView debugView = RemasterDebugView::None;
 
     // ---- ray tracing (rm-rt) -----------------------------------------------------------------------
     RayTracingSettings rayTracing;
+    // ---- image quality (rm-post: S16-01, S16-03, S16-04; docs/evidence/s16) -----------------------
+    // These three change the world pass itself, so they also work in the Classic frame (enabled off);
+    // each is opt-in on its own. MSAA applies to the Classic frame only: the remaster frame's
+    // anti-aliasing is its upscaler (FSR native AA at scale 1).
+    int msaa = 1;                         // remaster.msaa: world-pass samples (1 = off), device maximum at most
+    int anisotropy = 1;                   // remaster.anisotropy: scene texture filtering (1 = off)
+    std::filesystem::path hiresTextures;  // remaster.hires_textures: replacement folder outside the install
+    // These run on the remaster frame's HDR scene target (enabled on), in linear light, before the output
+    // stage; display mapping (SDR or HDR10/scRGB) stays the output stage's.
+    bool ao = false;                      // remaster.ao: ground-truth ambient occlusion from the scene depth
+    float aoRadius = 1.0f;                // remaster.ao_radius: world units (metres)
+    float aoStrength = 1.0f;              // remaster.ao_strength: 0..2, exponent on the visibility
+    // remaster.bloom: energy-conserving bloom. The result is a lerp between the scene and its blurred mip
+    // chain (no light added), threshold-free unless a soft knee is set.
+    bool bloom = false;
+    float bloomIntensity = 0.04f;         // remaster.bloom_intensity: lerp weight (0..1)
+    float bloomKnee = 0.0f;               // remaster.bloom_knee: optional soft knee (0 = threshold-free)
+    // remaster.tonemap: Khronos PBR Neutral into 0..1 for an SDR output (identity below ~0.76). An HDR
+    // output stage maps the linear values to the display itself and leaves this off.
+    bool tonemap = false;
+    // Tests: behave as a device without these features ("msaa,anisotropy,ao,bloom,tonemap").
+    std::string postFallback;
+
+    bool postFalls(const std::string& feature) const;
+    bool postAny() const
+    {
+        return msaa > 1 || anisotropy > 1 || ao || bloom || !hiresTextures.empty();
+    }
+
+    bool operator==(const RemasterSettings&) const = default;
 
     // True when the frame must leave the Classic path (offscreen scene targets).
     bool frameActive() const { return enabled; }
@@ -123,6 +177,10 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
 bool parseRemasterUpscaler(const std::string& text, RemasterUpscaler& out);
 bool parseRemasterQuality(const std::string& text, RemasterQuality& out);
 bool parseRemasterDebugView(const std::string& text, RemasterDebugView& out);
+bool parseRemasterHdr(const std::string& text, RemasterHdr& out);
+const char* remasterHdrName(RemasterHdr hdr);
+// Rewrites the remaster.hdr_* lines of a settings.ini (the calibration panel's Save), keeping every other line.
+bool writeRemasterHdrSettings(const std::filesystem::path& path, const RemasterSettings& settings);
 const char* remasterUpscalerName(RemasterUpscaler upscaler);
 const char* remasterQualityName(RemasterQuality quality);
 // FSR's per-dimension ratio for a preset (Custom: 1 / renderScale).
