@@ -77,8 +77,11 @@ struct GeomRecord {
     std::uint32_t bumpmap = UINT32_MAX;
     float bumpSpecular = 0.0f;
     float diffuse[4]{1.0f, 1.0f, 1.0f, 0.0f};
+    std::uint32_t indexEnd = 0;    // firstIndex + the part's index count (the shaders read no index past it)
+    std::uint32_t vertexCount = 0; // the mesh's vertices (the shaders clamp every index to it)
+    std::uint32_t pad[2]{};
 };
-static_assert(sizeof(GeomRecord) == 64, "GeomRecord must match shaders/rt/rt_common.glsl");
+static_assert(sizeof(GeomRecord) == 80, "GeomRecord must match shaders/rt/rt_common.glsl");
 
 struct RtLight {
     float position[4]; // xyz, w = source sphere radius
@@ -1945,6 +1948,9 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                                                  const std::vector<RemasterInstance>& instances)
 {
     SlotResources& data = slotData_[slot_];
+    // Set again at the end: an early return leaves no TLAS to trace this frame. This slot's last TLAS
+    // may point at BLAS buffers retired and freed since (a device loss if traced).
+    data.hasFrame = false;
     const std::uint32_t textureCount = static_cast<std::uint32_t>(textureViews_.size());
     const std::uint32_t white = textureCount > 0 ? textureCount - 1u : 0u;
 
@@ -2059,15 +2065,20 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         // An entry another instance already described differently this frame keeps that description: this
         // one takes another key (otherwise the entry changes under a queued build, whose geometry then
         // no longer matches the size it was created with: a device loss on lev_m40aa).
+        bool keyFree = false;
         for (std::uint64_t salt = 1; salt <= 64u; ++salt) {
             const auto found = blas_.find(key);
             if (found == blas_.end() || found->second.lastUsed != frameNumber_
                 || (found->second.vertexBuffer == instance.vertexBuffer && found->second.indexBuffer == instance.indexBuffer
                     && found->second.vertexCount == instance.vertexCount && found->second.signature == signature
                     && found->second.dynamic == instance.dynamic)) {
+                keyFree = true;
                 break;
             }
             key = mixHash(key, salt);
+        }
+        if (!keyFree) {
+            continue; // no entry left that this frame has not described differently: the rays skip this mesh
         }
         BlasEntry& entry = blas_[key];
         if (entry.vertexBuffer != instance.vertexBuffer || entry.indexBuffer != instance.indexBuffer
@@ -2321,6 +2332,8 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             record.bumpmap = part.bumpmap;
             record.bumpSpecular = part.bumpSpecular;
             std::memcpy(record.diffuse, part.diffuse.data(), sizeof(record.diffuse));
+            record.indexEnd = part.firstIndex + part.indexCount;
+            record.vertexCount = p.entry->vertexCount;
             if (pathTracer_ && part.batch < p.instance->batches->size()) {
                 pathTracer_->writeMaterial(recordBase, (*p.instance->batches)[part.batch], part.flags,
                                            p.instance->key == kStaticKey);
@@ -2684,6 +2697,7 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.counts[0] = lightCount_;
     block.counts[1] = emissiveCount_;
     block.counts[2] = static_cast<std::uint32_t>(std::clamp(settings_.shadowRays, 1, 16));
+    block.counts[3] = slotData_[slot_].texturesCount; // the shaders read no texture index past it
     block.tuning2[0] = settings_.emissiveStrength;
     block.tuning2[1] = settings_.lightRadius;
     block.tuning2[2] = resetHistory_ ? 1.0f : 0.0f;
@@ -2889,6 +2903,7 @@ void VulkanRemaster::updateSlotSets()
         write.pImageInfo = images.data();
         vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
         data.texturesWritten = true;
+        data.texturesCount = static_cast<std::uint32_t>(count);
         if (textureViews_.size() > textureCapacity_) {
             logWarn(concat("remaster: ", textureViews_.size(), " scene textures, ray hits read the first ",
                            textureCapacity_));
@@ -2922,7 +2937,9 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     }
     stamp(commandBuffer, kStampShadowMap);
     writeFrameBlock(scene, camera, extent, viewProjection, previousViewProjection);
-    prepared_ = slotData_[slot_].hasFrame || !modes_.rayTracing();
+    // No rays without a complete TLAS and at least one texture descriptor (index 0 is the stand-in for
+    // every index the set does not hold).
+    prepared_ = (slotData_[slot_].hasFrame && slotData_[slot_].texturesCount > 0) || !modes_.rayTracing();
     midScenePrepared_ = false;
     if (pathTracer_ && prepared_) {
         midScenePrepared_ = pathTracer_->prepare(commandBuffer, scene, camera, cut);

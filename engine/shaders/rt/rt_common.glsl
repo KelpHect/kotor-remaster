@@ -37,11 +37,25 @@ struct GeomRecord {
     uint bumpmap;    // TXI bumpmaptexture: index into textures[], or kNoTexture
     float bumpSpecular; // the bump map's specular strength (TextureBatch::bumpSpecular)
     vec4 diffuse;    // rgb GL material diffuse (TextureBatch::materialDiffuse), w = transparency hint
+    uint indexEnd;   // firstIndex + the batch's index count: no triangle reads past it
+    uint vertexCount; // vertices in the mesh's buffer: no index reaches past it
+    uint pad0;
+    uint pad1;
 };
 
 layout(set = RT_SET, binding = 0) uniform accelerationStructureEXT tlas;
 layout(set = RT_SET, binding = 2, std430) readonly buffer GeomRecords { GeomRecord records[]; };
 layout(set = RT_SET, binding = 5) uniform sampler2D textures[];
+
+// Every GPU read below is bounded: a record index past the buffer, a texture index past what the
+// set holds (counts.w), a triangle past its batch or a vertex past its mesh reads a safe stand-in
+// (record 0 / texture 0 / vertex 0) instead of memory it does not own. On AMD such a read is a device loss.
+GeomRecord rtRecord(uint record) { return records[min(record, uint(records.length()) - 1u)]; }
+uint rtTex(uint texture) { return texture < rtFrame.counts.w ? texture : 0u; }
+bool rtGeomValid(GeomRecord r)
+{
+    return (r.vertices.x | r.vertices.y) != 0u && (r.indices.x | r.indices.y) != 0u && r.vertexCount > 0u;
+}
 
 #include "rt_lights.glsl"
 
@@ -52,9 +66,12 @@ const uint kVertexFloats = 14u;
 
 uvec3 triangleIndices(GeomRecord r, uint primitive)
 {
-    IndexData indices = IndexData(r.indices);
     uint base = r.firstIndex + primitive * 3u;
-    return uvec3(indices.i[base], indices.i[base + 1u], indices.i[base + 2u]);
+    if (!rtGeomValid(r) || base + 2u >= r.indexEnd || base < r.firstIndex) {
+        return uvec3(0u);
+    }
+    IndexData indices = IndexData(r.indices);
+    return min(uvec3(indices.i[base], indices.i[base + 1u], indices.i[base + 2u]), uvec3(r.vertexCount - 1u));
 }
 
 vec2 vertexUv(VertexData data, uint index, uint offset)
@@ -72,18 +89,18 @@ vec3 vertexVec3(VertexData data, uint index, uint offset)
 // A candidate triangle on a non-opaque geometry: kept unless its texel is a hole.
 bool candidateSolid(uint record, uint primitive, vec2 bary)
 {
-    GeomRecord r = records[record];
+    GeomRecord r = rtRecord(record);
     if ((r.flags & kGeomTransmissive) != 0u) {
         return false; // the hybrid passes see through water and panes (the path tracer decides itself)
     }
-    if ((r.flags & kGeomAlphaTest) == 0u) {
+    if ((r.flags & kGeomAlphaTest) == 0u || !rtGeomValid(r)) {
         return true;
     }
     uvec3 tri = triangleIndices(r, primitive);
     VertexData data = VertexData(r.vertices);
     vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
     vec2 uv = vertexUv(data, tri.x, 6u) * w.x + vertexUv(data, tri.y, 6u) * w.y + vertexUv(data, tri.z, 6u) * w.z;
-    float alpha = textureLod(textures[nonuniformEXT(r.texture)], uv, 0.0).a;
+    float alpha = textureLod(textures[nonuniformEXT(rtTex(r.texture))], uv, 0.0).a;
     return alpha > max(r.alphaRef, 0.0);
 }
 
@@ -149,7 +166,12 @@ Surface traceClosest(vec3 origin, vec3 dir, float tmax, uint mask)
     uint primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
     mat4x3 toWorld = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
-    GeomRecord r = records[s.record];
+    GeomRecord r = rtRecord(s.record);
+    if (!rtGeomValid(r)) {
+        s.normal = -dir;
+        s.position = origin + dir * s.t;
+        return s;
+    }
     uvec3 tri = triangleIndices(r, primitive);
     VertexData data = VertexData(r.vertices);
     vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
@@ -179,7 +201,7 @@ Surface traceClosest(vec3 origin, vec3 dir, float tmax, uint mask)
 // taking one texture repeat per world unit (engine choice; KotOR's tiling is close to that).
 float hitLod(uint tex, float dist)
 {
-    ivec2 size = textureSize(textures[nonuniformEXT(tex)], 0);
+    ivec2 size = textureSize(textures[nonuniformEXT(rtTex(tex))], 0);
     float footprint = max(dist * rtFrame.eye.w, 1e-4) * float(max(size.x, size.y));
     return clamp(log2(max(footprint, 1.0)), 0.0, 12.0);
 }
@@ -199,14 +221,14 @@ struct HitMaterial {
 
 HitMaterial hitMaterial(Surface s, float lod)
 {
-    GeomRecord r = records[s.record];
-    vec4 texel = textureLod(textures[nonuniformEXT(r.texture)], s.uv, lod);
+    GeomRecord r = rtRecord(s.record);
+    vec4 texel = textureLod(textures[nonuniformEXT(rtTex(r.texture))], s.uv, lod);
     HitMaterial m;
     m.albedo = texel.rgb * r.diffuse.rgb;
     m.alpha = texel.a;
     m.unlit = (r.flags & kGeomUnlit) != 0u;
     m.lightmapped = (r.flags & kGeomLightmap) != 0u && r.lightmap != kNoTexture;
-    m.lightmap = m.lightmapped ? textureLod(textures[nonuniformEXT(r.lightmap)], s.uv1, max(lod - 1.0, 0.0)).rgb
+    m.lightmap = m.lightmapped ? textureLod(textures[nonuniformEXT(rtTex(r.lightmap))], s.uv1, max(lod - 1.0, 0.0)).rgb
                                : vec3(0.0);
     m.emission = texel.rgb * s.selfIllum;
     m.envmap = r.envmap;
@@ -218,17 +240,17 @@ HitMaterial hitMaterial(Surface s, float lod)
 // else the area ambient plus the frame's lights with GL attenuation (unshadowed: one bounce).
 vec3 shadeSurface(Surface s, float dist)
 {
-    GeomRecord r = records[s.record];
+    GeomRecord r = rtRecord(s.record);
     float lod = hitLod(r.texture, dist);
-    vec4 texel = textureLod(textures[nonuniformEXT(r.texture)], s.uv, lod);
+    vec4 texel = textureLod(textures[nonuniformEXT(rtTex(r.texture))], s.uv, lod);
     vec3 light;
     if ((r.flags & kGeomUnlit) != 0u) {
         light = vec3(1.0);
     } else if ((r.flags & kGeomLightmap) != 0u && r.lightmap != kNoTexture) {
-        light = textureLod(textures[nonuniformEXT(r.lightmap)], s.uv1, max(lod - 1.0, 0.0)).rgb;
+        light = textureLod(textures[nonuniformEXT(rtTex(r.lightmap))], s.uv1, max(lod - 1.0, 0.0)).rgb;
     } else {
         light = rtFrame.ambient.rgb;
-        int count = int(rtFrame.ambient.w);
+        int count = rtFrameLightCount();
         for (int i = 0; i < count; ++i) {
             vec3 toLight = rtFrame.lightPos[i].xyz - s.position;
             float attenuation = 1.0 / (1.0 + rtFrame.lightPos[i].w * dot(toLight, toLight));
