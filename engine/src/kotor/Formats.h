@@ -2242,6 +2242,10 @@ std::int32_t wieldClass(std::int32_t rightWield, std::int32_t leftWield, bool ha
 std::size_t spawnCreature(Scene& scene, Install& install, const std::string& utcResref,
                           Vec3 position, float bearing);
 
+// Rebuild an existing creature's body, head and held weapons for another appearance row (EffectDisguise,
+// retail 004ee010 / 004ee150). The entity keeps its place, tag and scripts; false when it cannot.
+bool changeCreatureAppearance(Scene& scene, Install& install, std::size_t index, std::uint32_t appearance);
+
 // The clip a door or placeable rests in, from its open and animation state. Empty when the model
 // has none, and the model's idle applies.
 struct ObjectClip {

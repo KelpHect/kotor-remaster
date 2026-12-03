@@ -1943,10 +1943,11 @@ float GameSession::creatureMoveRate(std::uint32_t object, bool run)
     float rate = row >= 0 && static_cast<std::size_t>(row) < rates.size()
         ? rates[static_cast<std::size_t>(row)]
         : (run ? 4.0f : 2.0f); // No table entry: the earlier engine defaults, not evidence.
-    if (pc && hasEffect("SPEED")) {
-        rate *= 1.5f; // The clamp at retail 004f1b20 tops out at 1.5.
-    }
-    return rate;
+    // Retail 004f1b20 multiplies the table rate by the creature's movement-rate field (+0xa08), which the
+    // speed effects scale (004da910 / 004da990) inside [0.125, 1.5] (004ec3b0). Table rows are pc-independent.
+    rate *= movementSpeedFactor(ScriptApi{*this}, object);
+    return rate > 0.0f ? rate : 0.001f; // an entangled creature (factor 0) is held; keep the rate nonzero for callers
+
 }
 
 // Retail CSWPlayerControlCamRelative::Control (vtable 00679940, helper 00679870): the controlled creature's drive
@@ -1976,9 +1977,7 @@ kotor::Vec3 GameSession::driveStep(std::uint32_t object, float dirX, float dirY,
         top = row.walk;
         accel = 15.0f;
     }
-    if (object == scriptWorld_.pc && hasEffect("SPEED")) {
-        top *= 1.5f; // The movement-rate clamp at retail 004ec3b0 tops out at 1.5.
-    }
+    top *= movementSpeedFactor(ScriptApi{*this}, object); // retail 004f1b20 / 004ec3b0
     if (top <= 0.0f || accel <= 0.0f) {
         return {0.0f, 0.0f, 0.0f};
     }
