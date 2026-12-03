@@ -846,6 +846,11 @@ struct ItemOps {
     // (racialtypes 6, ScriptObjects.cpp); a companion reads its UTC. Creatures without a sheet wear anything.
     bool canWear(std::uint32_t creature, const script::GameObject& gear) const
     {
+        return canWearRow(creature, toInventory(gear));
+    }
+
+    bool canWearRow(std::uint32_t creature, const InventoryItem& row) const
+    {
         const CharacterSheet* sheet = sheetOf(creature);
         if (sheet == nullptr) {
             return true;
@@ -857,7 +862,7 @@ struct ItemOps {
             race = index != kNone ? s.scene_.entities[index].stats.race : -1;
             subRace = index != kNone ? s.scene_.entities[index].stats.subRace : 0;
         }
-        return s.rules_.canEquip(*sheet, toInventory(gear), race, subRace);
+        return s.rules_.canEquip(*sheet, row, race, subRace);
     }
 
     // ActionEquipItem / ActionUnequipItem. Retail queues these on the actor; the
@@ -1327,6 +1332,11 @@ Cells actionEquipMostEffectiveArmor(ActionCall& call)
 bool GameSession::equipItemObject(std::uint32_t creature, std::uint32_t item, std::int32_t slot)
 {
     return ItemOps(*this).equip(creature, item, slot);
+}
+
+bool GameSession::canWearItem(std::uint32_t creature, const InventoryItem& item)
+{
+    return ItemOps(*this).canWearRow(creature, item);
 }
 
 void GameSession::syncItemEffects(std::uint32_t creature)

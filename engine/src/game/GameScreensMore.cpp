@@ -383,7 +383,7 @@ void GameScreens::refreshEquipment()
             continue;
         }
         // Retail 006b9470: option bit 1 leaves out what this member cannot wear; off, it stays, red (state 2, 006b5060).
-        const bool wearable = game_.rules().canEquip(sheet, item);
+        const bool wearable = game_.canWearItem(pc, item);
         if (!wearable && (game_.feedbackOptions() & 0x1u) != 0u) {
             continue;
         }
