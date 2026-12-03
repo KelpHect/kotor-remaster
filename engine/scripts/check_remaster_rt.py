@@ -135,14 +135,15 @@ def colours(path: Path) -> int:
     return len(seen)
 
 
-def run(args, name: str, shot: list[str], extra: list[str], frames: int = FRAMES, size=(1280, 720)) -> tuple[Path | None, str]:
+def run(args, name: str, shot: list[str], extra: list[str], frames: int = FRAMES, size=(1280, 720),
+        validate: bool = True) -> tuple[Path | None, str]:
     bmp = Path(args.out) / f"{name}.bmp"
     if bmp.exists():
         bmp.unlink()
     cmd = [args.exe, "--vulkan", "--no-fallback", "--hidden", "--install", args.install,
            "--width", str(size[0]), "--height", str(size[1]), "--frames", str(frames), "--fixed-dt", "0.0166667",
            "--no-audio", "--no-movies", "--screenshot", str(bmp)] + shot + extra
-    if args.validate:
+    if args.validate and validate:
         cmd.append("--validate")
     if args.saves_dir:
         cmd += ["--saves-dir", args.saves_dir]
@@ -300,7 +301,7 @@ def main() -> int:
         for name, flags in configs.items():
             for shot_name in ("ao", "reflections"):
                 _, log = run(args, f"timing_{name}_{shot_name}", SHOTS[shot_name], flags + ["--rt-stats"], frames=400,
-                             size=(1920, 1080))
+                             size=(1920, 1080), validate=False)  # the layer would skew the timings
                 lines = [m.group(1) for m in map(pattern.search, log.splitlines()) if m]
                 report["timing"][f"{name}/{shot_name}"] = lines[-1] if lines else None
                 print(f"timing {name}/{shot_name}: {lines[-1] if lines else 'no samples'}")
