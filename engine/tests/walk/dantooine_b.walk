@@ -13,10 +13,10 @@ goto to14cw timeout=300 through
 module danm14ac timeout=30
 idle 3
 goto 285,420 timeout=60
-fight range=20 timeout=240 heal=50
+fight range=20 timeout=240 heal=50 kills=5
 heal below=70
 idle 25
 goto dan14_murder timeout=120
-fight range=25 timeout=240 heal=50
+# The murder trigger starts the Bolook scene; no hostile stands there (the settlers and the droid are friendly).
 heal below=70
 idle 25

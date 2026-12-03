@@ -5,6 +5,7 @@
 // the session, and the dialogue/cutscene rules run on shipped DLGs. Nothing here has been
 // listened to or looked at: the picture checks are statistics, and the captures that were
 // viewed by eye are listed in the lane report, not asserted.
+#include "kotor/CaseFs.h"
 #include "game/ScriptHost.h"
 
 #include "audio/Audio.h"
@@ -87,7 +88,7 @@ int runCinemaFamilyTest(GameSession& game)
         logInfo(concat("cinema: ", label, "=", condition ? 1 : 0));
         ok = ok && condition;
     };
-    const std::filesystem::path movies = std::filesystem::path(game.installPath()) / "movies";
+    const std::filesystem::path movies = ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "movies");
     check(kotor::BinkPlayer::available(), "decoder_available");
 
     // ---- A. every shipped movie decodes, frame by frame --------------------------------

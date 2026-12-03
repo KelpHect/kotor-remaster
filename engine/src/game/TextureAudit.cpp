@@ -3,6 +3,7 @@
 // batch comes from makeMaterialBatch or from loadModule, an emitter's from makeEmitterBatch.
 //
 // KE_TEX_AUDIT_DIR names the output folder; each row is engine data for an offline comparison.
+#include "kotor/CaseFs.h"
 #include "game/TextureAudit.h"
 
 #include "core/Log.h"
@@ -700,6 +701,29 @@ int runMaterialFamilyTest(GameSession& game)
                   "object_light_fades_in_004a3f70");
         }
         check(kotor::length(kotor::roomMeshLight(lit, {}, false).ambient) > 0.1f, "solid_room_mesh_keeps_dynamic_ambient");
+        {
+            // 0046e5c0 sorts the room lights from the scene focus (scene +0xa8, 00458ba0), not from the part.
+            kotor::Scene focused;
+            focused.ambient = {};
+            focused.diffuse = {};
+            const auto add = [&](float x) {
+                kotor::Scene::WorldLight light;
+                light.position = {x, 0.0f, 0.0f};
+                light.colour = {1.0f, 1.0f, 1.0f};
+                light.radius = 10.0f;
+                light.priority = 2;
+                light.dynamicType = 1;
+                focused.lights.push_back(light);
+            };
+            add(1.0f);
+            add(2.0f);
+            add(3.0f);
+            add(100.0f);
+            const kotor::Vec3 focus{99.0f, 0.0f, 0.0f};
+            check(kotor::roomMeshLight(focused, {}, false).lights[2].position.x == 3.0f
+                      && kotor::roomMeshLight(focused, {}, false, &focus).lights[0].position.x == 100.0f,
+                  "room_lights_sorted_from_the_scene_focus");
+        }
         lit.ambient = {0.5f, 0.5f, 0.5f};
         lit.diffuse = {1.0f, 1.0f, 1.0f};
         const kotor::SampledLight withSun = kotor::sampleSceneLight(lit, {});
@@ -1214,7 +1238,7 @@ int runTextureAudit(GameSession& game)
     const std::filesystem::path dir(folder);
     std::filesystem::create_directories(dir);
     std::set<std::string> stems;
-    for (const auto& entry : std::filesystem::directory_iterator(install.root() / "modules")) {
+    for (const auto& entry : std::filesystem::directory_iterator(ke::kotor::caseResolve(install.root() / "modules"))) {
         const std::string low = lower(entry.path().filename().string());
         if (low.ends_with(".rim") && !low.ends_with("_s.rim")) {
             stems.insert(entry.path().stem().string());

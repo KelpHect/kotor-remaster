@@ -12,12 +12,15 @@ use tar02_aptdoor
 module tar_m02aa timeout=60
 dialogue first timeout=120 optional
 idle 20
-fight range=25 timeout=120
+fight range=25 kills=3 timeout=120
 idle 10
 goto ptar_stnddr stop=1.5 timeout=120
 use ptar_stnddr
 module tar_m02ac timeout=60
-goto UpperNorth stop=1.5 timeout=240
+# UpperNorth: a walk 1.5 m short of the door ends 2.68 m from it in retail: that spot is within the PC's PERSPACE (0.35)
+# of the closed door's walkmesh, so 004c2200 (004c2347) moves the goal to the 004be860 safe spot (rings from 1 m). The
+# door is used from 3 m (its reach), so the walk asks for that.
+goto UpperNorth stop=3 timeout=240
 use UpperNorth timeout=60
 module tar_m02ab timeout=60
 goto tar02_door02ad stop=1.5 timeout=240

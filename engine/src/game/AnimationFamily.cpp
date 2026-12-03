@@ -721,6 +721,50 @@ int runAnimationFamilyTest(GameSession& game)
         game.endDialogue();
     }
 
+    // ---- head follow blend: the LookAtAnimation clip's orientation keys slerp (00481dc0 / 00486140) ----------
+    if (trask != kNone && bodyMesh(scene, trask) != nullptr) {
+        std::size_t other = kNone;
+        for (std::size_t i = 0; i < scene.entities.size() && other == kNone; ++i) {
+            if (i != trask && scene.entities[i].kind == kotor::EntityKind::Creature) {
+                other = i;
+            }
+        }
+        if (other != kNone) {
+            kotor::EntityMesh& mesh = *bodyMesh(scene, trask);
+            const kotor::Vec3 kept = scene.entities[other].position;
+            const kotor::Entity& self = scene.entities[trask];
+            const float at = self.bearing + 0.5f;
+            scene.entities[other].position = {self.position.x + 3.0f * std::cos(at), self.position.y + 3.0f * std::sin(at),
+                                              self.position.z + 1.2f};
+            game.headFollow_.clear();
+            game.headFollow_.push_back({trask, other, 1.2f, 0.8f});
+            const auto rest = [&] {
+                mesh.headYaw = 0.0f;
+                mesh.headPitch = 0.0f;
+            };
+            rest();
+            game.tickHeadFollow(0.25f);
+            const kotor::Mat3 full = mesh.headTurn;
+            rest();
+            game.tickHeadFollow(0.125f);
+            const kotor::Mat3 half = mesh.headTurn;
+            float worst = 0.0f;
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    const float twice = half.m[i][0] * half.m[0][j] + half.m[i][1] * half.m[1][j] + half.m[i][2] * half.m[2][j];
+                    worst = std::max(worst, std::fabs(twice - full.m[i][j]));
+                }
+            }
+            note(concat("head follow half step squared vs full step: worst ", worst, " yaw ", mesh.headYaw, " pitch ",
+                        mesh.headPitch));
+            check(mesh.headYaw != 0.0f && mesh.headPitch != 0.0f && worst < 1e-3f, "head_follow_blend_is_a_slerp");
+            game.headFollow_.clear();
+            scene.entities[other].position = kept;
+            rest();
+            mesh.headTurn = kotor::Mat3{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
+        }
+    }
+
     // ---- the head follows its own clips and the body's blend ----------------------------------
     if (trask != kNone) {
         kotor::EntityMesh* mesh = bodyMesh(scene, trask);

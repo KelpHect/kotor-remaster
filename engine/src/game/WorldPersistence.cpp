@@ -206,6 +206,11 @@ void writeSnapshot(std::ostream& file, const std::string& module, const ModuleSn
         for (std::size_t i = 0; i < encounter.entities.size(); ++i) {
             file << (i == 0 ? "" : ",") << encounter.entities[i];
         }
+        // The spawn list still to come (SaveEncounter 00591350 writes it as SpawnList).
+        file << "|";
+        for (std::size_t i = 0; i < encounter.pending.size(); ++i) {
+            file << (i == 0 ? "" : ",") << encounter.pending[i];
+        }
         file << "\n";
     }
     file << "strigger=" << m << "|";
@@ -437,6 +442,9 @@ bool parseWorldStateLine(const std::string& key, const std::string& value, Loade
             encounter.resetTimer = std::stof(p[6]);
             for (const std::string& item : list(p[7])) {
                 encounter.entities.push_back(static_cast<std::size_t>(std::stoull(item)));
+            }
+            if (p.size() >= 9) {
+                encounter.pending = list(p[8]);
             }
             out.snapshots[unesc(p[0])].encounters.push_back(std::move(encounter));
         }

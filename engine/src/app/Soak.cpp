@@ -1,3 +1,4 @@
+#include "kotor/CaseFs.h"
 #include "app/Soak.h"
 
 #include "core/Log.h"
@@ -7,7 +8,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <system_error>
+#if defined(__linux__)
+#include <malloc.h>
+#include <unistd.h>
+#endif
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -44,7 +50,13 @@ constexpr double kIdleHeapLimit = 32.0 * kKiB;
 constexpr double kModuleHeapLimit = 256.0 * kKiB;
 constexpr double kUiHeapLimit = 64.0 * kKiB;
 constexpr double kIdlePrivateLimit = 64.0 * kKiB;
+#if defined(__linux__)
+// glibc keeps mapped data the Windows heap would decommit (live heap bytes, the strict leak gate, stay flat), so the
+// busy scenarios get twice the private-bytes slope.
+constexpr double kBusyPrivateLimit = 4096.0 * kKiB;
+#else
 constexpr double kBusyPrivateLimit = 2048.0 * kKiB;
+#endif
 constexpr double kGpuLimit = 1024.0 * kKiB;
 constexpr double kHandleLimit = 0.5;
 constexpr double kGuiObjectLimit = 0.25;
@@ -126,6 +138,35 @@ ProcessSample sampleProcess()
     out.gdiObjects = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
     out.userObjects = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
     out.gpuBytes = gpuBytesInUse();
+#elif defined(__linux__)
+    // Hand free heap back to the system first, as the Windows heap decommits free segments, so the private figure
+    // follows live memory and not what the allocator keeps for reuse.
+    malloc_trim(0);
+    // /proc/self/statm (pages): size resident shared text lib data dt. The Windows "private bytes" are the committed
+    // private memory, which is data+stack here; resident-minus-shared would count pages only as they are touched.
+    if (std::FILE* statm = std::fopen("/proc/self/statm", "r")) {
+        long size = 0;
+        long resident = 0;
+        long shared = 0;
+        long text = 0;
+        long lib = 0;
+        long data = 0;
+        if (std::fscanf(statm, "%ld %ld %ld %ld %ld %ld", &size, &resident, &shared, &text, &lib, &data) == 6) {
+            const long page = sysconf(_SC_PAGESIZE);
+            out.workingSet = static_cast<std::int64_t>(resident) * page;
+            out.privateBytes = static_cast<std::int64_t>(data) * page;
+        }
+        std::fclose(statm);
+    }
+    const struct mallinfo2 heap = mallinfo2();
+    out.heapAllocated = static_cast<std::int64_t>(heap.uordblks + heap.hblkhd);
+    std::error_code error;
+    std::int64_t fds = 0;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd", error)) {
+        (void)entry;
+        ++fds;
+    }
+    out.handles = fds;
 #endif
     return out;
 }
@@ -266,7 +307,7 @@ void SoakGate::stepUi(GameSession& game, GuiSystem* gui)
     ++stage_;
     if (movies_.empty()) {
         std::error_code error;
-        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(game.installPath()) / "movies", error)) {
+        for (const auto& entry : std::filesystem::directory_iterator(ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "movies"), error)) {
             if (entry.path().extension() == ".bik" || entry.path().extension() == ".BIK") {
                 movies_.push_back(entry.path().stem().string());
             }
