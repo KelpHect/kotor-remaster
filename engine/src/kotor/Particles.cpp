@@ -918,9 +918,11 @@ void resolveTarget(const Scene& scene, EmitterInstance& emitter)
     emitter.targetValid = false;
     emitter.targetZ = {0.0f, 0.0f, 1.0f};
     if (emitter.boltTargetSet) {
-        // Inferred: the beam's target object orientation is not tracked; its Z is taken as world up.
+        // 006a0d30 hands the beam a node of the target's model (its vtable +0x98 lookup by name), so the
+        // bolt ends on that node, along its Z axis, as with a reference child.
         emitter.targetValid = true;
         emitter.targetPosition = emitter.boltTarget;
+        emitter.targetZ = emitter.boltTargetZ;
         return;
     }
     if (emitter.header.targetNode.empty()) {
