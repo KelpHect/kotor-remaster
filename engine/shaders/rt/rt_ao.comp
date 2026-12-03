@@ -27,7 +27,8 @@ void main()
         imageStore(outSignal, pixel, vec4(1.0, 0.0, 0.0, 1.0));
         return;
     }
-    int rays = max(int(rtFrame.tuning.w), 1);
+    // At most 16 (the settings' cap), and at most what the frame's ray budget leaves per pixel (budget.w).
+    int rays = clamp(int(rtFrame.tuning.w), 1, clamp(int(rtFrame.budget.w), 1, 16));
     float radius = rtFrame.tuning.y;
     vec3 origin = offsetOrigin(position, normal);
     float open = 0.0;

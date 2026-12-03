@@ -41,10 +41,18 @@ constexpr int kMaxBounces = 8;
 constexpr int kMaxSamples = 4;
 constexpr int kMinPhotonsLog2 = 14;
 constexpr int kMaxPhotonsLog2 = 20;
-// Path segments per frame at most (pixels x (samples + the mirror path) x (bounces + 3)): keeps one
-// frame's submission far under the Windows GPU watchdog (2 s). The reference mode is the same frame
-// repeated, each its own submission and fence, so it accumulates in bounded chunks.
-constexpr std::uint64_t kMaxPathSegments = 1ull << 26;
+// Rays per frame at most, every pass together: keeps one frame's submission far under the Windows GPU
+// watchdog (2 s), a few hundred ms even on a GPU several times slower than an RX 9070 XT. Per pixel the
+// passes trace at most kFixedRaysPerPixel (primary: the surface and its light's shadow ray; di: one
+// shadow ray; gi: one reconnection ray) plus, for each path (the samples and the mirror path), two rays per
+// vertex (the hit and its next-event shadow ray) over bounces + 3 vertices; each photon at most 4 rays (its
+// light's visibility and 3 crossings). Fewer samples first, then fewer bounces; when even 1 / 1 does not fit
+// (more than ~6.5 M pixels: 4K native) path tracing is off for that render size, logged, and the frame keeps
+// its raster lighting. The reference mode is the same frame repeated, each its own submission and fence, so
+// it accumulates in bounded chunks.
+constexpr std::uint64_t kMaxFrameRays = 1ull << 27;
+constexpr std::uint64_t kFixedRaysPerPixel = 4;
+constexpr std::uint64_t kRaysPerPhoton = 4;
 constexpr std::size_t kMaxTargets = 262144;
 constexpr std::size_t kMaxCausticLights = 64;
 // The photons' fixed point (pt_photons.comp splat, pt_caustic.comp accumAt).
@@ -981,24 +989,35 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     params.flags[0] = (pathTracing_ ? kFlagPathTracing : 0u) | (reference_ ? kFlagReference : 0u)
         | (caustics_ && photonCount_ > 0 ? kFlagCaustics : 0u) | (settings_.ptRestir ? kFlagRestir : 0u)
         | (frameReset_ ? kFlagReset : 0u) | (sunOn ? kFlagSun : 0u) | (debug_ ? kFlagDebug : 0u);
-    // Bounces and samples: the caps, then the per-frame budget (fewer samples first, then bounces).
+    // Bounces and samples: the caps, then the per-frame ray budget (fewer samples first, then bounces).
     int bounces = std::clamp(settings_.ptBounces, 1, kMaxBounces);
     int samples = std::clamp(settings_.ptSamples, 1, kMaxSamples);
     const std::uint64_t pixels = static_cast<std::uint64_t>(extent_.width) * extent_.height;
-    const auto segments = [&] {
-        return pixels * static_cast<std::uint64_t>(samples + 1) * static_cast<std::uint64_t>(bounces + 3);
+    const auto rays = [&] {
+        const std::uint64_t paths = pathTracing_ ? static_cast<std::uint64_t>(samples + 1) * 2u
+                * static_cast<std::uint64_t>(bounces + 3) : 0u;
+        return pixels * (kFixedRaysPerPixel + paths) + static_cast<std::uint64_t>(photonCount_) * kRaysPerPhoton;
     };
-    while (samples > 1 && segments() > kMaxPathSegments) {
+    while (samples > 1 && rays() > kMaxFrameRays) {
         --samples;
     }
-    while (bounces > 1 && segments() > kMaxPathSegments) {
+    while (bounces > 1 && rays() > kMaxFrameRays) {
         --bounces;
+    }
+    if (rays() > kMaxFrameRays) {
+        if (!budgetLogged_) {
+            budgetLogged_ = true;
+            logWarn(concat("remaster path tracer: off at ", extent_.width, "x", extent_.height, " (", rays(),
+                           " rays a frame even at 1 bounce / 1 path; the budget is ", kMaxFrameRays,
+                           "): lower the render scale or use an FSR quality mode"));
+        }
+        return false;
     }
     if (pathTracing_ && (bounces != settings_.ptBounces || samples != settings_.ptSamples) && !budgetLogged_) {
         budgetLogged_ = true;
         logInfo(concat("remaster path tracer: ", extent_.width, "x", extent_.height, " runs bounces=", bounces, " spp=",
                        samples, " (asked ", settings_.ptBounces, " / ", settings_.ptSamples, "; caps ", kMaxBounces, " / ",
-                       kMaxSamples, " and ", kMaxPathSegments, " path segments per frame)"));
+                       kMaxSamples, " and ", kMaxFrameRays, " rays per frame)"));
     }
     params.flags[1] = static_cast<std::uint32_t>(bounces);
     params.flags[2] = static_cast<std::uint32_t>(samples);

@@ -116,15 +116,39 @@ float gRayOffset = 0.02;
 
 #ifdef RM_RAY_QUERY
 // The shadow rays one fragment may trace, all lights together (soft shadows ask for up to 16 per
-// light, and a lightmapped surface can see 32 casters). Past it a light counts as visible: the frame's
-// ray work stays bounded however many lights and rays the settings ask for.
+// light, and a lightmapped surface can see 32 casters). Past it a light counts as visible.
 const int kShadowRayBudget = 64;
 int gRaysLeft = kShadowRayBudget;
+
+// The whole scene pass's rays are bounded too, whatever the overdraw: fragments reserve rays from this
+// frame's counter (rtFrame.budget.xy, zeroed at the frame's start) in chunks of kRayChunk, and a reservation
+// that starts at or past the frame's budget (rtFrame.budget.z) gets none. So the pass traces at most
+// budget.z + kRayChunk rays, which bounds its GPU time far under the Windows watchdog at any resolution.
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer RayCounter { uint used; };
+const int kRayChunk = 8;
+int gRaysReserved = 0;
+
+bool reserveRay()
+{
+    if (gRaysReserved > 0) {
+        --gRaysReserved;
+        return true;
+    }
+    if (rtFrame.budget.x == 0u && rtFrame.budget.y == 0u) {
+        return false; // no counter this frame: no rays
+    }
+    uint before = atomicAdd(RayCounter(rtFrame.budget.xy).used, uint(kRayChunk));
+    if (before >= rtFrame.budget.z) {
+        return false;
+    }
+    gRaysReserved = kRayChunk - 1;
+    return true;
+}
 
 // One shadow ray from this pixel to `target`.
 float rayToLight(vec3 target, uint mask)
 {
-    if (gRaysLeft <= 0) {
+    if (gRaysLeft <= 0 || !reserveRay()) {
         return 1.0;
     }
     --gRaysLeft;
@@ -369,7 +393,11 @@ void main() {
             // The mirror ray replaces the environment map where it meets the area; past the
             // longest traced ray the map stays.
             vec3 from = vWorld + geometricNormal() * max(length(vWorld - pc.eye.xyz) * 0.002, 0.02);
-            Surface s = traceClosest(from, r, rtFrame.fogRange.z, kMaskAll);
+            Surface s;
+            s.hit = false;
+            if (reserveRay()) {
+                s = traceClosest(from, r, rtFrame.fogRange.z, kMaskAll);
+            }
             if (s.hit) {
                 float travelled = length(vWorld - pc.eye.xyz) + s.t;
                 env = applyFog(shadeSurface(s, travelled), s.t);

@@ -118,9 +118,18 @@ struct FrameBlock {
     float lightColour[kMaxRtLights][4];
     std::uint32_t counts[4];
     float tuning2[4];
+    std::uint32_t budget[4]; // ray counter address (lo, hi), scene pass rays this frame, AO rays per pixel
 };
-static_assert(sizeof(FrameBlock) == 3 * 64 + 9 * 16 + 2 * kMaxRtLights * 16 + 2 * 16,
+static_assert(sizeof(FrameBlock) == 3 * 64 + 9 * 16 + 2 * kMaxRtLights * 16 + 3 * 16,
               "FrameBlock must match rt_frame.glsl");
+
+// Ray work per frame (one submission each; Windows resets a GPU whose submission runs past ~2 s). Engine
+// choices sized for at most a few hundred ms on a GPU several times slower than an RX 9070 XT:
+// - the scene pass's shadow and reflection rays, all fragments together (scene_rt.frag reserves them from a
+//   per-frame counter, so overdraw cannot multiply them);
+constexpr std::uint32_t kSceneRayBudget = 1u << 26;
+// - the AO pass's rays (rays per pixel are lowered at high resolutions to stay inside it).
+constexpr std::uint64_t kAoRayBudget = 1ull << 25;
 
 struct Mat4 {
     float m[16]{};
@@ -1063,6 +1072,15 @@ bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice
         }
         vkMapMemory(device_, data.frameMemory, 0, VK_WHOLE_SIZE, 0, &data.frameMapped);
         std::memset(data.frameMapped, 0, sizeof(FrameBlock));
+        // The scene pass's ray counter (scene_rt.frag reserveRay): zeroed at each frame's start.
+        if (modes_.rtShadows || modes_.rtReflections) {
+            if (!createBuffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                                  | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, data.rayCounterBuffer, data.rayCounterMemory, error)) {
+                return false;
+            }
+            data.rayCounterAddress = bufferAddress(data.rayCounterBuffer);
+        }
     }
 
     if (!createSetLayouts(error)) {
@@ -1904,6 +1922,11 @@ void VulkanRemaster::beginFrame(VkCommandBuffer commandBuffer, std::uint32_t slo
     }
     stamp(commandBuffer, kStampBegin);
     prepared_ = false;
+    if (slotData_[slot_].rayCounterBuffer != VK_NULL_HANDLE) {
+        // This slot's last frame was fenced before this one records; the barrier below orders the clear before
+        // this frame's scene pass.
+        vkCmdFillBuffer(commandBuffer, slotData_[slot_].rayCounterBuffer, 0, VK_WHOLE_SIZE, 0u);
+    }
     if (modes_.active()) {
         // The last frame's remaster passes (G-buffer, history, cache, shadow map) finish before this
         // frame's start: they share one set of images.
@@ -2767,6 +2790,13 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.tuning[1] = settings_.aoRadius;
     block.tuning[2] = settings_.giStrength;
     block.tuning[3] = static_cast<float>(std::clamp(settings_.aoRays, 1, 16));
+    // Ray budgets (kSceneRayBudget, kAoRayBudget): the scene pass's counter, and the AO rays per pixel the
+    // AO budget allows at this resolution (16 at most, 1 at least).
+    const std::uint64_t pixels = std::max<std::uint64_t>(static_cast<std::uint64_t>(extent.width) * extent.height, 1u);
+    block.budget[0] = static_cast<std::uint32_t>(data.rayCounterAddress & 0xFFFFFFFFull);
+    block.budget[1] = static_cast<std::uint32_t>(data.rayCounterAddress >> 32u);
+    block.budget[2] = kSceneRayBudget;
+    block.budget[3] = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(kAoRayBudget / pixels, 1u, 16u));
     block.frame[0] = (modes_.rtShadows ? kFeatureShadows : 0u) | (modes_.rtReflections ? kFeatureReflections : 0u)
         | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u)
         | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u);
@@ -3290,7 +3320,8 @@ void VulkanRemaster::shutdown()
     for (SlotResources& data : slotData_) {
         destroyBlas(data.tlas);
         using Owned = std::pair<VkBuffer*, VkDeviceMemory*>;
-        const std::array<Owned, 6> owned = {Owned{&data.frameBuffer, &data.frameMemory},
+        const std::array<Owned, 7> owned = {Owned{&data.frameBuffer, &data.frameMemory},
+                                            Owned{&data.rayCounterBuffer, &data.rayCounterMemory},
                                             Owned{&data.recordBuffer, &data.recordMemory},
                                             Owned{&data.instanceBuffer, &data.instanceMemory},
                                             Owned{&data.scratchBuffer, &data.scratchMemory},
