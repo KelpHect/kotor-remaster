@@ -1445,6 +1445,9 @@ void GameSession::applyCharacter(const CharacterSheet& sheet)
 
 void GameSession::setPlayerAppearance(std::uint32_t appearance, const std::string& name)
 {
+    if (!applyingDisguise_) {
+        disguiseBase_.reset(); // a real appearance change (chargen, a save load) ends any disguise bookkeeping
+    }
     playerAppearance_ = appearance;
     if (!name.empty()) {
         playerName_ = name;
@@ -1461,6 +1464,25 @@ void GameSession::setPlayerAppearance(std::uint32_t appearance, const std::strin
     }
     playerEntity_ = static_cast<std::size_t>(-1);
     spawnPlayerAvatar();
+    ++scene_.meshRevision; // the renderers re-upload the new body even when the mesh count is unchanged
+}
+
+void GameSession::setDisguise(std::optional<std::uint32_t> appearance)
+{
+    if (appearance.has_value()) {
+        if (!disguiseBase_.has_value()) {
+            disguiseBase_ = playerAppearance_;
+        }
+        if (*appearance != playerAppearance_) {
+            applyingDisguise_ = true;
+            setPlayerAppearance(*appearance);
+            applyingDisguise_ = false;
+        }
+    } else if (disguiseBase_.has_value()) {
+        const std::uint32_t base = *disguiseBase_;
+        disguiseBase_.reset();
+        setPlayerAppearance(base);
+    }
 }
 
 std::vector<std::size_t> GameSession::mapPins() const
@@ -6680,7 +6702,7 @@ bool GameSession::useForcePower(std::int32_t powerId, std::uint32_t target)
         if (!character_.powers.contains(powerId)) {
             return false;
         }
-        points = character_.fp;
+        points = character_.fp + temporaryForce(api, caster);
         goodEvil = character_.alignment;
     } else {
         const std::size_t index = api.entityFor(caster);
@@ -6692,7 +6714,7 @@ bool GameSession::useForcePower(std::int32_t powerId, std::uint32_t target)
             return false;
         }
         const std::int32_t held = api.actor(caster).combat.forcePoints;
-        points = held >= 0 ? held : stats.forcePoints;
+        points = (held >= 0 ? held : stats.forcePoints) + temporaryForce(api, caster);
         goodEvil = stats.goodEvil;
     }
     const std::int32_t cost = rules_.adjustedForceCost(powerId, goodEvil, true);
@@ -7192,7 +7214,7 @@ bool GameSession::save(const std::filesystem::path& path) const
     file << "alignment=" << character_.alignment << "\n";
     file << "gender=" << character_.gender << "\n";
     file << "portrait_row=" << character_.portraitRow << "\n";
-    file << "appearance=" << playerAppearance_ << "\n";
+    file << "appearance=" << baseAppearance() << "\n";
     file << "force_points=" << character_.fp << "\n";
     file << "max_force_points=" << character_.maxFp << "\n";
     file << "str=" << character_.str << "\ndex=" << character_.dex
@@ -8279,7 +8301,7 @@ bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
     save.alignment = character_.alignment;
     save.gender = character_.gender;
     save.portraitId = character_.portraitRow;
-    save.appearance = static_cast<std::int32_t>(playerAppearance_);
+    save.appearance = static_cast<std::int32_t>(baseAppearance());
     save.forcePoints = character_.fp;
     save.maxForcePoints = character_.maxFp;
     save.str = character_.str;

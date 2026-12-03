@@ -10063,6 +10063,15 @@ void runCaptureActions(GameSession& game, IRenderBackend& backend, const std::st
                 kotor::rebuildEntityWeapons(scene, game.install(), creature);
                 logInfo(concat("capture action: ", action, " on ", entity.tag, " attach '", entity.weaponAttach, "'"));
             }
+        } else if (action.rfind("disguise:", 0) == 0) {
+            // disguise:<appearance row>: a real EffectDisguise on the player, as k_ptar_sitharm applies it.
+            ScriptApi api{game};
+            EffectData disguise;
+            disguise.type = 62;
+            disguise.args.push_back(script::Value::makeInt(std::strtol(action.c_str() + 9, nullptr, 10)));
+            const std::int64_t id = api.sim().engine.add(std::move(disguise));
+            applyEffectRecord(api, 2, id, api.pc(), 0.0f, api.pc(), -1);
+            logInfo(concat("capture action: ", action));
         } else if (action.rfind("equipitem:", 0) == 0) {
             // equipitem:<resref>: a real equip through the rules, so clips follow the item.
             const std::string item = action.substr(10u, at - 10u);

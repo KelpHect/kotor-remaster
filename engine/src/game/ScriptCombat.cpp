@@ -150,23 +150,16 @@ struct CombatOps {
         return std::clamp(s.factions_.reputation(a, b), 0, 100);
     }
 
-    std::int32_t abilityDelta(std::uint32_t object, std::int32_t ability) const
+    // The held ability effects (004f3fe0 case 4: increases cap 20, decreases cap 30) move the ability
+    // score; this is the resulting change of its modifier, floor((score - 10) / 2).
+    std::int32_t abilityModDelta(std::uint32_t object, std::int32_t ability) const
     {
-        // 004f3fe0 case 4: the increases are capped at 20 (0x14) and the decreases at 30 (0x1e).
-        std::int32_t gain = 0;
-        std::int32_t loss = 0;
-        ScriptApi a = api();
-        for (const AppliedEffect& held : a.actor(object).effects) {
-            if (held.type != 38 && held.type != 39) {
-                continue;
-            }
-            const EffectData* data = a.sim().engine.get<EffectData>(held.effect);
-            if (data != nullptr && data->args.size() > 1 && data->args[0].asInt() == ability) {
-                const std::int32_t change = static_cast<std::int32_t>(data->args[1].asInt());
-                (held.type == 38 ? gain : loss) += change;
-            }
+        const std::int32_t delta = abilityEffectDelta(api(), object, ability);
+        if (delta == 0) {
+            return 0;
         }
-        return std::min(gain, 20) - std::min(loss, 30);
+        const std::int32_t base = creatureBaseAbility(api(), object, ability);
+        return modifier(std::max(0, base + delta)) - modifier(base);
     }
 
     std::int32_t effectNet(std::uint32_t object, std::int32_t increase, std::int32_t decrease) const
@@ -243,9 +236,24 @@ struct CombatOps {
             }
             dexMod = modifier(found->stats.abilities[1]);
         }
-        ac += effectNet(object, 46, 47);
-        // Ability effects move the modifier by half; odd scores are not tracked.
-        ac += abilityDelta(object, 1) / 2;
+        // 005ad0e0: the effect part by modifier type, filtered by the attacker's race and alignment group
+        // (an unknown attacker only meets the unfiltered effects).
+        std::int32_t attackerRace = -1;
+        std::int32_t attackerAlign = -1;
+        if (attacker != kInvalid) {
+            attackerRace = creatureRace(api(), attacker);
+            std::int32_t goodEvil = 50;
+            if (isPc(attacker)) {
+                goodEvil = s.character_.alignment;
+            } else if (const kotor::Entity* other = entity(attacker); other != nullptr) {
+                goodEvil = other->stats.goodEvil;
+            }
+            attackerAlign = goodEvil < 41 ? 3 : goodEvil > 59 ? 2 : 1;
+        }
+        ac += acEffectBonus(api(), object, attackerRace, attackerAlign).total();
+        const std::int32_t dexEffect = abilityModDelta(object, 1);
+        ac += dexEffect;
+        dexMod += dexEffect;
         const bool unseen = attacker != kInvalid && attacker != object
             && !creatureHasPerceived(api(), object, attacker, 1);
         if (isDebilitated(api(), object)) {
@@ -415,8 +423,8 @@ struct CombatOps {
         result.threat -= result.critBase * special.threatRanks;
         result.attack += attackEffectNet(object, offhand ? 2 : 1);
         result.flat += effectNetCapped(object, 42, 43, 36);
-        const std::int32_t strength = abilityDelta(object, 0) / 2;
-        const std::int32_t dexterity = abilityDelta(object, 1) / 2;
+        const std::int32_t strength = abilityModDelta(object, 0);
+        const std::int32_t dexterity = abilityModDelta(object, 1);
         result.attack += result.ranged ? dexterity : strength;
         if (!result.ranged) {
             result.flat += strength;
@@ -1131,7 +1139,9 @@ struct CombatOps {
         ActorState& state = a.actor(target);
         // EffectDamageImmunity: percentage by type.
         std::int32_t immunity = 0;
-        std::int32_t flatResist = 0;
+        AppliedEffect* resisting = nullptr;
+        std::int32_t resistAmount = 0;
+        std::int32_t flatReduction = 0;
         for (AppliedEffect& held : state.effects) {
             const EffectData* data = a.sim().engine.get<EffectData>(held.effect);
             if (data == nullptr || data->args.empty()) {
@@ -1141,17 +1151,42 @@ struct CombatOps {
             const std::int32_t arg1 = data->args.size() > 1
                 ? static_cast<std::int32_t>(data->args[1].asInt())
                 : 0;
-            if ((held.type == 44 || held.type == 45) && (arg0 == type || type == kDamageUniversal)) {
+            // Damage flags are a mask (the forceshields.2da and nwscript DAMAGE_TYPE_* bits).
+            const bool matches = (arg0 & type) != 0 || type == kDamageUniversal;
+            if ((held.type == 44 || held.type == 45) && matches) {
                 immunity += held.type == 44 ? arg1 : -arg1;
-            } else if (held.type == 1 && (arg0 == type || type == kDamageUniversal)) {
-                flatResist = std::max(flatResist, arg1);
+            } else if (held.type == 1 && matches) {
+                // EffectDamageResistance(type, amount, limit): the best one resists `amount` a hit until
+                // its limit (0 = none) is spent. Force shields (OnApplyForceShield 004df540) are these.
+                const bool limited = data->args.size() > 2 && data->args[2].asInt() > 0;
+                if ((!limited || held.pool > 0) && arg1 > resistAmount) {
+                    resistAmount = arg1;
+                    resisting = &held;
+                }
             } else if (held.type == 7) {
-                flatResist = std::max(flatResist, arg0);
+                flatReduction = std::max(flatReduction, arg0);
             }
         }
         immunity = std::clamp(immunity, -100, 100);
         dealt -= dealt * immunity / 100;
-        dealt = std::max(0, dealt - flatResist);
+        if (resisting != nullptr && dealt > 0) {
+            std::int32_t absorbed = std::min(dealt, resistAmount);
+            const EffectData* data = a.sim().engine.get<EffectData>(resisting->effect);
+            if (data != nullptr && data->args.size() > 2 && data->args[2].asInt() > 0) {
+                absorbed = std::min(absorbed, resisting->pool);
+                resisting->pool -= absorbed;
+            }
+            dealt -= absorbed;
+        }
+        dealt = std::max(0, dealt - flatReduction);
+        // A spent limit ends the effect.
+        std::erase_if(state.effects, [&](const AppliedEffect& held) {
+            if (held.type != 1 || held.pool > 0) {
+                return false;
+            }
+            const EffectData* data = a.sim().engine.get<EffectData>(held.effect);
+            return data != nullptr && data->args.size() > 2 && data->args[2].asInt() > 0;
+        });
         // Force Shield and friends on the shared stack.
         std::vector<kotor::ActiveEffect>* stack = nullptr;
         if (isPc(target)) {
@@ -1372,7 +1407,8 @@ struct CombatOps {
 
     std::int32_t forcePoints(std::uint32_t object) const
     {
-        return isPc(object) ? s.character_.fp : npcForce(object);
+        // 005a55c0: the temporary pool (EffectTemporaryForcePoints) counts in the total.
+        return (isPc(object) ? s.character_.fp : npcForce(object)) + temporaryForce(api(), object);
     }
 
     // retail 004cdf50 passes the caster's good/evil (stats +0x17e) and creature +0xa88
@@ -1390,6 +1426,12 @@ struct CombatOps {
 
     void changeForce(std::uint32_t object, std::int32_t delta)
     {
+        if (delta < 0) {
+            delta += spendTemporaryForce(api(), object, -delta); // the temporary pool is spent first (005a55c0)
+            if (delta == 0) {
+                return;
+            }
+        }
         if (isPc(object)) {
             s.character_.fp = std::clamp(s.character_.fp + delta, 0, s.character_.maxFp);
             return;
@@ -1414,9 +1456,11 @@ struct CombatOps {
                                " table ", s.rules_.savingThrow(sheet, table)));
             }
             total = s.rules_.savingThrow(sheet, table)
-                + modifier(which == 1 ? sheet.con : which == 2 ? sheet.dex : sheet.wis);
+                + modifier(which == 1 ? sheet.con : which == 2 ? sheet.dex : sheet.wis)
+                + abilityModDelta(object, which == 1 ? 2 : which == 2 ? 1 : 4);
         } else if (const kotor::Entity* found = entity(object); found != nullptr) {
-            total = which == 1 ? found->fortSave : which == 2 ? found->refSave : found->willSave;
+            total = (which == 1 ? found->fortSave : which == 2 ? found->refSave : found->willSave)
+                + abilityModDelta(object, which == 1 ? 2 : which == 2 ? 1 : 4);
         }
         return total;
     }
@@ -1490,6 +1534,7 @@ struct CombatOps {
                 }
             }
             return rank + modifier(skill == 2 ? s.character_.dex : s.character_.wis)
+                + abilityModDelta(object, skill == 2 ? 1 : 4) + skillEffectNet(object, skill)
                 + s.rules_.skillBonus(s.character_, name);
         }
         const kotor::Entity* found = entity(object);
@@ -1497,7 +1542,26 @@ struct CombatOps {
             return 0;
         }
         return found->stats.skills[static_cast<std::size_t>(skill)]
-            + modifier(found->stats.abilities[skill == 2 ? 1 : 4]);
+            + modifier(found->stats.abilities[skill == 2 ? 1 : 4])
+            + abilityModDelta(object, skill == 2 ? 1 : 4) + skillEffectNet(object, skill);
+    }
+
+    // 005aa570 / GetTotalEffectBonus case 5: skill increase (54) and decrease (55) effects, each side capped at 30.
+    std::int32_t skillEffectNet(std::uint32_t object, std::int32_t skill) const
+    {
+        ScriptApi a = api();
+        std::int32_t gain = 0;
+        std::int32_t loss = 0;
+        for (const AppliedEffect& held : a.actor(object).effects) {
+            if (held.type != 54 && held.type != 55) {
+                continue;
+            }
+            const EffectData* data = a.sim().engine.get<EffectData>(held.effect);
+            if (data != nullptr && data->args.size() > 1 && data->args[0].asInt() == skill) {
+                (held.type == 54 ? gain : loss) += static_cast<std::int32_t>(data->args[1].asInt());
+            }
+        }
+        return std::min(gain, 30) - std::min(loss, 30);
     }
 
     // retail 004f1fd0 CSWSCreature::DoSpotDetection, for a target in stealth mode with a
@@ -1909,6 +1973,25 @@ void applyScriptDamage(ScriptApi api, std::uint32_t target, std::int32_t amount,
     CombatOps{api.session}.damage(target, amount, damageType, attacker);
 }
 
+bool creatureKnowsFeat(ScriptApi api, std::uint32_t object, std::int32_t feat)
+{
+    if (object == api.pc()) {
+        return api.session.character().feats.contains(feat);
+    }
+    const std::size_t index = api.entityFor(object);
+    if (index == static_cast<std::size_t>(-1)) {
+        return false;
+    }
+    const std::vector<std::int32_t>& feats = api.scene().entities[index].stats.feats;
+    return std::find(feats.begin(), feats.end(), feat) != feats.end();
+}
+
+std::int32_t rollSavingThrow(ScriptApi api, std::uint32_t object, std::int32_t which, std::int32_t dc,
+                             std::int32_t saveType)
+{
+    return CombatOps{api.session}.savingThrow(object, which, dc, saveType);
+}
+
 void healCreature(ScriptApi api, std::uint32_t object, std::int32_t amount)
 {
     CombatOps{api.session}.heal(object, amount);
@@ -2096,6 +2179,11 @@ bool runCastAction(ScriptApi api, std::uint32_t self, float dt)
                 return false;
             }
         }
+        // 00514af0: an entangled caster (effect type 0x7466c4) fails the cast at its start.
+        if (!action.fake && hasEffectOfType(api, self, 11)) {
+            state.queue.pop_front();
+            return true;
+        }
         action.started = true;
         if (!action.fake) {
             api.session.effects().spellCast(api.entityFor(self), action.spell);
@@ -2190,6 +2278,23 @@ std::int32_t forceResistance(ScriptApi api, std::uint32_t object)
 Cells resistForce(ActionCall& call)
 {
     ScriptApi api = call.api();
+    // 00541cc0 -> 004ccfc0: a target holding EffectSpellImmunity (type 50) for this power, or for all powers
+    // (-1), resists it outright and the call returns 2.
+    {
+        const auto context = api.context().find("spellId");
+        const std::int32_t spell = context != api.context().end() ? static_cast<std::int32_t>(context->second) : -1;
+        for (const AppliedEffect& held : api.actor(call.objectArg(1)).effects) {
+            if (held.type != 73) { // EffectSpellImmunity
+                continue;
+            }
+            const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+            const std::int32_t immune = data != nullptr && !data->args.empty()
+                ? static_cast<std::int32_t>(data->args.front().asInt()) : -1;
+            if (immune == spell || immune == -1) {
+                return ActionCall::retInt(2);
+            }
+        }
+    }
     const std::int32_t resistance = forceResistance(api, call.objectArg(1));
     if (resistance <= 0) {
         return ActionCall::retInt(0);
@@ -3419,6 +3524,98 @@ int CombatOps::gate()
         // 005b4880 / 004e1c20: SetState effects debilitate; Entangle is not one, WhirlWind is.
         check(!isDisablingEffect(11) && isDisablingEffect(effect::kWhirlwind),
               "debilitated_set_states_004e1c20");
+        // Effect readers (fx-effects): speed 004da910/004da990 clamped by 004ec3b0, AC 005ad0e0 typing,
+        // ability caps 004f3fe0, force shield resistance with a limit (OnApplyForceShield 004df540).
+        {
+            const auto holdTemp = [&](std::uint32_t who, std::int32_t type, std::vector<std::int64_t> values) {
+                std::vector<script::Value> args;
+                for (const std::int64_t value : values) {
+                    args.push_back(script::Value::makeInt(value));
+                }
+                applyEngineEffect(who, type, std::move(args), 600.0f, pc);
+            };
+            check(movementSpeedFactor(a, hostile) == 1.0f, "speed_factor_neutral");
+            holdTemp(hostile, 48, {50});
+            check(std::fabs(movementSpeedFactor(a, hostile) - 1.5f) < 1.0e-4f, "speed_increase_below_100_adds_100_004da910");
+            holdTemp(hostile, 48, {100});
+            check(std::fabs(movementSpeedFactor(a, hostile) - 1.5f) < 1.0e-4f, "speed_clamped_1_5_004ec3b0");
+            holdTemp(hostile, 49, {50});
+            check(std::fabs(movementSpeedFactor(a, hostile) - 0.75f) < 1.0e-4f, "speed_decrease_004da990");
+            api().actor(hostile).effects.clear();
+            holdTemp(hostile, 46, {2, 0});
+            holdTemp(hostile, 46, {3, 0});
+            holdTemp(hostile, 46, {2, 4});
+            holdTemp(hostile, 46, {5, 4});
+            holdTemp(hostile, 47, {1, 4});
+            const AcEffectBonus ac = acEffectBonus(a, hostile, -1, -1);
+            check(ac.dodge == 5 && ac.deflection == 4 && ac.total() == 9, "ac_typed_stacking_005ad0e0");
+            api().actor(hostile).effects.clear();
+            holdTemp(hostile, 38, {1, 15});
+            holdTemp(hostile, 38, {1, 15});
+            holdTemp(hostile, 39, {1, 40});
+            check(abilityEffectDelta(a, hostile, 1) == 20 - 30 && abilityEffectDelta(a, hostile, 0) == 0,
+                  "ability_effect_caps_004f3fe0");
+            api().actor(hostile).effects.clear();
+            holdTemp(hostile, 1, {kDamageUniversal, 300, 30});
+            check(resistedDamage(hostile, 20, 8) == 0 && resistedDamage(hostile, 20, 8) == 10
+                      && resistedDamage(hostile, 20, 8) == 20,
+                  "damage_resistance_limit_pool");
+            api().actor(hostile).effects.clear();
+            // Entangle 004d9720: attack -2, Dexterity -4 and no movement.
+            holdTemp(hostile, 11, {});
+            check(movementSpeedFactor(a, hostile) == 0.0f && abilityEffectDelta(a, hostile, 1) == -4
+                      && effectTotal(a, hostile, 41) == 2,
+                  "entangle_roots_and_penalties_004d9720");
+            api().actor(hostile).effects.clear();
+            // Haste 004db8f0: speed 150 and +4 dodge.
+            holdTemp(hostile, 36, {});
+            check(std::fabs(movementSpeedFactor(a, hostile) - 1.5f) < 1.0e-4f
+                      && acEffectBonus(a, hostile, -1, -1).dodge == 4,
+                  "haste_speed_and_dodge_004db8f0");
+            api().actor(hostile).effects.clear();
+            // SetState 004e1c20: stun is cancelled by IMMUNITY_TYPE_STUN; held, it is state 4 and roots.
+            holdTemp(hostile, 15, {12});
+            holdTemp(hostile, 29, {});
+            check(!hasEffectOfType(a, hostile, 29), "stun_blocked_by_immunity_004e1c20");
+            api().actor(hostile).effects.clear();
+            holdTemp(hostile, 29, {});
+            check(heldCreatureState(a, hostile) == 4 && movementSpeedFactor(a, hostile) == 0.0f
+                      && hasEffectOfType(a, hostile, 75),
+                  "stun_state_roots_with_visual_004da330");
+            api().actor(hostile).effects.clear();
+            holdTemp(hostile, 25, {});
+            check(heldCreatureState(a, hostile) == 2 && effectTotal(a, hostile, 51, 1) == 2
+                      && movementSpeedFactor(a, hostile) == 1.0f,
+                  "frightened_saves_minus_2_still_mobile_004da330");
+            api().actor(hostile).effects.clear();
+            // EffectDisguise 004ee010 / 004ee150: the appearance swaps and restores.
+            {
+                const std::uint32_t baseLook = s.playerAppearance();
+                s.setDisguise(5u);
+                const bool swapped = s.playerAppearance() == 5u && s.baseAppearance() == baseLook;
+                s.setDisguise(std::nullopt);
+                check(swapped && s.playerAppearance() == baseLook && s.baseAppearance() == baseLook,
+                      "disguise_swaps_and_restores_004ee010");
+            }
+            {
+                // The same swap on another creature's body (party members in the shipped scripts).
+                const std::uint32_t before = s.scene_.entities[hostileIndex].appearance;
+                const std::uint32_t look = before == 92u ? 93u : 92u;
+                holdTemp(hostile, 62, {static_cast<std::int64_t>(look)});
+                tickScriptEffects(a, 0.0f);
+                const bool swapped = s.scene_.entities[hostileIndex].appearance == look;
+                api().actor(hostile).effects.clear();
+                tickScriptEffects(a, 0.0f);
+                check(swapped && s.scene_.entities[hostileIndex].appearance == before,
+                      "creature_disguise_swaps_and_restores_004ee010");
+            }
+            // Temporary Force points 004dde40: a second pool, spent first.
+            holdTemp(hostile, effect::kTemporaryForce, {20});
+            check(temporaryForce(a, hostile) == 20 && spendTemporaryForce(a, hostile, 15) == 15
+                      && temporaryForce(a, hostile) == 5,
+                  "temporary_force_pool_004dde40");
+            api().actor(hostile).effects.clear();
+        }
         // Flurry puts a 4-point dodge AC decrease on the attacker after the round's
         // first attack (005ba8e0), once per round.
         kotor::Entity& e = s.scene_.entities[hostileIndex];

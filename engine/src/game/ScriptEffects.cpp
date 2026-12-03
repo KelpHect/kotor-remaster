@@ -7,7 +7,9 @@
 #include "core/Log.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
+#include <optional>
 
 namespace ke {
 
@@ -155,6 +157,191 @@ void dispelEffects(ScriptApi api, std::uint32_t target, bool best)
 }
 
 void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std::uint32_t target,
+                 float duration, std::uint32_t creator, std::int32_t spellId);
+
+// SetState value (retail 004e1c20 slot 0) of a held effect type; 0 for any other effect. The cutscene variants
+// (754 to 756) set the same states with their checks skipped (slot 1).
+std::int32_t stateValueOf(std::int32_t type)
+{
+    switch (type) {
+    case 24: return 1;                           // Confused
+    case 25: return 2;                           // Frightened
+    case effect::kDroidStun: return 3;
+    case 29: return 4;                           // Stunned
+    case 27: return 5;                           // Paralyze
+    case 30: return 6;                           // Sleep
+    case effect::kChoke: return 7;
+    case effect::kHorrified: return 8;
+    case effect::kWhirlwind: return 10;
+    case effect::kCutsceneHorrified: return 8;
+    case effect::kCutsceneParalyze: return 5;
+    case effect::kCutsceneStunned: return 4;
+    default: return 0;
+    }
+}
+
+bool holdsImmunityKind(ScriptApi api, std::uint32_t object, std::int32_t immunity)
+{
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != 15) {
+            continue;
+        }
+        const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+        if (data != nullptr && !data->args.empty() && data->args.front().asInt() == immunity) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const kotor::TwoDa* forceShieldsTable(ScriptApi api)
+{
+    static std::optional<kotor::TwoDa> table;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        try {
+            auto data = api.install().find("forceshields", 2017);
+            if (data.has_value()) {
+                table = kotor::TwoDa::parse(std::move(*data), "forceshields");
+            }
+        } catch (const kotor::FormatError&) {
+            table.reset();
+        }
+    }
+    return table.has_value() ? &*table : nullptr;
+}
+
+std::int32_t tableInt(const kotor::TwoDa& table, std::size_t row, const char* column)
+{
+    const int index = table.columnIndex(column);
+    if (index < 0) {
+        return 0;
+    }
+    const std::string text = table.cell(row, static_cast<std::size_t>(index));
+    return text.empty() || text == "****" ? 0 : std::atoi(text.c_str());
+}
+
+// Retail OnApplyForceShield (004df540): row nShield of forceshields.2da yields a visual effect (the
+// Appearance_NN column that matches the wearer's appearance picks VisualEffect_NN, else VisualEffectDef)
+// and a damage-resistance style effect (type 2) with slots DamageFlags, Resistance, Amount, VulnerFlags.
+// It is held as the EffectDamageResistance record (flags, per-hit resistance, pool).
+// Effects retail derives from another one (Haste 004dba50 family, Entangle 004d9720): same duration, creator, spell.
+void applyDerived(ScriptApi api, std::int32_t durationType, float duration, std::uint32_t target,
+                  std::uint32_t creator, std::int32_t spellId, std::int32_t type,
+                  const std::vector<std::int64_t>& values)
+{
+    EffectData derived;
+    derived.type = type;
+    for (const std::int64_t value : values) {
+        derived.args.push_back(script::Value::makeInt(value));
+    }
+    const std::int64_t id = api.sim().engine.add(std::move(derived));
+    applyEffect(api, durationType, id, target, duration, creator, spellId);
+}
+
+const kotor::TwoDa* poisonTable(ScriptApi api)
+{
+    static std::optional<kotor::TwoDa> table;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        try {
+            auto data = api.install().find("poison", 2017);
+            if (data.has_value()) {
+                table = kotor::TwoDa::parse(std::move(*data), "poison");
+            }
+        } catch (const kotor::FormatError&) {
+            table.reset();
+        }
+    }
+    return table.has_value() ? &*table : nullptr;
+}
+
+std::int32_t tableInt(const kotor::TwoDa& table, std::size_t row, const char* column);
+
+// Retail 004ee770 (called from OnApplyPoison 004db320 and the effect update 004d1730 case 35): one poison
+// tick. HP damage as damage type 0x2000, Force point loss, and a temporary ability decrease of
+// n * DAM_<ability> that lasts DURATION - PERIOD * (n - 1) seconds. n counts the ticks from 1.
+void poisonTick(ScriptApi api, std::uint32_t target, std::int32_t row, std::int32_t n, std::uint32_t creator)
+{
+    const kotor::TwoDa* table = poisonTable(api);
+    if (table == nullptr || row < 0 || static_cast<std::size_t>(row) >= table->rowCount()) {
+        return;
+    }
+    const std::size_t index = static_cast<std::size_t>(row);
+    const std::int32_t hp = tableInt(*table, index, "dam_hp");
+    const std::int32_t fp = tableInt(*table, index, "dam_fp");
+    const std::int32_t duration = tableInt(*table, index, "duration");
+    const std::int32_t period = tableInt(*table, index, "period");
+    if (hp > 0) {
+        applyScriptDamage(api, target, hp, 0x2000, creator);
+    }
+    if (fp > 0 && api.isAlive(target)) {
+        changeForcePoints(api, target, -fp);
+    }
+    const std::int32_t abilityTime = duration - period * (n - 1);
+    static const char* const kColumns[6] = {"dam_str", "dam_dex", "dam_con", "dam_int", "dam_wis", "dam_chr"};
+    for (std::int32_t ability = 0; ability < 6; ++ability) {
+        const std::int32_t amount = tableInt(*table, index, kColumns[ability]);
+        if (amount > 0 && abilityTime > 0 && api.isAlive(target)) {
+            applyDerived(api, 1, static_cast<float>(abilityTime), target, creator, -1, 39, {ability, n * amount});
+        }
+    }
+}
+
+void applyForceShield(ScriptApi api, std::int32_t durationType, const EffectData& data, std::uint32_t target,
+                      float duration, std::uint32_t creator, std::int32_t spellId)
+{
+    const kotor::TwoDa* table = forceShieldsTable(api);
+    const std::int32_t row = argInt(data, 0);
+    if (table == nullptr || row < 0 || static_cast<std::size_t>(row) >= table->rowCount()) {
+        return;
+    }
+    const std::size_t index = static_cast<std::size_t>(row);
+    EffectData resist;
+    resist.type = 1;
+    resist.subType = 16;
+    resist.args.push_back(script::Value::makeInt(tableInt(*table, index, "damageflags")));
+    resist.args.push_back(script::Value::makeInt(tableInt(*table, index, "resistance")));
+    resist.args.push_back(script::Value::makeInt(tableInt(*table, index, "amount")));
+    resist.args.push_back(script::Value::makeInt(tableInt(*table, index, "vulnerflags")));
+    const std::int64_t resistId = api.sim().engine.add(std::move(resist));
+    applyEffect(api, durationType, resistId, target, duration, creator, spellId);
+    // The bubble: the creature's appearance selects the visual.
+    if (api.isCreature(target)) {
+        std::int32_t appearance = -1;
+        if (target == api.pc()) {
+            appearance = static_cast<std::int32_t>(api.session.playerAppearance());
+        } else if (const std::size_t entity = api.entityFor(target); entity != static_cast<std::size_t>(-1)) {
+            appearance = static_cast<std::int32_t>(api.scene().entities[entity].appearance);
+        }
+        std::int32_t vfx = tableInt(*table, index, "visualeffectdef");
+        for (const char* suffix : {"01", "02", "03", "04"}) {
+            const int column = table->columnIndex(std::string("appearance_") + suffix);
+            if (column >= 0) {
+                const std::string text = table->cell(index, static_cast<std::size_t>(column));
+                if (!text.empty() && text != "****" && std::atoi(text.c_str()) == appearance) {
+                    vfx = tableInt(*table, index, (std::string("visualeffect_") + suffix).c_str());
+                    break;
+                }
+            }
+        }
+        if (vfx > 0) {
+            EffectDirector::Spawn request;
+            request.vfx = vfx;
+            request.target = api.session.bodyOfObject(target);
+            request.targetObject = target;
+            request.temporary = durationType == 1;
+            request.seconds = duration;
+            request.permanent = durationType == 2;
+            request.ownerEffect = (durationType == 1 || durationType == 2) ? resistId : 0;
+            api.session.effects().spawn(request);
+        }
+    }
+}
+
+void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std::uint32_t target,
                  float duration, std::uint32_t creator, std::int32_t spellId)
 {
     const EffectData* found = api.sim().engine.get<EffectData>(id);
@@ -177,11 +364,87 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
     if (!api.isAlive(target) && data.type != 14) {
         return;
     }
-    if (data.type == 31 && creature) { // EffectPoison: OnApplyPoison 004db320 sends sound-set enum 0x1c
+    if (creature && stateValueOf(data.type) != 0) {
+        // OnApplySetState 004e1c20: the target's immunity (and, for stun, paralysis and fear, the Force immunity
+        // feats 99, 100 and 98) cancels the effect; the cutscene variants skip the checks.
+        const std::int32_t state = stateValueOf(data.type);
+        const bool cutscene = data.type >= effect::kCutsceneHorrified && data.type <= effect::kCutsceneStunned;
+        if (!cutscene) {
+            bool blocked = false;
+            switch (state) {
+            case 1: blocked = holdsImmunityKind(api, target, 16); break;
+            case 2: blocked = holdsImmunityKind(api, target, 4); break;
+            case 4:
+                blocked = holdsImmunityKind(api, target, 12) || creatureKnowsFeat(api, target, 99)
+                    || creatureKnowsFeat(api, target, 100);
+                break;
+            case 5:
+                blocked = holdsImmunityKind(api, target, 6) || creatureKnowsFeat(api, target, 100);
+                break;
+            case 6: blocked = holdsImmunityKind(api, target, 13); break;
+            case 8: blocked = creatureKnowsFeat(api, target, 98); break;
+            default: break;
+            }
+            if (blocked) {
+                return;
+            }
+        }
+        // The state's companion effects (004da330): frightened and droid stun drop every save by 2, droid stun
+        // and stun play their visual for as long as the state lasts.
+        if (durationType == 1 || durationType == 2) {
+            if (state == 2 || state == 3) {
+                applyDerived(api, durationType, duration, target, creator, spellId, 51, {0, 2});
+            }
+            if (state == 3) {
+                applyDerived(api, durationType, duration, target, creator, spellId, 75, {1007});
+            } else if (state == 4) {
+                applyDerived(api, durationType, duration, target, creator, spellId, 75, {2002});
+            }
+        }
+    }
+    std::int32_t poisonRow = -1;
+    float poisonPeriod = 0.0f;
+    if (data.type == 31 && creature) {
+        // OnApplyPoison 004db320: a poison-immune target takes nothing; otherwise a Fortitude save against
+        // poison.2da DC_SAVE (save type 12) stops it; a failed save holds the effect for DURATION seconds and
+        // sends sound-set enum 0x1c (the first tick runs at once, below).
+        const kotor::TwoDa* table = poisonTable(api);
+        poisonRow = argInt(data, 0);
+        if (holdsImmunityKind(api, target, 2)) {
+            return;
+        }
+        if (table != nullptr && poisonRow >= 0 && static_cast<std::size_t>(poisonRow) < table->rowCount()) {
+            const std::size_t row = static_cast<std::size_t>(poisonRow);
+            if (rollSavingThrow(api, target, 1, tableInt(*table, row, "dc_save"), 12) != 0) {
+                return;
+            }
+            duration = static_cast<float>(tableInt(*table, row, "duration"));
+            poisonPeriod = static_cast<float>(tableInt(*table, row, "period"));
+            durationType = 1;
+        } else {
+            poisonRow = -1;
+        }
         const std::size_t poisoned = api.entityFor(target);
         if (poisoned != static_cast<std::size_t>(-1)) {
             api.session.effects().speak(poisoned, 27, EffectDirector::VoiceKind::Broadcast);
         }
+    }
+    if (data.type == 11 && creature) {
+        // OnApplyEntangle 004d9720: an IMMUNITY_TYPE_ENTANGLE (10) creature takes nothing; otherwise it stops
+        // acting and gets an attack decrease of 2 and a Dexterity decrease of 4 with the effect; its move
+        // mask loses bit 2 (here movementSpeedFactor is 0 while the effect is held).
+        if (holdsImmunityKind(api, target, 10)) {
+            return;
+        }
+        if (durationType == 1 || durationType == 2) {
+            applyDerived(api, durationType, duration, target, creator, spellId, 41, {2, 0});
+            applyDerived(api, durationType, duration, target, creator, spellId, 39, {1, 4});
+        }
+    }
+    if (data.type == 36 && creature && (durationType == 1 || durationType == 2)) {
+        // Haste: OnApply 004db8f0 (state 41) adds a movement speed increase of 150 and a +4 dodge AC bonus.
+        applyDerived(api, durationType, duration, target, creator, spellId, 48, {150});
+        applyDerived(api, durationType, duration, target, creator, spellId, 46, {4, 0, 8199});
     }
     if (data.type == 75) { // EffectVisualEffect: the model and its sounds come from game/Effects.cpp
         EffectDirector::Spawn request;
@@ -242,6 +505,16 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
             changeForcePoints(api, target, -argInt(data, 0));
         }
         return;
+    case effect::kForceShield: // retail 00532690 builds it, OnApplyForceShield 004df540 reads forceshields.2da
+        if (creature) {
+            applyForceShield(api, durationType, data, target, duration, creator, spellId);
+        }
+        return;
+    case 49: // OnApplyMovementSpeedDecrease 004da990 stops at once on an IMMUNITY_TYPE_MOVEMENT_SPEED_DECREASE (24)
+        if (holdsImmunityKind(api, target, 24)) {
+            return;
+        }
+        break;
     case 59: // EffectDispelMagicAll
         dispelEffects(api, target, false);
         return;
@@ -264,6 +537,13 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
     if (data.type == 3 && data.args.size() > 1) { // EffectRegenerate(nAmount, fInterval)
         held.interval = static_cast<float>(data.args[1].asFloat());
     }
+    if (data.type == effect::kTemporaryForce) { // retail 004dde40: the amount joins the temporary pool
+        held.pool = argInt(data, 0);
+    }
+    if (poisonRow >= 0) {
+        held.pool = 2; // the next tick number (the first runs below)
+        held.interval = poisonPeriod;
+    }
     if (data.type == 9) { // Temporary hit points absorb until spent. retail 004f3830
         held.pool = argInt(data, 0);
     }
@@ -279,6 +559,9 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
         combat.roundActive = false;
     }
     api.actor(target).effects.push_back(held);
+    if (poisonRow >= 0) {
+        poisonTick(api, target, poisonRow, 1, creator);
+    }
 }
 
 std::int32_t currentSpellId(ScriptApi api)
@@ -425,10 +708,34 @@ Cells setSubType(ActionCall& call)
     return ActionCall::retEngine(call.api().sim().engine.add(std::move(copy)));
 }
 
-// Versus*: the condition is kept out of the resolver (stated gap); the effect stands.
+// VersusTrapEffect: the condition is kept out of the resolver (stated gap); the effect stands.
 Cells passEffect(ActionCall& call)
 {
     return ActionCall::retEngine(call.engineArg(0));
+}
+
+// VersusAlignmentEffect(eEffect, nLawChaos, nGoodEvil) and VersusRacialTypeEffect(eEffect, nRacialType):
+// 005ad0e0 compares the effect's slots [4] and [2] with the attacker's alignment group and race.
+Cells versusAlignment(ActionCall& call)
+{
+    const EffectData* data = call.api().sim().engine.get<EffectData>(call.engineArg(0));
+    if (data == nullptr) {
+        return ActionCall::retEngine(call.engineArg(0));
+    }
+    EffectData copy = *data;
+    copy.versusAlignment = static_cast<std::int32_t>(call.intArg(2));
+    return ActionCall::retEngine(call.api().sim().engine.add(std::move(copy)));
+}
+
+Cells versusRacial(ActionCall& call)
+{
+    const EffectData* data = call.api().sim().engine.get<EffectData>(call.engineArg(0));
+    if (data == nullptr) {
+        return ActionCall::retEngine(call.engineArg(0));
+    }
+    EffectData copy = *data;
+    copy.versusRace = static_cast<std::int32_t>(call.intArg(1));
+    return ActionCall::retEngine(call.api().sim().engine.add(std::move(copy)));
 }
 
 // ACT_199 EffectLinkEffects(eChild, eParent)
@@ -539,6 +846,40 @@ std::int32_t effectTotal(ScriptApi api, std::uint32_t object, std::int32_t type,
     return total;
 }
 
+std::int32_t heldCreatureState(ScriptApi api, std::uint32_t object)
+{
+    std::int32_t state = 0;
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        state = std::max(state, stateValueOf(held.type));
+    }
+    return state;
+}
+
+std::int32_t temporaryForce(ScriptApi api, std::uint32_t object)
+{
+    std::int32_t total = 0;
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type == effect::kTemporaryForce) {
+            total += std::max(0, held.pool);
+        }
+    }
+    return total;
+}
+
+std::int32_t spendTemporaryForce(ScriptApi api, std::uint32_t object, std::int32_t amount)
+{
+    std::int32_t spent = 0;
+    for (AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != effect::kTemporaryForce || amount <= spent) {
+            continue;
+        }
+        const std::int32_t take = std::min(std::max(0, held.pool), amount - spent);
+        held.pool -= take;
+        spent += take;
+    }
+    return spent;
+}
+
 bool hasEffectOfType(ScriptApi api, std::uint32_t object, std::int32_t type)
 {
     for (const AppliedEffect& held : api.actor(object).effects) {
@@ -549,18 +890,279 @@ bool hasEffectOfType(ScriptApi api, std::uint32_t object, std::int32_t type)
     return false;
 }
 
+// 004da910 / 004da990, clamp 004ec3b0 (stored rate in [0.125, 1.5]).
+float movementSpeedFactor(ScriptApi api, std::uint32_t object)
+{
+    if (hasEffectOfType(api, object, 11)) {
+        return 0.0f; // Entangle clears the move bit of creature +0x9f0 (004d9720); 00510670 fails the move
+    }
+    // 004da330: stun, droid stun, paralysis, sleep, choke, horror and whirlwind all clear the move bit too.
+    if (const std::int32_t state = heldCreatureState(api, object); state >= 3 && state != 9) {
+        return 0.0f;
+    }
+    float rate = 1.0f;
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != 48 && held.type != 49) {
+            continue;
+        }
+        const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+        if (data == nullptr || data->args.empty()) {
+            continue;
+        }
+        std::int32_t percent = static_cast<std::int32_t>(data->args[0].asInt());
+        float factor;
+        if (held.type == 48) {
+            if (percent < 100) {
+                percent += 100;
+            }
+            factor = static_cast<float>(percent) * 0.01f;
+        } else {
+            factor = 1.0f - static_cast<float>(percent) * 0.01f;
+        }
+        rate = std::clamp(rate * factor, 0.125f, 1.5f);
+    }
+    return rate;
+}
+
+std::int32_t abilityEffectDelta(ScriptApi api, std::uint32_t object, std::int32_t ability)
+{
+    std::int32_t gain = 0;
+    std::int32_t loss = 0;
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != 38 && held.type != 39) {
+            continue;
+        }
+        const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+        if (data != nullptr && data->args.size() > 1 && data->args[0].asInt() == ability) {
+            (held.type == 38 ? gain : loss) += static_cast<std::int32_t>(data->args[1].asInt());
+        }
+    }
+    return std::min(gain, 20) - std::min(loss, 30);
+}
+
+// 005ad0e0: the effects of AC increase (type 46) and decrease (47). Slots are modifier type, value; an effect
+// counts when its race filter is ALL or the attacker's race and its alignment filter is ALL or the attacker's
+// group. Dodge and natural bonuses add; armor, shield and deflection each keep the largest increase and
+// the largest decrease.
+AcEffectBonus acEffectBonus(ScriptApi api, std::uint32_t object, std::int32_t attackerRace,
+                            std::int32_t attackerAlignment)
+{
+    AcEffectBonus out;
+    std::int32_t maxInc[5] = {0, 0, 0, 0, 0};
+    std::int32_t maxDec[5] = {0, 0, 0, 0, 0};
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != 46 && held.type != 47) {
+            continue;
+        }
+        const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+        if (data == nullptr || data->args.empty()) {
+            continue;
+        }
+        if ((data->versusRace != 7 && data->versusRace != attackerRace)
+            || (data->versusAlignment != 0 && data->versusAlignment != attackerAlignment)) {
+            continue;
+        }
+        const std::int32_t value = static_cast<std::int32_t>(data->args[0].asInt());
+        const std::int32_t kind = data->args.size() > 1 ? static_cast<std::int32_t>(data->args[1].asInt()) : 0;
+        const bool increase = held.type == 46;
+        switch (kind) {
+        case 0:
+            out.dodge += increase ? value : -value;
+            break;
+        case 1:
+            out.natural += increase ? value : -value;
+            break;
+        case 2:
+        case 3:
+        case 4:
+            (increase ? maxInc : maxDec)[kind] = std::max((increase ? maxInc : maxDec)[kind], value);
+            break;
+        default:
+            out.dodge += increase ? value : -value;
+            break;
+        }
+    }
+    out.armor = maxInc[2] - maxDec[2];
+    out.shield = maxInc[3] - maxDec[3];
+    out.deflection = maxInc[4] - maxDec[4];
+    return out;
+}
+
+namespace {
+
+// statescripts.2da row for a held state: the scripts a confused (row 3) or frightened (row 2) creature runs.
+std::string stateScriptName(ScriptApi api, std::int32_t row)
+{
+    static std::optional<kotor::TwoDa> table;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        try {
+            auto data = api.install().find("statescripts", 2017);
+            if (data.has_value()) {
+                table = kotor::TwoDa::parse(std::move(*data), "statescripts");
+            }
+        } catch (const kotor::FormatError&) {
+            table.reset();
+        }
+    }
+    if (!table.has_value() || row < 0 || static_cast<std::size_t>(row) >= table->rowCount()) {
+        return {};
+    }
+    const int column = table->columnIndex("scriptname");
+    if (column < 0) {
+        return {};
+    }
+    const std::string name = table->cell(static_cast<std::size_t>(row), static_cast<std::size_t>(column));
+    return name == "****" ? std::string() : name;
+}
+
+// Retail 004f0d70 maps the creature's pause variant (set by 004f28d0 from the state) to a dialoganimations.2da id:
+// stunned 10058, choked 10150, horrified 10124, asleep 10137. The other states' ids name no clip there.
+std::string holdClipFor(ScriptApi api, std::int32_t state)
+{
+    std::int32_t animation = 0;
+    switch (state) {
+    case 4: animation = 10058; break;
+    case 6: animation = 10137; break;
+    case 7: animation = 10150; break;
+    case 8: animation = 10124; break;
+    default: return {};
+    }
+    return api.animationName(animation);
+}
+
+// 004f28d0 (pose) and 004eb6e0 (state script every 3000 to 4199 ms) for the creatures holding a state.
+void tickCreatureStates(ScriptApi api, float dt, const std::vector<std::uint32_t>& objects)
+{
+    for (const std::uint32_t object : objects) {
+        if (!api.isCreature(object)) {
+            continue;
+        }
+        ActorState& actor = api.actor(object);
+        const bool alive = api.isAlive(object);
+        const std::int32_t state = alive ? heldCreatureState(api, object) : 0;
+        const std::string clip = holdClipFor(api, state);
+        if (clip != actor.holdClip) {
+            const std::size_t entity = object == api.pc() ? api.session.playerEntity() : api.entityFor(object);
+            if (entity != static_cast<std::size_t>(-1)) {
+                if (!clip.empty()) {
+                    api.playAnimation(entity, clip, true);
+                } else if (alive) {
+                    api.stopAnimation(entity);
+                }
+            }
+            actor.holdClip = clip;
+        }
+        if ((state == 1 || state == 2) && object != api.pc() && !api.dialogueActive()) {
+            actor.stateScriptTimer -= dt;
+            if (actor.stateScriptTimer <= 0.0f) {
+                actor.stateScriptTimer = static_cast<float>(api.world().rng.randint(3000, 4199)) / 1000.0f;
+                const std::string script = stateScriptName(api, state == 1 ? 3 : 2);
+                if (!script.empty()) {
+                    api.runScript(script, object, ScriptContext{});
+                }
+            }
+        } else {
+            actor.stateScriptTimer = -1.0f;
+        }
+    }
+}
+
+// EffectDisguise 004e31d0 / 004dcac0: the PC's appearance type follows the held disguise.
+void reconcileDisguise(ScriptApi api)
+{
+    std::optional<std::uint32_t> disguise;
+    for (const AppliedEffect& held : api.actor(api.pc()).effects) {
+        if (held.type != 62) {
+            continue;
+        }
+        if (const EffectData* data = api.sim().engine.get<EffectData>(held.effect); data != nullptr) {
+            disguise = static_cast<std::uint32_t>(argInt(*data, 0));
+        }
+    }
+    api.session.setDisguise(disguise);
+}
+
+// EffectDisguise on party members (k_ptar_sitharm, k_ptat_sandper, k_pman_airlock02 and 03 loop over the party): the
+// creature's body is rebuilt for the disguise appearance and for the real one when the effect ends.
+void reconcileCreatureDisguise(ScriptApi api, const std::vector<std::uint32_t>& objects)
+{
+    for (const std::uint32_t object : objects) {
+        if (object == api.pc()) {
+            continue;
+        }
+        const std::size_t entity = api.entityFor(object);
+        if (entity == static_cast<std::size_t>(-1) || entity >= api.scene().entities.size()) {
+            continue;
+        }
+        ActorState& actor = api.actor(object);
+        std::int64_t disguise = -1;
+        for (const AppliedEffect& held : actor.effects) {
+            if (held.type != 62) {
+                continue;
+            }
+            if (const EffectData* data = api.sim().engine.get<EffectData>(held.effect); data != nullptr) {
+                disguise = argInt(*data, 0);
+            }
+        }
+        const std::int64_t shown = static_cast<std::int64_t>(api.scene().entities[entity].appearance);
+        if (disguise >= 0) {
+            if (actor.disguiseBase < 0) {
+                actor.disguiseBase = shown;
+            }
+            if (shown != disguise) {
+                kotor::changeCreatureAppearance(api.scene(), api.install(), entity, static_cast<std::uint32_t>(disguise));
+            }
+        } else if (actor.disguiseBase >= 0) {
+            const std::int64_t base = actor.disguiseBase;
+            actor.disguiseBase = -1;
+            if (shown != base) {
+                kotor::changeCreatureAppearance(api.scene(), api.install(), entity, static_cast<std::uint32_t>(base));
+            }
+        }
+    }
+}
+
+} // namespace
+
 void tickScriptEffects(ScriptApi api, float dt)
 {
     std::vector<std::uint32_t> objects;
     for (const auto& [object, actor] : api.sim().actors) {
-        if (!actor.effects.empty()) {
+        if (!actor.effects.empty() || !actor.holdClip.empty() || actor.disguiseBase >= 0) {
             objects.push_back(object);
         }
     }
+    struct PoisonTick {
+        std::uint32_t object;
+        std::int32_t row;
+        std::int32_t n;
+        std::uint32_t creator;
+    };
+    std::vector<PoisonTick> poisonTicks;
     for (const std::uint32_t object : objects) {
         std::vector<AppliedEffect>& held = api.actor(object).effects;
         std::int32_t heal = 0;
         for (AppliedEffect& one : held) {
+            if (one.type == 31 && one.durationType == 1 && one.interval > 0.0f) {
+                // 004d1730 case 35: every PERIOD seconds of the effect's DURATION, one more tick.
+                one.interval -= dt;
+                if (one.interval <= 0.0f && one.remaining - dt > 0.0f) {
+                    if (const EffectData* data = api.sim().engine.get<EffectData>(one.effect)) {
+                        const std::int32_t row = argInt(*data, 0);
+                        poisonTicks.push_back({object, row, one.pool, one.creator});
+                        ++one.pool;
+                        if (const kotor::TwoDa* table = poisonTable(api); table != nullptr && row >= 0
+                            && static_cast<std::size_t>(row) < table->rowCount()) {
+                            one.interval += static_cast<float>(
+                                std::max(1, tableInt(*table, static_cast<std::size_t>(row), "period")));
+                        } else {
+                            one.interval = 0.0f;
+                        }
+                    }
+                }
+            }
             if (one.type == 3 && one.interval > 0.0f) {
                 const EffectData* data = api.sim().engine.get<EffectData>(one.effect);
                 if (data != nullptr && data->args.size() > 1) {
@@ -582,7 +1184,20 @@ void tickScriptEffects(ScriptApi api, float dt)
             healCreature(api, object, heal);
         }
     }
+    for (const PoisonTick& tick : poisonTicks) {
+        if (api.isAlive(tick.object)) {
+            poisonTick(api, tick.object, tick.row, tick.n, tick.creator);
+        }
+    }
+    tickCreatureStates(api, dt, objects);
+    reconcileDisguise(api);
+    reconcileCreatureDisguise(api, objects);
 }
+
+// EffectAreaOfEffect (171, retail OnApply 004dade0, remove 004db010, location variant 0050c6b0 case 31) is not
+// simulated: it builds a persistent area object from vfx_persistent.2da with enter, heartbeat and exit scripts, but
+// no script shipped with the game, in the base install or any module, calls it (all 248373 scripts scanned) and
+// vfx_persistent.2da holds three plot rows. The effect stays a stored record.
 
 void registerEffectActions(HandlerTable& table)
 {
@@ -605,8 +1220,8 @@ void registerEffectActions(HandlerTable& table)
     table.add(220, applyEffectToObject);
     table.add(304, getHasSpellEffect);
     table.add(305, getEffectSpellId);
-    table.add(355, passEffect);
-    table.add(356, passEffect);
+    table.add(355, versusAlignment);
+    table.add(356, versusRacial);
     table.add(357, passEffect);
     table.add(552, setEffectIcon);
     table.add(710, clearAllEffects);
