@@ -33,10 +33,17 @@ if [ "$MODE" = test ] || [ "$MODE" = all ]; then
     # Software GL (llvmpipe) and Vulkan (lavapipe) on a virtual X display, so the window tests run without a GPU.
     export XDG_RUNTIME_DIR=/tmp/xdg LIBGL_ALWAYS_SOFTWARE=1
     mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+    # Wall-clock gates (a worst-of-2000 query time) fail on a throttled shared container, so they run alone afterwards.
+    SERIAL='^(kotor_family_pathfinding)$'
     xvfb-run -a -s "-screen 0 1280x800x24" \
-    ctest --test-dir "$BUILD" -j "$JOBS" -R "$REGEX" --output-on-failure --timeout 1800 -O /work/ctest.log \
+    ctest --test-dir "$BUILD" -j "$JOBS" -R "$REGEX" -E "$SERIAL" --output-on-failure --timeout 1800 -O /work/ctest.log \
         > /work/ctest.summary 2>&1
     rc=$?
+    if ctest --test-dir "$BUILD" -N -R "$REGEX" | grep -Eq "kotor_family_pathfinding"; then
+        xvfb-run -a -s "-screen 0 1280x800x24" \
+        ctest --test-dir "$BUILD" -j 1 -R "$SERIAL" --output-on-failure --timeout 1800 -O /work/ctest_serial.log \
+            >> /work/ctest.summary 2>&1 || rc=$?
+    fi
     grep -E "Test +#|tests passed|tests failed|Total Test time" /work/ctest.summary | tail -400
     echo "ctest rc=$rc seconds=$(( $(date +%s) - t0 ))"
     if [ $rc -ne 0 ]; then grep -n -B2 -A40 "Failed\|\*\*\*" /work/ctest.summary | head -300; fi
