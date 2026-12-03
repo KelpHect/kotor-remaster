@@ -12,6 +12,7 @@
 namespace ke {
 
 class VulkanFsr;
+class VulkanFrameGen;
 
 // The remaster frame (docs/remaster/frame.md). Owns the render-resolution scene targets (HDR colour,
 // motion vectors, reactive mask), the output-resolution depth the UI pass uses, the camera history and
@@ -44,7 +45,21 @@ public:
     void prepareUiLayer(VkCommandBuffer commandBuffer);
     VkImageView uiLayerView() const { return uiLayer_.view; }
     // HDR only, after the UI pass: scene + UI layer into the swapchain image (COLOR_ATTACHMENT_OPTIMAL).
-    void composeHdr(VkCommandBuffer commandBuffer, VkImageView outputView);
+    // noUi: the scene alone (the HUD-less frame for frame generation; after the full compose, which already
+    // made the UI layer readable).
+    void composeHdr(VkCommandBuffer commandBuffer, VkImageView outputView, bool noUi = false);
+
+    // FSR frame generation: resolve() records its inputs (depth, motion vectors at the render size) as frame
+    // `frameGenId`, and the HUD-less image holds the composed frame without the UI.
+    void setFrameGen(VulkanFrameGen* frameGen) { frameGen_ = frameGen; }
+    void setFrameGenId(std::uint64_t id) { frameGenId_ = id; }
+    bool frameGenPrepared() const { return frameGenPrepared_; }
+    bool enableHudless(std::string& error);
+    VkImage hudlessImage() const { return hudless_.image; }
+    const VkImageCreateInfo& hudlessInfo() const { return hudless_.info; }
+    // SDR, after resolve(): the composed swapchain image (COLOR_ATTACHMENT_OPTIMAL, stays) into the HUD-less
+    // image. HDR, after composeHdr(): the scene alone composed into it. Both leave it SHADER_READ_ONLY.
+    void captureHudless(VkCommandBuffer commandBuffer, VkImage swapchainImage);
     void shutdown();
 
     // Sizes the targets for an output extent under these settings (idle device: called on a resize or a
@@ -135,6 +150,10 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline compose_ = VK_NULL_HANDLE;
     VulkanFsr* fsr_ = nullptr;
+    VulkanFrameGen* frameGen_ = nullptr;
+    std::uint64_t frameGenId_ = 0;
+    bool frameGenPrepared_ = false;
+    Image hudless_; // frame generation: the frame without the UI (output extent, swapchain format)
 
     SceneMotion motionState_;
     bool hasPrevious_ = false;

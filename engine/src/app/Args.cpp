@@ -142,7 +142,8 @@ ParseResult parseArguments(int argc, char** argv)
             || arg == "--remaster-msaa" || arg == "--remaster-anisotropy" || arg == "--remaster-ao-radius"
             || arg == "--remaster-ao-strength" || arg == "--remaster-bloom-intensity"
             || arg == "--remaster-bloom-knee" || arg == "--remaster-hires-textures"
-            || arg == "--remaster-post-fallback") {
+            || arg == "--remaster-post-fallback" || arg == "--remaster-fg-record"
+            || arg == "--remaster-fg-record-frames") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1107,6 +1108,9 @@ void printUsage()
         << "  --remaster-sharpness <f>  RCAS sharpening 0..1\n"
         << "  --remaster-no-jitter / --remaster-no-mv  Measurement switches\n"
         << "  --remaster-framegen   FSR frame generation (presentation only)\n"
+        << "  --remaster-fg-record <dir>  From frame 60, write the next presented frames (rendered and\n"
+        << "                        generated) and fg_frames.csv (present timestamps) to <dir>\n"
+        << "  --remaster-fg-record-frames <n>  How many (default 24)\n"
         << "  --remaster-fps <n>    Presentation frame cap (0 keeps the default)\n"
         << "  --remaster-pillarbox  Keep cutscene cameras at retail's 4:3 inside side bars\n"
         << "  --remaster-debug-view <mv|reactive|depth>  Show a frame input instead of the frame\n"

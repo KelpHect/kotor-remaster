@@ -3,6 +3,7 @@
 #include "render/Bmp.h"
 #include "render/VulkanScene.h"
 #include "render/VulkanFrame.h"
+#include "render/VulkanFrameGen.h"
 #include "render/VulkanFsr.h"
 #include "render/DisplayHdr.h"
 #include "render/VulkanPost.h"
@@ -574,11 +575,13 @@ public:
             const VulkanFrame::HdrLevels& levels = frame_.hdrLevels();
             return concat("remaster upscaler ", upscalerLabel_, " ", hdrMode_ == 1 ? "HDR10" : "scRGB", " peak ", levels.peak, " paper white ",
                           levels.paperWhite, " black ", levels.black, " (display reports peak ", display_.maxNits,
-                          " min ", display_.minNits, ")");
+                          " min ", display_.minNits, ")",
+                          frameGenLabel_.empty() ? std::string() : concat(", frame generation ", frameGenLabel_));
         }
         const VkExtent2D render = frame_.renderExtent();
         return concat("remaster upscaler ", upscalerLabel_, " render ", render.width, "x", render.height, " output ",
-                      extent_.width, "x", extent_.height);
+                      extent_.width, "x", extent_.height,
+                      frameGenLabel_.empty() ? std::string() : concat(", frame generation ", frameGenLabel_));
     }
 
     void setScene(const kotor::Scene* scene) override
@@ -954,8 +957,11 @@ public:
         readGpuTime(currentFrame_);
 
         std::uint32_t imageIndex = 0;
-        result = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
-                                       imageAvailable_[currentFrame_], VK_NULL_HANDLE, &imageIndex);
+        result = frameGen_.wrapped()
+            ? frameGen_.acquire(device_, swapchain_, UINT64_MAX, imageAvailable_[currentFrame_], VK_NULL_HANDLE,
+                                &imageIndex)
+            : vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, imageAvailable_[currentFrame_], VK_NULL_HANDLE,
+                                    &imageIndex);
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
             pendingRecreate_ = true;
             return FrameStatus::Ok;
@@ -976,6 +982,7 @@ public:
             error = "vkResetCommandBuffer failed";
             return FrameStatus::Fatal;
         }
+        fgPrepared_ = false;
         if (!recordCommandBuffer(commandBuffer, imageIndex, error)) {
             return FrameStatus::Fatal;
         }
@@ -1014,7 +1021,18 @@ public:
         presentInfo.pSwapchains = &swapchain_;
         presentInfo.pImageIndices = &imageIndex;
 
-        result = vkQueuePresentKHR(presentQueue_, &presentInfo);
+        if (frameGen_.wrapped()) {
+            // Frame generation presents on the game queue; it generates a frame only after a frame that
+            // recorded its inputs (prepare + the HUD-less image), so menus and loading screens pass through.
+            if (frameGen_.ready()) {
+                frameGen_.configure(swapchain_, fgFrameId_, frame_.hudlessImage(), frame_.hudlessInfo(),
+                                    fgPrepared_);
+                startFrameGenRecording();
+            }
+            result = frameGen_.present(graphicsQueue_, &presentInfo);
+        } else {
+            result = vkQueuePresentKHR(presentQueue_, &presentInfo);
+        }
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
             pendingRecreate_ = true;
         } else if (result != VK_SUCCESS) {
@@ -1432,17 +1450,73 @@ private:
 
     bool createDevice(std::string& error)
     {
-        const float priority = 1.0f;
-        std::array<std::uint32_t, 2> families{graphicsFamily_, presentFamily_};
-        const auto last = std::unique(families.begin(), families.end());
+        static const float priorities[16] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+                                             1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        std::uint32_t familyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> familyProps(familyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &familyCount, familyProps.data());
+        std::vector<std::uint32_t> used(familyCount, 0);
+        used[graphicsFamily_] = 1;
+        used[presentFamily_] = 1;
+        // FSR frame generation: the swapchain also wants an async compute, a present and an image acquire
+        // queue of its own (AMD's FidelityFX sample picks them the same way). Classic and the remaster frame
+        // without it keep the single queue per family.
+        struct Pick {
+            std::uint32_t family = UINT32_MAX;
+            std::uint32_t index = 0;
+        };
+        Pick fgAsync;
+        Pick fgPresent;
+        Pick fgAcquire;
+        if (options_.remaster.enabled && options_.remaster.frameGeneration) {
+            auto take = [&](auto accept) {
+                for (std::uint32_t f = 0; f < familyCount; ++f) {
+                    if (accept(f) && used[f] < std::min<std::uint32_t>(familyProps[f].queueCount, 16u)) {
+                        return Pick{f, used[f]++};
+                    }
+                }
+                return Pick{};
+            };
+            auto flags = [&](std::uint32_t f) { return familyProps[f].queueFlags; };
+            auto presents = [&](std::uint32_t f) {
+                VkBool32 supported = VK_FALSE;
+                vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice_, f, surface_, &supported);
+                return supported == VK_TRUE;
+            };
+            fgAsync = take([&](std::uint32_t f) {
+                return (flags(f) & VK_QUEUE_COMPUTE_BIT) != 0 && (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0;
+            });
+            fgPresent = take([&](std::uint32_t f) {
+                return presents(f) && (flags(f) & VK_QUEUE_COMPUTE_BIT) != 0 && (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0;
+            });
+            if (fgPresent.family == UINT32_MAX) {
+                fgPresent = take(presents);
+            }
+            fgAcquire = take([&](std::uint32_t f) {
+                return (flags(f) & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT)) == 0;
+            });
+            if (fgAcquire.family == UINT32_MAX) {
+                fgAcquire = take([&](std::uint32_t f) { return (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0; });
+            }
+            if (fgAcquire.family == UINT32_MAX) {
+                fgAcquire = take([](std::uint32_t) { return true; });
+            }
+            if (fgPresent.family == UINT32_MAX || fgAcquire.family == UINT32_MAX) {
+                fgUnavailable_ = "no spare GPU queues for frame generation";
+            }
+        }
 
         std::vector<VkDeviceQueueCreateInfo> queueInfos;
-        for (auto it = families.begin(); it != last; ++it) {
+        for (std::uint32_t f = 0; f < familyCount; ++f) {
+            if (used[f] == 0) {
+                continue;
+            }
             VkDeviceQueueCreateInfo queueInfo{};
             queueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-            queueInfo.queueFamilyIndex = *it;
-            queueInfo.queueCount = 1;
-            queueInfo.pQueuePriorities = &priority;
+            queueInfo.queueFamilyIndex = f;
+            queueInfo.queueCount = used[f];
+            queueInfo.pQueuePriorities = priorities;
             queueInfos.push_back(queueInfo);
         }
 
@@ -1485,6 +1559,21 @@ private:
         volkLoadDevice(device_);
         vkGetDeviceQueue(device_, graphicsFamily_, 0, &graphicsQueue_);
         vkGetDeviceQueue(device_, presentFamily_, 0, &presentQueue_);
+        if (fgPresent.family != UINT32_MAX && fgAcquire.family != UINT32_MAX) {
+            fgQueues_.game = {graphicsQueue_, graphicsFamily_};
+            if (fgAsync.family != UINT32_MAX) {
+                vkGetDeviceQueue(device_, fgAsync.family, fgAsync.index, &fgQueues_.asyncCompute.queue);
+                fgQueues_.asyncCompute.family = fgAsync.family;
+            }
+            vkGetDeviceQueue(device_, fgPresent.family, fgPresent.index, &fgQueues_.present.queue);
+            fgQueues_.present.family = fgPresent.family;
+            vkGetDeviceQueue(device_, fgAcquire.family, fgAcquire.index, &fgQueues_.imageAcquire.queue);
+            fgQueues_.imageAcquire.family = fgAcquire.family;
+            fgQueuesReady_ = true;
+            logInfo(concat("Frame generation queues: present family ", fgPresent.family, " #", fgPresent.index,
+                           ", image acquire family ", fgAcquire.family, " #", fgAcquire.index, ", async compute ",
+                           fgAsync.family == UINT32_MAX ? std::string("none") : concat("family ", fgAsync.family)));
+        }
         return true;
     }
 
@@ -1686,6 +1775,22 @@ private:
             error = concat("vkCreateSwapchainKHR failed: ", resultName(result));
             return false;
         }
+        // FSR frame generation takes the swapchain over (its images, acquire and present). If it cannot,
+        // the plain swapchain stays and the reason is shown like the upscaler's.
+        if (fgQueuesReady_ && fgUnavailable_.empty()) {
+            std::string fgError;
+            if (!frameGen_.wrapSwapchain(physicalDevice_, device_, createInfo, swapchain_, fgQueues_, fgError)) {
+                fgUnavailable_ = fgError;
+                logWarn(concat("Remaster frame generation: off (", fgError, ")"));
+                if (swapchain_ == VK_NULL_HANDLE) {
+                    result = vkCreateSwapchainKHR(device_, &createInfo, nullptr, &swapchain_);
+                    if (result != VK_SUCCESS) {
+                        error = concat("vkCreateSwapchainKHR failed: ", resultName(result));
+                        return false;
+                    }
+                }
+            }
+        }
 
         format_ = chosenFormat.format;
         colorSpace_ = chosenFormat.colorSpace;
@@ -1699,11 +1804,17 @@ private:
         presentMode_ = presentMode;
 
         std::uint32_t swapchainImageCount = 0;
-        vkGetSwapchainImagesKHR(device_, swapchain_, &swapchainImageCount, nullptr);
-        swapchainImages_.resize(swapchainImageCount);
-        if (swapchainImageCount > 0) {
-            vkGetSwapchainImagesKHR(device_, swapchain_, &swapchainImageCount,
-                                    swapchainImages_.data());
+        if (frameGen_.wrapped()) {
+            frameGen_.getImages(device_, swapchain_, &swapchainImageCount, nullptr);
+            swapchainImages_.resize(swapchainImageCount);
+            frameGen_.getImages(device_, swapchain_, &swapchainImageCount, swapchainImages_.data());
+        } else {
+            vkGetSwapchainImagesKHR(device_, swapchain_, &swapchainImageCount, nullptr);
+            swapchainImages_.resize(swapchainImageCount);
+            if (swapchainImageCount > 0) {
+                vkGetSwapchainImagesKHR(device_, swapchain_, &swapchainImageCount,
+                                        swapchainImages_.data());
+            }
         }
 
         swapchainViews_.resize(swapchainImages_.size(), VK_NULL_HANDLE);
@@ -1795,7 +1906,11 @@ private:
         swapchainViews_.clear();
         swapchainImages_.clear();
 
-        if (swapchain_ != VK_NULL_HANDLE) {
+        if (swapchain_ != VK_NULL_HANDLE && frameGen_.wrapped()) {
+            frameGen_.finishRecording(device_);
+            frameGen_.destroySwapchain(device_, swapchain_);
+            swapchain_ = VK_NULL_HANDLE;
+        } else if (swapchain_ != VK_NULL_HANDLE) {
             vkDestroySwapchainKHR(device_, swapchain_, nullptr);
             swapchain_ = VK_NULL_HANDLE;
         }
@@ -1855,7 +1970,11 @@ private:
         metadata.maxContentLightLevel = levels.peak;
         metadata.maxFrameAverageLightLevel = display_.maxFullFrameNits > 0.0f
             ? std::min(display_.maxFullFrameNits, levels.peak) : levels.paperWhite;
-        vkSetHdrMetadataEXT(device_, 1, &swapchain_, &metadata);
+        if (frameGen_.wrapped()) {
+            frameGen_.setHdrMetadata(device_, swapchain_, metadata);
+        } else {
+            vkSetHdrMetadataEXT(device_, 1, &swapchain_, &metadata);
+        }
     }
 
     // The remaster frame (docs/remaster/frame.md): built only when the settings ask for it at start.
@@ -1980,6 +2099,7 @@ private:
             pendingNotice_ = concat("Upscaler: ", upscaler);
         }
         upscalerLabel_ = upscaler;
+        configureFrameGeneration();
         std::string postError;
         if (!postFx_.resize(frame_.renderExtent(), postError)) {
             logWarn(concat("Remaster post targets failed, frame kept without them: ", postError));
@@ -1994,6 +2114,64 @@ private:
         updateHdrLevels();
         sceneChanged_ = true;
         logInfo(concat("Remaster frame on: ", describeRemaster(remaster_)));
+    }
+
+    // FSR frame generation on the wrapped swapchain, for the current sizes and output. Every fallback is
+    // visible like the upscaler's: the status, the log and a one-time notice.
+    void configureFrameGeneration()
+    {
+        frame_.setFrameGen(nullptr);
+        if (!remaster_.frameGeneration) {
+            frameGenLabel_.clear();
+            return;
+        }
+        std::string label;
+        if (!frameGen_.wrapped()) {
+            label = concat("off (", fgUnavailable_.empty() ? std::string("frame generation swapchain unavailable")
+                                                          : fgUnavailable_, ")");
+        } else {
+            VulkanFrameGen::Output output;
+            output.format = format_;
+            output.display = extent_;
+            output.maxRender = frame_.renderExtent();
+            output.hdrMode = hdrMode_;
+            output.minNits = hdrMode_ != 0 ? frame_.hdrLevels().black : 0.0f;
+            output.maxNits = hdrMode_ != 0 ? frame_.hdrLevels().peak : 80.0f;
+            std::string fgError;
+            if (frameGen_.createContext(device_, physicalDevice_, output, fgError)
+                && frame_.enableHudless(fgError)) {
+                frame_.setFrameGen(&frameGen_);
+                label = frameGen_.label();
+            } else {
+                frameGen_.destroyContext();
+                label = concat("off (", fgError, ")");
+            }
+        }
+        const bool fallback = label != "FSR 4 frame generation";
+        if (fallback) {
+            logWarn(concat("Remaster frame generation: ", label));
+        } else {
+            logInfo(concat("Remaster frame generation: ", label));
+        }
+        if (fallback && label != frameGenLabel_) {
+            pendingNotice_ = pendingNotice_.empty() ? concat("Frame generation: ", label)
+                                                    : concat(pendingNotice_, "; frame generation: ", label);
+        }
+        frameGenLabel_ = label;
+    }
+
+    // --remaster-fg-record <dir>: from frame 60 on, the next presented frames go to the folder.
+    void startFrameGenRecording()
+    {
+        if (fgRecordStarted_ || remaster_.fgRecord.empty() || frameIndex_ < 60) {
+            return;
+        }
+        fgRecordStarted_ = true;
+        std::string recordError;
+        if (!frameGen_.startRecording(physicalDevice_, device_, remaster_.fgRecord, remaster_.fgRecordFrames,
+                                      recordError)) {
+            logWarn(concat("FSR frame generation recording failed: ", recordError));
+        }
     }
 
     bool recordRemasterFrame(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, std::string& error)
@@ -2139,7 +2317,12 @@ private:
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         }
 
+        frame_.setFrameGenId(drawScene ? fgFrameId_ + 1 : 0); // 0: no generation inputs this frame
         frame_.resolve(commandBuffer, sceneRenderer_, swapchainImages_[imageIndex], swapchainViews_[imageIndex], camera_);
+        const bool generationInputs = frame_.frameGenPrepared();
+        if (generationInputs && frame_.hdrMode() == 0) {
+            frame_.captureHudless(commandBuffer, swapchainImages_[imageIndex]); // before the UI
+        }
 
         // The UI pass at the output resolution, over the composed frame, with its own depth for the previews.
         // HDR output: the UI draws into the SDR layer, which composeHdr then puts at paper white.
@@ -2195,6 +2378,13 @@ private:
         }
         if (hdr) {
             frame_.composeHdr(commandBuffer, swapchainViews_[imageIndex]);
+            if (generationInputs) {
+                frame_.captureHudless(commandBuffer, swapchainImages_[imageIndex]);
+            }
+        }
+        if (generationInputs) {
+            ++fgFrameId_;
+            fgPrepared_ = true;
         }
         if (sceneRenderer_.recordShadowProbe(commandBuffer)) {
             shadowProbeInFlight_ = true;
@@ -2583,6 +2773,15 @@ private:
     VulkanFsr fsr_;
     std::string upscalerLabel_;  // what remasterUpscaler() shows
     std::string pendingNotice_;  // takeRemasterNotice()
+    // FSR frame generation (--remaster-framegen): the swapchain is wrapped when the device has the queues.
+    VulkanFrameGen frameGen_;
+    VulkanFrameGen::Queues fgQueues_{};
+    bool fgQueuesReady_ = false;
+    std::string fgUnavailable_;   // why frame generation is off although it was asked for
+    std::string frameGenLabel_;   // what the status shows
+    std::uint64_t fgFrameId_ = 0; // rises by one per frame that ran the generation inputs
+    bool fgPrepared_ = false;     // this frame recorded prepare() and the HUD-less image
+    bool fgRecordStarted_ = false;
     VulkanPost remasterPost_; // the Classic post passes on the HDR scene target
     VulkanPostFx postFx_;     // rm-post AO / bloom / tonemap on the HDR scene target (S16-04)
     bool remasterDevice_ = false; // the device was created with the remaster features

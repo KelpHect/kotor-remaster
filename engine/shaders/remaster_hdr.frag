@@ -16,7 +16,7 @@ layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D ui;
 
 layout(push_constant) uniform Push {
-    vec4 source;  // xy scene size, z 1 = texel-exact
+    vec4 source;  // xy scene size, z 1 = texel-exact, w 1 = scene only (no UI layer: the HUD-less frame)
     vec4 levels;  // x paper white nits, y peak nits, z black floor nits, w knee (0..1 of peak)
     vec4 mode;    // x 0 HDR10, 1 scRGB; y 1 = keep Rec.709 values in the 2020 container (no gamut map);
                   // z 1 = calibration pattern; w measured display peak (pattern reference)
@@ -137,7 +137,7 @@ void main()
         vec3 c = pc.source.z > 0.5 ? texelFetch(scene, ivec2(gl_FragCoord.xy), 0).rgb : texture(scene, vUv).rgb;
         nits = sceneNits(c);
     }
-    vec4 layer = texelFetch(ui, ivec2(gl_FragCoord.xy), 0);
+    vec4 layer = pc.source.w > 0.5 ? vec4(0.0) : texelFetch(ui, ivec2(gl_FragCoord.xy), 0);
     if (layer.a > 0.0) {
         vec3 straight = layer.rgb / layer.a;
         vec3 uiNits = srgbToLinear(clamp(straight, 0.0, 1.0)) * pc.levels.x;

@@ -62,6 +62,10 @@ struct RemasterSettings {
     bool motionVectors = true;
     // Frame generation (FSR FG through the FSR swapchain); presentation only, never the simulation.
     bool frameGeneration = false;
+    // Tests and captures (not saved): from frame 60 on, the next fgRecordFrames presented frames (rendered
+    // and generated) go to this folder with their present timestamps (fg_frames.csv).
+    std::filesystem::path fgRecord;
+    int fgRecordFrames = 24;
     // ---- presentation (S16-02) -------------------------------------------------------------------
     // Presentation frame cap that replaces the Classic default (60) when > 0; 0 keeps the default.
     // The simulation clock is untouched: see docs/remaster/frame.md "HFR".
