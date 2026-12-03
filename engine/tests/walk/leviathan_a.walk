@@ -1,7 +1,6 @@
 # Leviathan A: from the retail save "4. Leviathan/000365" (Ebon Hawk, ebo_m12aa) through the capture, the prison block (lev_m40aa).
 autodialogue first
 idle 3
-goto areatransition timeout=300 through
-idle 20
-list kinds=creature,door,placeable,trigger range=60
+goto 65.8,47.6 timeout=100
+list kinds=door,trigger,placeable range=12
 expect global DISCOVERY_STOP = 99
