@@ -94,6 +94,7 @@ endif()
 add_library(kotor_data STATIC
     src/kotor/MiniGameData.cpp
     src/kotor/Archive.cpp
+    src/kotor/CaseFs.cpp
     src/kotor/BinkDecoder.cpp
     src/kotor/Entities.cpp
     src/kotor/Gff.cpp
