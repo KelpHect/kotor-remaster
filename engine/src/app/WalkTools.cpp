@@ -681,6 +681,21 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
                        " hp=", game.playerHp(), "/", game.playerMaxHp()));
         return done(game, took || optional || !waiting, concat("level=", game.character().level));
     }
+    if (verb_ == "globals") {
+        // Route authoring: the non-zero globals whose name contains the word(s) given (`globals unk`); changes nothing.
+        std::string shown;
+        for (const auto& [name, value] : game.scriptWorld().globals) {
+            bool match = positional().empty();
+            for (const std::string& word : positional()) {
+                match = match || lowerText(name).find(lowerText(word)) != std::string::npos;
+            }
+            if (match && value.asInt() != 0) {
+                shown += name + "=" + std::to_string(value.asInt()) + " ";
+            }
+        }
+        logInfo(concat("WALK globals step=", stepNo_, " ", shown));
+        return done(game, true, "");
+    }
     if (verb_ == "sheet") {
         // The controlled character as the sheet and inventory screens show it: route authoring (what powers, feats and
         // items the player has); changes nothing.
