@@ -10,6 +10,7 @@
 //     award by its npc.2da PercentXP (80 for every companion).
 // Anything the binary did not settle is marked "engine rule" or "unverified".
 
+#include "kotor/CaseFs.h"
 #include "game/GameSession.h"
 #include "game/ScriptHost.h"
 #include "core/Log.h"
@@ -2190,7 +2191,7 @@ int runPartyFamilyTest(GameSession& game)
     };
     std::optional<kotor::Tlk> tlk;
     {
-        std::ifstream file(std::filesystem::path(game.installPath()) / "dialog.tlk",
+        std::ifstream file(ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "dialog.tlk"),
                            std::ios::binary);
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)),
                                         std::istreambuf_iterator<char>());
