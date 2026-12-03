@@ -2913,6 +2913,10 @@ int runPlaythrough(GameSession& game)
     int kills = 0;
     std::set<std::size_t> gaveUpOn;
     const auto fightNearby = [&] {
+        // The player takes a level the experience has earned from the sheet's Level Up (005af480: XP alone never does).
+        if (game.levelUpPending() && !game.dialogue().active) {
+            game.autoLevelUp();
+        }
         for (;;) {
             std::size_t nearest = static_cast<std::size_t>(-1);
             float nearestGap = 12.0f;
@@ -3240,6 +3244,41 @@ int runScriptTest(GameSession& game)
                        " still_hostile=", game.scene().entities[hostile].hostile ? 1 : 0));
         check(game.scene().entities[hostile].dead, "hostile_died");
         check(scriptLogHas(game, "hook ScriptDeath"), "death_hook_ran");
+        // GetFirst/NextObjectInShape never returns an object GetIsObjectValid rejects: the shipped loops
+        // end on the first invalid object, and a dead creature returned from the middle of the list
+        // ended a nested iteration early, so k_ai_master hit the VM step budget (ScriptObjects.cpp).
+        {
+            const std::uint32_t pc = game.scriptWorld().pc;
+            const std::uint32_t corpse = game.objectForEntityIndex(hostile);
+            const auto where = game.actionAsForTest(pc, 213, {{script::Value::makeObject(pc)}});
+            bool sawCorpse = false;
+            bool sawInvalid = false;
+            int visited = 0;
+            if (where.has_value() && !where->empty()) {
+                const auto shape = [&](std::uint16_t id) {
+                    return game.actionAsForTest(
+                        pc, id,
+                        {{script::Value::makeInt(4)},
+                         {script::Value::makeFloat(200.0)},
+                         {where->front()},
+                         {script::Value::makeInt(0)},
+                         {script::Value::makeInt(1)},
+                         {script::Value::makeFloat(0.0), script::Value::makeFloat(0.0), script::Value::makeFloat(0.0)}});
+                };
+                auto found = shape(128);
+                while (found.has_value() && !found->empty() && found->front().integer != script::kObjectInvalid
+                       && visited < 1000) {
+                    const std::uint32_t id = static_cast<std::uint32_t>(found->front().integer);
+                    sawCorpse = sawCorpse || id == corpse;
+                    sawInvalid = sawInvalid || !game.scriptWorld().valid(id);
+                    ++visited;
+                    found = shape(129);
+                }
+            }
+            logInfo(concat("script test: shape visited=", visited));
+            check(visited > 0 && visited < 1000, "shape_loop_ends");
+            check(!sawCorpse && !sawInvalid, "shape_skips_invalid");
+        }
     }
 
     // Dialogue conditions: the shipped DLG has 19 StartingList.Active entries.
@@ -3368,6 +3407,8 @@ int runSystemsTest(GameSession& game)
     const std::int32_t levelBefore = game.character().level;
     game.giveXp(1000);
     check(game.character().xp >= 1000, "xp_granted");
+    check(game.character().level == levelBefore && game.levelUpPending(), "level_waits_for_the_screen"); // 005af480
+    game.applyLevelUp();
     check(game.character().level > levelBefore, "level_up");
     logInfo(concat("systems test: xp=", game.character().xp, " level=",
                    game.character().level, " hp=", game.playerHp(), "/", game.playerMaxHp()));
@@ -4896,6 +4937,7 @@ int runChargenTest(GameSession& game)
 
     const std::int32_t oldLevel = game.character().level;
     game.giveXp(game.rules().xpForLevel(2) + 1);
+    game.applyLevelUp(); // the level-up screen takes the level (005af480 only raises the XP)
     check(game.character().level == oldLevel + 1, "level_up");
     check(game.character().skillPoints > 0, "level_skill_points");
     check(game.character().featPoints > 0, "level_feat_points");
@@ -4905,6 +4947,7 @@ int runChargenTest(GameSession& game)
     check(game.spendSkillPoint("Awareness"), "spend_skill");
     check(game.character().skills.at("Awareness") == rankBefore + 1, "skill_spent");
     game.giveXp(game.rules().xpForLevel(4) + 1);
+    game.applyLevelUp();
     check(game.character().level >= 4, "level_four");
     check(game.character().attributePoints > 0, "attribute_points");
     const std::int32_t strBefore = game.character().str;

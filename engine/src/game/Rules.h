@@ -299,6 +299,9 @@ public:
     std::int32_t classForceDie(std::int32_t classId) const;
     std::int32_t classSkillPointBase(std::int32_t classId) const;
     std::string classColumnPrefix(std::int32_t classId) const;
+    // The feats the class grants at the sheet's current class level (feat.2da <class>_list 3 with <class>_granted equal
+    // to the level; retail 00649950 / 005bd0f0 / 005be310), minus those already owned.
+    std::vector<std::int32_t> levelGrantedFeats(const CharacterSheet& sheet) const;
     std::int32_t skillCount() const;
     std::string skillName(std::int32_t index) const;
     bool skillIsClassSkill(std::int32_t classId, std::int32_t skillIndex) const;
