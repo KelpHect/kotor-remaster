@@ -236,6 +236,7 @@ struct OriginalSave {
     std::size_t globalNumberBytes = 0;
     std::size_t globalLocationBytes = 0;
     std::int32_t xp = 0;
+    std::int32_t skillPoints = 0; // unspent; LoadCreature 005afce0 reads SkillPoints into stats +0x28 (005b10e9)
     std::int32_t hp = 1;
     std::int32_t maxHp = 1;
     bool min1Hp = false; // the PC's Min1HP and Plot as saved (retail 005afce0 reads them from the creature struct)

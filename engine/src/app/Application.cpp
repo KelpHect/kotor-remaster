@@ -3581,12 +3581,20 @@ bool enterEncounterVolume(GameSession& game, std::size_t volumeIndex)
                                     : volume.spawnPoints.front().position);
         for (int tick = 0; tick < 4; ++tick) {
             game.update(0.05f, InputState{});
-        }
-        if (game.encounters()[volumeIndex].triggered) {
-            return true;
+            if (game.encounters()[volumeIndex].triggered) {
+                return true;
+            }
         }
     }
     return false;
+}
+
+// AIUpdate 00593fb0 spawns one creature of the spawn list per update (00591ca0): tick until the list is empty.
+void finishEncounterWave(GameSession& game, std::size_t volumeIndex)
+{
+    for (int tick = 0; tick < 64 && !game.encounters()[volumeIndex].pending.empty(); ++tick) {
+        game.update(0.05f, InputState{});
+    }
 }
 
 int runEncounterTest(GameSession& game)
@@ -3621,6 +3629,18 @@ int runEncounterTest(GameSession& game)
     // 005935d0: the budget picks up to MaxCreatures, PadOutCreatureCount (00590b10) tops up to RecCreatures.
     const std::int32_t expected = data.recCreatures;
     check(enterEncounterVolume(game, volumeIndex), "entry_triggers_spawn");
+    // The update that saw the entry picked the wave and spawned its first creature only (00591ca0 per AI update).
+    const std::size_t waiting = game.encounters()[volumeIndex].pending.size();
+    logInfo(concat("encounter test: first update spawned=", game.encounters()[volumeIndex].spawnedCount,
+                   " waiting=", waiting));
+    check(game.encounters()[volumeIndex].spawnedCount == 1, "one_creature_per_update");
+    if (waiting > 0) {
+        game.update(0.05f, InputState{});
+        check(game.encounters()[volumeIndex].spawnedCount == 2
+                  && game.encounters()[volumeIndex].pending.size() == waiting - 1,
+              "next_update_spawns_the_next");
+    }
+    finishEncounterWave(game, volumeIndex);
     std::int32_t total = 0;
     std::size_t firstEntity = static_cast<std::size_t>(-1);
     for (const EncounterState& state : game.encounters()) {
@@ -3690,6 +3710,7 @@ int runEncounterResetTest(GameSession& game)
     game.scene().encounters[target].templateData.spawnOption = 1;
     check(!game.encounters()[target].spawned, "idle_until_entry");
     check(enterEncounterVolume(game, target), "entry_spawns");
+    finishEncounterWave(game, target);
     const EncounterState before = game.encounters()[target];
     logInfo(concat("encounter reset test: volume=", target, " spawned=", before.spawnedCount,
                    " reset_time=", before.resetTime, " respawns=", before.respawnsRemaining));
@@ -4051,10 +4072,16 @@ int runFactionTest(GameSession& game, const std::string& scriptPath)
         std::filesystem::temp_directory_path() / "kotor-faction-test-save";
     std::error_code error;
     std::filesystem::remove_all(saveFolder, error);
+    // The PC's unspent skill points go out as the creature's SkillPoints and come back (LoadCreature 005afce0 reads
+    // them into stats +0x28, 005b10e9).
+    const std::int32_t heldSkillPoints = game.character().skillPoints;
+    game.character().skillPoints = 3;
     const bool saved = game.saveOriginalSave(saveFolder, "Faction Test");
+    game.character().skillPoints = heldSkillPoints;
     check(saved, "save");
     if (saved) {
         const kotor::OriginalSave written = kotor::readOriginalSave(saveFolder);
+        check(written.skillPoints == 3, "save_skill_points_written");
         FactionSystem restored;
         std::string facError;
         check(restored.loadFac(written.repute, facError), "fac_parse");
@@ -4065,6 +4092,7 @@ int runFactionTest(GameSession& game, const std::string& scriptPath)
         check(reloaded.loadOriginalSave(saveFolder), "reload");
         check(reloaded.reputation(0, 7) == expected, "fac_reload");
         check(reloaded.reputation(0, 1) == 0, "fac_reload_hostility");
+        check(reloaded.character().skillPoints == 3, "load_skill_points_read");
     }
     std::filesystem::remove_all(saveFolder, error);
     game.setReputation(0, 7, base);
@@ -8008,26 +8036,51 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
     check(danglyModel.has_value(), "dangly_loaded");
     if (danglyModel.has_value()) {
         check(danglyModel->danglyNodeCount() > 0, "dangly_nodes");
-        const std::vector<kotor::MdlMeshTriangle> bindDangly = danglyModel->meshTriangles();
-        const std::vector<kotor::MdlMeshTriangle> posedDangly =
-            danglyModel->posedTriangles({}, 0.0f, 2.0f);
-        check(!bindDangly.empty() && bindDangly.size() == posedDangly.size(), "dangly_mesh");
-        std::size_t danglyMoved = 0;
-        bool danglyFinite = true;
-        for (std::size_t i = 0; i < bindDangly.size(); ++i) {
-            for (int v = 0; v < 3; ++v) {
-                const kotor::Vec3 a = bindDangly[i].v[v].position;
-                const kotor::Vec3 b = posedDangly[i].v[v].position;
-                danglyFinite = danglyFinite && std::isfinite(b.x) && std::isfinite(b.y)
-                    && std::isfinite(b.z);
-                if (std::fabs(a.x - b.x) > 0.0001f || std::fabs(a.y - b.y) > 0.0001f
-                    || std::fabs(a.z - b.z) > 0.0001f) {
-                    ++danglyMoved;
+        // PartDanglyMesh 00484290: still, the parts hang at rest; a body moving 0.1 m a frame leaves them behind
+        // (they move in the model's frame, within displacement x (1 - c / 255)); a jump past 5 m puts them back.
+        const kotor::MdlPoseRequest plain;
+        const std::vector<kotor::MdlMeshTriangle> restDangly = danglyModel->posedTrianglesFor(plain);
+        kotor::DanglyState danglyState;
+        kotor::DanglyFeed feed;
+        feed.state = &danglyState;
+        feed.dt = 0.03f;
+        // Turned: 00484290 takes a part whose orientation has no turn (quaternion x, y, z all 0) as unrecorded and
+        // re-anchors it each frame, so a body facing exactly 0 would feel no move.
+        feed.bearing = 0.5f;
+        kotor::MdlPoseRequest swinging;
+        swinging.dangly = &feed;
+        const auto movedFromRest = [&](const std::vector<kotor::MdlMeshTriangle>& posed, bool& finite) {
+            std::size_t moved = 0;
+            for (std::size_t i = 0; i < restDangly.size() && i < posed.size(); ++i) {
+                for (int v = 0; v < 3; ++v) {
+                    const kotor::Vec3 a = restDangly[i].v[v].position;
+                    const kotor::Vec3 b = posed[i].v[v].position;
+                    finite = finite && std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.z);
+                    if (std::fabs(a.x - b.x) > 0.0001f || std::fabs(a.y - b.y) > 0.0001f
+                        || std::fabs(a.z - b.z) > 0.0001f) {
+                        ++moved;
+                    }
                 }
             }
+            return moved;
+        };
+        bool danglyFinite = true;
+        feed.step = true;
+        const std::vector<kotor::MdlMeshTriangle> stillDangly = danglyModel->posedTrianglesFor(swinging);
+        check(!restDangly.empty() && stillDangly.size() == restDangly.size(), "dangly_mesh");
+        check(movedFromRest(stillDangly, danglyFinite) == 0, "dangly_still_at_rest");
+        std::size_t danglyMoved = 0;
+        for (int frame = 0; frame < 6; ++frame) {
+            feed.origin.x += 0.1f;
+            feed.step = true;
+            danglyMoved = movedFromRest(danglyModel->posedTrianglesFor(swinging), danglyFinite);
         }
+        logInfo(concat("animation test: dangly vertices moved=", danglyMoved));
         check(danglyFinite, "dangly_finite");
-        check(danglyMoved > 0, "dangly_vertices");
+        check(danglyMoved > 0, "dangly_lags_a_move");
+        feed.origin.x += 10.0f;
+        feed.step = true;
+        check(movedFromRest(danglyModel->posedTrianglesFor(swinging), danglyFinite) == 0, "dangly_resets_past_5m");
     }
 
     const std::optional<kotor::Mdl> saberModel = loadModel("w_lghtsbr_001");
@@ -8371,6 +8424,30 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
             check(std::fabs(-std::asin(follow.forward.z) * 180.0f / 3.14159265f - (90.0f - style.pitch)) < 0.01f,
                   "camera_follow_pitch_from_style");
             check(follow.eye.z - at.z > style.height + 1.0f, "camera_follow_above_camerahook");
+        }
+        // SetCameraFollow 0063f9d0 adds appearance.2da CameraHeightOffset to the hook (00697580): T3-M4's row 2
+        // reads 0.5 and Zaalbar's row 9 -0.26; a blank cell adds nothing. Any creature of the module will do.
+        std::size_t creature = game.scene().entities.size();
+        for (std::size_t i = 0; i < game.scene().entities.size(); ++i) {
+            if (game.scene().entities[i].kind == kotor::EntityKind::Creature) {
+                creature = i;
+                break;
+            }
+        }
+        check(creature < game.scene().entities.size(), "camera_follow_creature_found");
+        if (creature < game.scene().entities.size()) {
+            kotor::Entity& body = game.scene().entities[creature];
+            const std::uint32_t saved = body.appearance;
+            body.appearance = 2;
+            const float t3 = game.cameraFollowHeight(creature);
+            body.appearance = 9;
+            const float zaalbar = game.cameraFollowHeight(creature);
+            body.appearance = 0;
+            const float blank = game.cameraFollowHeight(creature);
+            body.appearance = saved;
+            logInfo(concat("animation: camera follow height t3 ", t3, " zaalbar ", zaalbar, " blank ", blank));
+            check(std::fabs(t3 - blank - 0.5f) < 0.001f && std::fabs(zaalbar - blank + 0.26f) < 0.001f,
+                  "camera_follow_adds_camera_height_offset");
         }
     }
 
@@ -12872,8 +12949,9 @@ int runApplication(const Options& options)
             effect.distortEntities = game->effects().distortionEntities();
             effect.distortPhase = game->effects().distortionPhase();
             // Options CB_SHADOWS: CClientOptions::SetShadows 0061d6b0 sets 0078e3a8, the gate on
-            // Scene::RenderShadows in Scene::Render (00451750). The scene focus (scene +0xa8, set
-            // through 00458ba0) is taken as the controlled creature's place: not proven, RETAIL row 46.
+            // Scene::RenderShadows in Scene::Render (00451750). The scene focus (scene +0xa8) is set by the
+            // client's frame update 00602eb0 through Scene::SetSceneFocus 00458ba0 to the party leader's
+            // position (party slot 0, +0x24); not ported: 5 m ahead of the camera (0062ed30) in its +0xb4 mode.
             effect.shadows = !userSettings || userSettings->get("graphics.shadows") != 0.0f;
             const kotor::Vec3 focus = game->controlledPosition();
             effect.shadowFocus = {focus.x, focus.y, focus.z};
