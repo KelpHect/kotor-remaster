@@ -7,6 +7,8 @@
 #include "core/Log.h"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <map>
 
 namespace ke {
@@ -181,6 +183,35 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
         const std::size_t poisoned = api.entityFor(target);
         if (poisoned != static_cast<std::size_t>(-1)) {
             api.session.effects().speak(poisoned, 27, EffectDirector::VoiceKind::Broadcast);
+        }
+    }
+    // EffectForcePushed 392 and EffectForcePushTargeted 269 build the same retail effect (type 60,
+    // 0x5349f0 / 0x534ab0); OnApply 004e3800 pushes the target `5.0` m (float 3 is never set, 0 means 5) along
+    // the line from the creator (or the location) through the target, with the facing turned to the origin,
+    // clipped by a walkmesh trace unless the targeted effect's nIgnoreTestDirectLine is set, and the creature
+    // then slides at 25 m/s (51c0d0). The debilitation is the SetState(9) the same handler applies.
+    if ((data.type == effect::kForcePushed || data.type == effect::kForcePushTargeted) && creature) {
+        const std::size_t pushed = api.entityFor(target);
+        std::optional<kotor::Vec3> origin;
+        if (data.type == effect::kForcePushTargeted && !data.args.empty()) {
+            if (const LocationData* where = api.sim().engine.get<LocationData>(data.args[0].asInt())) {
+                origin = where->position;
+            }
+        } else if (creator != script::kObjectInvalid && api.world().get(creator) != nullptr) {
+            origin = api.position(creator);
+        }
+        if (origin.has_value() && (pushed != static_cast<std::size_t>(-1) || target == api.pc())) {
+            const kotor::Vec3 at = api.position(target);
+            kotor::Vec3 away{at.x - origin->x, at.y - origin->y, at.z - origin->z};
+            const float length = std::sqrt(away.x * away.x + away.y * away.y + away.z * away.z);
+            if (length > 1.0e-4f) {
+                constexpr float kPushDistance = 5.0f;
+                away = {away.x / length, away.y / length, away.z / length};
+                ActorState& state = api.actor(target);
+                state.push.active = true;
+                state.push.dest = {at.x + away.x * kPushDistance, at.y + away.y * kPushDistance, at.z};
+                api.setPosition(target, at, std::atan2(-away.y, -away.x), false);
+            }
         }
     }
     if (data.type == 75) { // EffectVisualEffect: the model and its sounds come from game/Effects.cpp
@@ -551,6 +582,17 @@ bool hasEffectOfType(ScriptApi api, std::uint32_t object, std::int32_t type)
 
 void tickScriptEffects(ScriptApi api, float dt)
 {
+    // Pushed creatures slide to their destination at 25 m/s (retail 0051c0d0); a blocked step ends the slide,
+    // as the walkmesh trace of 004e3800 stops it at the wall.
+    for (auto& [object, actor] : api.sim().actors) {
+        if (!actor.push.active) {
+            continue;
+        }
+        const ActorStep moved = api.step(object, actor.push.dest, 25.0f, dt, 0.0f);
+        if (moved != ActorStep::Moving) {
+            actor.push.active = false;
+        }
+    }
     std::vector<std::uint32_t> objects;
     for (const auto& [object, actor] : api.sim().actors) {
         if (!actor.effects.empty()) {

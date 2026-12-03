@@ -141,6 +141,14 @@ void applyCreatureStats(Entity& entity, const Gff& utc, std::uint32_t root)
             }
         }
     }
+    stats.specialAbilities.clear();
+    if (const GffField* list = utc.field(root, "SpecAbilityList"); list != nullptr) {
+        for (const std::uint32_t entry : utc.list(*list)) {
+            stats.specialAbilities.push_back({intField(utc, entry, "Spell", -1),
+                                              intField(utc, entry, "SpellFlags", 1),
+                                              intField(utc, entry, "SpellCasterLevel", 0)});
+        }
+    }
     stats.feats.clear();
     if (const GffField* list = utc.field(root, "FeatList"); list != nullptr) {
         for (const std::uint32_t entry : utc.list(*list)) {
