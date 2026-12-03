@@ -219,8 +219,10 @@ add_executable(kotor_engine
     src/render/NullBackend.cpp
     src/render/GlBackend.cpp
     src/render/GlScene.cpp
+    src/render/RemasterSettings.cpp
     src/render/VideoEffect.cpp
     src/render/VulkanBackend.cpp
+    src/render/VulkanFrame.cpp
     src/render/VulkanPost.cpp
     src/render/VulkanScene.cpp)
 
@@ -856,6 +858,12 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                              --saves-dir "${CMAKE_BINARY_DIR}/backend_parity/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/backend_parity/settings.ini")
             set_tests_properties(kotor_backend_parity_vulkan PROPERTIES TIMEOUT 600)
+            # Remaster frame foundation (docs/remaster/frame.md): Classic unchanged with it off, on at scale 1,
+            # scaled, forced fallback, GL ignores it, resize, motion vectors. Hidden windows.
+            add_test(NAME kotor_remaster_frame_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_frame.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}")
+            set_tests_properties(kotor_remaster_frame_vulkan PROPERTIES TIMEOUT 900)
             # The mouth on screen changes with the lip shape. Fails when the backend cannot start.
             foreach(_talk_backend gl vulkan)
                 add_test(NAME kotor_talk_pixels_${_talk_backend}
