@@ -3,6 +3,7 @@
 //
 // Every assertion reads a Scene built from the install. A pass proves the data reached the
 // renderer's inputs; what the frames look like is checked by viewing the gallery's "world" shots.
+#include "kotor/CaseFs.h"
 #include "game/WorldFamily.h"
 
 #include "core/Log.h"
@@ -368,7 +369,7 @@ int runWorldFamilyTest(GameSession& game)
 int runWorldTextureAudit(GameSession& game)
 {
     kotor::Install& install = game.install();
-    const std::filesystem::path modules = install.root() / "modules";
+    const std::filesystem::path modules = ke::kotor::caseResolve(install.root() / "modules");
     std::set<std::string> stems;
     for (const auto& entry : std::filesystem::directory_iterator(modules)) {
         const std::string name = entry.path().filename().string();
@@ -412,7 +413,7 @@ int runWorldTextureAudit(GameSession& game)
 // the model's rest height. Offenders are logged; the limit is what the shipped data measures.
 int runWorldPoseSurvey(GameSession& first)
 {
-    const std::filesystem::path modules = first.install().root() / "modules";
+    const std::filesystem::path modules = ke::kotor::caseResolve(first.install().root() / "modules");
     std::set<std::string> stems;
     for (const auto& entry : std::filesystem::directory_iterator(modules)) {
         const std::string low = lower(entry.path().filename().string());
