@@ -703,7 +703,19 @@ void refreshEntityMeshImpl(EntityMesh& mesh)
     } else if (mesh.roomAnimated) {
         posedTriangles = mesh.model->loopMeshTriangles(mesh.animation, mesh.animationTime, mesh.origin);
     } else {
-        posedTriangles = mesh.model->posedTrianglesFor(bodyPoseRequest(mesh));
+        MdlPoseRequest body = bodyPoseRequest(mesh);
+        DanglyFeed danglyFeed;
+        if (mesh.danglyPlaced) {
+            danglyFeed.state = &mesh.danglyState;
+            danglyFeed.origin = mesh.danglyPosition;
+            danglyFeed.bearing = mesh.danglyBearing;
+            danglyFeed.dt = mesh.danglyDt;
+            danglyFeed.step = mesh.danglyStep;
+            danglyFeed.wind = mesh.danglyWind;
+            mesh.danglyStep = false;
+            body.dangly = &danglyFeed;
+        }
+        posedTriangles = mesh.model->posedTrianglesFor(body);
     }
     mesh.shadowParts.clear();
     if (!mesh.referenceHolder && !mesh.scriptLoop && !mesh.roomAnimated) {
@@ -1058,6 +1070,17 @@ void addEncounterGeometry(Scene& scene, Install& install, const Gff& git)
             encounter.currentSpawns = intField(ute, uteRoot, "CurrentSpawns", 0);
             encounter.lastSpawnDay = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastSpawnDay", 0));
             encounter.lastSpawnTime = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastSpawnTime", 0));
+            encounter.exhausted = intField(ute, uteRoot, "Exhausted", 0) != 0;
+            encounter.lastEntered = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastEntered", 0));
+            // SaveEncounter 00591350 writes the creatures still waiting to spawn as SpawnList (SpawnResRef, SpawnCR).
+            if (const GffField* list = ute.field(uteRoot, "SpawnList"); list != nullptr) {
+                for (const std::uint32_t entry : ute.list(*list)) {
+                    std::string resref = textField(ute, entry, "SpawnResRef");
+                    if (!resref.empty()) {
+                        encounter.spawnList.push_back(std::move(resref));
+                    }
+                }
+            }
             if (const GffField* list = ute.field(uteRoot, "AreaList"); list != nullptr) {
                 for (const std::uint32_t entry : ute.list(*list)) {
                     encounter.areaObjects.push_back(static_cast<std::uint32_t>(intField(ute, entry, "AreaObject", 0)));
@@ -1839,6 +1862,8 @@ void loadEntityAssets(Scene& scene, Install& install, const Gff& git)
                     entity.scriptOnExit = textField(utt, srcRoot, "ScriptOnExit");
                     applyGameplayFields(entity, utt, srcRoot);
                     entity.triggerType = intField(utt, srcRoot, "Type", 0);
+                    // The trigger loader 0058da80 reads Faction into +0x2b8 (the trap's faction).
+                    entity.faction = static_cast<std::uint32_t>(intField(utt, srcRoot, "Faction", 0));
                 } catch (const FormatError&) {
                 }
             }

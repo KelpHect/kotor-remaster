@@ -400,6 +400,7 @@ void readPlayer(const Gff& gff, std::uint32_t structure, OriginalSave& save)
     save.min1Hp = numberInt(gff, structure, "Min1HP", 0) != 0;
     save.plot = numberInt(gff, structure, "Plot", 0) != 0;
     save.xp = numberInt(gff, structure, "Experience", 0);
+    save.skillPoints = numberInt(gff, structure, "SkillPoints", 0);
     save.alignment = std::clamp(numberInt(gff, structure, "GoodEvil", 50), 0, 100);
     save.gender = std::clamp(numberInt(gff, structure, "Gender", 0), 0, 1);
     save.portraitId = numberInt(gff, structure, "PortraitId", -1);
@@ -1168,7 +1169,7 @@ GffNodePtr buildPlayerNode(const OriginalSave& save)
         levels.push_back(std::move(entry));
     }
     node->addList("LvlStatList", std::move(levels));
-    node->addUInt16("SkillPoints", 0);
+    node->addUInt16("SkillPoints", static_cast<std::uint16_t>(std::clamp(save.skillPoints, 0, 65535)));
     std::vector<GffNodePtr> skills;
     for (int i = 0; i < 8; ++i) {
         auto skill = std::make_shared<GffNode>(0);

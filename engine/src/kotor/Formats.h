@@ -531,6 +531,32 @@ struct SaberTrailFeed {
     bool step = true; // run Update (00481ae0) on this pose; retail runs it once a frame (0046be00)
 };
 
+struct GrassField;
+
+// A danglymesh part's running state (the part's +0x98 previous world position, +0xa4 previous orientation, +0xb4
+// vertex positions, and the velocities its model keeps at +0x1c), one entry per model node.
+struct DanglyState {
+    struct Node {
+        std::vector<Vec3> position;
+        std::vector<Vec3> velocity;
+        Vec3 previousPosition{};
+        Mat3 previousRotation{};    // all zero until the first frame, as retail's zeroed quaternion
+        bool previousUnset = true;  // the previous quaternion's x, y, z are all 0 (no turn recorded)
+    };
+    std::vector<Node> nodes;
+};
+
+// What posing needs to run the danglymesh simulation (00484290) this frame: the model's place in the world (a point
+// p of the model is at origin + Rz(bearing) * p), the frame time and the scene's wind.
+struct DanglyFeed {
+    DanglyState* state = nullptr;
+    Vec3 origin;
+    float bearing = 0.0f;
+    float dt = 0.0f;
+    bool step = false; // run the simulation on this pose (once a frame)
+    const GrassField* wind = nullptr;
+};
+
 struct MdlPoseRequest {
     std::string animation;
     float time = 0.0f;
@@ -542,6 +568,8 @@ struct MdlPoseRequest {
     bool headRootOnly = false;
     // A lit saber's swing trail (00471860 / 00481ae0); null draws the still blade.
     SaberTrailFeed* saberTrail = nullptr;
+    // The danglymesh simulation (00484290); null draws the danglymeshes at rest.
+    DanglyFeed* dangly = nullptr;
     // Head follow (retail 00487190): turns the model's hturn_g by this rotation in model space.
     // Children follow.
     const Mat3* headTurn = nullptr;
@@ -718,10 +746,11 @@ private:
     };
 
     struct Dangly {
-        std::vector<float> constraints;
+        std::vector<float> constraints; // 0 pins a vertex; 255 lets it hang free of the spring
         float displacement = 0.0f;
         float tightness = 0.0f;
         float period = 0.0f;
+        std::vector<Vec3> rest;         // the node's own vertex positions (+0x1b4), the springs' anchors
     };
 
     struct Saber {
@@ -796,7 +825,8 @@ private:
                                                    // Several clips, lowest priority first; each
                                                    // replaces the tint channels it animates.
                                                    const std::vector<std::pair<const Animation*, float>>* tintLayers
-                                                   = nullptr) const;
+                                                   = nullptr,
+                                                   DanglyFeed* dangly = nullptr) const;
 
     std::string name_;
     std::string supermodel_;
@@ -1139,6 +1169,9 @@ struct EncounterTemplate {
     std::int32_t currentSpawns = 0;      // CurrentSpawns (+0x2c8): respawns already used
     std::uint32_t lastSpawnDay = 0;      // LastSpawnDay / LastSpawnTime (+0x270 / +0x274)
     std::uint32_t lastSpawnTime = 0;
+    bool exhausted = false;              // Exhausted (+0x27c): stored and saved back, read by no spawn rule
+    std::uint32_t lastEntered = 0;       // LastEntered (+0x2e0): the object whose entry spawned the wave
+    std::vector<std::string> spawnList;  // SpawnList.SpawnResRef (+0x258): creatures picked but not yet spawned
     std::vector<std::uint32_t> areaObjects; // AreaList.AreaObject: object ids of the creatures it spawned
     std::vector<EncounterCreature> creatures;
 };
@@ -1607,6 +1640,15 @@ struct EntityMesh {
     float trailBearing = 0.0f;
     float trailDt = 0.0f;
     bool trailStep = false; // set once a frame by the game loop; other refreshes only draw
+    // The danglymesh simulation (00484290): the game loop sets danglyPlaced with the entity's place, the frame time
+    // and the scene's wind before it refreshes the mesh; without it the danglymeshes draw at rest.
+    DanglyState danglyState;
+    bool danglyPlaced = false;
+    Vec3 danglyPosition;
+    float danglyBearing = 0.0f;
+    float danglyDt = 0.0f;
+    bool danglyStep = false;
+    const GrassField* danglyWind = nullptr;
     // The stencil shadow casters of this mesh in its model space, set with each pose. Their meshes
     // belong to `model` or `headModel`, which this mesh keeps alive.
     std::vector<Mdl::ShadowPart> shadowParts;
@@ -1849,6 +1891,7 @@ struct EmitterInstance {
     std::vector<Vec3> bolt;
     bool boltTargetSet = false;
     Vec3 boltTarget;
+    Vec3 boltTargetZ{0.0f, 0.0f, 1.0f}; // the Z axis of the target node the beam ends on
     bool lightningReady = false;    // +0x1f7: the first frame with a target set the bolt up
     LightningBolt lightning;
     std::vector<LightningBolt> branches; // +0x258
@@ -2148,7 +2191,10 @@ struct ShadowFrame {
 };
 ShadowFrame buildShadowFrame(const Scene& scene, const ShadowView& view);
 // Light of a room mesh without a lightmap: the nearby lights but not the ARE's DynAmbientColor.
-SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended = false);
+SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended = false, const Vec3* focus = nullptr);
+// Re-picks the room parts' lights from the scene focus (scene +0xa8, Scene::SetSceneFocus 00458ba0), as retail
+// does once per frame.
+void relightRoomParts(Scene& scene, Vec3 focus);
 // The light a batch's material lets through (both backends draw with this).
 SampledLight materialLight(const TextureBatch& batch, const SampledLight& light);
 // The environment step of scene.frag and GlScene.cpp, for the checks. `lighting` is the vertex lighting the
@@ -2227,6 +2273,9 @@ std::size_t addGrass(Scene& scene, Install& install, const GrassParams& params,
 void addPointSourceWind(Scene& scene, Vec3 position, float radius, float life, float strength);
 // The point sources' push at `point` (004a6440 -> 004a5c80).
 Vec3 grassPointWind(const GrassField& field, Vec3 point);
+// The scene's wind at `point` (Scene vtable +0xd0 0044f780 -> WindManager 004a6050): the global wind times the noise
+// under the point and `scale`, plus the point sources, turned by the two deviation angles.
+Vec3 sceneWind(const GrassField& field, Vec3 point, float scale);
 // One frame of retail's grass wind (WindManager 004a5e30, then 004a68b0 for each bin closer than
 // 15 m): moves the blade tops in Scene::vertices. Returns the [first, end) vertex range it changed.
 std::pair<std::size_t, std::size_t> stepGrassWind(Scene& scene, float frameSeconds, Vec3 eye);
@@ -2242,8 +2291,10 @@ struct SceneHitFaces {
 SceneHitFaces gatherSceneHitFaces(const Scene& scene, Vec3 boxMin, Vec3 boxMax);
 // Whether sceneHitCheck tests this mesh (Scene::ObjectHitCheck 0044fe00 skips by visibility and classification).
 bool sceneHitTested(const EntityMesh& mesh);
+// `normal`, when given, gets the nearest crossed face's unit normal (the side the segment came from), which retail
+// copies to CHitInfo +0x40 (00441496).
 int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEntity, Vec3& hit,
-                  const SceneHitFaces* area = nullptr);
+                  const SceneHitFaces* area = nullptr, Vec3* normal = nullptr);
 
 // `savedGit`: the GIT of a retail save's module, used in place of the area's own GIT (retail 0050dd80 reads
 // the saved GIT when a game is loaded; a save writes every object whole, with no UseTemplates).

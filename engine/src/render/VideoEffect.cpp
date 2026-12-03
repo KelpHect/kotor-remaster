@@ -93,12 +93,18 @@ void applyNoiseTxi(const std::string& txi, VideoEffectState& state)
 std::vector<std::uint8_t> makeScanNoiseTexture(std::uint32_t seed)
 {
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(kScanNoiseSize) * kScanNoiseSize * 4u);
+    // 00462800 draws one rand() byte per texel and 00461060 spreads that byte over every channel (times the
+    // channel's scale, plus its translate): the noise is grey.
     std::uint32_t x = seed != 0 ? seed : 1u;
-    for (std::size_t i = 0; i < pixels.size(); ++i) {
+    for (std::size_t texel = 0; texel < pixels.size() / 4u; ++texel) {
         x ^= x << 13;
         x ^= x >> 17;
         x ^= x << 5;
-        pixels[i] = (i % 4 == 3) ? 255u : static_cast<std::uint8_t>(x >> 24);
+        const auto value = static_cast<std::uint8_t>(x >> 24);
+        pixels[texel * 4u + 0u] = value;
+        pixels[texel * 4u + 1u] = value;
+        pixels[texel * 4u + 2u] = value;
+        pixels[texel * 4u + 3u] = 255u;
     }
     return pixels;
 }
