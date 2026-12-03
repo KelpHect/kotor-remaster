@@ -65,6 +65,7 @@ constexpr std::int32_t kDyingHitPoints = 223;
 constexpr std::int32_t kCutsceneHorrified = 224;
 constexpr std::int32_t kCutsceneParalyze = 225;
 constexpr std::int32_t kCutsceneStunned = 226;
+constexpr std::int32_t kItemForceRegen = 227; // item property 54: force points every interval (Rules::kItemForceRegen)
 } // namespace effect
 
 struct LocationData {
@@ -192,6 +193,7 @@ struct AppliedEffect {
     std::int32_t pool = 0;         // Temporary HP left, or a resistance's damage limit.
     std::uint32_t creator = script::kObjectInvalid;
     std::int32_t spellId = -1;
+    bool itemProperty = false; // made from an equipped item's property (GameSession::syncItemEffects), not applied by a script
 };
 
 // Per-creature combat fields retail keeps on the creature (offsets in ScriptCombat.cpp).
@@ -624,6 +626,8 @@ bool isDisablingEffect(std::int32_t type);
 bool runCutsceneAttackAction(ScriptApi api, std::uint32_t self, float dt);
 // Sum of class levels (ScriptObjects.cpp).
 std::int32_t creatureTotalLevel(ScriptApi api, std::uint32_t object);
+// retail 005aa570 GetSkillRank (ScriptObjects.cpp): -1 for a non-creature; ranks, key ability, skill effects, feats.
+std::int32_t creatureSkillRank(ScriptApi api, std::uint32_t target, std::int32_t skill);
 // ActionEquipMostDamagingMelee / Ranged (ScriptItems.cpp).
 bool equipMostDamaging(GameSession& session, std::uint32_t creature, bool ranged, bool offHand);
 void healCreature(ScriptApi api, std::uint32_t object, std::int32_t amount);

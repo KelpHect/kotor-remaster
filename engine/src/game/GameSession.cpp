@@ -5962,12 +5962,18 @@ void GameSession::onCreatureKilled(std::size_t index, std::uint32_t killer)
 void GameSession::updateCombat(float dt)
 {
     // New creatures, whichever path spawned them, get their sheet derived once.
-    for (kotor::Entity& entity : scene_.entities) {
+    for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
+        kotor::Entity& entity = scene_.entities[i];
         if (entity.stats.parsed && !entity.stats.combatDerived) {
             rules_.deriveCreatureCombat(entity);
+            // Its worn gear makes its effects (ability, saves, resistance ...) from the first look, as the equip does.
+            if (entity.kind == kotor::EntityKind::Creature) {
+                syncItemEffects(ScriptApi{*this}.objectFor(i));
+            }
         }
     }
     tickScriptEffects(ScriptApi{*this}, dt);
+    tickItemEffects(dt);
     updateCorpses(dt);
     if (combatModeTimer_ > 0.0f) {
         combatModeTimer_ -= dt;
@@ -7146,7 +7152,7 @@ std::optional<std::vector<script::Value>> GameSession::action(
         statusFeedback(4, static_cast<std::int32_t>(intArg(1))); // ACT_201
         return std::vector<script::Value>{};
     case 285: // GetHasFeat
-        return intCells(character_.feats.contains(static_cast<std::int32_t>(intArg(0))) ? 1 : 0);
+        return intCells(character_.hasFeat(static_cast<std::int32_t>(intArg(0))) ? 1 : 0);
     case 287: // ActionUseFeat
         useFeat(static_cast<std::int32_t>(intArg(0)), objectArg(1));
         return std::vector<script::Value>{};

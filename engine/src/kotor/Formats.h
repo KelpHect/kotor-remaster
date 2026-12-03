@@ -1250,6 +1250,17 @@ struct CreatureStats {
         bool ranged = false;
         bool keen = false;
         bool noDamage = false; // item property 31 (DamageNone): the base dice do not roll (retail 005a9050)
+        std::int32_t damageFlags = 8; // baseitems damageflags, DAMAGE_TYPE_* bits (retail 004ed5e0 / 00554050)
+        std::int32_t massiveDice = 0; // item property 49 (Massive Criticals), retail 005a9050: dice added on a critical
+        std::int32_t massiveDie = 0;
+        std::int32_t massiveFlat = 0; // the bonus when the cost row has no dice
+        // Item property 32 (OnHit), retail 005bafa0: what each one needs; the table reads are Rules::onHit*.
+        struct OnHit {
+            std::int32_t subtype = 0;
+            std::int32_t costValue = 0;
+            std::int32_t param1Value = 0;
+        };
+        std::vector<OnHit> onHit;
     };
     Weapon mainHand;
     Weapon offHand;
