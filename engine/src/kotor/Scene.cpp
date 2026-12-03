@@ -806,8 +806,9 @@ std::size_t shadowCandidate(const Scene& scene, Vec3 focus)
     const auto typeRank = [](int type) { return type == 1 ? 0 : (type == 2 ? 1 : 2); };
     for (std::size_t i = 0; i < scene.lights.size(); ++i) {
         const Scene::WorldLight& light = scene.lights[i];
+        // 004a3cf0: only an exactly black light is left out; a radius at or below 0 never reaches (004a2f30).
         if (!light.shadow || light.radius <= 0.0f
-            || (light.colour.x <= 0.0f && light.colour.y <= 0.0f && light.colour.z <= 0.0f)) {
+            || (light.colour.x == 0.0f && light.colour.y == 0.0f && light.colour.z == 0.0f)) {
             continue;
         }
         const float dx = light.position.x - focus.x;

@@ -525,7 +525,7 @@ void GameScreens::refreshInventory()
         case 2: return info.plot;
         case 3: return equippable;
         case 4: return !info.plot && !equippable;
-        case 5: return equippable && game_.rules().canEquip(game_.character(), item);
+        case 5: return equippable && game_.canWearItem(game_.scriptWorld().pc, item);
         default: return true;
         }
     };

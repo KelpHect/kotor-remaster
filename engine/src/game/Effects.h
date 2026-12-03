@@ -290,7 +290,7 @@ private:
     void removeHardFx(HardFx& fx, bool force);
     float currentViewAngle() const;
     void beginViewAngle(float target, float seconds);
-    kotor::Vec3 beamEnd(std::size_t entity) const;
+    kotor::Vec3 beamEnd(std::size_t entity, kotor::Vec3* axisZ = nullptr) const;
     void ensureEmitters(FxInstance& fx);
     void driveEmitters(FxInstance& fx);
     void dropInstance(std::size_t index);

@@ -348,14 +348,17 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
         }
         return false;
     }
+    case ActorActionKind::MoveAwayFromLocation:
     case ActorActionKind::MoveAwayFromObject: {
-        // retail 0053f990: walk straight off until fMoveAwayRange of clearance.
-        if (api.world().get(action.object) == nullptr) {
+        // retail 0053f990 (object), 0052d090 (location, same distance test against the point):
+        // walk straight off until fMoveAwayRange of clearance.
+        const bool fromPoint = action.kind == ActorActionKind::MoveAwayFromLocation;
+        if (!fromPoint && api.world().get(action.object) == nullptr) {
             pop();
             return true;
         }
         const kotor::Vec3 at = api.position(self);
-        const kotor::Vec3 threat = api.position(action.object);
+        const kotor::Vec3 threat = fromPoint ? action.centre : api.position(action.object);
         const float dx = at.x - threat.x;
         const float dy = at.y - threat.y;
         const float gap = std::hypot(dx, dy);
@@ -390,8 +393,17 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
         return true;
     }
     case ActorActionKind::UseSkill: {
-        // retail 0052d9b0 was not traced past its arguments. Security works a lock and
-        // Demolitions a trap, the two skills shipped scripts name on objects.
+        // retail 0052d9b0 -> 004fbe40 by skill: Stealth (2) enters stealth mode (004f2a50) with no target;
+        // Demolitions (1) disarms (action 25, default subskill), Security (6) works the lock (004cfb80);
+        // Treat Injury (7, action 56 of 004f0900) and the Demolitions subskills 100/101/102 (flag, recover,
+        // examine: actions 27, 26, 28) are NOT YET; Computer Use, Persuade, Repair and Awareness do nothing.
+        if (action.spell == 2) {
+            pop();
+            if (self == api.pc()) {
+                api.session.enterStealth();
+            }
+            return true;
+        }
         const std::size_t index = api.entityFor(action.object);
         if (index == static_cast<std::size_t>(-1)) {
             pop();
@@ -405,7 +417,22 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
         if (taken.spell == 6) {
             api.session.unlockDoor(index, self, taken.kit);
         } else if (taken.spell == 1) {
-            api.session.disarmTrap(index);
+            // 004fbe40: Demolitions subskill 100 flags (action 27), 101 recovers (26), 102 examines (28);
+            // anything else disarms (25).
+            switch (taken.amount) {
+            case 100:
+                api.session.flagTrap(index);
+                break;
+            case 101:
+                api.session.recoverTrap(index);
+                break;
+            case 102:
+                api.session.examineTrap(index);
+                break;
+            default:
+                api.session.disarmTrap(index);
+                break;
+            }
         } else {
             api.log("ActionUseSkill: skill " + std::to_string(taken.spell) + " has no object effect");
         }
@@ -429,7 +456,12 @@ void tickOneActor(ScriptApi api, std::uint32_t self, float dt)
         return;
     }
     if (isDebilitated(api, self)) {
-        return; // A disabled creature's queue waits. retail 005b4880
+        // A disabled creature's queue waits (retail 005b4880), except a confused or frightened one, whose
+        // state script (k_sup_static, k_sup_fear; 004eb6e0) queues its own movement.
+        const std::int32_t state = heldCreatureState(api, self);
+        if (state != 1 && state != 2) {
+            return;
+        }
     }
     // Only actions queued before this tick run in it, so a script that re-queues itself
     // from an instant action (seen on dan13_jedif2 in danm13) waits for the next tick
@@ -675,9 +707,12 @@ Cells getCurrentAction(ActionCall& call)
     case ActorActionKind::DoCommand:
         return ActionCall::retInt(kActionDoCommand);
     case ActorActionKind::FollowObject:
-        return ActionCall::retInt(kActionFollow);
+        // Internal action 0x3d (ActionFollowLeader, 0052cbe0) maps to ACTION_FOLLOWLEADER 38 and 0x37
+        // (ActionForceFollowObject) to ACTION_FOLLOW 35 in the type table at 0057a2b0 that GetCurrentAction (00549040) reads.
+        return ActionCall::retInt(state.queue.front().object == script::kObjectInvalid ? 38 : kActionFollow);
     case ActorActionKind::RandomWalk:
     case ActorActionKind::MoveAwayFromObject:
+    case ActorActionKind::MoveAwayFromLocation:
         return ActionCall::retInt(kActionMoveToPoint);
     case ActorActionKind::CutsceneAttack:
     case ActorActionKind::Attack:
@@ -732,6 +767,23 @@ Cells actionMoveAwayFromObject(ActionCall& call)
     action.run = call.intArg(1) != 0;
     action.range = static_cast<float>(call.floatArg(2, 40.0));
     call.api().enqueue(call.self(), std::move(action));
+    return ActionCall::none();
+}
+
+// ACT_360 ActionMoveAwayFromLocation(lMoveAwayFrom, bRun, fMoveAwayRange = 40) 0052d090.
+Cells actionMoveAwayFromLocation(ActionCall& call)
+{
+    ScriptApi api = call.api();
+    const LocationData* location = api.sim().engine.get<LocationData>(call.engineArg(0));
+    if (location == nullptr) {
+        return ActionCall::none();
+    }
+    ActorAction action;
+    action.kind = ActorActionKind::MoveAwayFromLocation;
+    action.centre = location->position;
+    action.run = call.intArg(1) != 0;
+    action.range = static_cast<float>(call.floatArg(2, 40.0));
+    api.enqueue(call.self(), std::move(action));
     return ActionCall::none();
 }
 
@@ -851,6 +903,7 @@ void registerActorActions(HandlerTable& table)
     table.add(6, assignCommand);
     table.add(20, actionRandomWalk);
     table.add(23, actionMoveAwayFromObject);
+    table.add(360, actionMoveAwayFromLocation);
     table.add(167, actionForceFollowObject);
     table.add(288, actionUseSkill);
     table.add(399, actionEquipMostDamaging<false>);

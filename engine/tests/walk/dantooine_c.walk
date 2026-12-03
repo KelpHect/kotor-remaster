@@ -7,4 +7,4 @@ module danm14ae timeout=20
 idle 2
 goto 90,190 timeout=120
 goto 100,190 timeout=60
-fight range=30 timeout=240 heal=50
+fight range=30 kills=8 timeout=240 heal=50

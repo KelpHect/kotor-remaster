@@ -132,7 +132,7 @@ void Chargen::refreshDerived(bool resetSelections)
     applyAttributes(base_);
     base_.maxHp = rules_.maxHitPoints(classId_, 1, attributes_[2]);
     base_.hp = base_.maxHp;
-    base_.maxFp = rules_.maxForcePoints(classId_, 1, attributes_[4], attributes_[5]);
+    base_.maxFp = rules_.maxForcePoints(classId_, 1, attributes_[4], attributes_[5], base_.feats.contains(116));
     base_.fp = base_.maxFp;
     skillPool_ = rules_.chargenSkillPoints(classId_, attributes_[3]);
     featPool_ = rules_.featsForLevel(classId_, 1);
@@ -380,7 +380,7 @@ CharacterSheet Chargen::build() const
     sheet.name = name_;
     sheet.maxHp = rules_.maxHitPoints(classId_, 1, attributes_[2]);
     sheet.hp = sheet.maxHp;
-    sheet.maxFp = rules_.maxForcePoints(classId_, 1, attributes_[4], attributes_[5]);
+    sheet.maxFp = rules_.maxForcePoints(classId_, 1, attributes_[4], attributes_[5], sheet.feats.contains(116));
     sheet.fp = sheet.maxFp;
     sheet.skillPoints = 0;
     sheet.featPoints = 0;
