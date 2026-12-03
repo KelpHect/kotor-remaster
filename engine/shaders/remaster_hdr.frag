@@ -85,6 +85,16 @@ vec3 linearNits(vec3 linear)
     return black + nits * (1.0 - black / max(pc.levels.y, 1.0));
 }
 
+float finiteOrBlack(float v)
+{
+    return isnan(v) || isinf(v) ? 0.0 : clamp(v, 0.0, 65504.0);
+}
+
+vec3 finiteOrBlack(vec3 c)
+{
+    return vec3(finiteOrBlack(c.r), finiteOrBlack(c.g), finiteOrBlack(c.b));
+}
+
 vec3 sceneNits(vec3 c)
 {
     return linearNits(srgbToLinear(max(c, vec3(0.0))));
@@ -135,7 +145,11 @@ void main()
         nits = calibration(vUv); // the UI (the calibration panel) still goes over it
     } else {
         vec3 c = pc.source.z > 0.5 ? texelFetch(scene, ivec2(gl_FragCoord.xy), 0).rgb : texture(scene, vUv).rgb;
-        nits = sceneNits(c);
+        // A NaN or Inf from any pass before (max() with a NaN is undefined) is black, never a full-scale PQ
+        // code; finite values stay below half float's largest.
+        c = finiteOrBlack(c);
+        // Never above the panel's peak (levels.y, clamped to the display's MaxLuminance on the CPU side).
+        nits = min(sceneNits(c), vec3(pc.levels.y));
     }
     vec4 layer = pc.source.w > 0.5 ? vec4(0.0) : texelFetch(ui, ivec2(gl_FragCoord.xy), 0);
     if (layer.a > 0.0) {
