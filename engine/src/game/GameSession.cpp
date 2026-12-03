@@ -1724,9 +1724,82 @@ void GameSession::faceDialogueParticipants()
     }
 }
 
-// Retail's controller (vtable 00743290, tick 00481dc0) clamps the look to its arcs, drops it past
-// the range and blends with a time of 0.25; in ours the blend is a simple approach (inferred). The
-// angles are in model space, against the creature's body; retail works in hturn_g's parent's.
+// Retail's controller (vtable 00743290, tick 00481dc0) clamps the look to its arcs and drops it past the range. Its
+// blend is a two-key clip (00486140 builds "LookAtAnimation": an orientation track on the "looking" node with keys at
+// 0 and 0.25 s): each tick writes the node's current orientation into the first key and the clamped look into the
+// second and starts the clip again at 0 (+0x20 = 0, speed +0x14 = 1), so the frame's advance lands min(dt / 0.25, 1)
+// of the way from the current turn to the target, along the orientation keys' slerp. The angles are in model space,
+// against the creature's body; retail works in hturn_g's parent's.
+namespace {
+
+using HeadQuat = std::array<float, 4>; // w, x, y, z
+
+HeadQuat headQuatFromMatrix(const kotor::Mat3& m)
+{
+    const float trace = m.m[0][0] + m.m[1][1] + m.m[2][2];
+    HeadQuat q{};
+    if (trace > 0.0f) {
+        const float r = std::sqrt(1.0f + trace) * 2.0f;
+        q = {0.25f * r, (m.m[2][1] - m.m[1][2]) / r, (m.m[0][2] - m.m[2][0]) / r, (m.m[1][0] - m.m[0][1]) / r};
+    } else if (m.m[0][0] > m.m[1][1] && m.m[0][0] > m.m[2][2]) {
+        const float r = std::sqrt(1.0f + m.m[0][0] - m.m[1][1] - m.m[2][2]) * 2.0f;
+        q = {(m.m[2][1] - m.m[1][2]) / r, 0.25f * r, (m.m[0][1] + m.m[1][0]) / r, (m.m[0][2] + m.m[2][0]) / r};
+    } else if (m.m[1][1] > m.m[2][2]) {
+        const float r = std::sqrt(1.0f + m.m[1][1] - m.m[0][0] - m.m[2][2]) * 2.0f;
+        q = {(m.m[0][2] - m.m[2][0]) / r, (m.m[0][1] + m.m[1][0]) / r, 0.25f * r, (m.m[1][2] + m.m[2][1]) / r};
+    } else {
+        const float r = std::sqrt(1.0f + m.m[2][2] - m.m[0][0] - m.m[1][1]) * 2.0f;
+        q = {(m.m[1][0] - m.m[0][1]) / r, (m.m[0][2] + m.m[2][0]) / r, (m.m[1][2] + m.m[2][1]) / r, 0.25f * r};
+    }
+    return q;
+}
+
+kotor::Mat3 headMatrixFromQuat(const HeadQuat& q)
+{
+    const float w = q[0], x = q[1], y = q[2], z = q[3];
+    kotor::Mat3 m;
+    m.m[0][0] = 1.0f - 2.0f * (y * y + z * z);
+    m.m[0][1] = 2.0f * (x * y - w * z);
+    m.m[0][2] = 2.0f * (x * z + w * y);
+    m.m[1][0] = 2.0f * (x * y + w * z);
+    m.m[1][1] = 1.0f - 2.0f * (x * x + z * z);
+    m.m[1][2] = 2.0f * (y * z - w * x);
+    m.m[2][0] = 2.0f * (x * z - w * y);
+    m.m[2][1] = 2.0f * (y * z + w * x);
+    m.m[2][2] = 1.0f - 2.0f * (x * x + y * y);
+    return m;
+}
+
+// As the model's orientation keys interpolate (kotor quatSlerp).
+HeadQuat headSlerp(HeadQuat a, HeadQuat b, float t)
+{
+    float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    if (dot < 0.0f) {
+        for (float& value : b) {
+            value = -value;
+        }
+        dot = -dot;
+    }
+    HeadQuat out{};
+    if (dot > 0.9995f) {
+        for (int i = 0; i < 4; ++i) {
+            out[i] = a[i] + (b[i] - a[i]) * t;
+        }
+    } else {
+        const float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
+        const float sinTheta = std::sin(theta);
+        const float s0 = std::sin((1.0f - t) * theta) / sinTheta;
+        const float s1 = std::sin(t * theta) / sinTheta;
+        for (int i = 0; i < 4; ++i) {
+            out[i] = a[i] * s0 + b[i] * s1;
+        }
+    }
+    const float n = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+    return n > 0.0f ? HeadQuat{out[0] / n, out[1] / n, out[2] / n, out[3] / n} : HeadQuat{1.0f, 0.0f, 0.0f, 0.0f};
+}
+
+} // namespace
+
 void GameSession::tickHeadFollow(float dt)
 {
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
@@ -1757,26 +1830,21 @@ void GameSession::tickHeadFollow(float dt)
             continue;
         }
         const float step = std::min(1.0f, dt / 0.25f);
-        mesh.headYaw += (yaw - mesh.headYaw) * step;
-        mesh.headPitch += (pitch - mesh.headPitch) * step;
-        if (yaw == 0.0f && pitch == 0.0f && std::fabs(mesh.headYaw) < 0.002f
-            && std::fabs(mesh.headPitch) < 0.002f) {
+        // The look as a turn about Z by the yaw, then about X by the pitch.
+        const float hy = yaw * 0.5f;
+        const float hp = pitch * 0.5f;
+        const HeadQuat target{std::cos(hy) * std::cos(hp), std::cos(hy) * std::sin(hp), std::sin(hy) * std::sin(hp),
+                              std::sin(hy) * std::cos(hp)};
+        const bool unturned = mesh.headYaw == 0.0f && mesh.headPitch == 0.0f;
+        const HeadQuat current = unturned ? HeadQuat{1.0f, 0.0f, 0.0f, 0.0f} : headQuatFromMatrix(mesh.headTurn);
+        mesh.headTurn = headMatrixFromQuat(headSlerp(current, target, step));
+        mesh.headYaw = std::atan2(mesh.headTurn.m[1][0], mesh.headTurn.m[0][0]);
+        mesh.headPitch = std::atan2(mesh.headTurn.m[2][1], mesh.headTurn.m[2][2]);
+        if (yaw == 0.0f && pitch == 0.0f && std::fabs(mesh.headYaw) < 0.002f && std::fabs(mesh.headPitch) < 0.002f) {
             mesh.headYaw = 0.0f;
             mesh.headPitch = 0.0f;
+            mesh.headTurn = headMatrixFromQuat({1.0f, 0.0f, 0.0f, 0.0f});
         }
-        const float cy = std::cos(mesh.headYaw);
-        const float sy = std::sin(mesh.headYaw);
-        const float cp = std::cos(mesh.headPitch);
-        const float sp = std::sin(mesh.headPitch);
-        mesh.headTurn.m[0][0] = cy;
-        mesh.headTurn.m[0][1] = -sy * cp;
-        mesh.headTurn.m[0][2] = sy * sp;
-        mesh.headTurn.m[1][0] = sy;
-        mesh.headTurn.m[1][1] = cy * cp;
-        mesh.headTurn.m[1][2] = -cy * sp;
-        mesh.headTurn.m[2][0] = 0.0f;
-        mesh.headTurn.m[2][1] = sp;
-        mesh.headTurn.m[2][2] = cp;
         ++animationRevision_;
     }
 }
