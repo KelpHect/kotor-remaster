@@ -1,3 +1,4 @@
+#include "kotor/CaseFs.h"
 #include "app/Soak.h"
 
 #include "core/Log.h"
@@ -266,7 +267,7 @@ void SoakGate::stepUi(GameSession& game, GuiSystem* gui)
     ++stage_;
     if (movies_.empty()) {
         std::error_code error;
-        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(game.installPath()) / "movies", error)) {
+        for (const auto& entry : std::filesystem::directory_iterator(ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "movies"), error)) {
             if (entry.path().extension() == ".bik" || entry.path().extension() == ".BIK") {
                 movies_.push_back(entry.path().stem().string());
             }
