@@ -2253,6 +2253,11 @@ private:
             return;
         }
         sceneRenderer_.resize(frame_.renderExtent(), error);
+        // The ray tracing screen targets and the path tracer's images follow the render extent (a window
+        // resize, a new render scale): their passes only run while the two sizes match.
+        if (rayTracingOn_) {
+            rayTracing_.resize(frame_.renderExtent());
+        }
         // The temporal upscaler: FSR 4 ML preferred, FSR 3.1 as a named fallback, else the bilinear compose.
         // Every fallback is visible: remasterUpscaler(), a one-time notice, the status and the log.
         frame_.setUpscaler(nullptr);
