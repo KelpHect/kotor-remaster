@@ -133,15 +133,19 @@ ProcessSample sampleProcess()
     out.userObjects = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
     out.gpuBytes = gpuBytesInUse();
 #elif defined(__linux__)
-    // /proc/self/statm: pages of total size, resident and shared; mallinfo2 for the live heap.
+    // /proc/self/statm (pages): size resident shared text lib data dt. The Windows "private bytes" are the committed
+    // private memory, which is data+stack here; resident-minus-shared would count pages only as they are touched.
     if (std::FILE* statm = std::fopen("/proc/self/statm", "r")) {
         long size = 0;
         long resident = 0;
         long shared = 0;
-        if (std::fscanf(statm, "%ld %ld %ld", &size, &resident, &shared) == 3) {
+        long text = 0;
+        long lib = 0;
+        long data = 0;
+        if (std::fscanf(statm, "%ld %ld %ld %ld %ld %ld", &size, &resident, &shared, &text, &lib, &data) == 6) {
             const long page = sysconf(_SC_PAGESIZE);
             out.workingSet = static_cast<std::int64_t>(resident) * page;
-            out.privateBytes = static_cast<std::int64_t>(resident - shared) * page;
+            out.privateBytes = static_cast<std::int64_t>(data) * page;
         }
         std::fclose(statm);
     }
