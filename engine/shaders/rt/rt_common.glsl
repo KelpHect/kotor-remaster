@@ -36,6 +36,10 @@ struct GeomRecord {
     uint bumpmap;    // TXI bumpmaptexture: index into textures[], or kNoTexture
     float bumpSpecular; // the bump map's specular strength (TextureBatch::bumpSpecular)
     vec4 diffuse;    // rgb GL material diffuse (TextureBatch::materialDiffuse), w = transparency hint
+    uint indexEnd;   // firstIndex + the batch's index count: no triangle reads past it
+    uint vertexCount; // vertices in the mesh's buffer: no index reaches past it
+    uint pad0;
+    uint pad1;
 };
 
 layout(set = RT_SET, binding = 0) uniform accelerationStructureEXT tlas;
@@ -49,11 +53,43 @@ layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Ver
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer IndexData { uint i[]; };
 const uint kVertexFloats = 14u;
 
+// A ray query visits at most this many candidate (alpha-tested) triangles; past it the ray keeps what
+// it has committed. Bounds the work of one ray whatever the scene holds.
+const uint kMaxCandidates = 64u;
+
+bool rtRecordValid(uint record) { return record < min(rtRecordCount(), uint(records.length())); }
+bool rtTextureValid(uint tex) { return tex < rtTextureCount(); }
+// rtRecord(record), or record 0 for an index past this frame's records (callers check rtRecordValid
+// where record 0 would be wrong); rtTex: a texture index past the set's descriptors reads texture 0.
+GeomRecord rtRecord(uint record) { return records[rtRecordValid(record) ? record : 0u]; }
+uint rtTex(uint tex) { return rtTextureValid(tex) ? tex : 0u; }
+
+// textures[tex] at `lod`; white when the index is not a written descriptor (kNoTexture, or past the set).
+vec4 rtTexel(uint tex, vec2 uv, float lod)
+{
+    if (!rtTextureValid(tex)) {
+        return vec4(1.0);
+    }
+    return textureLod(textures[nonuniformEXT(rtTex(tex))], uv, lod);
+}
+
+// The record's vertex and index buffers are there (a device address of 0 is no buffer).
+bool rtRecordHasGeometry(GeomRecord r)
+{
+    return any(notEqual(r.vertices, uvec2(0u))) && any(notEqual(r.indices, uvec2(0u))) && r.vertexCount > 0u
+        && r.indexEnd > r.firstIndex;
+}
+bool rtGeomValid(GeomRecord r) { return rtRecordHasGeometry(r); }
+
+// The triangle's three vertex indices: none read past the batch's indices, none past the mesh's vertices.
 uvec3 triangleIndices(GeomRecord r, uint primitive)
 {
+    if (!rtRecordHasGeometry(r) || primitive >= (r.indexEnd - r.firstIndex) / 3u) {
+        return uvec3(0u);
+    }
     IndexData indices = IndexData(r.indices);
     uint base = r.firstIndex + primitive * 3u;
-    return uvec3(indices.i[base], indices.i[base + 1u], indices.i[base + 2u]);
+    return min(uvec3(indices.i[base], indices.i[base + 1u], indices.i[base + 2u]), uvec3(r.vertexCount - 1u));
 }
 
 vec2 vertexUv(VertexData data, uint index, uint offset)
@@ -69,17 +105,21 @@ vec3 vertexVec3(VertexData data, uint index, uint offset)
 }
 
 // A candidate triangle on a non-opaque geometry: kept unless its texel is a hole.
+// A record past the list, or one without buffers or texture, is taken as solid: nothing is read.
 bool candidateSolid(uint record, uint primitive, vec2 bary)
 {
-    GeomRecord r = records[record];
-    if ((r.flags & kGeomAlphaTest) == 0u) {
+    if (!rtRecordValid(record)) {
+        return true;
+    }
+    GeomRecord r = rtRecord(record);
+    if ((r.flags & kGeomAlphaTest) == 0u || !rtRecordHasGeometry(r) || !rtTextureValid(r.texture)) {
         return true;
     }
     uvec3 tri = triangleIndices(r, primitive);
     VertexData data = VertexData(r.vertices);
     vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
     vec2 uv = vertexUv(data, tri.x, 6u) * w.x + vertexUv(data, tri.y, 6u) * w.y + vertexUv(data, tri.z, 6u) * w.z;
-    float alpha = textureLod(textures[nonuniformEXT(r.texture)], uv, 0.0).a;
+    float alpha = textureLod(textures[nonuniformEXT(rtTex(r.texture))], uv, 0.0).a;
     return alpha > max(r.alphaRef, 0.0);
 }
 
@@ -87,8 +127,10 @@ bool candidateSolid(uint record, uint primitive, vec2 bary)
 float traceVisibility(vec3 origin, vec3 dir, float tmax, uint mask)
 {
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, mask, origin, 0.0, dir, tmax);
-    while (rayQueryProceedEXT(rq)) {
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, mask, origin, 0.0, dir, max(tmax, 0.0));
+    uint visits = 0u;
+    while (visits < kMaxCandidates && rayQueryProceedEXT(rq)) {
+        ++visits;
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))
                 + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, false));
@@ -116,8 +158,10 @@ struct Surface {
 Surface traceClosest(vec3 origin, vec3 dir, float tmax, uint mask)
 {
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, mask, origin, 0.0, dir, tmax);
-    while (rayQueryProceedEXT(rq)) {
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, mask, origin, 0.0, dir, max(tmax, 0.0));
+    uint visits = 0u;
+    while (visits < kMaxCandidates && rayQueryProceedEXT(rq)) {
+        ++visits;
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))
                 + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, false));
@@ -145,7 +189,14 @@ Surface traceClosest(vec3 origin, vec3 dir, float tmax, uint mask)
     uint primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
     mat4x3 toWorld = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
-    GeomRecord r = records[s.record];
+    if (!rtRecordValid(s.record) || !rtRecordHasGeometry(rtRecord(s.record))) {
+        // Nothing to shade it with: a miss for the caller, which then reads no record.
+        s.hit = false;
+        s.t = tmax;
+        s.record = 0u;
+        return s;
+    }
+    GeomRecord r = rtRecord(s.record);
     uvec3 tri = triangleIndices(r, primitive);
     VertexData data = VertexData(r.vertices);
     vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
@@ -175,7 +226,10 @@ Surface traceClosest(vec3 origin, vec3 dir, float tmax, uint mask)
 // taking one texture repeat per world unit (engine choice; KotOR's tiling is close to that).
 float hitLod(uint tex, float dist)
 {
-    ivec2 size = textureSize(textures[nonuniformEXT(tex)], 0);
+    if (!rtTextureValid(tex)) {
+        return 0.0;
+    }
+    ivec2 size = textureSize(textures[nonuniformEXT(rtTex(tex))], 0);
     float footprint = max(dist * rtFrame.eye.w, 1e-4) * float(max(size.x, size.y));
     return clamp(log2(max(footprint, 1.0)), 0.0, 12.0);
 }
@@ -195,15 +249,14 @@ struct HitMaterial {
 
 HitMaterial hitMaterial(Surface s, float lod)
 {
-    GeomRecord r = records[s.record];
-    vec4 texel = textureLod(textures[nonuniformEXT(r.texture)], s.uv, lod);
+    GeomRecord r = rtRecord(s.record);
+    vec4 texel = rtTexel(r.texture, s.uv, lod);
     HitMaterial m;
     m.albedo = texel.rgb * r.diffuse.rgb;
     m.alpha = texel.a;
     m.unlit = (r.flags & kGeomUnlit) != 0u;
-    m.lightmapped = (r.flags & kGeomLightmap) != 0u && r.lightmap != kNoTexture;
-    m.lightmap = m.lightmapped ? textureLod(textures[nonuniformEXT(r.lightmap)], s.uv1, max(lod - 1.0, 0.0)).rgb
-                               : vec3(0.0);
+    m.lightmapped = (r.flags & kGeomLightmap) != 0u && rtTextureValid(r.lightmap);
+    m.lightmap = m.lightmapped ? rtTexel(r.lightmap, s.uv1, max(lod - 1.0, 0.0)).rgb : vec3(0.0);
     m.emission = texel.rgb * s.selfIllum;
     m.envmap = r.envmap;
     m.reflectivity = r.envmap == kNoTexture ? 0.0 : ((r.flags & kGeomEnvMask) != 0u ? texel.a : 1.0 - texel.a);
@@ -214,17 +267,17 @@ HitMaterial hitMaterial(Surface s, float lod)
 // else the area ambient plus the frame's lights with GL attenuation (unshadowed: one bounce).
 vec3 shadeSurface(Surface s, float dist)
 {
-    GeomRecord r = records[s.record];
+    GeomRecord r = rtRecord(s.record);
     float lod = hitLod(r.texture, dist);
-    vec4 texel = textureLod(textures[nonuniformEXT(r.texture)], s.uv, lod);
+    vec4 texel = rtTexel(r.texture, s.uv, lod);
     vec3 light;
     if ((r.flags & kGeomUnlit) != 0u) {
         light = vec3(1.0);
-    } else if ((r.flags & kGeomLightmap) != 0u && r.lightmap != kNoTexture) {
-        light = textureLod(textures[nonuniformEXT(r.lightmap)], s.uv1, max(lod - 1.0, 0.0)).rgb;
+    } else if ((r.flags & kGeomLightmap) != 0u && rtTextureValid(r.lightmap)) {
+        light = rtTexel(r.lightmap, s.uv1, max(lod - 1.0, 0.0)).rgb;
     } else {
         light = rtFrame.ambient.rgb;
-        int count = int(rtFrame.ambient.w);
+        int count = rtFrameLightCount();
         for (int i = 0; i < count; ++i) {
             vec3 toLight = rtFrame.lightPos[i].xyz - s.position;
             float attenuation = 1.0 / (1.0 + rtFrame.lightPos[i].w * dot(toLight, toLight));

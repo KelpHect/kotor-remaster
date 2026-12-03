@@ -1024,6 +1024,7 @@ VulkanScene::GpuMesh VulkanScene::uploadMesh(const std::vector<kotor::SceneVerte
         destroyMesh(mesh);
         return {};
     }
+    mesh.rtBuffers = rtUsage != 0u;
     void* mapped = nullptr;
     if (vkMapMemory(device_, mesh.vertexMemory, 0, vertices.size() * sizeof(kotor::SceneVertex), 0, &mapped)
         != VK_SUCCESS) {
@@ -2353,8 +2354,10 @@ std::vector<RemasterInstance> VulkanScene::collectRayTracingInstances() const
     std::vector<RemasterInstance> out;
     out.reserve(meshes_.size());
     for (const GpuMesh& mesh : meshes_) {
+        // A mesh uploaded before ray tracing was on has no device addresses: building from it would read
+        // through an invalid address.
         if (!mesh.visible || mesh.fx || mesh.vertexBuffer == VK_NULL_HANDLE || mesh.indexBuffer == VK_NULL_HANDLE
-            || distorted(mesh)) {
+            || !mesh.rtBuffers || distorted(mesh)) {
             continue;
         }
         RemasterInstance instance;
@@ -2375,6 +2378,9 @@ std::vector<RemasterInstance> VulkanScene::collectRayTracingInstances() const
                 instance.indices = &scene_->entityMeshes[meshIndex - 1u].indices;
             }
         }
+        // What the index buffer holds (the room mesh does not keep indexCount; its CPU copy does).
+        instance.indexCount = static_cast<std::uint32_t>(
+            mesh.indexCount != 0 ? mesh.indexCount : (meshIndex == 0 && scene_ != nullptr ? scene_->indices.size() : 0u));
         instance.model = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
                           0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         if (mesh.entity == UINT32_MAX) {

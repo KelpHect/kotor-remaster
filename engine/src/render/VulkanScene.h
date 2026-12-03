@@ -168,6 +168,7 @@ private:
         std::size_t indexCount = 0;
         std::uint64_t revision = 0; // bumped when refreshEntityMeshes moves the vertices (BLAS refits)
         std::uint64_t positionHash = 0; // the positions revision was last bumped for (ray tracing only)
+        bool rtBuffers = false; // the buffers carry the device address / AS input usage (uploadMesh with ray tracing)
         // Remaster motion history (only kept while the remaster pass runs). A mesh whose vertices the
         // CPU re-poses (skinned, animated nodes, danglymesh) keeps the positions it was last drawn with;
         // the others read their own position as the previous one.
