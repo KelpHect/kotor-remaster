@@ -11862,7 +11862,9 @@ int runApplication(const Options& options)
                         miniInput.fire = fireKey; // The bank's Rate_Of_Fire paces a held trigger.
                     }
                     miniGameFireHeld = fireKey;
-                    game->miniGameSetInput(miniInput);
+                    if (!walkActive) {
+                        game->miniGameSetInput(miniInput); // a walk's race step steers through the same call
+                    }
                 }
                 if (pauseMenuOpen && !(state.guiSystem && state.guiSystem->active())) {
                     pauseMenuOpen = false;

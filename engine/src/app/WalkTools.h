@@ -77,6 +77,7 @@ private:
     int doExpect(GameSession& game);
     int doList(GameSession& game);
     int pollPartySelect(GameSession& game);
+    int pollRace(GameSession& game);
 
     std::string blockReason(GameSession& game) const;
     bool parsePolicy(const std::vector<std::string>& words, std::size_t from, Policy& out, std::string& error) const;
@@ -149,6 +150,12 @@ private:
     int carriedKills_ = 0;             // hostiles that fell near the leader since the last fight step began
     std::set<std::string> fightEver_; // every hostile this fight step has met (the audit count)
     int fightKilled_ = 0;
+    // race
+    bool raceSeen_ = false;
+    int raceFire_ = 0;
+    int raceTicks_ = 0;
+    float raceSpeed_ = 0.0f;
+    std::string raceModule_;
     // idle / partyselect
     double idleUntil_ = 0.0;
 
