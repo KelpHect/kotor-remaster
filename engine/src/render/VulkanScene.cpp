@@ -1518,26 +1518,35 @@ void VulkanScene::prepareDepth(VkCommandBuffer commandBuffer)
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = depthImage_;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+    // One depth image serves both frames in flight: the previous frame's depth tests, its MSAA resolve and its
+    // shader reads (post effects, FSR, frame generation) finish before this frame discards the contents.
+    const VkPipelineStageFlags previousUse = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+        | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+        | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     VkPipelineStageFlags dstStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
     if (msaaReady()) {
         // The resolve writes depthImage_ from the colour-output stage (its first writer under MSAA).
+        barrier.srcAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         barrier.dstAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         dstStage |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     }
-    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, dstStage, 0, 0, nullptr, 0, nullptr, 1,
-                         &barrier);
+    vkCmdPipelineBarrier(commandBuffer, previousUse, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     if (msaaReady()) {
+        barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         barrier.image = msaaDepth_.image;
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        vkCmdPipelineBarrier(commandBuffer,
+                             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
         VkImageMemoryBarrier colour = barrier;
         colour.image = msaaColor_.image;
         colour.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         colour.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        colour.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         colour.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &colour);
     }
 }
@@ -1582,9 +1591,16 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     push.lightColours[3] = 0u;
     if (bump) {
         const kotor::BumpCell cell = kotor::bumpCellAt(batch, scene_ != nullptr ? scene_->clock : 0.0f);
-        push.lightColours[3] = static_cast<std::uint32_t>(batch.bumpCycleX)
-            | (static_cast<std::uint32_t>(batch.bumpCycleY) << 5u)
-            | (static_cast<std::uint32_t>(cell.x) << 10u) | (static_cast<std::uint32_t>(cell.y) << 15u)
+        // The counts come from the texture's TXI: 1..31 for the 5-bit fields (0 would divide by zero in the
+        // shader, larger values spill into the next field), the cell inside them.
+        const auto field = [](int value, int low, int high) {
+            return static_cast<std::uint32_t>(std::clamp(value, low, high));
+        };
+        const int cellsX = std::clamp(static_cast<int>(batch.bumpCycleX), 1, 31);
+        const int cellsY = std::clamp(static_cast<int>(batch.bumpCycleY), 1, 31);
+        push.lightColours[3] = field(cellsX, 1, 31) | (field(cellsY, 1, 31) << 5u)
+            | (field(static_cast<int>(cell.x), 0, cellsX - 1) << 10u)
+            | (field(static_cast<int>(cell.y), 0, cellsY - 1) << 15u)
             | (static_cast<std::uint32_t>(std::clamp(batch.bumpSpecular, 0.0f, 1.0f) * 255.0f + 0.5f) << 20u);
     }
     push.params[0] = kotor::batchAlphaRef(batch, {push.eye[0], push.eye[1], push.eye[2]});
