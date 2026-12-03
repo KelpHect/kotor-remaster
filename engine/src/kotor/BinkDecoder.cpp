@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <utility>
 
 #if defined(KOTOR_HAVE_FFMPEG)
 extern "C" {
