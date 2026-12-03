@@ -984,6 +984,79 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.sizeGiven = true;
             continue;
         }
+        if (arg == "--msaa" || arg == "--anisotropy") {
+            const char* value = requireValue();
+            int& target = arg == "--msaa" ? result.options.post.msaa : result.options.post.anisotropy;
+            if (!parseInteger(value, 1, target) || target > 64) {
+                return fail(std::move(result), std::string(arg) + " requires an integer from 1 to 64");
+            }
+            continue;
+        }
+        if (arg == "--ao") {
+            result.options.post.ao = true;
+            continue;
+        }
+        if (arg == "--bloom") {
+            result.options.post.bloom = true;
+            continue;
+        }
+        if (arg == "--ao-radius" || arg == "--ao-strength" || arg == "--bloom-knee"
+            || arg == "--bloom-intensity") {
+            const char* value = requireValue();
+            double number = 0.0;
+            if (!parseDouble(value, 0.0, number) || number > 100.0) {
+                return fail(std::move(result), std::string(arg) + " requires a number from 0 to 100");
+            }
+            float& target = arg == "--ao-radius"     ? result.options.post.aoRadius
+                : arg == "--ao-strength"             ? result.options.post.aoStrength
+                : arg == "--bloom-knee"              ? result.options.post.bloomKnee
+                                                     : result.options.post.bloomIntensity;
+            target = static_cast<float>(number);
+            continue;
+        }
+        if (arg == "--gpu-times") {
+            result.options.gpuTimes = true;
+            continue;
+        }
+        if (arg == "--texture-dump") {
+            const char* value = requireValue();
+            if (value == nullptr || *value == '\0') {
+                return fail(std::move(result), "--texture-dump requires a folder");
+            }
+            result.options.textureDump = value;
+            continue;
+        }
+        if (arg == "--hires-textures" || arg == "--remaster-fallback") {
+            const char* value = requireValue();
+            if (value == nullptr || *value == '\0') {
+                return fail(std::move(result), std::string(arg) + " requires a value");
+            }
+            (arg == "--hires-textures" ? result.options.post.hiresTextures : result.options.post.fallback) = value;
+            continue;
+        }
+        if (arg == "--resize-at") {
+            const char* value = requireValue();
+            int frame = 0;
+            int width = 0;
+            int height = 0;
+            char* end = nullptr;
+            if (value != nullptr) {
+                frame = static_cast<int>(std::strtol(value, &end, 10));
+                if (*end == ':') {
+                    width = static_cast<int>(std::strtol(end + 1, &end, 10));
+                    if (*end == 'x') {
+                        height = static_cast<int>(std::strtol(end + 1, &end, 10));
+                    }
+                }
+            }
+            if (value == nullptr || end == nullptr || *end != '\0' || frame < 1 || width < 64 || height < 64) {
+                return fail(std::move(result), "--resize-at requires FRAME:WIDTHxHEIGHT");
+            }
+            result.options.resizeFrame = frame;
+            result.options.resizeWidth = width;
+            result.options.resizeHeight = height;
+            continue;
+        }
         if (arg == "--title") {
             const char* value = requireValue();
             if (value == nullptr || *value == '\0') {
@@ -1080,6 +1153,14 @@ void printUsage()
         << "  --minigame-test       Assert the pazaak state machine\n"
         << "  --minigame-render-check  Compare a minigame frame with and without its meshes\n"
         << "  --texture-wrap-check  Render a tiled room triangle under each wrap mode and measure it\n"
+        << "Remaster (Vulkan only, all off by default):\n"
+        << "  --msaa <n>            Multisampled world pass (1 = off; falls back to the device maximum)\n"
+        << "  --anisotropy <n>      Anisotropic scene texture filtering (1 = off)\n"
+        << "  --ao                  Raster ambient occlusion (--ao-radius m, --ao-strength k)\n"
+        << "  --bloom               Energy-conserving HDR bloom (--bloom-intensity k, --bloom-knee k)\n"
+        << "  --hires-textures <dir> High-resolution texture replacements from a folder outside the install\n"
+        << "  --remaster-fallback <list> Act as a device without msaa,anisotropy,ao,bloom (tests)\n"
+        << "  --resize-at <frame>:<w>x<h> Resize the window at that frame (tests)\n"
         << "  --localization-test   Assert TLK language and localized paths\n"
         << "  --vfs-test            Assert five-pass VFS and 2DA merges\n"
         << "  --k2-test             Assert KotOR 2 profile, geometry and 001EBO\n"

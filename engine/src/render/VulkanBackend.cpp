@@ -323,6 +323,12 @@ public:
         }
 
         std::string sceneError;
+        VulkanScene::Quality quality;
+        quality.msaa = options.post.msaa;
+        quality.anisotropy = options.post.anisotropy;
+        quality.msaaFallback = options.post.falls("msaa");
+        quality.anisotropyFallback = !anisotropyEnabled_; // absent on the device, or --remaster-fallback
+        sceneRenderer_.setQuality(quality);
         if (sceneRenderer_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_, format_, sceneError)) {
             sceneReady_ = true;
             std::string resizeError;
@@ -345,6 +351,20 @@ public:
             logWarn(concat("Vulkan scene renderer unavailable; HUD-only: ", sceneError));
         }
 
+        if (options.gpuTimes) {
+            VkPhysicalDeviceProperties properties{};
+            vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+            timestampPeriod_ = properties.limits.timestampPeriod;
+            VkQueryPoolCreateInfo queryInfo{};
+            queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            queryInfo.queryCount = 2u * kMaxFramesInFlight;
+            if (properties.limits.timestampComputeAndGraphics != VK_TRUE
+                || vkCreateQueryPool(device_, &queryInfo, nullptr, &gpuTimes_) != VK_SUCCESS) {
+                gpuTimes_ = VK_NULL_HANDLE;
+                logWarn("--gpu-times: timestamps unavailable");
+            }
+        }
         info_.name = "vulkan";
         info_.apiVersion = concat("instance ", apiVersionString(instanceApiVersion_), " / device ",
                                   apiVersionString(deviceApiVersion_));
@@ -443,6 +463,12 @@ public:
     }
 
     void setCamera(const SceneCamera& camera) override { camera_ = camera; }
+
+    void setTextureCache(std::shared_ptr<kotor::TextureCache> cache) override
+    {
+        sceneRenderer_.setTextureCache(cache);
+        previewRenderer_.setTextureCache(cache);
+    }
 
     void setVideoEffect(const VideoEffectState& effect) override
     {
@@ -758,6 +784,7 @@ public:
             error = concat("vkWaitForFences failed: ", resultName(result));
             return FrameStatus::Fatal;
         }
+        readGpuTime(currentFrame_);
 
         std::uint32_t imageIndex = 0;
         result = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
@@ -837,6 +864,11 @@ public:
     {
         if (device_ != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(device_);
+        }
+        logGpuTimes();
+        if (gpuTimes_ != VK_NULL_HANDLE) {
+            vkDestroyQueryPool(device_, gpuTimes_, nullptr);
+            gpuTimes_ = VK_NULL_HANDLE;
         }
         for (auto& entry : uiImages_) { // leaked UI images
             if (imguiInitialized_) {
@@ -1178,9 +1210,18 @@ private:
 
         const char* deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
+        // Remaster anisotropy (S16-03): the feature is enabled only when asked for and present.
+        VkPhysicalDeviceFeatures supported{};
+        vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
+        VkPhysicalDeviceFeatures enabled{};
+        anisotropyEnabled_ = options_.post.anisotropy > 1 && supported.samplerAnisotropy == VK_TRUE
+            && !options_.post.falls("anisotropy");
+        enabled.samplerAnisotropy = anisotropyEnabled_ ? VK_TRUE : VK_FALSE;
+
         VkDeviceCreateInfo createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         createInfo.pNext = &features13;
+        createInfo.pEnabledFeatures = anisotropyEnabled_ ? &enabled : nullptr;
         createInfo.queueCreateInfoCount = static_cast<std::uint32_t>(queueInfos.size());
         createInfo.pQueueCreateInfos = queueInfos.data();
         createInfo.enabledExtensionCount = 1;
@@ -1487,6 +1528,10 @@ private:
             error = "vkBeginCommandBuffer failed";
             return false;
         }
+        if (gpuTimes_ != VK_NULL_HANDLE) { // --gpu-times: the whole frame's GPU time
+            vkCmdResetQueryPool(commandBuffer, gpuTimes_, currentFrame_ * 2u, 2u);
+            vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u);
+        }
 
         VkImageMemoryBarrier toColor{};
         toColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1544,23 +1589,67 @@ private:
         renderingInfo.pDepthAttachment = (sceneReady_ && depthAttachment.imageView != VK_NULL_HANDLE) ? &depthAttachment : nullptr;
         renderingInfo.pStencilAttachment = renderingInfo.pDepthAttachment; // the shadows' stencil
 
-        vkCmdBeginRendering(commandBuffer, &renderingInfo);
-
         VkViewport viewport{};
         viewport.width = static_cast<float>(extent_.width);
         viewport.height = static_cast<float>(extent_.height);
         viewport.minDepth = 0.0f;
         viewport.maxDepth = 1.0f;
-        vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
-
         VkRect2D scissor{};
         scissor.extent = extent_;
-        vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+        if (sceneReady_ && scene_ != nullptr && renderingInfo.pDepthAttachment != nullptr
+            && sceneRenderer_.msaaReady()) {
+            // Remaster MSAA (S16-03): the world pass draws multisampled and resolves into the swapchain
+            // image and the single-sample depth/stencil (sample zero); everything after it reopens the
+            // single-sample pass below exactly as Classic does.
+            VkRenderingAttachmentInfo msColour = colorAttachment;
+            msColour.imageView = sceneRenderer_.msaaColorView();
+            msColour.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            msColour.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+            msColour.resolveImageView = swapchainViews_[imageIndex];
+            msColour.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            VkRenderingAttachmentInfo msDepth = depthAttachment;
+            msDepth.imageView = sceneRenderer_.msaaDepthView();
+            msDepth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            msDepth.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+            msDepth.resolveImageView = sceneRenderer_.depthView();
+            msDepth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            VkRenderingInfo msInfo = renderingInfo;
+            msInfo.pColorAttachments = &msColour;
+            msInfo.pDepthAttachment = &msDepth;
+            msInfo.pStencilAttachment = &msDepth;
+            vkCmdBeginRendering(commandBuffer, &msInfo);
+            vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+            vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+            sceneRenderer_.draw(commandBuffer, camera_, extent_);
+            vkCmdEndRendering(commandBuffer);
+            VkMemoryBarrier resolved{};
+            resolved.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            resolved.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            resolved.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(commandBuffer,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                                     | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT
+                                     | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 0, 1, &resolved, 0, nullptr, 0, nullptr);
+            colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            vkCmdBeginRendering(commandBuffer, &renderingInfo);
+            vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+            vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+        } else {
+            vkCmdBeginRendering(commandBuffer, &renderingInfo);
+            vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+            vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+            if (sceneReady_ && scene_ != nullptr) {
+                sceneRenderer_.draw(commandBuffer, camera_, extent_);
+            }
+        }
 
         bool postPassActive = false;
-        if (sceneReady_ && scene_ != nullptr) {
-            sceneRenderer_.draw(commandBuffer, camera_, extent_);
-        }
 
         // FrameBufferModifications 00437520 / 00435bd0 order: speed blur (0x10), then distortion (0x20),
         // then the video effect. Each step ends the pass, copies, and reopens it on the same image.
@@ -1677,11 +1766,47 @@ private:
                              VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1,
                              &toPresent);
 
+        if (gpuTimes_ != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u + 1u);
+            gpuTimeWritten_[currentFrame_] = true;
+        }
         if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
             error = "vkEndCommandBuffer failed";
             return false;
         }
         return true;
+    }
+
+    // --gpu-times: this slot's last frame has completed (its fence was waited on).
+    void readGpuTime(std::uint32_t slot)
+    {
+        if (gpuTimes_ == VK_NULL_HANDLE || !gpuTimeWritten_[slot]) {
+            return;
+        }
+        std::uint64_t stamps[2]{};
+        if (vkGetQueryPoolResults(device_, gpuTimes_, slot * 2u, 2u, sizeof(stamps), stamps, sizeof(std::uint64_t),
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS
+            && frameIndex_ > 60u) { // past the scene's first uploads
+            gpuFrameMs_.push_back(static_cast<double>(stamps[1] - stamps[0]) * timestampPeriod_ * 1e-6);
+        }
+        gpuTimeWritten_[slot] = false;
+    }
+
+    void logGpuTimes()
+    {
+        if (gpuFrameMs_.empty()) {
+            return;
+        }
+        std::vector<double> sorted = gpuFrameMs_;
+        std::sort(sorted.begin(), sorted.end());
+        double total = 0.0;
+        for (double ms : sorted) {
+            total += ms;
+        }
+        logInfo(concat("GPU frame: avg ", total / static_cast<double>(sorted.size()), " ms, median ",
+                       sorted[sorted.size() / 2u], " ms, p95 ", sorted[sorted.size() * 95u / 100u], " ms over ",
+                       sorted.size(), " frames"));
+        gpuFrameMs_.clear();
     }
 
     std::uint32_t findMemoryType(std::uint32_t typeBits, VkMemoryPropertyFlags properties) const
@@ -1731,6 +1856,11 @@ private:
     std::uint32_t currentFrame_ = 0;
     std::uint64_t frameIndex_ = 0;
     bool shadowProbeInFlight_ = false;
+    bool anisotropyEnabled_ = false; // remaster: samplerAnisotropy enabled on the device
+    VkQueryPool gpuTimes_ = VK_NULL_HANDLE; // --gpu-times
+    std::array<bool, kMaxFramesInFlight> gpuTimeWritten_{};
+    std::vector<double> gpuFrameMs_;
+    float timestampPeriod_ = 0.0f;
     bool pendingRecreate_ = false;
     bool initialized_ = false;
     bool platformInitialized_ = false;
