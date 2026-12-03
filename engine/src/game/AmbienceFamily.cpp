@@ -1408,7 +1408,7 @@ void sectionTaris(Gate& g, GameSession& game, const MusicRows& rows)
         g.check(gameDayState(game, hour) == 1 && hour == 12, "taris_clock_noon_is_day_state_1");
     }
 
-    // ---- day -> night crossfade ----
+    // ---- day -> night: the day track fades out, then the night track starts ----
     gameTicks(game, 30);
     const int dayVoice = amb.musicVoice();
     g.check(amb.musicLayer() == MusicLayer::Area && lowered(amb.musicResource()) == lowered(dayRes) && voicesOn(audio, Bus::Music) == 1,
@@ -1435,18 +1435,20 @@ void sectionTaris(Gate& g, GameSession& game, const MusicRows& rows)
                       amb.isDay() ? 1 : 0, " music_layer=", static_cast<int>(amb.musicLayer()), " resource=",
                       amb.musicResource()));
     }
-    const int nightVoice = amb.musicVoice();
-    g.check(nightVoice != 0 && nightVoice != dayVoice && voicesOn(audio, Bus::Music) == 2, "taris_night_starts_a_second_music_voice_crossfading");
+    // 0068dd30 / 0068e1f0: the switch only fades the playing track out over 1000 ms; 0068ef80 starts the night
+    // track 10 ms after the day track has stopped, at full volume (005dca30 has no fade-in).
+    g.check(amb.musicVoice() == 0 && mixer.voiceActive(dayVoice) && voicesOn(audio, Bus::Music) == 1,
+            "taris_night_switch_fades_the_day_track_alone_first");
     gameTicks(game, 14, &fade);
     const float oldFade = mixer.voiceFade(dayVoice);
-    const float newFade = mixer.voiceFade(nightVoice);
-    g.note(concat("crossfade at ~0.5 s: old=", fx(oldFade, 3), " new=", fx(newFade, 3)));
-    g.check(oldFade > 0.3f && oldFade < 0.7f && newFade > 0.3f && newFade < 0.7f && std::fabs(oldFade + newFade - 1.0f) < 0.12f,
-            "taris_crossfade_is_linear_and_sums_to_one");
+    g.note(concat("day track fade at ~0.5 s: ", fx(oldFade, 3)));
+    g.check(oldFade > 0.3f && oldFade < 0.7f && amb.musicVoice() == 0, "taris_day_track_fades_linearly_before_the_night_track");
     gameTicks(game, 30, &fade);
-    g.check(!mixer.voiceActive(dayVoice) && voicesOn(audio, Bus::Music) == 1 && lowered(amb.musicResource()) == lowered(nightRes),
+    const int nightVoice = amb.musicVoice();
+    g.check(!mixer.voiceActive(dayVoice) && nightVoice != 0 && voicesOn(audio, Bus::Music) == 1
+                && lowered(amb.musicResource()) == lowered(nightRes),
             "taris_night_track_plays_alone_after_the_fade");
-    g.check(fade.minRms[static_cast<int>(Bus::Music)] > 0.0f, "taris_crossfade_never_drops_the_music_bus_to_silence");
+    g.check(nightVoice != 0 && mixer.voiceFade(nightVoice) == 1.0f, "taris_night_track_starts_at_full_volume");
     g.check(amb.ambientVoice() == ambientVoice, "taris_same_ambient_loop_keeps_its_voice_at_night");
     const float ambientNight = mixer.voiceVolume(ambientVoice);
     g.note(concat("taris ambient night volume=", fx(ambientNight, 5), " (day ", fx(ambientDay, 5), ")"));
@@ -1454,50 +1456,31 @@ void sectionTaris(Gate& g, GameSession& game, const MusicRows& rows)
                 && area.ambientNightVolume != area.ambientDayVolume && ambientNight != ambientDay,
             "taris_ambient_night_volume_differs_from_day");
 
-    // ---- MusicDelay 0: the area track loops with no gap ----
-    // One 0.2 s mix straddling the end of the track: the bus RMS must equal the RMS
-    // computed straight from the decoded samples with the index wrapped, not the RMS of
-    // the same window with silence after the end.
+    // ---- MusicDelay 0: the track plays once and plays again at least 1 ms later (0068ee80 clamps the delay) ----
     {
         const audio::SoundData* data = audio.sound(amb.musicResource());
         const int voice = amb.musicVoice();
         g.check(data != nullptr && voice != 0 && audio.areaAudio().musicDelay == 0, "taris_loop_track_decoded");
-        if (data != nullptr && voice != 0 && data->frameCount() > 400000) {
-            const std::size_t frames = data->frameCount();
-            const std::size_t start = frames - 4800;
-            constexpr std::size_t window = 240000;   // 0.1 s before the end, 4.9 s after the wrap
-            mixer.setVoiceCursor(voice, static_cast<double>(start) / mixer.sampleRate());
-            const float gain = mixer.voiceVolume(voice) * mixer.busVolume(Bus::Music);
-            const std::size_t channels = static_cast<std::size_t>(data->channels);
-            auto at = [&](std::size_t frame, std::size_t channel) {
-                return data->samples[frame * channels + std::min(channel, channels - 1)];
-            };
-            double wrapped = 0.0;
-            double cut = 0.0;
-            for (std::size_t i = 0; i < window; ++i) {
-                const std::size_t frame = (start + i) % frames;
-                const double l = at(frame, 0);
-                const double r = at(frame, 1);
-                wrapped += l * l + r * r;
-                if (start + i < frames) {
-                    cut += l * l + r * r;
+        if (data != nullptr && voice != 0) {
+            mixer.setVoiceCursor(voice, data->durationSeconds() - 0.2);
+            int endTick = -1;
+            int startTick = -1;
+            for (int tick = 0; tick < 200 && startTick < 0; ++tick) {
+                audio.update(kDt);
+                mixBlock(mixer, kBlock, nullptr);
+                if (endTick < 0 && !mixer.voiceActive(voice)) {
+                    endTick = tick;
+                }
+                if (endTick >= 0 && amb.musicVoice() != voice && amb.musicVoice() != 0
+                    && mixer.voiceActive(amb.musicVoice())) {
+                    startTick = tick;
                 }
             }
-            const float expectWrapped = static_cast<float>(gain * std::sqrt(wrapped / (static_cast<double>(window) * 2.0)));
-            const float expectCut = static_cast<float>(gain * std::sqrt(cut / (static_cast<double>(window) * 2.0)));
-            Meter wrap;
-            mixBlock(mixer, static_cast<int>(window), &wrap);
-            const float measured = wrap.rms(Bus::Music);
-            g.note(concat("loop wrap: measured_rms=", fx(measured, 5), " expected_wrapped=", fx(expectWrapped, 5),
-                          " expected_if_cut=", fx(expectCut, 5), " cursor_after=", fx(mixer.voiceCursor(voice), 3)));
-            g.check(amb.musicVoice() == voice && mixer.voiceActive(voice) && mixer.voiceCursor(voice) < 6.0,
-                    "taris_music_delay_0_loops_the_same_voice");
-            g.check(expectWrapped > 2.0f * expectCut, "taris_loop_window_discriminates_wrap_from_cut");
-            g.check(expectWrapped > 0.0f && std::fabs(measured - expectWrapped) < 0.01f * expectWrapped,
-                    "taris_loop_wrap_renders_the_start_of_the_track_with_no_gap");
-            g.refute(std::fabs(measured - expectCut) < 0.01f * expectCut, "loop_wrap_ends_in_silence");
-        } else {
-            g.check(false, "taris_loop_track_long_enough");
+            g.note(concat("music delay 0: end_tick=", endTick, " start_tick=", startTick));
+            g.check(endTick >= 0 && startTick >= endTick && startTick - endTick <= 2
+                        && lowered(amb.musicResource()) == lowered(nightRes),
+                    "taris_music_delay_0_plays_the_track_again_after_1_ms");
+            g.refute(endTick < 0, "music_track_loops_forever");
         }
     }
 
@@ -1509,32 +1492,33 @@ void sectionTaris(Gate& g, GameSession& game, const MusicRows& rows)
     const int areaVoice = amb.musicVoice();
     act(game, 430, {});
     gameTicks(game, 1);
-    const int battleVoice = amb.musicVoice();
     const int stinger = amb.stingerVoice();
     const std::string stingerRes = amb.stingerResource();
-    g.note(concat("battle music resource=", amb.musicResource(), " row ", area.musicBattleId, " stinger=", stingerRes,
-                  " music voices=", voicesOn(audio, Bus::Music)));
-    g.check(amb.battle() && amb.musicLayer() == MusicLayer::Battle && lowered(amb.musicResource()) == lowered(battleRes)
-                && battleVoice != areaVoice,
-            "battle_430_switches_to_the_battle_row_track");
+    g.note(concat("battle row ", area.musicBattleId, " stinger=", stingerRes, " music voices=", voicesOn(audio, Bus::Music)));
+    // 0068dd30: the battle request fades the area track out first; the battle track starts once it has stopped.
+    g.check(amb.battle() && amb.musicVoice() == 0 && mixer.voiceActive(areaVoice), "battle_430_fades_the_area_track_first");
     const std::set<std::string> offered = {lowered(rows.cell(area.musicBattleId, "stinger1")),
                                            lowered(rows.cell(area.musicBattleId, "stinger2")),
                                            lowered(rows.cell(area.musicBattleId, "stinger3"))};
     g.check(stinger != 0 && mixer.voiceActive(stinger) && offered.count(lowered(stingerRes)) == 1
-                && lowered(stingerRes) != lowered(amb.musicResource()),
+                && lowered(stingerRes) != lowered(battleRes),
             "battle_stinger_is_one_of_the_rows_stinger_columns_and_plays");
-    g.check(voicesOn(audio, Bus::Music) >= 3, "battle_music_stinger_and_fading_area_track_overlap");
+    g.check(voicesOn(audio, Bus::Music) >= 2, "battle_stinger_and_fading_area_track_overlap");
     gameTicks(game, 40);
-    g.check(!mixer.voiceActive(areaVoice) && mixer.voiceActive(battleVoice), "battle_area_track_faded_out_battle_track_live");
+    const int battleVoice = amb.musicVoice();
+    g.check(!mixer.voiceActive(areaVoice) && battleVoice != 0 && mixer.voiceActive(battleVoice)
+                && amb.musicLayer() == MusicLayer::Battle && lowered(amb.musicResource()) == lowered(battleRes),
+            "battle_430_switches_to_the_battle_row_track_after_the_fade");
     act(game, 430, {});
     gameTicks(game, 5);
     g.check(amb.stingerVoice() == stinger && amb.musicVoice() == battleVoice, "battle_430_again_does_not_restart_or_re_sting");
     act(game, 431, {});
     gameTicks(game, 1);
-    g.check(!amb.battle() && amb.musicLayer() == MusicLayer::Area && lowered(amb.musicResource()) == lowered(dayRes),
-            "battle_431_returns_to_the_area_track");
+    g.check(!amb.battle() && amb.musicVoice() == 0 && mixer.voiceActive(battleVoice), "battle_431_fades_the_battle_track_first");
     gameTicks(game, 45);
-    g.check(!mixer.voiceActive(battleVoice), "battle_431_battle_track_ends_after_the_fade");
+    g.check(!mixer.voiceActive(battleVoice) && amb.musicLayer() == MusicLayer::Area
+                && lowered(amb.musicResource()) == lowered(dayRes),
+            "battle_431_returns_to_the_area_track_after_the_fade");
 
     // ---- battle by a scripted combat state of the party ----
     // GameSession::update does not tick combat while a conversation is up, so an open
@@ -1574,8 +1558,9 @@ void sectionTaris(Gate& g, GameSession& game, const MusicRows& rows)
         g.note(concat("combat flag after 2 ticks=", api.actor(api.pc()).combat.inCombat ? 1 : 0, " timer=",
                       fx(api.actor(api.pc()).combat.combatTimer, 2), " battle=", amb.battle() ? 1 : 0));
     }
-    g.check(amb.battle() && amb.musicLayer() == MusicLayer::Battle && amb.stingerVoice() != stingerBefore,
-            "battle_party_combat_starts_battle_music_and_a_fresh_stinger");
+    g.check(amb.battle() && amb.stingerVoice() != stingerBefore, "battle_party_combat_starts_battle_and_a_fresh_stinger");
+    gameTicks(game, 40);
+    g.check(amb.musicLayer() == MusicLayer::Battle, "battle_party_combat_battle_track_after_the_fade");
     int fall = -1;
     for (int tick = 0; tick < 600 && fall < 0; ++tick) {
         gameTicks(game, 1);
