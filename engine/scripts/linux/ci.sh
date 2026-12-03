@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs inside the kotor-ci-linux container (see Dockerfile). Mounts: /repo (bare repo, ro), /work (rw),
 # /ccache (rw), /game (retail install, ro), /saves (retail saves, ro), /artifacts (research oracles, ro).
-# usage: ci.sh <branch> <preset> <jobs> build|test|all|exec [ctest -R regex | shell command for exec]
+# usage: ci.sh <branch> <preset> <jobs> build|test|all|exec|walk [ctest -R regex | base64 shell command (exec) | base64 key=value lines (walk)]
 set -u
 BRANCH=$1; PRESET=$2; JOBS=$3; MODE=$4; REGEX=${5:-.}
 export CCACHE_DIR=/ccache CCACHE_MAXSIZE=20G CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime
@@ -19,7 +19,7 @@ mkdir -p /work/artifacts_rw && ln -sfn /artifacts/lanes /work/artifacts_rw/lanes
 ln -sfn /saves /work/tree/saves
 cd /work/tree/engine
 BUILD=build/$PRESET
-if [ "$MODE" = build ] || [ "$MODE" = all ]; then
+if [ "$MODE" = build ] || [ "$MODE" = all ] || [ "$MODE" = walk ]; then
     t0=$(date +%s)
     cmake --preset "$PRESET" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > /work/configure.log 2>&1 || { tail -30 /work/configure.log; exit 92; }
     cmake --build --preset "$PRESET" -- -k 0 -j "$JOBS" > /work/build.log 2>&1
@@ -53,4 +53,28 @@ if [ "$MODE" = exec ]; then
     # run an arbitrary command from the engine directory (traces, timings); REGEX carries the command line
     cd /work/tree/engine && echo "$REGEX" | base64 -d | bash
     exit $?
+fi
+if [ "$MODE" = walk ]; then
+    # One walk script, no ctest entry. REGEX is base64 of lines: NAME= WALKREL= (path inside the tree, or a name under
+    # tests/walk) WALKB64= (the script itself, for a file that is not committed) SAVE= (folder under /saves, empty = --new-game).
+    spec=$(echo "$REGEX" | base64 -d)
+    get() { sed -n "s/^$1=//p" <<<"$spec" | head -1; }
+    NAME=$(get NAME); WALKREL=$(get WALKREL); WALKB64=$(get WALKB64); SAVE=$(get SAVE)
+    O=/work/walks/$NAME; rm -rf "$O"; mkdir -p "$O"
+    if [ -n "$WALKB64" ]; then
+        WALKFILE=$O/input.walk; echo "$WALKB64" | base64 -d > "$WALKFILE"
+    else
+        WALKFILE=/work/tree/engine/$WALKREL
+        [ -f "$WALKFILE" ] || WALKFILE=/work/tree/engine/tests/walk/${WALKREL%.walk}.walk
+    fi
+    [ -f "$WALKFILE" ] || { echo "walk script not found: $WALKREL"; exit 94; }
+    if [ -n "$SAVE" ]; then START=(--module end_m01aa --state-trace-load "/saves/$SAVE"); else START=(--new-game); fi
+    t0=$(date +%s)
+    timeout 3000 "$BUILD/kotor_engine" "${START[@]}" --input-script "$WALKFILE" --null --headless --fixed-dt 0.0166667 \
+        --no-audio --no-movies --saves-dir "$O/saves" --settings-file "$O/settings.ini" --state-trace "$O/trace.tsv" \
+        > "$O/log.txt" 2>&1
+    rc=$?
+    echo "walk $NAME exit=$rc seconds=$(( $(date +%s) - t0 )) log=$O/log.txt"
+    grep -a "WALK step\|WALK RESULT" "$O/log.txt" | tail -15
+    exit $rc
 fi
