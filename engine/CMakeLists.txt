@@ -227,6 +227,7 @@ add_executable(kotor_engine
     src/render/VulkanFrame.cpp
     src/render/VulkanFrameGen.cpp
     src/render/VulkanFsr.cpp
+    src/render/VulkanMemoryBudget.cpp
     src/render/VulkanPost.cpp
     src/render/VulkanRemaster.cpp
     src/render/VulkanPathTracer.cpp

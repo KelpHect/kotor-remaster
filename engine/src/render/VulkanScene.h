@@ -364,6 +364,10 @@ private:
     bool msaaActive_ = false; // inside draw() while the multisampled pass is open
     VkSampler anisoSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     std::shared_ptr<kotor::TextureCache> textureCache_;
+    // High-resolution replacements on the GPU for this scene (mips included), at most kHiresVramCap.
+    static constexpr VkDeviceSize kHiresVramCap = VkDeviceSize{2048} * 1024u * 1024u;
+    VkDeviceSize hiresBytes_ = 0;
+    bool hiresCapLogged_ = false;
     // Remaster frame state (enableRemaster / setRemasterPass).
     struct RemasterPipelines {
         VkPipeline opaque = VK_NULL_HANDLE;

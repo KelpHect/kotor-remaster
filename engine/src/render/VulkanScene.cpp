@@ -1,5 +1,6 @@
 #include "render/VulkanScene.h"
 #include "render/VulkanShadowShaders.h"
+#include "render/VulkanMemoryBudget.h"
 
 #include "core/Log.h"
 #include "render/GpuFatal.h"
@@ -1083,6 +1084,8 @@ void VulkanScene::destroyTextures()
         }
     }
     textures_.clear();
+    hiresBytes_ = 0;
+    hiresCapLogged_ = false;
     if (descriptorPool_ != VK_NULL_HANDLE) {
         vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
         descriptorPool_ = VK_NULL_HANDLE;
@@ -1309,7 +1312,24 @@ bool VulkanScene::addTexture(const kotor::Texture& source, GpuTexture& texture, 
 {
     // Remaster S16-01: the user's high-resolution copy of a shipped texture, same material contract.
     kotor::Texture replaced;
-    const bool hires = textureCache_ != nullptr && textureCache_->replacement(source, replaced);
+    bool hires = textureCache_ != nullptr && textureCache_->replacement(source, replaced);
+    if (hires) {
+        // VRAM cap: the scene's replacements together stay under kHiresVramCap and inside the device's VRAM
+        // budget (a folder of 8K textures would otherwise take many GB). Past it the shipped texture is kept.
+        const VkDeviceSize bytes = static_cast<VkDeviceSize>(replaced.image.width) * replaced.image.height * 4u * 4u / 3u;
+        if (hiresBytes_ + bytes > kHiresVramCap
+            || !vramAllows(physicalDevice_, bytes, "a high-resolution texture", 0.7)) {
+            if (!hiresCapLogged_) {
+                hiresCapLogged_ = true;
+                logWarn(concat("hires textures: VRAM cap reached (", hiresBytes_ / (1024u * 1024u), " MiB of ",
+                               kHiresVramCap / (1024u * 1024u), " MiB, or the VRAM budget): ", source.name,
+                               " and the scene's later replacements keep the shipped textures"));
+            }
+            hires = false;
+        } else {
+            hiresBytes_ += bytes;
+        }
+    }
     if (!createTexture(hires ? replaced : source, texture, error)) {
         return false;
     }

@@ -8,6 +8,7 @@
 #include "render/VulkanFsr.h"
 #include "render/VulkanRemaster.h"
 #include "render/DisplayHdr.h"
+#include "render/VulkanMemoryBudget.h"
 #include "render/VulkanPost.h"
 #include "render/VulkanPostFx.h"
 #include "render/VulkanUiShaders.h"
@@ -1573,6 +1574,11 @@ private:
             f.extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
             hdrMetadata_ = true;
         }
+        // VRAM budget queries (render/VulkanMemoryBudget.h): query-only, no effect on rendering.
+        if (hasExtension(available, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
+            f.extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+            memoryBudget_ = true;
+        }
         chainRobustness(robust, available, tail, f.extensions);
         vkGetPhysicalDeviceFeatures2(physicalDevice_, &f.features2);
         // robustBufferAccess and robustImageAccess stay as supported (robustBufferAccess2 requires the first).
@@ -1734,6 +1740,10 @@ private:
                 robust.robustness2.robustBufferAccess2 == VK_TRUE && enabled.robustBufferAccess == VK_TRUE ? VK_TRUE
                                                                                                           : VK_FALSE;
             features13.pNext = chain;
+            if (hasExtension(availableExtensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
+                deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME); // query-only (VRAM budget)
+                memoryBudget_ = true;
+            }
             createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
             createInfo.ppEnabledExtensionNames = deviceExtensions.data();
             logRobustness(robust, enabled.robustBufferAccess, features13.robustImageAccess);
@@ -1746,6 +1756,13 @@ private:
         }
 
         volkLoadDevice(device_);
+        setVramBudgetExtension(memoryBudget_);
+        {
+            const VramBudget vram = queryVramBudget(physicalDevice_);
+            logInfo(concat("Vulkan VRAM: budget ", vram.budget / (1024u * 1024u), " MiB, in use ",
+                           vram.usage / (1024u * 1024u), " MiB",
+                           vram.fromDriver ? " (VK_EXT_memory_budget)" : " (heap size; VK_EXT_memory_budget absent)"));
+        }
         vkGetDeviceQueue(device_, graphicsFamily_, 0, &graphicsQueue_);
         vkGetDeviceQueue(device_, presentFamily_, 0, &presentQueue_);
         gpuIdleQueues() = {graphicsQueue_, presentQueue_}; // bounded idle waits (render/GpuFatal.h gpuIdle)
@@ -3233,6 +3250,7 @@ private:
     VulkanPost remasterPost_; // the Classic post passes on the HDR scene target
     VulkanPostFx postFx_;     // rm-post AO / bloom / tonemap on the HDR scene target (S16-04)
     bool remasterDevice_ = false; // the device was created with the remaster features
+    bool memoryBudget_ = false;   // VK_EXT_memory_budget enabled (VRAM budget queries)
     // HDR display output (docs/remaster/frame.md).
     bool hdrInstance_ = false;  // VK_EXT_swapchain_colorspace enabled
     bool hdrMetadata_ = false;  // VK_EXT_hdr_metadata enabled
