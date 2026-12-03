@@ -652,6 +652,13 @@ struct AcEffectBonus {
 };
 AcEffectBonus acEffectBonus(ScriptApi api, std::uint32_t object, std::int32_t attackerRace,
                             std::int32_t attackerAlignment);
+// Retail 004dde40 / 004dde80 (EffectTemporaryForcePoints, type 91) add to and take from a second Force point
+// pool (stats +0x126) that counts in the current total and is spent first (005a55c0).
+std::int32_t temporaryForce(ScriptApi api, std::uint32_t object);
+std::int32_t spendTemporaryForce(ScriptApi api, std::uint32_t object, std::int32_t amount);
+// A saving throw as CombatOps rolls it (ScriptCombat.cpp): nonzero on a pass or an immunity return.
+std::int32_t rollSavingThrow(ScriptApi api, std::uint32_t object, std::int32_t which, std::int32_t dc,
+                             std::int32_t saveType);
 // ApplyEffectToObject's core (ScriptEffects.cpp): durationType 1 temporary, 2 permanent.
 void applyEffectRecord(ScriptApi api, std::int32_t durationType, std::int64_t id,
                        std::uint32_t target, float duration, std::uint32_t creator,

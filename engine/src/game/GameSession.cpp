@@ -6674,7 +6674,7 @@ bool GameSession::useForcePower(std::int32_t powerId, std::uint32_t target)
         if (!character_.powers.contains(powerId)) {
             return false;
         }
-        points = character_.fp;
+        points = character_.fp + temporaryForce(api, caster);
         goodEvil = character_.alignment;
     } else {
         const std::size_t index = api.entityFor(caster);
@@ -6686,7 +6686,7 @@ bool GameSession::useForcePower(std::int32_t powerId, std::uint32_t target)
             return false;
         }
         const std::int32_t held = api.actor(caster).combat.forcePoints;
-        points = held >= 0 ? held : stats.forcePoints;
+        points = (held >= 0 ? held : stats.forcePoints) + temporaryForce(api, caster);
         goodEvil = stats.goodEvil;
     }
     const std::int32_t cost = rules_.adjustedForceCost(powerId, goodEvil, true);

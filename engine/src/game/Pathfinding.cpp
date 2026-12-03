@@ -1927,7 +1927,8 @@ float GameSession::creatureMoveRate(std::uint32_t object, bool run)
     // Retail 004f1b20 multiplies the table rate by the creature's movement-rate field (+0xa08), which the
     // speed effects scale (004da910 / 004da990) inside [0.125, 1.5] (004ec3b0). Table rows are pc-independent.
     rate *= movementSpeedFactor(ScriptApi{*this}, object);
-    return rate;
+    return rate > 0.0f ? rate : 0.001f; // an entangled creature (factor 0) is held; keep the rate nonzero for callers
+
 }
 
 // Retail CSWPlayerControlCamRelative::Control (vtable 00679940, helper 00679870): the controlled creature's drive
