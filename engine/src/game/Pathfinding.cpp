@@ -2636,7 +2636,8 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
                 logInfo(concat("PATHTRACE step hit ",
                                hitEntity < scene_.entities.size() ? scene_.entities[hitEntity].tag : std::string("?"),
                                " from (", from.x, ",", from.y, ",", from.z, ") to (", desired.x, ",", desired.y, ",",
-                               desired.z, ") anyHeight=", planClear ? "clear" : "hit", " leg=", static_cast<int>(leg)));
+                               desired.z, ") anyHeight=", planClear ? "clear" : "hit", " leg=", static_cast<int>(leg),
+                               " radius=", radius));
             }
             ++route.bumps;
             return abortWalk(route.bumps >= kMaxBumps ? "Maximum number of bumps happened"

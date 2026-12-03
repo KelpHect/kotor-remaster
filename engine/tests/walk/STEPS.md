@@ -47,6 +47,16 @@ Steps run in order; each holds the script until it reports done. A failed step e
 
 Add `noskip` to let spoken lines finish instead of clicking through them.
 
+## Boxes and screens the walk closes
+
+Every frame, the walk does what the player does on a box or screen that holds the world, whatever the step:
+
+| box or screen | the walk's action |
+|---|---|
+| tutorial window | OK (`WALK note step=<n> tutorial <id> dismissed`) |
+| status summary | OK |
+| upgrade screen (ShowUpgradeScreen, e.g. Zhar's lightsaber on danm13) | Back: closes it and leaves the item as it is (`WALK note step=<n> upgrade screen closed (Back)`) |
+
 ## Output (stable, one line each)
 
     WALK step <n> OK   <line> | t=<s>s module=<m> pos=<x>,<y>,<z> [detail]

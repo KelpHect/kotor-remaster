@@ -1035,6 +1035,17 @@ RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid)
         constexpr float kSafeReach = 2.0f;
         Vec3 safe;
         if (!test.stands(way.back()) && safeSpot(test, way.back(), kSafeReach, true, safe)) {
+            if (stageTraceOn()) {
+                const Vec3 p = way.back();
+                const Vec3 a{p.x - 0.01f, p.y - 0.01f, p.z};
+                const Vec3 b{p.x + 0.01f, p.y + 0.01f, p.z};
+                std::size_t entity = static_cast<std::size_t>(-1);
+                test.objects(a, b, -1.0e6f, 1.0e6f, &entity);
+                std::fprintf(stdout, "[INFO] PATHSTAGE goal (%.3f,%.3f,%.3f) stands=0 hit=%d entity=%d radius=%.3f -> (%.3f,%.3f)\n",
+                             p.x, p.y, p.z, static_cast<int>(test.line(a, b)), static_cast<int>(entity), test.radius,
+                             safe.x, safe.y);
+                std::fflush(stdout);
+            }
             way.back() = safe;
         }
         if (!test.stands(way.front()) && safeSpot(test, way.front(), kSafeReach, true, safe)) {

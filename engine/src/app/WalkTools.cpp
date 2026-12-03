@@ -190,6 +190,12 @@ void WalkDriver::tick(GameSession& game)
     if (game.statusSummaryOpen()) {
         game.dismissStatusSummary();
     }
+    // ShowUpgradeScreen (Zhar's lightsaber on danm13) holds the world until the player leaves it by its Back button,
+    // which closes the screen (GameScreens::closeScreen -> closeUpgradeScreen) and changes nothing on the item.
+    if (game.upgradeScreenOpen()) {
+        logInfo(concat("WALK note step=", stepNo_, " upgrade screen closed (Back)"));
+        game.closeUpgradeScreen();
+    }
     scanScripts(game);
     if (godmode_) {
         godmode(game);
