@@ -1221,9 +1221,10 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
 // SpawnCreatureFromSpawnList 00591ca0, once per encounter AI update while the spawn list is not empty: its first
 // creature appears at the spawn point farthest from the entrant (LastEntered +0x2e0, where it stands now) at the
 // nearest safe spot within 20 m of it (ComputeSafeLocation 004be860: the point itself, then square rings from
-// 1 m growing by a body width). Not ported: the ComputeNonVisibleLocation fallback when the spawn point has no safe
-// spot (004bee30, 40 m around the encounter) is a ring search without its line-of-sight test, and a creature with no
-// place is dropped where retail leaves it on the list to try again next update.
+// 1 m growing by a body width). With no safe spot there, or no spawn points, ComputeNonVisibleLocation 004bee30
+// looks within 40 m (0x42200000) of the encounter object's own position (+0x90); here a ring search without its
+// line-of-sight test. A creature with no place stays first on the list and is tried again on the next update: the
+// list's head is removed (006857a0) only after a creature is placed.
 bool GameSession::spawnNextEncounterCreature(std::size_t encounterIndex)
 {
     if (encounterIndex >= scene_.encounters.size() || encounterIndex >= encounterStates_.size()) {
@@ -1236,12 +1237,13 @@ bool GameSession::spawnNextEncounterCreature(std::size_t encounterIndex)
         return false;
     }
     const std::string resref = state.pending.front();
-    state.pending.erase(state.pending.begin());
     const kotor::Vec3 entrant = state.entrant < scene_.entities.size() ? scene_.entities[state.entrant].position
                                                                         : controlledPosition();
 
     // The spawn point farthest from the entrant (00591ca0).
-    const kotor::Vec3 centre = volume.vertices.empty() ? entrant : volume.vertices.front();
+    const kotor::Vec3 centre = volume.entity < scene_.entities.size() ? scene_.entities[volume.entity].position
+                             : volume.vertices.empty()                ? entrant
+                                                                      : volume.vertices.front();
     kotor::Vec3 origin = centre;
     float bearing = 0.0f;
     if (!volume.spawnPoints.empty()) {
@@ -1318,9 +1320,9 @@ bool GameSession::spawnNextEncounterCreature(std::size_t encounterIndex)
     {
         kotor::Vec3 position = origin;
         if (!safeLocation(origin, position)) {
-            // 004bee30: a safe spot within 30 m of the encounter.
+            // 004bee30: a safe spot within 40 m of the encounter.
             bool found = false;
-            for (float r = 1.0f; r < 30.0f && !found; r += kBody) {
+            for (float r = 1.0f; r < 40.0f && !found; r += kBody) {
                 for (float angle = 0.0f; angle < 6.2831853f && !found; angle += kBody / r) {
                     kotor::Vec3 candidate{centre.x + r * std::cos(angle), centre.y + r * std::sin(angle), centre.z};
                     if (safeAt(candidate)) {
@@ -1337,6 +1339,10 @@ bool GameSession::spawnNextEncounterCreature(std::size_t encounterIndex)
         const std::size_t entityIndex = api.entityFor(object);
         if (entityIndex == kNone) {
             return false;
+        }
+        // 006857a0(0): placed, so off the list (the spawn's scripts may have reset the encounter meanwhile).
+        if (!state.pending.empty() && state.pending.front() == resref) {
+            state.pending.erase(state.pending.begin());
         }
         if (encounter.faction > 0) {
             scene_.entities[entityIndex].faction = static_cast<std::uint32_t>(encounter.faction);
