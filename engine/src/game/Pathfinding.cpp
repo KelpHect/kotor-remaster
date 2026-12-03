@@ -1,4 +1,5 @@
 // Walkmesh navigation. See Pathfinding.h for how this relates to retail.
+#include "core/Env.h"
 #include "game/Pathfinding.h"
 
 #include "core/Log.h"
@@ -1240,10 +1241,7 @@ constexpr float kRangeSquareEpsilon = 1.0e-8f;
 bool pathTraceOn()
 {
     static const bool on = [] {
-        char* value = nullptr;
-        std::size_t size = 0;
-        const bool set = _dupenv_s(&value, &size, "KOTOR_PATHTRACE") == 0 && value != nullptr;
-        std::free(value);
+        const bool set = ke::envValue("KOTOR_PATHTRACE").has_value();
         return set;
     }();
     return on;
