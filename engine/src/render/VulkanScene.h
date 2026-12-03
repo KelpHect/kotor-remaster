@@ -166,7 +166,8 @@ private:
         bool fx = false; // an effect model: the distortion pass never takes it
         std::uint64_t uid = 0;
         std::size_t indexCount = 0;
-        std::uint64_t revision = 0; // bumped when refreshEntityMeshes rewrites the vertices (BLAS refits)
+        std::uint64_t revision = 0; // bumped when refreshEntityMeshes moves the vertices (BLAS refits)
+        std::uint64_t positionHash = 0; // the positions revision was last bumped for (ray tracing only)
         // Remaster motion history (only kept while the remaster pass runs). A mesh whose vertices the
         // CPU re-poses (skinned, animated nodes, danglymesh) keeps the positions it was last drawn with;
         // the others read their own position as the previous one.
@@ -339,10 +340,12 @@ private:
     VkPipelineLayout activeLayout() const { return motion_ != nullptr ? remasterLayout_ : pipelineLayout_; }
 
     // Remaster ray tracing (setRayTracing / enableRayTracing / prepareRayTracing).
-    // recordMeshes in parts: All is the normal single pass. With AO or GI the pass splits around the
-    // composite (Opaque, then Blended), and the solid batches are recorded once more into the
-    // G-buffer (GBuffer).
-    enum class Phase { All, Opaque, Blended, GBuffer };
+    // recordMeshes in parts: All is the normal single pass. With the screen passes (AO, GI, emissive)
+    // the pass splits around the composite: Opaque, Blended (the sorted blended surfaces that are not
+    // additive), the composite, then BlendedAdditive (the additive ones and the particles). The sorted
+    // order puts every additive surface last, so the split draws in the single pass's order. GBuffer
+    // records every surface that writes depth and is not additive (what the composite lands on).
+    enum class Phase { All, Opaque, Blended, BlendedAdditive, GBuffer };
     struct PendingBlend {
         GpuMesh* mesh;
         const kotor::TextureBatch* batch;

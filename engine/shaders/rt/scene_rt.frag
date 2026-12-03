@@ -59,6 +59,12 @@ layout(set = 0, binding = 0) uniform sampler2D sceneTexture;
 layout(set = 1, binding = 0) uniform sampler2D lightmapTexture;
 layout(set = 2, binding = 0) uniform sampler2D envTexture;
 layout(set = 3, binding = 0) uniform sampler2D bumpTexture;
+layout(set = 4, binding = 0) uniform Frame {
+    mat4 viewProjection;
+    mat4 unjitteredViewProjection;
+    mat4 previousViewProjection;
+    vec4 frameParams; // w: the texture mip bias for the temporal upscaler (log2(render / output) - 1; 0 without)
+} frame;
 
 const float kRingBytes[32] = float[32](135.0, 135.0, 134.0, 133.0, 132.0, 131.0, 130.0, 128.0, 127.0, 126.0,
     124.0, 123.0, 122.0, 121.0, 120.0, 119.0, 119.0, 119.0, 120.0, 121.0, 122.0, 123.0, 124.0, 126.0, 127.0,
@@ -108,13 +114,11 @@ bool shadowsOn() { return (rtFrame.frame.x & (kFeatureShadows | kFeatureShadowMa
 vec3 gGeoNormal = vec3(0.0, 0.0, 1.0);
 float gRayOffset = 0.02;
 
-float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly)
-{
 #ifdef RM_RAY_QUERY
-    if ((rtFrame.frame.x & kFeatureShadows) == 0u) {
-        return 1.0;
-    }
-    vec3 toLight = lightPos - vWorld;
+// One shadow ray from this pixel to `target`.
+float rayToLight(vec3 target, uint mask)
+{
+    vec3 toLight = target - vWorld;
     float reach = length(toLight);
     // Area lights often sit inside their fixture (lamp housings, wall sconces): the last stretch of
     // the ray is not traced, or every surface would be shadowed by the lamp's own mesh.
@@ -127,7 +131,31 @@ float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly)
     // smoothed normal (the terminator) must not shadow itself with its own triangle.
     vec3 side = dot(gGeoNormal, dir) >= 0.0 ? gGeoNormal : -gGeoNormal;
     vec3 start = vWorld + side * gRayOffset;
-    return traceVisibility(start, dir, reach - margin, dynamicOnly ? kMaskDynamic : kMaskAll);
+    return traceVisibility(start, dir, reach - margin, mask);
+}
+#endif
+
+// `lightIndex`: the light's entry in lights[] (soft shadows sample its source), or -1.
+float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int lightIndex)
+{
+#ifdef RM_RAY_QUERY
+    if ((rtFrame.frame.x & kFeatureShadows) == 0u) {
+        return 1.0;
+    }
+    uint mask = dynamicOnly ? kMaskDynamic : kMaskAll;
+    if ((rtFrame.frame.x & kFeatureSoftShadows) == 0u || lightIndex < 0) {
+        return rayToLight(lightPos, mask);
+    }
+    // Soft shadows: points on the light's source (its fixture's glowing triangles, or its sphere),
+    // a new set every frame; the temporal upscaler or the eye averages them.
+    RtLight l = lights[lightIndex];
+    uint rays = max(rtFrame.counts.z, 1u);
+    uint seed = rtSeed(uvec2(gl_FragCoord.xy), uint(lightIndex));
+    float lit = 0.0;
+    for (uint i = 0u; i < rays; ++i) {
+        lit += rayToLight(lightSamplePoint(l, vWorld, vec2(rtRandom(seed), rtRandom(seed))), mask);
+    }
+    return lit / float(rays);
 #else
     if ((rtFrame.frame.x & kFeatureShadowMap) == 0u || rtFrame.shadowLight.w <= 0.0
         || distance(lightPos, rtFrame.shadowLight.xyz) > 0.01) {
@@ -154,6 +182,19 @@ float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly)
 #endif
 }
 
+// The frame light (rtFrame.lightPos) at this position that casts, as its lights[] index; -1 when
+// there is none. lightColour.w holds 1 + the index for casters, 0 otherwise.
+int castingLight(vec3 position)
+{
+    int count = int(rtFrame.ambient.w);
+    for (int j = 0; j < count; ++j) {
+        if (rtFrame.lightColour[j].w > 0.5 && distance(rtFrame.lightPos[j].xyz, position) < 0.01) {
+            return int(rtFrame.lightColour[j].w + 0.5) - 1;
+        }
+    }
+    return -1;
+}
+
 vec3 lightShare(int i, vec3 normal, out vec3 toLight)
 {
     toLight = pc.lightPositions[i].xyz;
@@ -172,16 +213,7 @@ vec3 lightShare(int i, vec3 normal, out vec3 toLight)
 // them would darken every creature in the area.
 bool objectLightCasts(int i)
 {
-    if (pc.lightPositions[i].w < 0.0) {
-        return false;
-    }
-    int count = int(rtFrame.ambient.w);
-    for (int j = 0; j < count; ++j) {
-        if (rtFrame.lightColour[j].w > 0.5 && distance(rtFrame.lightPos[j].xyz, pc.lightPositions[i].xyz) < 0.01) {
-            return true;
-        }
-    }
-    return false;
+    return pc.lightPositions[i].w >= 0.0 && castingLight(pc.lightPositions[i].xyz) >= 0;
 }
 
 vec3 blockedObjectLight(vec3 normal, vec3 origin)
@@ -200,7 +232,7 @@ vec3 blockedObjectLight(vec3 normal, vec3 origin)
             continue;
         }
         vec3 lightPos = pc.lightPositions[i].w >= 0.0 ? pc.lightPositions[i].xyz : origin + pc.lightPositions[i].xyz * 1000.0;
-        blocked += share * (1.0 - lightVisibility(lightPos, origin, false));
+        blocked += share * (1.0 - lightVisibility(lightPos, origin, false, castingLight(pc.lightPositions[i].xyz)));
     }
     return blocked;
 }
@@ -223,13 +255,13 @@ vec3 blockedAreaLight(vec3 normal, vec3 origin)
         if (max(share.r, max(share.g, share.b)) < 0.01) {
             continue;
         }
-        blocked += share * (1.0 - lightVisibility(rtFrame.lightPos[i].xyz, origin, true));
+        blocked += share * (1.0 - lightVisibility(rtFrame.lightPos[i].xyz, origin, true, int(rtFrame.lightColour[i].w + 0.5) - 1));
     }
     return blocked * rtFrame.tuning.x;
 }
 
 void main() {
-    vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
+    vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
     }
@@ -298,7 +330,7 @@ void main() {
                 if (shadowsOn() && pc.lightColours[i] != 0u && max(share.r, max(share.g, share.b)) >= 0.004
                     && objectLightCasts(i)) {
                     vec3 lightPos = pc.lightPositions[i].w >= 0.0 ? pc.lightPositions[i].xyz : origin + pc.lightPositions[i].xyz * 1000.0;
-                    visible = lightVisibility(lightPos, origin, false);
+                    visible = lightVisibility(lightPos, origin, false, castingLight(pc.lightPositions[i].xyz));
                 }
                 light += share * visible;
                 if (bumpSpecular > 0.0) {

@@ -1081,7 +1081,21 @@ void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
         if (vkMapMemory(device_, mesh.vertexMemory, 0, mesh.vertexBytes, 0, &mapped) == VK_SUCCESS) {
             std::memcpy(mapped, entityMesh.vertices.data(), mesh.vertexBytes);
             vkUnmapMemory(device_, mesh.vertexMemory);
-            ++mesh.revision;
+            if (rt_ != nullptr) {
+                // Every mesh is rewritten whenever anything animates: refit only those that moved.
+                std::uint64_t hash = 1469598103934665603ull;
+                for (const kotor::SceneVertex& vertex : entityMesh.vertices) {
+                    std::uint32_t bits[3];
+                    std::memcpy(bits, &vertex.position, sizeof(bits));
+                    for (const std::uint32_t word : bits) {
+                        hash = (hash ^ word) * 1099511628211ull;
+                    }
+                }
+                if (hash != mesh.positionHash) {
+                    mesh.positionHash = hash;
+                    ++mesh.revision;
+                }
+            }
         }
         if (remasterReady()) {
             // Remaster motion: the CPU re-posed this mesh (skin, animated nodes, danglymesh); keep the
@@ -1410,7 +1424,9 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (batch.texture + 1u >= textures_.size() || batch.indexCount == 0) {
         return;
     }
-    if (phase_ == Phase::GBuffer && batch.blend != kotor::BlendMode::Opaque) {
+    // The G-buffer holds the surfaces the composite lands on: everything that writes depth except the
+    // additive glows (retail blends most default-state surfaces, walls and characters included).
+    if (phase_ == Phase::GBuffer && (batch.blend == kotor::BlendMode::Additive || !batch.writeDepth)) {
         return;
     }
     const kotor::SampledLight used = kotor::materialLight(batch, batch.bakedLight ? batch.baked : light);
@@ -1530,10 +1546,11 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
     std::size_t drawnMeshes = 0;
     const std::vector<std::uint8_t>* rooms = scene_ != nullptr && view == nullptr && !scene_->visibleRooms.empty()
         ? &scene_->visibleRooms : nullptr;
-    if (phase_ != Phase::Blended) {
+    const bool blendedOnly = phase_ == Phase::Blended || phase_ == Phase::BlendedAdditive;
+    if (!blendedOnly) {
         blended.clear();
     }
-    const std::span<GpuMesh> meshList = phase_ == Phase::Blended ? std::span<GpuMesh>{} : std::span<GpuMesh>(meshes_);
+    const std::span<GpuMesh> meshList = blendedOnly ? std::span<GpuMesh>{} : std::span<GpuMesh>(meshes_);
     for (GpuMesh& mesh : meshList) {
         if (!mesh.visible || mesh.vertexBuffer == VK_NULL_HANDLE || mesh.indexBuffer == VK_NULL_HANDLE) {
             continue;
@@ -1612,17 +1629,25 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             }
         }
     }
-    if (phase_ == Phase::Opaque || phase_ == Phase::GBuffer) {
+    if (phase_ == Phase::Opaque) {
         return drawnMeshes;
     }
     std::stable_sort(blended.begin(), blended.end(), [](const Pending& a, const Pending& b) {
         return kotor::blendedDrawsBefore(*a.batch, a.distance, *b.batch, b.distance);
     });
     for (const Pending& pending : blended) {
+        const bool additive = pending.batch->blend == kotor::BlendMode::Additive;
+        if ((additive && (phase_ == Phase::Blended || phase_ == Phase::GBuffer))
+            || (!additive && phase_ == Phase::BlendedAdditive)) {
+            continue;
+        }
         setModelRows(push.modelRows, pending.model.data());
         bindMeshVertices(commandBuffer, *pending.mesh, push, pending.model.data());
         vkCmdBindIndexBuffer(commandBuffer, pending.mesh->indexBuffer, 0, VK_INDEX_TYPE_UINT32);
         drawBatch(commandBuffer, *pending.batch, push, pending.light, true);
+    }
+    if (phase_ == Phase::GBuffer || phase_ == Phase::Blended) {
+        return drawnMeshes; // the particles go with the additive surfaces, after the composite
     }
     // Particles: rebuilt per frame into one slice of a host-visible ring.
     if ((view == nullptr || view->drawParticles) && scene_ != nullptr && !scene_->particleMesh.vertices.empty()) {
@@ -1696,11 +1721,14 @@ void VulkanScene::draw(VkCommandBuffer commandBuffer, const SceneCamera& camera,
     const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / extent.height : 1.0f;
     std::size_t drawnMeshes = 0;
     if (rt_ != nullptr && rtPrepared_ && motion_ != nullptr && rt_->traced()) {
-        // AO and GI composite between the solid and the blended surfaces.
+        // AO, GI and the emissive light composite onto every surface that writes depth (the solid and
+        // the blended ones), before the additive glows and the particles.
         phase_ = Phase::Opaque;
         drawnMeshes = recordMeshes(commandBuffer, camera, aspect, nullptr);
-        rt_->composite(commandBuffer, extent);
         phase_ = Phase::Blended;
+        recordMeshes(commandBuffer, camera, aspect, nullptr);
+        rt_->composite(commandBuffer, extent);
+        phase_ = Phase::BlendedAdditive;
         recordMeshes(commandBuffer, camera, aspect, nullptr);
         phase_ = Phase::All;
     } else {
@@ -2335,11 +2363,25 @@ std::vector<RemasterInstance> VulkanScene::collectRayTracingInstances() const
         instance.vertexCount = static_cast<std::uint32_t>(mesh.vertexBytes / sizeof(kotor::SceneVertex));
         instance.revision = mesh.revision;
         instance.batches = &mesh.batches;
+        // The CPU copy: meshes_[0] is Scene::vertices / indices, meshes_[i] is Scene::entityMeshes[i - 1]
+        // (upload and syncMeshes keep both lists in step).
+        const std::size_t meshIndex = static_cast<std::size_t>(&mesh - meshes_.data());
+        if (scene_ != nullptr) {
+            if (meshIndex == 0) {
+                instance.vertices = &scene_->vertices;
+                instance.indices = &scene_->indices;
+            } else if (meshIndex - 1u < scene_->entityMeshes.size()) {
+                instance.vertices = &scene_->entityMeshes[meshIndex - 1u].vertices;
+                instance.indices = &scene_->entityMeshes[meshIndex - 1u].indices;
+            }
+        }
         instance.model = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
                           0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         if (mesh.entity == UINT32_MAX) {
-            instance.key = VulkanRemaster::kStaticKey;
-            instance.dynamic = false;
+            // The area's rooms: one static BLAS. Other meshes without an entity (rooms that move with
+            // scriptloop clips, animated room parts) have their own, refitted when they animate.
+            instance.key = meshIndex == 0 ? VulkanRemaster::kStaticKey : mesh.uid;
+            instance.dynamic = meshIndex != 0 && mesh.animated;
         } else {
             if (scene_ == nullptr || mesh.entity >= scene_->entities.size()) {
                 continue;
