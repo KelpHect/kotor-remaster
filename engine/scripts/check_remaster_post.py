@@ -182,6 +182,8 @@ BUDGET = [
     ("remaster_bloom", ["--remaster", "--remaster-bloom"]),
     ("remaster_tonemap", ["--remaster", "--remaster-tonemap"]),
     ("remaster_post_all", POST_ON + ["--remaster-anisotropy", "16", "--remaster-hires-textures", "{cache}"]),
+    ("remaster_fsr_quality", ["--remaster", "--remaster-upscaler", "fsr", "--remaster-quality", "quality"]),
+    ("remaster_fsr_quality_post", POST_ON + ["--remaster-upscaler", "fsr", "--remaster-quality", "quality"]),
 ]
 
 
@@ -213,6 +215,52 @@ def budget(run: Runner, shots, report: str) -> int:
             for row in rows:
                 handle.write(f"{row[0]}\t{row[1]}\t{row[2]:.3f}\t{row[3]:.3f}\t{row[4]:.3f}\n")
     return 1 if run.failures else 0
+
+
+def own_validation(text: str) -> int:
+    """Validation messages of the engine: the AMD FSR runtime's own compute shaders trip the layer at
+    vkCmdDispatch / vkCreateShaderModule (see check_remaster_frame.py), the screenshot readback once."""
+    count = 0
+    for line in text.splitlines():
+        if "Vulkan validation:" not in line or "has not been acquired from VkSwapchainKHR" in line:
+            continue
+        if "vkCmdDispatch()" in line or "vkCreateShaderModule()" in line or "duplicate_message_limit" in line:
+            continue
+        count += 1
+    return count
+
+
+def fsr_checks(run: Runner, shot) -> None:
+    """AO, bloom and tonemap at render resolution under the FSR upscaler (quality: render = output / 1.5)."""
+    name = shot[0]
+    if not (Path(run.args.exe).parent / "amd_fidelityfx_loader_vk.dll").exists():
+        print(f"SKIP {name}: FSR checks, amd_fidelityfx_loader_vk.dll is not beside the exe")
+        return
+    fsr = ["--remaster", "--remaster-upscaler", "fsr", "--remaster-quality", "quality"]
+    base, base_text = run.run(shot, fsr, "fsr", validate=True)
+    post, post_text = run.run(shot, fsr + ["--remaster-ao", "--remaster-bloom", "--remaster-tonemap"], "fsr_post",
+                              validate=True)
+    again, _ = run.run(shot, fsr + ["--remaster-ao", "--remaster-bloom", "--remaster-tonemap"], "fsr_post_again")
+    if base is None or post is None:
+        return
+    if "FSR unavailable" in base_text:
+        print(f"SKIP {name}: FSR unavailable on this device, the upscale is bilinear")
+    width, height, _, _ = read_bmp(post)
+    render = re.search(r"Remaster frame: render (\d+)x(\d+) output (\d+)x(\d+)", post_text)
+    (run.ok if render and render.group(1, 2) != render.group(3, 4) and (width, height) == (1280, 720) else run.fail)(
+        f"{name}: post under FSR runs at render resolution ({render.group(0) if render else 'no frame line'}), "
+        f"frame {width}x{height}")
+    mean, share = difference(base, post)
+    (run.ok if mean > 0.0 else run.fail)(f"{name}: AO/bloom/tonemap change the FSR frame (mean {mean:.3f}, {share:.1%} px)")
+    for label in ("AO", "bloom", "tonemap"):
+        line = f"Remaster {label}: requested on, using on"
+        (run.ok if line in post_text else run.fail)(f"{name}: under FSR '{line}'")
+    if again is not None:
+        same = again.read_bytes() == post.read_bytes()
+        print(f"info {name}: FSR + post repeat run {'byte-identical' if same else 'differs (FSR history)'}")
+    base_count, post_count = own_validation(base_text), own_validation(post_text)
+    (run.ok if post_count <= base_count else run.fail)(
+        f"{name}: engine validation messages FSR {base_count}, FSR + AO/bloom/tonemap {post_count}")
 
 
 def post_checks(run: Runner, shot, classic: Path) -> None:
@@ -261,6 +309,7 @@ def post_checks(run: Runner, shot, classic: Path) -> None:
         width, height, _, _ = read_bmp(resized)
         (run.ok if (width, height) == (960, 540) and colours(resized) >= 64 else run.fail)(
             f"{name}: remaster post resize to 960x540 ({width}x{height})")
+    fsr_checks(run, shot)
     _, base_text = run.run(shot, ["--remaster"], "validate_remaster", validate=True)
     _, post_text = run.run(shot, POST_ON, "validate_remaster_post", validate=True)
     base_count = base_text.count("Vulkan validation:")
