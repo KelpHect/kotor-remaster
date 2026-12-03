@@ -1407,7 +1407,8 @@ struct CombatOps {
 
     std::int32_t forcePoints(std::uint32_t object) const
     {
-        return isPc(object) ? s.character_.fp : npcForce(object);
+        // 005a55c0: the temporary pool (EffectTemporaryForcePoints) counts in the total.
+        return (isPc(object) ? s.character_.fp : npcForce(object)) + temporaryForce(api(), object);
     }
 
     // retail 004cdf50 passes the caster's good/evil (stats +0x17e) and creature +0xa88
@@ -1425,6 +1426,12 @@ struct CombatOps {
 
     void changeForce(std::uint32_t object, std::int32_t delta)
     {
+        if (delta < 0) {
+            delta += spendTemporaryForce(api(), object, -delta); // the temporary pool is spent first (005a55c0)
+            if (delta == 0) {
+                return;
+            }
+        }
         if (isPc(object)) {
             s.character_.fp = std::clamp(s.character_.fp + delta, 0, s.character_.maxFp);
             return;
@@ -1966,6 +1973,12 @@ void applyScriptDamage(ScriptApi api, std::uint32_t target, std::int32_t amount,
     CombatOps{api.session}.damage(target, amount, damageType, attacker);
 }
 
+std::int32_t rollSavingThrow(ScriptApi api, std::uint32_t object, std::int32_t which, std::int32_t dc,
+                             std::int32_t saveType)
+{
+    return CombatOps{api.session}.savingThrow(object, which, dc, saveType);
+}
+
 void healCreature(ScriptApi api, std::uint32_t object, std::int32_t amount)
 {
     CombatOps{api.session}.heal(object, amount);
@@ -2153,6 +2166,11 @@ bool runCastAction(ScriptApi api, std::uint32_t self, float dt)
                 return false;
             }
         }
+        // 00514af0: an entangled caster (effect type 0x7466c4) fails the cast at its start.
+        if (!action.fake && hasEffectOfType(api, self, 11)) {
+            state.queue.pop_front();
+            return true;
+        }
         action.started = true;
         if (!action.fake) {
             api.session.effects().spellCast(api.entityFor(self), action.spell);
@@ -2247,6 +2265,23 @@ std::int32_t forceResistance(ScriptApi api, std::uint32_t object)
 Cells resistForce(ActionCall& call)
 {
     ScriptApi api = call.api();
+    // 00541cc0 -> 004ccfc0: a target holding EffectSpellImmunity (type 50) for this power, or for all powers
+    // (-1), resists it outright and the call returns 2.
+    {
+        const auto context = api.context().find("spellId");
+        const std::int32_t spell = context != api.context().end() ? static_cast<std::int32_t>(context->second) : -1;
+        for (const AppliedEffect& held : api.actor(call.objectArg(1)).effects) {
+            if (held.type != 73) { // EffectSpellImmunity
+                continue;
+            }
+            const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+            const std::int32_t immune = data != nullptr && !data->args.empty()
+                ? static_cast<std::int32_t>(data->args.front().asInt()) : -1;
+            if (immune == spell || immune == -1) {
+                return ActionCall::retInt(2);
+            }
+        }
+    }
     const std::int32_t resistance = forceResistance(api, call.objectArg(1));
     if (resistance <= 0) {
         return ActionCall::retInt(0);
@@ -3512,6 +3547,24 @@ int CombatOps::gate()
             check(resistedDamage(hostile, 20, 8) == 0 && resistedDamage(hostile, 20, 8) == 10
                       && resistedDamage(hostile, 20, 8) == 20,
                   "damage_resistance_limit_pool");
+            api().actor(hostile).effects.clear();
+            // Entangle 004d9720: attack -2, Dexterity -4 and no movement.
+            holdTemp(hostile, 11, {});
+            check(movementSpeedFactor(a, hostile) == 0.0f && abilityEffectDelta(a, hostile, 1) == -4
+                      && effectTotal(a, hostile, 41) == 2,
+                  "entangle_roots_and_penalties_004d9720");
+            api().actor(hostile).effects.clear();
+            // Haste 004db8f0: speed 150 and +4 dodge.
+            holdTemp(hostile, 36, {});
+            check(std::fabs(movementSpeedFactor(a, hostile) - 1.5f) < 1.0e-4f
+                      && acEffectBonus(a, hostile, -1, -1).dodge == 4,
+                  "haste_speed_and_dodge_004db8f0");
+            api().actor(hostile).effects.clear();
+            // Temporary Force points 004dde40: a second pool, spent first.
+            holdTemp(hostile, effect::kTemporaryForce, {20});
+            check(temporaryForce(a, hostile) == 20 && spendTemporaryForce(a, hostile, 15) == 15
+                      && temporaryForce(a, hostile) == 5,
+                  "temporary_force_pool_004dde40");
             api().actor(hostile).effects.clear();
         }
         // Flurry puts a 4-point dodge AC decrease on the attacker after the round's

@@ -205,6 +205,70 @@ std::int32_t tableInt(const kotor::TwoDa& table, std::size_t row, const char* co
 // Appearance_NN column that matches the wearer's appearance picks VisualEffect_NN, else VisualEffectDef)
 // and a damage-resistance style effect (type 2) with slots DamageFlags, Resistance, Amount, VulnerFlags.
 // It is held as the EffectDamageResistance record (flags, per-hit resistance, pool).
+// Effects retail derives from another one (Haste 004dba50 family, Entangle 004d9720): same duration, creator, spell.
+void applyDerived(ScriptApi api, std::int32_t durationType, float duration, std::uint32_t target,
+                  std::uint32_t creator, std::int32_t spellId, std::int32_t type,
+                  const std::vector<std::int64_t>& values)
+{
+    EffectData derived;
+    derived.type = type;
+    for (const std::int64_t value : values) {
+        derived.args.push_back(script::Value::makeInt(value));
+    }
+    const std::int64_t id = api.sim().engine.add(std::move(derived));
+    applyEffect(api, durationType, id, target, duration, creator, spellId);
+}
+
+const kotor::TwoDa* poisonTable(ScriptApi api)
+{
+    static std::optional<kotor::TwoDa> table;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        try {
+            auto data = api.install().find("poison", 2017);
+            if (data.has_value()) {
+                table = kotor::TwoDa::parse(std::move(*data), "poison");
+            }
+        } catch (const kotor::FormatError&) {
+            table.reset();
+        }
+    }
+    return table.has_value() ? &*table : nullptr;
+}
+
+std::int32_t tableInt(const kotor::TwoDa& table, std::size_t row, const char* column);
+
+// Retail 004ee770 (called from OnApplyPoison 004db320 and the effect update 004d1730 case 35): one poison
+// tick. HP damage as damage type 0x2000, Force point loss, and a temporary ability decrease of
+// n * DAM_<ability> that lasts DURATION - PERIOD * (n - 1) seconds. n counts the ticks from 1.
+void poisonTick(ScriptApi api, std::uint32_t target, std::int32_t row, std::int32_t n, std::uint32_t creator)
+{
+    const kotor::TwoDa* table = poisonTable(api);
+    if (table == nullptr || row < 0 || static_cast<std::size_t>(row) >= table->rowCount()) {
+        return;
+    }
+    const std::size_t index = static_cast<std::size_t>(row);
+    const std::int32_t hp = tableInt(*table, index, "dam_hp");
+    const std::int32_t fp = tableInt(*table, index, "dam_fp");
+    const std::int32_t duration = tableInt(*table, index, "duration");
+    const std::int32_t period = tableInt(*table, index, "period");
+    if (hp > 0) {
+        applyScriptDamage(api, target, hp, 0x2000, creator);
+    }
+    if (fp > 0 && api.isAlive(target)) {
+        changeForcePoints(api, target, -fp);
+    }
+    const std::int32_t abilityTime = duration - period * (n - 1);
+    static const char* const kColumns[6] = {"dam_str", "dam_dex", "dam_con", "dam_int", "dam_wis", "dam_chr"};
+    for (std::int32_t ability = 0; ability < 6; ++ability) {
+        const std::int32_t amount = tableInt(*table, index, kColumns[ability]);
+        if (amount > 0 && abilityTime > 0 && api.isAlive(target)) {
+            applyDerived(api, 1, static_cast<float>(abilityTime), target, creator, -1, 39, {ability, n * amount});
+        }
+    }
+}
+
 void applyForceShield(ScriptApi api, std::int32_t durationType, const EffectData& data, std::uint32_t target,
                       float duration, std::uint32_t creator, std::int32_t spellId)
 {
@@ -279,11 +343,49 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
     if (!api.isAlive(target) && data.type != 14) {
         return;
     }
-    if (data.type == 31 && creature) { // EffectPoison: OnApplyPoison 004db320 sends sound-set enum 0x1c
+    std::int32_t poisonRow = -1;
+    float poisonPeriod = 0.0f;
+    if (data.type == 31 && creature) {
+        // OnApplyPoison 004db320: a poison-immune target takes nothing; otherwise a Fortitude save against
+        // poison.2da DC_SAVE (save type 12) stops it; a failed save holds the effect for DURATION seconds and
+        // sends sound-set enum 0x1c (the first tick runs at once, below).
+        const kotor::TwoDa* table = poisonTable(api);
+        poisonRow = argInt(data, 0);
+        if (holdsImmunityKind(api, target, 2)) {
+            return;
+        }
+        if (table != nullptr && poisonRow >= 0 && static_cast<std::size_t>(poisonRow) < table->rowCount()) {
+            const std::size_t row = static_cast<std::size_t>(poisonRow);
+            if (rollSavingThrow(api, target, 1, tableInt(*table, row, "dc_save"), 12) != 0) {
+                return;
+            }
+            duration = static_cast<float>(tableInt(*table, row, "duration"));
+            poisonPeriod = static_cast<float>(tableInt(*table, row, "period"));
+            durationType = 1;
+        } else {
+            poisonRow = -1;
+        }
         const std::size_t poisoned = api.entityFor(target);
         if (poisoned != static_cast<std::size_t>(-1)) {
             api.session.effects().speak(poisoned, 27, EffectDirector::VoiceKind::Broadcast);
         }
+    }
+    if (data.type == 11 && creature) {
+        // OnApplyEntangle 004d9720: an IMMUNITY_TYPE_ENTANGLE (10) creature takes nothing; otherwise it stops
+        // acting and gets an attack decrease of 2 and a Dexterity decrease of 4 with the effect; its move
+        // mask loses bit 2 (here movementSpeedFactor is 0 while the effect is held).
+        if (holdsImmunityKind(api, target, 10)) {
+            return;
+        }
+        if (durationType == 1 || durationType == 2) {
+            applyDerived(api, durationType, duration, target, creator, spellId, 41, {2, 0});
+            applyDerived(api, durationType, duration, target, creator, spellId, 39, {1, 4});
+        }
+    }
+    if (data.type == 36 && creature && (durationType == 1 || durationType == 2)) {
+        // Haste: OnApply 004db8f0 (state 41) adds a movement speed increase of 150 and a +4 dodge AC bonus.
+        applyDerived(api, durationType, duration, target, creator, spellId, 48, {150});
+        applyDerived(api, durationType, duration, target, creator, spellId, 46, {4, 0, 8199});
     }
     if (data.type == 75) { // EffectVisualEffect: the model and its sounds come from game/Effects.cpp
         EffectDirector::Spawn request;
@@ -376,6 +478,13 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
     if (data.type == 3 && data.args.size() > 1) { // EffectRegenerate(nAmount, fInterval)
         held.interval = static_cast<float>(data.args[1].asFloat());
     }
+    if (data.type == effect::kTemporaryForce) { // retail 004dde40: the amount joins the temporary pool
+        held.pool = argInt(data, 0);
+    }
+    if (poisonRow >= 0) {
+        held.pool = 2; // the next tick number (the first runs below)
+        held.interval = poisonPeriod;
+    }
     if (data.type == 9) { // Temporary hit points absorb until spent. retail 004f3830
         held.pool = argInt(data, 0);
     }
@@ -391,6 +500,9 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
         combat.roundActive = false;
     }
     api.actor(target).effects.push_back(held);
+    if (poisonRow >= 0) {
+        poisonTick(api, target, poisonRow, 1, creator);
+    }
 }
 
 std::int32_t currentSpellId(ScriptApi api)
@@ -675,6 +787,31 @@ std::int32_t effectTotal(ScriptApi api, std::uint32_t object, std::int32_t type,
     return total;
 }
 
+std::int32_t temporaryForce(ScriptApi api, std::uint32_t object)
+{
+    std::int32_t total = 0;
+    for (const AppliedEffect& held : api.actor(object).effects) {
+        if (held.type == effect::kTemporaryForce) {
+            total += std::max(0, held.pool);
+        }
+    }
+    return total;
+}
+
+std::int32_t spendTemporaryForce(ScriptApi api, std::uint32_t object, std::int32_t amount)
+{
+    std::int32_t spent = 0;
+    for (AppliedEffect& held : api.actor(object).effects) {
+        if (held.type != effect::kTemporaryForce || amount <= spent) {
+            continue;
+        }
+        const std::int32_t take = std::min(std::max(0, held.pool), amount - spent);
+        held.pool -= take;
+        spent += take;
+    }
+    return spent;
+}
+
 bool hasEffectOfType(ScriptApi api, std::uint32_t object, std::int32_t type)
 {
     for (const AppliedEffect& held : api.actor(object).effects) {
@@ -688,6 +825,9 @@ bool hasEffectOfType(ScriptApi api, std::uint32_t object, std::int32_t type)
 // 004da910 / 004da990, clamp 004ec3b0 (stored rate in [0.125, 1.5]).
 float movementSpeedFactor(ScriptApi api, std::uint32_t object)
 {
+    if (hasEffectOfType(api, object, 11)) {
+        return 0.0f; // Entangle clears the move bit of creature +0x9f0 (004d9720); 00510670 fails the move
+    }
     float rate = 1.0f;
     for (const AppliedEffect& held : api.actor(object).effects) {
         if (held.type != 48 && held.type != 49) {
@@ -784,10 +924,35 @@ void tickScriptEffects(ScriptApi api, float dt)
             objects.push_back(object);
         }
     }
+    struct PoisonTick {
+        std::uint32_t object;
+        std::int32_t row;
+        std::int32_t n;
+        std::uint32_t creator;
+    };
+    std::vector<PoisonTick> poisonTicks;
     for (const std::uint32_t object : objects) {
         std::vector<AppliedEffect>& held = api.actor(object).effects;
         std::int32_t heal = 0;
         for (AppliedEffect& one : held) {
+            if (one.type == 31 && one.durationType == 1 && one.interval > 0.0f) {
+                // 004d1730 case 35: every PERIOD seconds of the effect's DURATION, one more tick.
+                one.interval -= dt;
+                if (one.interval <= 0.0f && one.remaining - dt > 0.0f) {
+                    if (const EffectData* data = api.sim().engine.get<EffectData>(one.effect)) {
+                        const std::int32_t row = argInt(*data, 0);
+                        poisonTicks.push_back({object, row, one.pool, one.creator});
+                        ++one.pool;
+                        if (const kotor::TwoDa* table = poisonTable(api); table != nullptr && row >= 0
+                            && static_cast<std::size_t>(row) < table->rowCount()) {
+                            one.interval += static_cast<float>(
+                                std::max(1, tableInt(*table, static_cast<std::size_t>(row), "period")));
+                        } else {
+                            one.interval = 0.0f;
+                        }
+                    }
+                }
+            }
             if (one.type == 3 && one.interval > 0.0f) {
                 const EffectData* data = api.sim().engine.get<EffectData>(one.effect);
                 if (data != nullptr && data->args.size() > 1) {
@@ -807,6 +972,11 @@ void tickScriptEffects(ScriptApi api, float dt)
         });
         if (heal > 0 && api.isAlive(object)) {
             healCreature(api, object, heal);
+        }
+    }
+    for (const PoisonTick& tick : poisonTicks) {
+        if (api.isAlive(tick.object)) {
+            poisonTick(api, tick.object, tick.row, tick.n, tick.creator);
         }
     }
 }
