@@ -200,7 +200,13 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
         overrideVersion.versionId = ids[pick];
         backend.header.pNext = &overrideVersion.header;
         context = nullptr;
-        return functions_->createContext(&context, &createDesc.header, nullptr);
+        const ffxReturnCode_t code = functions_->createContext(&context, &createDesc.header, nullptr);
+        if (code != FFX_API_RETURN_OK && context != nullptr) {
+            // A context the runtime half made before failing still holds its device objects.
+            functions_->destroyContext(&context, nullptr);
+            context = nullptr;
+        }
+        return code;
     };
     std::size_t pick = find("4.");
     if (forceFallback) {

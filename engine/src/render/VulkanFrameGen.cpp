@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "render/Bmp.h"
+#include "render/GpuFatal.h"
 
 #include <SDL3/SDL.h>
 
@@ -65,6 +66,26 @@ VkImageLayout layoutFor(std::uint32_t state)
 ffxReturnCode_t presentHook(ffxCallbackDescFrameGenerationPresent* params, void* user)
 {
     return static_cast<VulkanFrameGen*>(user)->onPresent(params);
+}
+
+// The swapchain's semaphore waits have no deadline of their own; it calls this about once a millisecond
+// while it waits. A wait for one value that lasts longer than the GPU wait bound ends the process
+// (render/GpuFatal.h) instead of hanging the game and the screen.
+std::int32_t boundedWait(wchar_t*, std::uint64_t value)
+{
+    thread_local std::uint64_t waitingFor = ~0ull;
+    thread_local std::uint64_t start = 0;
+    thread_local std::uint64_t last = 0;
+    const std::uint64_t now = SDL_GetTicksNS();
+    if (value != waitingFor || now - last > 100000000ull) {
+        waitingFor = value;
+        start = now;
+    }
+    last = now;
+    if (now - start > gpuWaitTimeoutNs()) {
+        gpuFatal(kExitGpuTimeout, concat("FSR frame generation swapchain still waiting for value ", value));
+    }
+    return 0;
 }
 
 double nowMs()
@@ -170,6 +191,9 @@ bool VulkanFrameGen::wrapSwapchain(VkPhysicalDevice physicalDevice, VkDevice dev
     const ffxReturnCode_t created = functions_->createContext(&context, &desc.header, nullptr);
     logInfo(concat("Frame generation swapchain: created (code ", created, ")"));
     if (created != FFX_API_RETURN_OK || context == nullptr) {
+        if (context != nullptr) {
+            functions_->destroyContext(&context, nullptr);
+        }
         error = concat("frame generation swapchain failed (code ", created, ")");
         return false;
     }
@@ -185,7 +209,22 @@ bool VulkanFrameGen::wrapSwapchain(VkPhysicalDevice physicalDevice, VkDevice dev
     delete replacement_;
     replacement_ = replacement;
     swapchainContext_ = context;
+    ffxConfigureDescFrameGenerationSwapChainKeyValueVK wait{};
+    wait.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_VK;
+    wait.key = FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_WAITCALLBACK;
+    wait.ptr = reinterpret_cast<void*>(&boundedWait);
+    functions_->configure(&swapchainContext_, &wait.header);
     return true;
+}
+
+void VulkanFrameGen::waitForPresents()
+{
+    if (swapchainContext_ == nullptr || functions_ == nullptr) {
+        return;
+    }
+    ffxDispatchDescFrameGenerationSwapChainWaitForPresentsVK wait{};
+    wait.header.type = FFX_API_DISPATCH_DESC_TYPE_FGSWAPCHAIN_WAIT_FOR_PRESENTS_VK;
+    functions_->dispatch(&swapchainContext_, &wait.header);
 }
 
 VkResult VulkanFrameGen::getImages(VkDevice device, VkSwapchainKHR swapchain, std::uint32_t* count,
@@ -214,6 +253,9 @@ void VulkanFrameGen::setHdrMetadata(VkDevice device, VkSwapchainKHR swapchain, c
 
 void VulkanFrameGen::destroySwapchain(VkDevice device, VkSwapchainKHR swapchain)
 {
+    // The SDK's order: no presents in flight, the generation context (its configure-off also waits), the
+    // swapchain context, then the swapchain itself.
+    waitForPresents();
     destroyContext();
     if (swapchainContext_ != nullptr) {
         ffxContext context = swapchainContext_;
@@ -223,6 +265,9 @@ void VulkanFrameGen::destroySwapchain(VkDevice device, VkSwapchainKHR swapchain)
     if (replacement_ != nullptr && swapchain != VK_NULL_HANDLE) {
         replacement_->functions.pOutDestroySwapchainFFXAPI(device, swapchain, nullptr, nullptr);
     }
+    delete replacement_;
+    replacement_ = nullptr;
+    lastSwapchain_ = VK_NULL_HANDLE;
 }
 
 bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDevice, const Output& output,
@@ -306,7 +351,13 @@ bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDev
     auto createWith = [&](std::size_t pick) {
         overrideVersion.versionId = ids[pick];
         context = nullptr;
-        return functions_->createContext(&context, &createDesc.header, nullptr);
+        const ffxReturnCode_t code = functions_->createContext(&context, &createDesc.header, nullptr);
+        if (code != FFX_API_RETURN_OK && context != nullptr) {
+            // A context the runtime half made before failing still holds its device objects.
+            functions_->destroyContext(&context, nullptr);
+            context = nullptr;
+        }
+        return code;
     };
     const std::size_t four = find("4.");
     std::size_t pick = versions.size();
