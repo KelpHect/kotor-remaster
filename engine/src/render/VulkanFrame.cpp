@@ -385,6 +385,9 @@ void VulkanFrame::destroyTargets()
 bool VulkanFrame::configure(const RemasterSettings& settings, VkExtent2D output, std::string& error)
 {
     settings_ = settings;
+    // The scene depth view is remade around every configure (VulkanScene::resize) and a new handle can equal
+    // the destroyed one: the compose set is rewritten on the next frame instead of trusting the handle.
+    composeDepth_ = VK_NULL_HANDLE;
     const float ratio = std::max(remasterUpscaleRatio(settings), 1.0f);
     const VkExtent2D render{std::max(1u, static_cast<std::uint32_t>(std::floor(output.width / ratio))),
                             std::max(1u, static_cast<std::uint32_t>(std::floor(output.height / ratio)))};

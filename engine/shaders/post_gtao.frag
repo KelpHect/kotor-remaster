@@ -37,6 +37,7 @@ vec3 viewPosition(vec2 uv) {
 }
 
 float fastAcos(float x) {
+    x = clamp(x, -1.0, 1.0); // dot products of unit vectors can round past 1: sqrt of a negative is NaN
     float r = -0.156583 * abs(x) + PI * 0.5;
     r *= sqrt(1.0 - abs(x));
     return x >= 0.0 ? r : PI - r;
