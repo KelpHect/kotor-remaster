@@ -1,6 +1,8 @@
 #include "app/FramePacer.h"
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
+#include "kotor/TextureCache.h"
+#include "render/RemasterSettings.h"
 #include "script/ActionTable.h"
 #include "script/Ncs.h"
 #include "script/Random.h"
@@ -10,6 +12,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -288,6 +292,178 @@ void testFramePacing()
     expect(nextFrameDeadline(1100, 1500, 100) == 1600, "frame pacing");
 }
 
+namespace {
+
+// A 32-bit uncompressed TGA, top-left origin when `topDown`, of a w x h image whose texel (x, y) of
+// the picture is colour(x, y).
+void writeTga(const std::filesystem::path& file, int w, int h, bool topDown, bool alpha,
+              std::uint8_t (*colour)(int, int, int))
+{
+    std::vector<std::uint8_t> bytes(18, 0u);
+    bytes[2] = 2;
+    bytes[12] = static_cast<std::uint8_t>(w & 0xff);
+    bytes[13] = static_cast<std::uint8_t>(w >> 8);
+    bytes[14] = static_cast<std::uint8_t>(h & 0xff);
+    bytes[15] = static_cast<std::uint8_t>(h >> 8);
+    bytes[16] = 32;
+    bytes[17] = static_cast<std::uint8_t>(8u | (topDown ? 0x20u : 0u));
+    for (int row = 0; row < h; ++row) {
+        const int y = topDown ? row : h - 1 - row;
+        for (int x = 0; x < w; ++x) {
+            bytes.push_back(colour(x, y, 2));
+            bytes.push_back(colour(x, y, 1));
+            bytes.push_back(colour(x, y, 0));
+            bytes.push_back(alpha ? colour(x, y, 3) : 255u);
+        }
+    }
+    std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                                static_cast<std::streamsize>(bytes.size()));
+}
+
+std::uint8_t gradient(int x, int y, int channel)
+{
+    return channel == 3 ? static_cast<std::uint8_t>(x < 4 ? 0 : 255)
+                        : static_cast<std::uint8_t>(channel == 0 ? x * 30 : channel == 1 ? y * 30 : 77);
+}
+
+// The texture the loader makes from a shipped w x h picture of `gradient` (picture rows top first).
+ke::kotor::Texture shippedTexture(const char* name, int w, int h, bool alpha)
+{
+    ke::kotor::Texture texture;
+    texture.name = name;
+    texture.image.width = w;
+    texture.image.height = h;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const int px = x * 8 / w;
+            const int py = y * 8 / h;
+            for (int c = 0; c < 4; ++c) {
+                texture.image.rgba.push_back(c == 3 && !alpha ? 255u : gradient(px, py, c));
+            }
+        }
+    }
+    texture.hasAlpha = alpha;
+    return texture;
+}
+
+// rm-post settings: settings.ini keys and --remaster-* options land in RemasterSettings; defaults are off.
+void testRemasterPostSettings()
+{
+    ke::RemasterSettings defaults;
+    expect(!defaults.postAny() && !defaults.ao && !defaults.bloom && !defaults.tonemap && defaults.msaa == 1
+               && defaults.anisotropy == 1 && defaults.hiresTextures.empty(),
+           "rm-post settings default to off");
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "kotor_remaster_post_settings.ini";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "music=1\r\nremaster.msaa=4\r\nremaster.anisotropy=16\r\nremaster.ao=1\r\nremaster.bloom=1\r\n"
+               "remaster.bloom_intensity=6\r\nremaster.tonemap=1\r\nremaster.hires_textures=D:/packs/hd \r\n";
+    }
+    ke::RemasterSettings read;
+    expect(ke::readRemasterSettings(file, read), "remaster.* keys are read");
+    expect(read.msaa == 4 && read.anisotropy == 16 && read.ao && read.bloom && read.tonemap, "rm-post switches read");
+    expect(std::fabs(read.bloomIntensity - 0.06f) < 1e-6f, "bloom_intensity in percent");
+    expect(read.hiresTextures == fs::path("D:/packs/hd"), "hires_textures path, trailing space and CR trimmed");
+    expect(!read.enabled, "rm-post keys do not turn the remaster frame on");
+    std::error_code ec;
+    fs::remove(file, ec);
+    ke::RemasterSettings args;
+    expect(ke::applyRemasterArg("--remaster-msaa", "8", args) && args.msaa == 8, "--remaster-msaa");
+    expect(!ke::applyRemasterArg("--remaster-msaa", "0", args) && !ke::applyRemasterArg("--remaster-msaa", "x", args),
+           "--remaster-msaa rejects 0 and text");
+    expect(ke::applyRemasterArg("--remaster-ao-radius", "2.5", args) && args.aoRadius == 2.5f, "--remaster-ao-radius");
+    expect(ke::applyRemasterArg("--remaster-bloom-knee", "0.5", args) && args.bloomKnee == 0.5f, "--remaster-bloom-knee");
+    expect(ke::applyRemasterArg("--remaster-post-fallback", "msaa,bloom", args) && args.postFalls("msaa")
+               && args.postFalls("bloom") && !args.postFalls("ao") && !args.postFalls("bloo"),
+           "--remaster-post-fallback list");
+    expect(!ke::applyRemasterArg("--remaster-hires-textures", "", args), "--remaster-hires-textures needs a folder");
+}
+
+void testTextureCache()
+{
+    namespace fs = std::filesystem;
+    using ke::kotor::TextureCache;
+    const fs::path root = fs::temp_directory_path() / "kotor_texture_cache_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "pack" / "sub");
+    const fs::path install = root / "install";
+    fs::create_directories(install / "override");
+    // 16x16 replacements of 8x8 shipped textures; bottom-up TGA rows are addressed in file order.
+    writeTga(root / "pack" / "good.tga", 16, 16, true, false, [](int x, int y, int c) { return gradient(x / 2, y / 2, c); });
+    writeTga(root / "pack" / "wide.tga", 32, 16, true, false, [](int x, int y, int c) { return gradient(x / 4, y / 2, c); });
+    writeTga(root / "pack" / "small.tga", 4, 4, true, false, [](int x, int y, int c) { return gradient(x, y, c); });
+    writeTga(root / "pack" / "cutout.tga", 16, 16, true, false, [](int x, int y, int c) { return gradient(x / 2, y / 2, c); });
+    writeTga(root / "pack" / "keepalpha.tga", 16, 16, true, true, [](int x, int y, int c) { return gradient(x / 2, y / 2, c); });
+    writeTga(root / "pack" / "opaque.tga", 16, 16, true, true, [](int x, int y, int c) { return gradient(x / 2, y / 2, c); });
+    writeTga(root / "pack" / "water.tga", 16, 16, true, false, [](int x, int y, int c) { return gradient(x / 2, y / 2, c); });
+    writeTga(root / "pack" / "sub" / "good.tga", 16, 16, true, false, [](int, int, int) { return std::uint8_t{9}; });
+    writeTga(root / "pack" / "flip.tga", 16, 16, false, false, [](int x, int y, int c) { return gradient(x / 2, y / 2, c); });
+    std::ofstream(root / "pack" / "pic.png") << "png";
+
+    std::string error;
+    expect(TextureCache::open(install / "override", install, error) == nullptr && !error.empty(),
+           "texture cache: a folder inside the install is refused");
+    expect(TextureCache::open(root / "missing", install, error) == nullptr, "texture cache: a missing folder is refused");
+    auto cache = TextureCache::open(root / "pack", install, error);
+    expect(cache != nullptr && cache->entries() == 9, "texture cache: indexes the folder");
+    if (!cache) {
+        return;
+    }
+    // A picture-order (PNG) file stored upside down is turned to match the shipped texels.
+    cache->setDecoder(".png", [](const fs::path&, ke::kotor::Image& out, std::string&) {
+        out.width = 16;
+        out.height = 16;
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 16; ++x) {
+                for (int c = 0; c < 4; ++c) {
+                    out.rgba.push_back(c == 3 ? 255u : gradient(x / 2, (15 - y) / 2, c));
+                }
+            }
+        }
+        return true;
+    });
+
+    ke::kotor::Texture out;
+    const ke::kotor::Texture good = shippedTexture("good", 8, 8, false);
+    expect(cache->replacement(good, out) && out.image.width == 16 && out.image.height == 16,
+           "texture cache: replaces a shipped texture");
+    // Sorted folder order: pack/good.tga wins over pack/sub/good.tga.
+    expect(out.image.rgba[0] == gradient(0, 0, 0) && out.image.rgba[(15 * 16 + 15) * 4 + 1] == gradient(7, 7, 1),
+           "texture cache: first folder wins, file order kept");
+    expect(ke::kotor::downsampleImage(out.image, 8, 8).rgba == good.image.rgba,
+           "texture cache: replacement matches the shipped texels when reduced");
+    expect(!cache->replacement(shippedTexture("wide", 8, 8, false), out) && !cache->refusal("wide").empty(),
+           "texture cache: another aspect is refused");
+    expect(!cache->replacement(shippedTexture("small", 8, 8, false), out), "texture cache: a smaller image is refused");
+    expect(!cache->replacement(shippedTexture("cutout", 8, 8, true), out),
+           "texture cache: an opaque replacement of an alpha texture is refused");
+    expect(cache->replacement(shippedTexture("keepalpha", 8, 8, true), out) && out.hasAlpha && out.image.rgba[3] == 0u,
+           "texture cache: alpha kept when the shipped texture has alpha");
+    expect(cache->replacement(shippedTexture("opaque", 8, 8, false), out) && !out.hasAlpha && out.image.rgba[3] == 255u,
+           "texture cache: alpha forced opaque when the shipped texture has none");
+    ke::kotor::Texture water = shippedTexture("water", 8, 8, false);
+    water.txi.procedure = ke::kotor::TxiInfo::Procedure::Water;
+    expect(!cache->replacement(water, out), "texture cache: animated water/arturo procedures keep the shipped texels");
+    ke::kotor::Texture pic = shippedTexture("pic", 8, 8, false);
+    expect(cache->replacement(pic, out) && ke::kotor::downsampleImage(out.image, 8, 8).rgba == pic.image.rgba,
+           "texture cache: picture-order file oriented as the shipped texture");
+    ke::kotor::Texture clamped = shippedTexture("good", 8, 8, false);
+    clamped.clamp = 3;
+    clamped.txi.envMap = "cm_baremetal";
+    expect(cache->replacement(clamped, out) && out.clamp == 3 && out.txi.envMap == "cm_baremetal",
+           "texture cache: TXI and wrap stay the shipped ones");
+    ke::kotor::Texture flip = shippedTexture("flip", 8, 8, false);
+    expect(cache->replacement(flip, out) && out.image.rgba[1] == gradient(0, 7, 1),
+           "texture cache: a bottom-up TGA is addressed in file order, as the shipped loader does");
+    expect(fs::is_empty(install / "override") && cache->stats().refused == 4,
+           "texture cache: nothing written, each refusal counted once");
+    fs::remove_all(root, ec);
+}
+
+} // namespace
+
 int main()
 {
     testFramePacing();
@@ -303,6 +479,8 @@ int main()
     testActionTable();
     testNcsVm();
     testPythonRandom();
+    testTextureCache();
+    testRemasterPostSettings();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

@@ -1,5 +1,6 @@
 #include "render/VulkanFrame.h"
 
+#include "render/VulkanFrameGen.h"
 #include "render/VulkanFsr.h"
 #include "core/Log.h"
 
@@ -65,8 +66,10 @@ std::uint32_t VulkanFrame::findMemoryType(std::uint32_t typeBits, VkMemoryProper
 }
 
 bool VulkanFrame::initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkFormat outputFormat,
-                             VkFormat depthFormat, std::string& error)
+                             VkFormat depthFormat, std::string& error, int hdrMode, VkFormat uiFormat)
 {
+    hdrMode_ = hdrMode;
+    uiFormat_ = uiFormat == VK_FORMAT_UNDEFINED ? outputFormat : uiFormat;
     device_ = device;
     physicalDevice_ = physicalDevice;
     outputFormat_ = outputFormat;
@@ -99,7 +102,66 @@ bool VulkanFrame::initialize(VkDevice device, VkPhysicalDevice physicalDevice, V
         error = "vkCreateSampler(remaster nearest) failed";
         return false;
     }
-    return createComposePipeline(error);
+    // The SDR compose (debug views and SDR output) renders to the output format; with HDR on it is only used
+    // for the debug views, which then show raw values.
+    if (!createComposePipeline(error)) {
+        return false;
+    }
+    return hdrMode_ == 0 || createHdrPipeline(error);
+}
+
+bool VulkanFrame::createHdrPipeline(std::string& error)
+{
+    VkDescriptorSetLayoutBinding bindings[2]{};
+    for (std::uint32_t i = 0; i < 2; ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo setInfo{};
+    setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    setInfo.bindingCount = 2;
+    setInfo.pBindings = bindings;
+    if (vkCreateDescriptorSetLayout(device_, &setInfo, nullptr, &hdrSetLayout_) != VK_SUCCESS) {
+        error = "vkCreateDescriptorSetLayout(hdr) failed";
+        return false;
+    }
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4};
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.maxSets = 2;
+    poolInfo.poolSizeCount = 1;
+    poolInfo.pPoolSizes = &size;
+    if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &hdrPool_) != VK_SUCCESS) {
+        error = "vkCreateDescriptorPool(hdr) failed";
+        return false;
+    }
+    const VkDescriptorSetLayout layouts[2] = {hdrSetLayout_, hdrSetLayout_};
+    VkDescriptorSet sets[2]{};
+    VkDescriptorSetAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    allocate.descriptorPool = hdrPool_;
+    allocate.descriptorSetCount = 2;
+    allocate.pSetLayouts = layouts;
+    if (vkAllocateDescriptorSets(device_, &allocate, sets) != VK_SUCCESS) {
+        error = "vkAllocateDescriptorSets(hdr) failed";
+        return false;
+    }
+    hdrSceneSet_ = sets[0];
+    hdrUpscaledSet_ = sets[1];
+    VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(float) * 12u};
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = 1;
+    layoutInfo.pSetLayouts = &hdrSetLayout_;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &hdrLayout_) != VK_SUCCESS) {
+        error = "vkCreatePipelineLayout(hdr) failed";
+        return false;
+    }
+    return createFullscreenPipeline("remaster_hdr.frag.spv", hdrLayout_, outputFormat_, hdrPipeline_, error);
 }
 
 bool VulkanFrame::createComposePipeline(std::string& error)
@@ -153,10 +215,16 @@ bool VulkanFrame::createComposePipeline(std::string& error)
         error = "vkCreatePipelineLayout(compose) failed";
         return false;
     }
+    return createFullscreenPipeline("remaster_compose.frag.spv", layout_, outputFormat_, compose_, error);
+}
+
+bool VulkanFrame::createFullscreenPipeline(const char* fragmentName, VkPipelineLayout layout, VkFormat format,
+                                           VkPipeline& pipeline, std::string& error)
+{
     const std::vector<char> vertexCode = readShader("effect.vert.spv");
-    const std::vector<char> fragmentCode = readShader("remaster_compose.frag.spv");
+    const std::vector<char> fragmentCode = readShader(fragmentName);
     if (vertexCode.empty() || fragmentCode.empty()) {
-        error = "effect.vert.spv / remaster_compose.frag.spv missing";
+        error = concat("effect.vert.spv / ", fragmentName, " missing");
         return false;
     }
     VkShaderModuleCreateInfo moduleInfo{};
@@ -212,7 +280,7 @@ bool VulkanFrame::createComposePipeline(std::string& error)
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &outputFormat_;
+    rendering.pColorAttachmentFormats = &format;
     VkGraphicsPipelineCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     info.pNext = &rendering;
@@ -226,9 +294,9 @@ bool VulkanFrame::createComposePipeline(std::string& error)
     info.pDepthStencilState = &depth;
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
-    info.layout = layout_;
+    info.layout = layout;
     const VkResult result = vertex != VK_NULL_HANDLE && fragment != VK_NULL_HANDLE
-        ? vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &compose_)
+        ? vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline)
         : VK_ERROR_INITIALIZATION_FAILED;
     if (vertex != VK_NULL_HANDLE) {
         vkDestroyShaderModule(device_, vertex, nullptr);
@@ -237,7 +305,7 @@ bool VulkanFrame::createComposePipeline(std::string& error)
         vkDestroyShaderModule(device_, fragment, nullptr);
     }
     if (result != VK_SUCCESS) {
-        error = concat("vkCreateGraphicsPipelines(compose) failed: ", static_cast<int>(result));
+        error = concat(concat("vkCreateGraphicsPipelines(", fragmentName, ") failed: "), static_cast<int>(result));
         return false;
     }
     return true;
@@ -309,12 +377,17 @@ void VulkanFrame::destroyTargets()
     destroyImage(reactive_);
     destroyImage(outputDepth_);
     destroyImage(upscaled_);
+    destroyImage(uiLayer_);
+    destroyImage(hudless_);
     composeDepth_ = VK_NULL_HANDLE;
 }
 
 bool VulkanFrame::configure(const RemasterSettings& settings, VkExtent2D output, std::string& error)
 {
     settings_ = settings;
+    // The scene depth view is remade around every configure (VulkanScene::resize) and a new handle can equal
+    // the destroyed one: the compose set is rewritten on the next frame instead of trusting the handle.
+    composeDepth_ = VK_NULL_HANDLE;
     const float ratio = std::max(remasterUpscaleRatio(settings), 1.0f);
     const VkExtent2D render{std::max(1u, static_cast<std::uint32_t>(std::floor(output.width / ratio))),
                             std::max(1u, static_cast<std::uint32_t>(std::floor(output.height / ratio)))};
@@ -335,7 +408,9 @@ bool VulkanFrame::configure(const RemasterSettings& settings, VkExtent2D output,
         || !createImage(outputDepth_, output_, depthFormat_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                         VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, error)
         || !createImage(upscaled_, output_, kColourFormat, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                        VK_IMAGE_ASPECT_COLOR_BIT, error)) {
+                        VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || (hdrMode_ != 0
+            && !createImage(uiLayer_, output_, uiFormat_, sampled, VK_IMAGE_ASPECT_COLOR_BIT, error))) {
         destroyTargets();
         return false;
     }
@@ -351,7 +426,7 @@ void VulkanFrame::updateComposeSet(VkImageView colour, VkImageView depth)
     }
     composeDepth_ = depth;
     VkDescriptorImageInfo images[8] = {
-        {nearest_, colour, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {linear_, colour, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, // bilinear when scaled; texelFetch at 1:1
         {nearest_, motion_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {nearest_, reactive_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {nearest_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -372,6 +447,24 @@ void VulkanFrame::updateComposeSet(VkImageView colour, VkImageView depth)
         writes[i].pImageInfo = &images[i];
     }
     vkUpdateDescriptorSets(device_, 8, writes, 0, nullptr);
+    if (hdrMode_ != 0 && hdrSceneSet_ != VK_NULL_HANDLE) {
+        VkDescriptorImageInfo hdrImages[4] = {
+            {images[0].sampler, colour, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {nearest_, uiLayer_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {nearest_, upscaled_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {nearest_, uiLayer_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        };
+        VkWriteDescriptorSet hdrWrites[4]{};
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            hdrWrites[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            hdrWrites[i].dstSet = i < 2 ? hdrSceneSet_ : hdrUpscaledSet_;
+            hdrWrites[i].dstBinding = i % 2;
+            hdrWrites[i].descriptorCount = 1;
+            hdrWrites[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            hdrWrites[i].pImageInfo = &hdrImages[i];
+        }
+        vkUpdateDescriptorSets(device_, 4, hdrWrites, 0, nullptr);
+    }
 }
 
 const SceneMotion& VulkanFrame::beginFrame(const SceneCamera& camera, bool sceneChanged, double frameMs)
@@ -494,6 +587,7 @@ void VulkanFrame::resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkI
     // FSR: the scene, depth, motion and reactive mask in, the output-size image out (SHADER_READ_ONLY on both
     // sides of the dispatch; the runtime moves the output to GENERAL and back itself).
     bool upscaled = false;
+    upscaledThisFrame_ = false;
     if (fsr_ != nullptr && fsr_->ready() && settings_.debugView == RemasterDebugView::None) {
         VkImageMemoryBarrier toRead{};
         toRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -537,7 +631,43 @@ void VulkanFrame::resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkI
                              0, 1, &written, 0, nullptr, 0, nullptr);
     }
 
-    // Compose over the whole output image.
+    // FSR frame generation: the same depth and motion vectors (readable here) as this frame's inputs.
+    frameGenPrepared_ = false;
+    if (frameGen_ != nullptr && frameGen_->ready() && hudless_.image != VK_NULL_HANDLE && frameGenId_ != 0
+        && settings_.debugView == RemasterDebugView::None && scene.depthImage() != VK_NULL_HANDLE) {
+        VulkanFrameGen::Prepare in;
+        in.depth = scene.depthImage();
+        in.depthInfo = scene.depthImageInfo();
+        in.motion = motion_.image;
+        in.motionInfo = motion_.info;
+        in.render = render_;
+        in.jitterX = temporal() ? jitterPixels_[0] : 0.0f;
+        in.jitterY = temporal() ? jitterPixels_[1] : 0.0f;
+        in.frameMs = static_cast<float>(frameMs_);
+        in.reset = reset_;
+        in.nearClip = camera.nearClip;
+        in.farClip = camera.farClip;
+        in.fovYRadians = camera.fovYDegrees * 3.14159265358979323846f / 180.0f;
+        const kotor::Vec3 f = camera.forward;
+        const kotor::Vec3 u = camera.up;
+        float right[3] = {f.y * u.z - f.z * u.y, f.z * u.x - f.x * u.z, f.x * u.y - f.y * u.x};
+        const float length = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
+        for (float& c : right) {
+            c = length > 0.0f ? c / length : 0.0f;
+        }
+        const float position[3] = {camera.eye.x, camera.eye.y, camera.eye.z};
+        const float forward[3] = {f.x, f.y, f.z};
+        const float up[3] = {u.x, u.y, u.z};
+        std::copy(position, position + 3, in.position);
+        std::copy(forward, forward + 3, in.forward);
+        std::copy(up, up + 3, in.up);
+        std::copy(right, right + 3, in.right);
+        frameGenPrepared_ = frameGen_->prepare(commandBuffer, frameGenId_, in);
+    }
+
+    upscaledThisFrame_ = upscaled;
+    // Compose over the whole output image (HDR output composes later, over the UI layer: composeHdr).
+    if (hdrMode_ == 0) {
     VkRenderingAttachmentInfo colour{};
     colour.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     colour.imageView = outputView;
@@ -567,6 +697,7 @@ void VulkanFrame::resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkI
     vkCmdPushConstants(commandBuffer, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     vkCmdDraw(commandBuffer, 3, 1, 0, 0);
     vkCmdEndRendering(commandBuffer);
+    }
 
     // The scene depth back to an attachment (the stencil probe and the next frame expect it there).
     if (scene.depthImage() != VK_NULL_HANDLE) {
@@ -579,6 +710,133 @@ void VulkanFrame::resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkI
                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
                              0, nullptr, 1, &back);
     }
+}
+
+void VulkanFrame::prepareUiLayer(VkCommandBuffer commandBuffer)
+{
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = uiLayer_.image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+
+bool VulkanFrame::enableHudless(std::string& error)
+{
+    destroyImage(hudless_);
+    return createImage(hudless_, output_, outputFormat_,
+                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                       VK_IMAGE_ASPECT_COLOR_BIT, error);
+}
+
+void VulkanFrame::captureHudless(VkCommandBuffer commandBuffer, VkImage swapchainImage)
+{
+    VkImageMemoryBarrier barriers[2]{};
+    for (VkImageMemoryBarrier& barrier : barriers) {
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    }
+    barriers[1].image = hudless_.image;
+    barriers[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barriers[1].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    if (hdrMode_ != 0) {
+        // The scene alone, through the same output mapping as the presented frame.
+        barriers[1].newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        barriers[1].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &barriers[1]);
+        composeHdr(commandBuffer, hudless_.view, true);
+        barriers[1].oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        barriers[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barriers[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        barriers[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barriers[1]);
+        return;
+    }
+    barriers[0].image = swapchainImage;
+    barriers[0].oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barriers[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barriers[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barriers[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barriers[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barriers[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, barriers);
+    VkImageCopy copy{};
+    copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.dstSubresource = copy.srcSubresource;
+    copy.extent = {output_.width, output_.height, 1};
+    vkCmdCopyImage(commandBuffer, swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, hudless_.image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    barriers[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barriers[0].newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barriers[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barriers[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+    barriers[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barriers[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    barriers[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barriers[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                         nullptr, 0, nullptr, 2, barriers);
+}
+
+void VulkanFrame::composeHdr(VkCommandBuffer commandBuffer, VkImageView outputView, bool noUi)
+{
+    VkImageMemoryBarrier toRead{};
+    toRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    toRead.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    toRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toRead.image = uiLayer_.image;
+    toRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    toRead.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    if (!noUi) {
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toRead);
+    }
+    VkRenderingAttachmentInfo colour{};
+    colour.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    colour.imageView = outputView;
+    colour.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    colour.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    rendering.renderArea.extent = output_;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &colour;
+    vkCmdBeginRendering(commandBuffer, &rendering);
+    VkViewport viewport{0.0f, 0.0f, static_cast<float>(output_.width), static_cast<float>(output_.height), 0.0f, 1.0f};
+    VkRect2D scissor{{0, 0}, output_};
+    vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+    vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, hdrPipeline_);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, hdrLayout_, 0, 1,
+                            upscaledThisFrame_ ? &hdrUpscaledSet_ : &hdrSceneSet_, 0, nullptr);
+    const VkExtent2D source = upscaledThisFrame_ ? output_ : render_;
+    float push[12] = {
+        static_cast<float>(source.width), static_cast<float>(source.height),
+        source.width == output_.width && source.height == output_.height ? 1.0f : 0.0f, noUi ? 1.0f : 0.0f,
+        hdrLevels_.paperWhite, hdrLevels_.peak, hdrLevels_.black, hdrLevels_.knee,
+        hdrMode_ == 2 ? 1.0f : 0.0f, hdrLevels_.wideGamut ? 1.0f : 0.0f, hdrLevels_.calibrate ? 1.0f : 0.0f, 0.0f,
+    };
+    vkCmdPushConstants(commandBuffer, hdrLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), push);
+    vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+    vkCmdEndRendering(commandBuffer);
 }
 
 const char* VulkanFrame::upscalerLabel() const
@@ -595,6 +853,24 @@ void VulkanFrame::shutdown()
     destroyTargets();
     if (compose_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device_, compose_, nullptr);
+    }
+    if (hdrPipeline_ != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device_, hdrPipeline_, nullptr);
+        hdrPipeline_ = VK_NULL_HANDLE;
+    }
+    if (hdrLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, hdrLayout_, nullptr);
+        hdrLayout_ = VK_NULL_HANDLE;
+    }
+    if (hdrPool_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device_, hdrPool_, nullptr);
+        hdrPool_ = VK_NULL_HANDLE;
+        hdrSceneSet_ = VK_NULL_HANDLE;
+        hdrUpscaledSet_ = VK_NULL_HANDLE;
+    }
+    if (hdrSetLayout_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorSetLayout(device_, hdrSetLayout_, nullptr);
+        hdrSetLayout_ = VK_NULL_HANDLE;
     }
     if (layout_ != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(device_, layout_, nullptr);
