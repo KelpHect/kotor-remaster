@@ -20,8 +20,7 @@ cd /work/tree/engine
 BUILD=build/$PRESET
 if [ "$MODE" = build ] || [ "$MODE" = all ]; then
     t0=$(date +%s)
-    cmake --preset "$PRESET" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-        -DKOTOR_INSTALL_DIR=/game > /work/configure.log 2>&1 || { tail -30 /work/configure.log; exit 92; }
+    cmake --preset "$PRESET" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > /work/configure.log 2>&1 || { tail -30 /work/configure.log; exit 92; }
     cmake --build --preset "$PRESET" -- -k 0 -j "$JOBS" > /work/build.log 2>&1
     rc=$?
     echo "build rc=$rc seconds=$(( $(date +%s) - t0 ))"
