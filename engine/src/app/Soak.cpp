@@ -133,6 +133,9 @@ ProcessSample sampleProcess()
     out.userObjects = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
     out.gpuBytes = gpuBytesInUse();
 #elif defined(__linux__)
+    // Hand free heap back to the system first, as the Windows heap decommits free segments, so the private figure
+    // follows live memory and not what the allocator keeps for reuse.
+    malloc_trim(0);
     // /proc/self/statm (pages): size resident shared text lib data dt. The Windows "private bytes" are the committed
     // private memory, which is data+stack here; resident-minus-shared would count pages only as they are touched.
     if (std::FILE* statm = std::fopen("/proc/self/statm", "r")) {
