@@ -14,7 +14,8 @@ if [ ! -d .git ]; then git init -q .; fi
 git fetch -q /repo/kotor.git "+refs/heads/$BRANCH:refs/remotes/ci/$BRANCH" || { echo "fetch failed"; exit 90; }
 git checkout -q -f --detach "refs/remotes/ci/$BRANCH" || exit 91
 echo "tree: $(git rev-parse --short HEAD) $BRANCH"
-ln -sfn /artifacts /work/tree/artifacts
+# artifacts: a writable folder (some tools write artifacts/tmp) holding a read-only link to the copied oracles
+mkdir -p /work/artifacts_rw && ln -sfn /artifacts/lanes /work/artifacts_rw/lanes && ln -sfn /work/artifacts_rw /work/tree/artifacts
 ln -sfn /saves /work/tree/saves
 cd /work/tree/engine
 BUILD=build/$PRESET
