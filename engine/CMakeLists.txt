@@ -225,6 +225,7 @@ add_executable(kotor_engine
     src/render/VideoEffect.cpp
     src/render/VulkanBackend.cpp
     src/render/VulkanFrame.cpp
+    src/render/VulkanFrameGen.cpp
     src/render/VulkanFsr.cpp
     src/render/VulkanPost.cpp
     src/render/VulkanPostFx.cpp

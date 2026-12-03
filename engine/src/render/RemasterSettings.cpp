@@ -148,6 +148,16 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         out.bloom = true;
     } else if (name == "--remaster-tonemap") {
         out.tonemap = true;
+    } else if (name == "--remaster-fg-record") {
+        if (value.empty()) {
+            return false;
+        }
+        out.fgRecord = std::filesystem::path(value);
+    } else if (name == "--remaster-fg-record-frames") {
+        if (!number(n) || n < 2.0f || n > 600.0f) {
+            return false;
+        }
+        out.fgRecordFrames = static_cast<int>(n);
     } else if (name == "--remaster-hires-textures") {
         if (value.empty()) {
             return false;
