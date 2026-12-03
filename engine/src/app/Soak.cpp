@@ -8,7 +8,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <system_error>
+#if defined(__linux__)
+#include <malloc.h>
+#include <unistd.h>
+#endif
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -127,6 +132,28 @@ ProcessSample sampleProcess()
     out.gdiObjects = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
     out.userObjects = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
     out.gpuBytes = gpuBytesInUse();
+#elif defined(__linux__)
+    // /proc/self/statm: pages of total size, resident and shared; mallinfo2 for the live heap.
+    if (std::FILE* statm = std::fopen("/proc/self/statm", "r")) {
+        long size = 0;
+        long resident = 0;
+        long shared = 0;
+        if (std::fscanf(statm, "%ld %ld %ld", &size, &resident, &shared) == 3) {
+            const long page = sysconf(_SC_PAGESIZE);
+            out.workingSet = static_cast<std::int64_t>(resident) * page;
+            out.privateBytes = static_cast<std::int64_t>(resident - shared) * page;
+        }
+        std::fclose(statm);
+    }
+    const struct mallinfo2 heap = mallinfo2();
+    out.heapAllocated = static_cast<std::int64_t>(heap.uordblks + heap.hblkhd);
+    std::error_code error;
+    std::int64_t fds = 0;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd", error)) {
+        (void)entry;
+        ++fds;
+    }
+    out.handles = fds;
 #endif
     return out;
 }
