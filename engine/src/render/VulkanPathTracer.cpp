@@ -14,10 +14,10 @@ namespace ke {
 
 namespace {
 
-// shaders/rt/rt_common.glsl geometry record flags.
+// shaders/rt/rt_common.glsl geometry record flags (VulkanRemaster.cpp kGeom*: 16 is kGeomEnvMask).
 constexpr std::uint32_t kGeomLightmap = 2u;
 constexpr std::uint32_t kGeomUnlit = 8u;
-constexpr std::uint32_t kGeomTransmissive = 16u;
+constexpr std::uint32_t kGeomTransmissive = 64u;
 
 // shaders/rt/pt_common.glsl PtMaterial.kind and PtParams.flags.x.
 constexpr std::uint32_t kMatEnvMap = 1u;
