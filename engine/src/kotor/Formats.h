@@ -1401,6 +1401,7 @@ struct Entity {
     bool trapDetected = false;
     bool trapDisarmed = false;
     bool trapSprung = false;
+    bool trapFlagged = false; // retail trigger +0x2c8, set by the Flag Mine action (0050e400)
     // Merchant template data for Store entities.
     std::int32_t storeMarkUp = 100;
     std::int32_t storeMarkDown = 40;

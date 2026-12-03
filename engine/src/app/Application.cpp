@@ -11672,6 +11672,7 @@ int runApplication(const Options& options)
                     // ENGINE CHOICE: a walk (--input-script with walk steps) plays as a player who presses on through
                     // every autopause, so no backend stops on one.
                     const bool wanted = !walkActive && ((reason == 9 && userSettings->get("autopause.partykilled") != 0.0f)
+                        || (reason == 11 && !offlineRun && userSettings->get("autopause.minesighted") != 0.0f)
                         || (reason == 1 && userSettings->get("autopause.enemysighted") != 0.0f
                             // ENGINE CHOICE: scripted runs (gate, soak, fixed frames) would stop at every
                             // enemy; they pause for it only when a check asks for it.

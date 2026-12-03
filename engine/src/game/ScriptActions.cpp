@@ -417,7 +417,22 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
         if (taken.spell == 6) {
             api.session.unlockDoor(index, self, taken.kit);
         } else if (taken.spell == 1) {
-            api.session.disarmTrap(index);
+            // 004fbe40: Demolitions subskill 100 flags (action 27), 101 recovers (26), 102 examines (28);
+            // anything else disarms (25).
+            switch (taken.amount) {
+            case 100:
+                api.session.flagTrap(index);
+                break;
+            case 101:
+                api.session.recoverTrap(index);
+                break;
+            case 102:
+                api.session.examineTrap(index);
+                break;
+            default:
+                api.session.disarmTrap(index);
+                break;
+            }
         } else {
             api.log("ActionUseSkill: skill " + std::to_string(taken.spell) + " has no object effect");
         }
