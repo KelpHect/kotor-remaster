@@ -2,6 +2,7 @@
 #include "render/VulkanRemasterShaders.h"
 
 #include "core/Log.h"
+#include "render/GpuFatal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -517,7 +518,7 @@ void VulkanPathTracer::resize(VkExtent2D extent)
         return;
     }
     if (imagesReady_) {
-        vkDeviceWaitIdle(device_); // frames in flight still read and write these images and buffers
+        gpuIdle(device_, "vkDeviceWaitIdle (path tracer resize)"); // frames in flight still read and write these images and buffers
     }
     destroyImages();
     extent_ = extent;
@@ -547,7 +548,7 @@ void VulkanPathTracer::destroy()
     if (device_ == VK_NULL_HANDLE) {
         return;
     }
-    vkDeviceWaitIdle(device_);
+    gpuIdle(device_, "vkDeviceWaitIdle (path tracer destroy)");
     if (denoiser_) {
         denoiser_->destroy(*owner_);
         denoiser_.reset();

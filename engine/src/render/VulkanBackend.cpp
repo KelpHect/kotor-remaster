@@ -606,7 +606,7 @@ public:
         sceneChanged_ = true;
         if (scene_ != nullptr && sceneReady_) {
             // The previous scene's buffers and images may still be in flight.
-            vkDeviceWaitIdle(device_);
+            gpuIdle(device_, "vkDeviceWaitIdle (backend setScene)");
             std::string uploadError;
             if (!sceneRenderer_.upload(*scene_, uploadError)) {
                 logError(concat("Vulkan scene upload failed: ", uploadError));
@@ -621,7 +621,7 @@ public:
             return;
         }
         // A mesh this drops may still be in flight.
-        vkDeviceWaitIdle(device_);
+        gpuIdle(device_, "vkDeviceWaitIdle (backend syncSceneMeshes)");
         std::string uploadError;
         if (!sceneRenderer_.syncMeshes(*scene_, uploadError)) {
             logError(concat("Vulkan scene sync failed: ", uploadError));
@@ -695,7 +695,7 @@ public:
         if (frameGen_.wrapped()) {
             frameGen_.waitForPresents();
         }
-        checkGpu(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle (capture)");
+        gpuIdle(device_, "vkDeviceWaitIdle (capture)");
         VkBufferCreateInfo bufferInfo{};
         bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bufferInfo.size = bytes;
@@ -763,7 +763,7 @@ public:
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &command;
         vkQueueSubmit(graphicsQueue_, 1, &submit, VK_NULL_HANDLE);
-        vkQueueWaitIdle(graphicsQueue_);
+        gpuQueueIdle(device_, graphicsQueue_, "vkQueueWaitIdle (backend readbackPresented)");
         vkFreeCommandBuffers(device_, commandPool_, 1, &command);
 
         void* mapped = nullptr;
@@ -866,7 +866,7 @@ public:
     void releaseMovieFrame(std::uint64_t& textureId) override
     {
         if (device_ != VK_NULL_HANDLE) {
-            vkDeviceWaitIdle(device_); // frames in flight may still sample the image
+            gpuIdle(device_, "vkDeviceWaitIdle (backend releaseMovieFrame)"); // frames in flight may still sample the image
         }
         if (textureId != 0 && imguiInitialized_) {
             ImGui_ImplVulkan_RemoveTexture(
@@ -885,7 +885,7 @@ public:
             return false;
         }
         // Previous frames may still reference the buffers and textures being replaced.
-        vkDeviceWaitIdle(device_);
+        gpuIdle(device_, "vkDeviceWaitIdle (backend setPreviewScene)");
         previewScene_ = nullptr;
         if (scene == nullptr) {
             if (previewReady_) {
@@ -956,7 +956,7 @@ public:
     {
         const auto found = uiImages_.find(textureId);
         if (found != uiImages_.end()) {
-            vkDeviceWaitIdle(device_); // frames in flight may still sample the image
+            gpuIdle(device_, "vkDeviceWaitIdle (backend releaseUiImage)"); // frames in flight may still sample the image
             if (imguiInitialized_) {
                 ImGui_ImplVulkan_RemoveTexture(
                     reinterpret_cast<VkDescriptorSet>(static_cast<std::uintptr_t>(textureId)));
@@ -1091,7 +1091,7 @@ public:
         if (shadowProbeInFlight_) {
             // Test path only (--shadow-probe): wait for this frame, then count its stencil.
             shadowProbeInFlight_ = false;
-            vkQueueWaitIdle(graphicsQueue_);
+            gpuQueueIdle(device_, graphicsQueue_, "vkQueueWaitIdle (backend renderFrame)");
             sceneRenderer_.finishShadowProbe();
         }
 
@@ -1134,7 +1134,7 @@ public:
             // Frame generation goes first: its threads may still be presenting from the scene's depth, the
             // motion vectors and the HUD-less image, all destroyed below.
             quiesceFrameGen();
-            vkDeviceWaitIdle(device_);
+            gpuIdle(device_, "vkDeviceWaitIdle (backend shutdown)");
         }
         logGpuTimes();
         if (gpuTimes_ != VK_NULL_HANDLE) {
@@ -1748,6 +1748,7 @@ private:
         volkLoadDevice(device_);
         vkGetDeviceQueue(device_, graphicsFamily_, 0, &graphicsQueue_);
         vkGetDeviceQueue(device_, presentFamily_, 0, &presentQueue_);
+        gpuIdleQueues() = {graphicsQueue_, presentQueue_}; // bounded idle waits (render/GpuFatal.h gpuIdle)
         if (fgPresent.family != UINT32_MAX && fgAcquire.family != UINT32_MAX) {
             fgQueues_.game = {graphicsQueue_, graphicsFamily_};
             if (fgAsync.family != UINT32_MAX) {
@@ -2111,7 +2112,7 @@ private:
     bool recreateSwapchain(std::string& error)
     {
         quiesceFrameGen();
-        checkGpu(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle (swapchain recreation)");
+        gpuIdle(device_, "vkDeviceWaitIdle (swapchain recreation)");
         destroySwapchain();
         if (!createSwapchain(error)) {
             return false;

@@ -3,6 +3,7 @@
 #include "render/VulkanRemasterShaders.h"
 
 #include "core/Log.h"
+#include "render/GpuFatal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -816,7 +817,7 @@ bool VulkanRemaster::createImage(VkFormat format, VkImageUsageFlags usage, VkIma
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &command;
     vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE);
-    vkQueueWaitIdle(queue_);
+    gpuQueueIdle(device_, queue_, "vkQueueWaitIdle (remaster createImage)");
     vkFreeCommandBuffers(device_, commandPool_, 1, &command);
     return true;
 }
@@ -1727,7 +1728,7 @@ void VulkanRemaster::resize(VkExtent2D extent)
     if (modes_.screenPasses()) {
         // createScreenImages frees the old images and reservoir buffers: frames in flight may still use
         // them. Resizes are rare; wait for the device.
-        vkDeviceWaitIdle(device_);
+        gpuIdle(device_, "vkDeviceWaitIdle (remaster resize)");
         std::string error;
         if (!createScreenImages(error)) {
             logError(concat("remaster: screen images failed: ", error));
@@ -3278,7 +3279,7 @@ void VulkanRemaster::shutdown()
     if (device_ == VK_NULL_HANDLE) {
         return;
     }
-    vkDeviceWaitIdle(device_);
+    gpuIdle(device_, "vkDeviceWaitIdle (remaster shutdown)");
     for (auto& [key, entry] : blas_) {
         for (Blas& copy : entry.copies) {
             destroyBlas(copy);
