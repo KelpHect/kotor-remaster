@@ -580,6 +580,15 @@ void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colou
         vkCmdEndRendering(cmd);
         imageBarrier(cmd, visibility_.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColourOut, kColourWrite, kFragment, kShaderRead);
+        {
+            // The apply pass loads and blends over the scene colour the scene pass just wrote.
+            VkMemoryBarrier scene{};
+            scene.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            scene.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            scene.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 1, &scene, 0, nullptr, 0, nullptr);
+        }
         fullscreen(cmd, colourView, extent_, true);
         ApplyPush apply{};
         apply.texel[0] = texel[0];

@@ -23,7 +23,11 @@ float luma(vec3 c) {
 }
 
 vec3 tap(vec2 offset) {
-    vec3 c = max(textureLod(source, vUv + offset * pc.sourceTexel, 0.0).rgb, vec3(0.0));
+    // An overflowed half-float scene texel (Inf, or NaN from Inf * 0) would spread through the whole blur chain
+    // and back into the scene: such texels count as black, others are kept finite.
+    vec3 c = textureLod(source, vUv + offset * pc.sourceTexel, 0.0).rgb;
+    c = mix(c, vec3(0.0), isnan(c));
+    c = clamp(c, vec3(0.0), vec3(65000.0));
     return pc.firstStep > 0.5 && pc.sceneGamma > 0.0 ? pow(c, vec3(pc.sceneGamma)) : c;
 }
 
