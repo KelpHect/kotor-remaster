@@ -764,6 +764,12 @@ bool RouteTest::stands(Vec3 point) const
     const Vec3 from{point.x - 0.01f, point.y - 0.01f, point.z};
     const Vec3 to{point.x + 0.01f, point.y + 0.01f, point.z};
     const LineHit hit = line(from, to);
+    // Retail 004be5e0 ends with 004bc590(.., a8 = 0), for which 004bba40 counts every creature within both creature
+    // spaces and a centimetre of the point (all but the walker +0x2c, its target +0x30, the dead): such a point is
+    // unsafe. Not ported yet: the walking line test here (GameSession::routeTest bodies) still leaves out creatures
+    // near the start and the goal, which 004bba40 does not, so creatures crowd into each other, and counting them
+    // here then moves walkers by up to 2 m at every plan (kotor_walk_tatooine_hunt_departure loses its party to the
+    // Dark Jedi). Both go in together.
     return hit == LineHit::Clear || hit == LineHit::Creature;
 }
 
