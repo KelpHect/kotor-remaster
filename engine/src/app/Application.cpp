@@ -1,3 +1,4 @@
+#include "kotor/CaseFs.h"
 #include "app/Application.h"
 #include "app/FramePacer.h"
 #include "app/InputScript.h"
@@ -4592,7 +4593,7 @@ int runDialogueCorpusTest(GameSession& game)
     }
     std::error_code error;
     const std::filesystem::path modules =
-        std::filesystem::path(game.installPath()) / "modules";
+        ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "modules");
     if (std::filesystem::is_directory(modules, error)) {
         for (const std::filesystem::directory_entry& item :
              std::filesystem::directory_iterator(modules, error)) {
@@ -4692,7 +4693,7 @@ int runModulePlaythroughMatrix(const std::string& installPath)
     std::vector<std::string> modules;
     std::error_code moduleError;
     const std::filesystem::path modulesRoot =
-        std::filesystem::path(installPath) / "modules";
+        ke::kotor::caseResolve(std::filesystem::path(installPath) / "modules");
     if (std::filesystem::is_directory(modulesRoot, moduleError)) {
         for (const std::filesystem::directory_entry& item :
              std::filesystem::directory_iterator(modulesRoot, moduleError)) {
@@ -6240,7 +6241,7 @@ int runVfsTest(GameSession& game, const std::string& fixtureDirectory)
     }
 
     const std::filesystem::path sourceLip =
-        std::filesystem::path(game.installPath()) / "lips" / "localization.mod";
+        ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "lips" / "localization.mod");
     std::error_code copyError;
     std::filesystem::create_directories(temporary / "modules", copyError);
     std::filesystem::copy_file(sourceLip, temporary / "modules" / "end_m01aa.mod",
@@ -8508,7 +8509,7 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
     int camVidDlgs = 0;
     bool camVidNonDefault = false;
     std::map<std::int32_t, int> camVidValues;
-    const std::filesystem::path modulesPath = std::filesystem::path(game.installPath()) / "modules";
+    const std::filesystem::path modulesPath = ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "modules");
     std::error_code directoryError;
     for (const std::filesystem::directory_entry& item :
          std::filesystem::directory_iterator(modulesPath, directoryError)) {
