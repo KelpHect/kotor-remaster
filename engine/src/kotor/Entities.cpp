@@ -141,14 +141,35 @@ void applyCreatureStats(Entity& entity, const Gff& utc, std::uint32_t root)
             }
         }
     }
+    stats.specialAbilities.clear();
+    if (const GffField* list = utc.field(root, "SpecAbilityList"); list != nullptr) {
+        for (const std::uint32_t entry : utc.list(*list)) {
+            stats.specialAbilities.push_back({intField(utc, entry, "Spell", -1),
+                                              intField(utc, entry, "SpellFlags", 1),
+                                              intField(utc, entry, "SpellCasterLevel", 0)});
+        }
+    }
     stats.feats.clear();
     if (const GffField* list = utc.field(root, "FeatList"); list != nullptr) {
         for (const std::uint32_t entry : utc.list(*list)) {
             stats.feats.push_back(intField(utc, entry, "Feat", -1));
         }
     }
-    stats.maxForcePoints = intField(utc, root, "ForcePoints");
-    stats.forcePoints = intField(utc, root, "CurrentForce", stats.maxForcePoints);
+    {
+        // 004fd490: the UTC "ForcePoints" is the base; the maximum adds the ability modifiers per level.
+        const std::int32_t base = intField(utc, root, "ForcePoints");
+        std::int32_t levels = 0;
+        bool jedi = false;
+        for (const auto& [classId, classLevel] : stats.classes) {
+            levels += classLevel;
+            jedi = jedi || classId == 3 || classId == 4 || classId == 5;
+        }
+        const bool forceSensitive = std::find(stats.feats.begin(), stats.feats.end(), 116) != stats.feats.end();
+        stats.maxForcePoints = base > 0 || jedi
+            ? retailMaxForcePoints(base, levels, stats.abilities[4], stats.abilities[5], forceSensitive, jedi)
+            : 0;
+        stats.forcePoints = intField(utc, root, "CurrentForce", base);
+    }
     stats.combatDerived = false;
     stats.skills.clear();
     if (const GffField* list = utc.field(root, "SkillList"); list != nullptr) {

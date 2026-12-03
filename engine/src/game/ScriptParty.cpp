@@ -304,8 +304,11 @@ bool GameSession::loadNpcSheet(int npc)
         sheet.hp = std::clamp(gffInt(utc, root, "CurrentHitPoints",
                                      gffInt(utc, root, "HitPoints", sheet.maxHp)),
                               1, sheet.maxHp);
-        sheet.maxFp = std::max(0, gffInt(utc, root, "ForcePoints", 0));
-        sheet.fp = std::clamp(gffInt(utc, root, "CurrentForce", sheet.maxFp), 0, sheet.maxFp);
+        // 004fd490: the UTC "ForcePoints" is the base; the maximum is computed after the feats are read.
+        const std::int32_t baseFp = std::max(0, gffInt(utc, root, "ForcePoints", 0));
+        const std::int32_t currentFp = std::max(0, gffInt(utc, root, "CurrentForce", baseFp));
+        sheet.maxFp = baseFp;
+        sheet.fp = std::min(currentFp, baseFp);
         sheet.skillPoints = 0;
         sheet.featPoints = 0;
         sheet.attributePoints = 0;
@@ -320,6 +323,15 @@ bool GameSession::loadNpcSheet(int npc)
             for (const std::uint32_t entry : utc.list(*feats)) {
                 sheet.feats.insert(gffInt(utc, entry, "Feat", 0));
             }
+        }
+        {
+            const auto jediClass = [](std::int32_t id) { return id == 3 || id == 4 || id == 5; };
+            const bool jedi = jediClass(sheet.classId) || jediClass(sheet.secondClassId);
+            const std::int32_t levels = sheet.level + (sheet.secondClassId >= 0 ? sheet.secondClassLevel : 0);
+            sheet.maxFp = baseFp > 0 || jedi
+                ? kotor::retailMaxForcePoints(baseFp, levels, sheet.wis, sheet.cha, sheet.feats.contains(116), jedi)
+                : 0;
+            sheet.fp = std::min(currentFp, sheet.maxFp);
         }
         if (const kotor::GffField* skills = utc.field(root, "SkillList"); skills != nullptr) {
             const std::vector<std::uint32_t> rows = utc.list(*skills);

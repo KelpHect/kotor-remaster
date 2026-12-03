@@ -148,6 +148,7 @@ enum class ActorActionKind {
     RandomWalk,
     FollowObject,
     MoveAwayFromObject,
+    MoveAwayFromLocation,
     BarkString,
     EquipMostDamaging,
     CutsceneAttack,
@@ -230,6 +231,12 @@ struct ActorCombat {
 
 struct ActorState {
     std::deque<ActorAction> queue;
+    // A Force push in flight (retail OnApply of effect type 60, 004e3800, then the slide of 0051c0d0 at 25 m/s
+    // to `dest`).
+    struct Push {
+        bool active = false;
+        kotor::Vec3 dest;
+    } push;
     bool commandable = true; // Retail keeps this at object +0xe8.
     ScriptContext last;      // GetLast* survive between events, as object fields.
     bool seenPc = false;

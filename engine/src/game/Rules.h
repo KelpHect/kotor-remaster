@@ -70,14 +70,6 @@ struct CharacterSheet {
     float forceSuppressedTimer = 0.0f;
 };
 
-struct AttackResult {
-    std::int32_t roll = 0;
-    std::int32_t total = 0;
-    bool hit = false;
-    bool critical = false;
-    std::int32_t damage = 0;
-};
-
 struct ForcePowerInfo {
     std::int32_t id = 0;
     std::string label;
@@ -194,12 +186,13 @@ public:
         std::int32_t catchTime = 0;
     };
     SpellTimes spellTimes(std::int32_t powerId) const;
+    // spells.2da usertype of a row (1 Force power, 2 special ability), 0 when unknown: the CSWSpell
+    // byte +0x140 that the save roll 005b92b0 tests for the death save type.
+    std::int32_t spellUserType(std::int32_t powerId) const;
     std::int32_t maxForcePoints(std::int32_t classId, std::int32_t level,
-                                std::int32_t wisdom, std::int32_t charisma) const;
+                                std::int32_t wisdom, std::int32_t charisma, bool forceSensitive = false) const;
     std::int32_t forcePowerSaveDC(const CharacterSheet& sheet) const;
-    std::int32_t featAttackBonus(const CharacterSheet& sheet) const;
     std::int32_t featDamageBonus(const CharacterSheet& sheet) const;
-    std::int32_t twoWeaponPenalty(const CharacterSheet& sheet) const;
     std::int32_t toughnessBonus(const CharacterSheet& sheet) const;
     std::int32_t toughnessPerLevel(const CharacterSheet& sheet) const;
     // 004ed310 player branch: sum over the level entries of max(1, die + CON modifier + Toughness per level).
@@ -278,12 +271,6 @@ public:
     bool itemHasProperty(const InventoryItem& item, std::int32_t name) const;
     std::int32_t attackBonus(const CharacterSheet& sheet) const;
     std::int32_t damageBonus(const CharacterSheet& sheet) const;
-    std::int32_t initiativeBonus(const CharacterSheet& sheet) const;
-    AttackResult resolveAttack(const CharacterSheet& attacker, std::int32_t targetAc,
-                               std::uint32_t& rng, std::int32_t damageDice,
-                               std::int32_t damageDie, std::int32_t damageBonus,
-                               std::int32_t criticalThreat = 20,
-                               std::int32_t attackModifier = 0) const;
     void weaponDamage(const CharacterSheet& sheet, std::int32_t& dice, std::int32_t& die,
                       std::int32_t& bonus) const;
 

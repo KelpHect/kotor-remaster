@@ -510,6 +510,13 @@ public:
     bool detectTrap(std::size_t entityIndex);      // Awareness check
     void updateMineChecks(float dt);               // retail 004fa390 UpdateMineCheck, party members
     bool disarmTrap(std::size_t entityIndex);      // Security check; failure springs it
+    // The mine actions of the controlled creature (ActionUseSkill Demolitions, subskills 100 flag, 101 recover,
+    // 102 examine; retail 0050e400, 00518c40, 0050e900): Demolitions rank + d20 (a flat 20 out of combat)
+    // against the disarm DC less 5 / plus 10 / less 7. Each returns whether the roll made it.
+    bool flagTrap(std::size_t entityIndex);
+    std::int32_t mineRoll(std::int32_t rank); // rank + d20, a flat 20 out of combat
+    bool recoverTrap(std::size_t entityIndex);
+    bool examineTrap(std::size_t entityIndex);
     bool playerHasKey(const std::string& keyTag);
     // Length of the walkmesh path from the player to an entity; negative when
     // the straight walk is blocked by a wall or leaves the walkmesh.
@@ -1422,6 +1429,7 @@ private:
     std::vector<std::string> combatLog_;
     bool playerDead_ = false;
     int autoPauseRequest_ = 0;
+    bool mineSighted_ = false; // 005fa5a0 +0x328: a detected mine is in sight, the autopause (reason 11) already taken
     bool enemySighted_ = false;      // retail client +0x324: a hostile has been in sight
     bool enemySightedPauseForTest_ = false;
     float enemySightedTimer_ = 0.0f; // retail +0x394: 10 s after the last one

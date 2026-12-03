@@ -429,6 +429,13 @@ struct CombatOps {
                 result.minDamage = found->damageMin;
                 result.maxDamage = found->damageMax;
             }
+            // Sneak Attack feats 60..69 (SNEAK_ATTACK_1D6..10D6), the same creature statistics as the PC's
+            // (005b8820): the highest one the creature's feat list holds sets the dice.
+            for (const std::int32_t feat : found->stats.feats) {
+                if (feat >= 60 && feat <= 69) {
+                    result.sneakDice = std::max(result.sneakDice, feat - 59);
+                }
+            }
             for (const kotor::ActiveEffect& active : found->effects) {
                 if (active.remaining > 0.0f) {
                     result.attack += active.attackBonus;
@@ -956,6 +963,11 @@ struct CombatOps {
         ScriptApi a = api();
         ActorCombat& combat = a.actor(self).combat;
         s.traceRound(a.sim().combatRoundCounter, self, true); // 004d4620 EndCombatRound
+        // EffectBodyFuel (type 98, OnApply 004de5b0 raises creature +0xa9c): 004d4620 sets the current
+        // Force points to the maximum (004fd490) as the round ends.
+        if (hasEffectOfType(a, self, effect::kBodyFuel)) {
+            changeForce(self, 1 << 20);
+        }
         combat.roundActive = false;
         combat.lastHostileTarget = combat.attemptedTarget;
         combat.lastAttackAction = combat.pendingAction;
@@ -1583,9 +1595,10 @@ struct CombatOps {
     // retail 005b92b0 SavingThrowRoll: d20 + base + effect bonus (capped at 20) >= DC is 1.
     // A failed save against a save type the creature is immune to returns 2: type 10
     // (mind) -> immunity 1, 12 (poison) -> 2, 5 (disease) -> 3, 8 (fear) -> 4, 14 (trap) -> 5.
-    // Type 4 (death) needs the casting spell's +0x140 flag, which is not modelled.
+    // Type 4 (death): immunity 0x20 (DAT_00746974) when the casting spell's +0x140 byte
+    // (spells.2da usertype) is 1 or 2, so `spell` is the spell id of the running script, -1 for none.
     std::int32_t savingThrow(std::uint32_t object, std::int32_t which, std::int32_t dc,
-                             std::int32_t saveType = 0)
+                             std::int32_t saveType = 0, std::int32_t spell = -1)
     {
         ScriptApi a = api();
         // 004f3fe0 case 3: the increases and the decreases are each capped at 20 before they are subtracted.
@@ -1613,8 +1626,12 @@ struct CombatOps {
         if (natural + saveBase(object, which) + bonus >= dc) {
             return 1;
         }
-        const std::int32_t immunity = saveType == 10 ? 1 : saveType == 12 ? 2 : saveType == 5 ? 3
+        std::int32_t immunity = saveType == 10 ? 1 : saveType == 12 ? 2 : saveType == 5 ? 3
             : saveType == 8 ? 4 : saveType == 14 ? 5 : -1;
+        if (saveType == 4) {
+            const std::int32_t kind = spell >= 0 ? s.rules_.spellUserType(spell) : 0;
+            immunity = kind == 1 || kind == 2 ? 32 : -1;
+        }
         return immunity >= 0 && holdsImmunity(a, object, immunity) ? 2 : 0;
     }
 
@@ -1951,7 +1968,9 @@ struct CombatOps {
     // 005b23a0 flips a coin between the two talent groups, and falls back to the
     // other when one finds nothing. The power group is the known powers, then the powers
     // of items (005abd00: the carried items of the creature's repository, which is the
-    // party's for a party member). NOT YET: special abilities (005ab9e0) and the
+    // party's for a party member). The power group starts with the special abilities
+    // (005ab9e0: ready entries whose spell matches the category and has no Exclusion; Best takes
+    // the highest maxcr with no limit, ties and Random draw at random). NOT YET: the
     // equipped-item pass of 005abd00.
     TalentPick pickTalent(std::uint32_t object, std::int32_t category, std::int32_t crMax, bool random,
                           std::int32_t excludeType, std::int32_t excludeId) const
@@ -1960,6 +1979,33 @@ struct CombatOps {
             const std::int32_t type = power ? 0 : 1;
             if (excludeType == type && excludeId == -1) {
                 return {};
+            }
+            if (power) {
+                if (const kotor::Entity* creature = entity(object); creature != nullptr) {
+                    std::vector<TalentPick> specials;
+                    std::int32_t specialCr = -100;
+                    for (const kotor::CreatureStats::SpecialAbility& ability : creature->stats.specialAbilities) {
+                        if (ability.flags == 0 || ability.spell < 0
+                            || !categoryMatches(s.rules_.talentInt(true, ability.spell, "category", -1), category)
+                            || s.rules_.talentInt(true, ability.spell, "exclusion", 0) != 0) {
+                            continue;
+                        }
+                        const std::int32_t cr = s.rules_.talentInt(true, ability.spell, "maxcr", 0);
+                        if (!random) {
+                            if (cr < specialCr) {
+                                continue;
+                            }
+                            if (cr > specialCr) {
+                                specials.clear();
+                                specialCr = cr;
+                            }
+                        }
+                        specials.push_back({0, ability.spell, 0});
+                    }
+                    if (!specials.empty()) {
+                        return specials[s.random() % specials.size()];
+                    }
+                }
             }
             std::vector<TalentPick> options;
             TalentPick best;
@@ -2046,6 +2092,15 @@ struct CombatOps {
             return;
         }
         changeForce(self, -forceCost(self, action.spell));
+        // 004eddd0 -> 005a6880: casting a special ability (class slot 0xfe) spends its ready flag.
+        if (kotor::Entity* caster = entity(self); caster != nullptr && !isPc(self)) {
+            for (kotor::CreatureStats::SpecialAbility& ability : caster->stats.specialAbilities) {
+                if (ability.spell == action.spell && ability.flags == 1) {
+                    ability.flags = 0;
+                    break;
+                }
+            }
+        }
         const std::string script = s.rules_.powerImpactScript(action.spell);
         if (script::aiTraceEnabled()) {
             logInfo(concat("CAST caster ", self, " target ", action.object, " spell ", action.spell, " script ", script));
@@ -2931,15 +2986,48 @@ Cells getSpellSaveDc(ActionCall& call)
 Cells savingThrow(ActionCall& call)
 {
     const std::int32_t which = call.id == 108 ? 1 : call.id == 109 ? 2 : 3;
+    const ScriptContext& context = call.api().context();
+    const auto spell = context.find("spellId");
     return ActionCall::retInt(CombatOps{call.session}.savingThrow(
         call.objectArg(0), which, static_cast<std::int32_t>(call.intArg(1)),
-        call.hasArg(2) ? static_cast<std::int32_t>(call.intArg(2)) : 0));
+        call.hasArg(2) ? static_cast<std::int32_t>(call.intArg(2)) : 0,
+        spell != context.end() ? static_cast<std::int32_t>(spell->second) : -1));
 }
 
 Cells savingThrowValue(ActionCall& call)
 {
     const std::int32_t which = call.id == 491 ? 1 : call.id == 493 ? 2 : 3;
     return ActionCall::retInt(CombatOps{call.session}.saveBase(call.objectArg(0), which));
+}
+
+// ACT_146 TouchAttackMelee / ACT_147 TouchAttackRanged 00548ca0 (command id 0x92 melee, 0x93 ranged):
+// the caller's attack bonus (005a7770 melee, 005a7b60 ranged) + d20 against the target's AC
+// (005ad0e0). A bolt a lightsaber deflects is a miss (005b8e50), a natural 1 misses, a natural
+// 20 hits and then rolls the confirm: 2 on a confirmed critical, else 1. Returns 0 miss, 1 hit,
+// 2 critical hit. A target that is not a creature returns 0. NOT YET: the attacker that is not a
+// creature (retail returns 1 for two object types of DAT_00746638/9) and the attack-feedback event.
+Cells touchAttack(ActionCall& call)
+{
+    CombatOps ops{call.session};
+    ScriptApi a = call.api();
+    const std::uint32_t attacker = call.self();
+    const std::uint32_t target = call.objectArgOrInvalid(0);
+    if (!a.isCreature(target) || !a.isCreature(attacker)) {
+        return ActionCall::retInt(0);
+    }
+    const std::int32_t bonus = ops.profile(attacker, false, -1).attack;
+    const std::int32_t ac = ops.armorClass(target, attacker);
+    const std::int32_t natural = ops.roll(20);
+    if (call.id == 147 && ops.tryDeflect(target, natural + bonus) != 0) {
+        return ActionCall::retInt(0);
+    }
+    if (natural == 1 || (natural != 20 && natural + bonus < ac)) {
+        return ActionCall::retInt(0);
+    }
+    if (natural != 20) {
+        return ActionCall::retInt(1);
+    }
+    return ActionCall::retInt(ops.roll(20) + bonus >= ac ? 2 : 1);
 }
 
 // ACT_299: half on a Reflex success. Evasion feats are not modelled.
@@ -4396,6 +4484,82 @@ int CombatOps::gate()
                   && savingThrow(hostile, 3, -500, 8) == 1,
               "save_immune_returns_2_005b92b0");
         std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == 15; });
+        // Death save (type 4): immunity 0x20 only for a Force power or special ability spell (005b92b0).
+        applyEngineEffect(hostile, 15, {script::Value::makeInt(32)}, 6.0f, pc);
+        check(savingThrow(hostile, 3, 500, 4, 23) == 2 && savingThrow(hostile, 3, 500, 4, 52) == 2
+                  && savingThrow(hostile, 3, 500, 4, -1) == 0 && savingThrow(hostile, 3, 500, 4, 70) == 0,
+              "save_death_type_005b92b0");
+        std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == 15; });
+    }
+
+    // ---- Force push (004e3800, 0051c0d0): the target slides away from the creator --------------
+    {
+        const kotor::Vec3 before = a.position(hostile);
+        const kotor::Vec3 from = a.position(pc);
+        const float gapBefore = std::hypot(before.x - from.x, before.y - from.y);
+        applyEngineEffect(hostile, effect::kForcePushed, {}, 3.0f, pc);
+        check(a.actor(hostile).push.active, "force_push_starts_a_slide_004e3800");
+        for (int step = 0; step < 20; ++step) {
+            tickScriptEffects(a, 0.05f);
+        }
+        const kotor::Vec3 after = a.position(hostile);
+        const float gapAfter = std::hypot(after.x - from.x, after.y - from.y);
+        logInfo(concat("combat family: force push gap ", gapBefore, " -> ", gapAfter));
+        check(!a.actor(hostile).push.active && gapAfter >= gapBefore - 1.0e-3f && gapAfter <= gapBefore + 5.5f,
+              "force_push_slide_ends_within_5m_0051c0d0");
+        std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == effect::kForcePushed; });
+    }
+
+    // ---- NPC sneak attack dice come from the Sneak Attack feats 60..69 (005b8820) -----------------
+    {
+        kotor::Entity& creature = *entity(hostile);
+        const std::vector<std::int32_t> savedFeats = creature.stats.feats;
+        creature.stats.feats = {61, 63};
+        check(profile(hostile, false, -1).sneakDice == 4, "npc_sneak_dice_from_feats_60_69");
+        creature.stats.feats = savedFeats;
+    }
+
+    // ---- max Force points, 004fd490: stored MaxForcePoints of the Jedi companions of a retail save ----
+    check(kotor::retailMaxForcePoints(60, 10, 13, 16, false, true) == 100
+              && kotor::retailMaxForcePoints(44, 11, 12, 13, false, true) == 66
+              && kotor::retailMaxForcePoints(90, 3, 10, 10, true, true) == 130
+              && kotor::retailMaxForcePoints(90, 3, 10, 10, true, false) == 0,
+          "max_force_points_004fd490");
+
+    // ---- special abilities in the talent pick (005ab9e0) and Body Fuel (004d4620) -------------
+    {
+        kotor::Entity& creature = *entity(hostile);
+        const auto savedAbilities = creature.stats.specialAbilities;
+        const std::int32_t savedMaxFp = creature.stats.maxForcePoints;
+        const std::int32_t category = s.rules_.talentInt(true, 52, "category", -1);
+        creature.stats.specialAbilities = {{52, 1, 0}};
+        creature.stats.maxForcePoints = 40;
+        bool picked = false;
+        for (int tries = 0; tries < 60 && !picked; ++tries) {
+            const TalentPick pick = pickTalent(hostile, category, -1, true, -1, -1);
+            picked = pick.type == 0 && pick.id == 52;
+        }
+        check(picked, "special_ability_is_picked_005ab9e0");
+        ActorAction cast;
+        cast.spell = 52;
+        cast.object = hostile;
+        finishCast(hostile, cast);
+        check(creature.stats.specialAbilities.front().flags == 0, "special_ability_spends_its_flag_005a6880");
+        bool again = false;
+        for (int tries = 0; tries < 60 && !again; ++tries) {
+            const TalentPick pick = pickTalent(hostile, category, -1, true, -1, -1);
+            again = pick.type == 0 && pick.id == 52;
+        }
+        check(!again, "spent_special_ability_is_not_picked");
+        // Body Fuel (type 98): the Force points refill to the maximum when the round ends.
+        applyEngineEffect(hostile, effect::kBodyFuel, {}, 10.0f, hostile);
+        changeForce(hostile, -1000);
+        check(forcePoints(hostile) == 0, "force_points_emptied");
+        endRound(hostile);
+        check(forcePoints(hostile) == 40, "body_fuel_refills_force_points_004d4620");
+        std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == effect::kBodyFuel; });
+        creature.stats.specialAbilities = savedAbilities;
+        creature.stats.maxForcePoints = savedMaxFp;
     }
 
     // ---- the leader picks the next enemy after a kill (004d4620 -> 005b6980) -------
@@ -4564,6 +4728,8 @@ void registerCombatActions(HandlerTable& table)
     table.add(480, awardStealthXp);
     table.add(481, getStealthXp);
     table.add(482, setStealthXp);
+    table.add(146, touchAttack);
+    table.add(147, touchAttack);
     table.add(491, savingThrowValue);
     table.add(492, savingThrowValue);
     table.add(493, savingThrowValue);

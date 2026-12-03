@@ -535,6 +535,90 @@ bool GameSession::disarmTrap(std::size_t index)
     return true;
 }
 
+// The roll the mine actions share (0050e400, 00518c40, 0050e900): Demolitions rank (005aa570 skill 1) +
+// d20, a flat 20 while the creature is not in combat (creature +0x138).
+std::int32_t GameSession::mineRoll(std::int32_t rank)
+{
+    const bool fighting = ScriptApi{*this}.actor(controlledObject()).combat.inCombat;
+    return rank + (fighting ? 1 + static_cast<std::int32_t>(random() % 20u) : 20);
+}
+
+bool GameSession::flagTrap(std::size_t index)
+{
+    if (index >= scene_.entities.size()) {
+        return false;
+    }
+    kotor::Entity& entity = scene_.entities[index];
+    if (!entity.trapFlag || !entity.trapDetected || entity.trapDisarmed) {
+        return false;
+    }
+    const std::int32_t total = mineRoll(skillRank("demolitions"));
+    const std::int32_t dc = std::max(1, entity.trapDisarmDC - 5); // 0050e400: the DC less 5, at least 1
+    const bool ok = total >= dc;
+    logEvent(std::string("flag trap: ") + std::to_string(total) + (ok ? " >= " : " < ") + std::to_string(dc));
+    if (ok) {
+        entity.trapFlagged = true;
+    }
+    return ok;
+}
+
+bool GameSession::examineTrap(std::size_t index)
+{
+    if (index >= scene_.entities.size()) {
+        return false;
+    }
+    const kotor::Entity& entity = scene_.entities[index];
+    if (!entity.trapFlag || !entity.trapDetected || entity.trapDisarmed) {
+        return false;
+    }
+    const std::int32_t total = mineRoll(skillRank("demolitions"));
+    const std::int32_t dc = std::max(1, entity.trapDisarmDC - 7); // 0050e900: the DC less 7, at least 1
+    const bool ok = total >= dc;
+    logEvent(std::string("examine trap: ") + std::to_string(total) + (ok ? " >= " : " < ") + std::to_string(dc));
+    return ok;
+}
+
+bool GameSession::recoverTrap(std::size_t index)
+{
+    if (index >= scene_.entities.size()) {
+        return false;
+    }
+    kotor::Entity& entity = scene_.entities[index];
+    if (!entity.trapFlag || !entity.trapDisarmable || !entity.trapDetected || entity.trapDisarmed) {
+        return false;
+    }
+    // 00518c40 (type 26): the disarm roll against the DC plus 10 (at least 1, no 35 limit). Success takes the
+    // mine out of the area and gives the traps.2da "resref" item of its trap type to the creature; missing by
+    // more than 5 springs it.
+    const std::int32_t total = mineRoll(skillRank("demolitions"));
+    const std::int32_t dc = std::max(1, entity.trapDisarmDC + 10);
+    const bool ok = total >= dc;
+    logEvent(std::string("recover trap: ") + std::to_string(total) + (ok ? " >= " : " < ") + std::to_string(dc));
+    if (!ok) {
+        if (total < dc - 5) {
+            springTrap(index, controlledObject());
+        }
+        return false;
+    }
+    if (auto data = install_.find("traps", 2017); data.has_value()) {
+        try {
+            const kotor::TwoDa traps = kotor::TwoDa::parse(std::move(*data), "traps.2da");
+            const std::string row = std::to_string(entity.trapType);
+            if (traps.rowIndex(row) >= 0) {
+                const std::string item = traps.cell(row, "resref");
+                if (!item.empty() && item != "****") {
+                    giveItem(item, controlledObject(), 1, script::kObjectInvalid);
+                }
+            }
+        } catch (const kotor::FormatError&) {
+        }
+    }
+    entity.trapDisarmed = true;
+    ScriptContext extra{{"lastDisarmed", controlledObject()}};
+    runHook("OnDisarm", index, controlledObject(), &extra);
+    return true;
+}
+
 // ---- GameSession: click handling -------------------------------------------
 
 UseOutcome GameSession::useObject(std::size_t index)
@@ -3558,6 +3642,51 @@ int runRemainingActionsFamilyTest(GameSession& game)
         as(trask, 23, {obj(pc), num(0), real(gapTo(me) + 3.0)});
         tickFor(game, 8.0f);
         check(gapTo(me) > 2.0f, "move_away_gained_distance");
+    }
+
+    // ActionMoveAwayFromLocation (360): the same, from a point.
+    {
+        const kotor::Vec3 me = api.position(pc);
+        const std::int64_t spot = callAction(game, 213, {obj(pc)});
+        const float before = gapTo(me);
+        const std::vector<script::Value> from{script::Value::makeEngine(spot)};
+        as(trask, 360, {from, num(0), real(before + 3.0)});
+        tickFor(game, 8.0f);
+        check(gapTo(me) > before + 1.0f, "move_away_from_location_gained_distance");
+    }
+
+    // A planted mine: detect, flag (0050e400), examine (0050e900), recover into the inventory (00518c40).
+    {
+        const std::size_t mine = api.entityFor(trask);
+        check(mine != static_cast<std::size_t>(-1), "mine_host_found");
+        if (mine != static_cast<std::size_t>(-1)) {
+            kotor::Entity& host = api.scene().entities[mine];
+            const kotor::Entity saved = host;
+            host.trapFlag = true;
+            host.trapDetectable = true;
+            host.trapDisarmable = true;
+            host.trapDetected = false;
+            host.trapDisarmed = false;
+            host.trapFlagged = false;
+            host.trapDetectDC = 1;
+            host.trapDisarmDC = 1;
+            host.trapType = 1;
+            const auto stacks = [&]() {
+                std::int32_t total = 0;
+                for (const InventoryItem& item : game.inventory()) {
+                    total += item.stack;
+                }
+                return total;
+            };
+            check(!game.flagTrap(mine) && !game.recoverTrap(mine), "undetected_mine_cannot_be_worked");
+            check(game.detectTrap(mine) && host.trapDetected, "mine_detected");
+            check(game.examineTrap(mine), "mine_examined");
+            check(game.flagTrap(mine) && host.trapFlagged, "mine_flagged_0050e400");
+            const std::int32_t before = stacks();
+            check(game.recoverTrap(mine) && host.trapDisarmed, "mine_recovered_00518c40");
+            check(stacks() == before + 1, "recovered_mine_enters_the_inventory");
+            host = saved;
+        }
     }
 
     // ActionForceFollowObject (167): closes it again and keeps the queue until cleared.
