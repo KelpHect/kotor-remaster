@@ -4,3 +4,4 @@ idle 30
 note after-capture
 list kinds=creature,door,placeable,trigger range=60
 sheet
+expect global DISCOVERY_STOP = 99
