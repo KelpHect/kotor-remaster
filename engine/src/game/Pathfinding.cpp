@@ -2127,10 +2127,9 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
                                        float dt, float stopDistance, bool ramp)
 {
     ScriptApi api{*this};
-    const Vec3 from = api.position(object);
+    Vec3 from = api.position(object); // Moved to a safe start by a new plan (004c22b8).
     const float straight = length2D(from, target);
     nav::NavMesh* mesh = navMesh();
-
     const auto finish = [&](ActorStep step, MoveOutcome outcome, std::size_t door) {
         if (outcome == MoveOutcome::Arrived) {
             if (const auto walking = nav_->actors.find(object); walking != nav_->actors.end()) {
@@ -2138,6 +2137,11 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
                 walking->second.hasLastBump = false;
             }
             nav_->walkFactor.erase(object);
+        }
+        if (pathTraceOn() && object == controlledObject() && outcome != MoveOutcome::Moving && outcome != moveOutcome_) {
+            logInfo(concat("PATHTRACE finish t=", elapsed_, " step=", static_cast<int>(step), " outcome=",
+                           static_cast<int>(outcome), " door=", door < scene_.entities.size() ? scene_.entities[door].tag
+                                                                                               : std::string("-")));
         }
         // The outcome of the player's click walk belongs to the steered creature.
         if (object == controlledObject()) {
@@ -2199,7 +2203,8 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
     const float radius = creatureRadius(object);
     // A walker standing out a door asks again only when its wait is over, not on the frame the door commits.
     bool replan = !route.valid || (route.doorVersion != nav_->doorVersion && route.waitLeft <= 0.0f)
-        || length2D(route.target, target) > kRepathTargetMove;
+        || length2D(route.target, target) > kRepathTargetMove
+        || (route.shortOfTarget && std::fabs(route.range - stopDistance) > kRangeEpsilon);
     if (!replan && route.next < route.path.points.size()) {
         // Pushed or jumped off the route.
         const Vec3 near = nav::closestOnSegment2D(from, route.path.points[route.next - 1],
@@ -2233,20 +2238,35 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
             }
         }
         route.shortOfTarget = stopDistance > kRangeEpsilon;
+        route.range = stopDistance;
         route.path = mesh->findPath(from, goal, radius, nav_->closed);
         // 0051f4f0: a creature with an attack target (+0x50c) that has less than 5 m to go plans on the local grid.
         const bool fights = scriptWorld_.get(object) != nullptr
             && api.actor(object).combat.attackTarget != script::kObjectInvalid;
         const nav::RouteKind kind = mesh->planRoute(route.path, routeTest(*mesh, object, target),
                                                     fights && std::hypot(from.x - target.x, from.y - target.y, from.z - target.z) < 5.0f);
+        // 004c2200 at 004c22b8: the creature is put on the safe spot its route starts from (004cd1a0).
+        if (route.path.startMoved && !route.path.points.empty()) {
+            from = route.path.points.front();
+            api.setPosition(object, from);
+        }
         if (pathTraceOn() && object == controlledObject()) {
             const std::size_t who = object == scriptWorld_.pc ? playerEntity_ : api.entityFor(object);
             std::string text = concat("PATHTRACE ", who < scene_.entities.size() ? scene_.entities[who].tag : std::string("?"),
                                       " t=", elapsed_, " status=", static_cast<int>(route.path.status), " kind=",
                                       static_cast<int>(kind), " stop=", stopDistance, " pts");
-            for (const Vec3& p : route.path.points) {
+            const nav::RouteTest legCheck = routeTest(*mesh, object, target);
+            for (std::size_t i = 0; i < route.path.points.size(); ++i) {
+                const Vec3& p = route.path.points[i];
                 text += concat(" (", p.x, ",", p.y, ",", p.z, ")");
+                if (i > 0) {
+                    const nav::LineHit hit = legCheck.line(route.path.points[i - 1], p);
+                    if (hit != nav::LineHit::Clear) {
+                        text += concat("!", static_cast<int>(hit));
+                    }
+                }
             }
+            text += concat(" startStands=", legCheck.stands(route.path.points.front()) ? 1 : 0);
             logInfo(text);
         }
         route.next = 1;
@@ -3703,7 +3723,7 @@ int runPathfindingFamilyTest(GameSession& game)
                 // point that range short of it, and each stride passes 00512fd0, the planner's own placeable test. The
                 // walk must end there and never stand still while it is under way (it used to replan every frame against
                 // a wall line the plan did not know).
-                if (pair % 16 == 0) {
+                if (approaches < 4) {
                     game.position_ = from;
                     ++approaches;
                     if (game.moveTo(centre, 1.5f, true)) {
@@ -3726,6 +3746,51 @@ int runPathfindingFamilyTest(GameSession& game)
                 }
             }
         }
+        // A goal or start inside a placeable (004c2200): the goal moves to the safe spot 004be860 finds within 2 m
+        // (004c2347); the start too, and the creature is put on it (004c22b8, 004cd1a0), so the walk leads out.
+        bool safeChecked = false;
+        for (const nav::SolidObject& solid : mesh->solids()) {
+            if (safeChecked || solid.door >= 0
+                || game.scene_.entities[solid.entity].name.find("Power Conductor") == std::string::npos) {
+                continue;
+            }
+            const Vec3 centre = game.scene_.entities[solid.entity].position;
+            const float ring = 0.5f * length2D(solid.min, solid.max) + 1.0f;
+            Vec3 outside{};
+            bool found = false;
+            for (int side = 0; side < 16 && !found; ++side) {
+                const float angle = static_cast<float>(side) * 0.3926991f;
+                outside = {centre.x + std::cos(angle) * ring, centre.y + std::sin(angle) * ring, centre.z};
+                found = mesh->locate(outside) >= 0 && test.stands(outside);
+            }
+            if (!found || test.stands(centre)) {
+                continue;
+            }
+            safeChecked = true;
+            Vec3 safe{};
+            const bool spot = mesh->safeSpot(test, centre, 2.0f, true, safe);
+            check(spot && test.stands(safe) && length2D(safe, centre) <= 2.0f + test.radius, tag + ".safe_spot_stands");
+            nav::PathResult inward = mesh->findPath(outside, centre, test.radius, test.closed);
+            mesh->planRoute(inward, test, false);
+            check(!inward.points.empty() && test.stands(inward.points.back()) && !inward.startMoved,
+                  tag + ".goal_in_placeable_moves_to_safe_spot");
+            nav::PathResult outward = mesh->findPath(centre, outside, test.radius, test.closed);
+            mesh->planRoute(outward, test, false);
+            check(!outward.points.empty() && outward.startMoved && test.stands(outward.points.front()),
+                  tag + ".start_in_placeable_moves_to_safe_spot");
+            game.position_ = centre;
+            walkPc(outside, 0.0f, true, 10.0f);
+            check(length2D(game.position(), outside) < 0.5f, tag + ".walk_out_of_placeable");
+            // A walk to the same goal with a shorter range plans again (004c3260 plans to range - 0.001 short of it).
+            game.position_ = outside;
+            walkPc(centre, 2.5f, true, 10.0f);
+            const float wide = length2D(game.position(), centre);
+            walkPc(centre, 1.5f, true, 10.0f);
+            const float close = length2D(game.position(), centre);
+            info(tag + " range walk wide=" + std::to_string(wide) + " close=" + std::to_string(close));
+            check(wide <= 2.6f && close <= 1.6f, tag + ".shorter_range_replans");
+        }
+        check(safeChecked, tag + ".safe_spot_not_vacuous");
         info(tag + " power conductors " + std::to_string(conductors) + ", routes past one " + std::to_string(pairs)
              + ", slowest plan " + std::to_string(slowest) + " us");
         check(conductors > 0 && pairs > 0, tag + ".placeable_avoidance_not_vacuous");

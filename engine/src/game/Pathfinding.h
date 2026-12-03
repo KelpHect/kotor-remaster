@@ -65,6 +65,9 @@ struct PathResult {
     std::vector<int> doorsCrossed; // Door lines the path goes through (open at query time).
     int blockingDoor = -1;       // Door line index when DoorBlocked.
     float length = 0.0f;
+    // planRoute moved the start, where the body could not stand, to a safe spot (004c2200 at 004c22b8): the creature is
+    // put there (004cd1a0) before it walks.
+    bool startMoved = false;
 };
 
 struct RayResult {
@@ -235,6 +238,8 @@ public:
     // Replaces the points of a found path by the way a body walks it (RoutePlanner.cpp). `grid`: the creature fights
     // (0051f4f0) and plans on the local grid.
     RouteKind planRoute(PathResult& path, const RouteTest& test, bool grid) const;
+    // 004be860 (ComputeSafeLocation) on the plan's tests: `point` itself, else the rings around it out to `reach`.
+    bool safeSpot(const RouteTest& test, kotor::Vec3 point, float reach, bool lineTest, kotor::Vec3& out) const;
     // ray() for a body of `radius`: the step also stops where the body would touch a placeable's non-walk
     // face (00506650 tests the step segment with the creature's radius against those faces). A body
     // already closer than its radius may move parallel to the face or away, not closer. With `slide`
@@ -280,6 +285,7 @@ struct ActorPath {
     bool valid = false;
     // The route ends short of `target` by the walk's range (004c3260); the range is measured from `target`.
     bool shortOfTarget = false;
+    float range = 0.0f; // The walk's range the route was planned for (the goal sits that far short of `target`).
     // Retail CSWSCreature path data: +0x268 bump counter, +0x254 and +0x258 the creature and spot of the last bump,
     // +0x244 which way round a blocker the next detour goes first (005d0840).
     int bumps = 0;
