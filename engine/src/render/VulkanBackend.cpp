@@ -544,12 +544,21 @@ public:
             updateHdrLevels();
             return;
         }
+        if (!settings.enabled && hdrMode_ != 0) {
+            // The Classic frame writes display-referred gamma values: in an HDR10 swapchain they would read as
+            // PQ (1.0 = 10000 nits). The remaster frame stays on while the output is HDR.
+            logWarn("Remaster frame kept on: the output is HDR (restart without --remaster-hdr for Classic)");
+            RemasterSettings kept = settings;
+            kept.enabled = true;
+            setRemaster(kept);
+            return;
+        }
         remaster_ = settings;
         if (!remasterAvailable_) {
             return;
         }
         quiesceFrameGen();
-        checkGpu(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle (remaster settings)");
+        gpuIdle(device_, "vkDeviceWaitIdle (remaster settings)");
         if (!settings.enabled) {
             remasterActive_ = false;
             sceneRenderer_.setDepthSampled(false);
@@ -977,22 +986,36 @@ public:
             return FrameStatus::Fatal;
         }
 
-        if (pendingRecreate_) {
-            if (!recreateSwapchain(error)) {
-                return FrameStatus::Fatal;
-            }
+        // Minimized: nothing is shown and Windows reports a 0x0 surface, for which no swapchain may be made.
+        // The frame is skipped (the application paces background frames) and the swapchain is left as it is.
+        if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0) {
+            return FrameStatus::Ok;
         }
-
         int pixelWidth = 0;
         int pixelHeight = 0;
         SDL_GetWindowSizeInPixels(window_, &pixelWidth, &pixelHeight);
         if (pixelWidth <= 0 || pixelHeight <= 0) {
-            return FrameStatus::Ok; // minimized; skip the frame
+            return FrameStatus::Ok; // no area; skip the frame
         }
-        if (static_cast<std::uint32_t>(pixelWidth) != extent_.width
+        if (pendingRecreate_ || static_cast<std::uint32_t>(pixelWidth) != extent_.width
             || static_cast<std::uint32_t>(pixelHeight) != extent_.height) {
+            if (surfaceHasNoArea()) {
+                pendingRecreate_ = true; // the old swapchain stays until the surface has an area again
+                return FrameStatus::Ok;
+            }
             if (!recreateSwapchain(error)) {
                 return FrameStatus::Fatal;
+            }
+        }
+        // The window moved to another monitor: its HDR peak and luminance range are that monitor's.
+        if (hdrMode_ != 0) {
+            const SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+            if (display != hdrDisplayId_) {
+                if (hdrDisplayId_ != 0) {
+                    refreshDisplayHdr();
+                    updateHdrLevels();
+                }
+                hdrDisplayId_ = display;
             }
         }
 
@@ -1876,11 +1899,34 @@ private:
             }
         }
 
-        if (formatChosen_ && chosenFormat.format != format_) {
-            error = concat("Surface format changed on swapchain recreation (", formatName(format_),
-                           " -> ", formatName(chosenFormat.format),
-                           "); ImGui pipeline was built for the original format");
-            return false;
+        // On a recreation the output stays what it was while the surface still offers it: a Windows HDR toggle
+        // or a move to another monitor never switches the output by itself. Only when the surface stops
+        // offering it (HDR turned off for this monitor) does the output change, and then the remaster frame's
+        // output pass is rebuilt for it below (HDR10 or scRGB values must never reach an SDR swapchain).
+        bool outputChanged = false;
+        if (formatChosen_) {
+            const bool kept = std::any_of(formats.begin(), formats.end(), [&](const VkSurfaceFormatKHR& candidate) {
+                return candidate.format == format_ && candidate.colorSpace == colorSpace_;
+            });
+            if (kept) {
+                chosenFormat = {format_, colorSpace_};
+                hdrMode_ = colorSpace_ == VK_COLOR_SPACE_HDR10_ST2084_EXT              ? 1
+                    : colorSpace_ == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT ? 2
+                                                                             : 0;
+            } else {
+                outputChanged = true;
+                const VkFormat newUi = hdrMode_ != 0 ? VK_FORMAT_B8G8R8A8_UNORM : chosenFormat.format;
+                if (newUi != uiFormat_ || (hdrMode_ != 0 && !remasterAvailable_)) {
+                    error = concat("Surface format changed on swapchain recreation (", formatName(format_),
+                                   " -> ", formatName(chosenFormat.format),
+                                   "); the UI pipelines were built for the original format");
+                    return false;
+                }
+                logWarn(concat("The surface no longer offers ", formatName(format_), " (colour space ", colorSpace_,
+                               "): output now ", formatName(chosenFormat.format), " colour space ",
+                               chosenFormat.colorSpace, " (", hdrMode_ == 1 ? "HDR10" : hdrMode_ == 2 ? "scRGB" : "SDR",
+                               ")"));
+            }
         }
 
         VkExtent2D extent = capabilities.currentExtent;
@@ -1894,6 +1940,12 @@ private:
                                       capabilities.maxImageExtent.width);
             extent.height = std::clamp(extent.height, capabilities.minImageExtent.height,
                                        capabilities.maxImageExtent.height);
+        }
+        if (extent.width == 0 || extent.height == 0) {
+            // A minimized window's surface (Windows reports 0x0): no swapchain can be made for it
+            // (VUID-VkSwapchainCreateInfoKHR-imageExtent-01689). renderFrame waits until it has an area again.
+            error = "the window's surface has no area (minimized)";
+            return false;
         }
 
         std::uint32_t imageCount = capabilities.minImageCount + 1;
@@ -1967,8 +2019,22 @@ private:
         // The UI, previews and ImGui draw SDR; with HDR output they draw into the remaster frame's SDR layer.
         uiFormat_ = hdrMode_ != 0 ? VK_FORMAT_B8G8R8A8_UNORM : format_;
         formatChosen_ = true;
+        if (outputChanged && remasterAvailable_) {
+            // The output pass (compose / HDR encode), the HUD-less image and the tone map follow the new output.
+            // The device is idle here (recreateSwapchain) and frame generation is quiesced.
+            frame_.shutdown();
+            std::string frameError;
+            if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), frameError, hdrMode_,
+                                   uiFormat_)) {
+                error = concat("remaster output pass for the new surface format failed: ", frameError);
+                return false;
+            }
+            postFx_.shutdown();
+            enablePostFx();
+        }
         if (hdrMode_ != 0) {
-            applyHdrMetadata();
+            refreshDisplayHdr();
+            updateHdrLevels(); // the levels (peak clamped to the display) and the swapchain's HDR metadata
         }
         extent_ = extent;
         presentMode_ = presentMode;
@@ -2090,6 +2156,42 @@ private:
         }
     }
 
+    // Windows reports a 0x0 surface (min and max image extent 0) for a minimized window.
+    bool surfaceHasNoArea() const
+    {
+        VkSurfaceCapabilitiesKHR capabilities{};
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice_, surface_, &capabilities) != VK_SUCCESS) {
+            return false; // createSwapchain reports the failure
+        }
+        const VkExtent2D current = capabilities.currentExtent;
+        if (current.width == std::numeric_limits<std::uint32_t>::max()) {
+            return capabilities.maxImageExtent.width == 0 || capabilities.maxImageExtent.height == 0;
+        }
+        return current.width == 0 || current.height == 0;
+    }
+
+    // What the window's monitor reports now (HDR on or off, peak, black). Read again on every swapchain
+    // creation and when the window moves to another monitor.
+    void refreshDisplayHdr()
+    {
+        if (!hdrInstance_) {
+            return;
+        }
+        const DisplayHdrInfo info = queryDisplayHdr(window_);
+        if (!info.known) {
+            return;
+        }
+        if (info.name != display_.name || info.hdrActive != display_.hdrActive || info.maxNits != display_.maxNits
+            || info.minNits != display_.minNits) {
+            logInfo(concat("Display HDR: ", info.name, " hdr ", info.hdrActive, " min ", info.minNits, " peak ",
+                           info.maxNits, " full frame ", info.maxFullFrameNits, " nits"));
+        }
+        if (hdrMode_ != 0 && !info.hdrActive) {
+            logWarn("Windows HDR is off for this monitor: Windows maps the HDR output to SDR");
+        }
+        display_ = info;
+    }
+
     // HDR output without the remaster frame would show Classic's gamma values as PQ: back to SDR.
     void refuseHdr()
     {
@@ -2109,11 +2211,24 @@ private:
     // HDR metadata to match.
     void updateHdrLevels()
     {
+        // Nothing above what the panel reports (IDXGIOutput6::GetDesc1 MaxLuminance): a set peak above it is
+        // lowered to it, and paper white (UI, HUD, SDR white) never passes the peak. Unknown display: 1000 nits.
+        // Non-finite values (a corrupt settings.ini) fall back to the defaults.
+        const auto finite = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };
+        const float reported = display_.maxNits > 0.0f && std::isfinite(display_.maxNits) ? display_.maxNits : 0.0f;
         VulkanFrame::HdrLevels levels;
-        levels.paperWhite = remaster_.hdrPaperWhite;
-        levels.peak = remaster_.hdrPeak > 0.0f ? remaster_.hdrPeak : (display_.maxNits > 0.0f ? display_.maxNits : 1000.0f);
-        levels.peak = std::max(levels.peak, levels.paperWhite);
-        levels.black = std::min(remaster_.hdrBlack, levels.paperWhite * 0.5f);
+        levels.peak = finite(remaster_.hdrPeak, 0.0f) > 0.0f ? remaster_.hdrPeak : (reported > 0.0f ? reported : 1000.0f);
+        if (reported > 0.0f && levels.peak > reported) {
+            if (!peakClampLogged_) {
+                peakClampLogged_ = true;
+                logWarn(concat("HDR peak ", levels.peak, " nits is above the display's reported peak ", reported,
+                               " nits: using ", reported));
+            }
+            levels.peak = reported;
+        }
+        levels.peak = std::clamp(levels.peak, 80.0f, 10000.0f);
+        levels.paperWhite = std::clamp(finite(remaster_.hdrPaperWhite, 200.0f), 80.0f, levels.peak);
+        levels.black = std::clamp(std::min(finite(remaster_.hdrBlack, 0.0f), levels.paperWhite * 0.5f), 0.0f, 1.0f);
         levels.wideGamut = remaster_.hdrWideGamut;
         levels.calibrate = remaster_.hdrCalibrate;
         frame_.setHdrLevels(levels);
@@ -3125,6 +3240,8 @@ private:
     VkFormat uiFormat_ = VK_FORMAT_UNDEFINED;
     VkColorSpaceKHR colorSpace_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     DisplayHdrInfo display_;
+    SDL_DisplayID hdrDisplayId_ = 0; // the monitor display_ describes (HDR output)
+    bool peakClampLogged_ = false;
     bool remasterAvailable_ = false;
     bool remasterActive_ = false;
     bool sceneChanged_ = true;
