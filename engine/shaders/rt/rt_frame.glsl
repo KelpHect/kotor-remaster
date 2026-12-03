@@ -23,6 +23,9 @@ layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
     vec4 sky;          // rgb: what a GI ray that leaves the area sees
     vec4 lightPos[kMaxRtLights];    // xyz, w = quadratic attenuation
     vec4 lightColour[kMaxRtLights]; // rgb, w = 1 when the light casts shadows (MDL shadow flag)
-    uvec4 counts;      // x lights[] count, y emissive[] count, z shadow rays per light, w unused
+    uvec4 counts;      // x lights[] count, y emissive[] count, z shadow rays per light, w textures[] written
     vec4 tuning2;      // x emissive strength, y default light source radius, z 1 = no history this frame, w unused
 } rtFrame;
+
+// rtFrame.lightPos / lightColour entries in use: the count in ambient.w, never past the arrays.
+int rtFrameLightCount() { return clamp(int(rtFrame.ambient.w), 0, kMaxRtLights); }

@@ -259,6 +259,7 @@ public:
     const std::vector<LightSummary>& lightSummaries() const { return lightSummaries_; }
     const std::vector<EmissiveSummary>& emissiveSummaries() const { return emissiveSummaries_; }
     std::uint32_t emissiveCount() const { return emissiveCount_; }
+    std::uint32_t lightCount() const { return lightCount_; } // lights[] entries uploaded this frame
     float emissiveThreshold() const { return std::max(settings_.emissiveThreshold, 0.01f); }
     std::uint32_t textureCount() const
     {
@@ -337,7 +338,8 @@ private:
         void* emissiveMapped = nullptr;
         VkDeviceSize emissiveCapacity = 0;
         bool texturesWritten = false;
-        bool hasFrame = false;
+        std::uint32_t texturesCount = 0; // textures[] descriptors written (rt_frame.glsl counts.w)
+        bool hasFrame = false;           // this frame's TLAS and records are complete (a failed build: no rays)
     };
 
     bool createSetLayouts(std::string& error);

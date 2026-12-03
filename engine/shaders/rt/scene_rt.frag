@@ -148,6 +148,9 @@ float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int lightInd
     }
     // Soft shadows: points on the light's source (its fixture's glowing triangles, or its sphere),
     // a new set every frame; the temporal upscaler or the eye averages them.
+    if (uint(lightIndex) >= rtLightCount()) {
+        return rayToLight(lightPos, mask); // not in this frame's lights[]: a hard shadow
+    }
     RtLight l = lights[lightIndex];
     uint rays = max(rtFrame.counts.z, 1u);
     uint seed = rtSeed(uvec2(gl_FragCoord.xy), uint(lightIndex));
@@ -186,7 +189,7 @@ float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int lightInd
 // there is none. lightColour.w holds 1 + the index for casters, 0 otherwise.
 int castingLight(vec3 position)
 {
-    int count = int(rtFrame.ambient.w);
+    int count = rtFrameLightCount();
     for (int j = 0; j < count; ++j) {
         if (rtFrame.lightColour[j].w > 0.5 && distance(rtFrame.lightPos[j].xyz, position) < 0.01) {
             return int(rtFrame.lightColour[j].w + 0.5) - 1;
@@ -244,7 +247,7 @@ vec3 blockedAreaLight(vec3 normal, vec3 origin)
     if (!shadowsOn()) {
         return blocked;
     }
-    int count = int(rtFrame.ambient.w);
+    int count = rtFrameLightCount();
     for (int i = 0; i < count; ++i) {
         if (rtFrame.lightColour[i].w < 0.5) {
             continue;
