@@ -21,9 +21,13 @@
 //             filmnoisetex sample whose s coordinate is fixed at 0 and whose t
 //             spans 7.5 repeats over the screen height (horizontal scan lines).
 //
-// Not verified against retail: the order of the two passes (colour first here),
-// and whether the procedural "random" noise texture is regenerated each frame
-// (it is generated once, deterministically, here).
+//   00462800 / 00461060  the procedural "random" texture: one rand() byte per
+//             texel, the same in every channel, as byte(b x scale) + byte(translate
+//             x 255); retail draws it again on every rendered frame.
+//
+// Not ported: the per-frame redraw (generated once, deterministically, here) and
+// the byte truncation of b x scale (applied as a float when sampling here). Not
+// verified against retail: the order of the two passes (colour first here).
 
 #include <array>
 #include <cstdint>
