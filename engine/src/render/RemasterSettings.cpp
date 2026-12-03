@@ -1,6 +1,7 @@
 #include "render/RemasterSettings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -22,6 +23,12 @@ std::string concatHdr(const char* key, float value)
 
 bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out)
 {
+    // NaN passes every std::clamp below unchanged (and NaN or infinity cast to int is undefined): a value
+    // that is not a finite number ("nan", "inf", 1e999 in settings.ini or on the command line) is refused,
+    // so every setting keeps a value inside its range.
+    if (!std::isfinite(value)) {
+        return false;
+    }
     const bool on = value != 0.0f;
     if (key == "enabled") {
         out.enabled = on;
@@ -83,9 +90,9 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
     } else if (key == "rt_caustics") {
         out.rayTracing.caustics = on;
     } else if (key == "pt_bounces") {
-        out.rayTracing.ptBounces = std::clamp(static_cast<int>(value), 1, 16);
+        out.rayTracing.ptBounces = std::clamp(static_cast<int>(value), 1, 8); // the shader's kMaxBounces
     } else if (key == "pt_spp") {
-        out.rayTracing.ptSamples = std::clamp(static_cast<int>(value), 1, 16);
+        out.rayTracing.ptSamples = std::clamp(static_cast<int>(value), 1, 4); // the shader's kMaxSamples
     } else if (key == "pt_restir") {
         out.rayTracing.ptRestir = on;
     } else if (key == "pt_sun") {
