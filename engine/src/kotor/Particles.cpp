@@ -1862,6 +1862,11 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
     ParticleMesh& out = scene.particleMesh;
     out.vertices.clear();
     out.batches.clear();
+    out.velocities.clear();
+    // The remaster frame's per-vertex velocity: pad what came before (strips, flares) with zero, then give
+    // a particle's vertices its own velocity.
+    const auto padVelocities = [&out]() { out.velocities.resize(out.vertices.size()); };
+    const auto tagVelocity = [&out](Vec3 velocity) { out.velocities.resize(out.vertices.size(), velocity); };
     const Vec3 viewForward = normalize(forward);
     const Vec3 viewRight = normalize(cross(viewForward, up));
     const Vec3 viewUp = cross(viewRight, viewForward);
@@ -1961,6 +1966,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                     const auto turned = [&](Vec3 v) {
                         return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c));
                     };
+                    padVelocities();
                     for (const MdlMeshTriangle& triangle : part.triangles) {
                         for (const MdlMeshVertex& corner : triangle.v) {
                             SceneVertex vertex;
@@ -1972,6 +1978,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                             out.vertices.push_back(vertex);
                         }
                     }
+                    tagVelocity(particle.velocity);
                 }
                 solid.indexCount = static_cast<std::uint32_t>(out.vertices.size()) - solid.firstIndex;
                 if (solid.indexCount != 0) {
@@ -2205,9 +2212,11 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 corners[i].selfIllum = colour;
                 corners[i].alpha = alpha;
             }
+            padVelocities();
             for (const int index : {0, 1, 2, 0, 2, 3}) {
                 out.vertices.push_back(corners[index]);
             }
+            tagVelocity(particle.velocity);
         }
         batch.indexCount = static_cast<std::uint32_t>(out.vertices.size()) - batch.firstIndex;
         if (batch.indexCount != 0) {
@@ -2268,6 +2277,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
             out.batches.push_back(batch);
         }
     }
+    padVelocities();
 }
 
 } // namespace ke::kotor

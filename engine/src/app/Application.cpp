@@ -10984,6 +10984,29 @@ int runApplication(const Options& options)
                        " name=", game->facialRig().visemeName(options.facialDemo)));
     }
 
+    // Remaster options (render/RemasterSettings.h): settings.ini's remaster.* keys, then --remaster*. Read
+    // before the backend starts because the Vulkan device is created for them. All off: Classic.
+    Options backendOptions = options;
+    {
+        std::filesystem::path remasterFile;
+        if (!options.settingsFile.empty()) {
+            remasterFile = options.settingsFile;
+        } else if (char* pref = SDL_GetPrefPath("kotor-remaster", "engine")) {
+            remasterFile = std::filesystem::path(pref) / "settings.ini";
+            SDL_free(pref);
+        }
+        if (!remasterFile.empty()) {
+            readRemasterSettings(remasterFile, backendOptions.remaster);
+        }
+        for (const auto& [name, value] : options.remasterArgs) {
+            applyRemasterArg(name, value, backendOptions.remaster);
+        }
+        if (backendOptions.remaster.enabled) {
+            logInfo(concat("Remaster: ", describeRemaster(backendOptions.remaster)));
+        }
+    }
+    const RemasterSettings& remaster = backendOptions.remaster;
+
     std::vector<BackendKind> candidates;
     if (options.backend == BackendKind::Auto) {
         if (options.headless) {
@@ -11024,7 +11047,7 @@ int runApplication(const Options& options)
         }
 
         error.clear();
-        if (!state.backend->initialize(state.window, options, error)) {
+        if (!state.backend->initialize(state.window, backendOptions, error)) {
             logWarn(concat(buildLabel(kind), " initialization failed: ", error));
             state.backend->shutdown();
             state.backend.reset();
@@ -12982,11 +13005,6 @@ int runApplication(const Options& options)
                 shadowProbeAsked = true;
             }
         }
-        if (options.resizeAtFrame > 0 && frames + 1u == static_cast<std::uint64_t>(options.resizeAtFrame)) {
-            // --resize-at: the renderer's targets follow a window resize (remaster readback tests).
-            SDL_SetWindowSize(state.window, options.resizeWidth, options.resizeHeight);
-            logInfo(concat("resize-at: frame ", frames + 1u, " window ", options.resizeWidth, "x", options.resizeHeight));
-        }
         if (inEffectSequence && !options.videoEffectShots.empty()) {
             const std::string shot = options.videoEffectShots + "-" + std::to_string(sequenceIndex) + ".bmp";
             if (!state.backend->screenshot(shot)) {
@@ -13137,6 +13155,22 @@ int runApplication(const Options& options)
             exitReason = "input script finished";
             running = false;
         }
+        // resize:<w>x<h>@N in --capture-action: resize the window before frame N (swapchain/target resize tests).
+        for (std::size_t start = options.captureAction.find("resize:"); start != std::string::npos;
+             start = options.captureAction.find("resize:", start + 7u)) {
+            const std::size_t at = options.captureAction.find('@', start);
+            if (at != std::string::npos
+                && std::strtoull(options.captureAction.c_str() + at + 1u, nullptr, 10) == frames + 1) {
+                char* end = nullptr;
+                const long width = std::strtol(options.captureAction.c_str() + start + 7u, &end, 10);
+                const long height = end != nullptr && *end == 'x' ? std::strtol(end + 1, nullptr, 10) : 0;
+                if (width > 0 && height > 0 && state.window != nullptr) {
+                    SDL_SetWindowSize(state.window, static_cast<int>(width), static_cast<int>(height));
+                    SDL_SyncWindow(state.window);
+                    logInfo(concat("Capture resize: ", width, "x", height));
+                }
+            }
+        }
         // shot:<path>@N in --capture-action: a burst of frames from one run, for paired timing.
         for (std::size_t start = options.captureAction.find("shot:"); start != std::string::npos;
              start = options.captureAction.find("shot:", start + 5u)) {
@@ -13184,7 +13218,10 @@ int runApplication(const Options& options)
             const bool background = windowShown
                 && ((windowFlags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) != 0
                     || (windowFlags & SDL_WINDOW_INPUT_FOCUS) == 0);
-            const double fps = pacedFps(options.maxFps, options.backgroundFps, offlineRun, background);
+            // HFR (S16-02, remaster.present_fps): only the presentation cap moves; see docs/remaster/frame.md.
+            const int maxFps = options.maxFps < 0 && remaster.enabled && remaster.presentFps > 0 ? remaster.presentFps
+                                                                                               : options.maxFps;
+            const double fps = pacedFps(maxFps, options.backgroundFps, offlineRun, background);
             if (fps > 0.0) {
                 const std::uint64_t paceNow = SDL_GetTicksNS();
                 paceDeadline = nextFrameDeadline(paceDeadline, paceNow,

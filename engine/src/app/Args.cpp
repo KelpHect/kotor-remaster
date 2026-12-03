@@ -3,7 +3,6 @@
 #include "kotor/Localization.h"
 
 #include <cerrno>
-#include <charconv>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -127,6 +126,24 @@ ParseResult parseArguments(int argc, char** argv)
         }
         if (arg == "--background-fps") {
             result.options.backgroundFps = std::atoi(requireValue());
+            continue;
+        }
+        if (arg == "--remaster" || arg == "--remaster-no-jitter" || arg == "--remaster-no-mv"
+            || arg == "--remaster-framegen" || arg == "--remaster-pillarbox" || arg == "--rt-shadows"
+            || arg == "--rt-ao" || arg == "--rt-reflections" || arg == "--rt-gi" || arg == "--shadow-maps"
+            || arg == "--rt-unsupported" || arg == "--rt-stats") {
+            result.options.remasterArgs.emplace_back(std::string(arg), std::string());
+            continue;
+        }
+        if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
+            || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
+            || arg == "--rt-denoiser" || arg == "--rt-ao-rays") {
+            const char* value = requireValue();
+            RemasterSettings probe;
+            if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
+                return fail(std::move(result), std::string(arg) + " has a missing or unknown value");
+            }
+            result.options.remasterArgs.emplace_back(std::string(arg), std::string(value));
             continue;
         }
         if (arg == "--start-minimized") {
@@ -955,78 +972,6 @@ ParseResult parseArguments(int argc, char** argv)
             }
             continue;
         }
-        if (arg == "--resize-at") {
-            const char* value = requireValue();
-            int frame = 0;
-            int width = 0;
-            int height = 0;
-            bool parsed = value != nullptr;
-            if (parsed) {
-                const std::string_view text(value);
-                const char* end = text.data() + text.size();
-                auto [p1, e1] = std::from_chars(text.data(), end, frame);
-                parsed = e1 == std::errc{} && p1 != end && *p1 == ':';
-                if (parsed) {
-                    auto [p2, e2] = std::from_chars(p1 + 1, end, width);
-                    parsed = e2 == std::errc{} && p2 != end && *p2 == 'x';
-                    if (parsed) {
-                        auto [p3, e3] = std::from_chars(p2 + 1, end, height);
-                        parsed = e3 == std::errc{} && p3 == end;
-                    }
-                }
-            }
-            if (!parsed || frame < 1 || width < 64 || height < 64) {
-                return fail(std::move(result), "--resize-at requires <frame>:<width>x<height>");
-            }
-            result.options.resizeAtFrame = frame;
-            result.options.resizeWidth = width;
-            result.options.resizeHeight = height;
-            continue;
-        }
-        if (arg == "--rt-shadows") {
-            result.options.rayTracing.shadows = true;
-            continue;
-        }
-        if (arg == "--rt-ao") {
-            result.options.rayTracing.ao = true;
-            continue;
-        }
-        if (arg == "--rt-reflections") {
-            result.options.rayTracing.reflections = true;
-            continue;
-        }
-        if (arg == "--rt-gi") {
-            result.options.rayTracing.gi = true;
-            continue;
-        }
-        if (arg == "--shadow-maps") {
-            result.options.rayTracing.shadowMaps = true;
-            continue;
-        }
-        if (arg == "--rt-unsupported") {
-            result.options.rayTracing.forceUnsupported = true;
-            continue;
-        }
-        if (arg == "--rt-stats") {
-            result.options.rayTracing.stats = true;
-            continue;
-        }
-        if (arg == "--rt-denoiser") {
-            const char* value = requireValue();
-            const std::string name = value != nullptr ? value : "";
-            if (name != "auto" && name != "svgf" && name != "none" && name != "amd") {
-                return fail(std::move(result), "--rt-denoiser requires auto, svgf, none or amd");
-            }
-            result.options.rayTracing.denoiser = name;
-            continue;
-        }
-        if (arg == "--rt-ao-rays") {
-            const char* value = requireValue();
-            if (!parseInteger(value, 1, result.options.rayTracing.aoRays)) {
-                return fail(std::move(result), "--rt-ao-rays requires a positive integer");
-            }
-            continue;
-        }
         if (arg == "--frames") {
             const char* value = requireValue();
             if (!parseInteger(value, 1, result.options.frames)) {
@@ -1109,19 +1054,30 @@ void printUsage()
         << "  --frames <n>          Exit after n frames\n"
         << "  --seconds <s>         Exit after s seconds\n"
         << "  --shadow-probe <n>    Log the pixels frame n's shadow volumes cover\n"
-        << "  --resize-at <f>:<w>x<h> Resize the window once at frame f\n"
-        << "  --rt-shadows          Remaster: ray-traced shadows (Vulkan; shadow maps without ray queries)\n"
-        << "  --rt-ao               Remaster: ray-traced ambient occlusion (Vulkan)\n"
-        << "  --rt-reflections      Remaster: ray-traced reflections on environment-mapped surfaces (Vulkan)\n"
-        << "  --rt-gi               Remaster: diffuse GI with a radiance cache (Vulkan)\n"
-        << "  --shadow-maps         Remaster: raster shadow maps for the dynamic shadows (Vulkan)\n"
-        << "  --rt-denoiser <d>     auto, svgf, none or amd (amd falls back until it ships for Vulkan)\n"
-        << "  --rt-ao-rays <n>      AO rays per pixel per frame (default 2)\n"
-        << "  --rt-unsupported      Act as if the device had no ray queries (fallback tests)\n"
-        << "  --rt-stats            Log the remaster passes' GPU times every 60 frames\n"
         << "  --title <text>        Window title\n"
         << "  --validate            Enable Vulkan validation layers if present\n"
         << "  --vsync / --no-vsync  Swap interval preference\n"
+        << "\n"
+        << "Remaster (Vulkan only; every option is off by default, settings.ini keys remaster.*):\n"
+        << "  --remaster            Turn the remaster frame on (offscreen HDR scene, motion vectors)\n"
+        << "  --remaster-upscaler <bilinear|fsr|fsr3>  Upscaler (fsr: FSR 4 ML where supported, else 3.1)\n"
+        << "  --remaster-quality <native|quality|balanced|performance|ultra|custom>\n"
+        << "  --remaster-scale <f>  Render scale for bilinear/custom (0.25..1)\n"
+        << "  --remaster-sharpness <f>  RCAS sharpening 0..1\n"
+        << "  --remaster-no-jitter / --remaster-no-mv  Measurement switches\n"
+        << "  --remaster-framegen   FSR frame generation (presentation only)\n"
+        << "  --remaster-fps <n>    Presentation frame cap (0 keeps the default)\n"
+        << "  --remaster-pillarbox  Keep cutscene cameras at retail's 4:3 inside side bars\n"
+        << "  --remaster-debug-view <mv|reactive|depth>  Show a frame input instead of the frame\n"
+        << "  --rt-shadows          Ray-traced shadows (needs --remaster; shadow maps without ray queries)\n"
+        << "  --rt-ao               Ray-traced ambient occlusion (needs --remaster)\n"
+        << "  --rt-reflections      Ray-traced reflections on environment-mapped surfaces (needs --remaster)\n"
+        << "  --rt-gi               Diffuse GI with a radiance cache (needs --remaster)\n"
+        << "  --shadow-maps         Raster shadow maps for the dynamic shadows (needs --remaster)\n"
+        << "  --rt-denoiser <auto|svgf|none|amd>  AO/GI denoiser (amd: svgf until AMD ships it for Vulkan)\n"
+        << "  --rt-ao-rays <n>      AO rays per pixel per frame (default 2)\n"
+        << "  --rt-unsupported      Act as if the device had no ray queries (fallback tests)\n"
+        << "  --rt-stats            Log the ray tracing passes' GPU times every 60 frames\n"
         << "\n"
         << "Diagnostics:\n"
         << "  --self-test           Run the ImGui headless self-test and exit\n"

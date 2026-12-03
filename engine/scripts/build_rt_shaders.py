@@ -20,8 +20,8 @@ HEADER = ENGINE / "src" / "render" / "VulkanRemasterShaders.h"
 
 # (C++ name, source, defines)
 SHADERS = [
-    ("kRmSceneRayQueryFragSpv", "scene_rm.frag", ["RM_RAY_QUERY"]),
-    ("kRmSceneShadowMapFragSpv", "scene_rm.frag", ["RM_SHADOW_MAP"]),
+    ("kRmSceneRayQueryFragSpv", "scene_rt.frag", ["RM_RAY_QUERY"]),
+    ("kRmSceneShadowMapFragSpv", "scene_rt.frag", ["RM_SHADOW_MAP"]),
     ("kRmGBufferFragSpv", "gbuffer.frag", []),
     ("kRmAoCompSpv", "rt_ao.comp", []),
     ("kRmGiCompSpv", "rt_gi.comp", []),

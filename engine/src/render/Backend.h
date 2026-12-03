@@ -162,6 +162,12 @@ public:
     virtual void requestShadowProbe() {}
     virtual bool shadowProbe(std::size_t& covered, std::size_t& total) { (void)covered; (void)total; return false; }
 
+    // Remaster options (render/RemasterSettings.h). Backends without a remaster path keep Classic.
+    // A Vulkan backend started with the remaster off keeps Classic until restarted (device features).
+    virtual void setRemaster(const RemasterSettings& settings) { (void)settings; }
+    // One line on what the remaster frame runs now ("" when Classic).
+    virtual std::string remasterStatus() const { return {}; }
+
     virtual const BackendInfo& info() const = 0;
 };
 
