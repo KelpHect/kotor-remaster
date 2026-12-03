@@ -1,3 +1,4 @@
+#include "kotor/CaseFs.h"
 #include "game/GameSession.h"
 #include "game/Ambience.h"
 #include "game/Pathfinding.h"
@@ -691,7 +692,7 @@ void GameSession::initAnimations()
 GameSession::GameSession(std::string installPath, std::string module, int language,
                         bool traceActions)
     : installPath_(std::move(installPath))
-    , rsvRoot_(std::filesystem::path(installPath_) / "modules")
+    , rsvRoot_(ke::kotor::caseResolve(std::filesystem::path(installPath_) / "modules"))
     , install_(installPath_)
     , rules_(install_)
 {
