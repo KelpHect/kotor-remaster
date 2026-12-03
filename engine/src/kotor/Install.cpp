@@ -1,4 +1,5 @@
 #include "kotor/Formats.h"
+#include "kotor/CaseFs.h"
 #include "kotor/ResourceMisses.h"
 
 #include <algorithm>
@@ -52,7 +53,7 @@ Install::Install(std::filesystem::path gameDir, bool verifyBuild)
         throw FormatError(profile_.executable + " SHA-256 " + buildSha256_
                           + " is not a supported " + profile_.name + " build");
     }
-    key_ = KeyFile::open(root_ / "chitin.key");
+    key_ = KeyFile::open(caseResolve(root_ / "chitin.key"));
     rebuildLooseIndex();
 }
 
@@ -62,21 +63,21 @@ std::filesystem::path Install::bifPath(const std::string& keyName) const
     std::replace(name.begin(), name.end(), '\\', '/');
     const std::string lowerName = lower(name);
     if (lowerName.rfind("data/", 0) == 0) {
-        return root_ / name;
+        return caseResolve(root_ / name);
     }
-    return root_ / "data" / std::filesystem::path(name).filename();
+    return caseResolve(root_ / "data" / std::filesystem::path(name).filename());
 }
 
 std::filesystem::path Install::overlayPath(const std::string& relative) const
 {
     if (overlayRoot_ != root_) {
         std::error_code error;
-        const std::filesystem::path candidate = overlayRoot_ / relative;
+        const std::filesystem::path candidate = caseResolve(overlayRoot_ / relative);
         if (std::filesystem::exists(candidate, error)) {
             return candidate;
         }
     }
-    return root_ / relative;
+    return caseResolve(root_ / relative);
 }
 
 void Install::dropResolvedCaches()
@@ -92,7 +93,7 @@ std::shared_ptr<const Tlk> Install::dialogTlk()
         return dialogTlk_;
     }
     dialogTlkRead_ = true;
-    std::ifstream file(root_ / "dialog.tlk", std::ios::binary | std::ios::ate);
+    std::ifstream file(caseResolve(root_ / "dialog.tlk"), std::ios::binary | std::ios::ate);
     if (!file) {
         return nullptr;
     }
@@ -138,9 +139,10 @@ const BifFile& Install::bif(std::uint32_t index)
     return bifs_.emplace(index, std::move(file)).first->second;
 }
 
-void Install::addLayer(int pass, int order, const std::filesystem::path& path,
+void Install::addLayer(int pass, int order, const std::filesystem::path& pathIn,
                        const std::string& name)
 {
+    const std::filesystem::path path = caseResolve(pathIn);
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {
         return;
@@ -177,8 +179,9 @@ void Install::sortLayers()
     });
 }
 
-void Install::indexLooseDirectory(const std::filesystem::path& directory)
+void Install::indexLooseDirectory(const std::filesystem::path& directoryIn)
 {
+    const std::filesystem::path directory = caseResolve(directoryIn);
     std::error_code error;
     if (!std::filesystem::is_directory(directory, error)) {
         return;
@@ -274,7 +277,8 @@ void Install::addPacks()
 
 void Install::addLips()
 {
-    const auto index = [&](const std::filesystem::path& directory) {
+    const auto index = [&](const std::filesystem::path& directoryIn) {
+        const std::filesystem::path directory = caseResolve(directoryIn);
         std::error_code error;
         if (!std::filesystem::is_directory(directory, error)) {
             return;
