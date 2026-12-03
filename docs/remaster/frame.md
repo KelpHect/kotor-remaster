@@ -21,7 +21,7 @@ ignore every remaster setting.
 | settings.ini key | command line | meaning |
 |---|---|---|
 | `remaster.enabled` | `--remaster` | master switch; 0 = Classic |
-| `remaster.upscaler` (0 bilinear, 1 fsr, 2 fsr3) | `--remaster-upscaler bilinear\|fsr\|fsr3` | what turns the render-resolution scene into the output image |
+| `remaster.upscaler` (1 fsr = default, 0 off) | `--remaster-upscaler fsr\|off` | FSR 4 ML, or off: the render scale with a plain resample (texel copy at scale 1) |
 | `remaster.quality` (0..5) | `--remaster-quality native\|quality\|balanced\|performance\|ultra\|custom` | FSR presets (1.0/1.5/1.7/2.0/3.0) |
 | `remaster.render_scale` (percent) | `--remaster-scale 0.5` | bilinear and custom: render = output x scale |
 | `remaster.sharpness` (percent) | `--remaster-sharpness 0.3` | RCAS after the upscale |
@@ -30,6 +30,13 @@ ignore every remaster setting.
 | `remaster.frame_generation` | `--remaster-framegen` | FSR frame generation (presentation only) |
 | `remaster.present_fps` | `--remaster-fps N` | HFR presentation cap |
 | `remaster.cinematic_pillarbox` | `--remaster-pillarbox` | cutscene framing at 4:3 |
+| `remaster.hdr` (0 off, 1 hdr10, 2 scrgb) | `--remaster-hdr off\|hdr10\|scrgb` | HDR display output (start-up choice) |
+| `remaster.hdr_paper_white` (nits) | `--remaster-hdr-paper-white 200` | UI, HUD, movies and SDR white |
+| `remaster.hdr_peak` (nits, 0 = display) | `--remaster-hdr-peak 1000` | highlight roll-off target |
+| `remaster.hdr_black` (nits) | `--remaster-hdr-black 0` | black floor |
+| `remaster.hdr_wide_gamut` | `--remaster-hdr-wide-gamut` | Rec.709 values unmapped in Rec.2020 |
+| — | `--remaster-hdr-calibrate` | the calibration pattern and panel |
+| — | `--remaster-options` (F10) | the remaster options panel open at start |
 | — | `--remaster-debug-view mv\|reactive\|depth` | tests: show a frame input instead of the frame |
 
 Flow: `runApplication` reads the `remaster.*` lines of the settings file (the same file the options screens
@@ -116,17 +123,33 @@ the remaster frame (`VulkanScene::setDepthSampled`). Standard (not inverted) dep
 
 ## FSR upscaling (AMD FidelityFX SDK 2.4.0)
 
-`remaster.upscaler = fsr` (or `--remaster-upscaler fsr`) with a quality preset (native AA 1.0, quality 1.5,
-balanced 1.7, performance 2.0, ultra performance 3.0, or custom = 1 / `render_scale`). `fsr3` asks the
-runtime for its FSR 3.1 provider by name.
+FSR 4 ML is the upscaler, on by default with the remaster (`remaster.upscaler = 1`, `--remaster-upscaler
+fsr`), with a quality preset (native AA 1.0, quality 1.5 (default), balanced 1.7, performance 2.0, ultra
+performance 3.0, or custom = 1 / `render_scale`). `off` keeps the render scale with a plain resample. The
+setting is one "FSR upscaling" choice with ML preferred; there is no FSR 3 option.
+
+**Fallback, never silent.** Where FSR 4 ML cannot run, the runtime's FSR 3.1 (3.1.6 in SDK 2.4.0) takes over;
+where no FSR runs at all, the plain resample. The active upscaler is always visible:
+
+| Where | What |
+|---|---|
+| remaster options panel (F10, `--remaster-options`), beside "FSR upscaling" | `FSR 4 (ML)`, `FSR 3.1.6 (fallback: <reason>)`, `off`, or `off (FSR unavailable: <reason>)` |
+| one-time on-screen notice (bottom centre, 480 frames) | `Upscaler: <the above>` when a fallback engages, at start or when the setting changes |
+| `remasterStatus()`, the developer and slice panels (FPS line) | `remaster upscaler <the above> render WxH output WxH` |
+| log | `Remaster upscaler: <the above>` (a warning for a fallback), `Remaster notice shown: ...` |
+
+Reasons: `GPU doesn't support FSR 4 ML` (the runtime offers no 4.x provider: not AMD, or AMD before RDNA 4),
+`driver too old for FSR 4 ML` (AMD without `VK_EXT_shader_float8` / `VK_KHR_cooperative_matrix`),
+`FSR 4 ML failed to start (code n)`, `FSR runtime DLL missing (amd_fidelityfx_loader_vk.dll)` or
+`(amd_fidelityfx_upscaler_vk.dll)`, and for tests `forced by KOTOR_FSR_FORCE_FALLBACK`.
 
 - **Runtime**: `render/VulkanFsr.cpp` loads `amd_fidelityfx_loader_vk.dll` beside the exe at run time
   (SDL_LoadObject) and goes through the FSR API (`ffxCreateContext` / `ffxDispatch`). The runtime offers
   every provider the device runs, newest first; on the RX 9070 XT (driver 2.0.416): 4.1.2 (ML), 3.1.6,
-  2.3.4. The default is the newest. The API headers are vendored in `engine/third_party/fidelityfx/`; the
+  2.3.4; the engine asks for 4.x by name. The API headers are vendored in `engine/third_party/fidelityfx/`; the
   signed DLLs are copied by CMake (`docs/versions.md`).
-- **Fallback**: no loader, no provider, or a failed context: logged ("FSR unavailable") and the frame
-  uses the bilinear compose at the same render size, without jitter or mip bias.
+- **No FSR at all** (no loader, no provider, failed contexts): `off (FSR unavailable: <reason>)` and the
+  plain resample at the same render size, without jitter or mip bias.
 - **Inputs**: the HDR scene colour (display-referred, `FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE` and
   `FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB`), the sampled depth (standard, not inverted), motion
   (`motionVectorScale` = render size, UV units), the reactive mask, jitter in pixels, frame time, camera
@@ -142,6 +165,51 @@ runtime for its FSR 3.1 provider by name.
   without it) and at `vkCmdDispatch` (3-component stores to its internal `rw_*` images). Those are in AMD's
   binaries; the test counts them apart.
 
+## HDR display output
+
+Opt-in (`remaster.hdr` / `--remaster-hdr hdr10|scrgb`), Vulkan remaster frame only, Windows HDR on for the
+monitor. Classic and the SDR remaster frame never ask for the colour-space extension.
+
+- **Swapchain**: `VK_EXT_swapchain_colorspace` (instance) and `VK_EXT_hdr_metadata` (device) are enabled only
+  when the remaster HDR setting is on at start. HDR10 = `A2B10G10R10_UNORM_PACK32` +
+  `HDR10_ST2084_EXT`; scRGB = `R16G16B16A16_SFLOAT` + `EXTENDED_SRGB_LINEAR_EXT`. When the surface offers
+  neither, or the remaster frame cannot start, the swapchain stays SDR (logged).
+- **Display luminance**: `render/DisplayHdr.cpp` reads `IDXGIOutput6::GetDesc1` for the monitor the window
+  is on (Min/Max/MaxFullFrame luminance, whether its colour space is HDR10). The peak is that MaxLuminance
+  unless `remaster.hdr_peak` overrides it (1000 when the display reports nothing).
+- **Levels** (settings, live in the calibration panel): paper white `remaster.hdr_paper_white` (default 200
+  nits), peak `remaster.hdr_peak` (0 = reported), black floor `remaster.hdr_black` (default 0),
+  `remaster.hdr_wide_gamut` (default off: Rec.709 values are mapped into the Rec.2020 container, so colours
+  look as in SDR).
+- **Scene curve** (`shaders/remaster_hdr.frag`): the scene target holds Classic display-referred values, 1.0 =
+  SDR white. Decode with the sRGB EOTF (continued as a power curve above 1), multiply by paper white, then a
+  max-RGB roll-off: identity up to the knee (min(paper white, 0.6 x peak)), above it an exponential
+  shoulder that only reaches the peak at infinity. All three channels scale by one factor, so hue and
+  saturation hold and no channel clips; Rec.709 to Rec.2020 is a convex mix, so the peak holds there too.
+  Black floor: a linear lift (black + x (1 - black / peak)). Then PQ (HDR10) or nits / 80 (scRGB).
+- **UI, HUD, movies**: with HDR output the UI pass (ImGui, the GUI painter, chargen previews, Bink frames)
+  draws into an SDR layer (`B8G8R8A8_UNORM`, output size, cleared to transparent). The output pass
+  linearises it, puts it at paper white and blends it over the scene in linear light. UI is never above
+  paper white; the only full-screen high-nit content would be the scene itself.
+- **Metadata**: `vkSetHdrMetadataEXT` with the content primaries (Rec.709, or Rec.2020 with wide gamut),
+  D65, max luminance = peak, min = black floor, MaxCLL = peak, MaxFALL = the display's full-frame luminance.
+- **Calibration**: `--remaster-hdr-calibrate` replaces the scene with a pattern (black-floor steps; a small
+  10000-nit box with an inner square at the set peak; UI white next to scene white; six hue ramps from 0 to
+  8x SDR white in linear light, through the real roll-off) and opens the "HDR calibration" panel at the top
+  right (peak, paper white, black floor, wide gamut; Save writes `remaster.hdr_*` to settings.ini). The UI
+  layer still composites over the pattern. On the AOC Q27G3XMN DXGI reports min 0.0007, peak 1068.1,
+  full frame 240 nits.
+- **FSR / frame generation**: FSR runs before the output pass on the display-referred scene (sRGB flag), so
+  the HDR curve is applied once, after the upscale. Frame generation presents through FSR's swapchain,
+  created from the same `VkSwapchainCreateInfoKHR` (format and colour space) and given the same HDR metadata.
+- **Captures**: `--capture-camera` runs drop the developer ImGui panels but keep the remaster windows
+  (options, HDR calibration, upscaler notice), so a fixed module + camera + `--fixed-dt` + `--frames` +
+  `--screenshot` with a given option set reproduces any remaster screen.
+- **Readback**: in HDR mode `--screenshot x.bmp` also writes `x.bmp.hdr.raw` (header `KHDR`, width, height,
+  mode, then the swapchain words); the BMP is a paper-white-normalised sRGB preview.
+- **Tests**: `scripts/check_remaster_hdr.py` (PQ and scRGB decoded to nits: black floor, paper white, hue
+  ramp chromaticity, highlight max <= peak on a fire scene, SDR path without a dump).
+
 ## Files
 
 - `engine/src/render/RemasterSettings.{h,cpp}` — settings, parsing.
@@ -152,6 +220,7 @@ runtime for its FSR 3.1 provider by name.
 - `engine/shaders/scene.{vert,frag}` (`#ifdef REMASTER`), `scene_rm.*.spv`, `remaster_compose.frag`.
 - `engine/src/kotor/Particles.cpp` — `ParticleMesh::velocities`.
 - `engine/src/render/VulkanFsr.{h,cpp}`, `engine/third_party/fidelityfx/` — the FSR API.
+- `engine/src/render/DisplayHdr.{h,cpp}`, `engine/shaders/remaster_hdr.frag` — HDR output; `scripts/check_remaster_hdr.py`.
 
 ## HFR
 
@@ -170,9 +239,11 @@ shots (door swing, fire emitter, grass and sky):
 - **motion**: the `mv` debug view shows moving pixels where something moves.
 - **gl**: `--opengl --remaster` is byte-identical to `--opengl`.
 - **resize**: the window resized mid-run (`resize:960x600@40` capture action) gives a 960x600 frame.
-- **fsr** (each shot): FSR reports its version and gives a full frame close to Classic; **fsr3**: the 3.1
-  provider; **sharpen**: sharpness 0.8 differs from 0; **fsr-missing**: `KOTOR_FSR_LOADER` at a missing
-  file logs the fallback and is byte-identical to the bilinear upscale at the same ratio; **fsr-resize**.
+- **fsr** (each shot): `FSR 4 (ML)`, version 4.x, a full frame close to Classic; **sharpen**: sharpness 0.8 differs from 0; **fsr-missing**: `KOTOR_FSR_LOADER` at a missing
+  file names the missing DLL, shows the notice and is byte-identical to the plain resample at the same ratio;
+  **fsr-resize**.
+  **fsr-fallback**: `KOTOR_FSR_FORCE_FALLBACK=1` gives `FSR 3.1.x (fallback: forced ...)` and the notice;
+  **fsr-ui**: the options panel and the notice are on screen. The fsr checks require `FSR 4 (ML)`.
   They skip without the runtime DLLs (fail with `--require-fsr`).
 - `--validate`: no validation messages beyond the one the screenshot readback itself causes in Classic
   too (it reads the presented image without acquiring it).

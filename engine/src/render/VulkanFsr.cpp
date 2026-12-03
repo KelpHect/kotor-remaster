@@ -57,6 +57,41 @@ VulkanFsr::~VulkanFsr()
     }
 }
 
+// Why the runtime offers no FSR 4 provider on this device: the hardware, or a driver without what it needs.
+static std::string fsr4UnsupportedReason(VkPhysicalDevice physicalDevice)
+{
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+    if (properties.vendorID != 0x1002u) {
+        return "GPU doesn't support FSR 4 ML";
+    }
+    std::uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> extensions(count);
+    vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &count, extensions.data());
+    bool float8 = false;
+    bool cooperativeMatrix = false;
+    for (const VkExtensionProperties& extension : extensions) {
+        float8 |= std::strcmp(extension.extensionName, "VK_EXT_shader_float8") == 0;
+        cooperativeMatrix |= std::strcmp(extension.extensionName, "VK_KHR_cooperative_matrix") == 0;
+    }
+    if (!float8 || !cooperativeMatrix) {
+        return "driver too old for FSR 4 ML";
+    }
+    return "GPU doesn't support FSR 4 ML";
+}
+
+std::string VulkanFsr::label() const
+{
+    if (context_ == nullptr) {
+        return {};
+    }
+    if (machineLearning()) {
+        return "FSR 4 (ML)";
+    }
+    return concat("FSR ", versionName_, " (fallback: ", fallbackReason_, ")");
+}
+
 bool VulkanFsr::load(std::string& error)
 {
     if (functions_ != nullptr) {
@@ -70,7 +105,8 @@ bool VulkanFsr::load(std::string& error)
         : std::filesystem::path(base != nullptr ? base : ".") / "amd_fidelityfx_loader_vk.dll";
     SDL_SharedObject* module = SDL_LoadObject(path.string().c_str());
     if (module == nullptr) {
-        error = concat("amd_fidelityfx_loader_vk.dll not loaded: ", SDL_GetError());
+        error = "FSR runtime DLL missing (amd_fidelityfx_loader_vk.dll)";
+        logWarn(concat("FSR loader not loaded: ", SDL_GetError()));
         return false;
     }
     auto* functions = new Functions;
@@ -92,10 +128,12 @@ bool VulkanFsr::load(std::string& error)
 }
 
 bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExtent2D maxRender, VkExtent2D maxOutput,
-                       RemasterUpscaler upscaler, std::string& error)
+                       std::string& error)
 {
     destroy();
+    fallbackReason_.clear();
     if (functions_ == nullptr && !load(error)) {
+        fallbackReason_ = error;
         return false;
     }
     VkDeviceContext deviceContext{device, physicalDevice, vkGetDeviceProcAddr};
@@ -120,7 +158,11 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
         versions_.emplace_back(names[i] != nullptr ? names[i] : "?");
     }
     if (versions_.empty()) {
-        error = "no FSR upscaler version for this device";
+        const char* base = SDL_GetBasePath();
+        const bool upscalerDll = std::filesystem::exists(
+            std::filesystem::path(base != nullptr ? base : ".") / "amd_fidelityfx_upscaler_vk.dll");
+        error = upscalerDll ? "no FSR upscaler for this GPU" : "FSR runtime DLL missing (amd_fidelityfx_upscaler_vk.dll)";
+        fallbackReason_ = error;
         return false;
     }
 
@@ -141,23 +183,49 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
     overrideVersion.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
     createDesc.header.pNext = &headerVersion.header;
     headerVersion.header.pNext = &backend.header;
-    if (upscaler == RemasterUpscaler::Fsr3) {
+    // FSR 4 ML by name; where it cannot run, the runtime's FSR 3.1 with the reason (never silent).
+    // KOTOR_FSR_FORCE_FALLBACK=1 skips FSR 4 (tests of the fallback path on an FSR 4 GPU).
+    auto find = [&](const char* prefix) {
         for (std::size_t i = 0; i < versions_.size(); ++i) {
-            if (versions_[i].rfind("3.", 0) == 0) {
-                overrideVersion.versionId = ids[i];
-                backend.header.pNext = &overrideVersion.header;
-                break;
+            if (versions_[i].rfind(prefix, 0) == 0) {
+                return i;
             }
         }
-        if (backend.header.pNext == nullptr) {
-            logWarn("FSR 3.1 not offered by the runtime; using its default");
+        return versions_.size();
+    };
+    const char* forced = SDL_getenv("KOTOR_FSR_FORCE_FALLBACK");
+    const bool forceFallback = forced != nullptr && *forced != 0 && *forced != '0';
+    ffxContext context = nullptr;
+    auto createWith = [&](std::size_t pick) {
+        overrideVersion.versionId = ids[pick];
+        backend.header.pNext = &overrideVersion.header;
+        context = nullptr;
+        return functions_->createContext(&context, &createDesc.header, nullptr);
+    };
+    std::size_t pick = find("4.");
+    if (forceFallback) {
+        fallbackReason_ = "forced by KOTOR_FSR_FORCE_FALLBACK";
+        pick = versions_.size();
+    } else if (pick == versions_.size()) {
+        fallbackReason_ = fsr4UnsupportedReason(physicalDevice);
+    } else {
+        const ffxReturnCode_t result = createWith(pick);
+        if (result != FFX_API_RETURN_OK || context == nullptr) {
+            fallbackReason_ = concat("FSR 4 ML failed to start (code ", result, ")");
+            pick = versions_.size();
         }
     }
-    ffxContext context = nullptr;
-    const ffxReturnCode_t result = functions_->createContext(&context, &createDesc.header, nullptr);
-    if (result != FFX_API_RETURN_OK || context == nullptr) {
-        error = concat("ffxCreateContext(upscale) failed: ", result);
-        return false;
+    if (pick == versions_.size()) {
+        pick = find("3.");
+        if (pick == versions_.size()) {
+            error = concat("no FSR 3.1 fallback either (", fallbackReason_, ")");
+            return false;
+        }
+        const ffxReturnCode_t result = createWith(pick);
+        if (result != FFX_API_RETURN_OK || context == nullptr) {
+            error = concat("FSR 3.1 fallback failed to start (code ", result, "; ", fallbackReason_, ")");
+            return false;
+        }
     }
     context_ = context;
     ffxQueryGetProviderVersion provider{};
@@ -168,8 +236,16 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
     for (const std::string& name : versions_) {
         offered += (offered.empty() ? "" : ", ") + name;
     }
+    if (!machineLearning() && fallbackReason_.empty()) {
+        fallbackReason_ = "the runtime chose it";
+    }
     logInfo(concat("FSR upscaler ", versionName_, " (offered: ", offered, ") render ", maxRender.width, "x",
                    maxRender.height, " output ", maxOutput.width, "x", maxOutput.height));
+    if (machineLearning()) {
+        logInfo(concat("Remaster upscaler: ", label()));
+    } else {
+        logWarn(concat("Remaster upscaler: ", label()));
+    }
     reportedError_ = false;
     return true;
 }

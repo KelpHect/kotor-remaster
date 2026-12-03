@@ -129,12 +129,15 @@ ParseResult parseArguments(int argc, char** argv)
             continue;
         }
         if (arg == "--remaster" || arg == "--remaster-no-jitter" || arg == "--remaster-no-mv"
-            || arg == "--remaster-framegen" || arg == "--remaster-pillarbox") {
+            || arg == "--remaster-framegen" || arg == "--remaster-pillarbox" || arg == "--remaster-hdr-calibrate"
+            || arg == "--remaster-hdr-wide-gamut" || arg == "--remaster-options") {
             result.options.remasterArgs.emplace_back(std::string(arg), std::string());
             continue;
         }
         if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
-            || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view") {
+            || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
+            || arg == "--remaster-hdr" || arg == "--remaster-hdr-peak" || arg == "--remaster-hdr-paper-white"
+            || arg == "--remaster-hdr-black") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1057,15 +1060,22 @@ void printUsage()
         << "\n"
         << "Remaster (Vulkan only; every option is off by default, settings.ini keys remaster.*):\n"
         << "  --remaster            Turn the remaster frame on (offscreen HDR scene, motion vectors)\n"
-        << "  --remaster-upscaler <bilinear|fsr|fsr3>  Upscaler (fsr: FSR 4 ML where supported, else 3.1)\n"
+        << "  --remaster-upscaler <fsr|off>  FSR 4 ML (default) or off (render scale, plain resample)\n"
+        << "  --remaster-options    Open the remaster options panel at start (F10 toggles it)\n"
         << "  --remaster-quality <native|quality|balanced|performance|ultra|custom>\n"
-        << "  --remaster-scale <f>  Render scale for bilinear/custom (0.25..1)\n"
+        << "  --remaster-scale <f>  Render scale with the upscaler off or quality custom (0.25..1)\n"
         << "  --remaster-sharpness <f>  RCAS sharpening 0..1\n"
         << "  --remaster-no-jitter / --remaster-no-mv  Measurement switches\n"
         << "  --remaster-framegen   FSR frame generation (presentation only)\n"
         << "  --remaster-fps <n>    Presentation frame cap (0 keeps the default)\n"
         << "  --remaster-pillarbox  Keep cutscene cameras at retail's 4:3 inside side bars\n"
         << "  --remaster-debug-view <mv|reactive|depth>  Show a frame input instead of the frame\n"
+        << "  --remaster-hdr <off|hdr10|scrgb>  HDR display output (Windows HDR on)\n"
+        << "  --remaster-hdr-peak <nits>  Highlight peak (default: what the monitor reports)\n"
+        << "  --remaster-hdr-paper-white <nits>  UI/HUD/movie and scene white (default 200)\n"
+        << "  --remaster-hdr-black <nits>  Black floor (default 0)\n"
+        << "  --remaster-hdr-wide-gamut  Rec.709 colours unmapped in the Rec.2020 container\n"
+        << "  --remaster-hdr-calibrate  HDR calibration pattern and panel\n"
         << "\n"
         << "Diagnostics:\n"
         << "  --self-test           Run the ImGui headless self-test and exit\n"

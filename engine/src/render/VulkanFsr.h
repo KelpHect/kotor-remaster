@@ -13,8 +13,9 @@ namespace ke {
 // AMD FSR upscaling through the FSR API (FidelityFX SDK 2.4.0, MIT; docs/versions.md). The loader
 // amd_fidelityfx_loader_vk.dll and the upscaler amd_fidelityfx_upscaler_vk.dll sit next to the exe and are
 // loaded at run time: without them, or on a device no FSR version supports, create() fails and the remaster
-// frame falls back to its bilinear compose. The FSR runtime picks the newest version the device runs (FSR 4
-// ML on RDNA 3/4, else FSR 3.1); RemasterUpscaler::Fsr3 asks for 3.1 by name.
+// frame falls back to its bilinear compose. FSR 4 ML is preferred; where it cannot run, the runtime's FSR 3.1
+// is the fallback, never silent: label() names the active upscaler and why ("FSR 3.1.6 (fallback: GPU
+// doesn't support FSR 4 ML)"), shown in the remaster options, a one-time notice, the status and the log.
 class VulkanFsr {
 public:
     ~VulkanFsr();
@@ -23,7 +24,13 @@ public:
     bool load(std::string& error);
     // A context for these sizes. Recreated on a resize or an upscaler change.
     bool create(VkDevice device, VkPhysicalDevice physicalDevice, VkExtent2D maxRender, VkExtent2D maxOutput,
-                RemasterUpscaler upscaler, std::string& error);
+                std::string& error);
+    // True when the context runs FSR 4 ML (false: the 3.1 fallback).
+    bool machineLearning() const { return versionName_.rfind("4.", 0) == 0; }
+    // "FSR 4 (ML)" or "FSR 3.1.6 (fallback: <reason>)"; empty without a context.
+    std::string label() const;
+    // Why FSR 4 ML is not running (the fallback reason, or why no FSR at all after a failed create()).
+    const std::string& fallbackReason() const { return fallbackReason_; }
     void destroy();
     bool ready() const { return context_ != nullptr; }
     // The provider the runtime picked ("4.1.2", "3.1.6", ...).
@@ -62,6 +69,7 @@ private:
     Functions* functions_ = nullptr;
     void* context_ = nullptr;
     std::string versionName_;
+    std::string fallbackReason_;
     std::vector<std::string> versions_;
     bool reportedError_ = false;
 };
