@@ -1,0 +1,7 @@
+# Unknown World A: from the retail save "6. Unknown world + star forge/000464" (Ebon Hawk crash, ebo_m41aa).
+autodialogue first
+idle 5
+sheet
+list kinds=door,creature,trigger,placeable,waypoint range=60
+idle 20
+list kinds=door,creature,trigger,placeable,waypoint range=60
