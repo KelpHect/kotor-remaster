@@ -86,4 +86,19 @@ bool vramAllows(VkPhysicalDevice physicalDevice, VkDeviceSize bytes, const char*
     return false;
 }
 
+bool storageRangeAllows(VkPhysicalDevice physicalDevice, VkDeviceSize bytes, const char* what)
+{
+    if (physicalDevice == VK_NULL_HANDLE) {
+        return true;
+    }
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+    const VkDeviceSize range = properties.limits.maxStorageBufferRange;
+    if (bytes <= range) {
+        return true;
+    }
+    logWarn(concat("Storage buffer range: ", what, " refused (", bytes, " bytes; the device binds at most ", range, ")"));
+    return false;
+}
+
 } // namespace ke

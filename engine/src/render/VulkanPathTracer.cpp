@@ -551,6 +551,13 @@ void VulkanPathTracer::resize(VkExtent2D extent)
     // GI 2 x 32) and the denoiser's 4 RGBA16F images while path tracing; the caustic accumulator.
     const VkDeviceSize bytes = pixels * (4u * 16u + 12u * 8u + 8u + (pathTracing_ ? 2u * 16u + 2u * 32u + 4u * 8u : 0u)
                                          + (caustics_ ? 12u : 0u));
+    // The largest storage buffer (the GI reservoirs, 64 bytes a pixel) is bound whole.
+    if ((pathTracing_ && !storageRangeAllows(owner_->physicalDevice(), pixels * 2u * 32u, "path tracer GI reservoirs"))
+        || (caustics_ && !storageRangeAllows(owner_->physicalDevice(), pixels * 3u * 4u, "caustic accumulator"))) {
+        logWarn(concat("remaster path tracer: off at ", extent_.width, "x", extent_.height,
+                       " (a screen buffer is larger than the device can bind): lower the render scale"));
+        return;
+    }
     if (!vramAllows(owner_->physicalDevice(), bytes, "path tracer screen targets")) {
         logWarn(concat("remaster path tracer: off at ", extent_.width, "x", extent_.height,
                        " (its screen targets do not fit the VRAM budget)"));
