@@ -72,8 +72,11 @@ struct GeomRecord {
     std::uint32_t bumpmap = UINT32_MAX;
     float bumpSpecular = 0.0f;
     float diffuse[4]{1.0f, 1.0f, 1.0f, 0.0f};
+    std::uint32_t indexEnd = 0;    // firstIndex + the part's index count (the shaders read no index past it)
+    std::uint32_t vertexCount = 0; // the mesh's vertices (the shaders clamp every index to it)
+    std::uint32_t pad[2]{};
 };
-static_assert(sizeof(GeomRecord) == 64, "GeomRecord must match shaders/rt/rt_common.glsl");
+static_assert(sizeof(GeomRecord) == 80, "GeomRecord must match shaders/rt/rt_common.glsl");
 
 struct RtLight {
     float position[4]; // xyz, w = source sphere radius
@@ -1652,6 +1655,9 @@ void VulkanRemaster::resize(VkExtent2D extent)
     }
     extent_ = extent;
     if (modes_.screenPasses()) {
+        // createScreenImages frees the old images and reservoir buffers: frames in flight may still use
+        // them. Resizes are rare; wait for the device.
+        vkDeviceWaitIdle(device_);
         std::string error;
         if (!createScreenImages(error)) {
             logError(concat("remaster: screen images failed: ", error));
@@ -1723,6 +1729,7 @@ void VulkanRemaster::setTextures(const std::vector<VkImageView>& views, const st
     textureSamplers_ = samplers;
     for (std::uint32_t slot = 0; slot < slots_; ++slot) {
         slotData_[slot].texturesWritten = false;
+        slotData_[slot].texturesInSet = 0;
     }
 }
 
@@ -1839,6 +1846,10 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                                                  const std::vector<RemasterInstance>& instances)
 {
     SlotResources& data = slotData_[slot_];
+    // Set again only once this frame's TLAS is recorded: an early return below (no memory) must not leave
+    // the set pointing at a TLAS created this frame but never built, or at last frame's records.
+    data.hasFrame = false;
+    data.recordCount = 0;
     const std::uint32_t textureCount = static_cast<std::uint32_t>(textureViews_.size());
     const std::uint32_t white = textureCount > 0 ? textureCount - 1u : 0u;
 
@@ -1850,15 +1861,20 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         VkDeviceSize scratchOffset;
         std::size_t geometryFirst;
     };
-    std::vector<Build> builds;
-    std::vector<VkAccelerationStructureGeometryKHR> geometries;
-    std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+    // Kept between frames (cleared, capacity reused): no heap allocation per frame.
+    static thread_local std::vector<Build> builds;
+    static thread_local std::vector<VkAccelerationStructureGeometryKHR> geometries;
+    static thread_local std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+    builds.clear();
+    geometries.clear();
+    ranges.clear();
     struct Placed {
         const RemasterInstance* instance;
         BlasEntry* entry;
         Blas* blas;
     };
-    std::vector<Placed> placed;
+    static thread_local std::vector<Placed> placed;
+    placed.clear();
     placed.reserve(instances.size());
     VkDeviceSize scratchTotal = 0;
     blasBytes_ = 0;
@@ -1886,17 +1902,39 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         }
     };
 
+    // One BLAS entry per key and frame: two instances on one key would retire and rebuild the entry
+    // between them, and the first one's queued build would then write its geometry into the second
+    // one's (smaller) storage, and its records would point at the other mesh's buffers.
+    static thread_local std::vector<std::uint64_t> keys; // sorted
+    keys.clear();
     for (const RemasterInstance& instance : instances) {
         if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE
-            || instance.indexBuffer == VK_NULL_HANDLE || instance.vertexCount == 0) {
+            || instance.indexBuffer == VK_NULL_HANDLE || instance.vertexCount == 0 || instance.indexCount < 3u) {
+            continue;
+        }
+        const auto at = std::lower_bound(keys.begin(), keys.end(), instance.key);
+        const bool taken = at != keys.end() && *at == instance.key;
+        if (!taken) {
+            keys.insert(at, instance.key);
+        }
+        if (taken) {
+            if (!duplicateKeyLogged_) {
+                duplicateKeyLogged_ = true;
+                logWarn(concat("remaster: two meshes share the ray tracing key ", instance.key,
+                               "; the second is left out of the acceleration structure"));
+            }
             continue;
         }
         // Which batches the rays see (docs/remaster/raytracing.md "What goes into a BLAS").
-        std::vector<Part> parts;
+        static thread_local std::vector<Part> parts;
+        parts.clear();
         std::uint64_t signature = mixHash(instance.vertexCount, instance.dynamic ? 1u : 0u);
         for (const kotor::TextureBatch& batch : *instance.batches) {
             // drawBatch draws nothing without a real texture (texture >= the trailing white): neither do rays.
-            if (batch.indexCount < 3u || batch.texture >= white || batch.blend == kotor::BlendMode::Additive
+            // A range past the index buffer would have the BLAS build read past it.
+            if (batch.indexCount < 3u || batch.firstIndex > instance.indexCount
+                || batch.indexCount > instance.indexCount - batch.firstIndex
+                || batch.texture >= white || batch.blend == kotor::BlendMode::Additive
                 || batch.maxDistance > 0.0f
                 || batch.shell != 0u || batch.unlit || !batch.depthTest
                 || (batch.blend == kotor::BlendMode::Alpha && batch.envOnlyAlpha >= 0.0f)) {
@@ -1946,9 +1984,34 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             entry.vertexCount = instance.vertexCount;
             entry.signature = signature;
             entry.dynamic = instance.dynamic;
-            entry.parts = parts;
-            std::vector<VkAccelerationStructureGeometryKHR> geometry;
-            std::vector<std::uint32_t> counts;
+            // Every index a part uses must name a vertex (the build's maxVertex, and the records' vertex
+            // reads in the shaders). Checked on the CPU copy, once per (re)build of the entry.
+            entry.parts.clear();
+            const bool cpuCopy = instance.indices != nullptr && instance.indices->size() == instance.indexCount
+                && instance.vertices != nullptr && instance.vertices->size() == instance.vertexCount;
+            for (const Part& part : parts) {
+                bool inRange = cpuCopy;
+                for (std::uint32_t i = 0; inRange && i < part.indexCount; ++i) {
+                    inRange = (*instance.indices)[part.firstIndex + i] < instance.vertexCount;
+                }
+                if (inRange) {
+                    entry.parts.push_back(part);
+                }
+            }
+            if (entry.parts.size() != parts.size() && !rangeLogged_) {
+                rangeLogged_ = true;
+                logWarn(concat("remaster: ", parts.size() - entry.parts.size(), " of ", parts.size(),
+                               " batches of a mesh left out of ray tracing: ",
+                               cpuCopy ? "an index past its vertices" : "no CPU copy to check its indices"));
+            }
+            if (entry.parts.empty()) {
+                blas_.erase(instance.key);
+                continue;
+            }
+            static thread_local std::vector<VkAccelerationStructureGeometryKHR> geometry;
+            static thread_local std::vector<std::uint32_t> counts;
+            geometry.clear();
+            counts.clear();
             describeGeometry(entry, geometry, counts);
             VkAccelerationStructureBuildGeometryInfoKHR info{};
             info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
@@ -1967,7 +2030,18 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             entry.buildScratch = sizes.buildScratchSize;
             entry.updateScratch = sizes.updateScratchSize;
         } else {
-            entry.parts = parts; // textures may change without the geometry changing
+            // Textures may change without the geometry changing: take the new material data for the parts
+            // the BLAS holds (same order; a part the index check dropped stays out).
+            std::size_t next = 0;
+            for (Part& held : entry.parts) {
+                while (next < parts.size()
+                       && (parts[next].firstIndex != held.firstIndex || parts[next].indexCount != held.indexCount)) {
+                    ++next;
+                }
+                if (next < parts.size()) {
+                    held = parts[next++];
+                }
+            }
         }
         entry.lastUsed = frameNumber_;
         Blas& blas = entry.copies[entry.dynamic ? slot_ : 0u];
@@ -2003,7 +2077,8 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         if (build || update) {
             const VkDeviceSize scratch = update ? entry.updateScratch : entry.buildScratch;
             builds.push_back({&entry, &blas, update, instance.revision, scratchTotal, geometries.size()});
-            std::vector<std::uint32_t> counts;
+            static thread_local std::vector<std::uint32_t> counts;
+            counts.clear();
             describeGeometry(entry, geometries, counts);
             for (std::size_t i = 0; i < entry.parts.size(); ++i) {
                 VkAccelerationStructureBuildRangeInfoKHR range{};
@@ -2137,13 +2212,17 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             record.bumpmap = part.bumpmap;
             record.bumpSpecular = part.bumpSpecular;
             std::memcpy(record.diffuse, part.diffuse.data(), sizeof(record.diffuse));
+            record.indexEnd = part.firstIndex + part.indexCount;
+            record.vertexCount = p.entry->vertexCount;
             records[recordBase++] = record;
         }
     }
 
     // BLAS builds and refits, then the TLAS.
-    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos(builds.size());
-    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangePointers(builds.size());
+    static thread_local std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+    static thread_local std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangePointers;
+    infos.assign(builds.size(), VkAccelerationStructureBuildGeometryInfoKHR{});
+    rangePointers.assign(builds.size(), nullptr);
     for (std::size_t i = 0; i < builds.size(); ++i) {
         const Build& b = builds[i];
         VkAccelerationStructureBuildGeometryInfoKHR& info = infos[i];
@@ -2186,6 +2265,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     tlasRange.primitiveCount = instanceCount;
     const VkAccelerationStructureBuildRangeInfoKHR* tlasRangePointer = &tlasRange;
     vkCmdBuildAccelerationStructuresKHR(commandBuffer, 1, &tlasInfo, &tlasRangePointer);
+    data.recordCount = recordBase;
     VkMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
@@ -2216,7 +2296,8 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
         float glow = 0.0f;    // the strongest self-illumination channel (diagnostics)
         std::uint32_t owner = UINT32_MAX;
     };
-    std::vector<Gathered> gathered;
+    static thread_local std::vector<Gathered> gathered;
+    gathered.clear();
     // `facing`: the vertex normals' sum (world space). The shaders take a triangle's normal from its
     // winding, which KotOR does not keep consistent: the corners are swapped so the winding agrees with
     // the normals the geometry is lit with.
@@ -2334,9 +2415,11 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
     }
 
     // The area lights, and their fixtures.
-    std::vector<RtLight> lights;
+    static thread_local std::vector<RtLight> lights;
+    lights.clear();
     lightIndex_.assign(scene.lights.size(), UINT32_MAX);
-    std::vector<std::size_t> sceneOf;
+    static thread_local std::vector<std::size_t> sceneOf;
+    sceneOf.clear();
     for (std::size_t i = 0; i < scene.lights.size(); ++i) {
         const kotor::Scene::WorldLight& light = scene.lights[i];
         if (light.ambientOnly || light.radius <= 0.0f || light.multiplier <= 0.0f
@@ -2484,6 +2567,10 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.counts[0] = lightCount_;
     block.counts[1] = emissiveCount_;
     block.counts[2] = static_cast<std::uint32_t>(std::clamp(settings_.shadowRays, 1, 16));
+    // What the shaders check their indices against (rt_frame.glsl): this slot's records, the textures
+    // its set holds (0 before the first write: no texture is read).
+    block.counts[3] = data.texturesWritten ? data.texturesInSet : 0u;
+    block.tuning2[3] = static_cast<float>(data.hasFrame ? data.recordCount : 0u);
     block.tuning2[0] = settings_.emissiveStrength;
     block.tuning2[1] = settings_.lightRadius;
     block.tuning2[2] = resetHistory_ ? 1.0f : 0.0f;
@@ -2498,7 +2585,8 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.sky[2] = sky.z;
 
     // The area lights nearest the eye (object binder colour and attenuation, Material.cpp sampleLights).
-    std::vector<std::pair<float, std::size_t>> order;
+    static thread_local std::vector<std::pair<float, std::size_t>> order;
+    order.clear();
     order.reserve(scene.lights.size());
     for (std::size_t i = 0; i < scene.lights.size(); ++i) {
         const kotor::Scene::WorldLight& light = scene.lights[i];
@@ -2635,7 +2723,7 @@ void VulkanRemaster::renderShadowMap(VkCommandBuffer commandBuffer, const kotor:
 void VulkanRemaster::updateSlotSets()
 {
     SlotResources& data = slotData_[slot_];
-    if (!modes_.rayTracing() || data.rtSet == VK_NULL_HANDLE || data.tlas.handle == VK_NULL_HANDLE) {
+    if (!modes_.rayTracing() || data.rtSet == VK_NULL_HANDLE || data.tlas.handle == VK_NULL_HANDLE || !data.hasFrame) {
         return;
     }
     VkWriteDescriptorSetAccelerationStructureKHR tlas{};
@@ -2689,6 +2777,7 @@ void VulkanRemaster::updateSlotSets()
         write.pImageInfo = images.data();
         vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
         data.texturesWritten = true;
+        data.texturesInSet = static_cast<std::uint32_t>(count);
         if (textureViews_.size() > textureCapacity_) {
             logWarn(concat("remaster: ", textureViews_.size(), " scene textures, ray hits read the first ",
                            textureCapacity_));
@@ -2718,7 +2807,10 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     }
     stamp(commandBuffer, kStampShadowMap);
     writeFrameBlock(scene, camera, extent, viewProjection, previousViewProjection);
-    prepared_ = slotData_[slot_].hasFrame || !modes_.rayTracing();
+    preparedExtent_ = extent;
+    // No rays without this frame's TLAS and at least one texture descriptor (texture 0 stands in for
+    // every index the set does not hold).
+    prepared_ = (slotData_[slot_].hasFrame && slotData_[slot_].texturesInSet > 0) || !modes_.rayTracing();
     if (!modes_.screenPasses()) {
         stamp(commandBuffer, kStampGBuffer);
         stamp(commandBuffer, kStampRays);
@@ -2773,8 +2865,11 @@ void VulkanRemaster::endGBuffer(VkCommandBuffer commandBuffer)
 
 bool VulkanRemaster::screenReady() const
 {
+    // The screen passes index their images and the reservoirs by the frame block's size: it must be
+    // the size they were made for.
     return ready_ && prepared_ && modes_.screenPasses() && screenImagesReady_ && screenLayoutsReady_
-        && extent_.width > 0 && extent_.height > 0;
+        && extent_.width > 0 && extent_.height > 0 && preparedExtent_.width == extent_.width
+        && preparedExtent_.height == extent_.height;
 }
 
 void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)

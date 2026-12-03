@@ -115,9 +115,19 @@ vec3 gGeoNormal = vec3(0.0, 0.0, 1.0);
 float gRayOffset = 0.02;
 
 #ifdef RM_RAY_QUERY
+// The shadow rays one fragment may trace, all lights together (soft shadows ask for up to 16 per
+// light, and a lightmapped surface can see 32 casters). Past it a light counts as visible: the frame's
+// ray work stays bounded however many lights and rays the settings ask for.
+const int kShadowRayBudget = 64;
+int gRaysLeft = kShadowRayBudget;
+
 // One shadow ray from this pixel to `target`.
 float rayToLight(vec3 target, uint mask)
 {
+    if (gRaysLeft <= 0) {
+        return 1.0;
+    }
+    --gRaysLeft;
     vec3 toLight = target - vWorld;
     float reach = length(toLight);
     // Area lights often sit inside their fixture (lamp housings, wall sconces): the last stretch of
@@ -143,13 +153,13 @@ float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int lightInd
         return 1.0;
     }
     uint mask = dynamicOnly ? kMaskDynamic : kMaskAll;
-    if ((rtFrame.frame.x & kFeatureSoftShadows) == 0u || lightIndex < 0) {
+    if ((rtFrame.frame.x & kFeatureSoftShadows) == 0u || lightIndex < 0 || uint(lightIndex) >= rtLightCount()) {
         return rayToLight(lightPos, mask);
     }
     // Soft shadows: points on the light's source (its fixture's glowing triangles, or its sphere),
     // a new set every frame; the temporal upscaler or the eye averages them.
     RtLight l = lights[lightIndex];
-    uint rays = max(rtFrame.counts.z, 1u);
+    uint rays = clamp(rtFrame.counts.z, 1u, 16u);
     uint seed = rtSeed(uvec2(gl_FragCoord.xy), uint(lightIndex));
     float lit = 0.0;
     for (uint i = 0u; i < rays; ++i) {
@@ -186,10 +196,10 @@ float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int lightInd
 // there is none. lightColour.w holds 1 + the index for casters, 0 otherwise.
 int castingLight(vec3 position)
 {
-    int count = int(rtFrame.ambient.w);
+    int count = rtFrameLightCount();
     for (int j = 0; j < count; ++j) {
         if (rtFrame.lightColour[j].w > 0.5 && distance(rtFrame.lightPos[j].xyz, position) < 0.01) {
-            return int(rtFrame.lightColour[j].w + 0.5) - 1;
+            return int(rtFrame.lightColour[j].w + 0.5) - 1; // lightVisibility checks it against lights[]
         }
     }
     return -1;
@@ -244,7 +254,7 @@ vec3 blockedAreaLight(vec3 normal, vec3 origin)
     if (!shadowsOn()) {
         return blocked;
     }
-    int count = int(rtFrame.ambient.w);
+    int count = rtFrameLightCount();
     for (int i = 0; i < count; ++i) {
         if (rtFrame.lightColour[i].w < 0.5) {
             continue;
