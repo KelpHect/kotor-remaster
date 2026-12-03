@@ -308,6 +308,9 @@ private:
         VkBuffer frameBuffer = VK_NULL_HANDLE;
         VkDeviceMemory frameMemory = VK_NULL_HANDLE;
         void* frameMapped = nullptr;
+        VkBuffer rayCounterBuffer = VK_NULL_HANDLE; // the scene pass's ray counter (kSceneRayBudget)
+        VkDeviceMemory rayCounterMemory = VK_NULL_HANDLE;
+        VkDeviceAddress rayCounterAddress = 0;
         VkBuffer recordBuffer = VK_NULL_HANDLE;
         VkDeviceMemory recordMemory = VK_NULL_HANDLE;
         void* recordMapped = nullptr;

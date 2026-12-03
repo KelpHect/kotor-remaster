@@ -26,6 +26,8 @@ layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
     uvec4 counts;      // x lights[] count, y emissive[] count, z shadow rays per light, w textures[] written
     vec4 tuning2;      // x emissive strength, y default light source radius, z 1 = no history this frame,
                        // w records[] count this frame (exact as a float: instance custom indices are 24 bits)
+    uvec4 budget;      // xy device address of this frame's ray counter (scene pass; 0 = none), z rays the scene
+                       // pass may trace this frame (all fragments together), w AO rays per pixel after the budget
 } rtFrame;
 
 // Every index a shader takes from a buffer is checked against these before it is used: the device
