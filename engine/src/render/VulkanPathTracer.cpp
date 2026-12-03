@@ -506,6 +506,9 @@ void VulkanPathTracer::resize(VkExtent2D extent)
     if (imagesReady_ && extent.width == extent_.width && extent.height == extent_.height) {
         return;
     }
+    if (imagesReady_) {
+        vkDeviceWaitIdle(device_); // frames in flight still read and write these images and buffers
+    }
     destroyImages();
     extent_ = extent;
     if (extent_.width == 0 || extent_.height == 0) {
@@ -612,6 +615,7 @@ void VulkanPathTracer::setScene(const kotor::Scene& scene)
 void VulkanPathTracer::beginMaterials(std::uint32_t slot, std::size_t records)
 {
     slot_ = slot % VulkanRemaster::kMaxSlots;
+    materialsFrame_ = owner_->frameNumber();
     frameTargets_.clear();
     Slot& data = slots_[slot_];
     materialCapacity_ = 0;
@@ -792,7 +796,10 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
                                bool cut)
 {
     traced_ = false;
-    if (!ready() || materialCapacity_ == 0) {
+    // The materials (and this frame's slot) come from this frame's acceleration structure build; without
+    // it the slot may still be a frame in flight's, whose descriptor sets must not be rewritten.
+    if (!ready() || materialCapacity_ == 0 || materialsFrame_ != owner_->frameNumber()
+        || slot_ != owner_->slot() % VulkanRemaster::kMaxSlots) {
         return false;
     }
     readTimestamps();
@@ -845,7 +852,8 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     const kotor::Vec3 sunDir = kotor::normalize(kotor::Vec3{kSunX, kSunY, kSunZ});
     const kotor::Vec3 sunColour = sunOn ? toLinear(scene.diffuse) : kotor::Vec3{};
     auto* cdf = static_cast<float*>(data.lightCdf.mapped);
-    std::vector<float> weights(total, 0.0f);
+    std::vector<float>& weights = weights_; // kept between frames: no allocation once it has grown
+    weights.assign(total, 0.0f);
     // The sun weighs as much as a bright lamp at arm's length: inside, its rays mostly end on a roof.
     weights[0] = luminance(sunColour) * 0.5f;
     const float reach = 400.0f;
@@ -980,8 +988,8 @@ void VulkanPathTracer::writeSet(VkDescriptorSet set, const RemasterSceneTargets&
     const VkSampler sampler = owner_->pointSampler();
     std::array<VkDescriptorBufferInfo, 31> buffers{};
     std::array<VkDescriptorImageInfo, 31> images{};
-    std::vector<VkWriteDescriptorSet> writes;
-    writes.reserve(31);
+    std::array<VkWriteDescriptorSet, 31> writes{};
+    std::uint32_t writeCount = 0;
     const auto buffer = [&](std::uint32_t binding, VkDescriptorType type, const Buffer& b) {
         buffers[binding] = {b.buffer, 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet write{};
@@ -991,7 +999,7 @@ void VulkanPathTracer::writeSet(VkDescriptorSet set, const RemasterSceneTargets&
         write.descriptorCount = 1;
         write.descriptorType = type;
         write.pBufferInfo = &buffers[binding];
-        writes.push_back(write);
+        writes[writeCount++] = write;
     };
     const auto image = [&](std::uint32_t binding, VkDescriptorType type, VkImageView view, VkImageLayout layout) {
         images[binding] = {type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ? sampler : VK_NULL_HANDLE, view, layout};
@@ -1002,7 +1010,7 @@ void VulkanPathTracer::writeSet(VkDescriptorSet set, const RemasterSceneTargets&
         write.descriptorCount = 1;
         write.descriptorType = type;
         write.pImageInfo = &images[binding];
-        writes.push_back(write);
+        writes[writeCount++] = write;
     };
     const VkDescriptorType ssbo = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1039,7 +1047,7 @@ void VulkanPathTracer::writeSet(VkDescriptorSet set, const RemasterSceneTargets&
     buffer(28, ssbo, data.targets);
     buffer(29, ssbo, data.targetBatches);
     buffer(30, ssbo, data.causticLights);
-    vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    vkUpdateDescriptorSets(device_, writeCount, writes.data(), 0, nullptr);
 }
 
 void VulkanPathTracer::dispatch(VkCommandBuffer commandBuffer, VkPipeline pipeline, VkDescriptorSet set,
