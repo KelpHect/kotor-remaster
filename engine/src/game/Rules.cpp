@@ -961,7 +961,8 @@ InventoryItem Rules::makeItem(const std::string& resref, std::int32_t baseItem) 
     return item;
 }
 
-bool Rules::canEquip(const CharacterSheet& sheet, const InventoryItem& item) const
+bool Rules::canEquip(const CharacterSheet& sheet, const InventoryItem& item, std::int32_t race,
+                     std::int32_t subRace) const
 {
     if (item.slot < 0 && equipSlotFor(item.baseItem) < 0) {
         return false;
@@ -978,6 +979,88 @@ bool Rules::canEquip(const CharacterSheet& sheet, const InventoryItem& item) con
         if (required >= 0 && !sheet.hasFeat(required)) {
             return false;
         }
+    }
+    return useLimitationsMet(sheet, item, race, subRace);
+}
+
+bool Rules::useLimitationsMet(const CharacterSheet& sheet, const InventoryItem& item, std::int32_t race,
+                              std::int32_t subRace) const
+{
+    const kotor::ItemTemplate* templ = itemTemplate(item.resref);
+    if (templ == nullptr || !baseitems_) {
+        return true;
+    }
+    // Proficiency All (feat 93) lifts the alignment, class and feat limits (005145a0, 00518210, 00514650 test 005a6630(93)).
+    const bool proficient = sheet.hasFeat(93);
+    const auto active = [&](const kotor::ItemTemplate::Property& property) {
+        return property.upgradeType == 255
+            || (property.upgradeType < 32 && ((item.upgrades >> property.upgradeType) & 1u) != 0);
+    };
+    const auto has = [&](std::int32_t name) {
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == name && active(property)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!proficient) {
+        // 005145a0 (43 UseLimitationAlignmentGroup): the wearer's group, 005a5110: alignment above 40 is neutral (1) or,
+        // from 60, light (2); at or below 40 dark (3). Any limit naming another group refuses.
+        const std::int32_t group = sheet.alignment > 40 ? (sheet.alignment >= 60 ? 2 : 1) : 3;
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == 43 && active(property) && property.subtype != group) {
+                return false;
+            }
+        }
+        // 00518210 (44 UseLimitationClass): some limit must name one of the wearer's classes.
+        if (has(44)) {
+            bool match = false;
+            for (const kotor::ItemTemplate::Property& property : templ->properties) {
+                if (property.name == 44 && active(property)
+                    && (property.subtype == sheet.classId
+                        || (sheet.secondClassId >= 0 && property.subtype == sheet.secondClassId))) {
+                    match = true;
+                }
+            }
+            if (!match) {
+                return false;
+            }
+        }
+        // 00514650 (57 Use_Limitation_Feat): the wearer must have each named feat.
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == 57 && active(property) && !sheet.hasFeat(property.subtype)) {
+                return false;
+            }
+        }
+    }
+    if (race < 0) {
+        return true;
+    }
+    // 005182f0: baseitems droidorhuman (1 human only, 2 droid only; any other value refuses) is waived by a CastSpell
+    // property (10) of spell 129; a denied subrace bit refuses; a racial limit (45) must name the wearer's race.
+    const std::string row = std::to_string(item.baseItem);
+    bool waived = false;
+    for (const kotor::ItemTemplate::Property& property : templ->properties) {
+        if (property.name == 10 && property.subtype == 129 && active(property)) {
+            waived = true;
+        }
+    }
+    const std::int32_t droidOrHuman = cellInt(*baseitems_, row, "droidorhuman", 0);
+    if (droidOrHuman != 0 && !waived && droidOrHuman != (race == 5 ? 2 : race == 6 ? 1 : -1)) {
+        return false;
+    }
+    const std::int32_t deny = cellInt(*baseitems_, row, "denysubrace", 0);
+    if (subRace >= 0 && subRace < 32 && ((deny >> subRace) & 1) != 0) {
+        return false;
+    }
+    if (has(45)) {
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == 45 && active(property) && property.subtype == race) {
+                return true;
+            }
+        }
+        return false;
     }
     return true;
 }
@@ -1264,6 +1347,77 @@ const kotor::TwoDa* Rules::propertyCostTable(const kotor::ItemTemplate::Property
     return slot->second.has_value() ? &*slot->second : nullptr;
 }
 
+// A 2DA by name (iprp_onhit and the like), cached like the property cost tables.
+const kotor::TwoDa* Rules::namedTable(const std::string& name) const
+{
+    if (install_ == nullptr) {
+        return nullptr;
+    }
+    auto [slot, added] = propertyTables_.try_emplace(name);
+    if (added) {
+        if (auto data = install_->find(name, 2017); data.has_value()) {
+            try {
+                slot->second = kotor::TwoDa::parse(std::move(*data), name);
+            } catch (const kotor::FormatError&) {
+                slot->second.reset();
+            }
+        }
+    }
+    return slot->second.has_value() ? &*slot->second : nullptr;
+}
+
+void Rules::weaponOnHit(const InventoryItem& item, std::vector<kotor::CreatureStats::Weapon::OnHit>& out) const
+{
+    out.clear();
+    const kotor::ItemTemplate* templ = itemTemplate(item.resref);
+    if (templ == nullptr) {
+        return;
+    }
+    for (const kotor::ItemTemplate::Property& property : templ->properties) {
+        if (property.name == 32
+            && (property.upgradeType == 255
+                || (property.upgradeType < 32 && ((item.upgrades >> property.upgradeType) & 1u) != 0))) {
+            out.push_back({property.subtype, property.costValue, property.param1Value});
+        }
+    }
+}
+
+bool Rules::onHitUsesDurationTable(std::int32_t subtype) const
+{
+    const kotor::TwoDa* table = namedTable("iprp_onhit");
+    if (table == nullptr || subtype < 0 || static_cast<std::size_t>(subtype) >= table->rowCount()) {
+        return false;
+    }
+    const int column = table->columnIndex("param1resref");
+    return column >= 0 && table->cell(static_cast<std::size_t>(subtype), static_cast<std::size_t>(column)) == "1";
+}
+
+bool Rules::onHitDuration(std::int32_t row, std::int32_t& chance, std::int32_t& rounds) const
+{
+    const kotor::TwoDa* table = namedTable("iprp_onhitdur");
+    if (table == nullptr || row < 0 || static_cast<std::size_t>(row) >= table->rowCount()) {
+        return false;
+    }
+    const auto number = [&](const char* column) {
+        const int index = table->columnIndex(column);
+        return index < 0 ? 0 : std::atoi(table->cell(static_cast<std::size_t>(row), static_cast<std::size_t>(index)).c_str());
+    };
+    chance = number("effectchance");
+    rounds = number("durationrounds");
+    return true;
+}
+
+std::int32_t Rules::onHitDc(std::int32_t costValue) const
+{
+    const kotor::TwoDa* table = namedTable("iprp_onhitdc");
+    if (table == nullptr || costValue < 0 || static_cast<std::size_t>(costValue) >= table->rowCount()) {
+        return 20;
+    }
+    const int index = table->columnIndex("value");
+    return index < 0 ? 20
+                     : std::atoi(table->cell(static_cast<std::size_t>(costValue), static_cast<std::size_t>(index)).c_str());
+}
+
 std::int32_t Rules::propertyCostValue(const kotor::ItemTemplate::Property& property) const
 {
     const kotor::TwoDa* table = propertyCostTable(property);
@@ -1526,11 +1680,9 @@ void Rules::itemPropertyEffects(const kotor::ItemTemplate::Property& property, b
     case 34: // ReducedSpecificSavingThrow
         add(51, {property.subtype, std::abs(value)});
         break;
-    case 26: // ImprovedSavingThrows by element: only the universal row maps onto a plain all-saves bonus
-    case 33:
-        if (property.subtype == 0) {
-            add(property.name == 26 ? 50 : 51, {0, std::abs(value)});
-        }
+    case 26: // ImprovedSavingThrows / ReducedSavingThrows by element: iprp_saveelement rows are the SAVING_THROW_TYPE_*
+    case 33: // values themselves (nwscript.nss), so EffectSavingThrowIncrease(all saves, amount, element)
+        add(property.name == 26 ? 50 : 51, {0, std::abs(value), property.subtype});
         break;
     case 35: // Regeneration: EffectRegenerate(amount, interval)
         add(3, {value, 0}, 6.0f);
@@ -1649,6 +1801,9 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
                 break;
             case 28: // Keen
                 weapon.keen = true;
+                break;
+            case 32: // OnHit: retail 005bafa0 reads these off the swinging weapon
+                weapon.onHit.push_back({property.subtype, property.costValue, property.param1Value});
                 break;
             case 49: // Massive_Criticals: retail 005a9050 adds its dice on a critical hit
                 massiveCriticalOf(property, weapon.massiveDice, weapon.massiveDie, weapon.massiveFlat);

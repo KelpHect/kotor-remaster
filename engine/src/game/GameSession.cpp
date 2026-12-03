@@ -5934,9 +5934,14 @@ void GameSession::onCreatureKilled(std::size_t index, std::uint32_t killer)
 void GameSession::updateCombat(float dt)
 {
     // New creatures, whichever path spawned them, get their sheet derived once.
-    for (kotor::Entity& entity : scene_.entities) {
+    for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
+        kotor::Entity& entity = scene_.entities[i];
         if (entity.stats.parsed && !entity.stats.combatDerived) {
             rules_.deriveCreatureCombat(entity);
+            // Its worn gear makes its effects (ability, saves, resistance ...) from the first look, as the equip does.
+            if (entity.kind == kotor::EntityKind::Creature) {
+                syncItemEffects(ScriptApi{*this}.objectFor(i));
+            }
         }
     }
     tickScriptEffects(ScriptApi{*this}, dt);

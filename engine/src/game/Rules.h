@@ -227,7 +227,13 @@ public:
                              std::int32_t fallback = 0) const;
     std::string baseItemString(std::int32_t baseItem, const std::string& column) const;
     InventoryItem makeItem(const std::string& resref, std::int32_t baseItem) const;
-    bool canEquip(const CharacterSheet& sheet, const InventoryItem& item) const;
+    // race / subRace: the wearer's racial_types row (6 human, 5 droid) and subrace; -1 skips the race rules (the equip
+    // screens do not know them yet). Includes the item's use limitations (retail 0051aa60 -> 005145a0, 00518210,
+    // 005182f0, 00514650).
+    bool canEquip(const CharacterSheet& sheet, const InventoryItem& item, std::int32_t race = -1,
+                  std::int32_t subRace = 0) const;
+    bool useLimitationsMet(const CharacterSheet& sheet, const InventoryItem& item, std::int32_t race,
+                           std::int32_t subRace) const;
 
     std::int32_t armorClass(const CharacterSheet& sheet) const;
     // One hand's to-hit (005a7770 melee, 005a7b60 ranged) and damage range (005a9e10), as the
@@ -258,6 +264,13 @@ public:
                                std::int32_t& flat) const;
     void massiveCriticalOf(const kotor::ItemTemplate::Property& property, std::int32_t& dice, std::int32_t& die,
                            std::int32_t& flat) const;
+    // OnHit (32), retail 005bafa0: the property's Subtype row of iprp_onhit says whether Param1Value names a row of
+    // iprp_onhitdur (param1resref 1: effect chance and duration in rounds), and CostValue picks the save DC from
+    // iprp_onhitdc (20 when the row is missing).
+    void weaponOnHit(const InventoryItem& item, std::vector<kotor::CreatureStats::Weapon::OnHit>& out) const;
+    bool onHitUsesDurationTable(std::int32_t subtype) const;
+    bool onHitDuration(std::int32_t row, std::int32_t& chance, std::int32_t& rounds) const;
+    std::int32_t onHitDc(std::int32_t costValue) const;
     // The item template for a resref, cached (nullptr when there is none).
     const kotor::ItemTemplate* itemTemplate(const std::string& resref) const;
     // Does the item carry property `name` (an upgrade-tagged one only while its Upgrades bit is set)? Keen 28 and
@@ -382,6 +395,7 @@ private:
     kotor::Install* install_ = nullptr;
     // iprp_* cost tables and item templates are read on demand and never change.
     const kotor::TwoDa* propertyCostTable(const kotor::ItemTemplate::Property& property) const;
+    const kotor::TwoDa* namedTable(const std::string& name) const;
     std::int32_t propertyCostValue(const kotor::ItemTemplate::Property& property) const;
     mutable std::map<std::string, std::optional<kotor::TwoDa>> propertyTables_;
     mutable std::map<std::string, std::optional<kotor::ItemTemplate>> itemTemplates_;
