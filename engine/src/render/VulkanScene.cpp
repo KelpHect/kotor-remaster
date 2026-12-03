@@ -1307,6 +1307,8 @@ bool VulkanScene::createDepth(std::string& error)
         | (depthSampled_ ? VK_IMAGE_USAGE_SAMPLED_BIT : 0u);
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    depthImageInfo_ = imageInfo;
+    depthImageInfo_.pNext = nullptr;
     if (vkCreateImage(device_, &imageInfo, nullptr, &depthImage_) != VK_SUCCESS) {
         error = "vkCreateImage(depth) failed";
         return false;
@@ -2180,6 +2182,7 @@ void VulkanScene::setRemasterPass(const SceneMotion* motion, std::uint32_t slot)
     block[48] = motion->jitterClip[0];
     block[49] = motion->jitterClip[1];
     block[50] = 1.0f;
+    block[51] = motion->mipBias;
     std::memcpy(static_cast<char*>(frameMapped_) + frameStride_ * motionSlot_, block, sizeof(block));
 }
 

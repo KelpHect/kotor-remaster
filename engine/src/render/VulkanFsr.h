@@ -1,0 +1,69 @@
+#pragma once
+
+#include "render/RemasterSettings.h"
+
+#include <volk.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ke {
+
+// AMD FSR upscaling through the FSR API (FidelityFX SDK 2.4.0, MIT; docs/versions.md). The loader
+// amd_fidelityfx_loader_vk.dll and the upscaler amd_fidelityfx_upscaler_vk.dll sit next to the exe and are
+// loaded at run time: without them, or on a device no FSR version supports, create() fails and the remaster
+// frame falls back to its bilinear compose. The FSR runtime picks the newest version the device runs (FSR 4
+// ML on RDNA 3/4, else FSR 3.1); RemasterUpscaler::Fsr3 asks for 3.1 by name.
+class VulkanFsr {
+public:
+    ~VulkanFsr();
+
+    // Loads the runtime once; false (and why) when it is missing.
+    bool load(std::string& error);
+    // A context for these sizes. Recreated on a resize or an upscaler change.
+    bool create(VkDevice device, VkPhysicalDevice physicalDevice, VkExtent2D maxRender, VkExtent2D maxOutput,
+                RemasterUpscaler upscaler, std::string& error);
+    void destroy();
+    bool ready() const { return context_ != nullptr; }
+    // The provider the runtime picked ("4.1.2", "3.1.6", ...).
+    const std::string& versionName() const { return versionName_; }
+    // Every provider the runtime offers on this device (names; driver-provided ones end in " *").
+    const std::vector<std::string>& versions() const { return versions_; }
+
+    struct Inputs {
+        VkImage colour = VK_NULL_HANDLE;
+        VkImageCreateInfo colourInfo{};
+        VkImage depth = VK_NULL_HANDLE;
+        VkImageCreateInfo depthInfo{};
+        VkImage motion = VK_NULL_HANDLE;
+        VkImageCreateInfo motionInfo{};
+        VkImage reactive = VK_NULL_HANDLE;
+        VkImageCreateInfo reactiveInfo{};
+        VkImage output = VK_NULL_HANDLE;
+        VkImageCreateInfo outputInfo{};
+        VkExtent2D render{};
+        VkExtent2D upscale{};
+        float jitterX = 0.0f;
+        float jitterY = 0.0f;
+        float frameMs = 16.7f;
+        bool reset = false;
+        float sharpness = 0.0f;
+        float nearClip = 0.1f;
+        float farClip = 10000.0f;
+        float fovYRadians = 1.0f;
+    };
+    // Records the upscale. Every input is in SHADER_READ_ONLY_OPTIMAL and stays there; so is the output.
+    bool dispatch(VkCommandBuffer commandBuffer, const Inputs& inputs);
+
+private:
+    void* module_ = nullptr;
+    struct Functions;
+    Functions* functions_ = nullptr;
+    void* context_ = nullptr;
+    std::string versionName_;
+    std::vector<std::string> versions_;
+    bool reportedError_ = false;
+};
+
+} // namespace ke

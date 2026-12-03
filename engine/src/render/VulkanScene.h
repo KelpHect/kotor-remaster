@@ -23,6 +23,7 @@ struct SceneMotion {
     float unjittered[16]{};       // this frame without the jitter (motion vectors)
     float previous[16]{};         // the last frame without its jitter (= unjittered after a cut)
     float jitterClip[2]{};        // the jitter in clip units
+    float mipBias = 0.0f;         // texture LOD bias for the temporal upscaler (scene.frag, base texture only)
     bool cut = false;             // camera jump or new scene: no object history either
 };
 
@@ -77,6 +78,7 @@ public:
     // Takes effect at the next resize.
     void setDepthSampled(bool sampled) { depthSampled_ = sampled; }
     VkImage depthImage() const { return depthImage_; }
+    const VkImageCreateInfo& depthImageInfo() const { return depthImageInfo_; }
     VkImageView depthSampleView() const { return depthSampleView_; }
     VkExtent2D extent() const { return extent_; }
 
@@ -284,6 +286,7 @@ private:
     std::vector<ProceduralStaging> proceduralStaging_;
     GpuTexture movieFrame_;
     VkImage depthImage_ = VK_NULL_HANDLE;
+    VkImageCreateInfo depthImageInfo_{}; // what createDepth asked for (the FSR resource description)
     VkDeviceMemory depthMemory_ = VK_NULL_HANDLE;
     VkImageView depthView_ = VK_NULL_HANDLE;
     VkExtent2D extent_{};
