@@ -22,6 +22,8 @@ constexpr std::uint32_t kGeomAlphaTest = 1u;
 constexpr std::uint32_t kGeomLightmap = 2u;
 constexpr std::uint32_t kGeomDynamic = 4u;
 constexpr std::uint32_t kGeomUnlit = 8u;
+constexpr std::uint32_t kGeomEnvMask = 16u;
+constexpr std::uint32_t kGeomBlendAlpha = 32u;
 
 // shaders/rt/rt_frame.glsl
 constexpr std::uint32_t kFeatureShadows = 1u;
@@ -29,7 +31,18 @@ constexpr std::uint32_t kFeatureReflections = 2u;
 constexpr std::uint32_t kFeatureAo = 4u;
 constexpr std::uint32_t kFeatureGi = 8u;
 constexpr std::uint32_t kFeatureShadowMap = 16u;
+constexpr std::uint32_t kFeatureEmissive = 32u;
+constexpr std::uint32_t kFeatureSoftShadows = 64u;
 constexpr int kMaxRtLights = 32;
+
+// shaders/rt/rt_lights.glsl
+constexpr std::uint32_t kLightShadow = 1u;
+constexpr std::uint32_t kLightDynamic = 2u;
+constexpr std::uint32_t kEmissiveAdditive = 1u;
+constexpr std::uint32_t kEmissiveParticle = 2u;
+constexpr std::uint32_t kEmissiveTwoSided = 4u;
+constexpr std::size_t kMaxEmissive = 16384;
+constexpr std::size_t kReservoirBytes = 48;
 
 // The Classic scene push block (VulkanScene::PushConstants): the remaster scene pipelines share it.
 constexpr std::uint32_t kScenePushBytes = 256;
@@ -55,9 +68,29 @@ struct GeomRecord {
     std::uint32_t lightmap = UINT32_MAX;
     std::uint32_t flags = 0;
     float alphaRef = -1.0f;
-    float pad[3]{};
+    std::uint32_t envmap = UINT32_MAX;
+    std::uint32_t bumpmap = UINT32_MAX;
+    float bumpSpecular = 0.0f;
+    float diffuse[4]{1.0f, 1.0f, 1.0f, 0.0f};
 };
-static_assert(sizeof(GeomRecord) == 48, "GeomRecord must match shaders/rt/rt_common.glsl");
+static_assert(sizeof(GeomRecord) == 64, "GeomRecord must match shaders/rt/rt_common.glsl");
+
+struct RtLight {
+    float position[4]; // xyz, w = source sphere radius
+    float colour[4];   // rgb colour x multiplier, w = quadratic attenuation
+    std::uint32_t info[4]; // flags, first fixture triangle, fixture triangle count, unused
+};
+static_assert(sizeof(RtLight) == 48, "RtLight must match shaders/rt/rt_lights.glsl");
+
+struct RtEmissive {
+    float p0[4]; // xyz, w = area
+    float p1[4]; // xyz, w = texture (bits)
+    float p2[4]; // xyz, w = flags (bits)
+    float uv01[4];
+    float uv2[4];
+    float radiance[4];
+};
+static_assert(sizeof(RtEmissive) == 96, "RtEmissive must match shaders/rt/rt_lights.glsl");
 
 struct FrameBlock {
     float viewProj[16];
@@ -74,8 +107,11 @@ struct FrameBlock {
     float sky[4];
     float lightPos[kMaxRtLights][4];
     float lightColour[kMaxRtLights][4];
+    std::uint32_t counts[4];
+    float tuning2[4];
 };
-static_assert(sizeof(FrameBlock) == 3 * 64 + 9 * 16 + 2 * kMaxRtLights * 16, "FrameBlock must match rt_frame.glsl");
+static_assert(sizeof(FrameBlock) == 3 * 64 + 9 * 16 + 2 * kMaxRtLights * 16 + 2 * 16,
+              "FrameBlock must match rt_frame.glsl");
 
 struct Mat4 {
     float m[16]{};
@@ -262,6 +298,7 @@ std::string RemasterModes::describe() const
 {
     return concat("shadows=", rtShadows ? "rt" : (shadowMaps ? "shadowmap" : "off"), " ao=", rtAo ? "rt" : "off",
                   " reflections=", rtReflections ? "rt" : "off", " gi=", rtGi ? "rt" : "off",
+                  " emissive=", rtEmissive ? "restir" : "off", softShadows ? " soft-shadows" : "",
                   " denoiser=", screenPasses() ? denoiser : std::string("none"));
 }
 
@@ -299,7 +336,8 @@ RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const Rem
     }
     for (const auto& [asked, name, target] :
          {std::tuple<bool, const char*, bool*>{settings.ao, "ambient occlusion", &modes.rtAo},
-          std::tuple<bool, const char*, bool*>{settings.gi, "GI", &modes.rtGi}}) {
+          std::tuple<bool, const char*, bool*>{settings.gi, "GI", &modes.rtGi},
+         std::tuple<bool, const char*, bool*>{settings.emissive, "emissive lighting", &modes.rtEmissive}}) {
         if (!asked) {
             continue;
         }
@@ -307,6 +345,13 @@ RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const Rem
             log.push_back(concat("remaster: ray-traced ", name, " unavailable (", why, "); Classic look"));
         } else {
             *target = true;
+        }
+    }
+    if (settings.softShadows) {
+        if (modes.rtShadows) {
+            modes.softShadows = true;
+        } else {
+            log.push_back("remaster: soft shadows need ray-traced shadows (--rt-shadows with ray queries); hard edges");
         }
     }
     if (modes.screenPasses()) {
@@ -401,7 +446,7 @@ public:
                 }
             }
         }
-        reset_ = true;
+        reset();
     }
 
     void destroy(VulkanRemaster& owner) override
@@ -429,7 +474,12 @@ public:
         layout_ = VK_NULL_HANDLE;
     }
 
-    void reset() override { reset_ = true; }
+    void reset() override
+    {
+        for (Signal& signal : signals_) {
+            signal.reset = true;
+        }
+    }
 
     VkImageView denoise(VulkanRemaster& owner, VkCommandBuffer commandBuffer, std::uint32_t slot, RemasterSignal which,
                         VkImageView noisy) override
@@ -448,8 +498,9 @@ public:
             std::uint32_t channels;
             float maxHistory;
             std::uint32_t reset;
-        } push{0u, which == RemasterSignal::Ao ? 1u : 3u, which == RemasterSignal::Ao ? 24.0f : 32.0f,
-               reset_ ? 1u : 0u};
+        } push{0u, which == RemasterSignal::Ao ? 1u : 3u,
+               which == RemasterSignal::Ao ? 24.0f : which == RemasterSignal::Gi ? 32.0f : 16.0f,
+               signal.reset ? 1u : 0u};
         const VkExtent2D extent = owner.extent();
         const std::uint32_t groupsX = (extent.width + 7u) / 8u;
         const std::uint32_t groupsY = (extent.height + 7u) / 8u;
@@ -477,11 +528,7 @@ public:
             run(atrous_, 1u + i, input, output);
             input = output;
         }
-        if (which == RemasterSignal::Gi) {
-            reset_ = false; // both signals have run this frame (AO first when both are on)
-        } else if (!owner.modes().rtGi) {
-            reset_ = false;
-        }
+        signal.reset = false;
         return input;
     }
 
@@ -490,13 +537,13 @@ private:
         VulkanRemaster::Image history[2];
         VulkanRemaster::Image temp[2];
         std::array<VkDescriptorSet, VulkanRemaster::kMaxSlots * 4> sets{};
+        bool reset = true;
     };
-    std::array<Signal, 2> signals_{};
+    std::array<Signal, kRemasterSignals> signals_{};
     VkDescriptorSetLayout layout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline temporal_ = VK_NULL_HANDLE;
     VkPipeline atrous_ = VK_NULL_HANDLE;
-    bool reset_ = true;
 };
 
 // shaders/rt/rt_cache.glsl: 2^18 cells of key, running sum and value.
@@ -983,22 +1030,25 @@ bool VulkanRemaster::createSetLayouts(std::string& error)
 {
     const VkShaderStageFlags stages = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
     if (modes_.rayTracing()) {
-        VkDescriptorSetLayoutBinding bindings[4]{};
+        // 0 TLAS, 1 frame block, 2 geometry records, 3 lights[], 4 emissive[], 5 textures[] (variable: last).
+        VkDescriptorSetLayoutBinding bindings[6]{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, stages, nullptr};
         bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, stages, nullptr};
         bindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, nullptr};
-        bindings[3] = {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, textureCapacity_, stages, nullptr};
-        const VkDescriptorBindingFlags flags[4] = {0, 0, 0,
+        bindings[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, nullptr};
+        bindings[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, nullptr};
+        bindings[5] = {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, textureCapacity_, stages, nullptr};
+        const VkDescriptorBindingFlags flags[6] = {0, 0, 0, 0, 0,
                                                    VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT
                                                        | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};
         VkDescriptorSetLayoutBindingFlagsCreateInfo flagInfo{};
         flagInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-        flagInfo.bindingCount = 4;
+        flagInfo.bindingCount = 6;
         flagInfo.pBindingFlags = flags;
         VkDescriptorSetLayoutCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         info.pNext = &flagInfo;
-        info.bindingCount = 4;
+        info.bindingCount = 6;
         info.pBindings = bindings;
         if (vkCreateDescriptorSetLayout(device_, &info, nullptr, &rtSetLayout_) != VK_SUCCESS) {
             error = "ray tracing set layout failed";
@@ -1059,8 +1109,8 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     screenSetLayout_ = createSetLayout({{sampled, 1}, {sampled, 1}, {sampled, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}},
                                        VK_SHADER_STAGE_COMPUTE_BIT);
-    compositeSetLayout_ =
-        createSetLayout({{sampled, 1}, {sampled, 1}, {sampled, 1}, {sampled, 1}}, VK_SHADER_STAGE_FRAGMENT_BIT);
+    compositeSetLayout_ = createSetLayout({{sampled, 1}, {sampled, 1}, {sampled, 1}, {sampled, 1}, {sampled, 1}},
+                                          VK_SHADER_STAGE_FRAGMENT_BIT);
     if (screenSetLayout_ == VK_NULL_HANDLE || compositeSetLayout_ == VK_NULL_HANDLE) {
         error = "remaster screen set layouts failed";
         return false;
@@ -1096,12 +1146,17 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     for (std::uint32_t slot = 0; slot < slots_; ++slot) {
         slotData_[slot].aoSet = allocateSet(screenSetLayout_);
         slotData_[slot].giSet = allocateSet(screenSetLayout_);
+        slotData_[slot].emissiveSet = allocateSet(screenSetLayout_);
         slotData_[slot].compositeSet = allocateSet(compositeSetLayout_);
         if (slotData_[slot].aoSet == VK_NULL_HANDLE || slotData_[slot].giSet == VK_NULL_HANDLE
-            || slotData_[slot].compositeSet == VK_NULL_HANDLE) {
+            || slotData_[slot].emissiveSet == VK_NULL_HANDLE || slotData_[slot].compositeSet == VK_NULL_HANDLE) {
             error = "remaster screen descriptor sets failed";
             return false;
         }
+    }
+
+    if (modes_.rtEmissive && !createEmissiveResources(error)) {
+        return false;
     }
 
     // G-buffer pipeline: rm-frame's remaster layout and vertex shader, two colour targets, its own depth.
@@ -1127,9 +1182,48 @@ bool VulkanRemaster::createScreenResources(std::string& error)
 
 // Composite inside the scene pass, after the solid surfaces: colour = colour x AO, then + GI, as two
 // full-screen draws (multiply, add) on the HDR colour target; the motion and reactive targets are left alone.
+// Emissive lighting (shaders/rt/rt_emissive.comp): the rt set, a screen set, and the reservoirs.
+bool VulkanRemaster::createEmissiveResources(std::string& error)
+{
+    reservoirSetLayout_ = createSetLayout({{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
+                                           {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
+                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}},
+                                          VK_SHADER_STAGE_COMPUTE_BIT);
+    if (reservoirSetLayout_ == VK_NULL_HANDLE) {
+        error = "remaster reservoir set layout failed";
+        return false;
+    }
+    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+    const VkDescriptorSetLayout sets[3] = {rtSetLayout_, screenSetLayout_, reservoirSetLayout_};
+    VkPipelineLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    info.setLayoutCount = 3;
+    info.pSetLayouts = sets;
+    info.pushConstantRangeCount = 1;
+    info.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &info, nullptr, &emissiveLayout_) != VK_SUCCESS) {
+        error = "remaster emissive layout failed";
+        return false;
+    }
+    if (!createComputePipeline(kRmEmissiveCompSpv, sizeof(kRmEmissiveCompSpv), emissiveLayout_, emissivePipeline_,
+                               error)) {
+        return false;
+    }
+    for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+        for (VkDescriptorSet& set : slotData_[slot].reservoirSets) {
+            set = allocateSet(reservoirSetLayout_);
+            if (set == VK_NULL_HANDLE) {
+                error = "remaster reservoir descriptor sets failed";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool VulkanRemaster::createCompositePipelines(std::string& error)
 {
-    VkPushConstantRange compositePush{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+    VkPushConstantRange compositePush{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
     VkPipelineLayoutCreateInfo compositeInfo{};
     compositeInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     compositeInfo.setLayoutCount = 1;
@@ -1509,9 +1603,19 @@ bool VulkanRemaster::createScreenImages(std::string& error)
                         VK_IMAGE_ASPECT_DEPTH_BIT, gDepth_, error)
         || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, aoNoisy_, error)
         || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, giNoisy_, error)
+        || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, emissiveNoisy_, error)
         || !createImage(VK_FORMAT_R32G32B32A32_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, positions_[0], error)
         || !createImage(VK_FORMAT_R32G32B32A32_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, positions_[1], error)) {
         return false;
+    }
+    if (modes_.rtEmissive) {
+        const VkDeviceSize bytes = static_cast<VkDeviceSize>(extent_.width) * extent_.height * kReservoirBytes;
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (!createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                              reservoirBuffers_[i], reservoirMemory_[i], error)) {
+                return false;
+            }
+        }
     }
     if (denoiser_) {
         denoiser_->resize(*this);
@@ -1523,8 +1627,19 @@ bool VulkanRemaster::createScreenImages(std::string& error)
 
 void VulkanRemaster::destroyScreenImages()
 {
-    for (Image* image : {&gNormal_, &gAlbedo_, &gDepth_, &aoNoisy_, &giNoisy_, &positions_[0], &positions_[1]}) {
+    for (Image* image : {&gNormal_, &gAlbedo_, &gDepth_, &aoNoisy_, &giNoisy_, &emissiveNoisy_, &positions_[0],
+                         &positions_[1]}) {
         destroyImage(*image);
+    }
+    for (std::size_t i = 0; i < 2; ++i) {
+        if (reservoirBuffers_[i] != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device_, reservoirBuffers_[i], nullptr);
+            reservoirBuffers_[i] = VK_NULL_HANDLE;
+        }
+        if (reservoirMemory_[i] != VK_NULL_HANDLE) {
+            vkFreeMemory(device_, reservoirMemory_[i], nullptr);
+            reservoirMemory_[i] = VK_NULL_HANDLE;
+        }
     }
     screenImagesReady_ = false;
 }
@@ -1587,6 +1702,7 @@ void VulkanRemaster::collectGarbage(bool all)
 
 void VulkanRemaster::sceneChanged()
 {
+    emissiveLogged_ = false;
     if (!ready_) {
         return;
     }
@@ -1649,7 +1765,7 @@ void VulkanRemaster::readTimestamps(std::uint32_t slot)
         logInfo(concat("remaster gpu ms (avg of ", timeFrames_, " frames, ", extent_.width, "x", extent_.height,
                        "): as ", ms(kStampAs), " shadowmap ", ms(kStampShadowMap), " gbuffer ", ms(kStampGBuffer),
                        " rays ", ms(kStampRays), " denoise ", ms(kStampDenoise), " scene ", ms(kStampScene),
-                       " post+ui ", ms(kStampEnd), " frame ", ms(0), " | instances ", lastInstanceCount_, " blas ",
+                       " post+ui ", ms(kStampEnd), " frame ", ms(0), " | lights ", lightCount_, " emissive ", emissiveCount_, " instances ", lastInstanceCount_, " blas ",
                        blas_.size(), " (", blasBytes_ / (1024u * 1024u), " MiB) builds ", blasBuilds_, " refits ",
                        blasUpdates_));
         timeSums_ = {};
@@ -1793,8 +1909,15 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             part.lightmap = batch.lightmap < white ? batch.lightmap : UINT32_MAX; // the last texture is white
             const bool alphaTest = batch.alphaRef >= 0.0f || batch.blend == kotor::BlendMode::Alpha;
             part.flags = (alphaTest ? kGeomAlphaTest : 0u) | (part.lightmap != UINT32_MAX ? kGeomLightmap : 0u)
-                | (instance.dynamic ? kGeomDynamic : 0u) | (kotor::batchShadeMode(batch) > 0.5f ? kGeomUnlit : 0u);
+                | (instance.dynamic ? kGeomDynamic : 0u) | (kotor::batchShadeMode(batch) > 0.5f ? kGeomUnlit : 0u)
+                | (batch.envMask ? kGeomEnvMask : 0u) | (batch.blend == kotor::BlendMode::Alpha ? kGeomBlendAlpha : 0u);
             part.alphaRef = batch.alphaRef >= 0.0f ? batch.alphaRef : 0.5f;
+            // KotOR's material data for hit shading (rt_common.glsl HitMaterial), nothing invented.
+            part.envmap = batch.envmap < white && batch.envmap < textureCapacity_ ? batch.envmap : UINT32_MAX;
+            part.bumpmap = batch.bumpmap < white && batch.bumpmap < textureCapacity_ ? batch.bumpmap : UINT32_MAX;
+            part.bumpSpecular = batch.bumpSpecular;
+            part.diffuse = {batch.materialDiffuse.x, batch.materialDiffuse.y, batch.materialDiffuse.z,
+                            batch.transparencyHint};
             if (part.texture >= textureCapacity_) {
                 // Past what the bindless array holds (logged in updateSlotSets): no alpha test, texture 0.
                 part.texture = 0;
@@ -2010,6 +2133,10 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             record.lightmap = part.lightmap;
             record.flags = part.flags;
             record.alphaRef = part.alphaRef;
+            record.envmap = part.envmap;
+            record.bumpmap = part.bumpmap;
+            record.bumpSpecular = part.bumpSpecular;
+            std::memcpy(record.diffuse, part.diffuse.data(), sizeof(record.diffuse));
             records[recordBase++] = record;
         }
     }
@@ -2069,6 +2196,255 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     data.hasFrame = true;
 }
 
+// lights[] and emissive[] (shaders/rt/rt_lights.glsl). Every glowing triangle is gathered from the
+// meshes' CPU copies with KotOR's own material data:
+//   - a batch whose vertices carry self-illumination (screens, lamp fixtures): texel x self-illumination;
+//   - an additive batch (lightsaber blades, glows): texel x alpha x the vertex colour (white without one);
+//   - an additive particle batch (force powers, sparks, fire): texel x alpha x the particle's colour.
+// A self-illuminated triangle within 0.75 of an area light is that light's fixture: its triangles are
+// the light's shape for soft shadows. The list is grouped by light, the free triangles last.
+void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<RemasterInstance>& instances)
+{
+    SlotResources& data = slotData_[slot_];
+    const std::size_t white = textureViews_.empty() ? 0u : textureViews_.size() - 1u;
+    const float strength = std::max(settings_.emissiveStrength, 0.0f);
+
+    struct Gathered {
+        RtEmissive triangle;
+        kotor::Vec3 centre;
+        bool fixture = false; // self-illuminated (may belong to a light)
+        float glow = 0.0f;    // the strongest self-illumination channel (diagnostics)
+        std::uint32_t owner = UINT32_MAX;
+    };
+    std::vector<Gathered> gathered;
+    // `facing`: the vertex normals' sum (world space). The shaders take a triangle's normal from its
+    // winding, which KotOR does not keep consistent: the corners are swapped so the winding agrees with
+    // the normals the geometry is lit with.
+    const auto add = [&](const kotor::Vec3 (&corners3)[3], const kotor::Vec2 (&uvs3)[3], std::uint32_t texture,
+                         std::uint32_t flags, kotor::Vec3 colour, bool fixture, kotor::Vec3 facing) {
+        if (gathered.size() >= kMaxEmissive || colour.x + colour.y + colour.z <= 1e-3f) {
+            return;
+        }
+        kotor::Vec3 p[3] = {corners3[0], corners3[1], corners3[2]};
+        kotor::Vec2 uv[3] = {uvs3[0], uvs3[1], uvs3[2]};
+        const kotor::Vec3 e1 = p[1] - p[0];
+        const kotor::Vec3 e2 = p[2] - p[0];
+        const kotor::Vec3 n{e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x};
+        const float area = 0.5f * kotor::length(n);
+        if (area < 1e-6f) {
+            return;
+        }
+        if (n.x * facing.x + n.y * facing.y + n.z * facing.z < 0.0f) {
+            std::swap(p[1], p[2]);
+            std::swap(uv[1], uv[2]);
+        }
+        Gathered g;
+        RtEmissive& t = g.triangle;
+        float* corners[3] = {t.p0, t.p1, t.p2};
+        for (int i = 0; i < 3; ++i) {
+            float* c = corners[i];
+            c[0] = p[i].x;
+            c[1] = p[i].y;
+            c[2] = p[i].z;
+        }
+        t.p0[3] = area;
+        std::memcpy(&t.p1[3], &texture, sizeof(float));
+        std::memcpy(&t.p2[3], &flags, sizeof(float));
+        t.uv01[0] = uv[0].x;
+        t.uv01[1] = uv[0].y;
+        t.uv01[2] = uv[1].x;
+        t.uv01[3] = uv[1].y;
+        t.uv2[0] = uv[2].x;
+        t.uv2[1] = uv[2].y;
+        t.radiance[0] = colour.x * strength;
+        t.radiance[1] = colour.y * strength;
+        t.radiance[2] = colour.z * strength;
+        g.centre = (p[0] + p[1] + p[2]) * (1.0f / 3.0f);
+        g.fixture = fixture;
+        g.glow = std::max({colour.x, colour.y, colour.z});
+        gathered.push_back(g);
+    };
+    const auto transform = [](const std::array<float, 16>& m, kotor::Vec3 v) {
+        return kotor::Vec3{m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12], m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13],
+                           m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14]};
+    };
+
+    if (modes_.rtEmissive || modes_.softShadows) {
+        for (const RemasterInstance& instance : instances) {
+            if (instance.batches == nullptr || instance.vertices == nullptr || instance.indices == nullptr) {
+                continue;
+            }
+            const std::vector<kotor::SceneVertex>& vertices = *instance.vertices;
+            const std::vector<std::uint32_t>& indices = *instance.indices;
+            for (const kotor::TextureBatch& batch : *instance.batches) {
+                if (batch.indexCount < 3u || batch.texture >= white || batch.texture >= textureCapacity_
+                    || batch.shell != 0u || !batch.depthTest || batch.maxDistance > 0.0f) {
+                    continue;
+                }
+                const bool additive = batch.blend == kotor::BlendMode::Additive;
+                const std::size_t end = std::min<std::size_t>(batch.firstIndex + batch.indexCount, indices.size());
+                for (std::size_t i = batch.firstIndex; i + 2u < end; i += 3u) {
+                    const std::uint32_t a = indices[i];
+                    const std::uint32_t b = indices[i + 1u];
+                    const std::uint32_t c = indices[i + 2u];
+                    if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size()) {
+                        continue;
+                    }
+                    const kotor::SceneVertex* v[3] = {&vertices[a], &vertices[b], &vertices[c]};
+                    kotor::Vec3 glow = (v[0]->selfIllum + v[1]->selfIllum + v[2]->selfIllum) * (1.0f / 3.0f);
+                    const bool selfLit = std::max({glow.x, glow.y, glow.z}) >= std::max(settings_.emissiveThreshold, 0.01f);
+                    if (!additive && !selfLit) {
+                        continue;
+                    }
+                    if (additive && !selfLit) {
+                        glow = {1.0f, 1.0f, 1.0f};
+                    }
+                    const kotor::Vec3 p[3] = {transform(instance.model, v[0]->position),
+                                              transform(instance.model, v[1]->position),
+                                              transform(instance.model, v[2]->position)};
+                    const kotor::Vec2 uv[3] = {v[0]->uv, v[1]->uv, v[2]->uv};
+                    const kotor::Vec3 normalSum = v[0]->normal + v[1]->normal + v[2]->normal;
+                    const std::array<float, 16>& m = instance.model;
+                    const kotor::Vec3 facing{m[0] * normalSum.x + m[4] * normalSum.y + m[8] * normalSum.z,
+                                             m[1] * normalSum.x + m[5] * normalSum.y + m[9] * normalSum.z,
+                                             m[2] * normalSum.x + m[6] * normalSum.y + m[10] * normalSum.z};
+                    add(p, uv, batch.texture, additive ? (kEmissiveAdditive | kEmissiveTwoSided) : 0u, glow,
+                        !additive && selfLit, facing);
+                }
+            }
+        }
+        // Particles are world space already (Particles.cpp ParticleMesh): additive ones glow.
+        const kotor::ParticleMesh& particles = scene.particleMesh;
+        for (const kotor::TextureBatch& batch : particles.batches) {
+            if (batch.blend != kotor::BlendMode::Additive || batch.texture >= white || batch.texture >= textureCapacity_) {
+                continue;
+            }
+            const std::size_t end = std::min<std::size_t>(batch.firstIndex + batch.indexCount, particles.vertices.size());
+            for (std::size_t i = batch.firstIndex; i + 2u < end; i += 3u) {
+                const kotor::SceneVertex* v[3] = {&particles.vertices[i], &particles.vertices[i + 1u],
+                                                  &particles.vertices[i + 2u]};
+                const float alpha = (v[0]->alpha + v[1]->alpha + v[2]->alpha) * (1.0f / 3.0f);
+                const kotor::Vec3 colour = (v[0]->selfIllum + v[1]->selfIllum + v[2]->selfIllum) * (alpha / 3.0f);
+                const kotor::Vec3 p[3] = {v[0]->position, v[1]->position, v[2]->position};
+                const kotor::Vec2 uv[3] = {v[0]->uv, v[1]->uv, v[2]->uv};
+                add(p, uv, batch.texture, kEmissiveAdditive | kEmissiveParticle | kEmissiveTwoSided, colour, false,
+                    kotor::Vec3{});
+            }
+        }
+    }
+
+    // The area lights, and their fixtures.
+    std::vector<RtLight> lights;
+    lightIndex_.assign(scene.lights.size(), UINT32_MAX);
+    std::vector<std::size_t> sceneOf;
+    for (std::size_t i = 0; i < scene.lights.size(); ++i) {
+        const kotor::Scene::WorldLight& light = scene.lights[i];
+        if (light.ambientOnly || light.radius <= 0.0f || light.multiplier <= 0.0f
+            || (light.colour.x <= 0.0f && light.colour.y <= 0.0f && light.colour.z <= 0.0f)) {
+            continue;
+        }
+        lightIndex_[i] = static_cast<std::uint32_t>(lights.size());
+        sceneOf.push_back(i);
+        RtLight out{};
+        const float radius = std::max(light.radius, 0.1f);
+        out.position[0] = light.position.x;
+        out.position[1] = light.position.y;
+        out.position[2] = light.position.z;
+        out.position[3] = settings_.lightRadius;
+        out.colour[0] = light.colour.x * light.multiplier;
+        out.colour[1] = light.colour.y * light.multiplier;
+        out.colour[2] = light.colour.z * light.multiplier;
+        out.colour[3] = 9.0f / (2.0f * radius * radius);
+        out.info[0] = (light.shadow ? kLightShadow : 0u) | (light.fading || light.dynamicType != 0 ? kLightDynamic : 0u);
+        lights.push_back(out);
+    }
+    std::size_t fixtures = 0;
+    for (const Gathered& g : gathered) {
+        fixtures += g.fixture ? 1u : 0u;
+    }
+    if (fixtures * lights.size() <= 4'000'000u) {
+        for (Gathered& g : gathered) {
+            if (!g.fixture) {
+                continue;
+            }
+            float best = 0.75f * 0.75f;
+            for (std::size_t l = 0; l < lights.size(); ++l) {
+                const kotor::Vec3 d = g.centre - scene.lights[sceneOf[l]].position;
+                const float d2 = d.x * d.x + d.y * d.y + d.z * d.z;
+                if (d2 < best) {
+                    best = d2;
+                    g.owner = static_cast<std::uint32_t>(l);
+                }
+            }
+        }
+    }
+    // Once per scene: where the glowing triangles come from (texture, kind), for tuning and the log.
+    if (!emissiveLogged_ && !gathered.empty()) {
+        emissiveLogged_ = true;
+        std::unordered_map<std::uint32_t, std::size_t> perTexture;
+        std::unordered_map<std::uint32_t, float> glowSum;
+        std::size_t selfLit = 0;
+        std::size_t additive = 0;
+        std::size_t particle = 0;
+        for (const Gathered& g : gathered) {
+            std::uint32_t texture = 0;
+            std::uint32_t flags = 0;
+            std::memcpy(&texture, &g.triangle.p1[3], sizeof(texture));
+            std::memcpy(&flags, &g.triangle.p2[3], sizeof(flags));
+            particle += (flags & kEmissiveParticle) != 0 ? 1u : 0u;
+            additive += (flags & kEmissiveParticle) == 0 && (flags & kEmissiveAdditive) != 0 ? 1u : 0u;
+            selfLit += (flags & kEmissiveAdditive) == 0 ? 1u : 0u;
+            ++perTexture[texture];
+            glowSum[texture] += g.glow;
+        }
+        std::vector<std::pair<std::size_t, std::uint32_t>> top;
+        for (const auto& [texture, count] : perTexture) {
+            top.emplace_back(count, texture);
+        }
+        std::sort(top.rbegin(), top.rend());
+        std::string names;
+        for (std::size_t i = 0; i < std::min<std::size_t>(top.size(), 6u); ++i) {
+            const std::uint32_t texture = top[i].second;
+            names += concat(" ", texture < scene.textures.size() ? scene.textures[texture].name : std::string("?"), "=",
+                            top[i].first, "@", glowSum[texture] / static_cast<float>(top[i].first));
+        }
+        logInfo(concat("remaster: emissive triangles ", gathered.size(), " (self-illuminated ", selfLit, ", additive ",
+                       additive, ", particles ", particle, "); most from:", names));
+    }
+    std::stable_sort(gathered.begin(), gathered.end(),
+                     [](const Gathered& a, const Gathered& b) { return a.owner < b.owner; });
+    for (std::size_t i = 0; i < gathered.size(); ++i) {
+        const std::uint32_t owner = gathered[i].owner;
+        if (owner == UINT32_MAX) {
+            break;
+        }
+        if (lights[owner].info[2] == 0u) {
+            lights[owner].info[1] = static_cast<std::uint32_t>(i);
+        }
+        ++lights[owner].info[2];
+    }
+
+    lightCount_ = static_cast<std::uint32_t>(lights.size());
+    emissiveCount_ = modes_.rtEmissive || modes_.softShadows ? static_cast<std::uint32_t>(gathered.size()) : 0u;
+    VkDeviceSize lightBytes = std::max<VkDeviceSize>(lights.size(), 1u) * sizeof(RtLight);
+    VkDeviceSize emissiveBytes = std::max<VkDeviceSize>(gathered.size(), 1u) * sizeof(RtEmissive);
+    if (!ensureBuffer(lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data.lightBuffer, data.lightMemory,
+                      &data.lightMapped, data.lightCapacity, false)
+        || !ensureBuffer(emissiveBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data.emissiveBuffer, data.emissiveMemory,
+                         &data.emissiveMapped, data.emissiveCapacity, false)) {
+        lightCount_ = 0;
+        emissiveCount_ = 0;
+        return;
+    }
+    if (!lights.empty()) {
+        std::memcpy(data.lightMapped, lights.data(), lights.size() * sizeof(RtLight));
+    }
+    auto* out = static_cast<RtEmissive*>(data.emissiveMapped);
+    for (std::size_t i = 0; i < gathered.size(); ++i) {
+        out[i] = gathered[i].triangle;
+    }
+}
+
 void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
                                      const float* viewProjection, const float* previousViewProjection)
 {
@@ -2103,7 +2479,14 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.tuning[2] = settings_.giStrength;
     block.tuning[3] = static_cast<float>(std::clamp(settings_.aoRays, 1, 16));
     block.frame[0] = (modes_.rtShadows ? kFeatureShadows : 0u) | (modes_.rtReflections ? kFeatureReflections : 0u)
-        | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u);
+        | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u)
+        | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u);
+    block.counts[0] = lightCount_;
+    block.counts[1] = emissiveCount_;
+    block.counts[2] = static_cast<std::uint32_t>(std::clamp(settings_.shadowRays, 1, 16));
+    block.tuning2[0] = settings_.emissiveStrength;
+    block.tuning2[1] = settings_.lightRadius;
+    block.tuning2[2] = resetHistory_ ? 1.0f : 0.0f;
     block.frame[1] = static_cast<std::uint32_t>(frameNumber_);
     block.frame[2] = extent.width;
     block.frame[3] = extent.height;
@@ -2138,7 +2521,10 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
         block.lightColour[n][0] = light.colour.x * light.multiplier;
         block.lightColour[n][1] = light.colour.y * light.multiplier;
         block.lightColour[n][2] = light.colour.z * light.multiplier;
-        block.lightColour[n][3] = light.shadow ? 1.0f : 0.0f;
+        // Casters: 1 + their lights[] index (the soft shadows sample that light's source); 0 otherwise.
+        const std::size_t sceneIndex = order[n].second;
+        const std::uint32_t listed = sceneIndex < lightIndex_.size() ? lightIndex_[sceneIndex] : UINT32_MAX;
+        block.lightColour[n][3] = !light.shadow ? 0.0f : listed != UINT32_MAX ? 1.0f + static_cast<float>(listed) : 1.0f;
     }
     block.ambient[3] = static_cast<float>(count);
     std::memcpy(data.frameMapped, &block, sizeof(block));
@@ -2258,7 +2644,9 @@ void VulkanRemaster::updateSlotSets()
     tlas.pAccelerationStructures = &data.tlas.handle;
     VkDescriptorBufferInfo frame{data.frameBuffer, 0, sizeof(FrameBlock)};
     VkDescriptorBufferInfo records{data.recordBuffer, 0, VK_WHOLE_SIZE};
-    VkWriteDescriptorSet writes[3]{};
+    VkDescriptorBufferInfo lights{data.lightBuffer, 0, VK_WHOLE_SIZE};
+    VkDescriptorBufferInfo emissive{data.emissiveBuffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet writes[5]{};
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[0].pNext = &tlas;
     writes[0].dstSet = data.rtSet;
@@ -2275,7 +2663,15 @@ void VulkanRemaster::updateSlotSets()
     writes[2].dstBinding = 2;
     writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     writes[2].pBufferInfo = &records;
-    vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
+    writes[3] = writes[2];
+    writes[3].dstBinding = 3;
+    writes[3].pBufferInfo = &lights;
+    writes[4] = writes[2];
+    writes[4].dstBinding = 4;
+    writes[4].pBufferInfo = &emissive;
+    const std::uint32_t writeCount =
+        data.lightBuffer != VK_NULL_HANDLE && data.emissiveBuffer != VK_NULL_HANDLE ? 5u : 3u;
+    vkUpdateDescriptorSets(device_, writeCount, writes, 0, nullptr);
     if (!data.texturesWritten && !textureViews_.empty()) {
         const std::size_t count = std::min<std::size_t>(textureViews_.size(), textureCapacity_);
         std::vector<VkDescriptorImageInfo> images(count);
@@ -2287,7 +2683,7 @@ void VulkanRemaster::updateSlotSets()
         VkWriteDescriptorSet write{};
         write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write.dstSet = data.rtSet;
-        write.dstBinding = 3;
+        write.dstBinding = 5;
         write.descriptorCount = static_cast<std::uint32_t>(count);
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.pImageInfo = images.data();
@@ -2311,6 +2707,7 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
         return;
     }
     if (modes_.rayTracing()) {
+        writeLights(scene, instances); // before the descriptors: the buffers may grow
         // A texture index past what the set holds would read an unwritten descriptor.
         buildAccelerationStructures(commandBuffer, instances);
         updateSlotSets();
@@ -2427,17 +2824,57 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, cacheResolvePipeline_);
         vkCmdDispatch(commandBuffer, (cache_->entries() + 63u) / 64u, 1, 1);
     }
+    if (modes_.rtEmissive && emissivePipeline_ != VK_NULL_HANDLE && reservoirBuffers_[0] != VK_NULL_HANDLE) {
+        // Pass 0 reads the last frame's reservoirs and writes this frame's; pass 1 reads this frame's.
+        const std::size_t parity = static_cast<std::size_t>(frameNumber_ & 1u);
+        const VkBuffer current = reservoirBuffers_[parity];
+        const VkBuffer previous = reservoirBuffers_[parity ^ 1u];
+        const auto reservoirSet = [&](VkDescriptorSet set, VkBuffer read, VkBuffer write) {
+            VkDescriptorBufferInfo infos[2] = {{read, 0, VK_WHOLE_SIZE}, {write, 0, VK_WHOLE_SIZE}};
+            VkWriteDescriptorSet writes[2]{};
+            for (std::uint32_t i = 0; i < 2; ++i) {
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstSet = set;
+                writes[i].dstBinding = i;
+                writes[i].descriptorCount = 1;
+                writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[i].pBufferInfo = &infos[i];
+            }
+            vkUpdateDescriptorSets(device_, 2, writes, 0, nullptr);
+            writeImage(set, 2, sampled, positionView(true), pointSampler_);
+        };
+        reservoirSet(data.reservoirSets[0], previous, current);
+        reservoirSet(data.reservoirSets[1], current, previous);
+        screenSet(data.emissiveSet, emissiveNoisy_.view);
+        computeBarrier(commandBuffer);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, emissivePipeline_);
+        for (std::uint32_t pass = 0; pass < 2; ++pass) {
+            push.writePosition = pass == 0 && !modes_.rtAo && !modes_.rtGi ? 1u : 0u;
+            push.pad[0] = pass;
+            const VkDescriptorSet sets[3] = {data.rtSet, data.emissiveSet, data.reservoirSets[pass]};
+            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, emissiveLayout_, 0, 3, sets, 0,
+                                    nullptr);
+            vkCmdPushConstants(commandBuffer, emissiveLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+            vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+            computeBarrier(commandBuffer);
+        }
+        push.pad[0] = 0u;
+    }
     computeBarrier(commandBuffer);
     stamp(commandBuffer, kStampRays);
     aoResult_ = modes_.rtAo ? denoiser_->denoise(*this, commandBuffer, slot_, RemasterSignal::Ao, aoNoisy_.view)
                             : aoNoisy_.view;
     giResult_ = modes_.rtGi ? denoiser_->denoise(*this, commandBuffer, slot_, RemasterSignal::Gi, giNoisy_.view)
                             : giNoisy_.view;
+    emissiveResult_ = modes_.rtEmissive
+        ? denoiser_->denoise(*this, commandBuffer, slot_, RemasterSignal::Emissive, emissiveNoisy_.view)
+        : emissiveNoisy_.view;
     stamp(commandBuffer, kStampDenoise);
     writeImage(data.compositeSet, 0, sampled, aoResult_, pointSampler_);
     writeImage(data.compositeSet, 1, sampled, giResult_, pointSampler_);
     writeImage(data.compositeSet, 2, sampled, gNormal_.view, pointSampler_);
     writeImage(data.compositeSet, 3, sampled, gAlbedo_.view, pointSampler_);
+    writeImage(data.compositeSet, 4, sampled, emissiveResult_, pointSampler_);
     traced_ = true;
 }
 
@@ -2452,13 +2889,16 @@ void VulkanRemaster::composite(VkCommandBuffer commandBuffer, VkExtent2D extent)
         float giOn;
         float giStrength;
         float mode;
-    } push{modes_.rtAo ? 1.0f : 0.0f, modes_.rtGi ? 1.0f : 0.0f, settings_.giStrength, 0.0f};
+        float emissiveOn;
+        float pad[3];
+    } push{modes_.rtAo ? 1.0f : 0.0f, modes_.rtGi ? 1.0f : 0.0f, settings_.giStrength, 0.0f,
+           modes_.rtEmissive ? 1.0f : 0.0f, {}};
     const VkDescriptorSet set = slotData_[slot_].compositeSet;
     for (const VkPipeline pipeline : {compositeScale_, compositeAdd_}) {
         if (pipeline == compositeScale_ && !modes_.rtAo) {
             continue;
         }
-        if (pipeline == compositeAdd_ && !modes_.rtGi) {
+        if (pipeline == compositeAdd_ && !modes_.rtGi && !modes_.rtEmissive) {
             continue;
         }
         push.mode = pipeline == compositeScale_ ? 0.0f : 1.0f;
@@ -2519,10 +2959,12 @@ void VulkanRemaster::shutdown()
     for (SlotResources& data : slotData_) {
         destroyBlas(data.tlas);
         using Owned = std::pair<VkBuffer*, VkDeviceMemory*>;
-        const std::array<Owned, 4> owned = {Owned{&data.frameBuffer, &data.frameMemory},
+        const std::array<Owned, 6> owned = {Owned{&data.frameBuffer, &data.frameMemory},
                                             Owned{&data.recordBuffer, &data.recordMemory},
                                             Owned{&data.instanceBuffer, &data.instanceMemory},
-                                            Owned{&data.scratchBuffer, &data.scratchMemory}};
+                                            Owned{&data.scratchBuffer, &data.scratchMemory},
+                                            Owned{&data.lightBuffer, &data.lightMemory},
+                                            Owned{&data.emissiveBuffer, &data.emissiveMemory}};
         for (const auto& [buffer, memory] : owned) {
             if (*buffer != VK_NULL_HANDLE) {
                 vkDestroyBuffer(device_, *buffer, nullptr);
@@ -2551,20 +2993,21 @@ void VulkanRemaster::shutdown()
     }
     destroyImage(shadowDepth_);
     for (VkPipeline* pipeline : {&gbufferPipeline_, &aoPipeline_, &giPipeline_, &cacheResolvePipeline_,
-                                 &compositeScale_, &compositeAdd_,
+                                 &compositeScale_, &compositeAdd_, &emissivePipeline_,
                                  &shadowMapPipeline_}) {
         if (*pipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(device_, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
         }
     }
-    for (VkPipelineLayout* layout : {&screenLayout_, &giLayout_, &compositeLayout_, &shadowMapLayout_}) {
+    for (VkPipelineLayout* layout : {&screenLayout_, &giLayout_, &compositeLayout_, &shadowMapLayout_, &emissiveLayout_}) {
         if (*layout != VK_NULL_HANDLE) {
             vkDestroyPipelineLayout(device_, *layout, nullptr);
             *layout = VK_NULL_HANDLE;
         }
     }
-    for (VkDescriptorSetLayout* layout : {&rtSetLayout_, &smSetLayout_, &screenSetLayout_, &compositeSetLayout_}) {
+    for (VkDescriptorSetLayout* layout :
+         {&rtSetLayout_, &smSetLayout_, &screenSetLayout_, &compositeSetLayout_, &reservoirSetLayout_}) {
         if (*layout != VK_NULL_HANDLE) {
             vkDestroyDescriptorSetLayout(device_, *layout, nullptr);
             *layout = VK_NULL_HANDLE;

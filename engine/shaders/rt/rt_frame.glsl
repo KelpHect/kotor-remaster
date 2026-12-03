@@ -4,6 +4,8 @@ const uint kFeatureReflections = 2u;
 const uint kFeatureAo = 4u;
 const uint kFeatureGi = 8u;
 const uint kFeatureShadowMap = 16u;
+const uint kFeatureEmissive = 32u;
+const uint kFeatureSoftShadows = 64u;
 const int kMaxRtLights = 32;
 
 layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
@@ -21,4 +23,6 @@ layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
     vec4 sky;          // rgb: what a GI ray that leaves the area sees
     vec4 lightPos[kMaxRtLights];    // xyz, w = quadratic attenuation
     vec4 lightColour[kMaxRtLights]; // rgb, w = 1 when the light casts shadows (MDL shadow flag)
+    uvec4 counts;      // x lights[] count, y emissive[] count, z shadow rays per light, w unused
+    vec4 tuning2;      // x emissive strength, y default light source radius, z 1 = no history this frame, w unused
 } rtFrame;

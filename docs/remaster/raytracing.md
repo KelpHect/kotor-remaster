@@ -34,6 +34,11 @@ All of them need `--remaster`. The settings.ini keys sit beside rm-frame's under
 | `--rt-denoiser auto\|svgf\|none\|amd` | `remaster.rt_denoiser=0..3` | Denoiser for AO and GI | `amd` logs that it is DX12-only and uses `svgf` |
 | `--rt-ao-rays n` | `remaster.rt_ao_rays=n` | AO rays per pixel (default 2) | |
 | | `remaster.rt_gi_strength`, `remaster.rt_shadow_strength` | GI and shadow strength, percent (60, 85) | |
+| `--rt-soft-shadows` | `remaster.rt_soft_shadows=1` | Soft ray-traced shadows from each light's real source: its fixture's glowing triangles, or a sphere | hard ray-traced shadows (needs `--rt-shadows`) |
+| `--rt-shadow-rays n` | `remaster.rt_shadow_rays=n` | Shadow rays per light per pixel for soft shadows (default 2) | |
+| | `remaster.rt_light_radius` | Sphere radius of a light without fixture triangles, cm (default 10) | |
+| `--rt-emissive` | `remaster.rt_emissive=1` | Glowing surfaces light the scene: screens, lamps, lightsaber blades, force powers (ReSTIR DI) | remaster frame without it |
+| | `remaster.rt_emissive_strength` | Emissive light strength, percent (default 100) | |
 | `--rt-unsupported` | | Acts as if the device had no ray queries (tests the fallbacks) | |
 | `--rt-stats` | | GPU timestamps per remaster pass, logged every 60 frames | |
 
@@ -76,7 +81,8 @@ KotOR content falls into three kinds:
 
 | Content | BLAS | Updates |
 |---|---|---|
-| Area rooms (one static mesh per area, `GpuMesh` with `entity == UINT32_MAX`) | One BLAS for the whole area, key `kStaticKey`, `PREFER_FAST_TRACE` | Built once per area; rebuilt only if its batches change |
+| Area rooms (one static mesh per area, `meshes_[0]`) | One BLAS for the whole area, key `kStaticKey`, `PREFER_FAST_TRACE` | Built once per area; rebuilt only if its batches change |
+| Other meshes without an entity (rooms moved by scriptloop clips, animated room parts) | One BLAS per mesh, key = its uid | Refit like creatures when they animate |
 | Creatures (CPU-skinned every frame by `refreshEntityMeshes`) | One BLAS per mesh and per frame in flight, `ALLOW_UPDATE \| PREFER_FAST_BUILD` | Refit (`MODE_UPDATE`) when the mesh's vertex revision changes. Full rebuild after 64 refits, so quality does not drift |
 | Doors and placeables (entity meshes; animated ones are rewritten like creatures) | Same as creatures | Same: a mesh whose vertices never change is never refit |
 
@@ -125,15 +131,42 @@ only if the alpha passes `alphaRef`. The bindless array is the scene's own textu
 area has more textures than the device can bind (4096 at most here), the log says so, and textures
 past the limit cannot alpha-test.
 
+## Interfaces shared with the path tracer (lane rm-pt)
+
+Lane rm-pt (full path tracing, caustics) reuses these. They are general on purpose; they hold
+KotOR's own data and nothing invented.
+
+- **Acceleration structures**: `VulkanRemaster::buildAccelerationStructures`. One TLAS per frame in
+  flight; instance custom index + geometry index = the geometry record.
+- **Geometry records** (`rt_common.glsl` `GeomRecord`, 64 bytes, set binding 2): per batch, the vertex
+  and index buffer addresses, first index, texture, lightmap, envmap and bumpmap indices, bump specular,
+  GL material diffuse and transparency hint, flags (alpha test, lightmap, dynamic, unlit, envMask, alpha
+  blended). `traceClosest` returns the hit `Surface`; `hitMaterial(surface, lod)` turns it into a
+  `HitMaterial` (albedo, alpha, emission, lightmap light, reflectivity, envmap). `shadeSurface` is
+  the Classic-style shading of a hit.
+- **Light list** (`rt_lights.glsl` `RtLight`, binding 3, `rtFrame.counts.x` entries): every area light
+  (position, colour × multiplier, GL attenuation, shadow and dynamic flags) and its source shape:
+  a range of fixture triangles in the emissive list, or a sphere (`remaster.rt_light_radius`).
+  `lightSamplePoint` samples it, `lightIrradiance` evaluates it.
+- **Emissive triangle list** (`RtEmissive`, binding 4, `rtFrame.counts.y` entries, world space,
+  rebuilt every frame by `VulkanRemaster::writeLights`): triangles with self-illuminated vertices
+  (screens, lamps), additive batches (lightsaber blades, glows) and additive particles (force powers,
+  sparks, fire). `emissivePoint`, `emissiveNormal` and `emissiveRadiance` sample and evaluate them; the
+  light is the texel (a coarse mip) × the self-illumination or vertex colour, × alpha for additive ones.
+  Up to 16384 triangles; fixtures are grouped by their light, the free triangles last.
+- **Random numbers**: `rtSeed(pixel, salt)` and `rtRandom(state)`.
+- Set 5 of the scene pipelines and set 0 of the compute passes: 0 TLAS, 1 frame block, 2 records,
+  3 lights, 4 emissive triangles, 5 textures (variable count, last).
+
 ## Lights
 
 Lights come from the area's own list (`Scene::lights`, the module's light nodes), never invented.
-Each frame the 32 lights nearest the eye go into the frame UBO (`rt_frame.glsl`):
+All of them go into `lights[]`; the 32 nearest the eye also go into the frame UBO (`rt_frame.glsl`)
+for the scene shader's loops:
 
 - position, colour × multiplier, the object binder's quadratic attenuation `9 / (2 r²)`, and the
-  light's shadow flag;
+  light's shadow flag (stored as 1 + its `lights[]` index, so the soft shadows find its shape);
 - lights that are ambient-only or have no radius or no colour are skipped.
-
 Shadows keep Classic's lighting and **subtract** what a ray finds blocked. A fully lit pixel stays
 exactly the Classic colour:
 
@@ -153,10 +186,44 @@ exactly the Classic colour:
 - **The stencil shadows** (Classic's blob/volume shadows) are skipped while ray-traced shadows or
   shadow maps run, so a shadow is not drawn twice.
 
+### Soft shadows (`--rt-soft-shadows`)
+
+KotOR lights are points; their real size is the fixture they sit in. A self-illuminated triangle whose
+centre lies within 0.75 of a light belongs to that light's fixture (`writeLights`), and the shadow
+rays aim at uniform points on those triangles, so a long fluorescent panel throws a long penumbra and a
+small bulb a tight one. A light without fixture triangles uses a sphere of `remaster.rt_light_radius`
+(10 cm). Each pixel traces `rt_shadow_rays` rays per casting light (default 2) with a new pattern every
+frame; the temporal upscaler (FSR) or the eye averages them. There is no shadow-map resolution limit:
+the shadow is as sharp as the rays. Moving objects are in the TLAS like everything else.
+
+## Emissive lighting (`--rt-emissive`, ReSTIR DI)
+
+Glowing surfaces cast real light (`rt_emissive.comp`), at render resolution, after the G-buffer:
+
+1. **Candidates**: 8 per pixel, uniform over the emissive list, a uniform point on each. Their weight
+   is the unshadowed light they would bring (radiance × both cosines / distance²) over the source pdf;
+   one survives (weighted reservoir sampling). Its shadow ray runs at once.
+2. **Temporal reuse**: the pixel's position goes through the last frame's view-projection; if the last
+   frame's world position there matches, that reservoir joins, capped at 20 × the candidate count. A cut
+   or a resize turns this off for one frame. The result is kept for the next frame.
+3. **Spatial reuse**: up to 4 neighbours within 20 pixels with a similar normal and plane, then the
+   final shadow ray, then the light arriving / π, clamped against fireflies.
+4. The SVGF denoiser cleans it (its own history), and the composite adds `albedo × light` on every lit
+   surface, lightmapped or not (a lightmap holds the area lights, not the glow of a screen or a saber).
+
+Area lights stay with the Classic lighting (lightmaps and object lights); the shared list lets the
+path tracer sample them with the emissive triangles.
+
 ## Reflections
 
-These cover environment-mapped batches: Taris and Manaan floors, Manaan and Leviathan water, and
-`lev_m40aa`.
+These cover every environment-mapped batch, which is how KotOR marks reflective materials: water
+(Manaan, the Leviathan), glass, polished metal and wet floors (Taris, `lev_m40aa`). How much a surface
+reflects comes only from its material data: the TXI or model environment map, the texture alpha as the
+mask (`1 - alpha`, or `alpha` with `envMask`), water's `envOnlyAlpha`, and the bump map's normal. No
+roughness or PBR term is added.
+
+- Rays see the whole TLAS, so objects off screen, behind the camera and moving (creatures, doors,
+  droids) appear in reflections.
 
 - The mirror ray from the surface replaces the environment-map sample. It uses `reflect(view, normal)`
   with the bump-mapped normal when there is one.
@@ -167,21 +234,27 @@ These cover environment-mapped batches: Taris and Manaan floors, Manaan and Levi
 
 ## AO and GI (screen passes)
 
-1. **G-buffer prepass.** The scene's solid batches are recorded once more, with rm-frame's remaster
-   vertex shader (`scene_rm.vert`), pipeline layout and frame block, so the geometry matches the scene
-   pass's jittered depth, into a normal target (RGBA16F) and an albedo target (RGBA8) with their own
-   D32 depth. `normal.w` holds the surface kind: 1 lightmapped, 0.5 dynamically lit, 0.25 unlit.
+1. **G-buffer prepass.** Every batch that writes depth and is not additive is recorded once more
+   (the solid ones and the sorted blended ones: retail blends most default-state surfaces, so most
+   walls and characters are alpha-blended batches), with rm-frame's remaster vertex shader
+   (`scene_rm.vert`), pipeline layout and frame block, so the geometry matches the scene pass's
+   jittered depth, into a normal target (RGBA16F) and an albedo target (RGBA8) with their own D32
+   depth. `normal.w` holds the surface kind: 1 lightmapped, 0.5 dynamically lit, 0.25 unlit or
+   glowing (vertex self-illumination of at least one half: lamps and light panels take no AO, GI or
+   emissive light).
 2. **Rays.** `rt_ao.comp` traces `aoRays` cosine rays within `aoRadius` (1.2 m) and stores the open
    fraction. `rt_gi.comp` handles only dynamically lit pixels, since lightmaps already hold their
    bounce. It traces one cosine ray, takes the closest hit and shades it. Non-lightmapped hits add
    albedo × the radiance cache's value at the hit, which gives a second bounce. A miss reads the
    sky (fog colour, or ambient).
 3. **Denoise** (below).
-4. **Composite.** Inside the scene pass, after the solid surfaces and before the blended ones, two
+4. **Composite.** Inside the scene pass, after every surface the G-buffer holds (the solid ones, then
+   the sorted blended ones that are not additive) and before the additive glows and the particles, two
    full-screen triangles on the HDR colour target only: a multiply (`ZERO, SRC_COLOR`: `dst × ao`)
    and an add (`ONE, ONE`: `gi·albedo·strength·ao`). The motion and reactive targets are masked out.
-   Two draws replace a dual-source blend, so no extra device feature is needed. Glass, particles and
-   water stay un-occluded, as in Classic.
+   Two draws replace a dual-source blend, so no extra device feature is needed. The sorted order
+   puts every additive surface last, so the split keeps the single pass's draw order. Additive glows
+   and particles stay un-occluded, as in Classic.
 
 ### Radiance cache
 
@@ -255,9 +328,10 @@ VulkanBackend::recordRemasterFrame (rm-frame)
   -> beginFrame (timestamps, barrier after last frame's remaster passes)
   frame_.beginFrame -> SceneMotion; setRemasterPass
   -> prepare: BLAS builds/refits, TLAS, records, frame UBO (SceneMotion's matrices), shadow cube
-  -> G-buffer prepass, AO/GI rays, radiance cache resolve, denoise   (only with --rt-ao / --rt-gi)
+  -> G-buffer prepass, AO/GI/emissive rays, radiance cache resolve, denoise
+                                                  (only with --rt-ao / --rt-gi / --rt-emissive)
   scene pass into HDR / motion / reactive: solid surfaces (ray tracing scene pipelines, set 5),
-     composite, blended surfaces
+     blended surfaces that are not additive, composite, additive surfaces and particles
   -> endScene (timestamp)
   rm-frame post passes, setRemasterPass(nullptr)
   -> endFrame
@@ -265,7 +339,8 @@ VulkanBackend::recordRemasterFrame (rm-frame)
 ```
 
 Descriptor sets of the scene variant pipelines: 0-3 the four textures, 4 rm-frame's frame block,
-5 the ray tracing set (TLAS, frame UBO, geometry records, bindless textures; or the shadow cube).
+5 the ray tracing set (TLAS, frame UBO, geometry records, lights, emissive triangles, bindless
+textures; or the shadow cube).
 The push block is rm-frame's (previous model rows in place of the view-projection).
 
 Images stay in `GENERAL` layout. Screen targets follow the remaster frame's render extent: resizes
