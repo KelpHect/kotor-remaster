@@ -393,6 +393,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_dantooine_d dantooine_d.walk "My kotor saves 1.1/2. Dantooine/000170 - Game169" 1200)
         kotor_add_save_walk(kotor_walk_dantooine_e dantooine_e.walk "My kotor saves 1.1/2. Dantooine/000165 - Game164" 1200)
         kotor_add_save_walk(kotor_walk_dantooine_f dantooine_f.walk "My kotor saves 1.1/2. Dantooine/000157 - Game156" 1200)
+        kotor_add_save_walk(kotor_walk_leviathan_a leviathan_a.walk "My kotor saves 1.1/4. Leviathan/000365 - Game364" 1800)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding

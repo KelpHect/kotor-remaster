@@ -1,0 +1,6 @@
+# Leviathan A: from the retail save "4. Leviathan/000365" (Ebon Hawk, ebo_m12aa) through the capture, the prison block (lev_m40aa).
+autodialogue first
+idle 30
+note after-capture
+list kinds=creature,door,placeable,trigger range=60
+sheet
