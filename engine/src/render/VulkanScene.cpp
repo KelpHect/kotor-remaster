@@ -2,6 +2,7 @@
 #include "render/VulkanShadowShaders.h"
 
 #include "core/Log.h"
+#include "render/GpuFatal.h"
 
 #include <SDL3/SDL.h>
 
@@ -1025,7 +1026,7 @@ bool VulkanScene::createTexture(const kotor::Texture& texture, GpuTexture& gpu, 
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &command;
         vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE);
-        vkQueueWaitIdle(queue_);
+        gpuQueueIdle(device_, queue_, "vkQueueWaitIdle (scene createTexture)");
         vkFreeCommandBuffers(device_, commandPool_, 1, &command);
         return true;
     };
