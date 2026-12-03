@@ -835,6 +835,11 @@ struct CombatOps {
         ScriptApi a = api();
         ActorCombat& combat = a.actor(self).combat;
         s.traceRound(a.sim().combatRoundCounter, self, true); // 004d4620 EndCombatRound
+        // EffectBodyFuel (type 98, OnApply 004de5b0 raises creature +0xa9c): 004d4620 sets the current
+        // Force points to the maximum (004fd490) as the round ends.
+        if (hasEffectOfType(a, self, effect::kBodyFuel)) {
+            changeForce(self, 1 << 20);
+        }
         combat.roundActive = false;
         combat.lastHostileTarget = combat.attemptedTarget;
         combat.lastAttackAction = combat.pendingAction;
@@ -1776,7 +1781,9 @@ struct CombatOps {
     // 005b23a0 flips a coin between the two talent groups, and falls back to the
     // other when one finds nothing. The power group is the known powers, then the powers
     // of items (005abd00: the carried items of the creature's repository, which is the
-    // party's for a party member). NOT YET: special abilities (005ab9e0) and the
+    // party's for a party member). The power group starts with the special abilities
+    // (005ab9e0: ready entries whose spell matches the category and has no Exclusion; Best takes
+    // the highest maxcr with no limit, ties and Random draw at random). NOT YET: the
     // equipped-item pass of 005abd00.
     TalentPick pickTalent(std::uint32_t object, std::int32_t category, std::int32_t crMax, bool random,
                           std::int32_t excludeType, std::int32_t excludeId) const
@@ -1785,6 +1792,33 @@ struct CombatOps {
             const std::int32_t type = power ? 0 : 1;
             if (excludeType == type && excludeId == -1) {
                 return {};
+            }
+            if (power) {
+                if (const kotor::Entity* creature = entity(object); creature != nullptr) {
+                    std::vector<TalentPick> specials;
+                    std::int32_t specialCr = -100;
+                    for (const kotor::CreatureStats::SpecialAbility& ability : creature->stats.specialAbilities) {
+                        if (ability.flags == 0 || ability.spell < 0
+                            || !categoryMatches(s.rules_.talentInt(true, ability.spell, "category", -1), category)
+                            || s.rules_.talentInt(true, ability.spell, "exclusion", 0) != 0) {
+                            continue;
+                        }
+                        const std::int32_t cr = s.rules_.talentInt(true, ability.spell, "maxcr", 0);
+                        if (!random) {
+                            if (cr < specialCr) {
+                                continue;
+                            }
+                            if (cr > specialCr) {
+                                specials.clear();
+                                specialCr = cr;
+                            }
+                        }
+                        specials.push_back({0, ability.spell, 0});
+                    }
+                    if (!specials.empty()) {
+                        return specials[s.random() % specials.size()];
+                    }
+                }
             }
             std::vector<TalentPick> options;
             TalentPick best;
@@ -1871,6 +1905,15 @@ struct CombatOps {
             return;
         }
         changeForce(self, -forceCost(self, action.spell));
+        // 004eddd0 -> 005a6880: casting a special ability (class slot 0xfe) spends its ready flag.
+        if (kotor::Entity* caster = entity(self); caster != nullptr && !isPc(self)) {
+            for (kotor::CreatureStats::SpecialAbility& ability : caster->stats.specialAbilities) {
+                if (ability.spell == action.spell && ability.flags == 1) {
+                    ability.flags = 0;
+                    break;
+                }
+            }
+        }
         const std::string script = s.rules_.powerImpactScript(action.spell);
         if (script::aiTraceEnabled()) {
             logInfo(concat("CAST caster ", self, " target ", action.object, " spell ", action.spell, " script ", script));

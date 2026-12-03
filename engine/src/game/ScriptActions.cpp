@@ -393,8 +393,17 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
         return true;
     }
     case ActorActionKind::UseSkill: {
-        // retail 0052d9b0 was not traced past its arguments. Security works a lock and
-        // Demolitions a trap, the two skills shipped scripts name on objects.
+        // retail 0052d9b0 -> 004fbe40 by skill: Stealth (2) enters stealth mode (004f2a50) with no target;
+        // Demolitions (1) disarms (action 25, default subskill), Security (6) works the lock (004cfb80);
+        // Treat Injury (7, action 56 of 004f0900) and the Demolitions subskills 100/101/102 (flag, recover,
+        // examine: actions 27, 26, 28) are NOT YET; Computer Use, Persuade, Repair and Awareness do nothing.
+        if (action.spell == 2) {
+            pop();
+            if (self == api.pc()) {
+                api.session.enterStealth();
+            }
+            return true;
+        }
         const std::size_t index = api.entityFor(action.object);
         if (index == static_cast<std::size_t>(-1)) {
             pop();

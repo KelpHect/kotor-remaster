@@ -1231,6 +1231,15 @@ struct CreatureStats {
     std::vector<std::int32_t> skills;                              // SkillList ranks, row order
     std::vector<std::int32_t> feats;                               // FeatList
     std::vector<std::int32_t> powers;                              // ClassList[].KnownList0
+    // SpecAbilityList: the creature's special abilities (spells.2da rows 51-63 and the monster rows). Retail
+    // keeps 12-byte entries (spell, ready flag, caster level) at creature +0x128; casting one sets the flag to 0
+    // (005a6880), and the talent search takes only ready entries (005ab9e0).
+    struct SpecialAbility {
+        std::int32_t spell = -1;
+        std::int32_t flags = 0; // SpellFlags, 1 ready
+        std::int32_t level = 0; // SpellCasterLevel
+    };
+    std::vector<SpecialAbility> specialAbilities;
     std::int32_t forcePoints = 0;                                  // CurrentForce
     std::int32_t maxForcePoints = 0;                               // ForcePoints
     bool fromSavedCreature = false; // the fields above were replaced by a saved AVAILNPC<n> creature
