@@ -1,0 +1,26 @@
+# Kashyyyk A: from the earliest Czerka landing save (kas_m22aa, "3. ..." save 000267) through the Great Walkway to the
+# Rwookrrorro gate, the gate guard, Chuundar's hall and the village (kas_m23aa).
+autodialogue first
+idle 3
+goto kashyyykdoor3 timeout=400 through
+idle 5
+use kashyyykdoor3 timeout=100
+module kas_m22ab timeout=60
+idle 3
+fight range=30 timeout=120 heal=50
+goto 62,284 timeout=100
+idle 10
+goto kas22_dehno_01 stop=3 timeout=100
+fight range=40 timeout=300 heal=50
+heal
+goto 130,290 timeout=300
+fight range=40 timeout=300 heal=50
+goto 156,245 timeout=300
+fight range=40 timeout=300 heal=50
+goto 178,310 timeout=300
+idle 15
+fight range=40 timeout=300 heal=50
+heal
+goto KashyyykDoor3 timeout=300 through
+module kas_m23aa timeout=120
+idle 10

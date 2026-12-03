@@ -1,0 +1,45 @@
+# Kashyyyk D: Upper Shadowlands (kas_m25aa) from the first arrival save: the kinrath, the Star Map computer (two
+# conversations with the defense droids between), to the ritual site. The ritual (the kinrath body item on the vine)
+# and the Freyyr fight are not walked: see the lane report.
+autodialogue first
+idle 2
+goto 136,197 timeout=200
+goto 117,179 timeout=200
+idle 3
+goto 108,167 timeout=100
+goto 99,154 timeout=200
+goto 90,151 timeout=200
+goto 74,99 timeout=200
+fight range=20 timeout=200 heal=50
+goto 64,60 timeout=200
+fight range=20 timeout=200 heal=50
+goto 78,26 timeout=300
+autodialogue off
+talk kas24_computer timeout=100
+dialogue first timeout=60
+idle 3
+fight range=30 timeout=120 heal=50
+idle 10
+goto 78,26 timeout=100
+talk kas24_computer timeout=100
+dialogue first timeout=60
+idle 3
+expect journal kas22_starmap > 55
+expect global K_STAR_MAP_KASHYYYK = 1
+autodialogue first
+goto 188,52 timeout=400
+idle 10
+fight range=16 timeout=100 heal=50
+idle 3
+heal
+goto 185.7,51.5 timeout=30
+use BodyBag timeout=40
+loot
+autodialogue off
+use kas25_ritualvine timeout=100
+dialogue first timeout=120
+autodialogue first
+idle 5
+fight range=30 timeout=300 heal=50
+idle 5
+expect journal kas23_mainwookplot >= 55
