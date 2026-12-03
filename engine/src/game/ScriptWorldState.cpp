@@ -3579,7 +3579,8 @@ int runRemainingActionsFamilyTest(GameSession& game)
         const kotor::Vec3 me = api.position(pc);
         const std::int64_t spot = callAction(game, 213, {obj(pc)});
         const float before = gapTo(me);
-        as(trask, 360, {script::Value::makeEngine(spot), num(0), real(before + 3.0)});
+        const std::vector<script::Value> from{script::Value::makeEngine(spot)};
+        as(trask, 360, {from, num(0), real(before + 3.0)});
         tickFor(game, 8.0f);
         check(gapTo(me) > before + 1.0f, "move_away_from_location_gained_distance");
     }
