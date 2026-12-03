@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs inside the kotor-ci-linux container (see Dockerfile). Mounts: /repo (bare repo, ro), /work (rw),
 # /ccache (rw), /game (retail install, ro), /saves (retail saves, ro), /artifacts (research oracles, ro).
-# usage: ci.sh <branch> <preset> <jobs> build|test|all [ctest -R regex]
+# usage: ci.sh <branch> <preset> <jobs> build|test|all|exec [ctest -R regex | shell command for exec]
 set -u
 BRANCH=$1; PRESET=$2; JOBS=$3; MODE=$4; REGEX=${5:-.}
 export CCACHE_DIR=/ccache CCACHE_MAXSIZE=20G CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime
@@ -36,4 +36,9 @@ if [ "$MODE" = test ] || [ "$MODE" = all ]; then
     echo "ctest rc=$rc seconds=$(( $(date +%s) - t0 ))"
     if [ $rc -ne 0 ]; then grep -n -B2 -A40 "Failed\|\*\*\*" /work/ctest.summary | head -300; fi
     exit $rc
+fi
+if [ "$MODE" = exec ]; then
+    # run an arbitrary command from the engine directory (traces, timings); REGEX carries the command line
+    cd /work/tree/engine && bash -c "$REGEX"
+    exit $?
 fi
