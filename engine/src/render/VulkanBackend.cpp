@@ -3,6 +3,7 @@
 #include "render/Bmp.h"
 #include "render/VulkanScene.h"
 #include "render/VulkanPost.h"
+#include "render/VulkanRemaster.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
 
@@ -341,6 +342,7 @@ public:
             } else {
                 logWarn(concat("Vulkan video effect pass unavailable: ", postError));
             }
+            initializeRemaster();
         } else {
             logWarn(concat("Vulkan scene renderer unavailable; HUD-only: ", sceneError));
         }
@@ -866,6 +868,11 @@ public:
         previewScene_ = nullptr;
         previewViews_.clear();
         postRenderer_.shutdown();
+        if (remasterOn_) {
+            remaster_.shutdown();
+            sceneRenderer_.setRemaster(nullptr);
+            remasterOn_ = false;
+        }
         if (sceneReady_) {
             sceneRenderer_.shutdown();
             sceneReady_ = false;
@@ -1176,15 +1183,34 @@ private:
         features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
         features13.dynamicRendering = VK_TRUE;
 
-        const char* deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        std::vector<const char*> deviceExtensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
         VkDeviceCreateInfo createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         createInfo.pNext = &features13;
         createInfo.queueCreateInfoCount = static_cast<std::uint32_t>(queueInfos.size());
         createInfo.pQueueCreateInfos = queueInfos.data();
-        createInfo.enabledExtensionCount = 1;
-        createInfo.ppEnabledExtensionNames = deviceExtensions;
+
+        // Remaster (docs/remaster/raytracing.md): only when a setting asks for it does the device get
+        // the ray query extensions and features; Classic creates the device exactly as before.
+        const RayTracingSettings& rt = options_.rayTracing;
+        RemasterDeviceFeatures remasterFeatures;
+        VkPhysicalDeviceFeatures coreFeatures{};
+        if (rt.anyAsked() || rt.stats) {
+            remasterCaps_ = queryRemasterCaps(physicalDevice_);
+            if (rt.rayTracingAsked() && remasterCaps_.rayQuery && !rt.forceUnsupported) {
+                features13.pNext = remasterFeatures.chain(features13.pNext);
+                deviceExtensions.insert(deviceExtensions.end(), remasterFeatures.extensions.begin(),
+                                        remasterFeatures.extensions.end());
+                deviceRayQuery_ = true;
+            }
+            if ((rt.ao || rt.gi) && remasterCaps_.dualSourceBlend) {
+                coreFeatures.dualSrcBlend = VK_TRUE;
+                createInfo.pEnabledFeatures = &coreFeatures;
+            }
+        }
+        createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+        createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
         const VkResult result = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
         if (result != VK_SUCCESS) {
@@ -1487,6 +1513,9 @@ private:
             error = "vkBeginCommandBuffer failed";
             return false;
         }
+        if (remasterOn_) {
+            remaster_.beginFrame(commandBuffer, currentFrame_);
+        }
 
         VkImageMemoryBarrier toColor{};
         toColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1508,6 +1537,10 @@ private:
         if (sceneReady_) {
             sceneRenderer_.prepareDepth(commandBuffer);
             sceneRenderer_.updateProceduralTextures(commandBuffer, currentFrame_, kMaxFramesInFlight);
+            if (remasterOn_ && scene_ != nullptr) {
+                // Acceleration structures, shadow map, G-buffer and ray passes: before the scene pass.
+                sceneRenderer_.prepareRemaster(commandBuffer, camera_, extent_);
+            }
         }
 
         const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(frameIndex_) * 0.02f);
@@ -1560,6 +1593,9 @@ private:
         bool postPassActive = false;
         if (sceneReady_ && scene_ != nullptr) {
             sceneRenderer_.draw(commandBuffer, camera_, extent_);
+        }
+        if (remasterOn_) {
+            remaster_.endScene(commandBuffer);
         }
 
         // FrameBufferModifications 00437520 / 00435bd0 order: speed blur (0x10), then distortion (0x20),
@@ -1664,6 +1700,9 @@ private:
         }
 
         vkCmdEndRendering(commandBuffer);
+        if (remasterOn_) {
+            remaster_.endFrame(commandBuffer);
+        }
         if (sceneReady_ && sceneRenderer_.recordShadowProbe(commandBuffer)) {
             shadowProbeInFlight_ = true;
         }
@@ -1746,6 +1785,36 @@ private:
     std::unordered_map<std::uint64_t, VulkanScene::UiImage> uiImages_;
     VulkanPost postRenderer_;
     std::uint32_t lastImageIndex_ = 0;
+    // Remaster ray tracing / shadow maps (docs/remaster/raytracing.md); idle unless a setting asks.
+    VulkanRemaster remaster_;
+    RemasterCaps remasterCaps_;
+    bool deviceRayQuery_ = false;
+    bool remasterOn_ = false;
+
+    void initializeRemaster()
+    {
+        const RayTracingSettings& rt = options_.rayTracing;
+        if (!rt.anyAsked() && !rt.stats) {
+            return;
+        }
+        std::vector<std::string> notes;
+        const RemasterModes modes = resolveRemasterModes(rt, remasterCaps_, deviceRayQuery_, notes);
+        for (const std::string& note : notes) {
+            logWarn(note);
+        }
+        std::string error;
+        if (!remaster_.initialize(device_, physicalDevice_, graphicsQueue_, commandPool_, format_,
+                                  sceneRenderer_.depthFormat(), modes, rt, kMaxFramesInFlight,
+                                  sceneRenderer_.textureSetLayout(), sceneRenderer_.scenePipelineLayout(),
+                                  VulkanScene::sceneVertexSpv(), error)) {
+            logError(concat("remaster: initialization failed, Classic rendering: ", error));
+            remaster_.shutdown();
+            return;
+        }
+        remasterOn_ = true;
+        sceneRenderer_.setRemaster(&remaster_);
+        remaster_.resize(extent_);
+    }
 
     std::string deviceName_ = "unknown";
     std::string deviceTypeName_ = "unknown";

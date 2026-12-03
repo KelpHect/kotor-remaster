@@ -3,6 +3,7 @@
 #include "kotor/Localization.h"
 
 #include <cerrno>
+#include <charconv>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -954,6 +955,78 @@ ParseResult parseArguments(int argc, char** argv)
             }
             continue;
         }
+        if (arg == "--resize-at") {
+            const char* value = requireValue();
+            int frame = 0;
+            int width = 0;
+            int height = 0;
+            bool parsed = value != nullptr;
+            if (parsed) {
+                const std::string_view text(value);
+                const char* end = text.data() + text.size();
+                auto [p1, e1] = std::from_chars(text.data(), end, frame);
+                parsed = e1 == std::errc{} && p1 != end && *p1 == ':';
+                if (parsed) {
+                    auto [p2, e2] = std::from_chars(p1 + 1, end, width);
+                    parsed = e2 == std::errc{} && p2 != end && *p2 == 'x';
+                    if (parsed) {
+                        auto [p3, e3] = std::from_chars(p2 + 1, end, height);
+                        parsed = e3 == std::errc{} && p3 == end;
+                    }
+                }
+            }
+            if (!parsed || frame < 1 || width < 64 || height < 64) {
+                return fail(std::move(result), "--resize-at requires <frame>:<width>x<height>");
+            }
+            result.options.resizeAtFrame = frame;
+            result.options.resizeWidth = width;
+            result.options.resizeHeight = height;
+            continue;
+        }
+        if (arg == "--rt-shadows") {
+            result.options.rayTracing.shadows = true;
+            continue;
+        }
+        if (arg == "--rt-ao") {
+            result.options.rayTracing.ao = true;
+            continue;
+        }
+        if (arg == "--rt-reflections") {
+            result.options.rayTracing.reflections = true;
+            continue;
+        }
+        if (arg == "--rt-gi") {
+            result.options.rayTracing.gi = true;
+            continue;
+        }
+        if (arg == "--shadow-maps") {
+            result.options.rayTracing.shadowMaps = true;
+            continue;
+        }
+        if (arg == "--rt-unsupported") {
+            result.options.rayTracing.forceUnsupported = true;
+            continue;
+        }
+        if (arg == "--rt-stats") {
+            result.options.rayTracing.stats = true;
+            continue;
+        }
+        if (arg == "--rt-denoiser") {
+            const char* value = requireValue();
+            const std::string name = value != nullptr ? value : "";
+            if (name != "auto" && name != "svgf" && name != "none" && name != "amd") {
+                return fail(std::move(result), "--rt-denoiser requires auto, svgf, none or amd");
+            }
+            result.options.rayTracing.denoiser = name;
+            continue;
+        }
+        if (arg == "--rt-ao-rays") {
+            const char* value = requireValue();
+            if (!parseInteger(value, 1, result.options.rayTracing.aoRays)) {
+                return fail(std::move(result), "--rt-ao-rays requires a positive integer");
+            }
+            continue;
+        }
         if (arg == "--frames") {
             const char* value = requireValue();
             if (!parseInteger(value, 1, result.options.frames)) {
@@ -1036,6 +1109,16 @@ void printUsage()
         << "  --frames <n>          Exit after n frames\n"
         << "  --seconds <s>         Exit after s seconds\n"
         << "  --shadow-probe <n>    Log the pixels frame n's shadow volumes cover\n"
+        << "  --resize-at <f>:<w>x<h> Resize the window once at frame f\n"
+        << "  --rt-shadows          Remaster: ray-traced shadows (Vulkan; shadow maps without ray queries)\n"
+        << "  --rt-ao               Remaster: ray-traced ambient occlusion (Vulkan)\n"
+        << "  --rt-reflections      Remaster: ray-traced reflections on environment-mapped surfaces (Vulkan)\n"
+        << "  --rt-gi               Remaster: diffuse GI with a radiance cache (Vulkan)\n"
+        << "  --shadow-maps         Remaster: raster shadow maps for the dynamic shadows (Vulkan)\n"
+        << "  --rt-denoiser <d>     auto, svgf, none or amd (amd falls back until it ships for Vulkan)\n"
+        << "  --rt-ao-rays <n>      AO rays per pixel per frame (default 2)\n"
+        << "  --rt-unsupported      Act as if the device had no ray queries (fallback tests)\n"
+        << "  --rt-stats            Log the remaster passes' GPU times every 60 frames\n"
         << "  --title <text>        Window title\n"
         << "  --validate            Enable Vulkan validation layers if present\n"
         << "  --vsync / --no-vsync  Swap interval preference\n"

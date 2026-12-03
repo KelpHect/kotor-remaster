@@ -12982,6 +12982,11 @@ int runApplication(const Options& options)
                 shadowProbeAsked = true;
             }
         }
+        if (options.resizeAtFrame > 0 && frames + 1u == static_cast<std::uint64_t>(options.resizeAtFrame)) {
+            // --resize-at: the renderer's targets follow a window resize (remaster readback tests).
+            SDL_SetWindowSize(state.window, options.resizeWidth, options.resizeHeight);
+            logInfo(concat("resize-at: frame ", frames + 1u, " window ", options.resizeWidth, "x", options.resizeHeight));
+        }
         if (inEffectSequence && !options.videoEffectShots.empty()) {
             const std::string shot = options.videoEffectShots + "-" + std::to_string(sequenceIndex) + ".bmp";
             if (!state.backend->screenshot(shot)) {

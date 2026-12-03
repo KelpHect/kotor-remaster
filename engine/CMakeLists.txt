@@ -222,6 +222,7 @@ add_executable(kotor_engine
     src/render/VideoEffect.cpp
     src/render/VulkanBackend.cpp
     src/render/VulkanPost.cpp
+    src/render/VulkanRemaster.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)
@@ -856,6 +857,23 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                              --saves-dir "${CMAKE_BINARY_DIR}/backend_parity/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/backend_parity/settings.ini")
             set_tests_properties(kotor_backend_parity_vulkan PROPERTIES TIMEOUT 600)
+            # Remaster ray tracing (docs/remaster/raytracing.md): per feature off / --rt-stats (equal to
+            # Classic) / on / fallback (--rt-unsupported), plus a mid-run resize; the _validation run has
+            # VK_LAYER_KHRONOS_validation on and fails on any message.
+            add_test(NAME kotor_remaster_rt_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_rt.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}"
+                             --out "${CMAKE_BINARY_DIR}/remaster_rt"
+                             --saves-dir "${CMAKE_BINARY_DIR}/remaster_rt/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/remaster_rt/settings.ini")
+            set_tests_properties(kotor_remaster_rt_vulkan PROPERTIES TIMEOUT 1800)
+            add_test(NAME kotor_remaster_rt_vulkan_validation
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_rt.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}" --validate
+                             --out "${CMAKE_BINARY_DIR}/remaster_rt_validation"
+                             --saves-dir "${CMAKE_BINARY_DIR}/remaster_rt_validation/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/remaster_rt_validation/settings.ini")
+            set_tests_properties(kotor_remaster_rt_vulkan_validation PROPERTIES TIMEOUT 2400)
             # The mouth on screen changes with the lip shape. Fails when the backend cannot start.
             foreach(_talk_backend gl vulkan)
                 add_test(NAME kotor_talk_pixels_${_talk_backend}
