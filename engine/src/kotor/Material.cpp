@@ -594,8 +594,10 @@ constexpr std::size_t kSunAmbientLight = static_cast<std::size_t>(-2);
 constexpr std::size_t kSunDiffuseLight = static_cast<std::size_t>(-3);
 
 SampledLight sampleLights(const Scene& scene, Vec3 position, bool useMultiplier, bool roomPass = false,
-                          std::vector<std::pair<std::size_t, Scene::WorldLight>>* chosen = nullptr)
+                          std::vector<std::pair<std::size_t, Scene::WorldLight>>* chosen = nullptr,
+                          const Vec3* sortFrom = nullptr)
 {
+    const Vec3 sortPoint = sortFrom != nullptr ? *sortFrom : position;
     SampledLight out;
     // Retail 00607610 hands the ARE's DynAmbientColor to scene +0x88 (0044fcd0), and 00451674 makes
     // that GL_LIGHT_MODEL_AMBIENT. It reaches everything that is lit, whichever lights are picked.
@@ -634,16 +636,17 @@ SampledLight sampleLights(const Scene& scene, Vec3 position, bool useMultiplier,
     std::array<Pick, 3> picks{};
     std::size_t picked = 0;
     const auto consider = [&](const Scene::WorldLight& light) {
-        if (light.radius <= 0.0f
-            || (light.colour.x <= 0.0f && light.colour.y <= 0.0f && light.colour.z <= 0.0f)) {
+        // 004a3cf0 leaves out a light whose colour is exactly black or whose radius is exactly 0; a negative colour
+        // (a darkening light) stays. 004a2f30 gives a negative radius the reach 100000.
+        if (light.radius == 0.0f || (light.colour.x == 0.0f && light.colour.y == 0.0f && light.colour.z == 0.0f)) {
             return;
         }
         if (roomPass && light.dynamicType != 1) {
             return; // 004a4480 keeps only type 1 for room parts (004a44d6)
         }
-        const float dx = light.position.x - position.x;
-        const float dy = light.position.y - position.y;
-        const float reach = std::sqrt(dx * dx + dy * dy) / light.radius;
+        const float dx = light.position.x - sortPoint.x;
+        const float dy = light.position.y - sortPoint.y;
+        const float reach = light.radius < 0.0f ? 100000.0f : std::sqrt(dx * dx + dy * dy) / light.radius;
         if (reach > 1.0f && !roomPass) { // 0046e5c0 picks for rooms with 1: no reach cut (004a3cf0)
             return;
         }
@@ -776,15 +779,17 @@ SampledLight objectSceneLight(const Scene& scene, std::uint32_t entity, Vec3 pos
     return out;
 }
 
-SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended)
+SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended, const Vec3* focus)
 {
     // Room parts are drawn by 00455710 under the lights 00450c30 binds through light-manager slot 2
     // (004a4480): from the list 004a3cf0 sorted (called with 1 from 0046e5c0, so no reach cut), only
     // lights with dynamic type 1 (+0x70 == 1, test at 004a44d6), at most three, bound by 004a4580 with
     // colour x fade x multiplier (+0x8c, 004a4a3d) into GL_LIGHT1..3; GL_LIGHT0 stays off (004a4549 ->
     // 0044da80, only 00401c43 / 0040468f turn it on, from 007a3c50, which nothing writes). The sun's
-    // two gidy_sun lights are type 1. Inferred: the sort point is the part's (retail measures from
-    // scene +0xa8, not decoded). Paired frames: texel x self illumination alone on end_m01ab and
+    // two gidy_sun lights are type 1. The sort point is the scene focus (scene +0xa8, passed by 00451340 to
+    // 0046e5c0 and on to the light manager's 004a2f30), which the client's frame update 00602eb0 sets through
+    // Scene::SetSceneFocus 00458ba0 to the party leader's position (party slot 0, +0x24), or to 5 m ahead of
+    // the camera (0062ed30) while its +0xb4 mode is on; with no focus given, the part's own point. Paired frames: texel x self illumination alone on end_m01ab and
     // sw_m01aa_10_E lhr_wall01 (retail 72,73,73 from 214 x 0.31) and sw_m01aa_08a_E lhr_wall07 (47,39,39
     // from 93,79,79 x 0.47), whose nearby lights are type 2.
     // RETAIL row 41 (palm_order_m41aa / m01aa): every frame runs 004a4580 once, then 00455710 draws every
@@ -792,7 +797,7 @@ SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended)
     // m41aa 004a4580 finds only type 2 lights and disables GL_LIGHT1..3, so all 52 room parts draw under
     // the model ambient alone; the palms are objects (OR_SmallPalm01/02, drawn after their own
     // ShadowAurora bind), not room parts.
-    SampledLight light = sampleLights(scene, position, true, true);
+    SampledLight light = sampleLights(scene, position, true, true, nullptr, focus);
     // Inferred from pairs: retail switches the model ambient between black (00451635) and DynAmbient
     // (00451674). Blended meshes without a lightmap measure as drawn under black (lta_flr01a in
     // tat_m18aa: a difference of 8.5 without DynAmbient, 28.2 with it; sta_m45aa and end_m01ab agree),
@@ -801,6 +806,16 @@ SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended)
         light.ambient = light.ambient - scene.dynamicAmbient;
     }
     return light;
+}
+
+void relightRoomParts(Scene& scene, Vec3 focus)
+{
+    // Every room part draws under the lights picked once per frame from the scene focus (see roomMeshLight).
+    for (TextureBatch& batch : scene.batches) {
+        if (batch.bakedLight && !batch.roomObject) {
+            batch.baked = roomMeshLight(scene, batch.center, batch.blend != BlendMode::Opaque, &focus);
+        }
+    }
 }
 
 namespace {
