@@ -128,10 +128,15 @@ bool VulkanFsr::load(std::string& error)
 }
 
 bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExtent2D maxRender, VkExtent2D maxOutput,
-                       std::string& error)
+                       bool highDynamicRange, std::string& error)
 {
     destroy();
     fallbackReason_.clear();
+    if (device == refusedDevice_ && device != VK_NULL_HANDLE) {
+        error = refusedError_;
+        fallbackReason_ = refusedReason_;
+        return false;
+    }
     if (functions_ == nullptr && !load(error)) {
         fallbackReason_ = error;
         return false;
@@ -168,8 +173,13 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
 
     ffxCreateContextDescUpscale createDesc{};
     createDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
-    // The scene colour is the Classic display-referred, gamma-encoded image (docs/remaster/frame.md).
-    createDesc.flags = FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
+    // The scene colour is the Classic display-referred, gamma-encoded image (docs/remaster/frame.md), with SDR
+    // and HDR output alike. With HDR output it is not clamped to 1 (no SDR tone map runs: highlights above
+    // paper white stay above 1 for the HDR output pass to roll off), so FSR is told the input is HDR; with
+    // SDR output it stays in FSR's 0..1 non-linear mode.
+    createDesc.flags = FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE
+        | (highDynamicRange ? FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE : 0u);
+    highDynamicRange_ = highDynamicRange;
     createDesc.maxRenderSize = {maxRender.width, maxRender.height};
     createDesc.maxUpscaleSize = {maxOutput.width, maxOutput.height};
     createDesc.fpMessage = &fsrMessage;
@@ -230,6 +240,9 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
         const ffxReturnCode_t result = createWith(pick);
         if (result != FFX_API_RETURN_OK || context == nullptr) {
             error = concat("FSR 3.1 fallback failed to start (code ", result, "; ", fallbackReason_, ")");
+            refusedDevice_ = device;
+            refusedError_ = error;
+            refusedReason_ = fallbackReason_;
             return false;
         }
     }
@@ -246,7 +259,8 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
         fallbackReason_ = "the runtime chose it";
     }
     logInfo(concat("FSR upscaler ", versionName_, " (offered: ", offered, ") render ", maxRender.width, "x",
-                   maxRender.height, " output ", maxOutput.width, "x", maxOutput.height));
+                   maxRender.height, " output ", maxOutput.width, "x", maxOutput.height,
+                   highDynamicRange ? ", HDR input (non-linear, above 1)" : ", SDR input (non-linear 0..1)"));
     if (machineLearning()) {
         logInfo(concat("Remaster upscaler: ", label()));
     } else {

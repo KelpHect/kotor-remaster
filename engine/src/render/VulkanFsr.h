@@ -22,9 +22,11 @@ public:
 
     // Loads the runtime once; false (and why) when it is missing.
     bool load(std::string& error);
-    // A context for these sizes. Recreated on a resize or an upscaler change.
+    // A context for these sizes. Recreated on a resize, an upscaler change or an output change.
+    // `highDynamicRange`: the output is HDR10/scRGB, so the scene colour goes past 1.0 (highlights above paper
+    // white that the HDR output pass rolls off to the display peak); FSR must not treat it as 0..1.
     bool create(VkDevice device, VkPhysicalDevice physicalDevice, VkExtent2D maxRender, VkExtent2D maxOutput,
-                std::string& error);
+                bool highDynamicRange, std::string& error);
     // True when the context runs FSR 4 ML (false: the 3.1 fallback).
     bool machineLearning() const { return versionName_.rfind("4.", 0) == 0; }
     // "FSR 4 (ML)" or "FSR 3.1.6 (fallback: <reason>)"; empty without a context.
@@ -72,6 +74,13 @@ private:
     std::string fallbackReason_;
     std::vector<std::string> versions_;
     bool reportedError_ = false;
+    bool highDynamicRange_ = false;
+    // A device the runtime refused to create any upscale context on, and why. The runtime leaks the objects a
+    // failed context creation made (a descriptor pool, a buffer, its memory and an image each time, seen on
+    // lavapipe), so it is not asked again on that device (every resize would otherwise leak four more).
+    VkDevice refusedDevice_ = VK_NULL_HANDLE;
+    std::string refusedError_;
+    std::string refusedReason_;
 };
 
 } // namespace ke
