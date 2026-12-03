@@ -2,8 +2,13 @@
 autodialogue first
 idle 3
 use lev40_door timeout=60
-goto 30,55 timeout=100
-note at-30-55
-list kinds=creature,door,trigger range=30
-goto 34.65,54.82 timeout=100
-list kinds=door,placeable,creature range=15
+goto 34.14,54.83 timeout=100
+talk lev_servdroidx timeout=100
+dialogue first timeout=100
+list kinds=creature,door,placeable range=25
+goto 60,55 timeout=200
+fight optional timeout=120
+list kinds=creature,door,placeable range=40
+goto 90,60 timeout=300
+fight optional timeout=120
+list kinds=creature,door,placeable range=40
