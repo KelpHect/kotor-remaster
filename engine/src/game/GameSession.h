@@ -1022,6 +1022,8 @@ public:
     void refreshHeldItems(std::uint32_t creature);
     // Rebuilds the effects a creature's worn items make (ability, save, skill, AC, regeneration, immunity ...).
     void syncItemEffects(std::uint32_t creature);
+    // Rules::canEquip with the creature's own sheet, race and subrace (the equip screens use it per member).
+    bool canWearItem(std::uint32_t creature, const InventoryItem& item);
     void tickItemEffects(float dt);
     void setAnimationEnabled(bool enabled) { animationEnabled_ = enabled; }
     bool animationEnabled() const { return animationEnabled_; }

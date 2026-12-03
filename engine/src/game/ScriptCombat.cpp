@@ -3969,6 +3969,20 @@ int CombatOps::gate()
                       && s.rules_.onHitDc(1) == 14 && s.rules_.onHitDc(99) == 20,
                   "on_hit_tables_005bafa0");
         }
+        // GetIsWeaponEffective (0053a0a0 -> 004edb20): a plot creature is never effective ground; others take the damage roll.
+        {
+            kotor::Entity* target = entity(hostile);
+            const bool savedPlot = target != nullptr && target->plot;
+            const std::int64_t normal = callInt(pc, 422, {obj(hostile), num(0)});
+            if (target != nullptr) {
+                target->plot = true;
+            }
+            const std::int64_t plotted = callInt(pc, 422, {obj(hostile), num(0)});
+            if (target != nullptr) {
+                target->plot = savedPlot;
+            }
+            check(normal == 1 && plotted == 0, "get_is_weapon_effective_004edb20");
+        }
         // GetSkillRank (005aa570): rank + key ability modifier (with ability effects) + skill effects.
         {
             const std::size_t effectsBefore = a.actor(pc).effects.size();
@@ -4266,8 +4280,37 @@ int runCombatFamilyTest(GameSession& game)
     return CombatOps{game}.gate();
 }
 
+// ACT_422 GetIsWeaponEffective(oVersus, bOffHand): script wrapper 0053a0a0 -> 004edb20. False when the target is a plot
+// creature (+0xf8, as 005b5640 and 004dfa40); otherwise the swing's damage roll (005a9050 with the sneak dice counted
+// whatever the stance, the flat bonuses, DamageNone zeroing the dice) plus the damage effects 005b5640 reads must be above 0.
+Cells getIsWeaponEffective(ActionCall& call)
+{
+    CombatOps ops{call.session};
+    ScriptApi api = call.api();
+    const std::uint32_t target = call.objectArgOrInvalid(0);
+    const std::uint32_t self = call.self();
+    if (target == script::kObjectInvalid || !api.isCreature(target) || !api.isCreature(self)) {
+        return ActionCall::retInt(0);
+    }
+    const kotor::Entity* found = ops.entity(target);
+    const bool plot = ops.isPc(target) ? api.actor(target).combat.plot : found != nullptr && found->plot;
+    if (plot) {
+        return ActionCall::retInt(0);
+    }
+    const CombatOps::Profile swing = ops.profile(self, call.hasArg(1) && call.intArg(1) != 0, -1);
+    std::int32_t damage = swing.flat;
+    for (std::int32_t i = 0; i < (swing.noDamage ? 0 : std::max(1, swing.dice)); ++i) {
+        damage += ops.roll(swing.die);
+    }
+    for (std::int32_t i = 0; i < swing.sneakDice; ++i) {
+        damage += ops.roll(6);
+    }
+    return ActionCall::retInt(damage > 0 ? 1 : 0);
+}
+
 void registerCombatActions(HandlerTable& table)
 {
+    table.add(422, getIsWeaponEffective);
     table.add(169, resistForce);
     table.add(274, getIsImmune);
     table.add(366, displayFeedBackText);
