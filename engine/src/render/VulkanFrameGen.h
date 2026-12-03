@@ -48,6 +48,9 @@ public:
                      VkFence fence, std::uint32_t* index) const;
     VkResult present(VkQueue queue, const VkPresentInfoKHR* info) const;
     void setHdrMetadata(VkDevice device, VkSwapchainKHR swapchain, const VkHdrMetadataEXT& metadata) const;
+    // Blocks until every present handed to the swapchain has been done (its own threads and queues); before
+    // the application reads or destroys anything the swapchain may still use.
+    void waitForPresents();
     // The generation context, the swapchain context and then the swapchain itself.
     void destroySwapchain(VkDevice device, VkSwapchainKHR swapchain);
 

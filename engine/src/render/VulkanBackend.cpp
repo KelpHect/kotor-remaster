@@ -4,6 +4,7 @@
 #include "render/VulkanScene.h"
 #include "render/VulkanFrame.h"
 #include "render/VulkanFrameGen.h"
+#include "render/GpuFatal.h"
 #include "render/VulkanFsr.h"
 #include "render/DisplayHdr.h"
 #include "render/VulkanPost.h"
@@ -372,6 +373,7 @@ public:
     {
         window_ = window;
         options_ = options;
+        captureArmed_ = options.hidden || !options.screenshot.empty();
 
         if (volkInitialize() != VK_SUCCESS) {
             error =
@@ -542,7 +544,8 @@ public:
         if (!remasterAvailable_) {
             return;
         }
-        vkDeviceWaitIdle(device_);
+        quiesceFrameGen();
+        checkGpu(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle (remaster settings)");
         if (!settings.enabled) {
             remasterActive_ = false;
             sceneRenderer_.setDepthSampled(false);
@@ -649,8 +652,37 @@ public:
         if (!initialized_ || swapchain_ == VK_NULL_HANDLE || lastImageIndex_ >= swapchainImages_.size()) {
             return false;
         }
-        vkDeviceWaitIdle(device_);
         const VkDeviceSize bytes = static_cast<VkDeviceSize>(extent_.width) * extent_.height * (hdrMode_ == 2 ? 8u : 4u);
+        if (lastSubmittedSlot_ < kMaxFramesInFlight) {
+            CaptureCopy& copy = captureCopies_[lastSubmittedSlot_];
+            if (copy.valid && copy.size == bytes) {
+                // The last frame's copy, made before its present: wait for that frame only.
+                const VkResult waited = vkWaitForFences(device_, 1, &inFlightFences_[lastSubmittedSlot_], VK_TRUE,
+                                                        gpuWaitTimeoutNs());
+                checkGpu(waited, "vkWaitForFences (capture)");
+                void* mapped = nullptr;
+                if (waited != VK_SUCCESS || vkMapMemory(device_, copy.memory, 0, bytes, 0, &mapped) != VK_SUCCESS) {
+                    return false;
+                }
+                rgba.resize(static_cast<std::size_t>(bytes));
+                std::memcpy(rgba.data(), mapped, static_cast<std::size_t>(bytes));
+                vkUnmapMemory(device_, copy.memory);
+                if (format_ == VK_FORMAT_B8G8R8A8_UNORM || format_ == VK_FORMAT_B8G8R8A8_SRGB) {
+                    for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
+                        std::swap(rgba[i], rgba[i + 2]);
+                    }
+                }
+                return true;
+            }
+        }
+        // No copy yet (the first read of a shown window without --screenshot): later frames make one, and this
+        // read takes the presented image once everything, the frame generation swapchain's presents included,
+        // is done with it.
+        captureArmed_ = true;
+        if (frameGen_.wrapped()) {
+            frameGen_.waitForPresents();
+        }
+        checkGpu(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle (capture)");
         VkBufferCreateInfo bufferInfo{};
         bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bufferInfo.size = bytes;
@@ -922,6 +954,18 @@ public:
         textureId = 0;
     }
 
+    // A lost device or a GPU wait past its bound ends the process (render/GpuFatal.h); other results are
+    // left to the caller.
+    static void checkGpu(VkResult result, const char* what)
+    {
+        if (result == VK_ERROR_DEVICE_LOST) {
+            gpuFatal(kExitGpuDeviceLost, what);
+        }
+        if (result == VK_TIMEOUT || result == VK_NOT_READY) {
+            gpuFatal(kExitGpuTimeout, concat(what, " (", gpuWaitTimeoutNs() / 1000000ull, " ms)"));
+        }
+    }
+
     FrameStatus renderFrame(std::string& error) override
     {
         if (!initialized_ || device_ == VK_NULL_HANDLE || swapchain_ == VK_NULL_HANDLE) {
@@ -949,7 +993,8 @@ public:
         }
 
         const VkFence frameFence = inFlightFences_[currentFrame_];
-        VkResult result = vkWaitForFences(device_, 1, &frameFence, VK_TRUE, UINT64_MAX);
+        VkResult result = vkWaitForFences(device_, 1, &frameFence, VK_TRUE, gpuWaitTimeoutNs());
+        checkGpu(result, "vkWaitForFences (frame in flight)");
         if (result != VK_SUCCESS) {
             error = concat("vkWaitForFences failed: ", resultName(result));
             return FrameStatus::Fatal;
@@ -958,13 +1003,21 @@ public:
 
         std::uint32_t imageIndex = 0;
         result = frameGen_.wrapped()
-            ? frameGen_.acquire(device_, swapchain_, UINT64_MAX, imageAvailable_[currentFrame_], VK_NULL_HANDLE,
-                                &imageIndex)
-            : vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, imageAvailable_[currentFrame_], VK_NULL_HANDLE,
-                                    &imageIndex);
-        if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+            ? frameGen_.acquire(device_, swapchain_, gpuWaitTimeoutNs(), imageAvailable_[currentFrame_],
+                                VK_NULL_HANDLE, &imageIndex)
+            : vkAcquireNextImageKHR(device_, swapchain_, gpuWaitTimeoutNs(), imageAvailable_[currentFrame_],
+                                    VK_NULL_HANDLE, &imageIndex);
+        checkGpu(result, "vkAcquireNextImageKHR");
+        if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             pendingRecreate_ = true;
             return FrameStatus::Ok;
+        }
+        if (result == VK_SUBOPTIMAL_KHR) {
+            // The image is acquired and the semaphore will be signalled: this frame must still use and present
+            // it (returning here left the semaphore signalled and the image held, and the next acquire then
+            // waited on an image that never came back). Recreate after the present.
+            pendingRecreate_ = true;
+            result = VK_SUCCESS;
         }
         if (result != VK_SUCCESS) {
             error = concat("vkAcquireNextImageKHR failed: ", resultName(result));
@@ -1002,10 +1055,12 @@ public:
         submitInfo.pSignalSemaphores = &signalSemaphore;
 
         result = vkQueueSubmit(graphicsQueue_, 1, &submitInfo, frameFence);
+        checkGpu(result, "vkQueueSubmit (frame)");
         if (result != VK_SUCCESS) {
             error = concat("vkQueueSubmit failed: ", resultName(result));
             return FrameStatus::Fatal;
         }
+        lastSubmittedSlot_ = currentFrame_;
         if (shadowProbeInFlight_) {
             // Test path only (--shadow-probe): wait for this frame, then count its stencil.
             shadowProbeInFlight_ = false;
@@ -1033,6 +1088,7 @@ public:
         } else {
             result = vkQueuePresentKHR(presentQueue_, &presentInfo);
         }
+        checkGpu(result, "vkQueuePresentKHR");
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
             pendingRecreate_ = true;
         } else if (result != VK_SUCCESS) {
@@ -1048,6 +1104,9 @@ public:
     void shutdown() override
     {
         if (device_ != VK_NULL_HANDLE) {
+            // Frame generation goes first: its threads may still be presenting from the scene's depth, the
+            // motion vectors and the HUD-less image, all destroyed below.
+            quiesceFrameGen();
             vkDeviceWaitIdle(device_);
         }
         logGpuTimes();
@@ -1404,7 +1463,44 @@ private:
         std::vector<const char*> extensions;
     };
 
-    void prepareRemasterDevice(RemasterDeviceFeatures& f, VkDeviceCreateInfo& createInfo)
+    // VK_EXT_robustness2 and VK_EXT_pipeline_robustness whenever the device has them, in Classic and the
+    // remaster alike: an out-of-range buffer or image access then reads zero and drops the write, and a null
+    // descriptor is legal, instead of faulting the GPU (with the FSR runtimes in the same queues, a fault
+    // there takes the whole driver down).
+    struct Robustness {
+        VkPhysicalDeviceRobustness2FeaturesEXT robustness2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+        VkPhysicalDevicePipelineRobustnessFeaturesEXT pipeline{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT};
+    };
+
+    // Chains the structs of the extensions the device offers at *tail (vkGetPhysicalDeviceFeatures2 then fills
+    // them with what it supports, which is what gets enabled) and adds the extensions.
+    static void chainRobustness(Robustness& robust, const std::vector<VkExtensionProperties>& available, void**& tail,
+                                std::vector<const char*>& extensions)
+    {
+        if (hasExtension(available, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
+            *tail = &robust.robustness2;
+            tail = &robust.robustness2.pNext;
+            extensions.push_back(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+        }
+        if (hasExtension(available, VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME)) {
+            *tail = &robust.pipeline;
+            tail = &robust.pipeline.pNext;
+            extensions.push_back(VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME);
+        }
+    }
+
+    static void logRobustness(const Robustness& robust, VkBool32 robustBufferAccess, VkBool32 robustImageAccess)
+    {
+        logInfo(concat("Vulkan robustness: robustBufferAccess ", robustBufferAccess == VK_TRUE, " robustImageAccess ",
+                       robustImageAccess == VK_TRUE, " robustBufferAccess2 ",
+                       robust.robustness2.robustBufferAccess2 == VK_TRUE, " robustImageAccess2 ",
+                       robust.robustness2.robustImageAccess2 == VK_TRUE, " nullDescriptor ",
+                       robust.robustness2.nullDescriptor == VK_TRUE, " pipelineRobustness ",
+                       robust.pipeline.pipelineRobustness == VK_TRUE));
+    }
+
+    void prepareRemasterDevice(RemasterDeviceFeatures& f, Robustness& robust, VkDeviceCreateInfo& createInfo)
     {
         std::uint32_t count = 0;
         vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
@@ -1431,9 +1527,16 @@ private:
             f.extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
             hdrMetadata_ = true;
         }
+        chainRobustness(robust, available, tail, f.extensions);
         vkGetPhysicalDeviceFeatures2(physicalDevice_, &f.features2);
-        f.features2.features.robustBufferAccess = VK_FALSE;
-        f.features13.robustImageAccess = VK_FALSE;
+        // robustBufferAccess and robustImageAccess stay as supported (robustBufferAccess2 requires the first).
+        robust.robustness2.robustBufferAccess2 =
+            robust.robustness2.robustBufferAccess2 == VK_TRUE && f.features2.features.robustBufferAccess == VK_TRUE
+            ? VK_TRUE : VK_FALSE;
+        // The features go through VkPhysicalDeviceFeatures2 only: with it in the chain pEnabledFeatures must be
+        // null (VUID-VkDeviceCreateInfo-pNext-00373), so anisotropy is set here.
+        f.features2.features.samplerAnisotropy = anisotropyEnabled_ ? VK_TRUE : VK_FALSE;
+        createInfo.pEnabledFeatures = nullptr;
         f.features12.bufferDeviceAddressCaptureReplay = VK_FALSE;
         f.features12.bufferDeviceAddressMultiDevice = VK_FALSE;
         f.features13.dynamicRendering = VK_TRUE;
@@ -1442,10 +1545,18 @@ private:
         createInfo.enabledExtensionCount = static_cast<std::uint32_t>(f.extensions.size());
         createInfo.ppEnabledExtensionNames = f.extensions.data();
         remasterDevice_ = true;
+        logRobustness(robust, f.features2.features.robustBufferAccess, f.features13.robustImageAccess);
         logInfo(concat("Vulkan remaster device: independentBlend ", f.features2.features.independentBlend == VK_TRUE,
                        " cooperativeMatrix ", cooperative && f.cooperative.cooperativeMatrix == VK_TRUE, " float8 ",
                        float8 && f.float8.shaderFloat8 == VK_TRUE, " float16 ", f.features12.shaderFloat16 == VK_TRUE,
                        " subgroupSizeControl ", f.features13.subgroupSizeControl == VK_TRUE));
+    }
+
+    // On screen: not --hidden or --headless, and the window is neither hidden nor minimized right now.
+    bool windowShown() const
+    {
+        return !options_.hidden && !options_.headless && window_ != nullptr
+            && (SDL_GetWindowFlags(window_) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0;
     }
 
     bool createDevice(std::string& error)
@@ -1469,7 +1580,15 @@ private:
         Pick fgAsync;
         Pick fgPresent;
         Pick fgAcquire;
-        if (options_.remaster.enabled && options_.remaster.frameGeneration) {
+        const bool fgAsked = options_.remaster.enabled && options_.remaster.frameGeneration;
+        if (fgAsked && !windowShown()) {
+            // The frame generation swapchain presents from its own threads and paces to the display; on a hidden
+            // or minimized window that is never shown it has nothing to pace to (a run like that blacked the
+            // screen). Refused, logged, and no queues reserved for it.
+            fgUnavailable_ = "the window is hidden or minimized; frame generation needs a shown window";
+            logWarn(concat("Remaster frame generation: off (", fgUnavailable_, ")"));
+        }
+        if (fgAsked && fgUnavailable_.empty()) {
             auto take = [&](auto accept) {
                 for (std::uint32_t f = 0; f < familyCount; ++f) {
                     if (accept(f) && used[f] < std::min<std::uint32_t>(familyProps[f].queueCount, 16u)) {
@@ -1524,7 +1643,12 @@ private:
         features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
         features13.dynamicRendering = VK_TRUE;
 
-        const char* deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        std::vector<const char*> deviceExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        std::uint32_t extensionCount = 0;
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &extensionCount, nullptr);
+        std::vector<VkExtensionProperties> availableExtensions(extensionCount);
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &extensionCount, availableExtensions.data());
+        Robustness robust;
 
         // Remaster anisotropy (S16-03): the feature is enabled only when asked for and present.
         VkPhysicalDeviceFeatures supported{};
@@ -1537,17 +1661,33 @@ private:
         VkDeviceCreateInfo createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         createInfo.pNext = &features13;
-        createInfo.pEnabledFeatures = anisotropyEnabled_ ? &enabled : nullptr;
+        createInfo.pEnabledFeatures = &enabled;
         createInfo.queueCreateInfoCount = static_cast<std::uint32_t>(queueInfos.size());
         createInfo.pQueueCreateInfos = queueInfos.data();
-        createInfo.enabledExtensionCount = 1;
-        createInfo.ppEnabledExtensionNames = deviceExtensions;
 
-        // Remaster (docs/remaster/frame.md): only when the settings ask for it at start; Classic keeps the
-        // create info above untouched.
+        // Remaster (docs/remaster/frame.md): only when the settings ask for it at start. Classic gets the
+        // robustness features (and anisotropy when asked for) on top of dynamic rendering.
         RemasterDeviceFeatures remasterFeatures;
         if (options_.remaster.enabled) {
-            prepareRemasterDevice(remasterFeatures, createInfo);
+            prepareRemasterDevice(remasterFeatures, robust, createInfo);
+        } else {
+            void* chain = nullptr;
+            void** tail = &chain;
+            chainRobustness(robust, availableExtensions, tail, deviceExtensions);
+            VkPhysicalDeviceVulkan13Features supported13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+            supported13.pNext = chain;
+            VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            query.pNext = &supported13;
+            vkGetPhysicalDeviceFeatures2(physicalDevice_, &query);
+            enabled.robustBufferAccess = query.features.robustBufferAccess;
+            features13.robustImageAccess = supported13.robustImageAccess;
+            robust.robustness2.robustBufferAccess2 =
+                robust.robustness2.robustBufferAccess2 == VK_TRUE && enabled.robustBufferAccess == VK_TRUE ? VK_TRUE
+                                                                                                          : VK_FALSE;
+            features13.pNext = chain;
+            createInfo.enabledExtensionCount = static_cast<std::uint32_t>(deviceExtensions.size());
+            createInfo.ppEnabledExtensionNames = deviceExtensions.data();
+            logRobustness(robust, enabled.robustBufferAccess, features13.robustImageAccess);
         }
 
         const VkResult result = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
@@ -1777,6 +1917,10 @@ private:
         }
         // FSR frame generation takes the swapchain over (its images, acquire and present). If it cannot,
         // the plain swapchain stays and the reason is shown like the upscaler's.
+        if (fgQueuesReady_ && fgUnavailable_.empty() && !windowShown()) {
+            fgUnavailable_ = "the window is hidden or minimized; frame generation needs a shown window";
+            logWarn(concat("Remaster frame generation: off (", fgUnavailable_, ")"));
+        }
         if (fgQueuesReady_ && fgUnavailable_.empty()) {
             std::string fgError;
             if (!frameGen_.wrapSwapchain(physicalDevice_, device_, createInfo, swapchain_, fgQueues_, fgError)) {
@@ -1874,7 +2018,8 @@ private:
 
     bool recreateSwapchain(std::string& error)
     {
-        vkDeviceWaitIdle(device_);
+        quiesceFrameGen();
+        checkGpu(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle (swapchain recreation)");
         destroySwapchain();
         if (!createSwapchain(error)) {
             return false;
@@ -1890,6 +2035,9 @@ private:
     {
         if (device_ == VK_NULL_HANDLE) {
             return;
+        }
+        for (CaptureCopy& copy : captureCopies_) {
+            destroyCaptureBuffer(copy);
         }
         for (VkSemaphore semaphore : renderFinished_) {
             if (semaphore != VK_NULL_HANDLE) {
@@ -2118,6 +2266,19 @@ private:
 
     // FSR frame generation on the wrapped swapchain, for the current sizes and output. Every fallback is
     // visible like the upscaler's: the status, the log and a one-time notice.
+    // Before anything frame generation reads (depth, motion vectors, the HUD-less image) is destroyed or
+    // remade: its presents finished and its context gone, so its threads touch none of it again. The swapchain
+    // stays wrapped and presents frames as they are until configureFrameGeneration() runs again.
+    void quiesceFrameGen()
+    {
+        if (!frameGen_.wrapped()) {
+            return;
+        }
+        frameGen_.waitForPresents();
+        frameGen_.destroyContext();
+        frame_.setFrameGen(nullptr);
+    }
+
     void configureFrameGeneration()
     {
         frame_.setFrameGen(nullptr);
@@ -2195,7 +2356,8 @@ private:
         toColor.image = swapchainImages_[imageIndex];
         toColor.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         toColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        // From the acquire semaphore's wait stage, so the layout transition happens after the image is free.
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &toColor);
         sceneRenderer_.prepareDepth(commandBuffer);
         sceneRenderer_.updateProceduralTextures(commandBuffer, currentFrame_, kMaxFramesInFlight);
@@ -2389,13 +2551,7 @@ private:
         if (sceneRenderer_.recordShadowProbe(commandBuffer)) {
             shadowProbeInFlight_ = true;
         }
-        VkImageMemoryBarrier toPresent = toColor;
-        toPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        toPresent.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        toPresent.dstAccessMask = 0;
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &toPresent);
+        recordPresentTransition(commandBuffer, toColor);
         if (gpuTimes_ != VK_NULL_HANDLE) {
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u + 1u);
             gpuTimeWritten_[currentFrame_] = true;
@@ -2405,6 +2561,104 @@ private:
             return false;
         }
         return true;
+    }
+
+    // Readback copies made before the present (recordPresentTransition), one per frame slot.
+    struct CaptureCopy {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize size = 0;
+        bool valid = false; // the slot's last frame was copied
+    };
+
+    // The frame's swapchain image (COLOR_ATTACHMENT_OPTIMAL) to PRESENT_SRC. With the capture armed, the image
+    // is first copied to this frame slot's readback buffer: screenshots and captures read that copy, never a
+    // presented image (which the swapchain, or the frame generation swapchain's threads, own again).
+    void recordPresentTransition(VkCommandBuffer commandBuffer, const VkImageMemoryBarrier& toColor)
+    {
+        VkImageMemoryBarrier toPresent = toColor;
+        toPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        toPresent.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        toPresent.dstAccessMask = 0;
+        VkPipelineStageFlags srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        CaptureCopy& copy = captureCopies_[currentFrame_];
+        copy.valid = false;
+        if (captureArmed_ && ensureCaptureBuffer(copy)) {
+            VkImageMemoryBarrier toTransfer = toPresent;
+            toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            toTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toTransfer);
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageExtent = {extent_.width, extent_.height, 1};
+            vkCmdCopyImageToBuffer(commandBuffer, toColor.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, copy.buffer, 1,
+                                   &region);
+            VkBufferMemoryBarrier toHost{};
+            toHost.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+            toHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            toHost.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            toHost.buffer = copy.buffer;
+            toHost.size = VK_WHOLE_SIZE;
+            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0,
+                                 nullptr, 1, &toHost, 0, nullptr);
+            toPresent.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            toPresent.srcAccessMask = 0; // a read before the transition: an execution dependency is enough
+            srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            copy.valid = true;
+        }
+        vkCmdPipelineBarrier(commandBuffer, srcStage, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &toPresent);
+    }
+
+    // This frame slot's readback buffer for the current swapchain size and format (made once per size).
+    bool ensureCaptureBuffer(CaptureCopy& copy)
+    {
+        const VkDeviceSize bytes =
+            static_cast<VkDeviceSize>(extent_.width) * extent_.height * (hdrMode_ == 2 ? 8u : 4u);
+        if (copy.buffer != VK_NULL_HANDLE && copy.size == bytes) {
+            return true;
+        }
+        destroyCaptureBuffer(copy);
+        VkBufferCreateInfo bufferInfo{};
+        bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bufferInfo.size = bytes;
+        bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateBuffer(device_, &bufferInfo, nullptr, &copy.buffer) != VK_SUCCESS) {
+            copy.buffer = VK_NULL_HANDLE;
+            return false;
+        }
+        VkMemoryRequirements requirements{};
+        vkGetBufferMemoryRequirements(device_, copy.buffer, &requirements);
+        VkMemoryAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocate.allocationSize = requirements.size;
+        allocate.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits,
+                                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (allocate.memoryTypeIndex == UINT32_MAX
+            || vkAllocateMemory(device_, &allocate, nullptr, &copy.memory) != VK_SUCCESS) {
+            vkDestroyBuffer(device_, copy.buffer, nullptr);
+            copy = CaptureCopy{};
+            return false;
+        }
+        vkBindBufferMemory(device_, copy.buffer, copy.memory, 0);
+        copy.size = bytes;
+        return true;
+    }
+
+    void destroyCaptureBuffer(CaptureCopy& copy)
+    {
+        if (copy.buffer != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device_, copy.buffer, nullptr);
+        }
+        if (copy.memory != VK_NULL_HANDLE) {
+            vkFreeMemory(device_, copy.memory, nullptr);
+        }
+        copy = CaptureCopy{};
     }
 
     bool recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex,
@@ -2438,7 +2692,8 @@ private:
         toColor.subresourceRange.layerCount = 1;
         toColor.srcAccessMask = 0;
         toColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        // From the acquire semaphore's wait stage, so the layout transition happens after the image is free.
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0,
                              nullptr, 1, &toColor);
         if (sceneReady_) {
@@ -2639,7 +2894,24 @@ private:
             }
         }
 
-        if (ImDrawData* drawData = ImGui::GetDrawData(); drawData != nullptr) {
+        if (ImDrawData* drawData = ImGui::GetDrawData(); drawData != nullptr && drawData->CmdListsCount > 0) {
+            if (renderingInfo.pDepthAttachment != nullptr) {
+                // ImGui's pipelines have no depth format: a colour-only pass, like the remaster frame's.
+                vkCmdEndRendering(commandBuffer);
+                VkMemoryBarrier colour{};
+                colour.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                colour.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                colour.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 1, &colour, 0, nullptr, 0,
+                                     nullptr);
+                colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+                renderingInfo.pDepthAttachment = nullptr;
+                renderingInfo.pStencilAttachment = nullptr;
+                vkCmdBeginRendering(commandBuffer, &renderingInfo);
+                vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+                vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+            }
             ImGui_ImplVulkan_RenderDrawData(drawData, commandBuffer);
         }
 
@@ -2648,14 +2920,7 @@ private:
             shadowProbeInFlight_ = true;
         }
 
-        VkImageMemoryBarrier toPresent = toColor;
-        toPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        toPresent.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        toPresent.dstAccessMask = 0;
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1,
-                             &toPresent);
+        recordPresentTransition(commandBuffer, toColor);
 
         if (gpuTimes_ != VK_NULL_HANDLE) {
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u + 1u);
@@ -2743,6 +3008,9 @@ private:
     std::array<VkCommandBuffer, kMaxFramesInFlight> commandBuffers_{};
     std::array<VkSemaphore, kMaxFramesInFlight> imageAvailable_{};
     std::array<VkFence, kMaxFramesInFlight> inFlightFences_{};
+    std::array<CaptureCopy, kMaxFramesInFlight> captureCopies_{};
+    bool captureArmed_ = false;                     // --hidden / --screenshot, or after the first read
+    std::uint32_t lastSubmittedSlot_ = UINT32_MAX; // the frame slot of the last submitted frame
 
     std::uint32_t currentFrame_ = 0;
     std::uint64_t frameIndex_ = 0;
