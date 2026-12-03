@@ -187,7 +187,7 @@ public:
     // byte +0x140 that the save roll 005b92b0 tests for the death save type.
     std::int32_t spellUserType(std::int32_t powerId) const;
     std::int32_t maxForcePoints(std::int32_t classId, std::int32_t level,
-                                std::int32_t wisdom, std::int32_t charisma) const;
+                                std::int32_t wisdom, std::int32_t charisma, bool forceSensitive = false) const;
     std::int32_t forcePowerSaveDC(const CharacterSheet& sheet) const;
     std::int32_t featDamageBonus(const CharacterSheet& sheet) const;
     std::int32_t toughnessBonus(const CharacterSheet& sheet) const;
