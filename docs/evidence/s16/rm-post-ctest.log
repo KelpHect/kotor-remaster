@@ -1,0 +1,22 @@
+'vswhere.exe' is not recognized as an internal or external command,
+operable program or batch file.
+Test project E:/Projects/kotor-remaster/wt/rm-post/engine/build/msvc-release
+    Start   1: kotor_formats
+1/7 Test   #1: kotor_formats ....................   Passed    0.34 sec
+    Start  97: kotor_chargen_preview_vulkan
+2/7 Test  #97: kotor_chargen_preview_vulkan .....   Passed   17.99 sec
+    Start 101: kotor_texture_wrap_gl
+3/7 Test #101: kotor_texture_wrap_gl ............   Passed    4.20 sec
+    Start 102: kotor_texture_wrap_vulkan
+4/7 Test #102: kotor_texture_wrap_vulkan ........   Passed    4.00 sec
+    Start 104: kotor_new_game_flow_vulkan
+5/7 Test #104: kotor_new_game_flow_vulkan .......   Passed    8.94 sec
+    Start 115: kotor_backend_parity_vulkan
+6/7 Test #115: kotor_backend_parity_vulkan ......   Passed   29.45 sec
+    Start 117: kotor_remaster_frame_vulkan
+7/7 Test #117: kotor_remaster_frame_vulkan ......   Passed   83.79 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Total Test time (real) = 148.92 sec
+CTEST_EXIT 0
