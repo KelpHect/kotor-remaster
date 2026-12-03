@@ -1,0 +1,50 @@
+# clang-tidy for first-party engine code (src/, tests/). Run by the linux-clang-tidy / msvc-tidy presets
+# (KOTOR_CLANG_TIDY, cmake/Strict.cmake) or by run-clang-tidy over compile_commands.json.
+# Bug-finding families in full, minus checks whose findings are deliberate in a retail-identical engine (fixed
+# seeds, retail branch shapes) or pure style; readability/modernize/cppcoreguidelines only where they find bugs.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-branch-clone,
+  -bugprone-narrowing-conversions,
+  -bugprone-switch-missing-default-case,
+  -bugprone-unchecked-optional-access,
+  cert-*,
+  -cert-err58-cpp,
+  -cert-msc30-c,
+  -cert-msc32-c,
+  -cert-msc50-cpp,
+  -cert-msc51-cpp,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -cert-err33-c,
+  -cert-dcl16-c,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  concurrency-*,
+  -concurrency-mt-unsafe,
+  performance-*,
+  -performance-avoid-endl,
+  -performance-enum-size,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  cppcoreguidelines-interfaces-global-init,
+  cppcoreguidelines-missing-std-forward,
+  readability-misleading-indentation,
+  readability-duplicate-include,
+  readability-delete-null-pointer,
+  readability-misplaced-array-index,
+  readability-suspicious-call-argument,
+  readability-static-definition-in-anonymous-namespace,
+  readability-non-const-parameter,
+  readability-redundant-declaration,
+  modernize-use-nullptr,
+  modernize-use-override
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*[/\]engine[/\](src|tests)[/\].*'
+FormatStyle: none
+CheckOptions:
+  bugprone-suspicious-string-compare.WarnOnImplicitComparison: false
+  performance-unnecessary-value-param.AllowedTypes: 'std::shared_ptr;std::function'

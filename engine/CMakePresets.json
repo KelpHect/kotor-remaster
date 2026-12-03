@@ -101,6 +101,86 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo"
       }
+    },
+    {
+      "name": "msvc-strict",
+      "displayName": "MSVC strict warnings (/W4 /sdl /Zc:preprocessor, /WX, no PCH)",
+      "inherits": "msvc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KOTOR_STRICT": "ON",
+        "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON"
+      }
+    },
+    {
+      "name": "msvc-analyze",
+      "displayName": "MSVC /analyze + curated C++ Core Check (warnings only)",
+      "inherits": "msvc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KOTOR_MSVC_ANALYZE": "ON",
+        "KOTOR_ENGINE_WARNINGS_AS_ERRORS": "OFF",
+        "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON"
+      }
+    },
+    {
+      "name": "msvc-asan",
+      "displayName": "MSVC AddressSanitizer",
+      "inherits": "msvc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KOTOR_SANITIZE": "address"
+      }
+    },
+    {
+      "name": "linux-gcc-strict",
+      "displayName": "Linux GCC 14 strict warnings (-Werror, no PCH)",
+      "inherits": "linux-gcc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KOTOR_STRICT": "ON",
+        "KOTOR_ENGINE_WARNINGS_AS_ERRORS": "ON",
+        "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON"
+      }
+    },
+    {
+      "name": "linux-clang-strict",
+      "displayName": "Linux Clang 18 strict warnings (-Werror, no PCH)",
+      "inherits": "linux-clang-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KOTOR_STRICT": "ON",
+        "KOTOR_ENGINE_WARNINGS_AS_ERRORS": "ON",
+        "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON"
+      }
+    },
+    {
+      "name": "linux-gcc-asan",
+      "displayName": "Linux GCC 14 ASan + UBSan",
+      "inherits": "linux-gcc-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KOTOR_SANITIZE": "address;undefined"
+      }
+    },
+    {
+      "name": "linux-clang-asan",
+      "displayName": "Linux Clang 18 ASan + UBSan (needs libclang-rt-18-dev)",
+      "inherits": "linux-clang-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KOTOR_SANITIZE": "address;undefined"
+      }
+    },
+    {
+      "name": "linux-clang-tidy",
+      "displayName": "Linux Clang 18 + clang-tidy (needs clang-tidy-18)",
+      "inherits": "linux-clang-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KOTOR_CLANG_TIDY": "ON",
+        "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -128,6 +208,38 @@
     {
       "name": "linux-clang-release",
       "configurePreset": "linux-clang-release"
+    },
+    {
+      "name": "msvc-strict",
+      "configurePreset": "msvc-strict"
+    },
+    {
+      "name": "msvc-analyze",
+      "configurePreset": "msvc-analyze"
+    },
+    {
+      "name": "msvc-asan",
+      "configurePreset": "msvc-asan"
+    },
+    {
+      "name": "linux-gcc-strict",
+      "configurePreset": "linux-gcc-strict"
+    },
+    {
+      "name": "linux-clang-strict",
+      "configurePreset": "linux-clang-strict"
+    },
+    {
+      "name": "linux-gcc-asan",
+      "configurePreset": "linux-gcc-asan"
+    },
+    {
+      "name": "linux-clang-asan",
+      "configurePreset": "linux-clang-asan"
+    },
+    {
+      "name": "linux-clang-tidy",
+      "configurePreset": "linux-clang-tidy"
     }
   ],
   "testPresets": [
@@ -141,6 +253,27 @@
     {
       "name": "linux-gcc-release",
       "configurePreset": "linux-gcc-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "msvc-asan",
+      "configurePreset": "msvc-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-gcc-asan",
+      "configurePreset": "linux-gcc-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-clang-asan",
+      "configurePreset": "linux-clang-asan",
       "output": {
         "outputOnFailure": true
       }
