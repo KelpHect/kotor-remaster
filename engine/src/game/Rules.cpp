@@ -1267,12 +1267,28 @@ const kotor::TwoDa* Rules::propertyCostTable(const kotor::ItemTemplate::Property
 std::int32_t Rules::propertyCostValue(const kotor::ItemTemplate::Property& property) const
 {
     const kotor::TwoDa* table = propertyCostTable(property);
-    if (table == nullptr) {
+    if (table == nullptr || property.costValue < 0
+        || static_cast<std::size_t>(property.costValue) >= table->rowCount()) {
         return 0;
     }
-    const std::string row = std::to_string(property.costValue);
-    const std::int32_t value = cellInt(*table, row, "value", INT32_MIN);
-    return value != INT32_MIN ? value : cellInt(*table, row, "label", 0);
+    // CostValue is the row's position (retail reads the table by index); iprp_resistcost labels its rows 0,0,1,2..,
+    // so a label lookup would be one row off. iprp_resistcost and iprp_soakcost name the number `amount`.
+    const std::size_t row = static_cast<std::size_t>(property.costValue);
+    for (const char* column : {"value", "amount", "label"}) {
+        const int index = table->columnIndex(column);
+        if (index < 0) {
+            continue;
+        }
+        const std::string text = table->cell(row, static_cast<std::size_t>(index));
+        if (text.empty() || text == "****") {
+            continue;
+        }
+        try {
+            return static_cast<std::int32_t>(std::stol(text));
+        } catch (const std::exception&) {
+        }
+    }
+    return 0;
 }
 
 // What an equipped weapon's item properties add to its own to-hit and damage (the effects

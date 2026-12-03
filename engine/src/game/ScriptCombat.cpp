@@ -3766,6 +3766,17 @@ int CombatOps::gate()
         const auto mask = specsOf("g_i_mask13", true);
         const auto armorPc = specsOf("g_a_class4003", true);
         const auto armorNpc = specsOf("g_a_class4003", false);
+        for (const auto* list : {&belt, &hide, &mask, &armorPc, &armorNpc}) {
+            std::string text;
+            for (const Rules::ItemEffectSpec& spec : *list) {
+                text += " [" + std::to_string(spec.type);
+                for (const std::int32_t arg : spec.args) {
+                    text += "," + std::to_string(arg);
+                }
+                text += "]";
+            }
+            logInfo("combat family: item specs" + text);
+        }
         check(has(belt, 50, {1, 2}) && has(hide, 3, {1, 0}) && has(hide, 52, {32}) && has(mask, 64, {})
                   && has(armorPc, 1, {0x100, 15, 0}) && has(armorPc, 46, {1, 2}) && has(armorNpc, 1, {0x100, 15, 0})
                   && !has(armorNpc, 46, {1, 2}),
