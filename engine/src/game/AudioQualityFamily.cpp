@@ -8,6 +8,8 @@
 // does not replace listening.
 //
 // Set KE_AUDIO_DIR to a folder to also write the decodes and the session captures as WAV files.
+#include "core/Env.h"
+#include "kotor/CaseFs.h"
 #include "audio/Audio.h"
 #include "audio/AudioReference.h"
 #include "core/Log.h"
@@ -94,7 +96,7 @@ std::set<std::string> referencedNames(GameSession& game, std::map<std::string, s
     // Templates live in the modules' archives: bind each on a private Install.
     kotor::Install scratch(game.installPath(), false);
     std::set<std::string> stems;
-    for (const auto& entry : fs::directory_iterator(fs::path(game.installPath()) / "modules")) {
+    for (const auto& entry : fs::directory_iterator(ke::kotor::caseResolve(fs::path(game.installPath()) / "modules"))) {
         if (entry.path().extension() == ".rim") {
             std::string stem = entry.path().stem().string();
             if (stem.size() > 2 && stem.compare(stem.size() - 2, 2, "_s") == 0) {
@@ -209,12 +211,7 @@ int runAudioQualityFamilyTest(GameSession& game)
     };
     const auto environment = [](const char* name) {
         std::string text;
-        char* value = nullptr;
-        std::size_t length = 0;
-        if (_dupenv_s(&value, &length, name) == 0 && value != nullptr) {
-            text = value;
-            std::free(value);
-        }
+        text = ke::envValue(name).value_or(std::string());
         return text;
     };
     const std::string dumpDir = environment("KE_AUDIO_DIR");

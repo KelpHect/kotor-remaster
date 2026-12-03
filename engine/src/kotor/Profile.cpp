@@ -1,6 +1,7 @@
 #include "kotor/Profile.h"
 
 #include "kotor/Formats.h"
+#include "kotor/CaseFs.h"
 
 namespace ke::kotor {
 
@@ -29,8 +30,8 @@ const char* gameKindName(GameKind kind)
 GameProfile GameProfile::detect(const std::filesystem::path& gameDir)
 {
     GameProfile profile;
-    const std::filesystem::path kotor2 = gameDir / "swkotor2.exe";
-    const std::filesystem::path kotor1 = gameDir / "swkotor.exe";
+    const std::filesystem::path kotor2 = caseResolve(gameDir / "swkotor2.exe");
+    const std::filesystem::path kotor1 = caseResolve(gameDir / "swkotor.exe");
     if (isFile(kotor2)) {
         profile.kind = GameKind::KotOR2;
         profile.name = "Knights of the Old Republic II";
