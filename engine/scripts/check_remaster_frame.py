@@ -9,9 +9,10 @@ Checks, each on the same shots and fixed clock:
   gl         --opengl --remaster: byte-identical to --opengl (the remaster is Vulkan-only).
   resize     --remaster, window resized mid-run: the shot has the new size and a full frame.
   motion     --remaster-debug-view mv: moving shots have motion, the static first frame after a cut has none.
-  fsr        --remaster-upscaler fsr, quality preset: FSR reports its version, a full frame close to Classic.
-  fsr3       --remaster-upscaler fsr3: the runtime's FSR 3.1 provider.
+  fsr        the default upscaler (FSR 4 ML, quality preset): version 4.x, a full frame close to Classic.
   sharpen    FSR sharpness 0.8 differs from 0.
+  fsr-fallback  KOTOR_FSR_FORCE_FALLBACK=1: FSR 3.1 runs, named with its reason in the log and a notice.
+  fsr-ui     the remaster options panel (--remaster-options) and the fallback notice are on screen.
   fsr-missing  KOTOR_FSR_LOADER at a missing file: logged fallback, byte-identical to the bilinear upscale.
   fsr-resize the window resized mid-run with FSR on.
 The FSR checks need amd_fidelityfx_loader_vk.dll beside the exe; without it they SKIP (FAIL with --require-fsr).
@@ -35,6 +36,8 @@ SHOTS = [
 MAX_MEAN = 1.0
 MAX_BLOCK = 8.0
 MIN_COLOURS = 64
+# The remaster frame with the upscaler off (FSR 4 ML is the default; the FSR checks run it).
+OFF = ["--remaster", "--remaster-upscaler", "off"]
 BLOCK = 32
 
 
@@ -102,6 +105,23 @@ class Runner:
             print(f"FAIL {tag}: exit {code}")
             return None
         return bmp
+
+
+def region_diff(a_path: Path, b_path: Path, box: tuple[float, float, float, float]) -> float:
+    """Mean absolute RGB difference inside a box given as fractions of the frame (x0, y0, x1, y1, y down)."""
+    width, height, step, a = read_bmp(a_path)
+    _, _, _, b = read_bmp(b_path)
+    stride = (width * step + 3) & ~3
+    x0, x1 = int(box[0] * width), int(box[2] * width)
+    total = 0
+    count = 0
+    for top_row in range(int(box[1] * height), int(box[3] * height)):
+        y = height - 1 - top_row  # BMP rows are bottom-up
+        for x in range(x0, x1):
+            i = y * stride + x * step
+            total += abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2])
+            count += 3
+    return total / max(count, 1)
 
 
 def compare(a_path: Path, b_path: Path) -> tuple[float, float, int, bool]:
@@ -197,7 +217,7 @@ def main() -> int:
                     mean, block, colours, same = compare(base, classic)
                     report(same, f"off/{name}: identical={same} mean {mean:.3f} worst block {block:.2f}")
             if wants("native"):
-                shot = run.capture(f"{name}_native", args.exe, "vulkan", shot_args, frames, ["--remaster"])
+                shot = run.capture(f"{name}_native", args.exe, "vulkan", shot_args, frames, OFF)
                 if shot is None:
                     failed += 1
                 else:
@@ -206,7 +226,7 @@ def main() -> int:
                     report(ok, f"native/{name}: mean {mean:.3f} worst block {block:.2f} colours {colours}")
             if wants("scaled"):
                 shot = run.capture(f"{name}_scaled", args.exe, "vulkan", shot_args, frames,
-                                   ["--remaster", "--remaster-scale", "0.5"])
+                                   OFF + ["--remaster-scale", "0.5"])
                 if shot is None:
                     failed += 1
                 else:
@@ -214,7 +234,7 @@ def main() -> int:
                     ok = mean <= 12.0 and colours >= MIN_COLOURS and not same
                     report(ok, f"scaled/{name}: mean {mean:.3f} worst block {block:.2f} colours {colours}")
             if wants("fallback"):
-                shot = run.capture(f"{name}_fallback", args.exe, "vulkan", shot_args, frames, ["--remaster"],
+                shot = run.capture(f"{name}_fallback", args.exe, "vulkan", shot_args, frames, OFF,
                                    env={"KOTOR_REMASTER_FORCE_FALLBACK": "1"})
                 if shot is None:
                     failed += 1
@@ -223,7 +243,7 @@ def main() -> int:
                     report(same, f"fallback/{name}: identical={same} mean {mean:.3f}")
             if wants("motion"):
                 shot = run.capture(f"{name}_mv", args.exe, "vulkan", shot_args, frames,
-                                   ["--remaster", "--remaster-debug-view", "mv"])
+                                   OFF + ["--remaster-debug-view", "mv"])
                 if shot is None:
                     failed += 1
                 else:
@@ -233,13 +253,22 @@ def main() -> int:
                     ok = fraction > 0.001 if name != "grass_sky" else fraction < 0.05
                     report(ok, f"motion/{name}: moving share {fraction:.4f}")
         fsr_present = (Path(args.exe).parent / "amd_fidelityfx_loader_vk.dll").exists()
-        fsr_wanted = any(wants(n) for n in ("fsr", "fsr3", "sharpen", "fsr-missing", "fsr-resize"))
+        fsr_wanted = any(wants(n) for n in ("fsr", "sharpen", "fsr-missing", "fsr-resize", "fsr-fallback", "fsr-ui"))
         if fsr_wanted and not fsr_present:
             print("SKIP fsr: amd_fidelityfx_loader_vk.dll is not beside the exe", flush=True)
             if args.require_fsr:
                 failed += 1
         elif fsr_wanted:
             fsr_args = ["--remaster", "--remaster-upscaler", "fsr", "--remaster-quality", "quality"]
+
+            def log_text(tag: str) -> str:
+                return (folder / f"{tag}.log").read_text(encoding="utf-8", errors="replace")
+
+            def upscaler_line(tag: str) -> str:
+                for line in log_text(tag).splitlines():
+                    if "Remaster upscaler: " in line:
+                        return line.split("Remaster upscaler: ", 1)[1].strip()
+                return ""
 
             def fsr_version(tag: str) -> str:
                 for line in (folder / f"{tag}.log").read_text(encoding="utf-8", errors="replace").splitlines():
@@ -257,15 +286,11 @@ def main() -> int:
                     continue
                 mean, block, colours, same = compare(classic, shot)
                 version = fsr_version(f"{name}_fsr")
-                ok = bool(version) and mean <= 12.0 and colours >= MIN_COLOURS and not same
-                report(ok, f"fsr/{name}: version {version or 'none'} mean {mean:.3f} worst block {block:.2f} "
+                label = upscaler_line(f"{name}_fsr")
+                ok = version.startswith("4.") and label == "FSR 4 (ML)" and mean <= 12.0 and colours >= MIN_COLOURS and not same
+                report(ok, f"fsr/{name}: version {version or 'none'} '{label}' mean {mean:.3f} worst block {block:.2f} "
                            f"colours {colours}")
             name, shot_args, frames = SHOTS[0]
-            if wants("fsr3"):
-                shot = run.capture(f"{name}_fsr3", args.exe, "vulkan", shot_args, frames,
-                                   ["--remaster", "--remaster-upscaler", "fsr3", "--remaster-quality", "quality"])
-                version = fsr_version(f"{name}_fsr3") if shot is not None else ""
-                report(version.startswith("3."), f"fsr3/{name}: version {version or 'none'}")
             if wants("sharpen"):
                 soft = folder / f"{name}_fsr.bmp"
                 if not soft.exists():
@@ -279,16 +304,50 @@ def main() -> int:
                     report(not same and mean <= 6.0, f"sharpen/{name}: mean {mean:.3f} vs sharpness 0")
             if wants("fsr-missing"):
                 bilinear = run.capture(f"{name}_bilinear_quality", args.exe, "vulkan", shot_args, frames,
-                                       ["--remaster", "--remaster-scale", "0.6666667"])
+                                       OFF + ["--remaster-scale", "0.6666667"])
                 missing = run.capture(f"{name}_fsr_missing", args.exe, "vulkan", shot_args, frames, fsr_args,
                                       env={"KOTOR_FSR_LOADER": str(folder / "no_such_loader.dll")})
                 if bilinear is None or missing is None:
                     failed += 1
                 else:
-                    log = (folder / f"{name}_fsr_missing.log").read_text(encoding="utf-8", errors="replace")
-                    same = compare(bilinear, missing)[3]
-                    report(same and "FSR unavailable" in log,
-                           f"fsr-missing/{name}: logged={'FSR unavailable' in log} identical to bilinear={same}")
+                    log = log_text(f"{name}_fsr_missing")
+                    # The fallback notice sits at the bottom centre; above it the frame is the plain resample.
+                    same = region_diff(bilinear, missing, (0.0, 0.0, 1.0, 0.78)) == 0.0
+                    label = upscaler_line(f"{name}_fsr_missing")
+                    noticed = "Remaster notice shown: Upscaler: off (FSR unavailable: FSR runtime DLL missing" in log
+                    report(same and label.startswith("off (FSR unavailable: FSR runtime DLL missing") and noticed,
+                           f"fsr-missing/{name}: '{label}' notice={noticed} identical to the plain resample={same}")
+            if wants("fsr-fallback") or wants("fsr-ui"):
+                forced = {"KOTOR_FSR_FORCE_FALLBACK": "1"}
+                fallback = run.capture(f"{name}_fsr_fallback", args.exe, "vulkan", shot_args, frames, fsr_args, env=forced)
+                if fallback is None:
+                    failed += 1
+                else:
+                    label = upscaler_line(f"{name}_fsr_fallback")
+                    log = log_text(f"{name}_fsr_fallback")
+                    noticed = f"Remaster notice shown: Upscaler: {label}" in log
+                    ok = (label.startswith("FSR 3.") and label.endswith("(fallback: forced by KOTOR_FSR_FORCE_FALLBACK)")
+                          and noticed and colour_count(fallback) >= MIN_COLOURS)
+                    report(ok, f"fsr-fallback/{name}: '{label}' notice={noticed}")
+                    if wants("fsr-ui"):
+                        ml = folder / f"{name}_fsr.bmp"
+                        if not ml.exists():
+                            ml = run.capture(f"{name}_fsr", args.exe, "vulkan", shot_args, frames, fsr_args)
+                        panel = run.capture(f"{name}_fsr_fallback_options", args.exe, "vulkan", shot_args, frames,
+                                            fsr_args + ["--remaster-options"], env=forced)
+                        if ml is None or panel is None:
+                            failed += 1
+                        else:
+                            # The notice: bottom centre, in the fallback shot and not in the ML one. The panel: top
+                            # right, in the --remaster-options shot and not without it.
+                            # The two upscalers differ a little everywhere; the notice box must stand out against a
+                            # control box of the same size higher up.
+                            notice = region_diff(ml, fallback, (0.3, 0.8, 0.7, 0.95))
+                            control = region_diff(ml, fallback, (0.3, 0.4, 0.7, 0.55))
+                            panel_diff = region_diff(fallback, panel, (0.6, 0.02, 0.98, 0.3))
+                            report(notice > 3.0 * control + 2.0 and panel_diff > 4.0,
+                                   f"fsr-ui/{name}: notice box diff {notice:.1f} (control {control:.1f}), "
+                                   f"options panel box diff {panel_diff:.1f}")
             if wants("fsr-resize"):
                 name, shot_args, frames = SHOTS[2]
                 shot = run.capture(f"{name}_fsr_resize", args.exe, "vulkan",
@@ -303,7 +362,7 @@ def main() -> int:
         if wants("gl"):
             name, shot_args, frames = SHOTS[0]
             plain = run.capture(f"{name}_gl", args.exe, "opengl", shot_args, frames, [])
-            remastered = run.capture(f"{name}_gl_remaster", args.exe, "opengl", shot_args, frames, ["--remaster"])
+            remastered = run.capture(f"{name}_gl_remaster", args.exe, "opengl", shot_args, frames, OFF)
             if plain is None or remastered is None:
                 failed += 1
             else:
@@ -312,7 +371,7 @@ def main() -> int:
         if wants("resize"):
             name, shot_args, frames = SHOTS[2]
             shot = run.capture(f"{name}_resize", args.exe, "vulkan", shot_args + ["--capture-action", "resize:960x600@40"],
-                               frames, ["--remaster", "--remaster-scale", "0.75"])
+                               frames, OFF + ["--remaster-scale", "0.75"])
             if shot is None:
                 failed += 1
             else:

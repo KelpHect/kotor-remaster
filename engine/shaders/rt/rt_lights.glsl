@@ -89,7 +89,7 @@ vec3 emissiveRadiance(RtEmissive e, vec2 bary, float cosine)
     vec2 uv = e.uv01.xy * (1.0 - bary.x - bary.y) + e.uv01.zw * bary.x + e.uv2.xy * bary.y;
     uint tex = floatBitsToUint(e.p1.w);
     // A coarse mip: the light a glowing surface gives is its average over a few texels.
-    vec4 texel = textureLod(textures[nonuniformEXT(rtTex(tex))], uv, 2.0);
+    vec4 texel = tex < rtTextureCount() ? textureLod(textures[nonuniformEXT(tex)], uv, 2.0) : vec4(1.0);
     vec3 colour = texel.rgb * e.radiance.rgb;
     if ((flags & kEmissiveAdditive) != 0u) {
         colour *= texel.a;
@@ -102,8 +102,9 @@ vec3 emissiveRadiance(RtEmissive e, vec2 bary, float cosine)
 // has them (the real shape), else on the disc of its sphere facing the receiver.
 vec3 lightSamplePoint(RtLight l, vec3 receiver, vec2 u)
 {
-    // Fixture triangles only where all of them lie inside emissive[] (else the sphere).
-    if (l.info.z > 0u && l.info.y < rtEmissiveCount() && l.info.z <= rtEmissiveCount() - l.info.y) {
+    // Its fixture's triangles, when they lie inside emissive[] (else the sphere).
+    uint emissiveCount = rtEmissiveCount();
+    if (l.info.z > 0u && l.info.y < emissiveCount && l.info.z <= emissiveCount - l.info.y) {
         uint pick = min(uint(u.x * float(l.info.z)), l.info.z - 1u);
         float rescaled = fract(u.x * float(l.info.z));
         vec2 bary;

@@ -1,0 +1,98 @@
+ok   grass_sky: options off == classic
+ok   grass_sky: msaa changes the frame (mean 0.286, 3.6% px)
+ok   grass_sky: msaa reports 'Remaster MSAA: requested 4x, using 4x'
+ok   grass_sky: msaa is deterministic
+ok   grass_sky: msaa fallback == classic
+ok   grass_sky: msaa fallback reports 1x
+ok   grass_sky: anisotropy changes the frame (mean 1.920, 52.1% px)
+ok   grass_sky: anisotropy reports 'Remaster anisotropy: requested 16x, using 16x'
+ok   grass_sky: anisotropy is deterministic
+ok   grass_sky: anisotropy fallback == classic
+ok   grass_sky: anisotropy fallback reports 1x
+ok   grass_sky: hires replaced 180 of 180 textures
+ok   grass_sky: 2x copies of the shipped texels stay close to classic (mean 0.749, 36.0% px)
+ok   grass_sky: tinted replacements reach the frame (mean 56.141)
+ok   grass_sky: a cache folder inside the install is refused
+ok   grass_sky: GL keeps Classic
+ok   grass_sky: resize to 960x540 with every option on (960x540)
+ok   grass_sky: validation messages classic 1, every option 1
+ok   grass_sky: --remaster-ao without the remaster frame keeps Classic bytes
+ok   grass_sky: --remaster-bloom without the remaster frame keeps Classic bytes
+ok   grass_sky: --remaster-tonemap without the remaster frame keeps Classic bytes
+ok   grass_sky: ao changes the remaster frame (mean 0.607, 54.6% px)
+ok   grass_sky: ao reports 'Remaster AO: requested on, using on'
+ok   grass_sky: ao is deterministic
+ok   grass_sky: AO only darkens (mean level 81.86 -> 81.25)
+ok   grass_sky: ao fallback == remaster frame without it
+ok   grass_sky: ao fallback reports off
+ok   grass_sky: bloom changes the remaster frame (mean 0.426, 54.2% px)
+ok   grass_sky: bloom reports 'Remaster bloom: requested on, using on'
+ok   grass_sky: bloom is deterministic
+ok   grass_sky: bloom keeps the mean level (energy-conserving: 81.86 -> 82.04)
+ok   grass_sky: bloom fallback == remaster frame without it
+ok   grass_sky: bloom fallback reports off
+ok   grass_sky: tonemap changes the remaster frame (mean 0.033, 9.5% px)
+ok   grass_sky: tonemap reports 'Remaster tonemap: requested on, using on'
+ok   grass_sky: tonemap is deterministic
+ok   grass_sky: tonemap leaves colours below the knee alone (mean difference 0.033)
+ok   grass_sky: tonemap fallback == remaster frame without it
+ok   grass_sky: tonemap fallback reports off
+ok   grass_sky: remaster post resize to 960x540 (960x540)
+ok   grass_sky: post under FSR runs at render resolution (Remaster frame: render 853x480 output 1280x720), frame 1280x720
+ok   grass_sky: AO/bloom/tonemap change the FSR frame (mean 0.845, 69.1% px)
+ok   grass_sky: under FSR 'Remaster AO: requested on, using on'
+ok   grass_sky: under FSR 'Remaster bloom: requested on, using on'
+ok   grass_sky: under FSR 'Remaster tonemap: requested on, using on'
+info grass_sky: FSR + post repeat run byte-identical
+ok   grass_sky: engine validation messages FSR 0, FSR + AO/bloom/tonemap 0
+ok   grass_sky: validation messages remaster 1, remaster + AO/bloom/tonemap 1
+ok   env_map: options off == classic
+ok   env_map: msaa changes the frame (mean 0.220, 3.6% px)
+ok   env_map: msaa reports 'Remaster MSAA: requested 4x, using 4x'
+ok   env_map: msaa is deterministic
+ok   env_map: msaa fallback == classic
+ok   env_map: msaa fallback reports 1x
+ok   env_map: anisotropy changes the frame (mean 0.554, 26.3% px)
+ok   env_map: anisotropy reports 'Remaster anisotropy: requested 16x, using 16x'
+ok   env_map: anisotropy is deterministic
+ok   env_map: anisotropy fallback == classic
+ok   env_map: anisotropy fallback reports 1x
+ok   env_map: hires replaced 120 of 121 textures
+ok   env_map: 2x copies of the shipped texels stay close to classic (mean 1.311, 73.9% px)
+ok   env_map: tinted replacements reach the frame (mean 116.235)
+ok   env_map: a cache folder inside the install is refused
+ok   env_map: GL keeps Classic
+ok   env_map: resize to 960x540 with every option on (960x540)
+ok   env_map: validation messages classic 1, every option 1
+ok   env_map: --remaster-ao without the remaster frame keeps Classic bytes
+ok   env_map: --remaster-bloom without the remaster frame keeps Classic bytes
+ok   env_map: --remaster-tonemap without the remaster frame keeps Classic bytes
+ok   env_map: ao changes the remaster frame (mean 1.796, 58.2% px)
+ok   env_map: ao reports 'Remaster AO: requested on, using on'
+ok   env_map: ao is deterministic
+ok   env_map: AO only darkens (mean level 44.76 -> 42.97)
+ok   env_map: ao fallback == remaster frame without it
+ok   env_map: ao fallback reports off
+ok   env_map: bloom changes the remaster frame (mean 0.667, 56.4% px)
+ok   env_map: bloom reports 'Remaster bloom: requested on, using on'
+ok   env_map: bloom is deterministic
+ok   env_map: bloom keeps the mean level (energy-conserving: 44.76 -> 45.30)
+ok   env_map: bloom fallback == remaster frame without it
+ok   env_map: bloom fallback reports off
+ok   env_map: tonemap changes the remaster frame (mean 0.325, 7.9% px)
+ok   env_map: tonemap reports 'Remaster tonemap: requested on, using on'
+ok   env_map: tonemap is deterministic
+ok   env_map: tonemap leaves colours below the knee alone (mean difference 0.325)
+ok   env_map: tonemap fallback == remaster frame without it
+ok   env_map: tonemap fallback reports off
+ok   env_map: remaster post resize to 960x540 (960x540)
+ok   env_map: post under FSR runs at render resolution (Remaster frame: render 853x480 output 1280x720), frame 1280x720
+ok   env_map: AO/bloom/tonemap change the FSR frame (mean 2.677, 74.3% px)
+ok   env_map: under FSR 'Remaster AO: requested on, using on'
+ok   env_map: under FSR 'Remaster bloom: requested on, using on'
+ok   env_map: under FSR 'Remaster tonemap: requested on, using on'
+info env_map: FSR + post repeat run byte-identical
+ok   env_map: engine validation messages FSR 0, FSR + AO/bloom/tonemap 0
+ok   env_map: validation messages remaster 1, remaster + AO/bloom/tonemap 1
+remaster post gate passed
+GATE_EXIT 0

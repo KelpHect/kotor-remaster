@@ -54,7 +54,12 @@ const uint kMaxPhotons = 1u << 20;
 // Candidate (non-opaque) triangles one ray query looks at, at most: past it the ray keeps what it has.
 const uint kPtMaxCandidates = 64u;
 
-PtMaterial ptMaterial(uint record) { return materials[min(record, uint(materials.length()) - 1u)]; }
+// materials[] is written for this frame's records only (rt_frame.glsl rtRecordCount): an index past them,
+// or past the buffer, reads material 0.
+PtMaterial ptMaterial(uint record)
+{
+    return materials[record < min(rtRecordCount(), uint(materials.length())) ? record : 0u];
+}
 
 layout(push_constant) uniform PtPush {
     uint pass;
@@ -141,10 +146,10 @@ const uint kRayPath = 1u;    // transmissive surfaces are hits (the path decides
 
 bool ptCandidate(uint record, uint primitive, vec2 bary, uint mode)
 {
-    if ((rtRecord(record).flags & kGeomTransmissive) != 0u) {
+    if (rtRecordValid(record) && (rtRecord(record).flags & kGeomTransmissive) != 0u) {
         return mode == kRayPath;
     }
-    return candidateSolid(record, primitive, bary);
+    return candidateSolid(record, primitive, bary); // a record past this frame's: solid, read nothing
 }
 
 // rt_common's Surface for a committed hit.
@@ -160,7 +165,7 @@ Surface ptSurfaceAt(vec3 origin, vec3 dir, float t, uint record, uint primitive,
     s.uv = vec2(0.0);
     s.uv1 = vec2(0.0);
     s.selfIllum = vec3(0.0);
-    if (!rtGeomValid(r)) {
+    if (!rtRecordValid(record) || !rtGeomValid(r)) {
         return s;
     }
     uvec3 tri = triangleIndices(r, primitive);
@@ -208,7 +213,11 @@ Surface ptTrace(vec3 origin, vec3 dir, float tmax, uint mode)
             }
         }
     }
-    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+    bool none = rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+    uint hitRecord = none ? 0u : uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true))
+        + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, true));
+    // A hit on a record past this frame's list is a miss: nothing of it is read (rt_common traceClosest).
+    if (none || !rtRecordValid(hitRecord)) {
         Surface miss;
         miss.hit = false;
         miss.t = tmax;
@@ -220,9 +229,7 @@ Surface ptTrace(vec3 origin, vec3 dir, float tmax, uint mode)
         miss.record = 0u;
         return miss;
     }
-    uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true))
-        + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, true));
-    return ptSurfaceAt(origin, dir, rayQueryGetIntersectionTEXT(rq, true), record,
+    return ptSurfaceAt(origin, dir, rayQueryGetIntersectionTEXT(rq, true), hitRecord,
                        uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true)),
                        rayQueryGetIntersectionBarycentricsEXT(rq, true), rayQueryGetIntersectionObjectToWorldEXT(rq, true));
 }
@@ -236,7 +243,7 @@ float transmissiveAlpha(uint record, uint primitive, vec2 bary)
         return clamp(m.alpha, 0.0, 1.0);
     }
     GeomRecord r = rtRecord(record);
-    if (!rtGeomValid(r)) {
+    if (!rtRecordValid(record) || !rtGeomValid(r)) {
         return 1.0;
     }
     uvec3 tri = triangleIndices(r, primitive);
@@ -262,7 +269,7 @@ float ptVisibility(vec3 origin, vec3 dir, float tmax)
                 + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, false));
             uint primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
             vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
-            if ((rtRecord(record).flags & kGeomTransmissive) != 0u) {
+            if (rtRecordValid(record) && (rtRecord(record).flags & kGeomTransmissive) != 0u) {
                 if (blockTransmissive) {
                     rayQueryConfirmIntersectionEXT(rq);
                 } else {

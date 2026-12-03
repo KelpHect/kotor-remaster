@@ -24,8 +24,12 @@ layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
     vec4 lightPos[kMaxRtLights];    // xyz, w = quadratic attenuation
     vec4 lightColour[kMaxRtLights]; // rgb, w = 1 when the light casts shadows (MDL shadow flag)
     uvec4 counts;      // x lights[] count, y emissive[] count, z shadow rays per light, w textures[] written
-    vec4 tuning2;      // x emissive strength, y default light source radius, z 1 = no history this frame, w unused
+    vec4 tuning2;      // x emissive strength, y default light source radius, z 1 = no history this frame,
+                       // w records[] count this frame (exact as a float: instance custom indices are 24 bits)
 } rtFrame;
 
-// rtFrame.lightPos / lightColour entries in use: the count in ambient.w, never past the arrays.
+// Every index a shader takes from a buffer is checked against these before it is used: the device
+// runs without robustness, so an index past the end reads or writes another allocation.
+uint rtRecordCount() { return uint(max(rtFrame.tuning2.w, 0.0)); }
+uint rtTextureCount() { return rtFrame.counts.w; }
 int rtFrameLightCount() { return clamp(int(rtFrame.ambient.w), 0, kMaxRtLights); }
