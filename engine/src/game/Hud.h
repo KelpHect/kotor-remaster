@@ -27,7 +27,7 @@ public:
 
     // One entry of an action slot: what BTN_ACTIONn would do and how it is drawn.
     struct Option {
-        enum class Kind { Attack, Mode, Power, Item, Bash, Unlock };
+        enum class Kind { Attack, Mode, Power, Item, Bash, Unlock, DisableMine, RecoverMine };
         Kind kind = Kind::Attack;
         std::int32_t id = 0;        // feat id or spells.2da row
         std::uint32_t item = 0;     // script object of the item

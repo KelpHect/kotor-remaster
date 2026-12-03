@@ -518,6 +518,14 @@ void GameSession::updateMineChecks(float dt)
     }
 }
 
+bool GameSession::useMineAction(std::size_t entityIndex, bool recover)
+{
+    if (recover) {
+        return false;
+    }
+    return disarmTrap(entityIndex);
+}
+
 bool GameSession::disarmTrap(std::size_t index)
 {
     if (index >= scene_.entities.size()) {
