@@ -1656,6 +1656,9 @@ void drawDebugUi(const RuntimeState& state, std::uint64_t frames, double frameMs
     ImGui::Text("Frame: %llu", static_cast<unsigned long long>(frames));
     ImGui::Text("CPU frame time: %.2f ms (%.1f FPS)", frameMs,
                 frameMs > 0.0 ? 1000.0 / frameMs : 0.0);
+    if (state.backend && !state.backend->remasterStatus().empty()) {
+        ImGui::Text("%s", state.backend->remasterStatus().c_str());
+    }
     ImGui::Text("Elapsed: %.2f s", elapsedSeconds);
     ImGui::Text("Exit: %s", exitReason.c_str());
     ImGui::Separator();
@@ -2350,6 +2353,9 @@ void drawWorldStateOverlay(GameSession& game)
     ImGui::End();
 }
 
+// The active remaster upscaler for the performance overlays (set each frame from the backend).
+std::string gRemasterUpscalerLine;
+
 void drawSlicePanel(GameSession& game, float fps, const std::string& prompt)
 {
     ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_FirstUseEver);
@@ -2361,6 +2367,9 @@ void drawSlicePanel(GameSession& game, float fps, const std::string& prompt)
     ImGui::Text("Position: %.2f %.2f %.2f  %s", steeredAt.x, steeredAt.y, steeredAt.z,
                 game.grounded() ? "grounded" : "airborne");
     ImGui::Text("FPS: %.1f", fps);
+    if (!gRemasterUpscalerLine.empty()) {
+        ImGui::Text("Upscaler: %s", gRemasterUpscalerLine.c_str());
+    }
     // The party strip: one button per creature the player may take control of
     // (Tab cycles the same list). The highlighted one is steered.
     for (const int npc : game.selectableLeaders()) {
@@ -10185,6 +10194,96 @@ void runCaptureActions(GameSession& game, IRenderBackend& backend, const std::st
     }
 }
 
+// The remaster options panel (F10, --remaster-options): the single "FSR upscaling" choice (FSR 4 ML preferred)
+// with the active upscaler as live text beside it, the quality preset and sharpness. Changes apply at once.
+void drawRemasterOptionsPanel(RemasterSettings& settings, IRenderBackend& backend, bool& open)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 24.0f, 24.0f), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
+    if (!ImGui::Begin("Remaster options", &open, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::End();
+        return;
+    }
+    bool changed = false;
+    bool fsr = settings.upscaler == RemasterUpscaler::Fsr;
+    if (ImGui::Checkbox("FSR upscaling", &fsr)) {
+        settings.upscaler = fsr ? RemasterUpscaler::Fsr : RemasterUpscaler::Bilinear;
+        changed = true;
+    }
+    ImGui::SameLine();
+    const std::string active = backend.remasterUpscaler();
+    ImGui::TextUnformatted(active.empty() ? "(remaster frame off)" : active.c_str());
+    static const char* const kQualities[] = {"Native AA", "Quality", "Balanced", "Performance", "Ultra performance"};
+    int quality = std::min(static_cast<int>(settings.quality), 4);
+    if (settings.upscaler == RemasterUpscaler::Fsr && ImGui::Combo("Quality", &quality, kQualities, 5)) {
+        settings.quality = static_cast<RemasterQuality>(quality);
+        changed = true;
+    }
+    if (settings.upscaler == RemasterUpscaler::Fsr) {
+        changed |= ImGui::SliderFloat("Sharpness", &settings.sharpness, 0.0f, 1.0f, "%.2f");
+    }
+    if (changed) {
+        backend.setRemaster(settings);
+    }
+    ImGui::End();
+}
+
+// A one-time notice (an upscaler fallback engaged): bottom centre for eight seconds of frames.
+void drawRemasterNotice(const std::string& text, int framesLeft)
+{
+    if (text.empty() || framesLeft <= 0) {
+        return;
+    }
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 48.0f), ImGuiCond_Always,
+                            ImVec2(0.5f, 1.0f));
+    ImGui::SetNextWindowBgAlpha(0.8f);
+    ImGui::Begin("##remaster_notice", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs
+                     | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::End();
+}
+
+// The HDR calibration panel (--remaster-hdr-calibrate): the output pass shows the calibration pattern
+// (shaders/remaster_hdr.frag) while these sliders move its levels live; Save writes remaster.hdr_* to settings.ini.
+void drawHdrCalibrationPanel(RemasterSettings& settings, IRenderBackend& backend, const std::filesystem::path& file)
+{
+    // Top right, clear of the black-floor steps the eye (and check_remaster_hdr.py) reads on the left.
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 24.0f, 24.0f), ImGuiCond_FirstUseEver,
+                            ImVec2(1.0f, 0.0f));
+    ImGui::Begin("HDR calibration", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::TextUnformatted(backend.remasterStatus().c_str());
+    ImGui::Separator();
+    bool changed = false;
+    ImGui::TextUnformatted("Peak: raise until the square inside the bright box disappears, then step back.");
+    changed |= ImGui::SliderFloat("Peak nits (0 = reported)", &settings.hdrPeak, 0.0f, 4000.0f, "%.0f");
+    ImGui::TextUnformatted("Paper white: UI, HUD and movies; the two middle patches should match.");
+    changed |= ImGui::SliderFloat("Paper white nits", &settings.hdrPaperWhite, 80.0f, 500.0f, "%.0f");
+    ImGui::TextUnformatted("Black floor: the first steps of the top band should just separate.");
+    changed |= ImGui::SliderFloat("Black floor nits", &settings.hdrBlack, 0.0f, 1.0f, "%.3f");
+    changed |= ImGui::Checkbox("Wide gamut (unmapped Rec.709 in Rec.2020)", &settings.hdrWideGamut);
+    if (changed) {
+        if (settings.hdrPeak > 0.0f && settings.hdrPeak < 200.0f) {
+            settings.hdrPeak = 200.0f;
+        }
+        backend.setRemaster(settings);
+    }
+    if (ImGui::Button("Save")) {
+        if (file.empty() || !writeRemasterHdrSettings(file, settings)) {
+            logWarn("HDR calibration: settings not saved");
+        } else {
+            logInfo(concat("HDR calibration saved: ", file.string()));
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Close")) {
+        settings.hdrCalibrate = false;
+        backend.setRemaster(settings);
+    }
+    ImGui::End();
+}
+
 int runApplication(const Options& options)
 {
     if (!options.profileInfo.empty()) {
@@ -10987,8 +11086,8 @@ int runApplication(const Options& options)
     // Remaster options (render/RemasterSettings.h): settings.ini's remaster.* keys, then --remaster*. Read
     // before the backend starts because the Vulkan device is created for them. All off: Classic.
     Options backendOptions = options;
+    std::filesystem::path remasterFile;
     {
-        std::filesystem::path remasterFile;
         if (!options.settingsFile.empty()) {
             remasterFile = options.settingsFile;
         } else if (char* pref = SDL_GetPrefPath("kotor-remaster", "engine")) {
@@ -11006,6 +11105,11 @@ int runApplication(const Options& options)
         }
     }
     const RemasterSettings& remaster = backendOptions.remaster;
+    // What the HDR calibration and remaster options panels edit, live.
+    RemasterSettings remasterLive = backendOptions.remaster;
+    bool remasterOptionsOpen = remasterLive.optionsPanel;
+    std::string remasterNotice;
+    int remasterNoticeFrames = 0;
 
     std::vector<BackendKind> candidates;
     if (options.backend == BackendKind::Auto) {
@@ -11616,6 +11720,8 @@ int runApplication(const Options& options)
                 }
             } else if (event.type == SDL_EVENT_KEY_UP && event.key.key == SDLK_T && hud) {
                 hud->setInstantToolTips(false); // ToolTips released: 005f4be0(0), 00685710 puts the combat line back
+            } else if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F10 && remasterLive.enabled) {
+                remasterOptionsOpen = !remasterOptionsOpen; // the remaster options panel
             } else if (event.type == SDL_EVENT_KEY_DOWN
                        && (!state.imguiReady || !ImGui::GetIO().WantCaptureKeyboard)) {
                 if (event.key.key == SDLK_ESCAPE) {
@@ -12916,9 +13022,49 @@ int runApplication(const Options& options)
                                                 cy + static_cast<float>(art->height) * fit);
                 }
             }
+            if (remasterLive.enabled && remasterLive.hdrCalibrate && state.backend) {
+                drawHdrCalibrationPanel(remasterLive, *state.backend, remasterFile);
+            }
+            if (state.backend) {
+                gRemasterUpscalerLine = state.backend->remasterUpscaler();
+                if (std::string notice = state.backend->takeRemasterNotice(); !notice.empty()) {
+                    remasterNotice = notice;
+                    remasterNoticeFrames = 480;
+                    logInfo(concat("Remaster notice shown: ", notice));
+                }
+                if (remasterLive.enabled && remasterOptionsOpen) {
+                    drawRemasterOptionsPanel(remasterLive, *state.backend, remasterOptionsOpen);
+                }
+            }
+            drawRemasterNotice(remasterNotice, remasterNoticeFrames);
+            if (remasterNoticeFrames > 0) {
+                --remasterNoticeFrames;
+            }
             ImGui::Render();
             if (!options.captureCamera.empty() && ImGui::GetDrawData() != nullptr) {
-                ImGui::GetDrawData()->Clear();
+                // Captures drop the developer panels. The remaster's own windows (options, HDR calibration, the
+                // upscaler notice) stay: they are what a remaster capture shows.
+                ImDrawData* captured = ImGui::GetDrawData();
+                ImVector<ImDrawList*> kept;
+                for (ImDrawList* list : captured->CmdLists) {
+                    const char* owner = list->_OwnerName != nullptr ? list->_OwnerName : "";
+                    if (std::strcmp(owner, "Remaster options") == 0 || std::strcmp(owner, "HDR calibration") == 0
+                        || std::strcmp(owner, "##remaster_notice") == 0) {
+                        kept.push_back(list);
+                    }
+                }
+                if (kept.empty()) {
+                    captured->Clear();
+                } else {
+                    captured->CmdLists = kept;
+                    captured->CmdListsCount = kept.Size;
+                    captured->TotalVtxCount = 0;
+                    captured->TotalIdxCount = 0;
+                    for (const ImDrawList* list : kept) {
+                        captured->TotalVtxCount += list->VtxBuffer.Size;
+                        captured->TotalIdxCount += list->IdxBuffer.Size;
+                    }
+                }
             }
 
             const ImDrawData* drawData = ImGui::GetDrawData();

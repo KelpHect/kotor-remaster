@@ -4,6 +4,7 @@
 #include "render/VulkanScene.h"
 #include "render/VulkanFrame.h"
 #include "render/VulkanFsr.h"
+#include "render/DisplayHdr.h"
 #include "render/VulkanPost.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
@@ -22,6 +23,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <optional>
 #include <string>
@@ -247,6 +250,79 @@ const char* presentModeName(VkPresentModeKHR mode)
     }
 }
 
+// HDR swapchain pixels to an 8-bit sRGB preview (screenshots, captures): PQ or scRGB to nits, Rec.2020 back to
+// Rec.709 unless the wide-gamut option put 709 values in directly, then paper white = 1.0, sRGB encoded.
+float pqToNits(float code)
+{
+    const float m1 = 0.1593017578125f;
+    const float m2 = 78.84375f;
+    const float c1 = 0.8359375f;
+    const float c2 = 18.8515625f;
+    const float c3 = 18.6875f;
+    const float e = std::pow(std::clamp(code, 0.0f, 1.0f), 1.0f / m2);
+    return 10000.0f * std::pow(std::max(e - c1, 0.0f) / (c2 - c3 * e), 1.0f / m1);
+}
+
+float halfToFloat(std::uint16_t h)
+{
+    const std::uint32_t sign = (h >> 15) & 1u;
+    const std::uint32_t exponent = (h >> 10) & 31u;
+    const std::uint32_t mantissa = h & 1023u;
+    float value = 0.0f;
+    if (exponent == 0) {
+        value = std::ldexp(static_cast<float>(mantissa), -24);
+    } else if (exponent == 31) {
+        value = mantissa != 0 ? 0.0f : 65504.0f;
+    } else {
+        value = std::ldexp(static_cast<float>(mantissa + 1024u), static_cast<int>(exponent) - 25);
+    }
+    return sign != 0 ? -value : value;
+}
+
+std::uint8_t srgbByte(float linear)
+{
+    const float c = std::clamp(linear, 0.0f, 1.0f);
+    const float encoded = c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+    return static_cast<std::uint8_t>(std::lround(encoded * 255.0f));
+}
+
+void hdrToPreview(const std::vector<std::uint8_t>& raw, int mode, bool wideGamut, float paperWhite,
+                  std::vector<std::uint8_t>& rgba)
+{
+    const std::size_t pixels = raw.size() / (mode == 2 ? 8u : 4u);
+    rgba.assign(pixels * 4u, 255u);
+    for (std::size_t i = 0; i < pixels; ++i) {
+        float r = 0.0f;
+        float g = 0.0f;
+        float b = 0.0f;
+        if (mode == 2) {
+            std::uint16_t h[4];
+            std::memcpy(h, raw.data() + i * 8u, 8u);
+            r = halfToFloat(h[0]) * 80.0f;
+            g = halfToFloat(h[1]) * 80.0f;
+            b = halfToFloat(h[2]) * 80.0f;
+        } else {
+            std::uint32_t p = 0;
+            std::memcpy(&p, raw.data() + i * 4u, 4u);
+            const float r2020 = pqToNits(static_cast<float>(p & 1023u) / 1023.0f);
+            const float g2020 = pqToNits(static_cast<float>((p >> 10) & 1023u) / 1023.0f);
+            const float b2020 = pqToNits(static_cast<float>((p >> 20) & 1023u) / 1023.0f);
+            if (wideGamut) {
+                r = r2020;
+                g = g2020;
+                b = b2020;
+            } else {
+                r = 1.6604910f * r2020 - 0.5876411f * g2020 - 0.0728499f * b2020;
+                g = -0.1245505f * r2020 + 1.1328999f * g2020 - 0.0083494f * b2020;
+                b = -0.0181508f * r2020 - 0.1005789f * g2020 + 1.1187297f * b2020;
+            }
+        }
+        rgba[i * 4u + 0u] = srgbByte(r / paperWhite);
+        rgba[i * 4u + 1u] = srgbByte(g / paperWhite);
+        rgba[i * 4u + 2u] = srgbByte(b / paperWhite);
+    }
+}
+
 VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                              VkDebugUtilsMessageTypeFlagsEXT,
                                              const VkDebugUtilsMessengerCallbackDataEXT* data,
@@ -320,6 +396,12 @@ public:
         if (!createFrameSync(error)) {
             return false;
         }
+        if (hdrInstance_) {
+            display_ = queryDisplayHdr(window_);
+            logInfo(concat("Display HDR: ", display_.known ? display_.name : std::string("unknown"), " hdr ",
+                           display_.hdrActive, " min ", display_.minNits, " peak ", display_.maxNits, " full frame ",
+                           display_.maxFullFrameNits, " nits"));
+        }
         if (!createSwapchain(error)) {
             return false;
         }
@@ -387,7 +469,7 @@ public:
         initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.sType =
             VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
         initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
-        initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &format_;
+        initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &uiFormat_;
         initInfo.Allocator = nullptr;
         initInfo.CheckVkResultFn = [](VkResult result) {
             if (result != VK_SUCCESS) {
@@ -404,7 +486,7 @@ public:
         }
         imguiInitialized_ = true;
         g_uiAdditive.device = device_;
-        g_uiAdditive.format = format_;
+        g_uiAdditive.format = uiFormat_;
         g_uiAdditive.failed = false;
         return true;
     }
@@ -423,6 +505,17 @@ public:
 
     void setRemaster(const RemasterSettings& settings) override
     {
+        RemasterSettings structural = settings;
+        structural.hdrPaperWhite = remaster_.hdrPaperWhite;
+        structural.hdrPeak = remaster_.hdrPeak;
+        structural.hdrBlack = remaster_.hdrBlack;
+        structural.hdrWideGamut = remaster_.hdrWideGamut;
+        structural.hdrCalibrate = remaster_.hdrCalibrate;
+        if (remasterActive_ && settings.enabled && structural == remaster_) {
+            remaster_ = settings; // HDR levels and the calibration pattern only: no new targets
+            updateHdrLevels();
+            return;
+        }
         remaster_ = settings;
         if (!remasterAvailable_) {
             return;
@@ -439,14 +532,32 @@ public:
         configureRemaster();
     }
 
+    std::string remasterUpscaler() const override
+    {
+        return remasterActive_ ? upscalerLabel_ : std::string();
+    }
+
+    std::string takeRemasterNotice() override
+    {
+        std::string notice;
+        notice.swap(pendingNotice_);
+        return notice;
+    }
+
     std::string remasterStatus() const override
     {
         if (!remasterActive_) {
             return {};
         }
+        if (hdrMode_ != 0) {
+            const VulkanFrame::HdrLevels& levels = frame_.hdrLevels();
+            return concat("remaster upscaler ", upscalerLabel_, " ", hdrMode_ == 1 ? "HDR10" : "scRGB", " peak ", levels.peak, " paper white ",
+                          levels.paperWhite, " black ", levels.black, " (display reports peak ", display_.maxNits,
+                          " min ", display_.minNits, ")");
+        }
         const VkExtent2D render = frame_.renderExtent();
-        return concat("remaster ", frame_.upscalerLabel(), frame_.temporal() ? " " + fsr_.versionName() : std::string(),
-                      " render ", render.width, "x", render.height, " output ", extent_.width, "x", extent_.height);
+        return concat("remaster upscaler ", upscalerLabel_, " render ", render.width, "x", render.height, " output ",
+                      extent_.width, "x", extent_.height);
     }
 
     void setScene(const kotor::Scene* scene) override
@@ -509,7 +620,7 @@ public:
             return false;
         }
         vkDeviceWaitIdle(device_);
-        const VkDeviceSize bytes = static_cast<VkDeviceSize>(extent_.width) * extent_.height * 4u;
+        const VkDeviceSize bytes = static_cast<VkDeviceSize>(extent_.width) * extent_.height * (hdrMode_ == 2 ? 8u : 4u);
         VkBufferCreateInfo bufferInfo{};
         bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bufferInfo.size = bytes;
@@ -602,6 +713,10 @@ public:
         if (!readbackPresented(frame.rgba)) {
             return false;
         }
+        if (hdrMode_ != 0) {
+            std::vector<std::uint8_t> raw = std::move(frame.rgba);
+            hdrToPreview(raw, hdrMode_, remaster_.hdrWideGamut, frame_.hdrLevels().paperWhite, frame.rgba);
+        }
         for (std::size_t i = 3; i < frame.rgba.size(); i += 4) {
             frame.rgba[i] = 255u; // presented frames are opaque
         }
@@ -621,6 +736,21 @@ public:
         std::vector<std::uint8_t> rgba;
         if (!readbackPresented(rgba)) {
             return false;
+        }
+        if (hdrMode_ != 0) {
+            // HDR output: the exact swapchain words beside the preview, for the HDR readback tests
+            // (scripts/check_remaster_hdr.py). Header: "KHDR", width, height, mode (1 HDR10, 2 scRGB), then rows
+            // top-down.
+            std::filesystem::path rawPath = path;
+            rawPath += ".hdr.raw";
+            if (std::ofstream file(rawPath, std::ios::binary); file) {
+                const std::uint32_t header[4] = {0x5244484Bu, extent_.width, extent_.height,
+                                                 static_cast<std::uint32_t>(hdrMode_)};
+                file.write(reinterpret_cast<const char*>(header), sizeof(header));
+                file.write(reinterpret_cast<const char*>(rgba.data()), static_cast<std::streamsize>(rgba.size()));
+            }
+            std::vector<std::uint8_t> raw = std::move(rgba);
+            hdrToPreview(raw, hdrMode_, remaster_.hdrWideGamut, frame_.hdrLevels().paperWhite, rgba);
         }
         // Vulkan images are top-down; BMP stores rows bottom-up.
         const std::size_t rowBytes = static_cast<std::size_t>(extent_.width) * 4u;
@@ -691,7 +821,7 @@ public:
         if (!previewReady_) {
             previewRenderer_.setPreviewMode(true);
             if (!previewRenderer_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_,
-                                             format_, error)) {
+                                             uiFormat_, error)) {
                 previewRenderer_.shutdown();
                 return false;
             }
@@ -992,6 +1122,15 @@ private:
         if (enableValidation) {
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
+        // Remaster HDR output: the HDR swapchain colour spaces (docs/remaster/frame.md). Classic never asks.
+        if (options_.remaster.enabled && options_.remaster.hdr != RemasterHdr::Off) {
+            if (hasExtension(available, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)) {
+                extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+                hdrInstance_ = true;
+            } else {
+                logWarn("VK_EXT_swapchain_colorspace unavailable: HDR output off");
+            }
+        }
 
         std::vector<const char*> layers;
         if (enableValidation) {
@@ -1236,6 +1375,10 @@ private:
             tail = &f.float8.pNext;
             f.extensions.push_back(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
         }
+        if (options_.remaster.hdr != RemasterHdr::Off && hasExtension(available, VK_EXT_HDR_METADATA_EXTENSION_NAME)) {
+            f.extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+            hdrMetadata_ = true;
+        }
         vkGetPhysicalDeviceFeatures2(physicalDevice_, &f.features2);
         f.features2.features.robustBufferAccess = VK_FALSE;
         f.features13.robustImageAccess = VK_FALSE;
@@ -1411,6 +1554,30 @@ private:
                            formatName(formats.front().format)));
         }
 
+        // Remaster HDR output: HDR10 (PQ) or scRGB when asked for and offered; otherwise the SDR format above.
+        hdrMode_ = 0;
+        if (hdrInstance_ && !hdrRefused_) {
+            const auto offered = [&](VkFormat format, VkColorSpaceKHR space) -> const VkSurfaceFormatKHR* {
+                for (const VkSurfaceFormatKHR& candidate : formats) {
+                    if (candidate.format == format && candidate.colorSpace == space) {
+                        return &candidate;
+                    }
+                }
+                return nullptr;
+            };
+            const VkSurfaceFormatKHR* hdr10 = offered(VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT);
+            const VkSurfaceFormatKHR* scrgb = offered(VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT);
+            const bool wantScrgb = options_.remaster.hdr == RemasterHdr::ScRgb;
+            const VkSurfaceFormatKHR* pick = wantScrgb ? (scrgb != nullptr ? scrgb : hdr10)
+                                                       : (hdr10 != nullptr ? hdr10 : scrgb);
+            if (pick != nullptr) {
+                chosenFormat = *pick;
+                hdrMode_ = pick == hdr10 ? 1 : 2;
+            } else {
+                logWarn("The surface offers no HDR10/scRGB format: HDR output off");
+            }
+        }
+
         if (formatChosen_ && chosenFormat.format != format_) {
             error = concat("Surface format changed on swapchain recreation (", formatName(format_),
                            " -> ", formatName(chosenFormat.format),
@@ -1478,7 +1645,13 @@ private:
         }
 
         format_ = chosenFormat.format;
+        colorSpace_ = chosenFormat.colorSpace;
+        // The UI, previews and ImGui draw SDR; with HDR output they draw into the remaster frame's SDR layer.
+        uiFormat_ = hdrMode_ != 0 ? VK_FORMAT_B8G8R8A8_UNORM : format_;
         formatChosen_ = true;
+        if (hdrMode_ != 0) {
+            applyHdrMetadata();
+        }
         extent_ = extent;
         presentMode_ = presentMode;
 
@@ -1585,6 +1758,63 @@ private:
         }
     }
 
+    // HDR output without the remaster frame would show Classic's gamma values as PQ: back to SDR.
+    void refuseHdr()
+    {
+        if (hdrMode_ == 0) {
+            return;
+        }
+        hdrRefused_ = true;
+        formatChosen_ = false;
+        logWarn("HDR output off: it needs the remaster frame");
+        std::string error;
+        if (!recreateSwapchain(error)) {
+            logError(concat("SDR swapchain after the HDR fallback failed: ", error));
+        }
+    }
+
+    // The levels the HDR output pass uses (settings over what the display reports), and the swapchain's
+    // HDR metadata to match.
+    void updateHdrLevels()
+    {
+        VulkanFrame::HdrLevels levels;
+        levels.paperWhite = remaster_.hdrPaperWhite;
+        levels.peak = remaster_.hdrPeak > 0.0f ? remaster_.hdrPeak : (display_.maxNits > 0.0f ? display_.maxNits : 1000.0f);
+        levels.peak = std::max(levels.peak, levels.paperWhite);
+        levels.black = std::min(remaster_.hdrBlack, levels.paperWhite * 0.5f);
+        levels.wideGamut = remaster_.hdrWideGamut;
+        levels.calibrate = remaster_.hdrCalibrate;
+        frame_.setHdrLevels(levels);
+        applyHdrMetadata();
+    }
+
+    void applyHdrMetadata()
+    {
+        if (!hdrMetadata_ || hdrMode_ == 0 || vkSetHdrMetadataEXT == nullptr || swapchain_ == VK_NULL_HANDLE) {
+            return;
+        }
+        const VulkanFrame::HdrLevels& levels = frame_.hdrLevels();
+        VkHdrMetadataEXT metadata{};
+        metadata.sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT;
+        // The content's gamut: Rec.709 (mapped into the container), or Rec.2020 with the wide-gamut option.
+        if (levels.wideGamut) {
+            metadata.displayPrimaryRed = {0.708f, 0.292f};
+            metadata.displayPrimaryGreen = {0.170f, 0.797f};
+            metadata.displayPrimaryBlue = {0.131f, 0.046f};
+        } else {
+            metadata.displayPrimaryRed = {0.640f, 0.330f};
+            metadata.displayPrimaryGreen = {0.300f, 0.600f};
+            metadata.displayPrimaryBlue = {0.150f, 0.060f};
+        }
+        metadata.whitePoint = {0.3127f, 0.3290f};
+        metadata.maxLuminance = levels.peak;
+        metadata.minLuminance = levels.black;
+        metadata.maxContentLightLevel = levels.peak;
+        metadata.maxFrameAverageLightLevel = display_.maxFullFrameNits > 0.0f
+            ? std::min(display_.maxFullFrameNits, levels.peak) : levels.paperWhite;
+        vkSetHdrMetadataEXT(device_, 1, &swapchain_, &metadata);
+    }
+
     // The remaster frame (docs/remaster/frame.md): built only when the settings ask for it at start.
     void enableRemasterFrame()
     {
@@ -1592,15 +1822,18 @@ private:
         // Test hook: behave as a device without the remaster frame (the fallback must be Classic).
         if (const char* forced = SDL_getenv("KOTOR_REMASTER_FORCE_FALLBACK"); forced != nullptr && *forced == '1') {
             logWarn("Remaster frame unavailable, Classic kept: KOTOR_REMASTER_FORCE_FALLBACK");
+            refuseHdr();
             return;
         }
-        if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), error)
+        if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), error, hdrMode_,
+                               uiFormat_)
             || !sceneRenderer_.enableRemaster(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
                                               VulkanFrame::kReactiveFormat, error)
             || !remasterPost_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_,
                                          VulkanFrame::kColourFormat, error)) {
             logWarn(concat("Remaster frame unavailable, Classic kept: ", error));
             frame_.shutdown();
+            refuseHdr();
             remasterPost_.shutdown();
             return;
         }
@@ -1621,23 +1854,33 @@ private:
             return;
         }
         sceneRenderer_.resize(frame_.renderExtent(), error);
-        // The temporal upscaler: FSR when asked for and present, else the bilinear compose.
+        // The temporal upscaler: FSR 4 ML preferred, FSR 3.1 as a named fallback, else the bilinear compose.
+        // Every fallback is visible: remasterUpscaler(), a one-time notice, the status and the log.
         frame_.setUpscaler(nullptr);
         fsr_.destroy();
+        std::string upscaler = "off";
         if (remaster_.upscaler != RemasterUpscaler::Bilinear) {
             std::string fsrError;
-            if (fsr_.create(device_, physicalDevice_, frame_.renderExtent(), extent_, remaster_.upscaler, fsrError)) {
+            if (fsr_.create(device_, physicalDevice_, frame_.renderExtent(), extent_, fsrError)) {
                 frame_.setUpscaler(&fsr_);
+                upscaler = fsr_.label();
             } else {
-                logWarn(concat("FSR unavailable, bilinear upscale: ", fsrError));
+                upscaler = concat("off (FSR unavailable: ", fsrError, ")");
+                logWarn(concat("Remaster upscaler: ", upscaler));
             }
         }
+        const bool fallback = remaster_.upscaler != RemasterUpscaler::Bilinear && upscaler != "FSR 4 (ML)";
+        if (fallback && upscaler != upscalerLabel_) {
+            pendingNotice_ = concat("Upscaler: ", upscaler);
+        }
+        upscalerLabel_ = upscaler;
         std::string postError;
         remasterPost_.resize(frame_.renderExtent(), postError);
         if (!postError.empty()) {
             logWarn(concat("Remaster video effect target failed: ", postError));
         }
         remasterActive_ = sceneRenderer_.depthSampleView() != VK_NULL_HANDLE;
+        updateHdrLevels();
         sceneChanged_ = true;
         logInfo(concat("Remaster frame on: ", describeRemaster(remaster_)));
     }
@@ -1770,12 +2013,17 @@ private:
         frame_.resolve(commandBuffer, sceneRenderer_, swapchainImages_[imageIndex], swapchainViews_[imageIndex], camera_);
 
         // The UI pass at the output resolution, over the composed frame, with its own depth for the previews.
+        // HDR output: the UI draws into the SDR layer, which composeHdr then puts at paper white.
+        const bool hdr = frame_.hdrMode() != 0;
         frame_.prepareOutputDepth(commandBuffer);
+        if (hdr) {
+            frame_.prepareUiLayer(commandBuffer);
+        }
         VkRenderingAttachmentInfo output{};
         output.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        output.imageView = swapchainViews_[imageIndex];
+        output.imageView = hdr ? frame_.uiLayerView() : swapchainViews_[imageIndex];
         output.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        output.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        output.loadOp = hdr ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         output.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         VkRenderingAttachmentInfo outputDepth{};
         outputDepth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -1803,10 +2051,22 @@ private:
                 previewRenderer_.drawView(commandBuffer, previewViews_[i], extent_);
             }
         }
-        if (ImDrawData* drawData = ImGui::GetDrawData(); drawData != nullptr) {
-            ImGui_ImplVulkan_RenderDrawData(drawData, commandBuffer);
-        }
         vkCmdEndRendering(commandBuffer);
+        // ImGui (the remaster panels, the notice, developer panels) in a colour-only pass: its pipeline has no
+        // depth format.
+        if (ImDrawData* drawData = ImGui::GetDrawData(); drawData != nullptr && drawData->CmdListsCount > 0) {
+            output.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            uiInfo.pDepthAttachment = nullptr;
+            uiInfo.pStencilAttachment = nullptr;
+            vkCmdBeginRendering(commandBuffer, &uiInfo);
+            vkCmdSetViewport(commandBuffer, 0, 1, &full);
+            vkCmdSetScissor(commandBuffer, 0, 1, &fullScissor);
+            ImGui_ImplVulkan_RenderDrawData(drawData, commandBuffer);
+            vkCmdEndRendering(commandBuffer);
+        }
+        if (hdr) {
+            frame_.composeHdr(commandBuffer, swapchainViews_[imageIndex]);
+        }
         if (sceneRenderer_.recordShadowProbe(commandBuffer)) {
             shadowProbeInFlight_ = true;
         }
@@ -2099,8 +2359,18 @@ private:
     RemasterSettings remaster_;
     VulkanFrame frame_;
     VulkanFsr fsr_;
+    std::string upscalerLabel_;  // what remasterUpscaler() shows
+    std::string pendingNotice_;  // takeRemasterNotice()
     VulkanPost remasterPost_; // the Classic post passes on the HDR scene target
     bool remasterDevice_ = false; // the device was created with the remaster features
+    // HDR display output (docs/remaster/frame.md).
+    bool hdrInstance_ = false;  // VK_EXT_swapchain_colorspace enabled
+    bool hdrMetadata_ = false;  // VK_EXT_hdr_metadata enabled
+    bool hdrRefused_ = false;   // the remaster frame is unavailable: HDR output would have no tone mapping
+    int hdrMode_ = 0;           // 0 SDR, 1 HDR10, 2 scRGB (this swapchain)
+    VkFormat uiFormat_ = VK_FORMAT_UNDEFINED;
+    VkColorSpaceKHR colorSpace_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    DisplayHdrInfo display_;
     bool remasterAvailable_ = false;
     bool remasterActive_ = false;
     bool sceneChanged_ = true;

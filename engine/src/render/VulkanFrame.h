@@ -23,8 +23,28 @@ public:
     static constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16_SFLOAT;
     static constexpr VkFormat kReactiveFormat = VK_FORMAT_R8_UNORM;
 
+    // hdrMode: 0 SDR output, 1 HDR10 (PQ), 2 scRGB. With HDR the UI pass draws into an SDR layer
+    // (`uiFormat`) that the HDR output pass puts at paper white.
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkFormat outputFormat, VkFormat depthFormat,
-                    std::string& error);
+                    std::string& error, int hdrMode = 0, VkFormat uiFormat = VK_FORMAT_UNDEFINED);
+    int hdrMode() const { return hdrMode_; }
+
+    // HDR levels for the output pass (nits).
+    struct HdrLevels {
+        float paperWhite = 200.0f;
+        float peak = 1000.0f;
+        float black = 0.0f;
+        float knee = 0.6f;          // share of the peak the scene keeps unmapped (above paper white only)
+        bool wideGamut = false;
+        bool calibrate = false;
+    };
+    void setHdrLevels(const HdrLevels& levels) { hdrLevels_ = levels; }
+    const HdrLevels& hdrLevels() const { return hdrLevels_; }
+    // The UI layer (HDR only): COLOR_ATTACHMENT_OPTIMAL from UNDEFINED, cleared by the UI pass.
+    void prepareUiLayer(VkCommandBuffer commandBuffer);
+    VkImageView uiLayerView() const { return uiLayer_.view; }
+    // HDR only, after the UI pass: scene + UI layer into the swapchain image (COLOR_ATTACHMENT_OPTIMAL).
+    void composeHdr(VkCommandBuffer commandBuffer, VkImageView outputView);
     void shutdown();
 
     // Sizes the targets for an output extent under these settings (idle device: called on a resize or a
@@ -57,6 +77,8 @@ public:
     // on entry and exit). The scene depth returns to DEPTH_STENCIL_ATTACHMENT_OPTIMAL.
     void resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkImage outputImage, VkImageView outputView,
                  const SceneCamera& camera);
+    // The upscaler output was produced this frame (composeHdr reads it instead of the scene colour).
+    bool upscaledThisFrame() const { return upscaledThisFrame_; }
     void prepareOutputDepth(VkCommandBuffer commandBuffer);
 
     // Timing of the last resolve (CPU side, for the frame-time log).
@@ -74,6 +96,9 @@ private:
     void destroyImage(Image& target);
     void destroyTargets();
     bool createComposePipeline(std::string& error);
+    bool createHdrPipeline(std::string& error);
+    bool createFullscreenPipeline(const char* fragmentName, VkPipelineLayout layout, VkFormat format,
+                                  VkPipeline& pipeline, std::string& error);
     void updateComposeSet(VkImageView colour, VkImageView depth);
     std::uint32_t findMemoryType(std::uint32_t typeBits, VkMemoryPropertyFlags properties) const;
 
@@ -89,6 +114,17 @@ private:
     Image reactive_;
     Image outputDepth_;
     Image upscaled_; // the upscaler's output (output extent, storage)
+    Image uiLayer_;  // HDR: the UI pass's SDR layer (output extent)
+    int hdrMode_ = 0;
+    VkFormat uiFormat_ = VK_FORMAT_UNDEFINED;
+    HdrLevels hdrLevels_;
+    bool upscaledThisFrame_ = false;
+    VkDescriptorSetLayout hdrSetLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool hdrPool_ = VK_NULL_HANDLE;
+    VkDescriptorSet hdrSceneSet_ = VK_NULL_HANDLE;    // scene colour + UI layer
+    VkDescriptorSet hdrUpscaledSet_ = VK_NULL_HANDLE; // upscaler output + UI layer
+    VkPipelineLayout hdrLayout_ = VK_NULL_HANDLE;
+    VkPipeline hdrPipeline_ = VK_NULL_HANDLE;
     VkSampler linear_ = VK_NULL_HANDLE;
     VkSampler nearest_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;

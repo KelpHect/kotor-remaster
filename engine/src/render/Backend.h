@@ -167,6 +167,11 @@ public:
     virtual void setRemaster(const RemasterSettings& settings) { (void)settings; }
     // One line on what the remaster frame runs now ("" when Classic).
     virtual std::string remasterStatus() const { return {}; }
+    // The active remaster upscaler as the user sees it: "FSR 4 (ML)", "FSR 3.1.6 (fallback: <reason>)",
+    // "off", or "off (FSR unavailable: <reason>)". Empty when the remaster frame is not running.
+    virtual std::string remasterUpscaler() const { return {}; }
+    // A one-time on-screen notice (an upscaler fallback engaged); empty when there is none. Taking it clears it.
+    virtual std::string takeRemasterNotice() { return {}; }
 
     virtual const BackendInfo& info() const = 0;
 };

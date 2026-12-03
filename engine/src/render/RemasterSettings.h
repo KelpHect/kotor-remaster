@@ -14,10 +14,11 @@
 namespace ke {
 
 // What turns the render-resolution scene into the output-resolution image.
+// The only upscaler offered is FSR 4 ML; "off" keeps the render scale with a plain resample.
 enum class RemasterUpscaler : std::uint8_t {
-    Bilinear = 0, // no temporal upscaler: a plain filtered resample (point copy at scale 1)
-    Fsr = 1,      // AMD FSR through the FSR API: the newest version the device runs (4.x ML, else 3.1)
-    Fsr3 = 2,     // AMD FSR 3.1 (analytic), even where FSR 4 would run
+    Bilinear = 0, // "off": no temporal upscaler, a filtered resample (texel copy at scale 1)
+    Fsr = 1,      // AMD FSR 4 ML through the FSR API (VulkanFsr; an internal FSR 3.1 fallback on GPUs without
+                  // FSR 4, logged)
 };
 
 // FSR quality presets (FfxApiUpscaleQualityMode order). Custom uses renderScale.
@@ -28,6 +29,13 @@ enum class RemasterQuality : std::uint8_t {
     Performance = 3,
     UltraPerformance = 4,
     Custom = 5,
+};
+
+// HDR display output (docs/remaster/frame.md "HDR display output").
+enum class RemasterHdr : std::uint8_t {
+    Off = 0,   // SDR swapchain, as Classic
+    Hdr10 = 1, // A2B10G10R10 + ST.2084 (PQ), Rec.2020 container
+    ScRgb = 2, // R16G16B16A16 float, linear Rec.709, 1.0 = 80 nits
 };
 
 // What the remaster path shows instead of the composed frame (tests and tuning only).
@@ -43,7 +51,7 @@ struct RemasterSettings {
     bool enabled = false;
 
     // ---- frame foundation (rm-frame) ----------------------------------------------------------
-    RemasterUpscaler upscaler = RemasterUpscaler::Bilinear;
+    RemasterUpscaler upscaler = RemasterUpscaler::Fsr;
     RemasterQuality quality = RemasterQuality::Quality;
     float renderScale = 1.0f;  // Custom quality / Bilinear: render size = output size * scale (0.25..1)
     float sharpness = 0.0f;    // 0..1: RCAS after the upscale (FSR); 0 = none
@@ -62,7 +70,19 @@ struct RemasterSettings {
     // pillarbox on, cutscene/dialogue cameras keep retail's 4:3 framing inside black side bars.
     bool cinematicPillarbox = false;
 
+    // ---- HDR display output (rm-frame) --------------------------------------------------------------
+    // Needs Windows HDR on for the monitor; without an HDR swapchain format the frame stays SDR.
+    RemasterHdr hdr = RemasterHdr::Off;
+    float hdrPaperWhite = 200.0f; // nits: UI, HUD, movies and the scene's SDR white (never the peak)
+    float hdrPeak = 0.0f;         // nits: 0 = the peak the monitor reports (IDXGIOutput6::GetDesc1)
+    float hdrBlack = 0.0f;        // nits: black floor; 0 = the panel's own black
+    bool hdrWideGamut = false;    // Rec.709 values straight into Rec.2020 (more saturated) instead of mapped
+    bool hdrCalibrate = false;    // the calibration pattern and its panel (peak, paper white, black floor)
+    bool optionsPanel = false;    // the remaster options panel open at start (F10 toggles it; not saved)
+
     RemasterDebugView debugView = RemasterDebugView::None;
+
+    bool operator==(const RemasterSettings&) const = default;
 
     // True when the frame must leave the Classic path (offscreen scene targets).
     bool frameActive() const { return enabled; }
@@ -79,6 +99,10 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
 bool parseRemasterUpscaler(const std::string& text, RemasterUpscaler& out);
 bool parseRemasterQuality(const std::string& text, RemasterQuality& out);
 bool parseRemasterDebugView(const std::string& text, RemasterDebugView& out);
+bool parseRemasterHdr(const std::string& text, RemasterHdr& out);
+const char* remasterHdrName(RemasterHdr hdr);
+// Rewrites the remaster.hdr_* lines of a settings.ini (the calibration panel's Save), keeping every other line.
+bool writeRemasterHdrSettings(const std::filesystem::path& path, const RemasterSettings& settings);
 const char* remasterUpscalerName(RemasterUpscaler upscaler);
 const char* remasterQualityName(RemasterQuality quality);
 // FSR's per-dimension ratio for a preset (Custom: 1 / renderScale).

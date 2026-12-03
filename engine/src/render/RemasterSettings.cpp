@@ -5,8 +5,20 @@
 #include <fstream>
 #include <sstream>
 #include <string_view>
+#include <vector>
 
 namespace ke {
+
+namespace {
+
+std::string concatHdr(const char* key, float value)
+{
+    std::ostringstream out;
+    out << key << value;
+    return out.str();
+}
+
+} // namespace
 
 bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out)
 {
@@ -15,7 +27,7 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.enabled = on;
     } else if (key == "upscaler") {
         const int index = static_cast<int>(value);
-        out.upscaler = index == 1 ? RemasterUpscaler::Fsr : index == 2 ? RemasterUpscaler::Fsr3 : RemasterUpscaler::Bilinear;
+        out.upscaler = index == 0 ? RemasterUpscaler::Bilinear : RemasterUpscaler::Fsr; // 2 was fsr3: now FSR 4
     } else if (key == "quality") {
         out.quality = static_cast<RemasterQuality>(std::clamp(static_cast<int>(value), 0, 5));
     } else if (key == "render_scale") {
@@ -33,6 +45,17 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.presentFps = std::clamp(static_cast<int>(value), 0, 1000);
     } else if (key == "cinematic_pillarbox") {
         out.cinematicPillarbox = on;
+    } else if (key == "hdr") {
+        const int index = static_cast<int>(value);
+        out.hdr = index == 1 ? RemasterHdr::Hdr10 : index == 2 ? RemasterHdr::ScRgb : RemasterHdr::Off;
+    } else if (key == "hdr_paper_white") {
+        out.hdrPaperWhite = std::clamp(value, 80.0f, 500.0f);
+    } else if (key == "hdr_peak") {
+        out.hdrPeak = value <= 0.0f ? 0.0f : std::clamp(value, 200.0f, 10000.0f);
+    } else if (key == "hdr_black") {
+        out.hdrBlack = std::clamp(value, 0.0f, 1.0f);
+    } else if (key == "hdr_wide_gamut") {
+        out.hdrWideGamut = on;
     } else {
         return false;
     }
@@ -78,6 +101,20 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         out.frameGeneration = true;
     } else if (name == "--remaster-pillarbox") {
         out.cinematicPillarbox = true;
+    } else if (name == "--remaster-hdr-calibrate") {
+        out.hdrCalibrate = true;
+    } else if (name == "--remaster-options") {
+        out.optionsPanel = true;
+    } else if (name == "--remaster-hdr-wide-gamut") {
+        out.hdrWideGamut = true;
+    } else if (name == "--remaster-hdr") {
+        return parseRemasterHdr(value, out.hdr);
+    } else if (name == "--remaster-hdr-peak") {
+        return number(n) && applyRemasterKey("hdr_peak", n, out);
+    } else if (name == "--remaster-hdr-paper-white") {
+        return number(n) && applyRemasterKey("hdr_paper_white", n, out);
+    } else if (name == "--remaster-hdr-black") {
+        return number(n) && applyRemasterKey("hdr_black", n, out);
     } else if (name == "--remaster-upscaler") {
         return parseRemasterUpscaler(value, out.upscaler);
     } else if (name == "--remaster-quality") {
@@ -100,10 +137,8 @@ bool parseRemasterUpscaler(const std::string& text, RemasterUpscaler& out)
 {
     if (text == "bilinear" || text == "none" || text == "off") {
         out = RemasterUpscaler::Bilinear;
-    } else if (text == "fsr" || text == "fsr4" || text == "auto") {
+    } else if (text == "fsr" || text == "fsr4") {
         out = RemasterUpscaler::Fsr;
-    } else if (text == "fsr3") {
-        out = RemasterUpscaler::Fsr3;
     } else {
         return false;
     }
@@ -138,14 +173,63 @@ bool parseRemasterDebugView(const std::string& text, RemasterDebugView& out)
     return true;
 }
 
+bool parseRemasterHdr(const std::string& text, RemasterHdr& out)
+{
+    if (text == "off" || text == "sdr") {
+        out = RemasterHdr::Off;
+    } else if (text == "hdr10" || text == "pq" || text == "on") {
+        out = RemasterHdr::Hdr10;
+    } else if (text == "scrgb") {
+        out = RemasterHdr::ScRgb;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+const char* remasterHdrName(RemasterHdr hdr)
+{
+    switch (hdr) {
+    case RemasterHdr::Hdr10: return "hdr10";
+    case RemasterHdr::ScRgb: return "scrgb";
+    case RemasterHdr::Off: break;
+    }
+    return "off";
+}
+
+bool writeRemasterHdrSettings(const std::filesystem::path& path, const RemasterSettings& settings)
+{
+    std::vector<std::string> lines;
+    {
+        std::ifstream file(path);
+        std::string line;
+        while (std::getline(file, line)) {
+            if (line.rfind("remaster.hdr_", 0) != 0) {
+                lines.push_back(line);
+            }
+        }
+    }
+    lines.push_back(concatHdr("remaster.hdr_paper_white=", settings.hdrPaperWhite));
+    lines.push_back(concatHdr("remaster.hdr_peak=", settings.hdrPeak));
+    lines.push_back(concatHdr("remaster.hdr_black=", settings.hdrBlack));
+    lines.push_back(concatHdr("remaster.hdr_wide_gamut=", settings.hdrWideGamut ? 1.0f : 0.0f));
+    std::ofstream out(path, std::ios::trunc);
+    if (!out) {
+        return false;
+    }
+    for (const std::string& line : lines) {
+        out << line << "\n";
+    }
+    return static_cast<bool>(out);
+}
+
 const char* remasterUpscalerName(RemasterUpscaler upscaler)
 {
     switch (upscaler) {
     case RemasterUpscaler::Fsr: return "fsr";
-    case RemasterUpscaler::Fsr3: return "fsr3";
     case RemasterUpscaler::Bilinear: break;
     }
-    return "bilinear";
+    return "off";
 }
 
 const char* remasterQualityName(RemasterQuality quality)
@@ -189,6 +273,10 @@ std::string describeRemaster(const RemasterSettings& settings)
         << ", jitter " << (settings.jitter ? "on" : "off") << ", motion vectors "
         << (settings.motionVectors ? "on" : "off") << ", frame generation "
         << (settings.frameGeneration ? "on" : "off") << ", present fps " << settings.presentFps;
+    if (settings.hdr != RemasterHdr::Off) {
+        out << ", hdr " << remasterHdrName(settings.hdr) << " paper white " << settings.hdrPaperWhite << " peak "
+            << settings.hdrPeak << " black " << settings.hdrBlack << (settings.hdrWideGamut ? " wide gamut" : "");
+    }
     return out.str();
 }
 

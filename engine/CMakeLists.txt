@@ -219,6 +219,7 @@ add_executable(kotor_engine
     src/render/NullBackend.cpp
     src/render/GlBackend.cpp
     src/render/GlScene.cpp
+    src/render/DisplayHdr.cpp
     src/render/RemasterSettings.cpp
     src/render/VideoEffect.cpp
     src/render/VulkanBackend.cpp
@@ -250,7 +251,8 @@ target_compile_definitions(kotor_engine PRIVATE
     KE_ENABLE_OPENGL=1)
 
 if(WIN32)
-    target_link_libraries(kotor_engine PRIVATE opengl32)
+    # dxgi: the monitor's HDR luminance for the remaster HDR output (render/DisplayHdr.cpp).
+    target_link_libraries(kotor_engine PRIVATE opengl32 dxgi)
     set_target_properties(kotor_engine PROPERTIES WIN32_EXECUTABLE OFF)
 endif()
 
@@ -899,6 +901,12 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_frame.py
                              --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}")
             set_tests_properties(kotor_remaster_frame_vulkan PROPERTIES TIMEOUT 900)
+            # Remaster HDR output (docs/remaster/frame.md "HDR display output"): PQ / scRGB readbacks decoded to
+            # nits. Skips (passes) on a display that offers no HDR swapchain format.
+            add_test(NAME kotor_remaster_hdr_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_hdr.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}" --allow-skip)
+            set_tests_properties(kotor_remaster_hdr_vulkan PROPERTIES TIMEOUT 600)
             # The mouth on screen changes with the lip shape. Fails when the backend cannot start.
             foreach(_talk_backend gl vulkan)
                 add_test(NAME kotor_talk_pixels_${_talk_backend}
