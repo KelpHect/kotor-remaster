@@ -99,6 +99,23 @@ build/linux-gcc-release/kotor_engine --install /path/to/swkotor --new-game --nul
 Under Wayland SDL picks the Wayland driver; `SDL_VIDEODRIVER=x11` forces X11. `SDL_AUDIODRIVER` selects the audio
 backend (`pipewire`, `pulseaudio`, `alsa`).
 
+### Tests without a GPU
+
+The GL and Vulkan tests run on a machine with no GPU through Xvfb with Mesa's software drivers (llvmpipe for OpenGL,
+lavapipe for Vulkan; packages `xvfb mesa-vulkan-drivers libgl1-mesa-dri`):
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x800x24" ctest --preset linux-gcc-release -R "_gl|_vulkan"
+```
+
+They are slow in software (the front end tests take minutes) and are not a replacement for a run on real hardware.
+
+### Cross-platform determinism
+
+Walks play identically on Windows and Linux: the same state trace, row for row (`scripts/compare_traces.py`).
+That relies on `src/core/LinuxMath.cpp`, which makes glibc's float `sin/cos/atan2/...` return what the Windows CRT
+returns. Do not use `-ffast-math` or `-march=native` (fused multiply-add changes float results).
+
 ### Remote test runs
 
 `C:\dev-overflow\kotor-lanes\vps\README.md` (team machines only) describes the VPS runner that builds a branch in the
