@@ -842,6 +842,24 @@ struct ItemOps {
         setInt(*worn, "item_slot", -1);
     }
 
+    // The wearer's race and subrace feed the item's racial and droid/human limits (005182f0). The player is human
+    // (racialtypes 6, ScriptObjects.cpp); a companion reads its UTC. Creatures without a sheet wear anything.
+    bool canWear(std::uint32_t creature, const script::GameObject& gear) const
+    {
+        const CharacterSheet* sheet = sheetOf(creature);
+        if (sheet == nullptr) {
+            return true;
+        }
+        std::int32_t race = 6;
+        std::int32_t subRace = 0;
+        if (creature != pc()) {
+            const std::size_t index = api().entityFor(creature);
+            race = index != kNone ? s.scene_.entities[index].stats.race : -1;
+            subRace = index != kNone ? s.scene_.entities[index].stats.subRace : 0;
+        }
+        return s.rules_.canEquip(*sheet, toInventory(gear), race, subRace);
+    }
+
     // ActionEquipItem / ActionUnequipItem. Retail queues these on the actor; the
     // host runs them when issued, which orders them correctly for the scripts
     // that follow with an attack.
@@ -881,8 +899,7 @@ struct ItemOps {
         if (slot < 0 || slot >= kSlotCount || (mask & (1u << slot)) == 0) {
             return false;
         }
-        if (const CharacterSheet* sheet = sheetOf(creature);
-            sheet != nullptr && !s.rules_.canEquip(*sheet, toInventory(*gear))) {
+        if (!canWear(creature, *gear)) {
             return false;
         }
         const std::uint32_t occupant = wornIn(creature, slot);
@@ -1009,6 +1026,14 @@ struct ItemOps {
             const script::GameObject* holder = object(creature);
             if (holder == nullptr) {
                 return;
+            }
+            if (kind == Kind::Creature && attrInt(*holder, "inv_loaded") == 0 && entityIndex != kNone) {
+                // Gear nobody has opened yet: read it off the UTC's Equip_ItemList, no item objects made.
+                for (const kotor::CreatureItem& entry : s.scene_.entities[entityIndex].creatureItems) {
+                    if (entry.slot >= 0) {
+                        addWorn(0, entry.resref, 0, entry.slot);
+                    }
+                }
             }
             for (const std::uint32_t id : holder->inventory) {
                 const script::GameObject* item = object(id);
@@ -1240,6 +1265,63 @@ bool equipMostDamaging(GameSession& session, std::uint32_t creature, bool ranged
     }
     const std::int32_t slot = offHand ? 5 : 4;
     return ops.slotOf(best) == slot || ops.equip(creature, best, slot);
+}
+
+// ACT_404 ActionEquipMostEffectiveArmor (script wrapper 0052c880, body 004f3a60): among the carried armors (baseitems
+// itemtype 31..38: armor classes 4..9, clothing, robes) the creature can wear (0051aa60), the one whose armor value is
+// highest replaces the worn one only when strictly higher. Armor value = the base AC + the raw CostValue of each active
+// Armor property (1) (the 0053a130 sum).
+bool equipMostEffectiveArmor(GameSession& session, std::uint32_t creature)
+{
+    if (!session.rules().loaded()) {
+        return false;
+    }
+    ItemOps ops(session);
+    const auto value = [&](std::uint32_t id) -> std::optional<std::int32_t> {
+        const script::GameObject* gear = ops.object(id);
+        if (gear == nullptr || !ops.isItem(id)) {
+            return std::nullopt;
+        }
+        const std::int32_t base = static_cast<std::int32_t>(gear->baseItem);
+        const std::int32_t type = session.rules().baseItemInt(base, "itemtype", 0);
+        if (type < 31 || type > 38) {
+            return std::nullopt;
+        }
+        std::int32_t total = session.rules().baseItemInt(base, "baseac", 0);
+        const std::uint32_t upgrades = static_cast<std::uint32_t>(attrInt(*gear, "item_upgrades", 0));
+        if (const kotor::ItemTemplate* templ = ops.templateFor(attrStr(*gear, "item_resref")); templ != nullptr) {
+            for (const kotor::ItemTemplate::Property& property : templ->properties) {
+                if (property.name == 1
+                    && (property.upgradeType == 255
+                        || (property.upgradeType < 32 && ((upgrades >> property.upgradeType) & 1u) != 0))) {
+                    total += property.costValue;
+                }
+            }
+        }
+        return total;
+    };
+    const std::uint32_t worn = ops.wornIn(creature, 1); // INVENTORY_SLOT_BODY
+    std::int32_t bestValue = 0;
+    if (worn != script::kObjectInvalid) {
+        bestValue = value(worn).value_or(0);
+    }
+    std::uint32_t best = script::kObjectInvalid;
+    for (const std::uint32_t id : ops.carried(creature)) {
+        const std::optional<std::int32_t> score = value(id);
+        if (!score.has_value() || *score <= bestValue || !ops.canWear(creature, *ops.object(id))) {
+            continue;
+        }
+        best = id;
+        bestValue = *score;
+    }
+    return best != script::kObjectInvalid && ops.equip(creature, best, 1);
+}
+
+// ACT_404
+Cells actionEquipMostEffectiveArmor(ActionCall& call)
+{
+    equipMostEffectiveArmor(call.session, call.self());
+    return ActionCall::none();
 }
 
 bool GameSession::equipItemObject(std::uint32_t creature, std::uint32_t item, std::int32_t slot)
@@ -2257,8 +2339,7 @@ Cells getBaseItemType(ActionCall& call)
     return ActionCall::retInt(ops.isItem(item) ? ops.object(item)->baseItem : kBaseItemInvalid);
 }
 
-// ACT_401 GetItemACValue: the base item's armour value (property bonuses are
-// not folded in).
+// ACT_401 GetItemACValue (retail 0053a130).
 Cells getItemACValue(ActionCall& call)
 {
     ItemOps ops(call.session);
@@ -2266,8 +2347,17 @@ Cells getItemACValue(ActionCall& call)
     if (!ops.isItem(item) || !call.session.rules().loaded()) {
         return ActionCall::retInt(0);
     }
-    return ActionCall::retInt(call.session.rules().baseItemInt(
-        static_cast<std::int32_t>(ops.object(item)->baseItem), "baseac", 0));
+    // 0053a130: the item's base AC plus the raw CostValue of every Armor property (1), upgrades not consulted.
+    std::int32_t total = call.session.rules().baseItemInt(
+        static_cast<std::int32_t>(ops.object(item)->baseItem), "baseac", 0);
+    if (const kotor::ItemTemplate* templ = ops.templateFor(attrStr(*ops.object(item), "item_resref")); templ != nullptr) {
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == 1) {
+                total += property.costValue;
+            }
+        }
+    }
+    return ActionCall::retInt(total);
 }
 
 // ACT_398 GetItemHasItemProperty
@@ -2419,6 +2509,7 @@ void registerItemActions(HandlerTable& table)
     table.add(397, getBaseItemType);
     table.add(398, getItemHasItemProperty);
     table.add(401, getItemACValue);
+    table.add(404, actionEquipMostEffectiveArmor);
     table.add(418, getGold);
     table.add(438, getSpellCastItem);
     table.add(444, takeGoldFromCreature);
