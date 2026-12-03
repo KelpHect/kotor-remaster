@@ -1432,6 +1432,64 @@ std::size_t spawnCreature(Scene& scene, Install& install, const std::string& utc
     }
 }
 
+bool changeCreatureAppearance(Scene& scene, Install& install, std::size_t index, std::uint32_t appearance)
+{
+    if (index >= scene.entities.size()) {
+        return false;
+    }
+    const std::shared_ptr<const TwoDa> appearances = install.table("appearance");
+    if (appearances == nullptr) {
+        return false;
+    }
+    for (auto it = scene.entityMeshes.begin(); it != scene.entityMeshes.end();) {
+        if (it->entity == index) {
+            it = scene.entityMeshes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    ++scene.meshRevision; // the renderers re-upload on a changed revision
+    Entity& entity = scene.entities[index];
+    entity.appearance = appearance;
+    std::string texture;
+    entity.bodyVariant = wornBodyVariant(install, entity);
+    entity.model = creatureModel(*appearances, appearance, texture, entity.bodyVariant);
+    entity.texture = texture;
+    if (entity.model.empty()) {
+        return true;
+    }
+    std::string error;
+    const std::shared_ptr<Mdl> model = loadModel(install, entity.model, error);
+    if (!model) {
+        scene.warnings.push_back(entity.model + ": " + error);
+        return true;
+    }
+    std::shared_ptr<Mdl> head;
+    const std::string headName = creatureHeadModel(install, *appearances, appearance);
+    if (!headName.empty()) {
+        std::string headError;
+        head = loadModel(install, headName, headError);
+        if (!head && !headError.empty()) {
+            scene.warnings.push_back(headName + ": " + headError);
+        }
+    }
+    buildMesh(scene, install, static_cast<std::uint32_t>(index), model, nullptr, {}, head, head ? "headhook" : "");
+    const Entity& rebuilt = scene.entities[index];
+    for (int hand = 0; hand < 2; ++hand) {
+        const std::string& name = hand == 0 ? rebuilt.weaponModel : rebuilt.offhandModel;
+        const std::string& attach = hand == 0 ? rebuilt.weaponAttach : rebuilt.offhandAttach;
+        if (name.empty()) {
+            continue;
+        }
+        std::string weaponError;
+        if (const std::shared_ptr<Mdl> weapon = loadModel(install, name, weaponError)) {
+            buildMesh(scene, install, static_cast<std::uint32_t>(index), weapon, model, attach);
+        }
+    }
+    attachHeadItem(scene, install, static_cast<std::uint32_t>(index), model, head);
+    return true;
+}
+
 BodyVariant armorBodyVariant(Install& install, const std::string& itemResref)
 {
     BodyVariant variant;

@@ -1084,13 +1084,53 @@ void reconcileDisguise(ScriptApi api)
     api.session.setDisguise(disguise);
 }
 
+// EffectDisguise on party members (k_ptar_sitharm, k_ptat_sandper, k_pman_airlock02 and 03 loop over the party): the
+// creature's body is rebuilt for the disguise appearance and for the real one when the effect ends.
+void reconcileCreatureDisguise(ScriptApi api, const std::vector<std::uint32_t>& objects)
+{
+    for (const std::uint32_t object : objects) {
+        if (object == api.pc()) {
+            continue;
+        }
+        const std::size_t entity = api.entityFor(object);
+        if (entity == static_cast<std::size_t>(-1) || entity >= api.scene().entities.size()) {
+            continue;
+        }
+        ActorState& actor = api.actor(object);
+        std::int64_t disguise = -1;
+        for (const AppliedEffect& held : actor.effects) {
+            if (held.type != 62) {
+                continue;
+            }
+            if (const EffectData* data = api.sim().engine.get<EffectData>(held.effect); data != nullptr) {
+                disguise = argInt(*data, 0);
+            }
+        }
+        const std::int64_t shown = static_cast<std::int64_t>(api.scene().entities[entity].appearance);
+        if (disguise >= 0) {
+            if (actor.disguiseBase < 0) {
+                actor.disguiseBase = shown;
+            }
+            if (shown != disguise) {
+                kotor::changeCreatureAppearance(api.scene(), api.install(), entity, static_cast<std::uint32_t>(disguise));
+            }
+        } else if (actor.disguiseBase >= 0) {
+            const std::int64_t base = actor.disguiseBase;
+            actor.disguiseBase = -1;
+            if (shown != base) {
+                kotor::changeCreatureAppearance(api.scene(), api.install(), entity, static_cast<std::uint32_t>(base));
+            }
+        }
+    }
+}
+
 } // namespace
 
 void tickScriptEffects(ScriptApi api, float dt)
 {
     std::vector<std::uint32_t> objects;
     for (const auto& [object, actor] : api.sim().actors) {
-        if (!actor.effects.empty() || !actor.holdClip.empty()) {
+        if (!actor.effects.empty() || !actor.holdClip.empty() || actor.disguiseBase >= 0) {
             objects.push_back(object);
         }
     }
@@ -1151,7 +1191,13 @@ void tickScriptEffects(ScriptApi api, float dt)
     }
     tickCreatureStates(api, dt, objects);
     reconcileDisguise(api);
+    reconcileCreatureDisguise(api, objects);
 }
+
+// EffectAreaOfEffect (171, retail OnApply 004dade0, remove 004db010, location variant 0050c6b0 case 31) is not
+// simulated: it builds a persistent area object from vfx_persistent.2da with enter, heartbeat and exit scripts, but
+// no script shipped with the game, in the base install or any module, calls it (all 248373 scripts scanned) and
+// vfx_persistent.2da holds three plot rows. The effect stays a stored record.
 
 void registerEffectActions(HandlerTable& table)
 {
