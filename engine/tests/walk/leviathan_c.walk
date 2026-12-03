@@ -2,11 +2,11 @@
 autodialogue first
 idle 3
 fight kills=3 heal=50 timeout=200
-use BodyBag lev40_detcard
-list kinds=creature,door,placeable,trigger range=15
 goto 54,154 timeout=60
-use lev40_blastdoorg nth=1 timeout=60
-list kinds=creature,door,placeable,trigger range=40
 fight kills=1 heal=50 timeout=200
-idle 3
-list kinds=creature,door,placeable,trigger range=40
+idle 2
+goto 118.4,152.6 timeout=200
+list kinds=creature,door,trigger range=30
+fight kills=1 heal=50 timeout=200 optional
+idle 2
+list kinds=creature,door,trigger range=30
