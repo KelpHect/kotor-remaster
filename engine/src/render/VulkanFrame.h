@@ -35,7 +35,7 @@ public:
     const RemasterSettings& settings() const { return settings_; }
 
     // The temporal upscaler (FSR) this frame resolves through, or nullptr for the plain compose.
-    void setUpscaler(VulkanFsr* fsr) { fsr_ = fsr; }
+    void setUpscaler(VulkanFsr* fsr) { fsr_ = fsr; resetRequested_ = true; }
     bool temporal() const { return fsr_ != nullptr; }
 
     // Per frame, before the scene pass: the camera matrices with this frame's jitter and the last
@@ -106,7 +106,8 @@ private:
     float previousUnjittered_[16]{};
     std::uint64_t jitterIndex_ = 0;
     float jitterPixels_[2]{};
-    bool reset_ = true;
+    bool reset_ = true;          // this frame is a cut: the upscaler drops its history
+    bool resetRequested_ = true; // the next frame must be a cut (new targets, new upscaler)
     double frameMs_ = 16.7;
     friend class VulkanFsr;
 };
