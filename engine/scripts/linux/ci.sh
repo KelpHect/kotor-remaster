@@ -21,7 +21,9 @@ cd /work/tree/engine
 BUILD=build/$PRESET
 if { [ "$MODE" = build ] || [ "$MODE" = all ] || [ "$MODE" = walk ]; } && [ "${SKIPBUILD:-0}" != 1 ]; then
     t0=$(date +%s)
-    cmake --preset "$PRESET" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > /work/configure.log 2>&1 || { tail -30 /work/configure.log; exit 92; }
+    # No precompiled headers here: ccache would hand back a cached .gch whose recorded header mtimes belong to another checkout,
+    # and GCC then ignores "#pragma once" ("redefinition of struct ..." in every unit). Without PCH ccache is exact.
+    cmake --preset "$PRESET" -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > /work/configure.log 2>&1 || { tail -30 /work/configure.log; exit 92; }
     cmake --build --preset "$PRESET" -- -k 0 -j "$JOBS" > /work/build.log 2>&1
     rc=$?
     echo "build rc=$rc seconds=$(( $(date +%s) - t0 ))"
