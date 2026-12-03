@@ -1,4 +1,5 @@
 #include "game/Rules.h"
+#include "core/Log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -139,6 +140,7 @@ CharacterSheet Rules::createCharacter(std::int32_t classId, std::int32_t level,
     for (const std::int32_t feat : grantedFeats(classId, sheet.level)) {
         sheet.feats.insert(feat);
     }
+    sheet.hitDice.assign(static_cast<std::size_t>(std::max(1, sheet.level)), classHitDie(sheet.classId));
     sheet.maxHp = maxHitPoints(sheet.classId, sheet.level, sheet.con);
     sheet.hp = sheet.maxHp;
     sheet.alignment = 50;
@@ -718,6 +720,21 @@ std::int32_t Rules::featDamageBonus(const CharacterSheet& sheet) const
 
 std::int32_t Rules::toughnessBonus(const CharacterSheet& sheet) const
 {
+    return toughnessPerLevel(sheet) * sheet.level;
+}
+
+std::int32_t Rules::maxHitPointsFromDice(const CharacterSheet& sheet) const
+{
+    const std::int32_t perLevel = static_cast<std::int32_t>(abilityModifier(sheet.con)) + toughnessPerLevel(sheet);
+    std::int32_t sum = 0;
+    for (const std::int32_t die : sheet.hitDice) {
+        sum += std::max<std::int32_t>(1, die + perLevel);
+    }
+    return std::max<std::int32_t>(1, sum);
+}
+
+std::int32_t Rules::toughnessPerLevel(const CharacterSheet& sheet) const
+{
     std::int32_t perLevel = 0;
     if (hasFeatLabel(sheet, "TOUGHNESS")) {
         perLevel = 1;
@@ -728,7 +745,7 @@ std::int32_t Rules::toughnessBonus(const CharacterSheet& sheet) const
     if (hasFeatLabel(sheet, "WOOKIE_ENDURANCE")) {
         perLevel += 2;
     }
-    return perLevel * sheet.level;
+    return perLevel;
 }
 
 std::int32_t Rules::damageReduction(const CharacterSheet& sheet) const
@@ -1354,6 +1371,15 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
         weapon.ranged = cellInt(*baseitems_, row, "rangedweapon", 0) != 0
             || cellInt(*baseitems_, row, "weapontype", 0) == 4;
         for (const kotor::ItemTemplate::Property& property : item.properties) {
+            // A property tied to an upgrade row (UpgradeType below 255) counts only while the item's Upgrades bit for
+            // that row is set, as for the player's own items (weaponPropertyBonus). Retail 0055fcd0 loads Upgrades
+            // (item +0x294) and each property's UpgradeType (+0x11) from the UTI; the apply site was not traced. A stock
+            // lightsaber UTI lists the properties of every crystal, lens and cell it can take, one UpgradeType
+            // each, with Upgrades 0: counting them all gave the Dark Jedi +35 to hit and +34 damage.
+            if (property.upgradeType != 255
+                && (property.upgradeType >= 32 || ((item.upgrades >> property.upgradeType) & 1u) == 0)) {
+                continue;
+            }
             switch (property.name) {
             case 5: // Enhancement
                 weapon.attackBonus += propertyValue(property);
@@ -1416,7 +1442,15 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
             if (!cached->second.has_value()) {
                 continue;
             }
-            const kotor::ItemTemplate& item = *cached->second;
+            // A worn item of a saved companion carries the save's own Upgrades and PropertiesList (retail loads both
+            // from the stored item, 0055fcd0); the template is only the base.
+            kotor::ItemTemplate savedItem;
+            if (carried.fromSave) {
+                savedItem = *cached->second;
+                savedItem.upgrades = carried.upgrades;
+                savedItem.properties = carried.properties;
+            }
+            const kotor::ItemTemplate& item = carried.fromSave ? savedItem : *cached->second;
             const std::string row = std::to_string(item.baseItem);
             if (carried.slot == 4) { // INVENTORY_SLOT_RIGHTWEAPON
                 readWeapon(stats.mainHand, item);
@@ -1435,6 +1469,10 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
                     hasArmorCap = true;
                 }
                 for (const kotor::ItemTemplate::Property& property : item.properties) {
+                    if (property.upgradeType != 255
+                        && (property.upgradeType >= 32 || ((item.upgrades >> property.upgradeType) & 1u) == 0)) {
+                        continue;
+                    }
                     if (property.name == 1) { // Armor
                         armorAc += propertyValue(property);
                     } else if (property.name == 20) { // DecreaseAC
@@ -1506,6 +1544,10 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
     if (stats.offHand.present) {
         finishWeapon(stats.offHand, true);
     }
+    logInfo("DERIVE " + entity.tag + " base_attack " + std::to_string(stats.baseAttack) + " str " + std::to_string(stats.abilities[0])
+            + " strMod " + std::to_string(strMod) + " main attack " + std::to_string(stats.mainHand.attackBonus) + " flat "
+            + std::to_string(stats.mainHand.flatDamage) + " dice " + std::to_string(stats.mainHand.dice) + "d"
+            + std::to_string(stats.mainHand.die) + " ac " + std::to_string(10 + classAc + stats.naturalAC + armorAc));
     entity.attackBonus = stats.mainHand.attackBonus;
     entity.damageMin = std::max(1, stats.mainHand.dice + stats.mainHand.flatDamage);
     entity.damageMax = std::max(entity.damageMin, stats.mainHand.maxDamage);
@@ -1555,6 +1597,26 @@ float Rules::perceptionRange(std::int32_t row, bool hearing) const
     } catch (const std::exception&) {
         return 20.0f;
     }
+}
+
+std::vector<std::int32_t> Rules::levelGrantedFeats(const CharacterSheet& sheet) const
+{
+    std::vector<std::int32_t> granted;
+    const std::string prefix = classColumnPrefix(sheet.classId);
+    if (!feat_ || prefix.empty()) {
+        return granted;
+    }
+    const int listColumn = feat_->columnIndex(prefix + "_list");
+    const int levelColumn = feat_->columnIndex(prefix + "_granted");
+    const std::string level = std::to_string(sheet.level);
+    for (std::size_t row = 0; listColumn >= 0 && levelColumn >= 0 && row < feat_->rowCount(); ++row) {
+        const auto id = static_cast<std::int32_t>(row);
+        if (feat_->cell(row, static_cast<std::size_t>(listColumn)) == "3"
+            && feat_->cell(row, static_cast<std::size_t>(levelColumn)) == level && !sheet.feats.contains(id)) {
+            granted.push_back(id);
+        }
+    }
+    return granted;
 }
 
 float Rules::partyDamageMultiplier() const

@@ -13,9 +13,13 @@
 #include "game/GameSession.h"
 
 #include "core/Log.h"
+#include "kotor/SaveGame.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <tuple>
 #include <set>
 
 namespace ke {
@@ -1686,20 +1690,29 @@ bool GameSession::useItem(std::uint32_t item, std::uint32_t user, std::uint32_t 
                    {"caller", scriptWorld_.pc}});
     for (std::size_t i = 0; i < scripts.size(); ++i) {
         const std::string& script = scripts[i];
+        // 005b6210 case 10 (005b6615..661d): a spell whose spells.2da FORCEHOSTILE cell is not above 0 and whose
+        // target is not the user loses its target (0x7f000000), so a friendly item power (the medpac rows 64..67,
+        // 84, 127..129 have an empty cell) always acts on its user. OBJECT_SELF of the impact script is the user:
+        // 004cdf50 posts event 8 from and to the caster (004ce1c3..004ce1e9) and the handler 004ff957 runs the
+        // script through 005d0fc0 with the receiver as owner (004ffa3f). A caller that wants another creature healed
+        // makes it the user, as the player does by taking control of it.
+        std::int32_t hostile = 0;
+        if (spells != nullptr) {
+            const std::string cell = spells->cell(std::to_string(spellIds[i]), "forcehostile");
+            hostile = (cell.empty() || cell == "****") ? 0 : std::atoi(cell.c_str());
+        }
+        const std::uint32_t spellTarget = (hostile <= 0 && target != user) ? user : target;
         ScriptContext context;
         context["lastSpellCaster"] = user;
-        context["spellTarget"] = target;
-        context["attemptedTarget"] = target;
+        context["spellTarget"] = spellTarget;
+        context["attemptedTarget"] = spellTarget;
         context["spellId"] = static_cast<std::uint32_t>(spellIds[i]);
         context["lastSpell"] = static_cast<std::uint32_t>(spellIds[i]);
         context["spellCastItem"] = item;
         context["itemActivated"] = item;
         context["itemActivator"] = user;
-        context["itemTarget"] = target;
-        // The medpac impact script k_sup_healing applies its heal to OBJECT_SELF and never reads
-        // GetSpellTargetObject (NCS: EffectHeal applied to object 0), so an item's impact script runs with the
-        // item's target as OBJECT_SELF; a use without a valid target runs it on the user.
-        api.runScript(script, (target != 0 && target != script::kObjectInvalid) ? target : user, context);
+        context["itemTarget"] = spellTarget;
+        api.runScript(script, user, context);
     }
     // Spend a charge; when none are left the use consumes one of the stack. An
     // item with no charges (equipment with an activation) is not consumed.
@@ -2580,6 +2593,82 @@ int runItemsFamilyTest(GameSession& game)
         game.flushScriptEvents();
         logInfo(concat("items family: medpac hp ", before, " -> ", game.playerHp()));
         check(game.playerHp() > before, "medpac_heals");
+    }
+
+    // ---- retail: the medpac heals its user whoever it was aimed at (005b6210 case 10, 004cdf50 event 8).
+    {
+        std::size_t other = kMissing;
+        for (std::size_t i = 0; i < game.scene().entities.size() && other == kMissing; ++i) {
+            const kotor::Entity& e = game.scene().entities[i];
+            if (e.kind == kotor::EntityKind::Creature && !e.dead && e.maxHitPoints > 10
+                && game.objectForEntityIndex(i) != game.scriptWorld().pc) {
+                other = i;
+            }
+        }
+        const std::uint32_t pcNow = game.scriptWorld().pc;
+        CharacterSheet hurt = game.character();
+        hurt.maxHp = std::max<std::int32_t>(hurt.maxHp, 40);
+        hurt.hp = 5;
+        game.setCharacterForTest(hurt);
+        const std::uint32_t medpac = game.giveItem("g_i_medeqpmnt01", pcNow, 1, script::kObjectInvalid);
+        check(other != kMissing && medpac != 0 && medpac != script::kObjectInvalid, "medpac_other_setup");
+        if (other != kMissing) {
+            game.scene().entities[other].hitPoints = game.scene().entities[other].maxHitPoints - 8;
+            const std::int32_t otherBefore = game.scene().entities[other].hitPoints;
+            const std::int32_t userBefore = game.playerHp();
+            check(game.useItem(medpac, pcNow, game.objectForEntityIndex(other)), "medpac_aimed_at_other_used");
+            game.flushScriptEvents();
+            check(game.scene().entities[other].hitPoints == otherBefore, "medpac_other_not_healed");
+            check(game.playerHp() > userBefore, "medpac_user_healed");
+        }
+    }
+
+    // ---- HP on load: retail never reads MaxHitPoints (005afce0), the player's maximum is the sum over the level
+    // entries and the current value is CurrentHitPoints + (maximum - HitPoints). Skipped without the retail saves.
+    {
+        std::filesystem::path saves = "E:/Projects/kotor-remaster/kotor-remaster/saves/My kotor saves 1.1/2. Dantooine";
+        for (const auto& [folder, expectMax, expectCurrent] :
+             {std::tuple<const char*, int, int>{"000135 - Game134", 16, 16},
+              std::tuple<const char*, int, int>{"000143 - Game142", 100, 100},
+              std::tuple<const char*, int, int>{"000171 - Game170", 124, 124}}) {
+            if (!std::filesystem::exists(saves / folder / "SAVEGAME.sav")) {
+                continue;
+            }
+            const kotor::OriginalSave loaded = kotor::readOriginalSave(saves / folder);
+            logInfo(concat("items family: load ", folder, " max ", loaded.maxHp, " hp ", loaded.hp, " dice ", loaded.hitDice.size()));
+            check(loaded.maxHp == expectMax && loaded.hp == expectCurrent && !loaded.hitDice.empty(),
+                  "hp_on_load");
+        }
+    }
+
+    // ---- retail maximum hit points: the sum over the level entries of max(1, hit die + CON modifier + Toughness)
+    // (004ed310). Values are those of the retail saves "2. Dantooine" 000135 (2 levels, Toughness, CON 12: 16),
+    // 000143 (9 levels: 100) and 000171 (11 levels: 124).
+    {
+        CharacterSheet sheet = game.character();
+        sheet.con = 12;
+        sheet.feats.clear();
+        sheet.feats.insert(84);
+        sheet.hitDice = {6, 6};
+        check(game.rules().maxHitPointsFromDice(sheet) == 16, "hp_from_dice_2_levels");
+        sheet.hitDice = {6, 6, 10, 10, 10, 10, 10, 10, 10};
+        check(game.rules().maxHitPointsFromDice(sheet) == 100, "hp_from_dice_9_levels");
+        sheet.hitDice = {6, 6, 10, 10, 10, 10, 10, 10, 10, 10, 10};
+        check(game.rules().maxHitPointsFromDice(sheet) == 124, "hp_from_dice_11_levels");
+        // A level-up adds the class hit die as a new entry, and the current value becomes the new maximum.
+        sheet.level = 11;
+        sheet.classId = 3;
+        sheet.xp = game.rules().xpForLevel(11);
+        sheet.maxHp = 124;
+        sheet.hp = 50;
+        game.setCharacterForTest(sheet);
+        game.giveXp(game.rules().xpForLevel(12) - sheet.xp);
+        game.applyLevelUp();
+        const std::int32_t die = game.rules().classHitDieOf(3);
+        logInfo(concat("items family: level-up hp max ", game.character().maxHp, " hit die ", die));
+        check(game.character().level == 12 && game.character().hitDice.size() == 12, "levelup_adds_hit_die_entry");
+        check(game.character().maxHp == 124 + std::max(1, die + 1 + 1), "levelup_max_hp_is_the_sum");
+        check(game.playerHp() == game.character().maxHp, "levelup_current_is_max");
     }
 
     logInfo(ok ? "items family: PASS" : "items family: FAIL");

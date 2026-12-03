@@ -918,6 +918,7 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     activeDialogue_.reset();
     dialogueView_ = {};
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     combatTarget_ = UINT32_MAX;
     selectedEntity_ = UINT32_MAX;
@@ -1379,6 +1380,13 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
     if (!result.error.empty()) {
         line << " error=" << result.error;
     }
+    if (resref == "k_ai_master") {
+        const std::size_t at = entityOfObject(actualSelf);
+        if (at != static_cast<std::size_t>(-1) && scene_.entities[at].partyAvatar) {
+            logInfo("AIMASTER " + scene_.entities[at].tag + " " + line.str()
+                    + " at " + std::to_string(elapsed_));
+        }
+    }
     scriptLog_.push_back(line.str());
     if (scriptLog_.size() > 8192) {
         scriptLog_.erase(scriptLog_.begin(), scriptLog_.begin() + 4096);
@@ -1409,6 +1417,23 @@ void GameSession::syncPlayerToScriptWorld()
     pc->attrs["force_points"] = static_cast<std::int64_t>(character_.fp);
     pc->attrs["max_force_points"] = static_cast<std::int64_t>(character_.maxFp);
     pc->attrs["faction"] = static_cast<std::int64_t>(0);
+}
+
+void GameSession::recomputePlayerMaxHp(bool refill)
+{
+    if (rules_.loaded() && !character_.hitDice.empty()) {
+        const std::int32_t old = std::max(1, playerMaxHp_);
+        const std::int32_t now = rules_.maxHitPointsFromDice(character_);
+        character_.maxHp = now;
+        playerMaxHp_ = now;
+        if (!refill) {
+            playerHp_ = std::clamp(playerHp_ + std::max<std::int32_t>(0, now - old), 0, now);
+        }
+    }
+    if (refill) {
+        playerHp_ = playerMaxHp_;
+    }
+    character_.hp = playerHp_;
 }
 
 void GameSession::applyCharacter(const CharacterSheet& sheet)
@@ -4405,6 +4430,7 @@ bool GameSession::startConversation(std::uint32_t owner, const std::string& resr
     active.dlg = std::move(dlg);
     activeDialogue_ = std::move(active);
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     if (audio_ && entityIndex != static_cast<std::size_t>(-1)) {
         effects_->speak(entityIndex, 6, EffectDirector::VoiceKind::Direct); // select, 005f4d60
     }
@@ -4491,6 +4517,7 @@ void GameSession::setDialogueForTest(kotor::Dlg dlg, std::string resref,
     activeDialogue_ = std::move(active);
     dialogueView_ = {};
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     showDialogueEntry(0);
 }
@@ -5221,6 +5248,7 @@ void GameSession::clearDialogueState()
     dialogueView_ = {};
     headFollow_.clear();
     sim_->dialoguePaused = false;
+    sim_->pausedObjects.clear();
     ++dialogueGeneration_;
     dialogueCameraModel_.reset();
     dialogueCameraClip_.clear();
@@ -6140,10 +6168,9 @@ void GameSession::updateDoorWalkThrough()
             continue;
         }
         if (!door.open || side == 0) {
-            // The side the PC first stood on when it came into the door's zone; a door a script opened before the PC
-            // arrived (Dantooine's dan13_door03, opened by the Enclave droid's k_pdan_droid14) counts the same way.
-            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0) is first seen
-            // from the side the PC came from; that side is the one to cross from.
+            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0; Dantooine's
+            // dan13_door03, opened by the Enclave droid's k_pdan_droid14) is first seen from the side the PC came
+            // from; that side is the one to cross from.
             if (std::fabs(along) > 0.3f) {
                 side = along > 0.0f ? 1 : -1;
             }
@@ -6513,13 +6540,8 @@ bool GameSession::learnFeat(std::int32_t featId)
     character_.feats.insert(featId);
     --character_.featPoints;
     if (rules_.loaded()) {
-        // Only the change counts: a saved character's maximum is not rebuilt from the class tables.
-        const std::int32_t oldMax = std::max(character_.maxHp, playerMaxHp_);
-        character_.maxHp = oldMax + (rules_.toughnessBonus(character_) - toughnessBefore);
-        character_.hp += std::max<std::int32_t>(0, character_.maxHp - oldMax);
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerHp_ + std::max<std::int32_t>(0, character_.maxHp - oldMax),
-                            playerMaxHp_);
+        recomputePlayerMaxHp(false);
+        (void)toughnessBefore;
     }
     logEvent("learn feat " + rules_.featName(featId));
     return true;
@@ -6597,12 +6619,7 @@ bool GameSession::spendAttributePoint(std::int32_t index)
     ++*value;
     --character_.attributePoints;
     if (index == 2 && rules_.loaded()) {
-        // One more Constitution point: the per-level modifier change times the levels, added to the current maximum.
-        const std::int32_t perLevelNow = rules_.maxHitPoints(character_.classId, 1, character_.con);
-        const std::int32_t perLevelBefore = rules_.maxHitPoints(character_.classId, 1, character_.con - 1);
-        character_.maxHp = std::max(character_.maxHp, playerMaxHp_) + (perLevelNow - perLevelBefore) * character_.level;
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerMaxHp_, playerHp_ + 1);
+        recomputePlayerMaxHp(false);
     }
     syncPlayerToScriptWorld();
     return true;
@@ -6623,11 +6640,38 @@ void GameSession::giveXp(std::int32_t amount){
         }
         feedback(text);
     }
-    const std::int32_t level = rules_.loaded() ? rules_.levelForXp(character_.xp)
-                                               : character_.level;
-    if (level > character_.level) {
-        const std::int32_t previousLevel = std::max(character_.level, rules_.loaded() ? rules_.levelForXp(character_.xp - amount) : 0);
-        for (std::int32_t next = character_.level + 1; next <= level; ++next) {
+    // 005af480: the XP total rises and the player's level waits for the level-up screen (applyLevelUp).
+    if (levelUpPending() && rules_.loaded() && rules_.levelForXp(character_.xp - amount) <= heldPlayerLevels()) {
+        if (localization_) {
+            feedback(localization_->tlk().text(1460)); // "Level Up!"
+        }
+        floatingText(scriptWorld_.pc, 4, rules_.levelForXp(character_.xp));
+    }
+    awardPartyXp(amount);
+    logEvent("xp +" + std::to_string(amount) + " = " + std::to_string(character_.xp));
+}
+
+std::int32_t GameSession::heldPlayerLevels() const
+{
+    // A multi-class sheet (a PC saved as Scoundrel 2 / Sentinel 7) holds its levels in two classes.
+    return character_.level + (character_.secondClassId >= 0 ? character_.secondClassLevel : 0);
+}
+
+bool GameSession::levelUpPending() const
+{
+    return rules_.loaded() && rules_.levelForXp(character_.xp) > heldPlayerLevels();
+}
+
+bool GameSession::applyLevelUp()
+{
+    if (!levelUpPending()) {
+        return false;
+    }
+    const std::int32_t level = rules_.levelForXp(character_.xp);
+    // The XP level is compared with the sum of both classes' levels, and the levels gained are credited to the first.
+    const std::int32_t heldLevels = heldPlayerLevels();
+    {
+        for (std::int32_t next = heldLevels + 1; next <= level; ++next) {
             if (rules_.loaded()) {
                 character_.skillPoints += rules_.skillPointsForLevel(character_.classId,
                                                                      character_.intel);
@@ -6638,29 +6682,68 @@ void GameSession::giveXp(std::int32_t amount){
                 ++character_.attributePoints;
             }
         }
-        character_.level = level;
+        character_.level += level - heldLevels;
         if (rules_.loaded()) {
-            // Each new level adds its own hit die plus the Constitution modifier to the maximum the character
-            // already has (a saved character keeps the points its earlier levels gave, and a multiclass Jedi
-            // levels on top of them); recomputing the whole sum from the current class threw those away (a
-            // saved 100 HP became 63 at the first Dantooine level-up). The per-level amount is Rules::maxHitPoints
-            // for one level. The retail level-up body was not traced.
-            const std::int32_t gained = rules_.maxHitPoints(character_.classId, 1, character_.con);
-            character_.maxHp = std::max(std::max(character_.maxHp, 0), playerMaxHp_) + gained * (level - previousLevel);
-            character_.hp = character_.maxHp;
+            // 005b27e0 / 005aabf0: each new level records the class's fixed hit die (classes.2da HitDie, not
+            // rolled) in its level entry; the maximum is then the sum over all level entries of both classes
+            // (004ed310) and the current value becomes the new maximum. Entries a sheet lacks are filled with the
+            // first class's die so the sum covers every held level.
+            while (static_cast<std::int32_t>(character_.hitDice.size()) < heldLevels) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            for (std::int32_t added = heldLevels; added < level; ++added) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            recomputePlayerMaxHp(true);
         }
         playerMaxHp_ = character_.maxHp;
         playerHp_ = playerMaxHp_;
         logEvent("level up " + std::to_string(level));
-        if (localization_) {
-            feedback(localization_->tlk().text(1460)); // "Level Up!"
-        }
-        floatingText(scriptWorld_.pc, 4, level);
         ScriptApi{*this}.raiseHook(sim_->moduleObject, "Mod_OnPlrLvlUp",
                                    {{"pcLevellingUp", scriptWorld_.pc}});
     }
-    awardPartyXp(amount);
-    logEvent("xp +" + std::to_string(amount) + " = " + std::to_string(character_.xp));
+    return true;
+}
+
+bool GameSession::autoLevelUp()
+{
+    const bool took = applyLevelUp();
+    if (!rules_.loaded()) {
+        return took;
+    }
+    // Recommended on each step (006f7390, 006f4e20, 006f3a80, 006f1f30), then Accept's class-granted feats.
+    if (character_.attributePoints > 0) {
+        const std::int32_t primary = rules_.primaryAbility(character_.classId);
+        while (primary >= 0 && spendAttributePoint(primary)) {
+        }
+    }
+    for (std::int32_t rank = 1; rank <= 8; ++rank) {
+        const std::int32_t skill = rules_.skillForRecommendRank(character_.classId, rank);
+        while (skill >= 0 && spendSkillRank(skill)) {
+        }
+    }
+    for (std::int32_t rank = 1; rank <= rules_.featCount() && character_.featPoints > 0; ++rank) {
+        const std::int32_t id = rules_.featForRecommendRank(character_.classId, rank);
+        if (id >= 0 && rules_.featIsAvailable(character_.classId, id)) {
+            learnFeat(id);
+        }
+    }
+    const bool dark = character_.alignment < 41;
+    for (std::int32_t rank = 1; rank <= static_cast<std::int32_t>(rules_.powerCount()) && character_.powerPoints > 0;
+         ++rank) {
+        const std::int32_t id = rules_.powerForRecommendRank(dark, rank);
+        if (id >= 0) {
+            learnLevelUpPower(id);
+        }
+    }
+    CharacterSheet sheet = character_;
+    for (const std::int32_t feat : rules_.levelGrantedFeats(character_)) {
+        sheet.feats.insert(feat);
+    }
+    if (sheet.feats.size() != character_.feats.size()) {
+        applyCharacter(sheet);
+    }
+    return took;
 }
 
 bool GameSession::useFeat(std::int32_t featId, std::uint32_t target)
@@ -7741,6 +7824,8 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     }
     character_.classId = saved.classId;
     character_.level = std::max(1, saved.level);
+    character_.secondClassId = saved.secondClassLevel > 0 ? saved.secondClassId : -1;
+    character_.secondClassLevel = saved.secondClassLevel > 0 ? saved.secondClassLevel : 0;
     character_.xp = saved.xp;
     character_.alignment = std::clamp(saved.alignment, 0, 100);
     character_.gender = std::clamp(saved.gender, 0, 1);
@@ -7768,6 +7853,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     character_.wis = saved.wis;
     character_.cha = saved.cha;
     character_.hp = std::max(1, saved.hp);
+    character_.hitDice = saved.hitDice;
     character_.maxHp = std::max(character_.hp, saved.maxHp);
     character_.feats.clear();
     for (const std::int32_t feat : saved.feats) {
@@ -7798,6 +7884,14 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     playerHp_ = character_.hp;
     playerMaxHp_ = character_.maxHp;
     playerDead_ = false;
+    {
+        // A loaded save builds the player's creature from the saved struct: Min1HP and Plot come from it, not from
+        // whatever the module this process booted into (the Endar Spire sets SetMinOneHP on the PC) left on the
+        // actor (CSWSCreature::LoadCreature 005afce0).
+        ActorCombat& pcCombat = ScriptApi{*this}.actor(scriptWorld_.pc).combat;
+        pcCombat.min1Hp = saved.min1Hp;
+        pcCombat.plot = saved.plot;
+    }
 
     scriptWorld_.globals.clear();
     globalKinds_.clear();
@@ -8303,6 +8397,7 @@ bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
     save.xp = character_.xp;
     save.hp = playerHp_;
     save.maxHp = std::max(playerHp_, playerMaxHp_);
+    save.hitDice = character_.hitDice;
     save.level = character_.level;
     save.classId = character_.classId;
     save.alignment = character_.alignment;

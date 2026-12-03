@@ -1,6 +1,7 @@
 #include "game/ScriptHost.h"
 
 #include "game/Ambience.h"
+#include "core/Log.h"
 #include "game/GameSession.h"
 
 #include <algorithm>
@@ -274,6 +275,9 @@ void ScriptApi::clearQueue(std::uint32_t object) const
 {
     ActorState& state = actor(object);
     for (const ActorAction& action : state.queue) {
+        if (action.kind == ActorActionKind::ResumeConversation) {
+            setObjectPaused(object, false); // 004cc390: removing a queued 0x20 clears the flag
+        }
         if (action.functor >= 0) {
             dropFunctor(action.functor);
         }
@@ -411,6 +415,20 @@ bool ScriptApi::inConversation(std::uint32_t object) const
 void ScriptApi::setDialoguePaused(bool paused) const
 {
     session.sim_->dialoguePaused = paused;
+}
+
+// The pause flag is per object (0052d330 sets obj+0x50 on the script's OBJECT_SELF); only the dialog owner's flag
+// gates the conversation (004cd580).
+void ScriptApi::setObjectPaused(std::uint32_t object, bool paused) const
+{
+    std::set<std::uint32_t>& set = session.sim_->pausedObjects;
+    if (paused) {
+        set.insert(object);
+    } else {
+        set.erase(object);
+    }
+    const std::uint32_t owner = session.activeDialogue_.has_value() ? session.activeDialogue_->npcObject : 0;
+    session.sim_->dialoguePaused = owner != 0 && set.count(owner) != 0;
 }
 
 bool ScriptApi::playAnimation(std::size_t entity, const std::string& name, bool loop) const

@@ -1236,6 +1236,7 @@ std::optional<ItemTemplate> loadItemTemplate(Install& install, const std::string
         item.charges = intField(uti, uti.rootIndex(), "Charges", 0);
         item.addCost = intField(uti, uti.rootIndex(), "AddCost", 0);
         item.modelVariation = intField(uti, uti.rootIndex(), "ModelVariation", 0);
+        item.upgrades = static_cast<std::uint32_t>(intField(uti, uti.rootIndex(), "Upgrades", 0));
         if (const GffField* list = uti.field(uti.rootIndex(), "PropertiesList"); list != nullptr) {
             for (const std::uint32_t entry : uti.list(*list)) {
                 ItemTemplate::Property property;
