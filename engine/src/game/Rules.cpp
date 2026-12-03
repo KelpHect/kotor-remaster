@@ -128,7 +128,7 @@ CharacterSheet Rules::createCharacter(std::int32_t classId, std::int32_t level,
     sheet.maxHp = maxHitPoints(sheet.classId, sheet.level, sheet.con);
     sheet.hp = sheet.maxHp;
     sheet.alignment = 50;
-    sheet.maxFp = maxForcePoints(sheet.classId, sheet.level, sheet.wis, sheet.cha);
+    sheet.maxFp = maxForcePoints(sheet.classId, sheet.level, sheet.wis, sheet.cha, sheet.feats.contains(116));
     sheet.fp = sheet.maxFp;
     if (skills_) {
         for (std::size_t row = 0; row < skills_->rowCount(); ++row) {
@@ -645,8 +645,12 @@ Rules::SpellTimes Rules::spellTimes(std::int32_t powerId) const
 }
 
 std::int32_t Rules::maxForcePoints(std::int32_t classId, std::int32_t level,
-                                   std::int32_t wisdom, std::int32_t charisma) const
+                                   std::int32_t wisdom, std::int32_t charisma, bool forceSensitive) const
 {
+    // Retail 004fd490, the branch of a creature with level records (the player, chargen): the sum over
+    // the levels of max(1, the level's Force die + WIS modifier + CHA modifier), a level of a class with
+    // no Force die adding nothing, plus 40 with Force Sensitive (feat 116). Reproduces the stored
+    // MaxForcePoints of a player with LvlStatForce 4 per Guardian level (WIS 12, CHA 12: 100).
     // classes.2da ForceDie per level plus the WIS and CHA modifiers per level, at
     // least 1 per level; ForceDie 0 classes have no Force points. The die is applied
     // flat (not rolled), the same way hit points are awarded here.
@@ -656,7 +660,7 @@ std::int32_t Rules::maxForcePoints(std::int32_t classId, std::int32_t level,
     }
     const std::int32_t perLevel = std::max<std::int32_t>(
         1, die + abilityModifier(wisdom) + abilityModifier(charisma));
-    return std::max<std::int32_t>(1, level) * perLevel;
+    return std::max<std::int32_t>(1, level) * perLevel + (forceSensitive ? 40 : 0);
 }
 
 std::int32_t Rules::forcePowerSaveDC(const CharacterSheet& sheet) const

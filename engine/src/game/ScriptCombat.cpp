@@ -4032,6 +4032,13 @@ int CombatOps::gate()
         creature.stats.feats = savedFeats;
     }
 
+    // ---- max Force points, 004fd490: stored MaxForcePoints of the Jedi companions of a retail save ----
+    check(kotor::retailMaxForcePoints(60, 10, 13, 16, false, true) == 100
+              && kotor::retailMaxForcePoints(44, 11, 12, 13, false, true) == 66
+              && kotor::retailMaxForcePoints(90, 3, 10, 10, true, true) == 130
+              && kotor::retailMaxForcePoints(90, 3, 10, 10, true, false) == 0,
+          "max_force_points_004fd490");
+
     // ---- special abilities in the talent pick (005ab9e0) and Body Fuel (004d4620) -------------
     {
         kotor::Entity& creature = *entity(hostile);
