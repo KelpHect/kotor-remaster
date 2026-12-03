@@ -7789,10 +7789,10 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     character_.maxFp = std::max(saved.maxForcePoints, saved.forcePoints);
     // The level-up points belong to the loaded creature, not to the session that was running (the
     // walk's start module left some, which drew the portrait's level-up badge that retail lacks on
-    // this save: XP 0, level 1). NOT READ: the player's saved SkillPoints and pending feat or power
-    // picks (OriginalSave carries none), so a save with points waiting loses them here.
+    // this save: XP 0, level 1). The unspent skill points are the creature's own SkillPoints (LoadCreature 005afce0
+    // reads them into stats +0x28 at 005b10e9).
     character_.attributePoints = 0;
-    character_.skillPoints = 0;
+    character_.skillPoints = std::max(0, saved.skillPoints);
     character_.featPoints = 0;
     character_.powerPoints = 0;
     character_.str = saved.str;
@@ -8350,6 +8350,7 @@ bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
     save.yaw = yaw_;
     save.gold = gold_;
     save.xp = character_.xp;
+    save.skillPoints = character_.skillPoints; // the creature's SkillPoints (005afce0 reads it back)
     save.hp = playerHp_;
     save.maxHp = std::max(playerHp_, playerMaxHp_);
     save.hitDice = character_.hitDice;

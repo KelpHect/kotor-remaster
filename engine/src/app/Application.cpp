@@ -4084,10 +4084,16 @@ int runFactionTest(GameSession& game, const std::string& scriptPath)
         std::filesystem::temp_directory_path() / "kotor-faction-test-save";
     std::error_code error;
     std::filesystem::remove_all(saveFolder, error);
+    // The PC's unspent skill points go out as the creature's SkillPoints and come back (LoadCreature 005afce0 reads
+    // them into stats +0x28, 005b10e9).
+    const std::int32_t heldSkillPoints = game.character().skillPoints;
+    game.character().skillPoints = 3;
     const bool saved = game.saveOriginalSave(saveFolder, "Faction Test");
+    game.character().skillPoints = heldSkillPoints;
     check(saved, "save");
     if (saved) {
         const kotor::OriginalSave written = kotor::readOriginalSave(saveFolder);
+        check(written.skillPoints == 3, "save_skill_points_written");
         FactionSystem restored;
         std::string facError;
         check(restored.loadFac(written.repute, facError), "fac_parse");
@@ -4098,6 +4104,7 @@ int runFactionTest(GameSession& game, const std::string& scriptPath)
         check(reloaded.loadOriginalSave(saveFolder), "reload");
         check(reloaded.reputation(0, 7) == expected, "fac_reload");
         check(reloaded.reputation(0, 1) == 0, "fac_reload_hostility");
+        check(reloaded.character().skillPoints == 3, "load_skill_points_read");
     }
     std::filesystem::remove_all(saveFolder, error);
     game.setReputation(0, 7, base);
