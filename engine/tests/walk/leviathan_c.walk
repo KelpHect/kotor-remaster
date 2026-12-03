@@ -1,7 +1,12 @@
 # Leviathan C: from the retail save "4. Leviathan/000384" (lev_m40ac) discovery
 autodialogue first
-sheet
 idle 3
 fight kills=3 heal=50 timeout=200
-heal
+use BodyBag lev40_detcard
+list kinds=creature,door,placeable,trigger range=15
+goto 54,154 timeout=60
+use lev40_blastdoorg nth=1 timeout=60
+list kinds=creature,door,placeable,trigger range=40
+fight kills=1 heal=50 timeout=200
+idle 3
 list kinds=creature,door,placeable,trigger range=40
