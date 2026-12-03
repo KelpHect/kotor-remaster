@@ -16,6 +16,10 @@
 struct ImDrawList;
 struct ImDrawCmd;
 
+namespace ke::kotor {
+class TextureCache;
+}
+
 namespace ke {
 
 // Same signature as ImGui's ImDrawCallback.
@@ -115,6 +119,9 @@ public:
         (void)count;
     }
     virtual bool screenshot(const std::filesystem::path& path) { (void)path; return false; }
+    // Remaster S16-01: high-resolution texture replacements, taken by the uploads that follow (Vulkan
+    // only; other backends keep the shipped textures). Null restores Classic.
+    virtual void setTextureCache(std::shared_ptr<kotor::TextureCache> cache) { (void)cache; }
 
     // ---- 3D GUI previews (character generation model controls) ----------------
     // The preview scene is separate from the world scene: it is uploaded once with
@@ -167,6 +174,11 @@ public:
     virtual void setRemaster(const RemasterSettings& settings) { (void)settings; }
     // One line on what the remaster frame runs now ("" when Classic).
     virtual std::string remasterStatus() const { return {}; }
+    // The active remaster upscaler as the user sees it: "FSR 4 (ML)", "FSR 3.1.6 (fallback: <reason>)",
+    // "off", or "off (FSR unavailable: <reason>)". Empty when the remaster frame is not running.
+    virtual std::string remasterUpscaler() const { return {}; }
+    // A one-time on-screen notice (an upscaler fallback engaged); empty when there is none. Taking it clears it.
+    virtual std::string takeRemasterNotice() { return {}; }
 
     virtual const BackendInfo& info() const = 0;
 };

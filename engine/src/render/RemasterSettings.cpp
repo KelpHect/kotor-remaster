@@ -5,8 +5,20 @@
 #include <fstream>
 #include <sstream>
 #include <string_view>
+#include <vector>
 
 namespace ke {
+
+namespace {
+
+std::string concatHdr(const char* key, float value)
+{
+    std::ostringstream out;
+    out << key << value;
+    return out.str();
+}
+
+} // namespace
 
 bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out)
 {
@@ -15,7 +27,7 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.enabled = on;
     } else if (key == "upscaler") {
         const int index = static_cast<int>(value);
-        out.upscaler = index == 1 ? RemasterUpscaler::Fsr : index == 2 ? RemasterUpscaler::Fsr3 : RemasterUpscaler::Bilinear;
+        out.upscaler = index == 0 ? RemasterUpscaler::Bilinear : RemasterUpscaler::Fsr; // 2 was fsr3: now FSR 4
     } else if (key == "quality") {
         out.quality = static_cast<RemasterQuality>(std::clamp(static_cast<int>(value), 0, 5));
     } else if (key == "render_scale") {
@@ -64,6 +76,35 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.rayTracing.emissiveStrength = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 8.0f);
     } else if (key == "rt_shadow_strength") {
         out.rayTracing.shadowStrength = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 1.0f);
+    } else if (key == "hdr") {
+        const int index = static_cast<int>(value);
+        out.hdr = index == 1 ? RemasterHdr::Hdr10 : index == 2 ? RemasterHdr::ScRgb : RemasterHdr::Off;
+    } else if (key == "hdr_paper_white") {
+        out.hdrPaperWhite = std::clamp(value, 80.0f, 500.0f);
+    } else if (key == "hdr_peak") {
+        out.hdrPeak = value <= 0.0f ? 0.0f : std::clamp(value, 200.0f, 10000.0f);
+    } else if (key == "hdr_black") {
+        out.hdrBlack = std::clamp(value, 0.0f, 1.0f);
+    } else if (key == "hdr_wide_gamut") {
+        out.hdrWideGamut = on;
+    } else if (key == "msaa") {
+        out.msaa = std::clamp(static_cast<int>(value), 1, 64);
+    } else if (key == "anisotropy") {
+        out.anisotropy = std::clamp(static_cast<int>(value), 1, 64);
+    } else if (key == "ao") {
+        out.ao = on;
+    } else if (key == "ao_radius") {
+        out.aoRadius = std::clamp(value, 0.05f, 10.0f);
+    } else if (key == "ao_strength") {
+        out.aoStrength = std::clamp(value, 0.0f, 2.0f);
+    } else if (key == "bloom") {
+        out.bloom = on;
+    } else if (key == "bloom_intensity") {
+        out.bloomIntensity = std::clamp(value > 1.0f ? value / 100.0f : value, 0.0f, 1.0f);
+    } else if (key == "tonemap") {
+        out.tonemap = on;
+    } else if (key == "bloom_knee") {
+        out.bloomKnee = std::clamp(value, 0.0f, 1.0f);
     } else {
         return false;
     }
@@ -85,6 +126,15 @@ bool readRemasterSettings(const std::filesystem::path& path, RemasterSettings& o
             continue;
         }
         const std::string key = line.substr(prefix.size(), equals - prefix.size());
+        if (key == "hires_textures") {
+            std::string folder = line.substr(equals + 1);
+            while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) {
+                folder.pop_back();
+            }
+            out.hiresTextures = std::filesystem::path(folder);
+            any = true;
+            continue;
+        }
         const float value = std::strtof(line.c_str() + equals + 1, nullptr);
         any = applyRemasterKey(key, value, out) || any;
     }
@@ -136,6 +186,55 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         return number(n) && n >= 1.0f && applyRemasterKey("rt_ao_rays", n, out);
     } else if (name == "--rt-shadow-rays") {
         return number(n) && n >= 1.0f && applyRemasterKey("rt_shadow_rays", n, out);
+    } else if (name == "--remaster-hdr-calibrate") {
+        out.hdrCalibrate = true;
+    } else if (name == "--remaster-options") {
+        out.optionsPanel = true;
+    } else if (name == "--remaster-hdr-wide-gamut") {
+        out.hdrWideGamut = true;
+    } else if (name == "--remaster-hdr") {
+        return parseRemasterHdr(value, out.hdr);
+    } else if (name == "--remaster-hdr-peak") {
+        return number(n) && applyRemasterKey("hdr_peak", n, out);
+    } else if (name == "--remaster-hdr-paper-white") {
+        return number(n) && applyRemasterKey("hdr_paper_white", n, out);
+    } else if (name == "--remaster-hdr-black") {
+        return number(n) && applyRemasterKey("hdr_black", n, out);
+    } else if (name == "--remaster-ao") {
+        out.ao = true;
+    } else if (name == "--remaster-bloom") {
+        out.bloom = true;
+    } else if (name == "--remaster-tonemap") {
+        out.tonemap = true;
+    } else if (name == "--remaster-fg-record") {
+        if (value.empty()) {
+            return false;
+        }
+        out.fgRecord = std::filesystem::path(value);
+    } else if (name == "--remaster-fg-record-frames") {
+        if (!number(n) || n < 2.0f || n > 600.0f) {
+            return false;
+        }
+        out.fgRecordFrames = static_cast<int>(n);
+    } else if (name == "--remaster-hires-textures") {
+        if (value.empty()) {
+            return false;
+        }
+        out.hiresTextures = std::filesystem::path(value);
+    } else if (name == "--remaster-post-fallback") {
+        out.postFallback = value;
+    } else if (name == "--remaster-msaa" || name == "--remaster-anisotropy") {
+        if (!number(n) || n < 1.0f || n > 64.0f) {
+            return false;
+        }
+        return applyRemasterKey(name == "--remaster-msaa" ? "msaa" : "anisotropy", n, out);
+    } else if (name == "--remaster-ao-radius" || name == "--remaster-ao-strength"
+               || name == "--remaster-bloom-intensity" || name == "--remaster-bloom-knee") {
+        return number(n) && applyRemasterKey(name.substr(11) == "ao-radius" ? "ao_radius"
+                                                 : name.substr(11) == "ao-strength" ? "ao_strength"
+                                                 : name.substr(11) == "bloom-intensity" ? "bloom_intensity"
+                                                                                        : "bloom_knee",
+                                             n, out);
     } else if (name == "--remaster-upscaler") {
         return parseRemasterUpscaler(value, out.upscaler);
     } else if (name == "--remaster-quality") {
@@ -158,10 +257,8 @@ bool parseRemasterUpscaler(const std::string& text, RemasterUpscaler& out)
 {
     if (text == "bilinear" || text == "none" || text == "off") {
         out = RemasterUpscaler::Bilinear;
-    } else if (text == "fsr" || text == "fsr4" || text == "auto") {
+    } else if (text == "fsr" || text == "fsr4") {
         out = RemasterUpscaler::Fsr;
-    } else if (text == "fsr3") {
-        out = RemasterUpscaler::Fsr3;
     } else {
         return false;
     }
@@ -196,14 +293,63 @@ bool parseRemasterDebugView(const std::string& text, RemasterDebugView& out)
     return true;
 }
 
+bool parseRemasterHdr(const std::string& text, RemasterHdr& out)
+{
+    if (text == "off" || text == "sdr") {
+        out = RemasterHdr::Off;
+    } else if (text == "hdr10" || text == "pq" || text == "on") {
+        out = RemasterHdr::Hdr10;
+    } else if (text == "scrgb") {
+        out = RemasterHdr::ScRgb;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+const char* remasterHdrName(RemasterHdr hdr)
+{
+    switch (hdr) {
+    case RemasterHdr::Hdr10: return "hdr10";
+    case RemasterHdr::ScRgb: return "scrgb";
+    case RemasterHdr::Off: break;
+    }
+    return "off";
+}
+
+bool writeRemasterHdrSettings(const std::filesystem::path& path, const RemasterSettings& settings)
+{
+    std::vector<std::string> lines;
+    {
+        std::ifstream file(path);
+        std::string line;
+        while (std::getline(file, line)) {
+            if (line.rfind("remaster.hdr_", 0) != 0) {
+                lines.push_back(line);
+            }
+        }
+    }
+    lines.push_back(concatHdr("remaster.hdr_paper_white=", settings.hdrPaperWhite));
+    lines.push_back(concatHdr("remaster.hdr_peak=", settings.hdrPeak));
+    lines.push_back(concatHdr("remaster.hdr_black=", settings.hdrBlack));
+    lines.push_back(concatHdr("remaster.hdr_wide_gamut=", settings.hdrWideGamut ? 1.0f : 0.0f));
+    std::ofstream out(path, std::ios::trunc);
+    if (!out) {
+        return false;
+    }
+    for (const std::string& line : lines) {
+        out << line << "\n";
+    }
+    return static_cast<bool>(out);
+}
+
 const char* remasterUpscalerName(RemasterUpscaler upscaler)
 {
     switch (upscaler) {
     case RemasterUpscaler::Fsr: return "fsr";
-    case RemasterUpscaler::Fsr3: return "fsr3";
     case RemasterUpscaler::Bilinear: break;
     }
-    return "bilinear";
+    return "off";
 }
 
 const char* remasterQualityName(RemasterQuality quality)
@@ -236,10 +382,33 @@ float remasterUpscaleRatio(const RemasterSettings& settings)
     return 1.0f;
 }
 
+bool RemasterSettings::postFalls(const std::string& feature) const
+{
+    std::size_t start = 0;
+    while (start <= postFallback.size()) {
+        std::size_t end = postFallback.find(',', start);
+        if (end == std::string::npos) {
+            end = postFallback.size();
+        }
+        if (postFallback.compare(start, end - start, feature) == 0) {
+            return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
 std::string describeRemaster(const RemasterSettings& settings)
 {
+    std::ostringstream post;
+    if (settings.postAny()) {
+        post << "; msaa " << settings.msaa << ", anisotropy " << settings.anisotropy << ", ao "
+             << (settings.ao ? "on" : "off") << ", bloom " << (settings.bloom ? "on" : "off") << ", tonemap " << (settings.tonemap ? "on" : "off")
+             << ", hires textures "
+             << (settings.hiresTextures.empty() ? "off" : settings.hiresTextures.string());
+    }
     if (!settings.enabled) {
-        return "off (Classic)";
+        return "off (Classic frame)" + post.str();
     }
     std::ostringstream out;
     out << "on, upscaler " << remasterUpscalerName(settings.upscaler) << " " << remasterQualityName(settings.quality)
@@ -253,6 +422,11 @@ std::string describeRemaster(const RemasterSettings& settings)
             << (rt.reflections ? " reflections" : "") << (rt.gi ? " gi" : "") << (rt.shadowMaps ? " shadow-maps" : "")
             << (rt.softShadows ? " soft-shadows" : "") << (rt.emissive ? " emissive" : "");
     }
+    if (settings.hdr != RemasterHdr::Off) {
+        out << ", hdr " << remasterHdrName(settings.hdr) << " paper white " << settings.hdrPaperWhite << " peak "
+            << settings.hdrPeak << " black " << settings.hdrBlack << (settings.hdrWideGamut ? " wide gamut" : "");
+    }
+    out << post.str();
     return out.str();
 }
 
