@@ -188,6 +188,8 @@ private:
     std::uint32_t causticLightCount_ = 0;
     std::uint32_t photonCount_ = 0;
     std::size_t materialCapacity_ = 0;
+    std::uint64_t materialsFrame_ = ~0ull; // the frame beginMaterials last ran in
+    std::vector<float> weights_;           // the light CDF's weights (reused every frame)
 
     // Timestamps (--rt-stats).
     VkQueryPool queryPool_ = VK_NULL_HANDLE;
