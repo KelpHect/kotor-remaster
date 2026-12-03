@@ -3,6 +3,7 @@
 // batch comes from makeMaterialBatch or from loadModule, an emitter's from makeEmitterBatch.
 //
 // KE_TEX_AUDIT_DIR names the output folder; each row is engine data for an offline comparison.
+#include "kotor/CaseFs.h"
 #include "game/TextureAudit.h"
 
 #include "core/Log.h"
@@ -1237,7 +1238,7 @@ int runTextureAudit(GameSession& game)
     const std::filesystem::path dir(folder);
     std::filesystem::create_directories(dir);
     std::set<std::string> stems;
-    for (const auto& entry : std::filesystem::directory_iterator(install.root() / "modules")) {
+    for (const auto& entry : std::filesystem::directory_iterator(ke::kotor::caseResolve(install.root() / "modules"))) {
         const std::string low = lower(entry.path().filename().string());
         if (low.ends_with(".rim") && !low.ends_with("_s.rim")) {
             stems.insert(entry.path().stem().string());
