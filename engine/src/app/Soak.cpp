@@ -50,7 +50,13 @@ constexpr double kIdleHeapLimit = 32.0 * kKiB;
 constexpr double kModuleHeapLimit = 256.0 * kKiB;
 constexpr double kUiHeapLimit = 64.0 * kKiB;
 constexpr double kIdlePrivateLimit = 64.0 * kKiB;
+#if defined(__linux__)
+// glibc keeps mapped data the Windows heap would decommit (live heap bytes, the strict leak gate, stay flat), so the
+// busy scenarios get twice the private-bytes slope.
+constexpr double kBusyPrivateLimit = 4096.0 * kKiB;
+#else
 constexpr double kBusyPrivateLimit = 2048.0 * kKiB;
+#endif
 constexpr double kGpuLimit = 1024.0 * kKiB;
 constexpr double kHandleLimit = 0.5;
 constexpr double kGuiObjectLimit = 0.25;
