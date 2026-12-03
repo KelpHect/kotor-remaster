@@ -1479,9 +1479,13 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
     entity.defense = 10 + classAc + stats.naturalAC + armorAc + std::min(dexMod, dexCap);
     // Class table plus ability; the UTC value on top. The base helpers 005ab810,
     // 005ab880 and 005ab8f0 were not read to the end, so this split is an assumption.
-    entity.fortSave += fort + conMod;
-    entity.refSave += reflex + dexMod;
-    entity.willSave += will + wisMod;
+    // 005ab810 / 005ab880 / 005ab8f0 total UTC bonus byte + class tables (005aa1b0 / 005aa2f0 / 005aa430) +
+    // the ability modifier; each class total also takes the Conditioning feats (22 +3, 21 +2, 13 +1, the
+    // highest only), for the Fortitude, Reflex and Will totals alike.
+    const std::int32_t conditioning = hasFeat(22) ? 3 : hasFeat(21) ? 2 : hasFeat(13) ? 1 : 0;
+    entity.fortSave += fort + conMod + conditioning;
+    entity.refSave += reflex + dexMod + conditioning;
+    entity.willSave += will + wisMod + conditioning;
 }
 
 std::int32_t Rules::killXp(std::int32_t leaderLevel, float challengeRating,
