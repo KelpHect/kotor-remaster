@@ -13,9 +13,13 @@
 #include "game/GameSession.h"
 
 #include "core/Log.h"
+#include "kotor/SaveGame.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <tuple>
 #include <set>
 
 namespace ke {
@@ -838,6 +842,29 @@ struct ItemOps {
         setInt(*worn, "item_slot", -1);
     }
 
+    // The wearer's race and subrace feed the item's racial and droid/human limits (005182f0). The player is human
+    // (racialtypes 6, ScriptObjects.cpp); a companion reads its UTC. Creatures without a sheet wear anything.
+    bool canWear(std::uint32_t creature, const script::GameObject& gear) const
+    {
+        return canWearRow(creature, toInventory(gear));
+    }
+
+    bool canWearRow(std::uint32_t creature, const InventoryItem& row) const
+    {
+        const CharacterSheet* sheet = sheetOf(creature);
+        if (sheet == nullptr) {
+            return true;
+        }
+        std::int32_t race = 6;
+        std::int32_t subRace = 0;
+        if (creature != pc()) {
+            const std::size_t index = api().entityFor(creature);
+            race = index != kNone ? s.scene_.entities[index].stats.race : -1;
+            subRace = index != kNone ? s.scene_.entities[index].stats.subRace : 0;
+        }
+        return s.rules_.canEquip(*sheet, row, race, subRace);
+    }
+
     // ActionEquipItem / ActionUnequipItem. Retail queues these on the actor; the
     // host runs them when issued, which orders them correctly for the scripts
     // that follow with an attack.
@@ -877,8 +904,7 @@ struct ItemOps {
         if (slot < 0 || slot >= kSlotCount || (mask & (1u << slot)) == 0) {
             return false;
         }
-        if (const CharacterSheet* sheet = sheetOf(creature);
-            sheet != nullptr && !s.rules_.canEquip(*sheet, toInventory(*gear))) {
+        if (!canWear(creature, *gear)) {
             return false;
         }
         const std::uint32_t occupant = wornIn(creature, slot);
@@ -939,11 +965,168 @@ struct ItemOps {
         return true;
     }
 
+
+    // ---- item properties as held effects --------------------------------------
+
+    // What a creature wears turns into effects the combat readers already consume (ability, save, skill, AC,
+    // regeneration, immunity, resistance, reduction, force resistance, true seeing, disguise, deflection, bonus feats).
+    // Retail's stat paths (005aa570 GetSkillRank, 004f3fe0 GetTotalEffectBonus) read only creature effects and carry no
+    // item scan, while the weapon-only properties (Massive Criticals, DamageNone, Keen, damage type) are queried off the
+    // swinging weapon (005a9050, 005a5130, 004ed5e0); those stay in Rules and the Profile. Which property makes which
+    // effect follows itempropdef.2da; the retail routine that builds them on equip was not located.
+    // A property tied to an upgrade row counts only while that Upgrades bit is set (0055fcd0 loads the bit mask).
+    void syncEffects(std::uint32_t creature) const
+    {
+        const Kind kind = kindOf(creature);
+        if ((kind != Kind::Party && kind != Kind::Creature) || !s.rules_.loaded()) {
+            return;
+        }
+        struct Worn {
+            std::uint32_t object = 0;
+            std::string resref;
+            std::uint32_t upgrades = 0;
+            std::int32_t slot = -1;
+            const std::vector<kotor::ItemTemplate::Property>* properties = nullptr;
+        };
+        std::vector<Worn> worn;
+        const std::size_t entityIndex = api().entityFor(creature);
+        const auto fromSave = [&](const std::string& resref, std::int32_t slot) -> const kotor::CreatureItem* {
+            if (entityIndex == kNone || creature == pc()) {
+                return nullptr;
+            }
+            for (const kotor::CreatureItem& entry : s.scene_.entities[entityIndex].creatureItems) {
+                if (entry.fromSave && entry.slot == slot && lowerStr(entry.resref) == lowerStr(resref)) {
+                    return &entry;
+                }
+            }
+            return nullptr;
+        };
+        const auto addWorn = [&](std::uint32_t object, const std::string& resref, std::uint32_t upgrades,
+                                 std::int32_t slot) {
+            Worn one;
+            one.object = object;
+            one.resref = resref;
+            one.upgrades = upgrades;
+            one.slot = slot;
+            if (const kotor::CreatureItem* saved = fromSave(resref, slot); saved != nullptr) {
+                one.upgrades = saved->upgrades; // a saved companion's own Upgrades and PropertiesList
+                one.properties = &saved->properties;
+            } else if (const kotor::ItemTemplate* templ = s.rules_.itemTemplate(resref); templ != nullptr) {
+                one.properties = &templ->properties;
+            }
+            if (one.properties != nullptr) {
+                worn.push_back(std::move(one));
+            }
+        };
+        if (creature == pc()) {
+            for (const InventoryItem& row : s.character_.inventory) {
+                if (row.equipped && row.slot >= 0) {
+                    addWorn(row.object, row.resref, row.upgrades, row.slot);
+                }
+            }
+        } else {
+            if (kind == Kind::Party) {
+                syncCompanion(creature);
+            }
+            const script::GameObject* holder = object(creature);
+            if (holder == nullptr) {
+                return;
+            }
+            if (kind == Kind::Creature && attrInt(*holder, "inv_loaded") == 0 && entityIndex != kNone) {
+                // Gear nobody has opened yet: read it off the UTC's Equip_ItemList, no item objects made.
+                for (const kotor::CreatureItem& entry : s.scene_.entities[entityIndex].creatureItems) {
+                    if (entry.slot >= 0) {
+                        addWorn(0, entry.resref, 0, entry.slot);
+                    }
+                }
+            }
+            for (const std::uint32_t id : holder->inventory) {
+                const script::GameObject* item = object(id);
+                if (item == nullptr || !item->valid || attrInt(*item, "item_slot", -1) < 0) {
+                    continue;
+                }
+                addWorn(id, attrStr(*item, "item_resref"),
+                        static_cast<std::uint32_t>(attrInt(*item, "item_upgrades", 0)),
+                        static_cast<std::int32_t>(attrInt(*item, "item_slot")));
+            }
+        }
+        std::uint64_t hash = 1469598103934665603ull;
+        const auto mix = [&](std::uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
+        for (const Worn& one : worn) {
+            for (const char c : one.resref) {
+                mix(static_cast<unsigned char>(c));
+            }
+            mix(one.upgrades);
+            mix(static_cast<std::uint64_t>(one.slot + 1));
+            mix(one.properties->size());
+        }
+        std::vector<AppliedEffect>& held = api().actor(creature).effects;
+        const std::size_t present = static_cast<std::size_t>(std::count_if(
+            held.begin(), held.end(), [](const AppliedEffect& e) { return e.itemProperty; }));
+        const auto known = s.itemEffectState_.find(creature);
+        if (known != s.itemEffectState_.end() && known->second.hash == hash && known->second.count == present) {
+            return;
+        }
+        std::erase_if(held, [](const AppliedEffect& e) { return e.itemProperty; });
+        std::set<std::int32_t> feats;
+        const bool playerSheet = creature == pc();
+        std::vector<Rules::ItemEffectSpec> specs;
+        for (const Worn& one : worn) {
+            for (const kotor::ItemTemplate::Property& property : *one.properties) {
+                if (property.upgradeType != 255
+                    && (property.upgradeType >= 32 || ((one.upgrades >> property.upgradeType) & 1u) == 0)) {
+                    continue;
+                }
+                specs.clear();
+                std::int32_t bonusFeat = -1;
+                s.rules_.itemPropertyEffects(property, playerSheet, specs, bonusFeat);
+                if (bonusFeat >= 0) {
+                    feats.insert(bonusFeat);
+                }
+                for (const Rules::ItemEffectSpec& spec : specs) {
+                    std::string key = std::to_string(spec.type) + ":" + std::to_string(spec.interval);
+                    for (const std::int32_t arg : spec.args) {
+                        key += "," + std::to_string(arg);
+                    }
+                    auto [record, added] = s.itemEffectRecords_.try_emplace(key, 0);
+                    if (added) {
+                        EffectData data;
+                        data.type = spec.type;
+                        for (std::size_t i = 0; i < spec.args.size(); ++i) {
+                            data.args.push_back(spec.type == 3 && i == 1 ? script::Value::makeFloat(spec.interval)
+                                                                         : script::Value::makeInt(spec.args[i]));
+                        }
+                        data.subType = 24; // SUBTYPE_EXTRAORDINARY
+                        record->second = api().sim().engine.add(std::move(data));
+                    }
+                    AppliedEffect effect;
+                    effect.effect = record->second;
+                    effect.type = spec.type;
+                    effect.durationType = 2; // permanent while worn
+                    effect.interval = spec.interval;
+                    effect.creator = one.object;
+                    effect.itemProperty = true;
+                    if (spec.type == 1 || spec.type == 7) {
+                        effect.pool = spec.args.size() > 2 ? spec.args[2] : 0;
+                    }
+                    held.push_back(effect);
+                }
+            }
+        }
+        if (CharacterSheet* sheet = sheetOf(creature); sheet != nullptr) {
+            sheet->itemFeats = std::move(feats);
+        }
+        const std::size_t now = static_cast<std::size_t>(std::count_if(
+            held.begin(), held.end(), [](const AppliedEffect& e) { return e.itemProperty; }));
+        s.itemEffectState_[creature] = {hash, now};
+    }
+
     // Weapons in the right and left hand slots show on a creature entity's model
     // (the loader's weapon attach is rebuilt). Armour and other slots have no
     // runtime model in the existing pipeline.
     void refreshModel(std::uint32_t creature) const
     {
+        syncEffects(creature); // every equip and unequip lands here
         const std::size_t index = s.bodyOfObject(creature);
         if (index == kNone || index >= s.scene_.entities.size()) {
             return;
@@ -1089,9 +1272,122 @@ bool equipMostDamaging(GameSession& session, std::uint32_t creature, bool ranged
     return ops.slotOf(best) == slot || ops.equip(creature, best, slot);
 }
 
+// ACT_404 ActionEquipMostEffectiveArmor (script wrapper 0052c880, body 004f3a60): among the carried armors (baseitems
+// itemtype 31..38: armor classes 4..9, clothing, robes) the creature can wear (0051aa60), the one whose armor value is
+// highest replaces the worn one only when strictly higher. Armor value = the base AC + the raw CostValue of each active
+// Armor property (1) (the 0053a130 sum).
+bool equipMostEffectiveArmor(GameSession& session, std::uint32_t creature)
+{
+    if (!session.rules().loaded()) {
+        return false;
+    }
+    ItemOps ops(session);
+    const auto value = [&](std::uint32_t id) -> std::optional<std::int32_t> {
+        const script::GameObject* gear = ops.object(id);
+        if (gear == nullptr || !ops.isItem(id)) {
+            return std::nullopt;
+        }
+        const std::int32_t base = static_cast<std::int32_t>(gear->baseItem);
+        const std::int32_t type = session.rules().baseItemInt(base, "itemtype", 0);
+        if (type < 31 || type > 38) {
+            return std::nullopt;
+        }
+        std::int32_t total = session.rules().baseItemInt(base, "baseac", 0);
+        const std::uint32_t upgrades = static_cast<std::uint32_t>(attrInt(*gear, "item_upgrades", 0));
+        if (const kotor::ItemTemplate* templ = ops.templateFor(attrStr(*gear, "item_resref")); templ != nullptr) {
+            for (const kotor::ItemTemplate::Property& property : templ->properties) {
+                if (property.name == 1
+                    && (property.upgradeType == 255
+                        || (property.upgradeType < 32 && ((upgrades >> property.upgradeType) & 1u) != 0))) {
+                    total += property.costValue;
+                }
+            }
+        }
+        return total;
+    };
+    const std::uint32_t worn = ops.wornIn(creature, 1); // INVENTORY_SLOT_BODY
+    std::int32_t bestValue = 0;
+    if (worn != script::kObjectInvalid) {
+        bestValue = value(worn).value_or(0);
+    }
+    std::uint32_t best = script::kObjectInvalid;
+    for (const std::uint32_t id : ops.carried(creature)) {
+        const std::optional<std::int32_t> score = value(id);
+        if (!score.has_value() || *score <= bestValue || !ops.canWear(creature, *ops.object(id))) {
+            continue;
+        }
+        best = id;
+        bestValue = *score;
+    }
+    return best != script::kObjectInvalid && ops.equip(creature, best, 1);
+}
+
+// ACT_404
+Cells actionEquipMostEffectiveArmor(ActionCall& call)
+{
+    equipMostEffectiveArmor(call.session, call.self());
+    return ActionCall::none();
+}
+
 bool GameSession::equipItemObject(std::uint32_t creature, std::uint32_t item, std::int32_t slot)
 {
     return ItemOps(*this).equip(creature, item, slot);
+}
+
+bool GameSession::canWearItem(std::uint32_t creature, const InventoryItem& item)
+{
+    return ItemOps(*this).canWearRow(creature, item);
+}
+
+void GameSession::syncItemEffects(std::uint32_t creature)
+{
+    ItemOps(*this).syncEffects(creature);
+}
+
+// The party's worn items stay in step with the rows the equip screen edits directly, and item property 54
+// (Regeneration_Force_Points) gives its force points back every interval.
+void GameSession::tickItemEffects(float dt)
+{
+    itemEffectTimer_ += dt;
+    if (itemEffectTimer_ >= 0.25f) {
+        itemEffectTimer_ = 0.0f;
+        ItemOps ops(*this);
+        ops.syncEffects(scriptWorld_.pc);
+        for (const std::uint32_t member : std::vector<std::uint32_t>(scriptWorld_.party)) {
+            if (member != scriptWorld_.pc) {
+                ops.syncEffects(member);
+            }
+        }
+    }
+    ScriptApi api{*this};
+    std::vector<std::uint32_t> holders;
+    for (const auto& [object, actor] : api.sim().actors) {
+        for (const AppliedEffect& held : actor.effects) {
+            if (held.type == effect::kItemForceRegen) {
+                holders.push_back(object);
+                break;
+            }
+        }
+    }
+    for (const std::uint32_t object : holders) {
+        std::int32_t force = 0;
+        for (AppliedEffect& held : api.actor(object).effects) {
+            if (held.type != effect::kItemForceRegen || !api.isAlive(object)) {
+                continue;
+            }
+            held.interval -= dt;
+            if (held.interval <= 0.0f) {
+                held.interval += 6.0f;
+                if (const EffectData* data = api.sim().engine.get<EffectData>(held.effect);
+                    data != nullptr && !data->args.empty()) {
+                    force += static_cast<std::int32_t>(data->args[0].asInt());
+                }
+            }
+        }
+        if (force > 0) {
+            changeForcePoints(api, object, force);
+        }
+    }
 }
 
 void GameSession::refreshHeldItems(std::uint32_t creature)
@@ -1686,16 +1982,28 @@ bool GameSession::useItem(std::uint32_t item, std::uint32_t user, std::uint32_t 
                    {"caller", scriptWorld_.pc}});
     for (std::size_t i = 0; i < scripts.size(); ++i) {
         const std::string& script = scripts[i];
+        // 005b6210 case 10 (005b6615..661d): a spell whose spells.2da FORCEHOSTILE cell is not above 0 and whose
+        // target is not the user loses its target (0x7f000000), so a friendly item power (the medpac rows 64..67,
+        // 84, 127..129 have an empty cell) always acts on its user. OBJECT_SELF of the impact script is the user:
+        // 004cdf50 posts event 8 from and to the caster (004ce1c3..004ce1e9) and the handler 004ff957 runs the
+        // script through 005d0fc0 with the receiver as owner (004ffa3f). A caller that wants another creature healed
+        // makes it the user, as the player does by taking control of it.
+        std::int32_t hostile = 0;
+        if (spells != nullptr) {
+            const std::string cell = spells->cell(std::to_string(spellIds[i]), "forcehostile");
+            hostile = (cell.empty() || cell == "****") ? 0 : std::atoi(cell.c_str());
+        }
+        const std::uint32_t spellTarget = (hostile <= 0 && target != user) ? user : target;
         ScriptContext context;
         context["lastSpellCaster"] = user;
-        context["spellTarget"] = target;
-        context["attemptedTarget"] = target;
+        context["spellTarget"] = spellTarget;
+        context["attemptedTarget"] = spellTarget;
         context["spellId"] = static_cast<std::uint32_t>(spellIds[i]);
         context["lastSpell"] = static_cast<std::uint32_t>(spellIds[i]);
         context["spellCastItem"] = item;
         context["itemActivated"] = item;
         context["itemActivator"] = user;
-        context["itemTarget"] = target;
+        context["itemTarget"] = spellTarget;
         api.runScript(script, user, context);
     }
     // Spend a charge; when none are left the use consumes one of the stack. An
@@ -2041,8 +2349,7 @@ Cells getBaseItemType(ActionCall& call)
     return ActionCall::retInt(ops.isItem(item) ? ops.object(item)->baseItem : kBaseItemInvalid);
 }
 
-// ACT_401 GetItemACValue: the base item's armour value (property bonuses are
-// not folded in).
+// ACT_401 GetItemACValue (retail 0053a130).
 Cells getItemACValue(ActionCall& call)
 {
     ItemOps ops(call.session);
@@ -2050,8 +2357,17 @@ Cells getItemACValue(ActionCall& call)
     if (!ops.isItem(item) || !call.session.rules().loaded()) {
         return ActionCall::retInt(0);
     }
-    return ActionCall::retInt(call.session.rules().baseItemInt(
-        static_cast<std::int32_t>(ops.object(item)->baseItem), "baseac", 0));
+    // 0053a130: the item's base AC plus the raw CostValue of every Armor property (1), upgrades not consulted.
+    std::int32_t total = call.session.rules().baseItemInt(
+        static_cast<std::int32_t>(ops.object(item)->baseItem), "baseac", 0);
+    if (const kotor::ItemTemplate* templ = ops.templateFor(attrStr(*ops.object(item), "item_resref")); templ != nullptr) {
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == 1) {
+                total += property.costValue;
+            }
+        }
+    }
+    return ActionCall::retInt(total);
 }
 
 // ACT_398 GetItemHasItemProperty
@@ -2203,6 +2519,7 @@ void registerItemActions(HandlerTable& table)
     table.add(397, getBaseItemType);
     table.add(398, getItemHasItemProperty);
     table.add(401, getItemACValue);
+    table.add(404, actionEquipMostEffectiveArmor);
     table.add(418, getGold);
     table.add(438, getSpellCastItem);
     table.add(444, takeGoldFromCreature);
@@ -2577,6 +2894,82 @@ int runItemsFamilyTest(GameSession& game)
         game.flushScriptEvents();
         logInfo(concat("items family: medpac hp ", before, " -> ", game.playerHp()));
         check(game.playerHp() > before, "medpac_heals");
+    }
+
+    // ---- retail: the medpac heals its user whoever it was aimed at (005b6210 case 10, 004cdf50 event 8).
+    {
+        std::size_t other = kMissing;
+        for (std::size_t i = 0; i < game.scene().entities.size() && other == kMissing; ++i) {
+            const kotor::Entity& e = game.scene().entities[i];
+            if (e.kind == kotor::EntityKind::Creature && !e.dead && e.maxHitPoints > 10
+                && game.objectForEntityIndex(i) != game.scriptWorld().pc) {
+                other = i;
+            }
+        }
+        const std::uint32_t pcNow = game.scriptWorld().pc;
+        CharacterSheet hurt = game.character();
+        hurt.maxHp = std::max<std::int32_t>(hurt.maxHp, 40);
+        hurt.hp = 5;
+        game.setCharacterForTest(hurt);
+        const std::uint32_t medpac = game.giveItem("g_i_medeqpmnt01", pcNow, 1, script::kObjectInvalid);
+        check(other != kMissing && medpac != 0 && medpac != script::kObjectInvalid, "medpac_other_setup");
+        if (other != kMissing) {
+            game.scene().entities[other].hitPoints = game.scene().entities[other].maxHitPoints - 8;
+            const std::int32_t otherBefore = game.scene().entities[other].hitPoints;
+            const std::int32_t userBefore = game.playerHp();
+            check(game.useItem(medpac, pcNow, game.objectForEntityIndex(other)), "medpac_aimed_at_other_used");
+            game.flushScriptEvents();
+            check(game.scene().entities[other].hitPoints == otherBefore, "medpac_other_not_healed");
+            check(game.playerHp() > userBefore, "medpac_user_healed");
+        }
+    }
+
+    // ---- HP on load: retail never reads MaxHitPoints (005afce0), the player's maximum is the sum over the level
+    // entries and the current value is CurrentHitPoints + (maximum - HitPoints). Skipped without the retail saves.
+    {
+        std::filesystem::path saves = "E:/Projects/kotor-remaster/kotor-remaster/saves/My kotor saves 1.1/2. Dantooine";
+        for (const auto& [folder, expectMax, expectCurrent] :
+             {std::tuple<const char*, int, int>{"000135 - Game134", 16, 16},
+              std::tuple<const char*, int, int>{"000143 - Game142", 100, 100},
+              std::tuple<const char*, int, int>{"000171 - Game170", 124, 124}}) {
+            if (!std::filesystem::exists(saves / folder / "SAVEGAME.sav")) {
+                continue;
+            }
+            const kotor::OriginalSave loaded = kotor::readOriginalSave(saves / folder);
+            logInfo(concat("items family: load ", folder, " max ", loaded.maxHp, " hp ", loaded.hp, " dice ", loaded.hitDice.size()));
+            check(loaded.maxHp == expectMax && loaded.hp == expectCurrent && !loaded.hitDice.empty(),
+                  "hp_on_load");
+        }
+    }
+
+    // ---- retail maximum hit points: the sum over the level entries of max(1, hit die + CON modifier + Toughness)
+    // (004ed310). Values are those of the retail saves "2. Dantooine" 000135 (2 levels, Toughness, CON 12: 16),
+    // 000143 (9 levels: 100) and 000171 (11 levels: 124).
+    {
+        CharacterSheet sheet = game.character();
+        sheet.con = 12;
+        sheet.feats.clear();
+        sheet.feats.insert(84);
+        sheet.hitDice = {6, 6};
+        check(game.rules().maxHitPointsFromDice(sheet) == 16, "hp_from_dice_2_levels");
+        sheet.hitDice = {6, 6, 10, 10, 10, 10, 10, 10, 10};
+        check(game.rules().maxHitPointsFromDice(sheet) == 100, "hp_from_dice_9_levels");
+        sheet.hitDice = {6, 6, 10, 10, 10, 10, 10, 10, 10, 10, 10};
+        check(game.rules().maxHitPointsFromDice(sheet) == 124, "hp_from_dice_11_levels");
+        // A level-up adds the class hit die as a new entry, and the current value becomes the new maximum.
+        sheet.level = 11;
+        sheet.classId = 3;
+        sheet.xp = game.rules().xpForLevel(11);
+        sheet.maxHp = 124;
+        sheet.hp = 50;
+        game.setCharacterForTest(sheet);
+        game.giveXp(game.rules().xpForLevel(12) - sheet.xp);
+        game.applyLevelUp();
+        const std::int32_t die = game.rules().classHitDieOf(3);
+        logInfo(concat("items family: level-up hp max ", game.character().maxHp, " hit die ", die));
+        check(game.character().level == 12 && game.character().hitDice.size() == 12, "levelup_adds_hit_die_entry");
+        check(game.character().maxHp == 124 + std::max(1, die + 1 + 1), "levelup_max_hp_is_the_sum");
+        check(game.playerHp() == game.character().maxHp, "levelup_current_is_max");
     }
 
     logInfo(ok ? "items family: PASS" : "items family: FAIL");

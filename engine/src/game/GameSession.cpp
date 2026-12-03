@@ -1,3 +1,4 @@
+#include "kotor/CaseFs.h"
 #include "game/GameSession.h"
 #include "game/Ambience.h"
 #include "game/Pathfinding.h"
@@ -571,8 +572,15 @@ void GameSession::updateAnimations(float dt)
             effects_->animationAdvanced(mesh.entity, mesh.model, mesh.animation, clipBefore,
                                         mesh.animationTime, duration, mesh.animationLoop);
         }
-        if (dangly) {
-            mesh.danglyTime += dt;
+        if (dangly && mesh.entity < scene_.entities.size()) {
+            // The danglymesh parts step once a frame (00484290) with the body's place in the world.
+            const kotor::Entity& owner = scene_.entities[mesh.entity];
+            mesh.danglyPlaced = true;
+            mesh.danglyPosition = owner.position;
+            mesh.danglyBearing = owner.drawBearing();
+            mesh.danglyDt = dt;
+            mesh.danglyStep = true;
+            mesh.danglyWind = &scene_.grassField;
         }
         if (mesh.blendRemaining > 0.0f && !mesh.previousAnimation.empty()) {
             const float previousDuration = mesh.model->animationDuration(mesh.previousAnimation);
@@ -684,7 +692,7 @@ void GameSession::initAnimations()
 GameSession::GameSession(std::string installPath, std::string module, int language,
                         bool traceActions)
     : installPath_(std::move(installPath))
-    , rsvRoot_(std::filesystem::path(installPath_) / "modules")
+    , rsvRoot_(ke::kotor::caseResolve(std::filesystem::path(installPath_) / "modules"))
     , install_(installPath_)
     , rules_(install_)
 {
@@ -856,6 +864,7 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     kotor::Scene loaded = kotor::loadModule(install_, module, savedGit_);
     module_ = module;
     scene_ = std::move(loaded);
+    roomFocusSet_ = false;
     if (effects_) {
         effects_->resetScene();
     }
@@ -908,6 +917,8 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
         playerDead_ = false;
     }
     install_.addLips();
+    appearanceRows(); // cameraFollowHeight reads CameraHeightOffset from it in the const camera()
+    deathCamera_.active = false; // a loaded world gets a new scene camera
     if (audio_) {
         std::string audioError;
         audio_->loadScene(scene_, audioError);
@@ -1359,6 +1370,13 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
     if (!result.error.empty()) {
         line << " error=" << result.error;
     }
+    if (resref == "k_ai_master") {
+        const std::size_t at = entityOfObject(actualSelf);
+        if (script::aiTraceEnabled() && at != static_cast<std::size_t>(-1) && scene_.entities[at].partyAvatar) {
+            logInfo("AIMASTER " + scene_.entities[at].tag + " " + line.str()
+                    + " at " + std::to_string(elapsed_));
+        }
+    }
     scriptLog_.push_back(line.str());
     if (scriptLog_.size() > 8192) {
         scriptLog_.erase(scriptLog_.begin(), scriptLog_.begin() + 4096);
@@ -1391,6 +1409,23 @@ void GameSession::syncPlayerToScriptWorld()
     pc->attrs["faction"] = static_cast<std::int64_t>(0);
 }
 
+void GameSession::recomputePlayerMaxHp(bool refill)
+{
+    if (rules_.loaded() && !character_.hitDice.empty()) {
+        const std::int32_t old = std::max(1, playerMaxHp_);
+        const std::int32_t now = rules_.maxHitPointsFromDice(character_);
+        character_.maxHp = now;
+        playerMaxHp_ = now;
+        if (!refill) {
+            playerHp_ = std::clamp(playerHp_ + std::max<std::int32_t>(0, now - old), 0, now);
+        }
+    }
+    if (refill) {
+        playerHp_ = playerMaxHp_;
+    }
+    character_.hp = playerHp_;
+}
+
 void GameSession::applyCharacter(const CharacterSheet& sheet)
 {
     character_ = sheet;
@@ -1421,6 +1456,9 @@ void GameSession::applyCharacter(const CharacterSheet& sheet)
 
 void GameSession::setPlayerAppearance(std::uint32_t appearance, const std::string& name)
 {
+    if (!applyingDisguise_) {
+        disguiseBase_.reset(); // a real appearance change (chargen, a save load) ends any disguise bookkeeping
+    }
     playerAppearance_ = appearance;
     if (!name.empty()) {
         playerName_ = name;
@@ -1437,6 +1475,25 @@ void GameSession::setPlayerAppearance(std::uint32_t appearance, const std::strin
     }
     playerEntity_ = static_cast<std::size_t>(-1);
     spawnPlayerAvatar();
+    ++scene_.meshRevision; // the renderers re-upload the new body even when the mesh count is unchanged
+}
+
+void GameSession::setDisguise(std::optional<std::uint32_t> appearance)
+{
+    if (appearance.has_value()) {
+        if (!disguiseBase_.has_value()) {
+            disguiseBase_ = playerAppearance_;
+        }
+        if (*appearance != playerAppearance_) {
+            applyingDisguise_ = true;
+            setPlayerAppearance(*appearance);
+            applyingDisguise_ = false;
+        }
+    } else if (disguiseBase_.has_value()) {
+        const std::uint32_t base = *disguiseBase_;
+        disguiseBase_.reset();
+        setPlayerAppearance(base);
+    }
 }
 
 std::vector<std::size_t> GameSession::mapPins() const
@@ -1485,6 +1542,9 @@ void GameSession::spawnPlayerAvatar()
                                              playerName_, position_, playerBearing_, wornBodyVariant());
     refreshHeldItems(scriptWorld_.pc); // The new body holds what the PC wears.
     if (playerEntity_ != static_cast<std::size_t>(-1)) {
+        for (const auto& [label, resref] : playerScripts_) {
+            scene_.entities[playerEntity_].scripts[label] = resref;
+        }
         scene_.entities[playerEntity_].stats.gender = character_.gender;
         // The player's sound set: the class-select creatures the chargen builds carry soundset.2da row
         // 85 (Player_Male_W) for a male and 83 (Player_Female_W) for a female (table at 007a2684,
@@ -1528,7 +1588,7 @@ void GameSession::updateAudioListener()
         // CSWCameraOnAStick::GetTargetHeadPosition 005f5180 (called at 005f5478): the followed
         // creature's position raised by +0x6c, its camera hook height (SetCameraFollow 0063f9d0); the
         // camerastyle HEIGHT is the eye's own lift (+0x120) and is not part of it.
-        target.z += cameraHookHeight(scene_, controlledEntity());
+        target.z += cameraFollowHeight(controlledEntity());
     }
     constexpr float kFollowed = 0.75f;
     const kotor::Vec3 at{eye.eye.x + (target.x - eye.eye.x) * kFollowed,
@@ -1688,9 +1748,82 @@ void GameSession::faceDialogueParticipants()
     }
 }
 
-// Retail's controller (vtable 00743290, tick 00481dc0) clamps the look to its arcs, drops it past
-// the range and blends with a time of 0.25; in ours the blend is a simple approach (inferred). The
-// angles are in model space, against the creature's body; retail works in hturn_g's parent's.
+// Retail's controller (vtable 00743290, tick 00481dc0) clamps the look to its arcs and drops it past the range. Its
+// blend is a two-key clip (00486140 builds "LookAtAnimation": an orientation track on the "looking" node with keys at
+// 0 and 0.25 s): each tick writes the node's current orientation into the first key and the clamped look into the
+// second and starts the clip again at 0 (+0x20 = 0, speed +0x14 = 1), so the frame's advance lands min(dt / 0.25, 1)
+// of the way from the current turn to the target, along the orientation keys' slerp. The angles are in model space,
+// against the creature's body; retail works in hturn_g's parent's.
+namespace {
+
+using HeadQuat = std::array<float, 4>; // w, x, y, z
+
+HeadQuat headQuatFromMatrix(const kotor::Mat3& m)
+{
+    const float trace = m.m[0][0] + m.m[1][1] + m.m[2][2];
+    HeadQuat q{};
+    if (trace > 0.0f) {
+        const float r = std::sqrt(1.0f + trace) * 2.0f;
+        q = {0.25f * r, (m.m[2][1] - m.m[1][2]) / r, (m.m[0][2] - m.m[2][0]) / r, (m.m[1][0] - m.m[0][1]) / r};
+    } else if (m.m[0][0] > m.m[1][1] && m.m[0][0] > m.m[2][2]) {
+        const float r = std::sqrt(1.0f + m.m[0][0] - m.m[1][1] - m.m[2][2]) * 2.0f;
+        q = {(m.m[2][1] - m.m[1][2]) / r, 0.25f * r, (m.m[0][1] + m.m[1][0]) / r, (m.m[0][2] + m.m[2][0]) / r};
+    } else if (m.m[1][1] > m.m[2][2]) {
+        const float r = std::sqrt(1.0f + m.m[1][1] - m.m[0][0] - m.m[2][2]) * 2.0f;
+        q = {(m.m[0][2] - m.m[2][0]) / r, (m.m[0][1] + m.m[1][0]) / r, 0.25f * r, (m.m[1][2] + m.m[2][1]) / r};
+    } else {
+        const float r = std::sqrt(1.0f + m.m[2][2] - m.m[0][0] - m.m[1][1]) * 2.0f;
+        q = {(m.m[1][0] - m.m[0][1]) / r, (m.m[0][2] + m.m[2][0]) / r, (m.m[1][2] + m.m[2][1]) / r, 0.25f * r};
+    }
+    return q;
+}
+
+kotor::Mat3 headMatrixFromQuat(const HeadQuat& q)
+{
+    const float w = q[0], x = q[1], y = q[2], z = q[3];
+    kotor::Mat3 m;
+    m.m[0][0] = 1.0f - 2.0f * (y * y + z * z);
+    m.m[0][1] = 2.0f * (x * y - w * z);
+    m.m[0][2] = 2.0f * (x * z + w * y);
+    m.m[1][0] = 2.0f * (x * y + w * z);
+    m.m[1][1] = 1.0f - 2.0f * (x * x + z * z);
+    m.m[1][2] = 2.0f * (y * z - w * x);
+    m.m[2][0] = 2.0f * (x * z - w * y);
+    m.m[2][1] = 2.0f * (y * z + w * x);
+    m.m[2][2] = 1.0f - 2.0f * (x * x + y * y);
+    return m;
+}
+
+// As the model's orientation keys interpolate (kotor quatSlerp).
+HeadQuat headSlerp(HeadQuat a, HeadQuat b, float t)
+{
+    float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    if (dot < 0.0f) {
+        for (float& value : b) {
+            value = -value;
+        }
+        dot = -dot;
+    }
+    HeadQuat out{};
+    if (dot > 0.9995f) {
+        for (int i = 0; i < 4; ++i) {
+            out[i] = a[i] + (b[i] - a[i]) * t;
+        }
+    } else {
+        const float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
+        const float sinTheta = std::sin(theta);
+        const float s0 = std::sin((1.0f - t) * theta) / sinTheta;
+        const float s1 = std::sin(t * theta) / sinTheta;
+        for (int i = 0; i < 4; ++i) {
+            out[i] = a[i] * s0 + b[i] * s1;
+        }
+    }
+    const float n = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+    return n > 0.0f ? HeadQuat{out[0] / n, out[1] / n, out[2] / n, out[3] / n} : HeadQuat{1.0f, 0.0f, 0.0f, 0.0f};
+}
+
+} // namespace
+
 void GameSession::tickHeadFollow(float dt)
 {
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
@@ -1721,26 +1854,21 @@ void GameSession::tickHeadFollow(float dt)
             continue;
         }
         const float step = std::min(1.0f, dt / 0.25f);
-        mesh.headYaw += (yaw - mesh.headYaw) * step;
-        mesh.headPitch += (pitch - mesh.headPitch) * step;
-        if (yaw == 0.0f && pitch == 0.0f && std::fabs(mesh.headYaw) < 0.002f
-            && std::fabs(mesh.headPitch) < 0.002f) {
+        // The look as a turn about Z by the yaw, then about X by the pitch.
+        const float hy = yaw * 0.5f;
+        const float hp = pitch * 0.5f;
+        const HeadQuat target{std::cos(hy) * std::cos(hp), std::cos(hy) * std::sin(hp), std::sin(hy) * std::sin(hp),
+                              std::sin(hy) * std::cos(hp)};
+        const bool unturned = mesh.headYaw == 0.0f && mesh.headPitch == 0.0f;
+        const HeadQuat current = unturned ? HeadQuat{1.0f, 0.0f, 0.0f, 0.0f} : headQuatFromMatrix(mesh.headTurn);
+        mesh.headTurn = headMatrixFromQuat(headSlerp(current, target, step));
+        mesh.headYaw = std::atan2(mesh.headTurn.m[1][0], mesh.headTurn.m[0][0]);
+        mesh.headPitch = std::atan2(mesh.headTurn.m[2][1], mesh.headTurn.m[2][2]);
+        if (yaw == 0.0f && pitch == 0.0f && std::fabs(mesh.headYaw) < 0.002f && std::fabs(mesh.headPitch) < 0.002f) {
             mesh.headYaw = 0.0f;
             mesh.headPitch = 0.0f;
+            mesh.headTurn = headMatrixFromQuat({1.0f, 0.0f, 0.0f, 0.0f});
         }
-        const float cy = std::cos(mesh.headYaw);
-        const float sy = std::sin(mesh.headYaw);
-        const float cp = std::cos(mesh.headPitch);
-        const float sp = std::sin(mesh.headPitch);
-        mesh.headTurn.m[0][0] = cy;
-        mesh.headTurn.m[0][1] = -sy * cp;
-        mesh.headTurn.m[0][2] = sy * sp;
-        mesh.headTurn.m[1][0] = sy;
-        mesh.headTurn.m[1][1] = cy * cp;
-        mesh.headTurn.m[1][2] = -cy * sp;
-        mesh.headTurn.m[2][0] = 0.0f;
-        mesh.headTurn.m[2][1] = sp;
-        mesh.headTurn.m[2][2] = cp;
         ++animationRevision_;
     }
 }
@@ -2020,17 +2148,26 @@ void GameSession::spawnEncounters()
             : std::max(0, data.respawns - data.currentSpawns); // AIUpdate 00593fb0: a respawn needs CurrentSpawns < Respawns
         state.resetTime = static_cast<float>(std::max(0, data.resetTime));
         // Counters of a saved encounter (ReadEncounterFromGff 00592430). SpawnIfAppropriate 00593be0 spawns only while
-        // Started is not 1; the wave's creatures are the AreaList objects. Exhausted (+0x27c) is written by
-        // SaveEncounter 00591350 but no spawn code reads it, so it is not restored.
+        // Started is not 1; the wave's creatures are the AreaList objects. Exhausted (+0x27c) is read back and
+        // saved again (00592e51, 00591350); no spawn rule reads it. The SpawnList creatures still come one per
+        // update, placed against LastEntered.
         state.spawnedCount = data.numberSpawned;
         state.triggered = data.started;
         state.spawned = data.started;
+        state.exhausted = data.exhausted;
+        state.pending = data.spawnList;
         for (const std::uint32_t id : data.areaObjects) {
             for (std::size_t e = 0; e < scene_.entities.size(); ++e) {
                 if (id != 0 && scene_.entities[e].savedObjectId == id) {
                     state.entities.push_back(e);
                     break;
                 }
+            }
+        }
+        for (std::size_t e = 0; data.lastEntered != 0 && e < scene_.entities.size(); ++e) {
+            if (scene_.entities[e].savedObjectId == data.lastEntered && scene_.entities[e].partyAvatar) {
+                state.entrant = e;
+                break;
             }
         }
         // 00593fb0 wakes a reset encounter once LastSpawnDay and LastSpawnTime are both set and ResetTime has passed.
@@ -2046,6 +2183,13 @@ std::int32_t GameSession::spawnEncounterCreatures(std::size_t encounterIndex)
 void GameSession::updateEncounters(float dt)
 {
     updateEncounterVolumes(dt);
+    // CSWSEncounter::AIUpdate 00593fb0 calls SpawnCreatureFromSpawnList 00591ca0 first thing on each update: one
+    // creature of the spawn list per update, not the whole wave on one frame.
+    for (std::size_t i = 0; i < encounterStates_.size() && i < scene_.encounters.size(); ++i) {
+        if (!encounterStates_[i].pending.empty()) {
+            spawnNextEncounterCreature(i);
+        }
+    }
 }
 
 void GameSession::updateParty(float dt)
@@ -2307,7 +2451,7 @@ void GameSession::updateScripts(float dt)
 void GameSession::logEvent(std::string line)
 {
     combatLog_.push_back(concat("[t=", elapsed_, "] ", line));
-    if (combatLog_.size() > 32) {
+    if (combatLog_.size() > 400) {
         combatLog_.erase(combatLog_.begin());
     }
 }
@@ -2853,6 +2997,9 @@ void GameSession::update(float dt, const InputState& rawInput)
     // The voice plays in real time, so the track it belongs to must not lose a long frame.
     const float voiceDt = dt;
     dt = std::min(dt, 0.08f);
+    // UpdateDeathSequence 005f7330 slows every world and client timer (005f2f60) while the death sequence runs.
+    const float realDt = dt;
+    dt *= deathGameSpeed();
     elapsed_ += dt;
     // Object light fades (004a3f70): 3 x frame time per frame (007a1940 = 3.0, 0078e574).
     scene_.lightFades = true;
@@ -2866,6 +3013,14 @@ void GameSession::update(float dt, const InputState& rawInput)
     }
     updateFacialMeshes();
     tickHeadFollow(dt);
+    // The client's frame update (00602eb0) sets the scene focus to the party leader's position (Scene::SetSceneFocus
+    // 00458ba0); the room parts' lights are picked from it each frame (0046e5c0).
+    if (const kotor::Vec3 focus = controlledPosition();
+        !roomFocusSet_ || focus.x != roomFocus_.x || focus.y != roomFocus_.y || focus.z != roomFocus_.z) {
+        roomFocus_ = focus;
+        roomFocusSet_ = true;
+        kotor::relightRoomParts(scene_, focus);
+    }
     advanceMovie(dt);
     tickDialogueAdvance(dt);
     updateAnimations(dt);
@@ -3016,7 +3171,7 @@ void GameSession::update(float dt, const InputState& rawInput)
     tickActors(ScriptApi{*this}, dt);
     tickWorldState(ScriptApi{*this}, dt);
     tickTempDeathRecovery(ScriptApi{*this}, dt);
-    updatePartyWipe(dt);
+    updatePartyWipe(realDt);
     updateScripts(dt);
     updateEncounters(dt);
     syncPlayerToScriptWorld();
@@ -3247,6 +3402,28 @@ static float cameraHookHeight(const kotor::Scene& scene, std::size_t entity)
         break;
     }
     return 1.634f;
+}
+
+// SetCameraFollow 0063f9d0 stores the followed creature's +0x6c as its camera hook height (vfunc +0xd8) plus
+// 0060f010 -> 00697580: appearance.2da CameraHeightOffset (column name at 007a20c8) for the creature's appearance,
+// 0 when the cell is blank (0073d700). GetTargetHeadPosition 005f5180 raises the position by it.
+float GameSession::cameraFollowHeight(std::size_t entity) const
+{
+    float offset = 0.0f;
+    if (appearanceHeads_ && entity < scene_.entities.size()) {
+        const kotor::TwoDa& table = *appearanceHeads_;
+        const int column = table.columnIndex("cameraheightoffset");
+        const std::size_t row = scene_.entities[entity].appearance;
+        if (column >= 0) {
+            const std::string text = table.cell(row, static_cast<std::size_t>(column));
+            char* end = nullptr;
+            const float value = std::strtof(text.c_str(), &end);
+            if (end != text.c_str()) {
+                offset = value;
+            }
+        }
+    }
+    return cameraHookHeight(scene_, entity) + offset;
 }
 
 namespace {
@@ -3481,6 +3658,21 @@ SceneCamera GameSession::camera() const
     if (sim_->miniGame && !dialogueView_.active) {
         return sim_->miniGame->camera();
     }
+    if (deathCamera_.active) {
+        // CSWCameraDeath (tickDeathCamera): the eye and the yaw-about-Z, pitch-about-X orientation; the camera
+        // looks along its -Z with +Y up.
+        constexpr float kRadians = kPi / 180.0f;
+        const float sy = std::sin(deathCamera_.yaw * kRadians);
+        const float cy = std::cos(deathCamera_.yaw * kRadians);
+        const float sp = std::sin(deathCamera_.pitch * kRadians);
+        const float cp = std::cos(deathCamera_.pitch * kRadians);
+        SceneCamera camera;
+        camera.eye = deathCamera_.eye;
+        camera.forward = {-sp * sy, sp * cy, -cp};
+        camera.up = {-cp * sy, cp * cy, sp};
+        camera.fovYDegrees = deathCamera_.fov;
+        return camera;
+    }
     if (dialogueView_.active && dialogueCameraModel_ && !dialogueCameraClip_.empty()) {
         const float time = std::min(dialogueCameraTime_, dialogueCameraDuration_);
         const std::optional<kotor::Mdl::Pose> pose = dialogueCameraModel_->nodePose(
@@ -3571,7 +3763,7 @@ SceneCamera GameSession::camera() const
         // modules: the eye is 3.2000 behind the entry point and 2.1297 above it (pmbal's camerahook
         // 1.68 + height 0.45), the view 7 degrees below level (pitch 83), fovy 55.
         const kotor::Scene::CameraStyle& style = scene_.cameraStyle;
-        const float hookHeight = cameraHookHeight(scene_, controlledEntity());
+        const float hookHeight = cameraFollowHeight(controlledEntity());
         const float belowLevel = (90.0f - style.pitch) * kPi / 180.0f;
         // Inferred: free look tilts the view about the eye, within the style's fl_ limits.
         const float elevation = std::clamp(pitch_, -style.lookDown * kPi / 180.0f,
@@ -3579,7 +3771,7 @@ SceneCamera GameSession::camera() const
         // GetTargetHeadPosition 005f5180: the followed object's position raised by +0x6c, which SetCameraFollow
         // 0063f9d0 sets to the creature's camera hook height (vfunc +0xd8) plus its appearance.2da CameraHeightOffset
         // (00697580, column 0x7a20c8). The eye sits camerastyle HEIGHT (+0x120, read at 006381c3) above that point
-        // (006398f0 adds it to the head's z). CameraHeightOffset is not read here yet.
+        // (006398f0 adds it to the head's z).
         const kotor::Vec3 head{focus.x, focus.y, focus.z + hookHeight};
         const kotor::Vec3 target{focus.x, focus.y, head.z + style.height};
         const kotor::Vec3 back{std::cos(yaw_), std::sin(yaw_), 0.0f};
@@ -3807,7 +3999,8 @@ std::size_t GameSession::pickEntity(kotor::Vec3 eye, kotor::Vec3 dir) const
     std::size_t best = static_cast<std::size_t>(-1);
     float bestDistance = 1.0e9f;
     for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
-        if (!targetableKind(i) || i == controlledEntity()) {
+        // A trap has no model for the box stand-in; retail's hit test of its outline is not traced.
+        if (!targetableKind(i) || i == controlledEntity() || scene_.entities[i].kind == kotor::EntityKind::Trigger) {
             continue;
         }
         const kotor::Entity& entity = scene_.entities[i];
@@ -3933,6 +4126,10 @@ bool GameSession::finishUse(std::size_t index)
     if (index >= scene_.entities.size()) {
         return false;
     }
+    if (scene_.entities[index].kind == kotor::EntityKind::Trigger) {
+        // GetDefaultActions 00620620 for a trap: Disable Mine first (i_disablemine, 00691900), Recover Mine second.
+        return disarmTrap(index);
+    }
     if (scene_.entities[index].kind == kotor::EntityKind::Creature) {
         // As interact() does: the OnDialogue handler of a creature decides, with none it converses.
         const auto hook = scene_.entities[index].scripts.find("ScriptDialogue");
@@ -3960,9 +4157,15 @@ void GameSession::tickPendingUse()
         return;
     }
     const float reach = scene_.entities[index].kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
+    // A walk to open a door ends when a stride meets that door (00512fd0 sends the door it bumps event 0x1f): the
+    // walker stands at it.
+    const bool atTheDoor = !movePending() && moveOutcome_ == MoveOutcome::DoorBlocked && moveBlockingDoor_ == index;
     if (inReach(index, reach)) {
         pendingUse_ = UINT32_MAX;
         finishUse(index);
+    } else if (atTheDoor) {
+        pendingUse_ = UINT32_MAX;
+        lastUseOutcome_ = static_cast<int>(useObjectImpl(index, false));
     } else if (!movePending()) {
         pendingUse_ = UINT32_MAX; // the walk ended short of it
     }
@@ -5437,8 +5640,11 @@ void GameSession::attackNearestHostile()
 // scanner. A creature counts when it is alive and the scanner can perceive it (the line of sight is asked
 // later, as retail's flag at +4 of the +0x2a8 entries is); a door when its Static flag (+0x3c0) is clear and
 // it is closed (+0x2cc, the state it keeps, is 0); a placeable when it is Useable (+0x328). hostile is the
-// creature's standing against the controlled creature.
-// NOT YET: the trigger case (a detected trap or mine) and the creature perception rules.
+// creature's standing against the controlled creature. A trigger counts when it is a trap (+0x2bc, set by the UTT
+// loader 0058da80 for Type 2) and the scanner is on its detect list (+0x2a8, 004af240), or the trap's reputation
+// toward the scanner is 90 or more (0057cb80), or the trap's Faction (+0x2b8) is the scanner's. This engine keeps
+// one party-wide detected flag in place of the per-creature list.
+// NOT YET: the creature perception rules.
 bool GameSession::targetableKind(std::size_t index) const
 {
     if (index >= scene_.entities.size()) {
@@ -5452,6 +5658,18 @@ bool GameSession::targetableKind(std::size_t index) const
         return !entity.isStatic && entity.openState == 0 && !entity.open && !entity.dead;
     case kotor::EntityKind::Placeable:
         return entity.useable && !entity.dead;
+    case kotor::EntityKind::Trigger: {
+        if (entity.triggerType != 2 || entity.trapDisarmed) {
+            return false;
+        }
+        if (entity.trapDetected) {
+            return true;
+        }
+        // The scanner is the controlled party member; the party stands in the player's faction (0).
+        const int scannerFaction = 0;
+        const int trapFaction = static_cast<int>(entity.faction);
+        return factions_.reputation(trapFaction, scannerFaction) >= 90 || trapFaction == scannerFaction;
+    }
     default:
         return false;
     }
@@ -5596,6 +5814,25 @@ void GameSession::tickEnemySighted(float dt)
     bool seen = false;
     if (!controlledDead() && !dialogueView_.active) {
         buildTargetLists(angular, forward);
+        // 005fa5a0 (the mine entry of the loop): the first detected mine in sight selects itself and, with the
+        // Mine Sighted autopause option (bit 0x2000), pauses with reason 11 (SetAutoPaused 005f3f10). The
+        // flag stays while one is in the list.
+        bool anyMine = false;
+        for (const TargetCandidate& candidate : angular) {
+            if (scene_.entities[candidate.index].kind != kotor::EntityKind::Trigger) {
+                continue;
+            }
+            anyMine = true;
+            if (!mineSighted_ && targetVisible(candidate.index)) {
+                mineSighted_ = true;
+                autoPauseRequest_ = 11;
+                selectedEntity_ = static_cast<std::uint32_t>(candidate.index);
+                targetLosTimer_ = 0.0f;
+            }
+        }
+        if (!anyMine) {
+            mineSighted_ = false;
+        }
         std::size_t sighted = static_cast<std::size_t>(-1);
         bool anyHostile = false;
         for (const TargetCandidate& candidate : angular) {
@@ -5907,12 +6144,18 @@ void GameSession::onCreatureKilled(std::size_t index, std::uint32_t killer)
 void GameSession::updateCombat(float dt)
 {
     // New creatures, whichever path spawned them, get their sheet derived once.
-    for (kotor::Entity& entity : scene_.entities) {
+    for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
+        kotor::Entity& entity = scene_.entities[i];
         if (entity.stats.parsed && !entity.stats.combatDerived) {
             rules_.deriveCreatureCombat(entity);
+            // Its worn gear makes its effects (ability, saves, resistance ...) from the first look, as the equip does.
+            if (entity.kind == kotor::EntityKind::Creature) {
+                syncItemEffects(ScriptApi{*this}.objectFor(i));
+            }
         }
     }
     tickScriptEffects(ScriptApi{*this}, dt);
+    tickItemEffects(dt);
     updateCorpses(dt);
     if (combatModeTimer_ > 0.0f) {
         combatModeTimer_ -= dt;
@@ -6005,8 +6248,9 @@ void GameSession::updateDoorWalkThrough()
             continue;
         }
         if (!door.open || side == 0) {
-            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0) is first seen
-            // from the side the PC came from; that side is the one to cross from.
+            // A door that stands open from the load (tar_m02ad ptar_stnddr: not targetable, 004fc4c0; Dantooine's
+            // dan13_door03, opened by the Enclave droid's k_pdan_droid14) is first seen from the side the PC came
+            // from; that side is the one to cross from.
             if (std::fabs(along) > 0.3f) {
                 side = along > 0.0f ? 1 : -1;
             }
@@ -6372,17 +6616,12 @@ bool GameSession::learnFeat(std::int32_t featId)
         || !rules_.canTakeFeat(character_, featId)) {
         return false;
     }
+    const std::int32_t toughnessBefore = rules_.loaded() ? rules_.toughnessBonus(character_) : 0;
     character_.feats.insert(featId);
     --character_.featPoints;
     if (rules_.loaded()) {
-        const std::int32_t oldMax = character_.maxHp;
-        character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                               character_.con)
-            + rules_.toughnessBonus(character_);
-        character_.hp += std::max<std::int32_t>(0, character_.maxHp - oldMax);
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerHp_ + std::max<std::int32_t>(0, character_.maxHp - oldMax),
-                            playerMaxHp_);
+        recomputePlayerMaxHp(false);
+        (void)toughnessBefore;
     }
     logEvent("learn feat " + rules_.featName(featId));
     return true;
@@ -6460,10 +6699,7 @@ bool GameSession::spendAttributePoint(std::int32_t index)
     ++*value;
     --character_.attributePoints;
     if (index == 2 && rules_.loaded()) {
-        character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                               character_.con);
-        playerMaxHp_ = character_.maxHp;
-        playerHp_ = std::min(playerMaxHp_, playerHp_ + 1);
+        recomputePlayerMaxHp(false);
     }
     syncPlayerToScriptWorld();
     return true;
@@ -6484,10 +6720,38 @@ void GameSession::giveXp(std::int32_t amount){
         }
         feedback(text);
     }
-    const std::int32_t level = rules_.loaded() ? rules_.levelForXp(character_.xp)
-                                               : character_.level;
-    if (level > character_.level) {
-        for (std::int32_t next = character_.level + 1; next <= level; ++next) {
+    // 005af480: the XP total rises and the player's level waits for the level-up screen (applyLevelUp).
+    if (levelUpPending() && rules_.loaded() && rules_.levelForXp(character_.xp - amount) <= heldPlayerLevels()) {
+        if (localization_) {
+            feedback(localization_->tlk().text(1460)); // "Level Up!"
+        }
+        floatingText(scriptWorld_.pc, 4, rules_.levelForXp(character_.xp));
+    }
+    awardPartyXp(amount);
+    logEvent("xp +" + std::to_string(amount) + " = " + std::to_string(character_.xp));
+}
+
+std::int32_t GameSession::heldPlayerLevels() const
+{
+    // A multi-class sheet (a PC saved as Scoundrel 2 / Sentinel 7) holds its levels in two classes.
+    return character_.level + (character_.secondClassId >= 0 ? character_.secondClassLevel : 0);
+}
+
+bool GameSession::levelUpPending() const
+{
+    return rules_.loaded() && rules_.levelForXp(character_.xp) > heldPlayerLevels();
+}
+
+bool GameSession::applyLevelUp()
+{
+    if (!levelUpPending()) {
+        return false;
+    }
+    const std::int32_t level = rules_.levelForXp(character_.xp);
+    // The XP level is compared with the sum of both classes' levels, and the levels gained are credited to the first.
+    const std::int32_t heldLevels = heldPlayerLevels();
+    {
+        for (std::int32_t next = heldLevels + 1; next <= level; ++next) {
             if (rules_.loaded()) {
                 character_.skillPoints += rules_.skillPointsForLevel(character_.classId,
                                                                      character_.intel);
@@ -6498,24 +6762,68 @@ void GameSession::giveXp(std::int32_t amount){
                 ++character_.attributePoints;
             }
         }
-        character_.level = level;
+        character_.level += level - heldLevels;
         if (rules_.loaded()) {
-            character_.maxHp = rules_.maxHitPoints(character_.classId, level,
-                                                   character_.con);
-            character_.hp = character_.maxHp;
+            // 005b27e0 / 005aabf0: each new level records the class's fixed hit die (classes.2da HitDie, not
+            // rolled) in its level entry; the maximum is then the sum over all level entries of both classes
+            // (004ed310) and the current value becomes the new maximum. Entries a sheet lacks are filled with the
+            // first class's die so the sum covers every held level.
+            while (static_cast<std::int32_t>(character_.hitDice.size()) < heldLevels) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            for (std::int32_t added = heldLevels; added < level; ++added) {
+                character_.hitDice.push_back(rules_.classHitDieOf(character_.classId));
+            }
+            recomputePlayerMaxHp(true);
         }
         playerMaxHp_ = character_.maxHp;
         playerHp_ = playerMaxHp_;
         logEvent("level up " + std::to_string(level));
-        if (localization_) {
-            feedback(localization_->tlk().text(1460)); // "Level Up!"
-        }
-        floatingText(scriptWorld_.pc, 4, level);
         ScriptApi{*this}.raiseHook(sim_->moduleObject, "Mod_OnPlrLvlUp",
                                    {{"pcLevellingUp", scriptWorld_.pc}});
     }
-    awardPartyXp(amount);
-    logEvent("xp +" + std::to_string(amount) + " = " + std::to_string(character_.xp));
+    return true;
+}
+
+bool GameSession::autoLevelUp()
+{
+    const bool took = applyLevelUp();
+    if (!rules_.loaded()) {
+        return took;
+    }
+    // Recommended on each step (006f7390, 006f4e20, 006f3a80, 006f1f30), then Accept's class-granted feats.
+    if (character_.attributePoints > 0) {
+        const std::int32_t primary = rules_.primaryAbility(character_.classId);
+        while (primary >= 0 && spendAttributePoint(primary)) {
+        }
+    }
+    for (std::int32_t rank = 1; rank <= 8; ++rank) {
+        const std::int32_t skill = rules_.skillForRecommendRank(character_.classId, rank);
+        while (skill >= 0 && spendSkillRank(skill)) {
+        }
+    }
+    for (std::int32_t rank = 1; rank <= rules_.featCount() && character_.featPoints > 0; ++rank) {
+        const std::int32_t id = rules_.featForRecommendRank(character_.classId, rank);
+        if (id >= 0 && rules_.featIsAvailable(character_.classId, id)) {
+            learnFeat(id);
+        }
+    }
+    const bool dark = character_.alignment < 41;
+    for (std::int32_t rank = 1; rank <= static_cast<std::int32_t>(rules_.powerCount()) && character_.powerPoints > 0;
+         ++rank) {
+        const std::int32_t id = rules_.powerForRecommendRank(dark, rank);
+        if (id >= 0) {
+            learnLevelUpPower(id);
+        }
+    }
+    CharacterSheet sheet = character_;
+    for (const std::int32_t feat : rules_.levelGrantedFeats(character_)) {
+        sheet.feats.insert(feat);
+    }
+    if (sheet.feats.size() != character_.feats.size()) {
+        applyCharacter(sheet);
+    }
+    return took;
 }
 
 bool GameSession::useFeat(std::int32_t featId, std::uint32_t target)
@@ -6582,7 +6890,7 @@ bool GameSession::useForcePower(std::int32_t powerId, std::uint32_t target)
         if (!character_.powers.contains(powerId)) {
             return false;
         }
-        points = character_.fp;
+        points = character_.fp + temporaryForce(api, caster);
         goodEvil = character_.alignment;
     } else {
         const std::size_t index = api.entityFor(caster);
@@ -6594,7 +6902,7 @@ bool GameSession::useForcePower(std::int32_t powerId, std::uint32_t target)
             return false;
         }
         const std::int32_t held = api.actor(caster).combat.forcePoints;
-        points = held >= 0 ? held : stats.forcePoints;
+        points = (held >= 0 ? held : stats.forcePoints) + temporaryForce(api, caster);
         goodEvil = stats.goodEvil;
     }
     const std::int32_t cost = rules_.adjustedForceCost(powerId, goodEvil, true);
@@ -7026,7 +7334,7 @@ std::optional<std::vector<script::Value>> GameSession::action(
         statusFeedback(4, static_cast<std::int32_t>(intArg(1))); // ACT_201
         return std::vector<script::Value>{};
     case 285: // GetHasFeat
-        return intCells(character_.feats.contains(static_cast<std::int32_t>(intArg(0))) ? 1 : 0);
+        return intCells(character_.hasFeat(static_cast<std::int32_t>(intArg(0))) ? 1 : 0);
     case 287: // ActionUseFeat
         useFeat(static_cast<std::int32_t>(intArg(0)), objectArg(1));
         return std::vector<script::Value>{};
@@ -7094,7 +7402,7 @@ bool GameSession::save(const std::filesystem::path& path) const
     file << "alignment=" << character_.alignment << "\n";
     file << "gender=" << character_.gender << "\n";
     file << "portrait_row=" << character_.portraitRow << "\n";
-    file << "appearance=" << playerAppearance_ << "\n";
+    file << "appearance=" << baseAppearance() << "\n";
     file << "force_points=" << character_.fp << "\n";
     file << "max_force_points=" << character_.maxFp << "\n";
     file << "str=" << character_.str << "\ndex=" << character_.dex
@@ -7596,6 +7904,8 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     }
     character_.classId = saved.classId;
     character_.level = std::max(1, saved.level);
+    character_.secondClassId = saved.secondClassLevel > 0 ? saved.secondClassId : -1;
+    character_.secondClassLevel = saved.secondClassLevel > 0 ? saved.secondClassLevel : 0;
     character_.xp = saved.xp;
     character_.alignment = std::clamp(saved.alignment, 0, 100);
     character_.gender = std::clamp(saved.gender, 0, 1);
@@ -7610,10 +7920,10 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     character_.maxFp = std::max(saved.maxForcePoints, saved.forcePoints);
     // The level-up points belong to the loaded creature, not to the session that was running (the
     // walk's start module left some, which drew the portrait's level-up badge that retail lacks on
-    // this save: XP 0, level 1). NOT READ: the player's saved SkillPoints and pending feat or power
-    // picks (OriginalSave carries none), so a save with points waiting loses them here.
+    // this save: XP 0, level 1). The unspent skill points are the creature's own SkillPoints (LoadCreature 005afce0
+    // reads them into stats +0x28 at 005b10e9).
     character_.attributePoints = 0;
-    character_.skillPoints = 0;
+    character_.skillPoints = std::max(0, saved.skillPoints);
     character_.featPoints = 0;
     character_.powerPoints = 0;
     character_.str = saved.str;
@@ -7623,6 +7933,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     character_.wis = saved.wis;
     character_.cha = saved.cha;
     character_.hp = std::max(1, saved.hp);
+    character_.hitDice = saved.hitDice;
     character_.maxHp = std::max(character_.hp, saved.maxHp);
     character_.feats.clear();
     for (const std::int32_t feat : saved.feats) {
@@ -7653,6 +7964,14 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     playerHp_ = character_.hp;
     playerMaxHp_ = character_.maxHp;
     playerDead_ = false;
+    {
+        // A loaded save builds the player's creature from the saved struct: Min1HP and Plot come from it, not from
+        // whatever the module this process booted into (the Endar Spire sets SetMinOneHP on the PC) left on the
+        // actor (CSWSCreature::LoadCreature 005afce0).
+        ActorCombat& pcCombat = ScriptApi{*this}.actor(scriptWorld_.pc).combat;
+        pcCombat.min1Hp = saved.min1Hp;
+        pcCombat.plot = saved.plot;
+    }
 
     scriptWorld_.globals.clear();
     globalKinds_.clear();
@@ -7680,6 +7999,12 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     // Measured on retail: 2 spawn runs at load in a Taris save with Carth, 3 in a Kashyyyk save with two members.
     // The PC is built from IFO Mod_PlayerList the same way and runs its own ScriptSpawn too (k_hen_spawn01 in the
     // three saves read; the retail trace shows one more spawn run than there are companions).
+    playerScripts_ = saved.playerScripts;
+    if (playerEntity_ < scene_.entities.size()) {
+        for (const auto& [label, resref] : playerScripts_) {
+            scene_.entities[playerEntity_].scripts[label] = resref;
+        }
+    }
     if (!saved.playerSpawnScript.empty() && spawnRan_.insert(scriptWorld_.pc).second) {
         runScript(saved.playerSpawnScript, scriptWorld_.pc, scriptWorld_.pc, scriptWorld_.pc, scriptWorld_.pc);
     }
@@ -8156,14 +8481,16 @@ bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
     save.yaw = yaw_;
     save.gold = gold_;
     save.xp = character_.xp;
+    save.skillPoints = character_.skillPoints; // the creature's SkillPoints (005afce0 reads it back)
     save.hp = playerHp_;
     save.maxHp = std::max(playerHp_, playerMaxHp_);
+    save.hitDice = character_.hitDice;
     save.level = character_.level;
     save.classId = character_.classId;
     save.alignment = character_.alignment;
     save.gender = character_.gender;
     save.portraitId = character_.portraitRow;
-    save.appearance = static_cast<std::int32_t>(playerAppearance_);
+    save.appearance = static_cast<std::int32_t>(baseAppearance());
     save.forcePoints = character_.fp;
     save.maxForcePoints = character_.maxFp;
     save.str = character_.str;

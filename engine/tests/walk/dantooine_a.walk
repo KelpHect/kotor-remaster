@@ -1,0 +1,32 @@
+# Dantooine A: Ebon Hawk landing (danm13, retail save "2. Dantooine/000135") through the Council, Zhar's code test,
+# Dorak's crystal, the lightsaber, up to the Enclave gate that opens on the courtyard (danm14aa).
+autodialogue first
+idle 3
+goto 86,40,5 timeout=200
+talk dan13_vandar timeout=100
+dialogue first timeout=300
+idle 3
+goto 86,40,5 timeout=200
+talk dan13_vandar timeout=100
+dialogue first timeout=300
+idle 3
+autodialogue off
+goto 86,40,5 timeout=200
+talk dan13_zhar timeout=100
+dialogue hint dan13_zhar:49=5,dan13_zhar:53=2,dan13_zhar:54=1,dan13_zhar:55=5,dan13_zhar:56=3 timeout=300
+idle 3
+talk dan13_dorak timeout=100
+dialogue first timeout=300
+idle 3
+goto 86,40,5 timeout=200
+talk dan13_zhar timeout=100
+dialogue first timeout=300
+idle 3
+talk dan13_zhar timeout=100
+dialogue first timeout=300
+idle 3
+talk dan13_jdroid timeout=200
+dialogue first timeout=60
+idle 3
+goto 82.1,129.4 through stop=0.1 timeout=200
+module danm14aa timeout=60

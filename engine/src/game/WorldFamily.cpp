@@ -3,6 +3,7 @@
 //
 // Every assertion reads a Scene built from the install. A pass proves the data reached the
 // renderer's inputs; what the frames look like is checked by viewing the gallery's "world" shots.
+#include "kotor/CaseFs.h"
 #include "game/WorldFamily.h"
 
 #include "core/Log.h"
@@ -350,6 +351,17 @@ int runWorldFamilyTest(GameSession& game)
         const kotor::SampledLight glowing = kotor::sampleSceneLight(glow, {0.0f, 0.0f, 0.0f});
         check(std::abs(glowing.ambient.x - 1.0f / 5.5f) < 1e-4f, "ambient_only_light_adds_ambient");
         check(glowing.lights[0].colour.x == 0.0f, "ambient_only_light_has_no_diffuse");
+        // 004a3cf0 drops only an exactly black light: a darkening (negative) light is bound.
+        kotor::Scene dark;
+        dark.ambient = {};
+        dark.diffuse = {};
+        kotor::Scene::WorldLight darkLight;
+        darkLight.position = {1.0f, 0.0f, 0.0f};
+        darkLight.colour = {-0.5f, -0.5f, -0.5f};
+        darkLight.radius = 10.0f;
+        dark.lights.push_back(darkLight);
+        const kotor::SampledLight darkened = kotor::sampleSceneLight(dark, {0.0f, 0.0f, 0.0f});
+        check(darkened.lights[0].colour.x == -0.5f, "negative_light_is_bound");
     }
     return ok ? 0 : 1;
 }
@@ -357,7 +369,7 @@ int runWorldFamilyTest(GameSession& game)
 int runWorldTextureAudit(GameSession& game)
 {
     kotor::Install& install = game.install();
-    const std::filesystem::path modules = install.root() / "modules";
+    const std::filesystem::path modules = ke::kotor::caseResolve(install.root() / "modules");
     std::set<std::string> stems;
     for (const auto& entry : std::filesystem::directory_iterator(modules)) {
         const std::string name = entry.path().filename().string();
@@ -401,7 +413,7 @@ int runWorldTextureAudit(GameSession& game)
 // the model's rest height. Offenders are logged; the limit is what the shipped data measures.
 int runWorldPoseSurvey(GameSession& first)
 {
-    const std::filesystem::path modules = first.install().root() / "modules";
+    const std::filesystem::path modules = ke::kotor::caseResolve(first.install().root() / "modules");
     std::set<std::string> stems;
     for (const auto& entry : std::filesystem::directory_iterator(modules)) {
         const std::string low = lower(entry.path().filename().string());

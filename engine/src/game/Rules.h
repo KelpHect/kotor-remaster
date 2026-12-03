@@ -40,6 +40,9 @@ struct CharacterSheet {
     std::int32_t xp = 0;
     std::int32_t hp = 1;
     std::int32_t maxHp = 1;
+    // Hit die of each level taken (retail LvlStat +0x2b); maxHp is their sum with the Constitution and Toughness
+    // bonus per level (004ed310). Empty: maxHp stands as set.
+    std::vector<std::int32_t> hitDice;
     std::int32_t fp = 0;
     std::int32_t maxFp = 0;
     std::int32_t gold = 0;
@@ -54,6 +57,9 @@ struct CharacterSheet {
     std::int32_t portraitRow = -1; // portraits.2da row, -1 = unset
     std::map<std::string, std::int32_t> skills;
     std::set<std::int32_t> feats;
+    // Feats an equipped item grants (item property 9, BonusFeats); rebuilt on every equip change, never saved.
+    std::set<std::int32_t> itemFeats;
+    bool hasFeat(std::int32_t feat) const { return feats.contains(feat) || itemFeats.contains(feat); }
     std::set<std::int32_t> powers;
     std::int32_t skillPoints = 0;
     std::int32_t featPoints = 0;
@@ -62,14 +68,6 @@ struct CharacterSheet {
     std::vector<InventoryItem> inventory;
     std::vector<kotor::ActiveEffect> effects;
     float forceSuppressedTimer = 0.0f;
-};
-
-struct AttackResult {
-    std::int32_t roll = 0;
-    std::int32_t total = 0;
-    bool hit = false;
-    bool critical = false;
-    std::int32_t damage = 0;
 };
 
 struct ForcePowerInfo {
@@ -108,6 +106,10 @@ struct EncounterState {
     float resetTime = 0.0f;
     float resetTimer = 0.0f;
     std::vector<std::size_t> entities;
+    // The spawn list (+0x258): picked creatures still to come, one per AI update (00591ca0), and the entity whose
+    // entry started the wave (LastEntered +0x2e0; SIZE_MAX for the controlled character).
+    std::vector<std::string> pending;
+    std::size_t entrant = static_cast<std::size_t>(-1);
 };
 
 struct CompanionState {
@@ -188,13 +190,18 @@ public:
         std::int32_t catchTime = 0;
     };
     SpellTimes spellTimes(std::int32_t powerId) const;
+    // spells.2da usertype of a row (1 Force power, 2 special ability), 0 when unknown: the CSWSpell
+    // byte +0x140 that the save roll 005b92b0 tests for the death save type.
+    std::int32_t spellUserType(std::int32_t powerId) const;
     std::int32_t maxForcePoints(std::int32_t classId, std::int32_t level,
-                                std::int32_t wisdom, std::int32_t charisma) const;
+                                std::int32_t wisdom, std::int32_t charisma, bool forceSensitive = false) const;
     std::int32_t forcePowerSaveDC(const CharacterSheet& sheet) const;
-    std::int32_t featAttackBonus(const CharacterSheet& sheet) const;
     std::int32_t featDamageBonus(const CharacterSheet& sheet) const;
-    std::int32_t twoWeaponPenalty(const CharacterSheet& sheet) const;
     std::int32_t toughnessBonus(const CharacterSheet& sheet) const;
+    std::int32_t toughnessPerLevel(const CharacterSheet& sheet) const;
+    // 004ed310 player branch: sum over the level entries of max(1, die + CON modifier + Toughness per level).
+    std::int32_t maxHitPointsFromDice(const CharacterSheet& sheet) const;
+    std::int32_t classHitDieOf(std::int32_t classId) const { return classHitDie(classId); }
     std::int32_t damageReduction(const CharacterSheet& sheet) const;
     std::int32_t sneakAttackDice(const CharacterSheet& sheet) const;
     std::int32_t skillBonus(const CharacterSheet& sheet, const std::string& skill) const;
@@ -217,7 +224,13 @@ public:
                              std::int32_t fallback = 0) const;
     std::string baseItemString(std::int32_t baseItem, const std::string& column) const;
     InventoryItem makeItem(const std::string& resref, std::int32_t baseItem) const;
-    bool canEquip(const CharacterSheet& sheet, const InventoryItem& item) const;
+    // race / subRace: the wearer's racial_types row (6 human, 5 droid) and subrace; -1 skips the race rules (the equip
+    // screens do not know them yet). Includes the item's use limitations (retail 0051aa60 -> 005145a0, 00518210,
+    // 005182f0, 00514650).
+    bool canEquip(const CharacterSheet& sheet, const InventoryItem& item, std::int32_t race = -1,
+                  std::int32_t subRace = 0) const;
+    bool useLimitationsMet(const CharacterSheet& sheet, const InventoryItem& item, std::int32_t race,
+                           std::int32_t subRace) const;
 
     std::int32_t armorClass(const CharacterSheet& sheet) const;
     // One hand's to-hit (005a7770 melee, 005a7b60 ranged) and damage range (005a9e10), as the
@@ -228,14 +241,40 @@ public:
                          bool doubleWeapon = false) const;
     // To-hit and damage the equipped weapon's own item properties add (004f3fe0 effect bonuses).
     void weaponPropertyBonus(const InventoryItem& item, std::int32_t& attack, std::int32_t& damage) const;
+    // What an item property becomes on the wearer: the effects the held-effect readers (ScriptCombat.cpp) already
+    // consume, in their own argument order. `playerSheet`: the wearer's AC comes from Rules::armorClass, which reads
+    // only the base armor, so Armor (1) and DecreaseAC (20) travel as AC effects; a UTC creature's derive already
+    // counts them in its defense (deriveCreatureCombat). `feat` is set for BonusFeats (9).
+    static constexpr std::int32_t kItemForceRegen = 227; // effect::kItemForceRegen (ScriptHost.h)
+    struct ItemEffectSpec {
+        std::int32_t type = 0;
+        std::vector<std::int32_t> args;
+        float interval = 0.0f; // type 3 / kItemForceRegen: seconds between ticks
+    };
+    void itemPropertyEffects(const kotor::ItemTemplate::Property& property, bool playerSheet,
+                             std::vector<ItemEffectSpec>& out, std::int32_t& bonusFeat) const;
+    // baseitems.2da damageflags (DAMAGE_TYPE_* bits); retail 004ed5e0 / 00554050: unarmed 1 (bludgeoning), a base
+    // item with no flags 8 (universal).
+    std::int32_t baseItemDamageFlags(std::int32_t baseItem) const;
+    // Massive Criticals (49) on a weapon: the dice its cost row adds on a critical hit (retail 005a9050).
+    void weaponMassiveCritical(const InventoryItem& item, std::int32_t& dice, std::int32_t& die,
+                               std::int32_t& flat) const;
+    void massiveCriticalOf(const kotor::ItemTemplate::Property& property, std::int32_t& dice, std::int32_t& die,
+                           std::int32_t& flat) const;
+    // OnHit (32), retail 005bafa0: the property's Subtype row of iprp_onhit says whether Param1Value names a row of
+    // iprp_onhitdur (param1resref 1: effect chance and duration in rounds), and CostValue picks the save DC from
+    // iprp_onhitdc (20 when the row is missing).
+    void weaponOnHit(const InventoryItem& item, std::vector<kotor::CreatureStats::Weapon::OnHit>& out) const;
+    bool onHitUsesDurationTable(std::int32_t subtype) const;
+    bool onHitDuration(std::int32_t row, std::int32_t& chance, std::int32_t& rounds) const;
+    std::int32_t onHitDc(std::int32_t costValue) const;
+    // The item template for a resref, cached (nullptr when there is none).
+    const kotor::ItemTemplate* itemTemplate(const std::string& resref) const;
+    // Does the item carry property `name` (an upgrade-tagged one only while its Upgrades bit is set)? Keen 28 and
+    // DamageNone 31 are queried off the swinging weapon (retail 005a5130, 005a9050).
+    bool itemHasProperty(const InventoryItem& item, std::int32_t name) const;
     std::int32_t attackBonus(const CharacterSheet& sheet) const;
     std::int32_t damageBonus(const CharacterSheet& sheet) const;
-    std::int32_t initiativeBonus(const CharacterSheet& sheet) const;
-    AttackResult resolveAttack(const CharacterSheet& attacker, std::int32_t targetAc,
-                               std::uint32_t& rng, std::int32_t damageDice,
-                               std::int32_t damageDie, std::int32_t damageBonus,
-                               std::int32_t criticalThreat = 20,
-                               std::int32_t attackModifier = 0) const;
     void weaponDamage(const CharacterSheet& sheet, std::int32_t& dice, std::int32_t& die,
                       std::int32_t& bonus) const;
 
@@ -292,6 +331,9 @@ public:
     std::int32_t classForceDie(std::int32_t classId) const;
     std::int32_t classSkillPointBase(std::int32_t classId) const;
     std::string classColumnPrefix(std::int32_t classId) const;
+    // The feats the class grants at the sheet's current class level (feat.2da <class>_list 3 with <class>_granted equal
+    // to the level; retail 00649950 / 005bd0f0 / 005be310), minus those already owned.
+    std::vector<std::int32_t> levelGrantedFeats(const CharacterSheet& sheet) const;
     std::int32_t skillCount() const;
     std::string skillName(std::int32_t index) const;
     bool skillIsClassSkill(std::int32_t classId, std::int32_t skillIndex) const;
@@ -344,6 +386,7 @@ private:
     kotor::Install* install_ = nullptr;
     // iprp_* cost tables and item templates are read on demand and never change.
     const kotor::TwoDa* propertyCostTable(const kotor::ItemTemplate::Property& property) const;
+    const kotor::TwoDa* namedTable(const std::string& name) const;
     std::int32_t propertyCostValue(const kotor::ItemTemplate::Property& property) const;
     mutable std::map<std::string, std::optional<kotor::TwoDa>> propertyTables_;
     mutable std::map<std::string, std::optional<kotor::ItemTemplate>> itemTemplates_;

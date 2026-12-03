@@ -1,0 +1,38 @@
+# Tatooine part 1: the Ebon Hawk landing (tat_m17ab) to the Dune Sea (tat_m18aa).
+# Start state: the retail save "Game177" of the user's set (tat_m17ab, the landing bay), loaded with
+#   kotor_engine --module end_m01aa --state-trace-load <save dir> --input-script this file ...
+# Route (all through the player's own actions): customs officer, out to Anchorhead (tat_m17aa), the Czerka office
+# (tat_m17ag) for the hunting license (the bounty offer, k_ptat_canhunt), the Dark Jedi in the lane north of the
+# swoop mechanic (a real fight), then the east gate guard who reads the license and opens the way to the Dune Sea
+# (k_ptat_dunesea). Route choices, none a trick: the door pocket of tat_m17ag is left by the west side because the
+# swoop mechanic stands in the direct line (the walk detour is retail 005d0840).
+autodialogue hint tat17_10czerk_01:4=0,tat17_10czerk_01:38=1,tat17_10czerk_01:46=2
+idle 5
+talk tat17_01cust_01 timeout=60
+idle 5
+goto tatooinedoor2 stop=1.5 timeout=120
+use tatooinedoor2 timeout=60
+module tat_m17aa timeout=60
+idle 3
+goto 134.1,108,3.75 stop=1 timeout=240
+use tatooinetransition timeout=90
+module tat_m17ag timeout=60
+talk tat17_10czerk_01 timeout=60
+idle 3
+use tatooinedoor1 timeout=90
+module tat_m17aa timeout=60
+goto 125,108,3.75 stop=0.5 timeout=30
+goto 124,100,3.75 stop=0.5 timeout=30
+goto 123,86,3.75 stop=0.5 timeout=40
+goto 147,76.7,3.75 stop=1 timeout=120
+idle 4
+cast speed_burst
+fight range=30 kills=3 heal=50 powers=lightning,choke,drain_life,wound timeout=400
+expect dead tat17_darkjedi01
+expect dead tat17_darkjedi02
+expect dead tat17_darkjedi03
+goto tat17_11guard_01 stop=2.5 timeout=300
+talk tat17_11guard_01 timeout=60
+module tat_m18aa timeout=60
+idle 5
+expect module tat_m18aa

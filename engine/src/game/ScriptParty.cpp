@@ -10,6 +10,7 @@
 //     award by its npc.2da PercentXP (80 for every companion).
 // Anything the binary did not settle is marked "engine rule" or "unverified".
 
+#include "kotor/CaseFs.h"
 #include "game/GameSession.h"
 #include "game/ScriptHost.h"
 #include "core/Log.h"
@@ -304,8 +305,11 @@ bool GameSession::loadNpcSheet(int npc)
         sheet.hp = std::clamp(gffInt(utc, root, "CurrentHitPoints",
                                      gffInt(utc, root, "HitPoints", sheet.maxHp)),
                               1, sheet.maxHp);
-        sheet.maxFp = std::max(0, gffInt(utc, root, "ForcePoints", 0));
-        sheet.fp = std::clamp(gffInt(utc, root, "CurrentForce", sheet.maxFp), 0, sheet.maxFp);
+        // 004fd490: the UTC "ForcePoints" is the base; the maximum is computed after the feats are read.
+        const std::int32_t baseFp = std::max(0, gffInt(utc, root, "ForcePoints", 0));
+        const std::int32_t currentFp = std::max(0, gffInt(utc, root, "CurrentForce", baseFp));
+        sheet.maxFp = baseFp;
+        sheet.fp = std::min(currentFp, baseFp);
         sheet.skillPoints = 0;
         sheet.featPoints = 0;
         sheet.attributePoints = 0;
@@ -320,6 +324,15 @@ bool GameSession::loadNpcSheet(int npc)
             for (const std::uint32_t entry : utc.list(*feats)) {
                 sheet.feats.insert(gffInt(utc, entry, "Feat", 0));
             }
+        }
+        {
+            const auto jediClass = [](std::int32_t id) { return id == 3 || id == 4 || id == 5; };
+            const bool jedi = jediClass(sheet.classId) || jediClass(sheet.secondClassId);
+            const std::int32_t levels = sheet.level + (sheet.secondClassId >= 0 ? sheet.secondClassLevel : 0);
+            sheet.maxFp = baseFp > 0 || jedi
+                ? kotor::retailMaxForcePoints(baseFp, levels, sheet.wis, sheet.cha, sheet.feats.contains(116), jedi)
+                : 0;
+            sheet.fp = std::min(currentFp, sheet.maxFp);
         }
         if (const kotor::GffField* skills = utc.field(root, "SkillList"); skills != nullptr) {
             const std::vector<std::uint32_t> rows = utc.list(*skills);
@@ -476,6 +489,43 @@ std::size_t GameSession::ensureNpcEntity(int npc, const kotor::Vec3* position, f
         }
         slot.lastEntityHp = entity.hitPoints;
         slot.lastSheetHp = sheet->hp;
+    }
+    // A member loaded from a save fights with the stored creature (AVAILNPC<n>: ClassList, abilities, FeatList,
+    // SkillList, KnownList0 and the worn items with their saved properties), not with the template it was spawned
+    // from; retail SpawnNPC 00565130 builds the member from the stored creature.
+    if (sheet != nullptr && slot.sheetFromSave && entity.kind == kotor::EntityKind::Creature
+        && !entity.stats.fromSavedCreature) {
+        kotor::CreatureStats& stats = entity.stats;
+        stats.parsed = true;
+        stats.fromSavedCreature = true;
+        stats.classes.clear();
+        stats.classes.emplace_back(sheet->classId, sheet->level);
+        if (sheet->secondClassId >= 0 && sheet->secondClassLevel > 0) {
+            stats.classes.emplace_back(sheet->secondClassId, sheet->secondClassLevel);
+        }
+        stats.abilities = {sheet->str, sheet->dex, sheet->con, sheet->intel, sheet->wis, sheet->cha};
+        stats.feats.assign(sheet->feats.begin(), sheet->feats.end());
+        stats.powers.assign(sheet->powers.begin(), sheet->powers.end());
+        stats.forcePoints = sheet->fp;
+        stats.maxForcePoints = sheet->maxFp;
+        if (rules_.loaded()) {
+            stats.skills.assign(static_cast<std::size_t>(rules_.skillCount()), 0);
+            for (std::int32_t row = 0; row < rules_.skillCount(); ++row) {
+                const auto found = sheet->skills.find(rules_.skillName(row));
+                if (found != sheet->skills.end()) {
+                    stats.skills[static_cast<std::size_t>(row)] = found->second;
+                }
+            }
+        }
+        std::erase_if(entity.creatureItems, [](const kotor::CreatureItem& item) { return item.slot >= 0; });
+        for (const kotor::CreatureItem& worn : slot.wornFromSave) {
+            entity.creatureItems.push_back(worn);
+        }
+        stats.combatDerived = false;
+        entity.attackBonus = 0;
+        entity.defense = 0;
+        entity.fortSave = entity.refSave = entity.willSave = 0;
+        rules_.deriveCreatureCombat(entity);
     }
     // Object binding. The id a creature had before a module change is reused.
     std::uint32_t id = script::kObjectInvalid;
@@ -1678,6 +1728,8 @@ void GameSession::readPartyFromOriginalSave(const kotor::OriginalSave& save)
         sheet.name = saved.name;
         sheet.classId = saved.classId;
         sheet.level = saved.level;
+        sheet.secondClassId = saved.secondClassId;
+        sheet.secondClassLevel = saved.secondClassLevel;
         sheet.xp = saved.xp;
         sheet.hp = saved.hp;
         sheet.maxHp = saved.maxHp;
@@ -1707,10 +1759,19 @@ void GameSession::readPartyFromOriginalSave(const kotor::OriginalSave& save)
             item.slot = source.slot;
             item.equipped = source.equipped;
             item.identified = source.identified;
+            item.upgrades = source.upgrades;
             sheet.inventory.push_back(std::move(item));
+            kotor::CreatureItem worn;
+            worn.resref = source.resref;
+            worn.slot = source.slot;
+            worn.fromSave = true;
+            worn.upgrades = source.upgrades;
+            worn.properties = source.properties;
+            slot.wornFromSave.push_back(std::move(worn));
         }
         slot.sheet = std::move(sheet);
         slot.hasSheet = true;
+        slot.sheetFromSave = true;
         slot.name = slot.sheet.name;
         if (slot.tag.empty()) {
             slot.tag = slot.sheet.name;
@@ -2142,7 +2203,7 @@ int runPartyFamilyTest(GameSession& game)
     };
     std::optional<kotor::Tlk> tlk;
     {
-        std::ifstream file(std::filesystem::path(game.installPath()) / "dialog.tlk",
+        std::ifstream file(ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "dialog.tlk"),
                            std::ios::binary);
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)),
                                         std::istreambuf_iterator<char>());

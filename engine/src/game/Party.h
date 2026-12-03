@@ -48,6 +48,10 @@ struct PartyNpc {
     std::string name;
     CharacterSheet sheet;
     bool hasSheet = false;
+    // The sheet came from the save's AVAILNPC<n> creature: its class levels, abilities, feats, powers, skills and
+    // worn items (with their saved properties) are what the party member fights with, not the template's.
+    bool sheetFromSave = false;
+    std::vector<kotor::CreatureItem> wornFromSave;
     // Retail's creature field at +0x22c, saved as JoiningXP: the XP a creature
     // is credited beyond its share of the party pool when it joins.
     std::int32_t joiningXp = 0;

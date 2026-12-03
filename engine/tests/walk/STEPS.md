@@ -14,19 +14,24 @@ Steps run in order; each holds the script until it reports done. A failed step e
 | step | meaning |
 |---|---|
 | `goto <waypoint\|tag\|x,y[,z]> [stop=<m>] [walk] [through] [timeout=<s>]` | Walk the leader there with the real pathfinder (`moveTo`). `through`: the walk goes through a linked door that stands open, and the step is OK when the module changes under it. A tag prefers a waypoint, else the nearest object of that tag. Waits for control first (no conversation, cutscene, movie, minigame, party screen). Retries up to 6 times when a scene takes the control mid-walk. FAIL reasons: `unreachable`, `blocked` (names the door, open/locked/key), `stuck` (no 0.3 m progress in 6 s), `ended-short`, `timeout`, `unknown-target`. |
-| `use <tag> [nth=<k>] [timeout=<s>]` | The player's default action on a door or placeable: walk into reach, then open / use / transition (`performDefaultAction`). OK outcomes: opened, closed, transition, looted, used. `nth=<k>`: the k-th nearest of several objects sharing the tag (body bags). FAIL: `locked` (with key name), `refused`, `walk-ended-short`, `not-usable`, `stuck`, `timeout`. |
-| `talk <tag> [timeout=<s>]` | The same for a creature: walk to it and start its conversation (through its OnDialogue hook when it has one). OK once a conversation is up. FAIL: `no-conversation`, `hostile`. |
+| `use <tag> [nth=<k>] [timeout=<s>]` | The player's default action on a door or placeable: walk into reach, then open / use / transition (`performDefaultAction`). OK outcomes: opened, closed, transition, looted, used. `nth=<k>`: the k-th nearest of several objects sharing the tag (body bags). `use BodyBag <resref>`: the nearest bag whose loot holds that item (FAIL `no-container-holds`). FAIL: `locked` (with key name), `refused`, `walk-ended-short`, `not-usable`, `stuck`, `timeout`. |
+| `talk <tag> [timeout=<s>]` | The same for a creature: walk to it and start its conversation (through its OnDialogue hook when it has one). OK once a conversation is up. FAIL: `no-conversation`, `hostile`. With the word `attack` a hostile creature is clicked (default action = attack, repeated every 3 s) until its conversation starts, for creatures that yield in their damage hook. |
 | `opendoor <tag> [must]` | ActionOpenDoor as the controlled creature, in reach (for doors the mouse cannot target; a locked door runs its OnFailToOpen hook). `must`: only an opened door passes. |
-| `leader <player\|n>`, `unlock <tag>` (Security, up to 25 tries), `loot`, `equip all|<resref>` | Party and inventory helpers. |
+| `levelup [optional]` | The sheet's Auto Level Up: take the level the XP has earned (retail 005af480 gives the player no level from XP alone), spend the points with the recommended picks, grant the class feats. FAIL when a level was waiting and none was taken; `optional` passes with nothing waiting. |
+| `leader <player\|n>`, `unlock <tag>` (Security, up to 25 tries), `loot [<resref>...]` (Take All on the open container; fails when a named item is not in it), `equip all|<resref>` | Party and inventory helpers. |
 | `dialogue <policy> [timeout=<s>]` | Run the conversation that is up, or starts next, to its end with the policy; OK when it has ended. FAIL: `stalled` (30 s without progress), `timeout`. |
 | `autodialogue <policy>` / `autodialogue off` | Answer every conversation that starts while any later step runs (scripted cutscenes, arrival conversations). |
-| `fight [range=<m>] [timeout=<s>]` | Combat with the real rules: while an enemy is within range (default 20 m) the controlled creature attacks the nearest (`attackEntity`, the attack command a click on it sends, so a hostile beyond the 20 m of the nearest-target key is walked to as well) and the party fights on its own AI. OK after 1.5 s with no enemy in range. FAIL: `party-wiped`, `timeout` (lists remaining enemies and distance). |
+| `fight [range=<m>] [kills=<n>] [heal=<pct>] [powers=<a,b,..>] [optional] [timeout=<s>]` | Combat with the real rules: while an enemy is within range (default 20 m) the controlled creature attacks the nearest (`attackEntity`, the attack command a click on it sends, so a hostile beyond the 20 m of the nearest-target key is walked to as well) and the party fights on its own AI. OK after 1.5 s with no enemy in range and at least `kills` (default 1) enemies fallen; `optional` allows none. FAIL: `no-enemy` (nothing fell), `party-wiped`, `timeout` (lists remaining enemies and distance). `heal=<pct>`: every 1.5 s a medpac goes to a party member at or below that percent (as `heal`). `powers=a,b,..`: while Force points last the controlled creature casts these known powers (id, or part of the power label such as `lightning`, `choke`, `drain_life`) in turn on the nearest hostile through `cast`'s path, a second apart, and attacks when none is castable; the line `WALK fight cast power=<id> on=<tag> fp=<n>` reports each. |
+| `cast <power id or name> [on=<tag>]` | A known Force power as the radial menu casts it (`useForcePower`, the cast action 00514af0 and the power's impact script); the target defaults to the caster. FAIL: `unknown-power`, `unknown-target`, `refused` (not known or not enough Force points). |
+| `item <resref> [on=<tag>]` | An inventory item used as the inventory screen's Use does (`useItem`, the item's own spell, 004f8c70); the target defaults to the controlled creature. FAIL: `no-item`, `unknown-target`, `refused`. |
+| `sheet` | Route authoring: prints the controlled character's class, level, Force points, known powers, feats, inventory and each party member's hit points and powers (`WALK sheet ...`); changes nothing. |
 | `module <name> [timeout=<s>]` | Wait until the game is in this module. |
 | `expect module <name>` | The state assertions: `expect global <NAME> <op> <n>`, `expect journal <TAG> <op> <n>`, `expect alive\|dead <tag>`, `expect near <tag> <m>`, `expect party <NPC tag>`, `expect credits`, `expect item <resref> <op> <n>` (inventory stack count). Ops: `= != < > <= >=`. |
 | `idle <seconds>` | Let the game run (services conversations from `autodialogue`). |
 | `partyselect [<NPC tag> ...]` | Wait for the party-selection screen a script opened, optionally choose the named companions (unticks the others, ticks the named, as the screen's clicks do; FAIL `unknown-companion`, `cannot-tick`), and press Accept (the exit script runs). |
-| `heal` | The player's medpac use: for each party member below 60 percent of its hit points, uses a `g_i_medeqpmnt*` item from the inventory on it through `GameSession::useItem` (the inventory screen's Use, the item's own spell and effect). It never sets hit points; with no medpacs it does nothing and is OK with `medpacs=0`. Safe in committed walks (unlike `--walk-godmode`). |
+| `heal [below=<pct>]` | The player's medpac use (default 50 percent): for each party member below 60 percent of its hit points, uses a `g_i_medeqpmnt*` item from the inventory on it through `GameSession::useItem` (the inventory screen's Use, the item's own spell and effect). It never sets hit points; with no medpacs it does nothing and is OK with `medpacs=0`. Safe in committed walks (unlike `--walk-godmode`). |
 | `list [kinds=door,creature,...] [range=<m>]` | Print the objects around the leader (route authoring; changes nothing). |
+| `galaxy list\|<row>` | The galaxy map screen: `list` prints the planets on offer, a planetary.2da row number picks one (the map's own script then runs). FAIL: `map-not-open`, `planet-unavailable`. |
 | `note <text>` | A line in the report. |
 
 ### Dialogue policies
@@ -41,6 +46,16 @@ Steps run in order; each holds the script until it reports done. A failed step e
 `dialogue ... optional` passes when no conversation starts within its timeout.
 
 Add `noskip` to let spoken lines finish instead of clicking through them.
+
+## Boxes and screens the walk closes
+
+Every frame, the walk does what the player does on a box or screen that holds the world, whatever the step:
+
+| box or screen | the walk's action |
+|---|---|
+| tutorial window | OK (`WALK note step=<n> tutorial <id> dismissed`) |
+| status summary | OK |
+| upgrade screen (ShowUpgradeScreen, e.g. Zhar's lightsaber on danm13) | Back: closes it and leaves the item as it is (`WALK note step=<n> upgrade screen closed (Back)`) |
 
 ## Output (stable, one line each)
 

@@ -525,7 +525,7 @@ void GameScreens::refreshInventory()
         case 2: return info.plot;
         case 3: return equippable;
         case 4: return !info.plot && !equippable;
-        case 5: return equippable && game_.rules().canEquip(game_.character(), item);
+        case 5: return equippable && game_.canWearItem(game_.scriptWorld().pc, item);
         default: return true;
         }
     };
@@ -822,7 +822,8 @@ void GameScreens::refreshCharacter()
         gui_.setValue("SLD_ALIGN", slider->maxValue * static_cast<float>(100 - std::clamp(sheet.alignment, 0, 100)) / 100.0f);
         gui_.setEnabled("SLD_ALIGN", false); // the alignment is shown, not set, here
     }
-    const bool levelUp = sheet.attributePoints > 0 || sheet.skillPoints > 0 || sheet.featPoints > 0;
+    const bool levelUp = sheet.attributePoints > 0 || sheet.skillPoints > 0 || sheet.featPoints > 0
+        || game_.levelUpPending(); // 005a6810: the XP has passed the next threshold
     gui_.setVisible("BTN_LEVELUP", levelUp);
     gui_.setVisible("BTN_AUTO", levelUp); // paired frame ui_character: neither shows with nothing to spend
     // LBL_3DCHAR is painted by ChargenPreview::showSheet.
@@ -1263,7 +1264,12 @@ bool GameScreens::action(const std::string& tag)
         return actionMap(tag);
     }
     if (bound_ == "character" && tag == "BTN_LEVELUP") {
+        game_.applyLevelUp(); // 006e88a0 -> 00678280: the level is taken with the level-up screen
         game_.setUiPanel(UiPanel::LevelUp); // the shipped level-up screens take the character screen's place
+        return true;
+    }
+    if (bound_ == "character" && tag == "BTN_AUTO") {
+        game_.autoLevelUp();
         return true;
     }
     return bound_ == "character" && (tag == "BTN_SCRIPTS" || tag == "BTN_AUTO");
