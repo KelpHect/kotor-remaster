@@ -1,6 +1,7 @@
 #include "game/AudioSystem.h"
 
 #include "game/Ambience.h"
+#include "kotor/CaseFs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -100,7 +101,7 @@ AudioSystem::~AudioSystem() = default;
 void AudioSystem::readUserVolumes()
 {
     UserVolumes volumes;
-    std::ifstream file(install_.root() / "swkotor.ini");
+    std::ifstream file(ke::kotor::caseResolve(install_.root() / "swkotor.ini"));
     std::string line;
     bool inSection = false;
     while (std::getline(file, line)) {
