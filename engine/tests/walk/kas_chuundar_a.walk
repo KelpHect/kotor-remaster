@@ -1,0 +1,22 @@
+# Kashyyyk Chuundar A: from save 000312 (kas_m24aa after Freyyr) up the basket, along the walkway to the Chuundar hall (kas_m23ad),
+# the confrontation conversation (light side) and the fight until Chuundar and his guards are down.
+autodialogue first
+idle 3
+goto 72,148 timeout=300
+use kas24_baskettalk timeout=100
+module kas_m22ab timeout=60
+idle 5
+goto 299,96 timeout=60
+goto 296,98 timeout=60
+goto 235,88 timeout=200
+goto 236,86 timeout=20
+goto 231,86 timeout=20
+goto 222,80 timeout=40
+goto 206,71 timeout=120 through
+module kas_m23ad timeout=120
+idle 5
+autodialogue first
+idle 20
+fight range=40 kills=1 timeout=600 heal=50
+idle 10
+list range=60
