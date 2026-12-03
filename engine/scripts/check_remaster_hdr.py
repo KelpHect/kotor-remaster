@@ -8,6 +8,8 @@ Each HDR run writes <shot>.bmp (an SDR preview) and <shot>.bmp.hdr.raw (the swap
                  hue ramp      six hues from 0 to 4x scene white keep their chromaticity (no hue shift), and
                                the ramp never exceeds the peak
   scene        a real frame (the fire emitter, additive overbright light): every pixel <= peak (+ PQ step)
+  hdr post     --remaster-tonemap leaves the HDR frame bit-identical (the SDR tone map is off with HDR
+               output); --remaster-ao --remaster-bloom change it and stay <= peak
   scrgb        the same pattern through scRGB: paper white within 3%
   sdr          --remaster without --remaster-hdr: the SDR swapchain, no raw dump (SDR path unchanged)
 A display that is not in HDR mode may not offer an HDR swapchain format; the HDR checks then report SKIP
@@ -175,6 +177,27 @@ def main() -> int:
                     report(brightest <= args.peak * 1.01, f"scene max: {brightest:.1f} nits (peak {args.peak:.0f})")
                 else:
                     report(False, "scene: no HDR dump")
+                # rm-post on HDR output: the SDR tone map stays off (the output pass maps to the display), so
+                # --remaster-tonemap leaves the HDR frame bit-identical; AO and bloom still apply and stay <= peak.
+                fire = ["--module", "tar_m04aa", "--capture-camera", "emitter:smfire:0"]
+                tonemap = run(args, folder, "scene_hdr10_tonemap",
+                              ["--remaster", "--remaster-hdr", "hdr10", "--remaster-tonemap"] + levels, fire, 150)
+                post = run(args, folder, "scene_hdr10_post",
+                           ["--remaster", "--remaster-hdr", "hdr10", "--remaster-ao", "--remaster-bloom"] + levels,
+                           fire, 150)
+                plain = raw_path.read_bytes() if raw_path.exists() else b""
+                if tonemap is None or post is None:
+                    failed += 1
+                else:
+                    same = Path(str(tonemap[0]) + ".hdr.raw").read_bytes() == plain
+                    logged = "Remaster tonemap: off with HDR output" in tonemap[1]
+                    report(same and logged, f"hdr tonemap: frame identical={same}, logged off={logged}")
+                    post_raw = Raw(Path(str(post[0]) + ".hdr.raw"))
+                    post_max = max(post_raw.max_channel_2020(x, y) for y in range(0, post_raw.height, 2)
+                                   for x in range(0, post_raw.width, 2))
+                    changed = post_raw.data != Raw(raw_path).data
+                    report(changed and post_max <= args.peak * 1.01,
+                           f"hdr ao+bloom: changed={changed}, max {post_max:.1f} nits (peak {args.peak:.0f})")
         sdr = run(args, folder, "sdr", ["--remaster"], calibration_shot, 60)
         if sdr is None:
             failed += 1
