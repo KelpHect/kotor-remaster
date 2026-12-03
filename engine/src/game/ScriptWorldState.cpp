@@ -2515,7 +2515,6 @@ void GameSession::startDeathCamera()
         return;
     }
     const SceneCamera view = camera();
-    constexpr float kDegrees = 180.0f / 3.14159265358979f;
     death.eye = view.eye;
     death.fov = view.fovYDegrees > 0.0f ? view.fovYDegrees : 55.0f;
     // The quaternion's yaw and pitch as 004a9f40 / 004aa020 read them, from the camera's up axis (its Y column):
