@@ -1,5 +1,6 @@
 #include "render/VulkanPathTracer.h"
 #include "render/VulkanRemasterShaders.h"
+#include "render/VulkanMemoryBudget.h"
 
 #include "core/Log.h"
 #include "render/GpuFatal.h"
@@ -530,7 +531,29 @@ void VulkanPathTracer::resize(VkExtent2D extent)
     }
     destroyImages();
     extent_ = extent;
+    budgetLogged_ = false;
     if (extent_.width == 0 || extent_.height == 0) {
+        return;
+    }
+    const VkDeviceSize pixels = static_cast<VkDeviceSize>(extent_.width) * extent_.height;
+    // Not even 1 bounce / 1 path fits the frame's ray budget at this size (prepare would refuse every frame):
+    // no images either.
+    const std::uint64_t photons = caustics_ ? 1ull << std::clamp(settings_.causticPhotons, kMinPhotonsLog2, kMaxPhotonsLog2) : 0u;
+    const std::uint64_t leastRays = pixels * (kFixedRaysPerPixel + (pathTracing_ ? 2u * 2u * 4u : 0u)) + photons * kRaysPerPhoton;
+    if (leastRays > kMaxFrameRays) {
+        logWarn(concat("remaster path tracer: off at ", extent_.width, "x", extent_.height, " (at least ", leastRays,
+                       " rays a frame; the budget is ", kMaxFrameRays,
+                       "): lower the render scale or use an FSR quality mode"));
+        return;
+    }
+    // Bytes per pixel: position and normal x2 (RGBA32F), 12 RGBA16F images (accumulation x2 x2, caustics x2,
+    // albedo, emission, direct, indirect, specular, colour), the colour copy; the ReSTIR reservoirs (DI 2 x 16,
+    // GI 2 x 32) and the denoiser's 4 RGBA16F images while path tracing; the caustic accumulator.
+    const VkDeviceSize bytes = pixels * (4u * 16u + 12u * 8u + 8u + (pathTracing_ ? 2u * 16u + 2u * 32u + 4u * 8u : 0u)
+                                         + (caustics_ ? 12u : 0u));
+    if (!vramAllows(owner_->physicalDevice(), bytes, "path tracer screen targets")) {
+        logWarn(concat("remaster path tracer: off at ", extent_.width, "x", extent_.height,
+                       " (its screen targets do not fit the VRAM budget)"));
         return;
     }
     std::string error;
@@ -544,9 +567,6 @@ void VulkanPathTracer::resize(VkExtent2D extent)
     }
     imagesReady_ = true;
     reset_ = true;
-    const VkDeviceSize pixels = static_cast<VkDeviceSize>(extent_.width) * extent_.height;
-    const VkDeviceSize bytes = pixels * (2u * 16u * 2u + 4u * 8u * 7u + 8u)
-        + (pathTracing_ ? pixels * 2u * (16u + 32u) : 0u) + (caustics_ ? pixels * 12u : 0u);
     logInfo(concat("remaster path tracer: screen targets ", extent_.width, "x", extent_.height, " (",
                    bytes / (1024u * 1024u), " MiB)"));
 }

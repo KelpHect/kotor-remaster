@@ -1,4 +1,5 @@
 #include "render/VulkanRemaster.h"
+#include "render/VulkanMemoryBudget.h"
 #include "render/VulkanPathTracer.h"
 #include "render/VulkanRemasterShaders.h"
 
@@ -1685,6 +1686,14 @@ bool VulkanRemaster::createScreenImages(std::string& error)
     destroyScreenImages();
     if (extent_.width == 0 || extent_.height == 0) {
         return true;
+    }
+    // Bytes per pixel: the G-buffer (8 + 4 + 4), three noisy signals (3 x 8), two positions (2 x 16), the
+    // emissive reservoirs (2 x kReservoirBytes) and the denoiser's 4 RGBA16F images per signal (3 x 32).
+    const VkDeviceSize pixels = static_cast<VkDeviceSize>(extent_.width) * extent_.height;
+    const VkDeviceSize screenBytes = pixels * (16u + 24u + 32u + (modes_.rtEmissive ? 2u * kReservoirBytes : 0u) + 96u);
+    if (!vramAllows(physicalDevice_, screenBytes, "ray tracing screen targets")) {
+        error = "the ray tracing screen targets do not fit the VRAM budget";
+        return false;
     }
     const VkImageUsageFlags storage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     if (!createImage(VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
