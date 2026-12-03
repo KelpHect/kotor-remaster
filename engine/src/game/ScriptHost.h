@@ -261,6 +261,10 @@ struct ActorState {
     float bodyFadeDue = -1.0f; // Seconds until a destroyed body leaves the screen (FadeDelayOnDeath, 004ff263); -1 kept.
     bool raiseable = true;
     bool selectableWhenDead = false;
+    // Retail 4f28d0 / 4da330: the state pose a held disabling effect plays (looped), and the cadence of the
+    // state script (statescripts.2da) a confused or frightened creature runs (4eb6e0).
+    std::string holdClip;
+    float stateScriptTimer = -1.0f;
     // SetLightsaberPowered
     bool saberOverride = false;
     bool saberPowered = true;
@@ -654,6 +658,12 @@ AcEffectBonus acEffectBonus(ScriptApi api, std::uint32_t object, std::int32_t at
                             std::int32_t attackerAlignment);
 // Retail 004dde40 / 004dde80 (EffectTemporaryForcePoints, type 91) add to and take from a second Force point
 // pool (stats +0x126) that counts in the current total and is spent first (005a55c0).
+// Retail +0x8ed (005b4880 IsDebilitated reads it): the highest SetState value among the held disabling
+// effects (004e1c20), 0 when none. 1 confused, 2 frightened, 3 droid stun, 4 stunned, 5 paralyzed, 6 asleep,
+// 7 choked, 8 horrified, 10 whirlwind.
+std::int32_t heldCreatureState(ScriptApi api, std::uint32_t object);
+// Does the creature (PC sheet or UTC feat list) know feat.2da row `feat`?
+bool creatureKnowsFeat(ScriptApi api, std::uint32_t object, std::int32_t feat);
 std::int32_t temporaryForce(ScriptApi api, std::uint32_t object);
 std::int32_t spendTemporaryForce(ScriptApi api, std::uint32_t object, std::int32_t amount);
 // A saving throw as CombatOps rolls it (ScriptCombat.cpp): nonzero on a pass or an immunity return.

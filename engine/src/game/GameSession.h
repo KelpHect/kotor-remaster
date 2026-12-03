@@ -953,6 +953,10 @@ public:
     // (a level-up, 005aabf0), otherwise the current value rises by what the maximum gained.
     void recomputePlayerMaxHp(bool refill);
     void setPlayerAppearance(std::uint32_t appearance, const std::string& name = {});
+    // EffectDisguise (retail 004ee010 / 004ee150): swaps the body's appearance type and remembers the real one, which
+    // saves keep. nullopt restores it.
+    void setDisguise(std::optional<std::uint32_t> appearance);
+    std::uint32_t baseAppearance() const { return disguiseBase_.value_or(playerAppearance_); }
     std::uint32_t playerAppearance() const { return playerAppearance_; }
     // The map's pins (retail 00692c70): waypoints with a note that is enabled, by entity index, in
     // area order. Still different: retail also requires the pin's fog cell to be explored.
@@ -1284,6 +1288,8 @@ private:
     // IFO Mod_PlayerList event scripts, re-applied to every body spawnPlayerAvatar builds.
     std::map<std::string, std::string> playerScripts_;
     std::uint32_t playerAppearance_ = 92;
+    std::optional<std::uint32_t> disguiseBase_;
+    bool applyingDisguise_ = false;
     std::string playerName_ = "Player";
     std::vector<std::string> spokenReplies_;
     float playerBearing_ = 0.0f;

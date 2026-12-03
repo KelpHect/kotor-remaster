@@ -429,7 +429,12 @@ void tickOneActor(ScriptApi api, std::uint32_t self, float dt)
         return;
     }
     if (isDebilitated(api, self)) {
-        return; // A disabled creature's queue waits. retail 005b4880
+        // A disabled creature's queue waits (retail 005b4880), except a confused or frightened one, whose
+        // state script (k_sup_static, k_sup_fear; 004eb6e0) queues its own movement.
+        const std::int32_t state = heldCreatureState(api, self);
+        if (state != 1 && state != 2) {
+            return;
+        }
     }
     // Only actions queued before this tick run in it, so a script that re-queues itself
     // from an instant action (seen on dan13_jedif2 in danm13) waits for the next tick
