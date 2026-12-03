@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Windows 10/11 x64.
+- Windows 10/11 x64 (Linux: see the Linux section below).
 - Visual Studio 2026 Build Tools (or VS 2022+ with the MSVC C++ workload). The
   `msvc-*` presets use the VS-bundled CMake 4.3 and Ninja 1.13 through
   `scripts/vs-env.bat` (which calls `vcvars64.bat`); no system PATH changes.
@@ -38,6 +38,71 @@ cmake --build --preset vs2026-release
 ```
 
 The `vs2026` preset targets `Visual Studio 18 2026` with `-A x64`.
+
+## Linux
+
+Linux is a supported platform: the same sources build the desktop game (SDL3 window, Vulkan 1.4 and OpenGL 4.5
+backends, SDL audio and input) and the headless null backend used for tests. The CI machines have no GPU, so the
+Vulkan and OpenGL paths are only compile-checked there; a run on real Linux GPU hardware is still open.
+
+### Prerequisites
+
+- GCC 14 or newer, or Clang 18 or newer; CMake 3.28+, Ninja, pkg-config, ccache (optional).
+- SDL3 is built from the pinned source archive, so its development libraries must be present. On Ubuntu 24.04:
+
+  ```sh
+  sudo apt install build-essential gcc-14 g++-14 cmake ninja-build pkg-config git \
+      libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+      libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+      libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libdrm-dev libgbm-dev \
+      libegl-dev libgl-dev libgles-dev libvulkan-dev \
+      libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
+  ```
+
+  A Vulkan driver (Mesa `mesa-vulkan-drivers`, or the vendor driver) is needed to run `--vulkan`; volk loads
+  `libvulkan.so.1` at run time. FFmpeg (system packages, found with pkg-config) decodes the Bink videos; without it
+  videos are skipped. Set `KOTOR_FFMPEG_ROOT` to use another FFmpeg build.
+- The reference Docker image for CI is `scripts/linux/Dockerfile` (Ubuntu 24.04, GCC 14, Clang 18).
+
+### Build and test
+
+```sh
+cd engine
+cmake --preset linux-gcc-release        # or linux-clang-release, linux-gcc-debug
+cmake --build --preset linux-gcc-release
+KOTOR_INSTALL=/path/to/swkotor ctest --preset linux-gcc-release -j 4
+```
+
+The Linux presets do not turn warnings into errors (`KOTOR_ENGINE_WARNINGS_AS_ERRORS=OFF`); the MSVC presets still do.
+
+### Game files
+
+Point the engine at a retail KotOR 1 install (1.0.3.0, the same files as on Windows; the data is platform neutral):
+`kotor_engine --install /path/to/swkotor`, or set `KOTOR_INSTALL`. Copy the whole folder from a Windows install (or
+let Steam on Linux download it). Names are matched without regard to case, so `Override`/`override`,
+`StreamMusic`/`streammusic` and `TexturePacks`/`texturepacks` all work; the install is only read, never written.
+The executable `swkotor.exe` must be present: it identifies the supported build (SHA-256).
+
+### Where the engine writes
+
+User settings and saves go under SDL's per-user folder, which follows the XDG rules:
+`$XDG_DATA_HOME/kotor-remaster/engine/` (default `~/.local/share/kotor-remaster/engine/`) holding `settings.ini` and
+`saves/`. `--saves-dir` and `--settings-file` override both.
+
+### Running
+
+```sh
+build/linux-gcc-release/kotor_engine --install /path/to/swkotor --vulkan     # or --gl
+build/linux-gcc-release/kotor_engine --install /path/to/swkotor --new-game --null --headless --no-audio
+```
+
+Under Wayland SDL picks the Wayland driver; `SDL_VIDEODRIVER=x11` forces X11. `SDL_AUDIODRIVER` selects the audio
+backend (`pipewire`, `pulseaudio`, `alsa`).
+
+### Remote test runs
+
+`C:\dev-overflow\kotor-lanes\vps\README.md` (team machines only) describes the VPS runner that builds a branch in the
+container and runs ctest there.
 
 ## Runtime
 
