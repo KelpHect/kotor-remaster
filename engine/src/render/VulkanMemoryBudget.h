@@ -30,4 +30,9 @@ void noteVramFree(VkDeviceSize bytes);
 // line naming `what`) otherwise.
 bool vramAllows(VkPhysicalDevice physicalDevice, VkDeviceSize bytes, const char* what, double share = 0.85);
 
+// True when one storage buffer of `bytes` can be bound whole (VkPhysicalDeviceLimits::maxStorageBufferRange; a
+// larger VK_WHOLE_SIZE binding is invalid and the shader's reads past the range are undefined). False (and one
+// log line naming `what`) otherwise.
+bool storageRangeAllows(VkPhysicalDevice physicalDevice, VkDeviceSize bytes, const char* what);
+
 } // namespace ke
