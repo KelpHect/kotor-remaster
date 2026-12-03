@@ -1276,6 +1276,7 @@ private:
     std::array<float, 9> feedbackIcons_{};
     std::uint32_t feedbackOptions_ = 0x43eu; // 0061d950's reset value of the rows' bits
     void updatePlayerAvatar(float dt, bool moving);
+    void mirrorPlayerHitPoints();
     void updateAudioListener();
     void updateFacialMeshes();
     // Each line's speaker and listener turn toward each other (retail 006306e0).
