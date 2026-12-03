@@ -1,14 +1,28 @@
 # Leviathan B1: from the retail save "4. Leviathan/000374" (lev_m40ab command deck): discovery.
 autodialogue first
-idle 3
+idle 2
+levelup optional
+sheet
 use lev40_door timeout=60
 goto 34.14,54.83 timeout=100
 talk lev_servdroidx timeout=100
 dialogue first timeout=100
-list kinds=creature,door,placeable range=25
+goto 45,55 timeout=100
+fight optional heal=50 timeout=200
+note at-45-55
+use computerpanel timeout=100
+dialogue first timeout=100
+list kinds=door,creature range=20
 goto 60,55 timeout=200
-fight optional timeout=120
-list kinds=creature,door,placeable range=40
-goto 90,60 timeout=300
-fight optional timeout=120
-list kinds=creature,door,placeable range=40
+fight optional heal=50 timeout=200
+goto 62.5,62 timeout=100
+list kinds=door,creature,placeable range=30
+goto 62.5,75 timeout=200
+fight optional heal=50 timeout=200
+list kinds=door,creature,placeable range=30
+goto 75,55 timeout=200
+fight optional heal=50 timeout=200
+goto 94,61 timeout=300
+fight optional heal=50 timeout=200
+list kinds=door,creature,placeable range=30
+use lev40_door timeout=100
