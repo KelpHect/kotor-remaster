@@ -59,6 +59,14 @@ struct CombatOps {
         std::int32_t critBase = 1; // baseitems critthreat; 1 unarmed (005a5130)
         bool ranged = false;
         bool noDamage = false; // item property 31: no base dice (retail 005a9050)
+        // DAMAGE_TYPE_* bits of the swing: the weapon's baseitems damageflags, 1 (bludgeoning) unarmed, 8 when the
+        // base item lists none (retail 004ed5e0 -> 00554050, handed to the target's resistance calls in 005a9050).
+        std::int32_t damageFlags = 8;
+        // Item property 49 (Massive Criticals): added once to a critical hit's damage (retail 005a9050).
+        std::int32_t massiveDice = 0;
+        std::int32_t massiveDie = 0;
+        std::int32_t massiveFlat = 0;
+        std::vector<kotor::CreatureStats::Weapon::OnHit> onHit; // item property 32, retail 005bafa0
     };
 
     GameSession& s;
@@ -358,6 +366,7 @@ struct CombatOps {
         const kotor::Entity* found = entity(object);
         if (isPc(object)) {
             std::int32_t bonus = 0;
+            result.damageFlags = 1; // unarmed, retail 004ed5e0
             s.rules_.weaponDamage(s.character_, result.dice, result.die, bonus);
             result.attack = s.rules_.attackBonus(s.character_) + s.forceAttackBonus()
                 + s.forceJumpBonus_;
@@ -369,6 +378,10 @@ struct CombatOps {
                     std::int32_t propertyDamage = 0;
                     s.rules_.weaponPropertyBonus(item, propertyAttack, propertyDamage);
                     result.flat += propertyDamage;
+                    result.damageFlags = s.rules_.baseItemDamageFlags(item.baseItem);
+                    result.noDamage = s.rules_.itemHasProperty(item, 31); // DamageNone, 005a9050
+                    s.rules_.weaponMassiveCritical(item, result.massiveDice, result.massiveDie, result.massiveFlat);
+                    s.rules_.weaponOnHit(item, result.onHit);
                 }
             }
             result.sneakDice = s.rules_.sneakAttackDice(s.character_);
@@ -379,7 +392,8 @@ struct CombatOps {
             for (const InventoryItem& item : s.character_.inventory) {
                 if (item.equipped && s.rules_.baseItemInt(item.baseItem, "numdice", 0) > 0) {
                     result.critBase = s.rules_.baseItemInt(item.baseItem, "critthreat", 1);
-                    result.threat = 21 - result.critBase;
+                    // 005a5130: Keen doubles the weapon's threat range.
+                    result.threat = 21 - result.critBase * (s.rules_.itemHasProperty(item, 28) ? 2 : 1);
                     result.critMult = s.rules_.baseItemInt(item.baseItem, "crithitmult", 2);
                     result.ranged = s.rules_.baseItemInt(item.baseItem, "weapontype", 0) == 4;
                     break;
@@ -399,6 +413,11 @@ struct CombatOps {
                 result.threat = 21 - weapon.critThreat * (weapon.keen ? 2 : 1);
                 result.critMult = weapon.critMult;
                 result.ranged = weapon.ranged || found->ranged;
+                result.damageFlags = weapon.present ? weapon.damageFlags : 1;
+                result.massiveDice = weapon.massiveDice;
+                result.massiveDie = weapon.massiveDie;
+                result.massiveFlat = weapon.massiveFlat;
+                result.onHit = weapon.onHit;
             } else {
                 // No UTC sheet (doors, placeholders): the entity's flat damage range.
                 result.dice = 1;
@@ -616,6 +635,14 @@ struct CombatOps {
         damage = std::clamp(damage, std::min(weapon.minDamage, weapon.maxDamage), weapon.maxDamage);
         if (critical) {
             damage *= std::max(1, weapon.critMult);
+            // Massive Criticals (005a9050): rolled once on top of the multiplied damage.
+            if (weapon.massiveDice > 0) {
+                for (std::int32_t i = 0; i < weapon.massiveDice; ++i) {
+                    damage += roll(weapon.massiveDie);
+                }
+            } else {
+                damage += weapon.massiveFlat;
+            }
         }
         std::int32_t sneakDamage = 0;
         if (sneak) {
@@ -631,7 +658,7 @@ struct CombatOps {
             if (result == kResultReflected) {
                 s.logEvent("deflected bolt hits " + tagOf(attacker) + " for "
                            + std::to_string(damage));
-                applyScriptDamage(a, attacker, damage, kDamageUniversal, target);
+                applyScriptDamage(a, attacker, damage, weapon.damageFlags, target);
             }
             return;
         }
@@ -653,9 +680,95 @@ struct CombatOps {
         s.logEvent(attackerName + " hits " + targetName + " for " + std::to_string(damage)
                    + (sneakDamage > 0 ? " (sneak)" : "") + (critical ? " (critical)" : "")
                    + (coupDeGrace ? " (coup de grace)" : ""));
-        applyScriptDamage(a, target, damage, kDamageUniversal, attacker);
+        applyScriptDamage(a, target, damage, weapon.damageFlags, attacker);
+        if (a.isAlive(target) && a.isCreature(target)) {
+            applyOnHit(attacker, target, weapon);
+        }
         if (coupDeGrace && a.isAlive(target)) {
             kill(target, attacker);
+        }
+    }
+
+    // retail 005bafa0 (called from 005bb440 after the damage of a hit): each active OnHit property (32) of the swinging
+    // weapon. Subtype rows of iprp_onhit: 0 Sleep, 1 Stun, 2 Paralyze, 3 Confusion, 4 Fear, 5 Slow (a chance and a
+    // duration in rounds from iprp_onhitdur row Param1Value, a save against the iprp_onhitdc DC, the effect lasts rounds x 6 s),
+    // 6 AbilityDrain, 7 ItemPoison, 8 SlayRG, 9 SlayAG, 10 Instant_Death. The chance and rounds persist from one property
+    // to the next within the loop (the decompile keeps them in locals set once before it).
+    void applyOnHit(std::uint32_t attacker, std::uint32_t target, const Profile& weapon)
+    {
+        std::int32_t chance = 0;
+        std::int32_t rounds = 0;
+        for (const kotor::CreatureStats::Weapon::OnHit& hit : weapon.onHit) {
+            bool timed = false;  // v13: sleep .. slow roll an effect with a duration
+            bool saves = false;  // v14: the target gets a save
+            std::int32_t kind = 0;
+            std::int32_t saveType = 0;
+            switch (hit.subtype) {
+            case 0: timed = saves = true; kind = 3; saveType = 10; break; // sleep: Will, mind-affecting
+            case 1: timed = saves = true; kind = 3; saveType = 10; break; // stun
+            case 2: timed = saves = true; kind = 1; saveType = 18; break; // paralyze: Fortitude, paralysis
+            case 3: timed = saves = true; kind = 3; saveType = 10; break; // confusion
+            case 4: timed = saves = true; kind = 3; saveType = 8; break;  // fear
+            case 5: timed = saves = true; kind = 3; saveType = 0; break;  // slow
+            case 6: saves = true; kind = 2; saveType = 0; chance = 100; break; // ability drain: Reflex
+            case 7: kind = 1; saveType = 12; chance = 100; break;              // item poison: no save
+            case 8: saves = true; kind = 1; saveType = 4; break;               // slay racial group: Fortitude, death
+            case 9: saves = true; kind = 1; saveType = 4; break;               // slay alignment group: nothing happens
+            case 10: chance = 100; break;                                      // instant death
+            default: continue;
+            }
+            if (s.rules_.onHitUsesDurationTable(hit.subtype)) {
+                s.rules_.onHitDuration(hit.param1Value, chance, rounds);
+            }
+            const std::int32_t dc = s.rules_.onHitDc(hit.costValue);
+            const auto saved = [&]() { return saves && savingThrow(target, kind, dc, saveType) != 0; };
+            if (timed) {
+                if (chance <= 0 || rounds <= 0 || roll(100) - 1 >= chance || saved()) {
+                    continue;
+                }
+                const float seconds = static_cast<float>(rounds) * 6.0f;
+                switch (hit.subtype) {
+                case 0: applyEngineEffect(target, 30, {}, seconds, attacker); break;
+                case 1: applyEngineEffect(target, 29, {}, seconds, attacker); break;
+                case 2: applyEngineEffect(target, 27, {}, seconds, attacker); break;
+                case 3: applyEngineEffect(target, 24, {}, seconds, attacker); break;
+                case 4: applyEngineEffect(target, 25, {}, seconds, attacker); break;
+                default: // slow: EffectMovementSpeedDecrease; the retail effect's amount was not traced, 50 here
+                    applyEngineEffect(target, 49, {script::Value::makeInt(50)}, seconds, attacker);
+                    break;
+                }
+                s.logEvent(nameOf(target) + " hit by on-hit effect " + std::to_string(hit.subtype));
+                continue;
+            }
+            if (!(chance == 100 || roll(100) - 1 < chance) || saved()) {
+                continue;
+            }
+            switch (hit.subtype) {
+            case 6: // the ability named by Param1Value drops by 1 for 30 s
+                applyEngineEffect(target, 39, {script::Value::makeInt(hit.param1Value), script::Value::makeInt(1)},
+                                  30.0f, attacker);
+                break;
+            case 7: { // EffectPoison(Param1Value), until cured
+                EffectData data;
+                data.type = 31;
+                data.args = {script::Value::makeInt(hit.param1Value)};
+                applyEffectRecord(api(), 2, api().sim().engine.add(std::move(data)), target, 0.0f, attacker, -1);
+                break;
+            }
+            case 8: { // dies when its race is the one named
+                const kotor::Entity* found = entity(target);
+                const std::int32_t race = isPc(target) ? 6 : found != nullptr ? found->stats.race : -1;
+                if (race == hit.param1Value) {
+                    kill(target, attacker);
+                }
+                break;
+            }
+            case 10:
+                kill(target, attacker);
+                break;
+            default:
+                break;
+            }
         }
     }
 
@@ -1151,8 +1264,9 @@ struct CombatOps {
             const std::int32_t arg1 = data->args.size() > 1
                 ? static_cast<std::int32_t>(data->args[1].asInt())
                 : 0;
-            // Damage flags are a mask (the forceshields.2da and nwscript DAMAGE_TYPE_* bits).
-            const bool matches = (arg0 & type) != 0 || type == kDamageUniversal;
+            // The effect's DAMAGE_TYPE_* bits against the blow's (005a9050 passes the attacker's damage flags to the
+            // target; forceshields.2da and nwscript use the same bits); a universal blow does not match every elemental effect.
+            const bool matches = (arg0 & type) != 0;
             if ((held.type == 44 || held.type == 45) && matches) {
                 immunity += held.type == 44 ? arg1 : -arg1;
             } else if (held.type == 1 && matches) {
@@ -1482,8 +1596,10 @@ struct CombatOps {
                 continue;
             }
             const EffectData* data = a.sim().engine.get<EffectData>(held.effect);
+            // EffectSavingThrowIncrease(nSave, nValue, nSaveType): a typed bonus counts only against its own type.
             if (data != nullptr && data->args.size() > 1
-                && (data->args[0].asInt() == which || data->args[0].asInt() == 0)) {
+                && (data->args[0].asInt() == which || data->args[0].asInt() == 0)
+                && (data->args.size() < 3 || data->args[2].asInt() == 0 || data->args[2].asInt() == saveType)) {
                 const std::int32_t value = static_cast<std::int32_t>(data->args[1].asInt());
                 (held.type == 50 ? gain : loss) += value;
             }
@@ -1775,7 +1891,7 @@ struct CombatOps {
     bool knows(std::uint32_t object, bool power, std::int32_t id) const
     {
         if (isPc(object)) {
-            return power ? s.character_.powers.contains(id) : s.character_.feats.contains(id);
+            return power ? s.character_.powers.contains(id) : s.character_.hasFeat(id);
         }
         const std::vector<std::int32_t>* list = npcList(object, power);
         return list != nullptr && std::find(list->begin(), list->end(), id) != list->end();
@@ -3912,6 +4028,180 @@ int CombatOps::gate()
               "force_resistance_is_largest_increase_minus_penalty_005a5a60");
     }
 
+    // ---- item properties: the effects worn items make, damage types, Massive Criticals ------------------
+    {
+        const auto specsOf = [&](const char* resref, bool player) {
+            std::vector<Rules::ItemEffectSpec> out;
+            std::int32_t feat = -1;
+            if (const kotor::ItemTemplate* templ = s.rules_.itemTemplate(resref); templ != nullptr) {
+                for (const kotor::ItemTemplate::Property& property : templ->properties) {
+                    s.rules_.itemPropertyEffects(property, player, out, feat);
+                }
+            }
+            return out;
+        };
+        const auto has = [](const std::vector<Rules::ItemEffectSpec>& specs, std::int32_t type,
+                            std::vector<std::int32_t> args) {
+            return std::any_of(specs.begin(), specs.end(), [&](const Rules::ItemEffectSpec& spec) {
+                return spec.type == type && spec.args == args;
+            });
+        };
+        // Old rule: only weapon attack/damage and a companion's armor were read; a belt's Fortitude, a hide's
+        // regeneration and force resistance, a mask's true seeing and an armor's resistance did nothing.
+        const auto belt = specsOf("g_i_belt001", true);
+        const auto hide = specsOf("g_i_crhide004", true);
+        const auto mask = specsOf("g_i_mask13", true);
+        const auto armorPc = specsOf("g_a_class4003", true);
+        const auto armorNpc = specsOf("g_a_class4003", false);
+        for (const auto* list : {&belt, &hide, &mask, &armorPc, &armorNpc}) {
+            std::string text;
+            for (const Rules::ItemEffectSpec& spec : *list) {
+                text += " [" + std::to_string(spec.type);
+                for (const std::int32_t arg : spec.args) {
+                    text += "," + std::to_string(arg);
+                }
+                text += "]";
+            }
+            logInfo("combat family: item specs" + text);
+        }
+        check(has(belt, 50, {1, 2}) && has(hide, 3, {1, 0}) && has(hide, 52, {32}) && has(mask, 64, {})
+                  && has(armorPc, 1, {0x100, 15, 0}) && has(armorPc, 46, {1, 2}) && has(armorNpc, 1, {0x100, 15, 0})
+                  && !has(armorNpc, 46, {1, 2}),
+              "item_properties_become_effects_itempropdef");
+        // The PC and a worn belt: the effect appears with the item and goes with it.
+        const std::size_t rowsBefore = s.character_.inventory.size();
+        InventoryItem worn;
+        worn.resref = "g_i_belt001";
+        worn.baseItem = 47;
+        worn.slot = 10;
+        worn.equipped = true;
+        s.character_.inventory.push_back(worn);
+        s.syncItemEffects(pc);
+        const auto countItemEffects = [&]() {
+            std::int32_t count = 0;
+            for (const AppliedEffect& held : a.actor(pc).effects) {
+                count += held.itemProperty && held.type == 50 ? 1 : 0;
+            }
+            return count;
+        };
+        const std::int32_t whileWorn = countItemEffects();
+        s.character_.inventory.back().equipped = false;
+        s.syncItemEffects(pc);
+        const std::int32_t afterRemoval = countItemEffects();
+        s.character_.inventory.resize(rowsBefore);
+        s.syncItemEffects(pc);
+        check(whileWorn == 1 && afterRemoval == 0, "equipped_item_effects_follow_the_slot");
+        // Bonus feats of an implant reach CharacterSheet::hasFeat without entering the saved feat list.
+        {
+            InventoryItem implant;
+            implant.resref = "g1_i_implant303";
+            implant.baseItem = 50;
+            implant.slot = 9;
+            implant.equipped = true;
+            s.character_.inventory.push_back(implant);
+            s.syncItemEffects(pc);
+            const bool granted = s.character_.hasFeat(32) && !s.character_.feats.contains(32);
+            s.character_.inventory.pop_back();
+            s.syncItemEffects(pc);
+            check(granted && !s.character_.hasFeat(32), "item_bonus_feats_are_transient");
+        }
+        // Massive Criticals (005a9050): the property sits behind lightsaber upgrade row 5 and rolls its cost row's dice.
+        {
+            InventoryItem saber;
+            saber.resref = "g1_w_dblsbr001";
+            saber.baseItem = 9;
+            std::int32_t dice = -1;
+            std::int32_t die = -1;
+            std::int32_t flat = -1;
+            s.rules_.weaponMassiveCritical(saber, dice, die, flat);
+            const bool bare = dice == 0 && die == 0 && flat == 0;
+            saber.upgrades = 1u << 5;
+            s.rules_.weaponMassiveCritical(saber, dice, die, flat);
+            check(bare && dice == 2 && die == 6, "massive_criticals_follow_the_upgrade_bit_005a9050");
+        }
+        // 004ed5e0 / 00554050: the swing's damage flags are the base item's; none listed reads as universal.
+        check(s.rules_.baseItemDamageFlags(12) == 4096 && s.rules_.baseItemDamageFlags(15) == 2048
+                  && s.rules_.baseItemDamageFlags(6) == 4 && s.rules_.baseItemDamageFlags(25) == 8,
+              "weapon_damage_type_from_baseitems_damageflags_00554050");
+        // Old rule: a universal blow matched every typed immunity. Now the effect's bits meet the blow's bits.
+        {
+            const std::size_t effectsBefore = a.actor(hostile).effects.size();
+            EffectData data;
+            data.type = 44;
+            data.args = {script::Value::makeInt(0x800), script::Value::makeInt(100)};
+            AppliedEffect held;
+            held.effect = a.sim().engine.add(std::move(data));
+            held.type = 44;
+            held.durationType = 2;
+            a.actor(hostile).effects.push_back(held);
+            const std::int32_t ion = resistedDamage(hostile, 10, 0x800);
+            const std::int32_t blaster = resistedDamage(hostile, 10, 0x1000);
+            const std::int32_t universal = resistedDamage(hostile, 10, kDamageUniversal);
+            a.actor(hostile).effects.resize(effectsBefore);
+            check(ion == 0 && blaster == 10 && universal == 10, "damage_resistance_matches_by_type_bits");
+        }
+        // Use limitations (0051aa60 -> 005145a0 / 00518210 / 005182f0 / 00514650) and OnHit tables (005bafa0).
+        {
+            CharacterSheet wearer;
+            wearer.classId = 0;
+            wearer.level = 1;
+            wearer.alignment = 50;
+            InventoryItem plate; // g_a_class4003 carries property 45 (UseLimitationRacial) naming race 6, human
+            plate.resref = "g_a_class4003";
+            plate.baseItem = 38;
+            InventoryItem plating; // droid plating: baseitems droidorhuman 2
+            plating.resref = "g1_i_drdhvplat01";
+            plating.baseItem = 68;
+            const bool humanPlate = s.rules_.useLimitationsMet(wearer, plate, 6, 0);
+            const bool droidPlate = s.rules_.useLimitationsMet(wearer, plate, 5, 0);
+            const bool humanPlating = s.rules_.useLimitationsMet(wearer, plating, 6, 0);
+            const bool droidPlating = s.rules_.useLimitationsMet(wearer, plating, 5, 0);
+            logInfo(concat("combat family: limits plate ", humanPlate, droidPlate, " plating ", humanPlating, droidPlating));
+            check(humanPlate && !droidPlate && !humanPlating, "use_limitations_race_and_droid_005182f0");
+            std::int32_t chance = -1;
+            std::int32_t rounds = -1;
+            check(s.rules_.onHitUsesDurationTable(1) && !s.rules_.onHitUsesDurationTable(8)
+                      && s.rules_.onHitDuration(0, chance, rounds) && chance == 25 && rounds == 2
+                      && s.rules_.onHitDc(1) == 14 && s.rules_.onHitDc(99) == 20,
+                  "on_hit_tables_005bafa0");
+        }
+        // GetIsWeaponEffective (0053a0a0 -> 004edb20): a plot creature is never effective ground; others take the damage roll.
+        {
+            kotor::Entity* target = entity(hostile);
+            const bool savedPlot = target != nullptr && target->plot;
+            const std::int64_t normal = callInt(pc, 422, {obj(hostile), num(0)});
+            if (target != nullptr) {
+                target->plot = true;
+            }
+            const std::int64_t plotted = callInt(pc, 422, {obj(hostile), num(0)});
+            if (target != nullptr) {
+                target->plot = savedPlot;
+            }
+            check(normal == 1 && plotted == 0, "get_is_weapon_effective_004edb20");
+        }
+        // GetSkillRank (005aa570): rank + key ability modifier (with ability effects) + skill effects.
+        {
+            const std::size_t effectsBefore = a.actor(pc).effects.size();
+            const auto addEffect = [&](std::int32_t type, std::int32_t first, std::int32_t second) {
+                EffectData data;
+                data.type = type;
+                data.args = {script::Value::makeInt(first), script::Value::makeInt(second)};
+                AppliedEffect held;
+                held.effect = a.sim().engine.add(std::move(data));
+                held.type = type;
+                held.durationType = 2;
+                a.actor(pc).effects.push_back(held);
+            };
+            const std::int64_t base = callInt(pc, 315, {num(3), obj(pc)}); // Awareness, key ability Wisdom
+            addEffect(54, 3, 4);  // SkillIncrease(Awareness, 4)
+            const std::int64_t withSkill = callInt(pc, 315, {num(3), obj(pc)});
+            addEffect(38, 4, 4);  // AbilityIncrease(Wisdom, 4): the modifier moves by 2
+            const std::int64_t withAbility = callInt(pc, 315, {num(3), obj(pc)});
+            a.actor(pc).effects.resize(effectsBefore);
+            check(withSkill == base + 4 && withAbility == withSkill + 2, "get_skill_rank_counts_skill_and_ability_effects_005aa570");
+        }
+    }
+
     // ---- AdjustReputation reads [source][target], writes [target][source] (0052b420/0052b3d0) --
     {
         std::size_t otherIndex = kNone;
@@ -4186,8 +4476,37 @@ int runCombatFamilyTest(GameSession& game)
     return CombatOps{game}.gate();
 }
 
+// ACT_422 GetIsWeaponEffective(oVersus, bOffHand): script wrapper 0053a0a0 -> 004edb20. False when the target is a plot
+// creature (+0xf8, as 005b5640 and 004dfa40); otherwise the swing's damage roll (005a9050 with the sneak dice counted
+// whatever the stance, the flat bonuses, DamageNone zeroing the dice) plus the damage effects 005b5640 reads must be above 0.
+Cells getIsWeaponEffective(ActionCall& call)
+{
+    CombatOps ops{call.session};
+    ScriptApi api = call.api();
+    const std::uint32_t target = call.objectArgOrInvalid(0);
+    const std::uint32_t self = call.self();
+    if (target == script::kObjectInvalid || !api.isCreature(target) || !api.isCreature(self)) {
+        return ActionCall::retInt(0);
+    }
+    const kotor::Entity* found = ops.entity(target);
+    const bool plot = ops.isPc(target) ? api.actor(target).combat.plot : found != nullptr && found->plot;
+    if (plot) {
+        return ActionCall::retInt(0);
+    }
+    const CombatOps::Profile swing = ops.profile(self, call.hasArg(1) && call.intArg(1) != 0, -1);
+    std::int32_t damage = swing.flat;
+    for (std::int32_t i = 0; i < (swing.noDamage ? 0 : std::max(1, swing.dice)); ++i) {
+        damage += ops.roll(swing.die);
+    }
+    for (std::int32_t i = 0; i < swing.sneakDice; ++i) {
+        damage += ops.roll(6);
+    }
+    return ActionCall::retInt(damage > 0 ? 1 : 0);
+}
+
 void registerCombatActions(HandlerTable& table)
 {
+    table.add(422, getIsWeaponEffective);
     table.add(169, resistForce);
     table.add(274, getIsImmune);
     table.add(366, displayFeedBackText);
