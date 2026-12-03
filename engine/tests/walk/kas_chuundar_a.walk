@@ -15,8 +15,9 @@ goto 222,80 timeout=40
 goto 206,71 timeout=120 through
 module kas_m23ad timeout=120
 idle 5
-autodialogue first
-idle 20
-fight range=40 kills=1 timeout=600 heal=50
-idle 10
+# Light side: Zaalbar asks for advice (kas23_chuunda_01 entry 130): side with Freyyr (reply 1), then "Without doubt" (entry 141, reply 0).
+autodialogue hint kas23_chuunda_01:130=1,kas23_chuunda_01:141=0
+idle 12
+fight range=40 kills=1 timeout=400 heal=40
+idle 5
 list range=60
