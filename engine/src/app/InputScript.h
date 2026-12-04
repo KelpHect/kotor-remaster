@@ -33,6 +33,9 @@
 //                       time (end may pass 24: 5 29 is a whole day); runs alongside the later steps
 //   if <condition> <step>   the step (click, key, shot, ...) runs only if the condition holds when it comes due;
 //                       the conditions are the waitfor ones plus `paused`
+//   campath|key|track|orbit|dolly|dof|record|camera here ...
+//                       cinema lines (app/Cinema.h, app/Recorder.h): passed through whole, in order, to the
+//                       application; `key` inside campath begin/end is a camera key, not a key tap
 //   end                 quit after this point
 
 #include <SDL3/SDL.h>
@@ -50,7 +53,7 @@ class InputScript {
 public:
     struct Step {
         std::uint64_t atMs = 0;
-        enum class Kind { Move, Down, Up, KeyDown, KeyUp, Shot, Script, Camera, Hud, WaitFor, Walk, Time, End } kind = Kind::Move;
+        enum class Kind { Move, Down, Up, KeyDown, KeyUp, Shot, Script, Camera, Hud, WaitFor, Walk, Time, Cinema, End } kind = Kind::Move;
         float x = 0.0f;
         float y = 0.0f;
         int button = SDL_BUTTON_LEFT;
@@ -112,6 +115,8 @@ public:
     int takeHud() { const int out = hud_; hud_ = -1; return out; }
     // The time of day to apply this frame (`time` / `timelapse` steps), or nothing when it does not change.
     std::optional<float> timeOfDay(std::uint64_t nowMs);
+    // Cinema lines due since the last call (whole lines, comment removed), in script order.
+    std::vector<std::string> takeCinema() { std::vector<std::string> out; out.swap(cinema_); return out; }
 
 private:
     std::vector<Step> steps_;
@@ -124,6 +129,7 @@ private:
     float pointerX_ = 0.0f;
     float pointerY_ = 0.0f;
     std::vector<std::string> scripts_;
+    std::vector<std::string> cinema_;
     Camera camera_;
     struct TimeLapse {
         bool on = false;

@@ -98,6 +98,8 @@ struct Options {
     bool noAudio = false;     // no device: the mixer is pumped by the frame clock instead
     std::string audioCapture; // write every bus and the final mix to <prefix>_<bus>.wav (diagnostic)
     double fixedDt = 0.0;     // > 0: every frame advances the session by this many seconds
+    std::string recordPath;   // --record: the whole run to this MP4 (app/Recorder.h)
+    int recordFps = 0;        // --record-fps (30 when --record is given): fixed dt 1/fps, no audio device
     bool cameraNoClip = false;
     std::string startMinigame;
     int playerAppearance = 92;

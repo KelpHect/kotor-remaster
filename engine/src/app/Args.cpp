@@ -527,6 +527,21 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.audioCapture = value;
             continue;
         }
+        if (arg == "--record") {
+            const char* value = requireValue();
+            if (value == nullptr || *value == '\0') {
+                return fail(std::move(result), "--record requires an output file (.mp4)");
+            }
+            result.options.recordPath = value;
+            continue;
+        }
+        if (arg == "--record-fps") {
+            const char* value = requireValue();
+            if (!parseInteger(value, 1, result.options.recordFps) || result.options.recordFps > 240) {
+                return fail(std::move(result), "--record-fps requires frames per second (1-240)");
+            }
+            continue;
+        }
         if (arg == "--fixed-dt") {
             const char* value = requireValue();
             if (!parseDouble(value, 0.0001, result.options.fixedDt)) {
@@ -1074,6 +1089,15 @@ ParseResult parseArguments(int argc, char** argv)
     if (!flagMissingValue.empty()) {
         return fail(std::move(result), std::string(flagMissingValue) + " requires a value");
     }
+    if (!result.options.recordPath.empty() || result.options.recordFps > 0) {
+        // Recording (app/Recorder.h): the session steps exactly one frame of the video per frame, unpaced, and the
+        // mixer is pumped by that step (no device), so the picture and the sound stay in lockstep.
+        if (result.options.recordFps <= 0) {
+            result.options.recordFps = 30;
+        }
+        result.options.fixedDt = 1.0 / static_cast<double>(result.options.recordFps);
+        result.options.noAudio = true;
+    }
     return result;
 }
 
@@ -1246,6 +1270,10 @@ void printUsage()
         << "  --no-audio            Open no audio device (the mixer still runs on the frame clock)\n"
         << "  --audio-capture <p>   Write each bus and the final mix to <p>_music|ambient|effects|voice|movie|reverb|final.wav\n"
         << "  --fixed-dt <s>       Advance the session by s seconds every frame (reproducible captures)\n"
+        << "  --record <out.mp4>   Record every presented frame and the game's mix to an MP4 (ffmpeg on PATH)\n"
+        << "  --record-fps <n>     Recording frame rate (30): sets --fixed-dt 1/n and --no-audio; a script may\n"
+        << "                       `record start <file>` / `record stop` instead of recording the whole run\n"
+        << "  --hide-hud           Draw no in-game HUD layer (captures; the script's `hud on|off` toggles it)\n"
         << "  --camera-noclip       Disable third-person camera collision (debug)\n"
         << "  --start-minigame <pazaak|swoop|turret>  Open pazaak, or load a shipped race or turret module\n"
         << "  --family-test <name>  Run one Wave 2 family gate (e.g. worldstate)\n"
