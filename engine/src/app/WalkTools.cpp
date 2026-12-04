@@ -681,6 +681,12 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
                        " worn=", worn ? 1 : 0));
         return done(game, made != script::kObjectInvalid && (!wear || worn), concat("item=", resref));
     }
+    if (verb_ == "save" && !positional().empty()) {
+        // Authoring and captures only: `save <path>` writes the player state as --save/--load use it (GameSession::save).
+        const bool ok = game.save(std::filesystem::path(positional()[0]));
+        logInfo(concat("WALK save step=", stepNo_, " path=", positional()[0], " ok=", ok ? 1 : 0));
+        return done(game, ok, concat("path=", positional()[0]));
+    }
     if (verb_ == "levelup") {
         // The sheet's Level Up with Recommended on every step and Accept, or the Auto Level Up button (005af480:
         // experience alone never gives the player the level). OK when the XP has earned a level and it was taken;
