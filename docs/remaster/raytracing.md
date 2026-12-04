@@ -160,7 +160,7 @@ Details:
 |---|---|---|
 | Opaque | Yes, as `OPAQUE` geometry | |
 | Alpha-tested (`alphaRef >= 0`, e.g. grates, foliage cards) | Yes, as non-opaque geometry with an alpha test | Alpha-cutout textures |
-| Alpha-blended (`blend == Alpha`) | Yes, tested at alpha 0.5 | A pane at 30 % alpha still blocks rays |
+| Alpha-blended (`blend == Alpha`) | Yes, tested at alpha 0.5 (or its alpha reference, if higher); environment-masked ones keep their reference | A pane at 30 % alpha still blocks rays |
 | Additive (glows, beams) | No | Light, not matter |
 | Water (`envOnlyAlpha >= 0`) | No | Its look is the reflection itself |
 | Grass (`maxDistance > 0`) | No | Thousands of cards; the cost does not pay |
@@ -308,6 +308,11 @@ roughness or PBR term is added.
    Two draws replace a dual-source blend, so no extra device feature is needed. The sorted order
    puts every additive surface last, so the split keeps the single pass's draw order. Additive glows
    and particles stay un-occluded, as in Classic.
+   Both draws are weighted by the surface's **cover**, the G-buffer albedo's alpha: the alpha the
+   scene shader blends a blended batch with (1 for every other batch). A blended batch without an
+   alpha reference rasterises its clear texels too (retail leaf cards, `lda_leaf02` in danm13), so
+   the G-buffer holds them; at full weight their GI made pale clumps and their AO dark cards in the
+   canopies. With the weight, a clear texel takes neither, and a half-clear one half of each.
 
 ### Radiance cache
 
