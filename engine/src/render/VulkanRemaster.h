@@ -403,6 +403,13 @@ private:
     std::uint32_t slots_ = 2;
     std::uint32_t slot_ = 0;
     std::uint64_t frameNumber_ = 0;
+    // Ray tracing triangle filter (filterRtTriangles) since the last log line: logged at the next frame's build.
+    struct RtFilterLog {
+        std::uint32_t meshes = 0;
+        std::uint32_t triangles = 0;
+        std::uint32_t duplicate = 0;
+        std::uint32_t area = 0;
+    } rtFilterLog_;
     bool ready_ = false;
     bool prepared_ = false; // prepare() ran this frame
     bool traced_ = false;   // traceScreen() ran this frame
