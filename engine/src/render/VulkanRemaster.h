@@ -382,6 +382,8 @@ private:
         // (one per frame in flight: the scene pass of this slot's frame reads them).
         VkDescriptorSet tracedSet = VK_NULL_HANDLE;
         VkDescriptorSet tracedSceneSet = VK_NULL_HANDLE;
+        // The reflection denoiser's set (1) per pass: temporal, a-trous 1, a-trous 2 (rt_refl_denoise.glsl).
+        std::array<VkDescriptorSet, 3> reflectionDenoiseSets{};
         // lights[] and emissive[] (shaders/rt/rt_lights.glsl), host visible, rewritten every frame.
         VkBuffer lightBuffer = VK_NULL_HANDLE;
         VkDeviceMemory lightMemory = VK_NULL_HANDLE;
@@ -405,6 +407,7 @@ private:
     bool createTracedResources(std::string& error);
     void writeTracedSets();
     void traceScene(VkCommandBuffer commandBuffer);
+    void denoiseReflections(VkCommandBuffer commandBuffer);
     bool sceneTargetsReady() const;
     void destroyScreenImages();
     bool createScreenImages(std::string& error);
@@ -494,6 +497,11 @@ private:
     VkPipelineLayout tracedLayout_ = VK_NULL_HANDLE;
     VkPipeline shadowsPipeline_ = VK_NULL_HANDLE;
     VkPipeline reflectionsPipeline_ = VK_NULL_HANDLE;
+    // The reflection denoiser (rt_refl_temporal.comp, rt_refl_atrous.comp): set 0 the rt set, set 1 its images.
+    VkDescriptorSetLayout reflectionDenoiseSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout reflectionDenoiseLayout_ = VK_NULL_HANDLE;
+    VkPipeline reflectionTemporalPipeline_ = VK_NULL_HANDLE;
+    VkPipeline reflectionAtrousPipeline_ = VK_NULL_HANDLE;
     VkSampler pointSampler_ = VK_NULL_HANDLE;
     VkSampler cubeSampler_ = VK_NULL_HANDLE;
     std::uint32_t textureCapacity_ = 0;
@@ -529,7 +537,13 @@ private:
     Image mShade_;    //   its gShade_ (RGBA16F)
     Image mGeometry_; //   its gGeometry_ (RGBA16F)
     std::array<Image, kMaxSlots> tracedShadow_{};     // rt_shadows.comp: 4 bits per casting light (RGBA16UI)
-    std::array<Image, kMaxSlots> tracedReflection_{}; // rt_reflections.comp: rgb, a = hit (RGBA16F)
+    std::array<Image, kMaxSlots> tracedReflection_{}; // the denoised reflection the scene pass reads (RGBA16F)
+    // The reflection denoiser (--rt-reflections, RGBA32F): the traced surface per pixel and the accumulated signal,
+    // this frame's and the last (frame parity), and the a-trous passes' intermediate.
+    std::array<Image, 2> reflectionSurface_{};
+    std::array<Image, 2> reflectionHistory_{};
+    Image reflectionTemp_;
+    bool reflectionHistoryValid_ = false;
     Image aoNoisy_;
     Image giNoisy_;
     Image emissiveNoisy_;
