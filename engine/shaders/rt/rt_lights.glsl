@@ -14,7 +14,7 @@ const uint kLightDynamic = 2u;  // a light that moves or fades (an object's, or 
 struct RtLight {
     vec4 position; // xyz, w = the source's radius when it has no fixture triangles (sphere)
     vec4 colour;   // rgb colour x multiplier, w = GL quadratic attenuation (constant 1)
-    uvec4 info;    // x flags, y first fixture triangle in emissive[], z fixture triangle count, w unused
+    uvec4 info;    // x flags, y first fixture triangle in emissive[], z fixture triangle count, w multiplier (float bits)
 };
 
 // RtEmissive.flags (p2.w as bits)

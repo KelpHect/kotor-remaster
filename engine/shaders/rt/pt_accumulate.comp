@@ -11,6 +11,19 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
+// The light a pixel's albedo multiplies, summed as retail sums it. The Classic scene.frag lights creatures and
+// placeables with min(ambient + lamps, 1) on display values (GL_LIGHT_MODEL_AMBIENT = ARE DynAmbientColor plus
+// 3 lights). The path tracer keeps its traced visibility in each term (the direct light: lamps and emitters
+// with their shadows; the indirect: the sky, which is that ambient, and the world around, occluded and
+// bounced) and adds the two on display values, clamped at 1. A lightmapped pixel has no indirect and a light
+// of at most 1: the sum leaves it unchanged.
+vec3 retailSum(ivec2 pixel)
+{
+    vec3 direct = imageLoad(outDirect, pixel).rgb;
+    vec3 indirect = imageLoad(outIndirect, pixel).rgb;
+    return toLinear(min(toDisplay(direct) + toDisplay(indirect), vec3(1.0)));
+}
+
 void main()
 {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -26,7 +39,7 @@ void main()
         imageStore(outAccumSpecular, pixel, vec4(0.0));
         return;
     }
-    vec3 diffuse = imageLoad(outDirect, pixel).rgb + imageLoad(outIndirect, pixel).rgb;
+    vec3 diffuse = retailSum(pixel);
     vec3 specular = imageLoad(outSpecular, pixel).rgb;
     // A firefly from a lucky path would linger for many frames: clamp each sample (engine choice).
     diffuse = min(diffuse, vec3(64.0));
@@ -61,7 +74,7 @@ void main()
             for (int x = -1; x <= 1; ++x) {
                 ivec2 t = clamp(pixel + ivec2(x, y), ivec2(0), size - 1);
                 vec3 v = imageLoad(outSpecular, t).rgb;
-                vec3 d = imageLoad(outDirect, t).rgb + imageLoad(outIndirect, t).rgb;
+                vec3 d = retailSum(t);
                 lo = min(lo, v);
                 hi = max(hi, v);
                 loD = min(loD, d);
