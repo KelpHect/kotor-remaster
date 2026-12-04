@@ -37,6 +37,10 @@ constexpr std::uint32_t kGeomTransmissive = 64u;
 
 // shaders/rt/rt_frame.glsl
 constexpr std::uint32_t kFeatureShadows = 1u;
+// Full BLAS builds recorded in one frame, in triangles; one build is always let through, however large.
+constexpr std::uint64_t kBlasBuildTrianglesPerFrame = 131072u;
+// A frame whose builds reach this traces no ray (see traceHeld_).
+constexpr std::uint64_t kBlasHoldTriangles = 32768u;
 constexpr std::uint32_t kFeatureReflections = 2u;
 constexpr std::uint32_t kFeatureAo = 4u;
 constexpr std::uint32_t kFeatureGi = 8u;
@@ -2167,6 +2171,9 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     // the set pointing at a TLAS created this frame but never built, or at last frame's records.
     data.hasFrame = false;
     data.recordCount = 0;
+    buildTriangles_ = 0;
+    traceHeld_ = false;
+    buildsDeferred_ = 0;
     const std::uint32_t textureCount = static_cast<std::uint32_t>(textureViews_.size());
     const std::uint32_t white = textureCount > 0 ? textureCount - 1u : 0u;
 
@@ -2483,6 +2490,17 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                 continue;
             }
         }
+        if (build) {
+            std::uint64_t triangles = 0;
+            for (const Part& part : entry.parts) {
+                triangles += part.indexCount / 3u;
+            }
+            if (buildTriangles_ > 0 && buildTriangles_ + triangles > kBlasBuildTrianglesPerFrame) {
+                ++buildsDeferred_; // built in a later frame; out of this frame's TLAS
+                continue;
+            }
+            buildTriangles_ += triangles;
+        }
         if (build || update) {
             // The sizes of exactly the geometry this build describes (lane rm-pt: a stale size let a
             // build overrun its acceleration structure, a device loss).
@@ -2731,6 +2749,32 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         } else {
             ++blasBuilds_;
         }
+    }
+    static const bool buildOnly = gpuSafetyEnv("KOTOR_RT_PHASE") == "build";
+    traceHeld_ = buildOnly || buildsDeferred_ > 0 || buildTriangles_ >= kBlasHoldTriangles;
+    if ((!builds.empty() || buildsDeferred_ > 0) && (asStatsLogged_ < 6 || buildTriangles_ >= kBlasHoldTriangles)
+        && asStatsLogged_ < 64) {
+        ++asStatsLogged_;
+        std::size_t fullBuilds = 0;
+        VkDeviceSize largestStorage = 0;
+        VkDeviceSize largestScratch = 0;
+        std::uint64_t largestTriangles = 0;
+        for (const Build& b : builds) {
+            fullBuilds += b.update ? 0u : 1u;
+            std::uint64_t triangles = 0;
+            for (const Part& part : b.entry->parts) {
+                triangles += part.indexCount / 3u;
+            }
+            largestTriangles = std::max(largestTriangles, triangles);
+            largestStorage = std::max(largestStorage, b.entry->storage);
+            largestScratch = std::max(largestScratch, b.update ? b.entry->updateScratch : b.entry->buildScratch);
+        }
+        logInfo(concat("remaster AS frame ", frameNumber_, scene_ != nullptr ? concat(" on ", scene_->module) : std::string(),
+                       ": builds ", fullBuilds, " (", buildTriangles_, " triangles) refits ", builds.size() - fullBuilds,
+                       " deferred ", buildsDeferred_, ", largest BLAS ", largestTriangles, " triangles ",
+                       largestStorage / 1024u, " KiB storage ", largestScratch / 1024u, " KiB scratch, scratch total ",
+                       scratchTotal / 1024u, " KiB, TLAS instances ", instanceCount, ", BLAS cached ", blas_.size(),
+                       traceHeld_ ? (buildOnly ? ", no rays (KOTOR_RT_PHASE=build)" : ", no rays this frame") : ""));
     }
     if (!infos.empty()) {
         vkCmdBuildAccelerationStructuresKHR(commandBuffer, static_cast<std::uint32_t>(infos.size()), infos.data(),
@@ -3338,7 +3382,8 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     preparedExtent_ = extent;
     // No rays without this frame's TLAS and at least one texture descriptor (texture 0 stands in for
     // every index the set does not hold).
-    prepared_ = (slotData_[slot_].hasFrame && slotData_[slot_].texturesInSet > 0) || !modes_.rayTracing();
+    // traceHeld_: this frame's builds run alone in their submit; the rays start with the next frame.
+    prepared_ = !modes_.rayTracing() || (slotData_[slot_].hasFrame && slotData_[slot_].texturesInSet > 0 && !traceHeld_);
     midScenePrepared_ = false;
     if (pathTracer_ && prepared_) {
         midScenePrepared_ = pathTracer_->prepare(commandBuffer, scene, camera, cut);
