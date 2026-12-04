@@ -774,8 +774,9 @@ def cmd_rga(args) -> int:
     bad = 0
 
     # RGA is the slow step (seconds per module and target); its statistics depend only on the module's bytes,
-    # the target and the tool, so a build re-analyses only the modules that changed (cache in --out/rga-cache).
-    cache_root = out / "rga-cache"
+    # the target and the tool, so a build re-analyses only the modules that changed. KOTOR_RGA_CACHE shares one cache
+    # across worktrees (build-low.bat sets it); else --out/rga-cache.
+    cache_root = Path(os.environ.get("KOTOR_RGA_CACHE") or out / "rga-cache")
 
     def analyse(job):
         (name, source, _defines, _sink), asic = job
