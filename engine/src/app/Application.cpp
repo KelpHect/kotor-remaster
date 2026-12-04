@@ -1515,6 +1515,17 @@ int runApplication(const Options& options)
             inputScriptShots = inputScript.advance(options.fixedDt > 0.0 ? static_cast<std::uint64_t>(inputScriptLogicalMs + 0.5)
                                                                      : SDL_GetTicks() - inputScriptStart,
                                                  state.window, walkCondition, walkHook);
+            // Lane relight: `time` / `timelapse` steps move the scene's time of day (kotor/Relight.h).
+            if (const std::optional<float> hours = inputScript.timeOfDay(
+                    options.fixedDt > 0.0 ? static_cast<std::uint64_t>(inputScriptLogicalMs + 0.5) : SDL_GetTicks() - inputScriptStart)) {
+                if (!game || !kotor::setTimeOfDay(game->scene(), *hours)) {
+                    static bool warned = false;
+                    if (!warned) {
+                        warned = true;
+                        logWarn("input script: time of day needs a scene light file with a time_of_day block (remaster)");
+                    }
+                }
+            }
             if (const InputScript::WaitResult waited = inputScript.takeWaitResult(); waited.fresh) {
                 logInfo(concat("input script: waitfor ", waited.condition, waited.timedOut ? " TIMED OUT after " : " met after ",
                                waited.waitedMs, " ms"));

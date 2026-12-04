@@ -1,0 +1,190 @@
+// Remaster relight mode (lane relight, docs/remaster/relight.md): the world lit live instead of by its lightmaps.
+// Included by scene.frag when RELIGHT is defined (scene_relight.frag); set 5 is render/VulkanRelight.cpp's.
+//
+// Light: the key light (the sun, or the moon at night) through cascaded shadow maps with PCSS soft shadows, a sky /
+// ground hemisphere, and the scene file's and the area's point and spot lights. Material: the texel as albedo, a GGX
+// lobe with the material's roughness and metalness. All in linear light, in units where a white Lambert surface
+// facing a light reflects its radiance (the 1 / pi folded in); scene.frag encodes the result with the target's 2.2.
+
+const int kRelightLights = 32;
+const int kRelightCascades = 3;
+
+layout(set = 5, binding = 0, std140) uniform RelightFrame {
+    mat4 cascadeViewProj[4]; // world -> shadow clip (xy -1..1, depth 0..1)
+    vec4 cascadeSplit;       // view distance where each cascade ends; w: where the shadows end
+    vec4 cascadeTexel;       // metres per texel of each cascade
+    vec4 cascadeDepth;       // metres per unit of shadow depth, per cascade; w: the key light's size (tan)
+    vec4 keyDirection;       // xyz toward the key light, w: 1 when it lights
+    vec4 keyRadiance;        // rgb, w: 1 with shadows
+    vec4 skyRadiance;        // rgb from above, w: the lightmap's share (lightmap_ao)
+    vec4 groundRadiance;     // rgb from below, w: specular scale
+    vec4 eye;                // xyz, w: light count
+    vec4 params;             // x: 1 / shadow map size, y: debug view, z: frame index, w: shadow strength
+    vec4 lightPosition[kRelightLights]; // xyz, w: radius (metres)
+    vec4 lightColour[kRelightLights];   // rgb linear, w: 1 spot
+    vec4 lightSpot[kRelightLights];     // xyz the direction a spot points, w: cos of the outer cone
+    vec4 lightCone[kRelightLights];     // x: cos of the inner cone
+} rl;
+layout(set = 5, binding = 1) uniform sampler2DArrayShadow relightShadow;
+layout(set = 5, binding = 2) uniform sampler2DArray relightShadowDepth;
+
+const float kRelightPi = 3.14159265;
+const vec2 kPoisson[16] = vec2[16](vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.09418410, -0.92938870),
+                                   vec2(0.34495938, 0.29387760), vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464),
+                                   vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379), vec2(0.44323325, -0.97511554),
+                                   vec2(0.53742981, -0.47373420), vec2(-0.26496911, -0.41893023), vec2(0.79197514, 0.19090188),
+                                   vec2(-0.24188840, 0.99706507), vec2(-0.81409955, 0.91437590), vec2(0.19984126, 0.78641367),
+                                   vec2(0.14383161, -0.14100790));
+
+float relightNoise(vec2 pixel)
+{
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
+
+// The key light's visibility at a surface: the cascade that holds it, a blocker search, then a filter as wide as
+// the penumbra the blockers' distance makes (PCSS: hard at contact, softer further from the caster).
+float relightShadowAt(vec3 world, vec3 normal, float nl, vec2 pixel)
+{
+    if (rl.keyRadiance.w < 0.5) {
+        return 1.0;
+    }
+    float distanceToEye = length(world - rl.eye.xyz);
+    if (distanceToEye >= rl.cascadeSplit.w) {
+        return 1.0;
+    }
+    int cascade = distanceToEye < rl.cascadeSplit.x ? 0 : distanceToEye < rl.cascadeSplit.y ? 1
+                                                                                            : 2;
+    float texel = rl.cascadeTexel[cascade];
+    float depthMetres = rl.cascadeDepth[cascade];
+    // Normal offset (more at grazing light) plus a step toward the light: no acne, no peter-panning at contact.
+    vec3 offset = normal * texel * (1.0 + 1.5 * (1.0 - nl)) + rl.keyDirection.xyz * texel * 0.5;
+    vec4 s = rl.cascadeViewProj[cascade] * vec4(world + offset, 1.0);
+    vec2 uv = s.xy * 0.5 + 0.5;
+    float z = s.z;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || z >= 1.0) {
+        return 1.0;
+    }
+    float bias = 0.5 * texel / depthMetres;
+    float angle = 6.2831853 * relightNoise(pixel);
+    mat2 spin = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    float metresToUv = rl.params.x / texel; // one texel in uv is params.x
+    float lightSize = rl.cascadeDepth.w;
+
+    // Blockers within the cone a 6 m tall caster could shadow this point from.
+    float searchUv = clamp(lightSize * 6.0 * metresToUv, 2.0 * rl.params.x, 24.0 * rl.params.x);
+    float blockers = 0.0;
+    float blockerDepth = 0.0;
+    for (int i = 0; i < 16; i += 2) {
+        float d = textureLod(relightShadowDepth, vec3(uv + spin * kPoisson[i] * searchUv, float(cascade)), 0.0).r;
+        if (d < z - bias) {
+            blockers += 1.0;
+            blockerDepth += d;
+        }
+    }
+    if (blockers < 0.5) {
+        return 1.0;
+    }
+    float gap = max(z - blockerDepth / blockers, 0.0) * depthMetres;
+    float penumbraUv = clamp(lightSize * gap * metresToUv, 1.2 * rl.params.x, 24.0 * rl.params.x);
+    float lit = 0.0;
+    for (int i = 0; i < 16; ++i) {
+        lit += texture(relightShadow, vec4(uv + spin * kPoisson[i] * penumbraUv, float(cascade), z - bias));
+    }
+    return mix(1.0, lit / 16.0, rl.params.w);
+}
+
+// GGX / Smith (height-correlated) / Schlick, times pi (the units above); with the diffuse lobe.
+vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
+{
+    vec3 h = normalize(v + l);
+    float nl = max(dot(n, l), 0.0);
+    float nv = max(dot(n, v), 1e-4);
+    float nh = max(dot(n, h), 0.0);
+    float vh = max(dot(v, h), 0.0);
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float dd = nh * nh * (a2 - 1.0) + 1.0;
+    float d = a2 / (kRelightPi * dd * dd);
+    float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+    float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+    float vis = 0.5 / max(gv + gl, 1e-5);
+    vec3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * rl.groundRadiance.w) * nl;
+}
+
+struct RelightResult {
+    vec3 radiance;   // light leaving the surface (linear)
+    vec3 irradiance; // the light falling on it (for retail's environment map mix)
+};
+
+RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion, float roughness, float metalness, vec2 pixel)
+{
+    vec3 v = normalize(rl.eye.xyz - world);
+    vec3 n = normal;
+    vec3 diffuse = albedo * (1.0 - metalness);
+    vec3 f0 = mix(vec3(0.04), albedo, metalness);
+    RelightResult result;
+    result.radiance = vec3(0.0);
+    result.irradiance = vec3(0.0);
+
+    // Key light.
+    if (rl.keyDirection.w > 0.5) {
+        vec3 l = rl.keyDirection.xyz;
+        float nl = dot(n, l);
+        if (nl > 0.0) {
+            float shadow = relightShadowAt(world, n, nl, pixel);
+            result.radiance += relightBrdf(n, v, l, diffuse, f0, roughness) * rl.keyRadiance.rgb * shadow;
+            result.irradiance += rl.keyRadiance.rgb * nl * shadow;
+        }
+    }
+
+    // Sky and ground: the hemisphere above and below the normal, dimmed by the kept lightmap occlusion.
+    vec3 hemisphere = mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, n.z * 0.5 + 0.5) * occlusion;
+    vec3 r = reflect(-v, n);
+    vec3 reflected = mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, smoothstep(-0.2, 0.2, r.z)) * occlusion;
+    float nv = max(dot(n, v), 0.0);
+    vec3 fresnel = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
+    result.radiance += diffuse * hemisphere + reflected * fresnel * (1.0 - roughness) * rl.groundRadiance.w;
+    result.irradiance += hemisphere;
+
+    // Point and spot lights: a smooth window to the radius, the spot's cone.
+    int count = int(rl.eye.w);
+    for (int i = 0; i < min(count, kRelightLights); ++i) {
+        vec3 toLight = rl.lightPosition[i].xyz - world;
+        float radius = rl.lightPosition[i].w;
+        float d2 = dot(toLight, toLight);
+        if (d2 >= radius * radius) {
+            continue;
+        }
+        vec3 l = toLight * inversesqrt(max(d2, 1e-6));
+        float nl = dot(n, l);
+        if (nl <= 0.0) {
+            continue;
+        }
+        float x = d2 / (radius * radius);
+        float falloff = (1.0 - x) * (1.0 - x) / (1.0 + 4.0 * x);
+        if (rl.lightColour[i].w > 0.5) {
+            falloff *= smoothstep(rl.lightSpot[i].w, rl.lightCone[i].x, dot(-l, rl.lightSpot[i].xyz));
+        }
+        vec3 c = rl.lightColour[i].rgb * falloff;
+        result.radiance += relightBrdf(n, v, l, diffuse, f0, roughness) * c;
+        result.irradiance += c * nl;
+    }
+    return result;
+}
+
+// Debug views (KOTOR_RELIGHT_DEBUG): 1 the key light's shadow, 2 the cascades, 3 the light without the albedo.
+vec3 relightDebug(vec3 world, vec3 normal, RelightResult lit, vec2 pixel)
+{
+    int view = int(rl.params.y + 0.5);
+    if (view == 1) {
+        return vec3(relightShadowAt(world, normal, max(dot(normal, rl.keyDirection.xyz), 0.0), pixel));
+    }
+    if (view == 2) {
+        float distanceToEye = length(world - rl.eye.xyz);
+        return distanceToEye < rl.cascadeSplit.x ? vec3(1.0, 0.3, 0.3) : distanceToEye < rl.cascadeSplit.y ? vec3(0.3, 1.0, 0.3)
+            : distanceToEye < rl.cascadeSplit.w                                                            ? vec3(0.3, 0.3, 1.0)
+                                                                                                           : vec3(0.5);
+    }
+    return lit.irradiance * 0.5;
+}

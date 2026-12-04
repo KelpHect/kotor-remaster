@@ -386,6 +386,83 @@ void testRemasterPostSettings()
     expect(!ke::applyRemasterArg("--remaster-hires-textures", "", args), "--remaster-hires-textures needs a folder");
 }
 
+// Lane relight: the solar model, the time of day, the file's relight keys (kotor/Relight.h).
+void testRelight()
+{
+    using ke::kotor::Vec3;
+    float elevation = 0.0f;
+    // Equator at the equinox (day 80): the sun rises in the east at six, stands overhead at noon, sets at six.
+    const Vec3 noon = ke::kotor::solarDirection(12.0f, 0.0f, 0.0f, 80.0f, &elevation);
+    expect(elevation > 88.0f && noon.z > 0.999f, "relight: equinox noon on the equator is overhead");
+    const Vec3 morning = ke::kotor::solarDirection(6.0f, 0.0f, 0.0f, 80.0f, &elevation);
+    expect(std::fabs(elevation) < 1.5f && morning.x > 0.99f, "relight: six in the morning, on the horizon in the east (+X)");
+    const Vec3 evening = ke::kotor::solarDirection(18.0f, 0.0f, 0.0f, 80.0f, &elevation);
+    expect(std::fabs(elevation) < 1.5f && evening.x < -0.99f, "relight: six in the evening, on the horizon in the west");
+    // Northern latitude at the June solstice: noon sun due south at 90 - 35 + 23.44 degrees.
+    const Vec3 south = ke::kotor::solarDirection(12.0f, 35.0f, 0.0f, 172.0f, &elevation);
+    expect(std::fabs(elevation - 78.44f) < 0.5f && south.y < 0.0f && std::fabs(south.x) < 1e-3f,
+           "relight: solstice noon at 35N is due south at 78.4 degrees");
+    // North on the area's compass at 90 (+X): the noon sun moves from -Y to -X.
+    const Vec3 turned = ke::kotor::solarDirection(12.0f, 35.0f, 90.0f, 172.0f);
+    expect(turned.x < -0.15f && std::fabs(turned.y) < 1e-3f, "relight: north_azimuth turns the compass");
+    ke::kotor::solarDirection(0.0f, 35.0f, 0.0f, 172.0f, &elevation);
+    expect(elevation < -20.0f, "relight: midnight sun below the horizon");
+    float moonElevation = 0.0f;
+    ke::kotor::lunarDirection(0.0f, 35.0f, 0.0f, 172.0f, &moonElevation);
+    expect(moonElevation > 20.0f, "relight: the moon is up at midnight");
+    expect(std::fabs(ke::kotor::wrapHours(25.5f) - 1.5f) < 1e-5f && std::fabs(ke::kotor::wrapHours(-1.0f) - 23.0f) < 1e-5f,
+           "relight: hours wrap");
+
+    // The sky: a white sun at noon, gold and dimmer low, none at night (the moon then), lamps on at night.
+    ke::kotor::TimeOfDaySettings time;
+    const ke::kotor::SkyState day = ke::kotor::skyAt(time, 12.0f);
+    const ke::kotor::SkyState low = ke::kotor::skyAt(time, 18.5f);
+    const ke::kotor::SkyState night = ke::kotor::skyAt(time, 23.0f);
+    expect(!day.keyIsMoon && day.night < 0.01f && day.sunRadiance.z > 0.8f * day.sunRadiance.x,
+           "relight: noon sun near white, day");
+    expect(low.sunElevation > 0.0f && low.sunElevation < 15.0f && low.sunRadiance.x > 1.8f * low.sunRadiance.z
+               && low.sunRadiance.x < day.sunRadiance.x,
+           "relight: low sun warm and dimmer");
+    expect(night.keyIsMoon && night.sunRadiance.x == 0.0f && night.moonRadiance.z > night.moonRadiance.x
+               && night.night > 0.99f && night.skyRadiance.x < day.skyRadiance.x * 0.2f,
+           "relight: night lit by a cool moon, lamps on");
+
+    // The file: relight and time of day keys, lamps, the shared sun.
+    ke::kotor::SceneLight file;
+    std::string error;
+    const char* json = R"({
+        "relight": {"lightmap_ao": 0.4, "roughness": 0.6, "retail_lights": 0.5},
+        "time_of_day": {"hours": 7, "latitude": 30, "north_azimuth": 0},
+        "lights": [{"position": [1, 2, 3], "colour": [1, 0.8, 0.5], "intensity": 2, "on_at_night": true}]
+    })";
+    expect(ke::kotor::parseSceneLight(json, file, error), "relight: a file with relight and time_of_day parses");
+    expect(file.relight && std::fabs(file.relight->lightmapAo - 0.4f) < 1e-6f && file.timeOfDay
+               && file.timeOfDay->hours == 7.0f && file.lights.size() == 1 && file.lights[0].onAtNight,
+           "relight: keys read");
+    ke::kotor::SceneLight refusedFile;
+    expect(!ke::kotor::parseSceneLight(R"({"time_of_day": {"hours": 7}, "sun": {"azimuth": 1, "elevation": 2}})",
+                                       refusedFile, error),
+           "relight: a sun direction with time_of_day refused");
+    expect(!ke::kotor::parseSceneLight(R"({"relight": {"lightmap_ao": 2}})", refusedFile, error),
+           "relight: lightmap_ao out of range refused");
+    ke::kotor::Scene scene;
+    ke::kotor::applySceneLight(std::make_shared<ke::kotor::SceneLight>(file), scene);
+    expect(scene.relight != nullptr && scene.relight->relight && scene.relight->fileLightCount == 1,
+           "relight: state on the scene");
+    const Vec3 shared = ke::kotor::sunDirection(scene);
+    const Vec3 expected = ke::kotor::solarDirection(7.0f, 30.0f, 0.0f, time.dayOfYear);
+    expect(ke::kotor::dot(shared, expected) > 0.9999f
+               && ke::kotor::dot(ke::kotor::normalize(scene.sunPosition), expected) > 0.9999f,
+           "relight: the shared sun and Scene::sunPosition follow the hours");
+    expect(ke::kotor::setTimeOfDay(scene, 23.0f) && scene.relight->sky.keyIsMoon
+               && std::fabs(scene.lights.back().colour.x - 2.0f) < 1e-3f,
+           "relight: at night the moon is the key light and the lamp is on");
+    ke::kotor::setTimeOfDay(scene, 12.0f);
+    expect(scene.lights.back().colour.x < 1e-3f, "relight: at noon the lamp is off");
+    ke::kotor::Scene plain;
+    expect(!ke::kotor::setTimeOfDay(plain, 12.0f), "relight: no time of day without the block");
+}
+
 // Lane atmos: the scene light file reader, the settings keys and the data-level apply.
 void testSceneLight()
 {
@@ -817,6 +894,7 @@ int main()
     testTextureCache();
     testRemasterPostSettings();
     testSceneLight();
+    testRelight();
     testGpuSafety();
     testSpirvCapabilities();
     if (failures != 0) {
