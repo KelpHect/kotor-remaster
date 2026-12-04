@@ -765,7 +765,10 @@ std::string SanitizeTally::describe() const
 {
     return concat("meshes rejected ", meshesRejected, ", parts rejected ", partsRejected, ", instances rejected ",
                   instancesRejected, " (bad transform), lights rejected ", lightsRejected, ", emissive triangles rejected ",
-                  emissiveRejected, ", texture indices clamped ", texturesClamped, "; geometry ", geometry.describe());
+                  emissiveRejected, ", texture indices clamped ", texturesClamped, "; geometry ", geometry.describe(),
+                  "; ray tracing triangles ", rtTriangles, ", dropped from the BLAS inputs ",
+                  rtDroppedDuplicate + rtDroppedArea, " (", rtDroppedDuplicate, " repeated index, ", rtDroppedArea,
+                  " zero or near-zero area)");
 }
 
 } // namespace ke

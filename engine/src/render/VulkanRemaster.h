@@ -78,7 +78,10 @@ RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const Rem
 // One mesh the acceleration structure holds this frame.
 struct RemasterInstance {
     std::uint64_t key = 0;        // stable id (the mesh uid; kStaticKey for the area's rooms)
-    VkBuffer vertexBuffer = VK_NULL_HANDLE;
+    VkBuffer vertexBuffer = VK_NULL_HANDLE; // this frame's vertices (an animated mesh's slot of its vertex ring)
+    // The mesh's identity for the BLAS cache: its first vertex buffer, the same every frame (vertexBuffer is the
+    // frame-in-flight slot of an animated mesh's ring, VulkanScene uploadDynamicVertices). Null: vertexBuffer.
+    VkBuffer vertexIdentity = VK_NULL_HANDLE;
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     std::uint32_t vertexCount = 0;
     std::uint32_t indexCount = 0; // uint32 indices the index buffer holds (batch ranges are checked against it)
@@ -286,8 +289,10 @@ private:
         bool built = false;
     };
     struct Part {
-        std::uint32_t firstIndex = 0;
+        std::uint32_t firstIndex = 0;  // in the entry's filtered RT index list (BlasEntry::rtIndices)
         std::uint32_t indexCount = 0;
+        std::uint32_t sourceFirst = 0; // the batch's range in the mesh's own index buffer (raster drawing)
+        std::uint32_t sourceCount = 0;
         std::uint32_t texture = 0;
         std::uint32_t lightmap = UINT32_MAX;
         std::uint32_t flags = 0;
@@ -305,6 +310,10 @@ private:
         std::uint64_t signature = 0;   // of the parts asked for (before the index check below)
         bool dynamic = false;
         std::vector<Part> parts;       // what the BLAS holds: the asked parts whose indices are all in range
+        // The triangles the BLAS and the hit shading read: the parts' triangles without the zero-area and
+        // near-degenerate ones (host-visible, written once when the entry is (re)described). The mesh's own
+        // index buffer stays as it is for raster drawing.
+        Blas rtIndices{};
         std::array<Blas, kMaxSlots> copies{};
         VkDeviceSize buildScratch = 0;
         VkDeviceSize updateScratch = 0;
@@ -363,6 +372,10 @@ private:
     bool createScreenImages(std::string& error);
     void destroyBlas(Blas& blas);
     void retire(Blas& blas);
+    bool filterRtTriangles(const RemasterInstance& instance, BlasEntry& entry);
+    static bool saneInstanceScale(const float* model16);
+    void retireEntry(BlasEntry& entry);  // its BLAS copies and its RT index list, after the frames in flight
+    void destroyEntry(BlasEntry& entry); // the same now (the device is idle)
     void collectGarbage(bool all);
     bool ensureBuffer(VkDeviceSize needed, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory,
                       void** mapped, VkDeviceSize& capacity, bool deviceLocal);
