@@ -59,10 +59,19 @@ public:
     // with SAMPLED and TRANSFER_SRC usage) is changed in place; `depthView` is the depth aspect of the scene depth, readable
     // in `depthLayout` (a read-only depth layout) for the whole call. `slot` is the frame in flight.
     // `afterAo` (optional) records a pass of its own between AO and bloom, with the colour as on entry (the
-    // capture depth of field, render/VulkanDof.h).
+    // capture depth of field, render/VulkanDof.h). `reactive` (optional, the remaster frame's reactive mask,
+    // COLOR_ATTACHMENT_OPTIMAL on entry and exit): AO leaves what it marks see-through or glowing (glass, smoke,
+    // sparks, glows) alone, by its value, as the scene pass drew them over the occluded surface.
     void record(VkCommandBuffer commandBuffer, std::uint32_t slot, VkImage colour, VkImageView colourView,
                 VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
-                const std::function<void()>& afterAo = {});
+                const std::function<void()>& afterAo = {}, VkImage reactive = VK_NULL_HANDLE,
+                VkImageView reactiveView = VK_NULL_HANDLE, bool aoDone = false);
+
+    // The AO pass alone, as in record (same arguments). Lane worlds: with the remaster atmosphere on, AO runs before
+    // it, so it darkens the surface only and the haze in front softens it with depth; record then takes aoDone.
+    void recordAo(VkCommandBuffer commandBuffer, std::uint32_t slot, VkImage colour, VkImageView colourView,
+                  VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
+                  VkImage reactive = VK_NULL_HANDLE, VkImageView reactiveView = VK_NULL_HANDLE);
 
     // GPU time of the last completed frames (ms, averaged); 0 when unmeasured.
     double aoMilliseconds() const { return timed_ > 0 ? aoTotal_ / timed_ : 0.0; }
@@ -80,10 +89,11 @@ private:
     };
     struct SlotSets {
         VkDescriptorSet gtao = VK_NULL_HANDLE;    // depth
-        VkDescriptorSet apply = VK_NULL_HANDLE;   // visibility, depth
+        VkDescriptorSet apply = VK_NULL_HANDLE;   // visibility, depth, reactive (or the visibility again)
         VkDescriptorSet down0 = VK_NULL_HANDLE;   // scene colour
         VkImageView depthView = VK_NULL_HANDLE;
         VkImageView colourView = VK_NULL_HANDLE;
+        VkImageView reactiveView = VK_NULL_HANDLE;
     };
 
     bool createPipelines(std::string& error);
@@ -104,8 +114,10 @@ private:
 
     VkDescriptorSetLayout setLayout1_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout2_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout setLayout3_ = VK_NULL_HANDLE; // the AO apply: visibility, depth, reactive
     VkPipelineLayout pipelineLayout1_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout2_ = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout3_ = VK_NULL_HANDLE;
     VkPipeline gtaoPipeline_ = VK_NULL_HANDLE;
     VkPipeline applyPipeline_ = VK_NULL_HANDLE;
     VkPipeline downPipeline_ = VK_NULL_HANDLE;

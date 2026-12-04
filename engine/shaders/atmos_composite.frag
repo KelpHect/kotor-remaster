@@ -205,45 +205,59 @@ vec3 surfaceNormal(vec2 uv, vec3 world)
 
 void main()
 {
-    vec3 stored = max(textureLod(sceneCopy, vUv, 0.0).rgb, vec3(0.0));
-    vec3 linear = pow(stored, vec3(kSceneGamma)) * atmos.grade0.w;
+    vec4 copied = textureLod(sceneCopy, vUv, 0.0);
+    vec3 stored = max(copied.rgb, vec3(0.0));
     float depth = textureLod(sceneDepth, vUv, 0.0).r;
     bool sky = depth >= 1.0;
     vec3 world = atmosWorldAt(vUv, sky ? 0.999999 : depth);
     float distanceHere = sky ? kAtmosSkyDistance : length(world - atmos.eye.xyz);
     int debugView = int(atmos.shadow.w);
-    if (sky) {
-        float exposure = atmos.grade0.w;
+    bool worldsSky = atmos.keyLight.w > 0.5 || atmos.worldTime.w > 0.5 || atmos.far2.y > 0.5 || atmos.horizon1.w > 0.5;
+    if (sky && (atmos.skySunDisc.w > 0.5 || worldsSky)) {
+        // The sky behind, in the scene's linear light before the exposure.
         vec3 dir = normalize(world - atmos.eye.xyz);
         float drawn = textureLod(drawnDepth, vUv, 0.0).r;
+        // The painted dome is drawn when the procedural sky does not replace it (VulkanAtmosphere::replacesSky:
+        // retail's sky, or a horizon block that keeps the painted ground).
         bool dome = drawn < 1.0;
+        vec3 painted = pow(stored, vec3(kSceneGamma));
         // Lane worlds: the painted backdrop's ground in the light of the walkable terrain.
         float ground = 0.0;
         if (atmos.horizon1.w > 0.5 && dome) {
             vec3 domePoint = atmosWorldAt(vUv, drawn);
             ground = atmos.horizon2.w > 0.5 ? worldsPaintedGround(domePoint) : 0.0;
-            vec3 matched = worldsMatchBackdrop(linear / max(exposure, 1e-4), horizonSky(dir)) * exposure;
-            linear = mix(linear, matched, ground);
+            painted = mix(painted, worldsMatchBackdrop(painted, horizonSky(dir)), ground);
         }
+        vec3 back = painted;
         if (atmos.skySunDisc.w > 0.5) {
-            // The scene light file's sky replaces the area's sky dome (the haze depth has no sky rooms); with a
-            // horizon block, the painted ground below "keep_below" stays.
-            vec3 procedural = proceduralSky(dir) * (atmos.skyDaylight.w * exposure);
-            linear = mix(procedural, linear, ground);
+            // The scene light file's sky replaces the area's sky dome; with a horizon block, the painted ground below
+            // "keep_below" stays.
+            back = mix(proceduralSky(dir) * atmos.skyDaylight.w, painted, ground);
         }
         float openSky = (1.0 - ground) * smoothstep(-0.02, 0.01, dir.z);
         if (atmos.keyLight.w > 0.5) {
-            linear += worldsSunDiscs(dir, 1.0) * (exposure * openSky);
+            back += worldsSunDiscs(dir, 1.0) * openSky;
         }
         if (atmos.worldTime.w > 0.5) {
             vec4 cloud = textureLod(clouds, vUv, 0.0);
-            linear = mix(linear, linear * cloud.a + cloud.rgb * exposure, openSky);
+            back = mix(back, back * cloud.a + cloud.rgb, openSky);
         }
         if (atmos.far2.y > 0.5) {
             vec4 far = imageLoad(farTerrain, ivec2(gl_FragCoord.xy));
-            linear = mix(linear, far.rgb * exposure, far.a);
+            back = mix(back, far.rgb, far.a);
         }
-    } else if (atmos.worldTime.w > 0.5 && atmos.cloud2.w > 0.0) {
+        vec3 backStored = pow(max(back, vec3(0.0)), vec3(1.0 / kSceneGamma));
+        if (dome) {
+            stored = backStored;
+        } else {
+            // The scene pass left the sky rooms out and started at 0, so the target holds only what was drawn over
+            // the sky (glows, smoke, sparks, leaf fringes), blended in the stored (gamma) space, and its alpha is
+            // their cover: the sky goes under them, as the dome did.
+            stored += (1.0 - clamp(copied.a, 0.0, 1.0)) * backStored;
+        }
+    }
+    vec3 linear = pow(stored, vec3(kSceneGamma)) * atmos.grade0.w;
+    if (!sky && atmos.worldTime.w > 0.5 && atmos.cloud2.w > 0.0) {
         // Lane worlds: cloud shadows on the sunlit ground (the haze's sun shadow map says what the sun reaches).
         vec3 n = surfaceNormal(vUv, world);
         float facing = smoothstep(0.0, 0.25, dot(n, atmos.sunDirection.xyz));

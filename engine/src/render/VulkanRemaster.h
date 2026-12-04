@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "kotor/SurfaceMaterial.h"
 #include "render/GpuSafety.h"
 #include "render/RemasterSettings.h"
 #include "render/SaberLights.h"
@@ -185,6 +186,13 @@ public:
     // The surface material table's device address (VulkanScene::surfaceTableAddress), written into every
     // GeomRecord (lane materials, shaders/surface_material.glsl). 0: none.
     void setSurfaceTable(VkDeviceAddress address) { surfaceTable_ = address; }
+    // The table's CPU copy (VulkanScene::surfaceRecords_): its emitters (lights, signs, screens) join emissive[].
+    void setSurfaceRecords(const std::vector<kotor::GpuSurfaceMaterial>* records) { surfaceRecords_ = records; }
+    // Batches whose glow this frame is not their texture's record (lamps switched by the time of day).
+    void setEmitterOverrides(const std::unordered_map<const kotor::TextureBatch*, kotor::EmitterOverride>* overrides)
+    {
+        emitterOverrides_ = overrides;
+    }
 
     // The light the GI rays bounce (rt_gi.comp GiLight, std140; docs/remaster/raytracing.md "AO and GI"). Relit frame
     // (lane relight): the relight frame block's key light, sky and lights, so the bounce is of the live light. Retail
@@ -201,6 +209,9 @@ public:
         float lightSpot[kGiLights][4];     // xyz direction, w cos(outer cone)
     };
     void setGiLight(const GiLightBlock& block) { giLight_ = block; }
+    // Lane worlds: rooms (Scene::rooms, nonzero = hidden) the rays do not see: the sky rooms the procedural sky
+    // replaces, so reflections and GI miss to that sky instead of the old dome's painted clouds. Null: none.
+    void setHiddenRooms(const std::vector<std::uint8_t>* rooms) { hiddenRooms_ = rooms; }
     bool relitFrame() const { return giLight_.mode[0] > 0.5f; }
     // After traceScreen: this frame's denoised GI (irradiance / pi) and the G-buffer depth it was traced from, or
     // VK_NULL_HANDLE when GI did not run this frame. Both stay in GENERAL.
@@ -260,7 +271,7 @@ public:
     VkPipeline gbufferPipeline() const { return gbufferPipeline_; }
     VkPipeline mirrorPipeline() const { return mirrorPipeline_; }
     // The fragment shader of the scene variant (shaders/rt/scene_rt.frag) and its set 5.
-    std::span<const std::uint32_t> sceneFragmentSpv() const;
+    std::span<const std::uint32_t> sceneFragmentSpv(bool nature = false) const;
     VkDescriptorSetLayout sceneSetLayout() const
     {
         return modes_.tracedScene() ? tracedSceneSetLayout_ : smSetLayout_;
@@ -534,6 +545,8 @@ private:
     VkSampler cubeSampler_ = VK_NULL_HANDLE;
     std::uint32_t textureCapacity_ = 0;
     VkDeviceAddress surfaceTable_ = 0;
+    const std::vector<kotor::GpuSurfaceMaterial>* surfaceRecords_ = nullptr;
+    const std::unordered_map<const kotor::TextureBatch*, kotor::EmitterOverride>* emitterOverrides_ = nullptr;
     std::vector<VkImageView> textureViews_;
     std::vector<VkSampler> textureSamplers_;
 
@@ -615,6 +628,7 @@ private:
     // structure as transmissive geometry (kGeomTransmissive) only while these run.
     std::unique_ptr<VulkanPathTracer> pathTracer_;
     bool includeTransmissive_ = false;
+    const std::vector<std::uint8_t>* hiddenRooms_ = nullptr;
     const kotor::Scene* scene_ = nullptr; // the scene of the frame being prepared
     std::unordered_map<std::uint32_t, bool> paneTextures_; // texture -> translucent over most of its area
     bool translucentPane(std::uint32_t texture);
