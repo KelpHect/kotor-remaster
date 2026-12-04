@@ -9174,16 +9174,19 @@ int runWorldSimTest(GameSession& game)
                   && created->front().type == script::ValueType::Engine
                   && created->front().integer != 0,
               "location_is_engine_value");
-        const std::vector<std::vector<script::Value>> read = {{created->front()}};
+        // A failed create is already reported above; read back through an invalid location instead of an empty optional.
+        const script::Value location = created.has_value() && !created->empty() ? created->front()
+                                                                                : script::Value::makeEngine(0);
+        const std::vector<std::vector<script::Value>> read = {{location}};
         const auto position = game.action(223, read, game.scriptWorld(), dummy);
         check(position.has_value() && position->size() == 3 && (*position)[0].asFloat() == 3.0
                   && (*position)[2].asFloat() == 5.0,
               "location_position_read_back");
         const auto facing = game.action(225, read, game.scriptWorld(), dummy);
-        check(facing.has_value() && facing->front().asFloat() == 90.0, "location_facing_read_back");
+        check(facing.has_value() && !facing->empty() && facing->front().asFloat() == 90.0, "location_facing_read_back");
         const std::vector<std::vector<script::Value>> invalid = {{script::Value::makeEngine(0)}};
         const auto none = game.action(223, invalid, game.scriptWorld(), dummy);
-        check(none.has_value() && (*none)[0].asFloat() == 0.0, "invalid_location_reads_zero");
+        check(none.has_value() && !none->empty() && (*none)[0].asFloat() == 0.0, "invalid_location_reads_zero");
     }
 
     // ---- Parser: gameplay flags on shipped templates.
