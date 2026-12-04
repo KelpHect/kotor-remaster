@@ -154,7 +154,8 @@ float rayToLight(vec3 target, uint mask)
     // A helper invocation (a quad's fill-in lane) traces nothing: its result is never written, its
     // atomics have no effect (reserveRay would read an undefined count), and it must not sit in a ray
     // query loop beside the real lanes. The geometric normal (derivatives) is taken before any of this.
-    if (gl_HelperInvocation || gRaysLeft <= 0 || !reserveRay()) {
+    if (gl_HelperInvocation || gRaysLeft <= 0 || (rtFrame.frame.x & kFeatureNoRays) != 0u || !reserveRay()
+        || (rtFrame.frame.x & kFeatureCounterOnly) != 0u) {
         return 1.0;
     }
     --gRaysLeft;
