@@ -1,4 +1,8 @@
 #version 450
+#ifdef RELIGHT
+// Remaster relight mode (lane relight): scene_relight.frag, the REMASTER variant lit live (relight.glsl, set 5).
+#extension GL_GOOGLE_include_directive : require
+#endif
 
 layout(location = 0) in vec3 vWorld;
 layout(location = 1) in vec3 vNormal;
@@ -48,6 +52,9 @@ layout(set = 4, binding = 0) uniform Frame {
     mat4 previousViewProjection;
     vec4 frameParams; // w: the texture mip bias for the temporal upscaler (log2(render / output) - 1; 0 without)
 } frame;
+#endif
+#ifdef RELIGHT
+#include "relight.glsl"
 #endif
 
 // ProgFX 1800 distortion (params.w 4), same maths as the GLSL in GlScene.cpp. The ring texture
@@ -148,6 +155,27 @@ void main()
     } else if (pc.params.w > 0.5) {
         litTerm = vTint.rgb;
         color = texel.rgb * vTint.rgb;
+#ifdef RELIGHT
+    } else if (pc.motion.w > 0.5) {
+        // Relight (relight.glsl): the texel as albedo; the lightmap kept only as an occlusion term (motion.w:
+        // 1 + roughness x 255 + 256 x metalness x 255, VulkanScene::drawBatch).
+        float packed = pc.motion.w - 1.0;
+        float roughness = clamp(mod(packed, 256.0) / 255.0, 0.02, 1.0);
+        float metalness = clamp(floor(packed / 256.0) / 255.0, 0.0, 1.0);
+        vec3 albedo = pow(texel.rgb, vec3(2.2));
+        float occlusion = 1.0;
+        if (pc.params.y > 0.5) {
+            float baked = dot(texture(lightmapTexture, vTexCoord1).rgb, vec3(0.2126, 0.7152, 0.0722));
+            occlusion = mix(1.0, clamp(baked * 1.4, 0.0, 1.0), rl.skyRadiance.w);
+        }
+        RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy);
+        vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
+        if (rl.params.y > 0.5) {
+            radiance = relightDebug(vWorld, normal, lit, gl_FragCoord.xy);
+        }
+        litTerm = pow(min(lit.irradiance, vec3(1.0)), vec3(1.0 / 2.2));
+        color = pow(max(radiance, vec3(0.0)), vec3(1.0 / 2.2));
+#endif
     } else if (pc.params.y < 0.5 && pc.lightColours[3] == 0u) {
         litTerm = vLit;
         color = texel.rgb * vLit;

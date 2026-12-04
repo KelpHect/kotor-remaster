@@ -9,6 +9,7 @@
 // keeps the area's own value.
 
 #include "kotor/Formats.h"
+#include "kotor/Relight.h"
 
 #include <filesystem>
 #include <optional>
@@ -60,6 +61,7 @@ struct SceneLight {
         float softness = 0.25f;          // spot: the fraction of the cone that fades out
         bool volumetric = true;          // scatters in the haze
         bool relight = false;            // also lights the visible surfaces in screen space (lightmapped rooms)
+        bool onAtNight = false;          // lane relight: a lamp, lit as the time of day's night falls (kotor/Relight.h)
     };
     struct Volumetrics {
         std::optional<bool> enabled;     // overrides --remaster-volumetrics for this scene
@@ -85,6 +87,10 @@ struct SceneLight {
     Grade grade;
     std::vector<Light> lights;
     Volumetrics volumetrics;
+    // Lane relight (kotor/Relight.h): "relight" lights the world live instead of the lightmaps; "time_of_day"
+    // moves the sun with the hours (then "sun" may not give a direction).
+    std::optional<RelightSettings> relight;
+    std::optional<TimeOfDaySettings> timeOfDay;
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;
