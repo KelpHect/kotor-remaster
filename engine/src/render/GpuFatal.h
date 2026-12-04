@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Log.h"
+#include "render/GpuSafety.h"
 
 #include <SDL3/SDL.h>
 #include <volk.h>
@@ -30,10 +31,13 @@ inline std::uint64_t gpuWaitTimeoutNs()
     return timeout;
 }
 
+// The features that were running are quarantined first (render/GpuSafety.h): the next start keeps them off
+// until the user re-enables them, so the failure cannot repeat on its own.
 [[noreturn]] inline void gpuFatal(int code, const std::string& what)
 {
     logError(concat(code == kExitGpuDeviceLost ? "GPU device lost: " : "GPU wait timed out: ", what,
                     " (exit ", code, ")"));
+    gpuSentinel().fatal(concat(code == kExitGpuDeviceLost ? "device lost: " : "GPU wait timed out: ", what));
     std::cout.flush();
     std::cerr.flush();
     std::_Exit(code);
