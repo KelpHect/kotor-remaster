@@ -428,6 +428,14 @@ float remasterUpscaleRatio(const RemasterSettings& settings)
     return 1.0f;
 }
 
+float remasterMipLodBias(std::uint32_t renderWidth, std::uint32_t displayWidth)
+{
+    if (renderWidth == 0 || displayWidth == 0 || renderWidth >= displayWidth) {
+        return 0.0f;
+    }
+    return std::log2(static_cast<float>(renderWidth) / static_cast<float>(displayWidth)) - 1.0f;
+}
+
 bool RemasterSettings::postFalls(const std::string& feature) const
 {
     std::size_t start = 0;
@@ -448,7 +456,7 @@ std::string describeRemaster(const RemasterSettings& settings)
 {
     std::ostringstream post;
     if (settings.postAny()) {
-        post << "; msaa " << settings.msaa << ", anisotropy " << settings.anisotropy << ", ao "
+        post << "; msaa " << settings.msaa << ", anisotropy " << settings.anisotropyLevel() << ", ao "
              << (settings.ao ? "on" : "off") << ", bloom " << (settings.bloom ? "on" : "off") << ", tonemap " << (settings.tonemap ? "on" : "off")
              << ", hires textures "
              << (settings.hiresTextures.empty() ? "off" : settings.hiresTextures.string());

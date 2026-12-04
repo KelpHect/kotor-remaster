@@ -29,6 +29,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -421,7 +422,7 @@ public:
         std::string sceneError;
         VulkanScene::Quality quality;
         quality.msaa = options.remaster.msaa;
-        quality.anisotropy = options.remaster.anisotropy;
+        quality.anisotropy = options.remaster.anisotropyLevel(); // 16x with the remaster on unless set
         quality.msaaFallback = options.remaster.postFalls("msaa");
         quality.anisotropyFallback = !anisotropyEnabled_; // absent on the device, or --remaster-post-fallback
         sceneRenderer_.setQuality(quality);
@@ -576,6 +577,7 @@ public:
         startCanary("settings");
         if (!settings.enabled) {
             remasterActive_ = false;
+            applyWorldSampling(false, 0.0f);
             sceneRenderer_.setDepthSampled(false);
             std::string resizeError;
             sceneRenderer_.resize(extent_, resizeError);
@@ -1870,7 +1872,7 @@ private:
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
         VkPhysicalDeviceFeatures enabled{};
-        anisotropyEnabled_ = options_.remaster.anisotropy > 1 && supported.samplerAnisotropy == VK_TRUE
+        anisotropyEnabled_ = options_.remaster.anisotropyLevel() > 1 && supported.samplerAnisotropy == VK_TRUE
             && !options_.remaster.postFalls("anisotropy");
         enabled.samplerAnisotropy = anisotropyEnabled_ ? VK_TRUE : VK_FALSE;
 
@@ -2580,6 +2582,31 @@ private:
                              &barrier);
     }
 
+    // World texture sampling for the frame now running (idle device): the remaster's anisotropy (16x unless set)
+    // and the upscaler's LOD bias, or Classic's (an explicit anisotropy only, no bias). Logged once per change.
+    void applyWorldSampling(bool remasterOn, float lodBias)
+    {
+        if (!sceneReady_) {
+            return;
+        }
+        RemasterSettings frameSettings = remaster_;
+        frameSettings.enabled = remasterOn;
+        sceneRenderer_.setWorldSampling(frameSettings.anisotropyLevel(), lodBias);
+        if (!remasterOn) {
+            return;
+        }
+        const VkExtent2D render = frame_.renderExtent();
+        char bias[16];
+        std::snprintf(bias, sizeof(bias), "%.2f", static_cast<double>(sceneRenderer_.worldLodBias()));
+        const std::string line = concat("Remaster textures: anisotropy ", sceneRenderer_.anisotropy(), "x, LOD bias ",
+                                        bias, " (render ", render.width, "x", render.height, " -> ", extent_.width,
+                                        "x", extent_.height, ")");
+        if (line != worldSamplingLog_) {
+            worldSamplingLog_ = line;
+            logInfo(line);
+        }
+    }
+
     // Sizes the remaster targets for the swapchain and the settings (idle device).
     void configureRemaster()
     {
@@ -2588,6 +2615,7 @@ private:
         if (!frame_.configure(remaster_, extent_, error)) {
             logError(concat("Remaster frame targets failed, Classic kept: ", error));
             remasterActive_ = false;
+            applyWorldSampling(false, 0.0f);
             sceneRenderer_.setDepthSampled(false);
             sceneRenderer_.resize(extent_, error);
             return;
@@ -2603,11 +2631,13 @@ private:
         frame_.setUpscaler(nullptr);
         fsr_.destroy();
         std::string upscaler = "off";
+        bool temporal = false;
         if (remaster_.upscaler != RemasterUpscaler::Bilinear) {
             std::string fsrError;
             if (fsr_.create(device_, physicalDevice_, frame_.renderExtent(), extent_, hdrMode_ != 0, fsrError)) {
                 frame_.setUpscaler(&fsr_);
                 upscaler = fsr_.label();
+                temporal = true;
             } else {
                 upscaler = concat("off (FSR unavailable: ", fsrError, ")");
                 logWarn(concat("Remaster upscaler: ", upscaler));
@@ -2618,6 +2648,9 @@ private:
             pendingNotice_ = concat("Upscaler: ", upscaler);
         }
         upscalerLabel_ = upscaler;
+        // World textures sharpen to what the temporal upscaler resolves (AMD's mip bias); the plain bilinear
+        // resample has no sub-pixel detail to recover, so it keeps bias 0 like native.
+        applyWorldSampling(true, temporal ? remasterMipLodBias(frame_.renderExtent().width, extent_.width) : 0.0f);
         configureFrameGeneration();
         std::string postError;
         if (!postFx_.resize(frame_.renderExtent(), postError)) {
@@ -3504,6 +3537,7 @@ private:
     VulkanFrame frame_;
     VulkanFsr fsr_;
     std::string upscalerLabel_;  // what remasterUpscaler() shows
+    std::string worldSamplingLog_; // the last "Remaster textures:" line (logged once per change)
     std::string pendingNotice_;  // takeRemasterNotice()
     // FSR frame generation (--remaster-framegen): the swapchain is wrapped when the device has the queues.
     VulkanFrameGen frameGen_;
