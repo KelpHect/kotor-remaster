@@ -381,7 +381,9 @@ bool resample(SoundData& data, int sampleRate, int channels)
     std::vector<float> output(outFrames * static_cast<std::size_t>(channels));
     for (std::size_t frame = 0; frame < outFrames; ++frame) {
         const double source = static_cast<double>(frame) / ratio;
-        const std::size_t lo = static_cast<std::size_t>(std::floor(source));
+        // frame < inFrames * ratio, but frame / ratio can round up to exactly inFrames on the last output frame:
+        // clamp, or the read runs one frame past the samples.
+        const std::size_t lo = std::min(static_cast<std::size_t>(std::floor(source)), inFrames - 1);
         const std::size_t hi = std::min(lo + 1, inFrames - 1);
         const float t = static_cast<float>(source - static_cast<double>(lo));
         for (int channel = 0; channel < channels; ++channel) {
