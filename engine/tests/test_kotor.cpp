@@ -352,13 +352,37 @@ ke::kotor::Texture shippedTexture(const char* name, int w, int h, bool alpha)
     return texture;
 }
 
+// AMD's FSR mip bias (FidelityFX SDK 2.4.0 super-resolution-upscaler.md "Mipmap biasing"): the doc's table
+// for the presets, 0 at native and for an empty size.
+void testRemasterMipLodBias()
+{
+    const auto approx = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    expect(approx(ke::remasterMipLodBias(1280, 1920), -1.58f), "FSR Quality (1.5x) bias -1.58");
+    expect(approx(ke::remasterMipLodBias(1129, 1920), -1.77f), "FSR Balanced (1.7x) bias -1.76");
+    expect(approx(ke::remasterMipLodBias(960, 1920), -2.0f), "FSR Performance (2x) bias -2.0");
+    expect(approx(ke::remasterMipLodBias(640, 1920), -2.58f), "FSR Ultra Performance (3x) bias -2.58");
+    expect(ke::remasterMipLodBias(1920, 1920) == 0.0f && ke::remasterMipLodBias(2560, 1920) == 0.0f,
+           "native keeps bias 0");
+    expect(ke::remasterMipLodBias(0, 1920) == 0.0f && ke::remasterMipLodBias(1280, 0) == 0.0f, "empty size: 0");
+}
+
 // rm-post settings: settings.ini keys and --remaster-* options land in RemasterSettings; defaults are off.
 void testRemasterPostSettings()
 {
     ke::RemasterSettings defaults;
     expect(!defaults.postAny() && !defaults.ao && !defaults.bloom && !defaults.tonemap && defaults.msaa == 1
-               && defaults.anisotropy == 1 && defaults.hiresTextures.empty(),
+               && defaults.anisotropy == 0 && defaults.anisotropyLevel() == 1 && defaults.hiresTextures.empty(),
            "rm-post settings default to off");
+    {
+        // Anisotropy not set: 16x with the remaster frame on, off in Classic; an explicit 1 stays off.
+        ke::RemasterSettings on;
+        on.enabled = true;
+        expect(on.anisotropyLevel() == 16, "remaster defaults to 16x anisotropy");
+        expect(ke::applyRemasterArg("--remaster-anisotropy", "1", on) && on.anisotropyLevel() == 1,
+               "--remaster-anisotropy 1 turns it off with the remaster on");
+        expect(ke::applyRemasterArg("--remaster-anisotropy", "4", on) && on.anisotropyLevel() == 4,
+               "--remaster-anisotropy 4");
+    }
     namespace fs = std::filesystem;
     const fs::path file = fs::temp_directory_path() / "kotor_remaster_post_settings.ini";
     {
@@ -813,6 +837,7 @@ int main()
     testTextureCache();
     testRemasterPostSettings();
     testSceneLight();
+    testRemasterMipLodBias();
     testGpuSafety();
     testSpirvCapabilities();
     if (failures != 0) {

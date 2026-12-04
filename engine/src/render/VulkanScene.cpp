@@ -90,6 +90,35 @@ std::filesystem::path shaderDirectory()
     return std::filesystem::path(base != nullptr ? base : ".") / "shaders";
 }
 
+// Scene textures only ever bound as a lightmap (never as a base, environment or bump map): they keep the
+// Classic sampler in the remaster (low-resolution, smooth light; anisotropy there costs taps and shows nothing).
+std::vector<bool> lightmapOnlyTextures(const kotor::Scene& scene)
+{
+    std::vector<std::uint8_t> roles(scene.textures.size(), 0u); // bit 0: lightmap, bit 1: anything else
+    const auto mark = [&roles](const std::vector<kotor::TextureBatch>& batches) {
+        const auto set = [&roles](std::uint32_t index, std::uint8_t role) {
+            if (index < roles.size()) {
+                roles[index] = static_cast<std::uint8_t>(roles[index] | role);
+            }
+        };
+        for (const kotor::TextureBatch& batch : batches) {
+            set(batch.lightmap, 1u);
+            set(batch.texture, 2u);
+            set(batch.envmap, 2u);
+            set(batch.bumpmap, 2u);
+        }
+    };
+    mark(scene.batches);
+    for (const kotor::EntityMesh& entityMesh : scene.entityMeshes) {
+        mark(entityMesh.batches);
+    }
+    std::vector<bool> out(roles.size());
+    for (std::size_t i = 0; i < roles.size(); ++i) {
+        out[i] = roles[i] == 1u;
+    }
+    return out;
+}
+
 } // namespace
 
 std::uint32_t VulkanScene::findMemoryType(std::uint32_t typeBits, VkMemoryPropertyFlags properties) const
@@ -257,38 +286,10 @@ void VulkanScene::applyQuality(const VkPhysicalDeviceProperties& properties)
     VkPhysicalDeviceFeatures features{};
     vkGetPhysicalDeviceFeatures(physicalDevice_, &features);
     anisotropy_ = 1.0f;
+    const bool supported = features.samplerAnisotropy == VK_TRUE && !quality_.anisotropyFallback;
+    maxAnisotropy_ = supported ? std::max(properties.limits.maxSamplerAnisotropy, 1.0f) : 1.0f;
     if (quality_.anisotropy > 1) {
-        const bool supported = features.samplerAnisotropy == VK_TRUE && !quality_.anisotropyFallback;
-        const float limit = supported ? properties.limits.maxSamplerAnisotropy : 1.0f;
-        anisotropy_ = std::min(static_cast<float>(quality_.anisotropy), limit);
-        if (anisotropy_ > 1.0f) {
-            VkSamplerCreateInfo samplerInfo{};
-            samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-            samplerInfo.magFilter = VK_FILTER_LINEAR;
-            samplerInfo.minFilter = VK_FILTER_LINEAR;
-            samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            samplerInfo.anisotropyEnable = VK_TRUE;
-            samplerInfo.maxAnisotropy = anisotropy_;
-            samplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
-            samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-            samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
-            for (int flags = 0; flags < 4; ++flags) {
-                samplerInfo.addressModeU = (flags & 1) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-                                                             : VK_SAMPLER_ADDRESS_MODE_REPEAT;
-                samplerInfo.addressModeV = (flags & 2) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-                                                             : VK_SAMPLER_ADDRESS_MODE_REPEAT;
-                if (vkCreateSampler(device_, &samplerInfo, nullptr, &anisoSamplers_[flags]) != VK_SUCCESS) {
-                    for (VkSampler& made : anisoSamplers_) {
-                        if (made != VK_NULL_HANDLE) {
-                            vkDestroySampler(device_, made, nullptr);
-                            made = VK_NULL_HANDLE;
-                        }
-                    }
-                    anisotropy_ = 1.0f;
-                    break;
-                }
-            }
-        }
+        setWorldSampling(quality_.anisotropy, 0.0f);
         logInfo(concat("Remaster anisotropy: requested ", quality_.anisotropy, "x, using ", anisotropy_, "x",
                        supported ? "" : " (fallback: samplerAnisotropy unavailable)"));
     }
@@ -1387,6 +1388,8 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
         return false;
     }
     textures_.resize(scene.textures.size() + 1u);
+    // The white stand-in (last) is only bound in the lightmap and environment slots: Classic sampler too.
+    const std::vector<bool> lightmaps = lightmapOnlyTextures(scene);
     // Last entry: bound in the lightmap and environment slots when a batch has neither.
     kotor::Texture white;
     white.name = "__white";
@@ -1395,7 +1398,7 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
     white.image.rgba = {255u, 255u, 255u, 255u};
     for (std::size_t i = 0; i < textures_.size(); ++i) {
         const kotor::Texture& source = i < scene.textures.size() ? scene.textures[i] : white;
-        if (!addTexture(source, textures_[i], error)) {
+        if (!addTexture(source, i >= lightmaps.size() || lightmaps[i], textures_[i], error)) {
             return false;
         }
     }
@@ -1424,7 +1427,7 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
     return true;
 }
 
-bool VulkanScene::addTexture(const kotor::Texture& source, GpuTexture& texture, std::string& error)
+bool VulkanScene::addTexture(const kotor::Texture& source, bool lightmap, GpuTexture& texture, std::string& error)
 {
     // Remaster S16-01: the user's high-resolution copy of a shipped texture, same material contract.
     kotor::Texture replaced;
@@ -1461,11 +1464,9 @@ bool VulkanScene::addTexture(const kotor::Texture& source, GpuTexture& texture, 
     VkDescriptorImageInfo imageInfo{};
     imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     imageInfo.imageView = texture.view;
-    const std::uint8_t wrap = static_cast<std::uint8_t>(source.clamp & 3u);
-    imageInfo.sampler = wrap == 3 ? sampler_ : wrapSamplers_[wrap];
-    if (anisoSamplers_[wrap] != VK_NULL_HANDLE) {
-        imageInfo.sampler = anisoSamplers_[wrap]; // remaster anisotropy
-    }
+    texture.wrap = static_cast<std::uint8_t>(source.clamp & 3u);
+    texture.lightmap = lightmap;
+    imageInfo.sampler = textureSampler(texture); // the remaster's world sampler, or Classic's
     texture.sampler = imageInfo.sampler;
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1478,6 +1479,95 @@ bool VulkanScene::addTexture(const kotor::Texture& source, GpuTexture& texture, 
     return true;
 }
 
+VkSampler VulkanScene::textureSampler(const GpuTexture& texture) const
+{
+    const std::uint8_t wrap = static_cast<std::uint8_t>(texture.wrap & 3u);
+    if (!texture.lightmap && worldSamplers_[wrap] != VK_NULL_HANDLE) {
+        return worldSamplers_[wrap];
+    }
+    return wrap == 3 ? sampler_ : wrapSamplers_[wrap];
+}
+
+void VulkanScene::destroyWorldSamplers()
+{
+    for (VkSampler& worldSampler : worldSamplers_) {
+        if (worldSampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device_, worldSampler, nullptr);
+            worldSampler = VK_NULL_HANDLE;
+        }
+    }
+}
+
+void VulkanScene::setWorldSampling(int anisotropy, float lodBias)
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    const float level = std::clamp(static_cast<float>(anisotropy), 1.0f, maxAnisotropy_);
+    const bool want = level > 1.0f || lodBias != 0.0f;
+    if (level == anisotropy_ && lodBias == lodBias_ && want == (worldSamplers_[0] != VK_NULL_HANDLE)) {
+        return;
+    }
+    destroyWorldSamplers();
+    anisotropy_ = 1.0f;
+    lodBias_ = 0.0f;
+    if (want) {
+        // The Classic wrap samplers' state, with the remaster's anisotropy and bias on top.
+        VkSamplerCreateInfo samplerInfo{};
+        samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        samplerInfo.magFilter = VK_FILTER_LINEAR;
+        samplerInfo.minFilter = VK_FILTER_LINEAR;
+        samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        samplerInfo.anisotropyEnable = level > 1.0f ? VK_TRUE : VK_FALSE;
+        samplerInfo.maxAnisotropy = level;
+        samplerInfo.mipLodBias = lodBias;
+        samplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
+        samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
+        bool made = true;
+        for (int flags = 0; flags < 4 && made; ++flags) {
+            samplerInfo.addressModeU = (flags & 1) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                                         : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            samplerInfo.addressModeV = (flags & 2) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                                         : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            made = vkCreateSampler(device_, &samplerInfo, nullptr, &worldSamplers_[flags]) == VK_SUCCESS;
+        }
+        if (made) {
+            anisotropy_ = level;
+            lodBias_ = lodBias;
+        } else {
+            destroyWorldSamplers();
+            logWarn("Remaster world samplers failed: Classic texture sampling kept");
+        }
+    }
+    // The descriptors already written hold the old samplers.
+    for (GpuTexture& texture : textures_) {
+        if (texture.descriptor == VK_NULL_HANDLE) {
+            continue;
+        }
+        const VkSampler sampler = textureSampler(texture);
+        if (sampler == texture.sampler) {
+            continue;
+        }
+        texture.sampler = sampler;
+        VkDescriptorImageInfo imageInfo{};
+        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        imageInfo.imageView = texture.view;
+        imageInfo.sampler = sampler;
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = texture.descriptor;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &imageInfo;
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    }
+    if (rt_ != nullptr && !textures_.empty()) {
+        syncRayTracingTextures();
+    }
+}
+
 bool VulkanScene::syncMeshes(const kotor::Scene& scene, std::string& error)
 {
     if (scene_ != &scene || meshes_.empty() || textures_.empty() || textures_.size() - 1u > scene.textures.size()
@@ -1486,9 +1576,11 @@ bool VulkanScene::syncMeshes(const kotor::Scene& scene, std::string& error)
         return upload(scene, error);
     }
     const std::size_t knownTextures = textures_.size() - 1u;
+    const std::vector<bool> lightmaps =
+        knownTextures < scene.textures.size() ? lightmapOnlyTextures(scene) : std::vector<bool>{};
     for (std::size_t i = knownTextures; i < scene.textures.size(); ++i) {
         GpuTexture texture;
-        if (!addTexture(scene.textures[i], texture, error)) {
+        if (!addTexture(scene.textures[i], i < lightmaps.size() && lightmaps[i], texture, error)) {
             return false;
         }
         // The white stand-in stays last.
@@ -2341,12 +2433,7 @@ void VulkanScene::shutdown()
     }
     destroyMsaaPipelines();
     destroyMsaaTargets();
-    for (VkSampler& anisoSampler : anisoSamplers_) {
-        if (anisoSampler != VK_NULL_HANDLE) {
-            vkDestroySampler(device_, anisoSampler, nullptr);
-            anisoSampler = VK_NULL_HANDLE;
-        }
-    }
+    destroyWorldSamplers();
     for (VkSampler& wrapSampler : wrapSamplers_) {
         if (wrapSampler != VK_NULL_HANDLE) {
             vkDestroySampler(device_, wrapSampler, nullptr);

@@ -1158,7 +1158,7 @@ void printUsage()
         << "  --remaster-hdr-wide-gamut  Rec.709 colours unmapped in the Rec.2020 container\n"
         << "  --remaster-hdr-calibrate  HDR calibration pattern and panel\n"
         << "  --remaster-msaa <n>   Multisampled world pass, Classic frame (1 = off; device maximum at most)\n"
-        << "  --remaster-anisotropy <n>  Anisotropic scene texture filtering (1 = off)\n"
+        << "  --remaster-anisotropy <n>  Anisotropic scene texture filtering (1 = off; 16 with --remaster)\n"
         << "  --remaster-hires-textures <dir>  Texture replacements from a folder outside the install\n"
         << "  --remaster-ao         Ambient occlusion on the remaster frame (--remaster-ao-radius m,\n"
         << "                        --remaster-ao-strength k)\n"
