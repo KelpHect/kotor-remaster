@@ -1,0 +1,795 @@
+// Remaster per-scene lighting override: the JSON reader and the data-level apply (see SceneLight.h).
+
+#include "kotor/SceneLight.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <system_error>
+#include <variant>
+
+namespace ke::kotor {
+
+namespace {
+
+// ---- a small JSON reader: objects, arrays, numbers, strings, booleans, null --------------------------------
+
+struct JsonValue;
+using JsonObject = std::vector<std::pair<std::string, JsonValue>>;
+using JsonArray = std::vector<JsonValue>;
+
+struct JsonValue {
+    std::variant<std::nullptr_t, bool, double, std::string, std::shared_ptr<JsonArray>, std::shared_ptr<JsonObject>> value;
+    bool isNull() const { return std::holds_alternative<std::nullptr_t>(value); }
+    const double* number() const { return std::get_if<double>(&value); }
+    const bool* boolean() const { return std::get_if<bool>(&value); }
+    const std::string* string() const { return std::get_if<std::string>(&value); }
+    const JsonArray* array() const
+    {
+        const auto* p = std::get_if<std::shared_ptr<JsonArray>>(&value);
+        return p != nullptr ? p->get() : nullptr;
+    }
+    const JsonObject* object() const
+    {
+        const auto* p = std::get_if<std::shared_ptr<JsonObject>>(&value);
+        return p != nullptr ? p->get() : nullptr;
+    }
+};
+
+class JsonReader {
+public:
+    explicit JsonReader(std::string_view text) : text_(text) {}
+
+    bool parse(JsonValue& out, std::string& error)
+    {
+        if (!value(out, 0)) {
+            error = error_;
+            return false;
+        }
+        skip();
+        if (at_ != text_.size()) {
+            error = where("text after the end of the document");
+            return false;
+        }
+        return true;
+    }
+
+private:
+    std::string where(const std::string& what) const
+    {
+        std::size_t line = 1;
+        std::size_t column = 1;
+        for (std::size_t i = 0; i < at_ && i < text_.size(); ++i) {
+            if (text_[i] == '\n') {
+                ++line;
+                column = 1;
+            } else {
+                ++column;
+            }
+        }
+        std::ostringstream out;
+        out << "line " << line << " column " << column << ": " << what;
+        return out.str();
+    }
+    bool fail(const std::string& what)
+    {
+        if (error_.empty()) {
+            error_ = where(what);
+        }
+        return false;
+    }
+    void skip()
+    {
+        while (at_ < text_.size()) {
+            const char c = text_[at_];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                ++at_;
+            } else if (c == '/' && at_ + 1 < text_.size() && text_[at_ + 1] == '/') {
+                // Line comments: our own authored files carry notes.
+                while (at_ < text_.size() && text_[at_] != '\n') {
+                    ++at_;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+    bool literal(std::string_view word)
+    {
+        if (text_.substr(at_, word.size()) != word) {
+            return false;
+        }
+        at_ += word.size();
+        return true;
+    }
+    bool string(std::string& out)
+    {
+        ++at_; // opening quote
+        while (at_ < text_.size()) {
+            const char c = text_[at_++];
+            if (c == '"') {
+                return true;
+            }
+            if (c == '\\') {
+                if (at_ >= text_.size()) {
+                    break;
+                }
+                const char e = text_[at_++];
+                switch (e) {
+                case '"': out.push_back('"'); break;
+                case '\\': out.push_back('\\'); break;
+                case '/': out.push_back('/'); break;
+                case 'n': out.push_back('\n'); break;
+                case 't': out.push_back('\t'); break;
+                case 'r': out.push_back('\r'); break;
+                case 'b': out.push_back('\b'); break;
+                case 'f': out.push_back('\f'); break;
+                default: return fail("unsupported escape in a string");
+                }
+                continue;
+            }
+            out.push_back(c);
+        }
+        return fail("unterminated string");
+    }
+    bool value(JsonValue& out, int depth)
+    {
+        if (depth > 32) {
+            return fail("nested too deep");
+        }
+        skip();
+        if (at_ >= text_.size()) {
+            return fail("unexpected end of the document");
+        }
+        const char c = text_[at_];
+        if (c == '{') {
+            ++at_;
+            auto object = std::make_shared<JsonObject>();
+            skip();
+            if (at_ < text_.size() && text_[at_] == '}') {
+                ++at_;
+                out.value = object;
+                return true;
+            }
+            while (true) {
+                skip();
+                if (at_ >= text_.size() || text_[at_] != '"') {
+                    return fail("expected a key in quotes");
+                }
+                std::string key;
+                if (!string(key)) {
+                    return false;
+                }
+                skip();
+                if (at_ >= text_.size() || text_[at_] != ':') {
+                    return fail("expected ':' after a key");
+                }
+                ++at_;
+                JsonValue item;
+                if (!value(item, depth + 1)) {
+                    return false;
+                }
+                for (const auto& [existing, ignored] : *object) {
+                    if (existing == key) {
+                        return fail("key \"" + key + "\" given twice");
+                    }
+                }
+                object->emplace_back(std::move(key), std::move(item));
+                skip();
+                if (at_ < text_.size() && text_[at_] == ',') {
+                    ++at_;
+                    continue;
+                }
+                if (at_ < text_.size() && text_[at_] == '}') {
+                    ++at_;
+                    out.value = object;
+                    return true;
+                }
+                return fail("expected ',' or '}'");
+            }
+        }
+        if (c == '[') {
+            ++at_;
+            auto array = std::make_shared<JsonArray>();
+            skip();
+            if (at_ < text_.size() && text_[at_] == ']') {
+                ++at_;
+                out.value = array;
+                return true;
+            }
+            while (true) {
+                JsonValue item;
+                if (!value(item, depth + 1)) {
+                    return false;
+                }
+                array->push_back(std::move(item));
+                skip();
+                if (at_ < text_.size() && text_[at_] == ',') {
+                    ++at_;
+                    continue;
+                }
+                if (at_ < text_.size() && text_[at_] == ']') {
+                    ++at_;
+                    out.value = array;
+                    return true;
+                }
+                return fail("expected ',' or ']'");
+            }
+        }
+        if (c == '"') {
+            std::string text;
+            if (!string(text)) {
+                return false;
+            }
+            out.value = std::move(text);
+            return true;
+        }
+        if (literal("true")) {
+            out.value = true;
+            return true;
+        }
+        if (literal("false")) {
+            out.value = false;
+            return true;
+        }
+        if (literal("null")) {
+            out.value = nullptr;
+            return true;
+        }
+        if (c == '-' || c == '+' || c == '.' || std::isdigit(static_cast<unsigned char>(c)) != 0) {
+            const std::string token(text_.substr(at_, std::min<std::size_t>(64, text_.size() - at_)));
+            char* end = nullptr;
+            const double number = std::strtod(token.c_str(), &end);
+            if (end == token.c_str() || !std::isfinite(number)) {
+                return fail("not a finite number");
+            }
+            at_ += static_cast<std::size_t>(end - token.c_str());
+            out.value = number;
+            return true;
+        }
+        return fail("unexpected character");
+    }
+
+    std::string_view text_;
+    std::size_t at_ = 0;
+    std::string error_;
+};
+
+// ---- the schema --------------------------------------------------------------------------------------------
+
+class Schema {
+public:
+    explicit Schema(std::string& error) : error_(error) {}
+
+    bool fail(const std::string& path, const std::string& what)
+    {
+        if (error_.empty()) {
+            error_ = path + ": " + what;
+        }
+        return false;
+    }
+    bool number(const JsonValue& v, const std::string& path, float lo, float hi, float& out)
+    {
+        const double* n = v.number();
+        if (n == nullptr) {
+            return fail(path, "expected a number");
+        }
+        if (*n < lo || *n > hi) {
+            std::ostringstream range;
+            range << "out of range " << lo << " .. " << hi;
+            return fail(path, range.str());
+        }
+        out = static_cast<float>(*n);
+        return true;
+    }
+    bool optionalNumber(const JsonValue& v, const std::string& path, float lo, float hi, std::optional<float>& out)
+    {
+        if (v.isNull()) {
+            out.reset();
+            return true;
+        }
+        float value = 0.0f;
+        if (!number(v, path, lo, hi, value)) {
+            return false;
+        }
+        out = value;
+        return true;
+    }
+    bool boolean(const JsonValue& v, const std::string& path, bool& out)
+    {
+        const bool* b = v.boolean();
+        if (b == nullptr) {
+            return fail(path, "expected true or false");
+        }
+        out = *b;
+        return true;
+    }
+    bool vec3(const JsonValue& v, const std::string& path, float lo, float hi, Vec3& out)
+    {
+        const JsonArray* a = v.array();
+        if (a == nullptr || a->size() != 3) {
+            return fail(path, "expected [x, y, z]");
+        }
+        float c[3]{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (!number((*a)[i], path + "[" + std::to_string(i) + "]", lo, hi, c[i])) {
+                return false;
+            }
+        }
+        out = {c[0], c[1], c[2]};
+        return true;
+    }
+    // Calls `field` for each key; unknown keys fail. `colour` and `color` are the same key.
+    template <typename Field>
+    bool object(const JsonValue& v, const std::string& path, Field&& field)
+    {
+        const JsonObject* o = v.object();
+        if (o == nullptr) {
+            return fail(path, "expected an object");
+        }
+        for (const auto& [rawKey, item] : *o) {
+            const std::string key = rawKey == "color" ? std::string("colour") : rawKey;
+            if (key.starts_with("_") || key == "comment") {
+                continue; // notes for the author
+            }
+            bool known = true;
+            if (!field(key, item, path + "." + key, known)) {
+                return false;
+            }
+            if (!known) {
+                return fail(path + "." + rawKey, "unknown key");
+            }
+        }
+        return true;
+    }
+
+private:
+    std::string& error_;
+};
+
+constexpr float kBig = 1.0e6f;
+constexpr float kColourMax = 64.0f;
+
+} // namespace
+
+bool SceneLight::Grade::neutral() const
+{
+    const auto same = [](Vec3 a, float b) { return a.x == b && a.y == b && a.z == b; };
+    return same(lift, 0.0f) && same(gamma, 1.0f) && same(gain, 1.0f) && temperature == 0.0f && tint == 0.0f
+        && saturation == 1.0f && contrast == 1.0f;
+}
+
+std::optional<Vec3> SceneLight::sunDirection() const
+{
+    if (!sun.azimuth || !sun.elevation) {
+        return std::nullopt;
+    }
+    constexpr float kRadians = 3.14159265358979323846f / 180.0f;
+    const float azimuth = *sun.azimuth * kRadians;
+    const float elevation = *sun.elevation * kRadians;
+    return Vec3{std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation), std::sin(elevation)};
+}
+
+bool SceneLight::needsComposite() const
+{
+    if (exposure != 0.0f || !grade.neutral()) {
+        return true;
+    }
+    return std::any_of(lights.begin(), lights.end(), [](const Light& light) { return light.relight; });
+}
+
+bool SceneLight::appliesTo(const std::string& sceneModule) const
+{
+    return module.empty()
+        || std::equal(module.begin(), module.end(), sceneModule.begin(), sceneModule.end(), [](char a, char b) {
+               return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+           });
+}
+
+bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
+{
+    error.clear();
+    JsonValue root;
+    if (!JsonReader(json).parse(root, error)) {
+        return false;
+    }
+    SceneLight light;
+    Schema s(error);
+    const bool ok = s.object(root, "$", [&](const std::string& key, const JsonValue& v, const std::string& path, bool& known) {
+        if (key == "version") {
+            float version = 0.0f;
+            return s.number(v, path, 1.0f, 1.0f, version);
+        }
+        if (key == "module") {
+            if (v.string() == nullptr) {
+                return s.fail(path, "expected a string");
+            }
+            light.module = *v.string();
+            return true;
+        }
+        if (key == "exposure") {
+            return s.number(v, path, -8.0f, 8.0f, light.exposure);
+        }
+        if (key == "sun") {
+            light.hasSun = true;
+            const bool sunOk = s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                SceneLight::Sun& sun = light.sun;
+                if (k == "azimuth") {
+                    return s.optionalNumber(f, p, -360.0f, 360.0f, sun.azimuth);
+                }
+                if (k == "elevation") {
+                    return s.optionalNumber(f, p, -10.0f, 90.0f, sun.elevation);
+                }
+                if (k == "colour") {
+                    Vec3 c;
+                    if (!s.vec3(f, p, 0.0f, kColourMax, c)) {
+                        return false;
+                    }
+                    sun.colour = c;
+                    return true;
+                }
+                if (k == "intensity") {
+                    return s.number(f, p, 0.0f, kColourMax, sun.intensity);
+                }
+                kn = false;
+                return true;
+            });
+            if (sunOk && light.sun.azimuth.has_value() != light.sun.elevation.has_value()) {
+                return s.fail(path, "azimuth and elevation go together");
+            }
+            return sunOk;
+        }
+        if (key == "ambient") {
+            light.hasAmbient = true;
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "colour") {
+                    Vec3 c;
+                    if (!s.vec3(f, p, 0.0f, kColourMax, c)) {
+                        return false;
+                    }
+                    light.ambient.colour = c;
+                    return true;
+                }
+                if (k == "intensity") {
+                    return s.number(f, p, 0.0f, kColourMax, light.ambient.intensity);
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "fog") {
+            light.hasFog = true;
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                SceneLight::Fog& fog = light.fog;
+                if (k == "enabled") {
+                    bool on = false;
+                    if (!s.boolean(f, p, on)) {
+                        return false;
+                    }
+                    fog.enabled = on;
+                    return true;
+                }
+                if (k == "colour") {
+                    Vec3 c;
+                    if (!s.vec3(f, p, 0.0f, 1.0f, c)) {
+                        return false;
+                    }
+                    fog.colour = c;
+                    return true;
+                }
+                if (k == "near") {
+                    return s.optionalNumber(f, p, 0.0f, kBig, fog.nearDistance);
+                }
+                if (k == "far") {
+                    return s.optionalNumber(f, p, 0.01f, kBig, fog.farDistance);
+                }
+                if (k == "density") {
+                    return s.number(f, p, 0.01f, 100.0f, fog.density);
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "grade") {
+            light.hasGrade = true;
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                SceneLight::Grade& g = light.grade;
+                if (k == "lift") {
+                    return s.vec3(f, p, -1.0f, 1.0f, g.lift);
+                }
+                if (k == "gamma") {
+                    return s.vec3(f, p, 0.1f, 10.0f, g.gamma);
+                }
+                if (k == "gain") {
+                    return s.vec3(f, p, 0.0f, 10.0f, g.gain);
+                }
+                if (k == "temperature") {
+                    return s.number(f, p, -1.0f, 1.0f, g.temperature);
+                }
+                if (k == "tint") {
+                    return s.number(f, p, -1.0f, 1.0f, g.tint);
+                }
+                if (k == "saturation") {
+                    return s.number(f, p, 0.0f, 4.0f, g.saturation);
+                }
+                if (k == "contrast") {
+                    return s.number(f, p, 0.25f, 4.0f, g.contrast);
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "lights") {
+            const JsonArray* list = v.array();
+            if (list == nullptr) {
+                return s.fail(path, "expected an array of lights");
+            }
+            if (list->size() > 64) {
+                return s.fail(path, "at most 64 lights");
+            }
+            for (std::size_t i = 0; i < list->size(); ++i) {
+                SceneLight::Light one;
+                bool hasPosition = false;
+                const std::string at = path + "[" + std::to_string(i) + "]";
+                const bool lightOk = s.object((*list)[i], at, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                    if (k == "type") {
+                        const std::string* type = f.string();
+                        if (type == nullptr || (*type != "point" && *type != "spot")) {
+                            return s.fail(p, "expected \"point\" or \"spot\"");
+                        }
+                        one.spot = *type == "spot";
+                        return true;
+                    }
+                    if (k == "position") {
+                        hasPosition = true;
+                        return s.vec3(f, p, -kBig, kBig, one.position);
+                    }
+                    if (k == "colour") {
+                        return s.vec3(f, p, 0.0f, kColourMax, one.colour);
+                    }
+                    if (k == "radius") {
+                        return s.number(f, p, 0.05f, 1000.0f, one.radius);
+                    }
+                    if (k == "intensity") {
+                        return s.number(f, p, 0.0f, kColourMax, one.intensity);
+                    }
+                    if (k == "casts_shadow") {
+                        return s.boolean(f, p, one.castsShadow);
+                    }
+                    if (k == "direction") {
+                        if (!s.vec3(f, p, -kBig, kBig, one.direction)) {
+                            return false;
+                        }
+                        if (length(one.direction) < 1e-6f) {
+                            return s.fail(p, "a zero direction");
+                        }
+                        one.direction = normalize(one.direction);
+                        return true;
+                    }
+                    if (k == "cone") {
+                        return s.number(f, p, 1.0f, 89.0f, one.coneDegrees);
+                    }
+                    if (k == "softness") {
+                        return s.number(f, p, 0.0f, 1.0f, one.softness);
+                    }
+                    if (k == "volumetric") {
+                        return s.boolean(f, p, one.volumetric);
+                    }
+                    if (k == "relight") {
+                        return s.boolean(f, p, one.relight);
+                    }
+                    kn = false;
+                    return true;
+                });
+                if (!lightOk) {
+                    return false;
+                }
+                if (!hasPosition) {
+                    return s.fail(at, "a light needs a position");
+                }
+                light.lights.push_back(one);
+            }
+            return true;
+        }
+        if (key == "volumetrics") {
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                SceneLight::Volumetrics& vol = light.volumetrics;
+                if (k == "enabled") {
+                    bool on = false;
+                    if (!s.boolean(f, p, on)) {
+                        return false;
+                    }
+                    vol.enabled = on;
+                    return true;
+                }
+                if (k == "density") {
+                    return s.number(f, p, 0.0f, 1.0f, vol.density);
+                }
+                if (k == "height_falloff") {
+                    return s.number(f, p, 0.0f, 10.0f, vol.heightFalloff);
+                }
+                if (k == "base_height") {
+                    return s.optionalNumber(f, p, -kBig, kBig, vol.baseHeight);
+                }
+                if (k == "anisotropy") {
+                    return s.number(f, p, -0.95f, 0.95f, vol.anisotropy);
+                }
+                if (k == "intensity") {
+                    return s.number(f, p, 0.0f, kColourMax, vol.intensity);
+                }
+                if (k == "colour") {
+                    return s.vec3(f, p, 0.0f, 4.0f, vol.colour);
+                }
+                if (k == "max_distance") {
+                    return s.number(f, p, 1.0f, 1000.0f, vol.maxDistance);
+                }
+                if (k == "ambient") {
+                    return s.number(f, p, 0.0f, kColourMax, vol.ambient);
+                }
+                if (k == "sun_shafts") {
+                    return s.number(f, p, 0.0f, kColourMax, vol.sunShafts);
+                }
+                kn = false;
+                return true;
+            });
+        }
+        known = false;
+        return true;
+    });
+    if (!ok) {
+        return false;
+    }
+    out = std::move(light);
+    return true;
+}
+
+bool loadSceneLight(const std::filesystem::path& path, SceneLight& out, std::string& error)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        error = "cannot open the file";
+        return false;
+    }
+    std::ostringstream text;
+    text << file.rdbuf();
+    std::string json = text.str();
+    if (json.starts_with("\xEF\xBB\xBF")) {
+        json.erase(0, 3); // UTF-8 byte order mark
+    }
+    if (!parseSceneLight(json, out, error)) {
+        return false;
+    }
+    out.source = path.string();
+    return true;
+}
+
+std::filesystem::path resolveSceneLight(const std::filesystem::path& file, const std::filesystem::path& dir,
+                                        const std::string& module)
+{
+    if (!dir.empty() && !module.empty()) {
+        std::string name = module;
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::error_code ignored;
+        for (const std::string& candidate : {name, module}) {
+            const std::filesystem::path perModule = dir / (candidate + ".json");
+            if (std::filesystem::is_regular_file(perModule, ignored)) {
+                return perModule;
+            }
+        }
+    }
+    return file;
+}
+
+namespace {
+
+std::string text(Vec3 v)
+{
+    std::ostringstream out;
+    out.precision(3);
+    out << v.x << "," << v.y << "," << v.z;
+    return out.str();
+}
+
+} // namespace
+
+std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>& file, Scene& scene)
+{
+    std::vector<std::string> log;
+    if (file == nullptr) {
+        return log;
+    }
+    const SceneLight& light = *file;
+    if (light.hasSun) {
+        if (const std::optional<Vec3> direction = light.sunDirection()) {
+            // At retail's distance from the origin, so the sun's GL attenuation stays what it was.
+            const float distance = length(Vec3{4000.0f, 4500.0f, 7000.0f});
+            scene.sunPosition = *direction * distance;
+            std::ostringstream line;
+            line << "sun direction azimuth " << *light.sun.azimuth << " elevation " << *light.sun.elevation
+                 << " (position " << text(scene.sunPosition) << ")";
+            log.push_back(line.str());
+        }
+        const Vec3 colour = light.sun.colour.value_or(scene.diffuse);
+        const Vec3 before = scene.diffuse;
+        scene.diffuse = colour * light.sun.intensity;
+        if (light.sun.colour || light.sun.intensity != 1.0f) {
+            log.push_back("sun colour " + text(before) + " -> " + text(scene.diffuse));
+        }
+    }
+    if (light.hasAmbient) {
+        const Vec3 before = scene.ambient;
+        scene.ambient = light.ambient.colour.value_or(scene.ambient) * light.ambient.intensity;
+        scene.dynamicAmbient = scene.dynamicAmbient * light.ambient.intensity;
+        log.push_back("ambient " + text(before) + " -> " + text(scene.ambient) + ", dynamic ambient "
+                      + text(scene.dynamicAmbient));
+    }
+    if (light.hasFog) {
+        const SceneLight::Fog& fog = light.fog;
+        if (fog.enabled) {
+            scene.fogOn = *fog.enabled;
+        }
+        if (fog.colour) {
+            scene.fogColor = *fog.colour;
+        }
+        if (fog.nearDistance) {
+            scene.fogNear = *fog.nearDistance;
+        }
+        if (fog.farDistance) {
+            scene.fogFar = *fog.farDistance;
+        }
+        scene.fogNear /= fog.density;
+        scene.fogFar = std::max(scene.fogFar / fog.density, scene.fogNear + 0.01f);
+        std::ostringstream line;
+        line << "fog " << (scene.fogOn ? "on" : "off") << " colour " << text(scene.fogColor) << " near "
+             << scene.fogNear << " far " << scene.fogFar;
+        log.push_back(line.str());
+    }
+    for (const SceneLight::Light& extra : light.lights) {
+        Scene::WorldLight world;
+        world.position = extra.position;
+        // Objects bind a light's colour without its multiplier (004a3f70): the intensity goes into the colour.
+        world.colour = extra.colour * extra.intensity;
+        world.multiplier = 1.0f;
+        world.radius = extra.radius;
+        world.priority = 1;
+        world.dynamicType = 1;
+        world.shadow = extra.castsShadow;
+        scene.lights.push_back(world);
+        std::ostringstream line;
+        line << (extra.spot ? "spot" : "point") << " light at " << text(extra.position) << " colour "
+             << text(world.colour) << " radius " << extra.radius << (extra.castsShadow ? " casts shadows" : "")
+             << (extra.relight ? " relights surfaces" : "") << (extra.volumetric ? "" : " not in the haze");
+        log.push_back(line.str());
+    }
+    if (light.exposure != 0.0f) {
+        std::ostringstream line;
+        line << "exposure " << light.exposure << " stops";
+        log.push_back(line.str());
+    }
+    if (!light.grade.neutral()) {
+        const SceneLight::Grade& g = light.grade;
+        std::ostringstream line;
+        line << "grade lift " << text(g.lift) << " gamma " << text(g.gamma) << " gain " << text(g.gain)
+             << " temperature " << g.temperature << " tint " << g.tint << " saturation " << g.saturation
+             << " contrast " << g.contrast;
+        log.push_back(line.str());
+    }
+    if (light.volumetrics.enabled) {
+        const SceneLight::Volumetrics& v = light.volumetrics;
+        std::ostringstream line;
+        line << "volumetrics " << (*v.enabled ? "on" : "off") << " density " << v.density << " falloff "
+             << v.heightFalloff << " g " << v.anisotropy << " intensity " << v.intensity << " max distance "
+             << v.maxDistance;
+        log.push_back(line.str());
+    }
+    scene.sceneLight = file;
+    return log;
+}
+
+} // namespace ke::kotor

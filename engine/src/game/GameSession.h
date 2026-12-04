@@ -170,6 +170,9 @@ public:
 
     const kotor::Scene& scene() const { return scene_; }
     kotor::Scene& scene() { return scene_; }
+    // Runs on every module's scene right after it loads (the remaster's per-scene lighting, render-side data
+    // only: kotor/SceneLight.h). Not called for the scene already loaded.
+    void setSceneHook(std::function<void(kotor::Scene&)> hook) { sceneHook_ = std::move(hook); }
     const std::string& module() const { return module_; }
     const std::string& installPath() const { return installPath_; }
     kotor::Install& install() { return install_; }
@@ -1298,6 +1301,7 @@ private:
     std::unique_ptr<AudioSystem> audio_;
     std::unique_ptr<EffectDirector> effects_;
     kotor::Scene scene_;
+    std::function<void(kotor::Scene&)> sceneHook_;
     kotor::Vec3 position_;
     float yaw_ = 0.0f;
     float pitch_ = 0.0f;

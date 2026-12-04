@@ -135,7 +135,7 @@ ParseResult parseArguments(int argc, char** argv)
             || arg == "--rt-emissive" || arg == "--pt" || arg == "--pt-reference" || arg == "--rt-caustics"
             || arg == "--pt-no-restir" || arg == "--pt-no-sun" || arg == "--remaster-hdr-calibrate"
             || arg == "--remaster-hdr-wide-gamut" || arg == "--remaster-options" || arg == "--remaster-ao"
-            || arg == "--remaster-bloom" || arg == "--remaster-tonemap") {
+            || arg == "--remaster-bloom" || arg == "--remaster-tonemap" || arg == "--remaster-volumetrics") {
             result.options.remasterArgs.emplace_back(std::string(arg), std::string());
             continue;
         }
@@ -149,7 +149,8 @@ ParseResult parseArguments(int argc, char** argv)
             || arg == "--remaster-ao-strength" || arg == "--remaster-bloom-intensity"
             || arg == "--remaster-bloom-knee" || arg == "--remaster-hires-textures"
             || arg == "--remaster-post-fallback" || arg == "--remaster-fg-record"
-            || arg == "--remaster-fg-record-frames") {
+            || arg == "--remaster-fg-record-frames" || arg == "--remaster-scene-light"
+            || arg == "--remaster-scene-light-dir") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1164,6 +1165,9 @@ void printUsage()
         << "  --remaster-bloom      Energy-conserving bloom on the remaster frame\n"
         << "                        (--remaster-bloom-intensity k, --remaster-bloom-knee k)\n"
         << "  --remaster-tonemap    PBR Neutral tone map of the remaster frame for SDR output\n"
+        << "  --remaster-volumetrics  Sun shafts and height haze on the remaster frame\n"
+        << "  --remaster-scene-light <file.json>  Per-scene lighting override (sun, ambient, fog, lights, grade)\n"
+        << "  --remaster-scene-light-dir <dir>    Per-module files: <dir>/<module>.json\n"
         << "  --remaster-post-fallback <list>  Act as a device without msaa,anisotropy,ao,bloom,tonemap\n"
         << "\n"
         << "Diagnostics:\n"

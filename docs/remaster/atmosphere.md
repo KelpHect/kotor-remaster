@@ -1,0 +1,90 @@
+# Remaster: per-scene lighting and volumetric haze (lane atmos)
+
+Code: `engine/src/kotor/SceneLight.{h,cpp}` (the file and its data-level apply), `engine/src/render/VulkanAtmosphere.{h,cpp}`
+(the GPU passes), shaders `engine/shaders/atmos_*`. Example file: [scene-light-example.json](scene-light-example.json).
+
+## The rule
+
+Remaster only. Classic never reads a scene light file and never builds these passes. With no file and no
+`--remaster-volumetrics`, the remaster frame records nothing new and looks as before. GL and the null backend
+ignore all of it. The files are our own authored data: they live outside the repo and outside the game folder.
+
+## Settings
+
+| settings.ini | command line | meaning |
+|---|---|---|
+| `remaster.scene_light=FILE` | `--remaster-scene-light FILE` | a scene light file for every module |
+| `remaster.scene_light_dir=DIR` | `--remaster-scene-light-dir DIR` | `DIR/<module>.json`, preferred over the file when it exists |
+| `remaster.volumetrics=1` | `--remaster-volumetrics` | sun shafts and height haze (a file's `volumetrics.enabled` overrides it per scene) |
+| — | env `KOTOR_ATMOS_DEBUG=scatter\|transmittance\|shadow` | tuning: show the scattered light, the transmittance or the sun shadow map at each surface |
+
+The file is applied when the module loads (`GameSession::setSceneHook`), only when the remaster frame runs on
+Vulkan. The log says what changed (`Remaster scene light <file> applied to <module>` and one `scene light:` line
+per change) and what the frame runs (`Remaster atmosphere for <module>: ...`). A file with a `module` key that
+names another module is refused; any syntax error, unknown key or value out of range refuses the whole file.
+
+## The file
+
+Every key is optional. Colours are display-referred like KotOR's own ARE and MDL colours. `//` line comments and
+keys starting with `_` are notes.
+
+| key | what it does |
+|---|---|
+| `sun.azimuth`, `sun.elevation` | degrees; azimuth 0 = +Y (north), 90 = +X (east). Moves the sun light objects are lit by (`Scene::sunPosition`, at retail's distance) and the haze's sun |
+| `sun.colour`, `sun.intensity` | the ARE sun diffuse (`Scene::diffuse`) = colour x intensity |
+| `ambient.colour`, `ambient.intensity` | the ARE SunAmbient = colour x intensity; the intensity also scales DynAmbient |
+| `fog.enabled`, `fog.colour`, `fog.near`, `fog.far`, `fog.density` | the area's linear fog; density > 1 divides near and far |
+| `exposure` | stops, in linear light before the haze and the grade |
+| `grade.lift`, `gamma`, `gain` | per channel, ASC CDL style |
+| `grade.temperature`, `tint` | -1..1 white balance, luminance kept |
+| `grade.saturation`, `contrast` | contrast around mid grey in log space |
+| `lights[]` | `type` point or spot, `position`, `colour`, `radius` (m), `intensity`, `casts_shadow`, `direction`, `cone` (half angle), `softness`, `volumetric` (scatters in the haze, default on), `relight` (screen-space light on surfaces, default off) |
+| `volumetrics` | `enabled`, `density` (per m at the base height), `height_falloff` (per m), `base_height` (world z, default the area's entry), `anisotropy` (HG g), `intensity`, `colour`, `max_distance` (m), `ambient`, `sun_shafts` |
+
+## Extra lights
+
+Each light is appended to `Scene::lights` (priority 1, type 1, its shadow flag), so it reaches everything that
+reads the area's lights: the object binder picks it for creatures, doors and placeables (the raster light loop,
+three lights per object), non-lightmapped room parts take it, and rm-rt's `writeLights` puts it in
+`rt_lights.glsl`'s list (ray-traced shadows when `casts_shadow`, the path tracer's light list). To those paths
+a spot light is a point light; the cone applies in the haze and the relight. Lightmapped rooms take no dynamic
+light in Classic, so a light with `relight: true` also lights the visible surfaces in the composite, from the
+depth (normal from the depth's derivatives, the surface's own colour at a fixed reflectance as its albedo). That
+is an approximation and can add to what an object already gets from the same light; it is off while the path
+tracer runs.
+
+## The haze (`--remaster-volumetrics`)
+
+All compute or plain raster; no ray queries.
+
+1. **Sun shadow map**: 2048², D32, orthographic, a box of half size `max_distance` around the eye (texel-snapped)
+   and 250 m either side along the sun. Rooms and objects with their alpha cutouts (blended surfaces tested at
+   0.5); no glows, effects, water, grass or `_sky` rooms.
+2. **March** (`atmos_march.comp`, half resolution): from the eye to the nearest surface of each 2x2 block (or
+   `max_distance`), 32 steps, offset per pixel and per frame by interleaved gradient noise. Density
+   `density x exp(-falloff x (z - base))` (at most 4x below the base). Light: the sun through the shadow map
+   (hardware 2x2 PCF) with a Henyey-Greenstein phase, the ambient (isotropic), and the file's lights
+   (windowed inverse square, cone, HG). Energy-conserving steps. Output: scattered light (rgb), transmittance (a),
+   and the block's distance.
+3. **Temporal** (`atmos_temporal.comp`): a depth-aware 3x3 mean of the march, blended (8 %) with last frame's
+   result reprojected through the last view-projection, clamped to the neighbourhood, dropped on a distance
+   mismatch (disocclusion), a cut, a resize or a scene change.
+4. **Composite** (`atmos_composite.frag`, full resolution): depth-aware bilinear upsample (taps on another surface
+   weigh nothing: no halo at character edges), `scene x transmittance + scattered`, then the grade. It runs on
+   the HDR scene target before rm-post (AO, bloom, tone map) and the upscaler.
+
+**FSR.** The haze is composited into the colour FSR reads, over the surface's own depth and motion. It is
+temporally stable after its own accumulation and smooth in space, so it is not marked reactive (marking it would
+make FSR trust its history less and show more noise). The frame has no transparency-and-composition mask yet.
+
+**Cost.** Budget: under 1 ms at 1440p on an RX 9070 XT. The march is 1280x720 x 32 steps with one shadow tap
+per step; the passes write GPU timestamps (`Remaster atmosphere GPU: ...` every 600 frames and at exit). Not
+measured on the real GPU in this lane (software Vulkan only).
+
+## Open
+
+- The path tracer keeps retail's sun direction (`VulkanPathTracer.cpp` kSun*): it should read
+  `Scene::sunPosition`. Its sun colour and ambient follow the file already (it reads `Scene::diffuse` and
+  `Scene::ambient`).
+- The haze ignores the extra lights' shadows.
+- AO (rm-post) runs after the composite, so it darkens the haze in front of occluded corners a little.
