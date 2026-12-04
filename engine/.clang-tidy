@@ -46,9 +46,12 @@ Checks: >
   modernize-use-override
 # The bug-finding subset that fails the build (KOTOR_CLANG_TIDY). Every other enabled check reports a warning:
 # empty catches, exception escapes, integer division in float context and retail-style rounding are often the
-# retail behaviour this engine reproduces, and are reviewed case by case rather than forced to zero.
+# retail behaviour this engine reproduces, and are reviewed case by case rather than forced to zero. Float loop
+# counters (security.FloatLoopCounter, cert-flp30-c) are the retail stepping in the path and route planners: a
+# warning, since an integer counter could change the number of steps.
 WarningsAsErrors: >
   clang-analyzer-*,
+  -clang-analyzer-security.FloatLoopCounter,
   bugprone-use-after-move,
   bugprone-dangling-handle,
   bugprone-undefined-memory-manipulation,
