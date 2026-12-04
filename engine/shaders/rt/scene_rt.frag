@@ -151,7 +151,10 @@ bool reserveRay()
 // One shadow ray from this pixel to `target`.
 float rayToLight(vec3 target, uint mask)
 {
-    if (gRaysLeft <= 0 || !reserveRay()) {
+    // A helper invocation (a quad's fill-in lane) traces nothing: its result is never written, its
+    // atomics have no effect (reserveRay would read an undefined count), and it must not sit in a ray
+    // query loop beside the real lanes. The geometric normal (derivatives) is taken before any of this.
+    if (gl_HelperInvocation || gRaysLeft <= 0 || !reserveRay()) {
         return 1.0;
     }
     --gRaysLeft;
@@ -305,7 +308,7 @@ void main()
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
-        return; // SPIR-V 1.6 discard demotes to a helper that would run on: end it here
+        return; // OpKill (SPIR-V 1.5, scripts/shaders.py KILL); ends a demoted fragment should it run at 1.6
     }
     if (pc.params.w > 3.5) {
         vec2 uv = gl_FragCoord.xy * pc.lightPositions[0].xy;
@@ -400,7 +403,7 @@ void main()
             vec3 from = vWorld + geometricNormal() * max(length(vWorld - pc.eye.xyz) * 0.002, 0.02);
             Surface s;
             s.hit = false;
-            if (reserveRay()) {
+            if (!gl_HelperInvocation && reserveRay()) {
                 s = traceClosest(from, r, rtFrame.fogRange.z, kMaskAll);
             }
             if (s.hit) {
