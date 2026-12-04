@@ -91,6 +91,7 @@ struct Options {
     bool avatarTest = false;
     bool thirdPerson = false;
     bool noMovies = false;
+    bool hideHud = false; // capture only: the in-game HUD layer is not drawn (the input script's `hud on|off` toggles it)
     bool startupMovies = false; // retail BeginIntro: leclogo, biologo, legal before the first screen
     std::string playDialogue;   // start this DLG with the controlled creature as owner (captures)
     bool noAutoAdvance = false; // dialogue entries wait for a click instead of following their voice
