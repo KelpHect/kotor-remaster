@@ -1132,6 +1132,8 @@ void testSurfaceClassifier()
                && !kotor::parseSurfaceOverrides(R"({"textures": {"x": {"roughness": 1})", bad, error),
            "surfaces: bad override JSON is refused");
     expect(sizeof(kotor::GpuSurfaceMaterial) == 32u, "surfaces: GPU record is 32 bytes");
+}
+
 // Remaster saber light (render/SaberLights.h): points spread along the blade's long axis, in its colour, none
 // for a folded blade; the colour comes from the coloured texels, else from the texture's name.
 void testSaberLights()

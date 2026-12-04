@@ -5,6 +5,8 @@
 // SkyState, kotor::sunDirection). sharedSunAndMoon() reads it; the haze, the sky and the sun shadow map all
 // follow it, and the time steps (`time`, `timelapse`) move them together.
 
+#include <string>
+#include <vector>
 #include "kotor/Formats.h"
 
 #include <utility>
@@ -22,6 +24,11 @@ struct SkyParams {
     float cloudSpeed = 0.01f;      // texture units per second (drift)
     float cloudDirection = 60.0f;  // compass degrees the clouds move toward
     float twilightHaze = 1.5f;     // extra haze density at dawn and dusk (x (1 + this))
+    // The area rooms that are sky (the procedural sky replaces them, the haze treats them as infinitely far).
+    // Set by the file ("sky": {"rooms": [...]}); without it only rooms named *_sky count. Neither size nor the
+    // fog-free header flag is enough: Tatooine's and Korriban's walkable terrain rooms are fog-free and huge.
+    std::vector<std::string> rooms;
+    bool roomsSet = false;
 };
 
 // The sky for one sun and moon position.
