@@ -200,6 +200,19 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
                 }
             }
             steps_.push_back(step);
+        } else if (op == "time" || op == "timelapse") {
+            float seconds = 0.0f;
+            if (op == "time") {
+                if (!(words >> step.y)) {
+                    return bad();
+                }
+                step.x = step.y;
+            } else if (!(words >> step.x >> step.y >> seconds) || seconds < 0.0f) {
+                return bad();
+            }
+            step.timeoutMs = static_cast<std::uint64_t>(seconds * 1000.0f + 0.5f);
+            step.kind = Step::Kind::Time;
+            steps_.push_back(step);
         } else if (op == "waitfor") {
             // The rest of the line is the condition; a trailing number is the timeout.
             std::vector<std::string> parts;
@@ -362,6 +375,9 @@ std::vector<std::string> InputScript::advance(std::uint64_t nowMs, SDL_Window* w
             }
             camera_.fovy = step.camera[9];
             break;
+        case Step::Kind::Time:
+            timeLapse_ = {true, true, step.x, step.y, nowMs, step.timeoutMs};
+            break;
         case Step::Kind::WaitFor:
         case Step::Kind::Walk:
             break;
@@ -371,6 +387,25 @@ std::vector<std::string> InputScript::advance(std::uint64_t nowMs, SDL_Window* w
         }
     }
     return shots;
+}
+
+std::optional<float> InputScript::timeOfDay(std::uint64_t nowMs)
+{
+    if (!timeLapse_.on) {
+        return std::nullopt;
+    }
+    const bool fresh = timeLapse_.fresh;
+    timeLapse_.fresh = false;
+    if (timeLapse_.durationMs == 0) {
+        timeLapse_.on = false;
+        return fresh ? std::optional<float>(timeLapse_.to) : std::nullopt;
+    }
+    const std::uint64_t elapsed = nowMs > timeLapse_.startMs ? nowMs - timeLapse_.startMs : 0;
+    const float t = std::min(static_cast<float>(elapsed) / static_cast<float>(timeLapse_.durationMs), 1.0f);
+    if (t >= 1.0f) {
+        timeLapse_.on = false; // the last frame lands on the end
+    }
+    return timeLapse_.from + (timeLapse_.to - timeLapse_.from) * t;
 }
 
 const bool* InputScript::keyboardState()

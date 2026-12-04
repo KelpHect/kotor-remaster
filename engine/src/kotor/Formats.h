@@ -29,6 +29,7 @@ struct FormatError : std::runtime_error {
 };
 
 struct SceneLight; // kotor/SceneLight.h: a remaster per-scene lighting override
+struct SceneRelight; // kotor/Relight.h: remaster relight mode and time of day
 
 struct Vec2 {
     float x = 0.0f;
@@ -2086,6 +2087,9 @@ struct Scene {
     // The remaster scene light file applied to this scene (kotor/SceneLight.h), or null (Classic, and the
     // remaster without a file). The renderer reads its look (exposure, grade, volumetrics, extra lights).
     std::shared_ptr<const SceneLight> sceneLight;
+    // Remaster relight mode and time of day (kotor/Relight.h), from the scene light file; null otherwise.
+    // Mutable: the time of day moves at run time (setTimeOfDay).
+    std::shared_ptr<SceneRelight> relight;
     float alphaTest = 0.2f;        // ARE AlphaTest. Retail stores it (00508c50) and its alpha func does not read it.
     std::string defaultEnvMap;     // ARE DefaultEnvMap
     std::uint32_t sourceBytes = 0;

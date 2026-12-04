@@ -1,0 +1,269 @@
+// Remaster relight mode and time of day: the solar model and the sky state (see Relight.h).
+
+#include "kotor/Relight.h"
+
+#include "kotor/SceneLight.h"
+
+#include <algorithm>
+#include <cmath>
+#include <sstream>
+
+namespace ke::kotor {
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kRadians = kPi / 180.0f;
+// Retail's sun model gidy_sun sits this far from the origin (Scene::sunPosition); a moved sun keeps it.
+const float kSunDistance = length(Vec3{4000.0f, 4500.0f, 7000.0f});
+
+float smooth(float edge0, float edge1, float x)
+{
+    const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+Vec3 mul(Vec3 a, Vec3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
+Vec3 mix(Vec3 a, Vec3 b, float t) { return a * (1.0f - t) + b * t; }
+float toLinear(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
+Vec3 toLinear(Vec3 c) { return {toLinear(c.x), toLinear(c.y), toLinear(c.z)}; }
+float toDisplay(float c) { return std::pow(std::max(c, 0.0f), 1.0f / 2.2f); }
+Vec3 toDisplay(Vec3 c) { return {toDisplay(c.x), toDisplay(c.y), toDisplay(c.z)}; }
+
+// Local east / north / up of a body at hour angle `hour` (radians) and declination `dec`, seen from latitude
+// `lat`, turned onto the area's compass (north at `north` radians: 0 = +Y, pi/2 = +X).
+Vec3 bodyDirection(float hour, float dec, float lat, float north, float* elevationDegrees)
+{
+    const float east = -std::cos(dec) * std::sin(hour);
+    const float northward = std::sin(dec) * std::cos(lat) - std::cos(dec) * std::cos(hour) * std::sin(lat);
+    const float up = std::sin(dec) * std::sin(lat) + std::cos(dec) * std::cos(hour) * std::cos(lat);
+    if (elevationDegrees != nullptr) {
+        *elevationDegrees = std::asin(std::clamp(up, -1.0f, 1.0f)) / kRadians;
+    }
+    // North along (sin n, cos n), east a quarter turn clockwise from it: (cos n, -sin n).
+    const float x = east * std::cos(north) + northward * std::sin(north);
+    const float y = -east * std::sin(north) + northward * std::cos(north);
+    return normalize(Vec3{x, y, up});
+}
+
+float declination(float dayOfYear)
+{
+    return 23.44f * kRadians * std::sin(2.0f * kPi * (284.0f + dayOfYear) / 365.0f);
+}
+
+// Sunlight through the air: Kasten-Young air mass, a per-channel optical depth (Rayleigh-like, blue first),
+// normalised so the sun at the zenith is white. Low suns turn gold, then red.
+Vec3 sunTransmittance(float elevationDegrees)
+{
+    const float e = std::max(elevationDegrees, -1.0f);
+    const float airMass = 1.0f / (std::sin(std::max(e, 0.0f) * kRadians) + 0.50572f * std::pow(e + 6.07995f, -1.6364f));
+    const float extra = std::max(airMass - 1.0f, 0.0f);
+    const Vec3 depth{0.035f, 0.140f, 0.330f};
+    return {std::exp(-extra * depth.x), std::exp(-extra * depth.y), std::exp(-extra * depth.z)};
+}
+
+// Linear radiance scale of the noon sun, the clear day sky and the night (see Units in Relight.h).
+constexpr float kSunNoon = 2.4f;
+constexpr Vec3 kDaySky{0.26f, 0.36f, 0.56f};
+constexpr Vec3 kTwilightSky{0.30f, 0.17f, 0.14f};
+constexpr Vec3 kNightSky{0.018f, 0.024f, 0.045f};
+constexpr Vec3 kGroundAlbedo{0.30f, 0.26f, 0.21f};
+constexpr float kMoonFull = 0.30f;
+
+void refresh(SceneRelight& state, Scene& scene)
+{
+    const RelightSettings& s = state.settings;
+    SkyState sky = state.timeOfDay ? skyAt(*state.timeOfDay, state.sky.hours) : skyFromScene(scene);
+    sky.sunRadiance = sky.sunRadiance * s.sunIntensity;
+    sky.moonRadiance = sky.moonRadiance * s.sunIntensity;
+    sky.keyRadiance = sky.keyRadiance * s.sunIntensity;
+    if (s.skyColour) {
+        // The file's colour at the time of day's brightness.
+        const float level = std::max({sky.skyRadiance.x, sky.skyRadiance.y, sky.skyRadiance.z});
+        const Vec3 colour = toLinear(*s.skyColour);
+        const float peak = std::max({colour.x, colour.y, colour.z, 1e-4f});
+        sky.skyRadiance = colour * (level / peak);
+    }
+    if (s.groundColour) {
+        const float level = std::max({sky.groundRadiance.x, sky.groundRadiance.y, sky.groundRadiance.z});
+        const Vec3 colour = toLinear(*s.groundColour);
+        const float peak = std::max({colour.x, colour.y, colour.z, 1e-4f});
+        sky.groundRadiance = colour * (level / peak);
+    }
+    sky.skyRadiance = sky.skyRadiance * s.skyIntensity;
+    sky.groundRadiance = sky.groundRadiance * s.skyIntensity;
+    state.sky = sky;
+    if (!state.timeOfDay) {
+        return;
+    }
+    // The shared sun every other pass reads: direction, colour (display-referred, as the ARE stores it) and the
+    // ambient, so the haze, the objects' binder and the ray tracer follow the time of day too.
+    scene.sunPosition = sky.keyDirection * kSunDistance;
+    scene.diffuse = toDisplay(sky.keyRadiance);
+    scene.ambient = toDisplay((sky.skyRadiance + sky.groundRadiance) * 0.5f);
+}
+
+std::string text(Vec3 v)
+{
+    std::ostringstream out;
+    out.precision(3);
+    out << v.x << "," << v.y << "," << v.z;
+    return out.str();
+}
+
+} // namespace
+
+float wrapHours(float hours)
+{
+    float h = std::fmod(hours, 24.0f);
+    return h < 0.0f ? h + 24.0f : h;
+}
+
+Vec3 solarDirection(float hours, float latitudeDegrees, float northAzimuthDegrees, float dayOfYear,
+                    float* elevationDegrees)
+{
+    const float hour = (wrapHours(hours) - 12.0f) * 15.0f * kRadians;
+    return bodyDirection(hour, declination(dayOfYear), latitudeDegrees * kRadians, northAzimuthDegrees * kRadians,
+                         elevationDegrees);
+}
+
+Vec3 lunarDirection(float hours, float latitudeDegrees, float northAzimuthDegrees, float dayOfYear,
+                    float* elevationDegrees)
+{
+    // Half a day behind the sun, on the other side of the equator, a little lower in the sky's arc.
+    const float hour = (wrapHours(hours) - 12.0f) * 15.0f * kRadians + kPi + 20.0f * kRadians;
+    return bodyDirection(hour, -declination(dayOfYear) * 0.8f, latitudeDegrees * kRadians,
+                         northAzimuthDegrees * kRadians, elevationDegrees);
+}
+
+SkyState skyAt(const TimeOfDaySettings& time, float hours)
+{
+    SkyState sky;
+    sky.hours = wrapHours(hours);
+    sky.sunDirection = solarDirection(sky.hours, time.latitude, time.northAzimuth, time.dayOfYear, &sky.sunElevation);
+    sky.moonDirection = lunarDirection(sky.hours, time.latitude, time.northAzimuth, time.dayOfYear, &sky.moonElevation);
+    const float el = sky.sunElevation;
+
+    // The sun: gold near the horizon, gone a little below it.
+    const float horizon = smooth(-1.0f, 3.0f, el);
+    sky.sunRadiance = sunTransmittance(el) * (kSunNoon * horizon);
+
+    // The sky dome: day blue, a warm band through twilight, deep blue at night.
+    const float day = smooth(-6.0f, 45.0f, el);
+    const float twilight = smooth(-9.0f, -1.0f, el) * (1.0f - smooth(4.0f, 25.0f, el));
+    sky.skyRadiance = mix(kNightSky, kDaySky, day) + kTwilightSky * (0.35f * twilight);
+
+    // The moon carries the night: cool and dim, only once the sun has gone.
+    const float moonUp = smooth(0.0f, 12.0f, sky.moonElevation);
+    sky.moonRadiance = toLinear(time.moonColour) * (kMoonFull * time.moonIntensity * moonUp * (1.0f - day));
+    sky.skyRadiance = sky.skyRadiance + toLinear(time.moonColour) * (0.03f * moonUp * (1.0f - day));
+
+    // The key light the shadow map follows: the sun until it is well down, then the moon.
+    sky.keyIsMoon = el < -2.0f;
+    sky.keyDirection = sky.keyIsMoon ? sky.moonDirection : sky.sunDirection;
+    sky.keyRadiance = sky.keyIsMoon ? sky.moonRadiance : sky.sunRadiance;
+
+    // The bounce from the ground: its albedo under the key light and the sky.
+    const float keyUp = std::max(sky.keyDirection.z, 0.0f);
+    sky.groundRadiance = mul(kGroundAlbedo, sky.keyRadiance * keyUp + sky.skyRadiance);
+    sky.night = 1.0f - smooth(-4.0f, 6.0f, el);
+    return sky;
+}
+
+SkyState skyFromScene(const Scene& scene)
+{
+    SkyState sky;
+    Vec3 direction = normalize(scene.sunPosition);
+    if (scene.sceneLight != nullptr) {
+        if (const std::optional<Vec3> asked = scene.sceneLight->sunDirection()) {
+            direction = *asked;
+        }
+    }
+    sky.sunDirection = direction;
+    sky.sunElevation = std::asin(std::clamp(direction.z, -1.0f, 1.0f)) / kRadians;
+    // The ARE's sun colour is its diffuse light at full strength on a white surface: a little more in linear
+    // light than the display value, so a scene keeps its overall level.
+    sky.sunRadiance = toLinear(scene.diffuse) * (kSunNoon / 2.0f);
+    sky.keyDirection = direction;
+    sky.keyRadiance = sky.sunRadiance;
+    const Vec3 ambient = toLinear(scene.ambient + scene.dynamicAmbient);
+    sky.skyRadiance = mul(ambient, Vec3{0.95f, 1.0f, 1.15f});
+    sky.groundRadiance = mul(kGroundAlbedo, sky.sunRadiance * std::max(direction.z, 0.0f) + ambient);
+    return sky;
+}
+
+std::vector<std::string> applyRelight(const SceneLight& file, Scene& scene)
+{
+    std::vector<std::string> log;
+    if (!file.relight && !file.timeOfDay) {
+        scene.relight = nullptr;
+        return log;
+    }
+    auto state = std::make_shared<SceneRelight>();
+    state->relight = file.relight.has_value();
+    state->settings = file.relight.value_or(RelightSettings{});
+    state->timeOfDay = file.timeOfDay;
+    state->fileLightCount = std::min(file.lights.size(), scene.lights.size());
+    state->firstFileLight = scene.lights.size() - state->fileLightCount;
+    state->sky.hours = file.timeOfDay ? wrapHours(file.timeOfDay->hours) : 12.0f;
+    scene.relight = state;
+    if (file.timeOfDay) {
+        setTimeOfDay(scene, state->sky.hours);
+        const TimeOfDaySettings& t = *file.timeOfDay;
+        std::ostringstream line;
+        line << "time of day " << state->sky.hours << " h, latitude " << t.latitude << ", north at " << t.northAzimuth
+             << ", day " << t.dayOfYear << ": sun elevation " << state->sky.sunElevation << " (key "
+             << (state->sky.keyIsMoon ? "moon" : "sun") << " " << text(state->sky.keyRadiance) << ")";
+        log.push_back(line.str());
+    } else {
+        refresh(*state, scene);
+    }
+    if (state->relight) {
+        const RelightSettings& s = state->settings;
+        std::ostringstream line;
+        line << "relight: lightmap ao " << s.lightmapAo << ", sun x" << s.sunIntensity << ", sky x" << s.skyIntensity
+             << ", retail lights x" << s.retailLights << " (radius <= " << s.retailLightRadius << " m), roughness "
+             << s.roughness << ", metalness " << s.metalness << ", shadows to " << s.shadowDistance << " m"
+             << (s.creatures ? "" : ", creatures kept retail");
+        log.push_back(line.str());
+    }
+    return log;
+}
+
+bool setTimeOfDay(Scene& scene, float hours)
+{
+    if (scene.relight == nullptr || !scene.relight->timeOfDay) {
+        return false;
+    }
+    SceneRelight& state = *scene.relight;
+    state.sky.hours = wrapHours(hours);
+    refresh(state, scene);
+    // The file's lamps that light up at night follow the dusk (the haze and the objects' binder read
+    // Scene::lights; the relight pass reads the file and the sky).
+    if (scene.sceneLight != nullptr) {
+        const std::vector<SceneLight::Light>& lights = scene.sceneLight->lights;
+        for (std::size_t i = 0; i < state.fileLightCount && i < lights.size(); ++i) {
+            const SceneLight::Light& lamp = lights[i];
+            const std::size_t at = state.firstFileLight + i;
+            if (lamp.onAtNight && at < scene.lights.size()) {
+                scene.lights[at].colour = lamp.colour * (lamp.intensity * state.sky.night);
+            }
+        }
+    }
+    return true;
+}
+
+Vec3 sunDirection(const Scene& scene)
+{
+    if (scene.relight != nullptr) {
+        return scene.relight->sky.keyDirection;
+    }
+    if (scene.sceneLight != nullptr) {
+        if (const std::optional<Vec3> asked = scene.sceneLight->sunDirection()) {
+            return *asked;
+        }
+    }
+    return normalize(scene.sunPosition);
+}
+
+} // namespace ke::kotor
