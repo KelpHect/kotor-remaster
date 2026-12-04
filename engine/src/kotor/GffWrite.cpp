@@ -313,7 +313,7 @@ GffNodePtr GffNode::fromGff(const Gff& gff, std::uint32_t structIndex)
             field.integer = source.data & 0xFFu;
             break;
         case GffType::Int8:
-            field.integer = static_cast<std::int8_t>(source.data & 0xFFu);
+            field.integer = static_cast<std::int8_t>(source.data & 0xFFu); // NOLINT(bugprone-signed-char-misuse): GFF CHAR is signed
             break;
         case GffType::UInt16:
             field.integer = source.data & 0xFFFFu;

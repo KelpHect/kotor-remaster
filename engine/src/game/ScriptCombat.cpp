@@ -1370,7 +1370,8 @@ struct CombatOps {
         }
         // retail 004e0ac0: Plot refuses it, Min1HP holds at one hit point.
         const bool plot = isPc(object) ? a.actor(object).combat.plot : found->plot;
-        const bool min1 = isPc(object) ? a.actor(object).combat.min1Hp : found->min1Hp;
+        // found is null only for the PC (checked above), and the PC takes the other arm.
+        const bool min1 = isPc(object) ? a.actor(object).combat.min1Hp : found->min1Hp; // NOLINT(clang-analyzer-core.NullDereference)
         if (plot) {
             return;
         }

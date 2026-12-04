@@ -177,7 +177,7 @@ void testTwoDa()
     appendU16(0);          // cell 0 -> "foo"
     appendU16(4);          // cell 1 -> "bar"
     appendU16(8);          // string table size
-    append("foo\0bar\0", 8);
+    append("foo\0bar\0", 8); // NOLINT(bugprone-string-literal-with-embedded-nul): a 2DA string table
     const ke::kotor::TwoDa table = ke::kotor::TwoDa::parse(std::move(bytes), "test.2da");
     expect(table.rowCount() == 1 && table.columnCount() == 2, "2DA counts");
     expect(table.cell("0", "label") == "foo" && table.cell("0", "value") == "bar", "2DA cells");

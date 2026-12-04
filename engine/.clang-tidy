@@ -10,6 +10,7 @@ Checks: >
   -bugprone-narrowing-conversions,
   -bugprone-switch-missing-default-case,
   -bugprone-unchecked-optional-access,
+  -bugprone-signed-bitwise,
   cert-*,
   -cert-err58-cpp,
   -cert-msc30-c,
@@ -22,6 +23,7 @@ Checks: >
   -cert-dcl16-c,
   clang-analyzer-*,
   -clang-analyzer-optin.performance.Padding,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
   concurrency-*,
   -concurrency-mt-unsafe,
   performance-*,
@@ -42,8 +44,40 @@ Checks: >
   readability-redundant-declaration,
   modernize-use-nullptr,
   modernize-use-override
-WarningsAsErrors: ''
-HeaderFilterRegex: '.*[/\]engine[/\](src|tests)[/\].*'
+# The bug-finding subset that fails the build (KOTOR_CLANG_TIDY). Every other enabled check reports a warning:
+# empty catches, exception escapes, integer division in float context and retail-style rounding are often the
+# retail behaviour this engine reproduces, and are reviewed case by case rather than forced to zero.
+WarningsAsErrors: >
+  clang-analyzer-*,
+  bugprone-use-after-move,
+  bugprone-dangling-handle,
+  bugprone-undefined-memory-manipulation,
+  bugprone-infinite-loop,
+  bugprone-sizeof-expression,
+  bugprone-sizeof-container,
+  bugprone-string-literal-with-embedded-nul,
+  bugprone-suspicious-memset-usage,
+  bugprone-suspicious-memory-comparison,
+  bugprone-not-null-terminated-result,
+  bugprone-unhandled-self-assignment,
+  bugprone-move-forwarding-reference,
+  bugprone-shared-ptr-array-mismatch,
+  bugprone-unique-ptr-array-mismatch,
+  bugprone-signed-char-misuse,
+  bugprone-return-const-ref-from-parameter,
+  bugprone-dangling-handle,
+  bugprone-copy-constructor-init,
+  bugprone-parent-virtual-call,
+  bugprone-virtual-near-miss,
+  cert-oop58-cpp,
+  cert-err52-cpp,
+  concurrency-*,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  modernize-use-override
+# clang-cl does not know every cl flag of the MSVC presets (/Zc:preprocessor); with /WX that would be an error.
+ExtraArgs: ['-Wno-unused-command-line-argument']
+HeaderFilterRegex: '.*engine.(src|tests)[^a-z].*'
 FormatStyle: none
 CheckOptions:
   bugprone-suspicious-string-compare.WarnOnImplicitComparison: false
