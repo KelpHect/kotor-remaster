@@ -1275,6 +1275,11 @@ void VulkanScene::uploadDynamicVertices(std::uint32_t frameSlot, std::uint32_t f
                 continue;
             }
             mesh.ringWrite[frameSlot] = UINT64_MAX;
+            if (!vertexRingLogged_) {
+                vertexRingLogged_ = true;
+                logInfo(concat("vertex ring: animated meshes get one vertex buffer per frame in flight (", frameSlots,
+                               "); the CPU writes only the slot whose fence was waited for"));
+            }
         }
         if (mesh.ringWrite[frameSlot] != mesh.latestWrite) {
             if (busy) {
