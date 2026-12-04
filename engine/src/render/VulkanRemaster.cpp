@@ -51,6 +51,10 @@ constexpr std::uint32_t kFeatureSoftShadows = 64u;
 constexpr std::uint32_t kFeatureTrivialRays = 128u;
 // KOTOR_RT_PHASE=noquery: the ray tracing pipelines run, no ray query proceeds (no traversal).
 constexpr std::uint32_t kFeatureNoQuery = 256u;
+// KOTOR_RT_PHASE=norays: the scene pipeline runs, a shadow ray reserves nothing and starts no query.
+constexpr std::uint32_t kFeatureNoRays = 512u;
+// KOTOR_RT_PHASE=counter: a shadow ray reserves from the ray counter (the atomic), then starts no query.
+constexpr std::uint32_t kFeatureCounterOnly = 1024u;
 
 // KOTOR_RT_PHASE (diagnostic, read once): "build" builds the acceleration structures and traces no ray;
 // "trivial" traces every ray as cheaply as a ray query allows; "noquery" runs the ray tracing pipelines
@@ -3201,7 +3205,8 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.frame[0] = (modes_.rtShadows ? kFeatureShadows : 0u) | (modes_.rtReflections ? kFeatureReflections : 0u)
         | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u)
         | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u)
-        | (rtPhase() == "trivial" ? kFeatureTrivialRays : 0u) | (rtPhase() == "noquery" ? kFeatureNoQuery : 0u);
+        | (rtPhase() == "trivial" ? kFeatureTrivialRays : 0u) | (rtPhase() == "noquery" ? kFeatureNoQuery : 0u)
+        | (rtPhase() == "norays" ? kFeatureNoRays : 0u) | (rtPhase() == "counter" ? kFeatureCounterOnly : 0u);
     block.counts[0] = lightCount_;
     block.counts[1] = emissiveCount_;
     block.counts[2] = static_cast<std::uint32_t>(std::clamp(settings_.shadowRays, 1, 16));
