@@ -45,3 +45,20 @@ layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
 uint rtRecordCount() { return uint(max(rtFrame.tuning2.w, 0.0)); }
 uint rtTextureCount() { return rtFrame.counts.w; }
 int rtFrameLightCount() { return clamp(int(rtFrame.ambient.w), 0, kMaxRtLights); }
+
+// Casting lights the traced shadows keep per pixel (rt_shadows.comp writes, scene_rt.frag RM_TRACED reads):
+// the first kMaxTracedLights frame lights with the shadow flag, in frame order (nearest the eye first).
+// A caster past them counts as lit.
+const int kMaxTracedLights = 16;
+
+// The frame light's slot among the casting lights (lightColour.w > 0.5), or -1 past kMaxTracedLights.
+int rtCasterSlot(int frameLight)
+{
+    int slot = 0;
+    for (int j = 0; j < min(frameLight, kMaxRtLights); ++j) {
+        if (rtFrame.lightColour[j].w > 0.5) {
+            ++slot;
+        }
+    }
+    return slot < kMaxTracedLights ? slot : -1;
+}

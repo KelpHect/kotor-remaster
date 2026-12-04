@@ -92,27 +92,20 @@ inline constexpr std::uint32_t kPostCompositeFragPushConstantBytes = 16u;
 inline constexpr std::uint32_t kPostCompositeFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
 inline constexpr std::uint32_t kPostCompositeFragSet0Binding1Count = 1u; // combined_image_sampler bloomTexture
 
-// rt/scene_rt.frag.rm_ray_query (frag)
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQueryPushConstantBytes = 256u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet0Binding0Count = 1u; // combined_image_sampler sceneTexture
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet1Binding0Count = 1u; // combined_image_sampler lightmapTexture
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet2Binding0Count = 1u; // combined_image_sampler envTexture
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet3Binding0Count = 1u; // combined_image_sampler bumpTexture
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet4Binding0Count = 1u; // uniform_buffer Frame
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet4Binding0BlockBytes = 208u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding0Count = 1u; // acceleration_structure tlas
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding1Count = 1u; // uniform_buffer RtFrame
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding1BlockBytes = 1408u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding2Count = 1u; // storage_buffer GeomRecords
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding2BlockBytes = 0u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding2ElementStride = 80u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding3Count = 1u; // storage_buffer RtLights
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding3BlockBytes = 0u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding3ElementStride = 48u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding4Count = 1u; // storage_buffer RtEmissives
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding4BlockBytes = 0u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding4ElementStride = 96u;
-inline constexpr std::uint32_t kRtSceneRtFragRmRayQuerySet5Binding5Count = 0u; // combined_image_sampler textures
+// rt/scene_rt.frag.rm_traced (frag)
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedPushConstantBytes = 256u;
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet1Binding0Count = 1u; // combined_image_sampler lightmapTexture
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet2Binding0Count = 1u; // combined_image_sampler envTexture
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet3Binding0Count = 1u; // combined_image_sampler bumpTexture
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet4Binding0BlockBytes = 208u;
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding1Count = 1u; // uniform_buffer RtFrame
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding1BlockBytes = 1408u;
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding6Count = 1u; // combined_image_sampler tracedShadow
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding7Count = 1u; // combined_image_sampler tracedReflection
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding8Count = 1u; // combined_image_sampler tracedDepth
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding9Count = 1u; // combined_image_sampler mirrorDepth
 
 // rt/scene_rt.frag.rm_shadow_map (frag)
 inline constexpr std::uint32_t kRtSceneRtFragRmShadowMapPushConstantBytes = 256u;
@@ -129,6 +122,68 @@ inline constexpr std::uint32_t kRtSceneRtFragRmShadowMapSet5Binding4Count = 1u; 
 // rt/gbuffer.frag (frag)
 inline constexpr std::uint32_t kRtGbufferFragPushConstantBytes = 256u;
 inline constexpr std::uint32_t kRtGbufferFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+
+// rt/gbuffer.frag.rm_traced (frag)
+inline constexpr std::uint32_t kRtGbufferFragRmTracedPushConstantBytes = 256u;
+inline constexpr std::uint32_t kRtGbufferFragRmTracedSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kRtGbufferFragRmTracedSet3Binding0Count = 1u; // combined_image_sampler bumpTexture
+inline constexpr std::uint32_t kRtGbufferFragRmTracedSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kRtGbufferFragRmTracedSet4Binding0BlockBytes = 208u;
+
+// rt/gbuffer.frag.rm_mirror (frag)
+inline constexpr std::uint32_t kRtGbufferFragRmMirrorPushConstantBytes = 256u;
+inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet3Binding0Count = 1u; // combined_image_sampler bumpTexture
+inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet4Binding0BlockBytes = 208u;
+
+// rt/rt_shadows.comp (comp)
+inline constexpr std::uint32_t kRtRtShadowsCompPushConstantBytes = 0u;
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding0Count = 1u; // acceleration_structure tlas
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding1Count = 1u; // uniform_buffer RtFrame
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding1BlockBytes = 1408u;
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding2Count = 1u; // storage_buffer GeomRecords
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding2BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding2ElementStride = 80u;
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding3Count = 1u; // storage_buffer RtLights
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding3BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding3ElementStride = 48u;
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding4Count = 1u; // storage_buffer RtEmissives
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding4BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding4ElementStride = 96u;
+inline constexpr std::uint32_t kRtRtShadowsCompSet0Binding5Count = 0u; // combined_image_sampler textures
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding0Count = 1u; // combined_image_sampler gDepth
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding1Count = 1u; // combined_image_sampler gShade
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding2Count = 1u; // combined_image_sampler gGeometry
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding3Count = 1u; // storage_image outShadow
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding4Count = 1u; // storage_image outReflection
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding5Count = 1u; // combined_image_sampler mirrorDepth
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding6Count = 1u; // combined_image_sampler mirrorShade
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding7Count = 1u; // combined_image_sampler mirrorGeometry
+
+// rt/rt_reflections.comp (comp)
+inline constexpr std::uint32_t kRtRtReflectionsCompPushConstantBytes = 0u;
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding0Count = 1u; // acceleration_structure tlas
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding1Count = 1u; // uniform_buffer RtFrame
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding1BlockBytes = 1408u;
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding2Count = 1u; // storage_buffer GeomRecords
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding2BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding2ElementStride = 80u;
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding3Count = 1u; // storage_buffer RtLights
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding3BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding3ElementStride = 48u;
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding4Count = 1u; // storage_buffer RtEmissives
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding4BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding4ElementStride = 96u;
+inline constexpr std::uint32_t kRtRtReflectionsCompSet0Binding5Count = 0u; // combined_image_sampler textures
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding0Count = 1u; // combined_image_sampler gDepth
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding1Count = 1u; // combined_image_sampler gShade
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding2Count = 1u; // combined_image_sampler gGeometry
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding3Count = 1u; // storage_image outShadow
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding4Count = 1u; // storage_image outReflection
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding5Count = 1u; // combined_image_sampler mirrorDepth
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding6Count = 1u; // combined_image_sampler mirrorShade
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding7Count = 1u; // combined_image_sampler mirrorGeometry
 
 // rt/rt_ao.comp (comp)
 inline constexpr std::uint32_t kRtRtAoCompPushConstantBytes = 16u;

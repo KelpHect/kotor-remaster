@@ -2761,6 +2761,10 @@ private:
             });
         }
         watchdog_.begin(commandBuffer, GpuWatchdog::kScene, false);
+        if (rayTracing) {
+            // The traced shadow and reflection passes (after the G-buffer, before the scene pass reads them).
+            rayTracing_.traceSceneRays(commandBuffer);
+        }
         begin(true, true);
         if (drawScene) {
             sceneRenderer_.draw(commandBuffer, camera_, render);
