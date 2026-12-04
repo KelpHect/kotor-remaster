@@ -120,8 +120,6 @@ def _cleanup_block(block) -> bool:
 
 
 def _group_and_cleanup(orig, new):
-    o_old = [i.offset for i in orig]
-    n_old = [i.offset for i in new]
     n1, n_origin = _group_rewrite(orig, new)
     sm = difflib.SequenceMatcher(None, [_key(i) for i in orig],
                                  [_key(i) for i in n1], autojunk=False)
@@ -155,7 +153,6 @@ def _group_and_cleanup(orig, new):
     for ins in final:
         final_off.append(off)
         off += ins.size
-    n1_to_final = {oi: k for k, (src, oi) in enumerate(origin) if src == "N"}
     n1_to_o = {j: oi for oi, j in o_to_n1.items()}
     for k, (ins, (src, oi)) in enumerate(zip(final, origin)):
         if ins.name not in JUMPS:

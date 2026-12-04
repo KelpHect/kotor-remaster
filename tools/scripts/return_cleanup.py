@@ -119,7 +119,6 @@ def main(argv=None) -> int:
     work = Path(args.work)
     work.mkdir(parents=True, exist_ok=True)
     compiler = str(Path(args.compiler).resolve())
-    header = Path(args.header).read_text(encoding="latin-1")
     taxonomy = json.loads(Path(args.taxonomy).read_text(encoding="utf-8"))
     names = []
     for cls in taxonomy["taxonomy"]["compiler_limited"]["classes"]:

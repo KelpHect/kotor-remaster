@@ -57,7 +57,6 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     corpus = Path(args.corpus)
-    nss_dir = Path(args.nss)
     out_dir = Path(args.out_nss)
     work = Path(args.work)
     out_dir.mkdir(parents=True, exist_ok=True)

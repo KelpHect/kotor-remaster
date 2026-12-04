@@ -966,7 +966,7 @@ def run(game_dir: str, out_path: str, log=print, verify_build: bool = True,
     resources: list[dict] = []
     containers: list[dict] = []
     try:
-        key_count = enumerate_key_bifs(game_dir, resources, containers, tmp, log)
+        enumerate_key_bifs(game_dir, resources, containers, tmp, log)
         enumerate_archives(game_dir, ["modules"], resources, containers, tmp, log,
                            lambda sub, fn: "module_rim", ".rim")
         enumerate_archives(game_dir, ["rims"], resources, containers, tmp, log,

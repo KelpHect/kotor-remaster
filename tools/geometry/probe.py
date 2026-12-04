@@ -400,7 +400,6 @@ def main():
             n, idx = pth.list_of(f)
             cons = [pth.as_dict(si)["Destination"] for si in idx]
     print("pth pts", len(pts), "cons", len(cons), "dest range", min(cons), max(cons), "bad", sum(1 for x in cons if x < 0 or x >= len(pts)))
-    root = pth.structs[0]
     # reconstruct edges from point connection ranges
     edges = []
     for si in [si for f in pth.fields_of(0) if f.label == "Path_Points" for si in pth.list_of(f)[1]]:

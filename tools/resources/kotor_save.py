@@ -867,7 +867,7 @@ class SaveFolder:
         copied byte-for-byte.  GFF payloads are decoded and re-encoded by the
         lane writer.  The result is parsed again and returned.
         """
-        model = self.parse()
+        self.parse()
         target = Path(dst)
         ensure_writable_target(target, source=self.path)
         if target.exists() and not overwrite:

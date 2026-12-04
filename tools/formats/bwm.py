@@ -108,7 +108,6 @@ def parse_bwm(data: bytes, name: str = "<memory>", expect_type: int | None = Non
     adjc, adjoff = fields["aabb_count"], fields["aabb_off"]
     ec, eo = fields["edge_count"], fields["edge_off"]
     pc, po = fields["peri_count"], fields["peri_off"]
-    unk2 = fields["unk2"]
 
     _section(data, vo, vc, 12, "vertex", name)
     _section(data, fo, fc, 12, "face", name)
