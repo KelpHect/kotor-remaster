@@ -18,8 +18,9 @@ layout(location = 7) in vec4 vPreviousClip;
 layout(location = 0) out vec4 fragColor;
 #ifdef REMASTER
 // Remaster frame targets (docs/remaster/frame.md): the motion to the last frame in UV units (previous - current),
-// and FSR's reactive value. Blended pipelines mask the motion target and take the reactive one with MAX.
-layout(location = 1) out vec2 fragMotion;
+// and FSR's reactive value. Blended pipelines blend the motion by its w (SRC_ALPHA, ONE_MINUS_SRC_ALPHA: 1 where
+// the texel is solid, 0 where the surface behind keeps its motion) and take the reactive one with MAX.
+layout(location = 1) out vec4 fragMotion;
 layout(location = 2) out float fragReactive;
 #endif
 
@@ -94,14 +95,20 @@ float ringSample(vec2 st, float phase)
 }
 
 #ifdef REMASTER
+// The output alpha from which a blended texel counts as solid (8-bit textures: 253/255 and up).
+const float kSolidAlpha = 0.99;
 void writeRemasterTargets(vec4 colour)
 {
     // Vulkan NDC and UV both run top-down here (the projection's Y is flipped), so UV = NDC / 2.
     vec2 current = vClip.xy / vClip.w;
     vec2 previous = vPreviousClip.xy / max(vPreviousClip.w, 1e-6);
-    fragMotion = vPreviousClip.w > 1e-6 ? (previous - current) * 0.5 : vec2(0.0);
+    // Retail blends most default-state surfaces (walls, characters) at alpha 1: a texel of a blended batch at
+    // full alpha hides what is behind it, so it is solid to the upscaler: its own motion, nothing reactive. Only
+    // the see-through texels (glass, smoke, leaf edges) keep the motion behind them and turn reactive.
+    bool solid = pc.motion.y < 0.5 || (pc.motion.y < 1.5 && colour.a >= kSolidAlpha);
+    fragMotion = vec4(vPreviousClip.w > 1e-6 ? (previous - current) * 0.5 : vec2(0.0), 0.0, solid ? 1.0 : 0.0);
     float strength = pc.motion.y > 1.5 ? max(colour.r, max(colour.g, colour.b)) * colour.a : colour.a;
-    fragReactive = pc.motion.y > 0.5 ? clamp(strength * 0.9, 0.0, 0.9) : 0.0;
+    fragReactive = solid ? 0.0 : clamp(strength * 0.9, 0.0, 0.9);
 }
 #endif
 

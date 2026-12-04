@@ -543,6 +543,18 @@ float batchAlphaRef(const TextureBatch& batch, Vec3 eye)
     return batch.alphaRef / fade;
 }
 
+float matterAlphaRef(const TextureBatch& batch)
+{
+    const bool blended = batch.blend == BlendMode::Alpha;
+    if (blended && !batch.envMask) {
+        return std::max(batch.alphaRef, 0.5f);
+    }
+    if (batch.alphaRef >= 0.0f) {
+        return batch.alphaRef;
+    }
+    return blended ? 0.5f : -1.0f;
+}
+
 Vec3 batchFogColour(const TextureBatch& batch, Vec3 sceneFog)
 {
     // Retail's blend state setter 0047af70 leaves fog alone, so an additive mesh fogs like the rest.
