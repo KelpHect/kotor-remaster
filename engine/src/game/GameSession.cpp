@@ -170,18 +170,6 @@ void tickEffects(std::vector<kotor::ActiveEffect>& effects, float dt)
     });
 }
 
-void addOrRefreshEffect(std::vector<kotor::ActiveEffect>& effects,
-                        kotor::ActiveEffect effect)
-{
-    for (kotor::ActiveEffect& existing : effects) {
-        if (existing.label == effect.label && existing.spellId == effect.spellId) {
-            existing = std::move(effect);
-            return;
-        }
-    }
-    effects.push_back(std::move(effect));
-}
-
 kotor::Vec3 rotateQuaternion(float w, float x, float y, float z, kotor::Vec3 value)
 {
     const float n = w * w + x * x + y * y + z * z;
@@ -242,36 +230,6 @@ bool floorHeight(const kotor::Scene& scene, float x, float y, float maxZ, float&
         out = best;
     }
     return found;
-}
-
-int floorSurface(const kotor::Scene& scene, float x, float y, float maxZ)
-{
-    int bestSurface = -1;
-    float best = -1.0e30f;
-    for (const kotor::CollisionFacet& facet : scene.collision) {
-        if (!facet.floor) {
-            continue;
-        }
-        const kotor::Vec3& a = scene.collisionVertices[facet.a];
-        const kotor::Vec3& b = scene.collisionVertices[facet.b];
-        const kotor::Vec3& c = scene.collisionVertices[facet.c];
-        const float den = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
-        if (std::fabs(den) < 1.0e-8f) {
-            continue;
-        }
-        const float u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / den;
-        const float v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / den;
-        const float w = 1.0f - u - v;
-        if (u < -0.001f || v < -0.001f || w < -0.001f) {
-            continue;
-        }
-        const float z = u * a.z + v * b.z + w * c.z;
-        if (z <= maxZ + kStepHeight && z > best) {
-            best = z;
-            bestSurface = static_cast<int>(facet.surface);
-        }
-    }
-    return bestSurface;
 }
 
 bool segmentIntersects(const kotor::Vec3& a, const kotor::Vec3& b,
@@ -363,11 +321,6 @@ std::vector<script::Value> intCells(std::int64_t value)
 std::vector<script::Value> objectCells(std::uint32_t value)
 {
     return {script::Value::makeObject(value)};
-}
-
-std::vector<script::Value> floatCells(double value)
-{
-    return {script::Value::makeFloat(value)};
 }
 
 } // namespace
