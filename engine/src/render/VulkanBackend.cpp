@@ -12,6 +12,7 @@
 #include "render/DisplayHdr.h"
 #include "render/VulkanMemoryBudget.h"
 #include "render/VulkanPost.h"
+#include "render/VulkanDof.h"
 #include "render/VulkanPostFx.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
@@ -27,6 +28,8 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
+#include <functional>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -1006,6 +1009,83 @@ public:
 
     FrameStatus renderFrame(std::string& error) override
     {
+        const std::uint64_t submittedBefore = submitCount_;
+        const FrameStatus status = renderFrameBody(error);
+        if (recording_ && submitCount_ == submittedBefore) {
+            // Capture tooling: a skipped frame keeps its place in the recording (the recorder repeats the last).
+            RecordEntry skipped;
+            skipped.ready = true;
+            recordQueue_.push_back(std::move(skipped));
+        }
+        return status;
+    }
+
+    // --record: copies the frame slot's readback (made before its present, recordPresentTransition) into the
+    // recording queue. The slot's fence has signalled; the copy is not touched again until the slot records.
+    void harvestRecorded(std::uint32_t slot)
+    {
+        for (RecordEntry& entry : recordQueue_) {
+            if (entry.ready || entry.slot != static_cast<int>(slot)) {
+                continue;
+            }
+            entry.ready = true;
+            const CaptureCopy& copy = captureCopies_[slot];
+            const VkDeviceSize bytes = static_cast<VkDeviceSize>(entry.frame.width) * entry.frame.height * 4u;
+            void* mapped = nullptr;
+            if (copy.buffer == VK_NULL_HANDLE || copy.size != bytes
+                || vkMapMemory(device_, copy.memory, 0, bytes, 0, &mapped) != VK_SUCCESS) {
+                entry.frame.rgba.clear(); // lost (the swapchain was rebuilt): repeated by the recorder
+                continue;
+            }
+            entry.frame.rgba.resize(static_cast<std::size_t>(bytes));
+            std::memcpy(entry.frame.rgba.data(), mapped, static_cast<std::size_t>(bytes));
+            vkUnmapMemory(device_, copy.memory);
+        }
+    }
+
+    void setDepthOfField(const DepthOfField& dof) override
+    {
+        if (dof.on && !dofSettings_.on && !remasterActive_) {
+            logWarn("Capture depth of field needs the remaster frame (--remaster); the Classic frame ignores it");
+        }
+        dofSettings_ = dof;
+    }
+
+    bool setFrameRecording(bool on) override
+    {
+        if (on && (hdrMode_ != 0 || !initialized_)) {
+            return false; // HDR10 recording is not done yet (app/Recorder.h)
+        }
+        recording_ = on;
+        if (on) {
+            captureArmed_ = true;
+        }
+        return true;
+    }
+
+    void takeRecordedFrames(std::vector<CapturedFrame>& out, bool flush) override
+    {
+        if (flush) {
+            for (std::uint32_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
+                bool pending = false;
+                for (const RecordEntry& entry : recordQueue_) {
+                    pending = pending || (!entry.ready && entry.slot == static_cast<int>(slot));
+                }
+                if (pending) {
+                    const VkResult waited = vkWaitForFences(device_, 1, &inFlightFences_[slot], VK_TRUE, gpuWaitTimeoutNs());
+                    checkGpu(waited, "vkWaitForFences (record flush)");
+                    harvestRecorded(slot);
+                }
+            }
+        }
+        while (!recordQueue_.empty() && recordQueue_.front().ready) {
+            out.push_back(std::move(recordQueue_.front().frame));
+            recordQueue_.pop_front();
+        }
+    }
+
+    FrameStatus renderFrameBody(std::string& error)
+    {
         if (!initialized_ || device_ == VK_NULL_HANDLE || swapchain_ == VK_NULL_HANDLE) {
             error = "Vulkan backend is not initialized";
             return FrameStatus::Fatal;
@@ -1059,6 +1139,9 @@ public:
             return FrameStatus::Fatal;
         }
         readGpuTime(currentFrame_);
+        if (recording_) {
+            harvestRecorded(currentFrame_);
+        }
         // This slot's frame completed: its vertex ring slots may be written again (VulkanScene.h).
         sceneRenderer_.releaseFrameSlot(currentFrame_);
         // GPU safety: this slot's frame completed (the crash marker goes after enough of them), its pass times are
@@ -1154,6 +1237,16 @@ public:
             return FrameStatus::Fatal;
         }
         lastSubmittedSlot_ = currentFrame_;
+        ++submitCount_;
+        if (recording_) {
+            RecordEntry entry;
+            entry.slot = captureCopies_[currentFrame_].valid ? static_cast<int>(currentFrame_) : -1;
+            entry.ready = entry.slot < 0;
+            entry.frame.width = static_cast<int>(extent_.width);
+            entry.frame.height = static_cast<int>(extent_.height);
+            entry.frame.bgra = format_ == VK_FORMAT_B8G8R8A8_UNORM || format_ == VK_FORMAT_B8G8R8A8_SRGB;
+            recordQueue_.push_back(std::move(entry));
+        }
         if (shadowProbeInFlight_) {
             // Test path only (--shadow-probe): wait for this frame, then count its stencil.
             shadowProbeInFlight_ = false;
@@ -1245,6 +1338,7 @@ public:
             rayTracingOn_ = false;
         }
         remasterPost_.shutdown();
+        dof_.shutdown();
         postFx_.shutdown();
         frame_.setUpscaler(nullptr);
         fsr_.destroy();
@@ -2337,6 +2431,9 @@ private:
     {
         quiesceFrameGen();
         gpuIdle(device_, "vkDeviceWaitIdle (swapchain recreation)");
+        for (std::uint32_t slot = 0; slot < kMaxFramesInFlight; ++slot) {
+            harvestRecorded(slot); // the device is idle: every recorded frame is complete
+        }
         destroySwapchain();
         if (!createSwapchain(error)) {
             return false;
@@ -2620,6 +2717,12 @@ private:
         upscalerLabel_ = upscaler;
         configureFrameGeneration();
         std::string postError;
+        if (dof_.ready() && !dof_.resize(frame_.renderExtent(), postError)) {
+            logWarn(concat("Capture depth of field targets failed: ", postError));
+            dof_.shutdown();
+            dofFailed_ = true;
+            postError.clear();
+        }
         if (!postFx_.resize(frame_.renderExtent(), postError)) {
             logWarn(concat("Remaster post targets failed, frame kept without them: ", postError));
             postFx_.shutdown();
@@ -2908,7 +3011,19 @@ private:
         if (rayTracing) {
             rayTracing_.endFrame(commandBuffer);
         }
-        if (drawScene && postFx_.active() && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE) {
+        // Capture depth of field (app/Cinema.h `dof`): built the first time a script asks for it.
+        const bool dofWanted = drawScene && dofSettings_.on && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE;
+        if (dofWanted && !dof_.ready() && !dofFailed_) {
+            std::string dofError;
+            if (!dof_.initialize(device_, physicalDevice_, VulkanFrame::kColourFormat, kMaxFramesInFlight, dofError)
+                || !dof_.resize(frame_.renderExtent(), dofError)) {
+                logWarn(concat("Capture depth of field unavailable: ", dofError));
+                dof_.shutdown();
+                dofFailed_ = true;
+            }
+        }
+        const bool dofRun = dofWanted && dof_.ready();
+        if (drawScene && (postFx_.active() || dofRun) && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE) {
             // rm-post: AO, bloom, tone map on the HDR target, reading the scene depth read-only.
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
@@ -2918,8 +3033,22 @@ private:
             camera.nearClip = camera_.nearClip;
             camera.farClip = camera_.farClip;
             watchdog_.begin(commandBuffer, GpuWatchdog::kPost, true);
-            postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
-                           sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera);
+            VulkanDof::Camera dofCamera;
+            dofCamera.fovYDegrees = camera_.fovYDegrees;
+            dofCamera.nearClip = camera_.nearClip;
+            dofCamera.farClip = camera_.farClip;
+            const std::function<void()> dofPass = [&]() {
+                dof_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(), sceneRenderer_.depthSampleView(),
+                            VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, dofCamera, dofSettings_);
+            };
+            if (postFx_.active()) {
+                // The depth of field runs between AO and bloom (render/VulkanDof.h).
+                postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
+                               sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera,
+                               dofRun ? dofPass : std::function<void()>{});
+            } else {
+                dofPass();
+            }
             watchdog_.end(commandBuffer, GpuWatchdog::kPost);
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -3477,6 +3606,18 @@ private:
     std::array<VkSemaphore, kMaxFramesInFlight> imageAvailable_{};
     std::array<VkFence, kMaxFramesInFlight> inFlightFences_{};
     std::array<CaptureCopy, kMaxFramesInFlight> captureCopies_{};
+    // --record (setFrameRecording): present-ordered frames waiting for their slot's fence.
+    struct RecordEntry {
+        int slot = -1;      // the frame slot whose readback holds it; -1 skipped
+        bool ready = false;
+        CapturedFrame frame;
+    };
+    bool recording_ = false;
+    VulkanDof dof_;             // capture depth of field (app/Cinema.h), built on first use
+    DepthOfField dofSettings_;
+    bool dofFailed_ = false;
+    std::deque<RecordEntry> recordQueue_;
+    std::uint64_t submitCount_ = 0;
     bool captureArmed_ = false;                     // --hidden / --screenshot, or after the first read
     std::uint32_t lastSubmittedSlot_ = UINT32_MAX; // the frame slot of the last submitted frame
 

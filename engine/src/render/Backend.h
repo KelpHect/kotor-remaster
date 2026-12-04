@@ -60,6 +60,17 @@ struct CapturedFrame {
     int width = 0;
     int height = 0;
     std::vector<std::uint8_t> rgba;
+    bool bgra = false; // takeRecordedFrames only: the swapchain's byte order, left as it is (no swizzle)
+};
+
+// Capture tooling (app/Cinema.h `dof`): depth of field on the remaster frame's scene target. Thin-lens
+// circle of confusion from the scene depth; the focal length follows the camera's vertical field of view on
+// a sensor of `sensorHeight` metres (full frame by default).
+struct DepthOfField {
+    bool on = false;
+    float focusDistance = 5.0f; // metres
+    float fNumber = 2.8f;
+    float sensorHeight = 0.024f;
 };
 
 constexpr int kMaxPreviewViews = 8;
@@ -163,6 +174,14 @@ public:
     // The frame on screen right now, never a cached one (a save's Screen.tga is taken as the pause
     // menu opens, long after any capture armed earlier).
     virtual bool captureLatest(CapturedFrame& frame) { return captureFrame(frame); }
+    // Capture tooling (--record): while on, every presented frame is copied to a ring of host-visible buffers
+    // before its present and handed back by takeRecordedFrames once its fence has signalled, in present order,
+    // without waiting on the GPU. A frame the backend skipped comes back empty (repeat the previous one). flush
+    // waits for the frames still in flight. False when the backend cannot record (or the output is HDR).
+    virtual bool setFrameRecording(bool on) { (void)on; return false; }
+    virtual void takeRecordedFrames(std::vector<CapturedFrame>& out, bool flush) { (void)out; (void)flush; }
+    // Depth of field for the next frames (the remaster frame only; Classic ignores it).
+    virtual void setDepthOfField(const DepthOfField& dof) { (void)dof; }
     // Stencil shadow check (--shadow-probe): the next rendered frame counts its pixels whose
     // stencil reached 2^(bits-1) after the volumes, where 00450730's fan darkens. shadowProbe
     // gives the count once that frame is done; false while pending or when unsupported.

@@ -28,6 +28,9 @@
 //                       grammar is in engine/tests/walk/STEPS.md.
 //   if <condition> <step>   the step (click, key, shot, ...) runs only if the condition holds when it comes due;
 //                       the conditions are the waitfor ones plus `paused`
+//   campath|key|track|orbit|dolly|dof|record|camera here ...
+//                       cinema lines (app/Cinema.h, app/Recorder.h): passed through whole, in order, to the
+//                       application; `key` inside campath begin/end is a camera key, not a key tap
 //   end                 quit after this point
 
 #include <SDL3/SDL.h>
@@ -44,7 +47,7 @@ class InputScript {
 public:
     struct Step {
         std::uint64_t atMs = 0;
-        enum class Kind { Move, Down, Up, KeyDown, KeyUp, Shot, Script, Camera, WaitFor, Walk, End } kind = Kind::Move;
+        enum class Kind { Move, Down, Up, KeyDown, KeyUp, Shot, Script, Camera, WaitFor, Walk, Cinema, End } kind = Kind::Move;
         float x = 0.0f;
         float y = 0.0f;
         int button = SDL_BUTTON_LEFT;
@@ -102,6 +105,8 @@ public:
     // Scripts (file paths) due since the last call, to run before the frame; and the camera override.
     std::vector<std::string> takeScripts() { std::vector<std::string> out; out.swap(scripts_); return out; }
     const Camera& camera() const { return camera_; }
+    // Cinema lines due since the last call (whole lines, comment removed), in script order.
+    std::vector<std::string> takeCinema() { std::vector<std::string> out; out.swap(cinema_); return out; }
 
 private:
     std::vector<Step> steps_;
@@ -114,6 +119,7 @@ private:
     float pointerX_ = 0.0f;
     float pointerY_ = 0.0f;
     std::vector<std::string> scripts_;
+    std::vector<std::string> cinema_;
     Camera camera_;
     std::uint64_t offsetMs_ = 0;   // added to every step's time: the time spent in WaitFor steps
     bool waiting_ = false;
