@@ -186,6 +186,45 @@ bool VulkanFrameGen::wrapSwapchain(VkPhysicalDevice physicalDevice, VkDevice dev
     version.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_VK;
     version.version = FFX_FRAMEGENERATION_SWAPCHAIN_VK_VERSION;
     desc.header.pNext = &version.header;
+
+    // Which swapchain providers the runtime offers (FSR 3.1's, FSR 4's ML one): logged, and with
+    // KOTOR_FSR_FORCE_FALLBACK the 3.x one is asked for by id (the generation context falls back the same way).
+    VkDeviceContext deviceContext{device, physicalDevice, vkGetDeviceProcAddr};
+    std::uint64_t count = 0;
+    ffxQueryDescGetVersions versionQuery{};
+    versionQuery.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+    versionQuery.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK;
+    versionQuery.device = &deviceContext;
+    versionQuery.outputCount = &count;
+    functions_->query(nullptr, &versionQuery.header);
+    std::vector<std::uint64_t> ids(static_cast<std::size_t>(count));
+    std::vector<const char*> names(static_cast<std::size_t>(count));
+    if (count > 0) {
+        versionQuery.versionIds = ids.data();
+        versionQuery.versionNames = names.data();
+        functions_->query(nullptr, &versionQuery.header);
+    }
+    std::string offered;
+    std::size_t three = names.size();
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const std::string name = names[i] != nullptr ? names[i] : "?";
+        offered += concat(offered.empty() ? "" : ", ", name);
+        if (three == names.size() && name.rfind("3.", 0) == 0) {
+            three = i;
+        }
+    }
+    const char* forced = SDL_getenv("KOTOR_FSR_FORCE_FALLBACK");
+    const bool forceFallback = forced != nullptr && *forced != 0 && *forced != '0';
+    ffxOverrideVersion overrideVersion{};
+    overrideVersion.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+    if (forceFallback && three < ids.size()) {
+        overrideVersion.versionId = ids[three];
+        version.header.pNext = &overrideVersion.header;
+    }
+    logInfo(concat("Frame generation swapchain: providers [", offered, "], using ",
+                   forceFallback && three < ids.size() ? concat(names[three], " (KOTOR_FSR_FORCE_FALLBACK)")
+                                                       : std::string("the runtime's default")));
+
     ffxContext context = nullptr;
     logInfo(concat("Frame generation swapchain: creating (", createInfo.imageExtent.width, "x",
                    createInfo.imageExtent.height, ", ", createInfo.minImageCount, " images)"));
@@ -195,6 +234,11 @@ bool VulkanFrameGen::wrapSwapchain(VkPhysicalDevice physicalDevice, VkDevice dev
         if (context != nullptr) {
             functions_->destroyContext(&context, nullptr);
         }
+        // The SDK retires the swapchain it was given whether or not its own creation worked
+        // (ffxReplaceSwapchainForFrameinterpolationVK destroys it after a failed init too) and only writes the
+        // new handle on success: the handle here is stale. The caller makes a plain swapchain again (and keeps
+        // the old one only if the surface says it is still in use, i.e. the runtime failed before replacing).
+        swapchain = VK_NULL_HANDLE;
         error = concat("frame generation swapchain failed (code ", created, ")");
         return false;
     }
