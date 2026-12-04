@@ -377,6 +377,8 @@ void VulkanFrame::destroyTargets()
     destroyImage(reactive_);
     destroyImage(outputDepth_);
     destroyImage(upscaled_);
+    destroyImage(exposure_);
+    exposureFilled_ = false;
     destroyImage(uiLayer_);
     destroyImage(hudless_);
     composeDepth_ = VK_NULL_HANDLE;
@@ -409,6 +411,8 @@ bool VulkanFrame::configure(const RemasterSettings& settings, VkExtent2D output,
                         VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, error)
         || !createImage(upscaled_, output_, kColourFormat, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                         VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(exposure_, VkExtent2D{1, 1}, VK_FORMAT_R32_SFLOAT,
+                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, error)
         || (hdrMode_ != 0
             && !createImage(uiLayer_, output_, uiFormat_, sampled, VK_IMAGE_ASPECT_COLOR_BIT, error))) {
         destroyTargets();
@@ -531,6 +535,32 @@ void VulkanFrame::prepareTargets(VkCommandBuffer commandBuffer)
     }
     vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                          VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 3, barriers);
+    if (exposure_.image != VK_NULL_HANDLE && !exposureFilled_) {
+        // Once per image: 1.0, then read-only for good (FSR reads it in SHADER_READ_ONLY_OPTIMAL, as its inputs).
+        VkImageMemoryBarrier toFill{};
+        toFill.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        toFill.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        toFill.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        toFill.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toFill.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toFill.image = exposure_.image;
+        toFill.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        toFill.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &toFill);
+        VkClearColorValue one{};
+        one.float32[0] = 1.0f;
+        vkCmdClearColorImage(commandBuffer, exposure_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &one, 1,
+                             &toFill.subresourceRange);
+        VkImageMemoryBarrier toRead = toFill;
+        toRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &toRead);
+        exposureFilled_ = true;
+    }
 }
 
 void VulkanFrame::prepareOutputDepth(VkCommandBuffer commandBuffer)
@@ -610,6 +640,8 @@ void VulkanFrame::resolve(VkCommandBuffer commandBuffer, VulkanScene& scene, VkI
         in.motionInfo = motion_.info;
         in.reactive = reactive_.image;
         in.reactiveInfo = reactive_.info;
+        in.exposure = exposureFilled_ ? exposure_.image : VK_NULL_HANDLE;
+        in.exposureInfo = exposure_.info;
         in.output = upscaled_.image;
         in.outputInfo = upscaled_.info;
         in.render = render_;

@@ -1,6 +1,7 @@
 #include "render/VulkanFrameGen.h"
 
 #include "core/Log.h"
+#include "render/VulkanGuards.h"
 #include "render/Bmp.h"
 #include "render/GpuFatal.h"
 
@@ -276,6 +277,11 @@ bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDev
     destroyContext();
     fallbackReason_.clear();
     versionName_.clear();
+    if (!refusedAll_.empty()) {
+        error = concat("FSR frame generation refused: ", refusedAll_);
+        fallbackReason_ = refusedAll_;
+        return false;
+    }
     if (functions_ == nullptr && !load(error)) {
         fallbackReason_ = error;
         return false;
@@ -283,7 +289,9 @@ bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDev
     device_ = device;
     physicalDevice_ = physicalDevice;
     output_ = output;
-    VkDeviceContext deviceContext{device, physicalDevice, vkGetDeviceProcAddr};
+    // The gated entry points (render/VulkanGuards.h): a runtime shader declaring a capability or extension the
+    // device did not enable is refused before the driver sees it.
+    VkDeviceContext deviceContext{device, physicalDevice, fsrDeviceProcAddr()};
 
     std::uint64_t count = 0;
     ffxQueryDescGetVersions versionQuery{};
@@ -348,10 +356,17 @@ bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDev
     const char* forced = SDL_getenv("KOTOR_FSR_FORCE_FALLBACK");
     const bool forceFallback = forced != nullptr && *forced != 0 && *forced != '0';
     ffxContext context = nullptr;
+    // A shader the capability gate refuses while the context is made (render/VulkanGuards.h) fails it too.
+    std::string refusal;
     auto createWith = [&](std::size_t pick) {
         overrideVersion.versionId = ids[pick];
         context = nullptr;
-        const ffxReturnCode_t code = functions_->createContext(&context, &createDesc.header, nullptr);
+        (void)takeFsrShaderRefusal();
+        ffxReturnCode_t code = functions_->createContext(&context, &createDesc.header, nullptr);
+        refusal = takeFsrShaderRefusal();
+        if (code == FFX_API_RETURN_OK && !refusal.empty()) {
+            code = FFX_API_RETURN_ERROR_RUNTIME_ERROR;
+        }
         if (code != FFX_API_RETURN_OK && context != nullptr) {
             // A context the runtime half made before failing still holds its device objects.
             functions_->destroyContext(&context, nullptr);
@@ -368,10 +383,15 @@ bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDev
         vkGetPhysicalDeviceProperties(physicalDevice, &properties);
         fallbackReason_ = properties.vendorID == 0x1002u ? "driver or GPU without FSR 4 frame generation"
                                                          : "GPU doesn't support FSR 4 frame generation";
+    } else if (!refusedMl_.empty()) {
+        fallbackReason_ = refusedMl_;
     } else {
         const ffxReturnCode_t code = createWith(four);
         if (code == FFX_API_RETURN_OK && context != nullptr) {
             pick = four;
+        } else if (!refusal.empty()) {
+            refusedMl_ = concat("FSR 4 frame generation shaders need what this device does not enable: ", fsrRefusalReason(refusal));
+            fallbackReason_ = refusedMl_;
         } else {
             fallbackReason_ = concat("FSR 4 frame generation failed to start (code ", code, ")");
         }
@@ -384,8 +404,12 @@ bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDev
             return false;
         }
         const ffxReturnCode_t code = createWith(fallback);
+        if (!refusal.empty()) {
+            refusedAll_ = concat("FSR 3 frame generation shaders need what this device does not enable: ", fsrRefusalReason(refusal));
+        }
         if (code != FFX_API_RETURN_OK || context == nullptr) {
-            error = concat("FSR frame generation context failed (code ", code, ")");
+            error = concat("FSR frame generation context failed (code ", code, ")",
+                           refusedAll_.empty() ? std::string() : concat("; ", refusedAll_));
             fallbackReason_ = error;
             return false;
         }
