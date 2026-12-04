@@ -155,11 +155,11 @@ struct RemasterSettings {
     bool ao = false;                      // remaster.ao: ground-truth ambient occlusion from the scene depth
     float aoRadius = 1.0f;                // remaster.ao_radius: world units (metres)
     float aoStrength = 1.0f;              // remaster.ao_strength: 0..2, exponent on the visibility
-    // remaster.bloom: energy-conserving bloom. The result is a lerp between the scene and its blurred mip
-    // chain (no light added), threshold-free unless a soft knee is set.
+    // remaster.bloom: energy-conserving bloom (no light added). The light above the threshold is spread by the
+    // blurred mip chain; with the threshold at 0 the whole scene is (a lerp with its blur, a veil over the blacks).
     bool bloom = false;
-    float bloomIntensity = 0.04f;         // remaster.bloom_intensity: lerp weight (0..1)
-    float bloomKnee = 0.0f;               // remaster.bloom_knee: optional soft knee (0 = threshold-free)
+    float bloomIntensity = 0.2f;          // remaster.bloom_intensity: share spread (0..1)
+    float bloomKnee = 0.8f;               // remaster.bloom_knee: the threshold, linear luma (0 = threshold-free)
     // remaster.tonemap: Khronos PBR Neutral into 0..1 for an SDR output (identity below ~0.76). An HDR
     // output stage maps the linear values to the display itself and leaves this off.
     bool tonemap = false;

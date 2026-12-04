@@ -173,6 +173,11 @@ void main()
         float packed = -pc.motion.w - 1.0;
         float roughness = clamp(mod(packed, 256.0) / 255.0, 0.02, 1.0);
         float metalness = clamp(floor(packed / 256.0) / 255.0, 0.0, 1.0);
+        if (pc.params.z > 0.5 && pc.params.z < 1.5) {
+            // Retail's env mask (0046ff70: the env map at 1 - texel alpha) says which texels are the bare metal; the
+            // rest of the texture (paint, decals, grime) is not.
+            metalness *= 1.0 - texel.a;
+        }
         vec3 albedo = pow(texel.rgb, vec3(2.2));
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {

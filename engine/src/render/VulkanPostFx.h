@@ -29,8 +29,8 @@ public:
         float aoFadeStart = 40.0f; // metres
         float aoFadeEnd = 80.0f;
         bool bloom = false;
-        float bloomIntensity = 0.04f;
-        float bloomKnee = 0.0f;
+        float bloomIntensity = 0.2f;
+        float bloomKnee = 0.8f;
         float bloomScatter = 0.7f;
         bool tonemap = false;
         // How the scene target stores light: 0 = linear, g = linear^(1/g). The remaster frame's target is
