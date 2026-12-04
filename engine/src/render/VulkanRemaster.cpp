@@ -1821,6 +1821,22 @@ void VulkanRemaster::retire(Blas& blas)
     blas = Blas{};
 }
 
+void VulkanRemaster::retireEntry(BlasEntry& entry)
+{
+    for (Blas& copy : entry.copies) {
+        retire(copy);
+    }
+    retire(entry.rtIndices);
+}
+
+void VulkanRemaster::destroyEntry(BlasEntry& entry)
+{
+    for (Blas& copy : entry.copies) {
+        destroyBlas(copy);
+    }
+    destroyBlas(entry.rtIndices);
+}
+
 void VulkanRemaster::collectGarbage(bool all)
 {
     std::size_t kept = 0;
@@ -1841,9 +1857,7 @@ void VulkanRemaster::sceneChanged()
         return;
     }
     for (auto& [key, entry] : blas_) {
-        for (Blas& copy : entry.copies) {
-            destroyBlas(copy);
-        }
+        destroyEntry(entry);
     }
     blas_.clear();
     collectGarbage(true);
@@ -2024,6 +2038,116 @@ bool VulkanRemaster::ensureBuffer(VkDeviceSize needed, VkBufferUsageFlags usage,
     return true;
 }
 
+// An instance transform whose 3x3 part scales any axis outside [1e-4, 1e4] (or collapses it) is not KotOR
+// placement: refused like a non-finite one (the TLAS bounds and the BVH's precision depend on it).
+bool VulkanRemaster::saneInstanceScale(const float* m)
+{
+    for (int column = 0; column < 3; ++column) {
+        const double x = m[column * 4];
+        const double y = m[column * 4 + 1];
+        const double z = m[column * 4 + 2];
+        const double length2 = x * x + y * y + z * z;
+        if (!(length2 >= 1e-8 && length2 <= 1e8)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Builds entry.rtIndices from entry.parts (ranges in the mesh's index list, sourceFirst/sourceCount): every
+// triangle except those with a repeated index or (near-)zero area, and re-bases each part's range into it.
+// A triangle is dropped when twice its area is at most kSliver x its longest edge squared (its height below
+// a millionth of that edge: collinear within float precision) or at most kDegenerateRelative x the squared
+// diagonal of the mesh's bounds (vanishing next to the mesh). Parts left with no triangle are dropped.
+// Positions are the CPU copy's at the time the entry is described (an animated mesh: its pose then; a refit
+// must keep the triangle count, so later poses are not re-filtered).
+bool VulkanRemaster::filterRtTriangles(const RemasterInstance& instance, BlasEntry& entry)
+{
+    constexpr double kSliver = 1e-6;
+    constexpr double kDegenerateRelative = 1e-12;
+    const std::vector<std::uint32_t>& indices = *instance.indices;
+    const std::vector<kotor::SceneVertex>& vertices = *instance.vertices;
+    double lo[3] = {1e300, 1e300, 1e300};
+    double hi[3] = {-1e300, -1e300, -1e300};
+    for (const Part& part : entry.parts) {
+        for (std::uint32_t i = 0; i < part.sourceCount; ++i) {
+            const kotor::Vec3& p = vertices[indices[part.sourceFirst + i]].position;
+            const double c[3] = {p.x, p.y, p.z};
+            for (int a = 0; a < 3; ++a) {
+                lo[a] = std::min(lo[a], c[a]);
+                hi[a] = std::max(hi[a], c[a]);
+            }
+        }
+    }
+    const double diagonal2 = (hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1])
+        + (hi[2] - lo[2]) * (hi[2] - lo[2]);
+    static thread_local std::vector<std::uint32_t> kept;
+    kept.clear();
+    std::size_t out = 0;
+    for (Part part : entry.parts) {
+        const std::size_t first = kept.size();
+        for (std::uint32_t i = 0; i + 2u < part.sourceCount; i += 3u) {
+            const std::uint32_t a = indices[part.sourceFirst + i];
+            const std::uint32_t b = indices[part.sourceFirst + i + 1u];
+            const std::uint32_t c = indices[part.sourceFirst + i + 2u];
+            ++sanitize_.rtTriangles;
+            if (a == b || b == c || a == c) {
+                ++sanitize_.rtDroppedDuplicate;
+                continue;
+            }
+            const kotor::Vec3& pa = vertices[a].position;
+            const kotor::Vec3& pb = vertices[b].position;
+            const kotor::Vec3& pc = vertices[c].position;
+            const double e1[3] = {double(pb.x) - pa.x, double(pb.y) - pa.y, double(pb.z) - pa.z};
+            const double e2[3] = {double(pc.x) - pa.x, double(pc.y) - pa.y, double(pc.z) - pa.z};
+            const double e3[3] = {double(pc.x) - pb.x, double(pc.y) - pb.y, double(pc.z) - pb.z};
+            const double cx = e1[1] * e2[2] - e1[2] * e2[1];
+            const double cy = e1[2] * e2[0] - e1[0] * e2[2];
+            const double cz = e1[0] * e2[1] - e1[1] * e2[0];
+            const double area2 = std::sqrt(cx * cx + cy * cy + cz * cz); // twice the area
+            const double edge2 = std::max({e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2],
+                                           e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2],
+                                           e3[0] * e3[0] + e3[1] * e3[1] + e3[2] * e3[2]});
+            if (!(area2 > kSliver * edge2) || !(area2 > kDegenerateRelative * diagonal2)) {
+                ++sanitize_.rtDroppedArea;
+                continue;
+            }
+            kept.push_back(a);
+            kept.push_back(b);
+            kept.push_back(c);
+        }
+        part.firstIndex = static_cast<std::uint32_t>(first);
+        part.indexCount = static_cast<std::uint32_t>(kept.size() - first);
+        if (part.indexCount > 0) {
+            entry.parts[out++] = part;
+        }
+    }
+    entry.parts.resize(out);
+    retire(entry.rtIndices);
+    if (kept.empty()) {
+        return true;
+    }
+    const VkDeviceSize bytes = kept.size() * sizeof(std::uint32_t);
+    std::string error;
+    if (!createBuffer(bytes,
+                      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                          | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                      entry.rtIndices.buffer, entry.rtIndices.memory, error)) {
+        logError(concat("remaster RT index list: ", error));
+        return false;
+    }
+    // Written once, before any command that reads it is recorded (a new buffer: nothing in flight reads it).
+    void* mapped = nullptr;
+    if (vkMapMemory(device_, entry.rtIndices.memory, 0, bytes, 0, &mapped) != VK_SUCCESS) {
+        destroyBlas(entry.rtIndices);
+        return false;
+    }
+    std::memcpy(mapped, kept.data(), static_cast<std::size_t>(bytes));
+    vkUnmapMemory(device_, entry.rtIndices.memory);
+    return true;
+}
+
 void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                                                  const std::vector<RemasterInstance>& instances)
 {
@@ -2062,10 +2186,13 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     VkDeviceSize scratchTotal = 0;
     blasBytes_ = 0;
 
-    const auto describeGeometry = [&](const BlasEntry& entry, std::vector<VkAccelerationStructureGeometryKHR>& out,
+    // `vertexBuffer`: this frame's vertices (an animated mesh's ring slot); the indices are the entry's
+    // filtered list (no zero-area triangles), not the mesh's raster index buffer.
+    const auto describeGeometry = [&](const BlasEntry& entry, VkBuffer vertexBuffer,
+                                      std::vector<VkAccelerationStructureGeometryKHR>& out,
                                       std::vector<std::uint32_t>& counts) {
-        const VkDeviceAddress vertices = bufferAddress(entry.vertexBuffer);
-        const VkDeviceAddress indices = bufferAddress(entry.indexBuffer);
+        const VkDeviceAddress vertices = bufferAddress(vertexBuffer);
+        const VkDeviceAddress indices = bufferAddress(entry.rtIndices.buffer);
         for (const Part& part : entry.parts) {
             VkAccelerationStructureGeometryKHR geometry{};
             geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
@@ -2133,6 +2260,8 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             Part part;
             part.firstIndex = batch.firstIndex;
             part.indexCount = batch.indexCount - batch.indexCount % 3u;
+            part.sourceFirst = part.firstIndex;
+            part.sourceCount = part.indexCount;
             part.texture = batch.texture;
             part.lightmap = batch.lightmap < white ? batch.lightmap : UINT32_MAX; // the last texture is white
             part.batch = static_cast<std::uint32_t>(&batch - instance.batches->data());
@@ -2166,16 +2295,19 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             continue;
         }
         // A NaN/Inf, absurd or projective transform never reaches the TLAS (render/GpuSafety.h).
-        if (!finiteTransform(instance.model.data())) {
+        if (!finiteTransform(instance.model.data()) || !saneInstanceScale(instance.model.data())) {
             ++sanitize_.instancesRejected;
             continue;
         }
+        // The BLAS cache identity: an animated mesh's vertex buffer changes every frame (its ring slot).
+        const VkBuffer identity = instance.vertexIdentity != VK_NULL_HANDLE ? instance.vertexIdentity
+                                                                            : instance.vertexBuffer;
         // Entity meshes copied from one another keep their uid (EntityMesh copies): the vertex buffer
         // tells them apart, so two meshes never share one entry (lane rm-pt fix: shared entries queued
         // several builds into one acceleration structure, a device loss).
         std::uint64_t key = instance.key == kStaticKey
             ? kStaticKey
-            : mixHash(instance.key, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(instance.vertexBuffer)));
+            : mixHash(instance.key, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(identity)));
         // An entry another instance already described differently this frame keeps that description: this
         // one takes another key (otherwise the entry changes under a queued build, whose geometry then
         // no longer matches the size it was created with: a device loss on lev_m40aa).
@@ -2183,7 +2315,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         for (std::uint64_t salt = 1; salt <= 64u; ++salt) {
             const auto found = blas_.find(key);
             if (found == blas_.end() || found->second.lastUsed != frameNumber_
-                || (found->second.vertexBuffer == instance.vertexBuffer && found->second.indexBuffer == instance.indexBuffer
+                || (found->second.vertexBuffer == identity && found->second.indexBuffer == instance.indexBuffer
                     && found->second.vertexCount == instance.vertexCount && found->second.signature == signature
                     && found->second.dynamic == instance.dynamic)) {
                 keyFree = true;
@@ -2195,13 +2327,11 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             continue; // no entry left that this frame has not described differently: the rays skip this mesh
         }
         BlasEntry& entry = blas_[key];
-        if (entry.vertexBuffer != instance.vertexBuffer || entry.indexBuffer != instance.indexBuffer
+        if (entry.vertexBuffer != identity || entry.indexBuffer != instance.indexBuffer
             || entry.vertexCount != instance.vertexCount || entry.signature != signature
             || entry.dynamic != instance.dynamic) {
-            for (Blas& copy : entry.copies) {
-                retire(copy);
-            }
-            entry.vertexBuffer = instance.vertexBuffer;
+            retireEntry(entry);
+            entry.vertexBuffer = identity;
             entry.indexBuffer = instance.indexBuffer;
             entry.vertexCount = instance.vertexCount;
             entry.signature = signature;
@@ -2251,13 +2381,17 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                                " batches of a mesh left out of ray tracing: ",
                                cpuCopy ? meshCheck.describe() : std::string("no CPU copy to check its indices")));
             }
+            // The BLAS inputs leave out triangles with a repeated index or (near-)zero area: they can never be
+            // hit, and a degenerate or sliver triangle is what a hardware BVH builder handles worst. Raster
+            // drawing keeps the mesh's own index buffer; the BLAS and the hit shading read the filtered list.
+            if (!entry.parts.empty() && !filterRtTriangles(instance, entry)) {
+                entry.parts.clear(); // no memory for the list: the mesh stays out of the rays
+            }
             if (entry.parts.empty()) {
                 // The entry under its own key (instance.key is only the seed of `key`): left in place, the next
                 // frame would find it matching and build a BLAS with no geometry.
                 ++sanitize_.meshesRejected;
-                for (Blas& copy : entry.copies) {
-                    retire(copy);
-                }
+                retireEntry(entry);
                 blas_.erase(key);
                 continue;
             }
@@ -2266,7 +2400,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             static thread_local std::vector<std::uint32_t> counts;
             geometry.clear();
             counts.clear();
-            describeGeometry(entry, geometry, counts);
+            describeGeometry(entry, instance.vertexBuffer, geometry, counts);
             VkAccelerationStructureBuildGeometryInfoKHR info{};
             info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
             info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
@@ -2289,11 +2423,16 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             std::size_t next = 0;
             for (Part& held : entry.parts) {
                 while (next < parts.size()
-                       && (parts[next].firstIndex != held.firstIndex || parts[next].indexCount != held.indexCount)) {
+                       && (parts[next].sourceFirst != held.sourceFirst || parts[next].sourceCount != held.sourceCount)) {
                     ++next;
                 }
                 if (next < parts.size()) {
+                    // The material only: the range stays the one in the filtered list.
+                    const std::uint32_t first = held.firstIndex;
+                    const std::uint32_t count = held.indexCount;
                     held = parts[next++];
+                    held.firstIndex = first;
+                    held.indexCount = count;
                 }
             }
         }
@@ -2318,8 +2457,8 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                 for (std::size_t p = 0; cpuCopy && p < entry.parts.size() && !seen.rejected; ++p) {
                     const GeometryCheck check = checkTriangles(&(*instance.vertices)[0].position.x,
                                                                sizeof(kotor::SceneVertex), instance.vertexCount,
-                                                               instance.indices->data(), entry.parts[p].firstIndex,
-                                                               entry.parts[p].indexCount);
+                                                               instance.indices->data(), entry.parts[p].sourceFirst,
+                                                               entry.parts[p].sourceCount);
                     if (check.rejected()) {
                         sanitize_.geometry.add(check);
                         seen.rejected = true;
@@ -2338,7 +2477,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             // build overrun its acceleration structure, a device loss).
             std::vector<VkAccelerationStructureGeometryKHR> sized;
             std::vector<std::uint32_t> sizedCounts;
-            describeGeometry(entry, sized, sizedCounts);
+            describeGeometry(entry, instance.vertexBuffer, sized, sizedCounts);
             VkAccelerationStructureBuildGeometryInfoKHR sizeInfo{};
             sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
             sizeInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
@@ -2398,7 +2537,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             builds.push_back({&entry, &blas, update, instance.revision, scratchTotal, geometries.size()});
             static thread_local std::vector<std::uint32_t> counts;
             counts.clear();
-            describeGeometry(entry, geometries, counts);
+            describeGeometry(entry, instance.vertexBuffer, geometries, counts);
             for (std::size_t i = 0; i < entry.parts.size(); ++i) {
                 VkAccelerationStructureBuildRangeInfoKHR range{};
                 range.primitiveCount = counts[i];
@@ -2417,9 +2556,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     // Meshes gone for a while (despawned creatures, unequipped items) let their BLAS go.
     for (auto it = blas_.begin(); it != blas_.end();) {
         if (it->second.lastUsed + 120u < frameNumber_) {
-            for (Blas& copy : it->second.copies) {
-                retire(copy);
-            }
+            retireEntry(it->second);
             sanitized_.erase(it->first);
             it = blas_.erase(it);
         } else {
@@ -2529,8 +2666,9 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         instance.accelerationStructureReference = p.blas->address;
         out[i] = instance;
-        const VkDeviceAddress vertices = bufferAddress(p.entry->vertexBuffer);
-        const VkDeviceAddress indices = bufferAddress(p.entry->indexBuffer);
+        // This frame's vertices (the slot the BLAS was built or refit from) and the filtered triangle list.
+        const VkDeviceAddress vertices = bufferAddress(p.instance->vertexBuffer);
+        const VkDeviceAddress indices = bufferAddress(p.entry->rtIndices.buffer);
         for (const Part& part : p.entry->parts) {
             GeomRecord record;
             record.vertices = vertices;
@@ -3450,9 +3588,7 @@ void VulkanRemaster::shutdown()
     }
     gpuIdle(device_, "vkDeviceWaitIdle (remaster shutdown)");
     for (auto& [key, entry] : blas_) {
-        for (Blas& copy : entry.copies) {
-            destroyBlas(copy);
-        }
+        destroyEntry(entry);
     }
     blas_.clear();
     collectGarbage(true);
