@@ -442,6 +442,11 @@ bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDev
         const ffxReturnCode_t code = createWith(four);
         if (code == FFX_API_RETURN_OK && context != nullptr) {
             pick = four;
+            logInfo(concat("Frame generation provider: ", versions[four], " (offered: ", [&] {
+                std::string all;
+                for (const std::string& v : versions) { all += all.empty() ? v : ", " + v; }
+                return all;
+            }(), ")"));
         } else if (!refusal.empty()) {
             refusedMl_ = concat("FSR 4 frame generation shaders need what this device does not enable: ", fsrRefusalReason(refusal));
             fallbackReason_ = refusedMl_;
