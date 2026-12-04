@@ -510,6 +510,15 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
     } else {
         m = make(SurfaceClass::Unknown, SurfaceSource::Default, "no evidence");
     }
+    if (m.surface == SurfaceClass::Metal && !envMapped && (e.roomGeometry || e.name.starts_with("plc_"))) {
+        // Metal by inference only (the walkmesh, the area, the name): retail gave it no environment map, so it is a
+        // painted panel over metal (the Endar Spire's white walls and ceilings), not bare metal: a dielectric
+        // lobe, satin. Bare metal is what retail made shiny (CM_baremetal, gunmetal).
+        m.metalness = 0.0f;
+        m.roughness = 0.5f;
+        m.f0 = 0.04f;
+        m.evidence += ", painted (no retail env map)";
+    }
     m.reflectsEnv = envMapped || m.surface == SurfaceClass::Water;
     m.envWeight = e.envOnlyAlpha >= 0.0f ? e.envOnlyAlpha : txi.waterAlpha >= 0.0f ? txi.waterAlpha : 0.0f;
     m.flags = flags | (e.selfIllum >= 0.5f ? kSurfaceSelfLit : 0u);

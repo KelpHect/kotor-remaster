@@ -80,6 +80,8 @@ vec3 giLightAt(int i, vec3 p, vec3 n, out vec3 toLight)
     return gl.lightColour[i].rgb * falloff * nl;
 }
 
+const float kGiRelitCacheBounce = 0.5;
+
 // Radiance leaving a hit in the relit frame, toward the ray (diffuse; linear light, relight's units).
 vec3 giRelitHit(Surface s, vec3 dir, ivec2 pixel, float dist)
 {
@@ -144,10 +146,12 @@ vec3 giRelitHit(Surface s, vec3 dir, ivec2 pixel, float dist)
             }
         }
     }
-    // Light that bounced onto it before (the cache: more bounces each frame), else the sky dimmed by its lightmap.
+    // Light that bounced onto it before (the cache: more bounces each frame), else the sky dimmed by its lightmap. The
+    // later bounces keep kGiRelitCacheBounce of it: KotOR's texels carry baked light, so a white corridor's albedo
+    // (0.6 to 0.8) would make the bounces sum to 3 to 5 times the first and light every corner alike.
     vec4 cached = cacheLookup(s.position, n, rtFrame.eye.xyz);
     if (cached.w > 0.0) {
-        irradiance += cached.rgb;
+        irradiance += cached.rgb * kGiRelitCacheBounce;
     } else {
         float occlusion = 1.0;
         if ((r.flags & kGeomLightmap) != 0u && rtTextureValid(r.lightmap)) {
