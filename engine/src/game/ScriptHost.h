@@ -455,8 +455,9 @@ struct ActionCall {
     }
     static std::vector<script::Value> retVector(kotor::Vec3 value)
     {
-        return {script::Value::makeFloat(value.x), script::Value::makeFloat(value.y),
-                script::Value::makeFloat(value.z)};
+        return {script::Value::makeFloat(static_cast<double>(value.x)),
+                script::Value::makeFloat(static_cast<double>(value.y)),
+                script::Value::makeFloat(static_cast<double>(value.z))};
     }
 };
 

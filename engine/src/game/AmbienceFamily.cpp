@@ -23,6 +23,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace ke {
@@ -43,6 +44,12 @@ std::string fx(double value, int digits = 4)
     stream.precision(digits);
     stream << value;
     return stream.str();
+}
+
+template <typename T, typename = std::enable_if_t<std::is_same_v<T, float>>>
+std::string fx(T value, int digits = 4)
+{
+    return fx(static_cast<double>(value), digits);
 }
 
 std::vector<script::Value> num(std::int64_t v) { return {script::Value::makeInt(v)}; }
@@ -110,13 +117,13 @@ struct Meter {
     {
         for (int bus = 0; bus < kBuses; ++bus) {
             const float rms = mixer.busRms(static_cast<Bus>(bus));
-            sumSq[bus] += static_cast<double>(rms) * rms;
+            sumSq[bus] += static_cast<double>(rms) * static_cast<double>(rms);
             peak[bus] = std::max(peak[bus], mixer.busPeak(static_cast<Bus>(bus)));
             minRms[bus] = std::min(minRms[bus], rms);
         }
         for (std::size_t i = 0; i + 1 < buffer.size(); i += 2) {
-            leftSq += static_cast<double>(buffer[i]) * buffer[i];
-            rightSq += static_cast<double>(buffer[i + 1]) * buffer[i + 1];
+            leftSq += static_cast<double>(buffer[i]) * static_cast<double>(buffer[i]);
+            rightSq += static_cast<double>(buffer[i + 1]) * static_cast<double>(buffer[i + 1]);
         }
         masterSq = leftSq + rightSq;
         samples += static_cast<double>(buffer.size());
@@ -206,7 +213,7 @@ Pool buildPool(GameSession& game)
                 static_cast<std::size_t>(data.sampleRate) * static_cast<std::size_t>(data.channels) / 4u);
             double sum = 0.0;
             for (std::size_t i = 0; i < window; ++i) {
-                sum += static_cast<double>(data.samples[i]) * data.samples[i];
+                sum += static_cast<double>(data.samples[i]) * static_cast<double>(data.samples[i]);
             }
             const double rms = window > 0 ? std::sqrt(sum / static_cast<double>(window)) : 0.0;
             if (duration >= 0.5 && duration <= 6.0 && rms > 0.01) {
@@ -855,7 +862,7 @@ void sectionSequencing(Gate& g, GameSession& game, const Pool& pool)
         const double duration = audio.sound(shortName) != nullptr ? audio.sound(shortName)->durationSeconds() : 0.0;
         bool cadence = plays.size() >= 6;
         for (std::size_t i = 0; i + 1 < plays.size(); ++i) {
-            cadence = cadence && std::abs((plays[i + 1].tick - plays[i].tick) - static_cast<int>(std::lround(duration / kDt) + 150)) <= 2;
+            cadence = cadence && std::abs((plays[i + 1].tick - plays[i].tick) - static_cast<int>(std::lround(duration / static_cast<double>(kDt)) + 150)) <= 2;
         }
         g.note(concat("interval1500 plays=", plays.size(), " gaps_ticks=", gaps.empty() ? 0 : gaps.front(),
                       "..", gaps.empty() ? 0 : gaps.back(), " sound_s=", fx(duration, 3)));
@@ -991,7 +998,7 @@ void sectionVariance(Gate& g, GameSession& game, const Pool& pool)
             bounds = bounds && play.pitch >= 0.7f - 1e-5f && play.pitch <= 1.3f + 1e-5f;
             measured = measured && std::fabs(play.measuredPitch - play.pitch) < 0.002f;
             distinct.insert(static_cast<int>(std::lround(play.pitch * 1000.0f)));
-            mean += play.pitch;
+            mean += static_cast<double>(play.pitch);
         }
         mean = plays.empty() ? 0.0 : mean / static_cast<double>(plays.size());
         g.note(concat("pitch_variation plays=", plays.size(), " distinct=", distinct.size(), " mean=", fx(mean, 3)));
@@ -1215,7 +1222,7 @@ void sectionScripts(Gate& g, GameSession& game, const Pool& pool)
     g.check(!amb.soundObject(1).playing && !amb.soundObject(1).active, "script_active_0_emitter_silent");
     act(game, 413, {obj(objB)});
     g.check(amb.soundObject(1).playing, "script_413_sound_object_play_starts_an_inactive_emitter");
-    audioTicks(audio, static_cast<int>(pool.durations[pool.shortest] / kDt) + 100);
+    audioTicks(audio, static_cast<int>(pool.durations[pool.shortest] / static_cast<double>(kDt)) + 100);
     g.check(!amb.soundObject(1).playing && !amb.soundObject(1).active,
             "script_413_non_continuous_plays_once_then_deactivates");
 

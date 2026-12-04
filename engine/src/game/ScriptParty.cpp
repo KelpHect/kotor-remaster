@@ -10,6 +10,7 @@
 //     award by its npc.2da PercentXP (80 for every companion).
 // Anything the binary did not settle is marked "engine rule" or "unverified".
 
+#include "kotor/CaseFs.h"
 #include "game/GameSession.h"
 #include "game/ScriptHost.h"
 #include "core/Log.h"
@@ -561,7 +562,8 @@ std::size_t GameSession::ensureNpcEntity(int npc, const kotor::Vec3* position, f
     entityObjects_[index] = id;
     object->valid = true;
     object->tag = entity.tag.empty() ? slot.tag : entity.tag;
-    object->position = {entity.position.x, entity.position.y, entity.position.z};
+    object->position = {static_cast<double>(entity.position.x), static_cast<double>(entity.position.y),
+                        static_cast<double>(entity.position.z)};
     object->hp = entity.hitPoints;
     object->attrs["object_type"] = static_cast<std::int64_t>(1);
     object->attrs["faction"] = static_cast<std::int64_t>(entity.faction);
@@ -2202,7 +2204,7 @@ int runPartyFamilyTest(GameSession& game)
     };
     std::optional<kotor::Tlk> tlk;
     {
-        std::ifstream file(std::filesystem::path(game.installPath()) / "dialog.tlk",
+        std::ifstream file(ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "dialog.tlk"),
                            std::ios::binary);
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)),
                                         std::istreambuf_iterator<char>());

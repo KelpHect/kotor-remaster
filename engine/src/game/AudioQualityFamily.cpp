@@ -8,6 +8,8 @@
 // does not replace listening.
 //
 // Set KE_AUDIO_DIR to a folder to also write the decodes and the session captures as WAV files.
+#include "core/Env.h"
+#include "kotor/CaseFs.h"
 #include "audio/Audio.h"
 #include "audio/AudioReference.h"
 #include "core/Log.h"
@@ -30,6 +32,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace ke {
@@ -53,6 +56,12 @@ std::string num(double value, int digits = 4)
     stream.precision(digits);
     stream << value;
     return stream.str();
+}
+
+template <typename T, typename = std::enable_if_t<std::is_same_v<T, float>>>
+std::string num(T value, int digits = 4)
+{
+    return num(static_cast<double>(value), digits);
 }
 
 std::vector<std::uint8_t> readBytes(const fs::path& path)
@@ -94,7 +103,7 @@ std::set<std::string> referencedNames(GameSession& game, std::map<std::string, s
     // Templates live in the modules' archives: bind each on a private Install.
     kotor::Install scratch(game.installPath(), false);
     std::set<std::string> stems;
-    for (const auto& entry : fs::directory_iterator(fs::path(game.installPath()) / "modules")) {
+    for (const auto& entry : fs::directory_iterator(ke::kotor::caseResolve(fs::path(game.installPath()) / "modules"))) {
         if (entry.path().extension() == ".rim") {
             std::string stem = entry.path().stem().string();
             if (stem.size() > 2 && stem.compare(stem.size() - 2, 2, "_s") == 0) {
@@ -209,12 +218,7 @@ int runAudioQualityFamilyTest(GameSession& game)
     };
     const auto environment = [](const char* name) {
         std::string text;
-        char* value = nullptr;
-        std::size_t length = 0;
-        if (_dupenv_s(&value, &length, name) == 0 && value != nullptr) {
-            text = value;
-            std::free(value);
-        }
+        text = ke::envValue(name).value_or(std::string());
         return text;
     };
     const std::string dumpDir = environment("KE_AUDIO_DIR");
@@ -390,8 +394,8 @@ int runAudioQualityFamilyTest(GameSession& game)
         double mixedEnergy = 0.0;
         double expectedEnergy = 0.0;
         for (std::size_t i = 0; i < mixed.size(); ++i) {
-            mixedEnergy += static_cast<double>(mixed[i]) * mixed[i];
-            expectedEnergy += static_cast<double>(looped[i]) * looped[i];
+            mixedEnergy += static_cast<double>(mixed[i]) * static_cast<double>(mixed[i]);
+            expectedEnergy += static_cast<double>(looped[i]) * static_cast<double>(looped[i]);
         }
         const double gainRatio = expectedEnergy > 0.0 ? std::sqrt(mixedEnergy / expectedEnergy) : 0.0;
         const std::vector<float> mixedMono = channelOf(mixed, 0);
@@ -506,7 +510,7 @@ int runAudioQualityFamilyTest(GameSession& game)
         const audio::StepStats stats = audio::stepStats(mix, 0.5f);
         double energy = 0.0;
         for (const float v : mix) {
-            energy += static_cast<double>(v) * v;
+            energy += static_cast<double>(v) * static_cast<double>(v);
         }
         const double rms = std::sqrt(energy / static_cast<double>(std::max<std::size_t>(1, mix.size())));
         const double flat = audio::spectralFlatness(channelOf(mix, 0), 48000, 100.0, 8000.0);
@@ -549,8 +553,8 @@ int runAudioQualityFamilyTest(GameSession& game)
             double eb = 0.0;
             double ee = 0.0;
             for (std::size_t i = 0; i < bus.size(); ++i) {
-                eb += static_cast<double>(bus[i]) * bus[i];
-                ee += static_cast<double>(expected[i]) * expected[i];
+                eb += static_cast<double>(bus[i]) * static_cast<double>(bus[i]);
+                ee += static_cast<double>(expected[i]) * static_cast<double>(expected[i]);
             }
             const double gainRatio = ee > 0.0 ? std::sqrt(eb / ee) : 0.0;
             const double flatBus = audio::spectralFlatness(channelOf(bus, 0), 48000, 100.0, 8000.0);
@@ -615,12 +619,12 @@ int runAudioQualityFamilyTest(GameSession& game)
             double wetEnergy = 0.0;
             double dryEnergy = 0.0;
             for (std::size_t i = wet.size() - tail; i < wet.size(); ++i) {
-                tailEnergy += static_cast<double>(wet[i]) * wet[i];
+                tailEnergy += static_cast<double>(wet[i]) * static_cast<double>(wet[i]);
             }
             const std::size_t playing = 24000u * 2u * static_cast<std::size_t>(environments);
             for (std::size_t i = 0; i < playing && i < wet.size() && i < dry.size(); ++i) {
-                wetEnergy += static_cast<double>(wet[i]) * wet[i];
-                dryEnergy += static_cast<double>(dry[i]) * dry[i];
+                wetEnergy += static_cast<double>(wet[i]) * static_cast<double>(wet[i]);
+                dryEnergy += static_cast<double>(dry[i]) * static_cast<double>(dry[i]);
             }
             const double tailRms = std::sqrt(tailEnergy / static_cast<double>(tail));
             const double gain = dryEnergy > 0.0 ? std::sqrt(wetEnergy / dryEnergy) : 0.0;

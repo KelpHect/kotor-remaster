@@ -79,20 +79,20 @@ std::string sha256(const std::uint8_t* data, std::size_t size)
     }
     for (std::size_t chunk = 0; chunk < padded.size(); chunk += 64) {
         std::array<std::uint32_t, 64> w{};
-        for (int i = 0; i < 16; ++i) {
-            const std::size_t o = chunk + static_cast<std::size_t>(i) * 4u;
+        for (std::size_t i = 0; i < 16; ++i) {
+            const std::size_t o = chunk + i * 4u;
             w[i] = (static_cast<std::uint32_t>(padded[o]) << 24)
                 | (static_cast<std::uint32_t>(padded[o + 1]) << 16)
                 | (static_cast<std::uint32_t>(padded[o + 2]) << 8)
                 | static_cast<std::uint32_t>(padded[o + 3]);
         }
-        for (int i = 16; i < 64; ++i) {
+        for (std::size_t i = 16; i < 64; ++i) {
             const std::uint32_t s0 = std::rotr(w[i - 15], 7) ^ std::rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
             const std::uint32_t s1 = std::rotr(w[i - 2], 17) ^ std::rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
             w[i] = w[i - 16] + s0 + w[i - 7] + s1;
         }
         std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
-        for (int i = 0; i < 64; ++i) {
+        for (std::size_t i = 0; i < 64; ++i) {
             const std::uint32_t S1 = std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
             const std::uint32_t ch = (e & f) ^ (~e & g);
             const std::uint32_t t1 = hh + S1 + ch + k[i] + w[i];

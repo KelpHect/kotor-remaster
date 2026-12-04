@@ -5,6 +5,7 @@
 // the session, and the dialogue/cutscene rules run on shipped DLGs. Nothing here has been
 // listened to or looked at: the picture checks are statistics, and the captures that were
 // viewed by eye are listed in the lane report, not asserted.
+#include "kotor/CaseFs.h"
 #include "game/ScriptHost.h"
 
 #include "audio/Audio.h"
@@ -87,7 +88,7 @@ int runCinemaFamilyTest(GameSession& game)
         logInfo(concat("cinema: ", label, "=", condition ? 1 : 0));
         ok = ok && condition;
     };
-    const std::filesystem::path movies = std::filesystem::path(game.installPath()) / "movies";
+    const std::filesystem::path movies = ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "movies");
     check(kotor::BinkPlayer::available(), "decoder_available");
 
     // ---- A. every shipped movie decodes, frame by frame --------------------------------
@@ -122,7 +123,7 @@ int runCinemaFamilyTest(GameSession& game)
         for (int index = 0; index < frames; ++index) {
             if (!player.decodeFrame(index, frame, error)
                 || frame.width != player.width() || frame.height != player.height()
-                || frame.rgba.size() != static_cast<std::size_t>(frame.width) * frame.height * 4) {
+                || frame.rgba.size() != static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height) * 4) {
                 allDecoded = false;
                 check(false, "decode_" + name + "_frame_" + std::to_string(index) + " (" + error + ")");
                 break;
@@ -143,7 +144,7 @@ int runCinemaFamilyTest(GameSession& game)
             const kotor::BinkAudioTrack& track = player.audio();
             double energy = 0.0;
             for (const float sample : track.samples) {
-                energy += static_cast<double>(sample) * sample;
+                energy += static_cast<double>(sample) * static_cast<double>(sample);
             }
             const double rms = track.samples.empty()
                 ? 0.0 : std::sqrt(energy / static_cast<double>(track.samples.size()));
@@ -284,11 +285,11 @@ int runCinemaFamilyTest(GameSession& game)
             // Uneven frame times, as a real window gives.
             game.advanceMovie(step % 3 == 0 ? 0.040f : 0.016f);
             worst = std::max(worst, static_cast<float>(std::fabs(
-                mixer.voiceCursor(game.movieAudioVoice()) - game.movieTime())));
+                mixer.voiceCursor(game.movieAudioVoice()) - static_cast<double>(game.movieTime()))));
         }
         check(worst <= 0.002f, "audio_cursor_follows_movie_clock");
         const int index = game.movieFrameIndex();
-        check(index == static_cast<int>(std::floor(game.movieTime() * 29.97)), "frame_index_follows_clock");
+        check(index == static_cast<int>(std::floor(static_cast<double>(game.movieTime()) * 29.97)), "frame_index_follows_clock");
         game.seekMovie(30.0f);
         std::vector<float> block(4800 * 2);
         mixer.mix(block.data(), 4800);

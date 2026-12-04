@@ -64,9 +64,9 @@ bool loadTexture(Install& install, const std::string& name, Texture& out)
                 && out.image.width > 0 && out.image.height > 1) {
                 const std::size_t row = static_cast<std::size_t>(out.image.width) * 4u;
                 for (int y = 0; y < out.image.height / 2; ++y) {
-                    std::swap_ranges(out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * y),
-                                     out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * (y + 1)),
-                                     out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * (out.image.height - 1 - y)));
+                    std::swap_ranges(out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * static_cast<std::size_t>(y)),
+                                     out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * static_cast<std::size_t>(y + 1)),
+                                     out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * static_cast<std::size_t>(out.image.height - 1 - y)));
                 }
             }
         }
@@ -476,7 +476,7 @@ void heightToNormal(Image& image, float scale, int cellsX, int cellsY)
     }
     const std::vector<std::uint8_t> source = image.rgba;
     const auto height = [&](int x, int y) {
-        return static_cast<float>(source[(static_cast<std::size_t>(y) * image.width + x) * 4u]) / 255.0f;
+        return static_cast<float>(source[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4u]) / 255.0f;
     };
     for (int y = 0; y < image.height; ++y) {
         for (int x = 0; x < image.width; ++x) {
@@ -492,7 +492,7 @@ void heightToNormal(Image& image, float scale, int cellsX, int cellsY)
             const float dy = (here - height(x, top + (inY + 1) % cellH)) * scale;
             const float inv = 1.0f / std::sqrt(dx * dx + dy * dy + 1.0f);
             const auto encode = [](float v) { return static_cast<std::uint8_t>(static_cast<int>(v * 127.0f + 128.0f)); };
-            std::uint8_t* out = &image.rgba[(static_cast<std::size_t>(y) * image.width + x) * 4u];
+            std::uint8_t* out = &image.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4u];
             out[0] = encode(dy * inv);
             out[1] = encode(-dx * inv);
             out[2] = encode(inv);
@@ -903,7 +903,7 @@ Vec3 windTurned(const GrassField& field, Vec3 point, Base base)
     // 004aadf0 / 004aae30: 32-step cosine and sine tables (00743fe8, 00744070), index
     // round(angle * 32 / 2pi) & 31.
     const auto step = [](float angle) {
-        const int index = static_cast<int>(std::nearbyint(static_cast<double>(angle) * 5.0929580f)) & 31;
+        const int index = static_cast<int>(std::nearbyint(static_cast<double>(angle) * static_cast<double>(5.0929580f))) & 31;
         return static_cast<double>(index) * (6.283185307179586 / 32.0);
     };
     const float cosFirst = static_cast<float>(std::cos(step(first)));
@@ -993,7 +993,7 @@ std::size_t addGrass(Scene& scene, Install& install, const GrassParams& params,
         Vec3 low{}, high{};
     };
     std::map<std::tuple<std::uint32_t, int, int>, BinFaces> bins;
-    const auto roundMilli = [](float value) { return static_cast<float>(std::floor(value / 0.001 + 0.5) * 0.001); };
+    const auto roundMilli = [](float value) { return static_cast<float>(std::floor(static_cast<double>(value) / 0.001 + 0.5) * 0.001); };
     for (const auto& [room, triangles] : walkmesh) {
         if (triangles.empty()) {
             continue;
@@ -1020,7 +1020,7 @@ std::size_t addGrass(Scene& scene, Install& install, const GrassParams& params,
             const Vec3& c1 = triangle.v[1].position;
             const Vec3& c2 = triangle.v[2].position;
             const double area = 0.5 * static_cast<double>(length(cross(c1 - c0, c2 - c1)));
-            const int blades = static_cast<int>(std::nearbyint(area * params.density));
+            const int blades = static_cast<int>(std::nearbyint(area * static_cast<double>(params.density)));
             if (blades <= 0) {
                 continue;
             }
@@ -1415,7 +1415,7 @@ bool captureCameraPose(const Scene& scene, const std::string& fullSpec, Vec3& ey
         const std::size_t split = spec.find(':', 8u);
         const std::string part = spec.substr(8u, split == std::string::npos ? std::string::npos : split - 8u);
         const std::size_t index = split == std::string::npos
-            ? 0u : static_cast<std::size_t>(std::strtoul(spec.c_str() + split + 1u, nullptr, 10));
+            ? 0u : std::size_t{std::strtoul(spec.c_str() + split + 1u, nullptr, 10)};
         std::vector<std::pair<float, Vec3>> found;
         for (const EmitterInstance& emitter : scene.emitters) {
             if (emitter.entity != UINT32_MAX || emitter.textureMissing || !emitter.poseValid) {
@@ -1502,7 +1502,7 @@ bool captureCameraPose(const Scene& scene, const std::string& fullSpec, Vec3& ey
             return length(a->position - scene.entry) < length(b->position - scene.entry);
         });
         const std::size_t index = colon == std::string::npos
-            ? 0u : static_cast<std::size_t>(std::strtoul(spec.c_str() + colon + 1u, nullptr, 10));
+            ? 0u : std::size_t{std::strtoul(spec.c_str() + colon + 1u, nullptr, 10)};
         if (index >= found.size()) {
             return false;
         }
@@ -1661,7 +1661,7 @@ float gridSample(const std::vector<float>& grid, float u, float v, int width, in
     const float fv = v - static_cast<float>(v0);
     const int u1 = (u0 + 1) % width;
     const int v1 = (v0 + 1) % height;
-    const auto at = [&](int x, int y) { return grid[static_cast<std::size_t>(y) * width + x]; };
+    const auto at = [&](int x, int y) { return grid[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)]; };
     return ((1.0f - fu) * at(u0, v0) + fu * at(u1, v0)) * (1.0f - fv)
         + ((1.0f - fu) * at(u0, v1) + fu * at(u1, v1)) * fv;
 }
@@ -1678,9 +1678,9 @@ ProceduralTexture makeProceduralTexture(std::size_t index, const Texture& textur
     const int fallback = water ? 31 : 15;
     state.gridWidth = texture.txi.gridWidth > 0 ? texture.txi.gridWidth : fallback;
     state.gridHeight = texture.txi.gridHeight > 0 ? texture.txi.gridHeight : fallback;
-    const std::size_t cells = static_cast<std::size_t>(state.gridWidth) * state.gridHeight;
+    const std::size_t cells = static_cast<std::size_t>(state.gridWidth) * static_cast<std::size_t>(state.gridHeight);
     state.original = texture.image.rgba;
-    state.heights.assign(static_cast<std::size_t>(texture.image.width) * texture.image.height, 127u);
+    state.heights.assign(static_cast<std::size_t>(texture.image.width) * static_cast<std::size_t>(texture.image.height), 127u);
     state.next.assign(cells, 0.0f);
     state.current.assign(cells, 0.0f);
     state.previous.assign(cells, 0.0f);
@@ -1694,7 +1694,7 @@ ProceduralTexture makeProceduralTexture(std::size_t index, const Texture& textur
         const float v = static_cast<float>(y) / static_cast<float>(state.gridHeight) * 2.0f - 1.0f;
         for (int x = 0; x < state.gridWidth; ++x) {
             const float u = static_cast<float>(x) / static_cast<float>(state.gridWidth) * 2.0f - 1.0f;
-            state.current[static_cast<std::size_t>(y) * state.gridWidth + x] =
+            state.current[static_cast<std::size_t>(y) * static_cast<std::size_t>(state.gridWidth) + static_cast<std::size_t>(x)] =
                 std::sin((1.0f - std::sqrt(u * u + v * v)) * 3.14159265358979f) * 127.0f;
         }
     }
@@ -1716,8 +1716,8 @@ void proceduralArturoWave(ProceduralTexture& state, bool poke)
         for (int x = 0; x < width; ++x) {
             const int left = (x + width - 1) % width;
             const int right = (x + 1) % width;
-            const auto at = [&](int cx, int cy) { return state.current[static_cast<std::size_t>(cy) * width + cx]; };
-            const std::size_t cell = static_cast<std::size_t>(y) * width + x;
+            const auto at = [&](int cx, int cy) { return state.current[static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(cx)]; };
+            const std::size_t cell = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
             float value = (at(left, y) + at(right, y) + at(x, up) + at(x, down)) * 0.5f - state.previous[cell];
             if (poke && x == pokeX && y == pokeY) {
                 value += static_cast<float>((proceduralRandom(state) & 0xff) - 128);
@@ -1753,7 +1753,7 @@ void proceduralWaterWave(ProceduralTexture& state, float step, bool poke)
     const int size = state.gridWidth;
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
-            const std::size_t cell = static_cast<std::size_t>(y) * size + x;
+            const std::size_t cell = static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x);
             const float centre = state.next[cell] - 127.0f;
             float force = 0.0f;
             for (int i = 0; i < 3; ++i) {
@@ -1763,7 +1763,7 @@ void proceduralWaterWave(ProceduralTexture& state, float step, bool poke)
                         continue; // its weight is zero
                     }
                     const int column = (x + j + size - 1) % size;
-                    const float other = state.next[static_cast<std::size_t>(row) * size + column] - 127.0f;
+                    const float other = state.next[static_cast<std::size_t>(row) * static_cast<std::size_t>(size) + static_cast<std::size_t>(column)] - 127.0f;
                     force += (other - centre) * stiffness[i][j];
                 }
             }
@@ -1776,12 +1776,12 @@ void proceduralWaterWave(ProceduralTexture& state, float step, bool poke)
     if (poke) {
         const int pokeX = proceduralRandom(state) % size;
         const int pokeY = proceduralRandom(state) % size;
-        state.previous[static_cast<std::size_t>(pokeX) * size + pokeY] +=
+        state.previous[static_cast<std::size_t>(pokeX) * static_cast<std::size_t>(size) + static_cast<std::size_t>(pokeY)] +=
             static_cast<float>(proceduralRandom(state) % 127);
     }
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
-            const std::size_t cell = static_cast<std::size_t>(y) * size + x;
+            const std::size_t cell = static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x);
             float value = state.current[cell] + 127.0f;
             if (value < 40.0f) {
                 value = 40.0f;
@@ -1808,9 +1808,9 @@ void proceduralSmoothHeights(std::vector<std::uint8_t>& heights, int width, int 
             const int left = (x + width - 1) % width;
             const int right = (x + 1) % width;
             const auto at = [&](int cx, int cy) {
-                return static_cast<unsigned>(heights[static_cast<std::size_t>(cy) * width + cx]);
+                return static_cast<unsigned>(heights[static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(cx)]);
             };
-            out[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(
+            out[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(
                 (at(x, up) >> 3u) + (at(left, y) >> 3u) + (at(x, y) >> 1u) + (at(right, y) >> 3u) + (at(x, down) >> 3u));
         }
     }
@@ -1823,7 +1823,7 @@ void proceduralDistort(const std::vector<std::uint8_t>& heights, const std::vect
 {
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            const float value = static_cast<float>(heights[static_cast<std::size_t>(y) * width + x]);
+            const float value = static_cast<float>(heights[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)]);
             int dx = 0;
             int dy = 0;
             if (byAngle) {
@@ -1836,7 +1836,7 @@ void proceduralDistort(const std::vector<std::uint8_t>& heights, const std::vect
             }
             const std::size_t from =
                 static_cast<std::size_t>(((y + dy + height) & (height - 1)) * width + ((x + dx + width) & (width - 1)));
-            const std::size_t to = static_cast<std::size_t>(y) * width + x;
+            const std::size_t to = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
             for (std::size_t channel = 0; channel < 4u; ++channel) {
                 out[to * 4u + channel] = original[from * 4u + channel];
             }
@@ -1864,7 +1864,7 @@ bool stepProceduralTexture(ProceduralTexture& state, Texture& texture, float dt)
         const float stepV = static_cast<float>(state.gridHeight) / static_cast<float>(height);
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
-                state.heights[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(static_cast<int>(
+                state.heights[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(static_cast<int>(
                     gridSample(state.next, static_cast<float>(x) * stepU, static_cast<float>(y) * stepV,
                                state.gridWidth, state.gridHeight)));
             }
@@ -1892,7 +1892,7 @@ bool stepProceduralTexture(ProceduralTexture& state, Texture& texture, float dt)
                     const float v = static_cast<float>(y) * stepV;
                     const float older = gridSample(state.previous, u, v, state.gridWidth, state.gridHeight);
                     const float newer = gridSample(state.current, u, v, state.gridWidth, state.gridHeight);
-                    state.heights[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(
+                    state.heights[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(
                         std::lrintf((1.0f - state.blend) * older + state.blend * newer + 127.0f) & 0xff);
                 }
             }

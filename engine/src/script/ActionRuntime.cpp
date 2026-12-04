@@ -1,3 +1,4 @@
+#include "core/Env.h"
 #include "script/ActionRuntime.h"
 
 #include <algorithm>
@@ -331,7 +332,7 @@ std::uint32_t ActionRuntime::contextObject(const std::string& name) const
 
 bool aiTraceEnabled()
 {
-    static const bool on = [] { char* v = nullptr; std::size_t n = 0; const bool r = _dupenv_s(&v, &n, "KOTOR_AITRACE") == 0 && v != nullptr; std::free(v); return r; }();
+    static const bool on = [] { return ke::envValue("KOTOR_AITRACE").has_value(); }();
     return on;
 }
 
@@ -377,6 +378,10 @@ std::vector<Value> ActionRuntime::callInner(std::uint16_t actionId, const Args& 
     };
     ++calls_[actionId];
     if (host_ != nullptr) {
+        // world_ is never null: the constructor owns a World when it is given none.
+#if defined(_MSC_VER)
+#pragma warning(suppress : 6011)
+#endif
         if (auto handled = host_->action(actionId, args, *world_, vm); handled.has_value()) {
             record("host");
             return *handled;
@@ -1137,7 +1142,7 @@ std::vector<Value> ActionRuntime::hFloatToString(const Args& args)
     const int decimals = static_cast<int>(std::clamp<std::int64_t>(argInt(args, 2), 0, 9));
     char buffer[128];
     const int written = std::snprintf(buffer, sizeof(buffer), "%*.*f\n", width, decimals,
-                                      static_cast<double>(argFloat(args, 0)));
+                                      argFloat(args, 0));
     return {Value::makeString(written > 0 ? std::string(buffer, static_cast<std::size_t>(std::min<int>(written, sizeof(buffer) - 1)))
                                           : std::string("\n"))};
 }

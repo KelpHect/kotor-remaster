@@ -76,6 +76,8 @@ std::string valueJson(const Value& value)
         return number(value.real);
     case ValueType::String:
         return "\"" + escapeJson(value.text) + "\"";
+    case ValueType::Functor:
+        break;
     }
     return "null";
 }

@@ -190,7 +190,7 @@ std::uint32_t creatureHeartbeatMs(std::uint32_t object, std::int64_t nowMs)
     const std::uint32_t interval = 3000u + static_cast<std::uint32_t>(h % 1200u);
     // 004eb6e0 also counts updates: once the interval has passed, interval >> 6 further updates must run before
     // the heartbeat fires (a 60 Hz server tick, 1000/60 ms each).
-    return interval + static_cast<std::uint32_t>((interval >> 6) * 1000u / 60u);
+    return interval + (interval >> 6) * 1000u / 60u;
 }
 
 // Creatures read from a save are already spawned (004eb6e0 skips the spawn-and-heartbeat first update), so their

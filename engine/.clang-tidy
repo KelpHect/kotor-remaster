@@ -1,0 +1,87 @@
+# clang-tidy for first-party engine code (src/, tests/). Run by the linux-clang-tidy / msvc-tidy presets
+# (KOTOR_CLANG_TIDY, cmake/Strict.cmake) or by run-clang-tidy over compile_commands.json.
+# Bug-finding families in full, minus checks whose findings are deliberate in a retail-identical engine (fixed
+# seeds, retail branch shapes) or pure style; readability/modernize/cppcoreguidelines only where they find bugs.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-branch-clone,
+  -bugprone-narrowing-conversions,
+  -bugprone-switch-missing-default-case,
+  -bugprone-unchecked-optional-access,
+  -bugprone-signed-bitwise,
+  cert-*,
+  -cert-err58-cpp,
+  -cert-msc30-c,
+  -cert-msc32-c,
+  -cert-msc50-cpp,
+  -cert-msc51-cpp,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -cert-err33-c,
+  -cert-dcl16-c,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
+  concurrency-*,
+  -concurrency-mt-unsafe,
+  performance-*,
+  -performance-avoid-endl,
+  -performance-enum-size,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  cppcoreguidelines-interfaces-global-init,
+  cppcoreguidelines-missing-std-forward,
+  readability-misleading-indentation,
+  readability-duplicate-include,
+  readability-delete-null-pointer,
+  readability-misplaced-array-index,
+  readability-suspicious-call-argument,
+  readability-static-definition-in-anonymous-namespace,
+  readability-non-const-parameter,
+  readability-redundant-declaration,
+  modernize-use-nullptr,
+  modernize-use-override
+# The bug-finding subset that fails the build (KOTOR_CLANG_TIDY). Every other enabled check reports a warning:
+# empty catches, exception escapes, integer division in float context and retail-style rounding are often the
+# retail behaviour this engine reproduces, and are reviewed case by case rather than forced to zero. Float loop
+# counters (security.FloatLoopCounter, cert-flp30-c) are the retail stepping in the path and route planners: a
+# warning, since an integer counter could change the number of steps.
+WarningsAsErrors: >
+  clang-analyzer-*,
+  -clang-analyzer-security.FloatLoopCounter,
+  bugprone-use-after-move,
+  bugprone-dangling-handle,
+  bugprone-undefined-memory-manipulation,
+  bugprone-infinite-loop,
+  bugprone-sizeof-expression,
+  bugprone-sizeof-container,
+  bugprone-string-literal-with-embedded-nul,
+  bugprone-suspicious-memset-usage,
+  bugprone-suspicious-memory-comparison,
+  bugprone-not-null-terminated-result,
+  bugprone-unhandled-self-assignment,
+  bugprone-move-forwarding-reference,
+  bugprone-shared-ptr-array-mismatch,
+  bugprone-unique-ptr-array-mismatch,
+  bugprone-signed-char-misuse,
+  bugprone-return-const-ref-from-parameter,
+  bugprone-dangling-handle,
+  bugprone-copy-constructor-init,
+  bugprone-parent-virtual-call,
+  bugprone-virtual-near-miss,
+  cert-oop58-cpp,
+  cert-err52-cpp,
+  concurrency-*,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  modernize-use-override
+# clang-cl does not know every cl flag of the MSVC presets (/Zc:preprocessor); with /WX that would be an error.
+ExtraArgs: ['-Wno-unused-command-line-argument']
+HeaderFilterRegex: '.*engine.(src|tests)[^a-z].*'
+FormatStyle: none
+CheckOptions:
+  bugprone-suspicious-string-compare.WarnOnImplicitComparison: false
+  performance-unnecessary-value-param.AllowedTypes: 'std::shared_ptr;std::function'

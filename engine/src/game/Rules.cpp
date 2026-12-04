@@ -226,7 +226,7 @@ std::int32_t Rules::maxHitPoints(std::int32_t classId, std::int32_t level,
                                  std::int32_t constitution) const
 {
     const std::int32_t hitDie = classHitDie(classId);
-    const std::int32_t modifier = static_cast<std::int32_t>(abilityModifier(constitution));
+    const std::int32_t modifier = abilityModifier(constitution);
     return std::max<std::int32_t>(1, level * std::max<std::int32_t>(1, hitDie + modifier));
 }
 
@@ -677,8 +677,8 @@ std::int32_t Rules::forcePowerSaveDC(const CharacterSheet& sheet) const
     // GetLevel(1), minus level loss) + WIS modifier (stats +0xf2) + CHA modifier
     // (stats +0xf4) + 5, then Force Focus feats 0x5a/0x59/0x58 add 4/2/1.
     const std::int32_t levels = sheet.level + (sheet.secondClassId >= 0 ? sheet.secondClassLevel : 0);
-    return levels + static_cast<std::int32_t>(abilityModifier(sheet.wis))
-        + static_cast<std::int32_t>(abilityModifier(sheet.cha)) + 5 + focus;
+    return levels + abilityModifier(sheet.wis)
+        + abilityModifier(sheet.cha) + 5 + focus;
 }
 
 bool Rules::hasFeatLabel(const CharacterSheet& sheet, const std::string& needle) const
@@ -708,7 +708,7 @@ std::int32_t Rules::toughnessBonus(const CharacterSheet& sheet) const
 
 std::int32_t Rules::maxHitPointsFromDice(const CharacterSheet& sheet) const
 {
-    const std::int32_t perLevel = static_cast<std::int32_t>(abilityModifier(sheet.con)) + toughnessPerLevel(sheet);
+    const std::int32_t perLevel = abilityModifier(sheet.con) + toughnessPerLevel(sheet);
     std::int32_t sum = 0;
     for (const std::int32_t die : sheet.hitDice) {
         sum += std::max<std::int32_t>(1, die + perLevel);
@@ -1055,7 +1055,7 @@ std::int32_t Rules::armorClass(const CharacterSheet& sheet) const
     if (sheet.secondClassId >= 0 && sheet.secondClassLevel > 0) {
         ac += classArmorBonus(sheet.secondClassId, sheet.secondClassLevel);
     }
-    std::int32_t dex = static_cast<std::int32_t>(abilityModifier(sheet.dex));
+    std::int32_t dex = abilityModifier(sheet.dex);
     const InventoryItem* right = nullptr;
     const InventoryItem* left = nullptr;
     for (const InventoryItem& item : sheet.inventory) {
@@ -1070,7 +1070,7 @@ std::int32_t Rules::armorClass(const CharacterSheet& sheet) const
         if (item.slot == 1 && baseAc > 0) {
             const std::string cap = baseitems_->cell(row, "dexbonus");
             if (!cap.empty() && cap != "****") {
-                dex = std::min(dex, static_cast<std::int32_t>(std::atoi(cap.c_str())));
+                dex = std::min(dex, std::atoi(cap.c_str()));
             }
         }
     }
@@ -1098,8 +1098,8 @@ std::int32_t Rules::handAttackBonus(const CharacterSheet& sheet, bool offhand, b
     // weapon is its own off-hand end.
     const InventoryItem* other = doubleWeapon ? right : left;
     const bool ranged = weapon != nullptr && baseItemInt(weapon->baseItem, "rangedweapon", 0) != 0;
-    const std::int32_t str = static_cast<std::int32_t>(abilityModifier(sheet.str));
-    const std::int32_t dex = static_cast<std::int32_t>(abilityModifier(sheet.dex));
+    const std::int32_t str = abilityModifier(sheet.str);
+    const std::int32_t dex = abilityModifier(sheet.dex);
     // 005a60d0: the attack bonus table of each class at its level.
     std::int32_t total = baseAttackBonus(sheet.classId, sheet.level);
     if (sheet.secondClassId >= 0 && sheet.secondClassLevel > 0) {
@@ -1160,7 +1160,7 @@ void Rules::handDamageRange(const CharacterSheet& sheet, bool offhand, std::int3
     for (const InventoryItem& item : sheet.inventory) {
         weapon = item.equipped && item.slot == (offhand && !doubleWeapon ? 5 : 4) ? &item : weapon;
     }
-    const std::int32_t str = static_cast<std::int32_t>(abilityModifier(sheet.str));
+    const std::int32_t str = abilityModifier(sheet.str);
     if (weapon == nullptr) {
         // 005a9e10 bare hands: 1 to 1 for a medium creature (1 to 2 when small), plus Strength.
         low = 1 + str;
@@ -1198,7 +1198,7 @@ std::int32_t Rules::attackBonus(const CharacterSheet& sheet) const
 
 std::int32_t Rules::damageBonus(const CharacterSheet& sheet) const
 {
-    return static_cast<std::int32_t>(abilityModifier(sheet.str))
+    return abilityModifier(sheet.str)
         + featDamageBonus(sheet);
 }
 

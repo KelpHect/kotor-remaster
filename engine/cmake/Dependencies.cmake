@@ -24,7 +24,8 @@ if(NOT TARGET SDL3::SDL3)
     FetchContent_Declare(SDL3
         URL https://github.com/libsdl-org/SDL/archive/829a65d769d935c4852f8159e964312c0957260a.tar.gz
         URL_HASH SHA256=48e15cf1a6928453d77afa955d1fdfbbca9169e2bc3d76d111acb9b8bb076d66
-        DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        SYSTEM)
     FetchContent_MakeAvailable(SDL3)
 endif()
 
@@ -38,7 +39,8 @@ if(NOT TARGET Vulkan::Headers)
     FetchContent_Declare(VulkanHeaders
         URL https://github.com/KhronosGroup/Vulkan-Headers/archive/6802bb4733b63ed5efd3adb308a6c885ef180ea1.tar.gz
         URL_HASH SHA256=9044fbb356160e43201dc2094acb44c8a906722a63a35f48fc0f051579db9bb6
-        DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        SYSTEM)
     FetchContent_MakeAvailable(VulkanHeaders)
 endif()
 
@@ -53,7 +55,8 @@ if(NOT TARGET volk::volk)
     FetchContent_Declare(volk
         URL https://github.com/zeux/volk/archive/54fc0d7a72887cbfc5b030d26897b2b40ac53fb8.tar.gz
         URL_HASH SHA256=4944450dc3943871a28ce993eaf995309eb29e7000e091309968dba4cd321648
-        DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        SYSTEM)
     FetchContent_MakeAvailable(volk)
 endif()
 
@@ -75,7 +78,8 @@ if(NOT DEFINED imgui_SOURCE_DIR)
     FetchContent_Declare(imgui
         URL https://github.com/ocornut/imgui/archive/c1aaac65e896a45f81f47a4d68f9959e0f86c859.tar.gz
         URL_HASH SHA256=b3d8f99838bb3ff05e14185562345f85e00c032da4d8fc277608d7898d847114
-        DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        SYSTEM)
     FetchContent_MakeAvailable(imgui)
 endif()
 
@@ -97,7 +101,21 @@ else()
 endif()
 
 set(KOTOR_HAVE_FFMPEG OFF)
-if(EXISTS "${KOTOR_FFMPEG_ROOT}/include/libavcodec/avcodec.h")
+if(NOT WIN32 AND NOT DEFINED ENV{KOTOR_FFMPEG_ROOT})
+    # Linux: the distribution FFmpeg development packages (libavcodec-dev, libavformat-dev, libswscale-dev).
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(KOTOR_FFMPEG_PC QUIET IMPORTED_TARGET libavcodec libavformat libavutil libswscale)
+    endif()
+    if(TARGET PkgConfig::KOTOR_FFMPEG_PC)
+        set(KOTOR_HAVE_FFMPEG ON)
+        add_library(kotor_ffmpeg INTERFACE)
+        target_link_libraries(kotor_ffmpeg INTERFACE PkgConfig::KOTOR_FFMPEG_PC)
+        target_compile_definitions(kotor_ffmpeg INTERFACE KOTOR_HAVE_FFMPEG=1)
+        message(STATUS "FFmpeg Bink decoder (system): ${KOTOR_FFMPEG_PC_VERSION}")
+    endif()
+endif()
+if(NOT KOTOR_HAVE_FFMPEG AND EXISTS "${KOTOR_FFMPEG_ROOT}/include/libavcodec/avcodec.h")
     find_library(KOTOR_AVCODEC_LIBRARY NAMES avcodec
                  PATHS "${KOTOR_FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
     find_library(KOTOR_AVFORMAT_LIBRARY NAMES avformat

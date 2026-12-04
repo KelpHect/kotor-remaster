@@ -47,6 +47,16 @@ inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}
 inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 inline Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
 inline float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+// float -> int32 truncation with the result x86 gives (cvttss2si, what both MSVC and GCC/Clang emit): a value
+// outside the int32 range, or NaN, becomes INT32_MIN. A plain static_cast is undefined behaviour there.
+inline std::int32_t truncateToInt32(float value)
+{
+    if (!(value >= -2147483648.0f && value < 2147483648.0f)) {
+        return INT32_MIN;
+    }
+    return static_cast<std::int32_t>(value);
+}
 inline Vec3 cross(Vec3 a, Vec3 b)
 {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};

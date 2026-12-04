@@ -29,7 +29,7 @@ void put(Image& image, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_
     if (x < 0 || y < 0 || x >= image.width || y >= image.height) {
         return;
     }
-    const std::size_t o = (static_cast<std::size_t>(y) * image.width + x) * 4u;
+    const std::size_t o = (static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4u;
     image.rgba[o] = r;
     image.rgba[o + 1] = g;
     image.rgba[o + 2] = b;
@@ -43,9 +43,9 @@ void decodeDxt(const std::vector<std::uint8_t>& data, std::size_t offset, int w,
     const std::size_t blockBytes = dxt5 ? 16u : 8u;
     for (int by = 0; by < blocksY; ++by) {
         for (int bx = 0; bx < blocksX; ++bx) {
-            const std::size_t bo = offset + (static_cast<std::size_t>(by) * blocksX + bx) * blockBytes;
+            const std::size_t bo = offset + (static_cast<std::size_t>(by) * static_cast<std::size_t>(blocksX) + static_cast<std::size_t>(bx)) * blockBytes;
             requireRange(data.size(), bo, blockBytes, "DXT block");
-            int colorOffset = 0;
+            std::size_t colorOffset = 0;
             std::uint8_t alpha[16]{};
             if (dxt5) {
                 const std::uint8_t a0 = data[bo];
@@ -139,10 +139,10 @@ Image decodeTpc(const std::vector<std::uint8_t>& data, const std::string& name)
     Image image;
     image.width = w;
     image.height = h;
-    image.rgba.assign(static_cast<std::size_t>(w) * h * 4u, 0u);
+    image.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, 0u);
     const std::size_t payload = 128;
     if (encoding == 1) {
-        requireRange(data.size(), payload, static_cast<std::size_t>(w) * h, "TPC gray");
+        requireRange(data.size(), payload, static_cast<std::size_t>(w) * static_cast<std::size_t>(h), "TPC gray");
         for (int i = 0; i < w * h; ++i) {
             const std::uint8_t g = data[payload + static_cast<std::size_t>(i)];
             put(image, i % w, i / w, g, g, g, 255);
@@ -151,16 +151,16 @@ Image decodeTpc(const std::vector<std::uint8_t>& data, const std::string& name)
                && (dataSize == static_cast<std::uint32_t>(w * h * 3) || dataSize == 0)) {
         // dataSize 0 marks an uncompressed TPC (the portraits.2da art is 64x64 RGB);
         // a compressed one carries its payload size and is DXT1.
-        requireRange(data.size(), payload, static_cast<std::size_t>(w) * h * 3u, "TPC rgb");
+        requireRange(data.size(), payload, static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 3u, "TPC rgb");
         for (int i = 0; i < w * h; ++i) {
             const std::size_t o = payload + static_cast<std::size_t>(i) * 3u;
             put(image, i % w, i / w, data[o], data[o + 1], data[o + 2], 255);
         }
     } else if (encoding == 4 && (dataSize == static_cast<std::uint32_t>(w * h * 4) || dataSize == 0)) {
-        requireRange(data.size(), payload, static_cast<std::size_t>(w) * h * 4u, "TPC rgba");
-        std::memcpy(image.rgba.data(), data.data() + payload, static_cast<std::size_t>(w) * h * 4u);
+        requireRange(data.size(), payload, static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, "TPC rgba");
+        std::memcpy(image.rgba.data(), data.data() + payload, static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u);
     } else if (encoding == 0x0C) {
-        requireRange(data.size(), payload, static_cast<std::size_t>(w) * h * 4u, "TPC bgra");
+        requireRange(data.size(), payload, static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, "TPC bgra");
         for (int i = 0; i < w * h; ++i) {
             const std::size_t o = payload + static_cast<std::size_t>(i) * 4u;
             put(image, i % w, i / w, data[o + 2], data[o + 1], data[o], data[o + 3]);
@@ -207,15 +207,16 @@ Image decodeTga(const std::vector<std::uint8_t>& data, const std::string& name)
         if (colorMapEntry != 16 && colorMapEntry != 24 && colorMapEntry != 32) {
             throw FormatError(name + ": unsupported TGA color map");
         }
-        const std::size_t bytes = static_cast<std::size_t>(mapLength) * (colorMapEntry / 8);
+        const std::size_t bytes = static_cast<std::size_t>(mapLength) * static_cast<std::size_t>(colorMapEntry / 8);
         requireRange(data.size(), pos, bytes, "TGA color map");
-        colorMap.assign(data.begin() + pos, data.begin() + pos + bytes);
+        colorMap.assign(data.begin() + static_cast<std::ptrdiff_t>(pos),
+                        data.begin() + static_cast<std::ptrdiff_t>(pos + bytes));
         pos += bytes;
     }
     Image image;
     image.width = w;
     image.height = h;
-    image.rgba.assign(static_cast<std::size_t>(w) * h * 4u, 0u);
+    image.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, 0u);
     const bool topDown = (descriptor & 0x20u) != 0;
     const bool rightLeft = (descriptor & 0x10u) != 0;
     const auto store = [&](int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
@@ -470,7 +471,7 @@ Image decodeCubeLatLong(const std::vector<std::uint8_t>& data, const std::string
         Image& image = faces[static_cast<std::size_t>(face)];
         image.width = w;
         image.height = w;
-        image.rgba.assign(static_cast<std::size_t>(w) * w * 4u, 0u);
+        image.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(w) * 4u, 0u);
         const std::size_t payload = 128u + stride * static_cast<std::size_t>(face);
         if (compressed && (encoding == 2 || encoding == 4)) {
             decodeDxt(data, payload, w, w, image, encoding == 4);
@@ -509,8 +510,8 @@ Image decodeCubeLatLong(const std::vector<std::uint8_t>& data, const std::string
                     case 3: row = w - 1 - x; column = y; break;
                     default: break;
                     }
-                    std::memcpy(target.rgba.data() + (static_cast<std::size_t>(row) * w + column) * 4u,
-                                source.rgba.data() + (static_cast<std::size_t>(y) * w + x) * 4u, 4u);
+                    std::memcpy(target.rgba.data() + (static_cast<std::size_t>(row) * static_cast<std::size_t>(w) + static_cast<std::size_t>(column)) * 4u,
+                                source.rgba.data() + (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 4u, 4u);
                 }
             }
         }
@@ -520,7 +521,7 @@ Image decodeCubeLatLong(const std::vector<std::uint8_t>& data, const std::string
     Image out;
     out.width = w * 4;
     out.height = w * 2;
-    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height * 4u, 0u);
+    out.rgba.assign(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height) * 4u, 0u);
     const float pi = 3.14159265358979f;
     for (int y = 0; y < out.height; ++y) {
         const float polar = (static_cast<float>(y) + 0.5f) / static_cast<float>(out.height) * pi;
@@ -555,8 +556,8 @@ Image decodeCubeLatLong(const std::vector<std::uint8_t>& data, const std::string
             const int fx = std::clamp(static_cast<int>((sc / ma * 0.5f + 0.5f) * static_cast<float>(w)), 0, w - 1);
             const int fy = std::clamp(static_cast<int>((tc / ma * 0.5f + 0.5f) * static_cast<float>(w)), 0, w - 1);
             const std::uint8_t* source = faces[static_cast<std::size_t>(face)].rgba.data()
-                + (static_cast<std::size_t>(fy) * w + fx) * 4u;
-            std::uint8_t* target = out.rgba.data() + (static_cast<std::size_t>(y) * out.width + x) * 4u;
+                + (static_cast<std::size_t>(fy) * static_cast<std::size_t>(w) + static_cast<std::size_t>(fx)) * 4u;
+            std::uint8_t* target = out.rgba.data() + (static_cast<std::size_t>(y) * static_cast<std::size_t>(out.width) + static_cast<std::size_t>(x)) * 4u;
             std::memcpy(target, source, 4u);
         }
     }

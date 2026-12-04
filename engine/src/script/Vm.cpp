@@ -383,7 +383,7 @@ std::optional<std::size_t> Vm::step(const Instruction& ins)
         if (ins.qualifier == 0x03) {
             stack_.push_back(Value::makeInt(ins.operand0));
         } else if (ins.qualifier == 0x04) {
-            stack_.push_back(Value::makeFloat(ins.f0));
+            stack_.push_back(Value::makeFloat(static_cast<double>(ins.f0)));
         } else if (ins.qualifier == 0x05) {
             // Built as a C string, so a NUL ends it (005e5680).
             const auto end = std::find(ins.bytes.begin(), ins.bytes.end(), std::uint8_t{0});
@@ -566,7 +566,7 @@ std::optional<std::size_t> Vm::step(const Instruction& ins)
             const Value& left = stack_[static_cast<std::size_t>(size - i - count)];
             equal = valuesEqual(left, right) && equal;
         }
-        stack_.erase(stack_.end() - static_cast<std::ptrdiff_t>(std::max<std::int64_t>(0, count) * 2), stack_.end());
+        stack_.erase(stack_.end() - std::max<std::int64_t>(0, count) * 2, stack_.end());
         stack_.push_back(Value::makeInt((ins.op == Op::EQUAL) == equal ? 1 : 0));
         return next;
     }

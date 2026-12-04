@@ -222,7 +222,7 @@ std::array<float, 4> quatSlerp(std::array<float, 4> a, std::array<float, 4> b, f
     }
     if (dot > 0.9995f) {
         std::array<float, 4> result{};
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             result[i] = a[i] + (b[i] - a[i]) * t;
         }
         return quatNormalize(result);
@@ -232,7 +232,7 @@ std::array<float, 4> quatSlerp(std::array<float, 4> a, std::array<float, 4> b, f
     const float s0 = std::sin((1.0f - t) * theta) / sinTheta;
     const float s1 = std::sin(t * theta) / sinTheta;
     std::array<float, 4> result{};
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         result[i] = a[i] * s0 + b[i] * s1;
     }
     return quatNormalize(result);
@@ -813,9 +813,9 @@ std::vector<Mdl::Controller> Mdl::parseControllers(std::uint32_t nodeHeader) con
                 key.time = readF32(bytes, mdl_.size(), keyBase + row * 4u, "MDL key time");
                 const std::uint32_t packed = readU32(bytes, mdl_.size(), valueBase + row * 4u,
                                                      "MDL packed quaternion");
-                const float x = ((packed & 0x7FFu) / 1023.0f) - 1.0f;
-                const float y = (((packed >> 11) & 0x7FFu) / 1023.0f) - 1.0f;
-                const float z = ((packed >> 22) / 511.0f) - 1.0f;
+                const float x = (static_cast<float>(packed & 0x7FFu) / 1023.0f) - 1.0f;
+                const float y = (static_cast<float>((packed >> 11) & 0x7FFu) / 1023.0f) - 1.0f;
+                const float z = (static_cast<float>(packed >> 22) / 511.0f) - 1.0f;
                 const float w = std::sqrt(std::max(0.0f, 1.0f - (x * x + y * y + z * z)));
                 key.data = {w, x, y, z};
                 controller.keys.push_back(std::move(key));
@@ -1707,8 +1707,8 @@ SaberQuat saberMultiply(const SaberQuat& a, const SaberQuat& b)
 // 004a9e00: shortest-way slerp, unnormalised; a is taken by value.
 SaberQuat saberSlerp(SaberQuat a, const SaberQuat& b, float t)
 {
-    double d = static_cast<double>(a[3]) * b[3] + static_cast<double>(a[2]) * b[2]
-        + static_cast<double>(a[1]) * b[1] + static_cast<double>(a[0]) * b[0];
+    double d = static_cast<double>(a[3]) * static_cast<double>(b[3]) + static_cast<double>(a[2]) * static_cast<double>(b[2])
+        + static_cast<double>(a[1]) * static_cast<double>(b[1]) + static_cast<double>(a[0]) * static_cast<double>(b[0]);
     if (d < 0.0) {
         for (float& c : a) {
             c = -c;
@@ -1723,10 +1723,10 @@ SaberQuat saberSlerp(SaberQuat a, const SaberQuat& b, float t)
     if (theta == 0.0f) {
         return a;
     }
-    const double sinTheta = static_cast<float>(std::sin(static_cast<double>(theta)));
-    const float part = static_cast<float>(static_cast<double>(theta) * t);
+    const double sinTheta = static_cast<double>(static_cast<float>(std::sin(static_cast<double>(theta))));
+    const float part = static_cast<float>(static_cast<double>(theta) * static_cast<double>(t));
     const float sb = static_cast<float>(std::sin(static_cast<double>(part)) / sinTheta);
-    const float sa = static_cast<float>(std::sin(static_cast<double>(theta) - part) / sinTheta);
+    const float sa = static_cast<float>(std::sin(static_cast<double>(theta) - static_cast<double>(part)) / sinTheta);
     return {a[0] * sa + b[0] * sb, a[1] * sa + b[1] * sb, a[2] * sa + b[2] * sb, a[3] * sa + b[3] * sb};
 }
 
@@ -1734,7 +1734,7 @@ SaberQuat saberSlerp(SaberQuat a, const SaberQuat& b, float t)
 Vec3 saberUnit(Vec3 v)
 {
     const float n = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    if (!(n >= 1e-9)) {
+    if (!(static_cast<double>(n) >= 1e-9)) {
         return {1.0f, 0.0f, 0.0f};
     }
     const float inv = 1.0f / n;
@@ -1793,9 +1793,9 @@ void saberTrailUpdate(SaberTrail& trail, float dt, Vec3 position, const SaberQua
     std::int16_t index = trail.tail;
     std::int16_t removed = 0;
     for (std::int16_t i = 0; i < trail.count; ++i) {
-        const double aged = static_cast<double>(dt) + trail.age[static_cast<std::size_t>(index)];
+        const double aged = static_cast<double>(dt) + static_cast<double>(trail.age[static_cast<std::size_t>(index)]);
         trail.age[static_cast<std::size_t>(index)] = static_cast<float>(aged);
-        if (aged > kTrailMaxAge && trail.count - removed > 1) {
+        if (aged > static_cast<double>(kTrailMaxAge) && trail.count - removed > 1) {
             ++removed;
             if (++trail.tail == kTrailRing) {
                 trail.tail = 0;
@@ -1854,9 +1854,9 @@ std::vector<std::vector<std::pair<TrailPoint, TrailPoint>>> saberTrailStrips(
     };
     const auto lerp = [](Vec3 from, Vec3 to, float t) {
         const double u = 1.0 - static_cast<double>(t);
-        return Vec3{static_cast<float>(t * static_cast<double>(to.x) + u * from.x),
-                    static_cast<float>(t * static_cast<double>(to.y) + u * from.y),
-                    static_cast<float>(t * static_cast<double>(to.z) + u * from.z)};
+        return Vec3{static_cast<float>(static_cast<double>(t) * static_cast<double>(to.x) + u * static_cast<double>(from.x)),
+                    static_cast<float>(static_cast<double>(t) * static_cast<double>(to.y) + u * static_cast<double>(from.y)),
+                    static_cast<float>(static_cast<double>(t) * static_cast<double>(to.z) + u * static_cast<double>(from.z))};
     };
     const Vec3 width = sp[4] - sp[0];
     const float bladeWidth = std::sqrt(width.x * width.x + width.y * width.y + width.z * width.z);
@@ -1888,13 +1888,13 @@ std::vector<std::vector<std::pair<TrailPoint, TrailPoint>>> saberTrailStrips(
         }
         float t = static_cast<float>(next);
         for (;;) {
-            const double sum = static_cast<double>(kTrailStep) + total;
+            const double sum = static_cast<double>(kTrailStep) + static_cast<double>(total);
             total = static_cast<float>(sum);
-            if (sum > kTrailMaxAge) {
+            if (sum > static_cast<double>(kTrailMaxAge)) {
                 return;
             }
             strip(t);
-            next = static_cast<double>(kTrailStep) / span + t;
+            next = static_cast<double>(kTrailStep) / span + static_cast<double>(t);
             t = static_cast<float>(next);
             if (!(next < 1.0)) {
                 return;
@@ -1955,9 +1955,9 @@ std::vector<std::vector<std::pair<TrailPoint, TrailPoint>>> saberTrailStrips(
         SaberQuat q = nQ;
         const std::uint16_t tip = kSaberRow - 1;
         for (std::int16_t k = 1; k < trail.count; ++k) {
-            const Vec3 ahead{static_cast<float>(-static_cast<double>(oAt.x) + 2.0 * nAt.x),
-                             static_cast<float>(-static_cast<double>(oAt.y) + 2.0 * nAt.y),
-                             static_cast<float>(-static_cast<double>(oAt.z) + 2.0 * nAt.z)};
+            const Vec3 ahead{static_cast<float>(-static_cast<double>(oAt.x) + 2.0 * static_cast<double>(nAt.x)),
+                             static_cast<float>(-static_cast<double>(oAt.y) + 2.0 * static_cast<double>(nAt.y)),
+                             static_cast<float>(-static_cast<double>(oAt.z) + 2.0 * static_cast<double>(nAt.z))};
             const Vec3 oldDir = local(oAt, oQ, sp[tip]) - local(oAt, oQ, sp[0]);
             const Vec3 newDir = local(nAt, nQ, sp[tip]) - local(nAt, nQ, sp[0]);
             const SaberQuat aheadQ = saberMultiply(nQ, saberArc(oldDir, newDir));
@@ -2362,11 +2362,11 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
             }
             if (laidOut && !drewTrail) {
                 const auto row = [](std::uint16_t first) {
-                    std::vector<std::uint16_t> out;
+                    std::vector<std::uint16_t> indices;
                     for (std::uint16_t k = 0; k < kSaberRow; ++k) {
-                        out.push_back(static_cast<std::uint16_t>(first + k));
+                        indices.push_back(static_cast<std::uint16_t>(first + k));
                     }
-                    return out;
+                    return indices;
                 };
                 stripFaces(row(0), row(kSaberRow));
                 stripFaces(row(kSaberSecond + kSaberRow), row(kSaberSecond));
