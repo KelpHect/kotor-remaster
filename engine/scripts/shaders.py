@@ -75,6 +75,10 @@ MODULES: list[tuple[str, str, list[str], tuple]] = [
     ("effect.frag", "effect.frag", [], ("file", "effect.frag.spv")),
     ("remaster_compose.frag", "remaster_compose.frag", [], ("file", "remaster_compose.frag.spv")),
     ("remaster_hdr.frag", "remaster_hdr.frag", [], ("file", "remaster_hdr.frag.spv")),
+    # Lane holo (docs/remaster/scifi.md): the sci-fi energy surfaces (saber blades, holograms, force fields, screens).
+    ("energy.vert", "energy.vert", [], ("file", "energy.vert.spv")),
+    ("energy.frag", "energy.frag", [], ("file", "energy.frag.spv")),
+    ("energy_overlay.frag", "energy.frag", ["ENERGY_OVERLAY"], ("file", "energy_overlay.frag.spv")),
     ("shadow.vert", "shadow.vert", [], ("header", "VulkanShadowShaders.h", "kShadowVertSpv")),
     ("shadow.frag", "shadow.frag", [], ("header", "VulkanShadowShaders.h", "kShadowFragSpv")),
     ("ui.vert", "ui.vert", [], ("header", "VulkanUiShaders.h", "kUiVertSpv")),

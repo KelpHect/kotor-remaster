@@ -72,6 +72,23 @@ inline constexpr std::uint32_t kRemasterHdrFragPushConstantBytes = 48u;
 inline constexpr std::uint32_t kRemasterHdrFragSet0Binding0Count = 1u; // combined_image_sampler scene
 inline constexpr std::uint32_t kRemasterHdrFragSet0Binding1Count = 1u; // combined_image_sampler ui
 
+// energy.vert (vert)
+inline constexpr std::uint32_t kEnergyVertPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyVertSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyVertSet4Binding0BlockBytes = 208u;
+
+// energy.frag (frag)
+inline constexpr std::uint32_t kEnergyFragPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kEnergyFragSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyFragSet4Binding0BlockBytes = 208u;
+
+// energy_overlay.frag (frag)
+inline constexpr std::uint32_t kEnergyOverlayFragPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyOverlayFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kEnergyOverlayFragSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyOverlayFragSet4Binding0BlockBytes = 208u;
+
 // shadow.vert (vert)
 inline constexpr std::uint32_t kShadowVertPushConstantBytes = 112u;
 
