@@ -3057,6 +3057,10 @@ private:
         if (drawScene) {
             sceneRenderer_.setRemasterPass(&motion, currentFrame_);
         }
+        // The emitters' glow this frame (lamps that switch with the time of day), for the relight block and the rays.
+        if (drawScene) {
+            sceneRenderer_.updateLampGlow();
+        }
         // Lane relight: the key light's shadow cascades and the frame block, outside rendering; before the rays, whose
         // GI bounces the same live light.
         const VkDescriptorSet relightSet = drawScene && relight_.ready()

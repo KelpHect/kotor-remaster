@@ -476,7 +476,7 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         const std::vector<kotor::SceneLight::Light>& lights = scene.sceneLight->lights;
         for (std::size_t i = 0; i < state.fileLightCount && i < lights.size(); ++i) {
             const kotor::SceneLight::Light& light = lights[i];
-            const float scale = light.intensity * (light.onAtNight ? sky.night : 1.0f);
+            const float scale = light.intensity * kotor::lampLevel(light, i, sky);
             if (scale <= 1e-4f) {
                 continue;
             }
@@ -620,6 +620,12 @@ VkDescriptorSet VulkanRelight::prepare(VkCommandBuffer cmd, std::uint32_t slot, 
         return VK_NULL_HANDLE;
     }
     fillBlock(scene, camera, extent);
+    // The emitters' glow this frame (lamps switch with the time of day: VulkanScene::updateLampGlow).
+    std::memset(block_.emitters, 0, sizeof(block_.emitters));
+    const std::vector<std::array<float, 4>>& emitters = sceneRenderer.relightEmitters();
+    for (std::size_t i = 0; i < emitters.size() && i < std::size(block_.emitters); ++i) {
+        std::memcpy(block_.emitters[i], emitters[i].data(), sizeof(block_.emitters[i]));
+    }
     std::memcpy(mapped_[slot], &block_, sizeof(block_));
     if (giAttached_[slot]) {
         detachGi(slot);

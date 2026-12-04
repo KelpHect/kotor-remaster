@@ -589,6 +589,53 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                     if (k == "on_at_night") {
                         return s.boolean(f, p, one.onAtNight);
                     }
+                    if (k == "on_at") {
+                        return s.optionalNumber(f, p, -90.0f, 90.0f, one.onAt);
+                    }
+                    if (k == "spread") {
+                        return s.number(f, p, 0.0f, 30.0f, one.spread);
+                    }
+                    if (k == "warmup") {
+                        const std::string* kind = f.string();
+                        if (kind == nullptr || (*kind != "ramp" && *kind != "flicker")) {
+                            return s.fail(p, "expected \"ramp\" or \"flicker\"");
+                        }
+                        one.warmup = *kind == "flicker" ? SceneLight::Light::Warmup::Flicker : SceneLight::Light::Warmup::Ramp;
+                        return true;
+                    }
+                    if (k == "warmup_span") {
+                        return s.number(f, p, 0.01f, 30.0f, one.warmupSpan);
+                    }
+                    if (k == "emissive_textures") {
+                        const JsonArray* list = f.array();
+                        if (list == nullptr) {
+                            return s.fail(p, "expected a list of texture names");
+                        }
+                        for (std::size_t i = 0; i < list->size(); ++i) {
+                            const std::string* name = (*list)[i].string();
+                            if (name == nullptr || name->empty()) {
+                                return s.fail(p + "[" + std::to_string(i) + "]", "expected a texture name");
+                            }
+                            std::string lower = *name;
+                            for (char& ch : lower) {
+                                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                            }
+                            one.emissiveTextures.push_back(lower);
+                        }
+                        return true;
+                    }
+                    if (k == "emissive_radius") {
+                        return s.number(f, p, 0.0f, 50.0f, one.emissiveRadius);
+                    }
+                    if (k == "emissive_strength") {
+                        return s.number(f, p, 0.0f, 64.0f, one.emissiveStrength);
+                    }
+                    if (k == "emissive_threshold") {
+                        return s.number(f, p, 0.0f, 1.0f, one.emissiveThreshold);
+                    }
+                    if (k == "emissive_chroma") {
+                        return s.boolean(f, p, one.emissiveChroma);
+                    }
                     kn = false;
                     return true;
                 });

@@ -4,6 +4,26 @@
 
 #define RT_SET 0
 #include "rt_common.glsl"
+#define SURFACE_TABLE_REFERENCE
+#include "surface_material.glsl"
+
+// The remaster emission record of a geometry record's texture (GeomRecord pad0, pad1: the surface table's
+// address, docs/remaster/materials.md), or a record with no emission.
+SurfaceMaterial ptSurface(GeomRecord r)
+{
+    SurfaceMaterial none = SurfaceMaterial(0u, 0u, 1.0, 0.0, 0.04, 0.0, 0u, 0u);
+    if (r.pad0 == 0u && r.pad1 == 0u) {
+        return none;
+    }
+    SurfaceTable table = SurfaceTable(uvec2(r.pad0, r.pad1));
+    return r.texture < table.surfaceHeader.x ? table.surfaceRecords[r.texture] : none;
+}
+
+// rm-rt's writeLights puts every triangle of a remaster emitter into emissive[] (next-event estimation).
+bool ptSurfaceEmits(GeomRecord r)
+{
+    return unpackHalf2x16(ptSurface(r).pad).x > 0.0;
+}
 
 // PtMaterial.kind (VulkanPathTracer.cpp kMat*).
 const uint kMatEnvMap = 1u;       // environment-mapped: a mirror lobe of weight 1 - texel alpha
@@ -425,6 +445,8 @@ Shade ptShade(Surface s, float coneDistance)
     // Self illumination (MDL selfillumcolor; zero on lightmapped meshes, as retail 00473af6): the
     // Classic texel x (light + self illumination) makes it light the surface emits.
     o.emission = base * toLinear(min(s.selfIllum, vec3(1.0)));
+    // Remaster emission (lights, signs, screens; surface_material.glsl), HDR.
+    o.emission += surfaceEmission(ptSurface(r), texel.rgb);
     // The lightmap is the area's light, baked: its sun, its lamps (many not in the module at all) and their
     // bounces, the light the Classic scene.frag multiplies the texel by (capped at 1). The lights in the
     // light list would count it again, so a lightmapped surface takes the lightmap as the light that reaches
@@ -642,7 +664,7 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
         Shade sh = ptShade(s, coneDistance);
         // rm-rt's emissive[] holds the triangles glowing past its threshold: next-event estimation counts
         // them, a path that meets one by chance adds nothing (unless it came off a mirror).
-        bool inLightList = ptEmitterCount() > 0u && maxOf(s.selfIllum) >= pt.sky.w;
+        bool inLightList = ptEmitterCount() > 0u && (maxOf(s.selfIllum) >= pt.sky.w || ptSurfaceEmits(rtRecord(s.record)));
         if (!inLightList || specular) {
             // A diffuse path that meets an unlit shell (the sky dome around an outdoor area) has left the area:
             // it sees at least the sky (the Classic ambient), not only the dome's dim texel. A mirror ray sees
