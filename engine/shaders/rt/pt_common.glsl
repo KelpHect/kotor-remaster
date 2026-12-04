@@ -200,7 +200,8 @@ Surface ptSurfaceAt(vec3 origin, vec3 dir, float t, uint record, uint primitive,
 Surface ptTrace(vec3 origin, vec3 dir, float tmax, uint mode)
 {
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, kMaskAll, origin, 0.0, dir, max(tmax, 0.0));
+    rtSafeRay(origin, dir, tmax);
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, kMaskAll, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
     while (visits < kPtMaxCandidates && rayQueryProceedEXT(rq)) {
         ++visits;
@@ -259,7 +260,8 @@ float ptVisibility(vec3 origin, vec3 dir, float tmax)
     float transmit = 1.0;
     bool blockTransmissive = ptHas(kFlagCaustics);
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, kMaskAll, origin, 0.0, dir, max(tmax, 0.0));
+    rtSafeRay(origin, dir, tmax);
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, kMaskAll, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
     while (visits < kPtMaxCandidates && rayQueryProceedEXT(rq)) {
         ++visits;
