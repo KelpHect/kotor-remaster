@@ -2607,6 +2607,8 @@ private:
         }
         // Lane materials: the surface material overrides and the class debug view (docs/remaster/materials.md).
         sceneRenderer_.setSurfaceMaterials(remaster_.materials, remaster_.debugMaterials);
+        // Lane nature: a scene light file may ask for wind and dense grass (docs/remaster/nature.md).
+        sceneRenderer_.setNatureCapable(!remaster_.sceneLight.empty() || !remaster_.sceneLightDir.empty());
         if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), error, hdrMode_,
                                uiFormat_)
             || !sceneRenderer_.enableRemaster(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
@@ -3054,6 +3056,10 @@ private:
         const bool drawScene = sceneReady_ && scene_ != nullptr;
         if (drawScene) {
             sceneRenderer_.setRemasterPass(&motion, currentFrame_);
+        }
+        // The emitters' glow this frame (lamps that switch with the time of day), for the relight block and the rays.
+        if (drawScene) {
+            sceneRenderer_.updateLampGlow();
         }
         // Lane relight: the key light's shadow cascades and the frame block, outside rendering; before the rays, whose
         // GI bounces the same live light.
@@ -3861,7 +3867,7 @@ private:
         if (!rayTracing_.initialize(device_, physicalDevice_, graphicsQueue_, commandPool_, formats,
                                     sceneRenderer_.depthFormat(), modes, rt, kMaxFramesInFlight,
                                     sceneRenderer_.remasterPipelineLayout(),
-                                    VulkanScene::shaderSpv("scene_rm.vert.spv"), error)) {
+                                    VulkanScene::shaderSpv(sceneRenderer_.sceneVertexFile()), error)) {
             logError(concat("remaster: ray tracing initialization failed, remaster frame without it: ", error));
             rayTracing_.shutdown();
             return;

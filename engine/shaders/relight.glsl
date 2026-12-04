@@ -8,6 +8,7 @@
 
 const int kRelightLights = 32;
 const int kRelightCascades = 3;
+const int kRelightEmitters = 128; // VulkanScene::kRelightEmitters
 
 layout(set = 5, binding = 0, std140) uniform RelightFrame {
     mat4 cascadeViewProj[4]; // world -> shadow clip (xy -1..1, depth 0..1)
@@ -25,6 +26,9 @@ layout(set = 5, binding = 0, std140) uniform RelightFrame {
     vec4 lightSpot[kRelightLights];     // xyz the direction a spot points, w: cos of the outer cone
     vec4 lightCone[kRelightLights];     // x: cos of the inner cone
     vec4 gi;                 // x: 1 when the ray-traced GI is bound (bindings 3, 4), y: its strength
+    // Glowing batches (VulkanScene::updateLampGlow; slot = the emitter in motion.w - 1): x strength now (a lamp's
+    // level applied), y luminance threshold, z 1 = only saturated texels (surface_material.glsl surfaceEmissionMask).
+    vec4 emitters[kRelightEmitters];
 } rl;
 layout(set = 5, binding = 1) uniform sampler2DArrayShadow relightShadow;
 layout(set = 5, binding = 2) uniform sampler2DArray relightShadowDepth;
