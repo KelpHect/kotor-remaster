@@ -26,6 +26,7 @@ struct RelightSettings {
     float lightmapAo = 0.25f;        // share of the baked lightmap kept as an occlusion / detail term (0..1)
     float sunIntensity = 1.0f;       // scales the sun (and the moon)
     float skyIntensity = 1.0f;       // scales the sky / ground hemisphere
+    float giFill = 1.0f;             // lane worlds: scales the traced bounce that replaces the hemisphere under RT GI
     std::optional<Vec3> skyColour;   // replaces the time of day's sky colour (display-referred)
     std::optional<Vec3> groundColour; // replaces the ground bounce colour
     float retailLights = 1.0f;       // scales the area's own (retail) lights; 0 leaves them out

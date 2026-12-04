@@ -93,6 +93,9 @@ struct SkyParams {
     bool roomsSet = false;
     // Lane worlds. A file may give "suns" or "volumetric_clouds" with "enabled": false (the painted sky kept).
     std::vector<SunDisc> suns;
+    // Lane worlds: the procedural sky's colour multiplied toward the zenith (1 at the horizon, this straight up):
+    // the deep zenith blue of the painted sky it replaces. {1,1,1} = none.
+    Vec3 zenithTint{1.0f, 1.0f, 1.0f};
     VolumetricClouds clouds;
 };
 

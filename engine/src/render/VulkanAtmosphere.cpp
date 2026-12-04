@@ -71,6 +71,7 @@ struct AtmosFrame {
     float cloud1[4];
     float cloud2[4];
     float cloud3[4];
+    float skyZenith[4];
     float lightPosition[16][4];
     float lightColour[16][4];
     float lightSpot[16][4];
@@ -1332,6 +1333,14 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         block.far2[2] = worldsCut ? 0.0f : kCloudHistoryBlend;
         block.far2[3] = a;
         block.skyClouds[0] = 0.0f; // the volumetric clouds replace the procedural sky's flat layer
+    }
+    block.skyZenith[0] = 1.0f;
+    block.skyZenith[1] = 1.0f;
+    block.skyZenith[2] = 1.0f;
+    if (settings.sky != nullptr) {
+        block.skyZenith[0] = settings.sky->zenithTint.x;
+        block.skyZenith[1] = settings.sky->zenithTint.y;
+        block.skyZenith[2] = settings.sky->zenithTint.z;
     }
     if (settings.worlds() && !loggedWorlds_) {
         loggedWorlds_ = true;

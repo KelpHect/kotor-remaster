@@ -3086,7 +3086,10 @@ private:
             // The relit surfaces take the traced GI in place of the sky hemisphere (scene_relight.frag).
             const VkImageView gi = rayTracing_.giResultView();
             if (relightSet != VK_NULL_HANDLE && gi != VK_NULL_HANDLE) {
-                relight_.attachGi(currentFrame_, gi, rayTracing_.gbufferDepthView(), 1.0f);
+                // Lane worlds: the file's relight gi_fill scales the bounce (the shadow fill under RT GI).
+                const kotor::SceneLight* lightFile = scene_ != nullptr ? scene_->sceneLight.get() : nullptr;
+                const float giFill = lightFile != nullptr && lightFile->relight ? lightFile->relight->giFill : 1.0f;
+                relight_.attachGi(currentFrame_, gi, rayTracing_.gbufferDepthView(), giFill);
             }
         }
         if (rayTracing && rayTracing_.modes().midScene()) {

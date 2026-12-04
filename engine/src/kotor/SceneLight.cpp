@@ -751,6 +751,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "sky_intensity") {
                     return s.number(f, p, 0.0f, kColourMax, r.skyIntensity);
                 }
+                if (k == "gi_fill") {
+                    return s.number(f, p, 0.0f, 8.0f, r.giFill);
+                }
                 if (k == "sky_colour" || k == "ground_colour") {
                     Vec3 c;
                     if (!s.vec3(f, p, 0.0f, kColourMax, c)) {
@@ -957,6 +960,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 }
                 if (k == "twilight_haze") {
                     return s.number(f, p, 0.0f, 10.0f, sky.twilightHaze);
+                }
+                if (k == "zenith_tint") {
+                    return s.vec3(f, p, 0.0f, 2.0f, sky.zenithTint);
                 }
                 if (k == "suns") {
                     const JsonArray* list = f.array();

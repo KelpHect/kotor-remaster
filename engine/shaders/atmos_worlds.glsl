@@ -135,6 +135,21 @@ float worldsPaintedGround(vec3 world)
     return 1.0 - smoothstep(keep - atmos.horizon0.w, keep + atmos.horizon0.w, elevation);
 }
 
+// How much a painted texel below "keep_below" is ground (mesas, dunes) rather than the painted haze and sky down
+// there: its chroma nearer the measured painted ground's than the painted sky band's. 1 without both means.
+float worldsGroundLike(vec3 painted)
+{
+    vec4 ground = measure.means[1];
+    vec4 skyBand = measure.means[3];
+    if (ground.w < 0.5 || skyBand.w < 0.5) {
+        return 1.0;
+    }
+    vec3 c = painted / max(painted.r + painted.g + painted.b, 1e-4);
+    vec3 g = ground.rgb / max(ground.r + ground.g + ground.b, 1e-4);
+    vec3 k = skyBand.rgb / max(skyBand.r + skyBand.g + skyBand.b, 1e-4);
+    return smoothstep(-0.015, 0.015, distance(c, k) - distance(c, g));
+}
+
 // The painted ground in the light of the walkable terrain: its measured mean moved onto the terrain edge's, its
 // saturation, then the aerial perspective of the distance the far terrain fades out at.
 vec3 worldsMatchBackdrop(vec3 painted, vec3 horizonColour)

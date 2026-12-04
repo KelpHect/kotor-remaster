@@ -126,6 +126,8 @@ that moves moves with the game clock (`Scene::clock`), so recordings repeat exac
 | `volumetrics.ground_dust` | a ground-hugging dust layer in the haze march: `density` (per m), `height` (e-folding m above the base height), `colour` (albedo), `scale` (m, wisp size), `contrast` (0 uniform .. 2 sparse wisps), `wind_speed`, `wind_direction`, `reach` (m). Not cleared near the eye |
 | `volumetrics.shaft_limit` | the haze's scattered light is scaled by the exposure and soft-limited to this many times the scene's measured mean luminance (0 = off, as before) |
 | `volumetrics.shaft_phase_max` | caps the sun's Henyey-Greenstein peak (isotropic = 1), so a low sun in view glows instead of whiting out |
+| `sky.zenith_tint` | rgb: the procedural sky multiplied by it straight up, by none at the horizon (`sqrt` of the elevation's sine between): a painted sky's deep zenith blue. Default 1,1,1 |
+| `relight.gi_fill` | scales the traced bounce that replaces the sky hemisphere when RT GI is on (default 1): the shadow fill, so sunlit shadows are never black |
 
 **Measurements.** `atmos_measure.comp` reads one pixel in 16 of the scene before the haze into four buckets (the
 walkable terrain's far edge, the painted backdrop's ground, every surface, the painted sky just above the
@@ -147,6 +149,13 @@ a dual-lobe phase (silver lining), the sky's light from above; a second sun ligh
 the horizon colour. Temporal: last frame's result for the same direction (20 % new). The cloud shadow map
 (256², 12 km square around the eye) darkens the sunlit ground in the composite (normal from the depth, the haze's
 sun shadow map for what the sun reaches), the far terrain, and the haze's sun light (shafts through the gaps).
+
+**Order.** rm-post's AO runs before the atmosphere when both are on: AO darkens the surface only, and the haze in
+front softens it with depth like everything else (applied after, it darkened the haze in front of a shadowed spot).
+Creatures are not in the haze's sun shadow map (their shadow columns drew dark ghosts over distant people). With
+the procedural sky on, the listed sky rooms are also out of the rays' acceleration structure: reflections and GI
+miss to the procedural sky. A `horizon` block that keeps the painted ground keeps the dome drawn; otherwise the
+scene pass leaves the sky rooms out and the sky goes under what was drawn over it (the HDR alpha).
 
 **Open.** The second sun lights the haze, clouds and far terrain, not relit surfaces (one key light in relight).
 Wind-blown sand off the crests is lane vfx's particle streaks; the dust layer is the volumetric side.
