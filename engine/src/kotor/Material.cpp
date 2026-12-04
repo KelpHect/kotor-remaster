@@ -523,7 +523,7 @@ BumpCell bumpCellAt(const TextureBatch& batch, float clock)
 
 float batchAlphaRef(const TextureBatch& batch, Vec3 eye)
 {
-    if (batch.maxDistance <= 0.0f) {
+    if (batch.maxDistance <= 0.0f || batch.natureGrass) { // lane nature fades its blades in the vertex shader
         return batch.alphaRef;
     }
     // Retail 004a6d30: a chunk's alpha is 1 - (d2 - 225) / (900 - 225), so it fades over 15 to 30 m

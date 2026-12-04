@@ -5,6 +5,7 @@
 
 #include "core/Log.h"
 #include "kotor/Relight.h"
+#include "kotor/SceneLight.h"
 #include "render/GpuFatal.h"
 
 #include <SDL3/SDL.h>
@@ -17,6 +18,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -1117,6 +1120,40 @@ VulkanScene::GpuMesh VulkanScene::uploadMesh(const std::vector<kotor::SceneVerte
     mesh.entity = entity;
     mesh.batches = batches;
     mesh.vertexBytes = vertices.size() * sizeof(kotor::SceneVertex);
+    if (natureCapable_) {
+        // Lane nature: where each batch stands (its sway weights run from its lowest to its highest point).
+        // Ground tells itself apart by its shape: most of its area faces up and it spreads far wider than it rises.
+        mesh.batchBounds.assign(batches.size(), {0.0f, 0.0f, 0.0f, 0.0f});
+        for (std::size_t b = 0; b < batches.size(); ++b) {
+            kotor::Vec3 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+            kotor::Vec3 high{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+            double area = 0.0;
+            double up = 0.0;
+            const std::size_t end = std::min<std::size_t>(std::size_t{batches[b].firstIndex} + batches[b].indexCount, indices.size());
+            for (std::size_t i = batches[b].firstIndex; i + 2u < end; i += 3u) {
+                if (indices[i] >= vertices.size() || indices[i + 1u] >= vertices.size() || indices[i + 2u] >= vertices.size()) {
+                    continue;
+                }
+                const kotor::Vec3& a = vertices[indices[i]].position;
+                const kotor::Vec3& c1 = vertices[indices[i + 1u]].position;
+                const kotor::Vec3& c2 = vertices[indices[i + 2u]].position;
+                for (const kotor::Vec3* p : {&a, &c1, &c2}) {
+                    low = {std::min(low.x, p->x), std::min(low.y, p->y), std::min(low.z, p->z)};
+                    high = {std::max(high.x, p->x), std::max(high.y, p->y), std::max(high.z, p->z)};
+                }
+                const kotor::Vec3 n = kotor::cross(c1 - a, c2 - a);
+                const double twice = static_cast<double>(kotor::length(n));
+                area += twice;
+                if (twice > 0.0 && std::abs(static_cast<double>(n.z)) / twice > 0.8) {
+                    up += twice;
+                }
+            }
+            if (low.z <= high.z) {
+                mesh.batchBounds[b] = {low.z, high.z, area > 0.0 ? static_cast<float>(up / area) : 0.0f,
+                                       std::max(high.x - low.x, high.y - low.y)};
+            }
+        }
+    }
     if (vertices.empty() || indices.empty()) {
         return mesh;
     }
@@ -1979,10 +2016,12 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 5, 1, &relightSet_, 0,
                                 nullptr);
     }
+    // Lane nature: the first instance carries the nature key (scene_nature.vert); 0 everywhere else.
+    const std::uint32_t firstInstance = motion_ != nullptr ? natureKey_ : 0u;
     if (indexed) {
-        vkCmdDrawIndexed(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0, 0);
+        vkCmdDrawIndexed(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0, firstInstance);
     } else {
-        vkCmdDraw(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0);
+        vkCmdDraw(commandBuffer, batch.indexCount, 1, batch.firstIndex, firstInstance);
     }
 }
 
@@ -2077,6 +2116,17 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             if (batch.maxDistance > 0.0f && kotor::length(batch.center - camera.eye) > batch.maxDistance) {
                 continue;
             }
+            natureKey_ = view == nullptr ? natureKey(mesh, batch) : 0u;
+            if (natureKey_ != 0u && batch.blend == kotor::BlendMode::Alpha) {
+                // Lane nature: swaying foliage draws solid with an alpha cutout, so it writes the depth and the motion
+                // vectors of its sway (a blended surface writes neither, and FSR would smear it).
+                kotor::TextureBatch solid = batch;
+                solid.blend = kotor::BlendMode::Opaque;
+                solid.alphaRef = std::max(batch.alphaRef, kNatureCutout);
+                drawBatch(commandBuffer, solid, push, light, true);
+                natureKey_ = 0u;
+                continue;
+            }
             if (batch.blend != kotor::BlendMode::Opaque
                 && !(view == nullptr && mesh.entity == UINT32_MAX && kotor::drawsWithStaticGeometry(batch))) {
                 const kotor::Vec3 center = mesh.entity == UINT32_MAX ? batch.center : meshCenter;
@@ -2088,7 +2138,9 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                 continue;
             }
             drawBatch(commandBuffer, batch, push, light, true);
+            natureKey_ = 0u;
         }
+        natureKey_ = 0u;
         ++drawnMeshes;
         // Scene::Render: RenderStaticGeometry, then RenderShadows, then the dynamic geometry.
         if (view == nullptr && &mesh == &meshes_.front()) {
@@ -2100,8 +2152,10 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                 bindMeshVertices(commandBuffer, mesh, push, model.data());
                 vkCmdBindIndexBuffer(commandBuffer, mesh.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
                 for (const kotor::TextureBatch* batch : roomObjects) {
+                    natureKey_ = natureKey(mesh, *batch);
                     drawBatch(commandBuffer, *batch, push, light, true);
                 }
+                natureKey_ = 0u;
             }
         }
     }
@@ -2539,7 +2593,7 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
         return false;
     }
     const VkDeviceSize alignment = std::max<VkDeviceSize>(properties.limits.minUniformBufferOffsetAlignment, 16u);
-    frameStride_ = (sizeof(float) * 52u + alignment - 1u) / alignment * alignment;
+    frameStride_ = (sizeof(float) * frameFloats() + alignment - 1u) / alignment * alignment;
 
     // Binding 0 the frame block, 1 the surface material table (shaders/surface_material.glsl).
     VkDescriptorSetLayoutBinding frameBindings[2]{};
@@ -2601,7 +2655,7 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
         destroyRemaster();
         return false;
     }
-    VkDescriptorBufferInfo bufferInfo{frameBuffer_, 0, sizeof(float) * 52u};
+    VkDescriptorBufferInfo bufferInfo{frameBuffer_, 0, sizeof(float) * frameFloats()};
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = frameSet_;
@@ -2616,7 +2670,7 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
 
     const VkFormat formats[3] = {colour, motion, reactive};
     RemasterPipelines built;
-    if (!createScenePipelines("scene_rm.vert.spv", "scene_rm.frag.spv", formats, 3, true, remasterLayout_,
+    if (!createScenePipelines(sceneVertexFile(), natureCapable_ ? "scene_rm_nature.frag.spv" : "scene_rm.frag.spv", formats, 3, true, remasterLayout_,
                               VK_SAMPLE_COUNT_1_BIT, built.opaque, built.alpha, built.additive, error)
         || built.alpha == VK_NULL_HANDLE || built.additive == VK_NULL_HANDLE) {
         remaster_ = built;
@@ -2738,6 +2792,91 @@ void VulkanScene::writeSurfaceTable(const kotor::Scene& scene)
         }
     }
     logInfo(concat("remaster materials: ", count, " textures, drawn as surfaces:", summary));
+    writeNatureTextures(scene);
+}
+
+// Lane nature (docs/remaster/nature.md): which textures sway, and how. The file's "textures" rules first; then
+// every texture the material table calls foliage from its name or the override file (not from the walkmesh: that
+// is the ground under it), by its name's tokens (kotor::natureRuleOfName).
+void VulkanScene::writeNatureTextures(const kotor::Scene& scene)
+{
+    natureTextures_.clear();
+    if (!natureCapable_ || scene.sceneLight == nullptr || !scene.sceneLight->nature) {
+        return;
+    }
+    const kotor::NatureSettings& nature = *scene.sceneLight->nature;
+    natureTextures_.assign(scene.textures.size(), 0u);
+    const auto flexLevel = [](float flex) -> std::uint8_t {
+        // nature_wind.glsl natureFlex: x1, x0.5, x1.6, x2.4.
+        return flex < 0.75f ? 1u : flex < 1.3f ? 0u : flex < 2.0f ? 2u : 3u;
+    };
+    std::string picked;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < scene.textures.size(); ++i) {
+        std::string name = scene.textures[i].name;
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::optional<kotor::NatureTextureRule> rule;
+        bool named = false;
+        if (const auto it = nature.textures.find(name); it != nature.textures.end()) {
+            rule = it->second;
+            named = true;
+        } else if (i < surfaceRecords_.size()
+                   && surfaceRecords_[i].surface == static_cast<std::uint32_t>(kotor::SurfaceClass::Foliage)
+                   && (surfaceRecords_[i].source == static_cast<std::uint32_t>(kotor::SurfaceSource::Name)
+                       || surfaceRecords_[i].source == static_cast<std::uint32_t>(kotor::SurfaceSource::Override))) {
+            rule = kotor::natureRuleOfName(name);
+        }
+        if (!rule || rule->sway == kotor::NatureSway::None || rule->sway == kotor::NatureSway::Grass) {
+            continue;
+        }
+        natureTextures_[i] = static_cast<std::uint8_t>(static_cast<std::uint8_t>(rule->sway) | (flexLevel(rule->flex) << 2u)
+                                                       | (named ? 16u : 0u));
+        ++count;
+        if (picked.size() < 1500u) {
+            picked += concat(" ", name, "=", kotor::natureSwayName(rule->sway), named ? "(file)" : "");
+        }
+    }
+    logInfo(concat("remaster nature: ", count, " foliage textures sway:", picked));
+}
+
+std::uint32_t VulkanScene::natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const
+{
+    if (!natureCapable_ || motion_ == nullptr || natureTextures_.empty()) {
+        return 0u;
+    }
+    if (batch.natureGrass) {
+        return static_cast<std::uint32_t>(kotor::NatureSway::Grass);
+    }
+    if (batch.texture >= natureTextures_.size() || batch.blend == kotor::BlendMode::Additive) {
+        return 0u;
+    }
+    const std::uint8_t rule = natureTextures_[batch.texture];
+    const std::uint32_t kind = rule & 3u;
+    // An automatic pick sways only as a cut-out or blended card: a solid surface with a leafy name is ground or a
+    // trunk. The file's own rules hold for any surface.
+    if (kind == 0u || ((rule & 16u) == 0u && batch.alphaRef < 0.0f && batch.blend != kotor::BlendMode::Alpha)) {
+        return 0u;
+    }
+    const std::size_t index = static_cast<std::size_t>(&batch - mesh.batches.data());
+    if (index >= mesh.batchBounds.size()) {
+        return 0u;
+    }
+    const float low = mesh.batchBounds[index][0];
+    const float height = mesh.batchBounds[index][1] - low;
+    if (!(height >= 0.05f)) {
+        return 0u;
+    }
+    // Never the ground, even under a grass texture: an automatic pick whose area mostly faces up and that spreads
+    // more than 4 m and over four times wider than it rises is terrain (danm14aa's grass floor), not a plant.
+    const float upShare = mesh.batchBounds[index][2];
+    const float width = mesh.batchBounds[index][3];
+    if ((rule & 16u) == 0u && upShare > 0.5f && width > 4.0f && width > 4.0f * height) {
+        return 0u;
+    }
+    const std::uint32_t base = static_cast<std::uint32_t>(std::clamp((low + 1000.0f) / 0.05f, 0.0f, 65535.0f) + 0.5f);
+    const std::uint32_t rise = static_cast<std::uint32_t>(std::clamp(height / 0.02f, 1.0f, 4095.0f) + 0.5f);
+    return kind | (base << 2u) | (rise << 18u) | (static_cast<std::uint32_t>((rule >> 2u) & 3u) << 30u);
 }
 
 void VulkanScene::destroyRemaster()
@@ -2817,8 +2956,8 @@ void VulkanScene::setRemasterPass(const SceneMotion* motion, std::uint32_t slot)
     const float clock = scene_ != nullptr ? scene_->clock : 0.0f;
     motionSeconds_ = lastMotionClock_ >= 0.0f && !motion->cut ? std::max(clock - lastMotionClock_, 0.0f) : 0.0f;
     lastMotionClock_ = clock;
-    // The frame block (scene.vert "Frame"): three matrices and the jitter.
-    float block[52]{};
+    // The frame block (scene.vert "Frame"): three matrices and the jitter, then lane nature's fields.
+    float block[80]{};
     std::memcpy(block, motion->viewProjection, sizeof(float) * 16u);
     std::memcpy(block + 16, motion->unjittered, sizeof(float) * 16u);
     std::memcpy(block + 32, motion->previous, sizeof(float) * 16u);
@@ -2826,7 +2965,27 @@ void VulkanScene::setRemasterPass(const SceneMotion* motion, std::uint32_t slot)
     block[49] = motion->jitterClip[1];
     block[50] = 1.0f;
     block[51] = motion->mipBias;
-    std::memcpy(static_cast<char*>(frameMapped_) + frameStride_ * motionSlot_, block, sizeof(block));
+    if (natureCapable_) {
+        // scene.vert NATURE (nature_wind.glsl): the wind, the clocks, the amplitudes, the grass fade and light.
+        const kotor::NatureSettings* nature = scene_ != nullptr && scene_->sceneLight != nullptr && scene_->sceneLight->nature
+            ? &*scene_->sceneLight->nature : nullptr;
+        const kotor::NatureSettings defaults;
+        const kotor::NatureSettings& n = nature != nullptr ? *nature : defaults;
+        const kotor::NatureWind wind = nature != nullptr ? kotor::natureWind(n, *scene_) : kotor::NatureWind{};
+        const float grassEnd = std::clamp(n.grassDistance, 10.0f, 200.0f);
+        // The key light (the sun, the moon at night) as every pass reads it (kotor/Relight.h).
+        const kotor::Vec3 sun = scene_ != nullptr ? kotor::sunDirection(*scene_) : kotor::Vec3{0.0f, 0.0f, 1.0f};
+        const kotor::Vec3 sunColour = scene_ != nullptr ? scene_->diffuse : kotor::Vec3{};
+        const float fields[28] = {wind.direction.x, wind.direction.y, wind.strength, clock,
+                                  clock - motionSeconds_, n.gustiness, n.gustSpeed, nature != nullptr ? 1.0f : 0.0f,
+                                  0.012f * n.trunk, 0.035f * n.branch, 0.012f * n.leaf, 0.45f * n.grassBend,
+                                  grassEnd * 0.55f, grassEnd, n.grassGroundBlend, n.grassRootAo,
+                                  n.translucency, n.sheen, 0.0f, 0.0f,
+                                  sun.x, sun.y, sun.z, sun.z > -0.05f ? 1.0f : 0.0f,
+                                  sunColour.x, sunColour.y, sunColour.z, 0.0f};
+        std::memcpy(block + 52, fields, sizeof(fields));
+    }
+    std::memcpy(static_cast<char*>(frameMapped_) + frameStride_ * motionSlot_, block, sizeof(float) * frameFloats());
 }
 
 void VulkanScene::bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh, PushConstants& push, const float* model)
@@ -2914,8 +3073,8 @@ bool VulkanScene::enableRayTracing(VkFormat colour, VkFormat motion, VkFormat re
     }
     const VkFormat formats[3] = {colour, motion, reactive};
     RemasterPipelines built;
-    if (!createScenePipelines("scene_rm.vert.spv", "scene_rt.frag (built in)", formats, 3, true, rtLayout_, VK_SAMPLE_COUNT_1_BIT, built.opaque, built.alpha,
-                              built.additive, error, rt_->sceneFragmentSpv())
+    if (!createScenePipelines(sceneVertexFile(), "scene_rt.frag (built in)", formats, 3, true, rtLayout_, VK_SAMPLE_COUNT_1_BIT, built.opaque, built.alpha,
+                              built.additive, error, rt_->sceneFragmentSpv(natureCapable_))
         || built.alpha == VK_NULL_HANDLE || built.additive == VK_NULL_HANDLE) {
         rtPipelines_ = built;
         destroyRayTracing();
@@ -2965,7 +3124,7 @@ bool VulkanScene::enableRelight(VkFormat colour, VkFormat motion, VkFormat react
     }
     const VkFormat formats[3] = {colour, motion, reactive};
     RemasterPipelines built;
-    if (!createScenePipelines("scene_rm.vert.spv", "scene_relight.frag.spv", formats, 3, true, relightLayout_,
+    if (!createScenePipelines(sceneVertexFile(), natureCapable_ ? "scene_relight_nature.frag.spv" : "scene_relight.frag.spv", formats, 3, true, relightLayout_,
                               VK_SAMPLE_COUNT_1_BIT, built.opaque, built.alpha, built.additive, error)
         || built.alpha == VK_NULL_HANDLE || built.additive == VK_NULL_HANDLE) {
         relightPipelines_ = built;

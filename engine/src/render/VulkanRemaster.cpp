@@ -4161,10 +4161,14 @@ void VulkanRemaster::endFrame(VkCommandBuffer commandBuffer)
     midScenePrepared_ = false;
 }
 
-std::span<const std::uint32_t> VulkanRemaster::sceneFragmentSpv() const
+std::span<const std::uint32_t> VulkanRemaster::sceneFragmentSpv(bool nature) const
 {
-    // Ray-traced shadows and reflections: the build that reads the traced targets (no ray query in it).
+    // Ray-traced shadows and reflections: the build that reads the traced targets (no ray query in it); with lane
+    // nature's grass and foliage terms when a scene light file may ask for them (VulkanScene::setNatureCapable).
     if (modes_.tracedScene()) {
+        if (nature) {
+            return {kRmSceneTracedNatureFragSpv, sizeof(kRmSceneTracedNatureFragSpv) / sizeof(std::uint32_t)};
+        }
         return {kRmSceneTracedFragSpv, sizeof(kRmSceneTracedFragSpv) / sizeof(std::uint32_t)};
     }
     return {kRmSceneShadowMapFragSpv, sizeof(kRmSceneShadowMapFragSpv) / sizeof(std::uint32_t)};

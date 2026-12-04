@@ -724,6 +724,114 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "nature") {
+            // Lane nature (kotor/Nature.h).
+            NatureSettings& n = light.nature.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "wind") {
+                    return s.object(f, p, [&](const std::string& wk, const JsonValue& wf, const std::string& wp, bool& wkn) {
+                        if (wk == "azimuth") {
+                            return s.number(wf, wp, -360.0f, 360.0f, n.windAzimuth);
+                        }
+                        if (wk == "strength") {
+                            return s.optionalNumber(wf, wp, 0.0f, 3.0f, n.windStrength);
+                        }
+                        if (wk == "gustiness") {
+                            return s.number(wf, wp, 0.0f, 1.0f, n.gustiness);
+                        }
+                        if (wk == "gust_speed") {
+                            return s.number(wf, wp, 0.5f, 40.0f, n.gustSpeed);
+                        }
+                        if (wk == "trunk") {
+                            return s.number(wf, wp, 0.0f, 5.0f, n.trunk);
+                        }
+                        if (wk == "branch") {
+                            return s.number(wf, wp, 0.0f, 5.0f, n.branch);
+                        }
+                        if (wk == "leaf") {
+                            return s.number(wf, wp, 0.0f, 5.0f, n.leaf);
+                        }
+                        if (wk == "grass") {
+                            return s.number(wf, wp, 0.0f, 5.0f, n.grassBend);
+                        }
+                        wkn = false;
+                        return true;
+                    });
+                }
+                if (k == "translucency") {
+                    return s.number(f, p, 0.0f, 4.0f, n.translucency);
+                }
+                if (k == "sheen") {
+                    return s.number(f, p, 0.0f, 4.0f, n.sheen);
+                }
+                if (k == "grass") {
+                    return s.object(f, p, [&](const std::string& gk, const JsonValue& gf, const std::string& gp, bool& gkn) {
+                        if (gk == "enabled") {
+                            return s.boolean(gf, gp, n.grass);
+                        }
+                        if (gk == "density") {
+                            return s.number(gf, gp, 1.0f, 8.0f, n.grassDensity);
+                        }
+                        if (gk == "distance") {
+                            return s.number(gf, gp, 10.0f, 200.0f, n.grassDistance);
+                        }
+                        if (gk == "height") {
+                            return s.number(gf, gp, 0.25f, 4.0f, n.grassHeight);
+                        }
+                        if (gk == "ground_blend") {
+                            return s.number(gf, gp, 0.0f, 1.0f, n.grassGroundBlend);
+                        }
+                        if (gk == "root_ao") {
+                            return s.number(gf, gp, 0.0f, 1.0f, n.grassRootAo);
+                        }
+                        gkn = false;
+                        return true;
+                    });
+                }
+                if (k == "textures") {
+                    const JsonObject* list = f.object();
+                    if (list == nullptr || list->size() > 256) {
+                        return s.fail(p, "expected an object of at most 256 textures");
+                    }
+                    for (const auto& [rawName, rule] : *list) {
+                        if (rawName.starts_with("_")) {
+                            continue;
+                        }
+                        std::string name = rawName;
+                        std::transform(name.begin(), name.end(), name.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        NatureTextureRule& out = n.textures[name];
+                        const std::string rp = p + "." + rawName;
+                        const bool ruleOk = s.object(rule, rp, [&](const std::string& tk, const JsonValue& tf, const std::string& tp, bool& tkn) {
+                            if (tk == "sway") {
+                                const std::string* kind = tf.string();
+                                if (kind != nullptr && *kind == "rooted") {
+                                    out.sway = NatureSway::Rooted;
+                                } else if (kind != nullptr && *kind == "hanging") {
+                                    out.sway = NatureSway::Hanging;
+                                } else if (kind != nullptr && *kind == "none") {
+                                    out.sway = NatureSway::None;
+                                } else {
+                                    return s.fail(tp, "expected \"rooted\", \"hanging\" or \"none\"");
+                                }
+                                return true;
+                            }
+                            if (tk == "flex") {
+                                return s.number(tf, tp, 0.0f, 4.0f, out.flex);
+                            }
+                            tkn = false;
+                            return true;
+                        });
+                        if (!ruleOk) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+                kn = false;
+                return true;
+            });
+        }
         if (key == "sky") {
             SkyParams& sky = light.sky;
             sky.enabled = true;
@@ -942,6 +1050,20 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         line << "procedural sky: turbidity " << s.turbidity << " brightness " << s.brightness << " stars " << s.stars
              << " moon " << s.moonBrightness << " clouds " << s.cloudCoverage << " twilight haze " << s.twilightHaze
              << " (sun and moon from " << (light.timeOfDay ? "the time of day" : "the scene's sun") << ")";
+        log.push_back(line.str());
+    }
+    if (light.nature) {
+        // Lane nature: the dense grass replaces retail's blades (the renderer sways and shades it).
+        const NatureSettings& n = *light.nature;
+        const NatureWind wind = natureWind(n, scene);
+        const std::size_t blades = buildNatureGrass(scene, n);
+        std::ostringstream line;
+        line.precision(3);
+        line << "nature: wind azimuth " << n.windAzimuth << " strength " << wind.strength
+             << (n.windStrength ? "" : " (the area's WindPower)") << " gustiness " << n.gustiness << ", grass "
+             << (blades > 0 ? std::to_string(blades) + " blades out to " + std::to_string(static_cast<int>(n.grassDistance)) + " m"
+                            : std::string("none"))
+             << ", " << n.textures.size() << " texture rules";
         log.push_back(line.str());
     }
     scene.sceneLight = file;
