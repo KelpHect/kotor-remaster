@@ -177,10 +177,10 @@
       "defines": [
         "RM_RAY_QUERY"
       ],
-      "target": "spv1.6",
+      "target": "spv1.5",
       "sink": "kRmSceneRayQueryFragSpv",
-      "sha256": "b5fe502c625dced37c59504051e4a365ff956e0b412eddd1b50b915a35d6eade",
-      "bytes": 74780
+      "sha256": "77fb5dc1a9abbb53b01ed2db7bc3002a4c29e1567e04fde5c8199555df7864d5",
+      "bytes": 75496
     },
     {
       "module": "rt/scene_rt.frag.rm_shadow_map",
@@ -188,19 +188,19 @@
       "defines": [
         "RM_SHADOW_MAP"
       ],
-      "target": "spv1.6",
+      "target": "spv1.5",
       "sink": "kRmSceneShadowMapFragSpv",
-      "sha256": "a2cd3415f93ed7a17ca25f0e8594ec062b39429cd72bbd48f4669391ef90d5d8",
-      "bytes": 34872
+      "sha256": "f663129ef296303e4d2047435e5bcd239ad7c7d5b6ade9bdaecd7e7f325aa369",
+      "bytes": 34876
     },
     {
       "module": "rt/gbuffer.frag",
       "source": "rt/gbuffer.frag",
       "defines": [],
-      "target": "spv1.6",
+      "target": "spv1.5",
       "sink": "kRmGBufferFragSpv",
-      "sha256": "1db8f17c8d550f9870b355f3e80a6161f9c4af6fdd991ea73e889a937b55a4b4",
-      "bytes": 4348
+      "sha256": "dda156058aac5f77436ff5ee59a56eb22cda7408bb1e041f2b0a74d0fa411ac6",
+      "bytes": 4336
     },
     {
       "module": "rt/rt_ao.comp",
@@ -208,8 +208,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmAoCompSpv",
-      "sha256": "82f5f3e12d5f6836faaed9efb235bdaf42138f59033af3e5e0e4a70732850275",
-      "bytes": 24140
+      "sha256": "a0cdd3919dd0a3334f2dfe5d082867a02248ea28389eab1b9ffbeb4ef707f769",
+      "bytes": 24636
     },
     {
       "module": "rt/rt_gi.comp",
@@ -217,8 +217,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmGiCompSpv",
-      "sha256": "89356f133d3ddd0a6533d5553699ddc8864f45bb02722c0d25a93a41e9595aa2",
-      "bytes": 48180
+      "sha256": "34e3bd13068de798618ac9874e6d960c01fb1d968a919bdb22d7b0fa5ca7dee8",
+      "bytes": 48676
     },
     {
       "module": "rt/rt_emissive.comp",
@@ -226,8 +226,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmEmissiveCompSpv",
-      "sha256": "789a72b6a80510750e494a5ccd687edbe985150de16f66cbe5c091a20251ee1e",
-      "bytes": 48028
+      "sha256": "81bb40966aa8a560aa42a96979a3b9987cf0a0043d987fdc64668618678e237b",
+      "bytes": 48524
     },
     {
       "module": "rt/rc_resolve.comp",
@@ -244,8 +244,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmDenoiseTemporalCompSpv",
-      "sha256": "ed046112b184f03afdfb413ada8efbf2437ebd5819bd001e99f3c9d6881940a3",
-      "bytes": 8136
+      "sha256": "f9b1a8bba31eb4eecba1fbd9ee7b213ba011a55700d4688b6e09bb038c8ecf07",
+      "bytes": 8152
     },
     {
       "module": "rt/dn_atrous.comp",
@@ -253,8 +253,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmDenoiseAtrousCompSpv",
-      "sha256": "cd821fdfe05b2725de870a322c07d36f3ff376c853f6f3a9e947a2c227c179d9",
-      "bytes": 8680
+      "sha256": "0ff6a22f217299ac55b30114f8e9bd9c5fcf9a2e5c8c079abe89e53c87cb2ff1",
+      "bytes": 8696
     },
     {
       "module": "rt/composite.vert",
@@ -298,8 +298,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtPrimaryCompSpv",
-      "sha256": "c21ac9dfbd92efb3c676da4d95273f9e915fa7d81e9a60220dfb3f5439a36fd4",
-      "bytes": 79304
+      "sha256": "e266aec9dc6ad431d8c68d55acb6fad28bdb1b93161c2866dc22965c606ec35f",
+      "bytes": 79864
     },
     {
       "module": "rt/pt_di.comp",
@@ -307,8 +307,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtDiCompSpv",
-      "sha256": "d08c257b5dded90453f19480928b5695dad66153ab45ba04a0da966c217e8fd2",
-      "bytes": 56028
+      "sha256": "88bb2345e2b4f3349e37ad1e84edd1fd90b149320250f25e49b39b1485c0de50",
+      "bytes": 56524
     },
     {
       "module": "rt/pt_indirect.comp",
@@ -316,8 +316,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtIndirectCompSpv",
-      "sha256": "3a8f8481cda7dbc628be3845858694bcc0aba9c930f91e47eb196a185a68829b",
-      "bytes": 92992
+      "sha256": "6a219f862d83f98b0b3736c0b1f264615ccc520e39ff1e7072031f42a1bc45e8",
+      "bytes": 93552
     },
     {
       "module": "rt/pt_gi.comp",
@@ -325,8 +325,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtGiCompSpv",
-      "sha256": "e8e277a11e88d8337982c938256d594a3fe1b7ffbde330a9284c930db83e732a",
-      "bytes": 45992
+      "sha256": "562540e36919967f8137ef6d4857f57e6a2a288598fdf622673c0ec42edfc88e",
+      "bytes": 46488
     },
     {
       "module": "rt/pt_accumulate.comp",
@@ -334,8 +334,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtAccumulateCompSpv",
-      "sha256": "c764a5e06dac5d3f6c0f17bb964d3dd4a123fa6229886b17d6e303b372c19cce",
-      "bytes": 18840
+      "sha256": "7eed5f23db162aa03d854da85d1116f168bf9b2b742fd095aeef013c6afe4795",
+      "bytes": 18856
     },
     {
       "module": "rt/pt_photons.comp",
@@ -343,8 +343,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtPhotonsCompSpv",
-      "sha256": "55f62ba77fb1696ebd6dd2d247162d493f06cec336e70baa093a7d9dc80fc65d",
-      "bytes": 77168
+      "sha256": "18c58fa37de141771a5c9a8bf19fa74b2a4c1b9a3906386d070e79849d4815df",
+      "bytes": 77728
     },
     {
       "module": "rt/pt_caustic.comp",
@@ -352,8 +352,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtCausticCompSpv",
-      "sha256": "43412b5ba57c762ab48bdffb06f60ca8b5de966cc3f2b5ed93fd913dc69566d7",
-      "bytes": 18644
+      "sha256": "093bd7b76cde267a601abc0867851ff7ae5f0b671af3a1cc3ec3132b9ee7bd94",
+      "bytes": 18660
     },
     {
       "module": "rt/pt_output.comp",
@@ -361,8 +361,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtOutputCompSpv",
-      "sha256": "4f2a056dc438771997c9871eb5f3702555997434f335782a052679baed164f0b",
-      "bytes": 12940
+      "sha256": "a44a1c9733d29a3f473eb890911be0af5091181173cedd450030e92e2cb2c5a8",
+      "bytes": 12956
     },
     {
       "module": "rt/pt_composite.frag",
