@@ -129,6 +129,13 @@ struct RemasterSettings {
 
     RemasterDebugView debugView = RemasterDebugView::None;
 
+    // ---- surface materials (lane materials, docs/remaster/materials.md) ---------------------------
+    // remaster.materials / --remaster-materials <file>: the user's per-texture overrides (JSON, kept outside
+    // the install and the repository). The table itself is always built in the remaster frame.
+    std::filesystem::path materials;
+    // remaster.debug_materials / --remaster-debug-materials: colour the scene by surface class (tests).
+    bool debugMaterials = false;
+
     // ---- ray tracing (rm-rt) -----------------------------------------------------------------------
     RayTracingSettings rayTracing;
     // ---- image quality (rm-post: S16-01, S16-03, S16-04; docs/evidence/s16) -----------------------

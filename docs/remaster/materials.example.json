@@ -1,0 +1,10 @@
+{
+  "_comment": "Example remaster surface material overrides (docs/remaster/materials.md). Copy it outside the install and the repository, then pass --remaster-materials <file> or set remaster.materials=<file> in settings.ini. Keys are texture resrefs (any case); every field is optional. class: metal, water, glass, polished, stone, wood, fabric, skin, foliage, emissive, sky, unknown. Fields starting with _ are notes.",
+  "textures": {
+    "lhr_wall01": {"class": "metal", "_why": "Endar Spire bulkhead: no TXI; the area walkmesh says metal already, this pins it"},
+    "lda_flr11": {"class": "stone", "roughness": 0.8},
+    "lma_floor03": {"class": "metal", "roughness": 0.3, "reflects_env": true},
+    "lda_window01": {"class": "glass"},
+    "pmhc01": {"class": "skin"}
+  }
+}
