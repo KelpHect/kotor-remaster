@@ -158,6 +158,10 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.remasterArgs.emplace_back(std::string(arg), std::string(value));
             continue;
         }
+        if (arg == "--remaster-reset-safe-mode") {
+            result.options.remasterResetSafeMode = true;
+            continue;
+        }
         if (arg == "--start-minimized") {
             result.options.startMinimized = true;
             continue;
@@ -1109,6 +1113,7 @@ void printUsage()
         << "  --remaster            Turn the remaster frame on (offscreen HDR scene, motion vectors)\n"
         << "  --remaster-upscaler <fsr|off>  FSR 4 ML (default) or off (render scale, plain resample)\n"
         << "  --remaster-options    Open the remaster options panel at start (F10 toggles it)\n"
+        << "  --remaster-reset-safe-mode  Re-enable the GPU features turned off after a GPU failure (safe mode)\n"
         << "  --remaster-quality <native|quality|balanced|performance|ultra|custom>\n"
         << "  --remaster-scale <f>  Render scale with the upscaler off or quality custom (0.25..1)\n"
         << "  --remaster-sharpness <f>  RCAS sharpening 0..1\n"

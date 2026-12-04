@@ -26,6 +26,9 @@ struct Options {
     // then applies `remasterArgs` (--remaster*, in command-line order) before the backend starts.
     RemasterSettings remaster;
     std::vector<std::pair<std::string, std::string>> remasterArgs;
+    // --remaster-reset-safe-mode: re-enables the GPU features that safe mode or the GPU watchdog turned off
+    // (render/GpuSafety.h).
+    bool remasterResetSafeMode = false;
     std::string soak;         // --soak idle|modules|ui: leak gate inside the main loop
     std::string soakModules;  // --soak-modules a,b,c: the varied set of the modules scenario
     std::string soakOut = "."; // --soak-out dir: samples and a scratch save
