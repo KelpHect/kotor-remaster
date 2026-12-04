@@ -28,6 +28,9 @@ if(KOTOR_STRICT)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_compile_options(kotor_engine_options INTERFACE
                 -Wduplicated-cond -Wlogical-op $<$<COMPILE_LANGUAGE:CXX>:-Wuseless-cast>)
+        else()
+            # Clang stops a unit at 20 errors; with -Werror that hides the rest of the unit's warnings.
+            target_compile_options(kotor_engine_options INTERFACE -ferror-limit=0)
         endif()
     endif()
 endif()
