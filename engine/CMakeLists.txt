@@ -115,6 +115,7 @@ add_library(kotor_data STATIC
     src/kotor/Profile.cpp
     src/kotor/SaveGame.cpp
     src/kotor/Scene.cpp
+    src/kotor/SceneLight.cpp
     src/kotor/Texture.cpp
     src/kotor/Material.cpp
     src/kotor/TextureCache.cpp
@@ -247,6 +248,7 @@ add_executable(kotor_engine
     src/render/VulkanRemaster.cpp
     src/render/VulkanPathTracer.cpp
     src/render/VulkanPostFx.cpp
+    src/render/VulkanAtmosphere.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)

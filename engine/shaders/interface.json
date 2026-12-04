@@ -3544,5 +3544,190 @@
    }
   ],
   "push_constant_bytes": 0
+ },
+ "atmos_shadow.vert": {
+  "stage": "vert",
+  "bindings": [],
+  "push_constant_bytes": 128
+ },
+ "atmos_shadow.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "baseTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 128
+ },
+ "atmos_march.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "sunShadow",
+    "count": 1,
+    "dim": "sampler2DShadow"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_image",
+    "name": "marchOut",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "storage_image",
+    "name": "halfDistanceOut",
+    "count": 1,
+    "dim": "image2D",
+    "format": "r32f"
+   },
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 1424,
+    "block": "AtmosFrame"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_temporal.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_image",
+    "name": "marchIn",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_image",
+    "name": "historyIn",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_image",
+    "name": "historyOut",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "storage_image",
+    "name": "halfDistance",
+    "count": 1,
+    "dim": "image2D",
+    "format": "r32f"
+   },
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 1424,
+    "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 8,
+    "kind": "storage_image",
+    "name": "previousHalfDistance",
+    "count": 1,
+    "dim": "image2D",
+    "format": "r32f"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_composite.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "sunShadow",
+    "count": 1,
+    "dim": "sampler2DShadow"
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_image",
+    "name": "haze",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "storage_image",
+    "name": "halfDistance",
+    "count": 1,
+    "dim": "image2D",
+    "format": "r32f"
+   },
+   {
+    "set": 0,
+    "binding": 6,
+    "kind": "combined_image_sampler",
+    "name": "sceneCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 1424,
+    "block": "AtmosFrame"
+   }
+  ],
+  "push_constant_bytes": 0
  }
 }

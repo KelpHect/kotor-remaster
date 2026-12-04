@@ -604,12 +604,12 @@ SampledLight sampleLights(const Scene& scene, Vec3 position, bool useMultiplier,
     out.ambient = scene.dynamicAmbient;
     // Retail's sun is the shipped model gidy_sun, placed at 4000, 4500, 7000 (00608edd to 00608f13),
     // with the ARE's colours set on its two lights (00606490, 006058c0). Its lights compete for the
-    // three slots like any other: priority 1, type 1, radius 100000, one of them ambient only.
-    constexpr Vec3 kSunPosition{4000.0f, 4500.0f, 7000.0f};
+    // three slots like any other: priority 1, type 1, radius 100000, one of them ambient only. The position
+    // is retail's unless a remaster scene light file moved it (Scene::sunPosition).
     constexpr float kSunRadius = 100000.0f;
     std::array<Scene::WorldLight, 2> sun{};
     for (Scene::WorldLight& light : sun) {
-        light.position = kSunPosition;
+        light.position = scene.sunPosition;
         light.radius = kSunRadius;
         light.priority = 1;
         light.dynamicType = 1;

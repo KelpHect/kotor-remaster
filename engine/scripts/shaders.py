@@ -113,12 +113,22 @@ _RT = [
 for _symbol, _source, _defines in _RT:
     _name = "rt/" + _source + ("." + _defines[0].lower() if _defines else "")
     MODULES.append((_name, "rt/" + _source, _defines, ("header", "VulkanRemasterShaders.h", _symbol)))
+# The remaster atmosphere (lane atmos, docs/remaster/atmosphere.md): the sun shadow map, the volumetric haze and
+# the per-scene lighting composite.
+MODULES += [
+    ("atmos_shadow.vert", "atmos_shadow.vert", [], ("header", "VulkanAtmosShaders.h", "kAtmosShadowVertSpv")),
+    ("atmos_shadow.frag", "atmos_shadow.frag", [], ("header", "VulkanAtmosShaders.h", "kAtmosShadowFragSpv")),
+    ("atmos_march.comp", "atmos_march.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosMarchCompSpv")),
+    ("atmos_temporal.comp", "atmos_temporal.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosTemporalCompSpv")),
+    ("atmos_composite.frag", "atmos_composite.frag", [], ("header", "VulkanAtmosShaders.h", "kAtmosCompositeFragSpv")),
+]
 
 HEADER_NOTES = {
     "VulkanShadowShaders.h": "the stencil shadow pipelines",
     "VulkanUiShaders.h": "the additive UI pipeline",
     "VulkanPostFxShaders.h": "the remaster post passes (AO, bloom, tone map)",
     "VulkanRemasterShaders.h": "the remaster ray tracing and path tracing pipelines",
+    "VulkanAtmosShaders.h": "the remaster atmosphere (sun shadow map, volumetric haze, scene light composite)",
 }
 
 
@@ -746,7 +756,8 @@ def cmd_format(args) -> int:
 # Passes that run every frame for every pixel: a scratch spill there is a stall (and on the scene pass, the
 # kind of thing that turns a heavy frame into a watchdog reset). VGPR budget: 128 keeps 8 waves per SIMD on RDNA.
 HOT = {"rt/scene_rt.frag.rm_ray_query", "rt/rt_ao.comp", "rt/rt_gi.comp", "rt/rt_emissive.comp",
-       "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene.frag", "post_gtao.frag"}
+       "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene.frag", "post_gtao.frag",
+       "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag"}
 ASICS = ["gfx1201", "gfx1100", "gfx1030"]
 
 

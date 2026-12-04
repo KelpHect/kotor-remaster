@@ -131,6 +131,13 @@ public:
     // shadow map, then the G-buffer prepass and the ray passes when AO or GI run.
     void prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCamera& camera, VkExtent2D extent);
     VkDescriptorSetLayout textureSetLayout() const { return descriptorSetLayout_; }
+    // Remaster atmosphere (VulkanAtmosphere): the meshes the sun shadow map draws (what the acceleration
+    // structures would hold, without needing the ray tracing buffers), and a texture's set-0 descriptor set.
+    std::vector<RemasterInstance> collectShadowCasters() const { return collectInstances(false); }
+    VkDescriptorSet textureDescriptor(std::uint32_t index) const
+    {
+        return index < textures_.size() ? textures_[index].descriptor : VK_NULL_HANDLE;
+    }
     VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
     VkDescriptorSetLayout frameSetLayout() const { return frameSetLayout_; }
     static std::vector<char> shaderSpv(const char* file);
@@ -438,7 +445,8 @@ private:
         kotor::SampledLight light;
         float distance;
     };
-    std::vector<RemasterInstance> collectRayTracingInstances() const;
+    std::vector<RemasterInstance> collectRayTracingInstances() const { return collectInstances(true); }
+    std::vector<RemasterInstance> collectInstances(bool rayBuffers) const;
     void syncRayTracingTextures();
     void destroyRayTracing();
     VulkanRemaster* rt_ = nullptr;

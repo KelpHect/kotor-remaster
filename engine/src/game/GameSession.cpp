@@ -817,6 +817,9 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     kotor::Scene loaded = kotor::loadModule(install_, module, savedGit_);
     module_ = module;
     scene_ = std::move(loaded);
+    if (sceneHook_) {
+        sceneHook_(scene_);
+    }
     roomFocusSet_ = false;
     if (effects_) {
         effects_->resetScene();
