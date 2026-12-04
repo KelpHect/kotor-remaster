@@ -284,6 +284,46 @@ float ptVisibility(vec3 origin, vec3 dir, float tmax)
     return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT ? transmit : 0.0;
 }
 
+// The sun's shadow ray. Retail's sun is a point light far outside the area (gidy_sun at 4000, 4500, 7000), so
+// whatever lies between is in front of it, except unlit geometry: the sky dome (and other unlit shells) that
+// encloses an outdoor area would otherwise put the whole area in its shadow. The closest hit decides: unlit,
+// the sun shines through it; anything else, the point is in shadow. Transmissive surfaces as ptVisibility.
+float ptSunVisibility(vec3 origin, vec3 dir, float tmax)
+{
+    float transmit = 1.0;
+    bool blockTransmissive = ptHas(kFlagCaustics);
+    rayQueryEXT rq;
+    rtSafeRay(origin, dir, tmax);
+    rayQueryInitializeEXT(rq, tlas, rtRayFlags(gl_RayFlagsNoneEXT), kMaskAll, origin, kRayTMin, dir, tmax);
+    uint visits = 0u;
+    while (visits < kPtMaxCandidates && rtQueryOn() && rayQueryProceedEXT(rq)) {
+        ++visits;
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))
+                + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, false));
+            uint primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
+            vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
+            if (rtRecordValid(record) && (rtRecord(record).flags & kGeomTransmissive) != 0u) {
+                if (blockTransmissive) {
+                    rayQueryConfirmIntersectionEXT(rq);
+                } else {
+                    transmit *= 1.0 - transmissiveAlpha(record, primitive, bary);
+                }
+            } else if (candidateSolid(record, primitive, bary)) {
+                rayQueryConfirmIntersectionEXT(rq);
+            }
+        }
+    }
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+        return transmit;
+    }
+    uint hit = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true)) + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, true));
+    if (rtRecordValid(hit) && ((rtRecord(hit).flags & kGeomUnlit) != 0u || (ptMaterial(hit).kind & kMatUnlit) != 0u)) {
+        return transmit;
+    }
+    return 0.0;
+}
+
 vec3 ptOffset(vec3 position, vec3 normal)
 {
     return offsetOrigin(position, normal);
@@ -297,6 +337,9 @@ struct Shade {
     float mirror;  // weight of the mirror lobe (environment-mapped surfaces)
     uint kind;
     uint envmap;
+    bool unlit;    // shows its texel (sky domes, unlit parts)
+    bool baked;    // lightmapped: `light` is the light that reaches it (the lightmap), nothing is sampled
+    vec3 light;    // linear; the Classic texel x lightmap is albedo x light
 };
 
 Shade ptShade(Surface s, float coneDistance)
@@ -312,7 +355,10 @@ Shade ptShade(Surface s, float coneDistance)
     o.mirror = 0.0;
     o.emission = vec3(0.0);
     o.albedo = base * m.tint.rgb;
-    if ((m.kind & kMatUnlit) != 0u || (r.flags & kGeomUnlit) != 0u) {
+    o.baked = false;
+    o.light = vec3(0.0);
+    o.unlit = (m.kind & kMatUnlit) != 0u || (r.flags & kGeomUnlit) != 0u;
+    if (o.unlit) {
         o.emission = base;
         o.albedo = vec3(0.0);
         return o;
@@ -320,6 +366,15 @@ Shade ptShade(Surface s, float coneDistance)
     // Self illumination (MDL selfillumcolor; zero on lightmapped meshes, as retail 00473af6): the
     // Classic texel x (light + self illumination) makes it light the surface emits.
     o.emission = base * toLinear(min(s.selfIllum, vec3(1.0)));
+    // The lightmap is the area's light, baked: its sun, its lamps (many not in the module at all) and their
+    // bounces, the light the Classic scene.frag multiplies the texel by (capped at 1). The lights in the
+    // light list would count it again, so a lightmapped surface takes the lightmap as the light that reaches
+    // it (direct and indirect) and samples nothing; everything else (creatures, placeables, vertex-lit room
+    // parts) is path traced, and its paths see the lightmapped world lit by its lightmap.
+    if ((r.flags & kGeomLightmap) != 0u && rtTextureValid(r.lightmap)) {
+        o.baked = true;
+        o.light = toLinear(min(rtTexel(r.lightmap, s.uv1, hitLod(r.lightmap, coneDistance)).rgb, vec3(1.0)));
+    }
     if ((m.kind & kMatEnvMap) != 0u) {
         o.mirror = 1.0 - texel.a;
         if ((m.kind & kMatEnvAdd) == 0u) {
@@ -437,7 +492,7 @@ float lightVisibility(uint id, vec3 p, vec3 n, vec3 dir, float dist)
     if (tmax <= 0.0) {
         return 1.0;
     }
-    return ptVisibility(origin, dir, tmax);
+    return id == 0u ? ptSunVisibility(origin, dir, tmax) : ptVisibility(origin, dir, tmax);
 }
 
 // One next-event estimate (no reuse): a light picked by its weight, its D over the pick probability.
@@ -511,10 +566,27 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
         // them, a path that meets one by chance adds nothing (unless it came off a mirror).
         bool inLightList = ptEmitterCount() > 0u && maxOf(s.selfIllum) >= pt.sky.w;
         if (!inLightList || specular) {
-            radiance += throughput * sh.emission;
+            // A diffuse path that meets an unlit shell (the sky dome around an outdoor area) has left the area:
+            // it sees at least the sky (the Classic ambient), not only the dome's dim texel. A mirror ray sees
+            // the dome as it is.
+            radiance += throughput * (sh.unlit && !specular ? max(sh.emission, pt.sky.rgb) : sh.emission);
         }
         if (depth >= bounces) {
             break;
+        }
+        if (sh.baked) {
+            // The lightmap is the light leaving it towards the path (a diffuse radiance cache): no light
+            // sampling and no diffuse bounce from here; a mirror lobe still goes on.
+            radiance += throughput * sh.albedo * sh.light;
+            if (sh.mirror <= 1e-4) {
+                break;
+            }
+            dir = reflect(dir, s.normal);
+            throughput *= sh.mirror;
+            env = sh.envmap;
+            specular = true;
+            origin = ptOffset(s.position, s.normal);
+            continue;
         }
         float diffuseWeight = maxOf(sh.albedo);
         float mirrorWeight = sh.mirror;

@@ -1327,12 +1327,35 @@ private:
             vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, available.data());
         }
 
+        {
+            // The instance layers the loader sees (implicit ones load without being asked: overlays, capture
+            // tools, vendor layers; some are known to crash inside FSR frame generation's swapchain creation).
+            std::uint32_t layerCount = 0;
+            vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
+            std::vector<VkLayerProperties> layers(layerCount);
+            if (layerCount > 0) {
+                vkEnumerateInstanceLayerProperties(&layerCount, layers.data());
+            }
+            std::string names;
+            for (const VkLayerProperties& layer : layers) {
+                names += concat(names.empty() ? "" : ", ", layer.layerName, " ", VK_API_VERSION_MAJOR(layer.specVersion),
+                                ".", VK_API_VERSION_MINOR(layer.specVersion), ".", VK_API_VERSION_PATCH(layer.specVersion));
+            }
+            logInfo(concat("Vulkan instance layers available (implicit ones load unasked): ",
+                           names.empty() ? std::string("none") : names));
+        }
         bool enableValidation = options_.validate;
         if (enableValidation && !hasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
             logWarn("VK_EXT_debug_utils is not available; validation output disabled");
             enableValidation = false;
         }
-        if (enableValidation) {
+        // FSR frame generation: the SDK's swapchain names its queues, semaphores and images through
+        // vkSetDebugUtilsObjectNameEXT, fetched with vkGetDeviceProcAddr and called whenever it is not null. The
+        // FidelityFX sample always enables VK_EXT_debug_utils on its instance (Cauldron device_vk.cpp); without it
+        // the call may reach the driver for an extension the instance never enabled. Same here when asked.
+        const bool fgDebugUtils = options_.remaster.enabled && options_.remaster.frameGeneration
+            && hasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        if (enableValidation || fgDebugUtils) {
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
         // Remaster HDR output: the HDR swapchain colour spaces (docs/remaster/frame.md). Classic never asks.
@@ -1885,7 +1908,34 @@ private:
             fgQueuesReady_ = true;
             logInfo(concat("Frame generation queues: present family ", fgPresent.family, " #", fgPresent.index,
                            ", image acquire family ", fgAcquire.family, " #", fgAcquire.index, ", async compute ",
-                           fgAsync.family == UINT32_MAX ? std::string("none") : concat("family ", fgAsync.family)));
+                           fgAsync.family == UINT32_MAX ? std::string("none")
+                                                        : concat("family ", fgAsync.family, " #", fgAsync.index)));
+            // Every family as the driver reports it: flags, queue count, present support (what the picks rest on).
+            for (std::uint32_t f = 0; f < familyCount; ++f) {
+                VkBool32 presentable = VK_FALSE;
+                vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice_, f, surface_, &presentable);
+                const VkQueueFlags q = familyProps[f].queueFlags;
+                std::string names;
+                const auto add = [&](VkQueueFlags bit, const char* name) {
+                    if ((q & bit) != 0) {
+                        names += concat(names.empty() ? "" : "|", name);
+                    }
+                };
+                add(VK_QUEUE_GRAPHICS_BIT, "graphics");
+                add(VK_QUEUE_COMPUTE_BIT, "compute");
+                add(VK_QUEUE_TRANSFER_BIT, "transfer");
+                add(VK_QUEUE_SPARSE_BINDING_BIT, "sparse");
+                add(VK_QUEUE_PROTECTED_BIT, "protected");
+                add(VK_QUEUE_VIDEO_DECODE_BIT_KHR, "video_decode");
+                add(VK_QUEUE_VIDEO_ENCODE_BIT_KHR, "video_encode");
+                add(VK_QUEUE_OPTICAL_FLOW_BIT_NV, "optical_flow");
+                logInfo(concat("Frame generation queue family ", f, ": flags 0x", std::hex, q, std::dec, " (",
+                               names.empty() ? std::string("none") : names, "), ", familyProps[f].queueCount,
+                               " queues, ", used[f], " taken, present ", presentable == VK_TRUE ? "yes" : "no",
+                               f == graphicsFamily_ ? ", game queue" : "", f == fgPresent.family ? ", FG present" : "",
+                               f == fgAcquire.family ? ", FG image acquire" : "",
+                               f == fgAsync.family ? ", FG async compute" : ""));
+            }
         }
         return true;
     }
@@ -2125,12 +2175,20 @@ private:
         }
         if (fgQueuesReady_ && fgUnavailable_.empty()) {
             std::string fgError;
+            const VkSwapchainKHR plain = swapchain_;
             if (!frameGen_.wrapSwapchain(physicalDevice_, device_, createInfo, swapchain_, fgQueues_, fgError)) {
                 fgUnavailable_ = fgError;
                 logWarn(concat("Remaster frame generation: off (", fgError, ")"));
                 if (swapchain_ == VK_NULL_HANDLE) {
+                    // wrapSwapchain cleared the handle: the SDK normally destroyed the plain swapchain. If it
+                    // failed before that, the surface is still taken and the plain swapchain is still good.
                     result = vkCreateSwapchainKHR(device_, &createInfo, nullptr, &swapchain_);
+                    if (result == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) {
+                        swapchain_ = plain;
+                        result = VK_SUCCESS;
+                    }
                     if (result != VK_SUCCESS) {
+                        swapchain_ = VK_NULL_HANDLE;
                         error = concat("vkCreateSwapchainKHR failed: ", resultName(result));
                         return false;
                     }
@@ -2168,6 +2226,8 @@ private:
             frameGen_.getImages(device_, swapchain_, &swapchainImageCount, nullptr);
             swapchainImages_.resize(swapchainImageCount);
             frameGen_.getImages(device_, swapchain_, &swapchainImageCount, swapchainImages_.data());
+            logInfo(concat("Frame generation swapchain: ", swapchainImageCount, " images (asked ",
+                           createInfo.minImageCount, ")"));
         } else {
             vkGetSwapchainImagesKHR(device_, swapchain_, &swapchainImageCount, nullptr);
             swapchainImages_.resize(swapchainImageCount);
