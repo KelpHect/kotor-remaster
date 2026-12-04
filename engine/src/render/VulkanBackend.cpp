@@ -1327,6 +1327,23 @@ private:
             vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, available.data());
         }
 
+        {
+            // The instance layers the loader sees (implicit ones load without being asked: overlays, capture
+            // tools, vendor layers; some are known to crash inside FSR frame generation's swapchain creation).
+            std::uint32_t layerCount = 0;
+            vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
+            std::vector<VkLayerProperties> layers(layerCount);
+            if (layerCount > 0) {
+                vkEnumerateInstanceLayerProperties(&layerCount, layers.data());
+            }
+            std::string names;
+            for (const VkLayerProperties& layer : layers) {
+                names += concat(names.empty() ? "" : ", ", layer.layerName, " ", VK_API_VERSION_MAJOR(layer.specVersion),
+                                ".", VK_API_VERSION_MINOR(layer.specVersion), ".", VK_API_VERSION_PATCH(layer.specVersion));
+            }
+            logInfo(concat("Vulkan instance layers available (implicit ones load unasked): ",
+                           names.empty() ? std::string("none") : names));
+        }
         bool enableValidation = options_.validate;
         if (enableValidation && !hasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
             logWarn("VK_EXT_debug_utils is not available; validation output disabled");
@@ -2209,6 +2226,8 @@ private:
             frameGen_.getImages(device_, swapchain_, &swapchainImageCount, nullptr);
             swapchainImages_.resize(swapchainImageCount);
             frameGen_.getImages(device_, swapchain_, &swapchainImageCount, swapchainImages_.data());
+            logInfo(concat("Frame generation swapchain: ", swapchainImageCount, " images (asked ",
+                           createInfo.minImageCount, ")"));
         } else {
             vkGetSwapchainImagesKHR(device_, swapchain_, &swapchainImageCount, nullptr);
             swapchainImages_.resize(swapchainImageCount);
