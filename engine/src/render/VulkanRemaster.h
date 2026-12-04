@@ -63,6 +63,11 @@ struct RemasterModes {
 
     bool rayTracing() const { return rtShadows || rtReflections || rtAo || rtGi || rtEmissive || pathTracing || caustics; }
     bool screenPasses() const { return rtAo || rtGi || rtEmissive; }
+    // Ray-traced shadows or reflections: traced from compute after the G-buffer (rt_shadows.comp,
+    // rt_reflections.comp); the scene shader only reads their targets (no ray query in any fragment shader).
+    bool tracedScene() const { return rtShadows || rtReflections; }
+    // The G-buffer prepass runs: for the screen passes or the traced scene passes.
+    bool gbuffer() const { return screenPasses() || tracedScene(); }
     // Path tracing or caustics: passes between the scene's solid and blended surfaces (VulkanPathTracer).
     bool midScene() const { return pathTracing || caustics; }
     // The scene pipelines are swapped for shaders/rt/scene_rt.frag.
@@ -189,14 +194,27 @@ public:
     void prepare(VkCommandBuffer commandBuffer, const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
                  const float* viewProjection, const float* previousViewProjection, bool cut,
                  const std::vector<RemasterInstance>& instances, kotor::Vec3 shadowFocus);
-    // G-buffer prepass for AO / GI: begins rendering on the G-buffer (the scene records its solid
-    // batches with gbufferPipeline()), then endGBuffer, then traceScreen runs the ray and denoise passes.
+    // G-buffer prepass for the traced shadows / reflections and AO / GI: begins rendering on the G-buffer (the
+    // scene records its solid batches with gbufferPipeline()), then endGBuffer, then traceScreen runs the ray
+    // and denoise passes.
     void beginGBuffer(VkCommandBuffer commandBuffer);
     void endGBuffer(VkCommandBuffer commandBuffer);
+    // With --rt-reflections, after the G-buffer: the mirror layer, the nearest environment-mapped surface at
+    // every pixel (the scene records only those batches, with mirrorPipeline()), closed by endGBuffer too. The
+    // G-buffer keeps one surface per pixel; a mirror floor seen through a blended surface still gets its ray.
+    bool mirrorReady() const { return mirrorPipeline_ != VK_NULL_HANDLE && mDepth_.view != VK_NULL_HANDLE; }
+    void beginMirror(VkCommandBuffer commandBuffer);
     void traceScreen(VkCommandBuffer commandBuffer);
     // The G-buffer and ray passes can run this frame (prepared, targets sized).
     bool screenReady() const;
     bool traced() const { return traced_; }
+    // The scene variant may draw this frame: prepared, and with --rt-shadows / --rt-reflections their targets
+    // were traced this frame (traceScreen). Otherwise the scene draws with the remaster pipelines.
+    bool sceneInputsReady() const { return prepared_ && (!modes_.tracedScene() || sceneTraced_); }
+    // The traced shadow and reflection passes (rt_shadows.comp, rt_reflections.comp) on this frame's G-buffer:
+    // after traceScreen, outside rendering, before the scene pass; the backend records them in the scene's
+    // watchdog segment, where the scene's fragments traced these rays before. Once a frame.
+    void traceSceneRays(VkCommandBuffer commandBuffer);
     // prepare() ran this frame and its descriptors are valid (the scene pipelines may bind sceneSet()).
     bool prepared() const { return prepared_; }
     // Inside the scene pass, after the solid surfaces: AO and GI onto the colour.
@@ -214,9 +232,13 @@ public:
 
     // ---- scene pipelines (VulkanScene builds the scene variants with these) ----------------------
     VkPipeline gbufferPipeline() const { return gbufferPipeline_; }
+    VkPipeline mirrorPipeline() const { return mirrorPipeline_; }
     // The fragment shader of the scene variant (shaders/rt/scene_rt.frag) and its set 5.
     std::span<const std::uint32_t> sceneFragmentSpv() const;
-    VkDescriptorSetLayout sceneSetLayout() const { return modes_.rayTracing() ? rtSetLayout_ : smSetLayout_; }
+    VkDescriptorSetLayout sceneSetLayout() const
+    {
+        return modes_.tracedScene() ? tracedSceneSetLayout_ : smSetLayout_;
+    }
     VkDescriptorSet sceneSet() const;
     std::uint32_t slot() const { return slot_; }
 
@@ -279,6 +301,9 @@ public:
     }
 
 private:
+    // Rendering on a G-buffer layer: up to four colour targets and a depth target, cleared.
+    void beginLayer(VkCommandBuffer commandBuffer, const VkImageView* views, std::uint32_t colourCount,
+                    VkImageView depthView);
     struct Blas {
         VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
         VkBuffer buffer = VK_NULL_HANDLE;
@@ -349,6 +374,10 @@ private:
         VkDescriptorSet emissiveSet = VK_NULL_HANDLE; // screen set of the emissive pass
         std::array<VkDescriptorSet, 2> reservoirSets{}; // emissive pass 0 and 1 (set 2)
         VkDescriptorSet compositeSet = VK_NULL_HANDLE;
+        // Traced scene passes: their compute set (set 1) and the scene variant's set 5, and their targets
+        // (one per frame in flight: the scene pass of this slot's frame reads them).
+        VkDescriptorSet tracedSet = VK_NULL_HANDLE;
+        VkDescriptorSet tracedSceneSet = VK_NULL_HANDLE;
         // lights[] and emissive[] (shaders/rt/rt_lights.glsl), host visible, rewritten every frame.
         VkBuffer lightBuffer = VK_NULL_HANDLE;
         VkDeviceMemory lightMemory = VK_NULL_HANDLE;
@@ -369,6 +398,10 @@ private:
     bool createCompositePipelines(std::string& error);
     bool createScreenResources(std::string& error);
     bool createShadowMapResources(std::string& error);
+    bool createTracedResources(std::string& error);
+    void writeTracedSets();
+    void traceScene(VkCommandBuffer commandBuffer);
+    bool sceneTargetsReady() const;
     void destroyScreenImages();
     bool createScreenImages(std::string& error);
     void destroyBlas(Blas& blas);
@@ -421,7 +454,9 @@ private:
     } rtFilterLog_;
     bool ready_ = false;
     bool prepared_ = false; // prepare() ran this frame
-    bool traced_ = false;   // traceScreen() ran this frame
+    bool traced_ = false;   // traceScreen() ran the screen passes (AO, GI, emissive) this frame
+    bool sceneTraced_ = false;       // traceScreen() readied the traced shadow / reflection passes this frame
+    bool sceneRaysRecorded_ = false; // traceSceneRays() recorded them
     bool resetHistory_ = true;
     VkShaderModule sceneVertex_ = VK_NULL_HANDLE; // scene_rm.vert (G-buffer prepass)
     VkExtent2D extent_{};
@@ -435,6 +470,7 @@ private:
     VkDescriptorSetLayout screenSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout compositeSetLayout_ = VK_NULL_HANDLE;
     VkPipeline gbufferPipeline_ = VK_NULL_HANDLE;
+    VkPipeline mirrorPipeline_ = VK_NULL_HANDLE; // the RM_TRACED G-buffer shader on the mirror layer's targets
     VkPipelineLayout screenLayout_ = VK_NULL_HANDLE;   // AO (rt set, screen set)
     VkPipelineLayout giLayout_ = VK_NULL_HANDLE;       // GI (rt set, screen set, cache set)
     VkPipeline aoPipeline_ = VK_NULL_HANDLE;
@@ -446,6 +482,14 @@ private:
     VkPipelineLayout compositeLayout_ = VK_NULL_HANDLE;
     VkPipeline compositeScale_ = VK_NULL_HANDLE; // destination x AO (blend ZERO, SRC_COLOR)
     VkPipeline compositeAdd_ = VK_NULL_HANDLE;   // + GI (blend ONE, ONE)
+    // Traced scene passes (rt_shadows.comp, rt_reflections.comp): set 0 the rt set, set 1 tracedSetLayout_
+    // (G-buffer depth, shade and geometry normals, the shadow and reflection targets).
+    VkDescriptorSetLayout tracedSetLayout_ = VK_NULL_HANDLE;
+    // The scene variant's set 5 (scene_rt.frag RM_TRACED): frame block, shadow and reflection targets, G-buffer depth.
+    VkDescriptorSetLayout tracedSceneSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout tracedLayout_ = VK_NULL_HANDLE;
+    VkPipeline shadowsPipeline_ = VK_NULL_HANDLE;
+    VkPipeline reflectionsPipeline_ = VK_NULL_HANDLE;
     VkSampler pointSampler_ = VK_NULL_HANDLE;
     VkSampler cubeSampler_ = VK_NULL_HANDLE;
     std::uint32_t textureCapacity_ = 0;
@@ -474,6 +518,13 @@ private:
     Image gNormal_;
     Image gAlbedo_;
     Image gDepth_;
+    Image gShade_;    // RM_TRACED G-buffer: the scene shader's shading normal, w = 8 + flags (RGBA16F)
+    Image gGeometry_; // RM_TRACED G-buffer: the geometric normal facing the eye (RGBA16F)
+    Image mDepth_;    // the mirror layer (--rt-reflections): the nearest environment-mapped surface (D32)
+    Image mShade_;    //   its gShade_ (RGBA16F)
+    Image mGeometry_; //   its gGeometry_ (RGBA16F)
+    std::array<Image, kMaxSlots> tracedShadow_{};     // rt_shadows.comp: 4 bits per casting light (RGBA16UI)
+    std::array<Image, kMaxSlots> tracedReflection_{}; // rt_reflections.comp: rgb, a = hit (RGBA16F)
     Image aoNoisy_;
     Image giNoisy_;
     Image emissiveNoisy_;

@@ -196,9 +196,11 @@ bool VulkanScene::initialize(VkDevice device, VkPhysicalDevice physicalDevice, V
                   && sizeof(PushConstants) == shader_interface::kSceneFragPushConstantBytes
                   && sizeof(PushConstants) == shader_interface::kSceneRmVertPushConstantBytes
                   && sizeof(PushConstants) == shader_interface::kSceneRmFragPushConstantBytes
-                  && sizeof(PushConstants) == shader_interface::kRtSceneRtFragRmRayQueryPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kRtSceneRtFragRmTracedPushConstantBytes
                   && sizeof(PushConstants) == shader_interface::kRtSceneRtFragRmShadowMapPushConstantBytes
-                  && sizeof(PushConstants) == shader_interface::kRtGbufferFragPushConstantBytes);
+                  && sizeof(PushConstants) == shader_interface::kRtGbufferFragPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kRtGbufferFragRmTracedPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kRtGbufferFragRmMirrorPushConstantBytes);
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
     if (properties.limits.maxPushConstantsSize < sizeof(PushConstants)) {
@@ -502,7 +504,7 @@ bool VulkanScene::createShadowVariants(const VkFormat* formats, std::uint32_t fo
 
 void VulkanScene::drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& camera, const float* viewProjection)
 {
-    if (phase_ == Phase::GBuffer
+    if (phase_ == Phase::GBuffer || phase_ == Phase::Mirror
         || (rt_ != nullptr && rtPrepared_ && motion_ != nullptr && rt_->modes().replacesStencilShadows())) {
         return; // the remaster shadows (ray traced or shadow maps) take the stencil volumes' place
     }
@@ -1855,7 +1857,12 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     }
     // The G-buffer holds the surfaces the composite lands on: everything that writes depth except the
     // additive glows (retail blends most default-state surfaces, walls and characters included).
-    if (phase_ == Phase::GBuffer && (batch.blend == kotor::BlendMode::Additive || !batch.writeDepth)) {
+    const bool layer = phase_ == Phase::GBuffer || phase_ == Phase::Mirror;
+    if (layer && (batch.blend == kotor::BlendMode::Additive || !batch.writeDepth)) {
+        return;
+    }
+    // The mirror layer holds the environment-mapped surfaces only (drawBatch's envmap below).
+    if (phase_ == Phase::Mirror && !(batch.envmap < textures_.size() - 1u && batch.envMask)) {
         return;
     }
     const kotor::SampledLight used = kotor::materialLight(batch, batch.bakedLight ? batch.baked : light);
@@ -1913,10 +1920,9 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     VkPipeline activePipeline = pipeline_;
     // Remaster ray tracing: the G-buffer prepass, or the scene pipelines with the ray tracing fragment
     // shader (same layout for sets 0-4 and the push block, set 5 bound below).
-    const bool rtScene = motion_ != nullptr && phase_ != Phase::GBuffer && rtPrepared_
-        && rtPipelines_.opaque != VK_NULL_HANDLE;
-    if (motion_ != nullptr && phase_ == Phase::GBuffer) {
-        activePipeline = rt_->gbufferPipeline();
+    const bool rtScene = motion_ != nullptr && !layer && rtPrepared_ && rtPipelines_.opaque != VK_NULL_HANDLE;
+    if (motion_ != nullptr && layer) {
+        activePipeline = phase_ == Phase::Mirror ? rt_->mirrorPipeline() : rt_->gbufferPipeline();
     } else if (rtScene) {
         activePipeline = batch.blend == kotor::BlendMode::Additive ? rtPipelines_.additive
             : batch.blend == kotor::BlendMode::Alpha ? rtPipelines_.alpha : rtPipelines_.opaque;
@@ -2078,7 +2084,7 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
     });
     for (const Pending& pending : blended) {
         const bool additive = pending.batch->blend == kotor::BlendMode::Additive;
-        if ((additive && (phase_ == Phase::Blended || phase_ == Phase::GBuffer))
+        if ((additive && (phase_ == Phase::Blended || phase_ == Phase::GBuffer || phase_ == Phase::Mirror))
             || (!additive && phase_ == Phase::BlendedAdditive)) {
             continue;
         }
@@ -2087,7 +2093,7 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
         vkCmdBindIndexBuffer(commandBuffer, pending.mesh->indexBuffer, 0, VK_INDEX_TYPE_UINT32);
         drawBatch(commandBuffer, *pending.batch, push, pending.light, true);
     }
-    if (phase_ == Phase::GBuffer || phase_ == Phase::Blended) {
+    if (phase_ == Phase::GBuffer || phase_ == Phase::Mirror || phase_ == Phase::Blended) {
         return drawnMeshes; // the particles go with the additive surfaces, after the composite
     }
     // Particles: rebuilt per frame into one slice of a host-visible ring.
@@ -2884,8 +2890,18 @@ void VulkanScene::prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCa
         recordMeshes(commandBuffer, camera, aspect, nullptr);
         phase_ = Phase::All;
         rt_->endGBuffer(commandBuffer);
+        if (rt_->mirrorReady()) {
+            rt_->beginMirror(commandBuffer);
+            phase_ = Phase::Mirror;
+            recordMeshes(commandBuffer, camera, aspect, nullptr);
+            phase_ = Phase::All;
+            rt_->endGBuffer(commandBuffer);
+        }
         rt_->traceScreen(commandBuffer);
     }
+    // With --rt-shadows / --rt-reflections the scene variant reads what traceScreen traced: without it this
+    // frame (no G-buffer: a resize pending, the first frames), the remaster pipelines draw the scene.
+    rtPrepared_ = rtPrepared_ && rt_->sceneInputsReady();
 }
 
 bool VulkanScene::distorted(const GpuMesh& mesh) const

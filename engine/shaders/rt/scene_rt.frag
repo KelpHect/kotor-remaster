@@ -3,18 +3,23 @@
 
 // Ray tracing variant of shaders/scene.frag in the remaster frame (docs/remaster/raytracing.md).
 // The rm-frame REMASTER outputs (motion, reactive) are kept. Built twice:
-//   RM_RAY_QUERY  - traced shadows and reflections (VK_KHR_ray_query),
+//   RM_TRACED     - ray-traced shadows and reflections, read from what rt_shadows.comp and
+//                   rt_reflections.comp wrote for the G-buffer's surface at this pixel. No ray query runs
+//                   here (lane rm-audit, 4 Dec: any ray query in this shader hung the RX 9070 XT);
 //   RM_SHADOW_MAP - the raster fallback: the shadow slot's light through a cube shadow map.
 // Everything the Classic shader does is kept; a light a ray finds blocked is taken back out of the
 // Classic light, so a fully lit pixel matches the Classic one.
-// Set 4 is rm-frame's frame block (scene.vert); the ray tracing set is 5.
+// Set 4 is rm-frame's frame block (scene.vert); the ray tracing scene set is 5.
 
 #define REMASTER 1
 #define RT_SET 5
-#ifdef RM_RAY_QUERY
-#include "rt_common.glsl"
-#else
 #include "rt_frame.glsl"
+#ifdef RM_TRACED
+layout(set = RT_SET, binding = 6) uniform usampler2D tracedShadow;    // rt_shadows.comp: 4 bits per casting light
+layout(set = RT_SET, binding = 7) uniform sampler2D tracedReflection; // rt_reflections.comp: rgb, a = hit
+layout(set = RT_SET, binding = 8) uniform sampler2D tracedDepth;      // the G-buffer depth they traced from
+layout(set = RT_SET, binding = 9) uniform sampler2D mirrorDepth;      // the mirror layer's (reflections)
+#else
 layout(set = RT_SET, binding = 4) uniform samplerCube shadowCube;
 #endif
 
@@ -111,95 +116,61 @@ vec3 geometricNormal()
 
 bool shadowsOn() { return (rtFrame.frame.x & (kFeatureShadows | kFeatureShadowMap)) != 0u; }
 
-// How much of a light at `lightPos` reaches this pixel. `dynamicOnly`: only creatures, doors and
-// placeables block it (a lightmap already holds the static shadows).
-// The triangle's own normal (main sets it in uniform control flow: derivatives) and the ray offset.
+// The triangle's own normal (main sets it in uniform control flow: derivatives).
 vec3 gGeoNormal = vec3(0.0, 0.0, 1.0);
-float gRayOffset = 0.02;
 
-#ifdef RM_RAY_QUERY
-// The shadow rays one fragment may trace, all lights together (soft shadows ask for up to 16 per
-// light, and a lightmapped surface can see 32 casters). Past it a light counts as visible.
-const int kShadowRayBudget = 64;
-int gRaysLeft = kShadowRayBudget;
+#ifdef RM_TRACED
+// The traced targets hold this fragment's surface: the G-buffer's surface at this pixel lies where this
+// fragment does (main sets it). A fragment the G-buffer does not hold (an additive surface, one behind a
+// blended surface that holds the pixel) has no traced shadow: lit. Its reflection comes from the mirror
+// layer, the nearest environment-mapped surface at the pixel; a mirror the layer does not hold either keeps
+// the environment map.
+bool gTraced = false;
 
-// The whole scene pass's rays are bounded too, whatever the overdraw: fragments reserve rays from this
-// frame's counter (rtFrame.budget.xy, zeroed at the frame's start) in chunks of kRayChunk, and a reservation
-// that starts at or past the frame's budget (rtFrame.budget.z) gets none. So the pass traces at most
-// budget.z + kRayChunk rays, which bounds its GPU time far under the Windows watchdog at any resolution.
-layout(buffer_reference, std430, buffer_reference_align = 4) buffer RayCounter { uint used; };
-const int kRayChunk = 8;
-int gRaysReserved = 0;
-
-bool reserveRay()
+// This fragment's texel in the traced targets, clamped inside them (layerSurfaceHere refuses a fragment past them).
+ivec2 tracedPixel()
 {
-    if (gRaysReserved > 0) {
-        --gRaysReserved;
-        return true;
-    }
-    if (rtFrame.budget.x == 0u && rtFrame.budget.y == 0u) {
-        return false; // no counter this frame: no rays
-    }
-    uint before = atomicAdd(RayCounter(rtFrame.budget.xy).used, uint(kRayChunk));
-    if (before >= rtFrame.budget.z) {
-        return false;
-    }
-    gRaysReserved = kRayChunk - 1;
-    return true;
+    return min(ivec2(gl_FragCoord.xy), ivec2(rtFrame.frame.zw) - 1);
 }
 
-// One shadow ray from this pixel to `target`.
-float rayToLight(vec3 target, uint mask)
+// `depth`: the layer's depth at tracedPixel() (tracedDepth or mirrorDepth).
+bool layerSurfaceHere(float depth)
 {
-    // A helper invocation (a quad's fill-in lane) traces nothing: its result is never written, its
-    // atomics have no effect (reserveRay would read an undefined count), and it must not sit in a ray
-    // query loop beside the real lanes. The geometric normal (derivatives) is taken before any of this.
-    if (gl_HelperInvocation || gRaysLeft <= 0 || (rtFrame.frame.x & kFeatureNoRays) != 0u || !reserveRay()
-        || (rtFrame.frame.x & kFeatureCounterOnly) != 0u) {
-        return 1.0;
+    if (any(greaterThanEqual(uvec2(gl_FragCoord.xy), rtFrame.frame.zw))) {
+        return false;
     }
-    --gRaysLeft;
-    vec3 toLight = target - vWorld;
-    float reach = length(toLight);
-    // Area lights often sit inside their fixture (lamp housings, wall sconces): the last stretch of
-    // the ray is not traced, or every surface would be shadowed by the lamp's own mesh.
-    float margin = clamp(reach * 0.1, 0.25, 1.0);
-    if (reach <= margin) {
-        return 1.0;
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    if (depth >= 1.0) {
+        return false;
     }
-    vec3 dir = toLight / reach;
-    // Leave from the side of the triangle that faces the light: a surface lit only through its
-    // smoothed normal (the terminator) must not shadow itself with its own triangle.
-    vec3 side = dot(gGeoNormal, dir) >= 0.0 ? gGeoNormal : -gGeoNormal;
-    vec3 start = vWorld + side * gRayOffset;
-    return traceVisibility(start, dir, reach - margin, mask);
+    vec2 ndc = (vec2(pixel) + 0.5) / vec2(rtFrame.frame.zw) * 2.0 - 1.0;
+    vec4 world = rtFrame.invViewProj * vec4(ndc, depth, 1.0);
+    vec3 traced = world.xyz / world.w;
+    // The same triangle drawn by the G-buffer pipeline: equal but for rounding. The tolerance is the ray
+    // offset's (0.2 % of the distance, 2 cm at least), doubled.
+    float tolerance = max(length(vWorld - pc.eye.xyz) * 0.004, 0.04);
+    return distance(traced, vWorld) <= tolerance;
 }
 #endif
 
-// `lightIndex`: the light's entry in lights[] (soft shadows sample its source), or -1.
-float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int lightIndex)
+// How much of a light at `lightPos` reaches this pixel. `dynamicOnly`: only creatures, doors and
+// placeables block it (a lightmap already holds the static shadows). `frameLight`: the light's index in
+// rtFrame.lightPos, or -1.
+float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int frameLight)
 {
-#ifdef RM_RAY_QUERY
-    if ((rtFrame.frame.x & kFeatureShadows) == 0u) {
+#ifdef RM_TRACED
+    // rt_shadows.comp traced it for this pixel's surface, with the caster mask of the surface's kind
+    // (dynamicOnly matches it: both come from the batch's lightmap).
+    if ((rtFrame.frame.x & kFeatureShadows) == 0u || !gTraced || frameLight < 0) {
         return 1.0;
     }
-    uint mask = dynamicOnly ? kMaskDynamic : kMaskAll;
-    if ((rtFrame.frame.x & kFeatureSoftShadows) == 0u || lightIndex < 0 || uint(lightIndex) >= rtLightCount()) {
-        return rayToLight(lightPos, mask);
+    int slot = rtCasterSlot(frameLight);
+    if (slot < 0) {
+        return 1.0;
     }
-    // Soft shadows: points on the light's source (its fixture's glowing triangles, or its sphere),
-    // a new set every frame; the temporal upscaler or the eye averages them.
-    if (uint(lightIndex) >= rtLightCount()) {
-        return rayToLight(lightPos, mask); // not in this frame's lights[]: a hard shadow
-    }
-    RtLight l = AT(lights, lightIndex);
-    uint rays = clamp(rtFrame.counts.z, 1u, 16u);
-    uint seed = rtSeed(uvec2(gl_FragCoord.xy), uint(lightIndex));
-    float lit = 0.0;
-    for (uint i = 0u; i < rays; ++i) {
-        lit += rayToLight(lightSamplePoint(l, vWorld, vec2(rtRandom(seed), rtRandom(seed))), mask);
-    }
-    return lit / float(rays);
+    uvec4 packed = texelFetch(tracedShadow, ivec2(gl_FragCoord.xy), 0);
+    uint word = slot < 8 ? (slot < 4 ? packed.x : packed.y) : (slot < 12 ? packed.z : packed.w);
+    return float((word >> (uint(slot & 3) * 4u)) & 15u) / 15.0;
 #else
     if ((rtFrame.frame.x & kFeatureShadowMap) == 0u || rtFrame.shadowLight.w <= 0.0
         || distance(lightPos, rtFrame.shadowLight.xyz) > 0.01) {
@@ -226,14 +197,14 @@ float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int lightInd
 #endif
 }
 
-// The frame light (rtFrame.lightPos) at this position that casts, as its lights[] index; -1 when
-// there is none. lightColour.w holds 1 + the index for casters, 0 otherwise.
+// The frame light (rtFrame.lightPos) at this position that casts, as its rtFrame.lightPos index; -1 when
+// there is none. lightColour.w holds 1 + the light's lights[] index for casters, 0 otherwise.
 int castingLight(vec3 position)
 {
     int count = rtFrameLightCount();
     for (int j = 0; j < count; ++j) {
         if (rtFrame.lightColour[j].w > 0.5 && distance(rtFrame.lightPos[j].xyz, position) < 0.01) {
-            return int(rtFrame.lightColour[j].w + 0.5) - 1; // lightVisibility checks it against lights[]
+            return j;
         }
     }
     return -1;
@@ -299,7 +270,7 @@ vec3 blockedAreaLight(vec3 normal, vec3 origin)
         if (max(share.r, max(share.g, share.b)) < 0.01) {
             continue;
         }
-        blocked += share * (1.0 - lightVisibility(rtFrame.lightPos[i].xyz, origin, true, int(rtFrame.lightColour[i].w + 0.5) - 1));
+        blocked += share * (1.0 - lightVisibility(rtFrame.lightPos[i].xyz, origin, true, i));
     }
     return blocked * rtFrame.tuning.x;
 }
@@ -308,8 +279,8 @@ void main()
 {
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
+        // SPIR-V 1.6: demoted to a helper, which runs on so its quad's derivatives below stay defined.
         discard;
-        return; // OpKill (SPIR-V 1.5, scripts/shaders.py KILL); ends a demoted fragment should it run at 1.6
     }
     if (pc.params.w > 3.5) {
         vec2 uv = gl_FragCoord.xy * pc.lightPositions[0].xy;
@@ -325,8 +296,10 @@ void main()
         normal = -normal;
     }
     gGeoNormal = geometricNormal();
-    gRayOffset = max(length(vWorld - pc.eye.xyz) * 0.002, 0.02);
-    vec3 origin = vWorld + gGeoNormal * gRayOffset;
+    vec3 origin = vWorld + gGeoNormal * max(length(vWorld - pc.eye.xyz) * 0.002, 0.02);
+#ifdef RM_TRACED
+    gTraced = layerSurfaceHere(texelFetch(tracedDepth, tracedPixel(), 0).r);
+#endif
     if (pc.lightColours[3] != 0u) {
         vec2 cells = vec2(float(pc.lightColours[3] & 31u), float((pc.lightColours[3] >> 5u) & 31u));
         vec2 cell = vec2(float((pc.lightColours[3] >> 10u) & 31u), float((pc.lightColours[3] >> 15u) & 31u));
@@ -397,19 +370,13 @@ void main()
         vec3 r = reflect(normalize(vWorld - pc.eye.xyz), normal);
         vec2 ll = vec2(atan(r.y, r.x) / 6.2831853 + 0.5, acos(clamp(r.z, -1.0, 1.0)) / 3.14159265);
         vec3 env = texture(envTexture, ll).rgb;
-#ifdef RM_RAY_QUERY
-        if ((rtFrame.frame.x & kFeatureReflections) != 0u) {
-            // The mirror ray replaces the environment map where it meets the area; past the
-            // longest traced ray the map stays.
-            vec3 from = vWorld + geometricNormal() * max(length(vWorld - pc.eye.xyz) * 0.002, 0.02);
-            Surface s;
-            s.hit = false;
-            if (!gl_HelperInvocation && reserveRay()) {
-                s = traceClosest(from, r, rtFrame.fogRange.z, kMaskAll);
-            }
-            if (s.hit) {
-                float travelled = length(vWorld - pc.eye.xyz) + s.t;
-                env = applyFog(shadeSurface(s, travelled), s.t);
+#ifdef RM_TRACED
+        if ((rtFrame.frame.x & kFeatureReflections) != 0u && layerSurfaceHere(texelFetch(mirrorDepth, tracedPixel(), 0).r)) {
+            // The mirror ray (rt_reflections.comp) replaces the environment map where it met the area;
+            // past the longest traced ray the map stays.
+            vec4 traced = texelFetch(tracedReflection, ivec2(gl_FragCoord.xy), 0);
+            if (traced.a > 0.5) {
+                env = traced.rgb;
             }
         }
 #endif

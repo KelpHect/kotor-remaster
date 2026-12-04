@@ -61,7 +61,7 @@ class GpuWatchdog {
 public:
     enum Segment : std::uint32_t {
         kPrepare = 0, // ray tracing prepare: acceleration structures, shadow map, G-buffer, AO/GI/emissive rays
-        kScene,       // the remaster scene pass (ray traced shadows / reflections in its fragments)
+        kScene,       // the remaster scene pass, and the traced shadow / reflection passes just before it
         kMidScene,    // path tracing and caustics
         kPost,        // rm-post AO, bloom, tone map
         kResolve,     // upscale (FSR or bilinear) and the output pass
