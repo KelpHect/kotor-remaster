@@ -254,6 +254,12 @@ bool VulkanFrameGen::wrapSwapchain(VkPhysicalDevice physicalDevice, VkDevice dev
     delete replacement_;
     replacement_ = replacement;
     swapchainContext_ = context;
+    ffxQueryGetProviderVersion resolved{};
+    resolved.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+    functions_->query(&swapchainContext_, &resolved.header);
+    logInfo(concat("Frame generation swapchain: provider ",
+                   resolved.versionName != nullptr ? resolved.versionName : "(not reported)", " (id 0x", std::hex,
+                   resolved.versionId, std::dec, ")"));
     ffxConfigureDescFrameGenerationSwapChainKeyValueVK wait{};
     wait.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_VK;
     wait.key = FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_WAITCALLBACK;
