@@ -12,6 +12,10 @@ const uint kFeatureSoftShadows = 64u;
 const uint kFeatureTrivialRays = 128u;
 // KOTOR_RT_PHASE=noquery (diagnostic): the ray tracing pipelines run, no rayQueryProceedEXT is called (no traversal).
 const uint kFeatureNoQuery = 256u;
+// KOTOR_RT_PHASE=norays (diagnostic): the scene pipeline runs, a shadow ray reserves nothing and starts no query.
+const uint kFeatureNoRays = 512u;
+// KOTOR_RT_PHASE=counter (diagnostic): a shadow ray reserves from the ray counter (the atomic), then starts no query.
+const uint kFeatureCounterOnly = 1024u;
 const int kMaxRtLights = 32;
 
 layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
