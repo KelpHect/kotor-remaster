@@ -213,6 +213,8 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         out.rayTracing.forceUnsupported = true;
     } else if (name == "--rt-stats") {
         out.rayTracing.stats = true;
+    } else if (name == "--rt-full-workload") {
+        out.rayTracing.fullWorkload = true;
     } else if (name == "--pt") {
         out.rayTracing.pathTracing = true;
     } else if (name == "--pt-reference") {

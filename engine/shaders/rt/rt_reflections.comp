@@ -105,23 +105,44 @@ float layerReflectance(TracedSurface s, vec3 view, out float roughness, out bool
     return maxComponent(specularWeight(spec, dot(-view, s.shade)));
 }
 
+// The reflection a pixel's chosen surface sees: result (outReflection) and traced (outSurface); false when no ray
+// left the frame's budget.
+bool reflectionAt(TracedSurface s, bool base, float roughness, ivec2 pixel, out vec4 result, out vec4 traced)
+{
+    result = vec4(0.0);
+    traced = vec4(0.0);
+    if (!reserveRay() || tracedCounterOnly()) {
+        return false;
+    }
+    vec3 view = normalize(s.position - rtFrame.eye.xyz);
+    // From the surface pushed off along the triangle's normal; past the longest traced ray nothing (the map
+    // stays on a mirror-layer surface).
+    vec3 r = reflectionDirection(view, s.shade, roughness, pixel);
+    Surface hit = traceClosest(s.position + s.geometry * s.offset, r, rtFrame.fogRange.z, kMaskAll);
+    traced = vec4(s.position, (base ? 2.0 : 1.0) + clamp(roughness, 0.0, 1.0) * 0.49);
+    if (hit.hit) {
+        float travelled = length(s.position - rtFrame.eye.xyz) + hit.t;
+        result = vec4(applyFog(shadeSurface(hit, travelled), hit.t), 1.0);
+    }
+    return true;
+}
+
+// A reduced workload's representatives' results (rt_traced.glsl tracedStride): the reflection, and outSurface.w.
+shared vec4 sTracedReflection[kTracedGroupPixels];
+shared float sTracedLayer[kTracedGroupPixels];
+
 void main()
 {
+    // No early return: every invocation of the group reaches the barrier below.
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
-        return;
-    }
+    bool inside = all(lessThan(uvec2(pixel), rtFrame.frame.zw));
     vec4 result = vec4(0.0); // a = 0: no hit, the environment map (or nothing) stays
     vec4 traced = vec4(0.0); // outSurface: layer 0, no ray
-    if ((rtFrame.frame.x & kFeatureReflections) == 0u || tracedRaysOff()) {
-        imageStore(outReflection, pixel, result);
-        imageStore(outSurface, pixel, traced);
-        return;
-    }
-    TracedSurface mirrorSurface;
-    TracedSurface baseSurface;
-    bool mirror = loadMirrorSurface(pixel, mirrorSurface) && (mirrorSurface.flags & kTracedEnvMapped) != 0u;
-    bool base = loadTracedSurface(pixel, baseSurface) && (baseSurface.flags & kTracedEnvMapped) == 0u;
+    bool wanted = inside && (rtFrame.frame.x & kFeatureReflections) != 0u && !tracedRaysOff();
+    TracedSurface mirrorSurface = noTracedSurface();
+    TracedSurface baseSurface = noTracedSurface();
+    bool mirror = wanted && loadMirrorSurface(pixel, mirrorSurface) && (mirrorSurface.flags & kTracedEnvMapped) != 0u;
+    bool base = wanted && loadTracedSurface(pixel, baseSurface) && (baseSurface.flags & kTracedEnvMapped) == 0u;
     float mirrorRoughness = 0.0;
     float baseRoughness = 0.0;
     bool mirrorKnown = false;
@@ -141,20 +162,53 @@ void main()
             base = near < far - baseSurface.offset * 2.0;
         }
     }
-    if ((mirror || base) && reserveRay() && !tracedCounterOnly()) {
-        TracedSurface s = base ? baseSurface : mirrorSurface;
-        float roughness = base ? baseRoughness : mirrorRoughness;
-        vec3 view = normalize(s.position - rtFrame.eye.xyz);
-        // From the surface pushed off along the triangle's normal; past the longest traced ray nothing (the map
-        // stays on a mirror-layer surface).
-        vec3 r = reflectionDirection(view, s.shade, roughness, pixel);
-        Surface hit = traceClosest(s.position + s.geometry * s.offset, r, rtFrame.fogRange.z, kMaskAll);
-        traced = vec4(s.position, (base ? 2.0 : 1.0) + clamp(roughness, 0.0, 1.0) * 0.49);
-        if (hit.hit) {
-            float travelled = length(s.position - rtFrame.eye.xyz) + hit.t;
-            result = vec4(applyFog(shadeSurface(hit, travelled), hit.t), 1.0);
+    bool reflects = mirror || base;
+    TracedSurface s = base ? baseSurface : mirrorSurface;
+    float roughness = base ? baseRoughness : mirrorRoughness;
+    uint stride = tracedStride();
+    if (stride == 1u) {
+        if (reflects) {
+            reflectionAt(s, base, roughness, pixel, result, traced);
+        }
+    } else {
+        bool representative = tracedRepresentative(stride);
+        bool rayed = representative && reflects && reflectionAt(s, base, roughness, pixel, result, traced);
+        shareTracedSurface(rayed, s);
+        sTracedReflection[tracedLocalIndex()] = result;
+        sTracedLayer[tracedLocalIndex()] = traced.w;
+        barrier();
+        ivec4 index;
+        vec4 weight;
+        if (!representative && reflects) {
+            if (tracedStandIns(s, stride, index, weight)) {
+                // The stand-ins' reflection at this pixel's own surface (the denoiser reprojects by it); the layer
+                // and roughness of the heaviest.
+                result = vec4(0.0);
+                result += index.x >= 0 ? sTracedReflection[index.x] * weight.x : vec4(0.0);
+                result += index.y >= 0 ? sTracedReflection[index.y] * weight.y : vec4(0.0);
+                result += index.z >= 0 ? sTracedReflection[index.z] * weight.z : vec4(0.0);
+                result += index.w >= 0 ? sTracedReflection[index.w] * weight.w : vec4(0.0);
+                int heaviest = index.x;
+                float most = weight.x;
+                if (weight.y > most) {
+                    heaviest = index.y;
+                    most = weight.y;
+                }
+                if (weight.z > most) {
+                    heaviest = index.z;
+                    most = weight.z;
+                }
+                if (weight.w > most) {
+                    heaviest = index.w;
+                }
+                traced = vec4(s.position, sTracedLayer[clamp(heaviest, 0, int(kTracedGroupPixels) - 1)]);
+            } else {
+                reflectionAt(s, base, roughness, pixel, result, traced);
+            }
         }
     }
-    imageStore(outReflection, pixel, result);
-    imageStore(outSurface, pixel, traced);
+    if (inside) {
+        imageStore(outReflection, pixel, result);
+        imageStore(outSurface, pixel, traced);
+    }
 }
