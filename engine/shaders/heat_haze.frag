@@ -1,0 +1,150 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Remaster heat haze (lane vfx, render/VulkanHeatHaze.h, docs/remaster/vfx.md): a screen-space refraction of the
+// HDR scene before the upscaler. Hot air near the ground bends the light: the shift grows with the length of the
+// view ray's path through the hot layer (strongest low toward the horizon, nothing near the eye, fading upward),
+// and the air above local heat sources (fires, engines) boils harder. Animated two-octave gradient noise rising
+// with time. The sky itself is never moved; a sample that would pull a nearer surface over a farther one is
+// refused (no foreground smear). Writes the scene and FSR's reactive mask (MAX), so the upscaler keeps the shimmer.
+layout(location = 0) in vec2 vUv;
+layout(location = 0) out vec4 outColour;
+layout(location = 1) out float outReactive;
+
+layout(set = 0, binding = 0) uniform sampler2D sceneCopy;
+layout(set = 0, binding = 1) uniform sampler2D sceneDepth;
+
+#include "heat_haze_common.glsl"
+
+// Gradient noise (Quilez), two channels from two hashes.
+vec2 hash2(vec2 p)
+{
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453) * 2.0 - 1.0;
+}
+float gradientNoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = dot(hash2(i), f);
+    float b = dot(hash2(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+    float c = dot(hash2(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+    float d = dot(hash2(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// The shimmer direction at a screen point: horizontal wobble and vertical bands that rise with time.
+vec2 shimmer(vec2 uv, float frequency, float time)
+{
+    float aspect = haze.extent.x / max(haze.extent.y, 1.0);
+    vec2 p = vec2(uv.x * aspect, uv.y) * frequency;
+    // Bands stretched sideways (hot air cells are wider than tall), rising up the screen.
+    vec2 q = vec2(p.x * 0.45, p.y + time * 1.7);
+    float n1 = gradientNoise(q) + 0.5 * gradientNoise(q * 2.13 + vec2(17.3, time * 1.3));
+    float n2 = gradientNoise(q + vec2(41.7, 9.2)) + 0.5 * gradientNoise(q * 2.07 + vec2(3.1, 27.5 + time * 0.9));
+    return vec2(n1 * 0.55, n2);
+}
+
+// The optical path through the hot layer from the near distance to `reach` along `dir`, metres.
+float layerPath(vec3 eye, vec3 dir, float reach)
+{
+    float near = haze.params.y;
+    float span = reach - near;
+    if (span <= 0.0) {
+        return 0.0;
+    }
+    float h = max(haze.shape.y, 0.1);
+    float a = max(eye.z + dir.z * near - haze.params.x, 0.0);
+    float dz = dir.z;
+    if (abs(dz) < 1e-4) {
+        return exp(-a / h) * span;
+    }
+    float b = max(a + dz * span, 0.0);
+    return max(h / dz * (exp(-a / h) - exp(-b / h)), 0.0);
+}
+
+// How strongly the air above source i bends the ray: near its hot column, in front of the surface.
+float sourceWeight(int i, vec3 eye, vec3 dir, float surface)
+{
+    vec3 base = haze.source[i].xyz;
+    float radius = max(haze.source[i].w, 0.05);
+    float height = max(haze.sourceShape[i].x, 0.1);
+    // Closest approach of the view ray (eye + t dir) and the column (base + s up), s in [0, height].
+    vec3 w = eye - base;
+    float b = dir.z;
+    float d = dot(dir, w);
+    float e = w.z;
+    float denom = 1.0 - b * b;
+    float t = 0.0;
+    float s = 0.0;
+    if (denom > 1e-5) {
+        t = (b * e - d) / denom;
+        s = (e - b * d) / denom;
+    }
+    s = clamp(s, 0.0, height);
+    t = max(dot(base + vec3(0.0, 0.0, s) - eye, dir), 0.0);
+    if (t > surface + radius * 0.5 || t < 0.3) {
+        return 0.0;
+    }
+    float miss = length(eye + dir * t - (base + vec3(0.0, 0.0, s)));
+    float across = 1.0 - smoothstep(0.0, radius, miss);
+    // Strongest just above the flames, fading toward the top of the column.
+    float along = smoothstep(0.0, 0.15 * height, s) * (1.0 - smoothstep(0.35 * height, height, s));
+    return across * along * haze.sourceShape[i].y;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    float depth = texelFetch(sceneDepth, pixel, 0).r;
+    vec4 centre = textureLod(sceneCopy, vUv, 0.0);
+    outColour = centre;
+    outReactive = 0.0;
+    if (depth >= 1.0) {
+        return; // the sky stays still
+    }
+    vec3 eye = haze.eye.xyz;
+    vec3 world = hazeWorldAt(vUv, depth);
+    vec3 ray = world - eye;
+    float surface = length(ray);
+    vec3 dir = ray / max(surface, 1e-5);
+    float time = haze.eye.w * haze.shape.z;
+
+    // The ground layer: saturating in the low path length, faded in past the near distance.
+    float amount = 0.0;
+    if (haze.shape.x > 0.0) {
+        float path = layerPath(eye, dir, min(surface, 4000.0));
+        amount = (1.0 - exp(-path / max(haze.shape.w, 1.0))) * smoothstep(haze.params.y, haze.params.y * 2.5 + 1.0, surface);
+    }
+    // Finer, faster noise far away (the same air cells, smaller on screen).
+    float far = clamp(surface / max(haze.shape.w * 2.0, 1.0), 0.0, 1.0);
+    vec2 offset = shimmer(vUv, mix(70.0, 160.0, far), time) * amount * haze.shape.x;
+    float sources = 0.0;
+    int count = clamp(int(haze.params.w), 0, kHazeMaxSources);
+    for (int i = 0; i < kHazeMaxSources && i < count; ++i) {
+        sources += sourceWeight(i, eye, dir, surface);
+    }
+    if (sources > 0.0) {
+        sources = min(sources, 2.0);
+        offset += shimmer(vUv + vec2(0.37, 0.11), 55.0, time * 2.2) * sources * max(haze.shape.x, 1.0) * 1.6;
+    }
+    // Pixels at 1080p, scaled with the render height.
+    vec2 shift = offset * (haze.extent.y / 1080.0) / haze.extent.xy;
+    float pixels = length(offset);
+    if (pixels < 1e-3) {
+        return;
+    }
+    vec2 uv = clamp(vUv + shift, vec2(0.0), vec2(1.0));
+    // Refuse a nearer surface (foreground over background): shrink the shift until it lands behind.
+    for (int k = 0; k < 2; ++k) {
+        float d = textureLod(sceneDepth, uv, 0.0).r;
+        if (d >= 1.0 || length(hazeWorldAt(uv, d) - eye) > surface * 0.92 - 0.3) {
+            break;
+        }
+        shift *= 0.35;
+        uv = clamp(vUv + shift, vec2(0.0), vec2(1.0));
+    }
+    outColour = textureLod(sceneCopy, uv, 0.0);
+    outReactive = clamp(pixels * 0.18, 0.0, 0.45);
+}

@@ -2,6 +2,7 @@
 #include "app/FramePacer.h"
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
+#include "kotor/ParticleVfx.h"
 #include "kotor/SceneLight.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
@@ -1180,6 +1181,80 @@ void testSaberLights()
     expect(red.x == 1.0f && red.y < 0.5f, "saber light: colour by name without texels");
 }
 
+void testParticleVfx()
+{
+    using ke::kotor::BlendMode;
+    using ke::kotor::ParticleKind;
+    expect(ke::kotor::particleLook("fxpa_smoke01", BlendMode::Alpha).kind == ParticleKind::Smoke
+               && ke::kotor::particleLook("fxpa_smoke01", BlendMode::Alpha).lit,
+           "vfx: blended smoke is lit smoke");
+    expect(ke::kotor::particleLook("FX_Fire01", BlendMode::Additive).kind == ParticleKind::Fire
+               && ke::kotor::particleLook("FX_Fire01", BlendMode::Additive).emissive,
+           "vfx: additive fire is emissive fire, any case");
+    expect(ke::kotor::particleLook("fxpa_spark", BlendMode::Additive).kind == ParticleKind::Spark,
+           "vfx: sparks");
+    expect(ke::kotor::particleLook("fx_forcepush", BlendMode::Additive).kind == ParticleKind::Glow,
+           "vfx: other additive sprites glow");
+    expect(ke::kotor::emitterBlend("Normal") == BlendMode::Alpha && ke::kotor::emitterBlend("Lighten") == BlendMode::Additive,
+           "vfx: emitter blend names as the batch takes them");
+
+    std::string error;
+    ke::kotor::SceneLight file;
+    expect(ke::kotor::parseSceneLight(R"({"heat_haze": {"strength": 1.5, "height": 3, "distance": 80, "speed": 0.8,
+        "sources": [{"position": [1, 2, 3], "radius": 2}]},
+        "particles": {"soft": 0.5, "lit": 0.8, "emissive": 2, "light_radius": 5,
+        "ambient": [{"type": "embers"}, {"type": "fireflies", "density": 2, "colour": [0.7, 1, 0.3], "height": [0.2, 2],
+                     "night": 0.6}]}})", file, error),
+           "vfx: heat_haze and particles parse");
+    expect(file.heatHaze && file.heatHaze->strength == 1.5f && file.heatHaze->height == 3.0f
+               && file.heatHaze->distance == 80.0f && file.heatHaze->sources.size() == 1u
+               && file.heatHaze->sources[0].radius == 2.0f && file.heatHaze->enabled,
+           "vfx: heat_haze values");
+    expect(file.particles && file.particles->soft == 0.5f && file.particles->emissive == 2.0f
+               && file.particles->ambient.size() == 2u && file.particles->ambient[1].heightMax == 2.0f
+               && file.particles->ambient[1].night == 0.6f && file.particles->lights,
+           "vfx: particles values");
+    ke::kotor::SceneLight refused;
+    expect(!ke::kotor::parseSceneLight(R"({"heat_haze": {"strenght": 1}})", refused, error), "vfx: unknown key refused");
+    expect(!ke::kotor::parseSceneLight(R"({"heat_haze": {"sources": [{"radius": 1}]}})", refused, error),
+           "vfx: a source needs a position");
+    ke::kotor::SceneLight none;
+    expect(ke::kotor::parseSceneLight(R"({"exposure": 0.5})", none, error) && !none.heatHaze && !none.particles,
+           "vfx: off without the blocks");
+
+    ke::kotor::Scene scene;
+    ke::kotor::Texture fire;
+    fire.name = "fx_fire01";
+    ke::kotor::Texture smoke;
+    smoke.name = "fxpa_smoke01";
+    scene.textures = {fire, smoke};
+    ke::kotor::EmitterInstance flames;
+    flames.header.blend = "Lighten";
+    flames.texture = 0;
+    ke::kotor::EmitterInstance cloud;
+    cloud.header.blend = "Normal";
+    cloud.texture = 1;
+    for (int i = 0; i < 12; ++i) {
+        ke::kotor::Particle p;
+        p.position = {10.0f + 0.05f * static_cast<float>(i), 5.0f, 1.0f + 0.1f * static_cast<float>(i)};
+        flames.particles.push_back(p);
+        p.position = {20.0f + 0.3f * static_cast<float>(i), 5.0f, 2.0f + 0.2f * static_cast<float>(i)};
+        cloud.particles.push_back(p);
+    }
+    scene.emitters = {flames, cloud};
+    expect(ke::kotor::gatherParticleVfx(scene, {}).lights.empty(), "vfx: nothing without a scene file");
+    auto light = std::make_shared<ke::kotor::SceneLight>(file);
+    scene.sceneLight = light;
+    const ke::kotor::ParticleVfxFrame frame = ke::kotor::gatherParticleVfx(scene, {});
+    expect(frame.lights.size() == 1u && frame.lights[0].colour.x > frame.lights[0].colour.z
+               && std::fabs(frame.lights[0].position.x - 10.3f) < 0.2f,
+           "vfx: the fire gives one warm light at its flames");
+    expect(frame.heat.size() == 2u, "vfx: the file's heat source and the fire's");
+    expect(frame.volumes.size() == 1u && std::fabs(frame.volumes[0].centre.x - 21.65f) < 0.2f
+               && frame.volumes[0].density > 0.0f,
+           "vfx: the smoke cloud adds density to the haze");
+}
+
 int main()
 {
     testFramePacing();
@@ -1205,6 +1280,7 @@ int main()
     testSpirvCapabilities();
     testSurfaceClassifier();
     testSaberLights();
+    testParticleVfx();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

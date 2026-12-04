@@ -721,6 +721,192 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "heat_haze") {
+            // Lane vfx (kotor/ParticleVfx.h, docs/remaster/vfx.md).
+            HeatHazeSettings& h = light.heatHaze.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, h.enabled);
+                }
+                if (k == "strength") {
+                    return s.number(f, p, 0.0f, 16.0f, h.strength);
+                }
+                if (k == "height") {
+                    return s.number(f, p, 0.1f, 200.0f, h.height);
+                }
+                if (k == "distance") {
+                    return s.number(f, p, 1.0f, 5000.0f, h.distance);
+                }
+                if (k == "speed") {
+                    return s.number(f, p, 0.0f, 10.0f, h.speed);
+                }
+                if (k == "near") {
+                    return s.number(f, p, 0.0f, 1000.0f, h.nearDistance);
+                }
+                if (k == "base_height") {
+                    return s.optionalNumber(f, p, -kBig, kBig, h.baseHeight);
+                }
+                if (k == "fires") {
+                    return s.boolean(f, p, h.fires);
+                }
+                if (k == "sources") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > kMaxHeatSources) {
+                        return s.fail(p, "expected an array of at most 16 sources");
+                    }
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string at = p + "[" + std::to_string(i) + "]";
+                        HeatSource one;
+                        bool hasPosition = false;
+                        const bool sourceOk = s.object((*list)[i], at,
+                            [&](const std::string& sk, const JsonValue& sf, const std::string& sp, bool& skn) {
+                                if (sk == "position") {
+                                    hasPosition = true;
+                                    return s.vec3(sf, sp, -kBig, kBig, one.position);
+                                }
+                                if (sk == "radius") {
+                                    return s.number(sf, sp, 0.05f, 100.0f, one.radius);
+                                }
+                                if (sk == "height") {
+                                    return s.number(sf, sp, 0.1f, 200.0f, one.height);
+                                }
+                                if (sk == "strength") {
+                                    return s.number(sf, sp, 0.0f, 16.0f, one.strength);
+                                }
+                                skn = false;
+                                return true;
+                            });
+                        if (!sourceOk) {
+                            return false;
+                        }
+                        if (!hasPosition) {
+                            return s.fail(at, "a heat source needs a position");
+                        }
+                        h.sources.push_back(one);
+                    }
+                    return true;
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "particles") {
+            // Lane vfx (kotor/ParticleVfx.h, docs/remaster/vfx.md).
+            ParticleVfxSettings& pv = light.particles.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, pv.enabled);
+                }
+                if (k == "soft") {
+                    return s.number(f, p, 0.0f, 20.0f, pv.soft);
+                }
+                if (k == "lit") {
+                    return s.number(f, p, 0.0f, 1.0f, pv.lit);
+                }
+                if (k == "backlight") {
+                    return s.number(f, p, 0.0f, 4.0f, pv.backlight);
+                }
+                if (k == "sun") {
+                    return s.optionalNumber(f, p, 0.0f, 4.0f, pv.sun);
+                }
+                if (k == "emissive") {
+                    return s.number(f, p, 0.0f, 16.0f, pv.emissive);
+                }
+                if (k == "motion") {
+                    return s.number(f, p, 0.0f, 4.0f, pv.motion);
+                }
+                if (k == "lights") {
+                    return s.boolean(f, p, pv.lights);
+                }
+                if (k == "light_intensity") {
+                    return s.number(f, p, 0.0f, kColourMax, pv.lightIntensity);
+                }
+                if (k == "light_radius") {
+                    return s.number(f, p, 0.1f, 50.0f, pv.lightRadius);
+                }
+                if (k == "volumetric") {
+                    return s.number(f, p, 0.0f, 10.0f, pv.volumetric);
+                }
+                if (k == "ambient") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > 16) {
+                        return s.fail(p, "expected an array of at most 16 ambient effects");
+                    }
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string at = p + "[" + std::to_string(i) + "]";
+                        AmbientEffect one;
+                        bool hasType = false;
+                        const bool effectOk = s.object((*list)[i], at,
+                            [&](const std::string& ak, const JsonValue& af, const std::string& ap, bool& akn) {
+                                if (ak == "type") {
+                                    const std::string* name = af.string();
+                                    static const std::pair<const char*, AmbientEffect::Type> kTypes[] = {
+                                        {"motes", AmbientEffect::Type::Motes}, {"streaks", AmbientEffect::Type::Streaks},
+                                        {"embers", AmbientEffect::Type::Embers},
+                                        {"fireflies", AmbientEffect::Type::Fireflies},
+                                        {"devils", AmbientEffect::Type::Devils}};
+                                    for (const auto& [typeName, type] : kTypes) {
+                                        if (name != nullptr && *name == typeName) {
+                                            one.type = type;
+                                            hasType = true;
+                                            return true;
+                                        }
+                                    }
+                                    return s.fail(ap, "expected motes, streaks, embers, fireflies or devils");
+                                }
+                                if (ak == "density") {
+                                    return s.number(af, ap, 0.0f, 20.0f, one.density);
+                                }
+                                if (ak == "colour") {
+                                    one.colourSet = true;
+                                    return s.vec3(af, ap, 0.0f, kColourMax, one.colour);
+                                }
+                                if (ak == "size") {
+                                    return s.number(af, ap, 0.0f, 20.0f, one.size);
+                                }
+                                if (ak == "radius") {
+                                    return s.number(af, ap, 0.0f, 500.0f, one.radius);
+                                }
+                                if (ak == "height") {
+                                    const JsonArray* range = af.array();
+                                    if (range == nullptr || range->size() != 2) {
+                                        return s.fail(ap, "expected [min, max] metres above the ground");
+                                    }
+                                    return s.number((*range)[0], ap + "[0]", -100.0f, 500.0f, one.heightMin)
+                                        && s.number((*range)[1], ap + "[1]", -100.0f, 500.0f, one.heightMax);
+                                }
+                                if (ak == "speed") {
+                                    return s.number(af, ap, 0.0f, 20.0f, one.speed);
+                                }
+                                if (ak == "opacity") {
+                                    return s.number(af, ap, 0.0f, 4.0f, one.opacity);
+                                }
+                                if (ak == "night") {
+                                    return s.number(af, ap, -1.0f, 1.0f, one.night);
+                                }
+                                if (ak == "wind") {
+                                    return s.vec3(af, ap, -100.0f, 100.0f, one.wind);
+                                }
+                                if (ak == "base_height") {
+                                    return s.optionalNumber(af, ap, -kBig, kBig, one.baseHeight);
+                                }
+                                akn = false;
+                                return true;
+                            });
+                        if (!effectOk) {
+                            return false;
+                        }
+                        if (!hasType) {
+                            return s.fail(at, "an ambient effect needs a type");
+                        }
+                        pv.ambient.push_back(one);
+                    }
+                    return true;
+                }
+                kn = false;
+                return true;
+            });
+        }
         if (key == "sky") {
             SkyParams& sky = light.sky;
             sky.enabled = true;

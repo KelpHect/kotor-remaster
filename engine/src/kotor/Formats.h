@@ -1519,6 +1519,7 @@ struct TextureBatch {
     float envOnlyAlpha = -1.0f; // >= 0: only the environment map, at this alpha (water)
     bool showsBehind = false;   // Its pixels can let what is behind them show (texture alpha, water).
     std::uint32_t shell = 0;    // A force shell's pass over its creature (EffectDirector), or 0.
+    std::uint8_t vfxKind = 0;   // Remaster ambient effect (kotor/ParticleVfx.h appendAmbientParticles), or 0.
     Vec3 materialDiffuse{1.0f, 1.0f, 1.0f}; // GL material for the lit path (retail 00473b55).
     Vec3 materialAmbient{1.0f, 1.0f, 1.0f};
     float transparencyHint = 0.0f;

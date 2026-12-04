@@ -15,6 +15,8 @@
 #include "render/VulkanDof.h"
 #include "render/VulkanPostFx.h"
 #include "render/VulkanAtmosphere.h"
+#include "render/VulkanHeatHaze.h"
+#include "render/VulkanParticleVfx.h"
 #include "render/VulkanRelight.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
@@ -1343,6 +1345,10 @@ public:
         }
         remasterPost_.shutdown();
         dof_.shutdown();
+        heatHaze_.shutdown();
+        heatHazeFailed_ = false;
+        particleVfx_.shutdown();
+        particleVfxFailed_ = false;
         postFx_.shutdown();
         atmosphere_.shutdown();
         relight_.shutdown();
@@ -2797,6 +2803,12 @@ private:
             dofFailed_ = true;
             postError.clear();
         }
+        if (heatHaze_.ready() && !heatHaze_.resize(frame_.renderExtent(), postError)) {
+            logWarn(concat("Remaster heat haze targets failed, frame kept without it: ", postError));
+            heatHaze_.shutdown();
+            heatHazeFailed_ = true;
+            postError.clear();
+        }
         if (!postFx_.resize(frame_.renderExtent(), postError)) {
             logWarn(concat("Remaster post targets failed, frame kept without them: ", postError));
             postFx_.shutdown();
@@ -3049,6 +3061,52 @@ private:
                                           ? relight_.prepare(commandBuffer, currentFrame_, *scene_, camera_, render,
                                                              sceneRenderer_)
                                           : VK_NULL_HANDLE);
+        // Lane vfx (render/VulkanParticleVfx.h): retail's sprites drawn soft, lit and billowing, with the depth
+        // read-only around them. Built the first time a scene's light file asks for "particles".
+        if (drawScene && VulkanParticleVfx::wanted(scene_) && !particleVfxFailed_
+            && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE) {
+            if (!particleVfx_.ready()) {
+                std::string vfxError;
+                if (!particleVfx_.initialize(device_, physicalDevice_, kMaxFramesInFlight, vfxError)
+                    || !sceneRenderer_.enableParticleVfx(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
+                                                         VulkanFrame::kReactiveFormat, particleVfx_.setLayout(),
+                                                         vfxError)) {
+                    logWarn(concat("Remaster particles unavailable, retail's look kept: ", vfxError));
+                    particleVfx_.shutdown();
+                    particleVfxFailed_ = true;
+                }
+            }
+            const VkDescriptorSet particleSet = particleVfx_.ready()
+                ? particleVfx_.prepare(currentFrame_, *scene_, camera_, motion, render, sceneRenderer_.depthSampleView())
+                : VK_NULL_HANDLE;
+            sceneRenderer_.setParticleVfxPass(
+                particleSet, kotor::sceneParticleVfx(*scene_), [&](VkCommandBuffer commands, bool before) {
+                    vkCmdEndRendering(commands);
+                    VkImageMemoryBarrier barrier{};
+                    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    barrier.oldLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                                               : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                    barrier.newLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                               : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    barrier.image = sceneRenderer_.depthImage();
+                    barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+                    const VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                        | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                    barrier.srcAccessMask = before ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                                   : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+                    barrier.dstAccessMask = before
+                        ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT
+                        : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                    vkCmdPipelineBarrier(commands, before ? tests : tests | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                         before ? tests | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : tests, 0, 0, nullptr,
+                                         0, nullptr, 1, &barrier);
+                    depthAttachment.imageLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                         : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                    resume(true, true);
+                });
+        }
         watchdog_.begin(commandBuffer, GpuWatchdog::kScene, false);
         if (rayTracing) {
             // The traced shadow and reflection passes (after the G-buffer, before the scene pass reads them).
@@ -3059,6 +3117,7 @@ private:
             sceneRenderer_.draw(commandBuffer, camera_, render);
         }
         sceneRenderer_.setMidSceneHook({});
+        sceneRenderer_.setParticleVfxPass(VK_NULL_HANDLE, nullptr, {});
         if (rayTracing) {
             rayTracing_.endScene(commandBuffer);
         }
@@ -3111,7 +3170,20 @@ private:
         const bool dofRun = dofWanted && dof_.ready();
         const bool atmosphere = drawScene && depthReadable && atmosphere_.wanted(scene_);
         const bool post = drawScene && depthReadable && (postFx_.active() || dofRun);
-        if (atmosphere || post) {
+        // Lane vfx (render/VulkanHeatHaze.h): built the first time a scene's light file asks for "heat_haze".
+        const bool heatWanted = drawScene && depthReadable && !heatHazeFailed_ && VulkanHeatHaze::wanted(scene_);
+        if (heatWanted && !heatHaze_.ready()) {
+            std::string heatError;
+            if (!heatHaze_.initialize(device_, physicalDevice_, VulkanFrame::kColourFormat,
+                                      VulkanFrame::kReactiveFormat, kMaxFramesInFlight, heatError)
+                || !heatHaze_.resize(frame_.renderExtent(), heatError)) {
+                logWarn(concat("Remaster heat haze unavailable: ", heatError));
+                heatHaze_.shutdown();
+                heatHazeFailed_ = true;
+            }
+        }
+        const bool heat = heatWanted && heatHaze_.ready();
+        if (atmosphere || post || heat) {
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
         }
@@ -3129,6 +3201,20 @@ private:
             // The path tracer lights the scene light file's lights itself (they are area lights to it).
             atmosphereFrame.relightAllowed = !(rayTracing && rayTracing_.modes().midScene());
             atmosphere_.record(commandBuffer, currentFrame_, atmosphereFrame, sceneRenderer_);
+        }
+        if (heat) {
+            // Lane vfx: the heat haze after the haze and the grade, before AO, bloom, the tone map and the upscaler.
+            VulkanHeatHaze::Frame heatFrame;
+            heatFrame.scene = scene_;
+            heatFrame.camera = camera_;
+            heatFrame.motion = &motion;
+            heatFrame.extent = render;
+            heatFrame.colour = colourImage;
+            heatFrame.colourView = frame_.colourView();
+            heatFrame.reactiveView = frame_.reactiveView();
+            heatFrame.depthView = sceneRenderer_.depthSampleView();
+            heatFrame.depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            heatHaze_.record(commandBuffer, currentFrame_, heatFrame);
         }
         if (post) {
             // rm-post: AO, bloom, tone map on the HDR target, reading the scene depth read-only.
@@ -3156,7 +3242,7 @@ private:
             }
             watchdog_.end(commandBuffer, GpuWatchdog::kPost);
         }
-        if (atmosphere || post) {
+        if (atmosphere || post || heat) {
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         }
@@ -3721,6 +3807,10 @@ private:
     };
     bool recording_ = false;
     VulkanDof dof_;             // capture depth of field (app/Cinema.h), built on first use
+    VulkanHeatHaze heatHaze_;   // lane vfx: heat haze before the upscaler, built when a scene file asks
+    bool heatHazeFailed_ = false;
+    VulkanParticleVfx particleVfx_; // lane vfx: the particle pipelines' set 5, built when a scene file asks
+    bool particleVfxFailed_ = false;
     DepthOfField dofSettings_;
     bool dofFailed_ = false;
     std::deque<RecordEntry> recordQueue_;

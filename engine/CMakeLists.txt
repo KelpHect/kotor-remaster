@@ -123,6 +123,7 @@ add_library(kotor_data STATIC
     src/kotor/SurfaceMaterial.cpp
     src/kotor/TextureCache.cpp
     src/kotor/Particles.cpp
+    src/kotor/ParticleVfx.cpp
     src/kotor/Tlk.cpp
     src/kotor/TwoDa.cpp)
 target_include_directories(kotor_data PUBLIC src)
@@ -257,6 +258,8 @@ add_executable(kotor_engine
     src/render/VulkanAtmosphere.cpp
     src/render/VulkanRelight.cpp
     src/render/VulkanDof.cpp
+    src/render/VulkanHeatHaze.cpp
+    src/render/VulkanParticleVfx.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)

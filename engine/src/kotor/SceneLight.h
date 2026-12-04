@@ -11,6 +11,7 @@
 #include "kotor/Formats.h"
 #include "kotor/Relight.h"
 #include "kotor/AtmosSky.h"
+#include "kotor/ParticleVfx.h"
 
 #include <filesystem>
 #include <optional>
@@ -93,6 +94,9 @@ struct SceneLight {
     std::optional<RelightSettings> relight;
     std::optional<TimeOfDaySettings> timeOfDay;
     SkyParams sky;
+    // Lane vfx (kotor/ParticleVfx.h): the heat haze pass and the modern particle rendering; absent = off.
+    std::optional<HeatHazeSettings> heatHaze;
+    std::optional<ParticleVfxSettings> particles;
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;
