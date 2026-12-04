@@ -2061,7 +2061,9 @@ void drawGuiScreenOverlay(GuiSystem& gui, GameSession& game, bool& requestCharge
     } else if (visuals != nullptr && visuals->menuStaged) {
         visuals->menuStaged = false;
         visuals->uploadedRevision = UINT32_MAX; // the chargen stage uploads its own scene again
-        visuals->backend->setPreviewViews({});
+        if (visuals->backend != nullptr) { // menuScreen required one; this branch did not check it
+            visuals->backend->setPreviewViews({});
+        }
     }
     options.controlHook = [&](const kotor::GuiControl& control, float x0, float y0, float x1, float y1) {
         if (menuScreen && visuals->menuStaged && control.tag == "LBL_3DVIEW") {
