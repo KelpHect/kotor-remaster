@@ -152,6 +152,9 @@ public:
     // Between setRemasterPass and the scene pass: the relit pass draws with `set` as set 5 (VK_NULL_HANDLE: the
     // remaster pipelines as before). The ray tracing scene pipelines win when both run.
     void setRelightPass(VkDescriptorSet set) { relightSet_ = set; }
+    // Remaster: rooms the scene pass leaves out (VulkanAtmosphere's sky rooms while its procedural sky replaces
+    // them), indexed by kotor::TextureBatch::room; nullptr draws every room.
+    void setHiddenRooms(const std::vector<std::uint8_t>* rooms) { hiddenRooms_ = rooms; }
     // Remaster atmosphere (VulkanAtmosphere): the meshes the sun shadow map draws (what the acceleration
     // structures would hold, without needing the ray tracing buffers), and a texture's set-0 descriptor set.
     std::vector<RemasterInstance> collectShadowCasters() const { return collectInstances(false); }
@@ -545,6 +548,7 @@ private:
     RemasterPipelines relightPipelines_;          // opaque, alpha, additive with scene_relight.frag
     VkPipelineLayout relightLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the relight set)
     VkDescriptorSet relightSet_ = VK_NULL_HANDLE;
+    const std::vector<std::uint8_t>* hiddenRooms_ = nullptr;
     RemasterPipelines rtPipelines_;               // opaque, alpha, additive with the ray tracing fragment shader
     VkPipelineLayout rtLayout_ = VK_NULL_HANDLE;  // remasterLayout_ + set 5
     bool rtPrepared_ = false;                     // prepareRayTracing ran this frame

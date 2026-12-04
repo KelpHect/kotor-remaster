@@ -346,6 +346,9 @@ RGBA32F. History drops on a cut (`tuning2.z`) and on a resize.
    Two draws replace a dual-source blend, so no extra device feature is needed. The sorted order
    puts every additive surface last, so the split keeps the single pass's draw order. Additive glows
    and particles stay un-occluded, as in Classic.
+   A blended texel at or below half cover is a hole to the G-buffer, as to the rays (`kotor::matterAlphaRef`): the
+   surface behind a leaf card's clear part or a pane keeps the pixel, its traced shadows, AO and GI. Grass cards
+   (not in the BLAS) take GI but no AO (`rt_kind.glsl`): half their hemisphere is the ground.
    Both draws are weighted by the surface's **cover**, the G-buffer albedo's alpha: the alpha the
    scene shader blends a blended batch with (1 for every other batch). A blended batch without an
    alpha reference rasterises its clear texels too (retail leaf cards, `lda_leaf02` in danm13), so

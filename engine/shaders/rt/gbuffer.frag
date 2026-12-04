@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 
 // Remaster G-buffer prepass (VulkanRemaster): the solid surfaces' normal and albedo for the
 // screen-space ray passes (AO, GI). Drawn with shaders/scene.vert and the Classic push block.
@@ -16,6 +17,8 @@ layout(location = 2) in vec2 vTexCoord;
 layout(location = 3) in vec2 vTexCoord1;
 layout(location = 4) in vec4 vTint;
 layout(location = 5) in vec3 vLit;
+
+#include "rt_kind.glsl"
 
 #ifdef RM_MIRROR
 layout(location = 0) out vec4 outShade;
@@ -61,6 +64,9 @@ layout(set = 4, binding = 0) uniform Frame {
 } frame;
 #endif
 
+// A blended texel at or below this cover is a hole to the G-buffer, as to the rays (kotor::matterAlphaRef).
+const float kMatterCover = 0.5;
+
 void main()
 {
 #ifdef RM_TRACED
@@ -72,6 +78,25 @@ void main()
         // SPIR-V 1.6: demoted to a helper, which runs on so its quad's derivatives below stay defined.
         discard;
     }
+#ifndef RM_MIRROR
+    // scene_rt.frag's output alpha; only a blended batch (VulkanScene's reactive class 1 in viewProjection[13])
+    // blends with it.
+    float cover = pc.params.w > 2.5 ? texel.a : texel.a * vTint.a;
+    if (pc.params.z > 0.5) {
+        cover = pc.params.z > 1.5 ? vTint.a * (pc.params.z - 2.0) : vTint.a;
+    }
+    if (pc.params.w > 1.5 && pc.params.w < 2.5) {
+        cover = 1.0;
+    }
+    bool blended = abs(pc.viewProjection[3][1] - 1.0) < 0.5;
+    if (blended && pc.params.z < 1.5 && cover <= kMatterCover) {
+        // A mostly see-through texel of a blended batch (a leaf card's clear part, a pane) is not the pixel's
+        // surface: the one behind it keeps the pixel, so its traced shadows, AO and GI are not lost behind the
+        // card's rectangle. The rays treat these texels as holes too (kotor::matterAlphaRef). Water keeps its
+        // pixel (lane water).
+        discard;
+    }
+#endif
     vec3 normal = normalize(vNormal);
     if (!gl_FrontFacing) {
         normal = -normal;
@@ -119,22 +144,10 @@ void main()
     // emissive list's default threshold) glows by itself, so it counts as unlit: no AO, GI or emissive light.
     bool glowing = max(vTint.r, max(vTint.g, vTint.b)) >= 0.5;
     float kind = pc.params.w > 0.5 || glowing ? 0.25 : (pc.params.y > 0.5 ? 1.0 : 0.5);
+    if (kind > 0.3 && pc.viewProjection[3][3] < -0.5) {
+        kind += kKindNoAo; // a grass card (VulkanScene::drawBatch): GI and emissive light, no AO (rt_screen.glsl)
+    }
 #ifndef RM_MIRROR
-    // scene_rt.frag's output alpha; only a blended batch (VulkanScene's reactive class 1 in viewProjection[13])
-    // blends with it.
-    float cover = pc.params.w > 2.5 ? texel.a : texel.a * vTint.a;
-    if (pc.params.z > 0.5) {
-        cover = pc.params.z > 1.5 ? vTint.a * (pc.params.z - 2.0) : vTint.a;
-    }
-    if (pc.params.w > 1.5 && pc.params.w < 2.5) {
-        cover = 1.0;
-    }
-    bool blended = abs(pc.viewProjection[3][1] - 1.0) < 0.5;
-    if (blended && cover < 0.1) {
-        // A (nearly) clear texel of a blended surface (the square around a scorch decal) shows what lies behind it: leave the
-        // pixel to that surface, or it takes no GI / AO of its own and the decal's square shows.
-        discard;
-    }
     outNormal = vec4(normal, kind);
     outAlbedo = vec4(texel.rgb, blended ? clamp(cover, 0.0, 1.0) : 1.0);
 #endif

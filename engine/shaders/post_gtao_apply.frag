@@ -9,6 +9,9 @@ layout(location = 0) out vec4 outColour;
 
 layout(set = 0, binding = 0) uniform sampler2D visibilityTexture;
 layout(set = 0, binding = 1) uniform sampler2D depthTexture;
+// The remaster frame's reactive mask (docs/remaster/frame.md): 0 on solid surfaces, up to 0.9 where a see-through
+// or glowing surface (glass, smoke, sparks, a glow) was drawn over them. Read only when pc.reactiveOn.
+layout(set = 0, binding = 2) uniform sampler2D reactiveTexture;
 
 layout(push_constant) uniform Push {
     vec2 texel;
@@ -16,7 +19,7 @@ layout(push_constant) uniform Push {
     float farClip;
     float strength; // 0 = no effect, 1 = as computed, up to 2 = squared
     float sceneGamma; // 0: linear scene; g: the scene is stored as linear^(1/g)
-    float pad1;
+    float reactiveOn; // 1: binding 2 is the reactive mask
     float pad2;
 } pc;
 
@@ -40,6 +43,12 @@ void main()
         }
     }
     float visibility = sum / max(weights, 1e-4);
+    if (pc.reactiveOn > 0.5) {
+        // AO belongs to the solid surface; what was blended or added over it shows by its own cover, unoccluded
+        // (the depth AO reads is the solid one, or a blended surface's own: retail's blended walls write depth).
+        float overlay = clamp(textureLod(reactiveTexture, vUv, 0.0).r / 0.9, 0.0, 1.0);
+        visibility = mix(visibility, 1.0, overlay);
+    }
     float exponent = max(pc.strength, 0.0) / (pc.sceneGamma > 0.0 ? pc.sceneGamma : 1.0);
     float shaded = pow(visibility, exponent);
     outColour = vec4(shaded, shaded, shaded, 1.0);

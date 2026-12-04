@@ -104,16 +104,28 @@ shader computes: `unjitteredViewProjection * world` and `previousViewProjection 
 | particles (emitters) | `ParticleMesh::velocities`: each vertex carries its particle's world velocity; previous = position - velocity x scene seconds since the last frame |
 | lightning strips, lens flares | zero object motion (camera motion only); they are reactive (below) |
 
-Blended pipelines mask the motion target (the motion of the surface behind them stays). A **cut** (new
+Blended pipelines blend the motion target by the shader's motion w: 1 on a solid texel (output alpha 0.99 and up:
+retail blends most walls and characters at alpha 1, so they carry their own motion), 0 on a see-through or additive
+one (the motion of the surface behind it stays). A **cut** (new
 scene, camera moved > 4 units, turned > ~32 degrees, FOV changed > 5 degrees: dialogue shot changes,
 teleports, module loads) sets previous = current for the camera and every object and resets the
 upscaler's history. Open: grass wind (`refreshSceneVertices`) has no per-vertex history yet.
 
 ## Reactive mask
 
-Target `R8_UNORM`. Solid surfaces write 0; alpha-blended surfaces write `0.9 x alpha`, additive ones
-`0.9 x max(rgb) x alpha`, combined with blend op MAX. Consumed by FSR 3.1 (FSR 4 accepts it but does not
-require it). No separate transparency-and-composition mask yet.
+Target `R8_UNORM`. Solid surfaces write 0, and so does a solid texel of a blended batch (output alpha 0.99 and up:
+before, every retail wall drawn in the default blend state wrote 0.9, so the whole frame was reactive). See-through
+alpha-blended texels write `0.9 x alpha`, additive ones `0.9 x max(rgb) x alpha`, combined with blend op MAX.
+Consumed by FSR 3.1 and by rm-post's AO (no AO on what was blended or added over a surface). FSR 4.1.2 lists
+neither the reactive nor the transparency-and-composition mask among its inputs (its resource query: required
+0xF, optional 0), so no separate transparency-and-composition mask is made.
+
+## HDR alpha
+
+While the scene light file's procedural sky replaces the sky rooms (`VulkanAtmosphere::replacesSky`), the scene pass
+leaves the sky rooms out, clears the HDR target to 0 and its alpha holds the cover of what is drawn: alpha blends
+`ONE, ONE_MINUS_SRC_ALPHA`, additive `ZERO, ONE`, the effects (`VulkanPost` keepAlpha) leave it alone.
+`atmos_composite.frag` lays the sky under that cover, so glows, smoke, sparks and leaf fringes over the sky stay.
 
 ## Depth
 

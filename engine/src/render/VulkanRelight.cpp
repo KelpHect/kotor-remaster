@@ -596,10 +596,9 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
                 if (texture == VK_NULL_HANDLE) {
                     continue;
                 }
-                // Alpha-tested cutouts at their own reference; blended surfaces at one half.
-                push.alpha[0] = batch.alphaRef >= 0.0f ? batch.alphaRef
-                    : batch.blend == kotor::BlendMode::Alpha ? 0.5f
-                                                            : -1.0f;
+                // The rays' alpha test (kotor::matterAlphaRef): cutouts at their reference, blended surfaces from half alpha
+                // up (their own reference of 0 let a leaf card's or a pane's faint texels block the key light).
+                push.alpha[0] = kotor::matterAlphaRef(batch);
                 vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                    sizeof(push), &push);
                 if (texture != bound) {

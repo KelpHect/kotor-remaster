@@ -219,8 +219,9 @@ bool VulkanPost::uploadNoise(std::string& error)
 
 bool VulkanPost::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
                             VkCommandPool commandPool, VkQueue queue, VkFormat colorFormat,
-                            std::string& error)
+                            std::string& error, bool keepAlpha)
 {
+    keepAlpha_ = keepAlpha;
     device_ = device;
     physicalDevice_ = physicalDevice;
     commandPool_ = commandPool;
@@ -345,7 +346,7 @@ bool VulkanPost::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
-        | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        | VK_COLOR_COMPONENT_B_BIT | (keepAlpha_ ? 0u : VK_COLOR_COMPONENT_A_BIT);
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blend.attachmentCount = 1;
