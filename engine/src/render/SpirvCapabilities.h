@@ -31,6 +31,7 @@ struct DeviceShaderSupport {
     std::uint32_t subgroupOperations = 0; // VkPhysicalDeviceSubgroupProperties::supportedOperations
     std::set<std::string> extensions;    // enabled device extensions
     std::set<std::string> features;      // enabled features
+    std::uint32_t vendorId = 0;          // VkPhysicalDeviceProperties::vendorID (0x1002 AMD)
 };
 
 // "" when every declaration is met; otherwise the first unmet one, readable ("capability
