@@ -378,6 +378,16 @@ if(KOTOR_ENGINE_BUILD_TESTS)
             ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
             PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
             TIMEOUT 1200)
+        # Capture tooling for a drawn lightsaber (tests/walk/saber.walk): jedi, give ... equip, stance draw / sheathe.
+        add_test(NAME kotor_walk_saber
+                 COMMAND kotor_engine --module end_m01aa --third-person --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/saber.walk"
+                         --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
+                         --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_saber/saves"
+                         --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_saber/settings.ini")
+        set_tests_properties(kotor_walk_saber PROPERTIES
+            ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+            PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+            TIMEOUT 300)
         # Walks that start from one of the user's retail saves (never committed): saves/<set>/<folder> under the
         # retail saves root (KOTOR_RETAIL_SAVES, else the first saves folder found beside the checkout).
         set(KOTOR_RETAIL_SAVES "" CACHE PATH "Folder holding the retail saves the save-start walks load")
