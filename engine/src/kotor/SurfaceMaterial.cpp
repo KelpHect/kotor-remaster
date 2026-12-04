@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <sstream>
@@ -109,6 +110,55 @@ SurfaceClass classFromName(const std::string& name)
         return SurfaceClass::Stone;
     }
     return SurfaceClass::Unknown;
+}
+
+// Emitters by name (engine inference, only together with the MDL's self-illumination). Lights: tubes, lamps,
+// glow panels (lhr_lit01, lts_lite08, lma_light06). Signs: neon lettering (lma_msign01). Screens: monitors and
+// computer panels (lhr_panl02, plc_kiosk3); their housings are white or grey, so only their coloured texels glow.
+enum class Emitter : std::uint8_t { None, Light, Sign, Screen };
+
+Emitter emitterFromName(const std::string& name)
+{
+    const std::string stem = nameStem(name);
+    if (stem.starts_with("lit") || containsAny(stem, {"lite", "light", "lamp", "glow", "neon", "bulb"})) {
+        return Emitter::Light;
+    }
+    if (containsAny(stem, {"sign"})) {
+        return Emitter::Sign;
+    }
+    if (containsAny(stem, {"screen", "scrn", "monitor", "display", "panl", "pnl", "comp", "kiosk", "console", "termnl",
+                           "terminal"})) {
+        return Emitter::Screen;
+    }
+    return Emitter::None;
+}
+
+std::string concatEmitter(Emitter emitter)
+{
+    switch (emitter) {
+    case Emitter::Light: return ", emits (light)";
+    case Emitter::Sign: return ", emits (sign)";
+    case Emitter::Screen: return ", emits (screen)";
+    default: return "";
+    }
+}
+
+void setEmitter(SurfaceMaterial& m, Emitter emitter)
+{
+    // Strength: linear radiance per unit of linear texel colour; threshold: the texel luminance (display encoded)
+    // where emission starts. A tube panel's tubes are near white (luminance 0.85 - 1), its frame grey (0.5 -
+    // 0.7); a sign's letters stand on a dark ground; a screen's orange or blue face has a low luminance (0.4) but
+    // a strong colour, its housing none.
+    switch (emitter) {
+    case Emitter::Light: m.emissiveStrength = kEmissiveLightStrength; m.emissiveThreshold = 0.72f; break;
+    case Emitter::Sign: m.emissiveStrength = kEmissiveSignStrength; m.emissiveThreshold = 0.3f; break;
+    case Emitter::Screen:
+        m.emissiveStrength = kEmissiveScreenStrength;
+        m.emissiveThreshold = 0.2f;
+        m.flags |= kSurfaceEmitChroma;
+        break;
+    default: break;
+    }
 }
 
 // ---- a small JSON reader (objects, arrays, strings, numbers, true / false / null) -----------------------
@@ -316,6 +366,24 @@ private:
     std::string why_;
 };
 
+// IEEE half of a finite, non-negative float (GLSL unpackHalf2x16), rounded to nearest; 65504 at most.
+std::uint16_t halfBits(float value)
+{
+    if (!(value > 0.0f)) {
+        return 0u;
+    }
+    value = std::min(value, 65504.0f);
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const int exponent = static_cast<int>((bits >> 23) & 0xffu) - 127 + 15;
+    if (exponent <= 0) {
+        return 0u; // below the half normals: no emission worth keeping
+    }
+    std::uint32_t mantissa = (bits & 0x7fffffu) + 0x1000u; // round at bit 13
+    std::uint32_t out = (static_cast<std::uint32_t>(exponent) << 10) + (mantissa >> 13);
+    return static_cast<std::uint16_t>(std::min<std::uint32_t>(out, 0x7bffu));
+}
+
 float clamp01(double value)
 {
     return static_cast<float>(std::clamp(value, 0.0, 1.0));
@@ -450,6 +518,11 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
         | (txi.blending == TxiInfo::Blend::Additive || e.additive ? kSurfaceAdditive : 0u)
         | (!txi.bumpMap.empty() || !txi.bumpyShiny.empty() ? kSurfaceBump : 0u);
 
+    // Self-illumination as authored: the vertices of a lightmapped mesh carry none (meshEmission, retail
+    // 00473af6), but the MDL still says the mesh is drawn as a light (the Endar Spire's tube panels lhr_lit01).
+    const bool selfLit = std::max(e.selfIllum, e.authoredSelfIllum) >= 0.5f;
+    const Emitter emitter = emitterFromName(e.name);
+
     SurfaceClass named = classFromName(e.name);
     if (named == SurfaceClass::Unknown && !e.roomGeometry) {
         named = entityClassFromName(e.name);
@@ -470,10 +543,14 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
     } else if (e.noFog && e.roomGeometry) {
         // The model header's fog flag off on area geometry: KotOR's sky domes.
         m = make(SurfaceClass::Sky, SurfaceSource::Model, "mdl no fog (sky dome)");
-    } else if (e.selfIllum >= 0.5f && containsAny(nameStem(e.name), {"lit", "lite", "light", "lamp", "glow", "sign", "screen", "neon"})) {
+    } else if (selfLit && emitter == Emitter::Light) {
         // KotOR sets a white self-illumination on many meshes that only draw full bright (lhr_wall07, droids,
         // swords): it marks a light only together with a light's name (lhr_lit01, lma_light06, lma_msign01).
         m = make(SurfaceClass::Emissive, SurfaceSource::Model, "mdl self-illumination, light name");
+    } else if (selfLit && emitter == Emitter::Sign) {
+        m = make(SurfaceClass::Emissive, SurfaceSource::Model, "mdl self-illumination, sign name");
+    } else if (selfLit && emitter == Emitter::Screen && containsAny(nameStem(e.name), {"screen", "scrn", "monitor", "display"})) {
+        m = make(SurfaceClass::Emissive, SurfaceSource::Model, "mdl self-illumination, screen name");
     } else if (envMapped) {
         // envmaptexture / bumpyshinytexture: retail adds the map at 1 - texel alpha (0046ff70, combiner 0x13
         // of 0042e600). The map's own name, then the walkmesh, then the texture name say what reflects.
@@ -512,7 +589,14 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
     }
     m.reflectsEnv = envMapped || m.surface == SurfaceClass::Water;
     m.envWeight = e.envOnlyAlpha >= 0.0f ? e.envOnlyAlpha : txi.waterAlpha >= 0.0f ? txi.waterAlpha : 0.0f;
-    m.flags = flags | (e.selfIllum >= 0.5f ? kSurfaceSelfLit : 0u);
+    m.flags = flags | (selfLit ? kSurfaceSelfLit : 0u);
+    // Remaster emission: a self-illuminated light, sign or screen drawn opaque (an additive glow adds its light
+    // already). Never the sky (the sky dome draws full bright, it is not a light).
+    if (selfLit && emitter != Emitter::None && (flags & kSurfaceAdditive) == 0u && m.surface != SurfaceClass::Sky
+        && m.surface != SurfaceClass::Water && m.surface != SurfaceClass::Glass && e.drawn) {
+        setEmitter(m, emitter);
+        m.evidence += concatEmitter(emitter);
+    }
     return m;
 }
 
@@ -558,6 +642,12 @@ bool parseSurfaceOverrides(const std::string& json, SurfaceOverrides& out, std::
                 override.f0 = clamp01(value.number);
             } else if (field == "reflects_env" && value.kind == JsonValue::Kind::Bool) {
                 override.reflectsEnv = value.boolean;
+            } else if (field == "emissive_strength" && number) {
+                override.emissiveStrength = static_cast<float>(std::clamp(value.number, 0.0, 64.0));
+            } else if (field == "emissive_threshold" && number) {
+                override.emissiveThreshold = clamp01(value.number);
+            } else if (field == "emissive_chroma" && value.kind == JsonValue::Kind::Bool) {
+                override.emissiveChroma = value.boolean;
             } else if (field.empty() || field[0] != '_') { // "_comment" and other "_" keys are notes
                 error = "textures." + resref + "." + field + ": unknown field or wrong type";
                 return false;
@@ -605,12 +695,28 @@ void applySurfaceOverride(const SurfaceOverride& override, SurfaceMaterial& mate
     if (override.reflectsEnv) {
         material.reflectsEnv = *override.reflectsEnv;
     }
+    // A texture the file makes emissive without saying how bright glows like a sign (its bright texels).
+    if (override.surface == SurfaceClass::Emissive && material.emissiveStrength <= 0.0f && !override.emissiveStrength
+        && (material.flags & kSurfaceAdditive) == 0u) {
+        material.emissiveStrength = kEmissiveSignStrength;
+        material.emissiveThreshold = 0.3f;
+    }
+    if (override.emissiveStrength) {
+        material.emissiveStrength = *override.emissiveStrength;
+    }
+    if (override.emissiveThreshold) {
+        material.emissiveThreshold = *override.emissiveThreshold;
+    }
+    if (override.emissiveChroma) {
+        material.flags = *override.emissiveChroma ? material.flags | kSurfaceEmitChroma : material.flags & ~kSurfaceEmitChroma;
+    }
     material.source = SurfaceSource::Override;
     material.flags |= kSurfaceOverride;
     material.evidence = "override (was " + material.evidence + ")";
 }
 
-std::vector<SurfaceMaterial> classifySceneSurfaces(const Scene& scene, const SurfaceOverrides* overrides)
+std::vector<SurfaceMaterial> classifySceneSurfaces(const Scene& scene, const SurfaceOverrides* overrides,
+                                                   std::vector<SurfaceEvidence>* evidenceOut)
 {
     const std::size_t count = scene.textures.size();
     std::vector<SurfaceEvidence> evidence(count);
@@ -707,6 +813,9 @@ std::vector<SurfaceMaterial> classifySceneSurfaces(const Scene& scene, const Sur
         e.roomGeometry = e.roomGeometry || room;
         e.envMasked = e.envMasked || batch.envMask;
         e.additive = e.additive || batch.blend == BlendMode::Additive;
+        e.lightmapped = e.lightmapped || batch.lightmap != kNoTexture;
+        e.authoredSelfIllum = std::max({e.authoredSelfIllum, batch.selfIllumColour.x, batch.selfIllumColour.y,
+                                        batch.selfIllumColour.z});
         if (batch.envOnlyAlpha >= 0.0f) {
             e.envOnlyAlpha = std::max(e.envOnlyAlpha, batch.envOnlyAlpha);
         }
@@ -769,6 +878,9 @@ std::vector<SurfaceMaterial> classifySceneSurfaces(const Scene& scene, const Sur
             }
         }
     }
+    if (evidenceOut != nullptr) {
+        *evidenceOut = std::move(evidence);
+    }
     return out;
 }
 
@@ -782,10 +894,27 @@ GpuSurfaceMaterial toGpu(const SurfaceMaterial& material)
     gpu.f0 = material.f0;
     gpu.envWeight = material.reflectsEnv ? std::max(material.envWeight, 0.0f) : 0.0f;
     gpu.source = static_cast<std::uint32_t>(material.source);
+    if (material.emissiveStrength > 0.0f) {
+        gpu.emission = static_cast<std::uint32_t>(halfBits(material.emissiveStrength))
+            | (static_cast<std::uint32_t>(halfBits(std::clamp(material.emissiveThreshold, 0.0f, 1.0f))) << 16);
+    }
     if (!material.reflectsEnv) {
         gpu.flags &= ~(kSurfaceEnvMasked | kSurfaceEnvOnly);
     }
     return gpu;
+}
+
+std::array<float, 2> unpackEmission(std::uint32_t emission)
+{
+    const auto half = [](std::uint32_t bits) {
+        const std::uint32_t exponent = (bits >> 10) & 31u;
+        const float mantissa = static_cast<float>(bits & 1023u);
+        if (exponent == 0u) {
+            return mantissa * (1.0f / 16777216.0f); // subnormal: m x 2^-24
+        }
+        return std::ldexp(1.0f + mantissa / 1024.0f, static_cast<int>(exponent) - 15);
+    };
+    return {half(emission & 0xffffu), half(emission >> 16)};
 }
 
 std::array<float, 3> surfaceDebugColour(SurfaceClass surface)

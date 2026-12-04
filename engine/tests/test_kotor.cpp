@@ -370,6 +370,29 @@ void testRemasterMipLodBias()
     expect(ke::remasterMipLodBias(0, 1920) == 0.0f && ke::remasterMipLodBias(1280, 0) == 0.0f, "empty size: 0");
 }
 
+// Remaster alpha: the one alpha test rays, shadow maps, the haze depth and the G-buffer share (kotor::matterAlphaRef).
+void testMatterAlphaRef()
+{
+    ke::kotor::TextureBatch opaque;
+    expect(ke::kotor::matterAlphaRef(opaque) < 0.0f, "opaque: no test");
+    ke::kotor::TextureBatch cutout;
+    cutout.alphaRef = 0.6f;
+    expect(ke::kotor::matterAlphaRef(cutout) == 0.6f, "punch-through keeps its reference");
+    ke::kotor::TextureBatch leaf;
+    leaf.blend = ke::kotor::BlendMode::Alpha;
+    leaf.alphaRef = 0.0f; // retail's default blend state: every texel above 0 is drawn
+    expect(ke::kotor::matterAlphaRef(leaf) == 0.5f, "blended leaf card or pane: matter from half alpha up");
+    leaf.alphaRef = 0.7f;
+    expect(ke::kotor::matterAlphaRef(leaf) == 0.7f, "blended with a higher reference keeps it");
+    ke::kotor::TextureBatch envMasked;
+    envMasked.blend = ke::kotor::BlendMode::Alpha;
+    envMasked.envMask = true;
+    envMasked.alphaRef = 0.0f;
+    expect(ke::kotor::matterAlphaRef(envMasked) == 0.0f, "environment-masked: alpha selects the map, not cover");
+    envMasked.alphaRef = -1.0f;
+    expect(ke::kotor::matterAlphaRef(envMasked) == 0.5f, "environment-masked blended without a reference: one half");
+}
+
 // rm-post settings: settings.ini keys and --remaster-* options land in RemasterSettings; defaults are off.
 void testRemasterPostSettings()
 {
@@ -473,6 +496,48 @@ void testRelight()
            "relight: a sun direction with time_of_day refused");
     expect(!ke::kotor::parseSceneLight(R"({"relight": {"lightmap_ao": 2}})", refusedFile, error),
            "relight: lightmap_ao out of range refused");
+
+    // Lane nature: the "nature" block, the wind fallback, the dense grass built from retail's blades.
+    {
+        ke::kotor::SceneLight natureFile;
+        expect(ke::kotor::parseSceneLight(R"({"nature": {"wind": {"azimuth": 90, "gustiness": 0.5},
+            "grass": {"density": 2, "distance": 40}, "textures": {"LKA_Vine01": {"sway": "hanging", "flex": 2}}}})",
+                                          natureFile, error),
+               "nature: the block parses");
+        expect(natureFile.nature && natureFile.nature->grassDensity == 2.0f && !natureFile.nature->windStrength
+                   && natureFile.nature->textures.count("lka_vine01") == 1
+                   && natureFile.nature->textures.at("lka_vine01").sway == ke::kotor::NatureSway::Hanging,
+               "nature: keys read, texture names lower case");
+        expect(!ke::kotor::parseSceneLight(R"({"nature": {"textures": {"a": {"sway": "sideways"}}}})", refusedFile, error),
+               "nature: an unknown sway refused");
+        ke::kotor::Scene grassScene;
+        grassScene.grassField.wind = {0.7f, 0.7f, 0.0f};
+        const ke::kotor::NatureWind wind = ke::kotor::natureWind(*natureFile.nature, grassScene);
+        expect(std::fabs(wind.direction.x - 1.0f) < 1e-5f && std::fabs(wind.direction.y) < 1e-5f && wind.strength > 0.6f,
+               "nature: azimuth 90 blows along +x, the strength from WindPower");
+        // One retail blade (BL, BR, TR, TL) in one grass batch: it stays and gains a neighbour.
+        for (const Vec3 p : {Vec3{0.0f, 0.0f, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}, Vec3{1.0f, 0.0f, 1.0f}, Vec3{0.0f, 0.0f, 1.0f}}) {
+            ke::kotor::SceneVertex v;
+            v.position = p;
+            v.normal = {0.0f, 0.0f, 1.0f};
+            grassScene.vertices.push_back(v);
+        }
+        grassScene.indices = {0, 1, 2, 0, 2, 3};
+        ke::kotor::TextureBatch grassBatch;
+        grassBatch.indexCount = 6;
+        grassBatch.maxDistance = 30.0f;
+        grassBatch.blend = ke::kotor::BlendMode::Alpha;
+        grassScene.batches.push_back(grassBatch);
+        grassScene.grassField.bins.push_back({});
+        const std::size_t blades = ke::kotor::buildNatureGrass(grassScene, *natureFile.nature);
+        expect(blades == 2 && grassScene.batches.size() == 2 && grassScene.batches[0].indexCount == 0
+                   && grassScene.batches[1].natureGrass && grassScene.batches[1].indexCount == 12
+                   && grassScene.batches[1].blend == ke::kotor::BlendMode::Opaque && grassScene.grassField.bins.empty(),
+               "nature: the retail blade gives way to two dense blades, solid, and the CPU sway stops");
+        const ke::kotor::SceneVertex& tip = grassScene.vertices[grassScene.indices[grassScene.batches[1].firstIndex + 2]];
+        expect(tip.selfIllum.x == 1.0f && tip.selfIllum.z > 0.5f && grassScene.vertices.size() % 4u == 0u,
+               "nature: a blade's tip carries its height fraction and height");
+    }
     ke::kotor::Scene scene;
     ke::kotor::applySceneLight(std::make_shared<ke::kotor::SceneLight>(file), scene);
     expect(scene.relight != nullptr && scene.relight->relight && scene.relight->fileLightCount == 1,
@@ -489,6 +554,54 @@ void testRelight()
     expect(scene.lights.back().colour.x < 1e-3f, "relight: at noon the lamp is off");
     ke::kotor::Scene plain;
     expect(!ke::kotor::setTimeOfDay(plain, 12.0f), "relight: no time of day without the block");
+
+    // Lamps: on_at with a spread, a warm-up, and the lamp's own geometry glowing with it.
+    ke::kotor::SceneLight lampFile;
+    expect(ke::kotor::parseSceneLight(
+               R"({"lights": [{"position": [0, 0, 3], "on_at": 2, "spread": 1, "warmup": "flicker", "warmup_span": 1,
+                               "emissive_textures": ["LDA_Lamp01"]},
+                              {"position": [30, 0, 3], "on_at": -1, "intensity": 0, "emissive_textures": ["lda_win02"],
+                               "emissive_strength": 3}]})",
+               lampFile, error),
+           "relight: lamp keys parse");
+    const ke::kotor::SceneLight::Light& lamp = lampFile.lights[0];
+    ke::kotor::SkyState lampDay;
+    lampDay.sunElevation = 20.0f;
+    ke::kotor::SkyState lampDark;
+    lampDark.sunElevation = -10.0f;
+    expect(ke::kotor::lampSwitches(lamp) && ke::kotor::lampLevel(lamp, 0, lampDay) == 0.0f
+               && ke::kotor::lampLevel(lamp, 0, lampDark) == 1.0f,
+           "relight: a lamp is off by lampDay, on at night");
+    bool rises = true;
+    float last = 0.0f;
+    ke::kotor::SceneLight::Light ramp = lamp;
+    ramp.warmup = ke::kotor::SceneLight::Light::Warmup::Ramp;
+    for (int step = 0; step <= 100; ++step) {
+        ke::kotor::SkyState sky;
+        sky.sunElevation = 4.0f - 0.05f * static_cast<float>(step);
+        const float level = ke::kotor::lampLevel(ramp, 0, sky);
+        rises = rises && level >= last - 1e-6f && level == ke::kotor::lampLevel(ramp, 0, sky);
+        last = level;
+    }
+    expect(rises && last == 1.0f, "relight: a ramp lamp comes on smoothly as the sun sinks, the same every time");
+    bool spreadDiffers = false;
+    for (std::size_t i = 1; i < 8; ++i) {
+        ke::kotor::SkyState dusk;
+        dusk.sunElevation = 2.0f;
+        spreadDiffers = spreadDiffers || ke::kotor::lampLevel(ramp, i, dusk) != ke::kotor::lampLevel(ramp, 0, dusk);
+    }
+    expect(spreadDiffers, "relight: the spread staggers lamps by index");
+    const std::optional<ke::kotor::LampGlow> bulb = ke::kotor::lampGlowFor(&lampFile, "lda_lamp01", {}, 0.0f, 0.0f, false);
+    const std::optional<ke::kotor::LampGlow> window =
+        ke::kotor::lampGlowFor(&lampFile, "lda_win02", {30.0f, 0.0f, 3.0f}, 0.0f, 0.0f, false);
+    expect(bulb && bulb->lamps.size() == 1u && bulb->strength == 4.0f && window && window->strength == 3.0f
+               && ke::kotor::lampGlowStrength(*bulb, &lampFile, lampDay) == 0.0f
+               && ke::kotor::lampGlowStrength(*bulb, &lampFile, lampDark) == 4.0f
+               && !ke::kotor::lampGlowFor(&lampFile, "lda_wall01", {}, 0.0f, 0.0f, false),
+           "relight: a lamp's own geometry glows with it");
+    const std::optional<ke::kotor::LampGlow> nearby = ke::kotor::lampGlowFor(nullptr, "lhr_lit01", {}, 6.0f, 0.72f, false);
+    expect(nearby && nearby->lamps.empty() && ke::kotor::lampGlowStrength(*nearby, nullptr, lampDay) == 6.0f,
+           "relight: a table emitter without lamps always glows");
 }
 
 // Lane atmos: the scene light file reader, the settings keys and the data-level apply.
@@ -1169,6 +1282,49 @@ void testSurfaceClassifier()
                && !kotor::parseSurfaceOverrides(R"({"textures": {"x": {"roughness": 1})", bad, error),
            "surfaces: bad override JSON is refused");
     expect(sizeof(kotor::GpuSurfaceMaterial) == 32u, "surfaces: GPU record is 32 bytes");
+
+    // Remaster emission. end_m01aa's tube panels (lhr_lit01) are lightmapped: their vertices carry no
+    // self-illumination (retail 00473af6), the MDL's colour (1, 1, 1) is still the evidence.
+    const auto emitter = [](const char* name, float authored, bool noFog = false) {
+        kotor::SurfaceEvidence e;
+        e.name = name;
+        e.roomGeometry = true;
+        e.lightmapped = true;
+        e.authoredSelfIllum = authored;
+        e.noFog = noFog;
+        e.areaClass = SurfaceClass::Metal;
+        return kotor::classifySurface(e);
+    };
+    const kotor::SurfaceMaterial tubes = emitter("lhr_lit01", 1.0f);
+    expect(tubes.surface == SurfaceClass::Emissive && tubes.emissiveStrength == kotor::kEmissiveLightStrength
+               && tubes.emissiveThreshold > 0.6f && (tubes.flags & kotor::kSurfaceEmitChroma) == 0u,
+           "surfaces: lightmapped tube panel with MDL self-illumination emits");
+    const kotor::SurfaceMaterial monitor = emitter("lhr_panl02", 1.0f);
+    expect(monitor.surface == SurfaceClass::Metal && monitor.emissiveStrength == kotor::kEmissiveScreenStrength
+               && (monitor.flags & kotor::kSurfaceEmitChroma) != 0u,
+           "surfaces: self-illuminated computer panel is a screen (saturated texels glow)");
+    expect(emitter("lma_msign01", 1.0f).emissiveStrength == kotor::kEmissiveSignStrength, "surfaces: sign emits");
+    expect(emitter("lhr_wall07", 1.0f).emissiveStrength == 0.0f && emitter("lhr_lit01", 0.2f).emissiveStrength == 0.0f,
+           "surfaces: white self-illumination alone, or a dim light, does not emit");
+    expect(emitter("lhr_lit01", 1.0f, true).emissiveStrength == 0.0f, "surfaces: the sky dome never emits");
+    const kotor::GpuSurfaceMaterial tubeGpu = kotor::toGpu(tubes);
+    const std::array<float, 2> unpacked = kotor::unpackEmission(tubeGpu.emission);
+    expect(unpacked[0] == kotor::kEmissiveLightStrength && std::fabs(unpacked[1] - tubes.emissiveThreshold) < 1e-3f
+               && kotor::toGpu(emitter("lhr_wall07", 1.0f)).emission == 0u,
+           "surfaces: emission packs as two halves");
+    kotor::SurfaceOverrides glow;
+    expect(kotor::parseSurfaceOverrides(
+               R"({"textures": {"lts_nums": {"class": "emissive", "emissive_strength": 5, "emissive_threshold": 0.4},
+                   "lhr_panl01": {"emissive_strength": 0}}})",
+               glow, error),
+           "surfaces: emission override parses");
+    kotor::SurfaceMaterial nums = classify("lts_nums", "");
+    kotor::applySurfaceOverride(glow["lts_nums"], nums);
+    kotor::SurfaceMaterial console = emitter("lhr_panl01", 1.0f);
+    kotor::applySurfaceOverride(glow["lhr_panl01"], console);
+    expect(nums.surface == SurfaceClass::Emissive && nums.emissiveStrength == 5.0f && nums.emissiveThreshold == 0.4f
+               && console.emissiveStrength == 0.0f && kotor::toGpu(console).emission == 0u,
+           "surfaces: override sets and clears emission");
 }
 
 // Remaster saber light (render/SaberLights.h): points spread along the blade's long axis, in its colour, none
@@ -1237,6 +1393,7 @@ int main()
     testRemasterPostSettings();
     testSceneLight();
     testRemasterMipLodBias();
+    testMatterAlphaRef();
     testRelight();
     testGpuSafety();
     testSpirvCapabilities();

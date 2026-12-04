@@ -899,6 +899,19 @@ bool VulkanAtmosphere::wanted(const kotor::Scene* scene) const
     return ready() && pool_ != VK_NULL_HANDLE && Settings(scene, volumetricsFlag_, true).composite();
 }
 
+bool VulkanAtmosphere::skyForRays(const kotor::Scene* scene) const
+{
+    return wanted(scene) && Settings(scene, volumetricsFlag_, true).sky != nullptr;
+}
+
+bool VulkanAtmosphere::replacesSky(const kotor::Scene* scene) const
+{
+    // Lane worlds: a horizon block that keeps the painted ground below "keep_below" needs the dome drawn.
+    const Settings settings(scene, volumetricsFlag_, true);
+    const bool keepsPainted = settings.horizon != nullptr && settings.horizon->keepBelow > -89.0f;
+    return wanted(scene) && settings.sky != nullptr && !keepsPainted;
+}
+
 void VulkanAtmosphere::readTimings(std::uint32_t slot)
 {
     if (queries_ == VK_NULL_HANDLE || slot >= queryWritten_.size() || !queryWritten_[slot]) {
@@ -981,10 +994,9 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
             if (texture == VK_NULL_HANDLE) {
                 continue;
             }
-            // Alpha-tested cutouts at their own reference; blended surfaces at one half, as the rays test them.
-            push.alpha[0] = batch.alphaRef >= 0.0f ? batch.alphaRef
-                : batch.blend == kotor::BlendMode::Alpha ? 0.5f
-                                                        : -1.0f;
+            // The rays' alpha test (kotor::matterAlphaRef): cutouts at their reference, blended surfaces from half alpha
+            // up (their own reference of 0 let a leaf card's or a pane's faint texels block the light and the haze).
+            push.alpha[0] = kotor::matterAlphaRef(batch);
             vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                sizeof(push), &push);
             if (texture != bound) {

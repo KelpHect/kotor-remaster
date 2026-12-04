@@ -250,6 +250,7 @@ TextureBatch makeMaterialBatch(Scene& scene, Install& install, const MdlMeshTria
     TextureBatch batch;
     batch.blend = triangle.blend;
     batch.texture = ensureSceneTexture(scene, install, triangle.texture);
+    batch.selfIllumColour = triangle.selfIllum;
     // A scene not built by loadModule (chargen, menu) has no default texture at index 0.
     const bool hasTexture = batch.texture < scene.textures.size();
     const TxiInfo txi = hasTexture ? scene.textures[batch.texture].txi : TxiInfo{};
@@ -523,7 +524,7 @@ BumpCell bumpCellAt(const TextureBatch& batch, float clock)
 
 float batchAlphaRef(const TextureBatch& batch, Vec3 eye)
 {
-    if (batch.maxDistance <= 0.0f) {
+    if (batch.maxDistance <= 0.0f || batch.natureGrass) { // lane nature fades its blades in the vertex shader
         return batch.alphaRef;
     }
     // Retail 004a6d30: a chunk's alpha is 1 - (d2 - 225) / (900 - 225), so it fades over 15 to 30 m
@@ -541,6 +542,18 @@ float batchAlphaRef(const TextureBatch& batch, Vec3 eye)
     }
     const float fade = std::max(1.0f - (squared - 225.0f) / (900.0f - 225.0f), 0.001f);
     return batch.alphaRef / fade;
+}
+
+float matterAlphaRef(const TextureBatch& batch)
+{
+    const bool blended = batch.blend == BlendMode::Alpha;
+    if (blended && !batch.envMask) {
+        return std::max(batch.alphaRef, 0.5f);
+    }
+    if (batch.alphaRef >= 0.0f) {
+        return batch.alphaRef;
+    }
+    return blended ? 0.5f : -1.0f;
 }
 
 Vec3 batchFogColour(const TextureBatch& batch, Vec3 sceneFog)

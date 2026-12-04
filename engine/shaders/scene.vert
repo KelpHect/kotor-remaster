@@ -1,4 +1,8 @@
 #version 450
+#ifdef NATURE
+// Lane nature (docs/remaster/nature.md): scene_nature.vert, the REMASTER variant with wind on foliage.
+#extension GL_GOOGLE_include_directive : require
+#endif
 
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
@@ -22,6 +26,9 @@ layout(location = 5) out vec3 vLit;
 layout(location = 6) out vec4 vClip;         // this frame, without the jitter
 layout(location = 7) out vec4 vPreviousClip; // the last frame, without its jitter
 #endif
+#ifdef NATURE
+layout(location = 8) out vec2 vNature; // x: the nature class (nature_wind.glsl), y: a grass blade's height fraction
+#endif
 
 layout(push_constant) uniform PushConstants {
     vec4 modelRows[3];
@@ -39,13 +46,25 @@ layout(push_constant) uniform PushConstants {
     vec4 uv;                // scale u v, offset u v
     vec4 params;            // alpha reference, lightmap, environment map, unlit (3: force shell)
 } pc;
+#ifdef NATURE
+#include "nature_frame.glsl"
+#endif
 #ifdef REMASTER
 layout(set = 4, binding = 0) uniform Frame {
     mat4 viewProjection;           // jittered
     mat4 unjitteredViewProjection;
     mat4 previousViewProjection;   // the last frame's, unjittered
     vec4 frameParams;              // x, y: jitter in clip units, z: 1 when motion vectors are written, w: mip bias
+#ifdef NATURE
+    NATURE_FRAME_FIELDS
+#endif
 } frame;
+#endif
+#ifdef NATURE
+#include "nature_wind.glsl"
+#define SCENE_TINT tint
+#else
+#define SCENE_TINT aTint
 #endif
 
 void main()
@@ -56,9 +75,25 @@ void main()
     vec4 world = vec4(dot(pc.modelRows[0], local), dot(pc.modelRows[1], local), dot(pc.modelRows[2], local), 1.0);
     vWorld = world.xyz;
     vNormal = vec3(dot(pc.modelRows[0].xyz, aNormal), dot(pc.modelRows[1].xyz, aNormal), dot(pc.modelRows[2].xyz, aNormal));
+#ifdef NATURE
+    // The wind (nature_wind.glsl). A grass blade's tint holds its data: it draws with none.
+    uint natureKey = uint(gl_InstanceIndex);
+    uint nature = natureKind(natureKey);
+    vec4 tint = nature == 3u ? vec4(0.0, 0.0, 0.0, aTint.a) : aTint;
+    vec3 swayNormal = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 0.0, 1.0);
+    vec3 unmoved = world.xyz;
+    if (nature != 0u) {
+        world.xyz += natureSway(natureKey, local.xyz, unmoved, swayNormal, aTint.rgb, frame.natureWind.w);
+        if (nature == 3u) {
+            world.z -= aTint.x * aTint.z * (1.0 - natureGrassKeep(unmoved, pc.eye.xyz, aTint.y));
+        }
+    }
+    vNature = vec2(float(nature), nature == 3u ? aTint.x : 0.0);
+    vWorld = world.xyz;
+#endif
     vTexCoord = aTexCoord;
     vTexCoord1 = aTexCoord1;
-    vTint = aTint;
+    vTint = SCENE_TINT;
     // Retail draws these meshes with fixed-function GL lighting: the lights 004a2a00 binds are
     // evaluated at each vertex with its own normal and the clamped colour is interpolated. The
     // light model is one sided (no GL_LIGHT_MODEL_TWO_SIDE anywhere in the exe), so a back face
@@ -78,7 +113,7 @@ void main()
             }
             light += unpackUnorm4x8(pc.lightColours[i]).rgb * 4.0 * attenuation * max(dot(normal, toLight), 0.0);
         }
-        vLit = min(light + aTint.rgb, vec3(1.0));
+        vLit = min(light + SCENE_TINT.rgb, vec3(1.0));
     }
 #ifdef REMASTER
     vec3 previousWorld;
@@ -89,6 +124,15 @@ void main()
         previousWorld = vec3(dot(pc.previousModelRows[0], previousLocal), dot(pc.previousModelRows[1], previousLocal),
                              dot(pc.previousModelRows[2], previousLocal));
     }
+#ifdef NATURE
+    if (nature != 0u && pc.motion.x < 0.5) {
+        vec3 previousUnmoved = previousWorld;
+        previousWorld += natureSway(natureKey, aPrevious, previousUnmoved, swayNormal, aTint.rgb, frame.natureTime.x);
+        if (nature == 3u) {
+            previousWorld.z -= aTint.x * aTint.z * (1.0 - natureGrassKeep(previousUnmoved, pc.eye.xyz, aTint.y));
+        }
+    }
+#endif
     vClip = frame.unjitteredViewProjection * world;
     vPreviousClip = frame.previousViewProjection * vec4(previousWorld, 1.0);
     gl_Position = frame.viewProjection * world;

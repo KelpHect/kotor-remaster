@@ -74,6 +74,8 @@ constexpr float kSaberSourceRadius = 0.03f;
 constexpr std::uint32_t kEmissiveAdditive = 1u;
 constexpr std::uint32_t kEmissiveParticle = 2u;
 constexpr std::uint32_t kEmissiveTwoSided = 4u;
+constexpr std::uint32_t kEmissiveMasked = 8u;
+constexpr std::uint32_t kEmissiveChroma = 16u;
 constexpr std::size_t kMaxEmissive = 16384;
 constexpr std::size_t kReservoirBytes = 48;
 
@@ -2671,6 +2673,10 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                 || (water && !includeTransmissive_)) {
                 continue;
             }
+            if (hiddenRooms_ != nullptr && batch.room >= 0 && static_cast<std::size_t>(batch.room) < hiddenRooms_->size()
+                && (*hiddenRooms_)[static_cast<std::size_t>(batch.room)] != 0u) {
+                continue; // a sky room the procedural sky replaces (setHiddenRooms)
+            }
             // Path tracing / caustics: water and translucent panes are transmissive (lane rm-pt).
             const bool transmissive = includeTransmissive_
                 && (water
@@ -2693,9 +2699,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             // blended one (retail's default state, leaf cards included) rasterises every texel above 0 but shows
             // what lies behind a mostly clear one, so to a ray it is solid from half alpha up: lace, not a
             // block. An environment-masked one keeps its own rule (its alpha selects the map, not cover).
-            const bool coverBlend = batch.blend == kotor::BlendMode::Alpha && !batch.envMask;
-            part.alphaRef = coverBlend ? std::max(batch.alphaRef, 0.5f)
-                                       : (batch.alphaRef >= 0.0f ? batch.alphaRef : 0.5f);
+            part.alphaRef = std::max(kotor::matterAlphaRef(batch), 0.0f);
             // KotOR's material data for hit shading (rt_common.glsl HitMaterial), nothing invented.
             part.envmap = batch.envmap < white && batch.envmap < textureCapacity_ ? batch.envmap : UINT32_MAX;
             part.bumpmap = batch.bumpmap < white && batch.bumpmap < textureCapacity_ ? batch.bumpmap : UINT32_MAX;
@@ -3256,7 +3260,8 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
     // winding, which KotOR does not keep consistent: the corners are swapped so the winding agrees with
     // the normals the geometry is lit with.
     const auto add = [&](const kotor::Vec3 (&corners3)[3], const kotor::Vec2 (&uvs3)[3], std::uint32_t texture,
-                         std::uint32_t flags, kotor::Vec3 colour, bool fixture, kotor::Vec3 facing) {
+                         std::uint32_t flags, kotor::Vec3 colour, bool fixture, kotor::Vec3 facing,
+                         float threshold = 0.0f) {
         if (gathered.size() >= kMaxEmissive || colour.x + colour.y + colour.z <= 1e-3f) {
             return;
         }
@@ -3303,6 +3308,7 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
         t.radiance[0] = colour.x * strength;
         t.radiance[1] = colour.y * strength;
         t.radiance[2] = colour.z * strength;
+        t.radiance[3] = threshold;
         g.centre = (p[0] + p[1] + p[2]) * (1.0f / 3.0f);
         g.fixture = fixture;
         g.glow = std::max({colour.x, colour.y, colour.z});
@@ -3339,6 +3345,35 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
                     skyBatches += 1u;
                     continue;
                 }
+                // A remaster emitter (the surface table: a light, sign or screen, docs/remaster/materials.md): every
+                // triangle glows with the table's strength through its texel mask, lightmapped or not (retail zeroes
+                // a lightmapped mesh's self-illumination, which leaves the Endar Spire's tube panels out otherwise).
+                // The rt_emissive pass reads the radiance display encoded (texel x radiance), the path tracer
+                // linearises it: strength^(1/2.2) gives texel_linear x strength there. Never the sky.
+                float emitStrength = 0.0f;
+                float emitThreshold = 0.0f;
+                std::uint32_t emitFlags = kEmissiveMasked;
+                if (!additive && surfaceRecords_ != nullptr && batch.texture < surfaceRecords_->size()) {
+                    const kotor::GpuSurfaceMaterial& surface = (*surfaceRecords_)[batch.texture];
+                    if (surface.emission != 0u && surface.surface != static_cast<std::uint32_t>(kotor::SurfaceClass::Sky)) {
+                        const std::array<float, 2> emission = kotor::unpackEmission(surface.emission);
+                        emitStrength = std::isfinite(emission[0]) ? std::clamp(emission[0], 0.0f, 64.0f) : 0.0f;
+                        emitThreshold = std::clamp(emission[1], 0.0f, 1.0f);
+                        emitFlags |= (surface.flags & kotor::kSurfaceEmitChroma) != 0u ? kEmissiveChroma : 0u;
+                    }
+                }
+                if (!additive && emitterOverrides_ != nullptr) {
+                    if (const auto found = emitterOverrides_->find(&batch); found != emitterOverrides_->end()) {
+                        const kotor::EmitterOverride& lamp = found->second;
+                        emitStrength = std::isfinite(lamp.strength) ? std::clamp(lamp.strength, 0.0f, 64.0f) : 0.0f;
+                        emitThreshold = std::clamp(lamp.threshold, 0.0f, 1.0f);
+                        emitFlags = kEmissiveMasked | (lamp.chroma ? kEmissiveChroma : 0u);
+                        if (emitStrength <= 0.0f) {
+                            continue; // a lamp switched off: its geometry gives no light
+                        }
+                    }
+                }
+                const float emitScale = emitStrength > 0.0f ? std::pow(emitStrength, 1.0f / 2.2f) : 0.0f;
                 const std::size_t end = std::min<std::size_t>(batch.firstIndex + batch.indexCount, indices.size());
                 for (std::size_t i = batch.firstIndex; i + 2u < end; i += 3u) {
                     const std::uint32_t a = indices[i];
@@ -3350,6 +3385,20 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
                     const kotor::SceneVertex* v[3] = {&vertices[a], &vertices[b], &vertices[c]};
                     kotor::Vec3 glow = (v[0]->selfIllum + v[1]->selfIllum + v[2]->selfIllum) * (1.0f / 3.0f);
                     const bool selfLit = std::max({glow.x, glow.y, glow.z}) >= std::max(settings_.emissiveThreshold, 0.01f);
+                    if (emitStrength > 0.0f) {
+                        const kotor::Vec3 p[3] = {transform(instance.model, v[0]->position),
+                                                  transform(instance.model, v[1]->position),
+                                                  transform(instance.model, v[2]->position)};
+                        const kotor::Vec2 uv[3] = {v[0]->uv, v[1]->uv, v[2]->uv};
+                        const kotor::Vec3 normalSum = v[0]->normal + v[1]->normal + v[2]->normal;
+                        const std::array<float, 16>& m = instance.model;
+                        const kotor::Vec3 facing{m[0] * normalSum.x + m[4] * normalSum.y + m[8] * normalSum.z,
+                                                 m[1] * normalSum.x + m[5] * normalSum.y + m[9] * normalSum.z,
+                                                 m[2] * normalSum.x + m[6] * normalSum.y + m[10] * normalSum.z};
+                        add(p, uv, batch.texture, emitFlags, kotor::Vec3{emitScale, emitScale, emitScale}, true, facing,
+                            emitThreshold);
+                        continue;
+                    }
                     if (!additive && !selfLit) {
                         continue;
                     }
@@ -3621,6 +3670,10 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.frame[3] = extent.height;
     std::memcpy(block.shadowLight, shadowLight_.data(), sizeof(block.shadowLight));
     block.shadowParams[0] = shadowIntensity_;
+    // The traced passes' pixel stride (rt_traced.glsl tracedStride): below the full workload they trace one pixel of
+    // each 2 x 2 (1/4) or 4 x 4 (1/16) block and the others take a matching neighbour's result, so their rays stay
+    // inside the scaled budget everywhere on screen instead of running out part way down it.
+    block.shadowParams[1] = scale >= 1.0 ? 1.0f : scale >= 0.25 ? 2.0f : 4.0f;
     const kotor::Vec3 sky = scene.fogOn ? scene.fogColor : scene.ambient + scene.diffuse * 0.25f;
     block.sky[0] = sky.x;
     block.sky[1] = sky.y;
@@ -4157,10 +4210,14 @@ void VulkanRemaster::endFrame(VkCommandBuffer commandBuffer)
     midScenePrepared_ = false;
 }
 
-std::span<const std::uint32_t> VulkanRemaster::sceneFragmentSpv() const
+std::span<const std::uint32_t> VulkanRemaster::sceneFragmentSpv(bool nature) const
 {
-    // Ray-traced shadows and reflections: the build that reads the traced targets (no ray query in it).
+    // Ray-traced shadows and reflections: the build that reads the traced targets (no ray query in it); with lane
+    // nature's grass and foliage terms when a scene light file may ask for them (VulkanScene::setNatureCapable).
     if (modes_.tracedScene()) {
+        if (nature) {
+            return {kRmSceneTracedNatureFragSpv, sizeof(kRmSceneTracedNatureFragSpv) / sizeof(std::uint32_t)};
+        }
         return {kRmSceneTracedFragSpv, sizeof(kRmSceneTracedFragSpv) / sizeof(std::uint32_t)};
     }
     return {kRmSceneShadowMapFragSpv, sizeof(kRmSceneShadowMapFragSpv) / sizeof(std::uint32_t)};

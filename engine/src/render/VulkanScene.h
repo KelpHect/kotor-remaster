@@ -16,6 +16,7 @@
 #include <span>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ke {
@@ -109,6 +110,10 @@ public:
     // (below kRemasterSlots). nullptr returns to the Classic pipelines.
     void setRemasterPass(const SceneMotion* motion, std::uint32_t slot);
     static constexpr std::uint32_t kRemasterSlots = 4;
+    // The frame block's floats (scene.vert "Frame"): 52, and 28 more for lane nature (natureCapable_).
+    std::uint32_t frameFloats() const { return natureCapable_ ? 80u : 52u; }
+    // Lane nature: the alpha cutout of foliage that sways (drawn solid instead of blended).
+    static constexpr float kNatureCutout = 0.4f;
     // The scene's view-projection for a camera (Vulkan clip space, Y flipped as recordMeshes draws).
     static void viewProjectionFor(const SceneCamera& camera, float aspect, float out[16]);
     // The depth image is also sampled (FSR, debug views): SAMPLED usage and a depth-aspect view.
@@ -147,6 +152,9 @@ public:
     // Between setRemasterPass and the scene pass: the relit pass draws with `set` as set 5 (VK_NULL_HANDLE: the
     // remaster pipelines as before). The ray tracing scene pipelines win when both run.
     void setRelightPass(VkDescriptorSet set) { relightSet_ = set; }
+    // Remaster: rooms the scene pass leaves out (VulkanAtmosphere's sky rooms while its procedural sky replaces
+    // them), indexed by kotor::TextureBatch::room; nullptr draws every room.
+    void setHiddenRooms(const std::vector<std::uint8_t>* rooms) { hiddenRooms_ = rooms; }
     // Remaster atmosphere (VulkanAtmosphere): the meshes the sun shadow map draws (what the acceleration
     // structures would hold, without needing the ray tracing buffers), and a texture's set-0 descriptor set.
     std::vector<RemasterInstance> collectShadowCasters() const { return collectInstances(false); }
@@ -168,6 +176,13 @@ public:
         surfaceDebug_ = debugView;
     }
     VkDeviceAddress surfaceTableAddress() const { return surfaceAddress_; }
+
+    // ---- remaster vegetation (lane nature, docs/remaster/nature.md) -------------------------------------
+    // Before enableRemaster: true when a scene light file may ask for "nature". The remaster scene pipelines then
+    // take scene_nature.vert (wind on foliage, the dense grass) and the frame block grows by the nature fields; a
+    // module without the block draws exactly as before (every draw's nature key is 0).
+    void setNatureCapable(bool capable) { natureCapable_ = capable; }
+    const char* sceneVertexFile() const { return natureCapable_ ? "scene_nature.vert.spv" : "scene_rm.vert.spv"; }
 
     bool uploadMovieFrame(int width, int height, const std::uint8_t* rgba,
                           std::string& error);
@@ -218,6 +233,14 @@ public:
                        std::string& error);
     void destroyUiImage(UiImage& image);
 
+    // Remaster emitters this frame (docs/remaster/relight.md "Lamps"): the material table's emitters and the scene
+    // file lamps' own geometry, whose glow follows the lamp as it switches with the time of day. Once a frame, before
+    // the relight block (relightEmitters) and the ray tracer (emitter overrides) read it.
+    void updateLampGlow();
+    static constexpr std::size_t kRelightEmitters = 128; // relight.glsl kRelightEmitters
+    // Relit draws: per emitter slot (1-based in motion.w), strength now, luminance threshold, chroma (1/0), 0.
+    const std::vector<std::array<float, 4>>& relightEmitters() const { return relightEmitters_; }
+
 private:
     struct GpuTexture {
         VkImage image = VK_NULL_HANDLE;
@@ -266,6 +289,9 @@ private:
         std::uint64_t motionFrame = 0;     // the remaster frame the fields below belong to
         VkDeviceSize previousOffset = 0;
         std::array<float, 12> previousModelRows{};
+        // Lane nature (natureKey), only while natureCapable_: each batch's lowest and highest z in model space, the
+        // share of its area facing up (normal z above 0.8) and its horizontal extent (m).
+        std::vector<std::array<float, 4>> batchBounds;
     };
 
     bool addTexture(const kotor::Texture& source, bool lightmap, GpuTexture& texture, std::string& error);
@@ -462,6 +488,12 @@ private:
     VkDeviceMemory surfaceMemory_ = VK_NULL_HANDLE;
     void* surfaceMapped_ = nullptr;
     std::vector<kotor::GpuSurfaceMaterial> surfaceRecords_; // a CPU copy of the table (relightMaterial reads it)
+    // updateLampGlow: each glowing batch's relight emitter slot (1-based), the slots, and the batches whose glow
+    // this frame is not their texture's record (the ray tracer's emissive list follows them).
+    std::unordered_map<const kotor::TextureBatch*, std::uint32_t> lampSlot_;
+    std::vector<std::array<float, 4>> relightEmitters_;
+    std::unordered_map<const kotor::TextureBatch*, kotor::EmitterOverride> emitterOverrides_;
+    bool lampGlowFullLogged_ = false;
     VkDeviceAddress surfaceAddress_ = 0;
     std::uint32_t motionSlot_ = 0;
     // Vertex ring slots handed to a frame that has not been waited for yet (uploadDynamicVertices sets,
@@ -506,9 +538,17 @@ private:
     // Remaster relight mode (enableRelight / setRelightPass).
     void destroyRelight();
     float relightMaterial(const kotor::TextureBatch& batch) const;
+    // Lane nature: the draw's nature key (shaders/nature_wind.glsl), 0 for a still surface.
+    std::uint32_t natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const;
+    void writeNatureTextures(const kotor::Scene& scene);
+    bool natureCapable_ = false;
+    // Per scene texture: the sway class (bits 0-1), the flex level (bits 2-3), 16 when the file named it.
+    std::vector<std::uint8_t> natureTextures_;
+    std::uint32_t natureKey_ = 0; // drawBatch's first instance
     RemasterPipelines relightPipelines_;          // opaque, alpha, additive with scene_relight.frag
     VkPipelineLayout relightLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the relight set)
     VkDescriptorSet relightSet_ = VK_NULL_HANDLE;
+    const std::vector<std::uint8_t>* hiddenRooms_ = nullptr;
     RemasterPipelines rtPipelines_;               // opaque, alpha, additive with the ray tracing fragment shader
     VkPipelineLayout rtLayout_ = VK_NULL_HANDLE;  // remasterLayout_ + set 5
     bool rtPrepared_ = false;                     // prepareRayTracing ran this frame

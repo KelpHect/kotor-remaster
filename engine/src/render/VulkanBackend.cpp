@@ -2607,12 +2607,14 @@ private:
         }
         // Lane materials: the surface material overrides and the class debug view (docs/remaster/materials.md).
         sceneRenderer_.setSurfaceMaterials(remaster_.materials, remaster_.debugMaterials);
+        // Lane nature: a scene light file may ask for wind and dense grass (docs/remaster/nature.md).
+        sceneRenderer_.setNatureCapable(!remaster_.sceneLight.empty() || !remaster_.sceneLightDir.empty());
         if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), error, hdrMode_,
                                uiFormat_)
             || !sceneRenderer_.enableRemaster(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
                                               VulkanFrame::kReactiveFormat, error)
             || !remasterPost_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_,
-                                         VulkanFrame::kColourFormat, error)) {
+                                         VulkanFrame::kColourFormat, error, true)) {
             logWarn(concat("Remaster frame unavailable, Classic kept: ", error));
             frame_.shutdown();
             refuseHdr();
@@ -3009,6 +3011,14 @@ private:
             targets[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             targets[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         }
+        // The procedural sky replaces the sky rooms (VulkanAtmosphere::replacesSky): they are left out, and the HDR
+        // target starts at 0 so its alpha is the cover of what is drawn over the sky.
+        const bool skyReplaced = sceneReady_ && scene_ != nullptr && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE
+            && atmosphere_.replacesSky(scene_);
+        sceneRenderer_.setHiddenRooms(skyReplaced ? &atmosphere_.skyRoomsOf(*scene_) : nullptr);
+        if (skyReplaced) {
+            sky.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+        }
         targets[0].clearValue = sky;
         VkRenderingAttachmentInfo depthAttachment{};
         depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -3055,6 +3065,10 @@ private:
         if (drawScene) {
             sceneRenderer_.setRemasterPass(&motion, currentFrame_);
         }
+        // The emitters' glow this frame (lamps that switch with the time of day), for the relight block and the rays.
+        if (drawScene) {
+            sceneRenderer_.updateLampGlow();
+        }
         // Lane relight: the key light's shadow cascades and the frame block, outside rendering; before the rays, whose
         // GI bounces the same live light.
         const VkDescriptorSet relightSet = drawScene && relight_.ready()
@@ -3065,6 +3079,8 @@ private:
             rayTracing_.setGiLight(giLightBlock(relightSet != VK_NULL_HANDLE));
             // Acceleration structures, shadow map, G-buffer and the AO/GI rays, before the scene pass.
             watchdog_.begin(commandBuffer, GpuWatchdog::kPrepare, true);
+            // Lane worlds: the rays leave the sky rooms out when the procedural sky is on (they miss to it).
+            rayTracing_.setHiddenRooms(scene_ != nullptr && atmosphere_.skyForRays(scene_) ? &atmosphere_.skyRoomsOf(*scene_) : nullptr);
             sceneRenderer_.prepareRayTracing(commandBuffer, camera_, render);
             watchdog_.end(commandBuffer, GpuWatchdog::kPrepare);
             // The relit surfaces take the traced GI in place of the sky hemisphere (scene_relight.frag).
@@ -3135,6 +3151,7 @@ private:
         }
         vkCmdEndRendering(commandBuffer);
         sceneRenderer_.setRemasterPass(nullptr, 0);
+        sceneRenderer_.setHiddenRooms(nullptr);
         if (rayTracing) {
             rayTracing_.endFrame(commandBuffer);
         }
@@ -3157,6 +3174,12 @@ private:
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
         }
+        VulkanPostFx::Camera postCamera;
+        postCamera.fovYDegrees = camera_.fovYDegrees;
+        postCamera.aspect = render.height > 0 ? static_cast<float>(render.width) / static_cast<float>(render.height) : 1.0f;
+        postCamera.nearClip = camera_.nearClip;
+        postCamera.farClip = camera_.farClip;
+        const bool aoFirst = atmosphere && post && postFx_.active();
         if (atmosphere) {
             // Lane atmos: exposure, haze and grade in linear light, before AO, bloom, the tone map and the upscaler.
             VulkanAtmosphere::Frame atmosphereFrame;
@@ -3170,15 +3193,19 @@ private:
             atmosphereFrame.depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
             // The path tracer lights the scene light file's lights itself (they are area lights to it).
             atmosphereFrame.relightAllowed = !(rayTracing && rayTracing_.modes().midScene());
+            if (aoFirst) {
+                // Lane worlds: AO darkens the surface only, before the haze (which then softens it with depth, as
+                // everything else at that distance); after it, AO darkened the haze in front of a shadowed spot too.
+                postFx_.recordAo(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
+                                 sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                                 postCamera, frame_.reactiveImage(), frame_.reactiveView());
+            }
             atmosphere_.record(commandBuffer, currentFrame_, atmosphereFrame, sceneRenderer_);
         }
         if (post) {
-            // rm-post: AO, bloom, tone map on the HDR target, reading the scene depth read-only.
-            VulkanPostFx::Camera camera;
-            camera.fovYDegrees = camera_.fovYDegrees;
-            camera.aspect = render.height > 0 ? static_cast<float>(render.width) / static_cast<float>(render.height) : 1.0f;
-            camera.nearClip = camera_.nearClip;
-            camera.farClip = camera_.farClip;
+            // rm-post: AO (unless it ran before the atmosphere), bloom, tone map on the HDR target, reading the scene
+            // depth read-only.
+            const VulkanPostFx::Camera& camera = postCamera;
             watchdog_.begin(commandBuffer, GpuWatchdog::kPost, true);
             VulkanDof::Camera dofCamera;
             dofCamera.fovYDegrees = camera_.fovYDegrees;
@@ -3192,7 +3219,8 @@ private:
                 // The depth of field runs between AO and bloom (render/VulkanDof.h).
                 postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
                                sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera,
-                               dofRun ? dofPass : std::function<void()>{});
+                               dofRun ? dofPass : std::function<void()>{}, frame_.reactiveImage(),
+                               frame_.reactiveView(), aoFirst);
             } else {
                 dofPass();
             }
@@ -3861,7 +3889,7 @@ private:
         if (!rayTracing_.initialize(device_, physicalDevice_, graphicsQueue_, commandPool_, formats,
                                     sceneRenderer_.depthFormat(), modes, rt, kMaxFramesInFlight,
                                     sceneRenderer_.remasterPipelineLayout(),
-                                    VulkanScene::shaderSpv("scene_rm.vert.spv"), error)) {
+                                    VulkanScene::shaderSpv(sceneRenderer_.sceneVertexFile()), error)) {
             logError(concat("remaster: ray tracing initialization failed, remaster frame without it: ", error));
             rayTracing_.shutdown();
             return;
@@ -3971,6 +3999,15 @@ private:
 
     float canaryScale() const { return kCanaryScales[static_cast<std::size_t>(canaryPhase_)]; }
 
+    bool fullWorkloadForced() const
+    {
+        if (remaster_.rayTracing.fullWorkload) {
+            return true;
+        }
+        const char* value = SDL_getenv("KOTOR_RT_FULL_WORKLOAD");
+        return value != nullptr && value[0] != '\0' && std::string_view(value) != "0";
+    }
+
     void startCanary(const std::string& reason)
     {
         canaryReadings_ = 0;
@@ -3986,6 +4023,14 @@ private:
             canaryPhase_ = kCanaryPhases - 1;
             logWarn(concat("GPU canary (", reason, "): no GPU timestamps to measure ", gpuFeatureList(heavy),
                            " with; they run at full workload"));
+            return;
+        }
+        if (fullWorkloadForced()) {
+            // Captures on a shared GPU: the ramp would hold a busy GPU's scenes at a reduced workload. The watchdog
+            // still turns a feature off past its per-pass or per-frame limit.
+            canaryPhase_ = kCanaryPhases - 1;
+            logWarn(concat("GPU canary (", reason, "): FORCED FULL WORKLOAD (--rt-full-workload / KOTOR_RT_FULL_WORKLOAD): ",
+                           gpuFeatureList(heavy), " run at full workload from the first frame, no ramp; the watchdog limits still hold"));
             return;
         }
         canaryPhase_ = 0;
