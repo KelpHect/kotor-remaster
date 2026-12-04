@@ -134,6 +134,8 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.tonemap = on;
     } else if (key == "bloom_knee") {
         out.bloomKnee = std::clamp(value, 0.0f, 1.0f);
+    } else if (key == "debug_materials") {
+        out.debugMaterials = on;
     } else {
         return false;
     }
@@ -155,12 +157,16 @@ bool readRemasterSettings(const std::filesystem::path& path, RemasterSettings& o
             continue;
         }
         const std::string key = line.substr(prefix.size(), equals - prefix.size());
-        if (key == "hires_textures" || key == "scene_light" || key == "scene_light_dir") {
+        if (key == "hires_textures" || key == "scene_light" || key == "scene_light_dir"
+            || key == "materials") {
             std::string folder = line.substr(equals + 1);
             while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) {
                 folder.pop_back();
             }
-            (key == "hires_textures" ? out.hiresTextures : key == "scene_light" ? out.sceneLight : out.sceneLightDir) =
+            (key == "materials"        ? out.materials
+             : key == "hires_textures" ? out.hiresTextures
+             : key == "scene_light"    ? out.sceneLight
+                                       : out.sceneLightDir) =
                 std::filesystem::path(folder);
             any = true;
             continue;
@@ -277,6 +283,13 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         (name == "--remaster-scene-light" ? out.sceneLight : out.sceneLightDir) = std::filesystem::path(value);
     } else if (name == "--remaster-volumetrics") {
         out.volumetrics = true;
+    } else if (name == "--remaster-materials") {
+        if (value.empty()) {
+            return false;
+        }
+        out.materials = std::filesystem::path(value);
+    } else if (name == "--remaster-debug-materials") {
+        out.debugMaterials = true;
     } else if (name == "--remaster-post-fallback") {
         out.postFallback = value;
     } else if (name == "--remaster-msaa" || name == "--remaster-anisotropy") {

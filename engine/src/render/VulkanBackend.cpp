@@ -2505,6 +2505,8 @@ private:
             refuseHdr();
             return;
         }
+        // Lane materials: the surface material overrides and the class debug view (docs/remaster/materials.md).
+        sceneRenderer_.setSurfaceMaterials(remaster_.materials, remaster_.debugMaterials);
         if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), error, hdrMode_,
                                uiFormat_)
             || !sceneRenderer_.enableRemaster(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
