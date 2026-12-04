@@ -202,6 +202,11 @@ struct SanitizeTally {
     std::uint32_t lightsRejected = 0;
     std::uint32_t emissiveRejected = 0;
     std::uint32_t texturesClamped = 0;
+    // Ray tracing geometry: triangles left out of the BLAS inputs (raster drawing keeps them). Expected in
+    // KotOR models, so not "refused" (any() ignores them).
+    std::uint32_t rtTriangles = 0;          // triangles the BLAS inputs were built from
+    std::uint32_t rtDroppedDuplicate = 0;   // a repeated index
+    std::uint32_t rtDroppedArea = 0;        // zero or near-zero area (see VulkanRemaster kDegenerateRelative)
     bool any() const;
     std::string describe() const;
 };

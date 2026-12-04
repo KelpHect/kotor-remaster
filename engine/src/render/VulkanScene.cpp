@@ -1183,10 +1183,32 @@ void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
             || entityMesh.vertices.size() * sizeof(kotor::SceneVertex) != mesh.vertexBytes) {
             continue;
         }
-        void* mapped = nullptr;
-        if (vkMapMemory(device_, mesh.vertexMemory, 0, mesh.vertexBytes, 0, &mapped) == VK_SUCCESS) {
-            std::memcpy(mapped, entityMesh.vertices.data(), mesh.vertexBytes);
-            vkUnmapMemory(device_, mesh.vertexMemory);
+        bool written = false;
+        if (rt_ != nullptr && mesh.rtBuffers) {
+            // Ray tracing: no write into a buffer now (a frame in flight may read it); the newest copy waits
+            // for uploadDynamicVertices and the slot whose fence has signalled.
+            if (!mesh.vertexRingOn) {
+                mesh.vertexRingOn = true;
+                mesh.vertexRing[0] = mesh.vertexBuffer;
+                mesh.vertexRingMemory[0] = mesh.vertexMemory;
+                mesh.ringWrite.fill(UINT64_MAX);
+                mesh.ringWrite[0] = 0; // uploadMesh's vertices
+            }
+            mesh.latestVertices = entityMesh.vertices;
+            ++mesh.latestWrite;
+            written = true;
+        } else {
+            if (mesh.vertexRingOn) {
+                mesh.vertexBuffer = mesh.vertexRing[0]; // ray tracing went off: back to the one buffer
+            }
+            void* mapped = nullptr;
+            if (vkMapMemory(device_, mesh.vertexMemory, 0, mesh.vertexBytes, 0, &mapped) == VK_SUCCESS) {
+                std::memcpy(mapped, entityMesh.vertices.data(), mesh.vertexBytes);
+                vkUnmapMemory(device_, mesh.vertexMemory);
+                written = true;
+            }
+        }
+        if (written) {
             if (rt_ != nullptr) {
                 // Every mesh is rewritten whenever anything animates: refit only those that moved.
                 std::uint64_t hash = 1469598103934665603ull;
@@ -1215,8 +1237,86 @@ void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
     }
 }
 
+void VulkanScene::releaseFrameSlot(std::uint32_t frameSlot)
+{
+    if (frameSlot < vertexSlotBusy_.size()) {
+        vertexSlotBusy_[frameSlot] = false;
+    }
+}
+
+void VulkanScene::uploadDynamicVertices(std::uint32_t frameSlot, std::uint32_t frameSlots)
+{
+    if (frameSlot >= vertexSlotBusy_.size() || frameSlots > vertexSlotBusy_.size() || frameSlot >= frameSlots) {
+        return;
+    }
+    // Host write vs GPU read: slot s's buffers are read only by commands recorded for frame slot s. Its fence
+    // signals after all of them completed (releaseFrameSlot runs after the wait), so this write cannot overlap
+    // them; the commands that read it next are submitted after it, and vkQueueSubmit makes host writes to
+    // HOST_COHERENT memory visible to the device. A slot still marked busy (no release since it was last
+    // handed out) is not written: its frame may be in flight.
+    const bool busy = vertexSlotBusy_[frameSlot];
+    bool any = false;
+    for (std::size_t index = 1; index < meshes_.size(); ++index) {
+        GpuMesh& mesh = meshes_[index];
+        if (!mesh.vertexRingOn || rt_ == nullptr) {
+            continue;
+        }
+        any = true;
+        if (mesh.vertexRing[frameSlot] == VK_NULL_HANDLE) {
+            const VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            std::string error;
+            if (!createBuffer(mesh.vertexBytes, usage,
+                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                              mesh.vertexRing[frameSlot], mesh.vertexRingMemory[frameSlot], error)) {
+                logError(concat("vertex ring: ", error, "; the mesh keeps its slot ", 0, " buffer"));
+                mesh.vertexRing[frameSlot] = VK_NULL_HANDLE;
+                mesh.vertexRingMemory[frameSlot] = VK_NULL_HANDLE;
+                continue;
+            }
+            mesh.ringWrite[frameSlot] = UINT64_MAX;
+        }
+        if (mesh.ringWrite[frameSlot] != mesh.latestWrite) {
+            if (busy) {
+                continue; // refused (logged below): the slot keeps its older, consistent vertices
+            }
+            void* mapped = nullptr;
+            if (mesh.latestVertices.size() * sizeof(kotor::SceneVertex) == mesh.vertexBytes
+                && vkMapMemory(device_, mesh.vertexRingMemory[frameSlot], 0, mesh.vertexBytes, 0, &mapped)
+                    == VK_SUCCESS) {
+                std::memcpy(mapped, mesh.latestVertices.data(), mesh.vertexBytes);
+                vkUnmapMemory(device_, mesh.vertexRingMemory[frameSlot]);
+                mesh.ringWrite[frameSlot] = mesh.latestWrite;
+            }
+        }
+        if (mesh.ringWrite[frameSlot] != UINT64_MAX) {
+            mesh.vertexBuffer = mesh.vertexRing[frameSlot];
+        }
+    }
+    if (busy && any && !vertexSlotLogged_) {
+        vertexSlotLogged_ = true;
+        logError(concat("vertex ring: frame slot ", frameSlot, " handed out again before its fence was waited for "
+                        "(releaseFrameSlot): its vertices were not rewritten"));
+    }
+    vertexSlotBusy_[frameSlot] = any;
+}
+
 void VulkanScene::destroyMesh(GpuMesh& mesh)
 {
+    if (mesh.vertexRingOn) {
+        for (std::size_t slot = 1; slot < mesh.vertexRing.size(); ++slot) {
+            if (mesh.vertexRing[slot] != VK_NULL_HANDLE) {
+                vkDestroyBuffer(device_, mesh.vertexRing[slot], nullptr);
+            }
+            if (mesh.vertexRingMemory[slot] != VK_NULL_HANDLE) {
+                vkFreeMemory(device_, mesh.vertexRingMemory[slot], nullptr);
+            }
+        }
+        mesh.vertexBuffer = mesh.vertexRing[0]; // destroyed below with vertexMemory
+        mesh.vertexRing = {};
+        mesh.vertexRingMemory = {};
+        mesh.vertexRingOn = false;
+    }
     if (mesh.previousMapped != nullptr) {
         vkUnmapMemory(device_, mesh.previousMemory);
         mesh.previousMapped = nullptr;
@@ -2622,6 +2722,7 @@ std::vector<RemasterInstance> VulkanScene::collectRayTracingInstances() const
         }
         RemasterInstance instance;
         instance.vertexBuffer = mesh.vertexBuffer;
+        instance.vertexIdentity = mesh.vertexRingOn ? mesh.vertexRing[0] : VK_NULL_HANDLE;
         instance.indexBuffer = mesh.indexBuffer;
         instance.vertexCount = static_cast<std::uint32_t>(mesh.vertexBytes / sizeof(kotor::SceneVertex));
         instance.revision = mesh.revision;
