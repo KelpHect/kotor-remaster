@@ -1,5 +1,6 @@
 #include "render/VulkanPathTracer.h"
 #include "render/VulkanRemasterShaders.h"
+#include "render/ShaderInterface.h"
 #include "render/VulkanMemoryBudget.h"
 
 #include "core/Log.h"
@@ -106,6 +107,17 @@ struct GpuTargetBatch {
     std::uint32_t info[4];
 };
 static_assert(sizeof(GpuTargetBatch) == 32, "TargetBatch must match shaders/rt/pt_photons.comp");
+// The same mirrors against the shaders' reflection (ShaderInterface.h, scripts/shaders.py).
+static_assert(sizeof(PtParams) == shader_interface::kRtPtPrimaryCompSet1Binding0BlockBytes);
+static_assert(sizeof(PtMaterial) == shader_interface::kRtPtPrimaryCompSet1Binding1ElementStride);
+static_assert(sizeof(GpuTargetBatch) == shader_interface::kRtPtPhotonsCompSet1Binding29ElementStride);
+static_assert(shader_interface::kRtPtPrimaryCompPushConstantBytes <= 16 && shader_interface::kRtPtDiCompPushConstantBytes <= 16
+              && shader_interface::kRtPtIndirectCompPushConstantBytes <= 16
+              && shader_interface::kRtPtGiCompPushConstantBytes <= 16
+              && shader_interface::kRtPtAccumulateCompPushConstantBytes <= 16
+              && shader_interface::kRtPtPhotonsCompPushConstantBytes <= 16
+              && shader_interface::kRtPtCausticCompPushConstantBytes <= 16
+              && shader_interface::kRtPtOutputCompPushConstantBytes <= 16);
 
 float toLinear(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 kotor::Vec3 toLinear(kotor::Vec3 c) { return {toLinear(c.x), toLinear(c.y), toLinear(c.z)}; }

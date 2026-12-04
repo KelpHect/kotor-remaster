@@ -1,0 +1,337 @@
+{
+  "compiler": "shaderc v2026.4 v2026.4",
+  "target": [
+    "--target-env=vulkan1.4",
+    "--target-spv=spv1.6"
+  ],
+  "modules": [
+    {
+      "module": "scene.vert",
+      "source": "scene.vert",
+      "defines": [],
+      "sink": "scene.vert.spv",
+      "sha256": "9f444b661de440a80e019db26d9772a83e676ead5e82f2c69712736760a1a3f9",
+      "bytes": 5812
+    },
+    {
+      "module": "scene.frag",
+      "source": "scene.frag",
+      "defines": [],
+      "sink": "scene.frag.spv",
+      "sha256": "6a4816800ae195891d6b86f1a9b560a4489b2691b0c9d1e6f098c21ffe5ab7fc",
+      "bytes": 17480
+    },
+    {
+      "module": "scene_rm.vert",
+      "source": "scene.vert",
+      "defines": [
+        "REMASTER"
+      ],
+      "sink": "scene_rm.vert.spv",
+      "sha256": "b1f50ff8fde516f30f2486e30470bd66ff010b683698c044cf5e838b54dcfbeb",
+      "bytes": 7904
+    },
+    {
+      "module": "scene_rm.frag",
+      "source": "scene.frag",
+      "defines": [
+        "REMASTER"
+      ],
+      "sink": "scene_rm.frag.spv",
+      "sha256": "08e64575dedf140d816f24fa39ddaf44c875ee3e275f796d2aae77a1bfe94fb7",
+      "bytes": 20020
+    },
+    {
+      "module": "effect.vert",
+      "source": "effect.vert",
+      "defines": [],
+      "sink": "effect.vert.spv",
+      "sha256": "be8e9f0b7ac295c73edcbca4ce404931b9df70e2b5fdbef78acd1cc867dbe7aa",
+      "bytes": 1300
+    },
+    {
+      "module": "effect.frag",
+      "source": "effect.frag",
+      "defines": [],
+      "sink": "effect.frag.spv",
+      "sha256": "f65c8ed3d6abb7cdb2128a5d3a82c872699fc094c1f0801fd630669a452c613b",
+      "bytes": 3196
+    },
+    {
+      "module": "remaster_compose.frag",
+      "source": "remaster_compose.frag",
+      "defines": [],
+      "sink": "remaster_compose.frag.spv",
+      "sha256": "df270f49dfdbe6a18ffecab2e560a26b9bd5a0e47f6bbf8ff4d1156afdeb2dab",
+      "bytes": 3876
+    },
+    {
+      "module": "remaster_hdr.frag",
+      "source": "remaster_hdr.frag",
+      "defines": [],
+      "sink": "remaster_hdr.frag.spv",
+      "sha256": "5dbcea6c7e663576893d622657bb4906cf40f127fb287a7a8a02cc5058696627",
+      "bytes": 14952
+    },
+    {
+      "module": "shadow.vert",
+      "source": "shadow.vert",
+      "defines": [],
+      "sink": "kShadowVertSpv",
+      "sha256": "063e7ce11126003ba22aeb32bb2a38ca7b46ce89c1210d93cbf5207f7a1c47c8",
+      "bytes": 1588
+    },
+    {
+      "module": "shadow.frag",
+      "source": "shadow.frag",
+      "defines": [],
+      "sink": "kShadowFragSpv",
+      "sha256": "82792fb61231f5db1bed51a8d21d0c2df7febf7076f178b6661e47cb66b48c8f",
+      "bytes": 1936
+    },
+    {
+      "module": "ui.vert",
+      "source": "ui.vert",
+      "defines": [],
+      "sink": "kUiVertSpv",
+      "sha256": "00718d193b663cc103bac711da0793c499e180e52a659382f66e2a8802dd9c97",
+      "bytes": 1500
+    },
+    {
+      "module": "ui.frag",
+      "source": "ui.frag",
+      "defines": [],
+      "sink": "kUiFragSpv",
+      "sha256": "59ebe8ccff68545a7c427a90b477b42441d2461c4413a932738ae0dca563cdb5",
+      "bytes": 864
+    },
+    {
+      "module": "post_fullscreen.vert",
+      "source": "post_fullscreen.vert",
+      "defines": [],
+      "sink": "kPostFullscreenVertSpv",
+      "sha256": "be8e9f0b7ac295c73edcbca4ce404931b9df70e2b5fdbef78acd1cc867dbe7aa",
+      "bytes": 1300
+    },
+    {
+      "module": "post_gtao.frag",
+      "source": "post_gtao.frag",
+      "defines": [],
+      "sink": "kPostGtaoFragSpv",
+      "sha256": "958b7f8f3b7adabc558c95e581334c0a3885b27ad22a34465ff619a40d57d010",
+      "bytes": 13628
+    },
+    {
+      "module": "post_gtao_apply.frag",
+      "source": "post_gtao_apply.frag",
+      "defines": [],
+      "sink": "kPostGtaoApplyFragSpv",
+      "sha256": "e994e396d8fee6924a986dec35d70b3f6b4ffb72a6e1c79a5f81c9cd7e926ebe",
+      "bytes": 4192
+    },
+    {
+      "module": "post_bloom_down.frag",
+      "source": "post_bloom_down.frag",
+      "defines": [],
+      "sink": "kPostBloomDownFragSpv",
+      "sha256": "f4e72d9058c240a5d020e28fc4a9889a9989c693c742c1687d5727b5d036821b",
+      "bytes": 6820
+    },
+    {
+      "module": "post_bloom_up.frag",
+      "source": "post_bloom_up.frag",
+      "defines": [],
+      "sink": "kPostBloomUpFragSpv",
+      "sha256": "97782cc04d637bd84d202eb7c7dd9bdbb0ac47de1148ce6066fc883c66e1b63d",
+      "bytes": 3320
+    },
+    {
+      "module": "post_composite.frag",
+      "source": "post_composite.frag",
+      "defines": [],
+      "sink": "kPostCompositeFragSpv",
+      "sha256": "ef55e9d7a610bc4348672828c68509fc8bc10ecf112d7bafbfe5360638947c6a",
+      "bytes": 3748
+    },
+    {
+      "module": "rt/scene_rt.frag.rm_ray_query",
+      "source": "rt/scene_rt.frag",
+      "defines": [
+        "RM_RAY_QUERY"
+      ],
+      "sink": "kRmSceneRayQueryFragSpv",
+      "sha256": "3b84ae9bc6617c1ec12582d8c70fcb4f9015386be505c0f138015fd730f58d65",
+      "bytes": 72136
+    },
+    {
+      "module": "rt/scene_rt.frag.rm_shadow_map",
+      "source": "rt/scene_rt.frag",
+      "defines": [
+        "RM_SHADOW_MAP"
+      ],
+      "sink": "kRmSceneShadowMapFragSpv",
+      "sha256": "6919c062fb793151af02e55d91be989e2d10a84212a2cfbd8ff31b497742d013",
+      "bytes": 34876
+    },
+    {
+      "module": "rt/gbuffer.frag",
+      "source": "rt/gbuffer.frag",
+      "defines": [],
+      "sink": "kRmGBufferFragSpv",
+      "sha256": "6b02e0247b76d87eef829eb5201c295913d0e729ecf9d8a727955dde4a98a3b4",
+      "bytes": 4352
+    },
+    {
+      "module": "rt/rt_ao.comp",
+      "source": "rt/rt_ao.comp",
+      "defines": [],
+      "sink": "kRmAoCompSpv",
+      "sha256": "6ff1a4dd713e749c86edf705d244c993c21958a3a1697e925143e529524a4161",
+      "bytes": 21756
+    },
+    {
+      "module": "rt/rt_gi.comp",
+      "source": "rt/rt_gi.comp",
+      "defines": [],
+      "sink": "kRmGiCompSpv",
+      "sha256": "9e1f2c2c42569d6eec9a1c8f66d8c7c2a54621a16e9b3ff8c595a9690d48e832",
+      "bytes": 45796
+    },
+    {
+      "module": "rt/rt_emissive.comp",
+      "source": "rt/rt_emissive.comp",
+      "defines": [],
+      "sink": "kRmEmissiveCompSpv",
+      "sha256": "700ac37cb6a0957f3d90f441fcac522af9c05df1c81f5097fe83779b961b03aa",
+      "bytes": 45676
+    },
+    {
+      "module": "rt/rc_resolve.comp",
+      "source": "rt/rc_resolve.comp",
+      "defines": [],
+      "sink": "kRmCacheResolveCompSpv",
+      "sha256": "437212a7b0c1399b881636067dd5c5e52c05ecb0a7f4fe77d0e1ccff3aa5b72c",
+      "bytes": 4552
+    },
+    {
+      "module": "rt/dn_temporal.comp",
+      "source": "rt/dn_temporal.comp",
+      "defines": [],
+      "sink": "kRmDenoiseTemporalCompSpv",
+      "sha256": "ed046112b184f03afdfb413ada8efbf2437ebd5819bd001e99f3c9d6881940a3",
+      "bytes": 8136
+    },
+    {
+      "module": "rt/dn_atrous.comp",
+      "source": "rt/dn_atrous.comp",
+      "defines": [],
+      "sink": "kRmDenoiseAtrousCompSpv",
+      "sha256": "cd821fdfe05b2725de870a322c07d36f3ff376c853f6f3a9e947a2c227c179d9",
+      "bytes": 8680
+    },
+    {
+      "module": "rt/composite.vert",
+      "source": "rt/composite.vert",
+      "defines": [],
+      "sink": "kRmCompositeVertSpv",
+      "sha256": "160914f3cc6bd85916301a5f3834e0fb408590de622e3fe830c6795f9322d68d",
+      "bytes": 1208
+    },
+    {
+      "module": "rt/composite.frag",
+      "source": "rt/composite.frag",
+      "defines": [],
+      "sink": "kRmCompositeFragSpv",
+      "sha256": "1461c2103ce58278fb9cfd4a98db3dd7f20a684e1826c20443785abaf811db85",
+      "bytes": 3768
+    },
+    {
+      "module": "rt/shadowmap.vert",
+      "source": "rt/shadowmap.vert",
+      "defines": [],
+      "sink": "kRmShadowMapVertSpv",
+      "sha256": "88804f9df4e962f31885e1fc126d3bb63b8da10ac1412e6f29ea95053da0844a",
+      "bytes": 1928
+    },
+    {
+      "module": "rt/shadowmap.frag",
+      "source": "rt/shadowmap.frag",
+      "defines": [],
+      "sink": "kRmShadowMapFragSpv",
+      "sha256": "7a3f890ea9db3a66469770369066f4a7d36a343264028444a5d1ba7fec5faa9d",
+      "bytes": 1052
+    },
+    {
+      "module": "rt/pt_primary.comp",
+      "source": "rt/pt_primary.comp",
+      "defines": [],
+      "sink": "kPtPrimaryCompSpv",
+      "sha256": "fb42d367906890fd02c5914a37fe92a863b6942d53a2d07895387f11d5f9867d",
+      "bytes": 76672
+    },
+    {
+      "module": "rt/pt_di.comp",
+      "source": "rt/pt_di.comp",
+      "defines": [],
+      "sink": "kPtDiCompSpv",
+      "sha256": "cab698e81884a67c80485eb002d4a14219117f9c77ec2ee71be125b2c7feca16",
+      "bytes": 53660
+    },
+    {
+      "module": "rt/pt_indirect.comp",
+      "source": "rt/pt_indirect.comp",
+      "defines": [],
+      "sink": "kPtIndirectCompSpv",
+      "sha256": "a331d3bc4f84e7f8a519f8945df209ee1f1edfa6156d92ad493bc4d532c33673",
+      "bytes": 90360
+    },
+    {
+      "module": "rt/pt_gi.comp",
+      "source": "rt/pt_gi.comp",
+      "defines": [],
+      "sink": "kPtGiCompSpv",
+      "sha256": "be651ef0c2f3a3dbe79b4d16af0fd162c0131dcea3b142e42d26198748038f3f",
+      "bytes": 43608
+    },
+    {
+      "module": "rt/pt_accumulate.comp",
+      "source": "rt/pt_accumulate.comp",
+      "defines": [],
+      "sink": "kPtAccumulateCompSpv",
+      "sha256": "9a0881655ae33af35794c38ba67fe59bcb6a91e8b88b9b104b69e97cdff8e3c6",
+      "bytes": 18808
+    },
+    {
+      "module": "rt/pt_photons.comp",
+      "source": "rt/pt_photons.comp",
+      "defines": [],
+      "sink": "kPtPhotonsCompSpv",
+      "sha256": "91ae4a913e197d80ac725eae0c751dd66ac5cfdfbf2c9df67466d0f29c8bdd16",
+      "bytes": 74536
+    },
+    {
+      "module": "rt/pt_caustic.comp",
+      "source": "rt/pt_caustic.comp",
+      "defines": [],
+      "sink": "kPtCausticCompSpv",
+      "sha256": "abc01ea37069177f0c65c8ceb2cfb70f73eaa2de7e09db9439fde604b321a7a6",
+      "bytes": 18612
+    },
+    {
+      "module": "rt/pt_output.comp",
+      "source": "rt/pt_output.comp",
+      "defines": [],
+      "sink": "kPtOutputCompSpv",
+      "sha256": "70b3dcf587723c1c6c922d0abd0ed0b74d06679662f4f4073a38893386ceb20a",
+      "bytes": 12908
+    },
+    {
+      "module": "rt/pt_composite.frag",
+      "source": "rt/pt_composite.frag",
+      "defines": [],
+      "sink": "kPtCompositeFragSpv",
+      "sha256": "2a0f50615224ae4056eb7e234b0c83110375a935885f758fdc16a455afd46a2b",
+      "bytes": 760
+    }
+  ]
+}

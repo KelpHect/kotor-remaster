@@ -41,8 +41,7 @@ void main()
         vec3 fp;
         vec3 fn;
         bool fh;
-        specular = albedo.a * tracePath(origin, dir, distance, bounces, true, ptMaterial(record).envmap,
-                                        fp, fn, fh);
+        specular = albedo.a * tracePath(origin, dir, distance, bounces, true, ptMaterial(record).envmap, fp, fn, fh);
     }
     imageStore(outSpecular, pixel, vec4(specular, 1.0));
 

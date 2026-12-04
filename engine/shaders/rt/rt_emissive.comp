@@ -105,7 +105,7 @@ void main()
     }
     if (!surface || kind < 0.3 || count == 0u) {
         if (sp.pad0 == 0u) {
-            current[index] = emptyReservoir();
+            AT(current, index) = emptyReservoir();
         } else {
             imageStore(outSignal, pixel, vec4(0.0, 0.0, 0.0, 1.0));
         }
@@ -119,7 +119,7 @@ void main()
         float weightSum = 0.0;
         for (uint i = 0u; i < kCandidates; ++i) {
             uint tri = min(uint(rtRandom(seed) * float(count)), count - 1u);
-            RtEmissive e = emissive[tri];
+            RtEmissive e = AT(emissive, tri);
             vec2 bary;
             Reservoir c;
             c.position = vec4(emissivePoint(e, vec2(rtRandom(seed), rtRandom(seed)), bary), 0.0);
@@ -145,7 +145,7 @@ void main()
                     vec4 was = texelFetch(previousPosition, back, 0);
                     float tolerance = max(length(position - rtFrame.eye.xyz) * 0.01, 0.05);
                     if (was.w > 0.5 && distance(was.xyz, position) < tolerance) {
-                        Reservoir q = previous[uint(back.y) * rtFrame.frame.z + uint(back.x)];
+                        Reservoir q = AT(previous, uint(back.y) * rtFrame.frame.z + uint(back.x));
                         float m = min(q.normal.w, 20.0 * float(kCandidates));
                         float combined = r.position.w * target(r, position, normal) * r.normal.w;
                         float total = r.normal.w;
@@ -159,12 +159,12 @@ void main()
                 }
             }
         }
-        current[index] = r;
+        AT(current, index) = r;
         return;
     }
 
     // ---- pass 1: spatial reuse, shading ----------------------------------------------------------
-    Reservoir r = previous[index]; // pass 1 reads pass 0's output through binding 0
+    Reservoir r = AT(previous, index); // pass 1 reads pass 0's output through binding 0
     float sum = r.position.w * target(r, position, normal) * r.normal.w;
     float total = r.normal.w;
     for (uint k = 0u; k < 4u; ++k) {
@@ -181,7 +181,7 @@ void main()
             || abs(dot(otherPosition - position, normal)) > 0.1 * max(length(position - rtFrame.eye.xyz) * 0.05, 1.0)) {
             continue;
         }
-        Reservoir q = previous[uint(other.y) * rtFrame.frame.z + uint(other.x)];
+        Reservoir q = AT(previous, uint(other.y) * rtFrame.frame.z + uint(other.x));
         stream(r, sum, q, target(q, position, normal) * q.position.w * q.normal.w, seed);
         total += q.normal.w;
     }

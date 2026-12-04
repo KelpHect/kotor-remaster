@@ -114,8 +114,13 @@ vec3 calibration(vec2 uv)
         // No local arrays here: the AMD Vulkan compiler mixed two dynamically indexed local arrays in this
         // function (the black steps read the hue table). Selects instead.
         int step = clamp(int(uv.x * 8.0), 0, 7);
-        float extra = step == 0 ? 0.0 : step == 1 ? 0.005 : step == 2 ? 0.01 : step == 3 ? 0.02
-                    : step == 4 ? 0.05 : step == 5 ? 0.1 : step == 6 ? 0.2 : 0.5;
+        float extra = step == 0 ? 0.0 : step == 1 ? 0.005
+            : step == 2                           ? 0.01
+            : step == 3                           ? 0.02
+            : step == 4                           ? 0.05
+            : step == 5                           ? 0.1
+            : step == 6                           ? 0.2
+                                                  : 0.5;
         return vec3(pc.levels.z + extra);
     }
     if (uv.y < 0.5) {
@@ -133,8 +138,11 @@ vec3 calibration(vec2 uv)
         return uv.x < 0.5 ? vec3(pc.levels.x) : sceneNits(vec3(1.0));
     }
     int hue = clamp(int((uv.y - 0.75) / 0.25 * 6.0), 0, 5);
-    vec3 tint = hue == 0 ? vec3(1.0, 0.25, 0.25) : hue == 1 ? vec3(1.0, 1.0, 0.25) : hue == 2 ? vec3(0.25, 1.0, 0.25)
-              : hue == 3 ? vec3(0.25, 1.0, 1.0) : hue == 4 ? vec3(0.25, 0.25, 1.0) : vec3(1.0, 0.25, 1.0);
+    vec3 tint = hue == 0 ? vec3(1.0, 0.25, 0.25) : hue == 1 ? vec3(1.0, 1.0, 0.25)
+        : hue == 2                                          ? vec3(0.25, 1.0, 0.25)
+        : hue == 3                                          ? vec3(0.25, 1.0, 1.0)
+        : hue == 4                                          ? vec3(0.25, 0.25, 1.0)
+                                                            : vec3(1.0, 0.25, 1.0);
     return linearNits(srgbToLinear(tint) * uv.x * 8.0);
 }
 

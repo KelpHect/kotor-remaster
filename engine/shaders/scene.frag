@@ -55,15 +55,17 @@ layout(set = 4, binding = 0) uniform Frame {
 // 255 x (0.5 + 0.03 x cos32(25 phase + 60 r)), r the distance of ((x + 1) / 32 - 0.5, (y + 1) / 32 - 0.5)
 // from 0, cos32 the 32-step table 004aadf0 / 00743fe8; red and green alike, blue 255. Its 32 bytes:
 const float kRingBytes[32] = float[32](135.0, 135.0, 134.0, 133.0, 132.0, 131.0, 130.0, 128.0, 127.0, 126.0,
-    124.0, 123.0, 122.0, 121.0, 120.0, 119.0, 119.0, 119.0, 120.0, 121.0, 122.0, 123.0, 124.0, 126.0, 127.0,
-    128.0, 130.0, 131.0, 132.0, 133.0, 134.0, 135.0);
-float ringTexel(ivec2 p, float phase) {
+                                       124.0, 123.0, 122.0, 121.0, 120.0, 119.0, 119.0, 119.0, 120.0, 121.0, 122.0, 123.0, 124.0, 126.0, 127.0,
+                                       128.0, 130.0, 131.0, 132.0, 133.0, 134.0, 135.0);
+float ringTexel(ivec2 p, float phase)
+{
     vec2 f = vec2(p + 1) / 32.0 - 0.5;
     float a = 25.0 * phase + 60.0 * sqrt(f.x * f.x + f.y * f.y);
     return kRingBytes[int(roundEven(a * 5.09295797)) & 31] / 255.0;
 }
 // GL_LINEAR, clamped (RenderForceDistortion sets GL_CLAMP on the unit; drivers clamp to the edge).
-float ringSample(vec2 st, float phase) {
+float ringSample(vec2 st, float phase)
+{
     vec2 p = st * 32.0 - 0.5;
     vec2 f = p - floor(p);
     ivec2 a = clamp(ivec2(floor(p)), ivec2(0), ivec2(31));
@@ -74,7 +76,8 @@ float ringSample(vec2 st, float phase) {
 }
 
 #ifdef REMASTER
-void writeRemasterTargets(vec4 colour) {
+void writeRemasterTargets(vec4 colour)
+{
     // Vulkan NDC and UV both run top-down here (the projection's Y is flipped), so UV = NDC / 2.
     vec2 current = vClip.xy / vClip.w;
     vec2 previous = vPreviousClip.xy / max(vPreviousClip.w, 1e-6);
@@ -85,7 +88,8 @@ void writeRemasterTargets(vec4 colour) {
 #endif
 
 // Same maths as the GLSL in GlScene.cpp.
-void main() {
+void main()
+{
 #ifdef REMASTER
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
 #else

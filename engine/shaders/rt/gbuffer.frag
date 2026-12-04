@@ -27,7 +27,8 @@ layout(push_constant) uniform PushConstants {
 
 layout(set = 0, binding = 0) uniform sampler2D sceneTexture;
 
-void main() {
+void main()
+{
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;

@@ -71,9 +71,12 @@ run on Vulkan. Evaluated 2026-12-03 (details: `docs/remaster/raytracing.md`):
 | AMD FidelityFX Denoiser (shadows, reflections) | FidelityFX SDK 1.x | MIT | Yes | Not used yet; candidate for soft shadows |
 | NVIDIA NRD | 4.x | NVIDIA RTX SDKs licence (proprietary) | Yes | Rejected: not permissive |
 
-Shader compiler for `shaders/rt/` (build-time tool, output committed as
-`src/render/VulkanRemasterShaders.h` by `scripts/build_rt_shaders.py`): glslangValidator from the
-Vulkan SDK 1.4.363.0 (BSD-3-Clause / Apache-2.0), target `vulkan1.2`.
+Shader toolchain for every shipped module (`scripts/shaders.py`, gated in the build by
+`cmake/Shaders.cmake`, `ctest -L shaders`): glslc, spirv-val, spirv-opt and spirv-cross from the Vulkan SDK
+1.4.363.0 (Apache-2.0), target Vulkan 1.4 / SPIR-V 1.6 with -Werror; clang-format 23 (LLVM, Apache-2.0 with
+LLVM exception); Radeon GPU Analyzer 2.15 (gfx1201, gfx1100) and 2.13 (gfx1030, the last with RDNA2) (MIT),
+external tools in `C:/dev-overflow/tools/rga*`. The outputs (shaders/*.spv, src/render/Vulkan*Shaders.h,
+ShaderManifest.h, ShaderInterface.h) are committed and must match a fresh build byte for byte.
 
 ## Built artifact
 

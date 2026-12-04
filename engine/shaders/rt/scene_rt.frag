@@ -67,14 +67,16 @@ layout(set = 4, binding = 0) uniform Frame {
 } frame;
 
 const float kRingBytes[32] = float[32](135.0, 135.0, 134.0, 133.0, 132.0, 131.0, 130.0, 128.0, 127.0, 126.0,
-    124.0, 123.0, 122.0, 121.0, 120.0, 119.0, 119.0, 119.0, 120.0, 121.0, 122.0, 123.0, 124.0, 126.0, 127.0,
-    128.0, 130.0, 131.0, 132.0, 133.0, 134.0, 135.0);
-float ringTexel(ivec2 p, float phase) {
+                                       124.0, 123.0, 122.0, 121.0, 120.0, 119.0, 119.0, 119.0, 120.0, 121.0, 122.0, 123.0, 124.0, 126.0, 127.0,
+                                       128.0, 130.0, 131.0, 132.0, 133.0, 134.0, 135.0);
+float ringTexel(ivec2 p, float phase)
+{
     vec2 f = vec2(p + 1) / 32.0 - 0.5;
     float a = 25.0 * phase + 60.0 * sqrt(f.x * f.x + f.y * f.y);
     return kRingBytes[int(roundEven(a * 5.09295797)) & 31] / 255.0;
 }
-float ringSample(vec2 st, float phase) {
+float ringSample(vec2 st, float phase)
+{
     vec2 p = st * 32.0 - 0.5;
     vec2 f = p - floor(p);
     ivec2 a = clamp(ivec2(floor(p)), ivec2(0), ivec2(31));
@@ -85,7 +87,8 @@ float ringSample(vec2 st, float phase) {
 }
 
 #ifdef REMASTER
-void writeRemasterTargets(vec4 colour) {
+void writeRemasterTargets(vec4 colour)
+{
     // Vulkan NDC and UV both run top-down here (the projection's Y is flipped), so UV = NDC / 2.
     vec2 current = vClip.xy / vClip.w;
     vec2 previous = vPreviousClip.xy / max(vPreviousClip.w, 1e-6);
@@ -185,7 +188,7 @@ float lightVisibility(vec3 lightPos, vec3 origin, bool dynamicOnly, int lightInd
     if (uint(lightIndex) >= rtLightCount()) {
         return rayToLight(lightPos, mask); // not in this frame's lights[]: a hard shadow
     }
-    RtLight l = lights[lightIndex];
+    RtLight l = AT(lights, lightIndex);
     uint rays = clamp(rtFrame.counts.z, 1u, 16u);
     uint seed = rtSeed(uvec2(gl_FragCoord.xy), uint(lightIndex));
     float lit = 0.0;
@@ -297,7 +300,8 @@ vec3 blockedAreaLight(vec3 normal, vec3 origin)
     return blocked * rtFrame.tuning.x;
 }
 
-void main() {
+void main()
+{
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;

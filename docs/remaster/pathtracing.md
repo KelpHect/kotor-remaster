@@ -3,7 +3,7 @@
 Lane rm-pt. Code: `engine/src/render/VulkanPathTracer.{h,cpp}`, owned by rm-rt's `VulkanRemaster`
 (`docs/remaster/raytracing.md`). The mid-scene hook is in `VulkanScene::draw` and
 `VulkanBackend.cpp recordRemasterFrame`. Shaders are `engine/shaders/rt/pt_*.comp|glsl|frag`, embedded by
-`engine/scripts/build_rt_shaders.py`. Settings are in `RayTracingSettings` (`RemasterSettings.h`).
+`engine/scripts/shaders.py update`. Settings are in `RayTracingSettings` (`RemasterSettings.h`).
 
 Both features run inside rm-frame's remaster frame and on rm-rt's acceleration structures:
 

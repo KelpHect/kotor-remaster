@@ -46,7 +46,7 @@ void main()
         imageStore(gAlbedo, pixel, vec4(0.0));
         imageStore(gEmission, pixel, vec4(0.0));
         if (ptHas(kFlagPathTracing)) {
-            diRes[pixelCount() + index] = diPack(diEmpty()); // (caustics alone have no reservoirs)
+            AT(diRes, pixelCount() + index) = diPack(diEmpty()); // (caustics alone have no reservoirs)
         }
         return;
     }
@@ -59,7 +59,7 @@ void main()
         return;
     }
     if (maxOf(sh.albedo) <= 0.0 || lightTotal() == 0u) {
-        diRes[pixelCount() + index] = diPack(diEmpty());
+        AT(diRes, pixelCount() + index) = diPack(diEmpty());
         return;
     }
 
@@ -93,7 +93,7 @@ void main()
     if (ptHas(kFlagRestir) && !ptHas(kFlagReference)) {
         ivec2 q = reprojected(pixel, s.position, s.normal);
         if (q.x >= 0) {
-            DiReservoir previous = diUnpack(diRes[pixelIndex(q)]);
+            DiReservoir previous = diUnpack(AT(diRes, pixelIndex(q)));
             if (previous.light != kNone && previous.light < lightTotal() && previous.M > 0.0) {
                 DiReservoir merged = diEmpty();
                 merged.light = r.light;
@@ -111,5 +111,5 @@ void main()
             }
         }
     }
-    diRes[pixelCount() + index] = diPack(r);
+    AT(diRes, pixelCount() + index) = diPack(r);
 }
