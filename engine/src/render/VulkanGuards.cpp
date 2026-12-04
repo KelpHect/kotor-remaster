@@ -17,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
 #include <vector>
 
 namespace ke {
@@ -448,9 +449,89 @@ VKAPI_ATTR VkResult VKAPI_CALL fsrCreateGraphicsPipelines(VkDevice device, VkPip
     return fsrReal(device).createGraphicsPipelines(device, cache, count, infos, allocator, pipelines);
 }
 
+// A pipeline the gate refused is VK_NULL_HANDLE, and the FSR runtimes bind and dispatch it anyway: the driver
+// faults while recording (an access violation in the ICD, before anything reaches the GPU). The runtime's
+// binds and dispatches go through these: a null bind is dropped and marks the command buffer, its dispatches
+// are dropped until a real pipeline is bound, and each one counts as a refusal, so the backend never submits
+// that command buffer (it restarts FSR without the refused version and records the frame again).
+struct FsrCommandEntryPoints {
+    PFN_vkCmdBindPipeline bindPipeline = nullptr;
+    PFN_vkCmdDispatch dispatch = nullptr;
+    PFN_vkCmdDispatchIndirect dispatchIndirect = nullptr;
+};
+std::mutex g_fsrCommandMutex;
+FsrCommandEntryPoints g_fsrCommands;
+std::unordered_set<VkCommandBuffer> g_fsrNullBound;
+
+const FsrCommandEntryPoints& fsrCommands(VkDevice device)
+{
+    std::lock_guard lock(g_fsrCommandMutex);
+    if (g_fsrCommands.bindPipeline == nullptr && g_realGetDeviceProcAddr != nullptr) {
+        g_fsrCommands.bindPipeline =
+            reinterpret_cast<PFN_vkCmdBindPipeline>(g_realGetDeviceProcAddr(device, "vkCmdBindPipeline"));
+        g_fsrCommands.dispatch = reinterpret_cast<PFN_vkCmdDispatch>(g_realGetDeviceProcAddr(device, "vkCmdDispatch"));
+        g_fsrCommands.dispatchIndirect =
+            reinterpret_cast<PFN_vkCmdDispatchIndirect>(g_realGetDeviceProcAddr(device, "vkCmdDispatchIndirect"));
+    }
+    return g_fsrCommands;
+}
+
+bool fsrNullBound(VkCommandBuffer commandBuffer)
+{
+    std::lock_guard lock(g_fsrCommandMutex);
+    return g_fsrNullBound.count(commandBuffer) != 0;
+}
+
+VKAPI_ATTR void VKAPI_CALL fsrCmdBindPipeline(VkCommandBuffer commandBuffer, VkPipelineBindPoint bindPoint,
+                                              VkPipeline pipeline)
+{
+    if (pipeline == VK_NULL_HANDLE) {
+        {
+            std::lock_guard lock(g_fsrCommandMutex);
+            g_fsrNullBound.insert(commandBuffer);
+        }
+        noteFsrRefusal("GPU safety: FSR bound a refused (null) pipeline; its dispatches are dropped and the frame "
+                       "is not submitted");
+        return;
+    }
+    {
+        std::lock_guard lock(g_fsrCommandMutex);
+        g_fsrNullBound.erase(commandBuffer);
+    }
+    g_fsrCommands.bindPipeline(commandBuffer, bindPoint, pipeline);
+}
+
+VKAPI_ATTR void VKAPI_CALL fsrCmdDispatch(VkCommandBuffer commandBuffer, std::uint32_t x, std::uint32_t y,
+                                          std::uint32_t z)
+{
+    if (fsrNullBound(commandBuffer)) {
+        g_fsrRefused.fetch_add(1);
+        return;
+    }
+    g_fsrCommands.dispatch(commandBuffer, x, y, z);
+}
+
+VKAPI_ATTR void VKAPI_CALL fsrCmdDispatchIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset)
+{
+    if (fsrNullBound(commandBuffer)) {
+        g_fsrRefused.fetch_add(1);
+        return;
+    }
+    g_fsrCommands.dispatchIndirect(commandBuffer, buffer, offset);
+}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL fsrGetDeviceProcAddr(VkDevice device, const char* name)
 {
     if (name != nullptr) {
+        if (std::strcmp(name, "vkCmdBindPipeline") == 0 && fsrCommands(device).bindPipeline != nullptr) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&fsrCmdBindPipeline);
+        }
+        if (std::strcmp(name, "vkCmdDispatch") == 0 && fsrCommands(device).dispatch != nullptr) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&fsrCmdDispatch);
+        }
+        if (std::strcmp(name, "vkCmdDispatchIndirect") == 0 && fsrCommands(device).dispatchIndirect != nullptr) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&fsrCmdDispatchIndirect);
+        }
         if (std::strcmp(name, "vkCreateShaderModule") == 0) {
             return reinterpret_cast<PFN_vkVoidFunction>(&fsrCreateShaderModule);
         }
@@ -615,6 +696,20 @@ DeviceShaderSupport describeDevice(const VkDeviceCreateInfo& createInfo, VkPhysi
     }
 #undef KE_FEATURE
     return out;
+}
+
+bool deviceFeatureEnabled(const char* feature)
+{
+    std::lock_guard lock(g_supportMutex);
+    return g_supportSet && g_support.features.count(feature) != 0;
+}
+
+std::string fsr4DeviceGap()
+{
+    if (deviceFeatureEnabled("cooperativeMatrixConversions")) {
+        return {};
+    }
+    return "FSR 4 ML shaders need VK_NV_cooperative_matrix2 (cooperativeMatrixConversions), not enabled on this device";
 }
 
 void setDeviceShaderSupport(DeviceShaderSupport support)
