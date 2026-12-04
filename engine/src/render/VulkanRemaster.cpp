@@ -166,6 +166,8 @@ static_assert(sizeof(FrameBlock) == si::kRtRtAoCompSet0Binding1BlockBytes
               && sizeof(FrameBlock) == si::kRtRtReflectionsCompSet0Binding1BlockBytes
               && sizeof(FrameBlock) == si::kRtSceneRtFragRmTracedSet5Binding1BlockBytes
               && sizeof(FrameBlock) == si::kRtSceneRtFragRmShadowMapSet5Binding1BlockBytes);
+static_assert(sizeof(VulkanRemaster::GiLightBlock) == si::kRtRtGiCompSet3Binding0BlockBytes,
+              "GiLightBlock must match rt_gi.comp GiLight");
 // Compute passes: one 16-byte push range; composite 32; shadow map 128.
 constexpr std::uint32_t kComputePushBytes = 16;
 static_assert(si::kRtRtAoCompPushConstantBytes <= kComputePushBytes && si::kRtRtGiCompPushConstantBytes <= kComputePushBytes
@@ -1086,7 +1088,7 @@ bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, textureDescriptors},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 160}, // + the reflection denoiser's (8 per slot)
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 24},
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 8},
     };
     VkDescriptorPoolCreateInfo poolInfo{};
@@ -1277,8 +1279,14 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     if (!cache_->create(*this, error)) {
         return false;
     }
+    // The GI pass's set 3: the light its rays bounce (GiLightBlock), one host-visible block per frame slot.
+    giLightSetLayout_ = createSetLayout({{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}}, VK_SHADER_STAGE_COMPUTE_BIT);
+    if (giLightSetLayout_ == VK_NULL_HANDLE) {
+        error = "remaster GI light set layout failed";
+        return false;
+    }
     VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
-    const VkDescriptorSetLayout sets[3] = {rtSetLayout_, screenSetLayout_, cache_->setLayout()};
+    const VkDescriptorSetLayout sets[4] = {rtSetLayout_, screenSetLayout_, cache_->setLayout(), giLightSetLayout_};
     VkPipelineLayoutCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     info.setLayoutCount = 2;
@@ -1289,7 +1297,7 @@ bool VulkanRemaster::createScreenResources(std::string& error)
         error = "remaster AO layout failed";
         return false;
     }
-    info.setLayoutCount = 3;
+    info.setLayoutCount = 4;
     if (vkCreatePipelineLayout(device_, &info, nullptr, &giLayout_) != VK_SUCCESS) {
         error = "remaster GI layout failed";
         return false;
@@ -1304,6 +1312,28 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     for (std::uint32_t slot = 0; slot < slots_; ++slot) {
         slotData_[slot].aoSet = allocateSet(screenSetLayout_);
         slotData_[slot].giSet = allocateSet(screenSetLayout_);
+        SlotResources& data = slotData_[slot];
+        data.giLightSet = allocateSet(giLightSetLayout_);
+        if (data.giLightSet == VK_NULL_HANDLE
+            || !createBuffer(sizeof(GiLightBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                             data.giLightBuffer, data.giLightMemory, error)
+            || vkMapMemory(device_, data.giLightMemory, 0, VK_WHOLE_SIZE, 0, &data.giLightMapped) != VK_SUCCESS) {
+            if (error.empty()) {
+                error = "remaster GI light block failed";
+            }
+            return false;
+        }
+        std::memset(data.giLightMapped, 0, sizeof(GiLightBlock));
+        const VkDescriptorBufferInfo giLightInfo{data.giLightBuffer, 0, sizeof(GiLightBlock)};
+        VkWriteDescriptorSet giLightWrite{};
+        giLightWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        giLightWrite.dstSet = data.giLightSet;
+        giLightWrite.dstBinding = 0;
+        giLightWrite.descriptorCount = 1;
+        giLightWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        giLightWrite.pBufferInfo = &giLightInfo;
+        vkUpdateDescriptorSets(device_, 1, &giLightWrite, 0, nullptr);
         slotData_[slot].emissiveSet = allocateSet(screenSetLayout_);
         slotData_[slot].compositeSet = allocateSet(compositeSetLayout_);
         if (slotData_[slot].aoSet == VK_NULL_HANDLE || slotData_[slot].giSet == VK_NULL_HANDLE
@@ -3972,10 +4002,17 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
             cacheCleared_ = true;
         }
         screenSet(data.giSet, giNoisy_.view);
+        // The cache holds light in the frame's units (linear when relit, the scene target's encoding otherwise): a
+        // switch between the two starts it over.
+        if (relitFrame() != cacheRelit_) {
+            cache_->clear(commandBuffer);
+            cacheRelit_ = relitFrame();
+        }
+        std::memcpy(data.giLightMapped, &giLight_, sizeof(GiLightBlock));
         push.writePosition = modes_.rtAo ? 0u : 1u;
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giPipeline_);
-        const VkDescriptorSet sets[3] = {data.rtSet, data.giSet, cache_->set()};
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giLayout_, 0, 3, sets, 0, nullptr);
+        const VkDescriptorSet sets[4] = {data.rtSet, data.giSet, cache_->set(), data.giLightSet};
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giLayout_, 0, 4, sets, 0, nullptr);
         vkCmdPushConstants(commandBuffer, giLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
         vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
         computeBarrier(commandBuffer);
@@ -4048,15 +4085,18 @@ void VulkanRemaster::composite(VkCommandBuffer commandBuffer, VkExtent2D extent)
         float giStrength;
         float mode;
         float emissiveOn;
-        float pad[3];
-    } push{modes_.rtAo ? 1.0f : 0.0f, modes_.rtGi ? 1.0f : 0.0f, settings_.giStrength, 0.0f,
-           modes_.rtEmissive ? 1.0f : 0.0f, {}};
+        float giLightmapStrength;
+        float pad[2];
+    } push{modes_.rtAo ? 1.0f : 0.0f,
+           // A relit frame lays the GI on in scene_relight.frag (linear light), not here.
+           modes_.rtGi && !relitFrame() ? 1.0f : 0.0f, settings_.giStrength, 0.0f, modes_.rtEmissive ? 1.0f : 0.0f,
+           giLight_.mode[1], {}};
     const VkDescriptorSet set = slotData_[slot_].compositeSet;
     for (const VkPipeline pipeline : {compositeScale_, compositeAdd_}) {
         if (pipeline == compositeScale_ && !modes_.rtAo) {
             continue;
         }
-        if (pipeline == compositeAdd_ && !modes_.rtGi && !modes_.rtEmissive) {
+        if (pipeline == compositeAdd_ && push.giOn < 0.5f && !modes_.rtEmissive) {
             continue;
         }
         push.mode = pipeline == compositeScale_ ? 0.0f : 1.0f;
@@ -4140,7 +4180,8 @@ void VulkanRemaster::shutdown()
     for (SlotResources& data : slotData_) {
         destroyBlas(data.tlas);
         using Owned = std::pair<VkBuffer*, VkDeviceMemory*>;
-        const std::array<Owned, 7> owned = {Owned{&data.frameBuffer, &data.frameMemory},
+        const std::array<Owned, 8> owned = {Owned{&data.frameBuffer, &data.frameMemory},
+                                            Owned{&data.giLightBuffer, &data.giLightMemory},
                                             Owned{&data.rayCounterBuffer, &data.rayCounterMemory},
                                             Owned{&data.recordBuffer, &data.recordMemory},
                                             Owned{&data.instanceBuffer, &data.instanceMemory},
@@ -4200,7 +4241,8 @@ void VulkanRemaster::shutdown()
     }
     for (VkDescriptorSetLayout* layout :
          {&rtSetLayout_, &smSetLayout_, &screenSetLayout_, &compositeSetLayout_, &reservoirSetLayout_,
-          &tracedSetLayout_, &tracedSceneSetLayout_, &reflectionDenoiseSetLayout_}) {
+          &tracedSetLayout_, &tracedSceneSetLayout_, &reflectionDenoiseSetLayout_,
+          &giLightSetLayout_}) {
         if (*layout != VK_NULL_HANDLE) {
             vkDestroyDescriptorSetLayout(device_, *layout, nullptr);
             *layout = VK_NULL_HANDLE;

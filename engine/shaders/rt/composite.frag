@@ -2,8 +2,11 @@
 // Remaster composite, inside the scene pass after every surface that writes depth (the solid and the
 // blended ones; the G-buffer holds the same surfaces) and before the additive glows, in two full-screen draws:
 //   mode 0 (blend ZERO, SRC_COLOR): colour x AO;
-//   mode 1 (blend ONE, ONE):        + albedo x GI bounce light x strength (x AO), on lit surfaces without a
-//                                   lightmap; + albedo x the emissive light (ReSTIR DI), on every surface.
+//   mode 1 (blend ONE, ONE):        + albedo x GI bounce light x strength (x AO): remaster.rt_gi_strength on lit
+//                                   surfaces without a lightmap, the scene file's gi_strength on lightmapped ones
+//                                   (rt_gi.comp traces those only when it is above 0); + albedo x the emissive light
+//                                   (ReSTIR DI), on every surface. In a relit frame giOn is 0: scene_relight.frag
+//                                   adds the GI itself, in linear light.
 // Only the HDR colour target is written (VulkanRemaster::createCompositePipelines).
 
 layout(set = 0, binding = 0) uniform sampler2D aoSignal;
@@ -18,7 +21,7 @@ layout(push_constant) uniform CompositePush {
     float giStrength;
     float mode;
     float emissiveOn;
-    float pad0;
+    float giLightmapStrength; // the scene file's gi_strength (0: lightmapped surfaces take no GI)
     float pad1;
     float pad2;
 } cp;
@@ -40,8 +43,9 @@ void main()
             scale = mix(1.0, clamp(texelFetch(aoSignal, pixel, 0).r, 0.0, 1.0), cover);
         }
         vec3 albedo = surface.rgb * cover;
-        if (cp.giOn > 0.5 && n.w < 0.75) {
-            add = albedo * max(texelFetch(giSignal, pixel, 0).rgb, vec3(0.0)) * cp.giStrength * scale;
+        float giStrength = n.w < 0.75 ? cp.giStrength : cp.giLightmapStrength;
+        if (cp.giOn > 0.5 && giStrength > 0.0) {
+            add = albedo * max(texelFetch(giSignal, pixel, 0).rgb, vec3(0.0)) * giStrength * scale;
         }
         if (cp.emissiveOn > 0.5) {
             add += albedo * max(texelFetch(emissiveSignal, pixel, 0).rgb, vec3(0.0));

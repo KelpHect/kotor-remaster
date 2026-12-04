@@ -130,6 +130,11 @@ void main()
         cover = 1.0;
     }
     bool blended = abs(pc.viewProjection[3][1] - 1.0) < 0.5;
+    if (blended && cover < 0.1) {
+        // A (nearly) clear texel of a blended surface (the square around a scorch decal) shows what lies behind it: leave the
+        // pixel to that surface, or it takes no GI / AO of its own and the decal's square shows.
+        discard;
+    }
     outNormal = vec4(normal, kind);
     outAlbedo = vec4(texel.rgb, blended ? clamp(cover, 0.0, 1.0) : 1.0);
 #endif

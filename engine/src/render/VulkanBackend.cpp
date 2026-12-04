@@ -18,6 +18,7 @@
 #include "render/VulkanRelight.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
+#include "kotor/SceneLight.h"
 
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
@@ -2642,6 +2643,40 @@ private:
         }
     }
 
+    // What the ray-traced GI bounces this frame (VulkanRemaster::GiLightBlock, rt_gi.comp). Relit: the relight frame
+    // block's key light, sky and lights (filled by relight_.prepare), so the bounce is of the live light. Retail: the
+    // scene file's gi_strength for lightmapped surfaces.
+    VulkanRemaster::GiLightBlock giLightBlock(bool relit) const
+    {
+        VulkanRemaster::GiLightBlock out{};
+        const kotor::SceneLight* file = scene_ != nullptr ? scene_->sceneLight.get() : nullptr;
+        out.mode[1] = file != nullptr ? file->giStrength : kotor::kDefaultGiStrength;
+        if (!relit || scene_ == nullptr || scene_->relight == nullptr) {
+            return out;
+        }
+        const VulkanRelight::FrameBlock& block = relight_.frameBlock();
+        std::memcpy(out.key, block.keyDirection, sizeof(out.key));
+        std::memcpy(out.keyRadiance, block.keyRadiance, sizeof(out.keyRadiance));
+        out.keyRadiance[3] = block.cascadeDepth[3]; // the key light's size (tan), as the cascades' PCSS takes it
+        std::memcpy(out.sky, block.skyRadiance, sizeof(out.sky));
+        std::memcpy(out.ground, block.groundRadiance, sizeof(out.ground));
+        const std::size_t count = std::min<std::size_t>(static_cast<std::size_t>(std::max(block.eye[3], 0.0f)),
+                                                        VulkanRemaster::kGiLights);
+        out.mode[0] = 1.0f;
+        out.mode[2] = static_cast<float>(count);
+        out.mode[3] = kGiPanelRadiance;
+        for (std::size_t i = 0; i < count; ++i) {
+            std::memcpy(out.lightPosition[i], block.lightPosition[i], sizeof(out.lightPosition[i]));
+            std::memcpy(out.lightColour[i], block.lightColour[i], sizeof(out.lightColour[i]));
+            std::memcpy(out.lightSpot[i], block.lightSpot[i], sizeof(out.lightSpot[i]));
+            out.lightColour[i][3] = block.lightColour[i][3] > 0.5f ? 2.0f + block.lightCone[i][0] : 0.0f;
+        }
+        return out;
+    }
+    // Linear radiance of a white texel on an emissive-class surface (light strips, screens) that a GI ray meets in a
+    // relit frame, where nothing else makes it glow (docs/remaster/raytracing.md "GI").
+    static constexpr float kGiPanelRadiance = 8.0f;
+
     // Lane relight: the world lit live (render/VulkanRelight.h) for a scene light file with a "relight" block. Built
     // when a scene light file or folder is given; it records nothing for a scene without the block.
     void enableRelight()
@@ -3020,11 +3055,23 @@ private:
         if (drawScene) {
             sceneRenderer_.setRemasterPass(&motion, currentFrame_);
         }
+        // Lane relight: the key light's shadow cascades and the frame block, outside rendering; before the rays, whose
+        // GI bounces the same live light.
+        const VkDescriptorSet relightSet = drawScene && relight_.ready()
+            ? relight_.prepare(commandBuffer, currentFrame_, *scene_, camera_, render, sceneRenderer_)
+            : VK_NULL_HANDLE;
+        sceneRenderer_.setRelightPass(relightSet);
         if (rayTracing) {
+            rayTracing_.setGiLight(giLightBlock(relightSet != VK_NULL_HANDLE));
             // Acceleration structures, shadow map, G-buffer and the AO/GI rays, before the scene pass.
             watchdog_.begin(commandBuffer, GpuWatchdog::kPrepare, true);
             sceneRenderer_.prepareRayTracing(commandBuffer, camera_, render);
             watchdog_.end(commandBuffer, GpuWatchdog::kPrepare);
+            // The relit surfaces take the traced GI in place of the sky hemisphere (scene_relight.frag).
+            const VkImageView gi = rayTracing_.giResultView();
+            if (relightSet != VK_NULL_HANDLE && gi != VK_NULL_HANDLE) {
+                relight_.attachGi(currentFrame_, gi, rayTracing_.gbufferDepthView(), 1.0f);
+            }
         }
         if (rayTracing && rayTracing_.modes().midScene()) {
             // Path tracing / caustics (lane rm-pt) between the solid and the blended surfaces: outside
@@ -3044,11 +3091,6 @@ private:
                 resume(true, true);
             });
         }
-        // Lane relight: the key light's shadow cascades and the frame block, outside rendering.
-        sceneRenderer_.setRelightPass(drawScene && relight_.ready()
-                                          ? relight_.prepare(commandBuffer, currentFrame_, *scene_, camera_, render,
-                                                             sceneRenderer_)
-                                          : VK_NULL_HANDLE);
         watchdog_.begin(commandBuffer, GpuWatchdog::kScene, false);
         if (rayTracing) {
             // The traced shadow and reflection passes (after the G-buffer, before the scene pass reads them).

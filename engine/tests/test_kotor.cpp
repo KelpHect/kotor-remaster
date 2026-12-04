@@ -551,6 +551,13 @@ void testSceneLight()
         expect(sharedSun.z > 0.0f && std::fabs(sharedMoon.z + sharedSun.z) < 1e-5f, "sky: without a time of day, retail's sun");
     }
     expect(light.needsComposite(), "scene light: exposure and grade need the composite");
+    {
+        SceneLight gi;
+        expect(gi.giStrength == ke::kotor::kDefaultGiStrength && ke::kotor::parseSceneLight(R"({"gi_strength": 0.25})", gi, error)
+                   && gi.giStrength == 0.25f,
+               "scene light: gi_strength");
+        expect(!ke::kotor::parseSceneLight(R"({"gi_strength": -1})", gi, error), "scene light: gi_strength out of range refused");
+    }
 
     ke::kotor::Scene scene;
     scene.diffuse = {0.5f, 0.5f, 0.5f};
