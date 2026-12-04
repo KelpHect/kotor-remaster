@@ -1,3 +1,4 @@
+#include "app/Cinema.h"
 #include "app/FramePacer.h"
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
@@ -691,11 +692,121 @@ void testSpirvCapabilities()
            "only the cooperative matrix 2 modules of the FSR frame generation runtime are refused");
 }
 
+// Capture tooling (app/Cinema.h): easing, the centripetal Catmull-Rom spline, the spring and the director.
+void testCinema()
+{
+    using namespace ke::cinema;
+    bool endpoints = true;
+    bool monotonic = true;
+    for (Ease kind : {Ease::Linear, Ease::In, Ease::Out, Ease::InOut}) {
+        endpoints = endpoints && ease(kind, 0.0f) == 0.0f && std::fabs(ease(kind, 1.0f) - 1.0f) < 1e-6f
+            && ease(kind, -1.0f) == 0.0f && std::fabs(ease(kind, 2.0f) - 1.0f) < 1e-6f;
+        float previous = 0.0f;
+        for (int i = 1; i <= 100; ++i) {
+            const float value = ease(kind, static_cast<float>(i) / 100.0f);
+            monotonic = monotonic && value >= previous;
+            previous = value;
+        }
+    }
+    expect(endpoints, "cinema: every ease maps 0 to 0 and 1 to 1, clamped outside");
+    expect(monotonic, "cinema: every ease is monotonic");
+    expect(std::fabs(ease(Ease::InOut, 0.5f) - 0.5f) < 1e-6f && std::fabs(ease(Ease::In, 0.5f) - 0.125f) < 1e-6f
+               && std::fabs(ease(Ease::Out, 0.5f) - 0.875f) < 1e-6f,
+           "cinema: cubic in / out / in-out values at the midpoint");
+    expect(std::fabs(ease(Ease::InOut, 0.25f) + ease(Ease::InOut, 0.75f) - 1.0f) < 1e-6f,
+           "cinema: in-out is point-symmetric about the midpoint");
+    Ease parsed = Ease::Linear;
+    expect(parseEase("inout", parsed) && parsed == Ease::InOut && !parseEase("bounce", parsed), "cinema: ease names");
+
+    const V3 a{0.0f, 0.0f, 0.0f};
+    const V3 b{1.0f, 0.0f, 0.0f};
+    const V3 c{1.1f, 0.0f, 0.0f};
+    const V3 e{5.0f, 0.0f, 0.0f};
+    expect(length(catmullRom(a, b, c, e, 0.0f) - b) < 1e-5f && length(catmullRom(a, b, c, e, 1.0f) - c) < 1e-5f,
+           "cinema: the spline passes through its keys");
+    // Uneven collinear keys: a uniform Catmull-Rom overshoots the short segment; the centripetal one stays inside
+    // it and moves one way.
+    bool inside = true;
+    float previous = b.x;
+    for (int i = 0; i <= 100; ++i) {
+        const V3 p = catmullRom(a, b, c, e, static_cast<float>(i) / 100.0f);
+        inside = inside && p.x >= b.x - 1e-5f && p.x <= c.x + 1e-5f && p.x >= previous - 1e-6f && std::fabs(p.y) < 1e-6f;
+        previous = p.x;
+    }
+    expect(inside, "cinema: centripetal Catmull-Rom does not overshoot a short segment between long ones");
+    expect(length(catmullRom(b, b, b, b, 0.5f) - b) < 1e-6f && length(catmullRom(a, a, b, b, 0.5f) - V3{0.5f, 0.0f, 0.0f}) < 0.2f,
+           "cinema: coincident keys stay finite");
+
+    std::vector<Key> keys(3);
+    keys[0] = {0.0f, {0.0f, 0.0f, 1.0f}, {0.0f, 5.0f, 1.0f}, 40.0f, 0.0f};
+    keys[1] = {1.0f, {2.0f, 0.0f, 1.0f}, {2.0f, 5.0f, 1.0f}, 50.0f, 10.0f};
+    keys[2] = {3.0f, {2.0f, 4.0f, 1.0f}, {2.0f, 9.0f, 1.0f}, 30.0f, 0.0f};
+    const Pose atKey = samplePath(keys, 1.0f);
+    const Pose before = samplePath(keys, -1.0f);
+    const Pose after = samplePath(keys, 9.0f);
+    const Pose mid = samplePath(keys, 0.5f);
+    expect(length(atKey.eye - keys[1].eye) < 1e-5f && std::fabs(atKey.fovy - 50.0f) < 1e-4f
+               && std::fabs(atKey.roll - 10.0f) < 1e-4f,
+           "cinema: the path is at its key at the key's time");
+    expect(length(before.eye - keys[0].eye) < 1e-6f && length(after.eye - keys[2].eye) < 1e-6f,
+           "cinema: the path holds its first and last keys outside its span");
+    expect(std::fabs(mid.fovy - 45.0f) < 1e-4f && std::fabs(mid.roll - 5.0f) < 1e-4f,
+           "cinema: field of view and roll are linear between keys");
+
+    // The spring settles on a step without overshoot, for any frame rate.
+    for (float dt : {1.0f / 30.0f, 1.0f / 60.0f, 0.5f}) {
+        Spring spring;
+        spring.reset({0.0f, 0.0f, 0.0f});
+        bool under = true;
+        float x = 0.0f;
+        for (int i = 0; i < static_cast<int>(3.0f / dt); ++i) {
+            x = spring.step({1.0f, 0.0f, 0.0f}, 8.0f, dt).x;
+            under = under && x <= 1.0f + 1e-6f;
+        }
+        expect(under && x > 0.995f, "cinema: the critically damped spring settles without overshoot");
+    }
+
+    Director director;
+    std::string message;
+    bool ok = director.command("campath begin push", message) && director.command("key 2 0 4 1.6  0 0 1.5  30", message)
+        && director.command("key 0 0 8 1.6  0 0 1.5  40 0", message) && director.command("campath end", message);
+    expect(ok && director.hasPath("push") && message.find("2 keys") != std::string::npos,
+           "cinema: a path is defined from begin / key / end (keys sorted by time)");
+    expect(!director.command("key 0 1 2", message) && !director.command("campath play nothing", message)
+               && !director.command("dof near 2.8", message),
+           "cinema: bad lines are refused");
+    expect(director.command("campath play push ease inout", message) && director.active(), "cinema: play starts the path");
+    Pose pose;
+    const Director::Resolve none;
+    std::vector<float> ys;
+    for (int frame = 0; frame <= 60; ++frame) {
+        director.evaluate(1.0f / 30.0f, 55.0f, none, pose);
+        ys.push_back(pose.eye.y);
+    }
+    expect(std::fabs(ys.front() - 8.0f) < 1e-5f && std::fabs(ys[30] - 6.0f) < 1e-3f && std::fabs(ys.back() - 4.0f) < 1e-5f
+               && std::fabs(pose.fovy - 30.0f) < 1e-4f,
+           "cinema: the path follows the game clock (frame 0 = key 0, frame 60 at 30 fps = 2 s = the last key)");
+    expect(director.command("orbit player 3 1.5 0 90 2 35", message) && director.command("dof track 2.8", message)
+               && director.dof().on && director.dof().track,
+           "cinema: orbit and dof lines");
+    const Director::Resolve atOrigin = [](const std::string& who, V3& at) {
+        at = {10.0f, 20.0f, 0.0f};
+        return who == "player";
+    };
+    director.evaluate(1.0f / 30.0f, 55.0f, atOrigin, pose);
+    expect(length(pose.eye - V3{13.0f, 20.0f, 1.5f}) < 1e-4f && length(pose.target - V3{10.0f, 20.0f, 1.4f}) < 1e-4f
+               && std::fabs(pose.fovy - 35.0f) < 1e-5f,
+           "cinema: an orbit starts at its start angle around the creature, looking at its chest");
+    director.stop();
+    expect(!director.active(), "cinema: stop hands the view back");
+}
+
 } // namespace
 
 int main()
 {
     testFramePacing();
+    testCinema();
     testSha();
     testResref();
     testDialogueShots();

@@ -1,5 +1,7 @@
 #include "app/ApplicationInternal.h"
 #include "app/ApplicationGates.h"
+#include "app/Cinema.h"
+#include "app/Recorder.h"
 
 namespace ke {
 
@@ -1355,6 +1357,98 @@ int runApplication(const Options& options)
     // Walk steps (app/WalkTools.h): the script plays the game and the run reports each step.
     WalkDriver walkDriver(options.walkGodmode, options.fixedDt);
     bool walkActive = false;
+    // Capture tooling (app/Cinema.h, app/Recorder.h): the scripted cinematic camera, its depth of field and the
+    // recorder. Nothing here runs unless a script line or --record asks for it.
+    cinema::Director director;
+    DepthOfField appliedDof;
+    bool cameraHereAsked = false;
+    SceneCamera lastShownCamera; // `camera here` logs the view on screen
+    float lastShownDistance = 5.0f;
+    bool cameraShown = false;
+    FrameRecorder recorder;
+    std::uint64_t recordAudioFrames = 0; // video frames whose audio has been mixed
+    std::uint64_t recordVideoFrames = 0; // frames handed to the recorder
+    const auto drainRecorded = [&](bool flush) {
+        std::vector<CapturedFrame> recorded;
+        state.backend->takeRecordedFrames(recorded, flush);
+        for (CapturedFrame& frame : recorded) {
+            recorder.push(std::move(frame));
+            ++recordVideoFrames;
+        }
+    };
+    const auto stopRecording = [&]() {
+        if (!recorder.recording()) {
+            return;
+        }
+        drainRecorded(true);
+        state.backend->setFrameRecording(false);
+        if (game) {
+            game->audio().mixer().stopCapture();
+        }
+        std::string message;
+        const bool ok = recorder.finish(message);
+        message = concat(message, "; frames mixed ", recordAudioFrames, ", frames read back ", recordVideoFrames);
+        if (ok) {
+            logInfo(message);
+        } else {
+            logError(message);
+        }
+    };
+    const auto startRecording = [&](const std::string& path) {
+        if (options.recordFps <= 0) {
+            logError("record: needs --record-fps or --record (the run must step exactly 1/fps per frame)");
+            return;
+        }
+        stopRecording();
+        if (!state.backend->setFrameRecording(true)) {
+            logError("record: this backend cannot record (Vulkan with SDR output only; HDR10 recording is not done)");
+            return;
+        }
+        std::string error;
+        if (!recorder.start(path, options.recordFps, error)) {
+            logError(concat("record: ", error));
+            state.backend->setFrameRecording(false);
+            return;
+        }
+        if (game) {
+            // The device would pull the mix on its own clock: the frame clock drives it while recording.
+            audioOutput.reset();
+            if (!game->audio().mixer().startCapture(recorder.audioPrefix())) {
+                logWarn(concat("record: cannot write the audio capture ", recorder.audioPrefix()));
+            }
+        }
+        recordAudioFrames = 0;
+        recordVideoFrames = 0;
+        logInfo(concat("record: start ", path, " at ", options.recordFps, " fps"));
+    };
+    const auto runCinemaLine = [&](const std::string& line) {
+        std::istringstream words(line);
+        std::string op;
+        std::string arg;
+        words >> op >> arg;
+        if (op == "record") {
+            std::string file;
+            words >> file;
+            if (arg == "start" && !file.empty()) {
+                startRecording(file);
+            } else if (arg == "stop") {
+                stopRecording();
+            } else {
+                logError(concat("cinema: record start <file.mp4> | record stop: '", line, "'"));
+            }
+            return;
+        }
+        if (op == "camera" && arg == "here") {
+            cameraHereAsked = true;
+            return;
+        }
+        std::string message;
+        if (!director.command(line, message)) {
+            logError(concat("cinema: ", message));
+        } else if (!message.empty()) {
+            logInfo(concat("cinema: ", message));
+        }
+    };
     if (!options.stateTrace.empty() && game) {
         stateTrace = std::make_unique<StateTrace>();
         std::string traceError;
@@ -1394,6 +1488,9 @@ int runApplication(const Options& options)
         } else {
             logWarn(concat("load failed: ", options.stateTraceLoad));
         }
+    }
+    if (!options.recordPath.empty()) {
+        startRecording(options.recordPath); // the whole run
     }
     while (running) {
         if (inputScript.active()) {
@@ -1489,6 +1586,9 @@ int runApplication(const Options& options)
                 const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(ncs)), std::istreambuf_iterator<char>());
                 const bool ran = game && !bytes.empty() && game->runScriptNcsForTest(path, bytes, 0);
                 logInfo(concat("input script: ran ", path, ran ? "" : " (FAILED)"));
+            }
+            for (const std::string& line : inputScript.takeCinema()) {
+                runCinemaLine(line);
             }
         }
         SDL_Event event;
@@ -1733,8 +1833,17 @@ int runApplication(const Options& options)
             // No audio device (--no-audio or --headless): advance the mixer on the
             // frame clock so voices retire and the bus meters keep moving.
             noDeviceMixFrames += deltaMs * 48.0;
-            const int whole = static_cast<int>(noDeviceMixFrames);
+            int whole = static_cast<int>(noDeviceMixFrames);
             noDeviceMixFrames -= whole;
+            if (recorder.recording()) {
+                // Recording: frame n of the video carries samples [n rate / fps, (n + 1) rate / fps), in integers, so
+                // the audio never drifts from the picture however long the shot.
+                const std::uint64_t rate = static_cast<std::uint64_t>(game->audio().mixer().sampleRate());
+                const std::uint64_t fps = static_cast<std::uint64_t>(options.recordFps);
+                whole = static_cast<int>((recordAudioFrames + 1u) * rate / fps - recordAudioFrames * rate / fps);
+                ++recordAudioFrames;
+                noDeviceMixFrames = 0.0;
+            }
             for (int left = whole; left > 0;) {
                 const int chunk = std::min(left, 2048);
                 noDeviceScratch.assign(static_cast<std::size_t>(chunk) * 2, 0.0f);
@@ -1937,6 +2046,74 @@ int runApplication(const Options& options)
                     frameCamera.forward = {c.forward[0], c.forward[1], c.forward[2]};
                     frameCamera.up = {c.up[0], c.up[1], c.up[2]};
                     frameCamera.fovYDegrees = c.fovy;
+                }
+                {
+                    // Capture tooling: the cinematic camera (app/Cinema.h) on the game clock, its depth of field.
+                    const auto resolve = [&](const std::string& who, cinema::V3& at) {
+                        if (who == "player") {
+                            const kotor::Vec3 p = game->controlledPosition();
+                            at = {p.x, p.y, p.z};
+                            return true;
+                        }
+                        const auto lower = [](std::string text) {
+                            std::transform(text.begin(), text.end(), text.begin(),
+                                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                            return text;
+                        };
+                        const std::string wanted = lower(who);
+                        for (const kotor::Entity& entity : game->scene().entities) {
+                            if (lower(entity.tag) == wanted) {
+                                at = {entity.position.x, entity.position.y, entity.position.z};
+                                return true;
+                            }
+                        }
+                        return false;
+                    };
+                    const auto toVec = [](cinema::V3 v) { return kotor::Vec3{v.x, v.y, v.z}; };
+                    cinema::Pose pose;
+                    bool posed = false;
+                    if (director.active()
+                        && director.evaluate(static_cast<float>(deltaMs / 1000.0), frameCamera.fovYDegrees, resolve, pose)) {
+                        posed = true;
+                        const kotor::Vec3 forward = kotor::normalize(toVec(pose.target) - toVec(pose.eye));
+                        kotor::Vec3 right = kotor::cross(forward, kotor::Vec3{0.0f, 0.0f, 1.0f});
+                        right = kotor::length(right) > 1e-4f ? kotor::normalize(right) : kotor::Vec3{1.0f, 0.0f, 0.0f};
+                        const kotor::Vec3 up = kotor::cross(right, forward);
+                        const float roll = pose.roll * 3.14159265f / 180.0f;
+                        frameCamera.eye = toVec(pose.eye);
+                        frameCamera.forward = forward;
+                        frameCamera.up = up * std::cos(roll) + right * std::sin(roll);
+                        frameCamera.fovYDegrees = pose.fovy;
+                    }
+                    // What `dof track` and `camera here` look at: the shot's target, else the player's chest.
+                    kotor::Vec3 lookAt = posed ? toVec(pose.target)
+                                               : game->controlledPosition() + kotor::Vec3{0.0f, 0.0f, 1.4f};
+                    const float lookDistance = std::max(kotor::dot(lookAt - frameCamera.eye, frameCamera.forward), 0.5f);
+                    const cinema::Director::Dof& wanted = director.dof();
+                    DepthOfField dof;
+                    dof.on = wanted.on;
+                    dof.focusDistance = wanted.track ? lookDistance : wanted.focus;
+                    dof.fNumber = wanted.fNumber;
+                    if (dof.on != appliedDof.on || dof.focusDistance != appliedDof.focusDistance
+                        || dof.fNumber != appliedDof.fNumber) {
+                        state.backend->setDepthOfField(dof);
+                        appliedDof = dof;
+                    }
+                    if (cameraHereAsked) {
+                        // The view on screen when the line came due: last frame's camera (a shot started on the same
+                        // line would otherwise be logged instead).
+                        cameraHereAsked = false;
+                        const SceneCamera& shown = cameraShown ? lastShownCamera : frameCamera;
+                        const float distance = cameraShown ? lastShownDistance : lookDistance;
+                        lookAt = shown.eye + shown.forward * distance;
+                        char text[256];
+                        std::snprintf(text, sizeof(text), "key 0.0  %.3f %.3f %.3f  %.3f %.3f %.3f  %.1f", shown.eye.x,
+                                      shown.eye.y, shown.eye.z, lookAt.x, lookAt.y, lookAt.z, shown.fovYDegrees);
+                        logInfo(concat("camera here: ", text));
+                    }
+                    lastShownCamera = frameCamera;
+                    lastShownDistance = lookDistance;
+                    cameraShown = true;
                 }
                 if (!options.captureCamera.empty()) {
                     kotor::Vec3 target;
@@ -2847,6 +3024,9 @@ int runApplication(const Options& options)
                 --remasterNoticeFrames;
             }
             ImGui::Render();
+            if (options.hideHud && ImGui::GetDrawData() != nullptr) {
+                ImGui::GetDrawData()->Clear(); // --hide-hud: the world only, for captures
+            }
             if (!options.captureCamera.empty() && ImGui::GetDrawData() != nullptr) {
                 // Captures drop the developer panels. The remaster's own windows (options, HDR calibration, the
                 // upscaler notice) stay: they are what a remaster capture shows.
@@ -2934,6 +3114,9 @@ int runApplication(const Options& options)
         }
         error.clear();
         const FrameStatus status = state.backend->renderFrame(error);
+        if (recorder.recording() && status != FrameStatus::Fatal) {
+            drainRecorded(false); // frames whose fence has signalled; never waits on the GPU
+        }
         if (status == FrameStatus::Fatal) {
             logError(concat("Frame failed: ", error));
             if (state.backend) {
@@ -3196,6 +3379,7 @@ int runApplication(const Options& options)
         }
     }
 
+    stopRecording();
     const double totalSeconds = static_cast<double>(SDL_GetTicksNS() - startTicks) / 1'000'000'000.0;
     const double averageMs = frames > 0 ? (totalSeconds * 1000.0) / static_cast<double>(frames) : 0.0;
 

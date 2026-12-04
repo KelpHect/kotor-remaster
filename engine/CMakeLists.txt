@@ -160,7 +160,9 @@ add_executable(kotor_engine
     src/app/ApplicationTestsSystems.cpp
     src/app/ApplicationUi.cpp
     src/app/Args.cpp
+    src/app/Cinema.cpp
     src/app/InputScript.cpp
+    src/app/Recorder.cpp
     src/app/Soak.cpp
     src/app/WalkTools.cpp
     src/core/Log.cpp
@@ -239,6 +241,7 @@ add_executable(kotor_engine
     src/render/VulkanRemaster.cpp
     src/render/VulkanPathTracer.cpp
     src/render/VulkanPostFx.cpp
+    src/render/VulkanDof.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)
@@ -328,7 +331,7 @@ add_custom_command(TARGET kotor_engine POST_BUILD
 # ---------------------------------------------------------------------------
 if(KOTOR_ENGINE_BUILD_TESTS)
     enable_testing()
-    add_executable(kotor_tests tests/test_kotor.cpp src/render/RemasterSettings.cpp src/render/GpuSafety.cpp
+    add_executable(kotor_tests tests/test_kotor.cpp src/app/Cinema.cpp src/render/RemasterSettings.cpp src/render/GpuSafety.cpp
         src/render/SpirvCapabilities.cpp src/core/Log.cpp)
     target_link_libraries(kotor_tests PRIVATE kotor_engine_options kotor_data kotor_script)
     add_test(NAME kotor_formats COMMAND kotor_tests)

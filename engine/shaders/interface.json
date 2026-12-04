@@ -326,6 +326,64 @@
   ],
   "push_constant_bytes": 16
  },
+ "dof_prefilter.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "depthTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 32
+ },
+ "dof_gather.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "halfTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 32
+ },
+ "dof_composite.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "blurTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "depthTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 32
+ },
  "rt/scene_rt.frag.rm_traced": {
   "stage": "frag",
   "bindings": [

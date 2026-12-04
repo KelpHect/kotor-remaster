@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -57,8 +58,11 @@ public:
     // Outside a rendering scope. `colour` (colourFormat, COLOR_ATTACHMENT_OPTIMAL on entry and exit, made
     // with SAMPLED and TRANSFER_SRC usage) is changed in place; `depthView` is the depth aspect of the scene depth, readable
     // in `depthLayout` (a read-only depth layout) for the whole call. `slot` is the frame in flight.
+    // `afterAo` (optional) records a pass of its own between AO and bloom, with the colour as on entry (the
+    // capture depth of field, render/VulkanDof.h).
     void record(VkCommandBuffer commandBuffer, std::uint32_t slot, VkImage colour, VkImageView colourView,
-                VkImageView depthView, VkImageLayout depthLayout, const Camera& camera);
+                VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
+                const std::function<void()>& afterAo = {});
 
     // GPU time of the last completed frames (ms, averaged); 0 when unmeasured.
     double aoMilliseconds() const { return timed_ > 0 ? aoTotal_ / timed_ : 0.0; }

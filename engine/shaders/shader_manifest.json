@@ -172,6 +172,33 @@
       "bytes": 3748
     },
     {
+      "module": "dof_prefilter.frag",
+      "source": "dof_prefilter.frag",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kDofPrefilterFragSpv",
+      "sha256": "5c6dbd63a06b882f469eecc47ca170a60ae5e2c475e9236343bff54446a1bfbb",
+      "bytes": 4088
+    },
+    {
+      "module": "dof_gather.frag",
+      "source": "dof_gather.frag",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kDofGatherFragSpv",
+      "sha256": "d4ed6ab3c721ba5452a59f95353f51a52090bceed2c644584213815972cf5ffa",
+      "bytes": 4000
+    },
+    {
+      "module": "dof_composite.frag",
+      "source": "dof_composite.frag",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kDofCompositeFragSpv",
+      "sha256": "3cce7209bdba08387db21f2ba98089796ab7f65be70f5f660f63e6cd92dd2e86",
+      "bytes": 3280
+    },
+    {
       "module": "rt/scene_rt.frag.rm_traced",
       "source": "rt/scene_rt.frag",
       "defines": [
