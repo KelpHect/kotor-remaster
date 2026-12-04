@@ -756,7 +756,9 @@ void VulkanPathTracer::buildTargets(const kotor::Scene& scene)
     targetMax_ = {-1e30f, -1e30f, -1e30f};
     for (std::size_t index = 0; index < targetBatches_.size(); ++index) {
         const TargetBatch& batch = targetBatches_[index];
-        if (batch.firstIndex + batch.indexCount > scene.indices.size()) {
+        // 64-bit sum: a corrupt batch whose 32-bit firstIndex + indexCount wraps must not pass the check
+        // (MSVC /analyze C26451; the reads below would then index past scene.indices).
+        if (std::uint64_t{batch.firstIndex} + batch.indexCount > scene.indices.size()) {
             continue;
         }
         for (std::uint32_t i = 0; i + 2u < batch.indexCount && targets_.size() < kMaxTargets; i += 3u) {

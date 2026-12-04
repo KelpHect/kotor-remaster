@@ -2541,8 +2541,8 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
     const float strength = std::max(settings_.emissiveStrength, 0.0f);
 
     struct Gathered {
-        RtEmissive triangle;
-        kotor::Vec3 centre;
+        RtEmissive triangle{};
+        kotor::Vec3 centre{};
         bool fixture = false; // self-illuminated (may belong to a light)
         float glow = 0.0f;    // the strongest self-illumination channel (diagnostics)
         std::uint32_t owner = UINT32_MAX;
