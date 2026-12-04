@@ -1,0 +1,12 @@
+# LeakSanitizer suppressions for sanitizer test runs (cmake/Strict.cmake). Only leaks in code we do not own:
+# the system graphics/audio stacks loaded by SDL keep process-lifetime allocations.
+leak:libX11
+leak:libxcb
+leak:libdbus
+leak:libpulse
+leak:libasound
+leak:libpipewire
+leak:libGLX
+leak:libEGL
+leak:libvulkan
+leak:libLLVM

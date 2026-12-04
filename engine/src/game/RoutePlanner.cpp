@@ -11,6 +11,7 @@
 //   4. The joined polyline is shortened and its corners are cut (004c13e0, 004bfe20) with the same line test.
 // A placeable keeps a route off it through that line test (00506650 tests the body's width against its non-walk faces
 // at any height), a waypoint edge through it is not used, and the grid planner goes round it.
+#include "core/Env.h"
 #include <cstdio>
 #include <cstdlib>
 #include "game/Pathfinding.h"
@@ -844,10 +845,7 @@ namespace {
 bool stageTraceOn()
 {
     static const bool on = [] {
-        char* value = nullptr;
-        std::size_t size = 0;
-        const bool set = _dupenv_s(&value, &size, "KOTOR_PATHTRACE") == 0 && value != nullptr;
-        std::free(value);
+        const bool set = ke::envValue("KOTOR_PATHTRACE").has_value();
         return set;
     }();
     return on;
@@ -860,7 +858,7 @@ void traceStage(const char* name, const RouteTest& test, const std::vector<Vec3>
     }
     std::fprintf(stdout, "[INFO] PATHSTAGE %s", name);
     for (std::size_t i = 0; i < points.size(); ++i) {
-        std::fprintf(stdout, " (%.3f,%.3f)", points[i].x, points[i].y);
+        std::fprintf(stdout, " (%.3f,%.3f)", static_cast<double>(points[i].x), static_cast<double>(points[i].y));
         if (i > 0) {
             const LineHit hit = test.line(points[i - 1], points[i]);
             if (hit != LineHit::Clear) {
@@ -1048,8 +1046,9 @@ RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid)
                 std::size_t entity = static_cast<std::size_t>(-1);
                 test.objects(a, b, -1.0e6f, 1.0e6f, &entity);
                 std::fprintf(stdout, "[INFO] PATHSTAGE goal (%.3f,%.3f,%.3f) stands=0 hit=%d entity=%d radius=%.3f -> (%.3f,%.3f)\n",
-                             p.x, p.y, p.z, static_cast<int>(test.line(a, b)), static_cast<int>(entity), test.radius,
-                             safe.x, safe.y);
+                             static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z),
+                             static_cast<int>(test.line(a, b)), static_cast<int>(entity), static_cast<double>(test.radius),
+                             static_cast<double>(safe.x), static_cast<double>(safe.y));
                 std::fflush(stdout);
             }
             way.back() = safe;

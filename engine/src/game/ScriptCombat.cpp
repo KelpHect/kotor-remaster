@@ -1370,7 +1370,8 @@ struct CombatOps {
         }
         // retail 004e0ac0: Plot refuses it, Min1HP holds at one hit point.
         const bool plot = isPc(object) ? a.actor(object).combat.plot : found->plot;
-        const bool min1 = isPc(object) ? a.actor(object).combat.min1Hp : found->min1Hp;
+        // found is null only for the PC (checked above), and the PC takes the other arm.
+        const bool min1 = isPc(object) ? a.actor(object).combat.min1Hp : found->min1Hp; // NOLINT(clang-analyzer-core.NullDereference)
         if (plot) {
             return;
         }
@@ -3407,7 +3408,7 @@ int CombatOps::gate()
         const auto bags = [&] {
             std::size_t n = 0;
             for (const kotor::Entity& e : s.scene_.entities) {
-                n += e.kind == kotor::EntityKind::Placeable && e.tag == "BodyBag" ? 1 : 0;
+                n += e.kind == kotor::EntityKind::Placeable && e.tag == "BodyBag" ? 1u : 0u;
             }
             return n;
         };
@@ -3476,7 +3477,7 @@ int CombatOps::gate()
             s.addCreatureGold(spider, 25); // 004edd60: gold alone makes a bag (00588690 g_i_credits001).
             std::size_t bagsBefore = 0;
             for (const kotor::Entity& other : s.scene_.entities) {
-                bagsBefore += other.kind == kotor::EntityKind::Placeable && other.tag == "BodyBag" ? 1 : 0;
+                bagsBefore += other.kind == kotor::EntityKind::Placeable && other.tag == "BodyBag" ? 1u : 0u;
             }
             killCreature(a, spider, 0);
             const std::size_t index = a.entityFor(spider);
@@ -3761,6 +3762,10 @@ int CombatOps::gate()
                   "ability_effect_caps_004f3fe0");
             api().actor(hostile).effects.clear();
             holdTemp(hostile, 1, {kDamageUniversal, 300, 30});
+            // Three calls in sequence, each spending the pool: the same expression gives 0, 10, 20.
+#if defined(_MSC_VER)
+#pragma warning(suppress : 6288)
+#endif
             check(resistedDamage(hostile, 20, 8) == 0 && resistedDamage(hostile, 20, 8) == 10
                       && resistedDamage(hostile, 20, 8) == 20,
                   "damage_resistance_limit_pool");
@@ -4118,10 +4123,10 @@ int CombatOps::gate()
 
     // ---- item properties: the effects worn items make, damage types, Massive Criticals ------------------
     {
-        const auto specsOf = [&](const char* resref, bool player) {
+        const auto specsOf = [&](const char* itemResref, bool player) {
             std::vector<Rules::ItemEffectSpec> out;
             std::int32_t feat = -1;
-            if (const kotor::ItemTemplate* templ = s.rules_.itemTemplate(resref); templ != nullptr) {
+            if (const kotor::ItemTemplate* templ = s.rules_.itemTemplate(itemResref); templ != nullptr) {
                 for (const kotor::ItemTemplate::Property& property : templ->properties) {
                     s.rules_.itemPropertyEffects(property, player, out, feat);
                 }

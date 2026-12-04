@@ -22,7 +22,7 @@ double pointsExact(float cr, const std::array<float, 4>& fractionalMin)
 {
     if (cr <= 0.0f || cr >= 1.0f) {
         if (cr >= 0.0f && cr <= 50.0f) {
-            return tablePoints(static_cast<int>(cr));
+            return static_cast<double>(tablePoints(static_cast<int>(cr)));
         }
         return std::pow(1.5, static_cast<double>(cr));
     }
@@ -101,7 +101,7 @@ void EncounterPlanner::initial(std::vector<EncounterPick>& picks, int cap)
         int next = i;
         if (entry.singleSpawn && !spawnedLocal) {
             add(picks, entry); // a single-spawn creature comes in first, whatever the budget
-            spawnedLocal = true;
+            spawnedLocal = true; // NOLINT(clang-analyzer-deadcode.DeadStores): mirrors the retail local
         } else if (cr != 0.0f && points <= budget + tolerance) {
             if (i + 1 < count && list[static_cast<std::size_t>(i + 1)].cr == cr) {
                 int groupSize = 1;

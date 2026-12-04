@@ -632,7 +632,7 @@ void StateTrace::writeSound(const std::vector<std::string>& fields)
 {
     // The 1000 ms rule runs on simulated game time, so a fixed-step or loaded run writes the same records as a real-time one.
     const std::uint64_t now = game_ != nullptr ? static_cast<std::uint64_t>(static_cast<double>(game_->elapsed_) * 1000.0)
-                                               : static_cast<std::uint64_t>(SDL_GetTicks());
+                                               : SDL_GetTicks();
     std::string key;
     for (std::size_t i = 0; i < 6 && i < fields.size(); ++i) {
         key += fields[i];

@@ -814,7 +814,7 @@ void MiniGameWorld::startEngineSound(ScriptApi api, MgFollower& target)
         target.engineVoice = audio->playGroupSound(target.engineSound, request);
         if (SDL_getenv("KOTOR_DEBUG_MG_SOUND") != nullptr) {
             std::fprintf(stderr, "[mg-sound] engine %s %s voice %d at %.1f %.1f %.1f\n", target.name.c_str(),
-                         target.engineSound.c_str(), target.engineVoice, at.x, at.y, at.z);
+                         target.engineSound.c_str(), target.engineVoice, static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z));
         }
     }
 }
@@ -849,7 +849,7 @@ void MiniGameWorld::playSound(ScriptApi api, const std::string& resref, const ko
         }
         if (SDL_getenv("KOTOR_DEBUG_MG_SOUND") != nullptr) {
             std::fprintf(stderr, "[mg-sound] effect %s played %d at %.1f %.1f %.1f\n", resref.c_str(), played ? 1 : 0,
-                         where ? where->x : 0.0f, where ? where->y : 0.0f, where ? where->z : 0.0f);
+                         static_cast<double>(where ? where->x : 0.0f), static_cast<double>(where ? where->y : 0.0f), static_cast<double>(where ? where->z : 0.0f));
         }
     }
 }
@@ -1469,12 +1469,13 @@ void MiniGameWorld::updateFollower(ScriptApi api, MgFollower& target, float dt)
         const MgInstance& shown = *target.models.front();
         std::fprintf(stderr,
                      "[mg-enemy] %s pos %.2f %.2f %.2f fwd %.3f %.3f %.3f track %s %.3f/%.3f rate %.3f model %s %.3f\n",
-                     target.name.c_str(), shown.position.x, shown.position.y, shown.position.z,
-                     shown.rotation.m[0][1], shown.rotation.m[1][1], shown.rotation.m[2][1],
+                     target.name.c_str(), static_cast<double>(shown.position.x), static_cast<double>(shown.position.y), static_cast<double>(shown.position.z),
+                     static_cast<double>(shown.rotation.m[0][1]), static_cast<double>(shown.rotation.m[1][1]), static_cast<double>(shown.rotation.m[2][1]),
                      target.track ? target.track->base.name.c_str() : "-",
-                     target.track ? target.track->base.time : 0.0f,
-                     target.track ? target.track->base.duration : 0.0f,
-                     target.track ? target.track->base.rate : 0.0f, shown.base.name.c_str(), shown.base.time);
+                     static_cast<double>(target.track ? target.track->base.time : 0.0f),
+                     static_cast<double>(target.track ? target.track->base.duration : 0.0f),
+                     static_cast<double>(target.track ? target.track->base.rate : 0.0f), shown.base.name.c_str(),
+                     static_cast<double>(shown.base.time));
     }
     for (const std::unique_ptr<MgGun>& gun : target.guns) {
         advance(*gun->instance, dt);
@@ -1559,7 +1560,7 @@ void MiniGameWorld::tick(ScriptApi api, float dt)
     }
     mix(offset);
     mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(player_->hitPoints)));
-    mix(static_cast<std::uint64_t>(enemies_.size()));
+    mix(enemies_.size());
 }
 
 // ---- output -------------------------------------------------------------------
@@ -1572,22 +1573,22 @@ std::size_t MiniGameWorld::bake(kotor::Scene& scene)
     if (debugLights && !lightsLogged_) {
         lightsLogged_ = true;
         std::fprintf(stderr, "[mg-light] scene lights %zu ambient %.3f %.3f %.3f dyn %.3f %.3f %.3f\n",
-                     scene.lights.size(), scene.ambient.x, scene.ambient.y, scene.ambient.z,
-                     scene.dynamicAmbient.x, scene.dynamicAmbient.y, scene.dynamicAmbient.z);
+                     scene.lights.size(), static_cast<double>(scene.ambient.x), static_cast<double>(scene.ambient.y), static_cast<double>(scene.ambient.z),
+                     static_cast<double>(scene.dynamicAmbient.x), static_cast<double>(scene.dynamicAmbient.y), static_cast<double>(scene.dynamicAmbient.z));
         for (const kotor::Scene::WorldLight& light : scene.lights) {
             std::fprintf(stderr, "[mg-light]  at %.2f %.2f %.2f colour %.3f %.3f %.3f r %.1f prio %d type %d amb %d\n",
-                         light.position.x, light.position.y, light.position.z, light.colour.x, light.colour.y,
-                         light.colour.z, light.radius, light.priority, light.dynamicType, light.ambientOnly ? 1 : 0);
+                         static_cast<double>(light.position.x), static_cast<double>(light.position.y), static_cast<double>(light.position.z), static_cast<double>(light.colour.x), static_cast<double>(light.colour.y),
+                         static_cast<double>(light.colour.z), static_cast<double>(light.radius), light.priority, light.dynamicType, light.ambientOnly ? 1 : 0);
         }
         if (player_ && !player_->models.empty()) {
             const kotor::Vec3 at = player_->models.front()->position;
             const kotor::SampledLight lit = kotor::sampleSceneLight(scene, at);
-            std::fprintf(stderr, "[mg-light] at player %.2f %.2f %.2f ambient %.3f %.3f %.3f\n", at.x, at.y, at.z,
-                         lit.ambient.x, lit.ambient.y, lit.ambient.z);
+            std::fprintf(stderr, "[mg-light] at player %.2f %.2f %.2f ambient %.3f %.3f %.3f\n", static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z),
+                         static_cast<double>(lit.ambient.x), static_cast<double>(lit.ambient.y), static_cast<double>(lit.ambient.z));
             for (const auto& bound : lit.lights) {
-                std::fprintf(stderr, "[mg-light]  bound %.2f %.2f %.2f colour %.3f %.3f %.3f q %g\n", bound.position.x,
-                             bound.position.y, bound.position.z, bound.colour.x, bound.colour.y, bound.colour.z,
-                             bound.quadratic);
+                std::fprintf(stderr, "[mg-light]  bound %.2f %.2f %.2f colour %.3f %.3f %.3f q %g\n", static_cast<double>(bound.position.x),
+                             static_cast<double>(bound.position.y), static_cast<double>(bound.position.z), static_cast<double>(bound.colour.x), static_cast<double>(bound.colour.y), static_cast<double>(bound.colour.z),
+                             static_cast<double>(bound.quadratic));
             }
         }
         std::fprintf(stderr, "[mg-light] flares %zu\n", scene.flareLights.size());

@@ -57,7 +57,8 @@ std::string lowerOfText(std::string text)
 std::string alnumLower(const std::string& text)
 {
     std::string out;
-    for (const unsigned char c : text) {
+    for (const char raw : text) {
+        const unsigned char c = static_cast<unsigned char>(raw);
         if (std::isalnum(c) != 0) {
             out += static_cast<char>(std::tolower(c));
         }
@@ -83,11 +84,6 @@ constexpr EquipSlot kEquipSlots[] = {
 };
 
 constexpr std::size_t kMaxLogLines = 200;
-
-std::string signedNumber(int value)
-{
-    return (value >= 0 ? "+" : "") + std::to_string(value);
-}
 
 } // namespace
 
@@ -243,7 +239,7 @@ void GameScreens::refreshEquipment()
         const InventoryItem* item = itemByObject(game_.wornItemObject(pc, slot.index));
         const std::string label = std::string("LBL_INV_") + slot.suffix;
         const bool ghost = slot.index == 5 && item == nullptr && doubleRight;
-        if (const kotor::GuiControl* control = gui_.control(label)) {
+        if (gui_.control(label) != nullptr) {
             const InventoryItem* shown = ghost ? rightHand : item;
             const std::string icon = shown != nullptr ? itemInfo(*shown).icon : std::string{};
             gui_.setFill(label, icon.empty() ? std::string(slot.empty) : icon);
@@ -873,7 +869,8 @@ constexpr const char* kSkillBase[8] = {"COMPUTER_USE", "DEMOLITIONS", "STEALTH",
 constexpr const char* kSkillShort[8] = {"COM", "DEM", "STE", "AWA", "PER", "REP", "SEC", "TRE"};
 // The help of each ability row, by sheet order: retail 006f7600 sets control+0x58 to 0xde..0xe3 down its
 // slots, which run STR DEX CON WIS INT CHA, and 006f70e0 shows the focused slot's text in LB_DESC.
-constexpr std::uint32_t kAbilityHelp[6] = {222, 223, 224, 226, 225, 227};
+[[maybe_unused]] constexpr std::uint32_t kAbilityHelp[6] = // retail data, not wired yet
+    {222, 223, 224, 226, 225, 227};
 } // namespace
 
 bool GameScreens::levelStepAvailable(int step) const

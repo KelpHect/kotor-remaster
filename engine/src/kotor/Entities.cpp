@@ -432,7 +432,7 @@ void applyBodyTexture(Install& install, const Entity& entity, std::string& textu
         }
         return;
     }
-    char suffix[8];
+    char suffix[12]; // "%02d" of any int fits
     std::snprintf(suffix, sizeof(suffix), "%02d", std::max(1, static_cast<int>(entity.bodyVariant.texture)));
     std::string wanted = entity.texture + suffix;
     if (!shipped(wanted)) {
@@ -775,7 +775,7 @@ void readCreatureItems(Entity& entity, const Gff& utc, std::uint32_t root)
                 resref = lower(textField(utc, item, "Tag"));
             }
             if (!resref.empty()) {
-                entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, -1});
+                entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, -1, false, 0u, {}});
             }
         }
     }
@@ -796,7 +796,7 @@ void readCreatureItems(Entity& entity, const Gff& utc, std::uint32_t root)
                     break;
                 }
             }
-            entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, slot});
+            entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, slot, false, 0u, {}});
         }
     }
 }

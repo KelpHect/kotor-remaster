@@ -715,8 +715,9 @@ void initLightning(EmitterInstance& emitter, const BoltParams& bp, const BoltAxe
         const float t = std::min(static_cast<float>(i) / static_cast<float>(n + 1), 1.0f);
         const Vec3 p1 = from + axes.local * len;
         const Vec3 p2 = to + axes.target * len;
-        b.base[i] = b.newPoints[i] = bezier(from, p1, p2, to, t);
-        b.baseTangents[i] = b.newTangents[i] = unitOr(bezierSlope(from, p1, p2, to, t)) * len;
+        const std::size_t slot = static_cast<std::size_t>(i);
+        b.base[slot] = b.newPoints[slot] = bezier(from, p1, p2, to, t);
+        b.baseTangents[slot] = b.newTangents[slot] = unitOr(bezierSlope(from, p1, p2, to, t)) * len;
     }
     const Vec3 u = unitOr(to - from);
     b.axis = {-u.y, u.z, -u.x};
@@ -1898,8 +1899,8 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 const Vec3 from = worldPlacement(scene, emitter).position;
                 const Vec3 axis = column(worldPlacement(scene, emitter).rotation, 2);
                 std::fprintf(stderr, "emitter trace %s: particles %zu first %.3f,%.3f,%.3f emitter %.3f,%.3f,%.3f z %.4f,%.4f,%.4f\n",
-                             emitter.node.c_str(), emitter.particles.size(), at.x, at.y, at.z, from.x, from.y, from.z,
-                             axis.x, axis.y, axis.z);
+                             emitter.node.c_str(), emitter.particles.size(), static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z), static_cast<double>(from.x), static_cast<double>(from.y), static_cast<double>(from.z),
+                             static_cast<double>(axis.x), static_cast<double>(axis.y), static_cast<double>(axis.z));
                 // Every live particle, in the fields RETAIL row 35 logs (age +0x70, place, velocity).
                 std::vector<const Particle*> oldest;
                 for (const Particle& particle : emitter.particles) {
@@ -1909,8 +1910,8 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 for (std::size_t i = 0; i < oldest.size(); ++i) {
                     const Particle& o = *oldest[i];
                     std::fprintf(stderr, "emitter trace %s: age %.3f life %.3f at %.3f,%.3f,%.3f v %.3f,%.3f,%.3f landed %d\n",
-                                 emitter.node.c_str(), o.age, o.life, o.position.x, o.position.y, o.position.z,
-                                 o.velocity.x, o.velocity.y, o.velocity.z, o.landed ? 1 : 0);
+                                 emitter.node.c_str(), static_cast<double>(o.age), static_cast<double>(o.life), static_cast<double>(o.position.x), static_cast<double>(o.position.y), static_cast<double>(o.position.z),
+                                 static_cast<double>(o.velocity.x), static_cast<double>(o.velocity.y), static_cast<double>(o.velocity.z), o.landed ? 1 : 0);
                 }
             }
         }

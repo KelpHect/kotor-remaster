@@ -38,6 +38,12 @@ include(cmake/Dependencies.cmake)
 # ---------------------------------------------------------------------------
 add_library(kotor_engine_options INTERFACE)
 target_compile_features(kotor_engine_options INTERFACE cxx_std_23)
+if(UNIX AND NOT APPLE)
+    # Float libm matched to the Windows results (see src/core/LinuxMath.cpp).
+    add_library(kotor_linux_math STATIC src/core/LinuxMath.cpp)
+    target_compile_options(kotor_linux_math PRIVATE -fno-builtin)
+    target_link_libraries(kotor_engine_options INTERFACE kotor_linux_math)
+endif()
 if(MSVC)
     target_compile_options(kotor_engine_options INTERFACE /W4 /EHsc)
     if(KOTOR_ENGINE_WARNINGS_AS_ERRORS)
@@ -50,6 +56,7 @@ else()
         target_compile_options(kotor_engine_options INTERFACE -Werror)
     endif()
 endif()
+include(cmake/Strict.cmake)
 
 # ---------------------------------------------------------------------------
 # ImGui 1.93.0 (no upstream CMakeLists; compile the core and pinned backends)
@@ -64,7 +71,7 @@ add_library(kotor_imgui STATIC
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
 target_compile_features(kotor_imgui PUBLIC cxx_std_17)
-target_include_directories(kotor_imgui
+target_include_directories(kotor_imgui SYSTEM
     PUBLIC
         ${imgui_SOURCE_DIR}
         ${imgui_SOURCE_DIR}/backends
@@ -94,6 +101,7 @@ endif()
 add_library(kotor_data STATIC
     src/kotor/MiniGameData.cpp
     src/kotor/Archive.cpp
+    src/kotor/CaseFs.cpp
     src/kotor/BinkDecoder.cpp
     src/kotor/Entities.cpp
     src/kotor/Gff.cpp
@@ -265,7 +273,7 @@ if(WIN32)
     set_target_properties(kotor_engine PROPERTIES WIN32_EXECUTABLE OFF)
 endif()
 
-if(TARGET kotor_ffmpeg)
+if(WIN32 AND TARGET kotor_ffmpeg)
     file(GLOB KOTOR_FFMPEG_DLLS
         "${KOTOR_FFMPEG_ROOT}/bin/avcodec-*.dll"
         "${KOTOR_FFMPEG_ROOT}/bin/avformat-*.dll"
@@ -1022,3 +1030,13 @@ endif()
 # The shader toolchain gate (glslc -Werror, spirv-val, spirv-opt, reflection, lint, clang-format, RGA):
 # cmake/Shaders.cmake; `ctest -L shaders`.
 include(cmake/Shaders.cmake)
+
+# Strict-build hooks (cmake/Strict.cmake): clang-tidy on the first-party targets, sanitizer options on the tests.
+set(KOTOR_FIRST_PARTY_TARGETS kotor_data kotor_audio kotor_script kotor_engine)
+foreach(target kotor_linux_math kotor_tests kotor_vm_conformance)
+    if(TARGET ${target})
+        list(APPEND KOTOR_FIRST_PARTY_TARGETS ${target})
+    endif()
+endforeach()
+kotor_first_party_checks(${KOTOR_FIRST_PARTY_TARGETS})
+kotor_sanitize_tests()

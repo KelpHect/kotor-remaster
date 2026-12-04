@@ -3,6 +3,7 @@
 // batch comes from makeMaterialBatch or from loadModule, an emitter's from makeEmitterBatch.
 //
 // KE_TEX_AUDIT_DIR names the output folder; each row is engine data for an offline comparison.
+#include "kotor/CaseFs.h"
 #include "game/TextureAudit.h"
 
 #include "core/Log.h"
@@ -72,7 +73,7 @@ public:
         uses_ << "kind\towner\ttexture\tlightmap\tblend\tdepth_write\talpha_ref\ttwo_sided\tenv_mask\tenv\tcycle_x"
                  "\tcycle_y\tcycle_fps\tscroll_u\tscroll_v\thint\tfades\tbeaming\tshadow\tunlit\tno_fog\tself_r"
                  "\tself_g\tself_b\tnode_alpha\temit_update\temit_render\temit_blend\tcount\n";
-        scene_.textures.push_back({"__default", {}});
+        scene_.textures.push_back({"__default", {}, {}});
         scene_.textureIndex["__default"] = 0;
     }
 
@@ -356,7 +357,7 @@ int runMaterialFamilyTest(GameSession& game)
         ok = ok && condition;
     };
     kotor::Scene scene;
-    scene.textures.push_back({"__default", {}});
+    scene.textures.push_back({"__default", {}, {}});
     scene.textureIndex["__default"] = 0;
     scene.alphaTest = 0.2f;
     {
@@ -801,7 +802,7 @@ int runMaterialFamilyTest(GameSession& game)
     // top drifts back over the foot and the top edge takes the foot's width.
     {
         kotor::Scene grassScene;
-        grassScene.textures.push_back({"__default", {}});
+        grassScene.textures.push_back({"__default", {}, {}});
         grassScene.textureIndex["__default"] = 0;
         // Retail grows grass on the room's AABB faces (00456f30 bins the part answering vtable +0x48,
         // PartAABB) with that node's surfaces, lightmap and lightmap uvs. A face whose surface row
@@ -1038,7 +1039,7 @@ int runMaterialFamilyTest(GameSession& game)
     // Lens flares, 00457ec0: a sprite with position 1 sits on the line to the light, size and colour
     // fall with distance, nothing draws behind the camera or beyond the flare radius.
     kotor::Scene flares;
-    flares.textures.push_back({"t", {}});
+    flares.textures.push_back({"t", {}, {}});
     kotor::FlareLight light;
     light.local = {10.0f, 0.0f, 0.0f};
     light.radius = 20.0f;
@@ -1237,7 +1238,7 @@ int runTextureAudit(GameSession& game)
     const std::filesystem::path dir(folder);
     std::filesystem::create_directories(dir);
     std::set<std::string> stems;
-    for (const auto& entry : std::filesystem::directory_iterator(install.root() / "modules")) {
+    for (const auto& entry : std::filesystem::directory_iterator(ke::kotor::caseResolve(install.root() / "modules"))) {
         const std::string low = lower(entry.path().filename().string());
         if (low.ends_with(".rim") && !low.ends_with("_s.rim")) {
             stems.insert(entry.path().stem().string());

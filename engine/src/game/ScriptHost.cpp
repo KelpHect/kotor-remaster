@@ -223,7 +223,7 @@ void ScriptApi::setPosition(std::uint32_t object, kotor::Vec3 position) const
         return;
     }
     if (script::GameObject* found = session.scriptWorld_.get(object); found != nullptr) {
-        found->position = {position.x, position.y, position.z};
+        found->position = {static_cast<double>(position.x), static_cast<double>(position.y), static_cast<double>(position.z)};
     }
 }
 

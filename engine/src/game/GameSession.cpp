@@ -1,3 +1,4 @@
+#include "kotor/CaseFs.h"
 #include "game/GameSession.h"
 #include "game/Ambience.h"
 #include "game/Pathfinding.h"
@@ -169,18 +170,6 @@ void tickEffects(std::vector<kotor::ActiveEffect>& effects, float dt)
     });
 }
 
-void addOrRefreshEffect(std::vector<kotor::ActiveEffect>& effects,
-                        kotor::ActiveEffect effect)
-{
-    for (kotor::ActiveEffect& existing : effects) {
-        if (existing.label == effect.label && existing.spellId == effect.spellId) {
-            existing = std::move(effect);
-            return;
-        }
-    }
-    effects.push_back(std::move(effect));
-}
-
 kotor::Vec3 rotateQuaternion(float w, float x, float y, float z, kotor::Vec3 value)
 {
     const float n = w * w + x * x + y * y + z * z;
@@ -241,36 +230,6 @@ bool floorHeight(const kotor::Scene& scene, float x, float y, float maxZ, float&
         out = best;
     }
     return found;
-}
-
-int floorSurface(const kotor::Scene& scene, float x, float y, float maxZ)
-{
-    int bestSurface = -1;
-    float best = -1.0e30f;
-    for (const kotor::CollisionFacet& facet : scene.collision) {
-        if (!facet.floor) {
-            continue;
-        }
-        const kotor::Vec3& a = scene.collisionVertices[facet.a];
-        const kotor::Vec3& b = scene.collisionVertices[facet.b];
-        const kotor::Vec3& c = scene.collisionVertices[facet.c];
-        const float den = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
-        if (std::fabs(den) < 1.0e-8f) {
-            continue;
-        }
-        const float u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / den;
-        const float v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / den;
-        const float w = 1.0f - u - v;
-        if (u < -0.001f || v < -0.001f || w < -0.001f) {
-            continue;
-        }
-        const float z = u * a.z + v * b.z + w * c.z;
-        if (z <= maxZ + kStepHeight && z > best) {
-            best = z;
-            bestSurface = static_cast<int>(facet.surface);
-        }
-    }
-    return bestSurface;
 }
 
 bool segmentIntersects(const kotor::Vec3& a, const kotor::Vec3& b,
@@ -362,11 +321,6 @@ std::vector<script::Value> intCells(std::int64_t value)
 std::vector<script::Value> objectCells(std::uint32_t value)
 {
     return {script::Value::makeObject(value)};
-}
-
-std::vector<script::Value> floatCells(double value)
-{
-    return {script::Value::makeFloat(value)};
 }
 
 } // namespace
@@ -691,7 +645,7 @@ void GameSession::initAnimations()
 GameSession::GameSession(std::string installPath, std::string module, int language,
                         bool traceActions)
     : installPath_(std::move(installPath))
-    , rsvRoot_(std::filesystem::path(installPath_) / "modules")
+    , rsvRoot_(ke::kotor::caseResolve(std::filesystem::path(installPath_) / "modules"))
     , install_(installPath_)
     , rules_(install_)
 {
@@ -1230,7 +1184,7 @@ void GameSession::updateTimers(float dt)
     // Retail UpdateState 004b0b70 runs due events in time order until the head is later than
     // the time it read, so a command posted with no delay by one of them runs in this pass.
     // The cap only stops a script that keeps posting itself from hanging the frame.
-    scriptWorld_.advanceClock(dt);
+    scriptWorld_.advanceClock(static_cast<double>(dt));
     int ranThisPass = 0;
     while (ranThisPass++ < 4096) {
         const std::optional<script::Timer> next = scriptWorld_.popDue();
@@ -1395,7 +1349,7 @@ void GameSession::syncPlayerToScriptWorld()
     if (pc == nullptr) {
         return;
     }
-    pc->position = {position_.x, position_.y, position_.z};
+    pc->position = {static_cast<double>(position_.x), static_cast<double>(position_.y), static_cast<double>(position_.z)};
     pc->hp = playerHp_;
     pc->attrs["level"] = static_cast<std::int64_t>(character_.level);
     pc->attrs["xp"] = static_cast<std::int64_t>(character_.xp);
@@ -1805,7 +1759,7 @@ HeadQuat headSlerp(HeadQuat a, HeadQuat b, float t)
     }
     HeadQuat out{};
     if (dot > 0.9995f) {
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             out[i] = a[i] + (b[i] - a[i]) * t;
         }
     } else {
@@ -1813,7 +1767,7 @@ HeadQuat headSlerp(HeadQuat a, HeadQuat b, float t)
         const float sinTheta = std::sin(theta);
         const float s0 = std::sin((1.0f - t) * theta) / sinTheta;
         const float s1 = std::sin(t * theta) / sinTheta;
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             out[i] = a[i] * s0 + b[i] * s1;
         }
     }
@@ -1909,7 +1863,8 @@ void GameSession::syncEntityToScriptWorld(std::size_t index)
         return;
     }
     const kotor::Entity& entity = scene_.entities[index];
-    object->position = {entity.position.x, entity.position.y, entity.position.z};
+    object->position = {static_cast<double>(entity.position.x), static_cast<double>(entity.position.y),
+                        static_cast<double>(entity.position.z)};
     object->hp = entity.hitPoints;
     object->valid = !entity.dead;
     object->tag = entity.tag.empty() ? object->tag : entity.tag;
@@ -2265,7 +2220,8 @@ void GameSession::initScriptWorld()
                 tag = "entity_" + std::to_string(i);
             }
             script::GameObject& object = scriptWorld_.addObject(tag, 100, 0, !entity.dead);
-            object.position = {entity.position.x, entity.position.y, entity.position.z};
+            object.position = {static_cast<double>(entity.position.x), static_cast<double>(entity.position.y),
+                               static_cast<double>(entity.position.z)};
             object.hp = entity.hitPoints;
             object.attrs["ac"] = static_cast<std::int64_t>(
                 entity.defense > 0 ? entity.defense : 10);
@@ -2436,7 +2392,7 @@ void GameSession::flushScriptEvents()
 
 void GameSession::updateScripts(float dt)
 {
-    heartbeatTimer_ += dt;
+    heartbeatTimer_ += static_cast<double>(dt);
     if (heartbeatTimer_ >= 6.0) {
         heartbeatTimer_ = 0.0;
         runSceneHook("Mod_OnHeartbeat", scriptWorld_.pc);
@@ -2533,7 +2489,7 @@ bool GameSession::seekMovie(float seconds)
     }
     movieFrameIndex_ = index;
     if (audio_ && movieAudioVoice_ != 0) {
-        audio_->mixer().setVoiceCursor(movieAudioVoice_, movieTime_);
+        audio_->mixer().setVoiceCursor(movieAudioVoice_, static_cast<double>(movieTime_));
     }
     return true;
 }
@@ -2648,7 +2604,7 @@ void GameSession::advanceMovie(float dt)
         }
     }
     if (audio_ && movieAudioVoice_ != 0) {
-        audio_->mixer().setVoiceCursor(movieAudioVoice_, movieTime_);
+        audio_->mixer().setVoiceCursor(movieAudioVoice_, static_cast<double>(movieTime_));
     }
     if (movieTime_ >= movieDuration_) {
         movieTime_ = movieDuration_;
@@ -2711,7 +2667,7 @@ bool GameSession::startPazaak(std::int32_t opponentDeck, std::string endScript,
             const kotor::TwoDa decks = kotor::TwoDa::parse(std::move(*data), "pazaakdecks");
             std::size_t row = static_cast<std::size_t>(std::max(0, opponentDeck));
             if (opponentDeck < 0 && decks.rowCount() > 0) {
-                row = static_cast<std::size_t>((seed >> 3) % decks.rowCount());
+                row = (seed >> 3) % decks.rowCount();
             }
             for (std::size_t column = 0; column < 10 && column < decks.columnCount() && row < decks.rowCount(); ++column) {
                 const std::string cell = decks.cell(row, column);
@@ -3350,7 +3306,8 @@ float GameSession::soundObstruction(kotor::Vec3 from, kotor::Vec3 to)
         }
         if (objectNearest < nearest) {
             // GetObstructionFactor 0050ccf0: a placeable adds 0.4 (_DAT_0073e320), a door 0.55 (_DAT_00747b84).
-            total += objectHit->door ? 0.55f : 0.4f;
+            // objectNearest < nearest <= 2 means a facet set it, so objectHit is not null.
+            total += objectHit->door ? 0.55f : 0.4f; // NOLINT(clang-analyzer-core.NullDereference)
             hitObjects.push_back(objectHit->entity);
             nearest = objectNearest;
         } else {
@@ -6571,7 +6528,7 @@ bool GameSession::addJournalQuest(const std::string& plotId, std::int32_t state,
     if (const JournalCategory* category = journalCategory(plotId); category != nullptr) {
         const auto entry = category->entries.find(state);
         if (entry != category->entries.end()) {
-            const std::int32_t plot = plotXp(category->plotIndex, entry->second.xpPercentage);
+            const std::int32_t plot = plotXp(category->plotIndex, static_cast<double>(entry->second.xpPercentage));
             giveXp(plot);
             statusFeedback(2, plot);
         }
@@ -7102,7 +7059,7 @@ std::optional<std::vector<script::Value>> GameSession::action(
     case 342: // GetLevelByPosition
         return intCells(character_.level);
     case 343: // GetLevelByClass
-        return intCells(static_cast<std::int64_t>(intArg(0)) == character_.classId
+        return intCells(intArg(0) == character_.classId
                             ? character_.level
                             : 0);
     case 701: // GetIsConversationActive
@@ -7656,9 +7613,8 @@ bool GameSession::load(const std::filesystem::path& path)
                                                               : first + 1);
                 if (first != std::string::npos && second != std::string::npos) {
                     merchantDeltas.push_back({value.substr(0, first),
-                                              static_cast<std::size_t>(
-                                                  std::stoul(value.substr(first + 1,
-                                                                          second - first - 1))),
+                                              std::stoul(value.substr(first + 1,
+                                                                      second - first - 1)),
                                               std::stoi(value.substr(second + 1))});
                 }
             } else if (key == "merchant_gold") {
@@ -7771,7 +7727,8 @@ bool GameSession::load(const std::filesystem::path& path)
         gold_ = gold;
         journal_ = std::move(journal);
         selectedCompanion_ = -1;
-        if (partyLoad.present) {
+        const bool partyTableSaved = partyLoad.present; // read before partyLoad is moved from
+        if (partyTableSaved) {
             restorePartyTable(std::move(partyLoad));
             party.clear();
             companionSaves.clear();
@@ -7792,7 +7749,7 @@ bool GameSession::load(const std::filesystem::path& path)
                 companion.sheet.maxHp = saved.maxHp;
             }
         }
-        if (!partyLoad.present && leaderTag != "PC") {
+        if (!partyTableSaved && leaderTag != "PC") {
             setPartyLeader(leaderTag);
         }
         syncPartyViews();
@@ -8119,7 +8076,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
             if (local.type == 1) {
                 scriptWorld_.setLocal(object, local.name, script::Value::makeInt(local.integer));
             } else if (local.type == 2) {
-                scriptWorld_.setLocal(object, local.name, script::Value::makeFloat(local.number));
+                scriptWorld_.setLocal(object, local.name, script::Value::makeFloat(static_cast<double>(local.number)));
             } else if (local.type == 3) {
                 scriptWorld_.setLocal(object, local.name, script::Value::makeString(local.text));
             }
@@ -8157,7 +8114,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
                     data.args.push_back(script::Value::makeInt(value));
                 }
                 for (const float value : held.floats) {
-                    data.args.push_back(script::Value::makeFloat(value));
+                    data.args.push_back(script::Value::makeFloat(static_cast<double>(value)));
                 }
                 const std::int64_t id = api.sim().engine.add(std::move(data));
                 applyEffectRecord(api, durationType, id, entityObjects_[index], held.duration, script::kObjectInvalid,

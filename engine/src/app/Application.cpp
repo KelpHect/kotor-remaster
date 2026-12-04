@@ -1,3 +1,4 @@
+#include "kotor/CaseFs.h"
 #include "app/Application.h"
 #include "app/FramePacer.h"
 #include "app/InputScript.h"
@@ -82,7 +83,8 @@ std::string jsonEscape(const std::string& value)
 {
     std::string out;
     out.reserve(value.size());
-    for (const unsigned char ch : value) {
+    for (const char raw : value) {
+        const unsigned char ch = static_cast<unsigned char>(raw);
         switch (ch) {
         case '"': out += "\\\""; break;
         case '\\': out += "\\\\"; break;
@@ -368,42 +370,6 @@ void paintBark(GuiSystem* barkGui, const std::string& text, ImDrawList* draw, fl
 
 LoadScreenProbe* gLoadProbe = nullptr; // the front-end gate's view of the loading screen
 
-// Fills [low, high] with `color` except the rectangles in `holes` (where a 3D model
-// control draws underneath the UI). Horizontal bands keep it to a few quads.
-void fillExcluding(ImDrawList* draw, ImVec2 low, ImVec2 high, ImU32 color,
-                   const std::vector<std::pair<ImVec2, ImVec2>>& holes)
-{
-    std::vector<float> ys = {low.y, high.y};
-    for (const auto& hole : holes) {
-        ys.push_back(std::clamp(hole.first.y, low.y, high.y));
-        ys.push_back(std::clamp(hole.second.y, low.y, high.y));
-    }
-    std::sort(ys.begin(), ys.end());
-    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
-    for (std::size_t band = 0; band + 1 < ys.size(); ++band) {
-        const float y0 = ys[band];
-        const float y1 = ys[band + 1];
-        std::vector<std::pair<float, float>> cuts;
-        for (const auto& hole : holes) {
-            if (hole.first.y < y1 && hole.second.y > y0) {
-                cuts.emplace_back(std::clamp(hole.first.x, low.x, high.x),
-                                  std::clamp(hole.second.x, low.x, high.x));
-            }
-        }
-        std::sort(cuts.begin(), cuts.end());
-        float x = low.x;
-        for (const auto& cut : cuts) {
-            if (cut.first > x) {
-                draw->AddRectFilled(ImVec2(x, y0), ImVec2(cut.first, y1), color);
-            }
-            x = std::max(x, cut.second);
-        }
-        if (x < high.x) {
-            draw->AddRectFilled(ImVec2(x, y0), ImVec2(high.x, y1), color);
-        }
-    }
-}
-
 // --texture-wrap-check: renders one shipped room triangle whose UVs run far past 1 with a
 // probe texture (R = U texel, G = V texel, B constant) under each wrap setting and measures
 // the presented frame. Where a coordinate leaves [0,1] a clamped axis pins its channel to the
@@ -643,7 +609,8 @@ private:
             for (int dx = -4; dx <= 4; ++dx) {
                 const int x = std::clamp(frame.width / 2 + dx, 0, frame.width - 1);
                 const int y = std::clamp(frame.height / 2 + dy, 0, frame.height - 1);
-                ++blues[frame.rgba[(static_cast<std::size_t>(y) * frame.width + x) * 4u + 2u]];
+                ++blues[frame.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(frame.width)
+                                   + static_cast<std::size_t>(x)) * 4u + 2u]];
             }
         }
         std::size_t modeBlue = 0;
@@ -753,7 +720,8 @@ private:
 
     void measureBump(const CapturedFrame& frame)
     {
-        std::vector<std::uint8_t> grey(static_cast<std::size_t>(frame.width) * frame.height);
+        std::vector<std::uint8_t> grey(static_cast<std::size_t>(frame.width)
+                                       * static_cast<std::size_t>(frame.height));
         for (std::size_t i = 0; i < grey.size(); ++i) {
             grey[i] = frame.rgba[i * 4u];
         }
@@ -858,7 +826,8 @@ private:
 
     void measureSpecular(const CapturedFrame& frame)
     {
-        std::vector<std::uint8_t> grey(static_cast<std::size_t>(frame.width) * frame.height);
+        std::vector<std::uint8_t> grey(static_cast<std::size_t>(frame.width)
+                                       * static_cast<std::size_t>(frame.height));
         for (std::size_t i = 0; i < grey.size(); ++i) {
             grey[i] = frame.rgba[i * 4u];
         }
@@ -877,7 +846,8 @@ private:
 
     void measureProcedural(const CapturedFrame& frame)
     {
-        std::vector<std::uint8_t> grey(static_cast<std::size_t>(frame.width) * frame.height);
+        std::vector<std::uint8_t> grey(static_cast<std::size_t>(frame.width)
+                                       * static_cast<std::size_t>(frame.height));
         for (std::size_t i = 0; i < grey.size(); ++i) {
             grey[i] = frame.rgba[i * 4u];
         }
@@ -1253,7 +1223,8 @@ private:
             for (int x = std::max(rect.x + 2, 0);
                  x < std::min(rect.x + rect.width - 2, frame.width); ++x) {
                 const std::uint8_t* pixel =
-                    &frame.rgba[(static_cast<std::size_t>(y) * frame.width + x) * 4];
+                    &frame.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(frame.width)
+                                 + static_cast<std::size_t>(x)) * 4];
                 ++total;
                 if (!near(pixel[0], clear[0], 10) || !near(pixel[1], clear[1], 10)
                     || !near(pixel[2], clear[2], 10)) {
@@ -1277,7 +1248,8 @@ private:
              ++y) {
             for (int x = std::max(rect.x + 2, 0); x < std::min(rect.x + rect.width - 2, a.width);
                  ++x) {
-                const std::size_t at = (static_cast<std::size_t>(y) * a.width + x) * 4;
+                const std::size_t at = (static_cast<std::size_t>(y) * static_cast<std::size_t>(a.width)
+                                    + static_cast<std::size_t>(x)) * 4;
                 ++total;
                 if (!near(a.rgba[at], b.rgba[at], 24) || !near(a.rgba[at + 1], b.rgba[at + 1], 24)
                     || !near(a.rgba[at + 2], b.rgba[at + 2], 24)) {
@@ -1313,8 +1285,10 @@ private:
                     || by >= frame.height) {
                     continue;
                 }
-                const std::size_t a = (static_cast<std::size_t>(ay) * frame.width + ax) * 4;
-                const std::size_t b = (static_cast<std::size_t>(by) * frame.width + bx) * 4;
+                const std::size_t a = (static_cast<std::size_t>(ay) * static_cast<std::size_t>(frame.width)
+                                    + static_cast<std::size_t>(ax)) * 4;
+                const std::size_t b = (static_cast<std::size_t>(by) * static_cast<std::size_t>(frame.width)
+                                    + static_cast<std::size_t>(bx)) * 4;
                 ++total;
                 if (!near(frame.rgba[a], frame.rgba[b], 24)
                     || !near(frame.rgba[a + 1], frame.rgba[b + 1], 24)
@@ -1808,6 +1782,11 @@ void drawSystemsUi(GameSession& game)
         }
         break;
     case UiPanel::None:
+    case UiPanel::Equipment: // the shipped screens draw these (GameScreens::update); no debug panel
+    case UiPanel::Abilities:
+    case UiPanel::Messages:
+    case UiPanel::Map:
+    case UiPanel::LevelUp:
         break;
     }
     ImGui::End();
@@ -1837,7 +1816,7 @@ void drawFacialRigOverlay(const FacialRig& rig)
         return;
     }
     ImGui::Text("viseme %d: %s", rig.viseme(), rig.visemeName(rig.viseme()).c_str());
-    ImGui::Text("talk clip at %.1f%% of its length", FacialRig::clipFraction(rig.viseme()) * 100.0f);
+    ImGui::Text("talk clip at %.1f%% of its length", static_cast<double>(FacialRig::clipFraction(rig.viseme()) * 100.0f));
     ImGui::End();
 }
 
@@ -2088,7 +2067,9 @@ void drawGuiScreenOverlay(GuiSystem& gui, GameSession& game, bool& requestCharge
     } else if (visuals != nullptr && visuals->menuStaged) {
         visuals->menuStaged = false;
         visuals->uploadedRevision = UINT32_MAX; // the chargen stage uploads its own scene again
-        visuals->backend->setPreviewViews({});
+        if (visuals->backend != nullptr) { // menuScreen required one; this branch did not check it
+            visuals->backend->setPreviewViews({});
+        }
     }
     options.controlHook = [&](const kotor::GuiControl& control, float x0, float y0, float x1, float y1) {
         if (menuScreen && visuals->menuStaged && control.tag == "LBL_3DVIEW") {
@@ -2367,9 +2348,10 @@ void drawSlicePanel(GameSession& game, float fps, const std::string& prompt)
     drawPcPortrait(game, 48.0f);
     ImGui::Text("Module: %s  Area: %s", game.module().c_str(), game.scene().area.c_str());
     const kotor::Vec3 steeredAt = game.controlledPosition();
-    ImGui::Text("Position: %.2f %.2f %.2f  %s", steeredAt.x, steeredAt.y, steeredAt.z,
+    ImGui::Text("Position: %.2f %.2f %.2f  %s", static_cast<double>(steeredAt.x),
+                static_cast<double>(steeredAt.y), static_cast<double>(steeredAt.z),
                 game.grounded() ? "grounded" : "airborne");
-    ImGui::Text("FPS: %.1f", fps);
+    ImGui::Text("FPS: %.1f", static_cast<double>(fps));
     if (!gRemasterUpscalerLine.empty()) {
         ImGui::Text("Upscaler: %s", gRemasterUpscalerLine.c_str());
     }
@@ -4585,24 +4567,24 @@ int runDialogueCorpusTest(GameSession& game)
             }
             for (const std::uint32_t start : dlg.starting) {
                 ++links;
-                invalidLinks += start >= dlg.entries.size() ? 1 : 0;
+                invalidLinks += start >= dlg.entries.size() ? 1u : 0u;
             }
             for (const kotor::DlgEntry& entry : dlg.entries) {
                 for (const std::uint32_t reply : entry.replies) {
                     ++links;
-                    invalidLinks += reply >= dlg.replies.size() ? 1 : 0;
+                    invalidLinks += reply >= dlg.replies.size() ? 1u : 0u;
                 }
-                scripts += entry.script.empty() ? 0 : 1;
-                sounds += entry.sound.empty() ? 0 : 1;
+                scripts += entry.script.empty() ? 0u : 1u;
+                sounds += entry.sound.empty() ? 0u : 1u;
                 camVidEffects += entry.camVidEffect > 0 ? 1 : 0;
             }
             for (const kotor::DlgReply& reply : dlg.replies) {
                 for (const std::uint32_t entry : reply.entries) {
                     ++links;
-                    invalidLinks += entry >= dlg.entries.size() ? 1 : 0;
+                    invalidLinks += entry >= dlg.entries.size() ? 1u : 0u;
                 }
-                scripts += reply.script.empty() ? 0 : 1;
-                sounds += reply.sound.empty() ? 0 : 1;
+                scripts += reply.script.empty() ? 0u : 1u;
+                sounds += reply.sound.empty() ? 0u : 1u;
                 camVidEffects += reply.camVidEffect > 0 ? 1 : 0;
             }
         } catch (const kotor::FormatError& exception) {
@@ -4620,7 +4602,7 @@ int runDialogueCorpusTest(GameSession& game)
     }
     std::error_code error;
     const std::filesystem::path modules =
-        std::filesystem::path(game.installPath()) / "modules";
+        ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "modules");
     if (std::filesystem::is_directory(modules, error)) {
         for (const std::filesystem::directory_entry& item :
              std::filesystem::directory_iterator(modules, error)) {
@@ -4720,7 +4702,7 @@ int runModulePlaythroughMatrix(const std::string& installPath)
     std::vector<std::string> modules;
     std::error_code moduleError;
     const std::filesystem::path modulesRoot =
-        std::filesystem::path(installPath) / "modules";
+        ke::kotor::caseResolve(std::filesystem::path(installPath) / "modules");
     if (std::filesystem::is_directory(modulesRoot, moduleError)) {
         for (const std::filesystem::directory_entry& item :
              std::filesystem::directory_iterator(modulesRoot, moduleError)) {
@@ -6095,9 +6077,9 @@ int runK2Test(GameSession& game)
             double maxAbs = 0.0;
             for (const kotor::MdlMeshTriangle& triangle : triangles) {
                 for (const kotor::MdlMeshVertex& vertex : triangle.v) {
-                    const double x = vertex.position.x;
-                    const double y = vertex.position.y;
-                    const double z = vertex.position.z;
+                    const double x = static_cast<double>(vertex.position.x);
+                    const double y = static_cast<double>(vertex.position.y);
+                    const double z = static_cast<double>(vertex.position.z);
                     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
                         finite = false;
                     }
@@ -6268,7 +6250,7 @@ int runVfsTest(GameSession& game, const std::string& fixtureDirectory)
     }
 
     const std::filesystem::path sourceLip =
-        std::filesystem::path(game.installPath()) / "lips" / "localization.mod";
+        ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "lips" / "localization.mod");
     std::error_code copyError;
     std::filesystem::create_directories(temporary / "modules", copyError);
     std::filesystem::copy_file(sourceLip, temporary / "modules" / "end_m01aa.mod",
@@ -7518,11 +7500,11 @@ int runMediaTest(GameSession& game)
     check(game.movieFrameIndex() >= 29 && game.movieFrameIndex() <= 31,
           "movie_frame_clock");
     check(std::fabs(game.audio().mixer().voiceCursor(game.movieAudioVoice())
-                    - game.movieTime()) <= 0.002,
+                    - static_cast<double>(game.movieTime())) <= 0.002,
           "movie_audio_clock");
     check(game.seekMovie(5.0f), "movie_audio_seek");
     check(std::fabs(game.audio().mixer().voiceCursor(game.movieAudioVoice())
-                    - 5.0f) <= 0.002,
+                    - static_cast<double>(5.0f)) <= 0.002,
           "movie_audio_seek_cursor");
     std::vector<float> movieMix(4800 * 2);
     {
@@ -8061,20 +8043,21 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
         feed.bearing = 0.5f;
         kotor::MdlPoseRequest swinging;
         swinging.dangly = &feed;
-        const auto movedFromRest = [&](const std::vector<kotor::MdlMeshTriangle>& posed, bool& finite) {
-            std::size_t moved = 0;
+        const auto movedFromRest = [&](const std::vector<kotor::MdlMeshTriangle>& posed, bool& allFinite) {
+            std::size_t movedCount = 0;
             for (std::size_t i = 0; i < restDangly.size() && i < posed.size(); ++i) {
                 for (int v = 0; v < 3; ++v) {
                     const kotor::Vec3 a = restDangly[i].v[v].position;
                     const kotor::Vec3 b = posed[i].v[v].position;
-                    finite = finite && std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.z);
+                    allFinite = allFinite && std::isfinite(b.x) && std::isfinite(b.y)
+                                && std::isfinite(b.z);
                     if (std::fabs(a.x - b.x) > 0.0001f || std::fabs(a.y - b.y) > 0.0001f
                         || std::fabs(a.z - b.z) > 0.0001f) {
-                        ++moved;
+                        ++movedCount;
                     }
                 }
             }
-            return moved;
+            return movedCount;
         };
         bool danglyFinite = true;
         feed.step = true;
@@ -8585,7 +8568,7 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
     int camVidDlgs = 0;
     bool camVidNonDefault = false;
     std::map<std::int32_t, int> camVidValues;
-    const std::filesystem::path modulesPath = std::filesystem::path(game.installPath()) / "modules";
+    const std::filesystem::path modulesPath = ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "modules");
     std::error_code directoryError;
     for (const std::filesystem::directory_entry& item :
          std::filesystem::directory_iterator(modulesPath, directoryError)) {
@@ -9203,16 +9186,19 @@ int runWorldSimTest(GameSession& game)
                   && created->front().type == script::ValueType::Engine
                   && created->front().integer != 0,
               "location_is_engine_value");
-        const std::vector<std::vector<script::Value>> read = {{created->front()}};
+        // A failed create is already reported above; read back through an invalid location instead of an empty optional.
+        const script::Value location = created.has_value() && !created->empty() ? created->front()
+                                                                                : script::Value::makeEngine(0);
+        const std::vector<std::vector<script::Value>> read = {{location}};
         const auto position = game.action(223, read, game.scriptWorld(), dummy);
         check(position.has_value() && position->size() == 3 && (*position)[0].asFloat() == 3.0
                   && (*position)[2].asFloat() == 5.0,
               "location_position_read_back");
         const auto facing = game.action(225, read, game.scriptWorld(), dummy);
-        check(facing.has_value() && facing->front().asFloat() == 90.0, "location_facing_read_back");
+        check(facing.has_value() && !facing->empty() && facing->front().asFloat() == 90.0, "location_facing_read_back");
         const std::vector<std::vector<script::Value>> invalid = {{script::Value::makeEngine(0)}};
         const auto none = game.action(223, invalid, game.scriptWorld(), dummy);
-        check(none.has_value() && (*none)[0].asFloat() == 0.0, "invalid_location_reads_zero");
+        check(none.has_value() && !none->empty() && (*none)[0].asFloat() == 0.0, "invalid_location_reads_zero");
     }
 
     // ---- Parser: gameplay flags on shipped templates.
@@ -12150,7 +12136,8 @@ int runApplication(const Options& options)
             // What the frame loop is doing after a module change, every 2 s for 20 s: the screen
             // state that can hold a frame black (fade, movie, a GUI screen, minigame, conversation).
             if (moduleArrivalLogs < 10
-                && SDL_GetTicksNS() - moduleArrivalTicks >= static_cast<std::uint64_t>(moduleArrivalLogs) * 2000000000ull) {
+                && SDL_GetTicksNS() - moduleArrivalTicks >= static_cast<std::uint64_t>(moduleArrivalLogs)
+                       * std::uint64_t{2000000000}) {
                 ++moduleArrivalLogs;
                 const SceneCamera arrivalCamera = game->camera();
                 const kotor::Vec3 arrivalAt = game->controlledPosition();
@@ -12296,8 +12283,8 @@ int runApplication(const Options& options)
                                             std::string out = "none";
                                             if (index < shown.textures.size() && !shown.textures[index].image.rgba.empty()) {
                                                 const kotor::Image& image = shown.textures[index].image;
-                                                const int px = std::clamp(static_cast<int>((x - std::floor(x)) * image.width), 0, image.width - 1);
-                                                const int py = std::clamp(static_cast<int>((y - std::floor(y)) * image.height), 0, image.height - 1);
+                                                const int px = std::clamp(static_cast<int>((x - std::floor(x)) * static_cast<float>(image.width)), 0, image.width - 1);
+                                                const int py = std::clamp(static_cast<int>((y - std::floor(y)) * static_cast<float>(image.height)), 0, image.height - 1);
                                                 const std::size_t at = static_cast<std::size_t>(py * image.width + px) * 4u;
                                                 out = concat(int(image.rgba[at]), ",", int(image.rgba[at + 1]), ",", int(image.rgba[at + 2]), ",", int(image.rgba[at + 3]));
                                             }
@@ -13171,7 +13158,7 @@ int runApplication(const Options& options)
 
         const std::uint64_t warmup = static_cast<std::uint64_t>(options.videoEffectWarmup);
         const bool inEffectSequence = frames >= warmup && frames - warmup < videoEffectSequence.size();
-        const std::size_t sequenceIndex = inEffectSequence ? static_cast<std::size_t>(frames - warmup) : 0;
+        const std::size_t sequenceIndex = inEffectSequence ? frames - warmup : 0;
         if (game && inEffectSequence && !options.videoEffectFixtures.empty()
             && videoEffectSequence[sequenceIndex] != "keep") {
             const std::filesystem::path fixture = std::filesystem::path(options.videoEffectFixtures)

@@ -33,6 +33,9 @@ constexpr double kDenormalTimeRatio = 1.5;
 constexpr double kCpuLimitSingle = 0.15;  // fraction of real time, one reverb
 constexpr double kCpuLimitFading = 0.30;  // fraction of real time, two reverbs
 
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
 std::string format(const char* pattern, ...)
 {
     char buffer[512];
@@ -224,8 +227,8 @@ double iacc(const std::vector<float>& left, const std::vector<float>& right,
     end = std::min({end, left.size(), right.size()});
     double energyL = 0.0, energyR = 0.0;
     for (std::size_t i = begin; i < end; ++i) {
-        energyL += static_cast<double>(left[i]) * left[i];
-        energyR += static_cast<double>(right[i]) * right[i];
+        energyL += static_cast<double>(left[i]) * static_cast<double>(left[i]);
+        energyR += static_cast<double>(right[i]) * static_cast<double>(right[i]);
     }
     const double norm = std::sqrt(energyL * energyR);
     if (norm <= 0.0) {
@@ -236,8 +239,8 @@ double iacc(const std::vector<float>& left, const std::vector<float>& right,
     for (int lag = -48; lag <= 48; ++lag) {
         double sum = 0.0;
         for (std::size_t i = begin + 48; i + 48 < end; ++i) {
-            sum += static_cast<double>(left[i]) * right[static_cast<std::size_t>(
-                       static_cast<long long>(i) + lag)];
+            sum += static_cast<double>(left[i]) * static_cast<double>(right[static_cast<std::size_t>(
+                       static_cast<long long>(i) + lag)]);
         }
         const double rho = sum / norm;
         if (lag == 0) {
@@ -313,20 +316,20 @@ ReverbGateResult runReverbGate()
     for (const char* label : rtPresets) {
         const int id = eaxEnvironmentId(label);
         const EaxEnvironment& env = eaxEnvironment(id);
-        const double seconds = std::max(1.0, 2.2 * env.decayTime);
+        const double seconds = std::max(1.0, 2.2 * static_cast<double>(env.decayTime));
         const Capture ir = impulseResponse(id, seconds);
         const std::vector<double> mono = toDouble(ir.left);
 
         const double rtBroadband = reverbTime(mono);
         const double rtLow = reverbTime(lowBand(mono));
-        const double rtHigh = reverbTime(highBand(mono, env.hfReference));
-        const double rtError = (rtLow - env.decayTime) / env.decayTime;
+        const double rtHigh = reverbTime(highBand(mono, static_cast<double>(env.hfReference)));
+        const double rtError = (rtLow - static_cast<double>(env.decayTime)) / static_cast<double>(env.decayTime);
         const bool rtOk = std::fabs(rtError) <= kRtTolerance;
         rtPassed += rtOk ? 1 : 0;
         gate.line(format("  %-10s DecayTime %.2f s  RT60(LF band) %.2f s (%+.1f%%)  broadband %.2f s  "
                          "HF band %.2f s  HF/LF %.2f (DecayHFRatio %.2f)",
-                         label, env.decayTime, rtLow, rtError * 100.0, rtBroadband, rtHigh,
-                         rtHigh / rtLow, env.decayHfRatio));
+                         label, static_cast<double>(env.decayTime), rtLow, rtError * 100.0, rtBroadband, rtHigh,
+                         rtHigh / rtLow, static_cast<double>(env.decayHfRatio)));
         gate.check(rtOk, format("rt60 %s within +-%.0f%% of DecayTime", label, kRtTolerance * 100.0));
         rows.push_back({label, rtLow, rtHigh / rtLow});
 
@@ -344,7 +347,7 @@ ReverbGateResult runReverbGate()
         }
         // Frame 0 (the dry click) was dropped, so wet index 0 is 1 sample after it.
         const double onsetMs = (static_cast<double>(onset) + 1.0) * 1000.0 / kRate;
-        const double expectedMs = env.reflectionsDelay * 1000.0;
+        const double expectedMs = static_cast<double>(env.reflectionsDelay) * 1000.0;
         gate.line(format("  %-10s ER onset %.2f ms vs ReflectionsDelay %.2f ms", label, onsetMs, expectedMs));
         gate.check(std::fabs(onsetMs - expectedMs) <= kOnsetToleranceMs,
                    format("er onset %s within %.1f ms of ReflectionsDelay", label, kOnsetToleranceMs));
@@ -384,7 +387,7 @@ ReverbGateResult runReverbGate()
     for (const Row& row : rows) {
         const EaxEnvironment& env = eaxEnvironment(eaxEnvironmentId(row.label));
         if (env.decayHfRatio < 0.9f) {
-            const double error = std::fabs(row.measuredHfRatio - env.decayHfRatio);
+            const double error = std::fabs(row.measuredHfRatio - static_cast<double>(env.decayHfRatio));
             worstHfError = std::max(worstHfError, error);
             magnitudeOk = magnitudeOk && error <= kHfRatioTolerance;
         }
@@ -428,7 +431,7 @@ ReverbGateResult runReverbGate()
         const double windowMean = window.empty() ? 0.0 : window[window.size() / 2];
         gate.line(format("  denormal run: 140 s HANGAR tail, median %.4f ms/block, median over 100-140 s %.4f ms/block "
                          "(ratio %.2f), final block peak %.3g, denormal values in state %zu",
-                         median, windowMean, windowMean / std::max(median, 1e-9), lastPeak,
+                         median, windowMean, windowMean / std::max(median, 1e-9), static_cast<double>(lastPeak),
                          mixer.reverbDenormalCount()));
         gate.check(mixer.reverbDenormalCount() == 0, "no denormal values left in reverb state after 140 s decay");
         gate.check(windowMean <= kDenormalTimeRatio * std::max(median, 1e-9),
