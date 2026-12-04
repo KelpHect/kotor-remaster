@@ -1,6 +1,7 @@
 #include "app/FramePacer.h"
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
+#include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
 #include "render/GpuSafety.h"
 #include "render/SpirvCapabilities.h"
@@ -20,6 +21,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -693,6 +695,98 @@ void testSpirvCapabilities()
 
 } // namespace
 
+// Lane materials: the surface classifier on shipped TXI text (quoted from the install's TPC tails) and the
+// override file.
+void testSurfaceClassifier()
+{
+    namespace kotor = ke::kotor;
+    using kotor::SurfaceClass;
+    const auto classify = [](const char* name, const char* txiText, std::map<std::uint32_t, float> walk = {},
+                             bool room = true, SurfaceClass area = SurfaceClass::Unknown) {
+        const kotor::TxiInfo txi = kotor::parseTxi(txiText);
+        kotor::SurfaceEvidence e;
+        e.name = name;
+        e.txi = &txi;
+        e.walkVotes = std::move(walk);
+        e.roomGeometry = room;
+        e.areaClass = area;
+        return kotor::classifySurface(e);
+    };
+    // lhr_flr01 (Endar Spire floor): envmaptexture CM_Endar over a Metal (10) walkmesh.
+    const kotor::SurfaceMaterial endarFloor = classify("lhr_flr01", "envmaptexture CM_Endar\r\n", {{10u, 12.0f}});
+    expect(endarFloor.surface == SurfaceClass::Metal && endarFloor.reflectsEnv && endarFloor.metalness == 1.0f
+               && endarFloor.source == kotor::SurfaceSource::Walkmesh,
+           "surfaces: lhr_flr01 env-mapped over a metal walkmesh is metal");
+    // lda_flr12 (Dantooine): envmaptexture CM_jedcom over Stone (4): a polished stone floor.
+    const kotor::SurfaceMaterial jediFloor = classify("lda_flr12", "envmaptexture CM_jedcom\r\n", {{4u, 9.0f}, {1u, 1.0f}});
+    expect(jediFloor.surface == SurfaceClass::Polished && jediFloor.reflectsEnv && jediFloor.roughness <= 0.15f,
+           "surfaces: lda_flr12 env-mapped over stone is polished");
+    // c_drdastro01: envmaptexture CM_baremetal names the metal.
+    expect(classify("c_drdastro01", "envmaptexture CM_baremetal\r\n", {}, false).surface == SurfaceClass::Metal,
+           "surfaces: CM_baremetal env map is metal");
+    // lma_water03 (Manaan): wateralpha 0.3 with a bumpy shiny map.
+    const kotor::SurfaceMaterial manaanWater =
+        classify("lma_water03", "wateralpha 0.3\r\nbumpyshinytexture CM_MRPOOL\r\nbumpmaptexture LMA_Water01B\r\n");
+    expect(manaanWater.surface == SurfaceClass::Water && manaanWater.reflectsEnv && manaanWater.envWeight == 0.3f
+               && (manaanWater.flags & kotor::kSurfaceBump) != 0u,
+           "surfaces: lma_water03 wateralpha is water");
+    // lun_noiseb: a bump map with proceduretype water.
+    expect(classify("lun_noiseb", "isbumpmap 1\r\nbumpmapscaling 5\r\n\r\nproceduretype water\r\n").surface
+               == SurfaceClass::Water,
+           "surfaces: proceduretype water is water");
+    // lhr_dust01: blending additive.
+    expect(classify("lhr_dust01", "blending additive\r\n").surface == SurfaceClass::Emissive,
+           "surfaces: blending additive is emissive");
+    // lts_win04: blending additive, envmaptexture window: glass first.
+    expect(classify("lts_win04", "blending additive\r\n\r\nenvmaptexture window\r\n").surface == SurfaceClass::Glass,
+           "surfaces: envmaptexture window is glass");
+    // lma_floor03: bumpyshinytexture CM_UPMAN over a metal walkmesh.
+    expect(classify("lma_floor03", "bumpyshinytexture CM_UPMAN\r\nbumpmaptexture LMA_floor03BMP\r\n", {{10u, 5.0f}}).surface
+               == SurfaceClass::Metal,
+           "surfaces: lma_floor03 bumpy shiny over metal is metal");
+    // No TXI: the walkmesh (lda_rock06 over Dirt), the name (lda_leaf02), the area (lhr_wall01 on the Endar Spire).
+    expect(classify("lda_rock06", "", {{1u, 30.0f}}).surface == SurfaceClass::Stone, "surfaces: dirt walkmesh is stone");
+    expect(classify("lda_leaf02", "").surface == SurfaceClass::Foliage, "surfaces: leaf name is foliage");
+    const kotor::SurfaceMaterial endarWall = classify("lhr_wall01", "", {}, true, SurfaceClass::Metal);
+    expect(endarWall.surface == SurfaceClass::Metal && endarWall.source == kotor::SurfaceSource::Area,
+           "surfaces: an unknown room texture takes the area's walkmesh class");
+    expect(classify("lhr_wall01", "", {}, false, SurfaceClass::Metal).surface == SurfaceClass::Unknown,
+           "surfaces: entities do not take the area class");
+    // Entity textures by KotOR's model names; twilek_m01 keeps its cm_specmap sheen as skin.
+    expect(classify("pmhc01", "", {}, false).surface == SurfaceClass::Skin
+               && classify("pmbi01", "", {}, false).surface == SurfaceClass::Fabric
+               && classify("n_dorakh", "", {}, false).surface == SurfaceClass::Skin
+               && classify("n_commm02", "", {}, false).surface == SurfaceClass::Fabric
+               && classify("c_drdprot02", "", {}, false).surface == SurfaceClass::Metal,
+           "surfaces: creature heads skin, bodies fabric, droids metal");
+    const kotor::SurfaceMaterial twilek = classify("twilek_m01", "envmaptexture CM_specmap\r\n", {}, false);
+    expect(twilek.surface == SurfaceClass::Skin && twilek.reflectsEnv, "surfaces: cm_specmap head is skin");
+    // lda_bark04 stands on grass: the name wins over the walkmesh under it.
+    expect(classify("lda_bark04", "", {{3u, 20.0f}}).surface == SurfaceClass::Wood, "surfaces: bark over grass is wood");
+    expect(kotor::surfacematClass(10u) == SurfaceClass::Metal && kotor::surfacematClass(7u) == SurfaceClass::Unknown
+               && kotor::surfacematClass(6u) == SurfaceClass::Water,
+           "surfaces: surfacemat.2da rows");
+
+    kotor::SurfaceOverrides overrides;
+    std::string error;
+    expect(kotor::parseSurfaceOverrides(
+               R"({"_comment": "x", "textures": {"LHR_Wall01": {"class": "metal", "roughness": 0.4, "reflects_env": true},
+                   "lda_trim03": {"f0": 0.06}}})",
+               overrides, error)
+               && overrides.size() == 2u && overrides.count("lhr_wall01") == 1u,
+           "surfaces: override JSON parses");
+    kotor::SurfaceMaterial wall = classify("lhr_wall01", "");
+    kotor::applySurfaceOverride(overrides["lhr_wall01"], wall);
+    expect(wall.surface == SurfaceClass::Metal && wall.roughness == 0.4f && wall.metalness == 1.0f && wall.reflectsEnv
+               && wall.source == kotor::SurfaceSource::Override,
+           "surfaces: override sets class and fields");
+    kotor::SurfaceOverrides bad;
+    expect(!kotor::parseSurfaceOverrides(R"({"textures": {"x": {"class": "plastic"}}})", bad, error)
+               && !kotor::parseSurfaceOverrides(R"({"textures": {"x": {"roughness": 1})", bad, error),
+           "surfaces: bad override JSON is refused");
+    expect(sizeof(kotor::GpuSurfaceMaterial) == 32u, "surfaces: GPU record is 32 bytes");
+}
+
 int main()
 {
     testFramePacing();
@@ -712,6 +806,7 @@ int main()
     testRemasterPostSettings();
     testGpuSafety();
     testSpirvCapabilities();
+    testSurfaceClassifier();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

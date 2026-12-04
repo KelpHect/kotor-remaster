@@ -1421,6 +1421,7 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
         rt_->sceneChanged();
         syncRayTracingTextures();
     }
+    writeSurfaceTable(scene);
     return true;
 }
 
@@ -1531,6 +1532,9 @@ bool VulkanScene::syncMeshes(const kotor::Scene& scene, std::string& error)
                    " textures uploaded ", scene.textures.size() - knownTextures));
     if (rt_ != nullptr) {
         syncRayTracingTextures();
+    }
+    if (knownTextures != scene.textures.size()) {
+        writeSurfaceTable(scene);
     }
     return true;
 }
@@ -1814,6 +1818,8 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         // Remaster: the reactive class of this batch (scene.frag writeRemasterTargets).
         push.viewProjection[13] = batch.blend == kotor::BlendMode::Additive ? 2.0f
             : batch.blend == kotor::BlendMode::Alpha ? 1.0f : 0.0f;
+        // motion.w: the batch's surface material record (its scene texture index, surface_material.glsl).
+        push.viewProjection[15] = static_cast<float>(batch.texture);
     }
     vkCmdPushConstants(commandBuffer, activeLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(push), &push);
@@ -2418,15 +2424,20 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
     const VkDeviceSize alignment = std::max<VkDeviceSize>(properties.limits.minUniformBufferOffsetAlignment, 16u);
     frameStride_ = (sizeof(float) * 52u + alignment - 1u) / alignment * alignment;
 
-    VkDescriptorSetLayoutBinding binding{};
-    binding.binding = 0;
-    binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    binding.descriptorCount = 1;
-    binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    // Binding 0 the frame block, 1 the surface material table (shaders/surface_material.glsl).
+    VkDescriptorSetLayoutBinding frameBindings[2]{};
+    frameBindings[0].binding = 0;
+    frameBindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    frameBindings[0].descriptorCount = 1;
+    frameBindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    frameBindings[1].binding = 1;
+    frameBindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    frameBindings[1].descriptorCount = 1;
+    frameBindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 1;
-    layoutInfo.pBindings = &binding;
+    layoutInfo.bindingCount = 2;
+    layoutInfo.pBindings = frameBindings;
     if (vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &frameSetLayout_) != VK_SUCCESS) {
         error = "vkCreateDescriptorSetLayout(remaster frame) failed";
         destroyRemaster();
@@ -2456,12 +2467,13 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
         destroyRemaster();
         return false;
     }
-    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1};
+    const VkDescriptorPoolSize poolSizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1},
+                                               {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
+    poolInfo.poolSizeCount = 2;
+    poolInfo.pPoolSizes = poolSizes;
     VkDescriptorSetAllocateInfo allocate{};
     allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     allocate.descriptorSetCount = 1;
@@ -2480,6 +2492,10 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
     write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     write.pBufferInfo = &bufferInfo;
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    if (!createSurfaceTable(error)) {
+        destroyRemaster();
+        return false;
+    }
 
     const VkFormat formats[3] = {colour, motion, reactive};
     RemasterPipelines built;
@@ -2502,6 +2518,107 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
     }
     logInfo("Vulkan remaster scene pipelines ready");
     return true;
+}
+
+static_assert(sizeof(kotor::GpuSurfaceMaterial) == shader_interface::kSceneRmFragSet4Binding1ElementStride
+                  && shader_interface::kSceneRmFragSet4Binding1BlockBytes == 16u,
+              "kotor::GpuSurfaceMaterial and the 16-byte header must match shaders/surface_material.glsl");
+
+bool VulkanScene::createSurfaceTable(std::string& error)
+{
+    // Ray tracing reads the table by device address; the device enables bufferDeviceAddress whenever it has it.
+    VkPhysicalDeviceVulkan12Features features12{};
+    features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features.pNext = &features12;
+    vkGetPhysicalDeviceFeatures2(physicalDevice_, &features);
+    const bool addressable = features12.bufferDeviceAddress == VK_TRUE;
+    const VkDeviceSize bytes = 16u + VkDeviceSize{kSurfaceCapacity} * sizeof(kotor::GpuSurfaceMaterial);
+    if (!createBuffer(bytes,
+                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | (addressable ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0u),
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, surfaceBuffer_,
+                      surfaceMemory_, error)
+        || vkMapMemory(device_, surfaceMemory_, 0, VK_WHOLE_SIZE, 0, &surfaceMapped_) != VK_SUCCESS) {
+        error = error.empty() ? "vkMapMemory(surface materials) failed" : error;
+        return false;
+    }
+    if (addressable) {
+        VkBufferDeviceAddressInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+        info.buffer = surfaceBuffer_;
+        surfaceAddress_ = vkGetBufferDeviceAddress(device_, &info);
+    }
+    // Record 0 (the default texture) until a scene is written: unknown.
+    std::memset(surfaceMapped_, 0, static_cast<std::size_t>(bytes));
+    const kotor::GpuSurfaceMaterial unknown = kotor::toGpu(kotor::surfaceDefaults(kotor::SurfaceClass::Unknown));
+    const std::uint32_t header[4] = {1u, surfaceDebug_ ? 1u : 0u, 0u, 0u};
+    std::memcpy(surfaceMapped_, header, sizeof(header));
+    std::memcpy(static_cast<char*>(surfaceMapped_) + 16, &unknown, sizeof(unknown));
+    VkDescriptorBufferInfo table{surfaceBuffer_, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = frameSet_;
+    write.dstBinding = 1;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &table;
+    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    if (surfaceDebug_) {
+        logInfo("remaster materials: debug view on (the scene shows surface classes)");
+    }
+    if (scene_ != nullptr) {
+        writeSurfaceTable(*scene_);
+    }
+    return true;
+}
+
+void VulkanScene::writeSurfaceTable(const kotor::Scene& scene)
+{
+    if (surfaceMapped_ == nullptr) {
+        return;
+    }
+    if (!surfaceOverridesRead_ && !surfaceOverridesPath_.empty()) {
+        surfaceOverridesRead_ = true;
+        std::string why;
+        if (kotor::loadSurfaceOverrides(surfaceOverridesPath_, surfaceOverrides_, why)) {
+            logInfo(concat("remaster materials: ", surfaceOverrides_.size(), " overrides from ",
+                           surfaceOverridesPath_.string()));
+        } else {
+            surfaceOverrides_.clear();
+            logWarn(concat("remaster materials: overrides not read (", why, ")"));
+        }
+    }
+    const std::vector<kotor::SurfaceMaterial> table =
+        kotor::classifySceneSurfaces(scene, surfaceOverrides_.empty() ? nullptr : &surfaceOverrides_);
+    const std::uint32_t count = static_cast<std::uint32_t>(std::min<std::size_t>(table.size(), kSurfaceCapacity));
+    if (table.size() > kSurfaceCapacity) {
+        logWarn(concat("remaster materials: ", table.size(), " textures, the table holds ", kSurfaceCapacity,
+                       " (the rest read record 0)"));
+    }
+    auto* records = reinterpret_cast<kotor::GpuSurfaceMaterial*>(static_cast<char*>(surfaceMapped_) + 16);
+    std::array<std::uint32_t, static_cast<std::size_t>(kotor::SurfaceClass::Count)> perClass{};
+    for (std::uint32_t i = 0; i < count; ++i) {
+        records[i] = kotor::toGpu(table[i]);
+        if (!table[i].evidence.starts_with("not drawn")) {
+            ++perClass[static_cast<std::size_t>(table[i].surface)];
+        }
+        if (surfaceDebug_) {
+            logInfo(concat("remaster materials: ", i, " ", scene.textures[i].name, " ", kotor::surfaceClassName(table[i].surface),
+                           " [", kotor::surfaceSourceName(table[i].source), ": ", table[i].evidence, "] rough ",
+                           table[i].roughness, " metal ", table[i].metalness, " f0 ", table[i].f0,
+                           table[i].reflectsEnv ? " env" : ""));
+        }
+    }
+    const std::uint32_t header[4] = {std::max(count, 1u), surfaceDebug_ ? 1u : 0u, 0u, 0u};
+    std::memcpy(surfaceMapped_, header, sizeof(header));
+    std::string summary;
+    for (std::size_t c = 0; c < perClass.size(); ++c) {
+        if (perClass[c] != 0u) {
+            summary += concat(" ", kotor::surfaceClassName(static_cast<kotor::SurfaceClass>(c)), "=", perClass[c]);
+        }
+    }
+    logInfo(concat("remaster materials: ", count, " textures, drawn as surfaces:", summary));
 }
 
 void VulkanScene::destroyRemaster()
@@ -2529,6 +2646,19 @@ void VulkanScene::destroyRemaster()
         vkDestroyDescriptorSetLayout(device_, frameSetLayout_, nullptr);
         frameSetLayout_ = VK_NULL_HANDLE;
     }
+    if (surfaceMapped_ != nullptr) {
+        vkUnmapMemory(device_, surfaceMemory_);
+        surfaceMapped_ = nullptr;
+    }
+    if (surfaceBuffer_ != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device_, surfaceBuffer_, nullptr);
+        surfaceBuffer_ = VK_NULL_HANDLE;
+    }
+    if (surfaceMemory_ != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, surfaceMemory_, nullptr);
+        surfaceMemory_ = VK_NULL_HANDLE;
+    }
+    surfaceAddress_ = 0;
     if (frameMapped_ != nullptr) {
         vkUnmapMemory(device_, frameMemory_);
         frameMapped_ = nullptr;
@@ -2787,6 +2917,7 @@ void VulkanScene::prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCa
         return;
     }
     const std::vector<RemasterInstance> instances = collectRayTracingInstances();
+    rt_->setSurfaceTable(surfaceAddress_);
     rt_->prepare(commandBuffer, *scene_, camera, extent, motion_->viewProjection, motion_->previous, motion_->cut,
                  instances, shadowFocus_);
     rtPrepared_ = rt_->prepared();
