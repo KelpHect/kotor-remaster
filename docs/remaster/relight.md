@@ -20,7 +20,9 @@ surfaces) take their light live, in linear light, then return to the scene targe
   spheres of the view's slices, texel-snapped), PCSS: a blocker search, then a 16-tap Poisson filter with hardware
   2x2 compares as wide as the penumbra the blocker distance gives (hard at contact, soft further away).
 - **Sky / ground**: a hemisphere, the sky colour from above and the ground bounce from below, with a rough specular
-  reflection of it. `VulkanRelight::frameBlock()` and `Scene::relight->sky` expose it for RT GI to replace.
+  reflection of it. With `--rt-gi` the ray-traced bounce replaces its diffuse part wherever the GI pass traced the
+  fragment's surface: the bounce of the sun, the sky, the lights and the emissive surfaces, with colour bleeding
+  and occlusion (docs/remaster/raytracing.md "GI").
 - **Lights**: the file's lights and the area's own (not ambient-only, radius up to `retail_light_radius`), the 32
   nearest the eye, a smooth window to the radius, spot cones. Unshadowed for now.
 - **Material**: the texel as albedo, Lambert plus GGX (Smith height-correlated, Schlick). Roughness / metalness come

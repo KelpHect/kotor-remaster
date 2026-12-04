@@ -86,9 +86,9 @@ Evidence, in order (`classifySurface`):
 
 | Emitter | Strength | Threshold | Mask |
 |---|---|---|---|
-| light | 4 | 0.72 | luminance |
-| sign | 3 | 0.3 | luminance |
-| screen | 2.5 | 0.2 | luminance x saturation (the face, not the grey housing) |
+| light | 6 | 0.72 | luminance |
+| sign | 4 | 0.3 | luminance |
+| screen | 4 | 0.2 | luminance x saturation (the face, not the grey housing) |
 
 Emission (linear) = texel_linear x strength x mask; the mask is `smoothstep(threshold, threshold + 0.15,
 luminance)` of the display-encoded texel, times `smoothstep(0.35, 0.6, saturation)` for screens. So a tube

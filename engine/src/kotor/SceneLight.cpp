@@ -415,6 +415,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
         if (key == "exposure") {
             return s.number(v, path, -8.0f, 8.0f, light.exposure);
         }
+        if (key == "gi_strength") {
+            return s.number(v, path, 0.0f, 4.0f, light.giStrength);
+        }
         if (key == "sun") {
             light.hasSun = true;
             const bool sunOk = s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
@@ -739,6 +742,22 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 }
                 if (k == "moon_brightness") {
                     return s.number(f, p, 0.0f, 10.0f, sky.moonBrightness);
+                }
+                if (k == "rooms") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > 64) {
+                        return s.fail(p, "expected an array of at most 64 room names");
+                    }
+                    sky.rooms.clear();
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string* name = (*list)[i].string();
+                        if (name == nullptr || name->empty()) {
+                            return s.fail(p + "[" + std::to_string(i) + "]", "expected a room name");
+                        }
+                        sky.rooms.push_back(*name);
+                    }
+                    sky.roomsSet = true;
+                    return true;
                 }
                 if (k == "twilight_haze") {
                     return s.number(f, p, 0.0f, 10.0f, sky.twilightHaze);

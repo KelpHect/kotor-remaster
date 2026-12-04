@@ -119,6 +119,7 @@ private:
     Image sceneCopy_;
     std::vector<std::uint8_t> skyRooms_;
     const kotor::Scene* skyRoomsFor_ = nullptr;
+    const void* skyRoomsFile_ = nullptr; // the scene file the sky rooms were taken from
     std::uint32_t skyRoomsRevision_ = 0;
     std::string skyRoomsModule_;
     kotor::AtmosSky sky_;               // this frame's sky (cached while the sun and moon stand still)
