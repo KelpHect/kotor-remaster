@@ -88,8 +88,10 @@ struct PtParams {
     std::uint32_t flags[4];
     float tuning[4];
     float caustic[4];
+    float shadowLight[4]; // the retail shadow slot's light (xyz), w its darkening at the centre (0: none)
+    float shadowDisk[4];  // the retail shadow fan: xyz its centre, w its radius
 };
-static_assert(sizeof(PtParams) == 112, "PtParams must match shaders/rt/pt_common.glsl");
+static_assert(sizeof(PtParams) == 144, "PtParams must match shaders/rt/pt_common.glsl");
 
 struct PtMaterial {
     std::uint32_t kind = 0;
@@ -1103,6 +1105,37 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     params.caustic[0] = targetArea_;
     params.caustic[1] = kCausticFixedPoint;
     params.caustic[2] = static_cast<float>(referenceFrames_);
+    if (pathTracing_) {
+        // Retail's creature shadow (the stencil shadow the path tracer replaces): the shadow slot's light
+        // (pickShadowLight, 00451a50), cast only while the focus is 1.75 below it, darkening by intensity x 0.5 at
+        // the fan's centre (under the light, at the focus height) down to 0 at its ring (Scene.cpp
+        // buildShadowFrame). Lightmapped surfaces hold no light the creatures could block, so pt_primary applies
+        // this darkening where a dynamic mesh lies between them and that light.
+        float intensity = 0.0f;
+        const std::size_t index = kotor::pickShadowLight(scene, shadowFocus_, intensity);
+        if (index < scene.lights.size() && intensity > 0.0f
+            && shadowFocus_.z + 1.75f < scene.lights[index].position.z) {
+            const kotor::Scene::WorldLight& light = scene.lights[index];
+            const float lightReach = light.shadowRadius > 0.0f ? light.shadowRadius : light.radius;
+            // 00450730: a fan of radius 50 around the focus, or, for a reach up to 50, the circle the reach cuts
+            // at the focus height under the light.
+            kotor::Vec3 centre = shadowFocus_;
+            float radius = 50.0f;
+            if (!(lightReach > 50.0f)) {
+                const float height = std::fabs(light.position.z - shadowFocus_.z);
+                radius = std::sqrt(std::max(lightReach * lightReach - height * height, 0.0f));
+                centre = {light.position.x, light.position.y, shadowFocus_.z};
+            }
+            params.shadowLight[0] = light.position.x;
+            params.shadowLight[1] = light.position.y;
+            params.shadowLight[2] = light.position.z + light.verticalDisplacement;
+            params.shadowLight[3] = std::floor(intensity * 0.5f * 255.0f) / 255.0f;
+            params.shadowDisk[0] = centre.x;
+            params.shadowDisk[1] = centre.y;
+            params.shadowDisk[2] = centre.z;
+            params.shadowDisk[3] = radius;
+        }
+    }
     std::memcpy(data.params.mapped, &params, sizeof(params));
     return true;
 }
