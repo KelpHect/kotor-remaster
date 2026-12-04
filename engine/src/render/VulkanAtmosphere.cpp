@@ -1,0 +1,1089 @@
+// Remaster atmosphere: the scene light file's look and the volumetric haze (see VulkanAtmosphere.h).
+
+#include "render/VulkanAtmosphere.h"
+#include "render/ShaderInterface.h"
+#include "render/VulkanAtmosShaders.h"
+#include "render/VulkanPostFxShaders.h"
+#include "render/VulkanScene.h"
+
+#include "core/Log.h"
+#include "kotor/SceneLight.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <optional>
+#include <string_view>
+
+namespace ke {
+
+namespace {
+
+// Mirrors atmos_common.glsl AtmosFrame (std140: every member a vec4 or a mat4).
+struct AtmosFrame {
+    float invViewProj[16];
+    float previousViewProj[16];
+    float sunViewProj[16];
+    float eye[4];
+    float previousEye[4];
+    float sunDirection[4];
+    float sunRadiance[4];
+    float ambientRadiance[4];
+    float medium[4];
+    float params[4];
+    float extent[4];
+    float shadow[4];
+    float grade0[4];
+    float grade1[4];
+    float grade2[4];
+    float grade3[4];
+    float lightPosition[16][4];
+    float lightColour[16][4];
+    float lightSpot[16][4];
+    float lightCone[16][4];
+};
+static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosMarchCompSet0Binding7BlockBytes);
+static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosCompositeFragSet0Binding7BlockBytes);
+constexpr std::size_t kMaxLights = 16;
+
+struct ShadowPush {
+    float sunViewProj[16];
+    float modelRows[12];
+    float alpha[4];
+};
+static_assert(sizeof(ShadowPush) == shader_interface::kAtmosShadowVertPushConstantBytes);
+
+constexpr std::uint32_t kSteps = 32;           // raymarch steps per half-resolution pixel
+constexpr float kHistoryBlend = 0.08f;         // weight of this frame once history is valid
+constexpr float kShadowDepthHalfRange = 250.0f; // metres on either side of the eye along the sun
+
+struct Mat4 {
+    float m[16]{};
+};
+
+Mat4 inverse(const float* m)
+{
+    float inv[16];
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    const float det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    Mat4 out;
+    if (std::fabs(det) < 1e-30f) {
+        return out;
+    }
+    for (int i = 0; i < 16; ++i) {
+        out.m[i] = inv[i] / det;
+    }
+    return out;
+}
+
+// The colours of a scene light file and the ARE are display-referred like the scene target.
+float toLinear(float c)
+{
+    return std::pow(std::max(c, 0.0f), 2.2f);
+}
+kotor::Vec3 toLinear(kotor::Vec3 c)
+{
+    return {toLinear(c.x), toLinear(c.y), toLinear(c.z)};
+}
+
+void set4(float* out, kotor::Vec3 v, float w)
+{
+    out[0] = v.x;
+    out[1] = v.y;
+    out[2] = v.z;
+    out[3] = w;
+}
+
+void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to,
+                  VkPipelineStageFlags srcStage, VkAccessFlags srcAccess, VkPipelineStageFlags dstStage,
+                  VkAccessFlags dstAccess)
+{
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout = from;
+    barrier.newLayout = to;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {aspect, 0, 1, 0, 1};
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstAccessMask = dstAccess;
+    vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+
+void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags srcStage, VkAccessFlags srcAccess,
+                   VkPipelineStageFlags dstStage, VkAccessFlags dstAccess)
+{
+    VkMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstAccessMask = dstAccess;
+    vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+}
+
+constexpr VkPipelineStageFlags kCompute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+constexpr VkPipelineStageFlags kFragment = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+constexpr VkPipelineStageFlags kColourOut = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+constexpr VkAccessFlags kRead = VK_ACCESS_SHADER_READ_BIT;
+constexpr VkAccessFlags kWrite = VK_ACCESS_SHADER_WRITE_BIT;
+
+int debugViewFromEnvironment()
+{
+    const char* value = SDL_getenv("KOTOR_ATMOS_DEBUG");
+    if (value == nullptr) {
+        return 0;
+    }
+    const std::string_view view(value);
+    return view == "scatter" ? 1 : view == "transmittance" ? 2 : view == "shadow" ? 3 : 0;
+}
+
+bool skyRoom(const kotor::Scene& scene, std::int32_t room)
+{
+    if (room < 0 || static_cast<std::size_t>(room) >= scene.rooms.size()) {
+        return false;
+    }
+    const std::string& name = scene.rooms[static_cast<std::size_t>(room)].room;
+    return name.size() > 4u
+        && std::equal(name.end() - 4, name.end(), "_sky", [](char a, char b) {
+               return std::tolower(static_cast<unsigned char>(a)) == b;
+           });
+}
+
+} // namespace
+
+// This frame's values: the scene light file over the flag's defaults.
+struct VulkanAtmosphere::Settings {
+    bool volumetrics = false;
+    kotor::SceneLight::Volumetrics haze;
+    float exposure = 0.0f;
+    kotor::SceneLight::Grade grade;
+    const std::vector<kotor::SceneLight::Light>* lights = nullptr;
+    bool relight = false;
+
+    Settings(const kotor::Scene* scene, bool flag, bool relightAllowed)
+    {
+        const kotor::SceneLight* file = scene != nullptr ? scene->sceneLight.get() : nullptr;
+        volumetrics = flag;
+        if (file != nullptr) {
+            haze = file->volumetrics;
+            if (haze.enabled) {
+                volumetrics = *haze.enabled;
+            }
+            exposure = file->exposure;
+            grade = file->grade;
+            lights = &file->lights;
+            relight = relightAllowed
+                && std::any_of(file->lights.begin(), file->lights.end(), [](const auto& l) { return l.relight; });
+        }
+    }
+    bool composite() const { return volumetrics || relight || exposure != 0.0f || !grade.neutral(); }
+};
+
+std::uint32_t VulkanAtmosphere::findMemoryType(std::uint32_t typeBits, VkMemoryPropertyFlags properties) const
+{
+    VkPhysicalDeviceMemoryProperties memory{};
+    vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memory);
+    for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
+        if ((typeBits & (1u << i)) != 0 && (memory.memoryTypes[i].propertyFlags & properties) == properties) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+bool VulkanAtmosphere::createImage(Image& image, VkFormat format, VkExtent2D extent, VkImageUsageFlags usage,
+                                   VkImageAspectFlags aspect, std::string& error)
+{
+    destroyImage(image);
+    VkImageCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.extent = {extent.width, extent.height, 1};
+    info.mipLevels = 1;
+    info.arrayLayers = 1;
+    info.format = format;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    info.usage = usage;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateImage(device_, &info, nullptr, &image.image) != VK_SUCCESS) {
+        error = "vkCreateImage(atmosphere) failed";
+        return false;
+    }
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device_, image.image, &requirements);
+    VkMemoryAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate.allocationSize = requirements.size;
+    allocate.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (vkAllocateMemory(device_, &allocate, nullptr, &image.memory) != VK_SUCCESS) {
+        error = "vkAllocateMemory(atmosphere) failed";
+        return false;
+    }
+    vkBindImageMemory(device_, image.image, image.memory, 0);
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = image.image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = format;
+    view.subresourceRange = {aspect, 0, 1, 0, 1};
+    if (vkCreateImageView(device_, &view, nullptr, &image.view) != VK_SUCCESS) {
+        error = "vkCreateImageView(atmosphere) failed";
+        return false;
+    }
+    return true;
+}
+
+void VulkanAtmosphere::destroyImage(Image& image)
+{
+    if (image.view != VK_NULL_HANDLE) {
+        vkDestroyImageView(device_, image.view, nullptr);
+    }
+    if (image.image != VK_NULL_HANDLE) {
+        vkDestroyImage(device_, image.image, nullptr);
+    }
+    if (image.memory != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, image.memory, nullptr);
+    }
+    image = Image{};
+}
+
+bool VulkanAtmosphere::initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkFormat colourFormat,
+                                  VkDescriptorSetLayout textureSetLayout, bool volumetrics,
+                                  std::uint32_t frameSlots, std::string& error)
+{
+    device_ = device;
+    physicalDevice_ = physicalDevice;
+    colourFormat_ = colourFormat;
+    volumetricsFlag_ = volumetrics;
+    slots_ = std::max(frameSlots, 1u);
+    debugView_ = debugViewFromEnvironment();
+
+    const VkFormatFeatureFlags storage = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+    for (const VkFormat format : {kHazeFormat, kDistanceFormat}) {
+        VkFormatProperties support{};
+        vkGetPhysicalDeviceFormatProperties(physicalDevice_, format, &support);
+        if ((support.optimalTilingFeatures & storage) != storage) {
+            error = "the haze formats cannot be storage images";
+            return false;
+        }
+    }
+    VkFormatProperties depthSupport{};
+    vkGetPhysicalDeviceFormatProperties(physicalDevice_, kShadowFormat, &depthSupport);
+    const VkFormatFeatureFlags depthNeeded = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+        | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    if ((depthSupport.optimalTilingFeatures & depthNeeded) != depthNeeded) {
+        error = "D32_SFLOAT cannot be a sampled depth attachment";
+        return false;
+    }
+    const bool linearCompare =
+        (depthSupport.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+
+    VkSamplerCreateInfo samplerInfo{};
+    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    samplerInfo.magFilter = VK_FILTER_NEAREST;
+    samplerInfo.minFilter = VK_FILTER_NEAREST;
+    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (vkCreateSampler(device_, &samplerInfo, nullptr, &nearest_) != VK_SUCCESS) {
+        error = "vkCreateSampler(atmosphere) failed";
+        return false;
+    }
+    // Hardware 2x2 PCF where the device filters depth compares.
+    samplerInfo.magFilter = linearCompare ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    samplerInfo.minFilter = samplerInfo.magFilter;
+    samplerInfo.compareEnable = VK_TRUE;
+    samplerInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    if (vkCreateSampler(device_, &samplerInfo, nullptr, &shadowSampler_) != VK_SUCCESS) {
+        error = "vkCreateSampler(atmosphere shadow) failed";
+        return false;
+    }
+
+    // One set for every pass: 0 depth, 1 sun shadow, 2 march, 3 history in, 4 history out (the haze the
+    // composite reads), 5 distance, 6 scene copy, 7 frame block, 8 previous distance.
+    const VkDescriptorType types[9] = {
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    VkDescriptorSetLayoutBinding bindings[9]{};
+    for (std::uint32_t i = 0; i < 9; ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorType = types[i];
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutInfo.bindingCount = 9;
+    layoutInfo.pBindings = bindings;
+    if (vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &setLayout_) != VK_SUCCESS) {
+        error = "vkCreateDescriptorSetLayout(atmosphere) failed";
+        return false;
+    }
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+    pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipelineLayoutInfo.setLayoutCount = 1;
+    pipelineLayoutInfo.pSetLayouts = &setLayout_;
+    if (vkCreatePipelineLayout(device_, &pipelineLayoutInfo, nullptr, &computeLayout_) != VK_SUCCESS) {
+        error = "vkCreatePipelineLayout(atmosphere) failed";
+        return false;
+    }
+    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ShadowPush)};
+    pipelineLayoutInfo.pSetLayouts = &textureSetLayout;
+    pipelineLayoutInfo.pushConstantRangeCount = 1;
+    pipelineLayoutInfo.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &pipelineLayoutInfo, nullptr, &shadowLayout_) != VK_SUCCESS) {
+        error = "vkCreatePipelineLayout(atmosphere shadow) failed";
+        return false;
+    }
+    if (!createPipelines(textureSetLayout, error)) {
+        return false;
+    }
+
+    frameBuffers_.assign(slots_, VK_NULL_HANDLE);
+    frameMemory_.assign(slots_, VK_NULL_HANDLE);
+    frameMapped_.assign(slots_, nullptr);
+    for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+        VkBufferCreateInfo bufferInfo{};
+        bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bufferInfo.size = sizeof(AtmosFrame);
+        bufferInfo.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateBuffer(device_, &bufferInfo, nullptr, &frameBuffers_[slot]) != VK_SUCCESS) {
+            error = "vkCreateBuffer(atmosphere frame) failed";
+            return false;
+        }
+        VkMemoryRequirements requirements{};
+        vkGetBufferMemoryRequirements(device_, frameBuffers_[slot], &requirements);
+        VkMemoryAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocate.allocationSize = requirements.size;
+        allocate.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                                                                                   | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (vkAllocateMemory(device_, &allocate, nullptr, &frameMemory_[slot]) != VK_SUCCESS
+            || vkBindBufferMemory(device_, frameBuffers_[slot], frameMemory_[slot], 0) != VK_SUCCESS
+            || vkMapMemory(device_, frameMemory_[slot], 0, VK_WHOLE_SIZE, 0, &frameMapped_[slot]) != VK_SUCCESS) {
+            error = "atmosphere frame block memory failed";
+            return false;
+        }
+    }
+
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+    timestampPeriod_ = properties.limits.timestampPeriod;
+    if (properties.limits.timestampComputeAndGraphics == VK_TRUE) {
+        VkQueryPoolCreateInfo queryInfo{};
+        queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        queryInfo.queryCount = 4u * slots_;
+        if (vkCreateQueryPool(device_, &queryInfo, nullptr, &queries_) != VK_SUCCESS) {
+            queries_ = VK_NULL_HANDLE;
+        }
+        queryWritten_.assign(slots_, false);
+    }
+    logInfo(concat("Remaster atmosphere: ready, volumetrics flag ", volumetricsFlag_ ? "on" : "off",
+                   linearCompare ? "" : " (no filtered depth compare: 1-tap sun shadows)",
+                   debugView_ != 0 ? concat(", debug view ", debugView_) : std::string()));
+    return true;
+}
+
+bool VulkanAtmosphere::createPipelines(VkDescriptorSetLayout textureSetLayout, std::string& error)
+{
+    (void)textureSetLayout;
+    const auto module = [&](const std::uint32_t* code, std::size_t bytes) {
+        VkShaderModuleCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        info.codeSize = bytes;
+        info.pCode = code;
+        VkShaderModule made = VK_NULL_HANDLE;
+        vkCreateShaderModule(device_, &info, nullptr, &made);
+        return made;
+    };
+    const VkShaderModule march = module(kAtmosMarchCompSpv, sizeof(kAtmosMarchCompSpv));
+    const VkShaderModule temporal = module(kAtmosTemporalCompSpv, sizeof(kAtmosTemporalCompSpv));
+    const VkShaderModule composite = module(kAtmosCompositeFragSpv, sizeof(kAtmosCompositeFragSpv));
+    const VkShaderModule fullscreen = module(kPostFullscreenVertSpv, sizeof(kPostFullscreenVertSpv));
+    const VkShaderModule shadowVert = module(kAtmosShadowVertSpv, sizeof(kAtmosShadowVertSpv));
+    const VkShaderModule shadowFrag = module(kAtmosShadowFragSpv, sizeof(kAtmosShadowFragSpv));
+    const VkShaderModule all[6] = {march, temporal, composite, fullscreen, shadowVert, shadowFrag};
+    bool ok = std::all_of(std::begin(all), std::end(all), [](VkShaderModule m) { return m != VK_NULL_HANDLE; });
+
+    if (ok) {
+        VkComputePipelineCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        info.stage.pName = "main";
+        info.layout = computeLayout_;
+        info.stage.module = march;
+        ok = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &marchPipeline_) == VK_SUCCESS;
+        info.stage.module = temporal;
+        ok = ok && vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &temporalPipeline_) == VK_SUCCESS;
+    }
+
+    // The shared fixed-function state of the two raster pipelines.
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].pName = "main";
+    stages[1] = stages[0];
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkPipelineInputAssemblyStateCreateInfo assembly{};
+    assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
+    raster.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo multisample{};
+    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    const VkDynamicState dynamicStates[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = dynamicStates;
+
+    if (ok) {
+        // The composite: a full-screen triangle on the scene target, RGB only.
+        stages[0].module = fullscreen;
+        stages[1].module = composite;
+        VkPipelineVertexInputStateCreateInfo vertexInput{};
+        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        VkPipelineDepthStencilStateCreateInfo depth{};
+        depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        VkPipelineColorBlendAttachmentState attachment{};
+        attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+        VkPipelineColorBlendStateCreateInfo blend{};
+        blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        blend.attachmentCount = 1;
+        blend.pAttachments = &attachment;
+        VkPipelineRenderingCreateInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachmentFormats = &colourFormat_;
+        VkGraphicsPipelineCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        info.pNext = &rendering;
+        info.stageCount = 2;
+        info.pStages = stages;
+        info.pVertexInputState = &vertexInput;
+        info.pInputAssemblyState = &assembly;
+        info.pViewportState = &viewport;
+        info.pRasterizationState = &raster;
+        info.pMultisampleState = &multisample;
+        info.pDepthStencilState = &depth;
+        info.pColorBlendState = &blend;
+        info.pDynamicState = &dynamic;
+        info.layout = computeLayout_;
+        ok = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &compositePipeline_) == VK_SUCCESS;
+    }
+    if (ok) {
+        // The sun shadow map: depth only, both faces (open room shells and cards cast from either side), a slope
+        // bias against acne on surfaces grazing the sun.
+        stages[0].module = shadowVert;
+        stages[1].module = shadowFrag;
+        VkVertexInputBindingDescription binding{0, sizeof(kotor::SceneVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputAttributeDescription attributes[2]{};
+        attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, position))};
+        attributes[1] = {1, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(kotor::SceneVertex, uv))};
+        VkPipelineVertexInputStateCreateInfo vertexInput{};
+        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        vertexInput.vertexBindingDescriptionCount = 1;
+        vertexInput.pVertexBindingDescriptions = &binding;
+        vertexInput.vertexAttributeDescriptionCount = 2;
+        vertexInput.pVertexAttributeDescriptions = attributes;
+        VkPipelineRasterizationStateCreateInfo shadowRaster = raster;
+        shadowRaster.depthBiasEnable = VK_TRUE;
+        shadowRaster.depthBiasSlopeFactor = 1.5f;
+        VkPipelineDepthStencilStateCreateInfo depth{};
+        depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        depth.depthTestEnable = VK_TRUE;
+        depth.depthWriteEnable = VK_TRUE;
+        depth.depthCompareOp = VK_COMPARE_OP_LESS;
+        VkPipelineColorBlendStateCreateInfo blend{};
+        blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        VkPipelineRenderingCreateInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+        rendering.depthAttachmentFormat = kShadowFormat;
+        VkGraphicsPipelineCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        info.pNext = &rendering;
+        info.stageCount = 2;
+        info.pStages = stages;
+        info.pVertexInputState = &vertexInput;
+        info.pInputAssemblyState = &assembly;
+        info.pViewportState = &viewport;
+        info.pRasterizationState = &shadowRaster;
+        info.pMultisampleState = &multisample;
+        info.pDepthStencilState = &depth;
+        info.pColorBlendState = &blend;
+        info.pDynamicState = &dynamic;
+        info.layout = shadowLayout_;
+        ok = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &shadowPipeline_) == VK_SUCCESS;
+    }
+    for (VkShaderModule made : all) {
+        if (made != VK_NULL_HANDLE) {
+            vkDestroyShaderModule(device_, made, nullptr);
+        }
+    }
+    if (!ok) {
+        error = "remaster atmosphere pipelines could not be created";
+    }
+    return ok;
+}
+
+// The caller has waited for the device.
+bool VulkanAtmosphere::resize(VkExtent2D extent, std::string& error)
+{
+    if (!ready() || extent.width == 0 || extent.height == 0) {
+        return true;
+    }
+    if (extent.width == extent_.width && extent.height == extent_.height && pool_ != VK_NULL_HANDLE) {
+        return true;
+    }
+    extent_ = extent;
+    half_ = {std::max((extent.width + 1u) / 2u, 1u), std::max((extent.height + 1u) / 2u, 1u)};
+    const VkImageUsageFlags storage = VK_IMAGE_USAGE_STORAGE_BIT;
+    if (!createImage(sunShadow_, kShadowFormat, {kShadowSize, kShadowSize},
+                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
+                     error)
+        || !createImage(march_, kHazeFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(history_[0], kHazeFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(history_[1], kHazeFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(distance_[0], kDistanceFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(distance_[1], kDistanceFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(sceneCopy_, colourFormat_, extent, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT, error)) {
+        return false;
+    }
+    if (pool_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device_, pool_, nullptr);
+        pool_ = VK_NULL_HANDLE;
+    }
+    const std::uint32_t setCount = slots_ * 2u;
+    const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3u * setCount},
+                                           {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5u * setCount},
+                                           {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, setCount}};
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.maxSets = setCount;
+    poolInfo.poolSizeCount = 3;
+    poolInfo.pPoolSizes = sizes;
+    if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &pool_) != VK_SUCCESS) {
+        error = "vkCreateDescriptorPool(atmosphere) failed";
+        return false;
+    }
+    sets_.assign(setCount, VK_NULL_HANDLE);
+    setDepthView_.assign(setCount, VK_NULL_HANDLE);
+    for (VkDescriptorSet& set : sets_) {
+        VkDescriptorSetAllocateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        info.descriptorPool = pool_;
+        info.descriptorSetCount = 1;
+        info.pSetLayouts = &setLayout_;
+        if (vkAllocateDescriptorSets(device_, &info, &set) != VK_SUCCESS) {
+            error = "vkAllocateDescriptorSets(atmosphere) failed";
+            return false;
+        }
+    }
+    writeSets();
+    imagesInitialized_ = false;
+    historyValid_ = false;
+    queryWritten_.assign(slots_, false);
+    logInfo(concat("Remaster atmosphere: targets ", extent.width, "x", extent.height, ", haze ", half_.width, "x",
+                   half_.height, ", sun shadow map ", kShadowSize, "x", kShadowSize));
+    return true;
+}
+
+void VulkanAtmosphere::writeSets()
+{
+    for (std::uint32_t slot = 0; slot < slots_; ++slot) {
+        for (std::uint32_t parity = 0; parity < 2; ++parity) {
+            const VkDescriptorSet set = sets_[slot * 2u + parity];
+            VkDescriptorImageInfo shadow{shadowSampler_, sunShadow_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkDescriptorImageInfo march{VK_NULL_HANDLE, march_.view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo historyIn{VK_NULL_HANDLE, history_[1u - parity].view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo historyOut{VK_NULL_HANDLE, history_[parity].view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo distance{VK_NULL_HANDLE, distance_[parity].view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo copy{nearest_, sceneCopy_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkDescriptorBufferInfo frame{frameBuffers_[slot], 0, sizeof(AtmosFrame)};
+            VkDescriptorImageInfo previous{VK_NULL_HANDLE, distance_[1u - parity].view, VK_IMAGE_LAYOUT_GENERAL};
+            VkWriteDescriptorSet writes[8]{};
+            const std::uint32_t bindings[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+            const VkDescriptorImageInfo* images[8] = {&shadow, &march, &historyIn, &historyOut, &distance, &copy,
+                                                      nullptr, &previous};
+            for (std::uint32_t i = 0; i < 8; ++i) {
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstSet = set;
+                writes[i].dstBinding = bindings[i];
+                writes[i].descriptorCount = 1;
+                const std::uint32_t b = bindings[i];
+                writes[i].descriptorType = b == 1 || b == 6 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                    : b == 7                                ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                                                            : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+                writes[i].pImageInfo = images[i];
+                if (b == 7) {
+                    writes[i].pBufferInfo = &frame;
+                }
+            }
+            vkUpdateDescriptorSets(device_, 8, writes, 0, nullptr);
+        }
+    }
+}
+
+bool VulkanAtmosphere::wanted(const kotor::Scene* scene) const
+{
+    return ready() && pool_ != VK_NULL_HANDLE && Settings(scene, volumetricsFlag_, true).composite();
+}
+
+void VulkanAtmosphere::readTimings(std::uint32_t slot)
+{
+    if (queries_ == VK_NULL_HANDLE || slot >= queryWritten_.size() || !queryWritten_[slot]) {
+        return;
+    }
+    std::uint64_t stamps[4]{};
+    if (vkGetQueryPoolResults(device_, queries_, slot * 4u, 4u, sizeof(stamps), stamps, sizeof(std::uint64_t),
+                              VK_QUERY_RESULT_64_BIT)
+        == VK_SUCCESS) {
+        const double toMs = static_cast<double>(timestampPeriod_) * 1e-6;
+        shadowTotal_ += static_cast<double>(stamps[1] - stamps[0]) * toMs;
+        hazeTotal_ += static_cast<double>(stamps[2] - stamps[1]) * toMs;
+        compositeTotal_ += static_cast<double>(stamps[3] - stamps[2]) * toMs;
+        ++timed_;
+        if (timed_ % 600u == 0u) {
+            const double n = static_cast<double>(timed_);
+            logInfo(concat("Remaster atmosphere GPU: sun shadow ", shadowTotal_ / n, " ms, haze ", hazeTotal_ / n,
+                           " ms, composite ", compositeTotal_ / n, " ms (", timed_, " frames)"));
+        }
+    }
+    queryWritten_[slot] = false;
+}
+
+void VulkanAtmosphere::renderSunShadow(VkCommandBuffer cmd, const kotor::Scene& scene, const VulkanScene& sceneRenderer,
+                                       const float* sunViewProj)
+{
+    VkRenderingAttachmentInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depth.imageView = sunShadow_.view;
+    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    depth.clearValue.depthStencil = {1.0f, 0};
+    VkRenderingInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    rendering.renderArea.extent = {kShadowSize, kShadowSize};
+    rendering.layerCount = 1;
+    rendering.pDepthAttachment = &depth;
+    vkCmdBeginRendering(cmd, &rendering);
+    if (sunViewProj == nullptr) {
+        vkCmdEndRendering(cmd);
+        return;
+    }
+    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(kShadowSize), static_cast<float>(kShadowSize), 0.0f, 1.0f};
+    const VkRect2D scissor{{0, 0}, {kShadowSize, kShadowSize}};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
+    ShadowPush push{};
+    std::memcpy(push.sunViewProj, sunViewProj, sizeof(push.sunViewProj));
+    VkDescriptorSet bound = VK_NULL_HANDLE;
+    for (const RemasterInstance& instance : sceneRenderer.collectShadowCasters()) {
+        if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE || instance.indexBuffer == VK_NULL_HANDLE) {
+            continue;
+        }
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                push.modelRows[row * 4 + column] = instance.model[static_cast<std::size_t>(column * 4 + row)];
+            }
+        }
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cmd, 0, 1, &instance.vertexBuffer, &offset);
+        vkCmdBindIndexBuffer(cmd, instance.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+        for (const kotor::TextureBatch& batch : *instance.batches) {
+            // Matter only: no glows, effects, flares, water, grass cards, or the sky dome.
+            if (batch.indexCount < 3u || batch.blend == kotor::BlendMode::Additive || batch.shell != 0u || batch.unlit
+                || !batch.depthTest || !batch.writeDepth || batch.envOnlyAlpha >= 0.0f || batch.maxDistance > 0.0f
+                || skyRoom(scene, batch.room)
+                || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
+                continue;
+            }
+            const VkDescriptorSet texture = sceneRenderer.textureDescriptor(batch.texture);
+            if (texture == VK_NULL_HANDLE) {
+                continue;
+            }
+            // Alpha-tested cutouts at their own reference; blended surfaces at one half, as the rays test them.
+            push.alpha[0] = batch.alphaRef >= 0.0f ? batch.alphaRef
+                : batch.blend == kotor::BlendMode::Alpha ? 0.5f
+                                                        : -1.0f;
+            vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               sizeof(push), &push);
+            if (texture != bound) {
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowLayout_, 0, 1, &texture, 0, nullptr);
+                bound = texture;
+            }
+            vkCmdDrawIndexed(cmd, batch.indexCount, 1, batch.firstIndex, 0, 0);
+        }
+    }
+    vkCmdEndRendering(cmd);
+}
+
+bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Frame& frame,
+                              const VulkanScene& sceneRenderer)
+{
+    if (!ready() || pool_ == VK_NULL_HANDLE || frame.scene == nullptr || frame.motion == nullptr
+        || slot >= slots_ || frame.depthView == VK_NULL_HANDLE || frame.extent.width != extent_.width
+        || frame.extent.height != extent_.height) {
+        return false;
+    }
+    const Settings settings(frame.scene, volumetricsFlag_, frame.relightAllowed);
+    if (!settings.composite()) {
+        historyValid_ = false;
+        return false;
+    }
+    const kotor::Scene& scene = *frame.scene;
+    readTimings(slot);
+    if (queries_ != VK_NULL_HANDLE) {
+        vkCmdResetQueryPool(cmd, queries_, slot * 4u, 4u);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries_, slot * 4u);
+    }
+    const std::uint32_t parity = parity_;
+    const VkDescriptorSet set = sets_[slot * 2u + parity];
+    if (setDepthView_[slot * 2u + parity] != frame.depthView) {
+        VkDescriptorImageInfo depth{nearest_, frame.depthView, frame.depthLayout};
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = set;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &depth;
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        setDepthView_[slot * 2u + parity] = frame.depthView;
+    }
+    if (!imagesInitialized_) {
+        for (Image* image : {&march_, &history_[0], &history_[1], &distance_[0], &distance_[1]}) {
+            imageBarrier(cmd, image->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, kCompute | kFragment, kRead | kWrite);
+        }
+        imageBarrier(cmd, sunShadow_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+                     kCompute | kFragment, kRead);
+        imagesInitialized_ = true;
+    }
+
+    // ---- this frame's block ----
+    const kotor::SceneLight::Volumetrics& haze = settings.haze;
+    AtmosFrame block{};
+    const Mat4 inv = inverse(frame.motion->viewProjection);
+    std::memcpy(block.invViewProj, inv.m, sizeof(block.invViewProj));
+    std::memcpy(block.previousViewProj, frame.motion->previous, sizeof(block.previousViewProj));
+    const kotor::Vec3 eye = frame.camera.eye;
+    const bool cut = frame.motion->cut || !historyValid_;
+    set4(block.eye, eye, haze.maxDistance);
+    set4(block.previousEye, cut ? eye : previousEye_, cut ? 0.0f : kHistoryBlend);
+    kotor::Vec3 sunDir = kotor::normalize(scene.sunPosition - eye);
+    if (const kotor::SceneLight* file = scene.sceneLight.get()) {
+        if (const std::optional<kotor::Vec3> asked = file->sunDirection()) {
+            sunDir = *asked;
+        }
+    }
+    const kotor::Vec3 sunColour = toLinear(scene.diffuse) * (haze.intensity * haze.sunShafts);
+    const bool sunOn = settings.volumetrics && sunDir.z > -0.05f && (sunColour.x + sunColour.y + sunColour.z) > 0.0f;
+    // The sun shadow map: an orthographic box of half size max distance around the eye, its centre snapped to the
+    // map's texels so the shafts do not crawl when the camera moves.
+    const float halfSize = std::max(haze.maxDistance, 1.0f);
+    const float range = kShadowDepthHalfRange;
+    const kotor::Vec3 forward = sunDir * -1.0f;
+    const kotor::Vec3 up = std::fabs(sunDir.z) > 0.99f ? kotor::Vec3{0.0f, 1.0f, 0.0f} : kotor::Vec3{0.0f, 0.0f, 1.0f};
+    const kotor::Vec3 side = kotor::normalize(kotor::cross(forward, up));
+    const kotor::Vec3 lightUp = kotor::cross(side, forward);
+    const float texel = 2.0f * halfSize / static_cast<float>(kShadowSize);
+    const float cx = std::floor(kotor::dot(side, eye) / texel) * texel;
+    const float cy = std::floor(kotor::dot(lightUp, eye) / texel) * texel;
+    const float cz = kotor::dot(sunDir, eye);
+    float* m = block.sunViewProj; // column major: x = side / h, y = up / h, depth = (cz + R - sun . p) / 2R
+    m[0] = side.x / halfSize;
+    m[4] = side.y / halfSize;
+    m[8] = side.z / halfSize;
+    m[12] = -cx / halfSize;
+    m[1] = lightUp.x / halfSize;
+    m[5] = lightUp.y / halfSize;
+    m[9] = lightUp.z / halfSize;
+    m[13] = -cy / halfSize;
+    m[2] = -sunDir.x / (2.0f * range);
+    m[6] = -sunDir.y / (2.0f * range);
+    m[10] = -sunDir.z / (2.0f * range);
+    m[14] = (cz + range) / (2.0f * range);
+    m[15] = 1.0f;
+    set4(block.sunDirection, sunDir, sunOn ? 1.0f : 0.0f);
+    set4(block.sunRadiance, sunOn ? sunColour : kotor::Vec3{}, std::clamp(haze.anisotropy, -0.95f, 0.95f));
+    const kotor::Vec3 ambient = toLinear(scene.ambient + scene.dynamicAmbient) * (haze.ambient * haze.intensity);
+    set4(block.ambientRadiance, ambient, haze.density);
+    set4(block.medium, haze.colour, haze.heightFalloff);
+    const float baseHeight = haze.baseHeight.value_or(scene.entry.z);
+
+    // The scene light file's lights: the nearest that reach the haze or relight the view.
+    std::uint32_t lightCount = 0;
+    std::uint32_t hazeLights = 0;
+    std::uint32_t relitLights = 0;
+    if (settings.lights != nullptr) {
+        std::vector<std::pair<float, const kotor::SceneLight::Light*>> order;
+        for (const kotor::SceneLight::Light& light : *settings.lights) {
+            const bool inHaze = settings.volumetrics && light.volumetric;
+            const bool relight = settings.relight && light.relight;
+            const float reach = kotor::length(light.position - eye) - light.radius;
+            if ((inHaze || relight) && reach < std::max(haze.maxDistance, 200.0f)) {
+                order.emplace_back(reach, &light);
+            }
+        }
+        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [reach, light] : order) {
+            if (lightCount >= kMaxLights) {
+                break;
+            }
+            const std::uint32_t flags = (settings.volumetrics && light->volumetric ? 1u : 0u)
+                | (settings.relight && light->relight ? 2u : 0u);
+            hazeLights += flags & 1u;
+            relitLights += (flags >> 1) & 1u;
+            set4(block.lightPosition[lightCount], light->position, light->radius);
+            set4(block.lightColour[lightCount], toLinear(light->colour) * light->intensity, static_cast<float>(flags));
+            set4(block.lightSpot[lightCount], light->direction, light->spot ? 1.0f : 0.0f);
+            constexpr float kRadians = 3.14159265358979323846f / 180.0f;
+            const float outer = light->coneDegrees * kRadians;
+            const float inner = outer * (1.0f - std::clamp(light->softness, 0.0f, 1.0f));
+            block.lightCone[lightCount][0] = std::cos(inner);
+            block.lightCone[lightCount][1] = std::cos(outer);
+            ++lightCount;
+        }
+    }
+    block.params[0] = baseHeight;
+    block.params[1] = static_cast<float>(kSteps);
+    block.params[2] = static_cast<float>(frameIndex_ % 4096u);
+    block.params[3] = static_cast<float>(lightCount);
+    block.extent[0] = static_cast<float>(extent_.width);
+    block.extent[1] = static_cast<float>(extent_.height);
+    block.extent[2] = static_cast<float>(half_.width);
+    block.extent[3] = static_cast<float>(half_.height);
+    block.shadow[0] = 1.0f / static_cast<float>(kShadowSize);
+    block.shadow[1] = 0.15f / (2.0f * range); // 15 cm, in shadow depth units
+    block.shadow[2] = settings.volumetrics ? 1.0f : 0.0f;
+    block.shadow[3] = static_cast<float>(debugView_);
+    // Grade: exposure, white balance from temperature and tint (luminance kept), contrast, saturation, LGG.
+    const kotor::SceneLight::Grade& g = settings.grade;
+    set4(block.grade0, g.lift, std::exp2(settings.exposure));
+    set4(block.grade1, {1.0f / g.gamma.x, 1.0f / g.gamma.y, 1.0f / g.gamma.z}, g.saturation);
+    set4(block.grade2, g.gain, g.contrast);
+    kotor::Vec3 balance{1.0f + 0.25f * g.temperature, 1.0f - 0.2f * g.tint, 1.0f - 0.25f * g.temperature};
+    const float balanceLuma = 0.2126f * balance.x + 0.7152f * balance.y + 0.0722f * balance.z;
+    balance = balance * (1.0f / std::max(balanceLuma, 1e-3f));
+    set4(block.grade3, balance, g.neutral() ? 0.0f : 1.0f);
+    std::memcpy(frameMapped_[slot], &block, sizeof(block));
+
+    if (loggedFor_ != scene.sceneLight.get() || loggedModule_ != scene.module || loggedVolumetrics_ != settings.volumetrics) {
+        loggedFor_ = scene.sceneLight.get();
+        loggedModule_ = scene.module;
+        loggedVolumetrics_ = settings.volumetrics;
+        logInfo(concat("Remaster atmosphere for ", scene.module, ": volumetrics ",
+                       settings.volumetrics
+                           ? concat("on (density ", haze.density, "/m, height falloff ", haze.heightFalloff,
+                                    "/m from z ", baseHeight, ", g ", haze.anisotropy, ", intensity ", haze.intensity,
+                                    ", sun shafts ", sunOn ? haze.sunShafts : 0.0f, ", ambient ", haze.ambient,
+                                    ", max distance ", haze.maxDistance, " m, ", kSteps, " steps at ", half_.width, "x",
+                                    half_.height, ")")
+                           : std::string("off"),
+                       ", exposure ", settings.exposure, " stops, grade ", g.neutral() ? "neutral" : "on", ", lights ",
+                       lightCount, " (", hazeLights, " in the haze, ", relitLights, " relit)"));
+    }
+
+    // The scene pass wrote the depth; the layout change the caller made covered the fragment stage only.
+    memoryBarrier(cmd, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | kFragment, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                  kCompute | kFragment, kRead);
+    // Last frame's passes read and wrote the haze images.
+    memoryBarrier(cmd, kCompute | kFragment, kRead | kWrite, kCompute, kRead | kWrite);
+
+    if (settings.volumetrics) {
+        imageBarrier(cmd, sunShadow_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
+                     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                     VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        renderSunShadow(cmd, scene, sceneRenderer, sunOn ? block.sunViewProj : nullptr);
+        imageBarrier(cmd, sunShadow_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                     VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kCompute | kFragment, kRead);
+    }
+    if (queries_ != VK_NULL_HANDLE) {
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, slot * 4u + 1u);
+    }
+    if (settings.volumetrics) {
+        const std::uint32_t groupsX = (half_.width + 7u) / 8u;
+        const std::uint32_t groupsY = (half_.height + 7u) / 8u;
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computeLayout_, 0, 1, &set, 0, nullptr);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, marchPipeline_);
+        vkCmdDispatch(cmd, groupsX, groupsY, 1);
+        memoryBarrier(cmd, kCompute, kWrite, kCompute, kRead);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, temporalPipeline_);
+        vkCmdDispatch(cmd, groupsX, groupsY, 1);
+        memoryBarrier(cmd, kCompute, kWrite, kFragment, kRead);
+        historyValid_ = true;
+        previousEye_ = eye;
+        parity_ = 1u - parity_;
+    } else {
+        historyValid_ = false;
+    }
+    if (queries_ != VK_NULL_HANDLE) {
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, slot * 4u + 2u);
+    }
+
+    // ---- the composite: reads a copy of the scene, writes the scene ----
+    imageBarrier(cmd, frame.colour, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kColourOut, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    imageBarrier(cmd, sceneCopy_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kFragment, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                 VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkImageCopy region{};
+    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.dstSubresource = region.srcSubresource;
+    region.extent = {extent_.width, extent_.height, 1};
+    vkCmdCopyImage(cmd, frame.colour, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sceneCopy_.image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    imageBarrier(cmd, sceneCopy_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                 kFragment, kRead);
+    imageBarrier(cmd, frame.colour, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                 kColourOut, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    VkRenderingAttachmentInfo attachment{};
+    attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    attachment.imageView = frame.colourView;
+    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    info.renderArea.extent = extent_;
+    info.layerCount = 1;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &attachment;
+    vkCmdBeginRendering(cmd, &info);
+    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(extent_.width), static_cast<float>(extent_.height), 0.0f, 1.0f};
+    const VkRect2D scissor{{0, 0}, extent_};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, compositePipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, computeLayout_, 0, 1, &set, 0, nullptr);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+    if (queries_ != VK_NULL_HANDLE) {
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, slot * 4u + 3u);
+        queryWritten_[slot] = true;
+    }
+    // Later passes (rm-post, the upscaler) read and write the colour.
+    memoryBarrier(cmd, kColourOut, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, kColourOut | kFragment | kCompute
+                      | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | kRead
+                      | VK_ACCESS_TRANSFER_READ_BIT);
+    ++frameIndex_;
+    return true;
+}
+
+void VulkanAtmosphere::shutdown()
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    if (timed_ > 0) {
+        const double n = static_cast<double>(timed_);
+        logInfo(concat("Remaster atmosphere GPU: sun shadow ", shadowTotal_ / n, " ms, haze ", hazeTotal_ / n,
+                       " ms, composite ", compositeTotal_ / n, " ms (", timed_, " frames)"));
+    }
+    destroyImage(sunShadow_);
+    destroyImage(march_);
+    for (Image& image : history_) {
+        destroyImage(image);
+    }
+    for (Image& image : distance_) {
+        destroyImage(image);
+    }
+    destroyImage(sceneCopy_);
+    for (std::size_t i = 0; i < frameBuffers_.size(); ++i) {
+        if (frameBuffers_[i] != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device_, frameBuffers_[i], nullptr);
+        }
+        if (frameMemory_[i] != VK_NULL_HANDLE) {
+            vkFreeMemory(device_, frameMemory_[i], nullptr);
+        }
+    }
+    frameBuffers_.clear();
+    frameMemory_.clear();
+    frameMapped_.clear();
+    if (queries_ != VK_NULL_HANDLE) {
+        vkDestroyQueryPool(device_, queries_, nullptr);
+        queries_ = VK_NULL_HANDLE;
+    }
+    if (pool_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device_, pool_, nullptr);
+        pool_ = VK_NULL_HANDLE;
+    }
+    for (VkPipeline* pipeline : {&marchPipeline_, &temporalPipeline_, &compositePipeline_, &shadowPipeline_}) {
+        if (*pipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device_, *pipeline, nullptr);
+            *pipeline = VK_NULL_HANDLE;
+        }
+    }
+    for (VkPipelineLayout* layout : {&computeLayout_, &shadowLayout_}) {
+        if (*layout != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(device_, *layout, nullptr);
+            *layout = VK_NULL_HANDLE;
+        }
+    }
+    if (setLayout_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorSetLayout(device_, setLayout_, nullptr);
+        setLayout_ = VK_NULL_HANDLE;
+    }
+    for (VkSampler* sampler : {&nearest_, &shadowSampler_}) {
+        if (*sampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device_, *sampler, nullptr);
+            *sampler = VK_NULL_HANDLE;
+        }
+    }
+    sets_.clear();
+    setDepthView_.clear();
+    extent_ = {};
+    imagesInitialized_ = false;
+    historyValid_ = false;
+    loggedFor_ = nullptr;
+    loggedModule_.clear();
+    device_ = VK_NULL_HANDLE;
+}
+
+} // namespace ke

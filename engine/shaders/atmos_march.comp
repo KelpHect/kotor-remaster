@@ -1,0 +1,106 @@
+#version 460
+// Remaster volumetrics, pass 1 of 3 (render/VulkanAtmosphere.h): at half resolution, a raymarch from the eye to
+// the nearest surface of the 2x2 block (or the max distance), jittered per pixel and per frame. Height haze
+// (exponential falloff above the base height) lit by the sun through the sun shadow map (Henyey-Greenstein
+// phase), the ambient and the scene light file's point and spot lights. Writes the light scattered toward the
+// eye (rgb) and the transmittance (a), and the block's distance for the temporal pass and the upsample.
+#include "atmos_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D sceneDepth;
+layout(set = 0, binding = 1) uniform sampler2DShadow sunShadow;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D marchOut;
+layout(set = 0, binding = 5, r32f) uniform writeonly image2D halfDistanceOut;
+
+float density(float z)
+{
+    // Below the base height the haze thickens, capped so a deep pit does not turn opaque.
+    float above = z - atmos.params.x;
+    return atmos.ambientRadiance.w * min(exp(-atmos.medium.w * above), 4.0);
+}
+
+float sunVisibility(vec3 world)
+{
+    if (atmos.sunDirection.w < 0.5) {
+        return 1.0;
+    }
+    vec4 clip = atmos.sunViewProj * vec4(world, 1.0);
+    vec2 uv = clip.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || clip.z <= 0.0 || clip.z >= 1.0) {
+        return 1.0;
+    }
+    return texture(sunShadow, vec3(uv, clip.z - atmos.shadow.y));
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 halfSize = ivec2(atmos.extent.zw);
+    if (pixel.x >= halfSize.x || pixel.y >= halfSize.y) {
+        return;
+    }
+    ivec2 fullSize = ivec2(atmos.extent.xy);
+    // The nearest surface of the 2x2 block: a character's edge keeps its own haze, the background takes a
+    // neighbour's in the upsample.
+    ivec2 base = pixel * 2;
+    float depth = 1.0;
+    ivec2 chosen = base;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 p = min(base + ivec2(i & 1, i >> 1), fullSize - 1);
+        float d = texelFetch(sceneDepth, p, 0).r;
+        if (d < depth) {
+            depth = d;
+            chosen = p;
+        }
+    }
+    vec2 uv = (vec2(chosen) + 0.5) / atmos.extent.xy;
+    vec3 eye = atmos.eye.xyz;
+    bool sky = depth >= 1.0;
+    vec3 far = atmosWorldAt(uv, sky ? 0.999999 : depth);
+    vec3 ray = far - eye;
+    float surface = sky ? kAtmosSkyDistance : length(ray);
+    vec3 dir = ray / max(length(ray), 1e-6);
+    imageStore(halfDistanceOut, pixel, vec4(surface, 0.0, 0.0, 0.0));
+
+    float reach = min(surface, atmos.eye.w);
+    int steps = clamp(int(atmos.params.y), 1, kAtmosMaxSteps);
+    float dt = reach / float(steps);
+    float jitter = atmosNoise(vec2(pixel), atmos.params.z);
+    float g = atmos.sunRadiance.w;
+    float sunPhase = atmosPhase(dot(dir, atmos.sunDirection.xyz), g);
+    vec3 sunLight = atmos.sunRadiance.rgb * sunPhase;
+    bool sunOn = dot(sunLight, sunLight) > 0.0;
+    int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
+
+    vec3 scattered = vec3(0.0);
+    float transmittance = 1.0;
+    for (int s = 0; s < kAtmosMaxSteps && s < steps; ++s) {
+        float t = (float(s) + jitter) * dt;
+        vec3 p = eye + dir * t;
+        float sigma = density(p.z);
+        if (sigma <= 0.0) {
+            continue;
+        }
+        vec3 light = atmos.ambientRadiance.rgb;
+        if (sunOn) {
+            light += sunLight * sunVisibility(p);
+        }
+        for (int i = 0; i < kAtmosMaxLights && i < lightCount; ++i) {
+            if ((int(atmos.lightColour[i].w) & 1) == 0) {
+                continue;
+            }
+            vec3 toLight = atmos.lightPosition[i].xyz - p;
+            float r = atmos.lightPosition[i].w;
+            if (dot(toLight, toLight) >= r * r) {
+                continue;
+            }
+            light += atmosLightAt(i, toLight) * atmosPhase(dot(dir, normalize(toLight)), g);
+        }
+        float stepTransmittance = exp(-sigma * dt);
+        // Energy-conserving step: the light scattered over the step, attenuated by what lies before it.
+        scattered += transmittance * (1.0 - stepTransmittance) * light * atmos.medium.rgb;
+        transmittance *= stepTransmittance;
+    }
+    imageStore(marchOut, pixel, vec4(scattered, transmittance));
+}

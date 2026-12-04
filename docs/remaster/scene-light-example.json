@@ -1,0 +1,27 @@
+{
+    "version": 1,
+    "module": "danm13",
+    "_note": "Example remaster scene light file (docs/remaster/atmosphere.md). Our own data, not a game asset: keep real files outside the repo and the game folder.",
+    "sun": { "azimuth": 250, "elevation": 14, "colour": [1.0, 0.72, 0.45], "intensity": 1.15 },
+    "ambient": { "colour": [0.42, 0.42, 0.52], "intensity": 0.9 },
+    "exposure": 0.1,
+    "grade": {
+        "lift": [0.0, 0.0, 0.0], "gamma": [1.0, 1.0, 1.0], "gain": [1.0, 1.0, 1.0],
+        "temperature": 0.12, "tint": 0.0, "saturation": 1.05, "contrast": 1.05
+    },
+    "fog": { "enabled": true, "colour": [0.62, 0.56, 0.5], "density": 1.0 },
+    "lights": [
+        {
+            "type": "point", "position": [100.0, 60.0, 2.5], "colour": [1.0, 0.6, 0.3],
+            "radius": 6.0, "intensity": 1.5, "casts_shadow": false, "volumetric": true, "relight": true
+        },
+        {
+            "type": "spot", "position": [96.0, 58.0, 5.0], "direction": [0.0, 0.3, -1.0], "cone": 25,
+            "softness": 0.3, "colour": [0.8, 0.9, 1.0], "radius": 10.0, "intensity": 2.0
+        }
+    ],
+    "volumetrics": {
+        "enabled": true, "density": 0.004, "height_falloff": 0.05, "base_height": null, "anisotropy": 0.45,
+        "intensity": 0.5, "colour": [1.0, 0.97, 0.92], "max_distance": 90, "ambient": 0.4, "sun_shafts": 1.0
+    }
+}

@@ -697,4 +697,40 @@ inline constexpr std::uint32_t kRtPtOutputCompSet1Binding27Count = 1u; // combin
 inline constexpr std::uint32_t kRtPtCompositeFragPushConstantBytes = 0u;
 inline constexpr std::uint32_t kRtPtCompositeFragSet0Binding0Count = 1u; // combined_image_sampler ptColour
 
+// atmos_shadow.vert (vert)
+inline constexpr std::uint32_t kAtmosShadowVertPushConstantBytes = 128u;
+
+// atmos_shadow.frag (frag)
+inline constexpr std::uint32_t kAtmosShadowFragPushConstantBytes = 128u;
+inline constexpr std::uint32_t kAtmosShadowFragSet0Binding0Count = 1u; // combined_image_sampler baseTexture
+
+// atmos_march.comp (comp)
+inline constexpr std::uint32_t kAtmosMarchCompPushConstantBytes = 0u;
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding0Count = 1u; // combined_image_sampler sceneDepth
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding1Count = 1u; // combined_image_sampler sunShadow
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding2Count = 1u; // storage_image marchOut
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding5Count = 1u; // storage_image halfDistanceOut
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7BlockBytes = 1424u;
+
+// atmos_temporal.comp (comp)
+inline constexpr std::uint32_t kAtmosTemporalCompPushConstantBytes = 0u;
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding2Count = 1u; // storage_image marchIn
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding3Count = 1u; // storage_image historyIn
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding4Count = 1u; // storage_image historyOut
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding5Count = 1u; // storage_image halfDistance
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7BlockBytes = 1424u;
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding8Count = 1u; // storage_image previousHalfDistance
+
+// atmos_composite.frag (frag)
+inline constexpr std::uint32_t kAtmosCompositeFragPushConstantBytes = 0u;
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding0Count = 1u; // combined_image_sampler sceneDepth
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding1Count = 1u; // combined_image_sampler sunShadow
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding4Count = 1u; // storage_image haze
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding5Count = 1u; // storage_image halfDistance
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding6Count = 1u; // combined_image_sampler sceneCopy
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7BlockBytes = 1424u;
+
 } // namespace ke::shader_interface

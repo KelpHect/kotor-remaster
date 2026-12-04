@@ -28,6 +28,8 @@ struct FormatError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+struct SceneLight; // kotor/SceneLight.h: a remaster per-scene lighting override
+
 struct Vec2 {
     float x = 0.0f;
     float y = 0.0f;
@@ -2078,6 +2080,12 @@ struct Scene {
     float fogNear = 40.0f;
     float fogFar = 160.0f;
     bool fogOn = false;
+    // Retail's sun: the shipped model gidy_sun at 4000, 4500, 7000 (00608edd). Only a remaster scene light
+    // file (kotor/SceneLight.h) moves it; Classic never does.
+    Vec3 sunPosition{4000.0f, 4500.0f, 7000.0f};
+    // The remaster scene light file applied to this scene (kotor/SceneLight.h), or null (Classic, and the
+    // remaster without a file). The renderer reads its look (exposure, grade, volumetrics, extra lights).
+    std::shared_ptr<const SceneLight> sceneLight;
     float alphaTest = 0.2f;        // ARE AlphaTest. Retail stores it (00508c50) and its alpha func does not read it.
     std::string defaultEnvMap;     // ARE DefaultEnvMap
     std::uint32_t sourceBytes = 0;

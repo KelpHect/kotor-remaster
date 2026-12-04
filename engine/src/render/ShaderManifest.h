@@ -55,6 +55,11 @@ inline constexpr Entry kEntries[] = {
     {"rt/pt_caustic.comp", "kPtCausticCompSpv", "4f9bf2726fcf350b7af2d818cd52be23a6dd2b6504633a54ec9d11af16cc3d46", 18928u},
     {"rt/pt_output.comp", "kPtOutputCompSpv", "b5ac4087d15ae1ede28baf9a93e653c4aed8563b90fce0293748e5d3a4344e48", 13224u},
     {"rt/pt_composite.frag", "kPtCompositeFragSpv", "2a0f50615224ae4056eb7e234b0c83110375a935885f758fdc16a455afd46a2b", 760u},
+    {"atmos_shadow.vert", "kAtmosShadowVertSpv", "a7f5d97465c680f757b407ddc82d5dc66eb23869815272e571fbd2a321f261bf", 2000u},
+    {"atmos_shadow.frag", "kAtmosShadowFragSpv", "d35397fede82ca5ed7cdbe9d95f29ebedfd2fde7e4cd48166d6e0e0a44113561", 1268u},
+    {"atmos_march.comp", "kAtmosMarchCompSpv", "dc4d8dce82c1c90b7e6be58b5dd3df352dfe1b661c6b41200da7a117dbc48da8", 15476u},
+    {"atmos_temporal.comp", "kAtmosTemporalCompSpv", "914e9e7c8cb764df1a0edd74afcd47067c44c0b9376407fbee977095d07076b0", 11056u},
+    {"atmos_composite.frag", "kAtmosCompositeFragSpv", "8461e5872401344dd6177448f7b5aacf9eec3c836e65c741adee78d0e2e62caf", 19556u},
 };
 
 } // namespace ke::shader_manifest

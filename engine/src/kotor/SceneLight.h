@@ -1,0 +1,110 @@
+#pragma once
+
+// Remaster per-scene lighting override (docs/remaster/atmosphere.md). A JSON file we author for a module
+// (never game data): the sun, the ambient, the fog, extra point and spot lights, exposure, a colour grade
+// and the volumetric haze. Only the remaster frame applies it; Classic never reads one.
+//
+// Colours are in the space KotOR stores its light colours in (the ARE and MDL colours, display-referred);
+// the renderer decodes them where it works in linear light. Every field is optional: what a file leaves out
+// keeps the area's own value.
+
+#include "kotor/Formats.h"
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ke::kotor {
+
+struct SceneLight {
+    struct Sun {
+        // Degrees. Azimuth on the compass of the area: 0 = +Y (north), 90 = +X (east). Elevation above the
+        // horizon. Both or neither: a file that sets only one keeps the area's direction.
+        std::optional<float> azimuth;
+        std::optional<float> elevation;
+        std::optional<Vec3> colour;      // the ARE sun diffuse it replaces
+        float intensity = 1.0f;          // multiplies the colour (the area's when no colour is given)
+    };
+    struct Ambient {
+        std::optional<Vec3> colour;      // replaces the ARE SunAmbient
+        float intensity = 1.0f;          // multiplies SunAmbient and DynAmbient
+    };
+    struct Fog {
+        std::optional<bool> enabled;
+        std::optional<Vec3> colour;
+        std::optional<float> nearDistance; // metres
+        std::optional<float> farDistance;
+        float density = 1.0f;            // > 1 thicker: near and far are divided by it
+    };
+    struct Grade {
+        Vec3 lift{0.0f, 0.0f, 0.0f};
+        Vec3 gamma{1.0f, 1.0f, 1.0f};
+        Vec3 gain{1.0f, 1.0f, 1.0f};
+        float temperature = 0.0f;        // -1 cool .. +1 warm
+        float tint = 0.0f;               // -1 green .. +1 magenta
+        float saturation = 1.0f;
+        float contrast = 1.0f;           // around mid grey, in log space
+        bool neutral() const;
+    };
+    struct Light {
+        bool spot = false;
+        Vec3 position;
+        Vec3 colour{1.0f, 1.0f, 1.0f};
+        float radius = 5.0f;             // metres: the light's reach
+        float intensity = 1.0f;
+        bool castsShadow = false;        // the area light's shadow flag (ray-traced shadows, shadow maps)
+        Vec3 direction{0.0f, 0.0f, -1.0f}; // spot: where it points
+        float coneDegrees = 30.0f;       // spot: half angle of the full beam
+        float softness = 0.25f;          // spot: the fraction of the cone that fades out
+        bool volumetric = true;          // scatters in the haze
+        bool relight = false;            // also lights the visible surfaces in screen space (lightmapped rooms)
+    };
+    struct Volumetrics {
+        std::optional<bool> enabled;     // overrides --remaster-volumetrics for this scene
+        float density = 0.012f;          // extinction per metre at the base height
+        float heightFalloff = 0.06f;     // per metre above the base height
+        std::optional<float> baseHeight; // world z; default: the area's entry point
+        float anisotropy = 0.6f;         // Henyey-Greenstein g
+        float intensity = 1.0f;          // scales the light the haze scatters
+        Vec3 colour{1.0f, 1.0f, 1.0f};   // scattering albedo tint
+        float maxDistance = 90.0f;       // metres from the eye
+        float ambient = 1.0f;            // share of the ambient the haze scatters
+        float sunShafts = 1.0f;          // share of the sun (0 = haze lit by ambient and lights only)
+    };
+
+    std::string source;                  // the file, for the log
+    std::string module;                  // optional "module": a file for another module is refused
+    Sun sun;
+    Ambient ambient;
+    Fog fog;
+    float exposure = 0.0f;               // stops
+    Grade grade;
+    std::vector<Light> lights;
+    Volumetrics volumetrics;
+    bool hasSun = false;
+    bool hasAmbient = false;
+    bool hasFog = false;
+    bool hasGrade = false;
+
+    // The direction toward the sun the file asks for, if it sets one.
+    std::optional<Vec3> sunDirection() const;
+    // True when the renderer's composite pass has something to do (exposure, grade or relit lights).
+    bool needsComposite() const;
+    // No "module" key, or the same module name (any case).
+    bool appliesTo(const std::string& sceneModule) const;
+};
+
+// Parses a scene light file's text. False and a message on any syntax error, unknown key or bad value.
+bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error);
+bool loadSceneLight(const std::filesystem::path& path, SceneLight& out, std::string& error);
+// Applies the data-level part (sun, ambient, fog, extra lights) to the scene and keeps the file on it
+// (Scene::sceneLight). Returns one line per change for the log. Lights are appended after the area's own,
+// so their indices stay valid.
+std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>& light, Scene& scene);
+// The file for a module: <dir>/<module>.json when it exists, else `file` (either may be empty).
+std::filesystem::path resolveSceneLight(const std::filesystem::path& file, const std::filesystem::path& dir,
+                                        const std::string& module);
+
+} // namespace ke::kotor
