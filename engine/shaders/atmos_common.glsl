@@ -22,6 +22,14 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 grade1;           // rgb 1 / gamma, w saturation
     vec4 grade2;           // rgb gain, w contrast
     vec4 grade3;           // rgb white balance, w 1 = grade on
+    vec4 range;            // x clear distance (metres, 0 = none), y sky veil (share of the haze before the sky)
+    vec4 skySun;           // procedural sky (kotor/SkyState.h): xyz toward the sun, w turbidity
+    vec4 skyMoon;          // xyz toward the moon, w phase (0 new, 0.5 full)
+    vec4 skyMoonLight;     // rgb the moon's light above the atmosphere, w the disc's brightness
+    vec4 skySunDisc;       // rgb the sun disc (after the atmosphere), w 1 = the procedural sky is on
+    vec4 skyParams;        // x radiance scale, y stars, z night (0..1), w seconds (clouds, twinkle)
+    vec4 skyClouds;        // x coverage, y speed, z direction (radians, compass), w twilight (0..1)
+    vec4 skyDaylight;      // rgb unused (1), w the sky's adaptation gain
     vec4 lightPosition[kAtmosMaxLights]; // xyz, w radius
     vec4 lightColour[kAtmosMaxLights];   // linear rgb x intensity, w flags (1 volumetric, 2 relight)
     vec4 lightSpot[kAtmosMaxLights];     // xyz direction, w 1 = spot

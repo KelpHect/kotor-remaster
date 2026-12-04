@@ -10,6 +10,7 @@
 
 #include "kotor/Formats.h"
 #include "kotor/Relight.h"
+#include "kotor/AtmosSky.h"
 
 #include <filesystem>
 #include <optional>
@@ -74,6 +75,8 @@ struct SceneLight {
         float maxDistance = 90.0f;       // metres from the eye
         float ambient = 1.0f;            // share of the ambient the haze scatters
         float sunShafts = 1.0f;          // share of the sun (0 = haze lit by ambient and lights only)
+        float clearDistance = 0.0f;      // metres: no haze nearer than this, full density from twice it
+        float skyVeil = 1.0f;            // share of the haze in front of the sky (0 = clear sky)
     };
 
     std::string source;                  // the file, for the log
@@ -89,6 +92,7 @@ struct SceneLight {
     // moves the sun with the hours (then "sun" may not give a direction).
     std::optional<RelightSettings> relight;
     std::optional<TimeOfDaySettings> timeOfDay;
+    SkyParams sky;
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;

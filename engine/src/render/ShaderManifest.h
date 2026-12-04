@@ -65,9 +65,10 @@ inline constexpr Entry kEntries[] = {
     {"rt/pt_composite.frag", "kPtCompositeFragSpv", "2a0f50615224ae4056eb7e234b0c83110375a935885f758fdc16a455afd46a2b", 760u},
     {"atmos_shadow.vert", "kAtmosShadowVertSpv", "a7f5d97465c680f757b407ddc82d5dc66eb23869815272e571fbd2a321f261bf", 2000u},
     {"atmos_shadow.frag", "kAtmosShadowFragSpv", "d35397fede82ca5ed7cdbe9d95f29ebedfd2fde7e4cd48166d6e0e0a44113561", 1268u},
-    {"atmos_march.comp", "kAtmosMarchCompSpv", "dc4d8dce82c1c90b7e6be58b5dd3df352dfe1b661c6b41200da7a117dbc48da8", 15476u},
-    {"atmos_temporal.comp", "kAtmosTemporalCompSpv", "914e9e7c8cb764df1a0edd74afcd47067c44c0b9376407fbee977095d07076b0", 11056u},
-    {"atmos_composite.frag", "kAtmosCompositeFragSpv", "8461e5872401344dd6177448f7b5aacf9eec3c836e65c741adee78d0e2e62caf", 19556u},
+    {"atmos_march.comp", "kAtmosMarchCompSpv", "98729b5c7de22d1ad9978965dbb5bb0fe1e71e1c30554597bde23f65b33a67e2", 16448u},
+    {"atmos_temporal.comp", "kAtmosTemporalCompSpv", "15e5df2caa43d27357c136a86f46f9de6123c7845a95ed7638debbf852afdf1f", 11432u},
+    {"atmos_skyview.comp", "kAtmosSkyviewCompSpv", "169a65e2f4fee00c68b7ef2b003d581ab759576ba2ffdf7195e505592329d8d1", 17364u},
+    {"atmos_composite.frag", "kAtmosCompositeFragSpv", "07680bdcda1dbc2c3d04f2b026b6d2f11c988cd88cfaeba9352f0a2b9be76cfc", 33264u},
     {"relight_shadow.vert", "kRelightShadowVertSpv", "4f1ac40044682818b84e220dec4476134038a0c78906e0001f13a723ba699e24", 2004u},
     {"relight_shadow.frag", "kRelightShadowFragSpv", "9438f77e0b9139b2f969c0fefd4040ad9a7896283bcd8cde4b06dc0be3d69eb3", 1272u},
 };

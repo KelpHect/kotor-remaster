@@ -5,6 +5,7 @@
 // file's surface lights, then the grade (white balance, contrast, saturation, lift / gamma / gain). Reads a copy
 // of the scene, writes the scene target; alpha is untouched.
 #include "atmos_common.glsl"
+#include "atmos_sky.glsl"
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColour;
@@ -14,6 +15,7 @@ layout(set = 0, binding = 1) uniform sampler2DShadow sunShadow;
 layout(set = 0, binding = 4, rgba16f) uniform readonly image2D haze;
 layout(set = 0, binding = 5, r32f) uniform readonly image2D halfDistance;
 layout(set = 0, binding = 6) uniform sampler2D sceneCopy;
+layout(set = 0, binding = 10) uniform sampler2D skyView;
 
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
 
@@ -46,6 +48,101 @@ vec4 upsampledHaze(vec2 uv, float distanceHere)
     return total > 1e-4 ? sum / total : closest;
 }
 
+float skyHash(vec3 p)
+{
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float skyValueNoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = skyHash(vec3(i, 7.0));
+    float b = skyHash(vec3(i + vec2(1.0, 0.0), 7.0));
+    float c = skyHash(vec3(i + vec2(0.0, 1.0), 7.0));
+    float d = skyHash(vec3(i + vec2(1.0, 1.0), 7.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+const int kSkyCloudOctaves = 5;
+const float kSkyStarCells = 260.0;
+const float kSkySunRadius = 0.0093;  // radians: 0.53 degrees across
+const float kSkyMoonRadius = 0.0175; // drawn larger than life (2 degrees across) so it reads on screen
+
+// The procedural sky toward `dir`: the sky-view table, the sun and moon discs, stars and clouds. Linear, on the
+// scene target's scale.
+vec3 proceduralSky(vec3 dir)
+{
+    vec3 lutDir = normalize(vec3(dir.xy, max(dir.z, 0.0)));
+    vec3 colour = textureLod(skyView, skyUvAt(lutDir), 0.0).rgb;
+    float aboveHorizon = smoothstep(-0.02, 0.03, dir.z);
+    float night = atmos.skyParams.z;
+
+    // Stars: one in a few hundred cells of a direction grid, twinkling, faded by the sky's own light.
+    if (night > 0.0 && atmos.skyParams.y > 0.0) {
+        vec3 cell = floor(dir * kSkyStarCells);
+        float h = skyHash(cell);
+        if (h > 0.996) {
+            vec3 centre = (cell + 0.5 + (vec3(skyHash(cell + 1.7), skyHash(cell + 3.1), skyHash(cell + 5.3)) - 0.5) * 0.6);
+            float d = length(dir * kSkyStarCells - centre);
+            float twinkle = 0.75 + 0.25 * sin(atmos.skyParams.w * (2.0 + 6.0 * h) + h * 400.0);
+            float magnitude = pow((h - 0.996) / 0.004, 3.0);
+            vec3 tint = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.9, 0.75), skyHash(cell + 9.1));
+            colour += tint * (smoothstep(0.55, 0.0, d) * magnitude * twinkle * 1.5 * night * atmos.skyParams.y)
+                * smoothstep(0.0, 0.25, dir.z);
+        }
+    }
+
+    // The moon: a lit sphere, its phase from the sun's real direction, with darker seas.
+    vec3 moonDir = atmos.skyMoon.xyz;
+    float cosMoon = dot(dir, moonDir);
+    if (cosMoon > cos(kSkyMoonRadius * 1.2)) {
+        vec3 side = normalize(cross(moonDir, abs(moonDir.z) > 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)));
+        vec3 upAxis = cross(side, moonDir);
+        vec2 q = vec2(dot(dir, side), dot(dir, upAxis)) / kSkyMoonRadius;
+        float r2 = dot(q, q);
+        if (r2 < 1.0) {
+            vec3 n = normalize(q.x * side + q.y * upAxis - sqrt(1.0 - r2) * moonDir);
+            float sunLit = max(dot(n, atmos.skySun.xyz), 0.0);
+            float seas = 0.7 + 0.3 * skyValueNoise(q * 3.0 + 11.0) * skyValueNoise(q * 7.0 + 3.0);
+            float edge = smoothstep(1.0, 0.92, r2);
+            vec3 moon = vec3(0.95, 0.95, 1.0) * seas * (sunLit + 0.02) * atmos.skyMoonLight.w;
+            colour = mix(colour, colour * 0.3 + moon, edge * aboveHorizon);
+        }
+    }
+
+    // Clouds: a drifting noise layer on a plane above the area, lit by the sky and the sun.
+    float coverage = atmos.skyClouds.x;
+    if (coverage > 0.0 && dir.z > 0.0) {
+        vec2 p = dir.xy / (dir.z + 0.12) * 0.9;
+        vec2 drift = vec2(sin(atmos.skyClouds.z), cos(atmos.skyClouds.z)) * atmos.skyClouds.y * atmos.skyParams.w;
+        p += drift;
+        float n = 0.0;
+        float amplitude = 0.5;
+        for (int i = 0; i < kSkyCloudOctaves; ++i) {
+            n += skyValueNoise(p) * amplitude;
+            p = p * 2.03 + vec2(1.7, 9.2);
+            amplitude *= 0.5;
+        }
+        float threshold = mix(0.72, 0.30, coverage);
+        float density = smoothstep(threshold, threshold + 0.18, n) * smoothstep(0.0, 0.15, dir.z);
+        vec3 sunTint = atmos.skySunDisc.rgb / 4.0;
+        float sunUp = max(atmos.skySun.z + 0.05, 0.0);
+        vec3 lit = dot(colour, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.3) + sunTint * (0.35 * sunUp + 0.25 * atmos.skyClouds.w)
+            + vec3(0.02, 0.025, 0.04) * night;
+        colour = mix(colour, lit, density * 0.85);
+    }
+
+    // The sun disc and its rim, dimmed through the atmosphere (the colour has the transmittance).
+    float cosSun = dot(dir, atmos.skySun.xyz);
+    float disc = smoothstep(cos(kSkySunRadius), cos(kSkySunRadius * 0.8), cosSun);
+    colour += atmos.skySunDisc.rgb * disc * aboveHorizon;
+    return colour;
+}
+
 vec3 surfaceNormal(vec2 uv, vec3 world)
 {
     vec2 texel = 1.0 / atmos.extent.xy;
@@ -73,6 +170,10 @@ void main()
     vec3 world = atmosWorldAt(vUv, sky ? 0.999999 : depth);
     float distanceHere = sky ? kAtmosSkyDistance : length(world - atmos.eye.xyz);
     int debugView = int(atmos.shadow.w);
+    if (sky && atmos.skySunDisc.w > 0.5) {
+        // The scene light file's sky replaces the area's sky dome (the haze depth has no sky rooms).
+        linear = proceduralSky(normalize(world - atmos.eye.xyz)) * (atmos.skyDaylight.w * atmos.grade0.w);
+    }
 
     int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
     if (!sky && lightCount > 0) {
