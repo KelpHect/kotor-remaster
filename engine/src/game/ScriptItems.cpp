@@ -944,7 +944,7 @@ struct ItemOps {
             syncCompanion(creature);
         }
         api().actor(creature).last["lastItemEquipped"] = item;
-        refreshModel(creature);
+        refreshModel(creature, slot);
         s.logEvent("equip " + attrStr(*gear, "item_resref") + " slot " + std::to_string(slot));
         return true;
     }
@@ -960,8 +960,9 @@ struct ItemOps {
         if (owner != creature) {
             return false;
         }
+        const std::int32_t slot = slotOf(item);
         unequipTo(creature, item);
-        refreshModel(creature);
+        refreshModel(creature, slot);
         return true;
     }
 
@@ -1122,9 +1123,11 @@ struct ItemOps {
     }
 
     // Weapons in the right and left hand slots show on a creature entity's model
-    // (the loader's weapon attach is rebuilt). Armour and other slots have no
-    // runtime model in the existing pipeline.
-    void refreshModel(std::uint32_t creature) const
+    // (the loader's weapon attach is rebuilt), and the Body slot's armour picks the
+    // body model (retail 00697610: its BodyVariation and TextureVar, as at spawn).
+    // changedSlot is the slot an equip or unequip touched; -1 is a full refresh,
+    // which re-reads the PC's body (a spawn or a load put the worn armour back).
+    void refreshModel(std::uint32_t creature, std::int32_t changedSlot = -1) const
     {
         syncEffects(creature); // every equip and unequip lands here
         const std::size_t index = s.bodyOfObject(creature);
@@ -1144,6 +1147,17 @@ struct ItemOps {
             return kotor::itemHandModel(s.install_, *baseitems, baseItem,
                                         templ != nullptr ? templ->modelVariation : 0);
         };
+        // Read before the entity reference: wornIn may load the creature's items.
+        std::optional<kotor::BodyVariant> wantBody;
+        if (changedSlot == 1 || (changedSlot < 0 && creature == pc())) {
+            if (creature == pc()) {
+                wantBody = s.wornBodyVariant(); // character_.inventory's Body row, the avatar's spawn source
+            } else if (const script::GameObject* armour = object(wornIn(creature, 1)); armour != nullptr) {
+                wantBody = kotor::armorBodyVariant(s.install_, attrStr(*armour, "item_resref"));
+            } else {
+                wantBody = kotor::BodyVariant{};
+            }
+        }
         kotor::Entity& entity = s.scene_.entities[index];
         std::int32_t rightWield = 0;
         std::int32_t leftWield = 0;
@@ -1154,10 +1168,22 @@ struct ItemOps {
         const std::string wantHead = handOf(wornIn(creature, 0), headWield);
         entity.rightWield = rightWield;
         entity.leftWield = leftWield;
-        if (wantRight != entity.weaponModel || wantLeft != entity.offhandModel || wantHead != entity.headItemModel) {
-            entity.weaponModel = wantRight;
-            entity.offhandModel = wantLeft;
-            entity.headItemModel = wantHead;
+        const bool handsChanged =
+            wantRight != entity.weaponModel || wantLeft != entity.offhandModel || wantHead != entity.headItemModel;
+        entity.weaponModel = wantRight;
+        entity.offhandModel = wantLeft;
+        entity.headItemModel = wantHead;
+        // Only a change of the Body slot (or the PC's full refresh) re-reads the body: an NPC's body came from its
+        // template's Equip_ItemList at load, and another slot's equip leaves it as it is.
+        bool bodyRebuilt = false;
+        if (wantBody.has_value()) {
+            const kotor::BodyVariant body = *wantBody;
+            if (!(body == entity.bodyVariant)) {
+                // Rebuilds the hand and head items on the new body too.
+                bodyRebuilt = kotor::rebuildCreatureBody(s.scene_, s.install_, index, body);
+            }
+        }
+        if (handsChanged && !bodyRebuilt) {
             kotor::rebuildEntityWeapons(s.scene_, s.install_, index);
         }
     }
