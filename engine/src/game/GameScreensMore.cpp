@@ -869,7 +869,8 @@ constexpr const char* kSkillBase[8] = {"COMPUTER_USE", "DEMOLITIONS", "STEALTH",
 constexpr const char* kSkillShort[8] = {"COM", "DEM", "STE", "AWA", "PER", "REP", "SEC", "TRE"};
 // The help of each ability row, by sheet order: retail 006f7600 sets control+0x58 to 0xde..0xe3 down its
 // slots, which run STR DEX CON WIS INT CHA, and 006f70e0 shows the focused slot's text in LB_DESC.
-constexpr std::uint32_t kAbilityHelp[6] = {222, 223, 224, 226, 225, 227};
+[[maybe_unused]] constexpr std::uint32_t kAbilityHelp[6] = // retail data, not wired yet
+    {222, 223, 224, 226, 225, 227};
 } // namespace
 
 bool GameScreens::levelStepAvailable(int step) const

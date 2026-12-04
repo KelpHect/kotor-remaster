@@ -21,8 +21,10 @@ namespace ke::kotor {
 
 namespace {
 
+#if !defined(KOTOR_HAVE_FFMPEG)
 constexpr const char* kDecoderUnavailable =
     "Bink pixel decoder unavailable: rebuild with KOTOR_FFMPEG_ROOT";
+#endif
 
 bool readPrefix(const std::string& path, BikMovie& movie, std::string& error)
 {

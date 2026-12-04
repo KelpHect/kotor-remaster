@@ -18,7 +18,6 @@ namespace ke::audio {
 namespace {
 
 constexpr int kMixRate = 48000;
-constexpr int kChannels = 2;
 
 std::uint16_t readU16(const std::uint8_t* data, std::size_t size, std::size_t offset)
 {
