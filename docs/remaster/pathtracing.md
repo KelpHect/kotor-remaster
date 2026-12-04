@@ -160,6 +160,8 @@ below, and its indirect light comes off the lightmapped world.
 | Emissive surfaces | MDL `selfillumcolor` per vertex (`SceneVertex::selfIllum`) on the static mesh's non-lightmapped batches | Each triangle with mean linear self-illumination above 0.01 joins the light list as an area light (the strongest 65536). Its radiance is `texel x selfIllum`. Paths that hit such a triangle after a diffuse bounce add nothing (next-event estimation counted it); after a mirror bounce they add it |
 | Unlit surfaces | `batchShadeMode > 0.5` (unlit parts the BLAS holds) | Emit their texel, reflect nothing |
 | Lightmaps | `TextureBatch::lightmap` (rm-rt's `kGeomLightmap` records) | The light of lightmapped surfaces, and what paths see leave them (above) |
+| Creature shadow | `pickShadowLight` / `buildShadowFrame`'s fan (00450730) | Lightmapped primaries darken by the fan's alpha where the first hit towards the shadow light is a dynamic mesh (`ptCreatureShadow`) |
+| Texture mips | Each hit triangle's UV and lightmap-UV density (`ptLod`) | The cone footprint in texels; rt_common's one-repeat-per-unit guess read mips several levels too small |
 
 Light is counted in the Classic shader's own units. A surface lit by D shows `albedo x D`, and in display
 terms that is the Classic `texel x light`. KotOR's textures and light colours are display-encoded. The

@@ -55,6 +55,8 @@ public:
     void setWorkloadScale(float scale) { workloadScale_ = scale; }
     // Start of VulkanRemaster::prepare: the frame's scene (clock).
     void setScene(const kotor::Scene& scene);
+    // The scene focus (the player; retail scene +0xa8) the creature shadow's light is picked from.
+    void setShadowFocus(kotor::Vec3 focus) { shadowFocus_ = focus; }
 
     // Geometry record materials, written while VulkanRemaster fills its records (same index).
     void beginMaterials(std::uint32_t slot, std::size_t records);
@@ -196,6 +198,7 @@ private:
     std::vector<float> weights_;           // the light CDF's weights (reused every frame)
     std::vector<std::pair<float, std::uint32_t>> causticCandidates_; // the caustic light choice (reused every frame)
     bool budgetLogged_ = false;
+    kotor::Vec3 shadowFocus_{};
     float workloadScale_ = 1.0f;
 
     // Timestamps (--rt-stats).

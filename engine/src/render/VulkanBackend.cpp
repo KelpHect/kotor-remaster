@@ -761,7 +761,7 @@ public:
         vkBeginCommandBuffer(command, &begin);
         VkImageMemoryBarrier toTransfer{};
         toTransfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        toTransfer.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        toTransfer.oldLayout = presentedLayout();
         toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -777,7 +777,7 @@ public:
         vkCmdCopyImageToBuffer(command, swapchainImages_[lastImageIndex_], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                buffer, 1, &copy);
         toTransfer.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        toTransfer.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        toTransfer.newLayout = presentedLayout();
         toTransfer.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         toTransfer.dstAccessMask = 0;
         vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
@@ -1778,23 +1778,34 @@ private:
                 vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice_, f, surface_, &supported);
                 return supported == VK_TRUE;
             };
-            fgAsync = take([&](std::uint32_t f) {
-                return (flags(f) & VK_QUEUE_COMPUTE_BIT) != 0 && (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0;
-            });
-            fgPresent = take([&](std::uint32_t f) {
-                return presents(f) && (flags(f) & VK_QUEUE_COMPUTE_BIT) != 0 && (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0;
-            });
+            // Video and optical flow families take no part (RX 9070 XT, driver 26.11.2: family 3 is video encode
+            // only; FSR 4.0.0's swapchain crashed in amdvlk64.dll while creating with its image acquire queue there).
+            constexpr VkQueueFlags kGeneral = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+            auto general = [&](std::uint32_t f) { return (flags(f) & kGeneral) != 0; };
+            auto graphics = [&](std::uint32_t f) { return (flags(f) & VK_QUEUE_GRAPHICS_BIT) != 0; };
+            auto compute = [&](std::uint32_t f) { return (flags(f) & VK_QUEUE_COMPUTE_BIT) != 0; };
+            fgAsync = take([&](std::uint32_t f) { return compute(f) && !graphics(f); });
+            // Present: the FidelityFX sample's first choice is a graphics + compute family that presents (a second
+            // queue of the game's family on AMD); the SDK then composes on the present queue. Then compute, then
+            // transfer, always presentable.
+            fgPresent = take([&](std::uint32_t f) { return presents(f) && graphics(f) && compute(f); });
             if (fgPresent.family == UINT32_MAX) {
-                fgPresent = take(presents);
+                fgPresent = take([&](std::uint32_t f) { return presents(f) && compute(f); });
             }
+            if (fgPresent.family == UINT32_MAX) {
+                fgPresent = take([&](std::uint32_t f) { return presents(f) && general(f); });
+            }
+            // Image acquire needs no capability; the sample prefers a family without graphics, compute and
+            // transfer, which on this AMD driver is the video encode family. Here: a transfer-only family, then a
+            // compute one without graphics, then any general family.
             fgAcquire = take([&](std::uint32_t f) {
-                return (flags(f) & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT)) == 0;
+                return (flags(f) & VK_QUEUE_TRANSFER_BIT) != 0 && !compute(f) && !graphics(f);
             });
             if (fgAcquire.family == UINT32_MAX) {
-                fgAcquire = take([&](std::uint32_t f) { return (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0; });
+                fgAcquire = take([&](std::uint32_t f) { return compute(f) && !graphics(f); });
             }
             if (fgAcquire.family == UINT32_MAX) {
-                fgAcquire = take([](std::uint32_t) { return true; });
+                fgAcquire = take(general);
             }
             if (fgPresent.family == UINT32_MAX || fgAcquire.family == UINT32_MAX) {
                 fgUnavailable_ = "no spare GPU queues for frame generation";
@@ -2979,16 +2990,28 @@ private:
         bool valid = false; // the slot's last frame was copied
     };
 
-    // The frame's swapchain image (COLOR_ATTACHMENT_OPTIMAL) to PRESENT_SRC. With the capture armed, the image
+    // The layout the frame's swapchain image is handed to vkQueuePresentKHR in. The FSR frame generation
+    // swapchain's images are its replacement back buffers, not presentable: it reads them as
+    // SHADER_READ_ONLY_OPTIMAL (FrameInterpolationSwapchainVK.cpp ReplacementBufferTransferState; Cauldron's
+    // Framework::EndFrame leaves the back buffer in a shader-resource state when the swapchain is a frame
+    // interpolation one). PRESENT_SRC there tripped validation at the SDK's vkQueueSubmit, every frame.
+    VkImageLayout presentedLayout() const
+    {
+        return frameGen_.wrapped() ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    }
+
+    // The frame's swapchain image (COLOR_ATTACHMENT_OPTIMAL) to presentedLayout(). With the capture armed, the image
     // is first copied to this frame slot's readback buffer: screenshots and captures read that copy, never a
     // presented image (which the swapchain, or the frame generation swapchain's threads, own again).
     void recordPresentTransition(VkCommandBuffer commandBuffer, const VkImageMemoryBarrier& toColor)
     {
         VkImageMemoryBarrier toPresent = toColor;
         toPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        toPresent.newLayout = presentedLayout();
         toPresent.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        toPresent.dstAccessMask = 0;
+        // The SDK's reads (interpolation, composition) are ordered by its semaphores on its own submits; the
+        // access mask only makes the writes visible to shader reads.
+        toPresent.dstAccessMask = frameGen_.wrapped() ? VK_ACCESS_SHADER_READ_BIT : 0;
         VkPipelineStageFlags srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         CaptureCopy& copy = captureCopies_[currentFrame_];
         copy.valid = false;
@@ -3018,8 +3041,9 @@ private:
             srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
             copy.valid = true;
         }
-        vkCmdPipelineBarrier(commandBuffer, srcStage, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
-                             1, &toPresent);
+        const VkPipelineStageFlags dstStage =
+            frameGen_.wrapped() ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &toPresent);
     }
 
     // This frame slot's readback buffer for the current swapchain size and format (made once per size).

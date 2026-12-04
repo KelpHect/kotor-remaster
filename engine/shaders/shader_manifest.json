@@ -298,8 +298,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtPrimaryCompSpv",
-      "sha256": "5997f6c551d24ec5daca2278e183744a764d85608df41783f6a4bbf6f688a29f",
-      "bytes": 86356
+      "sha256": "362847b4fc49ff38a3692c40ce45ea176b7f77b84f3d3d496d211664acac64b0",
+      "bytes": 91936
     },
     {
       "module": "rt/pt_di.comp",
@@ -307,8 +307,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtDiCompSpv",
-      "sha256": "beac980b34790c676ebc92ca82dfa7b7ae7b9fbff6d7f06422563179d1ee6a48",
-      "bytes": 61088
+      "sha256": "b647c3a4c78ea313e69b9bfbbb8ae7595519fcbb9c76f7bda844fced0fe8117c",
+      "bytes": 61308
     },
     {
       "module": "rt/pt_indirect.comp",
@@ -316,8 +316,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtIndirectCompSpv",
-      "sha256": "0f76ba46b6254864a1a2940ada358b4ebc164b1ae5e32fdf1a2f2d4d72941974",
-      "bytes": 100716
+      "sha256": "9d2deb0b6f7ca29c00710028243f12edd1c43497cad864a2776b8b7ac4d2fdbc",
+      "bytes": 104184
     },
     {
       "module": "rt/pt_gi.comp",
@@ -325,8 +325,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtGiCompSpv",
-      "sha256": "dde91f3401a4cb69e1d04839d37bc8cf42211e5453bec1a4424fe6ddb24f97cc",
-      "bytes": 47120
+      "sha256": "7f4ef82647ee80e45af4594009253e928ef0bf4a372ee80fe2535109ee752590",
+      "bytes": 47340
     },
     {
       "module": "rt/pt_accumulate.comp",
@@ -334,8 +334,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtAccumulateCompSpv",
-      "sha256": "c0dcbd583b73f3ee3ffa1d9c5a57e1876a9890bbe0d56a43e71a807dce910b11",
-      "bytes": 18904
+      "sha256": "b935bb65f9f6707ab680af6697e6c22046971f1efe8ccac077b964e8a53b54ab",
+      "bytes": 19124
     },
     {
       "module": "rt/pt_photons.comp",
@@ -343,8 +343,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtPhotonsCompSpv",
-      "sha256": "f43fa197bd1cfbb54a1d1b9681073ab479d685e105b3af233691358ecdedfd80",
-      "bytes": 78108
+      "sha256": "7382884d31813b3fe426caa746d3c42f84149e5a7ae81295af010ff50627ce76",
+      "bytes": 80980
     },
     {
       "module": "rt/pt_caustic.comp",
@@ -352,8 +352,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtCausticCompSpv",
-      "sha256": "b5b2beed9c5e4afbfbad683875f5006ff5178cdd70cd7f3673789298f84c68fb",
-      "bytes": 18708
+      "sha256": "4f9bf2726fcf350b7af2d818cd52be23a6dd2b6504633a54ec9d11af16cc3d46",
+      "bytes": 18928
     },
     {
       "module": "rt/pt_output.comp",
@@ -361,8 +361,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtOutputCompSpv",
-      "sha256": "519d28a615330f88a63be8435c70d0f88c61cd5d6e3f67dbd5bf0c38db28d26a",
-      "bytes": 13004
+      "sha256": "b5ac4087d15ae1ede28baf9a93e653c4aed8563b90fce0293748e5d3a4344e48",
+      "bytes": 13224
     },
     {
       "module": "rt/pt_composite.frag",
