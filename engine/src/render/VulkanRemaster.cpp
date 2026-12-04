@@ -105,7 +105,9 @@ struct GeomRecord {
     float diffuse[4]{1.0f, 1.0f, 1.0f, 0.0f};
     std::uint32_t indexEnd = 0;    // firstIndex + the part's index count (the shaders read no index past it)
     std::uint32_t vertexCount = 0; // the mesh's vertices (the shaders clamp every index to it)
-    std::uint32_t pad[2]{};
+    // rt_common.glsl pad0, pad1: the surface material table's device address (shaders/surface_material.glsl,
+    // indexed by `texture`; 0 without one). Lane materials.
+    std::uint64_t surfaces = 0;
 };
 static_assert(sizeof(GeomRecord) == 80, "GeomRecord must match shaders/rt/rt_common.glsl");
 
@@ -2784,6 +2786,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             std::memcpy(record.diffuse, part.diffuse.data(), sizeof(record.diffuse));
             record.indexEnd = part.firstIndex + part.indexCount;
             record.vertexCount = p.entry->vertexCount;
+            record.surfaces = surfaceTable_;
             if (pathTracer_ && part.batch < p.instance->batches->size()) {
                 pathTracer_->writeMaterial(recordBase, (*p.instance->batches)[part.batch], part.flags,
                                            p.instance->key == kStaticKey);

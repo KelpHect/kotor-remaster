@@ -132,6 +132,8 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.tonemap = on;
     } else if (key == "bloom_knee") {
         out.bloomKnee = std::clamp(value, 0.0f, 1.0f);
+    } else if (key == "debug_materials") {
+        out.debugMaterials = on;
     } else {
         return false;
     }
@@ -153,12 +155,12 @@ bool readRemasterSettings(const std::filesystem::path& path, RemasterSettings& o
             continue;
         }
         const std::string key = line.substr(prefix.size(), equals - prefix.size());
-        if (key == "hires_textures") {
+        if (key == "hires_textures" || key == "materials") {
             std::string folder = line.substr(equals + 1);
             while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) {
                 folder.pop_back();
             }
-            out.hiresTextures = std::filesystem::path(folder);
+            (key == "materials" ? out.materials : out.hiresTextures) = std::filesystem::path(folder);
             any = true;
             continue;
         }
@@ -267,6 +269,13 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
             return false;
         }
         out.hiresTextures = std::filesystem::path(value);
+    } else if (name == "--remaster-materials") {
+        if (value.empty()) {
+            return false;
+        }
+        out.materials = std::filesystem::path(value);
+    } else if (name == "--remaster-debug-materials") {
+        out.debugMaterials = true;
     } else if (name == "--remaster-post-fallback") {
         out.postFallback = value;
     } else if (name == "--remaster-msaa" || name == "--remaster-anisotropy") {

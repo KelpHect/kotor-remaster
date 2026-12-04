@@ -31,6 +31,9 @@ inline constexpr std::uint32_t kSceneRmFragSet2Binding0Count = 1u; // combined_i
 inline constexpr std::uint32_t kSceneRmFragSet3Binding0Count = 1u; // combined_image_sampler bumpTexture
 inline constexpr std::uint32_t kSceneRmFragSet4Binding0Count = 1u; // uniform_buffer Frame
 inline constexpr std::uint32_t kSceneRmFragSet4Binding0BlockBytes = 208u;
+inline constexpr std::uint32_t kSceneRmFragSet4Binding1Count = 1u; // storage_buffer SurfaceMaterials
+inline constexpr std::uint32_t kSceneRmFragSet4Binding1BlockBytes = 16u;
+inline constexpr std::uint32_t kSceneRmFragSet4Binding1ElementStride = 32u;
 
 // effect.vert (vert)
 inline constexpr std::uint32_t kEffectVertPushConstantBytes = 0u;

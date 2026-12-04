@@ -175,6 +175,9 @@ public:
     // ---- scene ---------------------------------------------------------------------------------
     // A new scene: every BLAS and the radiance cache go. The caller waited for the device.
     void sceneChanged();
+    // The surface material table's device address (VulkanScene::surfaceTableAddress), written into every
+    // GeomRecord (lane materials, shaders/surface_material.glsl). 0: none.
+    void setSurfaceTable(VkDeviceAddress address) { surfaceTable_ = address; }
     // The scene's textures (index = Scene::textures index) for hit shading and alpha tests.
     void setTextures(const std::vector<VkImageView>& views, const std::vector<VkSampler>& samplers);
     void resize(VkExtent2D extent);
@@ -449,6 +452,7 @@ private:
     VkSampler pointSampler_ = VK_NULL_HANDLE;
     VkSampler cubeSampler_ = VK_NULL_HANDLE;
     std::uint32_t textureCapacity_ = 0;
+    VkDeviceAddress surfaceTable_ = 0;
     std::vector<VkImageView> textureViews_;
     std::vector<VkSampler> textureSamplers_;
 
