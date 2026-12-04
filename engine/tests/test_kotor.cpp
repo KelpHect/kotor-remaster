@@ -551,6 +551,13 @@ void testSceneLight()
         expect(sharedSun.z > 0.0f && std::fabs(sharedMoon.z + sharedSun.z) < 1e-5f, "sky: without a time of day, retail's sun");
     }
     expect(light.needsComposite(), "scene light: exposure and grade need the composite");
+    {
+        SceneLight gi;
+        expect(gi.giStrength == ke::kotor::kDefaultGiStrength && ke::kotor::parseSceneLight(R"({"gi_strength": 0.25})", gi, error)
+                   && gi.giStrength == 0.25f,
+               "scene light: gi_strength");
+        expect(!ke::kotor::parseSceneLight(R"({"gi_strength": -1})", gi, error), "scene light: gi_strength out of range refused");
+    }
 
     ke::kotor::Scene scene;
     scene.diffuse = {0.5f, 0.5f, 0.5f};
@@ -1132,6 +1139,8 @@ void testSurfaceClassifier()
                && !kotor::parseSurfaceOverrides(R"({"textures": {"x": {"roughness": 1})", bad, error),
            "surfaces: bad override JSON is refused");
     expect(sizeof(kotor::GpuSurfaceMaterial) == 32u, "surfaces: GPU record is 32 bytes");
+}
+
 // Remaster saber light (render/SaberLights.h): points spread along the blade's long axis, in its colour, none
 // for a folded blade; the colour comes from the coloured texels, else from the texture's name.
 void testSaberLights()

@@ -20,6 +20,11 @@
 
 namespace ke::kotor {
 
+// Remaster ray-traced GI on lightmapped surfaces in a retail (not relit) frame: the share of the traced bounce added
+// on top of the lightmap, which already holds the baked light (docs/remaster/raytracing.md "GI"). The scene light
+// file's "gi_strength" replaces it; 0 leaves the lightmaps as they are.
+inline constexpr float kDefaultGiStrength = 0.35f;
+
 struct SceneLight {
     struct Sun {
         // Degrees. Azimuth on the compass of the area: 0 = +Y (north), 90 = +X (east). Elevation above the
@@ -85,6 +90,7 @@ struct SceneLight {
     Ambient ambient;
     Fog fog;
     float exposure = 0.0f;               // stops
+    float giStrength = kDefaultGiStrength; // "gi_strength": RT GI on lightmapped surfaces of a retail frame (0..4)
     Grade grade;
     std::vector<Light> lights;
     Volumetrics volumetrics;
