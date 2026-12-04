@@ -371,8 +371,8 @@ const FsrEntryPoints& fsrReal(VkDevice device)
 bool fsrAllowUnadvertised()
 {
     static const bool on = [] {
-        const char* v = std::getenv("KOTOR_FSR4_ALLOW_UNADVERTISED");
-        return v != nullptr && *v != 0 && *v != '0';
+        const std::string v = gpuSafetyEnv("KOTOR_FSR4_ALLOW_UNADVERTISED");
+        return !v.empty() && v != "0";
     }();
     return on;
 }
