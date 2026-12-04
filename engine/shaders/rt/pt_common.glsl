@@ -203,7 +203,7 @@ Surface ptTrace(vec3 origin, vec3 dir, float tmax, uint mode)
     rtSafeRay(origin, dir, tmax);
     rayQueryInitializeEXT(rq, tlas, rtRayFlags(gl_RayFlagsNoneEXT), kMaskAll, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
-    while (visits < kPtMaxCandidates && rayQueryProceedEXT(rq)) {
+    while (visits < kPtMaxCandidates && rtQueryOn() && rayQueryProceedEXT(rq)) {
         ++visits;
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))
@@ -263,7 +263,7 @@ float ptVisibility(vec3 origin, vec3 dir, float tmax)
     rtSafeRay(origin, dir, tmax);
     rayQueryInitializeEXT(rq, tlas, rtRayFlags(gl_RayFlagsTerminateOnFirstHitEXT), kMaskAll, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
-    while (visits < kPtMaxCandidates && rayQueryProceedEXT(rq)) {
+    while (visits < kPtMaxCandidates && rtQueryOn() && rayQueryProceedEXT(rq)) {
         ++visits;
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))

@@ -67,6 +67,8 @@ const float kRayTMin = 1e-3;
 // KOTOR_RT_PHASE=trivial (rt_frame.glsl kFeatureTrivialRays): the least work a ray query can do. Uniform
 // (a frame block bit), so the loops keep uniform bounds.
 bool rtTrivialRays() { return (rtFrame.frame.x & kFeatureTrivialRays) != 0u; }
+// KOTOR_RT_PHASE=noquery: a query is initialised and never proceeds, so its committed result is none.
+bool rtQueryOn() { return (rtFrame.frame.x & kFeatureNoQuery) == 0u; }
 // Opaque: no candidate is ever handed to the shader, so each loop runs one rayQueryProceedEXT.
 uint rtRayFlags(uint flags) { return rtTrivialRays() ? (gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT) : flags; }
 const float kRayTMax = 1e5;
@@ -163,7 +165,7 @@ float traceVisibility(vec3 origin, vec3 dir, float tmax, uint mask)
     rtSafeRay(origin, dir, tmax);
     rayQueryInitializeEXT(rq, tlas, rtRayFlags(gl_RayFlagsTerminateOnFirstHitEXT), mask, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
-    while (visits < kMaxCandidates && rayQueryProceedEXT(rq)) {
+    while (visits < kMaxCandidates && rtQueryOn() && rayQueryProceedEXT(rq)) {
         ++visits;
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))
@@ -195,7 +197,7 @@ Surface traceClosest(vec3 origin, vec3 dir, float tmax, uint mask)
     rtSafeRay(origin, dir, tmax);
     rayQueryInitializeEXT(rq, tlas, rtRayFlags(gl_RayFlagsNoneEXT), mask, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
-    while (visits < kMaxCandidates && rayQueryProceedEXT(rq)) {
+    while (visits < kMaxCandidates && rtQueryOn() && rayQueryProceedEXT(rq)) {
         ++visits;
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false))
