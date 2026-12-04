@@ -44,6 +44,12 @@ public:
     void setQuality(const Quality& quality) { quality_ = quality; }
     int msaaSamples() const { return static_cast<int>(msaaSamples_); }
     float anisotropy() const { return anisotropy_; }
+    float worldLodBias() const { return lodBias_; }
+    // Remaster world-texture sampling: anisotropy (1 = off; the device's limit at most, and only when the device
+    // enabled samplerAnisotropy) and a mip LOD bias (0 = none; the upscaler's, remasterMipLodBias). Remakes the
+    // world samplers and rewrites the texture descriptors; the device must be idle. Lightmaps, the white stand-in,
+    // UI and post-process keep the Classic samplers. (1, 0) is Classic: the world samplers are gone.
+    void setWorldSampling(int anisotropy, float lodBias);
     // The world pass draws multisampled: the backend renders into msaaColorView/msaaDepthView and
     // resolves into the swapchain image and depthView.
     bool msaaReady() const { return msaaSamples_ != VK_SAMPLE_COUNT_1_BIT && msaaColor_.view != VK_NULL_HANDLE
@@ -191,6 +197,8 @@ private:
         VkImageView view = VK_NULL_HANDLE;
         VkDescriptorSet descriptor = VK_NULL_HANDLE;
         VkSampler sampler = VK_NULL_HANDLE; // the wrap sampler addTexture chose (ray hit shading)
+        std::uint8_t wrap = 3;              // kotor::Texture::clamp bits
+        bool lightmap = false;              // only ever a lightmap: Classic sampler, no anisotropy or bias
     };
 
     struct GpuMesh {
@@ -232,7 +240,10 @@ private:
         std::array<float, 12> previousModelRows{};
     };
 
-    bool addTexture(const kotor::Texture& source, GpuTexture& texture, std::string& error);
+    bool addTexture(const kotor::Texture& source, bool lightmap, GpuTexture& texture, std::string& error);
+    // The sampler a texture's descriptor holds: the world sampler for its wrap when one exists, else Classic's.
+    VkSampler textureSampler(const GpuTexture& texture) const;
+    void destroyWorldSamplers();
 
     // Matches shaders/scene.vert and scene.frag.
     struct PushConstants {
@@ -380,11 +391,14 @@ private:
     Quality quality_;
     VkSampleCountFlagBits msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
     float anisotropy_ = 1.0f;
+    float maxAnisotropy_ = 1.0f; // device limit for the world samplers (1: samplerAnisotropy not enabled)
+    float lodBias_ = 0.0f;
     MsaaPipelines msaa_;
     MsaaTarget msaaColor_;
     MsaaTarget msaaDepth_;
     bool msaaActive_ = false; // inside draw() while the multisampled pass is open
-    VkSampler anisoSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
+    // Remaster world samplers per wrap (anisotropy and/or LOD bias); null in Classic.
+    VkSampler worldSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     std::shared_ptr<kotor::TextureCache> textureCache_;
     // High-resolution replacements on the GPU for this scene (mips included), at most kHiresVramCap.
     static constexpr VkDeviceSize kHiresVramCap = VkDeviceSize{2048} * 1024u * 1024u;
