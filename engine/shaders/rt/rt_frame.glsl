@@ -29,7 +29,7 @@ layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
     vec4 tuning;       // shadow strength, AO radius, GI strength, AO rays
     uvec4 frame;       // feature bits, frame index, width, height
     vec4 shadowLight;  // shadow map: xyz the light, w = far (0: no shadow light)
-    vec4 shadowParams; // x the shadow slot's intensity
+    vec4 shadowParams; // x the shadow slot's intensity, y the traced passes' pixel stride (1, 2, 4: rt_traced.glsl)
     vec4 sky;          // rgb: what a GI ray that leaves the area sees
     vec4 lightPos[kMaxRtLights];    // xyz, w = quadratic attenuation
     vec4 lightColour[kMaxRtLights]; // rgb, w = 1 when the light casts shadows (MDL shadow flag)
