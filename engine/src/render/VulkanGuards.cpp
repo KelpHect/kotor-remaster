@@ -365,9 +365,28 @@ const FsrEntryPoints& fsrReal(VkDevice device)
 }
 
 // The FSR runtimes' modules are not ours (no manifest entry): only the capability check applies.
+// KOTOR_FSR4_ALLOW_UNADVERTISED=1 (diagnostic): AMD's signed FSR runtime modules pass even when they declare a
+// capability the driver does not advertise (FSR 4's CooperativeMatrixConversionsNV on AMD's own driver, which
+// its compiler may accept unlisted). Logged once; the default refuses them.
+bool fsrAllowUnadvertised()
+{
+    static const bool on = [] {
+        const char* v = std::getenv("KOTOR_FSR4_ALLOW_UNADVERTISED");
+        return v != nullptr && *v != 0 && *v != '0';
+    }();
+    return on;
+}
+
 bool fsrModuleAllowed(const std::uint32_t* code, std::size_t bytes, const char* where)
 {
     const std::string unmet = code == nullptr ? std::string("no SPIR-V") : unmetOnDevice(code, bytes);
+    if (!unmet.empty() && code != nullptr && fsrAllowUnadvertised()) {
+        static std::once_flag logged;
+        std::call_once(logged, [&] {
+            logWarn(concat("GPU safety: FSR shader allowed by KOTOR_FSR4_ALLOW_UNADVERTISED (", where, "): ", unmet));
+        });
+        return true;
+    }
     if (!unmet.empty()) {
         noteFsrRefusal(concat("GPU safety: FSR shader refused (", where, "): ", unmet,
                               ", not enabled on this device (VUID-VkShaderModuleCreateInfo-pCode-08740/08742); "
@@ -706,7 +725,7 @@ bool deviceFeatureEnabled(const char* feature)
 
 std::string fsr4DeviceGap()
 {
-    if (deviceFeatureEnabled("cooperativeMatrixConversions")) {
+    if (deviceFeatureEnabled("cooperativeMatrixConversions") || fsrAllowUnadvertised()) {
         return {};
     }
     return "FSR 4 ML shaders need VK_NV_cooperative_matrix2 (cooperativeMatrixConversions), not enabled on this device";
