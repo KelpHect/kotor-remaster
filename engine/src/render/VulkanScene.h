@@ -106,7 +106,14 @@ public:
 
     // ---- remaster ray tracing (docs/remaster/raytracing.md) --------------------------------------------
     // The backend's ray tracing renderer, or nullptr. Set before upload(); runs only in the remaster pass.
-    void setRayTracing(VulkanRemaster* rayTracing) { rt_ = rayTracing; }
+    // Null turns the passes off at once (the GPU watchdog may do it mid-session): nothing prepared stays in use.
+    void setRayTracing(VulkanRemaster* rayTracing)
+    {
+        rt_ = rayTracing;
+        if (rayTracing == nullptr) {
+            rtPrepared_ = false;
+        }
+    }
     // Path tracing / caustics (lane rm-pt): called between the solid and the blended surfaces when the
     // remaster passes run mid-scene. The hook ends the rendering, records the passes and resumes it.
     void setMidSceneHook(std::function<void(VkCommandBuffer)> hook) { midSceneHook_ = std::move(hook); }

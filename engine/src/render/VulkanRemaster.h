@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "render/GpuSafety.h"
 #include "render/RemasterSettings.h"
 #include "render/SceneView.h"
 
@@ -159,6 +160,12 @@ public:
                     VkPipelineLayout remasterLayout, const std::vector<char>& remasterVertexSpv, std::string& error);
     void shutdown();
     bool ready() const { return ready_; }
+    // The canary's workload (1 = full): the ray budgets of the scene pass and AO, and the path tracer's samples,
+    // bounces and photons, are scaled down while a scene's first frames prove the GPU's speed.
+    void setWorkloadScale(float scale);
+    float workloadScale() const { return workloadScale_; }
+    // What the geometry and light sanitising refused since the last call (logged per module by the backend).
+    SanitizeTally takeSanitizeTally();
     const RemasterModes& modes() const { return modes_; }
 
     // ---- scene ---------------------------------------------------------------------------------
@@ -472,6 +479,17 @@ private:
     std::unordered_map<std::uint32_t, bool> paneTextures_; // texture -> translucent over most of its area
     bool translucentPane(std::uint32_t texture);
     bool midScenePrepared_ = false;
+
+    float workloadScale_ = 1.0f;
+    SanitizeTally sanitize_;
+    // Sanitising results per BLAS entry key and vertex revision (a dynamic mesh is checked again when it moves).
+    struct SanitizedMesh {
+        std::uint64_t revision = ~0ull;
+        const void* vertices = nullptr;
+        bool rejected = false;
+        std::vector<std::uint8_t> partRejected;
+    };
+    std::unordered_map<std::uint64_t, SanitizedMesh> sanitized_;
 
     // Timestamps.
     VkQueryPool queryPool_ = VK_NULL_HANDLE;

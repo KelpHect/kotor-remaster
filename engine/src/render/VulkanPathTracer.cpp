@@ -1034,6 +1034,16 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     // Bounces and samples: the caps, then the per-frame ray budget (fewer samples first, then bounces).
     int bounces = std::clamp(settings_.ptBounces, 1, kMaxBounces);
     int samples = std::clamp(settings_.ptSamples, 1, kMaxSamples);
+    // The canary (VulkanBackend, render/GpuSafety.h): a scene's first frames run one sample, fewer bounces and
+    // fewer photons, and the full work only once those frames proved fast enough.
+    if (workloadScale_ < 1.0f) {
+        samples = 1;
+        bounces = workloadScale_ < 0.25f ? 1 : std::min(bounces, 2);
+        if (photonCount_ > (1u << kMinPhotonsLog2)) {
+            const auto reduced = static_cast<std::uint32_t>(static_cast<float>(photonCount_) * workloadScale_);
+            photonCount_ = std::max(reduced, 1u << kMinPhotonsLog2);
+        }
+    }
     const std::uint64_t pixels = static_cast<std::uint64_t>(extent_.width) * extent_.height;
     const auto rays = [&] {
         const std::uint64_t paths = pathTracing_ ? static_cast<std::uint64_t>(samples + 1) * 2u
@@ -1055,7 +1065,8 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
         }
         return false;
     }
-    if (pathTracing_ && (bounces != settings_.ptBounces || samples != settings_.ptSamples) && !budgetLogged_) {
+    if (pathTracing_ && workloadScale_ >= 1.0f && (bounces != settings_.ptBounces || samples != settings_.ptSamples)
+        && !budgetLogged_) {
         budgetLogged_ = true;
         logInfo(concat("remaster path tracer: ", extent_.width, "x", extent_.height, " runs bounces=", bounces, " spp=",
                        samples, " (asked ", settings_.ptBounces, " / ", settings_.ptSamples, "; caps ", kMaxBounces, " / ",
