@@ -2726,7 +2726,18 @@ void GameSession::addPlayerClass(std::int32_t classId)
     }
     character_.secondClassId = classId;
     character_.secondClassLevel = 1;
-    logEvent("second class " + std::to_string(classId));
+    // Retail 0052ddc0 adds the class at level 0 (005a5d10) and gives the party the experience to the next level
+    // (005653a0); the level-up the player then takes in the new class grants its level-1 feats (feat.2da
+    // <class>_list 3, <class>_granted 1: the Jedi classes' lightsaber proficiency, Jedi Defense, Force
+    // Sensitive...). The class here starts at level 1 at once, so it gets those feats at once.
+    std::size_t granted = 0;
+    for (const std::int32_t feat : rules_.grantedFeats(classId, 1)) {
+        granted += character_.feats.insert(feat).second ? 1u : 0u;
+    }
+    if (granted > 0) {
+        syncPlayerToScriptWorld();
+    }
+    logEvent("second class " + std::to_string(classId) + " feats " + std::to_string(granted));
 }
 
 std::optional<std::vector<script::Value>> GameSession::actionAsForTest(

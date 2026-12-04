@@ -69,6 +69,8 @@ constexpr int kMaxRtLights = 32;
 // shaders/rt/rt_lights.glsl
 constexpr std::uint32_t kLightShadow = 1u;
 constexpr std::uint32_t kLightDynamic = 2u;
+// A saber blade light's source sphere (rt_lights.glsl lightSamplePoint): about the blade's thickness.
+constexpr float kSaberSourceRadius = 0.03f;
 constexpr std::uint32_t kEmissiveAdditive = 1u;
 constexpr std::uint32_t kEmissiveParticle = 2u;
 constexpr std::uint32_t kEmissiveTwoSided = 4u;
@@ -3187,6 +3189,10 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
             }
             const std::vector<kotor::SceneVertex>& vertices = *instance.vertices;
             const std::vector<std::uint32_t>& indices = *instance.indices;
+            // A lit saber blade (render/SaberLights.h) glows brighter than the white of other additive surfaces.
+            const bool litBlade = instance.dynamic
+                && std::any_of(saberLights_.begin(), saberLights_.end(),
+                               [&](const SaberBladeLight& saber) { return saber.mesh == instance.key; });
             for (const kotor::TextureBatch& batch : *instance.batches) {
                 if (batch.indexCount < 3u || batch.texture >= white || batch.texture >= textureCapacity_
                     || batch.shell != 0u || !batch.depthTest || batch.maxDistance > 0.0f) {
@@ -3215,7 +3221,8 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
                         continue;
                     }
                     if (additive && !selfLit) {
-                        glow = {1.0f, 1.0f, 1.0f};
+                        glow = litBlade ? kotor::Vec3{kSaberEmissiveGain, kSaberEmissiveGain, kSaberEmissiveGain}
+                                        : kotor::Vec3{1.0f, 1.0f, 1.0f};
                     }
                     const kotor::Vec3 p[3] = {transform(instance.model, v[0]->position),
                                               transform(instance.model, v[1]->position),
@@ -3354,14 +3361,44 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
         }
         ++lights[owner].info[2];
     }
+    // The lit lightsaber blades (render/SaberLights.h), after the area's lights: points along each blade, casting,
+    // moving. Their sphere is the blade's thickness. The blade's own triangles are additive, which the acceleration
+    // structures leave out, so a blade never shadows its own light.
+    const std::size_t areaLights = lights.size();
+    for (const SaberBladeLight& saber : saberLights_) {
+        if (!saneVec3(saber.position.x, saber.position.y, saber.position.z)
+            || !saneVec3(saber.colour.x, saber.colour.y, saber.colour.z) || !saneValue(saber.radius)) {
+            ++sanitize_.lightsRejected;
+            continue;
+        }
+        RtLight out{};
+        out.position[0] = saber.position.x;
+        out.position[1] = saber.position.y;
+        out.position[2] = saber.position.z;
+        out.position[3] = kSaberSourceRadius;
+        out.colour[0] = saber.colour.x;
+        out.colour[1] = saber.colour.y;
+        out.colour[2] = saber.colour.z;
+        out.colour[3] = 9.0f / (2.0f * saber.radius * saber.radius);
+        out.info[0] = kLightShadow | kLightDynamic;
+        const float multiplier = 1.0f;
+        std::memcpy(&out.info[3], &multiplier, sizeof(float));
+        lights.push_back(out);
+    }
 
     lightCount_ = static_cast<std::uint32_t>(lights.size());
     emissiveCount_ = modes_.rtEmissive || modes_.softShadows || modes_.pathTracing
         ? static_cast<std::uint32_t>(gathered.size()) : 0u;
     lightSummaries_.resize(lights.size());
-    for (std::size_t l = 0; l < lights.size(); ++l) {
+    for (std::size_t l = 0; l < areaLights; ++l) {
         const kotor::Scene::WorldLight& light = scene.lights[sceneOf[l]];
         lightSummaries_[l] = {light.position, light.colour * light.multiplier, std::max(light.radius, 0.1f)};
+    }
+    for (std::size_t l = areaLights; l < lights.size(); ++l) {
+        const RtLight& saber = lights[l];
+        lightSummaries_[l] = {{saber.position[0], saber.position[1], saber.position[2]},
+                              {saber.colour[0], saber.colour[1], saber.colour[2]},
+                              std::sqrt(9.0f / (2.0f * saber.colour[3]))};
     }
     emissiveSummaries_.resize(emissiveCount_);
     for (std::size_t i = 0; i < emissiveCount_; ++i) {
@@ -3468,9 +3505,27 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
         }
         order.emplace_back(kotor::length(light.position - camera.eye) - light.radius, i);
     }
+    // The lit saber blades, after the area's lights (index scene.lights.size() + k). Never casters here: the raster
+    // scene takes a caster's blocked share off the lightmap, which never held a blade's light.
+    for (std::size_t k = 0; k < saberLights_.size(); ++k) {
+        order.emplace_back(kotor::length(saberLights_[k].position - camera.eye) - saberLights_[k].radius,
+                           scene.lights.size() + k);
+    }
     std::sort(order.begin(), order.end());
     const std::size_t count = std::min<std::size_t>(order.size(), kMaxRtLights);
     for (std::size_t n = 0; n < count; ++n) {
+        if (order[n].second >= scene.lights.size()) {
+            const SaberBladeLight& saber = saberLights_[order[n].second - scene.lights.size()];
+            block.lightPos[n][0] = saber.position.x;
+            block.lightPos[n][1] = saber.position.y;
+            block.lightPos[n][2] = saber.position.z;
+            block.lightPos[n][3] = 9.0f / (2.0f * saber.radius * saber.radius);
+            block.lightColour[n][0] = saber.colour.x;
+            block.lightColour[n][1] = saber.colour.y;
+            block.lightColour[n][2] = saber.colour.z;
+            block.lightColour[n][3] = 0.0f;
+            continue;
+        }
         const kotor::Scene::WorldLight& light = scene.lights[order[n].second];
         const float radius = std::max(light.radius, 0.1f);
         block.lightPos[n][0] = light.position.x;
@@ -3668,6 +3723,7 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
         return;
     }
     scene_ = &scene;
+    saberLights_ = saberBladeLights(scene);
     if (pathTracer_) {
         pathTracer_->setScene(scene);
         pathTracer_->setShadowFocus(shadowFocus);

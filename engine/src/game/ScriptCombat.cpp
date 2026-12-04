@@ -525,6 +525,17 @@ struct CombatOps {
         combat.combatTimer = kCombatStateSeconds;
     }
 
+    // setWeaponsDrawn: the combat state on with no fight, held (no timer runs it out).
+    void drawWeapons(std::uint32_t object) const
+    {
+        ActorCombat& combat = api().actor(object).combat;
+        if (!combat.inCombat && s.effects_) {
+            s.effects_->saberUp(object);
+        }
+        combat.inCombat = true;
+        combat.combatTimer = 1.0e6f;
+    }
+
     // retail 004f2610 with state 0: every combat field resets.
     void leaveCombat(std::uint32_t object) const
     {
@@ -2177,6 +2188,23 @@ void killCreature(ScriptApi api, std::uint32_t object, std::uint32_t killer)
 void leaveCombatOnDeath(ScriptApi api, std::uint32_t object)
 {
     CombatOps{api.session}.leaveCombat(object);
+}
+
+bool setWeaponsDrawn(ScriptApi api, std::uint32_t object, bool drawn)
+{
+    if (object == kInvalid || !api.isAlive(object)) {
+        return false;
+    }
+    if (!drawn) {
+        CombatOps{api.session}.leaveCombat(object);
+        return true;
+    }
+    // Retail SetCombatState 004f2610 with state 1 is what brings the weapons out: the client sees the combat state
+    // and powers the held item (CSWCItem::PowerItem 00647130, reached through 006655e0 / 00610f40), which plays the
+    // hum and the power-up sound and runs the saber model's powerup clip into powered. No hostile is involved, so
+    // there is no battle cry and no Hostile_Creature_Encountered tutorial (those are the enterCombat of a fight).
+    CombatOps{api.session}.drawWeapons(object);
+    return true;
 }
 
 void resurrectCreature(ScriptApi api, std::uint32_t object)
