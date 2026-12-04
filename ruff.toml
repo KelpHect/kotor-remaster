@@ -1,0 +1,58 @@
+# Python tooling for tools/ and engine/scripts/. Run through engine/scripts/format.py (see engine/docs/BUILD.md).
+# The scripts run on the host Python (3.15 per docs/MASTER_PLAN.md); 3.13 is the floor ruff may assume.
+target-version = "py313"
+line-length = 100
+extend-exclude = [
+    "tools/.venv",
+    "tools/jdk21",
+    "tools/downloads",
+    "tools/hydralysis",
+    "tools/hydra-root",
+    "engine/build",
+    "engine/third_party",
+    "artifacts",
+    # generated output: regenerate it, do not format it
+    "docs/evidence",
+]
+
+[format]
+quote-style = "double"
+docstring-code-format = false
+
+[lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes: undefined names (F821), unused imports/variables (F401, F841)
+    "B",    # bugbear: mutable defaults (B006), loop-variable capture (B023), raise-from (B904)
+    "UP",   # pyupgrade
+    "I",    # import order
+    "PLE",  # pylint errors: bad format strings, invalid characters, misplaced returns
+    "RUF006",  # dangling asyncio task
+    "RUF012",  # mutable class attribute default
+    "RUF013",  # implicit Optional
+    "RUF015",  # next(iter(...)) instead of list(...)[0]
+    "RUF018",  # assignment inside assert
+    "PLW0602", "PLW0603",  # global statement misuse
+    "PLW1509", "PLW1510",  # subprocess preexec_fn / missing check=
+    "SIM401",  # dict.get instead of if/else
+    "A001",    # variable shadows a builtin
+    "T10",     # leftover breakpoint()
+]
+ignore = [
+    "E501",   # line length is the formatter's job; the long comment/docstring lines are intentional
+    "E741",   # ambiguous names (l, O, I) are common in the binary-format code
+    "E731",   # lambda assignment
+    "UP015",  # redundant open mode
+    "UP031",  # printf-style formatting: the conversion is not mechanical and the code is correct
+    "B905",   # zip() strict= is noise for the format parsers
+    "PLW1510",  # subprocess.run without check= is deliberate where the exit code is read
+]
+
+[lint.per-file-ignores]
+"tools/tests/*" = ["B011"]
+"engine/scripts/*.py" = ["E402"]
+"tools/**/*.py" = ["E402"]  # scripts add their own directory to sys.path before importing siblings
+
+[lint.isort]
+known-first-party = ["kotor", "vm", "formats", "resources"]

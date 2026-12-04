@@ -1,0 +1,31 @@
+# Matches the code as it stands (about 92% of lines are already clean under this file).
+# Enforced on changed lines only (engine/scripts/format.py --check), never as a whole-tree reformat
+# on a shared branch. See engine/docs/BUILD.md, "Formatting and lint".
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++20
+IndentWidth: 4
+ContinuationIndentWidth: 4
+# Measured: the whole tree changes least at 120 (100 -> 11.2%, 110 -> 8.5%, 120 -> 7.8%, 140 -> 8.4%).
+# Hand-wrapped comments keep their breaks (ReflowComments off).
+ColumnLimit: 120
+ReflowComments: false
+# Allman braces for function bodies only; everything else (classes, if, for, namespaces) is K&R.
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+AccessModifierOffset: -4
+NamespaceIndentation: None
+IndentCaseLabels: false
+PointerAlignment: Left
+BreakBeforeBinaryOperators: NonAssignment
+AlignOperands: DontAlign
+AlignTrailingComments:
+  Kind: Leave
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+# The existing includes are grouped by hand (own header, project, system), not alphabetically.
+SortIncludes: Never
