@@ -56,6 +56,40 @@ path half a day later. The sun's colour comes from the air mass (gold, then red,
 below it; the moon (cool, dim) takes over as the key light below -2°. Lights in `lights[]` with `"on_at_night": true`
 follow the dusk (`SkyState::night`).
 
+## Lamps
+
+A light in `lights[]` switches with the time of day when it has `on_at` (or the older `on_at_night`). Its own
+geometry (the bulb, the light panel, a window) glows with it, in the relit frame and in the ray-traced emissive
+list, so a lamp never lights the ground while its bulb stays dark (`kotor::lampLevel`, `lampGlowFor`;
+`VulkanScene::updateLampGlow`).
+
+| key | default | |
+|---|---|---|
+| `on_at` | none | the sun elevation (degrees) below which the lamp is on; it goes off the same way at dawn |
+| `on_at_night` | false | without `on_at`: follow `SkyState::night` (a smooth dusk) |
+| `spread` | 0 | +- degrees, a fixed random offset per lamp: lamps come on one by one |
+| `warmup` | `"ramp"` | how it comes on: `"ramp"` (smooth) or `"flicker"` (a fluorescent tube striking) |
+| `warmup_span` | 0.75 | degrees of the sun's travel the warm-up takes |
+| `emissive_textures` | none | resrefs that glow with this lamp (windows, building interiors: an `intensity` 0 lamp only glows) |
+| `emissive_radius` | 2 m | without a list: the material table's emitters (docs/remaster/materials.md "Emission") this near |
+| `emissive_strength` | table, else 4 | linear glow at full on |
+| `emissive_threshold` | table, else 0.3 | texel luminance where the glow starts |
+| `emissive_chroma` | false | only saturated texels glow |
+
+Deterministic: the level is a function of the sun's elevation (the hours) and the lamp's index in the file, never of
+frame time; a time-lapse plays it the same every run. A glowing batch takes the brightest of its lamps; KotOR merges
+a room's triangles of one texture into one batch, so lamps sharing a texture in one room switch together.
+
+```json
+{"lights": [{"position": [10, 20, 3], "colour": [1, 0.8, 0.6], "radius": 8, "relight": true,
+             "on_at": 2, "spread": 1.5, "warmup": "flicker", "emissive_textures": ["lda_lamp01"]},
+            {"position": [40, 12, 6], "intensity": 0, "on_at": -1, "spread": 3,
+             "emissive_textures": ["lda_window02"], "emissive_strength": 3}]}
+```
+
+Relit frames glow through the relight block's 128 emitter slots (`motion.w` carries the slot); the remaster frame
+without relight keeps the material table's static emission.
+
 ## The shared sun
 
 `kotor::setTimeOfDay(scene, hours)` moves the sky and writes `Scene::sunPosition` (the key light's direction at

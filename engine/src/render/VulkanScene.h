@@ -16,6 +16,7 @@
 #include <span>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ke {
@@ -228,6 +229,14 @@ public:
     bool createUiImage(int width, int height, const std::uint8_t* rgba, UiImage& out,
                        std::string& error);
     void destroyUiImage(UiImage& image);
+
+    // Remaster emitters this frame (docs/remaster/relight.md "Lamps"): the material table's emitters and the scene
+    // file lamps' own geometry, whose glow follows the lamp as it switches with the time of day. Once a frame, before
+    // the relight block (relightEmitters) and the ray tracer (emitter overrides) read it.
+    void updateLampGlow();
+    static constexpr std::size_t kRelightEmitters = 128; // relight.glsl kRelightEmitters
+    // Relit draws: per emitter slot (1-based in motion.w), strength now, luminance threshold, chroma (1/0), 0.
+    const std::vector<std::array<float, 4>>& relightEmitters() const { return relightEmitters_; }
 
 private:
     struct GpuTexture {
@@ -476,6 +485,12 @@ private:
     VkDeviceMemory surfaceMemory_ = VK_NULL_HANDLE;
     void* surfaceMapped_ = nullptr;
     std::vector<kotor::GpuSurfaceMaterial> surfaceRecords_; // a CPU copy of the table (relightMaterial reads it)
+    // updateLampGlow: each glowing batch's relight emitter slot (1-based), the slots, and the batches whose glow
+    // this frame is not their texture's record (the ray tracer's emissive list follows them).
+    std::unordered_map<const kotor::TextureBatch*, std::uint32_t> lampSlot_;
+    std::vector<std::array<float, 4>> relightEmitters_;
+    std::unordered_map<const kotor::TextureBatch*, kotor::EmitterOverride> emitterOverrides_;
+    bool lampGlowFullLogged_ = false;
     VkDeviceAddress surfaceAddress_ = 0;
     std::uint32_t motionSlot_ = 0;
     // Vertex ring slots handed to a frame that has not been waited for yet (uploadDynamicVertices sets,

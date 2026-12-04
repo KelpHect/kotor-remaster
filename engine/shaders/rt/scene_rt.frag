@@ -98,6 +98,17 @@ layout(set = 4, binding = 0) uniform Frame {
     NATURE_FRAME_FIELDS
 #endif
 } frame;
+// Surface materials (surface_material.glsl, docs/remaster/materials.md): this draw's record is pc.motion.w
+// (RM_TRACED declares the table above, for the traced reflection's strength).
+#include "surface_material.glsl"
+#ifndef RM_TRACED
+layout(set = 4, binding = 1, std430) readonly buffer SurfaceMaterials { SURFACE_TABLE_BODY; };
+#endif
+SurfaceMaterial drawSurface()
+{
+    uint index = uint(max(pc.motion.w, 0.0));
+    return surfaceRecords[index < surfaceHeader.x ? index : 0u];
+}
 #ifdef NATURE
 #include "../nature_shade.glsl"
 #endif
@@ -476,6 +487,15 @@ void main()
 #endif
     if (pc.params.w > 1.5 && pc.params.w < 2.5) {
         alpha = 1.0;
+    }
+    // Remaster emission (surface_material.glsl, docs/remaster/materials.md "Emission"): a light, sign or screen
+    // adds its own light in linear HDR, above SDR white, so bloom, the tone map and FSR see it glow. Opaque and
+    // alpha-blended batches (an additive one adds its light already), not the force shell.
+    if (pc.params.w < 2.5 && pc.motion.y < 1.5 && pc.motion.w >= 0.0) {
+        vec3 emitted = surfaceEmission(drawSurface(), texel.rgb);
+        if (max(emitted.r, max(emitted.g, emitted.b)) > 0.0) {
+            color = pow(pow(max(color, vec3(0.0)), vec3(2.2)) + emitted, vec3(1.0 / 2.2));
+        }
     }
     if (pc.fogColor.w > 0.5) {
         float fog = clamp((length(vWorld - pc.eye.xyz) - pc.eye.w) / max(pc.ambient.w - pc.eye.w, 1.0), 0.0, 1.0);

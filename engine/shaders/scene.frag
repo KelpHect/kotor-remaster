@@ -185,10 +185,12 @@ void main()
 #ifdef RELIGHT
     } else if (pc.motion.w < -0.5) {
         // Relight (relight.glsl): the texel as albedo; the lightmap kept only as an occlusion term (motion.w:
-        // -(1 + roughness x 255 + 256 x metalness x 255), VulkanScene::relightMaterial; >= 0 is the texture index).
+        // -(1 + roughness x 255 + 256 x metalness x 255 + 65536 x emitter slot), VulkanScene::relightMaterial; >= 0 is
+        // the texture index).
         float packed = -pc.motion.w - 1.0;
         float roughness = clamp(mod(packed, 256.0) / 255.0, 0.02, 1.0);
-        float metalness = clamp(floor(packed / 256.0) / 255.0, 0.0, 1.0);
+        float metalness = clamp(mod(floor(packed / 256.0), 256.0) / 255.0, 0.0, 1.0);
+        int emitterSlot = int(floor(packed / 65536.0));
         vec3 albedo = pow(texel.rgb, vec3(2.2));
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {
@@ -198,6 +200,11 @@ void main()
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
                                          relightIndirect(gl_FragCoord));
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
+        if (emitterSlot > 0 && emitterSlot <= kRelightEmitters) {
+            // Its own glow (a light, a screen, a lamp's bulb or window as the lamp switches: docs/remaster/relight.md).
+            vec4 emitter = rl.emitters[emitterSlot - 1];
+            radiance += albedo * (emitter.x * surfaceEmissionMask(emitter.z > 0.5 ? kSurfEmitChroma : 0u, emitter.xy, texel.rgb));
+        }
 #ifdef NATURE
         radiance += natureRelight(vWorld, normal, albedo, gl_FragCoord.xy); // hook 2: sun through leaves, sheen
 #endif
@@ -269,6 +276,17 @@ void main()
         fragColor = vec4(surfaceDebugColour(drawSurface().kind) * (0.35 + 0.65 * facing), pc.motion.y > 1.5 ? alpha : 1.0);
         writeRemasterTargets(fragColor);
         return;
+    }
+#endif
+#if defined(REMASTER) && !defined(RELIGHT)
+    // Remaster emission (surface_material.glsl, docs/remaster/materials.md "Emission"): a light, sign or screen
+    // adds its own light in linear HDR, above SDR white, so bloom, the tone map and FSR see it glow. Opaque and
+    // alpha-blended batches (an additive one adds its light already), not the force shell.
+    if (pc.params.w < 2.5 && pc.motion.y < 1.5 && pc.motion.w >= 0.0) {
+        vec3 emitted = surfaceEmission(drawSurface(), texel.rgb);
+        if (max(emitted.r, max(emitted.g, emitted.b)) > 0.0) {
+            color = pow(pow(max(color, vec3(0.0)), vec3(2.2)) + emitted, vec3(1.0 / 2.2));
+        }
     }
 #endif
     if (pc.fogColor.w > 0.5) {
