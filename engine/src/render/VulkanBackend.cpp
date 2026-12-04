@@ -761,7 +761,7 @@ public:
         vkBeginCommandBuffer(command, &begin);
         VkImageMemoryBarrier toTransfer{};
         toTransfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        toTransfer.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        toTransfer.oldLayout = presentedLayout();
         toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -777,7 +777,7 @@ public:
         vkCmdCopyImageToBuffer(command, swapchainImages_[lastImageIndex_], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                buffer, 1, &copy);
         toTransfer.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        toTransfer.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        toTransfer.newLayout = presentedLayout();
         toTransfer.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         toTransfer.dstAccessMask = 0;
         vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
@@ -2990,16 +2990,28 @@ private:
         bool valid = false; // the slot's last frame was copied
     };
 
-    // The frame's swapchain image (COLOR_ATTACHMENT_OPTIMAL) to PRESENT_SRC. With the capture armed, the image
+    // The layout the frame's swapchain image is handed to vkQueuePresentKHR in. The FSR frame generation
+    // swapchain's images are its replacement back buffers, not presentable: it reads them as
+    // SHADER_READ_ONLY_OPTIMAL (FrameInterpolationSwapchainVK.cpp ReplacementBufferTransferState; Cauldron's
+    // Framework::EndFrame leaves the back buffer in a shader-resource state when the swapchain is a frame
+    // interpolation one). PRESENT_SRC there tripped validation at the SDK's vkQueueSubmit, every frame.
+    VkImageLayout presentedLayout() const
+    {
+        return frameGen_.wrapped() ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    }
+
+    // The frame's swapchain image (COLOR_ATTACHMENT_OPTIMAL) to presentedLayout(). With the capture armed, the image
     // is first copied to this frame slot's readback buffer: screenshots and captures read that copy, never a
     // presented image (which the swapchain, or the frame generation swapchain's threads, own again).
     void recordPresentTransition(VkCommandBuffer commandBuffer, const VkImageMemoryBarrier& toColor)
     {
         VkImageMemoryBarrier toPresent = toColor;
         toPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        toPresent.newLayout = presentedLayout();
         toPresent.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        toPresent.dstAccessMask = 0;
+        // The SDK's reads (interpolation, composition) are ordered by its semaphores on its own submits; the
+        // access mask only makes the writes visible to shader reads.
+        toPresent.dstAccessMask = frameGen_.wrapped() ? VK_ACCESS_SHADER_READ_BIT : 0;
         VkPipelineStageFlags srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         CaptureCopy& copy = captureCopies_[currentFrame_];
         copy.valid = false;
@@ -3029,8 +3041,9 @@ private:
             srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
             copy.valid = true;
         }
-        vkCmdPipelineBarrier(commandBuffer, srcStage, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
-                             1, &toPresent);
+        const VkPipelineStageFlags dstStage =
+            frameGen_.wrapped() ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &toPresent);
     }
 
     // This frame slot's readback buffer for the current swapchain size and format (made once per size).
