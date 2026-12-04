@@ -2374,6 +2374,9 @@ void addSkinnedReferenceMesh(Scene& scene, Install& install, const std::shared_p
                              const std::string& holderClip, Vec3 origin, int room);
 // Replaces the hand meshes of a creature with its current weaponModel and offhandModel.
 void rebuildEntityWeapons(Scene& scene, Install& install, std::size_t entityIndex);
+// Rebuilds a creature's body mesh for a new Body slot variant (00697610) in the body's mesh slot, then its hand
+// and head items on the new body. False when the body model does not load.
+bool rebuildCreatureBody(Scene& scene, Install& install, std::size_t entityIndex, BodyVariant body);
 
 // Create the player's rendered avatar (body + head) without a UTC template.
 // The avatar is a normal scene creature tagged `PC`, so scripts and the

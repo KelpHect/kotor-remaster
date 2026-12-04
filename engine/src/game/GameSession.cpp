@@ -1535,6 +1535,9 @@ void GameSession::spawnPlayerAvatar()
         entity.position = position_;
         entity.bearing = playerBearing_;
         entity.dead = false;
+        // The body already there wears what the PC wears now (a load or a restore may have changed the
+        // Body slot since it was built: 00697610 reads the armour each time the appearance is made).
+        refreshHeldItems(scriptWorld_.pc);
         return;
     }
     playerEntity_ = kotor::spawnPlayerAvatar(scene_, install_, playerAppearance_,
@@ -7852,6 +7855,9 @@ bool GameSession::load(const std::filesystem::path& path)
             scriptWorld_.setLocal(object, record.name, value);
         }
         syncPlayerToScriptWorld();
+        // The avatar was made (by loadModule or setPlayerAppearance above) before the saved inventory came back:
+        // it puts on the saved Body slot's armour and hand items now.
+        refreshHeldItems(scriptWorld_.pc);
     }
     return true;
 }
