@@ -49,7 +49,8 @@ std::string takeFsrShaderRefusal();
 std::uint32_t fsrRefusedShaderCount();
 // Whether the device was created with this feature (a VkPhysicalDevice*Features member name), as the gate saw it.
 bool deviceFeatureEnabled(const char* feature);
-// FSR 4 ML's runtime shaders declare CooperativeMatrixConversionsNV (VK_NV_cooperative_matrix2): "" when the
+// FSR 4 ML's runtime shaders declare CooperativeMatrixConversionsNV (VK_NV_cooperative_matrix2): "" on AMD (whose
+// compiler accepts it unadvertised) or when the
 // device enables it, else why FSR 4 cannot run here. Checked before an FSR 4 context is made, so the runtime
 // never creates (and binds) a pipeline the gate refuses.
 std::string fsr4DeviceGap();

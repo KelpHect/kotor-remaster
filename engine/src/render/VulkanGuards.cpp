@@ -377,9 +377,43 @@ bool fsrAllowUnadvertised()
     return on;
 }
 
+// AMD's FSR 4 runtime modules declare VK_NV_cooperative_matrix2 capabilities (CooperativeMatrixConversionsNV)
+// that AMD's driver compiles without advertising the extension (FSR 4 ML verified on an RX 9070 XT, driver
+// 26.11.2, 4 Dec 2026). On an AMD device only, an FSR runtime module is checked as if that one extension and
+// its features were enabled; anything else it declares must still be met. "" when it may run.
+std::string fsrUnmetOnDevice(const std::uint32_t* code, std::size_t bytes)
+{
+    std::lock_guard lock(g_supportMutex);
+    if (!g_supportSet) {
+        return {};
+    }
+    const SpirvDeclarations module = scanSpirv(code, bytes);
+    std::string unmet = unmetSpirvRequirement(module, g_support);
+    if (unmet.empty() || g_support.vendorId != 0x1002u) {
+        return unmet;
+    }
+    DeviceShaderSupport amd = g_support;
+    amd.extensions.insert("VK_NV_cooperative_matrix2");
+    for (const char* feature : {"cooperativeMatrixWorkgroupScope", "cooperativeMatrixFlexibleDimensions",
+                                "cooperativeMatrixReductions", "cooperativeMatrixConversions",
+                                "cooperativeMatrixPerElementOperations", "cooperativeMatrixTensorAddressing",
+                                "cooperativeMatrixBlockLoads"}) {
+        amd.features.insert(feature);
+    }
+    if (unmetSpirvRequirement(module, amd).empty()) {
+        static std::once_flag logged;
+        std::call_once(logged, [&] {
+            logInfo(concat("GPU safety: FSR runtime module allowed on AMD: ", unmet,
+                           " (AMD's compiler accepts it unadvertised)"));
+        });
+        return {};
+    }
+    return unmet;
+}
+
 bool fsrModuleAllowed(const std::uint32_t* code, std::size_t bytes, const char* where)
 {
-    const std::string unmet = code == nullptr ? std::string("no SPIR-V") : unmetOnDevice(code, bytes);
+    const std::string unmet = code == nullptr ? std::string("no SPIR-V") : fsrUnmetOnDevice(code, bytes);
     if (!unmet.empty() && code != nullptr && fsrAllowUnadvertised()) {
         static std::once_flag logged;
         std::call_once(logged, [&] {
@@ -579,6 +613,7 @@ DeviceShaderSupport describeDevice(const VkDeviceCreateInfo& createInfo, VkPhysi
     properties.pNext = &subgroup;
     vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
     out.subgroupOperations = subgroup.supportedOperations;
+    out.vendorId = properties.properties.vendorID;
     for (std::uint32_t i = 0; i < createInfo.enabledExtensionCount; ++i) {
         out.extensions.insert(createInfo.ppEnabledExtensionNames[i]);
     }
@@ -725,7 +760,12 @@ bool deviceFeatureEnabled(const char* feature)
 
 std::string fsr4DeviceGap()
 {
-    if (deviceFeatureEnabled("cooperativeMatrixConversions") || fsrAllowUnadvertised()) {
+    bool amd = false;
+    {
+        std::lock_guard lock(g_supportMutex);
+        amd = g_supportSet && g_support.vendorId == 0x1002u;
+    }
+    if (amd || deviceFeatureEnabled("cooperativeMatrixConversions") || fsrAllowUnadvertised()) {
         return {};
     }
     return "FSR 4 ML shaders need VK_NV_cooperative_matrix2 (cooperativeMatrixConversions), not enabled on this device";
