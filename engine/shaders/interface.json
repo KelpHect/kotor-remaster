@@ -382,6 +382,17 @@
     "block": "Frame"
    },
    {
+    "set": 4,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "SurfaceMaterials",
+    "count": 1,
+    "block_size": 16,
+    "element_stride": 32,
+    "block": "SurfaceMaterials",
+    "readonly": true
+   },
+   {
     "set": 5,
     "binding": 1,
     "kind": "uniform_buffer",

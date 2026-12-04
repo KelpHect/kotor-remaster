@@ -19,6 +19,21 @@ layout(set = RT_SET, binding = 6) uniform usampler2D tracedShadow;    // rt_shad
 layout(set = RT_SET, binding = 7) uniform sampler2D tracedReflection; // rt_reflections.comp: rgb, a = hit
 layout(set = RT_SET, binding = 8) uniform sampler2D tracedDepth;      // the G-buffer depth they traced from
 layout(set = RT_SET, binding = 9) uniform sampler2D mirrorDepth;      // the mirror layer's (reflections)
+// Surface materials (surface_material.glsl, docs/remaster/materials.md) on rm-frame's set 4: this draw's record is
+// pc.motion.w. How strongly the traced reflection shows comes from it (rt_specular.glsl).
+#include "surface_material.glsl"
+#include "rt_specular.glsl"
+layout(set = 4, binding = 1, std430) readonly buffer SurfaceMaterials { SURFACE_TABLE_BODY; };
+// Record `index`'s reflectance at the view (cosView), and whether the table holds records.
+vec3 drawSpecular(uint index, vec3 albedo, float texelAlpha, float cosView, out bool known)
+{
+    known = surfaceHeader.x != 0u;
+    if (!known) {
+        return vec3(0.0);
+    }
+    SurfaceMaterial m = surfaceRecords[index < surfaceHeader.x ? index : 0u];
+    return specularWeight(surfaceSpecular(m, albedo, texelAlpha), cosView);
+}
 #else
 layout(set = RT_SET, binding = 4) uniform samplerCube shadowCube;
 #endif
@@ -366,21 +381,51 @@ void main()
         litTerm = min(light + vTint.rgb, vec3(1.0));
         color = texel.rgb * litTerm + specular * (1.0 - texel.a);
     }
+#ifdef RM_TRACED
+    // Ray-traced reflections by material (rt_specular.glsl): the reflectance at this view.
+    bool reflections = (rtFrame.frame.x & kFeatureReflections) != 0u;
+    bool materialKnown = false;
+    vec3 specular = vec3(0.0);
+    if (reflections) {
+        float cosView = dot(normal, normalize(pc.eye.xyz - vWorld));
+        specular = drawSpecular(uint(max(pc.motion.w, 0.0)), texel.rgb, texel.a, cosView, materialKnown);
+    }
+#endif
     if (pc.params.z > 0.5) {
         vec3 r = reflect(normalize(vWorld - pc.eye.xyz), normal);
         vec2 ll = vec2(atan(r.y, r.x) / 6.2831853 + 0.5, acos(clamp(r.z, -1.0, 1.0)) / 3.14159265);
         vec3 env = texture(envTexture, ll).rgb;
 #ifdef RM_TRACED
-        if ((rtFrame.frame.x & kFeatureReflections) != 0u && layerSurfaceHere(texelFetch(mirrorDepth, tracedPixel(), 0).r)) {
-            // The mirror ray (rt_reflections.comp) replaces the environment map where it met the area;
-            // past the longest traced ray the map stays.
+        if (reflections && layerSurfaceHere(texelFetch(mirrorDepth, tracedPixel(), 0).r)) {
+            // The mirror layer's ray (rt_reflections.comp, a = 1) replaces the environment map where it met the
+            // area; past the longest traced ray, or where the surface reflects too little to trace, the map stays.
             vec4 traced = texelFetch(tracedReflection, ivec2(gl_FragCoord.xy), 0);
-            if (traced.a > 0.5) {
+            if (traced.a > 0.5 && traced.a < 1.5) {
                 env = traced.rgb;
             }
         }
+        bool composed = false;
+        if (reflections && materialKnown) {
+            composed = true;
+            // The reflection at the material's Fresnel weight instead of retail's fixed one; the surface's own
+            // colour gives up what it reflects (metal most: its F0 is its albedo).
+            float reflected = maxComponent(specular);
+            if (pc.params.z > 1.5) {
+                // Water (retail: the map alone at wateralpha): faint looking down, a mirror at grazing angles.
+                float retail = vTint.a * (pc.params.z - 2.0);
+                color = env;
+                alpha = clamp(retail * 0.35 + reflected * (1.0 - retail * 0.35), 0.0, 1.0);
+            } else {
+                color = color * (1.0 - reflected) + env * specular;
+                alpha = vTint.a;
+            }
+        }
+#else
+        const bool composed = false;
 #endif
-        if (pc.params.z > 1.5) {
+        if (composed) {
+            // Laid on above, by the material.
+        } else if (pc.params.z > 1.5) {
             color = env;
             alpha = vTint.a * (pc.params.z - 2.0);
         } else {
@@ -388,6 +433,24 @@ void main()
             alpha = vTint.a;
         }
     }
+#ifdef RM_TRACED
+    if (reflections && materialKnown && pc.params.z <= 0.5 && gTraced) {
+        // A surface without an environment map that its material makes reflect: the G-buffer surface's ray
+        // (rt_reflections.comp, a = 2) added at the Fresnel weight, the surface's own colour giving up as much.
+        vec4 traced = texelFetch(tracedReflection, ivec2(gl_FragCoord.xy), 0);
+        if (traced.a > 1.5) {
+            float reflected = maxComponent(specular);
+            if (pc.motion.y > 0.5 && pc.motion.y < 1.5) {
+                // Alpha blended (a pane): the reflection is not see-through, so it raises the cover.
+                float cover = alpha + (1.0 - alpha) * reflected;
+                color = (color * alpha * (1.0 - reflected) + traced.rgb * specular) / max(cover, 1e-4);
+                alpha = cover;
+            } else {
+                color = color * (1.0 - reflected) + traced.rgb * specular;
+            }
+        }
+    }
+#endif
     if (pc.params.w > 1.5 && pc.params.w < 2.5) {
         alpha = 1.0;
     }
