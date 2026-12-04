@@ -184,6 +184,27 @@ public:
     // The surface material table's device address (VulkanScene::surfaceTableAddress), written into every
     // GeomRecord (lane materials, shaders/surface_material.glsl). 0: none.
     void setSurfaceTable(VkDeviceAddress address) { surfaceTable_ = address; }
+
+    // The light the GI rays bounce (rt_gi.comp GiLight, std140; docs/remaster/raytracing.md "AO and GI"). Relit frame
+    // (lane relight): the relight frame block's key light, sky and lights, so the bounce is of the live light. Retail
+    // frame: only mode[1], the scene file's gi_strength for lightmapped receivers. Set before prepare each frame.
+    static constexpr std::size_t kGiLights = 32;
+    struct GiLightBlock {
+        float key[4];         // xyz toward the key light, w 1 = it lights
+        float keyRadiance[4]; // rgb, w the key light's angular radius (tan)
+        float sky[4];         // rgb from above, w relight's lightmap_ao
+        float ground[4];      // rgb from below, w unused
+        float mode[4];        // x 1 relit, y gi_strength (retail, lightmapped), z light count, w emissive-class radiance
+        float lightPosition[kGiLights][4]; // xyz, w radius
+        float lightColour[kGiLights][4];   // rgb linear, w 0 point, 2 + cos(inner cone) spot
+        float lightSpot[kGiLights][4];     // xyz direction, w cos(outer cone)
+    };
+    void setGiLight(const GiLightBlock& block) { giLight_ = block; }
+    bool relitFrame() const { return giLight_.mode[0] > 0.5f; }
+    // After traceScreen: this frame's denoised GI (irradiance / pi) and the G-buffer depth it was traced from, or
+    // VK_NULL_HANDLE when GI did not run this frame. Both stay in GENERAL.
+    VkImageView giResultView() const { return traced_ && modes_.rtGi ? giResult_ : VK_NULL_HANDLE; }
+    VkImageView gbufferDepthView() const { return gDepth_.view; }
     // The scene's textures (index = Scene::textures index) for hit shading and alpha tests.
     void setTextures(const std::vector<VkImageView>& views, const std::vector<VkSampler>& samplers);
     void resize(VkExtent2D extent);
@@ -375,6 +396,10 @@ private:
         VkDescriptorSet smSet = VK_NULL_HANDLE;     // shadow map variant set (frame, cube)
         VkDescriptorSet aoSet = VK_NULL_HANDLE;     // screen set of the AO pass
         VkDescriptorSet giSet = VK_NULL_HANDLE;     // screen set of the GI pass
+        VkDescriptorSet giLightSet = VK_NULL_HANDLE; // set 3 of the GI pass: the GiLight block
+        VkBuffer giLightBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory giLightMemory = VK_NULL_HANDLE;
+        void* giLightMapped = nullptr;
         VkDescriptorSet emissiveSet = VK_NULL_HANDLE; // screen set of the emissive pass
         std::array<VkDescriptorSet, 2> reservoirSets{}; // emissive pass 0 and 1 (set 2)
         VkDescriptorSet compositeSet = VK_NULL_HANDLE;
@@ -480,6 +505,8 @@ private:
     VkPipeline mirrorPipeline_ = VK_NULL_HANDLE; // the RM_TRACED G-buffer shader on the mirror layer's targets
     VkPipelineLayout screenLayout_ = VK_NULL_HANDLE;   // AO (rt set, screen set)
     VkPipelineLayout giLayout_ = VK_NULL_HANDLE;       // GI (rt set, screen set, cache set)
+    VkDescriptorSetLayout giLightSetLayout_ = VK_NULL_HANDLE; // the GI pass's set 3 (GiLight)
+    GiLightBlock giLight_{};
     VkPipeline aoPipeline_ = VK_NULL_HANDLE;
     VkPipeline giPipeline_ = VK_NULL_HANDLE;
     VkPipeline cacheResolvePipeline_ = VK_NULL_HANDLE;
@@ -570,6 +597,7 @@ private:
     std::unique_ptr<RemasterDenoiser> denoiser_;
     std::unique_ptr<RemasterRadianceCache> cache_;
     bool cacheCleared_ = false;
+    bool cacheRelit_ = false; // the cache holds a relit frame's light (linear), not a retail one's
 
     // Shadow map (raster fallback).
     Image shadowCube_;          // R32F, 6 layers, cube compatible

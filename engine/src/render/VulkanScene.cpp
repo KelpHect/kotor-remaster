@@ -1915,18 +1915,23 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (batch.noFog) {
         push.fogColor[3] = 0.0f;
     }
-    // Remaster relight (lane relight): scene_relight.frag lights the batch live; the ray tracing pipelines win.
-    // The materials debug view draws every batch on the remaster pipelines (it needs motion.w as the texture index).
-    const bool relitPass = motion_ != nullptr && phase_ != Phase::GBuffer && relightSet_ != VK_NULL_HANDLE
-        && relightPipelines_.opaque != VK_NULL_HANDLE && !msaaActive_ && !surfaceDebug_
-        && !(rtPrepared_ && rtPipelines_.opaque != VK_NULL_HANDLE);
+    // Remaster relight (lane relight): scene_relight.frag lights the batch live. With the ray tracing scene
+    // pipelines (--rt-shadows / --rt-reflections) the relit batches stay relit (their key light has its own shadows,
+    // their GI comes in scene_relight.frag) and the rest (unlit, the sky, creatures with "creatures": false) take the
+    // ray tracing pipelines. The materials debug view draws every batch on the remaster pipelines (it needs motion.w
+    // as the texture index).
+    const bool rtAvailable = motion_ != nullptr && !layer && rtPrepared_ && rtPipelines_.opaque != VK_NULL_HANDLE;
+    const bool relightOn = motion_ != nullptr && !layer && relightSet_ != VK_NULL_HANDLE
+        && relightPipelines_.opaque != VK_NULL_HANDLE && !msaaActive_ && !surfaceDebug_;
+    const float relitMaterial = relightOn ? relightMaterial(batch) : 0.0f;
+    const bool relitPass = relightOn && (!rtAvailable || relitMaterial < 0.0f);
     if (motion_ != nullptr) {
         // Remaster: the reactive class of this batch (scene.frag writeRemasterTargets).
         push.viewProjection[13] = batch.blend == kotor::BlendMode::Additive ? 2.0f
             : batch.blend == kotor::BlendMode::Alpha ? 1.0f : 0.0f;
         // motion.w: the batch's surface material record (its scene texture index, surface_material.glsl), or in a
         // relit pass a negative relight material (relightMaterial; lanes materials + relight share the slot).
-        push.viewProjection[15] = relitPass ? relightMaterial(batch) : static_cast<float>(batch.texture);
+        push.viewProjection[15] = relitPass ? relitMaterial : static_cast<float>(batch.texture);
     }
     vkCmdPushConstants(commandBuffer, activeLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(push), &push);
@@ -1934,7 +1939,7 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     VkPipeline activePipeline = pipeline_;
     // Remaster ray tracing: the G-buffer prepass, or the scene pipelines with the ray tracing fragment
     // shader (same layout for sets 0-4 and the push block, set 5 bound below).
-    const bool rtScene = motion_ != nullptr && !layer && rtPrepared_ && rtPipelines_.opaque != VK_NULL_HANDLE;
+    const bool rtScene = rtAvailable && !relitPass;
     if (motion_ != nullptr && layer) {
         activePipeline = phase_ == Phase::Mirror ? rt_->mirrorPipeline() : rt_->gbufferPipeline();
     } else if (rtScene) {

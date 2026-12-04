@@ -176,7 +176,7 @@
     "kind": "uniform_buffer",
     "name": "RelightFrame",
     "count": 1,
-    "block_size": 2448,
+    "block_size": 2464,
     "block": "RelightFrame"
    },
    {
@@ -194,6 +194,22 @@
     "name": "relightShadowDepth",
     "count": 1,
     "dim": "sampler2DArray"
+   },
+   {
+    "set": 5,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "relightGi",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 5,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "relightGiDepth",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -1394,6 +1410,15 @@
     "element_stride": 16,
     "block": "CacheValue",
     "readonly": false
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "GiLight",
+    "count": 1,
+    "block_size": 1616,
+    "block": "GiLight"
    }
   ],
   "push_constant_bytes": 16
