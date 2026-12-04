@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <limits>
 #include <tuple>
 #include <unordered_set>
 #include <utility>
@@ -1848,9 +1850,25 @@ void VulkanRemaster::sceneChanged()
     resetHistory_ = true;
     cacheCleared_ = false;
     paneTextures_.clear();
+    sanitized_.clear();
     if (pathTracer_) {
         pathTracer_->sceneChanged();
     }
+}
+
+void VulkanRemaster::setWorkloadScale(float scale)
+{
+    workloadScale_ = std::clamp(scale, 1.0f / 256.0f, 1.0f);
+    if (pathTracer_) {
+        pathTracer_->setWorkloadScale(workloadScale_);
+    }
+}
+
+SanitizeTally VulkanRemaster::takeSanitizeTally()
+{
+    SanitizeTally tally = sanitize_;
+    sanitize_ = {};
+    return tally;
 }
 
 // A translucent pane (glass, force fields): a blended texture whose alpha lies strictly between clear and
@@ -2134,6 +2152,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                 // Past what the bindless array holds (logged in updateSlotSets): no alpha test, texture 0.
                 part.texture = 0;
                 part.flags &= ~kGeomAlphaTest;
+                ++sanitize_.texturesClamped;
             }
             if (part.lightmap != UINT32_MAX && part.lightmap >= textureCapacity_) {
                 part.lightmap = UINT32_MAX;
@@ -2144,6 +2163,11 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             signature = mixHash(signature, (alphaTest ? 1u : 0u) | (transmissive ? 2u : 0u));
         }
         if (parts.empty()) {
+            continue;
+        }
+        // A NaN/Inf, absurd or projective transform never reaches the TLAS (render/GpuSafety.h).
+        if (!finiteTransform(instance.model.data())) {
+            ++sanitize_.instancesRejected;
             continue;
         }
         // Entity meshes copied from one another keep their uid (EntityMesh copies): the vertex buffer
@@ -2182,30 +2206,62 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             entry.vertexCount = instance.vertexCount;
             entry.signature = signature;
             entry.dynamic = instance.dynamic;
-            // Every index a part uses must name a vertex (the build's maxVertex, and the records' vertex
-            // reads in the shaders). Checked on the CPU copy, once per (re)build of the entry.
+            // Every triangle a part holds is checked on the CPU copy, once per (re)build of the entry (and again
+            // for a dynamic mesh at each new revision, below): an index must name a vertex (the build's maxVertex,
+            // and the records' vertex reads in the shaders), and no position may be NaN/Inf or absurdly far
+            // (render/GpuSafety.h checkTriangles). A part with any such triangle stays out of the BLAS.
             entry.parts.clear();
             const bool cpuCopy = instance.indices != nullptr && instance.indices->size() == instance.indexCount
                 && instance.vertices != nullptr && instance.vertices->size() == instance.vertexCount;
+            GeometryCheck meshCheck;
+            // KOTOR_GPU_DEBUG_NAN_GEOMETRY=<n> (the sanitising test): every n-th mesh is checked as if its first
+            // triangle had a NaN vertex. Only the checked copy is poisoned; nothing poisoned is uploaded.
+            static const std::uint32_t nanEvery = [] {
+                const std::string text = gpuSafetyEnv("KOTOR_GPU_DEBUG_NAN_GEOMETRY");
+                return text.empty() ? 0u : static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
+            }();
+            static std::uint32_t nanCounter = 0;
+            std::vector<kotor::SceneVertex> poisoned;
+            const float* positions = cpuCopy ? &(*instance.vertices)[0].position.x : nullptr;
+            if (cpuCopy && nanEvery != 0 && !parts.empty() && ++nanCounter % nanEvery == 0) {
+                poisoned = *instance.vertices;
+                poisoned[(*instance.indices)[parts.front().firstIndex]].position.x
+                    = std::numeric_limits<float>::quiet_NaN();
+                positions = &poisoned[0].position.x;
+            }
             for (const Part& part : parts) {
-                bool inRange = cpuCopy;
-                for (std::uint32_t i = 0; inRange && i < part.indexCount; ++i) {
-                    inRange = (*instance.indices)[part.firstIndex + i] < instance.vertexCount;
+                bool accepted = cpuCopy;
+                if (cpuCopy) {
+                    const GeometryCheck check = checkTriangles(positions,
+                                                               sizeof(kotor::SceneVertex), instance.vertexCount,
+                                                               instance.indices->data(), part.firstIndex, part.indexCount);
+                    meshCheck.add(check);
+                    accepted = !check.rejected();
                 }
-                if (inRange) {
+                if (accepted) {
                     entry.parts.push_back(part);
+                } else {
+                    ++sanitize_.partsRejected;
                 }
             }
+            sanitize_.geometry.add(meshCheck);
             if (entry.parts.size() != parts.size() && !rangeLogged_) {
                 rangeLogged_ = true;
                 logWarn(concat("remaster: ", parts.size() - entry.parts.size(), " of ", parts.size(),
                                " batches of a mesh left out of ray tracing: ",
-                               cpuCopy ? "an index past its vertices" : "no CPU copy to check its indices"));
+                               cpuCopy ? meshCheck.describe() : std::string("no CPU copy to check its indices")));
             }
             if (entry.parts.empty()) {
-                blas_.erase(instance.key);
+                // The entry under its own key (instance.key is only the seed of `key`): left in place, the next
+                // frame would find it matching and build a BLAS with no geometry.
+                ++sanitize_.meshesRejected;
+                for (Blas& copy : entry.copies) {
+                    retire(copy);
+                }
+                blas_.erase(key);
                 continue;
             }
+            sanitized_[key] = SanitizedMesh{instance.revision, instance.vertices->data(), false, {}};
             static thread_local std::vector<VkAccelerationStructureGeometryKHR> geometry;
             static thread_local std::vector<std::uint32_t> counts;
             geometry.clear();
@@ -2248,6 +2304,34 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         if (!build && entry.dynamic && blas.revision != instance.revision) {
             update = blas.updates < 64u;
             build = !update; // a refit slowly loses quality: rebuild now and then
+        }
+        if ((build || update) && entry.dynamic) {
+            // An animated mesh's vertices change with its revision: checked again before a build or refit reads
+            // them (a skinning NaN must not reach the BLAS). Rejected: out of the TLAS this frame.
+            SanitizedMesh& seen = sanitized_[key];
+            const bool cpuCopy = instance.vertices != nullptr && instance.vertices->size() == instance.vertexCount
+                && instance.indices != nullptr && instance.indices->size() == instance.indexCount;
+            if (seen.revision != instance.revision || seen.vertices != (cpuCopy ? instance.vertices->data() : nullptr)) {
+                seen.revision = instance.revision;
+                seen.vertices = cpuCopy ? instance.vertices->data() : nullptr;
+                seen.rejected = !cpuCopy;
+                for (std::size_t p = 0; cpuCopy && p < entry.parts.size() && !seen.rejected; ++p) {
+                    const GeometryCheck check = checkTriangles(&(*instance.vertices)[0].position.x,
+                                                               sizeof(kotor::SceneVertex), instance.vertexCount,
+                                                               instance.indices->data(), entry.parts[p].firstIndex,
+                                                               entry.parts[p].indexCount);
+                    if (check.rejected()) {
+                        sanitize_.geometry.add(check);
+                        seen.rejected = true;
+                    }
+                }
+                if (seen.rejected) {
+                    ++sanitize_.meshesRejected;
+                }
+            }
+            if (seen.rejected) {
+                continue;
+            }
         }
         if (build || update) {
             // The sizes of exactly the geometry this build describes (lane rm-pt: a stale size let a
@@ -2336,6 +2420,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             for (Blas& copy : it->second.copies) {
                 retire(copy);
             }
+            sanitized_.erase(it->first);
             it = blas_.erase(it);
         } else {
             ++it;
@@ -2557,6 +2642,15 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
         if (gathered.size() >= kMaxEmissive || colour.x + colour.y + colour.z <= 1e-3f) {
             return;
         }
+        // NaN/Inf or absurd corners, UVs or radiance never reach emissive[] (render/GpuSafety.h): a NaN area or
+        // radiance passes every comparison above and would poison the light CDF.
+        if (!saneVec3(corners3[0].x, corners3[0].y, corners3[0].z) || !saneVec3(corners3[1].x, corners3[1].y, corners3[1].z)
+            || !saneVec3(corners3[2].x, corners3[2].y, corners3[2].z) || !std::isfinite(colour.x)
+            || !std::isfinite(colour.y) || !std::isfinite(colour.z) || colour.x < 0.0f || colour.y < 0.0f
+            || colour.z < 0.0f || !std::isfinite(uvs3[0].x + uvs3[0].y + uvs3[1].x + uvs3[1].y + uvs3[2].x + uvs3[2].y)) {
+            ++sanitize_.emissiveRejected;
+            return;
+        }
         kotor::Vec3 p[3] = {corners3[0], corners3[1], corners3[2]};
         kotor::Vec2 uv[3] = {uvs3[0], uvs3[1], uvs3[2]};
         const kotor::Vec3 e1 = p[1] - p[0];
@@ -2603,7 +2697,8 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
 
     if (modes_.rtEmissive || modes_.softShadows || modes_.pathTracing) {
         for (const RemasterInstance& instance : instances) {
-            if (instance.batches == nullptr || instance.vertices == nullptr || instance.indices == nullptr) {
+            if (instance.batches == nullptr || instance.vertices == nullptr || instance.indices == nullptr
+                || !finiteTransform(instance.model.data())) {
                 continue;
             }
             const std::vector<kotor::SceneVertex>& vertices = *instance.vertices;
@@ -2675,6 +2770,13 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
         const kotor::Scene::WorldLight& light = scene.lights[i];
         if (light.ambientOnly || light.radius <= 0.0f || light.multiplier <= 0.0f
             || (light.colour.x <= 0.0f && light.colour.y <= 0.0f && light.colour.z <= 0.0f)) {
+            continue;
+        }
+        // A light with a NaN/Inf or absurd position, colour, multiplier or radius never reaches lights[].
+        if (!saneVec3(light.position.x, light.position.y, light.position.z)
+            || !saneVec3(light.colour.x, light.colour.y, light.colour.z) || !saneValue(light.multiplier)
+            || !saneValue(light.radius)) {
+            ++sanitize_.lightsRejected;
             continue;
         }
         lightIndex_[i] = static_cast<std::uint32_t>(lights.size());
@@ -2829,8 +2931,11 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     const std::uint64_t pixels = std::max<std::uint64_t>(static_cast<std::uint64_t>(extent.width) * extent.height, 1u);
     block.budget[0] = static_cast<std::uint32_t>(data.rayCounterAddress & 0xFFFFFFFFull);
     block.budget[1] = static_cast<std::uint32_t>(data.rayCounterAddress >> 32u);
-    block.budget[2] = kSceneRayBudget;
-    block.budget[3] = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(kAoRayBudget / pixels, 1u, 16u));
+    // The canary (VulkanBackend, render/GpuSafety.h): the first frames of a scene run a fraction of the budgets.
+    const double scale = std::clamp(static_cast<double>(workloadScale_), 1.0 / 256.0, 1.0);
+    block.budget[2] = static_cast<std::uint32_t>(std::max(static_cast<double>(kSceneRayBudget) * scale, 4096.0));
+    block.budget[3] = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(
+        static_cast<std::uint64_t>(static_cast<double>(kAoRayBudget) * scale) / pixels, 1u, 16u));
     block.frame[0] = (modes_.rtShadows ? kFeatureShadows : 0u) | (modes_.rtReflections ? kFeatureReflections : 0u)
         | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u)
         | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u);
