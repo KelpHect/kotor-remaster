@@ -93,6 +93,8 @@ _RT = [
     ("kRmGBufferMirrorFragSpv", "gbuffer.frag", ["RM_MIRROR"]),
     ("kRmShadowsCompSpv", "rt_shadows.comp", []),
     ("kRmReflectionsCompSpv", "rt_reflections.comp", []),
+    ("kRmReflTemporalCompSpv", "rt_refl_temporal.comp", []),
+    ("kRmReflAtrousCompSpv", "rt_refl_atrous.comp", []),
     ("kRmAoCompSpv", "rt_ao.comp", []),
     ("kRmGiCompSpv", "rt_gi.comp", []),
     ("kRmEmissiveCompSpv", "rt_emissive.comp", []),
@@ -754,7 +756,7 @@ def cmd_format(args) -> int:
 # Passes that run every frame for every pixel: a scratch spill there is a stall (and on the scene pass, the
 # kind of thing that turns a heavy frame into a watchdog reset). VGPR budget: 128 keeps 8 waves per SIMD on RDNA.
 HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.comp", "rt/rt_ao.comp", "rt/rt_gi.comp", "rt/rt_emissive.comp",
-       "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene.frag", "post_gtao.frag"}
+       "rt/dn_temporal.comp", "rt/dn_atrous.comp", "rt/rt_refl_temporal.comp", "rt/rt_refl_atrous.comp", "scene_rm.frag", "scene.frag", "post_gtao.frag"}
 ASICS = ["gfx1201", "gfx1100", "gfx1030"]
 
 

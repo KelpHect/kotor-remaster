@@ -16,7 +16,9 @@
 #include "rt_frame.glsl"
 #ifdef RM_TRACED
 layout(set = RT_SET, binding = 6) uniform usampler2D tracedShadow;    // rt_shadows.comp: 4 bits per casting light
-layout(set = RT_SET, binding = 7) uniform sampler2D tracedReflection; // rt_reflections.comp: rgb, a = hit
+// The denoised reflection (rt_refl_denoise.glsl): rgb the reflected light x hit fraction, a = layer (1 the mirror
+// layer, 2 the G-buffer, 0 none) + hit fraction x 0.499.
+layout(set = RT_SET, binding = 7) uniform sampler2D tracedReflection;
 layout(set = RT_SET, binding = 8) uniform sampler2D tracedDepth;      // the G-buffer depth they traced from
 layout(set = RT_SET, binding = 9) uniform sampler2D mirrorDepth;      // the mirror layer's (reflections)
 // Surface materials (surface_material.glsl, docs/remaster/materials.md) on rm-frame's set 4: this draw's record is
@@ -25,6 +27,9 @@ layout(set = RT_SET, binding = 9) uniform sampler2D mirrorDepth;      // the mir
 #include "rt_specular.glsl"
 layout(set = 4, binding = 1, std430) readonly buffer SurfaceMaterials { SURFACE_TABLE_BODY; };
 // Record `index`'s reflectance at the view (cosView), and whether the table holds records.
+int reflectionLayer(vec4 traced) { return int(floor(traced.a + 1e-3)); }
+float reflectionHit(vec4 traced) { return clamp(fract(traced.a + 1e-3) / 0.499, 0.0, 1.0); }
+
 vec3 drawSpecular(uint index, vec3 albedo, float texelAlpha, float cosView, out bool known)
 {
     known = surfaceHeader.x != 0u;
@@ -397,11 +402,11 @@ void main()
         vec3 env = texture(envTexture, ll).rgb;
 #ifdef RM_TRACED
         if (reflections && layerSurfaceHere(texelFetch(mirrorDepth, tracedPixel(), 0).r)) {
-            // The mirror layer's ray (rt_reflections.comp, a = 1) replaces the environment map where it met the
-            // area; past the longest traced ray, or where the surface reflects too little to trace, the map stays.
+            // The mirror layer's rays (layer 1) replace the environment map by the fraction that met the area; past
+            // the longest traced ray, or where the surface reflects too little to trace, the map stays.
             vec4 traced = texelFetch(tracedReflection, ivec2(gl_FragCoord.xy), 0);
-            if (traced.a > 0.5 && traced.a < 1.5) {
-                env = traced.rgb;
+            if (reflectionLayer(traced) == 1) {
+                env = traced.rgb + env * (1.0 - reflectionHit(traced));
             }
         }
         bool composed = false;
@@ -436,9 +441,9 @@ void main()
 #ifdef RM_TRACED
     if (reflections && materialKnown && pc.params.z <= 0.5 && gTraced) {
         // A surface without an environment map that its material makes reflect: the G-buffer surface's ray
-        // (rt_reflections.comp, a = 2) added at the Fresnel weight, the surface's own colour giving up as much.
+        // (layer 2; a miss reflects nothing) added at the Fresnel weight, the surface's own colour giving up as much.
         vec4 traced = texelFetch(tracedReflection, ivec2(gl_FragCoord.xy), 0);
-        if (traced.a > 1.5) {
+        if (reflectionLayer(traced) == 2) {
             float reflected = maxComponent(specular);
             if (pc.motion.y > 0.5 && pc.motion.y < 1.5) {
                 // Alpha blended (a pane): the reflection is not see-through, so it raises the cover.

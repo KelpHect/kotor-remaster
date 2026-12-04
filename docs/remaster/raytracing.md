@@ -28,7 +28,7 @@ All of them need `--remaster`. The settings.ini keys sit beside rm-frame's under
 |---|---|---|---|
 | `--rt-shadows` | `remaster.rt_shadows=1` | Ray-traced shadows from the area's lights and the object lights | Shadow maps (`--shadow-maps`) |
 | `--rt-ao` | `remaster.rt_ao=1` | Ray-traced ambient occlusion | remaster frame without it |
-| `--rt-reflections` | `remaster.rt_reflections=1` | Ray-traced mirror reflections on environment-mapped surfaces (floors, water) | Classic environment map |
+| `--rt-reflections` | `remaster.rt_reflections=1` | Ray-traced reflections by surface material (Fresnel, GGX for rough surfaces, denoised) | Classic environment map |
 | `--rt-gi` | `remaster.rt_gi=1` | One-bounce diffuse GI with a world-space radiance cache | remaster frame without it |
 | `--shadow-maps` | `remaster.shadow_maps=1` | Raster dynamic shadows (S17-01): a distance cube for the shadow light | (raster) |
 | `--rt-denoiser auto\|svgf\|none\|amd` | `remaster.rt_denoiser=0..3` | Denoiser for AO and GI | `amd` logs that it is DX12-only and uses `svgf` |
@@ -269,21 +269,52 @@ path tracer sample them with the emissive triangles.
 
 ## Reflections
 
-These cover every environment-mapped batch, which is how KotOR marks reflective materials: water
-(Manaan, the Leviathan), glass, polished metal and wet floors (Taris, `lev_m40aa`). How much a surface
-reflects comes only from its material data: the TXI or model environment map, the texture alpha as the
-mask (`1 - alpha`, or `alpha` with `envMask`), water's `envOnlyAlpha`, and the bump map's normal. No
-roughness or PBR term is added.
+Every surface reflects by its material (`docs/remaster/materials.md`, `shaders/rt/rt_specular.glsl`). Retail
+marks reflective materials with an environment map (water, glass, polished metal, wet floors); the material
+table adds what the surface is, and the two combine:
 
-- Rays see the whole TLAS, so objects off screen, behind the camera and moving (creatures, doors,
-  droids) appear in reflections.
+| Class | F0 | Strength | Roughness (table) |
+|---|---|---|---|
+| metal | the albedo's hue, 0.55 to 0.9 by its brightness | 1; 0.25 and at least 0.4 rough without a retail env map | 0.35, at most 0.25 when retail-shiny |
+| water | 0.02 | 1 | 0.05 |
+| glass | 0.04 | 1 | 0.05 |
+| polished | 0.05 | 0.6 | 0.2, at most 0.15 |
+| stone, wood, fabric, skin, foliage, unknown | 0.03 to 0.04 | 0.3 | 0.55 to 0.95 |
+| sky, emissive | - | 0 | - |
 
-- The mirror ray from the surface (`rt_reflections.comp`) replaces the environment-map sample. It uses `reflect(view, normal)`
-  with the bump-mapped normal when there is one.
-- The closest hit is shaded as texture × lightmap (or ambient + lights) with fog.
-- A miss keeps the Classic cube/sphere environment map, so the sky and anything past the trace
-  distance look as before.
-- Water batches are not in the BLAS but still trace rays: water reflects the world, not itself.
+- The weight is Schlick's Fresnel with a roughness-limited grazing term (`F0 + (max(1 - r, F0) - F0)(1 - cos)^5`)
+  times the strength. A rough surface never turns into a mirror: stone reaches about 0.05 at grazing angles.
+- Retail's env weight (`1 - texel alpha`, 0046ff70) multiplies the strength of an env-masked texture, so the
+  artist's mask stays, and lifts a retail-shiny dielectric's F0 up to 0.15.
+- `rt_reflections.comp` traces one ray per pixel where the weight at the view is at least 0.03: for the mirror
+  layer's surface (environment-mapped, as before), or for the G-buffer's own surface when it has no env map but
+  its material reflects and lies in front. `gbuffer.frag` writes the material record and texel alpha into the
+  geometry target's w (RGBA32F). Below roughness 0.1 the ray is the mirror direction; above it a GGX
+  visible-normal sample (at most roughness 0.6), jittered per pixel and frame.
+- The hit is shaded as texture x lightmap (or ambient + lights) with fog. A miss keeps the Classic
+  environment map on a mirror-layer surface and adds nothing elsewhere.
+- `scene_rt.frag` lays the reflection on at the weight, and the surface's own colour gives up as much (metal
+  most). Water (retail: the map alone at `wateralpha`) blends at `0.35 x wateralpha + weight`: faint looking
+  down, a mirror at grazing angles. An alpha-blended pane's reflection raises its cover.
+- Rays see the whole TLAS, so objects off screen, behind the camera and moving appear in reflections. Water
+  batches are not in the BLAS but still trace rays.
+
+### Reflection denoiser
+
+Between `rt_reflections.comp` and the scene pass (`VulkanRemaster::denoiseReflections`,
+`shaders/rt/rt_refl_denoise.glsl`):
+
+1. `rt_refl_temporal.comp`: reprojects each pixel's traced surface with the camera's motion (`prevViewProj`)
+   into the last frame's history; a tap counts only on the same layer, within 2 cm + 1 % of the distance and
+   0.1 of the roughness. The history is clamped to this frame's 3 x 3 neighbourhood (mean +- (1 + 1.5 r)
+   sigma) and kept 4 frames at roughness 0.1, up to 32 at 0.5 and above.
+2. `rt_refl_atrous.comp` twice (spacing 1, then 2, times 1 to 3 by roughness): 5 x 5 edge-stopping weights on
+   layer, plane, normal (power 16), roughness and luminance (looser while the history is young). The second
+   writes the target the scene pass reads.
+
+A sharp surface (roughness below 0.1: water, glass) passes through untouched: its ray has no noise, so it
+cannot ghost. Images: the traced surface (two, by frame parity), the history (two) and one intermediate, all
+RGBA32F. History drops on a cut (`tuning2.z`) and on a resize.
 
 ## AO and GI (screen passes)
 
@@ -357,8 +388,8 @@ Candidates evaluated:
 - `amd`: logs that Ray Regeneration is DX12-only and uses `svgf`. A Vulkan Ray Regeneration build
   can implement the interface without other changes.
 
-Ray-traced shadows and reflections are not denoised: they use one hard ray per light and one mirror
-ray, which do not need it (soft shadows: 4-bit visibility per light, 15 levels). Soft shadows (area-light cones) would need the FidelityFX shadow denoiser,
+Ray-traced shadows are not denoised: one hard ray per light does not need it (soft shadows: 4-bit
+visibility per light, 15 levels). Reflections have their own denoiser (see "Reflection denoiser"). Soft shadows (area-light cones) would need the FidelityFX shadow denoiser,
 which is MIT and Vulkan. That is an open item.
 
 Motion vectors and jitter belong to lane rm-frame. Until its foundation lands, reprojection uses the

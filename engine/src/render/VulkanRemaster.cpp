@@ -1082,14 +1082,14 @@ bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice
     const std::uint32_t textureDescriptors = textureCapacity_ * slots_ + 512u;
     const VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, textureDescriptors},
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 160}, // + the reflection denoiser's (8 per slot)
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 8},
     };
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.maxSets = 96;
+    poolInfo.maxSets = 112;
     poolInfo.poolSizeCount = modes_.rayTracing() ? 5u : 4u;
     poolInfo.pPoolSizes = sizes;
     if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &pool_) != VK_SUCCESS) {
@@ -1598,9 +1598,9 @@ bool VulkanRemaster::createTracedResources(std::string& error)
     const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     const VkDescriptorType storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     // Set 1 of the passes: 0 G-buffer depth, 1 shade normal, 2 geometry normal, 3 shadow target, 4 reflection
-    // target, 5-7 the mirror layer's depth, shade and geometry.
+    // target, 5-7 the mirror layer's depth, shade and geometry, 8 the reflection denoiser's surface image.
     tracedSetLayout_ = createSetLayout({{sampled, 1}, {sampled, 1}, {sampled, 1}, {storage, 1}, {storage, 1},
-                                        {sampled, 1}, {sampled, 1}, {sampled, 1}},
+                                        {sampled, 1}, {sampled, 1}, {sampled, 1}, {storage, 1}},
                                        VK_SHADER_STAGE_COMPUTE_BIT);
     // Set 5 of the scene variant: 1 frame block, 6 shadow target, 7 reflection target, 8 G-buffer depth, 9 the
     // mirror layer's depth.
@@ -1638,6 +1638,26 @@ bool VulkanRemaster::createTracedResources(std::string& error)
                                       reflectionsPipeline_, error))) {
         return false;
     }
+    if (modes_.rtReflections) {
+        // The reflection denoiser (rt_refl_denoise.glsl): 0 input signal, 1 surface, 2 history, 3 last surface,
+        // 4 G-buffer shade, 5 mirror layer shade, 6 output signal, 7 the reflection target.
+        reflectionDenoiseSetLayout_ = createSetLayout({{sampled, 1}, {sampled, 1}, {sampled, 1}, {sampled, 1},
+                                                       {sampled, 1}, {sampled, 1}, {storage, 1}, {storage, 1}},
+                                                      VK_SHADER_STAGE_COMPUTE_BIT);
+        const VkDescriptorSetLayout denoiseSets[2] = {rtSetLayout_, reflectionDenoiseSetLayout_};
+        layoutInfo.pSetLayouts = denoiseSets;
+        if (reflectionDenoiseSetLayout_ == VK_NULL_HANDLE
+            || vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &reflectionDenoiseLayout_) != VK_SUCCESS) {
+            error = "reflection denoiser layout failed";
+            return false;
+        }
+        if (!createComputePipeline(kRmReflTemporalCompSpv, sizeof(kRmReflTemporalCompSpv), reflectionDenoiseLayout_,
+                                   reflectionTemporalPipeline_, error)
+            || !createComputePipeline(kRmReflAtrousCompSpv, sizeof(kRmReflAtrousCompSpv), reflectionDenoiseLayout_,
+                                      reflectionAtrousPipeline_, error)) {
+            return false;
+        }
+    }
     for (std::uint32_t slot = 0; slot < slots_; ++slot) {
         SlotResources& data = slotData_[slot];
         data.tracedSet = allocateSet(tracedSetLayout_);
@@ -1645,6 +1665,15 @@ bool VulkanRemaster::createTracedResources(std::string& error)
         if (data.tracedSet == VK_NULL_HANDLE || data.tracedSceneSet == VK_NULL_HANDLE) {
             error = "traced scene descriptor sets failed";
             return false;
+        }
+        if (reflectionDenoiseSetLayout_ != VK_NULL_HANDLE) {
+            for (VkDescriptorSet& set : data.reflectionDenoiseSets) {
+                set = allocateSet(reflectionDenoiseSetLayout_);
+                if (set == VK_NULL_HANDLE) {
+                    error = "reflection denoiser descriptor sets failed";
+                    return false;
+                }
+            }
         }
         VkDescriptorBufferInfo frame{data.frameBuffer, 0, sizeof(FrameBlock)};
         VkWriteDescriptorSet write{};
@@ -1681,6 +1710,10 @@ void VulkanRemaster::writeTracedSets()
         writeImage(data.tracedSet, 6, sampled, mirror ? mShade_.view : gShade_.view, pointSampler_);
         writeImage(data.tracedSet, 7, sampled, mirror ? mGeometry_.view : gGeometry_.view, pointSampler_);
         writeImage(data.tracedSceneSet, 9, sampled, mirror ? mDepth_.view : gDepth_.view, pointSampler_);
+        // The reflection denoiser's surface image: traceScene points it at this frame's each frame.
+        if (reflectionSurface_[0].view != VK_NULL_HANDLE) {
+            writeImage(data.tracedSet, 8, storage, reflectionSurface_[0].view);
+        }
     }
 }
 
@@ -1708,6 +1741,13 @@ void VulkanRemaster::traceScene(VkCommandBuffer commandBuffer)
     const std::uint32_t groupsY = (extent_.height + 7u) / 8u;
     const VkDescriptorSet sets[2] = {data.rtSet, data.tracedSet};
     const std::uint32_t pad[4] = {};
+    const bool denoise = reflectionsPipeline_ != VK_NULL_HANDLE && reflectionTemporalPipeline_ != VK_NULL_HANDLE
+        && reflectionSurface_[0].view != VK_NULL_HANDLE;
+    if (denoise) {
+        // This frame's surface image (frame parity); the set is this slot's, not in flight.
+        writeImage(data.tracedSet, 8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                   reflectionSurface_[static_cast<std::size_t>(frameNumber_ & 1u)].view);
+    }
     for (const VkPipeline pipeline : {shadowsPipeline_, reflectionsPipeline_}) {
         if (pipeline == VK_NULL_HANDLE) {
             continue;
@@ -1717,6 +1757,9 @@ void VulkanRemaster::traceScene(VkCommandBuffer commandBuffer)
         vkCmdPushConstants(commandBuffer, tracedLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pad), pad);
         vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
     }
+    if (denoise) {
+        denoiseReflections(commandBuffer);
+    }
     // Storage writes -> the scene pass's fragment reads (and the screen passes' compute, which follow).
     VkMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -1725,6 +1768,54 @@ void VulkanRemaster::traceScene(VkCommandBuffer commandBuffer)
     vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0,
                          nullptr, 0, nullptr);
+}
+
+// The reflection denoiser (rt_refl_denoise.glsl), after rt_reflections.comp: the temporal pass into this frame's
+// history, two a-trous passes, the second into the reflection target the scene pass reads.
+void VulkanRemaster::denoiseReflections(VkCommandBuffer commandBuffer)
+{
+    SlotResources& data = slotData_[slot_];
+    const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    const VkDescriptorType storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    const std::size_t parity = static_cast<std::size_t>(frameNumber_ & 1u);
+    const VkImageView surface = reflectionSurface_[parity].view;
+    const VkImageView previousSurface = reflectionSurface_[parity ^ 1u].view;
+    const VkImageView history = reflectionHistory_[parity].view;
+    const VkImageView previousHistory = reflectionHistory_[parity ^ 1u].view;
+    const VkImageView target = tracedReflection_[slot_].view;
+    const VkImageView mirrorShade = mShade_.view != VK_NULL_HANDLE ? mShade_.view : gShade_.view;
+    const std::uint32_t groupsX = (extent_.width + 7u) / 8u;
+    const std::uint32_t groupsY = (extent_.height + 7u) / 8u;
+    struct Push {
+        std::uint32_t step;
+        std::uint32_t final;
+        std::uint32_t reset;
+        std::uint32_t pad;
+    };
+    const std::uint32_t reset = reflectionHistoryValid_ ? 0u : 1u;
+    const auto run = [&](std::size_t pass, VkPipeline pipeline, VkImageView input, VkImageView output, Push push) {
+        const VkDescriptorSet set = data.reflectionDenoiseSets[pass];
+        writeImage(set, 0, sampled, input, pointSampler_);
+        writeImage(set, 1, sampled, surface, pointSampler_);
+        writeImage(set, 2, sampled, previousHistory, pointSampler_);
+        writeImage(set, 3, sampled, previousSurface, pointSampler_);
+        writeImage(set, 4, sampled, gShade_.view, pointSampler_);
+        writeImage(set, 5, sampled, mirrorShade, pointSampler_);
+        writeImage(set, 6, storage, output);
+        writeImage(set, 7, storage, target);
+        computeBarrier(commandBuffer);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        const VkDescriptorSet sets[2] = {data.rtSet, set};
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, reflectionDenoiseLayout_, 0, 2, sets, 0,
+                                nullptr);
+        vkCmdPushConstants(commandBuffer, reflectionDenoiseLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+    };
+    // Temporal: the noisy target (read) into this frame's history. A-trous: history -> temp -> the target.
+    run(0, reflectionTemporalPipeline_, target, history, Push{0u, 0u, reset, 0u});
+    run(1, reflectionAtrousPipeline_, history, reflectionTemp_.view, Push{1u, 0u, reset, 0u});
+    run(2, reflectionAtrousPipeline_, reflectionTemp_.view, reflectionTemp_.view, Push{2u, 1u, reset, 0u});
+    reflectionHistoryValid_ = true;
 }
 
 bool VulkanRemaster::createShadowMapResources(std::string& error)
@@ -1909,13 +2000,14 @@ bool VulkanRemaster::createScreenImages(std::string& error)
     // Bytes per pixel: the G-buffer (8 + 4 + 4); with the screen passes three noisy signals (3 x 8), two
     // positions (2 x 16), the emissive reservoirs (2 x kReservoirBytes) and the denoiser's 4 RGBA16F images per
     // signal (3 x 32); with the traced scene passes the G-buffer's shade (8) and geometry (16) targets and, per
-    // frame in flight, the shadow (8) and reflection (8) targets; with --rt-reflections the mirror layer (4 + 8 + 16).
+    // frame in flight, the shadow (8) and reflection (8) targets; with --rt-reflections the mirror layer (4 + 8 + 16)
+    // and the reflection denoiser's surface and history images (2 x 16 each) and its intermediate (16).
     const VkDeviceSize pixels = static_cast<VkDeviceSize>(extent_.width) * extent_.height;
     const bool screen = modes_.screenPasses();
     const bool traced = modes_.tracedScene();
     const VkDeviceSize screenBytes = pixels
         * (16u + (screen ? 24u + 32u + (modes_.rtEmissive ? 2u * kReservoirBytes : 0u) + 96u : 0u)
-           + (traced ? 24u + 16u * slots_ + (modes_.rtReflections ? 28u : 0u) : 0u));
+           + (traced ? 24u + 16u * slots_ + (modes_.rtReflections ? 28u + 80u : 0u) : 0u));
     if (modes_.rtEmissive && !storageRangeAllows(physicalDevice_, pixels * kReservoirBytes, "emissive reservoirs")) {
         error = "the emissive reservoirs are larger than the device can bind";
         return false;
@@ -1953,6 +2045,15 @@ bool VulkanRemaster::createScreenImages(std::string& error)
                                 error))) {
             return false;
         }
+        if (modes_.rtReflections) {
+            for (Image* image : {&reflectionSurface_[0], &reflectionSurface_[1], &reflectionHistory_[0],
+                                 &reflectionHistory_[1], &reflectionTemp_}) {
+                if (!createImage(VK_FORMAT_R32G32B32A32_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT, *image, error)) {
+                    return false;
+                }
+            }
+            reflectionHistoryValid_ = false;
+        }
         for (std::uint32_t slot = 0; slot < slots_; ++slot) {
             if (!createImage(VK_FORMAT_R16G16B16A16_UINT, storage, VK_IMAGE_ASPECT_COLOR_BIT, tracedShadow_[slot], error)
                 || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, storage, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -1982,7 +2083,8 @@ bool VulkanRemaster::createScreenImages(std::string& error)
 void VulkanRemaster::destroyScreenImages()
 {
     for (Image* image : {&gNormal_, &gAlbedo_, &gDepth_, &aoNoisy_, &giNoisy_, &emissiveNoisy_, &positions_[0],
-                         &positions_[1], &gShade_, &gGeometry_, &mDepth_, &mShade_, &mGeometry_}) {
+                         &positions_[1], &gShade_, &gGeometry_, &mDepth_, &mShade_, &mGeometry_, &reflectionSurface_[0],
+                         &reflectionSurface_[1], &reflectionHistory_[0], &reflectionHistory_[1], &reflectionTemp_}) {
         destroyImage(*image);
     }
     for (std::uint32_t slot = 0; slot < kMaxSlots; ++slot) {
@@ -4016,14 +4118,16 @@ void VulkanRemaster::shutdown()
     destroyImage(shadowDepth_);
     for (VkPipeline* pipeline : {&gbufferPipeline_, &mirrorPipeline_, &aoPipeline_, &giPipeline_, &cacheResolvePipeline_,
                                  &compositeScale_, &compositeAdd_, &emissivePipeline_,
-                                 &shadowMapPipeline_, &shadowsPipeline_, &reflectionsPipeline_}) {
+                                 &shadowMapPipeline_, &shadowsPipeline_, &reflectionsPipeline_, &reflectionTemporalPipeline_,
+                                 &reflectionAtrousPipeline_}) {
         if (*pipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(device_, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
         }
     }
     for (VkPipelineLayout* layout :
-         {&screenLayout_, &giLayout_, &compositeLayout_, &shadowMapLayout_, &emissiveLayout_, &tracedLayout_}) {
+         {&screenLayout_, &giLayout_, &compositeLayout_, &shadowMapLayout_, &emissiveLayout_, &tracedLayout_,
+          &reflectionDenoiseLayout_}) {
         if (*layout != VK_NULL_HANDLE) {
             vkDestroyPipelineLayout(device_, *layout, nullptr);
             *layout = VK_NULL_HANDLE;
@@ -4031,7 +4135,7 @@ void VulkanRemaster::shutdown()
     }
     for (VkDescriptorSetLayout* layout :
          {&rtSetLayout_, &smSetLayout_, &screenSetLayout_, &compositeSetLayout_, &reservoirSetLayout_,
-          &tracedSetLayout_, &tracedSceneSetLayout_}) {
+          &tracedSetLayout_, &tracedSceneSetLayout_, &reflectionDenoiseSetLayout_}) {
         if (*layout != VK_NULL_HANDLE) {
             vkDestroyDescriptorSetLayout(device_, *layout, nullptr);
             *layout = VK_NULL_HANDLE;
