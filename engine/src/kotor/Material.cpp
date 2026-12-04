@@ -250,6 +250,7 @@ TextureBatch makeMaterialBatch(Scene& scene, Install& install, const MdlMeshTria
     TextureBatch batch;
     batch.blend = triangle.blend;
     batch.texture = ensureSceneTexture(scene, install, triangle.texture);
+    batch.selfIllumColour = triangle.selfIllum;
     // A scene not built by loadModule (chargen, menu) has no default texture at index 0.
     const bool hasTexture = batch.texture < scene.textures.size();
     const TxiInfo txi = hasTexture ? scene.textures[batch.texture].txi : TxiInfo{};

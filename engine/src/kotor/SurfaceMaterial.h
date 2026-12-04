@@ -68,6 +68,12 @@ inline constexpr std::uint32_t kSurfaceAdditive = 8u;   // TXI blending additive
 inline constexpr std::uint32_t kSurfaceBump = 16u;      // TXI bumpmaptexture / bumpyshinytexture
 inline constexpr std::uint32_t kSurfaceOverride = 32u;  // some field came from the override file
 inline constexpr std::uint32_t kSurfaceSelfLit = 64u;   // MDL self-illumination at 0.5 or more (drawn full bright)
+inline constexpr std::uint32_t kSurfaceEmitChroma = 128u; // emission also needs a saturated texel (screens)
+
+// Remaster emission strengths per emitter kind (linear radiance per unit of linear texel colour).
+inline constexpr float kEmissiveLightStrength = 4.0f;
+inline constexpr float kEmissiveSignStrength = 3.0f;
+inline constexpr float kEmissiveScreenStrength = 2.5f;
 
 struct SurfaceMaterial {
     SurfaceClass surface = SurfaceClass::Unknown;
@@ -78,6 +84,11 @@ struct SurfaceMaterial {
     bool reflectsEnv = false;   // retail draws an environment map on it
     float envWeight = 0.0f;     // kSurfaceEnvOnly: wateralpha; else 0 (the per-texel weight is 1 - alpha)
     std::uint32_t flags = 0;
+    // Remaster emission (docs/remaster/materials.md "Emission"): the texel's linear colour x strength where its
+    // luminance passes the threshold (a soft step), added in HDR and given to the ray traced emissive pass.
+    // Strength 0: the surface emits nothing of its own.
+    float emissiveStrength = 0.0f;
+    float emissiveThreshold = 0.0f;
     std::string evidence;       // what decided it, for the log
 };
 
@@ -94,6 +105,9 @@ struct SurfaceEvidence {
     bool additive = false;       // some batch draws it additive
     bool noFog = false;          // every batch of it has the model's fog flag off (sky domes)
     float selfIllum = 0.0f;      // the highest per-batch mean of its vertices' strongest self-illumination channel
+    float authoredSelfIllum = 0.0f; // the strongest channel of the MDL self-illumination colour of any batch,
+                                    // lightmapped ones too (TextureBatch::selfIllumColour)
+    bool lightmapped = false;    // some batch draws it with a lightmap
     bool roomGeometry = false;   // drawn by the area's rooms (not an entity)
     bool drawn = true;           // some batch draws it as its texture (false: only a lightmap / env / bump map)
     // Area-weighted surfacemat.2da votes of the walkmesh under its upward faces (row -> weight).
@@ -107,21 +121,27 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& evidence);
 SurfaceClass surfacematClass(std::uint32_t row);
 
 // User overrides: a JSON object {"textures": {"<resref>": {"class": "metal", "roughness": 0.3,
-// "metalness": 1, "f0": 0.04, "reflects_env": true}, ...}}. Every field is optional.
+// "metalness": 1, "f0": 0.04, "reflects_env": true, "emissive_strength": 4, "emissive_threshold": 0.7,
+// "emissive_chroma": false}, ...}}. Every field is optional.
 struct SurfaceOverride {
     std::optional<SurfaceClass> surface;
     std::optional<float> roughness;
     std::optional<float> metalness;
     std::optional<float> f0;
     std::optional<bool> reflectsEnv;
+    std::optional<float> emissiveStrength;  // "emissive_strength" (0 turns emission off)
+    std::optional<float> emissiveThreshold; // "emissive_threshold" (texel luminance, 0..1)
+    std::optional<bool> emissiveChroma;     // "emissive_chroma": only saturated texels glow (screens)
 };
 using SurfaceOverrides = std::map<std::string, SurfaceOverride>;
 bool parseSurfaceOverrides(const std::string& json, SurfaceOverrides& out, std::string& error);
 bool loadSurfaceOverrides(const std::filesystem::path& path, SurfaceOverrides& out, std::string& error);
 void applySurfaceOverride(const SurfaceOverride& override, SurfaceMaterial& material);
 
-// One entry per scene texture (Scene::textures order).
-std::vector<SurfaceMaterial> classifySceneSurfaces(const Scene& scene, const SurfaceOverrides* overrides);
+// One entry per scene texture (Scene::textures order). `evidenceOut`, when given, receives what each was
+// classified from (same order; its txi pointers point into `scene`).
+std::vector<SurfaceMaterial> classifySceneSurfaces(const Scene& scene, const SurfaceOverrides* overrides,
+                                                   std::vector<SurfaceEvidence>* evidenceOut = nullptr);
 
 // The GPU record (shaders/surface_material.glsl SurfaceMaterial, std430, 32 bytes).
 struct GpuSurfaceMaterial {
@@ -132,10 +152,12 @@ struct GpuSurfaceMaterial {
     float f0 = 0.04f;
     float envWeight = 0.0f;
     std::uint32_t source = 0;   // SurfaceSource
-    std::uint32_t pad = 0;
+    std::uint32_t emission = 0; // half floats: low the emissive strength, high the threshold
 };
 static_assert(sizeof(GpuSurfaceMaterial) == 32, "GpuSurfaceMaterial must match shaders/surface_material.glsl");
 GpuSurfaceMaterial toGpu(const SurfaceMaterial& material);
+// GpuSurfaceMaterial::emission back to {strength, threshold}.
+std::array<float, 2> unpackEmission(std::uint32_t emission);
 
 // The debug view's colour per class (linear RGB), shared by the shader table and the docs.
 std::array<float, 3> surfaceDebugColour(SurfaceClass surface);

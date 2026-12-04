@@ -1521,6 +1521,9 @@ struct TextureBatch {
     std::uint32_t shell = 0;    // A force shell's pass over its creature (EffectDirector), or 0.
     Vec3 materialDiffuse{1.0f, 1.0f, 1.0f}; // GL material for the lit path (retail 00473b55).
     Vec3 materialAmbient{1.0f, 1.0f, 1.0f};
+    // The trimesh's self-illumination colour as authored (MDL controller 100). The vertices carry it only
+    // without a lightmap (meshEmission, retail 00473af6): kept here as evidence for the remaster's materials.
+    Vec3 selfIllumColour{};
     float transparencyHint = 0.0f;
     // UV animation: a scroll from the trimesh header, or a TXI cycle over an atlas.
     float scrollU = 0.0f;
