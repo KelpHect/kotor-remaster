@@ -33,6 +33,11 @@ public:
     std::string label() const;
     // Why FSR 4 ML is not running (the fallback reason, or why no FSR at all after a failed create()).
     const std::string& fallbackReason() const { return fallbackReason_; }
+    // The capability gate refused one of the runtime's shaders (render/VulkanGuards.h takeFsrShaderRefusal):
+    // refuseMachineLearning keeps FSR 4 off for the session (the 3.1 fallback, with `reason` as its notice);
+    // refuseAll keeps every FSR version off (a 3.1 shader refused too).
+    void refuseMachineLearning(std::string reason) { refusedMl_ = std::move(reason); }
+    void refuseAll(std::string reason) { refusedAll_ = std::move(reason); }
     void destroy();
     bool ready() const { return context_ != nullptr; }
     // The provider the runtime picked ("4.1.2", "3.1.6", ...).
@@ -49,6 +54,10 @@ public:
         VkImageCreateInfo motionInfo{};
         VkImage reactive = VK_NULL_HANDLE;
         VkImageCreateInfo reactiveInfo{};
+        // 1x1 R32_SFLOAT holding the exposure (1.0: the scene colour is already what is displayed). Required
+        // unless FFX_UPSCALE_ENABLE_AUTO_EXPOSURE (super-resolution-ml.md, input resources).
+        VkImage exposure = VK_NULL_HANDLE;
+        VkImageCreateInfo exposureInfo{};
         VkImage output = VK_NULL_HANDLE;
         VkImageCreateInfo outputInfo{};
         VkExtent2D render{};
@@ -75,6 +84,8 @@ private:
     std::vector<std::string> versions_;
     bool reportedError_ = false;
     bool highDynamicRange_ = false;
+    std::string refusedMl_;
+    std::string refusedAll_;
     // A device the runtime refused to create any upscale context on, and why. The runtime leaks the objects a
     // failed context creation made (a descriptor pool, a buffer, its memory and an image each time, seen on
     // lavapipe), so it is not asked again on that device (every resize would otherwise leak four more).

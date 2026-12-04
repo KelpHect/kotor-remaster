@@ -230,6 +230,7 @@ add_executable(kotor_engine
     src/render/DisplayHdr.cpp
     src/render/RemasterSettings.cpp
     src/render/GpuSafety.cpp
+    src/render/SpirvCapabilities.cpp
     src/render/VideoEffect.cpp
     src/render/VulkanBackend.cpp
     src/render/VulkanFrame.cpp
@@ -331,7 +332,7 @@ add_custom_command(TARGET kotor_engine POST_BUILD
 if(KOTOR_ENGINE_BUILD_TESTS)
     enable_testing()
     add_executable(kotor_tests tests/test_kotor.cpp src/render/RemasterSettings.cpp src/render/GpuSafety.cpp
-        src/core/Log.cpp)
+        src/render/SpirvCapabilities.cpp src/core/Log.cpp)
     target_link_libraries(kotor_tests PRIVATE kotor_engine_options kotor_data kotor_script)
     add_test(NAME kotor_formats COMMAND kotor_tests)
     add_executable(kotor_vm_conformance tests/vm_conformance.cpp)
