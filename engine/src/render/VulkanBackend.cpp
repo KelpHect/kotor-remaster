@@ -14,6 +14,7 @@
 #include "render/VulkanPost.h"
 #include "render/VulkanPostFx.h"
 #include "render/VulkanAtmosphere.h"
+#include "render/VulkanRelight.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
 
@@ -1250,6 +1251,7 @@ public:
         remasterPost_.shutdown();
         postFx_.shutdown();
         atmosphere_.shutdown();
+        relight_.shutdown();
         frame_.setUpscaler(nullptr);
         fsr_.destroy();
         frame_.shutdown();
@@ -2522,6 +2524,7 @@ private:
         remasterAvailable_ = true;
         enablePostFx();
         enableAtmosphere();
+        enableRelight();
         configureRemaster();
     }
 
@@ -2539,6 +2542,22 @@ private:
                                     error)) {
             logWarn(concat("Remaster atmosphere unavailable, frame kept without it: ", error));
             atmosphere_.shutdown();
+        }
+    }
+
+    // Lane relight: the world lit live (render/VulkanRelight.h) for a scene light file with a "relight" block. Built
+    // when a scene light file or folder is given; it records nothing for a scene without the block.
+    void enableRelight()
+    {
+        if (remaster_.sceneLight.empty() && remaster_.sceneLightDir.empty()) {
+            return;
+        }
+        std::string error;
+        if (!relight_.initialize(device_, physicalDevice_, sceneRenderer_.textureSetLayout(), kMaxFramesInFlight, error)
+            || !sceneRenderer_.enableRelight(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
+                                             VulkanFrame::kReactiveFormat, relight_.setLayout(), error)) {
+            logWarn(concat("Remaster relight unavailable, frame kept without it: ", error));
+            relight_.shutdown();
         }
     }
 
@@ -2922,6 +2941,11 @@ private:
                 resume(true, true);
             });
         }
+        // Lane relight: the key light's shadow cascades and the frame block, outside rendering.
+        sceneRenderer_.setRelightPass(drawScene && relight_.ready()
+                                          ? relight_.prepare(commandBuffer, currentFrame_, *scene_, camera_, render,
+                                                             sceneRenderer_)
+                                          : VK_NULL_HANDLE);
         watchdog_.begin(commandBuffer, GpuWatchdog::kScene, false);
         if (rayTracing) {
             // The traced shadow and reflection passes (after the G-buffer, before the scene pass reads them).
@@ -3605,6 +3629,7 @@ private:
     VulkanPost remasterPost_; // the Classic post passes on the HDR scene target
     VulkanPostFx postFx_;     // rm-post AO / bloom / tonemap on the HDR scene target (S16-04)
     VulkanAtmosphere atmosphere_; // lane atmos: scene light look and volumetric haze on the HDR target
+    VulkanRelight relight_;       // lane relight: the world lit live (sun, sky, lights) instead of its lightmaps
     bool remasterDevice_ = false; // the device was created with the remaster features
     bool memoryBudget_ = false;   // VK_EXT_memory_budget enabled (VRAM budget queries)
     // HDR display output (docs/remaster/frame.md).

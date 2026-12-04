@@ -4,12 +4,14 @@
 #include "render/VulkanMemoryBudget.h"
 
 #include "core/Log.h"
+#include "kotor/Relight.h"
 #include "render/GpuFatal.h"
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -1913,12 +1915,18 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (batch.noFog) {
         push.fogColor[3] = 0.0f;
     }
+    // Remaster relight (lane relight): scene_relight.frag lights the batch live; the ray tracing pipelines win.
+    // The materials debug view draws every batch on the remaster pipelines (it needs motion.w as the texture index).
+    const bool relitPass = motion_ != nullptr && phase_ != Phase::GBuffer && relightSet_ != VK_NULL_HANDLE
+        && relightPipelines_.opaque != VK_NULL_HANDLE && !msaaActive_ && !surfaceDebug_
+        && !(rtPrepared_ && rtPipelines_.opaque != VK_NULL_HANDLE);
     if (motion_ != nullptr) {
         // Remaster: the reactive class of this batch (scene.frag writeRemasterTargets).
         push.viewProjection[13] = batch.blend == kotor::BlendMode::Additive ? 2.0f
             : batch.blend == kotor::BlendMode::Alpha ? 1.0f : 0.0f;
-        // motion.w: the batch's surface material record (its scene texture index, surface_material.glsl).
-        push.viewProjection[15] = static_cast<float>(batch.texture);
+        // motion.w: the batch's surface material record (its scene texture index, surface_material.glsl), or in a
+        // relit pass a negative relight material (relightMaterial; lanes materials + relight share the slot).
+        push.viewProjection[15] = relitPass ? relightMaterial(batch) : static_cast<float>(batch.texture);
     }
     vkCmdPushConstants(commandBuffer, activeLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(push), &push);
@@ -1932,6 +1940,9 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     } else if (rtScene) {
         activePipeline = batch.blend == kotor::BlendMode::Additive ? rtPipelines_.additive
             : batch.blend == kotor::BlendMode::Alpha ? rtPipelines_.alpha : rtPipelines_.opaque;
+    } else if (relitPass) {
+        activePipeline = batch.blend == kotor::BlendMode::Additive ? relightPipelines_.additive
+            : batch.blend == kotor::BlendMode::Alpha ? relightPipelines_.alpha : relightPipelines_.opaque;
     } else if (motion_ != nullptr) {
         activePipeline = batch.blend == kotor::BlendMode::Additive ? remaster_.additive
             : batch.blend == kotor::BlendMode::Alpha ? remaster_.alpha : remaster_.opaque;
@@ -1958,6 +1969,10 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (rtScene) {
         const VkDescriptorSet rtSet = rt_->sceneSet();
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rtLayout_, 5, 1, &rtSet, 0, nullptr);
+    }
+    if (relitPass && !rtScene) {
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 5, 1, &relightSet_, 0,
+                                nullptr);
     }
     if (indexed) {
         vkCmdDrawIndexed(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0, 0);
@@ -2072,7 +2087,10 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
         ++drawnMeshes;
         // Scene::Render: RenderStaticGeometry, then RenderShadows, then the dynamic geometry.
         if (view == nullptr && &mesh == &meshes_.front()) {
-            drawShadows(commandBuffer, camera, viewProjection.m);
+            // Relight casts real shadows from the key light: retail's stencil shadows would darken them twice.
+            if (motion_ == nullptr || relightSet_ == VK_NULL_HANDLE) {
+                drawShadows(commandBuffer, camera, viewProjection.m);
+            }
             if (!roomObjects.empty()) {
                 bindMeshVertices(commandBuffer, mesh, push, model.data());
                 vkCmdBindIndexBuffer(commandBuffer, mesh.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
@@ -2397,6 +2415,7 @@ void VulkanScene::shutdown()
     destroyMovieFrame();
     destroyDepth();
     destroyRayTracing();
+    destroyRelight();
     destroyRemaster();
     if (particleMapped_ != nullptr) {
         vkUnmapMemory(device_, particleMemory_);
@@ -2691,8 +2710,10 @@ void VulkanScene::writeSurfaceTable(const kotor::Scene& scene)
     }
     auto* records = reinterpret_cast<kotor::GpuSurfaceMaterial*>(static_cast<char*>(surfaceMapped_) + 16);
     std::array<std::uint32_t, static_cast<std::size_t>(kotor::SurfaceClass::Count)> perClass{};
+    surfaceRecords_.assign(count, kotor::GpuSurfaceMaterial{});
     for (std::uint32_t i = 0; i < count; ++i) {
         records[i] = kotor::toGpu(table[i]);
+        surfaceRecords_[i] = records[i];
         if (!table[i].evidence.starts_with("not drawn")) {
             ++perClass[static_cast<std::size_t>(table[i].surface)];
         }
@@ -2901,6 +2922,116 @@ bool VulkanScene::enableRayTracing(VkFormat colour, VkFormat motion, VkFormat re
     rtPipelines_ = built;
     logInfo("Vulkan remaster ray tracing scene pipelines ready");
     return true;
+}
+
+// Remaster relight mode (lane relight): the scene pipelines with scene_relight.frag. Same sets 0-4 and push block
+// as the remaster pipelines, so the textures, the frame block and the push constants bound with remasterLayout_
+// stay valid; set 5 is VulkanRelight's.
+bool VulkanScene::enableRelight(VkFormat colour, VkFormat motion, VkFormat reactive, VkDescriptorSetLayout relightSet,
+                                std::string& error)
+{
+    if (relightPipelines_.opaque != VK_NULL_HANDLE) {
+        return true;
+    }
+    if (!remasterReady() || relightSet == VK_NULL_HANDLE) {
+        error = "the remaster pipelines or the relight set are not ready";
+        return false;
+    }
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+    if (properties.limits.maxBoundDescriptorSets < 6) {
+        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 6");
+        return false;
+    }
+    VkPushConstantRange push{};
+    push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    push.size = sizeof(PushConstants);
+    const VkDescriptorSetLayout setLayouts[6] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                 descriptorSetLayout_, frameSetLayout_, relightSet};
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = 6;
+    layoutInfo.pSetLayouts = setLayouts;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &relightLayout_) != VK_SUCCESS) {
+        error = "vkCreatePipelineLayout(relight scene) failed";
+        return false;
+    }
+    const VkFormat formats[3] = {colour, motion, reactive};
+    RemasterPipelines built;
+    if (!createScenePipelines("scene_rm.vert.spv", "scene_relight.frag.spv", formats, 3, true, relightLayout_,
+                              VK_SAMPLE_COUNT_1_BIT, built.opaque, built.alpha, built.additive, error)
+        || built.alpha == VK_NULL_HANDLE || built.additive == VK_NULL_HANDLE) {
+        relightPipelines_ = built;
+        destroyRelight();
+        if (error.empty()) {
+            error = "relight scene blend pipelines failed";
+        }
+        return false;
+    }
+    relightPipelines_ = built;
+    logInfo("Vulkan remaster relight scene pipelines ready");
+    return true;
+}
+
+void VulkanScene::destroyRelight()
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    for (VkPipeline* pipeline : {&relightPipelines_.opaque, &relightPipelines_.alpha, &relightPipelines_.additive}) {
+        if (*pipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device_, *pipeline, nullptr);
+            *pipeline = VK_NULL_HANDLE;
+        }
+    }
+    if (relightLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, relightLayout_, nullptr);
+        relightLayout_ = VK_NULL_HANDLE;
+    }
+    relightSet_ = VK_NULL_HANDLE;
+}
+
+// The relight material of a batch, packed for scene.frag (motion.w): the batch's texture index (>= 0) keeps the
+// batch as the remaster draws it, else -(1 + roughness x 255 + 256 x metalness x 255). Roughness / metalness come
+// from the material table (lane materials) where it knows the surface; for the Default records the relight
+// defaults: rough dielectrics, a little smoother where retail gave the surface an environment map or bump specular.
+float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
+{
+    const float keep = static_cast<float>(batch.texture);
+    if (scene_ == nullptr || scene_->relight == nullptr || kotor::batchShadeMode(batch) != 0.0f) {
+        return keep;
+    }
+    const kotor::RelightSettings& settings = scene_->relight->settings;
+    if (batch.room < 0 && !settings.creatures) {
+        return keep;
+    }
+    if (batch.room >= 0 && static_cast<std::size_t>(batch.room) < scene_->rooms.size()) {
+        const std::string& name = scene_->rooms[static_cast<std::size_t>(batch.room)].room;
+        if (name.size() > 4u && std::equal(name.end() - 4, name.end(), "_sky", [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == b;
+            })) {
+            return keep; // the sky dome keeps its own light
+        }
+    }
+    float roughness = settings.roughness;
+    float metalness = settings.metalness;
+    if (batch.texture < surfaceRecords_.size()
+        && surfaceRecords_[batch.texture].source != static_cast<std::uint32_t>(kotor::SurfaceSource::Default)) {
+        roughness = surfaceRecords_[batch.texture].roughness;
+        metalness = surfaceRecords_[batch.texture].metalness;
+    } else {
+        const std::size_t realTextures = textures_.size() - 1u;
+        if (batch.envmap < realTextures && batch.envMask) {
+            roughness = std::min(roughness, 0.55f);
+        } else if (batch.bumpmap < realTextures && batch.bumpSpecular > 0.0f) {
+            roughness = std::min(roughness, 0.5f);
+        }
+    }
+    const float r = std::round(std::clamp(roughness, 0.0f, 1.0f) * 255.0f);
+    const float m = std::round(std::clamp(metalness, 0.0f, 1.0f) * 255.0f);
+    return -(1.0f + r + 256.0f * m);
 }
 
 void VulkanScene::destroyRayTracing()

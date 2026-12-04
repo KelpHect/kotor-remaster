@@ -70,6 +70,7 @@ MODULES: list[tuple[str, str, list[str], tuple]] = [
     ("scene.frag", "scene.frag", [], ("file", "scene.frag.spv")),
     ("scene_rm.vert", "scene.vert", ["REMASTER"], ("file", "scene_rm.vert.spv")),
     ("scene_rm.frag", "scene.frag", ["REMASTER"], ("file", "scene_rm.frag.spv")),
+    ("scene_relight.frag", "scene.frag", ["REMASTER", "RELIGHT"], ("file", "scene_relight.frag.spv")),
     ("effect.vert", "effect.vert", [], ("file", "effect.vert.spv")),
     ("effect.frag", "effect.frag", [], ("file", "effect.frag.spv")),
     ("remaster_compose.frag", "remaster_compose.frag", [], ("file", "remaster_compose.frag.spv")),
@@ -125,6 +126,12 @@ MODULES += [
     ("atmos_temporal.comp", "atmos_temporal.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosTemporalCompSpv")),
     ("atmos_composite.frag", "atmos_composite.frag", [], ("header", "VulkanAtmosShaders.h", "kAtmosCompositeFragSpv")),
 ]
+# Remaster relight mode (lane relight, docs/remaster/relight.md): the key light's cascaded shadow map. The lit scene
+# itself is scene_relight.frag above.
+MODULES += [
+    ("relight_shadow.vert", "relight_shadow.vert", [], ("header", "VulkanRelightShaders.h", "kRelightShadowVertSpv")),
+    ("relight_shadow.frag", "relight_shadow.frag", [], ("header", "VulkanRelightShaders.h", "kRelightShadowFragSpv")),
+]
 
 HEADER_NOTES = {
     "VulkanShadowShaders.h": "the stencil shadow pipelines",
@@ -132,6 +139,7 @@ HEADER_NOTES = {
     "VulkanPostFxShaders.h": "the remaster post passes (AO, bloom, tone map)",
     "VulkanRemasterShaders.h": "the remaster ray tracing and path tracing pipelines",
     "VulkanAtmosShaders.h": "the remaster atmosphere (sun shadow map, volumetric haze, scene light composite)",
+    "VulkanRelightShaders.h": "the remaster relight mode (the key light's cascaded shadow map)",
 }
 
 
@@ -764,7 +772,8 @@ def cmd_format(args) -> int:
 # Passes that run every frame for every pixel: a scratch spill there is a stall (and on the scene pass, the
 # kind of thing that turns a heavy frame into a watchdog reset). VGPR budget: 128 keeps 8 waves per SIMD on RDNA.
 HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.comp", "rt/rt_ao.comp", "rt/rt_gi.comp",
-       "rt/rt_emissive.comp", "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene.frag", "post_gtao.frag",
+       "rt/rt_emissive.comp", "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene_relight.frag", "scene.frag",
+       "post_gtao.frag",
        "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag"}
 ASICS = ["gfx1201", "gfx1100", "gfx1030"]
 
