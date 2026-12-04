@@ -763,8 +763,11 @@ void VulkanFrame::prepareUiLayer(VkCommandBuffer commandBuffer)
 bool VulkanFrame::enableHudless(std::string& error)
 {
     destroyImage(hudless_);
+    // TRANSFER_SRC: frame generation copies its interpolation source (this image, as HUDLessColor) to its
+    // previous-frame copy every frame (ffx_frameinterpolation.cpp: CURRENT_ to PREVIOUS_INTERPOLATION_SOURCE).
     return createImage(hudless_, output_, outputFormat_,
-                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                           | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                        VK_IMAGE_ASPECT_COLOR_BIT, error);
 }
 
