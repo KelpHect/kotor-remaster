@@ -4,6 +4,7 @@
 #include "render/VulkanMemoryBudget.h"
 
 #include "core/Log.h"
+#include "kotor/SceneLight.h"
 #include "kotor/Relight.h"
 #include "render/GpuFatal.h"
 
@@ -3036,7 +3037,85 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
     }
     const float r = std::round(std::clamp(roughness, 0.0f, 1.0f) * 255.0f);
     const float m = std::round(std::clamp(metalness, 0.0f, 1.0f) * 255.0f);
-    return -(1.0f + r + 256.0f * m);
+    // The emitter slot (updateLampGlow; 0 none) above: at most 128 x 65536 + 65535, exact in a float.
+    const auto slot = lampSlot_.find(&batch);
+    const float emitter = slot != lampSlot_.end() ? static_cast<float>(slot->second) : 0.0f;
+    return -(1.0f + r + 256.0f * m + 65536.0f * emitter);
+}
+
+void VulkanScene::updateLampGlow()
+{
+    lampSlot_.clear();
+    relightEmitters_.clear();
+    emitterOverrides_.clear();
+    if (scene_ == nullptr) {
+        if (rt_ != nullptr) {
+            rt_->setEmitterOverrides(nullptr);
+        }
+        return;
+    }
+    const kotor::SceneLight* file = scene_->sceneLight.get();
+    const bool lamps = file != nullptr
+        && std::any_of(file->lights.begin(), file->lights.end(),
+                       [](const kotor::SceneLight::Light& light) { return kotor::lampSwitches(light); });
+    const kotor::SkyState* sky = scene_->relight != nullptr ? &scene_->relight->sky : nullptr;
+    bool full = false;
+    const auto visit = [&](const kotor::TextureBatch& batch, kotor::Vec3 centre) {
+        if (batch.texture >= scene_->textures.size() || batch.blend == kotor::BlendMode::Additive) {
+            return;
+        }
+        float tableStrength = 0.0f;
+        float tableThreshold = 0.0f;
+        bool tableChroma = false;
+        if (batch.texture < surfaceRecords_.size()) {
+            const kotor::GpuSurfaceMaterial& record = surfaceRecords_[batch.texture];
+            if (record.surface == static_cast<std::uint32_t>(kotor::SurfaceClass::Sky)) {
+                return; // the sky dome never glows
+            }
+            if (record.emission != 0u) {
+                const std::array<float, 2> emission = kotor::unpackEmission(record.emission);
+                tableStrength = emission[0];
+                tableThreshold = emission[1];
+                tableChroma = (record.flags & kotor::kSurfaceEmitChroma) != 0u;
+            }
+        }
+        if (!lamps && tableStrength <= 0.0f) {
+            return;
+        }
+        std::string name = scene_->textures[batch.texture].name;
+        for (char& ch : name) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        const std::optional<kotor::LampGlow> glow =
+            kotor::lampGlowFor(lamps ? file : nullptr, name, centre, tableStrength, tableThreshold, tableChroma);
+        if (!glow) {
+            return;
+        }
+        const float now = sky != nullptr ? kotor::lampGlowStrength(*glow, file, *sky) : glow->strength;
+        if (!glow->lamps.empty() || glow->strength != tableStrength) {
+            emitterOverrides_[&batch] = {now, glow->threshold, glow->chroma};
+        }
+        if (relightEmitters_.size() < kRelightEmitters) {
+            relightEmitters_.push_back({now, glow->threshold, glow->chroma ? 1.0f : 0.0f, 0.0f});
+            lampSlot_[&batch] = static_cast<std::uint32_t>(relightEmitters_.size());
+        } else {
+            full = true;
+        }
+    };
+    for (const GpuMesh& mesh : meshes_) {
+        const kotor::Vec3 at = mesh.entity < scene_->entities.size() ? scene_->entities[mesh.entity].position : kotor::Vec3{};
+        for (const kotor::TextureBatch& batch : mesh.batches) {
+            visit(batch, mesh.entity == UINT32_MAX ? batch.center : at);
+        }
+    }
+    if (full && !lampGlowFullLogged_) {
+        lampGlowFullLogged_ = true;
+        logWarn(concat("remaster emitters: more glowing batches than the relight block holds (", kRelightEmitters,
+                       "); the rest stay dark in relit frames"));
+    }
+    if (rt_ != nullptr) {
+        rt_->setEmitterOverrides(emitterOverrides_.empty() ? nullptr : &emitterOverrides_);
+    }
 }
 
 void VulkanScene::destroyRayTracing()

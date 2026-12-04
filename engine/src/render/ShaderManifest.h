@@ -19,7 +19,7 @@ inline constexpr Entry kEntries[] = {
     {"scene.frag", "scene.frag.spv", "b2b57fa42c71bd416e47d540ea82a0c67c802ff535bf59d19b8740801d8f3333", 17464u},
     {"scene_rm.vert", "scene_rm.vert.spv", "b1f50ff8fde516f30f2486e30470bd66ff010b683698c044cf5e838b54dcfbeb", 7904u},
     {"scene_rm.frag", "scene_rm.frag.spv", "20190d2ec06ace713115fe7048b9e5da0054671ebacf5205f68321d1221276a3", 26320u},
-    {"scene_relight.frag", "scene_relight.frag.spv", "7ddc4cfa1e21340dfea4a35287db96020baca8ad2931cf1dc491db14244a9ef5", 47888u},
+    {"scene_relight.frag", "scene_relight.frag.spv", "203b803b614bc7438a91d1fb2e29555226d295d9f08c0549dd8ca489bd4832ae", 50144u},
     {"effect.vert", "effect.vert.spv", "cbe0e85d7d559b7263a921ae1ff4e88a3a5102fd95a0267b7f3bd18a386cf284", 1300u},
     {"effect.frag", "effect.frag.spv", "2064313d383bfb8bd8f6adea417b951fb21a7de0823992afe06c08c8e23957bc", 3196u},
     {"remaster_compose.frag", "remaster_compose.frag.spv", "df270f49dfdbe6a18ffecab2e560a26b9bd5a0e47f6bbf8ff4d1156afdeb2dab", 3876u},

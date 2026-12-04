@@ -43,6 +43,9 @@ public:
         float lightSpot[kLights][4];
         float lightCone[kLights][4];
         float gi[4]; // x 1: the ray-traced GI is bound (attachGi), y its strength
+        // The glowing batches' emission now (VulkanScene::relightEmitters, slot = motion.w's emitter - 1): strength,
+        // luminance threshold, chroma (1/0), unused.
+        float emitters[128][4];
     };
 
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkDescriptorSetLayout textureSetLayout,

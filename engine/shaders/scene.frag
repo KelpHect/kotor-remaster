@@ -169,10 +169,12 @@ void main()
 #ifdef RELIGHT
     } else if (pc.motion.w < -0.5) {
         // Relight (relight.glsl): the texel as albedo; the lightmap kept only as an occlusion term (motion.w:
-        // -(1 + roughness x 255 + 256 x metalness x 255), VulkanScene::relightMaterial; >= 0 is the texture index).
+        // -(1 + roughness x 255 + 256 x metalness x 255 + 65536 x emitter slot), VulkanScene::relightMaterial; >= 0 is
+        // the texture index).
         float packed = -pc.motion.w - 1.0;
         float roughness = clamp(mod(packed, 256.0) / 255.0, 0.02, 1.0);
-        float metalness = clamp(floor(packed / 256.0) / 255.0, 0.0, 1.0);
+        float metalness = clamp(mod(floor(packed / 256.0), 256.0) / 255.0, 0.0, 1.0);
+        int emitterSlot = int(floor(packed / 65536.0));
         vec3 albedo = pow(texel.rgb, vec3(2.2));
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {
@@ -182,6 +184,11 @@ void main()
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
                                          relightIndirect(gl_FragCoord));
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
+        if (emitterSlot > 0 && emitterSlot <= kRelightEmitters) {
+            // Its own glow (a light, a screen, a lamp's bulb or window as the lamp switches: docs/remaster/relight.md).
+            vec4 emitter = rl.emitters[emitterSlot - 1];
+            radiance += albedo * (emitter.x * surfaceEmissionMask(emitter.z > 0.5 ? kSurfEmitChroma : 0u, emitter.xy, texel.rgb));
+        }
         if (rl.params.y > 0.5) {
             radiance = relightDebug(vWorld, normal, lit, gl_FragCoord.xy);
         }

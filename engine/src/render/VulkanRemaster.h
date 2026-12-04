@@ -187,6 +187,11 @@ public:
     void setSurfaceTable(VkDeviceAddress address) { surfaceTable_ = address; }
     // The table's CPU copy (VulkanScene::surfaceRecords_): its emitters (lights, signs, screens) join emissive[].
     void setSurfaceRecords(const std::vector<kotor::GpuSurfaceMaterial>* records) { surfaceRecords_ = records; }
+    // Batches whose glow this frame is not their texture's record (lamps switched by the time of day).
+    void setEmitterOverrides(const std::unordered_map<const kotor::TextureBatch*, kotor::EmitterOverride>* overrides)
+    {
+        emitterOverrides_ = overrides;
+    }
 
     // The light the GI rays bounce (rt_gi.comp GiLight, std140; docs/remaster/raytracing.md "AO and GI"). Relit frame
     // (lane relight): the relight frame block's key light, sky and lights, so the bounce is of the live light. Retail
@@ -537,6 +542,7 @@ private:
     std::uint32_t textureCapacity_ = 0;
     VkDeviceAddress surfaceTable_ = 0;
     const std::vector<kotor::GpuSurfaceMaterial>* surfaceRecords_ = nullptr;
+    const std::unordered_map<const kotor::TextureBatch*, kotor::EmitterOverride>* emitterOverrides_ = nullptr;
     std::vector<VkImageView> textureViews_;
     std::vector<VkSampler> textureSamplers_;
 
