@@ -450,6 +450,13 @@ private:
     std::uint32_t blasBuilds_ = 0;
     std::uint32_t blasUpdates_ = 0;
     std::uint32_t lastInstanceCount_ = 0;
+    // One submission must never hold a long GPU job (a TDR on AMD, lane rm-audit 4 Dec): BLAS builds past
+    // kBlasBuildTrianglesPerFrame wait for the next frames (their meshes stay out of the TLAS until then),
+    // and a frame that builds much traces no ray: the builds and the first rays land in different submits.
+    std::uint64_t buildTriangles_ = 0;   // full BLAS builds recorded this frame, in triangles
+    std::uint32_t buildsDeferred_ = 0;   // full builds left for a later frame
+    bool traceHeld_ = false;             // this frame builds, the next one traces
+    std::uint32_t asStatsLogged_ = 0;
 
     // Screen passes.
     Image gNormal_;
