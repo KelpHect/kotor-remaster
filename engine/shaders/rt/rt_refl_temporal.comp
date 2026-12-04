@@ -1,0 +1,91 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// The reflection denoiser's temporal pass (rt_refl_denoise.glsl): this frame's GGX sample blended into the
+// surface's history, reprojected with the camera's motion, clamped to this frame's neighbourhood.
+#include "rt_refl_denoise.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// Frames a pixel's history holds at most: a sharp-ish lobe moves with the view (a short history keeps it from
+// ghosting), a rough one is noise (a long one averages it out).
+float maxFrames(float roughness) { return mix(4.0, 32.0, smoothstep(0.1, 0.5, roughness)); }
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(rtFrame.frame.zw);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    vec4 surface = texelFetch(inSurface, pixel, 0);
+    int layer = surfaceLayer(surface);
+    vec4 noisy = texelFetch(inSignal, pixel, 0);
+    vec4 current = vec4(noisy.rgb, clamp(noisy.a, 0.0, 1.0)); // light x hit, hit
+    if (layer <= 0) {
+        imageStore(outSignal, pixel, packSignal(vec3(0.0), 0.0, 0.0));
+        return;
+    }
+    float roughness = surfaceRoughness(surface);
+    if (roughness < kSharpRoughness || rp.reset != 0u || rtFrame.tuning2.z > 0.5) {
+        imageStore(outSignal, pixel, packSignal(current.rgb, current.a, 1.0));
+        return;
+    }
+    // This frame's neighbourhood on the same layer: the history is clamped to its mean +- gamma sigma.
+    vec4 m1 = vec4(0.0);
+    vec4 m2 = vec4(0.0);
+    float count = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            ivec2 tap = clamp(pixel + ivec2(x, y), ivec2(0), size - 1);
+            if (surfaceLayer(texelFetch(inSurface, tap, 0)) != layer) {
+                continue;
+            }
+            vec4 s = texelFetch(inSignal, tap, 0);
+            vec4 v = vec4(s.rgb, clamp(s.a, 0.0, 1.0));
+            m1 += v;
+            m2 += v * v;
+            count += 1.0;
+        }
+    }
+    m1 /= max(count, 1.0);
+    vec4 sigma = sqrt(max(m2 / max(count, 1.0) - m1 * m1, vec4(0.0)));
+    // Reproject the surface into the last frame.
+    vec3 position = surface.xyz;
+    vec4 clip = rtFrame.prevViewProj * vec4(position, 1.0);
+    vec2 previous = (clip.xy / clip.w * 0.5 + 0.5) * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(previous));
+    vec2 f = previous - vec2(base);
+    float tolerance = 0.02 + 0.01 * length(position - rtFrame.eye.xyz);
+    vec3 light = vec3(0.0);
+    float hit = 0.0;
+    float frames = 0.0;
+    float weight = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 tap = base + ivec2(i & 1, i >> 1);
+        if (clip.w <= 0.0 || any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) {
+            continue;
+        }
+        vec4 old = texelFetch(inPrevSurface, tap, 0);
+        if (surfaceLayer(old) != layer || distance(old.xyz, position) > tolerance
+            || abs(surfaceRoughness(old) - roughness) > 0.1) {
+            continue;
+        }
+        float w = ((i & 1) != 0 ? f.x : 1.0 - f.x) * ((i >> 1) != 0 ? f.y : 1.0 - f.y);
+        vec4 h = texelFetch(inHistory, tap, 0);
+        light += h.rgb * w;
+        hit += signalHit(h) * w;
+        frames += signalFrames(h) * w;
+        weight += w;
+    }
+    if (weight < 0.01) {
+        imageStore(outSignal, pixel, packSignal(current.rgb, current.a, 1.0));
+        return;
+    }
+    vec4 history = vec4(light, hit) / weight;
+    float gamma = 1.0 + 1.5 * roughness;
+    history = clamp(history, m1 - gamma * sigma, m1 + gamma * sigma);
+    float n = min(floor(frames / weight + 0.5) + 1.0, maxFrames(roughness));
+    vec4 value = mix(history, current, 1.0 / n);
+    imageStore(outSignal, pixel, packSignal(value.rgb, value.a, n));
+}

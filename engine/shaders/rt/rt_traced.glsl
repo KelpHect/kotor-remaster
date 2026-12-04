@@ -9,14 +9,17 @@ layout(set = 1, binding = 2) uniform sampler2D gGeometry; // gbuffer.frag RM_TRA
 // 4 bits per casting light (kMaxTracedLights), four per channel: 15 = fully lit, 0 = fully blocked. RGBA16UI:
 // a storage format every device supports (RG32UI would need shaderStorageImageExtendedFormats).
 layout(set = 1, binding = 3, rgba16ui) uniform writeonly uimage2D outShadow;
-// rgb the reflection ray's shaded hit; a = 1 where the mirror layer's ray hit (else the environment map stays),
-// 2 where the G-buffer surface's ray hit (a surface without an environment map that its material makes reflect).
+// rt_reflections.comp: rgb the reflection ray's shaded hit (0 on a miss), a = 1 hit, 0 miss. The reflection
+// denoiser (rt_refl_denoise.glsl) then writes the target the scene pass reads: a = layer + hit fraction x 0.499.
 layout(set = 1, binding = 4, rgba16f) uniform writeonly image2D outReflection;
 // The mirror layer (VulkanRemaster::beginMirror): the same targets for the nearest environment-mapped surface
 // only, so a mirror floor seen through a blended surface (which holds the G-buffer pixel) gets its ray.
 layout(set = 1, binding = 5) uniform sampler2D mirrorDepth;
 layout(set = 1, binding = 6) uniform sampler2D mirrorShade;
 layout(set = 1, binding = 7) uniform sampler2D mirrorGeometry;
+// rt_reflections.comp: the traced surface per pixel for the reflection denoiser (this frame's of two): xyz its
+// position, w = layer (1 the mirror layer, 2 the G-buffer, 0 no ray) + roughness x 0.49.
+layout(set = 1, binding = 8, rgba32f) uniform writeonly image2D outSurface;
 
 // gbuffer.frag outShade.w - 8 (8 marks a surface).
 const uint kTracedReceiver = 1u;   // scene_rt.frag lights it (shade mode 0): its lights can be blocked

@@ -166,6 +166,7 @@ inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding4Count = 1u; // storag
 inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding5Count = 1u; // combined_image_sampler mirrorDepth
 inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding6Count = 1u; // combined_image_sampler mirrorShade
 inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding7Count = 1u; // combined_image_sampler mirrorGeometry
+inline constexpr std::uint32_t kRtRtShadowsCompSet1Binding8Count = 1u; // storage_image outSurface
 
 // rt/rt_reflections.comp (comp)
 inline constexpr std::uint32_t kRtRtReflectionsCompPushConstantBytes = 0u;
@@ -190,6 +191,33 @@ inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding4Count = 1u; // st
 inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding5Count = 1u; // combined_image_sampler mirrorDepth
 inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding6Count = 1u; // combined_image_sampler mirrorShade
 inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding7Count = 1u; // combined_image_sampler mirrorGeometry
+inline constexpr std::uint32_t kRtRtReflectionsCompSet1Binding8Count = 1u; // storage_image outSurface
+
+// rt/rt_refl_temporal.comp (comp)
+inline constexpr std::uint32_t kRtRtReflTemporalCompPushConstantBytes = 16u;
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet0Binding1Count = 1u; // uniform_buffer RtFrame
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet0Binding1BlockBytes = 1408u;
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet1Binding0Count = 1u; // combined_image_sampler inSignal
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet1Binding1Count = 1u; // combined_image_sampler inSurface
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet1Binding2Count = 1u; // combined_image_sampler inHistory
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet1Binding3Count = 1u; // combined_image_sampler inPrevSurface
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet1Binding4Count = 1u; // combined_image_sampler gShade
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet1Binding5Count = 1u; // combined_image_sampler mirrorShade
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet1Binding6Count = 1u; // storage_image outSignal
+inline constexpr std::uint32_t kRtRtReflTemporalCompSet1Binding7Count = 1u; // storage_image outFinal
+
+// rt/rt_refl_atrous.comp (comp)
+inline constexpr std::uint32_t kRtRtReflAtrousCompPushConstantBytes = 16u;
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet0Binding1Count = 1u; // uniform_buffer RtFrame
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet0Binding1BlockBytes = 1408u;
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet1Binding0Count = 1u; // combined_image_sampler inSignal
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet1Binding1Count = 1u; // combined_image_sampler inSurface
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet1Binding2Count = 1u; // combined_image_sampler inHistory
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet1Binding3Count = 1u; // combined_image_sampler inPrevSurface
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet1Binding4Count = 1u; // combined_image_sampler gShade
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet1Binding5Count = 1u; // combined_image_sampler mirrorShade
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet1Binding6Count = 1u; // storage_image outSignal
+inline constexpr std::uint32_t kRtRtReflAtrousCompSet1Binding7Count = 1u; // storage_image outFinal
 
 // rt/rt_ao.comp (comp)
 inline constexpr std::uint32_t kRtRtAoCompPushConstantBytes = 16u;

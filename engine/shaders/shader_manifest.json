@@ -179,8 +179,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmSceneTracedFragSpv",
-      "sha256": "189384c693900179f419f03c66d18a08ea846759293f1dc8cdb60c555067add6",
-      "bytes": 47464
+      "sha256": "ce7b51ebac59725f8165b4f88e8c6ab1bbf503caeca758c643531ed6c9e09a68",
+      "bytes": 48044
     },
     {
       "module": "rt/scene_rt.frag.rm_shadow_map",
@@ -230,8 +230,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmShadowsCompSpv",
-      "sha256": "9b4378691af2e7422e6e6048881a6ab332d9758103145efc54bc034af9aba9f7",
-      "bytes": 37848
+      "sha256": "caec0056250c137b09961f6861d9e379a2fd8c5c7cd225d6d59b40a509ef7f45",
+      "bytes": 37984
     },
     {
       "module": "rt/rt_reflections.comp",
@@ -239,8 +239,26 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflectionsCompSpv",
-      "sha256": "4ac5987310bdeb93b5c4e80a37636c965eec1a51b1cd2246a023371c815a5451",
-      "bytes": 55884
+      "sha256": "8b3db044218e0deffae4fbf705dbb0f5b167fce644ebfe35cdbd76468e2fd910",
+      "bytes": 56432
+    },
+    {
+      "module": "rt/rt_refl_temporal.comp",
+      "source": "rt/rt_refl_temporal.comp",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kRmReflTemporalCompSpv",
+      "sha256": "b9561cb3021384fa2292a6d45c44044a1ee9ce3be602a09a4bc1d75ad9096f30",
+      "bytes": 14808
+    },
+    {
+      "module": "rt/rt_refl_atrous.comp",
+      "source": "rt/rt_refl_atrous.comp",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kRmReflAtrousCompSpv",
+      "sha256": "96b8af5d7505143bbd3165df0098cad50c06abcecb3342027b92780724296e73",
+      "bytes": 13224
     },
     {
       "module": "rt/rt_ao.comp",

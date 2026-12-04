@@ -4,13 +4,14 @@
 // Ray-traced reflections (--rt-reflections), per pixel, by the surface's material (docs/remaster/raytracing.md
 // "Reflections"; rt_specular.glsl). Two candidates per pixel:
 //   the mirror layer's surface (the nearest environment-mapped one, VulkanRemaster::beginMirror): what retail
-//     reflected; written with a = 1, and scene_rt.frag lays it in place of the environment map's sample;
+//     reflected (layer 1), which scene_rt.frag lays in place of the environment map's sample;
 //   the G-buffer's surface, when it has no environment map but its material reflects at this view angle
 //     (water, glass, a polished floor, metal, a matte surface's grazing sheen) and lies in front of the mirror
-//     layer's: written with a = 2, and scene_rt.frag adds it by Fresnel.
+//     layer's (layer 2), which scene_rt.frag adds by Fresnel.
+// The layer, the surface and its roughness go to outSurface; the ray's light (a = 1 hit, 0 miss) to outReflection.
 // A surface whose reflectance is negligible at this angle traces no ray. Below roughness kSpecularSharp the ray is
-// the mirror direction; above it a GGX sample (visible normals), jittered per pixel and frame, which the temporal
-// upscaler averages. The hit is shaded Classic-style with fog (rt_common.glsl shadeSurface). Rays run only from
+// the mirror direction; above it a GGX sample (visible normals), jittered per pixel and frame, which the reflection
+// denoiser (rt_refl_temporal.comp, rt_refl_atrous.comp) accumulates and filters. The hit is shaded Classic-style with fog (rt_common.glsl shadeSurface). Rays run only from
 // compute (rt_traced.glsl).
 
 #define RT_SET 0
@@ -111,8 +112,10 @@ void main()
         return;
     }
     vec4 result = vec4(0.0); // a = 0: no hit, the environment map (or nothing) stays
+    vec4 traced = vec4(0.0); // outSurface: layer 0, no ray
     if ((rtFrame.frame.x & kFeatureReflections) == 0u || tracedRaysOff()) {
         imageStore(outReflection, pixel, result);
+        imageStore(outSurface, pixel, traced);
         return;
     }
     TracedSurface mirrorSurface;
@@ -146,10 +149,12 @@ void main()
         // stays on a mirror-layer surface).
         vec3 r = reflectionDirection(view, s.shade, roughness, pixel);
         Surface hit = traceClosest(s.position + s.geometry * s.offset, r, rtFrame.fogRange.z, kMaskAll);
+        traced = vec4(s.position, (base ? 2.0 : 1.0) + clamp(roughness, 0.0, 1.0) * 0.49);
         if (hit.hit) {
             float travelled = length(s.position - rtFrame.eye.xyz) + hit.t;
-            result = vec4(applyFog(shadeSurface(hit, travelled), hit.t), base ? 2.0 : 1.0);
+            result = vec4(applyFog(shadeSurface(hit, travelled), hit.t), 1.0);
         }
     }
     imageStore(outReflection, pixel, result);
+    imageStore(outSurface, pixel, traced);
 }
