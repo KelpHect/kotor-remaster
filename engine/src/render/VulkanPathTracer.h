@@ -50,6 +50,9 @@ public:
 
     void resize(VkExtent2D extent);
     void sceneChanged();
+    // The canary's workload (1 = full; VulkanRemaster::setWorkloadScale): below 1 the frame runs 1 sample, fewer
+    // bounces and fewer photons.
+    void setWorkloadScale(float scale) { workloadScale_ = scale; }
     // Start of VulkanRemaster::prepare: the frame's scene (clock).
     void setScene(const kotor::Scene& scene);
 
@@ -193,6 +196,7 @@ private:
     std::vector<float> weights_;           // the light CDF's weights (reused every frame)
     std::vector<std::pair<float, std::uint32_t>> causticCandidates_; // the caustic light choice (reused every frame)
     bool budgetLogged_ = false;
+    float workloadScale_ = 1.0f;
 
     // Timestamps (--rt-stats).
     VkQueryPool queryPool_ = VK_NULL_HANDLE;
