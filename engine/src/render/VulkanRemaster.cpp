@@ -49,9 +49,12 @@ constexpr std::uint32_t kFeatureEmissive = 32u;
 constexpr std::uint32_t kFeatureSoftShadows = 64u;
 // KOTOR_RT_PHASE=trivial (rt_frame.glsl): every ray query opaque, first hit, one candidate, a tiny tmax.
 constexpr std::uint32_t kFeatureTrivialRays = 128u;
+// KOTOR_RT_PHASE=noquery: the ray tracing pipelines run, no ray query proceeds (no traversal).
+constexpr std::uint32_t kFeatureNoQuery = 256u;
 
 // KOTOR_RT_PHASE (diagnostic, read once): "build" builds the acceleration structures and traces no ray;
-// "trivial" traces every ray as cheaply as a ray query allows.
+// "trivial" traces every ray as cheaply as a ray query allows; "noquery" runs the ray tracing pipelines
+// with no traversal; "static" builds every BLAS once (no per-frame copies of animated meshes, no refits).
 const std::string& rtPhase()
 {
     static const std::string phase = gpuSafetyEnv("KOTOR_RT_PHASE");
@@ -2166,6 +2169,50 @@ bool VulkanRemaster::filterRtTriangles(const RemasterInstance& instance, BlasEnt
     return true;
 }
 
+// What a TLAS instance may reference when the GPU traverses it: a BLAS that exists, is built (earlier, or by a
+// build recorded this frame before the TLAS), is not retired, and has the address the driver gives for it now;
+// a finite transform; a mask. nullptr when it may, else the reason. Checked on every driver: lavapipe keeps its
+// acceleration structures in host memory and survives what a GPU traversal does not.
+const char* VulkanRemaster::checkTlasInstance(const Placed& p, const std::unordered_set<const Blas*>& queued,
+                                              const VkAccelerationStructureInstanceKHR& instance) const
+{
+    if (p.blas->handle == VK_NULL_HANDLE || p.blas->buffer == VK_NULL_HANDLE) {
+        return "no BLAS";
+    }
+    if (!p.blas->built && queued.count(p.blas) == 0) {
+        return "BLAS created but never built";
+    }
+    VkAccelerationStructureDeviceAddressInfoKHR address{};
+    address.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+    address.accelerationStructure = p.blas->handle;
+    const VkDeviceAddress now = vkGetAccelerationStructureDeviceAddressKHR(device_, &address);
+    if (now == 0 || now != instance.accelerationStructureReference) {
+        return "BLAS address is not the driver's";
+    }
+    if ((now & 255u) != 0) {
+        return "BLAS address not 256-byte aligned";
+    }
+    for (const auto& [frame, dead] : graveyard_) {
+        if (dead.handle == p.blas->handle || (dead.address != 0 && dead.address == now)) {
+            return "BLAS retired";
+        }
+    }
+    if (p.blas->storage < p.entry->storage) {
+        return "BLAS storage smaller than its geometry";
+    }
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            if (!std::isfinite(instance.transform.matrix[row][column])) {
+                return "transform not finite";
+            }
+        }
+    }
+    if (instance.mask == 0) {
+        return "mask 0";
+    }
+    return nullptr;
+}
+
 void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                                                  const std::vector<RemasterInstance>& instances)
 {
@@ -2202,11 +2249,6 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     builds.clear();
     geometries.clear();
     ranges.clear();
-    struct Placed {
-        const RemasterInstance* instance;
-        BlasEntry* entry;
-        Blas* blas;
-    };
     static thread_local std::vector<Placed> placed;
     placed.clear();
     placed.reserve(instances.size());
@@ -2339,13 +2381,15 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         // An entry another instance already described differently this frame keeps that description: this
         // one takes another key (otherwise the entry changes under a queued build, whose geometry then
         // no longer matches the size it was created with: a device loss on lev_m40aa).
+        // KOTOR_RT_PHASE=static: an animated mesh's BLAS is built once, like the area's (one copy, no refit).
+        const bool dynamic = instance.dynamic && rtPhase() != "static";
         bool keyFree = false;
         for (std::uint64_t salt = 1; salt <= 64u; ++salt) {
             const auto found = blas_.find(key);
             if (found == blas_.end() || found->second.lastUsed != frameNumber_
                 || (found->second.vertexBuffer == identity && found->second.indexBuffer == instance.indexBuffer
                     && found->second.vertexCount == instance.vertexCount && found->second.signature == signature
-                    && found->second.dynamic == instance.dynamic)) {
+                    && found->second.dynamic == dynamic)) {
                 keyFree = true;
                 break;
             }
@@ -2357,13 +2401,13 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         BlasEntry& entry = blas_[key];
         if (entry.vertexBuffer != identity || entry.indexBuffer != instance.indexBuffer
             || entry.vertexCount != instance.vertexCount || entry.signature != signature
-            || entry.dynamic != instance.dynamic) {
+            || entry.dynamic != dynamic) {
             retireEntry(entry);
             entry.vertexBuffer = identity;
             entry.indexBuffer = instance.indexBuffer;
             entry.vertexCount = instance.vertexCount;
             entry.signature = signature;
-            entry.dynamic = instance.dynamic;
+            entry.dynamic = dynamic;
             // Every triangle a part holds is checked on the CPU copy, once per (re)build of the entry (and again
             // for a dynamic mesh at each new revision, below): an index must name a vertex (the build's maxVertex,
             // and the records' vertex reads in the shaders), and no position may be NaN/Inf or absurdly far
@@ -2704,6 +2748,19 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         instance.instanceShaderBindingTableRecordOffset = 0;
         instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         instance.accelerationStructureReference = p.blas->address;
+        if (const char* bad = checkTlasInstance(p, queued, instance)) {
+            // Out of the traversal: a reference of 0 is an inactive instance (VK_KHR_acceleration_structure).
+            ++asRefused_;
+            if (asRefusedLogged_ < 16) {
+                ++asRefusedLogged_;
+                logError(concat("remaster AS check: frame ", frameNumber_, " TLAS instance ", i, " (key ", p.instance->key,
+                                p.entry->dynamic ? concat(", dynamic copy ", slot_) : std::string(", static"),
+                                ") refused: ", bad));
+            }
+            instance.accelerationStructureReference = 0;
+            instance.mask = 0;
+        }
+        ++asChecked_;
         out[i] = instance;
         // This frame's vertices (the slot the BLAS was built or refit from) and the filtered triangle list.
         const VkDeviceAddress vertices = bufferAddress(p.instance->vertexBuffer);
@@ -2783,9 +2840,10 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                        ": builds ", fullBuilds, " (", buildTriangles_, " triangles) refits ", builds.size() - fullBuilds,
                        " deferred ", buildsDeferred_, ", largest BLAS ", largestTriangles, " triangles ",
                        largestStorage / 1024u, " KiB storage ", largestScratch / 1024u, " KiB scratch, scratch total ",
-                       scratchTotal / 1024u, " KiB, TLAS instances ", instanceCount, ", BLAS cached ", blas_.size(),
+                       scratchTotal / 1024u, " KiB, TLAS instances ", instanceCount, " (checked ", asChecked_, " so far, refused ",
+                       asRefused_, "), BLAS cached ", blas_.size(),
                        traceHeld_ ? (buildOnly ? ", no rays (KOTOR_RT_PHASE=build)" : ", no rays this frame")
-                                  : (rtPhase() == "trivial" ? ", trivial rays (KOTOR_RT_PHASE=trivial)" : "")));
+                                  : (rtPhase().empty() ? "" : concat(", KOTOR_RT_PHASE=", rtPhase()))));
     }
     if (!infos.empty()) {
         vkCmdBuildAccelerationStructuresKHR(commandBuffer, static_cast<std::uint32_t>(infos.size()), infos.data(),
@@ -3143,7 +3201,7 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.frame[0] = (modes_.rtShadows ? kFeatureShadows : 0u) | (modes_.rtReflections ? kFeatureReflections : 0u)
         | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u)
         | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u)
-        | (rtPhase() == "trivial" ? kFeatureTrivialRays : 0u);
+        | (rtPhase() == "trivial" ? kFeatureTrivialRays : 0u) | (rtPhase() == "noquery" ? kFeatureNoQuery : 0u);
     block.counts[0] = lightCount_;
     block.counts[1] = emissiveCount_;
     block.counts[2] = static_cast<std::uint32_t>(std::clamp(settings_.shadowRays, 1, 16));
