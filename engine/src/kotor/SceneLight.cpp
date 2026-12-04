@@ -377,7 +377,7 @@ std::optional<Vec3> SceneLight::sunDirection() const
 
 bool SceneLight::needsComposite() const
 {
-    if (exposure != 0.0f || !grade.neutral() || sky.enabled) {
+    if (exposure != 0.0f || !grade.neutral() || sky.enabled || horizon.enabled || !sky.suns.empty() || sky.clouds.enabled) {
         return true;
     }
     return std::any_of(lights.begin(), lights.end(), [](const Light& light) { return light.relight; });
@@ -646,6 +646,47 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "sky_veil") {
                     return s.number(f, p, 0.0f, 1.0f, vol.skyVeil);
                 }
+                if (k == "shaft_limit") {
+                    return s.number(f, p, 0.0f, 100.0f, vol.shaftLimit);
+                }
+                if (k == "shaft_phase_max") {
+                    return s.number(f, p, 0.0f, 1000.0f, vol.shaftPhaseMax);
+                }
+                if (k == "ground_dust") {
+                    SceneLight::Volumetrics::GroundDust& dust = vol.groundDust;
+                    dust.enabled = true;
+                    return s.object(f, p, [&](const std::string& dk, const JsonValue& df, const std::string& dp, bool& dkn) {
+                        if (dk == "enabled") {
+                            return s.boolean(df, dp, dust.enabled);
+                        }
+                        if (dk == "density") {
+                            return s.number(df, dp, 0.0f, 1.0f, dust.density);
+                        }
+                        if (dk == "height") {
+                            return s.number(df, dp, 0.05f, 100.0f, dust.height);
+                        }
+                        if (dk == "colour") {
+                            return s.vec3(df, dp, 0.0f, 4.0f, dust.colour);
+                        }
+                        if (dk == "scale") {
+                            return s.number(df, dp, 0.1f, 1000.0f, dust.scale);
+                        }
+                        if (dk == "contrast") {
+                            return s.number(df, dp, 0.0f, 2.0f, dust.contrast);
+                        }
+                        if (dk == "wind_speed") {
+                            return s.number(df, dp, 0.0f, 100.0f, dust.windSpeed);
+                        }
+                        if (dk == "wind_direction") {
+                            return s.number(df, dp, -360.0f, 360.0f, dust.windDirection);
+                        }
+                        if (dk == "reach") {
+                            return s.number(df, dp, 0.0f, 1000.0f, dust.reach);
+                        }
+                        dkn = false;
+                        return true;
+                    });
+                }
                 kn = false;
                 return true;
             });
@@ -762,6 +803,110 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "twilight_haze") {
                     return s.number(f, p, 0.0f, 10.0f, sky.twilightHaze);
                 }
+                if (k == "suns") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > 4) {
+                        return s.fail(p, "expected an array of at most 4 suns");
+                    }
+                    sky.suns.clear();
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        SunDisc disc;
+                        if (i > 0) {
+                            disc.intensity = 0.6f;
+                            disc.diameter = 0.4f;
+                        }
+                        const bool ok = s.object((*list)[i], p + "[" + std::to_string(i) + "]",
+                                                 [&](const std::string& sk, const JsonValue& sf, const std::string& sp, bool& skn) {
+                            if (sk == "azimuth_offset") {
+                                return s.number(sf, sp, -180.0f, 180.0f, disc.azimuthOffset);
+                            }
+                            if (sk == "elevation_offset") {
+                                return s.number(sf, sp, -90.0f, 90.0f, disc.elevationOffset);
+                            }
+                            if (sk == "colour") {
+                                return s.vec3(sf, sp, 0.0f, 4.0f, disc.colour);
+                            }
+                            if (sk == "intensity") {
+                                return s.number(sf, sp, 0.0f, kColourMax, disc.intensity);
+                            }
+                            if (sk == "diameter") {
+                                return s.number(sf, sp, 0.05f, 20.0f, disc.diameter);
+                            }
+                            if (sk == "limb_darkening") {
+                                return s.number(sf, sp, 0.0f, 1.0f, disc.limbDarkening);
+                            }
+                            if (sk == "light") {
+                                return s.number(sf, sp, 0.0f, 2.0f, disc.light);
+                            }
+                            skn = false;
+                            return true;
+                        });
+                        if (!ok) {
+                            return false;
+                        }
+                        sky.suns.push_back(disc);
+                    }
+                    return true;
+                }
+                if (k == "volumetric_clouds") {
+                    VolumetricClouds& c = sky.clouds;
+                    c.enabled = true;
+                    return s.object(f, p, [&](const std::string& ck, const JsonValue& cf, const std::string& cp, bool& ckn) {
+                        if (ck == "enabled") {
+                            return s.boolean(cf, cp, c.enabled);
+                        }
+                        if (ck == "type") {
+                            const std::string* type = cf.string();
+                            if (type == nullptr) {
+                                return s.fail(cp, "expected cumulus, stratus, cirrus or haze");
+                            }
+                            if (*type == "cumulus") {
+                                c.type = VolumetricClouds::Type::Cumulus;
+                            } else if (*type == "stratus") {
+                                c.type = VolumetricClouds::Type::Stratus;
+                            } else if (*type == "cirrus") {
+                                c.type = VolumetricClouds::Type::Cirrus;
+                            } else if (*type == "haze") {
+                                c.type = VolumetricClouds::Type::Haze;
+                            } else {
+                                return s.fail(cp, "expected cumulus, stratus, cirrus or haze");
+                            }
+                            return true;
+                        }
+                        if (ck == "coverage") {
+                            return s.number(cf, cp, 0.0f, 1.0f, c.coverage);
+                        }
+                        if (ck == "bottom") {
+                            return s.number(cf, cp, 0.0f, 15000.0f, c.bottom);
+                        }
+                        if (ck == "thickness") {
+                            return s.number(cf, cp, 10.0f, 10000.0f, c.thickness);
+                        }
+                        if (ck == "density") {
+                            return s.number(cf, cp, 0.0f, 10.0f, c.density);
+                        }
+                        if (ck == "scale") {
+                            return s.number(cf, cp, 0.1f, 10.0f, c.scale);
+                        }
+                        if (ck == "speed") {
+                            return s.number(cf, cp, 0.0f, 200.0f, c.speed);
+                        }
+                        if (ck == "direction") {
+                            return s.number(cf, cp, -360.0f, 360.0f, c.direction);
+                        }
+                        if (ck == "shadows") {
+                            return s.number(cf, cp, 0.0f, 1.0f, c.shadows);
+                        }
+                        if (ck == "colour") {
+                            return s.vec3(cf, cp, 0.0f, 2.0f, c.colour);
+                        }
+                        if (ck == "seed") {
+                            return s.number(cf, cp, 0.0f, 1000.0f, c.seed);
+                        }
+                        ckn = false;
+                        return true;
+                    });
+                }
                 if (k == "clouds") {
                     return s.object(f, p, [&](const std::string& ck, const JsonValue& cf, const std::string& cp, bool& ckn) {
                         if (ck == "coverage") {
@@ -781,10 +926,81 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "horizon") {
+            HorizonParams& h = light.horizon;
+            h.enabled = true;
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, h.enabled);
+                }
+                if (k == "match") {
+                    return s.number(f, p, 0.0f, 1.0f, h.match);
+                }
+                if (k == "saturation") {
+                    return s.number(f, p, 0.0f, 4.0f, h.saturation);
+                }
+                if (k == "keep_below") {
+                    return s.number(f, p, -90.0f, 90.0f, h.keepBelow);
+                }
+                if (k == "softness") {
+                    return s.number(f, p, 0.01f, 30.0f, h.softness);
+                }
+                if (k == "measure_from") {
+                    return s.number(f, p, 0.0f, 5000.0f, h.measureFrom);
+                }
+                if (k == "visibility") {
+                    return s.number(f, p, 100.0f, 1.0e6f, h.visibility);
+                }
+                if (k == "far_terrain") {
+                    HorizonParams::FarTerrain& t = h.farTerrain;
+                    t.enabled = true;
+                    return s.object(f, p, [&](const std::string& tk, const JsonValue& tf, const std::string& tp, bool& tkn) {
+                        if (tk == "enabled") {
+                            return s.boolean(tf, tp, t.enabled);
+                        }
+                        if (tk == "height") {
+                            return s.optionalNumber(tf, tp, -kBig, kBig, t.height);
+                        }
+                        if (tk == "amplitude") {
+                            return s.number(tf, tp, 0.0f, 500.0f, t.amplitude);
+                        }
+                        if (tk == "wavelength") {
+                            return s.number(tf, tp, 5.0f, 10000.0f, t.wavelength);
+                        }
+                        if (tk == "direction") {
+                            return s.number(tf, tp, -360.0f, 360.0f, t.direction);
+                        }
+                        if (tk == "ripples") {
+                            return s.number(tf, tp, 0.0f, 4.0f, t.ripples);
+                        }
+                        if (tk == "start") {
+                            return s.number(tf, tp, 0.0f, 10000.0f, t.start);
+                        }
+                        if (tk == "fade_start") {
+                            return s.number(tf, tp, 10.0f, 100000.0f, t.fadeStart);
+                        }
+                        if (tk == "fade_end") {
+                            return s.number(tf, tp, 10.0f, 100000.0f, t.fadeEnd);
+                        }
+                        if (tk == "sink") {
+                            return s.number(tf, tp, -100.0f, 100.0f, t.sink);
+                        }
+                        tkn = false;
+                        return true;
+                    });
+                }
+                kn = false;
+                return true;
+            });
+        }
         known = false;
         return true;
     });
     if (!ok) {
+        return false;
+    }
+    if (light.horizon.farTerrain.fadeEnd <= light.horizon.farTerrain.fadeStart) {
+        error = "$.horizon.far_terrain: fade_end must be beyond fade_start";
         return false;
     }
     if (light.timeOfDay && light.sun.azimuth) {
@@ -942,6 +1158,26 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         line << "procedural sky: turbidity " << s.turbidity << " brightness " << s.brightness << " stars " << s.stars
              << " moon " << s.moonBrightness << " clouds " << s.cloudCoverage << " twilight haze " << s.twilightHaze
              << " (sun and moon from " << (light.timeOfDay ? "the time of day" : "the scene's sun") << ")";
+        log.push_back(line.str());
+    }
+    if (!light.sky.suns.empty() || light.sky.clouds.enabled || light.horizon.enabled
+        || light.volumetrics.groundDust.enabled || light.volumetrics.shaftLimit > 0.0f) {
+        std::ostringstream line;
+        line.precision(3);
+        line << "worlds: " << light.sky.suns.size() << " sun disc(s)";
+        if (light.sky.clouds.enabled) {
+            line << ", volumetric clouds coverage " << light.sky.clouds.coverage << " at " << light.sky.clouds.bottom << " m";
+        }
+        if (light.horizon.enabled) {
+            line << ", horizon match " << light.horizon.match << " keep below " << light.horizon.keepBelow << " deg"
+                 << (light.horizon.farTerrain.enabled ? ", far terrain" : "");
+        }
+        if (light.volumetrics.groundDust.enabled) {
+            line << ", ground dust " << light.volumetrics.groundDust.density << "/m over " << light.volumetrics.groundDust.height << " m";
+        }
+        if (light.volumetrics.shaftLimit > 0.0f) {
+            line << ", shaft limit " << light.volumetrics.shaftLimit;
+        }
         log.push_back(line.str());
     }
     scene.sceneLight = file;

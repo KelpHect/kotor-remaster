@@ -99,9 +99,16 @@ private:
     VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline hazeDepthPipeline_ = VK_NULL_HANDLE; // the shadow pipeline without the slope bias
     VkPipeline skyPipeline_ = VK_NULL_HANDLE;       // the sky-view table (atmos_skyview.comp)
+    // Lane worlds (docs/remaster/atmosphere.md "Worlds").
+    VkPipeline measurePipeline_ = VK_NULL_HANDLE;     // atmos_measure.comp: the colour-match and level sums
+    VkPipeline resolvePipeline_ = VK_NULL_HANDLE;     // atmos_resolve.comp: the sums into smoothed means
+    VkPipeline farPipeline_ = VK_NULL_HANDLE;         // atmos_far.comp: the procedural far terrain
+    VkPipeline cloudsPipeline_ = VK_NULL_HANDLE;      // atmos_clouds.comp: the volumetric clouds
+    VkPipeline cloudShadowPipeline_ = VK_NULL_HANDLE; // atmos_cloudshadow.comp: the cloud shadow map
     VkSampler nearest_ = VK_NULL_HANDLE;
     VkSampler shadowSampler_ = VK_NULL_HANDLE;
     VkSampler linear_ = VK_NULL_HANDLE; // the sky-view table: wraps in azimuth
+    VkSampler linearClamp_ = VK_NULL_HANDLE; // the clouds and the cloud shadow map
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     // [slot * 2 + parity]: parity p writes history_[p] / distance_[p] and reads the other.
     std::vector<VkDescriptorSet> sets_;
@@ -109,6 +116,7 @@ private:
     std::vector<VkDeviceMemory> frameMemory_;
     std::vector<void*> frameMapped_;
     std::vector<VkImageView> setDepthView_; // the depth view each set was written with
+    std::vector<VkImageView> setDrawnView_; // the scene's own depth view (binding 18) each set was written with
     Image sunShadow_;
     // The haze's own depth from the eye at render resolution: like the scene's, but foliage cards and other blended
     // surfaces count only where their texture is solid, so the haze behind a canopy's gaps is the wall's.
@@ -127,6 +135,18 @@ private:
     kotor::Vec3 skySun_{};
     kotor::Vec3 skyMoon_{};
     Image skyLut_; // the procedural sky's radiance per direction (kSkyLutWidth x kSkyLutHeight)
+    // Lane worlds.
+    Image far_;                       // the far terrain at render resolution: colour, coverage
+    std::array<Image, 2> clouds_{};   // the clouds at a quarter of the render resolution, ping-pong with the parity
+    Image cloudShadow_;               // kCloudShadowSize^2 around the eye
+    VkExtent2D quarter_{};
+    VkBuffer measureBuffer_ = VK_NULL_HANDLE; // atmos_worlds.glsl AtmosMeasure
+    VkDeviceMemory measureMemory_ = VK_NULL_HANDLE;
+    bool measureInitialized_ = false;
+    bool cloudHistoryValid_ = false;
+    kotor::Vec3 skyCentre_{};         // the sky rooms' centre (x, y; z their lowest point)
+    bool skyCentreValid_ = false;
+    bool loggedWorlds_ = false;
     bool imagesInitialized_ = false;
     bool historyValid_ = false;
     kotor::Vec3 previousEye_{};
@@ -148,6 +168,8 @@ private:
     static constexpr std::uint32_t kShadowSize = 2048;
     static constexpr std::uint32_t kSkyLutWidth = 256;
     static constexpr std::uint32_t kSkyLutHeight = 128;
+    static constexpr std::uint32_t kCloudShadowSize = 256;
+    static constexpr float kCloudShadowHalf = 6000.0f; // metres
     static constexpr VkFormat kShadowFormat = VK_FORMAT_D32_SFLOAT;
     static constexpr VkFormat kHazeFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kDistanceFormat = VK_FORMAT_R32_SFLOAT;

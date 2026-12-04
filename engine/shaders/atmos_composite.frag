@@ -6,6 +6,7 @@
 // of the scene, writes the scene target; alpha is untouched.
 #include "atmos_common.glsl"
 #include "atmos_sky.glsl"
+#include "atmos_worlds.glsl"
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColour;
@@ -16,6 +17,10 @@ layout(set = 0, binding = 4, rgba16f) uniform readonly image2D haze;
 layout(set = 0, binding = 5, r32f) uniform readonly image2D halfDistance;
 layout(set = 0, binding = 6) uniform sampler2D sceneCopy;
 layout(set = 0, binding = 10) uniform sampler2D skyView;
+layout(set = 0, binding = 12, rgba16f) uniform readonly image2D farTerrain;
+layout(set = 0, binding = 15) uniform sampler2D clouds;
+layout(set = 0, binding = 17) uniform sampler2D cloudShadow;
+layout(set = 0, binding = 18) uniform sampler2D drawnDepth;
 
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
 
@@ -139,8 +144,45 @@ vec3 proceduralSky(vec3 dir)
     // The sun disc and its rim, dimmed through the atmosphere (the colour has the transmittance).
     float cosSun = dot(dir, atmos.skySun.xyz);
     float disc = smoothstep(cos(kSkySunRadius), cos(kSkySunRadius * 0.8), cosSun);
-    colour += atmos.skySunDisc.rgb * disc * aboveHorizon;
+    // The scene's own sun discs (lane worlds) replace this one.
+    colour += atmos.skySunDisc.rgb * disc * aboveHorizon * (atmos.keyLight.w > 0.5 ? 0.0 : 1.0);
     return colour;
+}
+
+float cloudShadowAt(vec3 world)
+{
+    if (atmos.worldTime.w < 0.5 || atmos.cloud2.w <= 0.0) {
+        return 1.0;
+    }
+    vec2 uv = (world.xy - atmos.cloud3.yz) / (2.0 * atmos.cloud3.x) + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        return 1.0;
+    }
+    return mix(1.0, textureLod(cloudShadow, uv, 0.0).r, atmos.cloud2.w);
+}
+
+float sunShadowAt(vec3 world)
+{
+    if (atmos.sunDirection.w < 0.5) {
+        return 1.0;
+    }
+    vec4 clip = atmos.sunViewProj * vec4(world, 1.0);
+    vec2 suv = clip.xy * 0.5 + 0.5;
+    if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0))) || clip.z <= 0.0 || clip.z >= 1.0) {
+        return 1.0;
+    }
+    return texture(sunShadow, vec3(suv, clip.z - atmos.shadow.y));
+}
+
+// The horizon's sky colour toward `dir` (before the exposure): the procedural sky's, else the painted sky
+// measured just above the backdrop's horizon, else the sky light.
+vec3 horizonSky(vec3 dir)
+{
+    if (atmos.skyAmbient.w > 0.5) {
+        vec3 flat_ = normalize(vec3(dir.xy, 0.0) + vec3(0.0, 0.0, 0.015));
+        return textureLod(skyView, skyUvAt(flat_), 0.0).rgb * atmos.skyDaylight.w;
+    }
+    return measure.means[3].w > 0.5 ? measure.means[3].rgb : atmos.skyAmbient.rgb;
 }
 
 vec3 surfaceNormal(vec2 uv, vec3 world)
@@ -170,9 +212,43 @@ void main()
     vec3 world = atmosWorldAt(vUv, sky ? 0.999999 : depth);
     float distanceHere = sky ? kAtmosSkyDistance : length(world - atmos.eye.xyz);
     int debugView = int(atmos.shadow.w);
-    if (sky && atmos.skySunDisc.w > 0.5) {
-        // The scene light file's sky replaces the area's sky dome (the haze depth has no sky rooms).
-        linear = proceduralSky(normalize(world - atmos.eye.xyz)) * (atmos.skyDaylight.w * atmos.grade0.w);
+    if (sky) {
+        float exposure = atmos.grade0.w;
+        vec3 dir = normalize(world - atmos.eye.xyz);
+        float drawn = textureLod(drawnDepth, vUv, 0.0).r;
+        bool dome = drawn < 1.0;
+        // Lane worlds: the painted backdrop's ground in the light of the walkable terrain.
+        float ground = 0.0;
+        if (atmos.horizon1.w > 0.5 && dome) {
+            vec3 domePoint = atmosWorldAt(vUv, drawn);
+            ground = atmos.horizon2.w > 0.5 ? worldsPaintedGround(domePoint) : 0.0;
+            vec3 matched = worldsMatchBackdrop(linear / max(exposure, 1e-4), horizonSky(dir)) * exposure;
+            linear = mix(linear, matched, ground);
+        }
+        if (atmos.skySunDisc.w > 0.5) {
+            // The scene light file's sky replaces the area's sky dome (the haze depth has no sky rooms); with a
+            // horizon block, the painted ground below "keep_below" stays.
+            vec3 procedural = proceduralSky(dir) * (atmos.skyDaylight.w * exposure);
+            linear = mix(procedural, linear, ground);
+        }
+        float openSky = (1.0 - ground) * smoothstep(-0.02, 0.01, dir.z);
+        if (atmos.keyLight.w > 0.5) {
+            linear += worldsSunDiscs(dir, 1.0) * (exposure * openSky);
+        }
+        if (atmos.worldTime.w > 0.5) {
+            vec4 cloud = textureLod(clouds, vUv, 0.0);
+            linear = mix(linear, linear * cloud.a + cloud.rgb * exposure, openSky);
+        }
+        if (atmos.far2.y > 0.5) {
+            vec4 far = imageLoad(farTerrain, ivec2(gl_FragCoord.xy));
+            linear = mix(linear, far.rgb * exposure, far.a);
+        }
+    } else if (atmos.worldTime.w > 0.5 && atmos.cloud2.w > 0.0) {
+        // Lane worlds: cloud shadows on the sunlit ground (the haze's sun shadow map says what the sun reaches).
+        vec3 n = surfaceNormal(vUv, world);
+        float facing = smoothstep(0.0, 0.25, dot(n, atmos.sunDirection.xyz));
+        float shade = cloudShadowAt(world);
+        linear *= mix(1.0, shade, facing * sunShadowAt(world));
     }
 
     int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
@@ -203,7 +279,18 @@ void main()
         } else if (debugView == 2) {
             linear = vec3(h.a);
         } else {
-            linear = linear * h.a + h.rgb;
+            vec3 scatter = h.rgb;
+            if (atmos.shaft.x > 0.0) {
+                // Lane worlds: exposure-aware, and soft-limited to a multiple of the scene's measured level.
+                scatter *= atmos.grade0.w;
+                float lum = dot(scatter, kLuma);
+                float level = measure.means[2].w > 0.5 ? dot(measure.means[2].rgb, kLuma) : 0.18;
+                float limit = atmos.shaft.x * max(level, 0.02) * atmos.grade0.w;
+                if (lum > 1e-5) {
+                    scatter *= limit * (1.0 - exp(-lum / limit)) / lum;
+                }
+            }
+            linear = linear * h.a + scatter;
         }
     }
     if (debugView == 3) {

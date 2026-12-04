@@ -3132,6 +3132,7 @@ std::vector<RemasterInstance> VulkanScene::collectInstances(bool rayBuffers) con
             instance.model[14] = entity.position.z;
             instance.key = mesh.uid;
             instance.dynamic = true;
+            instance.creature = entity.kind == kotor::EntityKind::Creature;
         }
         out.push_back(instance);
     }
