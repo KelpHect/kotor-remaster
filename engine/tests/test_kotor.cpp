@@ -3,6 +3,7 @@
 #include "kotor/Formats.h"
 #include "kotor/TextureCache.h"
 #include "render/GpuSafety.h"
+#include "render/SpirvCapabilities.h"
 #include "render/RemasterSettings.h"
 #include "script/ActionTable.h"
 #include "script/Ncs.h"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -606,6 +608,89 @@ void testGpuSafety()
     expect(!ke::finiteTransform(broken), "a projective transform is refused");
 }
 
+// The runtime shader capability gate (render/SpirvCapabilities.h): what a module declares against what a device
+// enabled. The device below is the RX 9070 XT as vulkaninfo reports it (driver 2.0.416): no
+// VK_NV_cooperative_matrix2. KOTOR_FSR_SIGNEDBIN=<dir with amd_fidelityfx_framegeneration_vk.dll> adds the FSR
+// frame generation runtime's own modules (its SPIR-V is stored plain).
+void testSpirvCapabilities()
+{
+    // OpCapability Shader, OpCapability CooperativeMatrixConversionsNV, OpExtension "SPV_NV_cooperative_matrix2",
+    // then OpFunction (where the scan stops).
+    std::vector<std::uint32_t> module = {0x07230203u, 0x00010500u, 0u, 10u, 0u, (2u << 16) | 17u, 1u,
+                                         (2u << 16) | 17u, 5431u};
+    const char text[] = "SPV_NV_cooperative_matrix2";
+    std::vector<std::uint32_t> words((sizeof(text) + 3) / 4, 0u);
+    std::memcpy(words.data(), text, sizeof(text));
+    module.push_back(static_cast<std::uint32_t>((words.size() + 1) << 16) | 10u);
+    module.insert(module.end(), words.begin(), words.end());
+    module.push_back((5u << 16) | 54u);
+    module.insert(module.end(), {1u, 2u, 0u, 3u});
+    const ke::SpirvDeclarations declared = ke::scanSpirv(module.data(), module.size() * 4);
+    expect(declared.valid && declared.capabilities.size() == 2 && declared.extensions.size() == 1
+               && declared.extensions[0] == "SPV_NV_cooperative_matrix2",
+           "SPIR-V scan finds the capabilities and the extension before the first function");
+
+    ke::DeviceShaderSupport rx9070;
+    rx9070.apiVersion = (1u << 22) | (4u << 12);
+    rx9070.subgroupOperations = 0xFFu;
+    rx9070.extensions = {"VK_KHR_cooperative_matrix", "VK_EXT_shader_float8", "VK_KHR_compute_shader_derivatives",
+                         "VK_EXT_shader_image_atomic_int64", "VK_KHR_shader_bfloat16"};
+    rx9070.features = {"shaderFloat16", "shaderInt8", "shaderInt16", "shaderInt64", "shaderBufferInt64Atomics",
+                       "variablePointers", "variablePointersStorageBuffer", "vulkanMemoryModel",
+                       "shaderStorageImageReadWithoutFormat", "shaderStorageImageWriteWithoutFormat",
+                       "cooperativeMatrix", "shaderFloat8", "shaderFloat8CooperativeMatrix",
+                       "computeDerivativeGroupLinear", "computeDerivativeGroupQuads", "shaderImageInt64Atomics",
+                       "shaderDemoteToHelperInvocation", "shaderIntegerDotProduct"};
+    const std::string unmet = ke::unmetSpirvRequirement(declared, rx9070);
+    expect(unmet.find("CooperativeMatrixConversionsNV") != std::string::npos
+               && unmet.find("VK_NV_cooperative_matrix2") != std::string::npos,
+           "a cooperative matrix 2 module is refused on a device without VK_NV_cooperative_matrix2");
+    ke::DeviceShaderSupport withMatrix2 = rx9070;
+    withMatrix2.extensions.insert("VK_NV_cooperative_matrix2");
+    withMatrix2.features.insert("cooperativeMatrixConversions");
+    expect(ke::unmetSpirvRequirement(declared, withMatrix2).empty(),
+           "the same module passes once the extension and its feature are enabled");
+    module[8] = 99999u; // a capability the table does not know
+    expect(!ke::unmetSpirvRequirement(ke::scanSpirv(module.data(), module.size() * 4), withMatrix2).empty(),
+           "an unknown capability is refused, not assumed");
+    expect(!ke::scanSpirv(module.data(), 12).valid, "a truncated module is not valid");
+
+    const std::string signedbin = ke::gpuSafetyEnv("KOTOR_FSR_SIGNEDBIN");
+    if (signedbin.empty()) {
+        return;
+    }
+    std::ifstream file(std::filesystem::path(signedbin) / "amd_fidelityfx_framegeneration_vk.dll", std::ios::binary);
+    const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::size_t modules = 0;
+    std::size_t refused = 0;
+    std::size_t refusedForMatrix2 = 0;
+    for (std::size_t at = 0; at + 20 <= bytes.size(); at += 4) {
+        std::uint32_t magic = 0;
+        std::memcpy(&magic, bytes.data() + at, 4);
+        if (magic != 0x07230203u) {
+            continue;
+        }
+        std::vector<std::uint32_t> code((bytes.size() - at) / 4);
+        std::memcpy(code.data(), bytes.data() + at, code.size() * 4);
+        const ke::SpirvDeclarations found = ke::scanSpirv(code.data(), code.size() * 4);
+        if (!found.valid || found.capabilities.empty()) {
+            continue;
+        }
+        ++modules;
+        const std::string why = ke::unmetSpirvRequirement(found, rx9070);
+        refused += why.empty() ? 0u : 1u;
+        refusedForMatrix2 += why.find("cooperative_matrix2") != std::string::npos
+            || why.find("CooperativeMatrixConversionsNV") != std::string::npos;
+        if (!why.empty() && why.find("ooperative") == std::string::npos) {
+            std::cerr << "FSR frame generation module refused for another reason: " << why << "\n";
+        }
+    }
+    std::cout << "FSR frame generation SPIR-V: " << modules << " modules, " << refused << " refused on the RX 9070 XT ("
+              << refusedForMatrix2 << " for VK_NV_cooperative_matrix2)\n";
+    expect(modules > 0 && refused == refusedForMatrix2 && refusedForMatrix2 > 0,
+           "only the cooperative matrix 2 modules of the FSR frame generation runtime are refused");
+}
+
 } // namespace
 
 int main()
@@ -626,6 +711,7 @@ int main()
     testTextureCache();
     testRemasterPostSettings();
     testGpuSafety();
+    testSpirvCapabilities();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

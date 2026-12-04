@@ -76,6 +76,12 @@ struct RealEntryPoints {
     PFN_vkGetSemaphoreCounterValue getSemaphoreCounterValue = nullptr;
 };
 RealEntryPoints g_real;
+PFN_vkGetDeviceProcAddr g_realGetDeviceProcAddr = nullptr; // volk's, at install time (the loader's)
+std::mutex g_supportMutex;
+DeviceShaderSupport g_support;
+bool g_supportSet = false;
+std::atomic<std::uint32_t> g_fsrRefused{0};
+std::string g_fsrRefusal;
 std::atomic<std::uint32_t> g_refused{0};
 std::mutex g_refusalMutex;
 std::string g_refusal;
@@ -127,10 +133,32 @@ bool verifiedSpirv(const std::uint32_t* code, std::size_t bytes, const char* whe
     return true;
 }
 
+// "" when the device may run `code`: everything it declares was enabled at device creation (SpirvCapabilities.h).
+std::string unmetOnDevice(const std::uint32_t* code, std::size_t bytes)
+{
+    std::lock_guard lock(g_supportMutex);
+    if (!g_supportSet) {
+        return {}; // before the device is described (no module is created then)
+    }
+    return unmetSpirvRequirement(scanSpirv(code, bytes), g_support);
+}
+
+bool capableSpirv(const std::uint32_t* code, std::size_t bytes, const char* where)
+{
+    const std::string unmet = unmetOnDevice(code, bytes);
+    if (!unmet.empty()) {
+        noteRefusal(concat("GPU safety: shader refused (", where, "): ", bytes, " bytes, ", unmet,
+                           ", not enabled on this device; the feature that needs it stays off"));
+        return false;
+    }
+    return true;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL guardedCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* info,
                                                          const VkAllocationCallbacks* allocator, VkShaderModule* module)
 {
-    if (info == nullptr || !verifiedSpirv(info->pCode, info->codeSize, "vkCreateShaderModule")) {
+    if (info == nullptr || !verifiedSpirv(info->pCode, info->codeSize, "vkCreateShaderModule")
+        || !capableSpirv(info->pCode, info->codeSize, "vkCreateShaderModule")) {
         if (module != nullptr) {
             *module = VK_NULL_HANDLE;
         }
@@ -148,7 +176,8 @@ bool stageAcceptable(const VkPipelineShaderStageCreateInfo& stage)
     for (const auto* next = static_cast<const VkBaseInStructure*>(stage.pNext); next != nullptr; next = next->pNext) {
         if (next->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) {
             const auto* inline_ = reinterpret_cast<const VkShaderModuleCreateInfo*>(next);
-            return verifiedSpirv(inline_->pCode, inline_->codeSize, "inline pipeline stage");
+            return verifiedSpirv(inline_->pCode, inline_->codeSize, "inline pipeline stage")
+                && capableSpirv(inline_->pCode, inline_->codeSize, "inline pipeline stage");
         }
     }
     return false;
@@ -298,8 +327,345 @@ void wrap(Pfn& global, Pfn& real, Pfn guarded)
 
 } // namespace
 
+// ---- the FSR runtimes' entry points --------------------------------------------------------------------
+
+namespace {
+
+struct FsrEntryPoints {
+    PFN_vkCreateShaderModule createShaderModule = nullptr;
+    PFN_vkCreateComputePipelines createComputePipelines = nullptr;
+    PFN_vkCreateGraphicsPipelines createGraphicsPipelines = nullptr;
+};
+std::mutex g_fsrMutex;
+FsrEntryPoints g_fsrReal;
+
+void noteFsrRefusal(const std::string& line)
+{
+    g_fsrRefused.fetch_add(1);
+    std::lock_guard lock(g_refusalMutex);
+    if (g_fsrRefusal.empty()) {
+        logError(line); // the first of a context's modules; the rest follow from the same cause
+        g_fsrRefusal = line;
+    }
+}
+
+const FsrEntryPoints& fsrReal(VkDevice device)
+{
+    std::lock_guard lock(g_fsrMutex);
+    if (g_fsrReal.createShaderModule == nullptr && g_realGetDeviceProcAddr != nullptr) {
+        g_fsrReal.createShaderModule = reinterpret_cast<PFN_vkCreateShaderModule>(
+            g_realGetDeviceProcAddr(device, "vkCreateShaderModule"));
+        g_fsrReal.createComputePipelines = reinterpret_cast<PFN_vkCreateComputePipelines>(
+            g_realGetDeviceProcAddr(device, "vkCreateComputePipelines"));
+        g_fsrReal.createGraphicsPipelines = reinterpret_cast<PFN_vkCreateGraphicsPipelines>(
+            g_realGetDeviceProcAddr(device, "vkCreateGraphicsPipelines"));
+    }
+    return g_fsrReal;
+}
+
+// The FSR runtimes' modules are not ours (no manifest entry): only the capability check applies.
+bool fsrModuleAllowed(const std::uint32_t* code, std::size_t bytes, const char* where)
+{
+    const std::string unmet = code == nullptr ? std::string("no SPIR-V") : unmetOnDevice(code, bytes);
+    if (!unmet.empty()) {
+        noteFsrRefusal(concat("GPU safety: FSR shader refused (", where, "): ", unmet,
+                              ", not enabled on this device (VUID-VkShaderModuleCreateInfo-pCode-08740/08742); "
+                              "FSR restarts without it"));
+        return false;
+    }
+    return true;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL fsrCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* info,
+                                                     const VkAllocationCallbacks* allocator, VkShaderModule* module)
+{
+    if (info == nullptr || !fsrModuleAllowed(info->pCode, info->codeSize, "vkCreateShaderModule")) {
+        if (module != nullptr) {
+            *module = VK_NULL_HANDLE;
+        }
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    return fsrReal(device).createShaderModule(device, info, allocator, module);
+}
+
+// A stage without a module carries its SPIR-V inline (VkShaderModuleCreateInfo in its chain, maintenance5).
+bool fsrStageAllowed(const VkPipelineShaderStageCreateInfo& stage)
+{
+    if (stage.module != VK_NULL_HANDLE) {
+        return true; // made by fsrCreateShaderModule, so already checked
+    }
+    for (auto* next = static_cast<const VkBaseInStructure*>(stage.pNext); next != nullptr; next = next->pNext) {
+        if (next->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) {
+            const auto* inline_ = reinterpret_cast<const VkShaderModuleCreateInfo*>(next);
+            return fsrModuleAllowed(inline_->pCode, inline_->codeSize, "pipeline stage");
+        }
+    }
+    return true; // no module and no code: the driver rejects it (a module identifier is not used by FSR)
+}
+
+template <typename CreateInfo>
+bool fsrPipelinesAllowed(std::uint32_t count, const CreateInfo* infos, VkPipeline* pipelines)
+{
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const VkPipelineShaderStageCreateInfo* stages = nullptr;
+        std::uint32_t stageCount = 0;
+        if constexpr (std::is_same_v<CreateInfo, VkComputePipelineCreateInfo>) {
+            stages = &infos[i].stage;
+            stageCount = 1;
+        } else {
+            stages = infos[i].pStages;
+            stageCount = infos[i].stageCount;
+        }
+        for (std::uint32_t s = 0; s < stageCount; ++s) {
+            if (!fsrStageAllowed(stages[s])) {
+                for (std::uint32_t p = 0; p < count; ++p) {
+                    pipelines[p] = VK_NULL_HANDLE;
+                }
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL fsrCreateComputePipelines(VkDevice device, VkPipelineCache cache, std::uint32_t count,
+                                                         const VkComputePipelineCreateInfo* infos,
+                                                         const VkAllocationCallbacks* allocator, VkPipeline* pipelines)
+{
+    if (!fsrPipelinesAllowed(count, infos, pipelines)) {
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    return fsrReal(device).createComputePipelines(device, cache, count, infos, allocator, pipelines);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL fsrCreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, std::uint32_t count,
+                                                          const VkGraphicsPipelineCreateInfo* infos,
+                                                          const VkAllocationCallbacks* allocator, VkPipeline* pipelines)
+{
+    if (!fsrPipelinesAllowed(count, infos, pipelines)) {
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    return fsrReal(device).createGraphicsPipelines(device, cache, count, infos, allocator, pipelines);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL fsrGetDeviceProcAddr(VkDevice device, const char* name)
+{
+    if (name != nullptr) {
+        if (std::strcmp(name, "vkCreateShaderModule") == 0) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&fsrCreateShaderModule);
+        }
+        if (std::strcmp(name, "vkCreateComputePipelines") == 0) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&fsrCreateComputePipelines);
+        }
+        if (std::strcmp(name, "vkCreateGraphicsPipelines") == 0) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&fsrCreateGraphicsPipelines);
+        }
+        if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) {
+            return reinterpret_cast<PFN_vkVoidFunction>(&fsrGetDeviceProcAddr);
+        }
+    }
+    return g_realGetDeviceProcAddr != nullptr ? g_realGetDeviceProcAddr(device, name) : nullptr;
+}
+
+} // namespace
+
+DeviceShaderSupport describeDevice(const VkDeviceCreateInfo& createInfo, VkPhysicalDevice physicalDevice,
+                                   std::uint32_t apiVersion)
+{
+    DeviceShaderSupport out;
+    out.apiVersion = apiVersion;
+    VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    properties.pNext = &subgroup;
+    vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
+    out.subgroupOperations = subgroup.supportedOperations;
+    for (std::uint32_t i = 0; i < createInfo.enabledExtensionCount; ++i) {
+        out.extensions.insert(createInfo.ppEnabledExtensionNames[i]);
+    }
+#define KE_FEATURE(s, member)                                                                                          \
+    if ((s).member == VK_TRUE) {                                                                                       \
+        out.features.insert(#member);                                                                                  \
+    }
+    const auto core = [&](const VkPhysicalDeviceFeatures& f) {
+        KE_FEATURE(f, geometryShader)
+        KE_FEATURE(f, tessellationShader)
+        KE_FEATURE(f, shaderFloat64)
+        KE_FEATURE(f, shaderInt64)
+        KE_FEATURE(f, shaderInt16)
+        KE_FEATURE(f, shaderImageGatherExtended)
+        KE_FEATURE(f, shaderStorageImageMultisample)
+        KE_FEATURE(f, shaderUniformBufferArrayDynamicIndexing)
+        KE_FEATURE(f, shaderSampledImageArrayDynamicIndexing)
+        KE_FEATURE(f, shaderStorageBufferArrayDynamicIndexing)
+        KE_FEATURE(f, shaderStorageImageArrayDynamicIndexing)
+        KE_FEATURE(f, shaderClipDistance)
+        KE_FEATURE(f, shaderCullDistance)
+        KE_FEATURE(f, imageCubeArray)
+        KE_FEATURE(f, sampleRateShading)
+        KE_FEATURE(f, shaderResourceResidency)
+        KE_FEATURE(f, shaderResourceMinLod)
+        KE_FEATURE(f, shaderStorageImageReadWithoutFormat)
+        KE_FEATURE(f, shaderStorageImageWriteWithoutFormat)
+        KE_FEATURE(f, multiViewport)
+    };
+    if (createInfo.pEnabledFeatures != nullptr) {
+        core(*createInfo.pEnabledFeatures);
+    }
+    for (auto* next = static_cast<const VkBaseInStructure*>(createInfo.pNext); next != nullptr; next = next->pNext) {
+        switch (next->sType) {
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2:
+            core(reinterpret_cast<const VkPhysicalDeviceFeatures2*>(next)->features);
+            break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES: {
+            const auto& f = *reinterpret_cast<const VkPhysicalDeviceVulkan11Features*>(next);
+            KE_FEATURE(f, storageBuffer16BitAccess)
+            KE_FEATURE(f, uniformAndStorageBuffer16BitAccess)
+            KE_FEATURE(f, storagePushConstant16)
+            KE_FEATURE(f, storageInputOutput16)
+            KE_FEATURE(f, multiview)
+            KE_FEATURE(f, variablePointersStorageBuffer)
+            KE_FEATURE(f, variablePointers)
+            KE_FEATURE(f, shaderDrawParameters)
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES: {
+            const auto& f = *reinterpret_cast<const VkPhysicalDeviceVulkan12Features*>(next);
+            KE_FEATURE(f, storageBuffer8BitAccess)
+            KE_FEATURE(f, uniformAndStorageBuffer8BitAccess)
+            KE_FEATURE(f, storagePushConstant8)
+            KE_FEATURE(f, shaderBufferInt64Atomics)
+            KE_FEATURE(f, shaderSharedInt64Atomics)
+            KE_FEATURE(f, shaderFloat16)
+            KE_FEATURE(f, shaderInt8)
+            KE_FEATURE(f, shaderInputAttachmentArrayDynamicIndexing)
+            KE_FEATURE(f, shaderUniformTexelBufferArrayDynamicIndexing)
+            KE_FEATURE(f, shaderStorageTexelBufferArrayDynamicIndexing)
+            KE_FEATURE(f, shaderUniformBufferArrayNonUniformIndexing)
+            KE_FEATURE(f, shaderSampledImageArrayNonUniformIndexing)
+            KE_FEATURE(f, shaderStorageBufferArrayNonUniformIndexing)
+            KE_FEATURE(f, shaderStorageImageArrayNonUniformIndexing)
+            KE_FEATURE(f, shaderInputAttachmentArrayNonUniformIndexing)
+            KE_FEATURE(f, shaderUniformTexelBufferArrayNonUniformIndexing)
+            KE_FEATURE(f, shaderStorageTexelBufferArrayNonUniformIndexing)
+            KE_FEATURE(f, runtimeDescriptorArray)
+            KE_FEATURE(f, vulkanMemoryModel)
+            KE_FEATURE(f, vulkanMemoryModelDeviceScope)
+            KE_FEATURE(f, bufferDeviceAddress)
+            KE_FEATURE(f, shaderOutputViewportIndex)
+            KE_FEATURE(f, shaderOutputLayer)
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES: {
+            const auto& f = *reinterpret_cast<const VkPhysicalDeviceVulkan13Features*>(next);
+            KE_FEATURE(f, shaderDemoteToHelperInvocation)
+            KE_FEATURE(f, shaderIntegerDotProduct)
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR:
+            KE_FEATURE(*reinterpret_cast<const VkPhysicalDeviceCooperativeMatrixFeaturesKHR*>(next), cooperativeMatrix)
+            break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT: {
+            const auto& f = *reinterpret_cast<const VkPhysicalDeviceShaderFloat8FeaturesEXT*>(next);
+            KE_FEATURE(f, shaderFloat8)
+            KE_FEATURE(f, shaderFloat8CooperativeMatrix)
+            break;
+        }
+#ifdef VK_KHR_shader_bfloat16
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR: {
+            const auto& f = *reinterpret_cast<const VkPhysicalDeviceShaderBfloat16FeaturesKHR*>(next);
+            KE_FEATURE(f, shaderBFloat16Type)
+            KE_FEATURE(f, shaderBFloat16DotProduct)
+            KE_FEATURE(f, shaderBFloat16CooperativeMatrix)
+            break;
+        }
+#endif
+#ifdef VK_KHR_compute_shader_derivatives
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR: {
+            const auto& f = *reinterpret_cast<const VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR*>(next);
+            KE_FEATURE(f, computeDerivativeGroupQuads)
+            KE_FEATURE(f, computeDerivativeGroupLinear)
+            break;
+        }
+#endif
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT:
+            KE_FEATURE(*reinterpret_cast<const VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT*>(next),
+                       shaderImageInt64Atomics)
+            break;
+#ifdef VK_NV_cooperative_matrix2
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV: {
+            const auto& f = *reinterpret_cast<const VkPhysicalDeviceCooperativeMatrix2FeaturesNV*>(next);
+            KE_FEATURE(f, cooperativeMatrixReductions)
+            KE_FEATURE(f, cooperativeMatrixConversions)
+            KE_FEATURE(f, cooperativeMatrixPerElementOperations)
+            KE_FEATURE(f, cooperativeMatrixTensorAddressing)
+            KE_FEATURE(f, cooperativeMatrixBlockLoads)
+            break;
+        }
+#endif
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR:
+            KE_FEATURE(*reinterpret_cast<const VkPhysicalDeviceRayQueryFeaturesKHR*>(next), rayQuery)
+            break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR:
+            KE_FEATURE(*reinterpret_cast<const VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR*>(next),
+                       fragmentShaderBarycentric)
+            break;
+        default:
+            break;
+        }
+    }
+#undef KE_FEATURE
+    return out;
+}
+
+void setDeviceShaderSupport(DeviceShaderSupport support)
+{
+    std::string features;
+    for (const std::string& feature : support.features) {
+        features += (features.empty() ? "" : " ") + feature;
+    }
+    logInfo(concat("GPU safety: shader capability gate: API ", support.apiVersion >> 22u, ".",
+                   (support.apiVersion >> 12u) & 0x3FFu, ", ", support.extensions.size(), " extensions, ",
+                   support.features.size(), " shader features enabled (", features, ")"));
+    std::lock_guard lock(g_supportMutex);
+    g_support = std::move(support);
+    g_supportSet = true;
+}
+
+PFN_vkGetDeviceProcAddr fsrDeviceProcAddr()
+{
+    return &fsrGetDeviceProcAddr;
+}
+
+std::string takeFsrShaderRefusal()
+{
+    std::lock_guard lock(g_refusalMutex);
+    std::string out;
+    out.swap(g_fsrRefusal);
+    return out;
+}
+
+std::string fsrRefusalReason(const std::string& line)
+{
+    std::string text = line;
+    if (const std::size_t at = text.find("): "); at != std::string::npos) {
+        text = text.substr(at + 3);
+    }
+    if (const std::size_t at = text.find(", not enabled on this device"); at != std::string::npos) {
+        text = text.substr(0, at);
+    }
+    return text;
+}
+
+std::uint32_t fsrRefusedShaderCount()
+{
+    return g_fsrRefused.load();
+}
+
 void installVulkanGuards()
 {
+    if (g_realGetDeviceProcAddr == nullptr) {
+        g_realGetDeviceProcAddr = vkGetDeviceProcAddr;
+    }
     if (const std::string text = gpuSafetyEnv("KOTOR_GPU_DEBUG_DEVICE_LOST"); !text.empty()) {
         g_forceLostAt = std::strtoull(text.c_str(), nullptr, 10);
     }

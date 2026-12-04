@@ -68,6 +68,13 @@ public:
     // "FSR 4 frame generation" or "FSR 3.1.x frame generation (fallback: <reason>)"; empty without a context.
     std::string label() const;
     const std::string& fallbackReason() const { return fallbackReason_; }
+    bool machineLearning() const { return context_ != nullptr && versionName_.rfind("4.", 0) == 0; }
+    // The capability gate refused one of the runtime's shaders (render/VulkanGuards.h takeFsrShaderRefusal):
+    // refuseMachineLearning keeps FSR 4 off for the session (the 3.1 fallback, with `reason` as its notice);
+    // refuseAll keeps every FSR version off (a 3.1 shader refused too).
+    void refuseMachineLearning(std::string reason) { refusedMl_ = std::move(reason); }
+    void refuseAll(std::string reason) { refusedAll_ = std::move(reason); }
+
     const std::string& versionName() const { return versionName_; }
 
     struct Prepare {
@@ -128,6 +135,8 @@ private:
     VkSwapchainKHR lastSwapchain_ = VK_NULL_HANDLE;
     std::string versionName_;
     std::string fallbackReason_;
+    std::string refusedMl_;
+    std::string refusedAll_;
     bool reportedError_ = false;
 
     std::mutex recordMutex_;
