@@ -1138,7 +1138,7 @@ std::vector<Value> ActionRuntime::hFloatToString(const Args& args)
     const int decimals = static_cast<int>(std::clamp<std::int64_t>(argInt(args, 2), 0, 9));
     char buffer[128];
     const int written = std::snprintf(buffer, sizeof(buffer), "%*.*f\n", width, decimals,
-                                      static_cast<double>(argFloat(args, 0)));
+                                      argFloat(args, 0));
     return {Value::makeString(written > 0 ? std::string(buffer, static_cast<std::size_t>(std::min<int>(written, sizeof(buffer) - 1)))
                                           : std::string("\n"))};
 }

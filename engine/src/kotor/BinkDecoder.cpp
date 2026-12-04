@@ -221,9 +221,9 @@ struct BinkPlayer::Impl {
         std::vector<float> samples;
         int sampleRate = 0;
         int channels = 0;
-        const auto append = [&](const AVFrame* frame) {
-            const int frameChannels = frame->ch_layout.nb_channels;
-            const int frameRate = frame->sample_rate;
+        const auto append = [&](const AVFrame* decoded) {
+            const int frameChannels = decoded->ch_layout.nb_channels;
+            const int frameRate = decoded->sample_rate;
             if (frameChannels <= 0 || frameRate <= 0) {
                 return;
             }
@@ -234,8 +234,8 @@ struct BinkPlayer::Impl {
             if (frameRate != sampleRate || frameChannels != channels) {
                 return;
             }
-            const std::int64_t start = frame->pts != AV_NOPTS_VALUE
-                ? av_rescale_q(frame->pts, audioFormat->streams[stream]->time_base,
+            const std::int64_t start = decoded->pts != AV_NOPTS_VALUE
+                ? av_rescale_q(decoded->pts, audioFormat->streams[stream]->time_base,
                                AVRational{1, frameRate})
                 : static_cast<std::int64_t>(
                       samples.size() / static_cast<std::size_t>(channels));
@@ -249,14 +249,14 @@ struct BinkPlayer::Impl {
                 samples.resize(offset, 0.0f);
             }
             samples.resize(offset
-                           + static_cast<std::size_t>(frame->nb_samples)
+                           + static_cast<std::size_t>(decoded->nb_samples)
                                * static_cast<std::size_t>(channels));
-            for (int i = 0; i < frame->nb_samples; ++i) {
+            for (int i = 0; i < decoded->nb_samples; ++i) {
                 for (int c = 0; c < channels; ++c) {
                     samples[offset + static_cast<std::size_t>(i)
                                 * static_cast<std::size_t>(channels)
                             + static_cast<std::size_t>(c)] =
-                        sampleValue(frame, i, c, channels);
+                        sampleValue(decoded, i, c, channels);
                 }
             }
         };
@@ -291,7 +291,7 @@ struct BinkPlayer::Impl {
             return;
         }
         const double videoSeconds = movie.framesPerSecond > 0.0f
-            ? static_cast<double>(movie.frames) / movie.framesPerSecond : 0.0;
+            ? static_cast<double>(movie.frames) / static_cast<double>(movie.framesPerSecond) : 0.0;
         if (videoSeconds > 0.0) {
             const std::size_t maxFrames = static_cast<std::size_t>(
                 std::ceil(videoSeconds * static_cast<double>(sampleRate)));
@@ -318,7 +318,7 @@ struct BinkPlayer::Impl {
         }
         out.width = source->width;
         out.height = source->height;
-        out.rgba.resize(static_cast<std::size_t>(out.width) * out.height * 4u);
+        out.rgba.resize(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height) * 4u);
         std::uint8_t* destination[4] = {out.rgba.data(), nullptr, nullptr, nullptr};
         const int lines[4] = {out.width * 4, 0, 0, 0};
         const int scaled = sws_scale(sws, source->data, source->linesize, 0,
