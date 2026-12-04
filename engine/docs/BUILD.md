@@ -189,6 +189,35 @@ research artifacts are present. `scripts/check_vm_corpus.py` writes the parity
 report and `scripts/check_install_readonly.py` proves the install was not
 modified.
 
+## Strict builds
+
+`cmake/Strict.cmake` holds the strict checks; the everyday presets leave them off. They apply to first-party code
+only (third-party headers are SYSTEM includes).
+
+| Preset | What it checks |
+|---|---|
+| `msvc-strict` | `/W4 /permissive- /Zc:__cplusplus /Zc:preprocessor /sdl /WX`, no precompiled headers |
+| `msvc-analyze` | `/analyze` with `cmake/kotor-analyze.ruleset` (native rules + bug-finding C++ Core Check rules), warnings only |
+| `msvc-asan` | `/fsanitize=address`; `ctest --preset msvc-asan` |
+| `linux-gcc-strict`, `linux-clang-strict` | `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wnull-dereference -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough -Wold-style-cast` (+ GCC `-Wuseless-cast -Wduplicated-cond -Wlogical-op`), `-Werror`, no precompiled headers |
+| `linux-gcc-asan`, `linux-clang-asan` | ASan + UBSan (clang needs `libclang-rt-18-dev`) |
+| `linux-clang-tidy` | clang-tidy beside every compile (`.clang-tidy`; needs `clang-tidy-18`) |
+
+In a sanitizer build the GL/Vulkan window tests are disabled and every test gets `ASAN_OPTIONS`/`UBSAN_OPTIONS`
+(halt on the first error; LeakSanitizer on Linux with `cmake/lsan.supp` for the system graphics/audio stacks).
+Without the preset, clang-tidy runs over the compile database of any configured build:
+
+```bat
+python "C:\Program Files\LLVM\bin\run-clang-tidy" -p build\msvc-strict -j 24 -quiet -config-file .clang-tidy "engine.(src|tests)."
+```
+
+`.clang-tidy` fails only on its `WarningsAsErrors` bug-finding set; the other enabled checks are warnings. Fix a
+finding, or suppress a checked false positive locally with `// NOLINT(check): reason`. Float/double promotion is
+always spelled out (`static_cast<double>`) rather than changed, so the strict warnings never alter a result.
+
+On the VPS: `vps-test.ps1 <branch> . contabo -Mode build -Preset linux-gcc-strict` (or `-Mode all -Preset
+linux-gcc-asan` for the sanitizer test run).
+
 ## Dependency pinning / offline notes
 
 `cmake/Dependencies.cmake` contains the exact commit archives and SHA-256 hashes.
