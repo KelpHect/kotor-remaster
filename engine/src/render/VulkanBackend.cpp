@@ -1107,9 +1107,30 @@ public:
             error = "vkResetCommandBuffer failed";
             return FrameStatus::Fatal;
         }
-        fgPrepared_ = false;
-        if (!recordCommandBuffer(commandBuffer, imageIndex, error)) {
-            return FrameStatus::Fatal;
+        // The FSR runtimes make some pipelines on their first dispatch and record that dispatch even when the
+        // capability gate refused its shader (no pipeline: the driver faults on it). A command buffer recorded
+        // while a refusal happened is never submitted: FSR restarts without the refused version and the frame
+        // is recorded again (FSR 4 -> 3.1 -> off, so at most three recordings).
+        for (int attempt = 0;; ++attempt) {
+            const std::uint32_t refusedBefore = fsrRefusedShaderCount();
+            fgPrepared_ = false;
+            if (!recordCommandBuffer(commandBuffer, imageIndex, error)) {
+                return FrameStatus::Fatal;
+            }
+            if (fsrRefusedShaderCount() == refusedBefore) {
+                break;
+            }
+            if (attempt >= 2) {
+                error = "FSR shaders still refused after restarting FSR off; the frame is not submitted";
+                return FrameStatus::Fatal;
+            }
+            if (std::string refusal = takeFsrShaderRefusal(); !refusal.empty()) {
+                restartFsrWithout(refusal);
+            }
+            if (vkResetCommandBuffer(commandBuffer, 0) != VK_SUCCESS) {
+                error = "vkResetCommandBuffer failed";
+                return FrameStatus::Fatal;
+            }
         }
 
         const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
