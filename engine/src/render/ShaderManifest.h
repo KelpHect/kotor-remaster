@@ -19,6 +19,7 @@ inline constexpr Entry kEntries[] = {
     {"scene.frag", "scene.frag.spv", "b2b57fa42c71bd416e47d540ea82a0c67c802ff535bf59d19b8740801d8f3333", 17464u},
     {"scene_rm.vert", "scene_rm.vert.spv", "b1f50ff8fde516f30f2486e30470bd66ff010b683698c044cf5e838b54dcfbeb", 7904u},
     {"scene_rm.frag", "scene_rm.frag.spv", "4b9b50ba871d113c8eee3ad33ce634a6d3915ffd27e9bb8d2c6457428f968d2c", 23132u},
+    {"scene_relight.frag", "scene_relight.frag.spv", "1fbaa52f2f240c3184d121dc8f33122dc33401987ec358390f84bfcac917fef9", 45884u},
     {"effect.vert", "effect.vert.spv", "cbe0e85d7d559b7263a921ae1ff4e88a3a5102fd95a0267b7f3bd18a386cf284", 1300u},
     {"effect.frag", "effect.frag.spv", "2064313d383bfb8bd8f6adea417b951fb21a7de0823992afe06c08c8e23957bc", 3196u},
     {"remaster_compose.frag", "remaster_compose.frag.spv", "df270f49dfdbe6a18ffecab2e560a26b9bd5a0e47f6bbf8ff4d1156afdeb2dab", 3876u},
@@ -64,6 +65,8 @@ inline constexpr Entry kEntries[] = {
     {"atmos_march.comp", "kAtmosMarchCompSpv", "dc4d8dce82c1c90b7e6be58b5dd3df352dfe1b661c6b41200da7a117dbc48da8", 15476u},
     {"atmos_temporal.comp", "kAtmosTemporalCompSpv", "914e9e7c8cb764df1a0edd74afcd47067c44c0b9376407fbee977095d07076b0", 11056u},
     {"atmos_composite.frag", "kAtmosCompositeFragSpv", "8461e5872401344dd6177448f7b5aacf9eec3c836e65c741adee78d0e2e62caf", 19556u},
+    {"relight_shadow.vert", "kRelightShadowVertSpv", "4f1ac40044682818b84e220dec4476134038a0c78906e0001f13a723ba699e24", 2004u},
+    {"relight_shadow.frag", "kRelightShadowFragSpv", "9438f77e0b9139b2f969c0fefd4040ad9a7896283bcd8cde4b06dc0be3d69eb3", 1272u},
 };
 
 } // namespace ke::shader_manifest

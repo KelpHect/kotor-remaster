@@ -139,6 +139,14 @@ public:
     // shadow map, then the G-buffer prepass and the ray passes when AO or GI run.
     void prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCamera& camera, VkExtent2D extent);
     VkDescriptorSetLayout textureSetLayout() const { return descriptorSetLayout_; }
+    // ---- remaster relight mode (lane relight, render/VulkanRelight.h) ----------------------------------------------
+    // Builds the scene pipelines with scene_relight.frag: sets 0-4 as the remaster pipelines, set 5 `relightSet`
+    // (VulkanRelight::setLayout). After enableRemaster.
+    bool enableRelight(VkFormat colour, VkFormat motion, VkFormat reactive, VkDescriptorSetLayout relightSet,
+                       std::string& error);
+    // Between setRemasterPass and the scene pass: the relit pass draws with `set` as set 5 (VK_NULL_HANDLE: the
+    // remaster pipelines as before). The ray tracing scene pipelines win when both run.
+    void setRelightPass(VkDescriptorSet set) { relightSet_ = set; }
     // Remaster atmosphere (VulkanAtmosphere): the meshes the sun shadow map draws (what the acceleration
     // structures would hold, without needing the ray tracing buffers), and a texture's set-0 descriptor set.
     std::vector<RemasterInstance> collectShadowCasters() const { return collectInstances(false); }
@@ -453,6 +461,7 @@ private:
     VkBuffer surfaceBuffer_ = VK_NULL_HANDLE;
     VkDeviceMemory surfaceMemory_ = VK_NULL_HANDLE;
     void* surfaceMapped_ = nullptr;
+    std::vector<kotor::GpuSurfaceMaterial> surfaceRecords_; // a CPU copy of the table (relightMaterial reads it)
     VkDeviceAddress surfaceAddress_ = 0;
     std::uint32_t motionSlot_ = 0;
     // Vertex ring slots handed to a frame that has not been waited for yet (uploadDynamicVertices sets,
@@ -494,6 +503,12 @@ private:
     std::function<void(VkCommandBuffer)> midSceneHook_;
     Phase phase_ = Phase::All;
     std::vector<PendingBlend> blended_;
+    // Remaster relight mode (enableRelight / setRelightPass).
+    void destroyRelight();
+    float relightMaterial(const kotor::TextureBatch& batch) const;
+    RemasterPipelines relightPipelines_;          // opaque, alpha, additive with scene_relight.frag
+    VkPipelineLayout relightLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the relight set)
+    VkDescriptorSet relightSet_ = VK_NULL_HANDLE;
     RemasterPipelines rtPipelines_;               // opaque, alpha, additive with the ray tracing fragment shader
     VkPipelineLayout rtLayout_ = VK_NULL_HANDLE;  // remasterLayout_ + set 5
     bool rtPrepared_ = false;                     // prepareRayTracing ran this frame

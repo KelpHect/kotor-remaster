@@ -35,6 +35,22 @@ inline constexpr std::uint32_t kSceneRmFragSet4Binding1Count = 1u; // storage_bu
 inline constexpr std::uint32_t kSceneRmFragSet4Binding1BlockBytes = 16u;
 inline constexpr std::uint32_t kSceneRmFragSet4Binding1ElementStride = 32u;
 
+// scene_relight.frag (frag)
+inline constexpr std::uint32_t kSceneRelightFragPushConstantBytes = 256u;
+inline constexpr std::uint32_t kSceneRelightFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kSceneRelightFragSet1Binding0Count = 1u; // combined_image_sampler lightmapTexture
+inline constexpr std::uint32_t kSceneRelightFragSet2Binding0Count = 1u; // combined_image_sampler envTexture
+inline constexpr std::uint32_t kSceneRelightFragSet3Binding0Count = 1u; // combined_image_sampler bumpTexture
+inline constexpr std::uint32_t kSceneRelightFragSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kSceneRelightFragSet4Binding0BlockBytes = 208u;
+inline constexpr std::uint32_t kSceneRelightFragSet4Binding1Count = 1u; // storage_buffer SurfaceMaterials
+inline constexpr std::uint32_t kSceneRelightFragSet4Binding1BlockBytes = 16u;
+inline constexpr std::uint32_t kSceneRelightFragSet4Binding1ElementStride = 32u;
+inline constexpr std::uint32_t kSceneRelightFragSet5Binding0Count = 1u; // uniform_buffer RelightFrame
+inline constexpr std::uint32_t kSceneRelightFragSet5Binding0BlockBytes = 2448u;
+inline constexpr std::uint32_t kSceneRelightFragSet5Binding1Count = 1u; // combined_image_sampler relightShadow
+inline constexpr std::uint32_t kSceneRelightFragSet5Binding2Count = 1u; // combined_image_sampler relightShadowDepth
+
 // effect.vert (vert)
 inline constexpr std::uint32_t kEffectVertPushConstantBytes = 0u;
 
@@ -790,5 +806,12 @@ inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding5Count = 1u; // sto
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding6Count = 1u; // combined_image_sampler sceneCopy
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7BlockBytes = 1424u;
+
+// relight_shadow.vert (vert)
+inline constexpr std::uint32_t kRelightShadowVertPushConstantBytes = 128u;
+
+// relight_shadow.frag (frag)
+inline constexpr std::uint32_t kRelightShadowFragPushConstantBytes = 128u;
+inline constexpr std::uint32_t kRelightShadowFragSet0Binding0Count = 1u; // combined_image_sampler baseTexture
 
 } // namespace ke::shader_interface

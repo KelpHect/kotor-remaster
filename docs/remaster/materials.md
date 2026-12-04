@@ -87,7 +87,8 @@ struct SurfaceMaterial { uint kind; uint flags; float roughness; float metalness
 - **Raster** (`scene_rm.frag`, and `rt/scene_rt.frag` on the same pipeline layout): set 4 binding 1,
   `readonly buffer SurfaceMaterials { SURFACE_TABLE_BODY; }` (in `shaders/interface.json`). This draw's
   record is `pc.motion.w` (the batch's texture index; the push block's last free float). An index at or
-  past `surfaceHeader.x` reads record 0.
+  past `surfaceHeader.x` reads record 0. A relit draw (`scene_relight.frag`, docs/remaster/relight.md) pushes a
+  negative value there instead (its packed relight material); the materials debug view turns relight off.
 - **Ray / path tracing** (set `RT_SET`, rm-rt / rm-pt shaders): no new binding (binding 5 of the ray
   tracing set is variable-count and must stay last). `GeomRecord`'s last eight bytes (`pad0`, `pad1` in
   `rt_common.glsl`) hold the table's device address, 0 without one. With `GL_EXT_buffer_reference` and
