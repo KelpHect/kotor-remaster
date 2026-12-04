@@ -61,7 +61,7 @@ void main()
         return;
     }
     if (sh.baked) {
-        imageStore(outDirect, pixel, vec4(sh.light, 1.0));
+        imageStore(outDirect, pixel, vec4(sh.light * ptCreatureShadow(s.position, s.normal), 1.0));
         AT(diRes, pixelCount() + index) = diPack(diEmpty());
         return;
     }
