@@ -489,6 +489,54 @@ void testRelight()
     expect(scene.lights.back().colour.x < 1e-3f, "relight: at noon the lamp is off");
     ke::kotor::Scene plain;
     expect(!ke::kotor::setTimeOfDay(plain, 12.0f), "relight: no time of day without the block");
+
+    // Lamps: on_at with a spread, a warm-up, and the lamp's own geometry glowing with it.
+    ke::kotor::SceneLight lampFile;
+    expect(ke::kotor::parseSceneLight(
+               R"({"lights": [{"position": [0, 0, 3], "on_at": 2, "spread": 1, "warmup": "flicker", "warmup_span": 1,
+                               "emissive_textures": ["LDA_Lamp01"]},
+                              {"position": [30, 0, 3], "on_at": -1, "intensity": 0, "emissive_textures": ["lda_win02"],
+                               "emissive_strength": 3}]})",
+               lampFile, error),
+           "relight: lamp keys parse");
+    const ke::kotor::SceneLight::Light& lamp = lampFile.lights[0];
+    ke::kotor::SkyState lampDay;
+    lampDay.sunElevation = 20.0f;
+    ke::kotor::SkyState lampDark;
+    lampDark.sunElevation = -10.0f;
+    expect(ke::kotor::lampSwitches(lamp) && ke::kotor::lampLevel(lamp, 0, lampDay) == 0.0f
+               && ke::kotor::lampLevel(lamp, 0, lampDark) == 1.0f,
+           "relight: a lamp is off by lampDay, on at night");
+    bool rises = true;
+    float last = 0.0f;
+    ke::kotor::SceneLight::Light ramp = lamp;
+    ramp.warmup = ke::kotor::SceneLight::Light::Warmup::Ramp;
+    for (int step = 0; step <= 100; ++step) {
+        ke::kotor::SkyState sky;
+        sky.sunElevation = 4.0f - 0.05f * static_cast<float>(step);
+        const float level = ke::kotor::lampLevel(ramp, 0, sky);
+        rises = rises && level >= last - 1e-6f && level == ke::kotor::lampLevel(ramp, 0, sky);
+        last = level;
+    }
+    expect(rises && last == 1.0f, "relight: a ramp lamp comes on smoothly as the sun sinks, the same every time");
+    bool spreadDiffers = false;
+    for (std::size_t i = 1; i < 8; ++i) {
+        ke::kotor::SkyState dusk;
+        dusk.sunElevation = 2.0f;
+        spreadDiffers = spreadDiffers || ke::kotor::lampLevel(ramp, i, dusk) != ke::kotor::lampLevel(ramp, 0, dusk);
+    }
+    expect(spreadDiffers, "relight: the spread staggers lamps by index");
+    const std::optional<ke::kotor::LampGlow> bulb = ke::kotor::lampGlowFor(&lampFile, "lda_lamp01", {}, 0.0f, 0.0f, false);
+    const std::optional<ke::kotor::LampGlow> window =
+        ke::kotor::lampGlowFor(&lampFile, "lda_win02", {30.0f, 0.0f, 3.0f}, 0.0f, 0.0f, false);
+    expect(bulb && bulb->lamps.size() == 1u && bulb->strength == 4.0f && window && window->strength == 3.0f
+               && ke::kotor::lampGlowStrength(*bulb, &lampFile, lampDay) == 0.0f
+               && ke::kotor::lampGlowStrength(*bulb, &lampFile, lampDark) == 4.0f
+               && !ke::kotor::lampGlowFor(&lampFile, "lda_wall01", {}, 0.0f, 0.0f, false),
+           "relight: a lamp's own geometry glows with it");
+    const std::optional<ke::kotor::LampGlow> nearby = ke::kotor::lampGlowFor(nullptr, "lhr_lit01", {}, 6.0f, 0.72f, false);
+    expect(nearby && nearby->lamps.empty() && ke::kotor::lampGlowStrength(*nearby, nullptr, lampDay) == 6.0f,
+           "relight: a table emitter without lamps always glows");
 }
 
 // Lane atmos: the scene light file reader, the settings keys and the data-level apply.

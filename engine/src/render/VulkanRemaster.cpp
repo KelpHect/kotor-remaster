@@ -3360,6 +3360,17 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
                         emitFlags |= (surface.flags & kotor::kSurfaceEmitChroma) != 0u ? kEmissiveChroma : 0u;
                     }
                 }
+                if (!additive && emitterOverrides_ != nullptr) {
+                    if (const auto found = emitterOverrides_->find(&batch); found != emitterOverrides_->end()) {
+                        const kotor::EmitterOverride& lamp = found->second;
+                        emitStrength = std::isfinite(lamp.strength) ? std::clamp(lamp.strength, 0.0f, 64.0f) : 0.0f;
+                        emitThreshold = std::clamp(lamp.threshold, 0.0f, 1.0f);
+                        emitFlags = kEmissiveMasked | (lamp.chroma ? kEmissiveChroma : 0u);
+                        if (emitStrength <= 0.0f) {
+                            continue; // a lamp switched off: its geometry gives no light
+                        }
+                    }
+                }
                 const float emitScale = emitStrength > 0.0f ? std::pow(emitStrength, 1.0f / 2.2f) : 0.0f;
                 const std::size_t end = std::min<std::size_t>(batch.firstIndex + batch.indexCount, indices.size());
                 for (std::size_t i = batch.firstIndex; i + 2u < end; i += 3u) {

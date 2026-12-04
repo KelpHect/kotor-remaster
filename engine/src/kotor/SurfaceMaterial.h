@@ -156,6 +156,14 @@ struct GpuSurfaceMaterial {
 };
 static_assert(sizeof(GpuSurfaceMaterial) == 32, "GpuSurfaceMaterial must match shaders/surface_material.glsl");
 GpuSurfaceMaterial toGpu(const SurfaceMaterial& material);
+// A batch's emission this frame where it differs from its texture's record (a lamp's geometry, switched with the
+// time of day: docs/remaster/relight.md "Lamps"). Strength 0: dark.
+struct EmitterOverride {
+    float strength = 0.0f;
+    float threshold = 0.0f;
+    bool chroma = false;
+};
+
 // GpuSurfaceMaterial::emission back to {strength, threshold}.
 std::array<float, 2> unpackEmission(std::uint32_t emission);
 
