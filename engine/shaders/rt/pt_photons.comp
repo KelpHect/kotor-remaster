@@ -40,9 +40,9 @@ uint pickTarget(float u)
 {
     uint lo = 0u;
     uint hi = min(pt.counts.z, uint(targets.length())) - 1u;
-    while (lo < hi) {
+    for (uint step = 0u; step < 32u && lo < hi; ++step) { // binary search: 32 halvings cover a uint
         uint mid = (lo + hi) >> 1u;
-        if (targets[mid].p1.w < u) {
+        if (AT(targets, mid).p1.w < u) {
             lo = mid + 1u;
         } else {
             hi = mid;
@@ -88,9 +88,9 @@ void splat(vec3 z, vec3 flux)
         float weight = ((i & 1) != 0 ? w.x : 1.0 - w.x) * ((i >> 1) != 0 ? w.y : 1.0 - w.y);
         vec3 value = flux * weight / max(area, 1e-8) * pt.caustic.y;
         uint at = pixelIndex(p) * 3u;
-        atomicAdd(causticAccum[at], uint(min(value.r, 1.0e6)));
-        atomicAdd(causticAccum[at + 1u], uint(min(value.g, 1.0e6)));
-        atomicAdd(causticAccum[at + 2u], uint(min(value.b, 1.0e6)));
+        atomicAdd(AT(causticAccum, at), uint(min(value.r, 1.0e6)));
+        atomicAdd(AT(causticAccum, at + 1u), uint(min(value.g, 1.0e6)));
+        atomicAdd(AT(causticAccum, at + 2u), uint(min(value.b, 1.0e6)));
     }
 }
 
@@ -106,17 +106,17 @@ void main()
     // The light.
     float u = rnd();
     uint pick = 0u;
-    while (pick + 1u < lightsIn && causticLights[pick].y < u) {
+    while (pick + 1u < lightsIn && AT(causticLights, pick).y < u) {
         ++pick;
     }
-    float lightPick = causticLights[pick].y - (pick > 0u ? causticLights[pick - 1u].y : 0.0);
-    uint light = floatBitsToUint(causticLights[pick].x);
+    float lightPick = AT(causticLights, pick).y - (pick > 0u ? AT(causticLights, pick - 1u).y : 0.0);
+    uint light = floatBitsToUint(AT(causticLights, pick).x);
     if (lightPick <= 0.0) {
         return;
     }
 
     // The point on the water / panes.
-    Target t = targets[pickTarget(rnd())];
+    Target t = AT(targets, pickTarget(rnd()));
     float su = sqrt(rnd());
     float v = rnd();
     vec3 b = vec3(1.0 - su, su * (1.0 - v), su * v);
@@ -137,7 +137,7 @@ void main()
         return;
     }
     float reach = light == 0u ? lightDistance
-                                                  : lightDistance - clamp(lightDistance * 0.1, 0.25, 1.0);
+                              : lightDistance - clamp(lightDistance * 0.1, 0.25, 1.0);
     // The light's way to the point: solid geometry blocks it (other panes on the way pass 1 - alpha).
     float visible = ptVisibility(y + geometric * 0.01, toLight, max(reach, 0.0));
     if (visible <= 0.0) {
@@ -192,7 +192,7 @@ void main()
         PtMaterial m = ptMaterial(s.record);
         if ((m.kind & kMatTransmissive) != 0u) {
             float a = (m.kind & kMatWater) != 0u ? clamp(m.alpha, 0.0, 1.0)
-                : textureLod(textures[nonuniformEXT(rtTex(rtRecord(s.record).texture))], s.uv * m.uv.xy + m.uv.zw, 0.0).a;
+                                                 : textureLod(textures[nonuniformEXT(rtTex(rtRecord(s.record).texture))], s.uv * m.uv.xy + m.uv.zw, 0.0).a;
             flux *= 1.0 - a;
             origin = s.position + dir * 0.01;
             continue;

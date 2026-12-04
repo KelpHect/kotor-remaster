@@ -1,5 +1,6 @@
 #include "render/VulkanScene.h"
 #include "render/VulkanShadowShaders.h"
+#include "render/ShaderInterface.h"
 #include "render/VulkanMemoryBudget.h"
 
 #include "core/Log.h"
@@ -161,6 +162,14 @@ bool VulkanScene::initialize(VkDevice device, VkPhysicalDevice physicalDevice, V
         }
     }
 
+    // The push block against every scene shader's reflection (ShaderInterface.h, scripts/shaders.py).
+    static_assert(sizeof(PushConstants) == shader_interface::kSceneVertPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kSceneFragPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kSceneRmVertPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kSceneRmFragPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kRtSceneRtFragRmRayQueryPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kRtSceneRtFragRmShadowMapPushConstantBytes
+                  && sizeof(PushConstants) == shader_interface::kRtGbufferFragPushConstantBytes);
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
     if (properties.limits.maxPushConstantsSize < sizeof(PushConstants)) {
@@ -325,6 +334,8 @@ bool VulkanScene::createShadowPipelines(VkSampleCountFlagBits samples, VkPipelin
     VkPushConstantRange range{};
     range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     range.size = sizeof(ShadowPush);
+    static_assert(sizeof(ShadowPush) == shader_interface::kShadowVertPushConstantBytes
+                  && sizeof(ShadowPush) >= shader_interface::kShadowFragPushConstantBytes);
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     layoutInfo.pushConstantRangeCount = 1;

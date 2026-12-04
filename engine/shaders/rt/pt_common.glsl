@@ -214,8 +214,7 @@ Surface ptTrace(vec3 origin, vec3 dir, float tmax, uint mode)
         }
     }
     bool none = rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
-    uint hitRecord = none ? 0u : uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true))
-        + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, true));
+    uint hitRecord = none ? 0u : uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true)) + uint(rayQueryGetIntersectionGeometryIndexEXT(rq, true));
     // A hit on a record past this frame's list is a miss: nothing of it is read (rt_common traceClosest).
     if (none || !rtRecordValid(hitRecord)) {
         Surface miss;
@@ -356,15 +355,15 @@ uint pickLight(float u, out float pdf)
     }
     uint lo = 0u;
     uint hi = count - 1u;
-    while (lo < hi) {
+    for (uint step = 0u; step < 32u && lo < hi; ++step) { // binary search: 32 halvings cover a uint
         uint mid = (lo + hi) >> 1u;
-        if (lightCdf[mid] < u) {
+        if (AT(lightCdf, mid) < u) {
             lo = mid + 1u;
         } else {
             hi = mid;
         }
     }
-    pdf = lightCdf[lo] - (lo > 0u ? lightCdf[lo - 1u] : 0.0);
+    pdf = AT(lightCdf, lo) - (lo > 0u ? AT(lightCdf, lo - 1u) : 0.0);
     return lo;
 }
 
@@ -373,7 +372,7 @@ float lightPdf(uint id)
     if (id >= lightTotal()) {
         return 0.0;
     }
-    return lightCdf[id] - (id > 0u ? lightCdf[id - 1u] : 0.0);
+    return AT(lightCdf, id) - (id > 0u ? AT(lightCdf, id - 1u) : 0.0);
 }
 
 // Unshadowed light D of sample (id, u) at a surface point; dir / dist: where the shadow ray goes.
@@ -391,7 +390,7 @@ vec3 lightSample(uint id, vec2 u, vec3 p, vec3 n, out vec3 dir, out float dist)
     }
     if (id < ptLightCount()) {
         // rm-rt's area light: a point on its source (fixture triangles or sphere), rt_lights.glsl.
-        RtLight l = lights[id - 1u];
+        RtLight l = AT(lights, id - 1u);
         vec3 to = lightSamplePoint(l, p, u) - p;
         float d2 = max(dot(to, to), 1e-6);
         dist = sqrt(d2);
@@ -404,7 +403,7 @@ vec3 lightSample(uint id, vec2 u, vec3 p, vec3 n, out vec3 dir, out float dist)
         float window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
         return toLinear(l.colour.rgb) * attenuation * window * window * max(dot(n, dir), 0.0);
     }
-    RtEmissive e = emissive[id - ptLightCount()];
+    RtEmissive e = AT(emissive, id - ptLightCount());
     vec2 bary;
     vec3 y = emissivePoint(e, u, bary);
     vec3 to = y - p;
@@ -475,7 +474,7 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
     float maxT = rtFrame.fogRange.z;
     bounces = clamp(bounces, 0, kMaxBounces);
     // Hard cap: bounces + 2 vertices (transmissive crossings count too), Russian roulette ends most sooner.
-    for (int depth = 0; depth <= bounces + 2; ++depth) {
+    for (int depth = 0; depth <= kMaxBounces + 2 && depth <= bounces + 2; ++depth) {
         Surface s = ptTrace(origin, dir, maxT, kRayPath);
         if (!s.hit) {
             radiance += throughput * (env != kNone ? envRadiance(env, dir) : pt.sky.rgb);

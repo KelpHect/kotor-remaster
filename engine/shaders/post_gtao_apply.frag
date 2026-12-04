@@ -20,11 +20,13 @@ layout(push_constant) uniform Push {
     float pad2;
 } pc;
 
-float linearDepth(float d) {
+float linearDepth(float d)
+{
     return pc.nearClip * pc.farClip / (pc.farClip - d * (pc.farClip - pc.nearClip));
 }
 
-void main() {
+void main()
+{
     float centre = linearDepth(textureLod(depthTexture, vUv, 0.0).r);
     float sum = 0.0;
     float weights = 0.0;

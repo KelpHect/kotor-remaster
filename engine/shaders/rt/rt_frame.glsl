@@ -1,4 +1,6 @@
 // The remaster frame block (VulkanRemaster.h RmFrame). std140.
+#include "bounds.glsl"
+
 const uint kFeatureShadows = 1u;
 const uint kFeatureReflections = 2u;
 const uint kFeatureAo = 4u;
