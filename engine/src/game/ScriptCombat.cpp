@@ -3762,6 +3762,10 @@ int CombatOps::gate()
                   "ability_effect_caps_004f3fe0");
             api().actor(hostile).effects.clear();
             holdTemp(hostile, 1, {kDamageUniversal, 300, 30});
+            // Three calls in sequence, each spending the pool: the same expression gives 0, 10, 20.
+#if defined(_MSC_VER)
+#pragma warning(suppress : 6288)
+#endif
             check(resistedDamage(hostile, 20, 8) == 0 && resistedDamage(hostile, 20, 8) == 10
                       && resistedDamage(hostile, 20, 8) == 20,
                   "damage_resistance_limit_pool");
