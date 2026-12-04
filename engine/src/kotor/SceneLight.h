@@ -11,6 +11,7 @@
 #include "kotor/Formats.h"
 #include "kotor/Relight.h"
 #include "kotor/AtmosSky.h"
+#include "kotor/SciFi.h"
 
 #include <filesystem>
 #include <optional>
@@ -93,6 +94,8 @@ struct SceneLight {
     std::optional<RelightSettings> relight;
     std::optional<TimeOfDaySettings> timeOfDay;
     SkyParams sky;
+    // Lane holo (kotor/SciFi.h, docs/remaster/scifi.md): the modern energy surfaces, on with a "scifi" block.
+    SciFiSettings scifi;
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;

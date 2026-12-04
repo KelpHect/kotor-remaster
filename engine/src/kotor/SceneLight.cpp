@@ -721,6 +721,71 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "scifi") {
+            // Lane holo (kotor/SciFi.h): the energy surfaces. A sub-block is an object of its knobs or a boolean.
+            SciFiSettings& sf = light.scifi;
+            sf.enabled = true;
+            const auto part = [&](const JsonValue& f, const std::string& p, bool& on, auto&& knob) {
+                if (const bool* b = f.boolean()) {
+                    on = *b;
+                    return true;
+                }
+                return s.object(f, p, [&](const std::string& k, const JsonValue& g, const std::string& q, bool& kn) {
+                    if (k == "enabled") {
+                        return s.boolean(g, q, on);
+                    }
+                    float* target = knob(k);
+                    if (target == nullptr) {
+                        kn = false;
+                        return true;
+                    }
+                    return s.number(g, q, 0.0f, 8.0f, *target);
+                });
+            };
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, sf.enabled);
+                }
+                if (k == "sabers") {
+                    return part(f, p, sf.saber.on, [&](const std::string& n) -> float* {
+                        return n == "core" ? &sf.saber.core : n == "glow" ? &sf.saber.glow
+                            : n == "flicker" ? &sf.saber.flicker : n == "trail" ? &sf.saber.trail : nullptr;
+                    });
+                }
+                if (k == "holograms") {
+                    return part(f, p, sf.hologram.on, [&](const std::string& n) -> float* {
+                        return n == "intensity" ? &sf.hologram.intensity : n == "scanlines" ? &sf.hologram.scanlines
+                            : n == "jitter" ? &sf.hologram.jitter : n == "light" ? &sf.hologram.light : nullptr;
+                    });
+                }
+                if (k == "force_fields") {
+                    return part(f, p, sf.forceField.on, [&](const std::string& n) -> float* {
+                        return n == "intensity" ? &sf.forceField.intensity : n == "edge" ? &sf.forceField.edge : nullptr;
+                    });
+                }
+                if (k == "screens") {
+                    return part(f, p, sf.screen.on, [&](const std::string& n) -> float* {
+                        return n == "grid" ? &sf.screen.grid : n == "flicker" ? &sf.screen.flicker : nullptr;
+                    });
+                }
+                if (k == "textures") {
+                    return s.object(f, p, [&](const std::string& name, const JsonValue& g, const std::string& q, bool&) {
+                        const std::string* word = g.string();
+                        EnergyKind kind = EnergyKind::None;
+                        if (word == nullptr || !parseEnergyKind(*word, kind)) {
+                            return s.fail(q, "expected saber, hologram, force_field, screen or none");
+                        }
+                        std::string lower = name;
+                        std::transform(lower.begin(), lower.end(), lower.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        sf.textures.emplace_back(std::move(lower), kind);
+                        return true;
+                    });
+                }
+                kn = false;
+                return true;
+            });
+        }
         if (key == "sky") {
             SkyParams& sky = light.sky;
             sky.enabled = true;
