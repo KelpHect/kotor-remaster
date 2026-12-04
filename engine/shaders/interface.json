@@ -326,7 +326,7 @@
   ],
   "push_constant_bytes": 16
  },
- "rt/scene_rt.frag.rm_ray_query": {
+ "rt/scene_rt.frag.rm_traced": {
   "stage": "frag",
   "bindings": [
    {
@@ -372,13 +372,6 @@
    },
    {
     "set": 5,
-    "binding": 0,
-    "kind": "acceleration_structure",
-    "name": "tlas",
-    "count": 1
-   },
-   {
-    "set": 5,
     "binding": 1,
     "kind": "uniform_buffer",
     "name": "RtFrame",
@@ -388,43 +381,34 @@
    },
    {
     "set": 5,
-    "binding": 2,
-    "kind": "storage_buffer",
-    "name": "GeomRecords",
-    "count": 1,
-    "block_size": 0,
-    "element_stride": 80,
-    "block": "GeomRecords",
-    "readonly": true
-   },
-   {
-    "set": 5,
-    "binding": 3,
-    "kind": "storage_buffer",
-    "name": "RtLights",
-    "count": 1,
-    "block_size": 0,
-    "element_stride": 48,
-    "block": "RtLights",
-    "readonly": true
-   },
-   {
-    "set": 5,
-    "binding": 4,
-    "kind": "storage_buffer",
-    "name": "RtEmissives",
-    "count": 1,
-    "block_size": 0,
-    "element_stride": 96,
-    "block": "RtEmissives",
-    "readonly": true
-   },
-   {
-    "set": 5,
-    "binding": 5,
+    "binding": 6,
     "kind": "combined_image_sampler",
-    "name": "textures",
-    "count": 0,
+    "name": "tracedShadow",
+    "count": 1,
+    "dim": "usampler2D"
+   },
+   {
+    "set": 5,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "tracedReflection",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 5,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "tracedDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 5,
+    "binding": 9,
+    "kind": "combined_image_sampler",
+    "name": "mirrorDepth",
+    "count": 1,
     "dim": "sampler2D"
    }
   ],
@@ -507,6 +491,326 @@
    }
   ],
   "push_constant_bytes": 256
+ },
+ "rt/gbuffer.frag.rm_traced": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "bumpTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "rt/gbuffer.frag.rm_mirror": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "bumpTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "rt/rt_shadows.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "gDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "gShade",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "gGeometry",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "storage_image",
+    "name": "outShadow",
+    "count": 1,
+    "dim": "uimage2D",
+    "format": "rgba16ui"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_image",
+    "name": "outReflection",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "mirrorDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "combined_image_sampler",
+    "name": "mirrorShade",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "mirrorGeometry",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "rt/rt_reflections.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "gDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "gShade",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "gGeometry",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "storage_image",
+    "name": "outShadow",
+    "count": 1,
+    "dim": "uimage2D",
+    "format": "rgba16ui"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_image",
+    "name": "outReflection",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "mirrorDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "combined_image_sampler",
+    "name": "mirrorShade",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "mirrorGeometry",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 0
  },
  "rt/rt_ao.comp": {
   "stage": "comp",

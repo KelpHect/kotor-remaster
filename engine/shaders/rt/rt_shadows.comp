@@ -1,0 +1,104 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Ray-traced shadows (--rt-shadows), per G-buffer pixel: how much of each casting frame light reaches it.
+// What scene_rt.frag traced per fragment before (lane rm-audit, 4 Dec: any ray query in the scene's
+// fragment shader hung the RX 9070 XT, so rays run only from compute). The scene shader keeps Classic's
+// lighting and takes the blocked share of each light back out of it.
+//   which lights: the frame lights with the shadow flag (the only ones scene_rt.frag ever traced: an object
+//                 light casts only when it is one of them), the first kMaxTracedLights in frame order;
+//   which casters: a lightmapped pixel only the dynamic ones (mask 2), any other pixel all (as before);
+//   output: 4 bits per light slot in an RGBA16UI target (slot s: channel s / 4, bits 4 x (s % 4)), 15 = lit.
+
+#define RT_SET 0
+#include "rt_common.glsl"
+#include "rt_traced.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// The shadow rays one pixel may trace, all lights together (soft shadows ask for up to 16 per light).
+// Past it a light counts as visible.
+const int kShadowRayBudget = 64;
+int gRaysLeft = kShadowRayBudget;
+
+// One shadow ray from the surface to `target` (scene_rt.frag rayToLight, unchanged).
+float rayToLight(TracedSurface s, vec3 target, uint mask)
+{
+    if (gRaysLeft <= 0 || tracedRaysOff() || !reserveRay() || tracedCounterOnly()) {
+        return 1.0;
+    }
+    --gRaysLeft;
+    vec3 toLight = target - s.position;
+    float reach = length(toLight);
+    // Area lights often sit inside their fixture (lamp housings, wall sconces): the last stretch of
+    // the ray is not traced, or every surface would be shadowed by the lamp's own mesh.
+    float margin = clamp(reach * 0.1, 0.25, 1.0);
+    if (reach <= margin) {
+        return 1.0;
+    }
+    vec3 dir = toLight / reach;
+    // Leave from the side of the triangle that faces the light: a surface lit only through its
+    // smoothed normal (the terminator) must not shadow itself with its own triangle.
+    vec3 side = dot(s.geometry, dir) >= 0.0 ? s.geometry : -s.geometry;
+    return traceVisibility(s.position + side * s.offset, dir, reach - margin, mask);
+}
+
+// `lightIndex`: the light's entry in lights[] (soft shadows sample its source), or -1.
+float lightVisibility(TracedSurface s, ivec2 pixel, vec3 lightPos, uint mask, int lightIndex)
+{
+    if ((rtFrame.frame.x & kFeatureSoftShadows) == 0u || lightIndex < 0 || uint(lightIndex) >= rtLightCount()) {
+        return rayToLight(s, lightPos, mask);
+    }
+    // Soft shadows: points on the light's source (its fixture's glowing triangles, or its sphere),
+    // a new set every frame; the temporal upscaler or the eye averages them.
+    RtLight l = AT(lights, lightIndex);
+    uint rays = clamp(rtFrame.counts.z, 1u, 16u);
+    uint seed = rtSeed(uvec2(pixel), uint(lightIndex));
+    float lit = 0.0;
+    for (uint i = 0u; i < rays; ++i) {
+        lit += rayToLight(s, lightSamplePoint(l, s.position, vec2(rtRandom(seed), rtRandom(seed))), mask);
+    }
+    return lit / float(rays);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
+        return;
+    }
+    uvec4 packed = uvec4(0xFFFFu); // every slot lit
+    TracedSurface s;
+    if ((rtFrame.frame.x & kFeatureShadows) == 0u || !loadTracedSurface(pixel, s) || (s.flags & kTracedReceiver) == 0u) {
+        imageStore(outShadow, pixel, packed);
+        return;
+    }
+    uint mask = (s.flags & kTracedLightmapped) != 0u ? kMaskDynamic : kMaskAll;
+    int count = rtFrameLightCount();
+    int slot = 0;
+    for (int j = 0; j < count; ++j) {
+        if (rtFrame.lightColour[j].w < 0.5) {
+            continue;
+        }
+        if (slot >= kMaxTracedLights) {
+            break;
+        }
+        int here = slot++;
+        // A light that adds nothing here needs no ray: scene_rt.frag multiplies its visibility by its share,
+        // which is 0 behind the shading normal and below its own thresholds (0.004, 0.01) when this faint.
+        vec3 toLight = rtFrame.lightPos[j].xyz - s.position;
+        float attenuation = 1.0 / (1.0 + rtFrame.lightPos[j].w * dot(toLight, toLight));
+        vec3 colour = rtFrame.lightColour[j].rgb;
+        if (dot(s.shade, toLight) <= 0.0 || max(colour.r, max(colour.g, colour.b)) * attenuation < 0.001) {
+            continue;
+        }
+        float visible = lightVisibility(s, pixel, rtFrame.lightPos[j].xyz, mask, int(rtFrame.lightColour[j].w + 0.5) - 1);
+        uint level = uint(clamp(visible, 0.0, 1.0) * 15.0 + 0.5);
+        // Slot `here`: channel here / 4, bits 4 x (here % 4). Selects, not a dynamic vector index (which spills
+        // the vector to scratch memory on RDNA2).
+        uint shift = uint(here & 3) * 4u;
+        uvec4 channel = uvec4(equal(uvec4(uint(here >> 2)), uvec4(0u, 1u, 2u, 3u)));
+        packed = (packed & ~(channel * (15u << shift))) | channel * (level << shift);
+    }
+    imageStore(outShadow, pixel, packed);
+}
