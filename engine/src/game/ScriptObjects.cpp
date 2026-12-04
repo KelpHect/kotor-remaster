@@ -756,7 +756,7 @@ Cells getIsPC(ActionCall& call)
 Cells objectToString(ActionCall& call)
 {
     char buffer[16];
-    std::snprintf(buffer, sizeof buffer, "%x", static_cast<unsigned>(call.objectArgOrInvalid(0)));
+    std::snprintf(buffer, sizeof buffer, "%x", call.objectArgOrInvalid(0));
     return ActionCall::retString(buffer);
 }
 
@@ -840,7 +840,7 @@ Cells distanceToObject(ActionCall& call)
     if (!isSpatial(api, from) || !isSpatial(api, to)) {
         return ActionCall::retFloat(-1.0);
     }
-    return ActionCall::retFloat(distance3(api.position(from), api.position(to)));
+    return ActionCall::retFloat(static_cast<double>(distance3(api.position(from), api.position(to))));
 }
 
 Cells distanceToObject2D(ActionCall& call)
@@ -851,7 +851,7 @@ Cells distanceToObject2D(ActionCall& call)
     if (!isSpatial(api, from) || !isSpatial(api, to)) {
         return ActionCall::retFloat(-1.0);
     }
-    return ActionCall::retFloat(distance2(api.position(from), api.position(to)));
+    return ActionCall::retFloat(static_cast<double>(distance2(api.position(from), api.position(to))));
 }
 
 // GetDistanceBetween: 0.0 on failure.
@@ -863,7 +863,7 @@ Cells distanceBetween(ActionCall& call)
     if (!isSpatial(api, a) || !isSpatial(api, b)) {
         return ActionCall::retFloat(0.0);
     }
-    return ActionCall::retFloat(distance3(api.position(a), api.position(b)));
+    return ActionCall::retFloat(static_cast<double>(distance3(api.position(a), api.position(b))));
 }
 
 Cells distanceBetween2D(ActionCall& call)
@@ -874,7 +874,7 @@ Cells distanceBetween2D(ActionCall& call)
     if (!isSpatial(api, a) || !isSpatial(api, b)) {
         return ActionCall::retFloat(0.0);
     }
-    return ActionCall::retFloat(distance2(api.position(a), api.position(b)));
+    return ActionCall::retFloat(static_cast<double>(distance2(api.position(a), api.position(b))));
 }
 
 // retail 00537fe0: the facing in degrees, 0..360; -1.0 for an object without one.
@@ -889,7 +889,7 @@ Cells getFacing(ActionCall& call)
     if (degrees < 0.0f) {
         degrees += 360.0f;
     }
-    return ActionCall::retFloat(degrees);
+    return ActionCall::retFloat(static_cast<double>(degrees));
 }
 
 // ---- locations (Wave 1) --------------------------------------------------------
@@ -927,7 +927,7 @@ Cells positionFromLocation(ActionCall& call)
 Cells facingFromLocation(ActionCall& call)
 {
     const LocationData* location = call.api().sim().engine.get<LocationData>(call.engineArg(0));
-    return ActionCall::retFloat(location != nullptr ? location->facing : 0.0f);
+    return ActionCall::retFloat(static_cast<double>(location != nullptr ? location->facing : 0.0f));
 }
 
 // The K1 action table has no GetAreaFromLocation (TSL added it); a location's
@@ -962,7 +962,8 @@ Cells createObject(ActionCall& call)
             api.spawnCreature(resref, location->position, location->facing / kDegrees));
     }
     script::GameObject& object = call.world.addObject(resref, 100, 0, true);
-    object.position = {location->position.x, location->position.y, location->position.z};
+    object.position = {static_cast<double>(location->position.x), static_cast<double>(location->position.y),
+                       static_cast<double>(location->position.z)};
     object.attrs["object_type"] = type;
     return ActionCall::retObject(object.id);
 }
@@ -1318,7 +1319,7 @@ std::vector<std::uint32_t> persistentMembers(const ScriptApi& api, std::uint32_t
         disc = true;
         centre = api.position(persistent);
         radius = static_cast<float>(
-            attrReal(*api.world().get(persistent), "radius", kDefaultAoeRadius));
+            attrReal(*api.world().get(persistent), "radius", static_cast<double>(kDefaultAoeRadius)));
     }
     std::vector<std::uint32_t> members;
     if (vertices == nullptr && !disc) {
@@ -1716,7 +1717,7 @@ Cells printInteger(ActionCall& call)
 Cells printObject(ActionCall& call)
 {
     char buffer[16];
-    std::snprintf(buffer, sizeof buffer, "%x", static_cast<unsigned>(call.objectArgOrInvalid(0)));
+    std::snprintf(buffer, sizeof buffer, "%x", call.objectArgOrInvalid(0));
     call.api().log(std::string("PrintObject: ") + buffer);
     return ActionCall::none();
 }
@@ -2527,9 +2528,9 @@ int runObjectsFamilyTest(GameSession& game)
         check(doors.size() >= 2 && objOf(227, {num(8), obj(pc), num(1)}) == doors[0].second
                   && objOf(227, {num(8), obj(pc), num(2)}) == doors[1].second,
               "nearest_object_by_type_mask");
-        const std::vector<Value> here = call(215, {{Value::makeFloat(origin.x + 7.0),
-                                                    Value::makeFloat(origin.y),
-                                                    Value::makeFloat(origin.z)},
+        const std::vector<Value> here = call(215, {{Value::makeFloat(static_cast<double>(origin.x) + 7.0),
+                                                    Value::makeFloat(static_cast<double>(origin.y)),
+                                                    Value::makeFloat(static_cast<double>(origin.z))},
                                                    real(0.0)});
         const std::int64_t location = here.empty() ? 0 : here.front().integer;
         check(objOf(228, {num(1), {Value::makeEngine(location)}, num(1)}) == clones[1],
@@ -2647,8 +2648,8 @@ int runObjectsFamilyTest(GameSession& game)
     // ---- shapes ----
     {
         const kotor::Vec3 at = game.actorPosition(clones[1]);
-        const std::vector<Value> spot = call(215, {{Value::makeFloat(at.x), Value::makeFloat(at.y),
-                                                    Value::makeFloat(at.z)},
+        const std::vector<Value> spot = call(215, {{Value::makeFloat(static_cast<double>(at.x)), Value::makeFloat(static_cast<double>(at.y)),
+                                                    Value::makeFloat(static_cast<double>(at.z))},
                                                    real(0.0)});
         const std::int64_t location = spot.empty() ? 0 : spot.front().integer;
         const auto shapeVisit = [&](std::int64_t shape, double size) {

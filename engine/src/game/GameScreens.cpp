@@ -437,7 +437,7 @@ const GameScreens::ItemInfo& GameScreens::itemInfo(const InventoryItem& item)
             };
             const auto number = [&](const char* label, int fallback) {
                 const kotor::GffField* field = uti.field(uti.rootIndex(), label);
-                return field != nullptr ? static_cast<int>(uti.integer(*field)) : fallback;
+                return field != nullptr ? uti.integer(*field) : fallback;
             };
             if (info.name.empty()) {
                 info.name = text("LocalizedName");
@@ -1000,10 +1000,10 @@ void GameScreens::refreshPartySelection()
                 try {
                     const kotor::Gff utc = kotor::Gff::parse(std::move(*data), member->templateResref + ".utc");
                     if (const kotor::GffField* field = utc.field(utc.rootIndex(), "PortraitId")) {
-                        row = static_cast<std::int32_t>(utc.integer(*field));
+                        row = utc.integer(*field);
                     }
                     if (const kotor::GffField* field = utc.field(utc.rootIndex(), "GoodEvil")) {
-                        alignment = static_cast<std::int32_t>(utc.integer(*field));
+                        alignment = utc.integer(*field);
                     }
                 } catch (const kotor::FormatError&) {
                 }

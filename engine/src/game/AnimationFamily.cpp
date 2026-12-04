@@ -1035,7 +1035,9 @@ int runAnimationFamilyTest(GameSession& game)
 
             // An attack plays its class's clip and returns to the stance.
             game.playAttackClip(entity);
-            bodyMesh(scene, entity)->stanceAttack = 0;
+            if (kotor::EntityMesh* attacker = bodyMesh(scene, entity)) {
+                attacker->stanceAttack = 0;
+            }
             const std::string attack = clipOf(entity);
             // The first attack this mesh has played may not be index 0 by now; compare the family.
             const std::string family(c.attack, 2);
@@ -1085,8 +1087,8 @@ int runAnimationFamilyTest(GameSession& game)
             const kotor::Entity& entity = scene.entities[i];
             if (entity.kind == kotor::EntityKind::Creature && !entity.weaponModel.empty()) {
                 ++armed;
-                onHook += handMesh(scene, i, "rhand") != nullptr ? 1 : 0;
-                classed += entity.rightWield > 0 ? 1 : 0;
+                onHook += handMesh(scene, i, "rhand") != nullptr ? 1u : 0u;
+                classed += entity.rightWield > 0 ? 1u : 0u;
             }
         }
         std::map<std::string, int> heldModels;

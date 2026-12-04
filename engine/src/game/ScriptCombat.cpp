@@ -3407,7 +3407,7 @@ int CombatOps::gate()
         const auto bags = [&] {
             std::size_t n = 0;
             for (const kotor::Entity& e : s.scene_.entities) {
-                n += e.kind == kotor::EntityKind::Placeable && e.tag == "BodyBag" ? 1 : 0;
+                n += e.kind == kotor::EntityKind::Placeable && e.tag == "BodyBag" ? 1u : 0u;
             }
             return n;
         };
@@ -3476,7 +3476,7 @@ int CombatOps::gate()
             s.addCreatureGold(spider, 25); // 004edd60: gold alone makes a bag (00588690 g_i_credits001).
             std::size_t bagsBefore = 0;
             for (const kotor::Entity& other : s.scene_.entities) {
-                bagsBefore += other.kind == kotor::EntityKind::Placeable && other.tag == "BodyBag" ? 1 : 0;
+                bagsBefore += other.kind == kotor::EntityKind::Placeable && other.tag == "BodyBag" ? 1u : 0u;
             }
             killCreature(a, spider, 0);
             const std::size_t index = a.entityFor(spider);
@@ -4118,10 +4118,10 @@ int CombatOps::gate()
 
     // ---- item properties: the effects worn items make, damage types, Massive Criticals ------------------
     {
-        const auto specsOf = [&](const char* resref, bool player) {
+        const auto specsOf = [&](const char* itemResref, bool player) {
             std::vector<Rules::ItemEffectSpec> out;
             std::int32_t feat = -1;
-            if (const kotor::ItemTemplate* templ = s.rules_.itemTemplate(resref); templ != nullptr) {
+            if (const kotor::ItemTemplate* templ = s.rules_.itemTemplate(itemResref); templ != nullptr) {
                 for (const kotor::ItemTemplate::Property& property : templ->properties) {
                     s.rules_.itemPropertyEffects(property, player, out, feat);
                 }

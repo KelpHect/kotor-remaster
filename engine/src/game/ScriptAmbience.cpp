@@ -106,7 +106,7 @@ Cells soundObjectGetFixedVariance(ActionCall& call)
     if (audio == nullptr || !soundEntity(call, entity)) {
         return ActionCall::retFloat(0.0);
     }
-    return ActionCall::retFloat(audio->ambience().soundObjectFixedVariance(entity));
+    return ActionCall::retFloat(static_cast<double>(audio->ambience().soundObjectFixedVariance(entity)));
 }
 
 // ACT_690 SoundObjectSetPitchVariance 00543ca0 -> 005c8d50.
@@ -127,7 +127,7 @@ Cells soundObjectGetPitchVariance(ActionCall& call)
     if (audio == nullptr || !soundEntity(call, entity)) {
         return ActionCall::retFloat(0.0);
     }
-    return ActionCall::retFloat(audio->ambience().soundObjectPitchVariance(entity));
+    return ActionCall::retFloat(static_cast<double>(audio->ambience().soundObjectPitchVariance(entity)));
 }
 
 // ACT_691 SoundObjectGetVolume 00543b80 reads sound object +0x234.

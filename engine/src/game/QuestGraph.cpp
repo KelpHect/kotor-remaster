@@ -2471,7 +2471,7 @@ public:
             if (cached == narrowedFacts_.end()) {
                 cached = narrowedFacts_.emplace(key, reachForRunVar(*facts->bytes, *runVar)).first;
                 ++graph_.runVarWalks;
-                graph_.runVarWalksCut += cached->second.complete ? 0 : 1;
+                graph_.runVarWalksCut += cached->second.complete ? 0u : 1u;
                 if (SDL_getenv("KOTOR_QUEST_DIAG") != nullptr) {
                     std::printf("quest graph: run variable walk %s %lld complete=%d reached=%zu %s\n", script.c_str(),
                                 static_cast<long long>(*runVar), cached->second.complete ? 1 : 0,
@@ -3224,7 +3224,8 @@ void computeChain(Graph& graph)
 std::string json(const std::string& text)
 {
     std::string out = "\"";
-    for (const unsigned char ch : text) {
+    for (const char raw : text) {
+        const unsigned char ch = static_cast<unsigned char>(raw);
         switch (ch) {
         case '"': out += "\\\""; break;
         case '\\': out += "\\\\"; break;
@@ -3990,7 +3991,7 @@ Graph buildGraph(kotor::Install& install)
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     };
     Graph graph;
-    Walk walk{install, graph, {}};
+    Walk walk{install, graph, {}, {}};
     walk.readJournal();
 
     if (auto data = install.find("globalcat", 2017); data.has_value()) {

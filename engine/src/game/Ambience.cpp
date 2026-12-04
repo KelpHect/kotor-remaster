@@ -793,10 +793,10 @@ bool AreaAmbience::startEmitterSound(Emitter& emitter)
         // Over the 3D voice budget: retail 005d8eb0 steals the playing 3D sound whose priority group has the
         // largest Priority number, and only when that number is greater than the new sound's.
         const float mine = distanceTo(at);
-        const auto priorityOf = [&](const kotor::SoundEmitter& def) {
-            const int group = def.looping
-                ? (def.positional ? AudioSystem::kGroupLoopPositional : AudioSystem::kGroupLoopAreaWide)
-                : (def.positional ? AudioSystem::kGroupSinglePositional : AudioSystem::kGroupSingleGlobal);
+        const auto priorityOf = [&](const kotor::SoundEmitter& sound) {
+            const int group = sound.looping
+                ? (sound.positional ? AudioSystem::kGroupLoopPositional : AudioSystem::kGroupLoopAreaWide)
+                : (sound.positional ? AudioSystem::kGroupSinglePositional : AudioSystem::kGroupSingleGlobal);
             return owner_.priorityGroup(group).priority;
         };
         const int newPriority = priorityOf(def);

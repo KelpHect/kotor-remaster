@@ -1093,7 +1093,7 @@ struct ItemOps {
                         EffectData data;
                         data.type = spec.type;
                         for (std::size_t i = 0; i < spec.args.size(); ++i) {
-                            data.args.push_back(spec.type == 3 && i == 1 ? script::Value::makeFloat(spec.interval)
+                            data.args.push_back(spec.type == 3 && i == 1 ? script::Value::makeFloat(static_cast<double>(spec.interval))
                                                                          : script::Value::makeInt(spec.args[i]));
                         }
                         data.subType = 24; // SUBTYPE_EXTRAORDINARY
@@ -1743,7 +1743,8 @@ std::uint32_t GameSession::spawnBodyBag(std::size_t creatureIndex)
     bag.hasInventory = true;
     bag.useable = true;
     script::GameObject& object = scriptWorld_.addObject(bag.tag, 100, 0, true);
-    object.position = {bag.position.x, bag.position.y, bag.position.z};
+    object.position = {static_cast<double>(bag.position.x), static_cast<double>(bag.position.y),
+                       static_cast<double>(bag.position.z)};
     object.attrs["object_type"] = static_cast<std::int64_t>(64);
     object.attrs["inv_loaded"] = static_cast<std::int64_t>(1);
     object.attrs["is_body_bag"] = static_cast<std::int64_t>(1);
@@ -2144,7 +2145,7 @@ Cells actionPutDownItem(ActionCall& call)
     ops.detach(item);
     script::GameObject* found = ops.object(item);
     const kotor::Vec3 at = call.api().position(self);
-    found->position = {at.x, at.y, at.z};
+    found->position = {static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)};
     setInt(*found, "item_floor", 1);
     if (wasParty) {
         ops.fireLost(item, previous);
@@ -2453,7 +2454,9 @@ Cells createItemOnFloor(ActionCall& call)
         return invalidObject();
     }
     script::GameObject* item = ops.object(made);
-    item->position = {location->position.x, location->position.y, location->position.z};
+    item->position = {static_cast<double>(location->position.x),
+                       static_cast<double>(location->position.y),
+                       static_cast<double>(location->position.z)};
     setInt(*item, "item_floor", 1);
     return ActionCall::retObject(made);
 }

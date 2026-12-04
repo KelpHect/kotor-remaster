@@ -1137,9 +1137,9 @@ std::int32_t utcTotalLevel(kotor::Install& install, const std::string& resref)
         if (const kotor::GffField* list = utc.field(utc.rootIndex(), "ClassList"); list != nullptr) {
             for (const std::uint32_t item : utc.list(*list)) {
                 if (const kotor::GffField* f = utc.field(item, "ClassLevel"); f != nullptr) {
-                    level += static_cast<std::int32_t>(utc.integer(*f));
+                    level += utc.integer(*f);
                 } else if (const kotor::GffField* g = utc.field(item, "Level"); g != nullptr) {
-                    level += static_cast<std::int32_t>(utc.integer(*g));
+                    level += utc.integer(*g);
                 }
             }
         }
@@ -1201,7 +1201,7 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
             const int column = table.columnIndex("min");
             for (std::size_t row = 0; row < 4 && row < table.rowCount() && column >= 0; ++row) {
                 fractionalMin[row] = static_cast<float>(
-                    number(table.cell(row, static_cast<std::size_t>(column)), fractionalMin[row]));
+                    number(table.cell(row, static_cast<std::size_t>(column)), static_cast<double>(fractionalMin[row])));
             }
         }
         // ReadEncounterFromGff 00592430: with encdifficulty.2da loaded the level offset is its VALUE
@@ -2435,7 +2435,7 @@ Cells soundObjectGetPitchVariance(ActionCall& call)
     const PresentationState& shown = call.api().sim().presentation;
     const std::size_t entity = soundEntity(call, 0);
     const auto found = shown.soundFixedVariance.find(static_cast<std::uint32_t>(entity));
-    return ActionCall::retFloat(found != shown.soundFixedVariance.end() ? found->second : 0.0);
+    return ActionCall::retFloat(found != shown.soundFixedVariance.end() ? static_cast<double>(found->second) : 0.0);
 }
 
 // ACT_771 YavinHackCloseDoor(oDoor) 00548310.
@@ -3408,15 +3408,15 @@ int runWorldStateFamilyTest(GameSession& game)
     {
         const std::array<float, 4> fraction{0.40f, 0.30f, 0.20f, 0.15f};
         const auto approx = [](double a, double b) { return std::fabs(a - b) <= 1e-4 * std::max(1.0, std::fabs(b)); };
-        check(approx(encounterPoints(3.0f, fraction), 3.375), "cr_points_table");
-        check(approx(encounterPoints(3.9f, fraction), 3.375), "cr_points_truncates");
-        check(approx(encounterPoints(0.0f, fraction), 1.0), "cr_points_zero");
-        check(approx(encounterPoints(0.5f, fraction), 1.0) && approx(encounterPoints(0.35f, fraction), 1.0 / 1.5)
-                  && approx(encounterPoints(0.25f, fraction), 1.0 / 2.25) && approx(encounterPoints(0.17f, fraction), 1.0 / 3.375)
-                  && approx(encounterPoints(0.05f, fraction), 1.0 / 5.0625),
+        check(approx(static_cast<double>(encounterPoints(3.0f, fraction)), 3.375), "cr_points_table");
+        check(approx(static_cast<double>(encounterPoints(3.9f, fraction)), 3.375), "cr_points_truncates");
+        check(approx(static_cast<double>(encounterPoints(0.0f, fraction)), 1.0), "cr_points_zero");
+        check(approx(static_cast<double>(encounterPoints(0.5f, fraction)), 1.0) && approx(static_cast<double>(encounterPoints(0.35f, fraction)), 1.0 / 1.5)
+                  && approx(static_cast<double>(encounterPoints(0.25f, fraction)), 1.0 / 2.25) && approx(static_cast<double>(encounterPoints(0.17f, fraction)), 1.0 / 3.375)
+                  && approx(static_cast<double>(encounterPoints(0.05f, fraction)), 1.0 / 5.0625),
               "cr_points_fractions");
-        check(approx(encounterPoints(60.0f, fraction), std::pow(1.5, 60.0))
-                  && approx(encounterPoints(-2.0f, fraction), 1.0 / 2.25),
+        check(approx(static_cast<double>(encounterPoints(60.0f, fraction)), std::pow(1.5, 60.0))
+                  && approx(static_cast<double>(encounterPoints(-2.0f, fraction)), 1.0 / 2.25),
               "cr_points_outside_table");
         check(encounterLevel(1.5f, 2) == 1, "encounter_level_one_hero_normal");
         check(encounterLevel(100.0f, 0) == 8, "encounter_level_pool_100");
@@ -3819,7 +3819,7 @@ int runRemainingActionsFamilyTest(GameSession& game)
     // ActionMoveAwayFromObject (23): opens the distance to at least the asked range.
     {
         const kotor::Vec3 me = api.position(pc);
-        as(trask, 23, {obj(pc), num(0), real(gapTo(me) + 3.0)});
+        as(trask, 23, {obj(pc), num(0), real(static_cast<double>(gapTo(me)) + 3.0)});
         tickFor(game, 8.0f);
         check(gapTo(me) > 2.0f, "move_away_gained_distance");
     }
@@ -3830,7 +3830,7 @@ int runRemainingActionsFamilyTest(GameSession& game)
         const std::int64_t spot = callAction(game, 213, {obj(pc)});
         const float before = gapTo(me);
         const std::vector<script::Value> from{script::Value::makeEngine(spot)};
-        as(trask, 360, {from, num(0), real(before + 3.0)});
+        as(trask, 360, {from, num(0), real(static_cast<double>(before) + 3.0)});
         tickFor(game, 8.0f);
         check(gapTo(me) > before + 1.0f, "move_away_from_location_gained_distance");
     }

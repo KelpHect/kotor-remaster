@@ -744,7 +744,8 @@ std::uint32_t GameSession::spawnScriptCreature(const std::string& resref, kotor:
     }
     const kotor::Entity& spawned = scene_.entities[index];
     script::GameObject& object = scriptWorld_.addObject(spawned.tag, 100, 0, true);
-    object.position = {spawned.position.x, spawned.position.y, spawned.position.z};
+    object.position = {static_cast<double>(spawned.position.x), static_cast<double>(spawned.position.y),
+                       static_cast<double>(spawned.position.z)};
     object.hp = spawned.hitPoints;
     object.attrs["ac"] = static_cast<std::int64_t>(spawned.defense);
     object.attrs["faction"] = static_cast<std::int64_t>(spawned.faction);

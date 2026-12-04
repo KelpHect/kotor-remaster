@@ -88,7 +88,7 @@ void registerMiniGameActions(HandlerTable& table)
     });
     table.add(521, HANDLER {
         MG_WORLD(world);
-        return ActionCall::retFloat(world->lateralAccel);
+        return ActionCall::retFloat(static_cast<double>(world->lateralAccel));
     });
     table.add(563, HANDLER { // 0044f130 / 00543550. The renderer's speed blur pass reads it.
         MG_WORLD(world);
@@ -265,11 +265,11 @@ void registerMiniGameActions(HandlerTable& table)
     // ---- camera ----
     table.add(608, HANDLER {
         MG_WORLD(world);
-        return ActionCall::retFloat(world->nearClip);
+        return ActionCall::retFloat(static_cast<double>(world->nearClip));
     });
     table.add(609, HANDLER {
         MG_WORLD(world);
-        return ActionCall::retFloat(world->farClip);
+        return ActionCall::retFloat(static_cast<double>(world->farClip));
     });
     table.add(610, HANDLER { // 00670b50
         MG_WORLD(world);
@@ -330,7 +330,7 @@ void registerMiniGameActions(HandlerTable& table)
     table.add(619, HANDLER {
         MG_WORLD(world);
         const MgFollower* target = followerArg(call);
-        return ActionCall::retFloat(target != nullptr ? target->sphereRadius : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(target != nullptr ? target->sphereRadius : 0.0f));
     });
     table.add(620, HANDLER {
         MG_WORLD(world);
@@ -389,17 +389,17 @@ void registerMiniGameActions(HandlerTable& table)
     table.add(628, HANDLER {
         MG_WORLD(world);
         const kotor::MgGunBankData* bank = bankArg(call);
-        return ActionCall::retFloat(bank != nullptr ? bank->rateOfFire : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(bank != nullptr ? bank->rateOfFire : 0.0f));
     });
     table.add(629, HANDLER {
         MG_WORLD(world);
         const kotor::MgGunBankData* bank = bankArg(call);
-        return ActionCall::retFloat(bank != nullptr ? bank->lifespan : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(bank != nullptr ? bank->lifespan : 0.0f));
     });
     table.add(630, HANDLER {
         MG_WORLD(world);
         const kotor::MgGunBankData* bank = bankArg(call);
-        return ActionCall::retFloat(bank != nullptr ? bank->speed : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(bank != nullptr ? bank->speed : 0.0f));
     });
     table.add(631, HANDLER {
         MG_WORLD(world);
@@ -497,7 +497,7 @@ void registerMiniGameActions(HandlerTable& table)
         MG_WORLD(world);
         object = object == 0 ? call.self() : object;
         const MgFollower* follower = world->follower(object);
-        return ActionCall::retFloat(follower != nullptr ? follower->invulnerable : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(follower != nullptr ? follower->invulnerable : 0.0f));
     });
     table.add(643, HANDLER { // 005ccc60: the player follower's +0x98.
         MG_WORLD(world);
@@ -508,15 +508,15 @@ void registerMiniGameActions(HandlerTable& table)
             logInfo(concat("mg speed ", world->player()->speed, " min ", world->minimumSpeed, " max ",
                            world->maximumSpeed, " accel ", world->acceleration));
         }
-        return ActionCall::retFloat(world->player() != nullptr ? world->player()->speed : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(world->player() != nullptr ? world->player()->speed : 0.0f));
     });
     table.add(644, HANDLER {
         MG_WORLD(world);
-        return ActionCall::retFloat(world->minimumSpeed);
+        return ActionCall::retFloat(static_cast<double>(world->minimumSpeed));
     });
     table.add(645, HANDLER {
         MG_WORLD(world);
-        return ActionCall::retFloat(world->acceleration);
+        return ActionCall::retFloat(static_cast<double>(world->acceleration));
     });
     table.add(646, HANDLER {
         MG_WORLD(world);
@@ -585,22 +585,22 @@ void registerMiniGameActions(HandlerTable& table)
     table.add(657, HANDLER {
         MG_WORLD(world);
         const kotor::MgGunBankData* bank = bankArg(call);
-        return ActionCall::retFloat(bank != nullptr ? bank->horizontalSpread : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(bank != nullptr ? bank->horizontalSpread : 0.0f));
     });
     table.add(658, HANDLER {
         MG_WORLD(world);
         const kotor::MgGunBankData* bank = bankArg(call);
-        return ActionCall::retFloat(bank != nullptr ? bank->verticalSpread : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(bank != nullptr ? bank->verticalSpread : 0.0f));
     });
     table.add(659, HANDLER {
         MG_WORLD(world);
         const kotor::MgGunBankData* bank = bankArg(call);
-        return ActionCall::retFloat(bank != nullptr ? bank->sensingRadius : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(bank != nullptr ? bank->sensingRadius : 0.0f));
     });
     table.add(660, HANDLER {
         MG_WORLD(world);
         const kotor::MgGunBankData* bank = bankArg(call);
-        return ActionCall::retFloat(bank != nullptr ? bank->inaccuracy : 0.0f);
+        return ActionCall::retFloat(static_cast<double>(bank != nullptr ? bank->inaccuracy : 0.0f));
     });
     table.add(661, HANDLER {
         MG_WORLD(world);
@@ -648,7 +648,7 @@ void registerMiniGameActions(HandlerTable& table)
     });
     table.add(667, HANDLER {
         MG_WORLD(world);
-        return ActionCall::retFloat(world->maximumSpeed);
+        return ActionCall::retFloat(static_cast<double>(world->maximumSpeed));
     });
     table.add(668, HANDLER {
         MG_WORLD(world);
@@ -1117,7 +1117,7 @@ void checkMath(GateLog& log, const std::string& installPath)
         // retail 00486670: a one-shot overlay's last frame stays once its entry is freed.
         world->play(*world->player(), "S3", 1.0f, kOverlayOneShot);
         const float lightClip = lamps->model->animationDurationAnyCase("S3");
-        for (int i = 0; i * kTick < lightClip + 0.5f; ++i) {
+        for (int i = 0; static_cast<float>(i) * kTick < lightClip + 0.5f; ++i) {
             step(game, {});
         }
         bool overlayGone = true;
@@ -1145,7 +1145,7 @@ void checkMath(GateLog& log, const std::string& installPath)
         // held at its last frame at full weight and never freed: the replay clears its done mark.
         world->removeAnimation(*world->player(), "meter6");
         const float meterClip = lamps->model->animationDurationAnyCase("meter6");
-        for (int i = 0; i * kTick < meterClip + 0.5f; ++i) {
+        for (int i = 0; static_cast<float>(i) * kTick < meterClip + 0.5f; ++i) {
             world->play(*world->player(), "meter6", 1.0f, kOverlayOneShot);
             step(game, {});
         }

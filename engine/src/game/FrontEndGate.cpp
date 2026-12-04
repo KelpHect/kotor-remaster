@@ -41,7 +41,7 @@ float lumaAt(const CapturedFrame& frame, int x, int y)
 {
     x = std::clamp(x, 0, frame.width - 1);
     y = std::clamp(y, 0, frame.height - 1);
-    const std::uint8_t* p = &frame.rgba[(static_cast<std::size_t>(y) * frame.width + x) * 4];
+    const std::uint8_t* p = &frame.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(frame.width) + static_cast<std::size_t>(x)) * 4];
     return 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2];
 }
 
@@ -169,7 +169,7 @@ bool brightMean(const CapturedFrame& frame, const Placed& rect, float& r, float&
             if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) {
                 continue;
             }
-            const std::uint8_t* p = &frame.rgba[(static_cast<std::size_t>(y) * frame.width + x) * 4];
+            const std::uint8_t* p = &frame.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(frame.width) + static_cast<std::size_t>(x)) * 4];
             if (0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2] > 80.0f) {
                 sr += p[0];
                 sg += p[1];
@@ -299,7 +299,7 @@ void FrontEndGate::buildMaps()
                     if (x < 0 || y < 0 || x >= lastFrame_.width || y >= lastFrame_.height) {
                         continue;
                     }
-                    const std::uint8_t* p = &lastFrame_.rgba[(static_cast<std::size_t>(y) * lastFrame_.width + x) * 4];
+                    const std::uint8_t* p = &lastFrame_.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(lastFrame_.width) + static_cast<std::size_t>(x)) * 4];
                     const bool blue = p[2] > p[0] + 50 && p[2] > p[1] + 30;
                     ++total;
                     arrow += blue ? 1 : 0;
@@ -456,7 +456,7 @@ void FrontEndGate::buildStore()
             return false;
         }
         std::set<unsigned> colours;
-        const std::size_t pixels = static_cast<std::size_t>(probe.frame.width) * probe.frame.height;
+        const std::size_t pixels = static_cast<std::size_t>(probe.frame.width) * static_cast<std::size_t>(probe.frame.height);
         const std::size_t stride = std::max<std::size_t>(1, pixels / 60000);
         for (std::size_t i = 0; i < pixels; i += stride) {
             const std::uint8_t* p = &probe.frame.rgba[i * 4];
@@ -844,16 +844,16 @@ void FrontEndGate::layoutChecks(const std::string& screen)
     ops_.push_back(expect(screen + "_controls_inside_window", [this](Context& context) {
         const GuiView& v = context.painter->view();
         const GuiSystem& gui = pointerGui(context);
-        const kotor::GuiScreen* screen = gui.screen();
-        if (screen == nullptr) {
+        const kotor::GuiScreen* guiScreen = gui.screen();
+        if (guiScreen == nullptr) {
             return false;
         }
-        for (const kotor::GuiControl& control : screen->controls) {
+        for (const kotor::GuiControl& control : guiScreen->controls) {
             if (!gui.state(control.key).visible || control.extent.width <= 0 || control.extent.height <= 0) {
                 continue;
             }
             const bool background = control.extent.left <= 0 && control.extent.top <= 0
-                && control.extent.width >= screen->extent.width && control.extent.height >= screen->extent.height;
+                && control.extent.width >= guiScreen->extent.width && control.extent.height >= guiScreen->extent.height;
             if (background) {
                 continue;
             }
@@ -921,7 +921,7 @@ void FrontEndGate::widgetChecks(const std::string& screen)
             const float eh = ew;
             // Fails on the art's own white: the ring wears the label's colour or the highlight's.
             const auto rgba = [](kotor::Vec3 c) {
-                const auto n = [](float v) { return static_cast<unsigned>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                const auto n = [](float channel) { return static_cast<unsigned>(std::lround(std::clamp(channel, 0.0f, 1.0f) * 255.0f)); };
                 return n(c.x) | (n(c.y) << 8) | (n(c.z) << 16) | (255u << 24);
             };
             const unsigned expectedBlue = rgba(box->hasTextColor ? box->textColor : kotor::Vec3{1.0f, 1.0f, 1.0f});
@@ -1112,7 +1112,7 @@ void FrontEndGate::layoutProofs()
         CapturedFrame black;
         black.width = 1600; // a fixed 16:9 window, so the proof holds at every size under test
         black.height = 900;
-        black.rgba.assign(static_cast<std::size_t>(black.width) * black.height * 4, 0);
+        black.rgba.assign(static_cast<std::size_t>(black.width) * static_cast<std::size_t>(black.height) * 4, 0);
         return !frameCovered(black);
     }));
 }
@@ -1336,7 +1336,7 @@ FrontEndGate::Op FrontEndGate::capture(const std::string& name, int minColours, 
                                context.gui->focused(), "' pointer ", pointerX_, ",", pointerY_));
                 lastView_ = context.painter->view();
                 std::set<unsigned> colours;
-                const std::size_t pixels = static_cast<std::size_t>(frame.width) * frame.height;
+                const std::size_t pixels = static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height);
                 const std::size_t stride = std::max<std::size_t>(1, pixels / 60000);
                 for (std::size_t i = 0; i < pixels; i += stride) {
                     const std::uint8_t* p = &frame.rgba[i * 4];
@@ -2283,7 +2283,7 @@ void FrontEndGate::build()
             }
             return false;
         };
-        ops_.push_back(expect("proof_hud_no_level_up_badge_without_points", [badgeShown, savedPoints](Context& context) {
+        ops_.push_back(expect("proof_hud_no_level_up_badge_without_points", [savedPoints](Context& context) {
             *savedPoints = context.game->character().skillPoints;
             context.game->character().skillPoints = 0;
             context.game->character().attributePoints = 0;
@@ -2369,9 +2369,9 @@ void FrontEndGate::build()
         }));
         ops_.push_back(wait(3));
         ops_.push_back(expect("floating_option_off_says_nothing", [](Context& context) {
-            const std::size_t before = context.game->floatingTexts().size();
+            const std::size_t countBefore = context.game->floatingTexts().size();
             context.game->giveXp(1);
-            const bool same = context.game->floatingTexts().size() == before;
+            const bool same = context.game->floatingTexts().size() == countBefore;
             context.settings->set("feedback.floatingnumbers", 1.0f);
             return same;
         }));
@@ -2666,7 +2666,7 @@ void FrontEndGate::build()
         const std::uint32_t pc = context.game->scriptWorld().pc;
         std::size_t given = 0;
         for (const char* resref : {"g_w_blstrpstl001", "g_w_lghtsbr01", "g_a_class4001", "g_i_adrnaline001", "g_i_belt001"}) {
-            given += context.game->giveItem(resref, pc, 1) != script::kObjectInvalid ? 1 : 0;
+            given += context.game->giveItem(resref, pc, 1) != script::kObjectInvalid ? 1u : 0u;
         }
         return given >= 3;
     }));
@@ -2679,7 +2679,7 @@ void FrontEndGate::build()
         const GuiControlState list = context.gui->state("LB_ITEMS");
         std::size_t icons = 0;
         for (const GuiListItem& item : list.items) {
-            icons += item.icon.empty() ? 0 : 1;
+            icons += item.icon.empty() ? 0u : 1u;
         }
         return list.items.size() >= 3 && icons >= 3;
     }));
@@ -3211,7 +3211,7 @@ void FrontEndGate::build()
         ops_.push_back(expect("galaxy_shows_planet_buttons", [planetLabel](Context& context) {
             std::size_t shown = 0;
             for (const char* tag : {"LBL_Planet_Taris", "LBL_Planet_Dantooine", "LBL_Planet_Tatooine", "LBL_Planet_Kashyyyk"}) {
-                shown += context.gui->state(tag).visible ? 1 : 0;
+                shown += context.gui->state(tag).visible ? 1u : 0u;
             }
             *planetLabel = context.gui->state("LBL_PLANETNAME").text;
             return shown >= 3;
@@ -3569,9 +3569,9 @@ void FrontEndGate::build()
                 if (type == static_cast<std::uint32_t>(kotor::ResType::Tpc)) {
                     const std::size_t row = static_cast<std::size_t>(image.width) * 4u;
                     for (int y = 0; y < image.height / 2; ++y) {
-                        std::swap_ranges(image.rgba.begin() + static_cast<std::ptrdiff_t>(y * row),
-                                         image.rgba.begin() + static_cast<std::ptrdiff_t>((y + 1) * row),
-                                         image.rgba.begin() + static_cast<std::ptrdiff_t>((image.height - 1 - y) * row));
+                        std::swap_ranges(image.rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y) * row),
+                                         image.rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y + 1) * row),
+                                         image.rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(image.height - 1 - y) * row));
                     }
                 }
                 return true;
@@ -3592,7 +3592,7 @@ void FrontEndGate::build()
                 const float fit = std::min(1.0f, kProbeBox / static_cast<float>(std::max(image.width, image.height)));
                 const int radius = static_cast<int>(std::ceil(1.0f / fit)) + 1;
                 const auto texel = [&](int x, int y) {
-                    const std::uint8_t* p = &image.rgba[(static_cast<std::size_t>(y) * image.width + x) * 4];
+                    const std::uint8_t* p = &image.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4];
                     return std::array<int, 4>{p[0], p[1], p[2], p[3]};
                 };
                 int blackTested = 0;
@@ -3625,7 +3625,7 @@ void FrontEndGate::build()
                         if (fx < 0 || fy < 0 || fx >= lastFrame_.width || fy >= lastFrame_.height) {
                             continue;
                         }
-                        const std::uint8_t* shot = &lastFrame_.rgba[(static_cast<std::size_t>(fy) * lastFrame_.width + fx) * 4];
+                        const std::uint8_t* shot = &lastFrame_.rgba[(static_cast<std::size_t>(fy) * static_cast<std::size_t>(lastFrame_.width) + static_cast<std::size_t>(fx)) * 4];
                         if (blackArea) {
                             ++blackTested;
                             const auto onField = [](int value) {
@@ -5327,7 +5327,7 @@ void FrontEndGate::build()
         const auto items = context.gui->state("LB_MESSAGE").items;
         const PazaakGame* game = context.game->pazaak();
         *matchSnapshot = {game->playerSets(), game->opponentSets(), game->playerWonMatch() ? 1 : 0,
-                          static_cast<int>(context.game->gold())};
+                          context.game->gold()};
         return !items.empty() && items[0].text == tlk.text(game->playerWonMatch() ? 32336 : 32337)
             && (game->playerSets() == 3) != (game->opponentSets() == 3);
     }));

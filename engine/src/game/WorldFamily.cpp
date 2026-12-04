@@ -60,7 +60,8 @@ float lightmapSeam(const kotor::Scene& scene)
             const float v = vertex.uv1.y - std::floor(vertex.uv1.y);
             const int px = std::clamp(static_cast<int>(u * static_cast<float>(image.width)), 0, image.width - 1);
             const int py = std::clamp(static_cast<int>(v * static_cast<float>(image.height)), 0, image.height - 1);
-            const std::uint8_t* texel = image.rgba.data() + (static_cast<std::size_t>(py) * image.width + px) * 4u;
+            const std::uint8_t* texel = image.rgba.data() + (static_cast<std::size_t>(py) * static_cast<std::size_t>(image.width)
+                                                                        + static_cast<std::size_t>(px)) * 4u;
             const Key key{static_cast<int>(std::lround(vertex.position.x * 100.0f)),
                           static_cast<int>(std::lround(vertex.position.y * 100.0f)),
                           static_cast<int>(std::lround(vertex.position.z * 100.0f)), batch.lightmap};
