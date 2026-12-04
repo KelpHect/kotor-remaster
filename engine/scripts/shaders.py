@@ -97,6 +97,8 @@ _RT = [
     ("kRmGBufferMirrorFragSpv", "gbuffer.frag", ["RM_MIRROR"]),
     ("kRmShadowsCompSpv", "rt_shadows.comp", []),
     ("kRmReflectionsCompSpv", "rt_reflections.comp", []),
+    ("kRmReflTemporalCompSpv", "rt_refl_temporal.comp", []),
+    ("kRmReflAtrousCompSpv", "rt_refl_atrous.comp", []),
     ("kRmAoCompSpv", "rt_ao.comp", []),
     ("kRmGiCompSpv", "rt_gi.comp", []),
     ("kRmEmissiveCompSpv", "rt_emissive.comp", []),
@@ -779,7 +781,8 @@ def cmd_format(args) -> int:
 HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.comp", "rt/rt_ao.comp", "rt/rt_gi.comp",
        "rt/rt_emissive.comp", "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene_relight.frag", "scene.frag",
        "post_gtao.frag",
-       "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag", "atmos_skyview.comp"}
+       "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag", "atmos_skyview.comp",
+       "rt/rt_refl_temporal.comp", "rt/rt_refl_atrous.comp"}
 ASICS = ["gfx1201", "gfx1100", "gfx1030"]
 
 
