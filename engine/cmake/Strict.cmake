@@ -45,7 +45,7 @@ if(KOTOR_MSVC_ANALYZE AND MSVC)
         message(FATAL_ERROR "KOTOR_MSVC_ANALYZE: no VS rule sets at ${_kotor_rule_dir}")
     endif()
     target_compile_options(kotor_engine_options INTERFACE
-        /analyze /analyze:WX- /analyze:external- /analyze:plugin EspXEngine.dll
+        /external:anglebrackets /external:W0 /analyze /analyze:WX- /analyze:external- /analyze:plugin EspXEngine.dll
         "/analyze:rulesetdirectory${_kotor_rule_dir}"
         "/analyze:ruleset${CMAKE_CURRENT_SOURCE_DIR}/cmake/kotor-analyze.ruleset")
 endif()

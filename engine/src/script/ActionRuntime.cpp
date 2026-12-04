@@ -378,6 +378,10 @@ std::vector<Value> ActionRuntime::callInner(std::uint16_t actionId, const Args& 
     };
     ++calls_[actionId];
     if (host_ != nullptr) {
+        // world_ is never null: the constructor owns a World when it is given none.
+#if defined(_MSC_VER)
+#pragma warning(suppress : 6011)
+#endif
         if (auto handled = host_->action(actionId, args, *world_, vm); handled.has_value()) {
             record("host");
             return *handled;
