@@ -467,7 +467,7 @@ def main(argv=None) -> int:
     p.add_argument("--build", action="store_true")
     p.add_argument("--import-save", default=None,
                    help="copy an existing save slot folder into a FRESH profile slot")
-    sub.add_parser("manifest").add_argument  # placeholder replaced below
+    sub.add_parser("manifest")
     m = sub.choices["manifest"]
     m.add_argument("--modules", nargs="+", default=["end_m01aa", "tar_m02af"])
     m.add_argument("--max-per-class", type=int, default=4)

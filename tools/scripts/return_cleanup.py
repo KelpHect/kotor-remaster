@@ -156,7 +156,7 @@ def main(argv=None) -> int:
         (d / "k1_nwscript.nss").write_text(header_text, encoding="latin-1",
                                            newline="\n")
 
-        def compile_text(body: str) -> Path:
+        def compile_text(body: str, d: Path = d, name: str = name) -> Path:
             (d / f"{name}.nss").write_text(body, encoding="latin-1",
                                            newline="\n")
             try:

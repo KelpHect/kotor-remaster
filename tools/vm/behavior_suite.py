@@ -129,7 +129,7 @@ def _world():
         "trap_key_tag": "trap_key", "lock_key_required": 1,
         "lock_key_tag": "lock_key", "lockable": 1, "unlock_dc": 22,
         "lock_dc": 23, "illumination": 6, "placeable_action_possible": 1,
-        "feat_effect": 1, "weapon_effective": 1, "identified": 1,
+        "feat_effect": 1, "weapon_effective": 1,
     })
     carth = w.add_object("carth", area=100)
     carth.hp = 20
