@@ -183,7 +183,7 @@ float Gff::number(const GffField& field) const
 
 std::int32_t Gff::integer(const GffField& field) const
 {
-    return static_cast<std::int32_t>(number(field));
+    return truncateToInt32(number(field));
 }
 
 Vec3 Gff::vector3(const GffField& field) const
