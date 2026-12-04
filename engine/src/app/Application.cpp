@@ -1431,6 +1431,10 @@ int runApplication(const Options& options)
                 if (what == "nodialogue") {
                     return game && !talking;
                 }
+                if (what == "nofade") {
+                    // A capture taken during the module's fade-in is darkened as a whole: wait it out.
+                    return game && game->fade().opacity <= 0.0f;
+                }
                 // The reply list is up as DialogueScreen::update decides: a reply to say, and the entry no
                 // longer being spoken (006a86a0).
                 const auto repliesUp = [&]() {
@@ -2840,13 +2844,17 @@ int runApplication(const Options& options)
                 if (std::string notice = state.backend->takeRemasterNotice(); !notice.empty()) {
                     remasterNotice = notice;
                     remasterNoticeFrames = 480;
-                    logInfo(concat("Remaster notice shown: ", notice));
+                    logInfo(concat(hudHidden ? "Remaster notice (not drawn, HUD hidden): " : "Remaster notice shown: ",
+                                   notice));
                 }
                 if (remasterLive.enabled && remasterOptionsOpen) {
                     drawRemasterOptionsPanel(remasterLive, *state.backend, remasterOptionsOpen);
                 }
             }
-            drawRemasterNotice(remasterNotice, remasterNoticeFrames);
+            // --hide-hud captures show the frame alone: the engine's notices are logged, not drawn.
+            if (!hudHidden) {
+                drawRemasterNotice(remasterNotice, remasterNoticeFrames);
+            }
             if (remasterNoticeFrames > 0) {
                 --remasterNoticeFrames;
             }
