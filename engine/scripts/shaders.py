@@ -25,6 +25,7 @@ named in shaders/shader_manifest.json; another SDK version makes `check` fail wi
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -146,6 +147,19 @@ def run(cmd: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, check=False)
 
 
+# Every per-module tool run is its own process, so the gate runs them side by side (threads only wait on the
+# processes). Same jobs as the C++ build (build-low.bat's KOTOR_BUILD_JOBS); results keep the module order.
+JOBS = max(1, int(os.environ.get("KOTOR_BUILD_JOBS", "0") or 0) or (os.cpu_count() or 2) // 2)
+
+
+def pmap(fn, items) -> list:
+    items = list(items)
+    if JOBS == 1 or len(items) < 2:
+        return [fn(item) for item in items]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=JOBS) as pool:
+        return list(pool.map(fn, items))
+
+
 def glslc_version() -> str:
     out = run([tool("glslc"), "--version"]).stdout.splitlines()
     return out[0].strip() if out else "unknown"
@@ -162,12 +176,16 @@ def compile_all(out: Path) -> dict[str, bytes]:
     spv_dir.mkdir(parents=True, exist_ok=True)
     blobs: dict[str, bytes] = {}
     failed = False
-    for name, source, defines, _sink in MODULES:
+
+    def build(module):
+        name, source, defines, _sink = module
         target = spv_dir / module_file(name)
         cmd = [glslc, *target_of(name), "-Werror", f"-I{SHADERS}", f"-I{SHADERS / 'rt'}"]
         cmd += [f"-D{d}" for d in defines]
         cmd += [str(SHADERS / source), "-o", str(target)]
-        result = run(cmd)
+        return name, target, run(cmd)
+
+    for name, target, result in pmap(build, MODULES):
         if result.returncode != 0 or result.stderr.strip():
             print(f"FAIL compile {name}:\n{result.stdout}{result.stderr}")
             failed = True
@@ -336,13 +354,17 @@ def cmd_validate(args) -> int:
     bad = 0
     rows = []
     with tempfile.TemporaryDirectory() as temp:
-        for name, data in list(modules.items()) + list(third.items()):
+        def check(item):
+            name, data = item
             path = Path(temp) / module_file(name)
             path.write_bytes(data)
             v = run([val, *VAL_FLAGS, str(path)])
             # spirv-opt takes the layout relaxations it knows (the layer's other flags are validator-only).
             o = run([opt, "--validate-after-all", "-O", "--relax-block-layout", "--scalar-block-layout",
-                     "--target-env=vulkan1.4", str(path), "-o", str(Path(temp) / "opt.spv")])
+                     "--target-env=vulkan1.4", str(path), "-o", str(path) + ".opt"])
+            return name, v, o
+
+        for name, v, o in pmap(check, list(modules.items()) + list(third.items())):
             verdict_v = "ok" if v.returncode == 0 and not v.stderr.strip() and not v.stdout.strip() else "ERROR"
             verdict_o = "ok" if o.returncode == 0 and not o.stderr.strip() else "ERROR"
             third_party = name in third
@@ -429,7 +451,8 @@ def reflect_module(path: Path) -> dict:
 
 
 def interface_of(out: Path) -> dict:
-    return {name: reflect_module(out / "spv" / module_file(name)) for name, *_ in MODULES}
+    names = [name for name, *_ in MODULES]
+    return dict(zip(names, pmap(lambda name: reflect_module(out / "spv" / module_file(name)), names)))
 
 
 def cpp_ident(name: str) -> str:
@@ -749,13 +772,40 @@ def cmd_rga(args) -> int:
     report_dir.mkdir(parents=True)
     rows = []
     bad = 0
-    for name, source, _defines, _sink in MODULES:
+
+    # RGA is the slow step (seconds per module and target); its statistics depend only on the module's bytes,
+    # the target and the tool, so a build re-analyses only the modules that changed (cache in --out/rga-cache).
+    cache_root = out / "rga-cache"
+
+    def analyse(job):
+        (name, source, _defines, _sink), asic = job
         stage = {"vert": "--vert", "frag": "--frag", "comp": "--comp"}[Path(source).suffix[1:]]
         spv = out / "spv" / module_file(name)
         stem = report_dir / module_file(name)[:-4]
+        tool_path = Path(tools[asic])
+        key = hashlib.sha256(spv.read_bytes() + f"|{asic}|{stage}|{tool_path}|{tool_path.stat().st_mtime_ns}".encode())
+        cache = cache_root / key.hexdigest()
+        pattern = f"{asic}_{stem.name}_*.csv"
+        if (cache / "ok").exists():
+            for csv in cache.glob(pattern):
+                shutil.copyfile(csv, report_dir / csv.name)
+            return subprocess.CompletedProcess([], 0, "succeeded (cached)", "")
+        result = run([tools[asic], "-s", "vk-offline", "-c", asic, "-a", str(stem) + ".csv", stage, str(spv)])
+        produced = list(report_dir.glob(pattern))
+        if result.returncode == 0 and "succeeded" in result.stdout and produced:
+            cache.mkdir(parents=True, exist_ok=True)
+            for csv in produced:
+                shutil.copyfile(csv, cache / csv.name)
+            (cache / "ok").write_text("", encoding="utf-8")
+        return result
+
+    jobs = [(module, asic) for module in MODULES for asic in ASICS]
+    analysed = dict(zip([(module[0], asic) for module, asic in jobs], pmap(analyse, jobs)))
+    for name, source, _defines, _sink in MODULES:
+        stem = report_dir / module_file(name)[:-4]
         ok = True
         for asic in ASICS:
-            result = run([tools[asic], "-s", "vk-offline", "-c", asic, "-a", str(stem) + ".csv", stage, str(spv)])
+            result = analysed[(name, asic)]
             if result.returncode != 0 or "succeeded" not in result.stdout:
                 print(f"FAIL rga {name} {asic}:\n{result.stdout}{result.stderr}")
                 bad += 1
