@@ -71,6 +71,9 @@ MODULES: list[tuple[str, str, list[str], tuple]] = [
     ("scene_rm.vert", "scene.vert", ["REMASTER"], ("file", "scene_rm.vert.spv")),
     ("scene_rm.frag", "scene.frag", ["REMASTER"], ("file", "scene_rm.frag.spv")),
     ("scene_relight.frag", "scene.frag", ["REMASTER", "RELIGHT"], ("file", "scene_relight.frag.spv")),
+    ("scene_nature.vert", "scene.vert", ["REMASTER", "NATURE"], ("file", "scene_nature.vert.spv")),
+    ("scene_rm_nature.frag", "scene.frag", ["REMASTER", "NATURE"], ("file", "scene_rm_nature.frag.spv")),
+    ("scene_relight_nature.frag", "scene.frag", ["REMASTER", "RELIGHT", "NATURE"], ("file", "scene_relight_nature.frag.spv")),
     ("effect.vert", "effect.vert", [], ("file", "effect.vert.spv")),
     ("effect.frag", "effect.frag", [], ("file", "effect.frag.spv")),
     ("remaster_compose.frag", "remaster_compose.frag", [], ("file", "remaster_compose.frag.spv")),
@@ -120,6 +123,9 @@ _RT = [
 for _symbol, _source, _defines in _RT:
     _name = "rt/" + _source + ("." + _defines[0].lower() if _defines else "")
     MODULES.append((_name, "rt/" + _source, _defines, ("header", "VulkanRemasterShaders.h", _symbol)))
+# Lane nature (docs/remaster/nature.md): the traced scene build with the grass and foliage light terms.
+MODULES.append(("rt/scene_rt.frag.rm_traced_nature", "rt/scene_rt.frag", ["RM_TRACED", "NATURE"],
+                ("header", "VulkanRemasterShaders.h", "kRmSceneTracedNatureFragSpv")))
 # The remaster atmosphere (lane atmos, docs/remaster/atmosphere.md): the sun shadow map, the volumetric haze and
 # the per-scene lighting composite.
 MODULES += [

@@ -238,7 +238,7 @@ public:
     VkPipeline gbufferPipeline() const { return gbufferPipeline_; }
     VkPipeline mirrorPipeline() const { return mirrorPipeline_; }
     // The fragment shader of the scene variant (shaders/rt/scene_rt.frag) and its set 5.
-    std::span<const std::uint32_t> sceneFragmentSpv() const;
+    std::span<const std::uint32_t> sceneFragmentSpv(bool nature = false) const;
     VkDescriptorSetLayout sceneSetLayout() const
     {
         return modes_.tracedScene() ? tracedSceneSetLayout_ : smSetLayout_;

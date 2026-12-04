@@ -109,6 +109,10 @@ public:
     // (below kRemasterSlots). nullptr returns to the Classic pipelines.
     void setRemasterPass(const SceneMotion* motion, std::uint32_t slot);
     static constexpr std::uint32_t kRemasterSlots = 4;
+    // The frame block's floats (scene.vert "Frame"): 52, and 28 more for lane nature (natureCapable_).
+    std::uint32_t frameFloats() const { return natureCapable_ ? 80u : 52u; }
+    // Lane nature: the alpha cutout of foliage that sways (drawn solid instead of blended).
+    static constexpr float kNatureCutout = 0.4f;
     // The scene's view-projection for a camera (Vulkan clip space, Y flipped as recordMeshes draws).
     static void viewProjectionFor(const SceneCamera& camera, float aspect, float out[16]);
     // The depth image is also sampled (FSR, debug views): SAMPLED usage and a depth-aspect view.
@@ -168,6 +172,13 @@ public:
         surfaceDebug_ = debugView;
     }
     VkDeviceAddress surfaceTableAddress() const { return surfaceAddress_; }
+
+    // ---- remaster vegetation (lane nature, docs/remaster/nature.md) -------------------------------------
+    // Before enableRemaster: true when a scene light file may ask for "nature". The remaster scene pipelines then
+    // take scene_nature.vert (wind on foliage, the dense grass) and the frame block grows by the nature fields; a
+    // module without the block draws exactly as before (every draw's nature key is 0).
+    void setNatureCapable(bool capable) { natureCapable_ = capable; }
+    const char* sceneVertexFile() const { return natureCapable_ ? "scene_nature.vert.spv" : "scene_rm.vert.spv"; }
 
     bool uploadMovieFrame(int width, int height, const std::uint8_t* rgba,
                           std::string& error);
@@ -266,6 +277,9 @@ private:
         std::uint64_t motionFrame = 0;     // the remaster frame the fields below belong to
         VkDeviceSize previousOffset = 0;
         std::array<float, 12> previousModelRows{};
+        // Lane nature (natureKey), only while natureCapable_: each batch's lowest and highest z in model space, the
+        // share of its area facing up (normal z above 0.8) and its horizontal extent (m).
+        std::vector<std::array<float, 4>> batchBounds;
     };
 
     bool addTexture(const kotor::Texture& source, bool lightmap, GpuTexture& texture, std::string& error);
@@ -506,6 +520,13 @@ private:
     // Remaster relight mode (enableRelight / setRelightPass).
     void destroyRelight();
     float relightMaterial(const kotor::TextureBatch& batch) const;
+    // Lane nature: the draw's nature key (shaders/nature_wind.glsl), 0 for a still surface.
+    std::uint32_t natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const;
+    void writeNatureTextures(const kotor::Scene& scene);
+    bool natureCapable_ = false;
+    // Per scene texture: the sway class (bits 0-1), the flex level (bits 2-3), 16 when the file named it.
+    std::vector<std::uint8_t> natureTextures_;
+    std::uint32_t natureKey_ = 0; // drawBatch's first instance
     RemasterPipelines relightPipelines_;          // opaque, alpha, additive with scene_relight.frag
     VkPipelineLayout relightLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the relight set)
     VkDescriptorSet relightSet_ = VK_NULL_HANDLE;

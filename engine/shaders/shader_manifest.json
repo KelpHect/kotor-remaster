@@ -58,6 +58,43 @@
       "bytes": 45884
     },
     {
+      "module": "scene_nature.vert",
+      "source": "scene.vert",
+      "defines": [
+        "REMASTER",
+        "NATURE"
+      ],
+      "target": "spv1.6",
+      "sink": "scene_nature.vert.spv",
+      "sha256": "594c6a0e9545781af7d8a35c4d2a4c78914e57873676953bc870d27855c2ed58",
+      "bytes": 25280
+    },
+    {
+      "module": "scene_rm_nature.frag",
+      "source": "scene.frag",
+      "defines": [
+        "REMASTER",
+        "NATURE"
+      ],
+      "target": "spv1.6",
+      "sink": "scene_rm_nature.frag.spv",
+      "sha256": "779ebe5da5ae3c8ce6990960dd10cabd3bedc9e83ae0e83a9c3bb35db3abf03b",
+      "bytes": 28192
+    },
+    {
+      "module": "scene_relight_nature.frag",
+      "source": "scene.frag",
+      "defines": [
+        "REMASTER",
+        "RELIGHT",
+        "NATURE"
+      ],
+      "target": "spv1.6",
+      "sink": "scene_relight_nature.frag.spv",
+      "sha256": "59e964aa14eef80ba88ec4dbb7272c5044cc15bb1cac719e415ebf18c1d28d85",
+      "bytes": 54280
+    },
+    {
       "module": "effect.vert",
       "source": "effect.vert",
       "defines": [],
@@ -451,6 +488,18 @@
       "sink": "kPtCompositeFragSpv",
       "sha256": "2a0f50615224ae4056eb7e234b0c83110375a935885f758fdc16a455afd46a2b",
       "bytes": 760
+    },
+    {
+      "module": "rt/scene_rt.frag.rm_traced_nature",
+      "source": "rt/scene_rt.frag",
+      "defines": [
+        "RM_TRACED",
+        "NATURE"
+      ],
+      "target": "spv1.6",
+      "sink": "kRmSceneTracedNatureFragSpv",
+      "sha256": "c86a56ab2abdcbbcc51c6dc0721a983f07417e1bc62aca0d9cb671d820cdf28b",
+      "bytes": 42228
     },
     {
       "module": "atmos_shadow.vert",
