@@ -412,6 +412,7 @@ private:
     // releaseFrameSlot clears): a write into a busy slot would race the GPU, so it is refused and logged.
     std::array<bool, 4> vertexSlotBusy_{};
     bool vertexSlotLogged_ = false;
+    bool vertexRingLogged_ = false;
     std::uint64_t motionFrame_ = 0;        // counts remaster passes
     float motionSeconds_ = 0.0f;           // scene clock since the last remaster pass
     float lastMotionClock_ = -1.0f;
