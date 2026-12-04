@@ -69,8 +69,9 @@ private:
     std::uint32_t findMemoryType(std::uint32_t typeBits, VkMemoryPropertyFlags properties) const;
     bool createPipelines(VkDescriptorSetLayout textureSetLayout, std::string& error);
     void writeSets();
-    void renderSunShadow(VkCommandBuffer cmd, const kotor::Scene& scene, const VulkanScene& sceneRenderer,
-                         const float* sunViewProj);
+    // Depth only, the area's matter with alpha cutouts: the sun shadow map, or the haze depth from the eye.
+    void renderDepth(VkCommandBuffer cmd, const kotor::Scene& scene, const VulkanScene& sceneRenderer,
+                     const float* viewProj, const Image& target, VkExtent2D extent, VkPipeline pipeline);
     void readTimings(std::uint32_t slot);
 
     VkDevice device_ = VK_NULL_HANDLE;
@@ -88,6 +89,7 @@ private:
     VkPipeline temporalPipeline_ = VK_NULL_HANDLE;
     VkPipeline compositePipeline_ = VK_NULL_HANDLE;
     VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
+    VkPipeline hazeDepthPipeline_ = VK_NULL_HANDLE; // the shadow pipeline without the slope bias
     VkSampler nearest_ = VK_NULL_HANDLE;
     VkSampler shadowSampler_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
@@ -98,6 +100,9 @@ private:
     std::vector<void*> frameMapped_;
     std::vector<VkImageView> setDepthView_; // the depth view each set was written with
     Image sunShadow_;
+    // The haze's own depth from the eye at render resolution: like the scene's, but foliage cards and other blended
+    // surfaces count only where their texture is solid, so the haze behind a canopy's gaps is the wall's.
+    Image hazeDepth_;
     Image march_;
     std::array<Image, 2> history_{};
     std::array<Image, 2> distance_{};
