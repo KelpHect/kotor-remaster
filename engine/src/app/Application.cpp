@@ -3447,6 +3447,44 @@ int runSystemsTest(GameSession& game)
     check(game.learnFeat(3), "learn_feat");
     check(game.learnPower(6), "learn_power");
 
+    // Body armour: retail re-makes the body when the Body slot changes (00697610 reads the armour's
+    // BodyVariation and TextureVar), so the avatar's model follows the equip at once, in the same mesh slot.
+    game.setThirdPerson(true);
+    const kotor::BodyVariant armour = kotor::armorBodyVariant(game.install(), "g_a_class5001");
+    const std::size_t avatar = game.playerEntity();
+    const auto bodySlot = [](const kotor::Scene& scene, std::size_t entity) {
+        for (std::size_t i = 0; i < scene.entityMeshes.size(); ++i) {
+            if (scene.entityMeshes[i].entity == entity && !scene.entityMeshes[i].attachModel) {
+                return i;
+            }
+        }
+        return scene.entityMeshes.size();
+    };
+    check(armour.variation >= 1 && avatar < game.scene().entities.size(), "armour_variant_and_avatar");
+    if (armour.variation >= 1 && avatar < game.scene().entities.size()) {
+        const std::string bareModel = game.scene().entities[avatar].model;
+        const std::size_t meshCount = game.scene().entityMeshes.size();
+        const std::size_t slot = bodySlot(game.scene(), avatar);
+        const std::uint64_t bareUid = slot < meshCount ? game.scene().entityMeshes[slot].uid : 0u;
+        const std::shared_ptr<kotor::Mdl> bareMesh = slot < meshCount ? game.scene().entityMeshes[slot].model : nullptr;
+        const std::uint32_t revision = game.scene().meshRevision;
+        check(game.giveItem("g_a_class5001", game.scriptWorld().pc) != script::kObjectInvalid, "armour_given");
+        check(game.equipItem("g_a_class5001"), "armour_equipped");
+        const kotor::Entity& dressed = game.scene().entities[avatar];
+        logInfo(concat("systems test: body ", bareModel, " -> ", dressed.model, " variation ",
+                       dressed.bodyVariant.variation, " texture ", dressed.bodyVariant.texture));
+        check(dressed.bodyVariant == armour && game.wornBodyVariant() == armour, "armour_body_variant");
+        check(dressed.model != bareModel && !dressed.model.empty(), "armour_body_model");
+        check(game.scene().entityMeshes.size() == meshCount && bodySlot(game.scene(), avatar) == slot,
+              "armour_keeps_mesh_slots");
+        // A new uid: the renderers upload the new body (and the ray tracer builds its BLAS) instead of keeping the old.
+        check(slot < meshCount && game.scene().entityMeshes[slot].uid != bareUid
+                  && game.scene().entityMeshes[slot].model != nullptr
+                  && game.scene().entityMeshes[slot].model != bareMesh && game.scene().entityMeshes[slot].visible,
+              "armour_body_mesh_rebuilt");
+        check(game.scene().meshRevision != revision, "armour_bumps_mesh_revision");
+    }
+
     const std::filesystem::path savePath =
         std::filesystem::temp_directory_path() / "kotor_engine_s6_systems.save";
     game.scriptWorld().setLocal(game.scriptWorld().pc, "s6_local",
@@ -3464,6 +3502,17 @@ int runSystemsTest(GameSession& game)
     const script::Value local = restored.scriptWorld().getLocal(
         restored.scriptWorld().pc, "s6_local", script::ValueType::Int);
     check(local.integer == 7, "local_roundtrip");
+    // --save/--load: the avatar exists (default body) before the saved inventory comes back; it wears the armour.
+    {
+        GameSession dressed(game.installPath(), game.module());
+        dressed.setThirdPerson(true);
+        const bool loaded = dressed.load(savePath);
+        const std::size_t body = dressed.playerEntity();
+        check(loaded && body < dressed.scene().entities.size()
+                  && dressed.scene().entities[body].bodyVariant == armour
+                  && dressed.scene().entities[body].model == game.scene().entities[game.playerEntity()].model,
+              "armour_body_after_load");
+    }
 
     logInfo(ok ? "systems test: PASS" : "systems test: FAIL");
     return ok ? 0 : 10;

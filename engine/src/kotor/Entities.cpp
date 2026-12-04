@@ -2274,4 +2274,88 @@ void rebuildEntityWeapons(Scene& scene, Install& install, std::size_t entityInde
     ++scene.meshRevision;
 }
 
+bool rebuildCreatureBody(Scene& scene, Install& install, std::size_t entityIndex, BodyVariant body)
+{
+    if (entityIndex >= scene.entities.size()) {
+        return false;
+    }
+    const std::shared_ptr<const TwoDa> appearances = install.table("appearance");
+    if (appearances == nullptr) {
+        return false;
+    }
+    const std::uint32_t owner = static_cast<std::uint32_t>(entityIndex);
+    // The body mesh's slot: the entity's first mesh that hangs on nothing (rebuildEntityWeapons reads the same).
+    std::size_t slot = scene.entityMeshes.size();
+    for (std::size_t i = 0; i < scene.entityMeshes.size(); ++i) {
+        if (scene.entityMeshes[i].entity == owner && !scene.entityMeshes[i].attachModel) {
+            slot = i;
+            break;
+        }
+    }
+    // Retail 00697610: the Body slot item's BodyVariation picks the appearance row's model letter and
+    // its TextureVar the map number (creatureModel, entityBodyTexture), as at spawn.
+    Entity& entity = scene.entities[entityIndex];
+    std::string texture;
+    entity.bodyVariant = body;
+    entity.model = creatureModel(*appearances, entity.appearance, texture, body);
+    entity.texture = texture;
+    std::string error;
+    const std::shared_ptr<Mdl> model = entity.model.empty() ? nullptr : loadModel(install, entity.model, error);
+    if (!model) {
+        if (!entity.model.empty()) {
+            scene.warnings.push_back(entity.model + ": " + error);
+        }
+        return false;
+    }
+    std::shared_ptr<Mdl> head;
+    const std::string headName = creatureHeadModel(install, *appearances, entity.appearance);
+    if (!headName.empty()) {
+        std::string headError;
+        head = loadModel(install, headName, headError);
+        if (!head && !headError.empty()) {
+            scene.warnings.push_back(headName + ": " + headError);
+        }
+    }
+    const std::size_t before = scene.entityMeshes.size();
+    buildMesh(scene, install, owner, model, nullptr, {}, head, head ? "headhook" : "");
+    if (scene.entityMeshes.size() == before) {
+        return false;
+    }
+    if (slot < before) {
+        // Mesh slots stay where they are: other systems keep indices into this list. The new mesh keeps its
+        // own uid, so the renderers upload it (and the ray tracer builds its BLAS) instead of reusing the old
+        // body's buffers; the clip, its blend and the stance carry over so the body does not snap to rest.
+        EntityMesh& fresh = scene.entityMeshes.back();
+        const EntityMesh& old = scene.entityMeshes[slot];
+        fresh.animation = old.animation;
+        fresh.animationTime = old.animationTime;
+        fresh.animationRate = old.animationRate;
+        fresh.animationLoop = old.animationLoop;
+        fresh.previousAnimation = old.previousAnimation;
+        fresh.previousAnimationTime = old.previousAnimationTime;
+        fresh.previousAnimationLoop = old.previousAnimationLoop;
+        fresh.blendDuration = old.blendDuration;
+        fresh.blendRemaining = old.blendRemaining;
+        fresh.face = old.face;
+        fresh.headYaw = old.headYaw;
+        fresh.headPitch = old.headPitch;
+        fresh.headTurn = old.headTurn;
+        fresh.stanceClip = old.stanceClip;
+        fresh.stancePosition = old.stancePosition;
+        fresh.stancePlaced = old.stancePlaced;
+        fresh.stanceStill = old.stanceStill;
+        fresh.stanceRunning = old.stanceRunning;
+        fresh.stanceSpeed = old.stanceSpeed;
+        fresh.stanceStride = old.stanceStride;
+        fresh.stanceAttack = old.stanceAttack;
+        fresh.visible = old.visible;
+        scene.entityMeshes[slot] = std::move(fresh);
+        scene.entityMeshes.pop_back();
+        refreshEntityMesh(scene.entityMeshes[slot]);
+    }
+    // The hand and head items hang on the new body's nodes (this bumps meshRevision).
+    rebuildEntityWeapons(scene, install, entityIndex);
+    return true;
+}
+
 } // namespace ke::kotor
