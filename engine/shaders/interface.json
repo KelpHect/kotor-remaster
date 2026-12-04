@@ -100,6 +100,17 @@
     "count": 1,
     "block_size": 208,
     "block": "Frame"
+   },
+   {
+    "set": 4,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "SurfaceMaterials",
+    "count": 1,
+    "block_size": 16,
+    "element_stride": 32,
+    "block": "SurfaceMaterials",
+    "readonly": true
    }
   ],
   "push_constant_bytes": 256

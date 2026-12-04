@@ -42,8 +42,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_rm.frag.spv",
-      "sha256": "022b1b3a899b25ae6bf9e68ad8f2b1be5f8d6e203caf6f249259a1d744cb644e",
-      "bytes": 20016
+      "sha256": "4b9b50ba871d113c8eee3ad33ce634a6d3915ffd27e9bb8d2c6457428f968d2c",
+      "bytes": 23132
     },
     {
       "module": "effect.vert",
