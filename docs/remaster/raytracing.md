@@ -296,10 +296,8 @@ roughness or PBR term is added.
    glowing (vertex self-illumination of at least one half: lamps and light panels take no AO, GI or
    emissive light).
 2. **Rays.** `rt_ao.comp` traces `aoRays` cosine rays within `aoRadius` (1.2 m) and stores the open
-   fraction. `rt_gi.comp` handles only dynamically lit pixels, since lightmaps already hold their
-   bounce. It traces one cosine ray, takes the closest hit and shades it. Non-lightmapped hits add
-   albedo × the radiance cache's value at the hit, which gives a second bounce. A miss reads the
-   sky (fog colour, or ambient).
+   fraction. `rt_gi.comp` traces one cosine ray per pixel and stores the light arriving (irradiance / π).
+   What the hit sends back depends on the frame (see "GI" below). A miss reads the sky.
 3. **Denoise** (below).
 4. **Composite.** Inside the scene pass, after every surface the G-buffer holds (the solid ones, then
    the sorted blended ones that are not additive) and before the additive glows and the particles, two
@@ -313,6 +311,47 @@ roughness or PBR term is added.
    alpha reference rasterises its clear texels too (retail leaf cards, `lda_leaf02` in danm13), so
    the G-buffer holds them; at full weight their GI made pale clumps and their AO dark cards in the
    canopies. With the weight, a clear texel takes neither, and a half-clear one half of each.
+
+### GI
+
+The GI pass bounces whatever lights the frame, so its colour is the colour of what the rays meet: a white wall
+beside a red trim takes red, a floor near a fire takes orange. Two frames:
+
+- **Retail** (lightmaps, no relight block). A hit is lit as Classic lights it: its lightmap, or the ambient plus
+  the frame lights, plus its self-illumination. Non-lightmapped hits add albedo × the radiance cache. Receivers:
+  dynamically lit surfaces, at `remaster.rt_gi_strength` (60 %), and lightmapped ones at the scene light file's
+  **`gi_strength`** (default 0.35; 0 turns it off). The lightmap already holds the baked light, so the bounce on top
+  of it is a share, enough for the colour bleed without lighting the room twice.
+- **Relit** (lane relight, docs/remaster/relight.md). Nothing baked is left to hold the bounce, so it is traced
+  from the live light (`GiLightBlock`, `rt_gi.comp` set 3, a copy of the relight frame block made each frame by
+  `VulkanBackend::giLightBlock`). A hit's albedo (the texel in linear light; a rough metal reflects it too, as F0,
+  so dielectric or metal every surface bounces its albedo) times the light on it:
+  - the key light (sun or moon) through one shadow ray toward a point on its disc;
+  - the relight lights (the file's own and the area's, `retail_lights`), one picked by what it brings, through
+    its shadow ray, weighted by the pick; so a lamp behind a wall lights nothing through it;
+  - its cached bounce (the radiance cache: one more bounce each frame, so light keeps bouncing), or before the
+    cache holds it, relight's sky hemisphere dimmed by the hit's lightmap;
+  - plus what it emits: vertex self-illumination when `--rt-emissive` is off (that pass samples those triangles
+    itself), and on **emissive-class** surfaces (the material table: light strips, screens) without vertex
+    self-illumination, the texel at `kGiPanelRadiance` (8). Those are lightmapped panels, which the emissive pass
+    does not sample, so the GI rays are what lets them light the wall and floor around them. When the emissive
+    lane gives them their own emission and puts them in `emissive[]`, `giRelitHit` must stop counting them.
+  - A sky dome (class sky) and a miss send the relight sky (from above) or ground colour (from below).
+  - One ray's value is clamped to 16 (fireflies).
+
+  Every relit surface receives it, lightmapped or not. `scene_relight.frag` reads the denoised result
+  (`VulkanRelight::attachGi`: set 5 bindings 3 and 4, the GI and the G-buffer depth; the fragment takes it only where
+  the G-buffer holds its own surface) and uses it **in place of** relight's unoccluded sky hemisphere: the rays see
+  the sky where it is open and walls where it is not, so interiors are not lit by a sky they cannot see. It feeds
+  the diffuse lobe and, weighted by the Fresnel term, the specular one (the material table makes the Endar Spire's
+  walls metal, which have no diffuse lobe to bleed colour into). The composite then adds no GI (it would add it in the target's 2.2 encoding).
+
+With relight and `--rt-shadows` / `--rt-reflections`, the relit batches keep the relight pipelines (their key light
+has its own cascades); the batches relight does not touch (unlit, sky, creatures with `"creatures": false`) take the
+ray tracing scene pipelines. Relit surfaces therefore get no traced mirror reflections yet.
+
+The radiance cache holds light in the frame's units (linear when relit, the target's encoding otherwise): switching
+between the two clears it.
 
 ### Radiance cache
 

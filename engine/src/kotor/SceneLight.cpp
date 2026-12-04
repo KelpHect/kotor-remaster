@@ -415,6 +415,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
         if (key == "exposure") {
             return s.number(v, path, -8.0f, 8.0f, light.exposure);
         }
+        if (key == "gi_strength") {
+            return s.number(v, path, 0.0f, 4.0f, light.giStrength);
+        }
         if (key == "sun") {
             light.hasSun = true;
             const bool sunOk = s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {

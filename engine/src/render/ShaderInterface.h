@@ -47,9 +47,11 @@ inline constexpr std::uint32_t kSceneRelightFragSet4Binding1Count = 1u; // stora
 inline constexpr std::uint32_t kSceneRelightFragSet4Binding1BlockBytes = 16u;
 inline constexpr std::uint32_t kSceneRelightFragSet4Binding1ElementStride = 32u;
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding0Count = 1u; // uniform_buffer RelightFrame
-inline constexpr std::uint32_t kSceneRelightFragSet5Binding0BlockBytes = 2448u;
+inline constexpr std::uint32_t kSceneRelightFragSet5Binding0BlockBytes = 2464u;
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding1Count = 1u; // combined_image_sampler relightShadow
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding2Count = 1u; // combined_image_sampler relightShadowDepth
+inline constexpr std::uint32_t kSceneRelightFragSet5Binding3Count = 1u; // combined_image_sampler relightGi
+inline constexpr std::uint32_t kSceneRelightFragSet5Binding4Count = 1u; // combined_image_sampler relightGiDepth
 
 // effect.vert (vert)
 inline constexpr std::uint32_t kEffectVertPushConstantBytes = 0u;
@@ -268,6 +270,8 @@ inline constexpr std::uint32_t kRtRtGiCompSet2Binding1ElementStride = 16u;
 inline constexpr std::uint32_t kRtRtGiCompSet2Binding2Count = 1u; // storage_buffer CacheValue
 inline constexpr std::uint32_t kRtRtGiCompSet2Binding2BlockBytes = 0u;
 inline constexpr std::uint32_t kRtRtGiCompSet2Binding2ElementStride = 16u;
+inline constexpr std::uint32_t kRtRtGiCompSet3Binding0Count = 1u; // uniform_buffer GiLight
+inline constexpr std::uint32_t kRtRtGiCompSet3Binding0BlockBytes = 1616u;
 
 // rt/rt_emissive.comp (comp)
 inline constexpr std::uint32_t kRtRtEmissiveCompPushConstantBytes = 16u;
