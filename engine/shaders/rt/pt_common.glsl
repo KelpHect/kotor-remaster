@@ -41,6 +41,8 @@ layout(set = 1, binding = 0, std140) uniform PtParams {
     uvec4 flags;    // x kFlag*, y bounces, z samples per pixel, w frame
     vec4 tuning;    // x exposure, y caustic strength, z max history (frames), w photons this frame
     vec4 caustic;   // x total target area, y fixed-point scale, z reference frames, w light weight total
+    vec4 shadowLight; // retail's creature shadow light: xyz, w its darkening at the fan's centre (0: none)
+    vec4 shadowDisk;  // the fan: xyz its centre, w its radius (the darkening falls to 0 there)
 } pt;
 
 layout(set = 1, binding = 1, std430) readonly buffer PtMaterials { PtMaterial materials[]; };
@@ -152,6 +154,25 @@ bool ptCandidate(uint record, uint primitive, vec2 bary, uint mode)
     return candidateSolid(record, primitive, bary); // a record past this frame's: solid, read nothing
 }
 
+// Texture coordinates per world unit of the last hit's triangle (ptSurfaceAt), for its mip (ptLod): the base
+// texture's set (uv) and the lightmap's (uv1). rt_common's hitLod assumes one repeat per world unit, which on
+// KotOR's tiled ground and rock (several units per repeat) reads mips 2-4 too small: blurred textures, and
+// lightmaps blurred across their chart edges (dark seams).
+float ptUvDensity = 1.0;
+float ptUv1Density = 1.0;
+
+// The mip of texture `tex` read with `density` texture coordinates per world unit at a hit `dist` along the
+// ray cone (one render pixel wide at the eye).
+float ptLod(uint tex, float dist, float density)
+{
+    if (!rtTextureValid(tex)) {
+        return 0.0;
+    }
+    ivec2 size = textureSize(textures[nonuniformEXT(rtTex(tex))], 0);
+    float footprint = max(dist * rtFrame.eye.w, 1e-6) * density * float(max(size.x, size.y));
+    return clamp(log2(max(footprint, 1e-6)), 0.0, 12.0);
+}
+
 // rt_common's Surface for a committed hit.
 Surface ptSurfaceAt(vec3 origin, vec3 dir, float t, uint record, uint primitive, vec2 bary, mat4x3 toWorld)
 {
@@ -179,6 +200,17 @@ Surface ptSurfaceAt(vec3 origin, vec3 dir, float t, uint record, uint primitive,
     s.uv = vertexUv(data, tri.x, 6u) * w.x + vertexUv(data, tri.y, 6u) * w.y + vertexUv(data, tri.z, 6u) * w.z;
     s.uv1 = vertexUv(data, tri.x, 8u) * w.x + vertexUv(data, tri.y, 8u) * w.y + vertexUv(data, tri.z, 8u) * w.z;
     s.selfIllum = vertexVec3(data, tri.x, 10u) * w.x + vertexVec3(data, tri.y, 10u) * w.y + vertexVec3(data, tri.z, 10u) * w.z;
+    {
+        float worldArea = length(geometric);
+        vec2 a = vertexUv(data, tri.x, 6u);
+        vec2 b = vertexUv(data, tri.y, 6u) - a;
+        vec2 c = vertexUv(data, tri.z, 6u) - a;
+        ptUvDensity = worldArea > 1e-10 ? sqrt(abs(b.x * c.y - b.y * c.x) / worldArea) : 1.0;
+        a = vertexUv(data, tri.x, 8u);
+        b = vertexUv(data, tri.y, 8u) - a;
+        c = vertexUv(data, tri.z, 8u) - a;
+        ptUv1Density = worldArea > 1e-10 ? sqrt(abs(b.x * c.y - b.y * c.x) / worldArea) : 1.0;
+    }
     mat3 rotation = mat3(toWorld[0], toWorld[1], toWorld[2]);
     s.normal = rotation * n;
     if (dot(s.normal, s.normal) < 1e-8) {
@@ -324,6 +356,32 @@ float ptSunVisibility(vec3 origin, vec3 dir, float tmax)
     return 0.0;
 }
 
+// Retail's creature shadow on a lightmapped surface (VulkanPathTracer::prepare): the factor its light keeps.
+// A lightmap holds static light only, so what a creature or other moving mesh blocks is taken off the way
+// retail's stencil shadow does: black at the fan's alpha (intensity x 0.5 at the centre, 0 at the ring),
+// where the nearest thing towards the shadow light is a dynamic mesh.
+vec3 ptCreatureShadow(vec3 position, vec3 normal)
+{
+    if (pt.shadowLight.w <= 0.0) {
+        return vec3(1.0);
+    }
+    float fan = 1.0 - length(position.xy - pt.shadowDisk.xy) / max(pt.shadowDisk.w, 1e-3);
+    float alpha = pt.shadowLight.w * clamp(fan, 0.0, 1.0);
+    if (alpha <= 0.0) {
+        return vec3(1.0);
+    }
+    vec3 to = pt.shadowLight.xyz - position;
+    float dist = length(to);
+    if (dist < 1e-3) {
+        return vec3(1.0);
+    }
+    Surface s = ptTrace(offsetOrigin(position, normal), to / dist, dist, kRayPrimary);
+    if (!s.hit || (rtRecord(s.record).flags & kGeomDynamic) == 0u) {
+        return vec3(1.0);
+    }
+    return toLinear(vec3(1.0 - alpha)); // the display colour x (1 - alpha), in linear terms
+}
+
 vec3 ptOffset(vec3 position, vec3 normal)
 {
     return offsetOrigin(position, normal);
@@ -347,7 +405,8 @@ Shade ptShade(Surface s, float coneDistance)
     GeomRecord r = rtRecord(s.record);
     PtMaterial m = ptMaterial(s.record);
     vec2 uv = s.uv * m.uv.xy + m.uv.zw;
-    vec4 texel = textureLod(textures[nonuniformEXT(rtTex(r.texture))], uv, hitLod(r.texture, coneDistance));
+    float density = ptUvDensity * max(abs(m.uv.x), abs(m.uv.y));
+    vec4 texel = textureLod(textures[nonuniformEXT(rtTex(r.texture))], uv, ptLod(r.texture, coneDistance, density));
     vec3 base = toLinear(texel.rgb);
     Shade o;
     o.kind = m.kind;
@@ -373,7 +432,7 @@ Shade ptShade(Surface s, float coneDistance)
     // parts) is path traced, and its paths see the lightmapped world lit by its lightmap.
     if ((r.flags & kGeomLightmap) != 0u && rtTextureValid(r.lightmap)) {
         o.baked = true;
-        o.light = toLinear(min(rtTexel(r.lightmap, s.uv1, hitLod(r.lightmap, coneDistance)).rgb, vec3(1.0)));
+        o.light = toLinear(min(rtTexel(r.lightmap, s.uv1, ptLod(r.lightmap, coneDistance, ptUv1Density)).rgb, vec3(1.0)));
     }
     if ((m.kind & kMatEnvMap) != 0u) {
         o.mirror = 1.0 - texel.a;
@@ -571,14 +630,12 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
             // the dome as it is.
             radiance += throughput * (sh.unlit && !specular ? max(sh.emission, pt.sky.rgb) : sh.emission);
         }
-        if (depth >= bounces) {
-            break;
-        }
         if (sh.baked) {
-            // The lightmap is the light leaving it towards the path (a diffuse radiance cache): no light
+            // The lightmap is the light leaving it towards the path (a diffuse radiance cache, counted like
+            // emission, at any depth: the bright sand a creature stands on lights it from below): no light
             // sampling and no diffuse bounce from here; a mirror lobe still goes on.
             radiance += throughput * sh.albedo * sh.light;
-            if (sh.mirror <= 1e-4) {
+            if (depth >= bounces || sh.mirror <= 1e-4) {
                 break;
             }
             dir = reflect(dir, s.normal);
@@ -587,6 +644,9 @@ vec3 tracePath(vec3 origin, vec3 dir, float coneDistance, int bounces, bool neeE
             specular = true;
             origin = ptOffset(s.position, s.normal);
             continue;
+        }
+        if (depth >= bounces) {
+            break;
         }
         float diffuseWeight = maxOf(sh.albedo);
         float mirrorWeight = sh.mirror;

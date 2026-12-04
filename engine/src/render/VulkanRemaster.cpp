@@ -3441,6 +3441,7 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     scene_ = &scene;
     if (pathTracer_) {
         pathTracer_->setScene(scene);
+        pathTracer_->setShadowFocus(shadowFocus);
     }
     if (modes_.rayTracing()) {
         writeLights(scene, instances); // before the descriptors: the buffers may grow
