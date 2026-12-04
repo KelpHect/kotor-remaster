@@ -428,6 +428,9 @@ struct QuestTraceOps {
             }
         }
         for (const std::uint16_t id : ids) {
+            if (id >= originals.size()) {
+                continue; // action-table ids are 0..771; keeps the store in bounds for any other id
+            }
             originals[id] = g.sim_->handlers.get(id);
             g.sim_->handlers.add(id, &QuestTraceOps::answeringAction);
             installed.push_back(id);
