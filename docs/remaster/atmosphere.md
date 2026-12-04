@@ -39,7 +39,8 @@ keys starting with `_` are notes.
 | `grade.temperature`, `tint` | -1..1 white balance, luminance kept |
 | `grade.saturation`, `contrast` | contrast around mid grey in log space |
 | `lights[]` | `type` point or spot, `position`, `colour`, `radius` (m), `intensity`, `casts_shadow`, `direction`, `cone` (half angle), `softness`, `volumetric` (scatters in the haze, default on), `relight` (screen-space light on surfaces, default off) |
-| `volumetrics` | `enabled`, `density` (per m at the base height), `height_falloff` (per m), `base_height` (world z, default the area's entry), `anisotropy` (HG g), `intensity`, `colour`, `max_distance` (m), `ambient`, `sun_shafts` |
+| `volumetrics` | `enabled`, `density` (per m at the base height), `height_falloff` (per m), `base_height` (world z, default the area's entry), `anisotropy` (HG g), `intensity`, `colour`, `max_distance` (m), `ambient`, `sun_shafts`, `clear_distance` (m: no haze nearer, full density from twice it), `sky_veil` (0..1, the share of the haze in front of the sky) |
+| `sky` | the procedural sky and time of day, below |
 
 ## Extra lights
 
@@ -57,6 +58,10 @@ tracer runs.
 
 All compute or plain raster; no ray queries.
 
+0. **Haze depth**: the area's matter drawn depth-only from the eye with this frame's (jittered) projection, alpha
+   cutouts tested like the shadow map. The scene's own depth holds the whole card of blended foliage (retail
+   draws canopies blended with depth writes), which made the haze treat a canopy's gaps as solid; the haze
+   integrates against this depth instead, and the leaves keep the haze of the wall behind their gaps.
 1. **Sun shadow map**: 2048², D32, orthographic, a box of half size `max_distance` around the eye (texel-snapped)
    and 250 m either side along the sun. Rooms and objects with their alpha cutouts (blended surfaces tested at
    0.5); no glows, effects, water, grass or `_sky` rooms.

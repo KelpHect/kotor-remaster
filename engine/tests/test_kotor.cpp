@@ -401,7 +401,8 @@ void testSceneLight()
         "grade": {"temperature": 0.2, "saturation": 1.1},
         "fog": {"enabled": false, "density": 2},
         "lights": [{"type": "spot", "position": [1, 2, 3], "direction": [0, 0, -2], "cone": 20, "relight": true}],
-        "volumetrics": {"enabled": true, "density": 0.02, "base_height": null, "max_distance": 60}
+        "volumetrics": {"enabled": true, "density": 0.02, "base_height": null, "max_distance": 60,
+                        "clear_distance": 12, "sky_veil": 0.4}
     })";
     expect(ke::kotor::parseSceneLight(json, light, error), "scene light: a full file parses");
     expect(light.appliesTo("danm13") && !light.appliesTo("danm14"), "scene light: module match ignores case");
@@ -414,6 +415,8 @@ void testSceneLight()
     expect(light.volumetrics.enabled && *light.volumetrics.enabled && !light.volumetrics.baseHeight
                && light.volumetrics.maxDistance == 60.0f,
            "scene light: volumetrics");
+    expect(light.volumetrics.clearDistance == 12.0f && std::fabs(light.volumetrics.skyVeil - 0.4f) < 1e-6f,
+           "scene light: clear distance and sky veil");
     expect(light.needsComposite(), "scene light: exposure and grade need the composite");
 
     ke::kotor::Scene scene;
@@ -444,6 +447,7 @@ void testSceneLight()
     };
     expect(refused(R"({"sun": {"azimuth": 10}})"), "scene light: azimuth without elevation refused");
     expect(refused(R"({"sunn": {}})"), "scene light: unknown key refused");
+    expect(refused(R"({"volumetrics": {"sky_veil": 2}})"), "scene light: sky veil above 1 refused");
     expect(refused(R"({"exposure": 99})"), "scene light: out of range refused");
     expect(refused(R"({"lights": [{"colour": [1, 1, 1]}]})"), "scene light: a light without a position refused");
     expect(refused(R"({"exposure": 1,})"), "scene light: trailing comma refused");

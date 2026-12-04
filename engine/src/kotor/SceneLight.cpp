@@ -634,6 +634,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "sun_shafts") {
                     return s.number(f, p, 0.0f, kColourMax, vol.sunShafts);
                 }
+                if (k == "clear_distance") {
+                    return s.number(f, p, 0.0f, 1000.0f, vol.clearDistance);
+                }
+                if (k == "sky_veil") {
+                    return s.number(f, p, 0.0f, 1.0f, vol.skyVeil);
+                }
                 kn = false;
                 return true;
             });
@@ -785,7 +791,7 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         std::ostringstream line;
         line << "volumetrics " << (*v.enabled ? "on" : "off") << " density " << v.density << " falloff "
              << v.heightFalloff << " g " << v.anisotropy << " intensity " << v.intensity << " max distance "
-             << v.maxDistance;
+             << v.maxDistance << " clear distance " << v.clearDistance << " sky veil " << v.skyVeil;
         log.push_back(line.str());
     }
     scene.sceneLight = file;

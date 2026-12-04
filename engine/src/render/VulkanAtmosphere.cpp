@@ -40,6 +40,7 @@ struct AtmosFrame {
     float grade1[4];
     float grade2[4];
     float grade3[4];
+    float range[4];
     float lightPosition[16][4];
     float lightColour[16][4];
     float lightSpot[16][4];
@@ -549,6 +550,11 @@ bool VulkanAtmosphere::createPipelines(VkDescriptorSetLayout textureSetLayout, s
         info.pDynamicState = &dynamic;
         info.layout = shadowLayout_;
         ok = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &shadowPipeline_) == VK_SUCCESS;
+        if (ok) {
+            shadowRaster.depthBiasEnable = VK_FALSE;
+            shadowRaster.depthBiasSlopeFactor = 0.0f;
+            ok = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &hazeDepthPipeline_) == VK_SUCCESS;
+        }
     }
     for (VkShaderModule made : all) {
         if (made != VK_NULL_HANDLE) {
@@ -576,6 +582,9 @@ bool VulkanAtmosphere::resize(VkExtent2D extent, std::string& error)
     if (!createImage(sunShadow_, kShadowFormat, {kShadowSize, kShadowSize},
                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
                      error)
+        || !createImage(hazeDepth_, kShadowFormat, extent,
+                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
+                        error)
         || !createImage(march_, kHazeFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
         || !createImage(history_[0], kHazeFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
         || !createImage(history_[1], kHazeFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
@@ -688,33 +697,33 @@ void VulkanAtmosphere::readTimings(std::uint32_t slot)
     queryWritten_[slot] = false;
 }
 
-void VulkanAtmosphere::renderSunShadow(VkCommandBuffer cmd, const kotor::Scene& scene, const VulkanScene& sceneRenderer,
-                                       const float* sunViewProj)
+void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const kotor::Scene& scene, const VulkanScene& sceneRenderer,
+                                   const float* viewProj, const Image& target, VkExtent2D extent, VkPipeline pipeline)
 {
     VkRenderingAttachmentInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    depth.imageView = sunShadow_.view;
+    depth.imageView = target.view;
     depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     depth.clearValue.depthStencil = {1.0f, 0};
     VkRenderingInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    rendering.renderArea.extent = {kShadowSize, kShadowSize};
+    rendering.renderArea.extent = extent;
     rendering.layerCount = 1;
     rendering.pDepthAttachment = &depth;
     vkCmdBeginRendering(cmd, &rendering);
-    if (sunViewProj == nullptr) {
+    if (viewProj == nullptr) {
         vkCmdEndRendering(cmd);
         return;
     }
-    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(kShadowSize), static_cast<float>(kShadowSize), 0.0f, 1.0f};
-    const VkRect2D scissor{{0, 0}, {kShadowSize, kShadowSize}};
+    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0f, 1.0f};
+    const VkRect2D scissor{{0, 0}, extent};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     ShadowPush push{};
-    std::memcpy(push.sunViewProj, sunViewProj, sizeof(push.sunViewProj));
+    std::memcpy(push.sunViewProj, viewProj, sizeof(push.sunViewProj));
     VkDescriptorSet bound = VK_NULL_HANDLE;
     for (const RemasterInstance& instance : sceneRenderer.collectShadowCasters()) {
         if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE || instance.indexBuffer == VK_NULL_HANDLE) {
@@ -777,8 +786,8 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     }
     const std::uint32_t parity = parity_;
     const VkDescriptorSet set = sets_[slot * 2u + parity];
-    if (setDepthView_[slot * 2u + parity] != frame.depthView) {
-        VkDescriptorImageInfo depth{nearest_, frame.depthView, frame.depthLayout};
+    if (setDepthView_[slot * 2u + parity] != hazeDepth_.view) {
+        VkDescriptorImageInfo depth{nearest_, hazeDepth_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet write{};
         write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write.dstSet = set;
@@ -787,16 +796,18 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.pImageInfo = &depth;
         vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-        setDepthView_[slot * 2u + parity] = frame.depthView;
+        setDepthView_[slot * 2u + parity] = hazeDepth_.view;
     }
     if (!imagesInitialized_) {
         for (Image* image : {&march_, &history_[0], &history_[1], &distance_[0], &distance_[1]}) {
             imageBarrier(cmd, image->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                          VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, kCompute | kFragment, kRead | kWrite);
         }
-        imageBarrier(cmd, sunShadow_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
-                     kCompute | kFragment, kRead);
+        for (Image* image : {&sunShadow_, &hazeDepth_}) {
+            imageBarrier(cmd, image->image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+                         kCompute | kFragment, kRead);
+        }
         imagesInitialized_ = true;
     }
 
@@ -906,6 +917,8 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     const float balanceLuma = 0.2126f * balance.x + 0.7152f * balance.y + 0.0722f * balance.z;
     balance = balance * (1.0f / std::max(balanceLuma, 1e-3f));
     set4(block.grade3, balance, g.neutral() ? 0.0f : 1.0f);
+    block.range[0] = haze.clearDistance;
+    block.range[1] = std::clamp(haze.skyVeil, 0.0f, 1.0f);
     std::memcpy(frameMapped_[slot], &block, sizeof(block));
 
     if (loggedFor_ != scene.sceneLight.get() || loggedModule_ != scene.module || loggedVolumetrics_ != settings.volumetrics) {
@@ -917,7 +930,8 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                            ? concat("on (density ", haze.density, "/m, height falloff ", haze.heightFalloff,
                                     "/m from z ", baseHeight, ", g ", haze.anisotropy, ", intensity ", haze.intensity,
                                     ", sun shafts ", sunOn ? haze.sunShafts : 0.0f, ", ambient ", haze.ambient,
-                                    ", max distance ", haze.maxDistance, " m, ", kSteps, " steps at ", half_.width, "x",
+                                    ", max distance ", haze.maxDistance, " m, clear to ", haze.clearDistance,
+                                    " m, sky veil ", haze.skyVeil, ", ", kSteps, " steps at ", half_.width, "x",
                                     half_.height, ")")
                            : std::string("off"),
                        ", exposure ", settings.exposure, " stops, grade ", g.neutral() ? "neutral" : "on", ", lights ",
@@ -935,11 +949,21 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
                      VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        renderSunShadow(cmd, scene, sceneRenderer, sunOn ? block.sunViewProj : nullptr);
+        renderDepth(cmd, scene, sceneRenderer, sunOn ? block.sunViewProj : nullptr, sunShadow_,
+                    {kShadowSize, kShadowSize}, shadowPipeline_);
         imageBarrier(cmd, sunShadow_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kCompute | kFragment, kRead);
     }
+    // The haze depth, with this frame's jittered projection like the scene's depth.
+    imageBarrier(cmd, hazeDepth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
+                 VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                 VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    renderDepth(cmd, scene, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_);
+    imageBarrier(cmd, hazeDepth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                 VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kCompute | kFragment, kRead);
     if (queries_ != VK_NULL_HANDLE) {
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, slot * 4u + 1u);
     }
@@ -1027,6 +1051,7 @@ void VulkanAtmosphere::shutdown()
                        " ms, composite ", compositeTotal_ / n, " ms (", timed_, " frames)"));
     }
     destroyImage(sunShadow_);
+    destroyImage(hazeDepth_);
     destroyImage(march_);
     for (Image& image : history_) {
         destroyImage(image);
@@ -1054,7 +1079,8 @@ void VulkanAtmosphere::shutdown()
         vkDestroyDescriptorPool(device_, pool_, nullptr);
         pool_ = VK_NULL_HANDLE;
     }
-    for (VkPipeline* pipeline : {&marchPipeline_, &temporalPipeline_, &compositePipeline_, &shadowPipeline_}) {
+    for (VkPipeline* pipeline : {&marchPipeline_, &temporalPipeline_, &compositePipeline_, &shadowPipeline_,
+                                  &hazeDepthPipeline_}) {
         if (*pipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(device_, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;

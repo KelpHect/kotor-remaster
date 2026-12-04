@@ -22,6 +22,7 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 grade1;           // rgb 1 / gamma, w saturation
     vec4 grade2;           // rgb gain, w contrast
     vec4 grade3;           // rgb white balance, w 1 = grade on
+    vec4 range;            // x clear distance (metres, 0 = none), y sky veil (share of the haze before the sky)
     vec4 lightPosition[kAtmosMaxLights]; // xyz, w radius
     vec4 lightColour[kAtmosMaxLights];   // linear rgb x intensity, w flags (1 volumetric, 2 relight)
     vec4 lightSpot[kAtmosMaxLights];     // xyz direction, w 1 = spot

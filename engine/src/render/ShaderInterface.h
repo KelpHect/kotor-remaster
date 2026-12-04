@@ -711,7 +711,7 @@ inline constexpr std::uint32_t kAtmosMarchCompSet0Binding1Count = 1u; // combine
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding2Count = 1u; // storage_image marchOut
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding5Count = 1u; // storage_image halfDistanceOut
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7BlockBytes = 1424u;
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7BlockBytes = 1440u;
 
 // atmos_temporal.comp (comp)
 inline constexpr std::uint32_t kAtmosTemporalCompPushConstantBytes = 0u;
@@ -720,7 +720,7 @@ inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding3Count = 1u; // stor
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding4Count = 1u; // storage_image historyOut
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding5Count = 1u; // storage_image halfDistance
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7BlockBytes = 1424u;
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7BlockBytes = 1440u;
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding8Count = 1u; // storage_image previousHalfDistance
 
 // atmos_composite.frag (frag)
@@ -731,6 +731,6 @@ inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding4Count = 1u; // sto
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding5Count = 1u; // storage_image halfDistance
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding6Count = 1u; // combined_image_sampler sceneCopy
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7BlockBytes = 1424u;
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7BlockBytes = 1440u;
 
 } // namespace ke::shader_interface
