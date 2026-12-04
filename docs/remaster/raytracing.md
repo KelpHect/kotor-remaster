@@ -55,10 +55,11 @@ a couple of AO and GI rays. Hit shading is simple: texture × lightmap, or ambie
 There is no material graph that would need hit-group shaders. So we chose
 **`VK_KHR_ray_query`**, used inline:
 
-- in the scene fragment shader (`scene_rt.frag`: rm-frame's `scene.frag` built with `REMASTER`, plus the
-  ray terms) for shadows and reflections. That keeps Classic's
-  forward shading as it is and changes only the terms that rays replace;
-- in compute (`rt_ao.comp`, `rt_gi.comp`) for AO and GI.
+- in compute only: `rt_shadows.comp` and `rt_reflections.comp` for shadows and reflections,
+  `rt_ao.comp`, `rt_gi.comp` and `rt_emissive.comp` for AO, GI and emissive light. The scene fragment
+  shader (`scene_rt.frag`: rm-frame's `scene.frag` built with `REMASTER`) reads what the shadow and
+  reflection passes wrote. That keeps Classic's forward shading as it is and changes only the terms
+  that rays replace (see "Rays from compute").
 
 An RT pipeline would add a shader binding table, a second shading path for every material, and a
 full-screen dispatch for each effect, for no gain at these ray counts. It is the better fit for
@@ -74,6 +75,58 @@ Device requirements, checked by `queryRemasterCaps`:
   feature structs onto it (`RayTracingDeviceFeatures`).
 
 If any of these is missing, the fallbacks apply.
+
+## Rays from compute
+
+No fragment or vertex shader runs a ray query: `scripts/shaders.py reflect` fails on any graphics module
+that declares `RayQueryKHR`. On the RX 9070 XT (driver 26.11.2, `unk_m41aa`, lane rm-audit, 4 Dec) any
+frame drawn with the old ray query build of `scene_rt.frag` reset the GPU (TDR, `VK_ERROR_DEVICE_LOST`
+on frame 2-3), even with `KOTOR_RT_PHASE=norays`, where no query and no counter atomic ran, while
+every compute pass with ray queries ran on the same scene, TLAS and set. So shadows and reflections
+moved to compute:
+
+1. **G-buffer** (`gbuffer.frag`, `RM_TRACED` build while `--rt-shadows` or `--rt-reflections` runs):
+   besides the normal and albedo, two RGBA16F targets: `gShade` (xyz the scene shader's own shading
+   normal, front-facing and bump-mapped; w = 8 + flags: 1 a shadow receiver (shade mode 0), 2 lightmapped,
+   4 environment mapped) and `gGeometry` (the triangle's geometric normal facing the eye). It records
+   every batch that writes depth and is not additive, as below.
+   With `--rt-reflections`, a **mirror layer** follows: the same shader built `RM_MIRROR` (only the shade
+   and geometry outputs) on its own depth (D32), shade and geometry targets, recording only the
+   environment-mapped batches, so it holds the nearest mirror surface at every pixel. The G-buffer
+   keeps one surface per pixel: on `lev_m40aa` the mirror floor under the bunks is seen through a nearer
+   blended floor, which holds the G-buffer pixel, and without the layer those pixels lost their reflection.
+2. **`rt_shadows.comp`**, one invocation per pixel: for each frame light with the shadow flag (the only
+   lights the scene shader ever traced: an object light casts only when it is one of them), the
+   first 16 in frame order (nearest the eye first), the visibility from the G-buffer surface, against
+   dynamic casters only on a lightmapped pixel and everything otherwise, hard or soft
+   (`--rt-soft-shadows`, the light's source) exactly as the fragment shader traced it. A light behind
+   the shading normal or too faint to count gets no ray. Output: **RGBA16UI, 4 bits per light slot**
+   (15 = lit, 16 slots, four per channel; a base storage format, unlike RG32UI); a caster past the 16th counts as lit.
+3. **`rt_reflections.comp`**, per mirror-layer pixel: the mirror ray (`reflect(view, normal)` with
+   the bump-mapped normal), its closest hit shaded with fog. Output: **RGBA16F**, rgb the hit, a = 1
+   where the ray hit.
+4. **Scene pass** (`scene_rt.frag`, `RM_TRACED`): set 5 holds the frame block (binding 1), the shadow
+   target (6), the reflection target (7), the G-buffer depth (8) and the mirror layer's depth (9). A
+   fragment uses the shadow target only where the G-buffer's surface at its pixel lies at its own
+   position (within twice the ray offset): the same surface; and the reflection target only where the
+   mirror layer's surface does. A light's visibility comes from its slot, and the blocked share comes off
+   the Classic light as before; a hit replaces the environment map's sample. A fragment the G-buffer does
+   not hold (an additive surface, or one behind a blended surface that holds the pixel) gets no traced
+   shadow, where the fragment shader traced one: the one known difference from the per-fragment rays.
+
+Budgets and diagnostics stay: each pixel traces at most 64 shadow rays, and both passes together
+reserve their rays from the frame's ray counter (`rtFrame.budget`, 2^26 rays, scaled down by the
+canary) in chunks of 8. `KOTOR_RT_PHASE=norays` runs the passes without reserving a ray (every light
+lit, every mirror ray a miss), `counter` reserves and starts no query, `trivial` and `noquery` work as
+in the other passes. The passes record in the `scene` watchdog segment, just before the scene pass
+(outside rendering), as the fragment rays counted there before: a slow traced pass turns off only
+`rt_shadows` and `rt_reflections`. The G-buffer and the mirror layer stay in `prepare`.
+
+Barriers: the G-buffer's and the mirror layer's attachment writes before the compute reads (`COLOR_ATTACHMENT_OUTPUT` and
+`LATE_FRAGMENT_TESTS` to `COMPUTE_SHADER` and `FRAGMENT_SHADER`), and the passes' storage writes before
+the scene pass reads them (`COMPUTE_SHADER` to `FRAGMENT_SHADER`). The shadow and reflection targets are
+one per frame in flight; the G-buffer and mirror images are shared, ordered by `beginFrame`'s full barrier after
+the last frame's remaster work. All of them stay in `GENERAL`.
 
 ## Acceleration structures
 
@@ -107,7 +160,7 @@ Details:
 |---|---|---|
 | Opaque | Yes, as `OPAQUE` geometry | |
 | Alpha-tested (`alphaRef >= 0`, e.g. grates, foliage cards) | Yes, as non-opaque geometry with an alpha test | Alpha-cutout textures |
-| Alpha-blended (`blend == Alpha`) | Yes, tested at alpha 0.5 | A pane at 30 % alpha still blocks rays |
+| Alpha-blended (`blend == Alpha`) | Yes, tested at alpha 0.5 (or its alpha reference, if higher); environment-masked ones keep their reference | A pane at 30 % alpha still blocks rays |
 | Additive (glows, beams) | No | Light, not matter |
 | Water (`envOnlyAlpha >= 0`) | No | Its look is the reflection itself |
 | Grass (`maxDistance > 0`) | No | Thousands of cards; the cost does not pay |
@@ -155,8 +208,8 @@ KotOR's own data and nothing invented.
   light is the texel (a coarse mip) × the self-illumination or vertex colour, × alpha for additive ones.
   Up to 16384 triangles; fixtures are grouped by their light, the free triangles last.
 - **Random numbers**: `rtSeed(pixel, salt)` and `rtRandom(state)`.
-- Set 5 of the scene pipelines and set 0 of the compute passes: 0 TLAS, 1 frame block, 2 records,
-  3 lights, 4 emissive triangles, 5 textures (variable count, last).
+- Set 0 of the compute passes: 0 TLAS, 1 frame block, 2 records, 3 lights, 4 emissive triangles,
+  5 textures (variable count, last). The scene pipelines' set 5 holds no TLAS ("Rays from compute").
 
 ## Lights
 
@@ -225,7 +278,7 @@ roughness or PBR term is added.
 - Rays see the whole TLAS, so objects off screen, behind the camera and moving (creatures, doors,
   droids) appear in reflections.
 
-- The mirror ray from the surface replaces the environment-map sample. It uses `reflect(view, normal)`
+- The mirror ray from the surface (`rt_reflections.comp`) replaces the environment-map sample. It uses `reflect(view, normal)`
   with the bump-mapped normal when there is one.
 - The closest hit is shaded as texture × lightmap (or ambient + lights) with fog.
 - A miss keeps the Classic cube/sphere environment map, so the sky and anything past the trace
@@ -255,6 +308,11 @@ roughness or PBR term is added.
    Two draws replace a dual-source blend, so no extra device feature is needed. The sorted order
    puts every additive surface last, so the split keeps the single pass's draw order. Additive glows
    and particles stay un-occluded, as in Classic.
+   Both draws are weighted by the surface's **cover**, the G-buffer albedo's alpha: the alpha the
+   scene shader blends a blended batch with (1 for every other batch). A blended batch without an
+   alpha reference rasterises its clear texels too (retail leaf cards, `lda_leaf02` in danm13), so
+   the G-buffer holds them; at full weight their GI made pale clumps and their AO dark cards in the
+   canopies. With the weight, a clear texel takes neither, and a half-clear one half of each.
 
 ### Radiance cache
 
@@ -300,7 +358,7 @@ Candidates evaluated:
   can implement the interface without other changes.
 
 Ray-traced shadows and reflections are not denoised: they use one hard ray per light and one mirror
-ray, which do not need it. Soft shadows (area-light cones) would need the FidelityFX shadow denoiser,
+ray, which do not need it (soft shadows: 4-bit visibility per light, 15 levels). Soft shadows (area-light cones) would need the FidelityFX shadow denoiser,
 which is MIT and Vulkan. That is an open item.
 
 Motion vectors and jitter belong to lane rm-frame. Until its foundation lands, reprojection uses the
@@ -328,8 +386,9 @@ VulkanBackend::recordRemasterFrame (rm-frame)
   -> beginFrame (timestamps, barrier after last frame's remaster passes)
   frame_.beginFrame -> SceneMotion; setRemasterPass
   -> prepare: BLAS builds/refits, TLAS, records, frame UBO (SceneMotion's matrices), shadow cube
-  -> G-buffer prepass, AO/GI/emissive rays, radiance cache resolve, denoise
-                                                  (only with --rt-ao / --rt-gi / --rt-emissive)
+  -> G-buffer prepass, shadow and reflection rays (rt_shadows / rt_reflections), AO/GI/emissive rays,
+     radiance cache resolve, denoise      (G-buffer with any of --rt-shadows / --rt-reflections /
+                                           --rt-ao / --rt-gi / --rt-emissive)
   scene pass into HDR / motion / reactive: solid surfaces (ray tracing scene pipelines, set 5),
      blended surfaces that are not additive, composite, additive surfaces and particles
   -> endScene (timestamp)
@@ -339,8 +398,8 @@ VulkanBackend::recordRemasterFrame (rm-frame)
 ```
 
 Descriptor sets of the scene variant pipelines: 0-3 the four textures, 4 rm-frame's frame block,
-5 the ray tracing set (TLAS, frame UBO, geometry records, lights, emissive triangles, bindless
-textures; or the shadow cube).
+5 the traced scene set (frame UBO, shadow target, reflection target, G-buffer depth; or the frame UBO
+and the shadow cube). The scene pipelines hold no acceleration structure and no ray query.
 The push block is rm-frame's (previous model rows in place of the view-projection).
 
 Images stay in `GENERAL` layout. Screen targets follow the remaster frame's render extent: resizes

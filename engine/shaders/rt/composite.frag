@@ -32,10 +32,14 @@ void main()
     float scale = 1.0;
     vec3 add = vec3(0.0);
     if (n.w > 0.3) {
+        // The surface's cover (gbuffer.frag outAlbedo.a): a blended surface shows only that much of itself,
+        // the rest is what lies behind it, which this light does not belong to.
+        vec4 surface = texelFetch(gAlbedo, pixel, 0);
+        float cover = clamp(surface.a, 0.0, 1.0);
         if (cp.aoOn > 0.5) {
-            scale = clamp(texelFetch(aoSignal, pixel, 0).r, 0.0, 1.0);
+            scale = mix(1.0, clamp(texelFetch(aoSignal, pixel, 0).r, 0.0, 1.0), cover);
         }
-        vec3 albedo = texelFetch(gAlbedo, pixel, 0).rgb;
+        vec3 albedo = surface.rgb * cover;
         if (cp.giOn > 0.5 && n.w < 0.75) {
             add = albedo * max(texelFetch(giSignal, pixel, 0).rgb, vec3(0.0)) * cp.giStrength * scale;
         }

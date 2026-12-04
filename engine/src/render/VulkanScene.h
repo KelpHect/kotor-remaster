@@ -451,7 +451,8 @@ private:
     // additive), the composite, then BlendedAdditive (the additive ones and the particles). The sorted
     // order puts every additive surface last, so the split draws in the single pass's order. GBuffer
     // records every surface that writes depth and is not additive (what the composite lands on).
-    enum class Phase { All, Opaque, Blended, BlendedAdditive, GBuffer };
+    // GBuffer and Mirror: the remaster's G-buffer and mirror layer (VulkanRemaster::beginGBuffer, beginMirror).
+    enum class Phase { All, Opaque, Blended, BlendedAdditive, GBuffer, Mirror };
     struct PendingBlend {
         GpuMesh* mesh;
         const kotor::TextureBatch* batch;
