@@ -183,7 +183,7 @@ std::int32_t numberInt(const Gff& gff, std::uint32_t structure, const char* labe
                        std::int32_t fallback = 0)
 {
     const GffField* value = field(gff, structure, label);
-    return value != nullptr ? static_cast<std::int32_t>(gff.number(*value)) : fallback;
+    return value != nullptr ? truncateToInt32(gff.number(*value)) : fallback;
 }
 
 float numberFloat(const Gff& gff, std::uint32_t structure, const char* label, float fallback = 0.0f)
