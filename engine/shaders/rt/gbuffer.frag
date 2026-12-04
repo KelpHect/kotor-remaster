@@ -32,6 +32,7 @@ void main()
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
+        return; // SPIR-V 1.6 discard demotes to a helper that would run on: end it here
     }
     vec3 normal = normalize(vNormal);
     if (!gl_FrontFacing) {

@@ -97,6 +97,7 @@ void main()
 #endif
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
+        return; // SPIR-V 1.6 discard demotes to a helper that would run on: end it here
     }
     if (pc.params.w > 3.5) {
         // Vertex program 0078de48 and the texture shader / ATI shader of 004331d0 / 00432d70: the frame

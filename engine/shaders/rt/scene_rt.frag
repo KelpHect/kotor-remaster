@@ -305,6 +305,7 @@ void main()
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
+        return; // SPIR-V 1.6 discard demotes to a helper that would run on: end it here
     }
     if (pc.params.w > 3.5) {
         vec2 uv = gl_FragCoord.xy * pc.lightPositions[0].xy;
