@@ -1778,23 +1778,34 @@ private:
                 vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice_, f, surface_, &supported);
                 return supported == VK_TRUE;
             };
-            fgAsync = take([&](std::uint32_t f) {
-                return (flags(f) & VK_QUEUE_COMPUTE_BIT) != 0 && (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0;
-            });
-            fgPresent = take([&](std::uint32_t f) {
-                return presents(f) && (flags(f) & VK_QUEUE_COMPUTE_BIT) != 0 && (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0;
-            });
+            // Video and optical flow families take no part (RX 9070 XT, driver 26.11.2: family 3 is video encode
+            // only; FSR 4.0.0's swapchain crashed in amdvlk64.dll while creating with its image acquire queue there).
+            constexpr VkQueueFlags kGeneral = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+            auto general = [&](std::uint32_t f) { return (flags(f) & kGeneral) != 0; };
+            auto graphics = [&](std::uint32_t f) { return (flags(f) & VK_QUEUE_GRAPHICS_BIT) != 0; };
+            auto compute = [&](std::uint32_t f) { return (flags(f) & VK_QUEUE_COMPUTE_BIT) != 0; };
+            fgAsync = take([&](std::uint32_t f) { return compute(f) && !graphics(f); });
+            // Present: the FidelityFX sample's first choice is a graphics + compute family that presents (a second
+            // queue of the game's family on AMD); the SDK then composes on the present queue. Then compute, then
+            // transfer, always presentable.
+            fgPresent = take([&](std::uint32_t f) { return presents(f) && graphics(f) && compute(f); });
             if (fgPresent.family == UINT32_MAX) {
-                fgPresent = take(presents);
+                fgPresent = take([&](std::uint32_t f) { return presents(f) && compute(f); });
             }
+            if (fgPresent.family == UINT32_MAX) {
+                fgPresent = take([&](std::uint32_t f) { return presents(f) && general(f); });
+            }
+            // Image acquire needs no capability; the sample prefers a family without graphics, compute and
+            // transfer, which on this AMD driver is the video encode family. Here: a transfer-only family, then a
+            // compute one without graphics, then any general family.
             fgAcquire = take([&](std::uint32_t f) {
-                return (flags(f) & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT)) == 0;
+                return (flags(f) & VK_QUEUE_TRANSFER_BIT) != 0 && !compute(f) && !graphics(f);
             });
             if (fgAcquire.family == UINT32_MAX) {
-                fgAcquire = take([&](std::uint32_t f) { return (flags(f) & VK_QUEUE_GRAPHICS_BIT) == 0; });
+                fgAcquire = take([&](std::uint32_t f) { return compute(f) && !graphics(f); });
             }
             if (fgAcquire.family == UINT32_MAX) {
-                fgAcquire = take([](std::uint32_t) { return true; });
+                fgAcquire = take(general);
             }
             if (fgPresent.family == UINT32_MAX || fgAcquire.family == UINT32_MAX) {
                 fgUnavailable_ = "no spare GPU queues for frame generation";
