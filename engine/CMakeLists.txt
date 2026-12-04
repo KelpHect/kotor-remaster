@@ -302,6 +302,18 @@ if(KOTOR_ENGINE_BUILD_TESTS)
     add_test(NAME smoke_imgui_selftest COMMAND kotor_engine --self-test)
     set_tests_properties(smoke_imgui_selftest PROPERTIES TIMEOUT 30)
 
+    # Formatting and lint on the lines this branch changed (not the whole tree), against the merge-base with
+    # lane/integration. Skipped (exit 77) when clang-format or ruff is not installed. Run: ctest -L format
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME format_changed_lines
+                 COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/format.py" --check --skip-if-missing)
+        set_tests_properties(format_changed_lines PROPERTIES
+            LABELS format
+            SKIP_RETURN_CODE 77
+            TIMEOUT 120)
+    endif()
+
     # Module integration tests use the user's read-only install. The path can
     # be overridden with KOTOR_INSTALL at configure time; absent installs skip.
     set(KOTOR_TEST_INSTALL "$ENV{KOTOR_INSTALL}")

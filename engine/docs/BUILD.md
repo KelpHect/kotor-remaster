@@ -189,6 +189,33 @@ research artifacts are present. `scripts/check_vm_corpus.py` writes the parity
 report and `scripts/check_install_readonly.py` proves the install was not
 modified.
 
+## Formatting and lint
+
+`engine/.clang-format` (C++) and `ruff.toml` at the repository root (Python) describe the style the code already has:
+LLVM base, 4-space indent, 120 columns, Allman braces for function bodies only, left-aligned pointers, includes left in
+their hand-grouped order. They are enforced on **changed lines only**, never as a whole-tree reformat, so the open lane
+branches keep merging cleanly.
+
+```bat
+python engine\scripts\format.py --check          rem changed lines vs the merge-base with lane/integration
+python engine\scripts\format.py --check --base master
+python engine\scripts\format.py --fix            rem reformat those lines in place
+ctest --preset msvc-release -L format            rem the same check as a test (skipped when the tools are missing)
+```
+
+- C++ goes through `git clang-format --diff <base>` (the script finds LLVM's `git-clang-format` and `clang-format`
+  under `C:\Program Files\LLVM\bin`, on PATH, or in `LLVM_DIR`).
+- Python goes through `ruff format --range` per changed hunk, and `ruff check` findings are listed only when they sit
+  on a changed line. Install ruff per user: `uv tool install ruff` (or `pip install --user ruff`).
+- The base is the merge-base with `lane/integration` (then `master`); override with `--base REF` or `KOTOR_FORMAT_BASE`.
+- Generated files are skipped: the SPIR-V headers `src/render/Vulkan*Shaders.h`, `third_party/`, and the paths listed
+  under `extend-exclude` in `ruff.toml`. GLSL under `shaders/` has its own `.clang-format` and is not touched here.
+- Java (the Ghidra scripts) is not set up. If wanted later: `google-java-format --replace --aosp` over the six files.
+
+After the lane merge train has landed, the whole tree is formatted once with `engine/scripts/reformat_all.py`, which
+records its commit in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs` makes
+`git blame` skip it). Do not run it on a shared branch before then.
+
 ## Dependency pinning / offline notes
 
 `cmake/Dependencies.cmake` contains the exact commit archives and SHA-256 hashes.
