@@ -19,7 +19,8 @@ layout(set = 0, binding = 0) uniform sampler2D sceneCopy;
 layout(set = 0, binding = 1) uniform sampler2D noiseTex;
 layout(set = 0, binding = 2) uniform sampler2D lastFrame;
 
-void main() {
+void main()
+{
     vec3 c = texture(sceneCopy, vUv).rgb;
     if (pc.flags.z > 0.5) {
         // Speed blur, register combiners 0x128 (004299c0): last frame x ratio + frame x (1 - ratio).

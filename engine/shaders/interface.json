@@ -1,0 +1,3548 @@
+{
+ "scene.vert": {
+  "stage": "vert",
+  "bindings": [],
+  "push_constant_bytes": 256
+ },
+ "scene.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "lightmapTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 2,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "envTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "bumpTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "scene_rm.vert": {
+  "stage": "vert",
+  "bindings": [
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "scene_rm.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "lightmapTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 2,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "envTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "bumpTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "effect.vert": {
+  "stage": "vert",
+  "bindings": [],
+  "push_constant_bytes": 0
+ },
+ "effect.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "noiseTex",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "lastFrame",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 96
+ },
+ "remaster_compose.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneColour",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "motion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "reactive",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "depth",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 32
+ },
+ "remaster_hdr.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "scene",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "ui",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 48
+ },
+ "shadow.vert": {
+  "stage": "vert",
+  "bindings": [],
+  "push_constant_bytes": 112
+ },
+ "shadow.frag": {
+  "stage": "frag",
+  "bindings": [],
+  "push_constant_bytes": 112
+ },
+ "ui.vert": {
+  "stage": "vert",
+  "bindings": [],
+  "push_constant_bytes": 16
+ },
+ "ui.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "sampled_image",
+    "name": "uTexture",
+    "count": 1,
+    "dim": "texture2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "sampler",
+    "name": "uSampler",
+    "count": 1
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "post_fullscreen.vert": {
+  "stage": "vert",
+  "bindings": [],
+  "push_constant_bytes": 0
+ },
+ "post_gtao.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "depthTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 48
+ },
+ "post_gtao_apply.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "visibilityTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "depthTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 32
+ },
+ "post_bloom_down.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "source",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 32
+ },
+ "post_bloom_up.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "source",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "post_composite.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "bloomTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/scene_rt.frag.rm_ray_query": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "lightmapTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 2,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "envTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "bumpTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   },
+   {
+    "set": 5,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 5,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 5,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 5,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 5,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 5,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "rt/scene_rt.frag.rm_shadow_map": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "lightmapTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 2,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "envTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "bumpTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   },
+   {
+    "set": 5,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 5,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "shadowCube",
+    "count": 1,
+    "dim": "samplerCube"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "rt/gbuffer.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "rt/rt_ao.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "gDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "storage_image",
+    "name": "outSignal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_image",
+    "name": "outPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/rt_gi.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "gDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "storage_image",
+    "name": "outSignal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_image",
+    "name": "outPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 2,
+    "binding": 0,
+    "kind": "storage_buffer",
+    "name": "CacheKeys",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CacheKeys",
+    "readonly": false
+   },
+   {
+    "set": 2,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "CacheAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "CacheAccum",
+    "readonly": false
+   },
+   {
+    "set": 2,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "CacheValue",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "CacheValue",
+    "readonly": false
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/rt_emissive.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "gDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "storage_image",
+    "name": "outSignal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_image",
+    "name": "outPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 2,
+    "binding": 0,
+    "kind": "storage_buffer",
+    "name": "Previous",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "Previous",
+    "readonly": true
+   },
+   {
+    "set": 2,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "Current",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "Current",
+    "readonly": false
+   },
+   {
+    "set": 2,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "previousPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/rc_resolve.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 2,
+    "binding": 0,
+    "kind": "storage_buffer",
+    "name": "CacheKeys",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CacheKeys",
+    "readonly": false
+   },
+   {
+    "set": 2,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "CacheAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "CacheAccum",
+    "readonly": false
+   },
+   {
+    "set": 2,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "CacheValue",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "CacheValue",
+    "readonly": false
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "rt/dn_temporal.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "inSignal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "inHistory",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "inPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "inPrevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "inNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_image",
+    "name": "outSignal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/dn_atrous.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "inSignal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "inHistory",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "inPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "inPrevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "inNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_image",
+    "name": "outSignal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/composite.vert": {
+  "stage": "vert",
+  "bindings": [],
+  "push_constant_bytes": 0
+ },
+ "rt/composite.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "aoSignal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "giSignal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "emissiveSignal",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 32
+ },
+ "rt/shadowmap.vert": {
+  "stage": "vert",
+  "bindings": [],
+  "push_constant_bytes": 128
+ },
+ "rt/shadowmap.frag": {
+  "stage": "frag",
+  "bindings": [],
+  "push_constant_bytes": 128
+ },
+ "rt/pt_primary.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "PtParams",
+    "count": 1,
+    "block_size": 112,
+    "block": "PtParams"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "PtMaterials",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "PtMaterials",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "PtLightCdf",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "PtLightCdf",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_buffer",
+    "name": "DiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "DiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_buffer",
+    "name": "GiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "GiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "sceneMotion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "gPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 10,
+    "kind": "storage_image",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 11,
+    "kind": "combined_image_sampler",
+    "name": "prevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 12,
+    "kind": "combined_image_sampler",
+    "name": "prevNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 14,
+    "kind": "storage_image",
+    "name": "gEmission",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 15,
+    "kind": "storage_image",
+    "name": "outDirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "outIndirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 17,
+    "kind": "storage_image",
+    "name": "outSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 18,
+    "kind": "storage_image",
+    "name": "outAccumDiffuse",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 20,
+    "kind": "storage_image",
+    "name": "outAccumSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 21,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumSpecular",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 22,
+    "kind": "combined_image_sampler",
+    "name": "denoisedDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 23,
+    "kind": "storage_image",
+    "name": "outColour",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 24,
+    "kind": "storage_buffer",
+    "name": "CausticAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CausticAccum",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 25,
+    "kind": "storage_image",
+    "name": "outCaustic",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 26,
+    "kind": "combined_image_sampler",
+    "name": "prevCaustic",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 27,
+    "kind": "combined_image_sampler",
+    "name": "colourCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/pt_di.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "PtParams",
+    "count": 1,
+    "block_size": 112,
+    "block": "PtParams"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "PtMaterials",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "PtMaterials",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "PtLightCdf",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "PtLightCdf",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_buffer",
+    "name": "DiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "DiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_buffer",
+    "name": "GiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "GiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "sceneMotion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "gPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 10,
+    "kind": "storage_image",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 11,
+    "kind": "combined_image_sampler",
+    "name": "prevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 12,
+    "kind": "combined_image_sampler",
+    "name": "prevNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 14,
+    "kind": "storage_image",
+    "name": "gEmission",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 15,
+    "kind": "storage_image",
+    "name": "outDirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "outIndirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 17,
+    "kind": "storage_image",
+    "name": "outSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 18,
+    "kind": "storage_image",
+    "name": "outAccumDiffuse",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 20,
+    "kind": "storage_image",
+    "name": "outAccumSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 21,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumSpecular",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 22,
+    "kind": "combined_image_sampler",
+    "name": "denoisedDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 23,
+    "kind": "storage_image",
+    "name": "outColour",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 24,
+    "kind": "storage_buffer",
+    "name": "CausticAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CausticAccum",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 25,
+    "kind": "storage_image",
+    "name": "outCaustic",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 26,
+    "kind": "combined_image_sampler",
+    "name": "prevCaustic",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 27,
+    "kind": "combined_image_sampler",
+    "name": "colourCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/pt_indirect.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "PtParams",
+    "count": 1,
+    "block_size": 112,
+    "block": "PtParams"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "PtMaterials",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "PtMaterials",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "PtLightCdf",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "PtLightCdf",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_buffer",
+    "name": "DiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "DiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_buffer",
+    "name": "GiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "GiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "sceneMotion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "gPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 10,
+    "kind": "storage_image",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 11,
+    "kind": "combined_image_sampler",
+    "name": "prevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 12,
+    "kind": "combined_image_sampler",
+    "name": "prevNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 14,
+    "kind": "storage_image",
+    "name": "gEmission",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 15,
+    "kind": "storage_image",
+    "name": "outDirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "outIndirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 17,
+    "kind": "storage_image",
+    "name": "outSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 18,
+    "kind": "storage_image",
+    "name": "outAccumDiffuse",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 20,
+    "kind": "storage_image",
+    "name": "outAccumSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 21,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumSpecular",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 22,
+    "kind": "combined_image_sampler",
+    "name": "denoisedDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 23,
+    "kind": "storage_image",
+    "name": "outColour",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 24,
+    "kind": "storage_buffer",
+    "name": "CausticAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CausticAccum",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 25,
+    "kind": "storage_image",
+    "name": "outCaustic",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 26,
+    "kind": "combined_image_sampler",
+    "name": "prevCaustic",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 27,
+    "kind": "combined_image_sampler",
+    "name": "colourCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/pt_gi.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "PtParams",
+    "count": 1,
+    "block_size": 112,
+    "block": "PtParams"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "PtMaterials",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "PtMaterials",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "PtLightCdf",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "PtLightCdf",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_buffer",
+    "name": "DiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "DiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_buffer",
+    "name": "GiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "GiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "sceneMotion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "gPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 10,
+    "kind": "storage_image",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 11,
+    "kind": "combined_image_sampler",
+    "name": "prevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 12,
+    "kind": "combined_image_sampler",
+    "name": "prevNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 14,
+    "kind": "storage_image",
+    "name": "gEmission",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 15,
+    "kind": "storage_image",
+    "name": "outDirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "outIndirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 17,
+    "kind": "storage_image",
+    "name": "outSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 18,
+    "kind": "storage_image",
+    "name": "outAccumDiffuse",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 20,
+    "kind": "storage_image",
+    "name": "outAccumSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 21,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumSpecular",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 22,
+    "kind": "combined_image_sampler",
+    "name": "denoisedDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 23,
+    "kind": "storage_image",
+    "name": "outColour",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 24,
+    "kind": "storage_buffer",
+    "name": "CausticAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CausticAccum",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 25,
+    "kind": "storage_image",
+    "name": "outCaustic",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 26,
+    "kind": "combined_image_sampler",
+    "name": "prevCaustic",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 27,
+    "kind": "combined_image_sampler",
+    "name": "colourCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/pt_accumulate.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "PtParams",
+    "count": 1,
+    "block_size": 112,
+    "block": "PtParams"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "PtMaterials",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "PtMaterials",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "PtLightCdf",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "PtLightCdf",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_buffer",
+    "name": "DiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "DiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_buffer",
+    "name": "GiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "GiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "sceneMotion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "gPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 10,
+    "kind": "storage_image",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 11,
+    "kind": "combined_image_sampler",
+    "name": "prevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 12,
+    "kind": "combined_image_sampler",
+    "name": "prevNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 14,
+    "kind": "storage_image",
+    "name": "gEmission",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 15,
+    "kind": "storage_image",
+    "name": "outDirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "outIndirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 17,
+    "kind": "storage_image",
+    "name": "outSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 18,
+    "kind": "storage_image",
+    "name": "outAccumDiffuse",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 20,
+    "kind": "storage_image",
+    "name": "outAccumSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 21,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumSpecular",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 22,
+    "kind": "combined_image_sampler",
+    "name": "denoisedDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 23,
+    "kind": "storage_image",
+    "name": "outColour",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 24,
+    "kind": "storage_buffer",
+    "name": "CausticAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CausticAccum",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 25,
+    "kind": "storage_image",
+    "name": "outCaustic",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 26,
+    "kind": "combined_image_sampler",
+    "name": "prevCaustic",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 27,
+    "kind": "combined_image_sampler",
+    "name": "colourCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/pt_photons.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "PtParams",
+    "count": 1,
+    "block_size": 112,
+    "block": "PtParams"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "PtMaterials",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "PtMaterials",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "PtLightCdf",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "PtLightCdf",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_buffer",
+    "name": "DiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "DiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_buffer",
+    "name": "GiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "GiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "sceneMotion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "gPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 10,
+    "kind": "storage_image",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 11,
+    "kind": "combined_image_sampler",
+    "name": "prevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 12,
+    "kind": "combined_image_sampler",
+    "name": "prevNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 14,
+    "kind": "storage_image",
+    "name": "gEmission",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 15,
+    "kind": "storage_image",
+    "name": "outDirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "outIndirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 17,
+    "kind": "storage_image",
+    "name": "outSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 18,
+    "kind": "storage_image",
+    "name": "outAccumDiffuse",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 20,
+    "kind": "storage_image",
+    "name": "outAccumSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 21,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumSpecular",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 22,
+    "kind": "combined_image_sampler",
+    "name": "denoisedDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 23,
+    "kind": "storage_image",
+    "name": "outColour",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 24,
+    "kind": "storage_buffer",
+    "name": "CausticAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CausticAccum",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 25,
+    "kind": "storage_image",
+    "name": "outCaustic",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 26,
+    "kind": "combined_image_sampler",
+    "name": "prevCaustic",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 27,
+    "kind": "combined_image_sampler",
+    "name": "colourCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 28,
+    "kind": "storage_buffer",
+    "name": "Targets",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "Targets",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 29,
+    "kind": "storage_buffer",
+    "name": "TargetBatches",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 32,
+    "block": "TargetBatches",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 30,
+    "kind": "storage_buffer",
+    "name": "CausticLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "CausticLights",
+    "readonly": true
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/pt_caustic.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "PtParams",
+    "count": 1,
+    "block_size": 112,
+    "block": "PtParams"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "PtMaterials",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "PtMaterials",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "PtLightCdf",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "PtLightCdf",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_buffer",
+    "name": "DiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "DiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_buffer",
+    "name": "GiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "GiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "sceneMotion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "gPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 10,
+    "kind": "storage_image",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 11,
+    "kind": "combined_image_sampler",
+    "name": "prevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 12,
+    "kind": "combined_image_sampler",
+    "name": "prevNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 14,
+    "kind": "storage_image",
+    "name": "gEmission",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 15,
+    "kind": "storage_image",
+    "name": "outDirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "outIndirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 17,
+    "kind": "storage_image",
+    "name": "outSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 18,
+    "kind": "storage_image",
+    "name": "outAccumDiffuse",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 20,
+    "kind": "storage_image",
+    "name": "outAccumSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 21,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumSpecular",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 22,
+    "kind": "combined_image_sampler",
+    "name": "denoisedDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 23,
+    "kind": "storage_image",
+    "name": "outColour",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 24,
+    "kind": "storage_buffer",
+    "name": "CausticAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CausticAccum",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 25,
+    "kind": "storage_image",
+    "name": "outCaustic",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 26,
+    "kind": "combined_image_sampler",
+    "name": "prevCaustic",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 27,
+    "kind": "combined_image_sampler",
+    "name": "colourCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/pt_output.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "PtParams",
+    "count": 1,
+    "block_size": 112,
+    "block": "PtParams"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "PtMaterials",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "PtMaterials",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "PtLightCdf",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "PtLightCdf",
+    "readonly": true
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "storage_buffer",
+    "name": "DiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "DiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_buffer",
+    "name": "GiReservoirs",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "GiReservoirs",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "combined_image_sampler",
+    "name": "sceneMotion",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "gPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 10,
+    "kind": "storage_image",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 11,
+    "kind": "combined_image_sampler",
+    "name": "prevPosition",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 12,
+    "kind": "combined_image_sampler",
+    "name": "prevNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 14,
+    "kind": "storage_image",
+    "name": "gEmission",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 15,
+    "kind": "storage_image",
+    "name": "outDirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "outIndirect",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 17,
+    "kind": "storage_image",
+    "name": "outSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 18,
+    "kind": "storage_image",
+    "name": "outAccumDiffuse",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 20,
+    "kind": "storage_image",
+    "name": "outAccumSpecular",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 21,
+    "kind": "combined_image_sampler",
+    "name": "prevAccumSpecular",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 22,
+    "kind": "combined_image_sampler",
+    "name": "denoisedDiffuse",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 23,
+    "kind": "storage_image",
+    "name": "outColour",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 24,
+    "kind": "storage_buffer",
+    "name": "CausticAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CausticAccum",
+    "readonly": false
+   },
+   {
+    "set": 1,
+    "binding": 25,
+    "kind": "storage_image",
+    "name": "outCaustic",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 26,
+    "kind": "combined_image_sampler",
+    "name": "prevCaustic",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 27,
+    "kind": "combined_image_sampler",
+    "name": "colourCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/pt_composite.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "ptColour",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 0
+ }
+}

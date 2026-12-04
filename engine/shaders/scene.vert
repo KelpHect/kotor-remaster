@@ -48,7 +48,8 @@ layout(set = 4, binding = 0) uniform Frame {
 } frame;
 #endif
 
-void main() {
+void main()
+{
     // A force shell (params.w 3): retail program 0x797488 / 0x794600 moves each vertex out along its
     // model-space normal by env[12].x, which 00477830 and 0048d040 set to the model's +0x11c (0.02 from 006a1220).
     vec4 local = vec4(pc.params.w > 2.5 && pc.params.w < 3.5 ? aPosition + aNormal * 0.02 : aPosition, 1.0);

@@ -4,6 +4,8 @@
 // pixel's surface (fixed point, atomics); rc_resolve.comp folds them into the running value each frame.
 // Stands in for FSR Radiance Caching until AMD ships it for Vulkan (RadianceCache interface, C++).
 
+#include "bounds.glsl"
+
 const uint kCacheEntries = 1u << 18u;
 const uint kCacheProbes = 8u;
 const float kCacheFixed = 256.0;
@@ -42,9 +44,9 @@ vec4 cacheLookup(vec3 position, vec3 normal, vec3 eye)
     cacheKey(position, normal, eye, slot, checksum);
     for (uint probe = 0u; probe < kCacheProbes; ++probe) {
         uint i = (slot + probe) & (kCacheEntries - 1u);
-        uint key = cacheKeys[i];
+        uint key = AT(cacheKeys, i);
         if (key == checksum) {
-            return cacheValue[i];
+            return AT(cacheValue, i);
         }
         if (key == 0u) {
             break;
@@ -60,13 +62,13 @@ void cacheAdd(vec3 position, vec3 normal, vec3 eye, vec3 radiance)
     cacheKey(position, normal, eye, slot, checksum);
     for (uint probe = 0u; probe < kCacheProbes; ++probe) {
         uint i = (slot + probe) & (kCacheEntries - 1u);
-        uint previous = atomicCompSwap(cacheKeys[i], 0u, checksum);
+        uint previous = atomicCompSwap(AT(cacheKeys, i), 0u, checksum);
         if (previous == 0u || previous == checksum) {
             uvec3 fixedPoint = uvec3(clamp(radiance, vec3(0.0), vec3(64.0)) * kCacheFixed);
-            atomicAdd(cacheAccum[i].x, fixedPoint.x);
-            atomicAdd(cacheAccum[i].y, fixedPoint.y);
-            atomicAdd(cacheAccum[i].z, fixedPoint.z);
-            atomicAdd(cacheAccum[i].w, 1u);
+            atomicAdd(AT(cacheAccum, i).x, fixedPoint.x);
+            atomicAdd(AT(cacheAccum, i).y, fixedPoint.y);
+            atomicAdd(AT(cacheAccum, i).z, fixedPoint.z);
+            atomicAdd(AT(cacheAccum, i).w, 1u);
             return;
         }
     }

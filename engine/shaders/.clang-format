@@ -1,0 +1,34 @@
+# GLSL style for engine/shaders (checked by `ctest -L shaders`, shaders.py format; fix with --fix).
+Language: Cpp
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 0
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  AfterStruct: false
+  AfterControlStatement: Never
+  BeforeElse: false
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AlignAfterOpenBracket: Align
+AlignTrailingComments:
+  Kind: Leave
+SpacesBeforeTrailingComments: 1
+PointerAlignment: Left
+SortIncludes: Never
+ReflowComments: false
+IndentPPDirectives: None
+MaxEmptyLinesToKeep: 1
+AlignConsecutiveDeclarations: None
+AlignConsecutiveAssignments: None
+AlignOperands: DontAlign
+BreakBeforeBinaryOperators: NonAssignment
+ContinuationIndentWidth: 4
+AllowAllParametersOfDeclarationOnNextLine: true
+BinPackArguments: true
+BinPackParameters: true
+PenaltyReturnTypeOnItsOwnLine: 1000
+AllowShortRecordOnASingleLine: Always

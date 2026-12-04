@@ -12,7 +12,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 vec3 accumAt(ivec2 p)
 {
     uint at = pixelIndex(p) * 3u;
-    return vec3(float(causticAccum[at]), float(causticAccum[at + 1u]), float(causticAccum[at + 2u])) / pt.caustic.y;
+    return vec3(float(AT(causticAccum, at)), float(AT(causticAccum, at + 1u)), float(AT(causticAccum, at + 2u))) / pt.caustic.y;
 }
 
 void main()
