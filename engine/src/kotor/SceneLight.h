@@ -82,6 +82,23 @@ struct SceneLight {
         float sunShafts = 1.0f;          // share of the sun (0 = haze lit by ambient and lights only)
         float clearDistance = 0.0f;      // metres: no haze nearer than this, full density from twice it
         float skyVeil = 1.0f;            // share of the haze in front of the sky (0 = clear sky)
+        // Lane worlds: light-shaft control. The sun's phase peak is capped (looking into a low sun stays a glow,
+        // not a white wall), and the scattered light is soft-limited to this many times the scene's measured
+        // mean luminance, after the exposure (0 = off; then the haze is not scaled by the exposure, as before).
+        float shaftLimit = 0.0f;
+        float shaftPhaseMax = 0.0f;      // cap of the Henyey-Greenstein peak (isotropic = 1; 0 = none)
+        // Lane worlds: a low ground-hugging dust layer, textured by wind-advected noise ("ground_dust").
+        struct GroundDust {
+            bool enabled = false;
+            float density = 0.02f;       // extinction per metre at the ground, where the noise is thickest
+            float height = 1.5f;         // metres: e-folding height above the base height
+            Vec3 colour{1.0f, 0.85f, 0.65f}; // scattering albedo
+            float scale = 6.0f;          // metres: size of the drifting wisps
+            float contrast = 1.0f;       // 0 = uniform layer .. 2 = sparse wisps
+            float windSpeed = 3.0f;      // metres per game second
+            float windDirection = 60.0f; // compass degrees the wind blows toward
+            float reach = 0.0f;          // metres: thinner beyond this (0 = the haze's max distance)
+        } groundDust;
     };
 
     std::string source;                  // the file, for the log
@@ -99,6 +116,7 @@ struct SceneLight {
     std::optional<RelightSettings> relight;
     std::optional<TimeOfDaySettings> timeOfDay;
     SkyParams sky;
+    HorizonParams horizon;               // lane worlds: the painted backdrop matched, the far terrain
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;

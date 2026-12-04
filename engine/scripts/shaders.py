@@ -131,6 +131,13 @@ MODULES += [
     ("atmos_temporal.comp", "atmos_temporal.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosTemporalCompSpv")),
     ("atmos_skyview.comp", "atmos_skyview.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosSkyviewCompSpv")),
     ("atmos_composite.frag", "atmos_composite.frag", [], ("header", "VulkanAtmosShaders.h", "kAtmosCompositeFragSpv")),
+    # Lane worlds (docs/remaster/atmosphere.md "Worlds"): the colour-match measurements, the far terrain, the
+    # volumetric clouds and their shadow map.
+    ("atmos_measure.comp", "atmos_measure.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosMeasureCompSpv")),
+    ("atmos_resolve.comp", "atmos_resolve.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosResolveCompSpv")),
+    ("atmos_far.comp", "atmos_far.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosFarCompSpv")),
+    ("atmos_clouds.comp", "atmos_clouds.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosCloudsCompSpv")),
+    ("atmos_cloudshadow.comp", "atmos_cloudshadow.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosCloudshadowCompSpv")),
 ]
 # Remaster relight mode (lane relight, docs/remaster/relight.md): the key light's cascaded shadow map. The lit scene
 # itself is scene_relight.frag above.
@@ -782,6 +789,7 @@ HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.co
        "rt/rt_emissive.comp", "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene_relight.frag", "scene.frag",
        "post_gtao.frag",
        "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag", "atmos_skyview.comp",
+       "atmos_far.comp", "atmos_clouds.comp", "atmos_measure.comp", "atmos_cloudshadow.comp",
        "rt/rt_refl_temporal.comp", "rt/rt_refl_atrous.comp"}
 ASICS = ["gfx1201", "gfx1100", "gfx1030"]
 

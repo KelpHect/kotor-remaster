@@ -593,6 +593,36 @@ void testSceneLight()
     expect(refused(R"({"lights": [{"colour": [1, 1, 1]}]})"), "scene light: a light without a position refused");
     expect(refused(R"({"exposure": 1,})"), "scene light: trailing comma refused");
     expect(refused(R"({"exposure": 1} x)"), "scene light: text after the document refused");
+    {
+        // Lane worlds: sun discs, volumetric clouds, the horizon, the ground dust and the light-shaft limit.
+        SceneLight worlds;
+        const char* text = R"({
+            "sky": {"enabled": false, "rooms": ["m18aa_05a"],
+                    "suns": [{"diameter": 0.6}, {"azimuth_offset": 14, "elevation_offset": -3, "light": 0.4}],
+                    "volumetric_clouds": {"type": "cirrus", "coverage": 0.2, "bottom": 8000, "shadows": 0.1}},
+            "horizon": {"match": 0.8, "keep_below": 3, "far_terrain": {"amplitude": 9, "fade_start": 2000, "fade_end": 6000}},
+            "volumetrics": {"shaft_limit": 1.5, "shaft_phase_max": 4,
+                            "ground_dust": {"density": 0.05, "height": 1.2, "wind_direction": 200}}
+        })";
+        expect(ke::kotor::parseSceneLight(text, worlds, error) && !worlds.sky.enabled && worlds.needsComposite(),
+               "worlds: a file with the worlds keys parses and needs the composite");
+        expect(worlds.sky.suns.size() == 2 && worlds.sky.suns[0].diameter == 0.6f && worlds.sky.suns[1].light == 0.4f
+                   && worlds.sky.suns[1].intensity < worlds.sky.suns[0].intensity,
+               "worlds: sun discs, the second dimmer by default");
+        expect(worlds.sky.clouds.enabled && worlds.sky.clouds.type == ke::kotor::VolumetricClouds::Type::Cirrus
+                   && worlds.sky.clouds.bottom == 8000.0f,
+               "worlds: volumetric clouds");
+        expect(worlds.horizon.enabled && worlds.horizon.keepBelow == 3.0f && worlds.horizon.farTerrain.enabled
+                   && worlds.horizon.farTerrain.amplitude == 9.0f,
+               "worlds: horizon and far terrain");
+        expect(worlds.volumetrics.groundDust.enabled && worlds.volumetrics.groundDust.windDirection == 200.0f
+                   && worlds.volumetrics.shaftLimit == 1.5f,
+               "worlds: ground dust and shaft limit");
+        expect(refused(R"({"sky": {"volumetric_clouds": {"type": "nimbus"}}})"), "worlds: unknown cloud type refused");
+        expect(refused(R"({"horizon": {"far_terrain": {"fade_start": 5000, "fade_end": 4000}}})"),
+               "worlds: far terrain fading out before it fades in refused");
+        expect(refused(R"({"sky": {"suns": [{}, {}, {}, {}, {}]}})"), "worlds: more than four suns refused");
+    }
     SceneLight empty;
     expect(ke::kotor::parseSceneLight("{}", empty, error) && !empty.needsComposite() && !empty.sunDirection(),
            "scene light: an empty file changes nothing");

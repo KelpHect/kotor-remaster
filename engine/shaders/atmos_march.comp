@@ -5,6 +5,7 @@
 // phase), the ambient and the scene light file's point and spot lights. Writes the light scattered toward the
 // eye (rgb) and the transmittance (a), and the block's distance for the temporal pass and the upsample.
 #include "atmos_common.glsl"
+#include "atmos_worlds.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -12,12 +13,46 @@ layout(set = 0, binding = 0) uniform sampler2D sceneDepth;
 layout(set = 0, binding = 1) uniform sampler2DShadow sunShadow;
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D marchOut;
 layout(set = 0, binding = 5, r32f) uniform writeonly image2D halfDistanceOut;
+layout(set = 0, binding = 12, rgba16f) uniform readonly image2D farTerrain;
+layout(set = 0, binding = 17) uniform sampler2D cloudShadow;
 
 float density(float z)
 {
     // Below the base height the haze thickens, capped so a deep pit does not turn opaque.
     float above = z - atmos.params.x;
     return atmos.ambientRadiance.w * min(exp(-atmos.medium.w * above), 4.0);
+}
+
+// Lane worlds: the ground dust layer, wisps of wind-advected noise thinning with height above the base.
+float dustDensity(vec3 p, float t)
+{
+    if (atmos.dust1.w < 0.5) {
+        return 0.0;
+    }
+    float above = max(p.z - atmos.params.x, 0.0);
+    float layer = exp(-above / max(atmos.dust0.y, 0.05));
+    if (layer < 0.01) {
+        return 0.0;
+    }
+    vec3 q = (p - vec3(atmos.dust1.xy, 0.0)) / max(atmos.dust0.z, 0.1);
+    q.z *= 2.5; // wisps are flatter than they are wide
+    float n = worldsFbm3(q, 3);
+    float contrast = atmos.dust0.w;
+    float wisps = clamp(0.5 + (n - 0.5) * (1.0 + 3.0 * contrast), 0.0, 1.0);
+    float reach = atmos.dust1.z > 0.0 ? 1.0 - smoothstep(atmos.dust1.z, 2.0 * atmos.dust1.z, t) : 1.0;
+    return atmos.dust0.x * layer * mix(1.0, 2.0 * wisps * wisps, min(contrast, 1.0)) * reach;
+}
+
+float cloudShadowAt(vec3 world)
+{
+    if (atmos.worldTime.w < 0.5 || atmos.cloud2.w <= 0.0) {
+        return 1.0;
+    }
+    vec2 uv = (world.xy - atmos.cloud3.yz) / (2.0 * atmos.cloud3.x) + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        return 1.0;
+    }
+    return mix(1.0, textureLod(cloudShadow, uv, 0.0).r, atmos.cloud2.w);
 }
 
 float sunVisibility(vec3 world)
@@ -57,6 +92,8 @@ void main()
     vec2 uv = (vec2(chosen) + 0.5) / atmos.extent.xy;
     vec3 eye = atmos.eye.xyz;
     bool sky = depth >= 1.0;
+    // Lane worlds: the far terrain is ground, not sky: the haze in front of it is the full haze.
+    bool farGround = sky && atmos.far2.y > 0.5 && imageLoad(farTerrain, min(chosen, fullSize - 1)).a > 0.5;
     vec3 far = atmosWorldAt(uv, sky ? 0.999999 : depth);
     vec3 ray = far - eye;
     float surface = sky ? kAtmosSkyDistance : length(ray);
@@ -69,13 +106,24 @@ void main()
     float jitter = atmosNoise(vec2(pixel), atmos.params.z);
     float g = atmos.sunRadiance.w;
     float sunPhase = atmosPhase(dot(dir, atmos.sunDirection.xyz), g);
+    if (atmos.shaft.y > 0.0) {
+        // Lane worlds: the forward peak capped, so a low sun in view glows instead of whiting out the haze.
+        sunPhase = min(sunPhase, atmos.shaft.y);
+    }
+    vec3 secondSun = vec3(0.0);
+    if (atmos.sun2Direction.w > 0.0) {
+        secondSun = atmos.sunRadiance.rgb * atmos.sun2Direction.w * atmosPhase(dot(dir, atmos.sun2Direction.xyz), g);
+        if (atmos.shaft.y > 0.0) {
+            secondSun = min(secondSun, atmos.sunRadiance.rgb * atmos.sun2Direction.w * atmos.shaft.y);
+        }
+    }
     vec3 sunLight = atmos.sunRadiance.rgb * sunPhase;
     bool sunOn = dot(sunLight, sunLight) > 0.0;
     int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
 
     // Clear near the eye, full density from twice the clear distance; a thinner veil in front of the sky.
     float clear = atmos.range.x;
-    float veil = sky ? atmos.range.y : 1.0;
+    float veil = sky && !farGround ? atmos.range.y : 1.0;
     vec3 scattered = vec3(0.0);
     float transmittance = 1.0;
     for (int s = 0; s < kAtmosMaxSteps && s < steps; ++s) {
@@ -85,12 +133,20 @@ void main()
         if (clear > 0.0) {
             sigma *= smoothstep(clear, 2.0 * clear, t);
         }
+        // Lane worlds: the ground dust has its own albedo; it is not cleared near the eye (it is at the feet).
+        float dust = dustDensity(p, t);
+        vec3 albedoHere = atmos.medium.rgb;
+        if (dust > 0.0) {
+            albedoHere = (atmos.medium.rgb * sigma + atmos.dustColour.rgb * dust) / (sigma + dust);
+            sigma += dust;
+        }
         if (sigma <= 0.0) {
             continue;
         }
         vec3 light = atmos.ambientRadiance.rgb;
         if (sunOn) {
-            light += sunLight * sunVisibility(p);
+            float visible = sunVisibility(p) * cloudShadowAt(p);
+            light += (sunLight + secondSun) * visible;
         }
         for (int i = 0; i < kAtmosMaxLights && i < lightCount; ++i) {
             if ((int(atmos.lightColour[i].w) & 1) == 0) {
@@ -105,7 +161,7 @@ void main()
         }
         float stepTransmittance = exp(-sigma * dt);
         // Energy-conserving step: the light scattered over the step, attenuated by what lies before it.
-        scattered += transmittance * (1.0 - stepTransmittance) * light * atmos.medium.rgb;
+        scattered += transmittance * (1.0 - stepTransmittance) * light * albedoHere;
         transmittance *= stepTransmittance;
     }
     imageStore(marchOut, pixel, vec4(scattered, transmittance));

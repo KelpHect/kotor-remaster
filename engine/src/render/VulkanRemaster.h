@@ -99,6 +99,7 @@ struct RemasterInstance {
     const std::vector<std::uint32_t>* indices = nullptr;
     std::array<float, 16> model{}; // column major
     bool dynamic = false;          // a creature, door or placeable (instance mask kMaskDynamic)
+    bool creature = false;         // lane worlds: a creature (the haze's sun shadow map leaves them out)
 };
 
 // Remaster screen signals a denoiser cleans: AO (r), GI (rgb), the emissive light (rgb) and the path
