@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <unordered_map>
 #include <vector>
 
@@ -380,6 +381,14 @@ private:
     bool ensureBuffer(VkDeviceSize needed, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory,
                       void** mapped, VkDeviceSize& capacity, bool deviceLocal);
     VkDeviceAddress bufferAddress(VkBuffer buffer) const;
+    // A mesh's place in this frame's TLAS.
+    struct Placed {
+        const RemasterInstance* instance;
+        BlasEntry* entry;
+        Blas* blas;
+    };
+    const char* checkTlasInstance(const Placed& p, const std::unordered_set<const Blas*>& queued,
+                                  const VkAccelerationStructureInstanceKHR& instance) const;
     void buildAccelerationStructures(VkCommandBuffer commandBuffer, const std::vector<RemasterInstance>& instances);
     void writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
                          const float* viewProjection, const float* previousViewProjection);
@@ -457,6 +466,9 @@ private:
     std::uint32_t buildsDeferred_ = 0;   // full builds left for a later frame
     bool traceHeld_ = false;             // this frame builds, the next one traces
     std::uint32_t asStatsLogged_ = 0;
+    std::uint64_t asChecked_ = 0; // TLAS instances checked (checkTlasInstance)
+    std::uint64_t asRefused_ = 0;
+    std::uint32_t asRefusedLogged_ = 0;
 
     // Screen passes.
     Image gNormal_;
