@@ -109,6 +109,7 @@ add_library(kotor_data STATIC
     src/kotor/Scene.cpp
     src/kotor/Texture.cpp
     src/kotor/Material.cpp
+    src/kotor/SurfaceMaterial.cpp
     src/kotor/TextureCache.cpp
     src/kotor/Particles.cpp
     src/kotor/Tlk.cpp

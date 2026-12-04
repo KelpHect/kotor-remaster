@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
 #include "render/Backend.h"
 #include "render/SceneView.h"
@@ -9,6 +10,7 @@
 #include <volk.h>
 
 #include <array>
+#include <filesystem>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -134,6 +136,17 @@ public:
     VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
     VkDescriptorSetLayout frameSetLayout() const { return frameSetLayout_; }
     static std::vector<char> shaderSpv(const char* file);
+
+    // ---- remaster surface materials (lane materials, docs/remaster/materials.md) ------------------------
+    // Before enableRemaster: the user's override file (empty: none) and the class-colour debug view. The table
+    // (one kotor::GpuSurfaceMaterial per scene texture) is set 4 binding 1 of the remaster pipelines and, by
+    // device address, GeomRecord's last eight bytes for the ray tracing shaders.
+    void setSurfaceMaterials(std::filesystem::path overrides, bool debugView)
+    {
+        surfaceOverridesPath_ = std::move(overrides);
+        surfaceDebug_ = debugView;
+    }
+    VkDeviceAddress surfaceTableAddress() const { return surfaceAddress_; }
 
     bool uploadMovieFrame(int width, int height, const std::uint8_t* rgba,
                           std::string& error);
@@ -284,6 +297,8 @@ private:
     bool createShadowVariants(const VkFormat* formats, std::uint32_t formatCount, VkSampleCountFlagBits samples,
                               VkPipeline& volume, VkPipeline& fan, std::string& error);
     void destroyRemaster();
+    bool createSurfaceTable(std::string& error);
+    void writeSurfaceTable(const kotor::Scene& scene);
     void drawShadows(VkCommandBuffer commandBuffer, const SceneCamera& camera, const float* viewProjection);
 
     // Matches shaders/shadow.vert and shadow.frag.
@@ -407,6 +422,17 @@ private:
     void* frameMapped_ = nullptr;
     VkDeviceSize frameStride_ = 256;
     const SceneMotion* motion_ = nullptr;  // set while a remaster pass records
+    // Surface materials: a host-visible table of kSurfaceCapacity records after a 16-byte header (records,
+    // debug view); written only where the device is idle (upload, syncMeshes, enableRemaster).
+    static constexpr std::uint32_t kSurfaceCapacity = 16384;
+    std::filesystem::path surfaceOverridesPath_;
+    bool surfaceDebug_ = false;
+    bool surfaceOverridesRead_ = false;
+    kotor::SurfaceOverrides surfaceOverrides_;
+    VkBuffer surfaceBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory surfaceMemory_ = VK_NULL_HANDLE;
+    void* surfaceMapped_ = nullptr;
+    VkDeviceAddress surfaceAddress_ = 0;
     std::uint32_t motionSlot_ = 0;
     // Vertex ring slots handed to a frame that has not been waited for yet (uploadDynamicVertices sets,
     // releaseFrameSlot clears): a write into a busy slot would race the GPU, so it is refused and logged.

@@ -135,7 +135,7 @@ ParseResult parseArguments(int argc, char** argv)
             || arg == "--rt-emissive" || arg == "--pt" || arg == "--pt-reference" || arg == "--rt-caustics"
             || arg == "--pt-no-restir" || arg == "--pt-no-sun" || arg == "--remaster-hdr-calibrate"
             || arg == "--remaster-hdr-wide-gamut" || arg == "--remaster-options" || arg == "--remaster-ao"
-            || arg == "--remaster-bloom" || arg == "--remaster-tonemap") {
+            || arg == "--remaster-bloom" || arg == "--remaster-tonemap" || arg == "--remaster-debug-materials") {
             result.options.remasterArgs.emplace_back(std::string(arg), std::string());
             continue;
         }
@@ -149,7 +149,7 @@ ParseResult parseArguments(int argc, char** argv)
             || arg == "--remaster-ao-strength" || arg == "--remaster-bloom-intensity"
             || arg == "--remaster-bloom-knee" || arg == "--remaster-hires-textures"
             || arg == "--remaster-post-fallback" || arg == "--remaster-fg-record"
-            || arg == "--remaster-fg-record-frames") {
+            || arg == "--remaster-fg-record-frames" || arg == "--remaster-materials") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1125,6 +1125,8 @@ void printUsage()
         << "  --remaster-fps <n>    Presentation frame cap (0 keeps the default)\n"
         << "  --remaster-pillarbox  Keep cutscene cameras at retail's 4:3 inside side bars\n"
         << "  --remaster-debug-view <mv|reactive|depth>  Show a frame input instead of the frame\n"
+        << "  --remaster-materials <file>  Per-texture surface material overrides (JSON, docs/remaster/materials.md)\n"
+        << "  --remaster-debug-materials  Colour the scene by surface class (metal, water, stone, ...)\n"
         << "  --rt-shadows          Ray-traced shadows (needs --remaster; shadow maps without ray queries)\n"
         << "  --rt-ao               Ray-traced ambient occlusion (needs --remaster)\n"
         << "  --rt-reflections      Ray-traced reflections on environment-mapped surfaces (needs --remaster)\n"

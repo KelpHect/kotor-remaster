@@ -50,6 +50,17 @@ layout(set = 4, binding = 0) uniform Frame {
 } frame;
 #endif
 
+#ifdef REMASTER
+// Surface materials (surface_material.glsl, docs/remaster/materials.md): this draw's record is pc.motion.w.
+#include "surface_material.glsl"
+layout(set = 4, binding = 1, std430) readonly buffer SurfaceMaterials { SURFACE_TABLE_BODY; };
+SurfaceMaterial drawSurface()
+{
+    uint index = uint(max(pc.motion.w, 0.0));
+    return surfaceRecords[index < surfaceHeader.x ? index : 0u];
+}
+#endif
+
 // ProgFX 1800 distortion (params.w 4), same maths as the GLSL in GlScene.cpp. The ring texture
 // (distortiontex.txi: ringtexdistort 32 x 32, built by 00460a90): texel (x, y) holds
 // 255 x (0.5 + 0.03 x cos32(25 phase + 60 r)), r the distance of ((x + 1) / 32 - 0.5, (y + 1) / 32 - 0.5)
@@ -198,6 +209,16 @@ void main()
     if (pc.params.w > 1.5 && pc.params.w < 2.5) {
         alpha = 1.0;
     }
+#ifdef REMASTER
+    if (surfaceHeader.y != 0u) {
+        // --remaster-debug-materials: the class colour, shaded by the facing so shapes still read.
+        float facing = abs(dot(normal, normalize(pc.eye.xyz - vWorld)));
+        // Blended surfaces (water at wateralpha 0.3, panes) show their class at full strength; additive ones add.
+        fragColor = vec4(surfaceDebugColour(drawSurface().kind) * (0.35 + 0.65 * facing), pc.motion.y > 1.5 ? alpha : 1.0);
+        writeRemasterTargets(fragColor);
+        return;
+    }
+#endif
     if (pc.fogColor.w > 0.5) {
         float fog = clamp((length(vWorld - pc.eye.xyz) - pc.eye.w) / max(pc.ambient.w - pc.eye.w, 1.0), 0.0, 1.0);
         color = mix(color, pc.fogColor.rgb, fog);
