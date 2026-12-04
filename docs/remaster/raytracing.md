@@ -122,6 +122,15 @@ in the other passes. The passes record in the `scene` watchdog segment, just bef
 (outside rendering), as the fragment rays counted there before: a slow traced pass turns off only
 `rt_shadows` and `rt_reflections`. The G-buffer and the mirror layer stay in `prepare`.
 
+Below the full workload (the canary's 1/4 and 1/16) the two passes trace at a lower resolution instead of
+until the budget runs out (`rt_traced.glsl` tracedStride, `rtFrame.shadowParams.y`): one pixel of each 2x2
+(1/4) or 4x4 (1/16) block traces, a different one each frame, and the others blend the nearby traced pixels
+on their own plane (tent weights), or trace themselves at an edge. Before, a 1/16 budget ran dry a quarter
+down the screen (every invocation reserves 8 rays) and the shadows and reflections below it vanished: the
+player's shadow on Tatooine came and went with the shared GPU's load. AO keeps at least one ray per pixel;
+GI and emissive have no budget. `--rt-full-workload` (or `KOTOR_RT_FULL_WORKLOAD=1`) skips the canary ramp for
+captures on a shared GPU, logged as FORCED FULL WORKLOAD; the watchdog's limits still hold.
+
 Barriers: the G-buffer's and the mirror layer's attachment writes before the compute reads (`COLOR_ATTACHMENT_OUTPUT` and
 `LATE_FRAGMENT_TESTS` to `COMPUTE_SHADER` and `FRAGMENT_SHADER`), and the passes' storage writes before
 the scene pass reads them (`COMPUTE_SHADER` to `FRAGMENT_SHADER`). The shadow and reflection targets are

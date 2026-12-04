@@ -3621,6 +3621,10 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.frame[3] = extent.height;
     std::memcpy(block.shadowLight, shadowLight_.data(), sizeof(block.shadowLight));
     block.shadowParams[0] = shadowIntensity_;
+    // The traced passes' pixel stride (rt_traced.glsl tracedStride): below the full workload they trace one pixel of
+    // each 2 x 2 (1/4) or 4 x 4 (1/16) block and the others take a matching neighbour's result, so their rays stay
+    // inside the scaled budget everywhere on screen instead of running out part way down it.
+    block.shadowParams[1] = scale >= 1.0 ? 1.0f : scale >= 0.25 ? 2.0f : 4.0f;
     const kotor::Vec3 sky = scene.fogOn ? scene.fogColor : scene.ambient + scene.diffuse * 0.25f;
     block.sky[0] = sky.x;
     block.sky[1] = sky.y;
