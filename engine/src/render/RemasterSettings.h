@@ -136,7 +136,9 @@ struct RemasterSettings {
     // each is opt-in on its own. MSAA applies to the Classic frame only: the remaster frame's
     // anti-aliasing is its upscaler (FSR native AA at scale 1).
     int msaa = 1;                         // remaster.msaa: world-pass samples (1 = off), device maximum at most
-    int anisotropy = 1;                   // remaster.anisotropy: scene texture filtering (1 = off)
+    // remaster.anisotropy: scene texture filtering (1 = off). 0 = not set: kRemasterAnisotropy with the
+    // remaster frame on, off in Classic (anisotropyLevel()).
+    int anisotropy = 0;
     std::filesystem::path hiresTextures;  // remaster.hires_textures: replacement folder outside the install
     // These run on the remaster frame's HDR scene target (enabled on), in linear light, before the output
     // stage; display mapping (SDR or HDR10/scRGB) stays the output stage's.
@@ -172,6 +174,10 @@ struct RemasterSettings {
         return msaa > 1 || anisotropy > 1 || ao || bloom || !hiresTextures.empty();
     }
 
+    // The anisotropy the world pass uses: the explicit setting, else 16x with the remaster on and off in Classic.
+    static constexpr int kRemasterAnisotropy = 16;
+    int anisotropyLevel() const { return anisotropy > 0 ? anisotropy : (enabled ? kRemasterAnisotropy : 1); }
+
     bool operator==(const RemasterSettings&) const = default;
 
     // True when the frame must leave the Classic path (offscreen scene targets).
@@ -198,5 +204,10 @@ const char* remasterQualityName(RemasterQuality quality);
 // FSR's per-dimension ratio for a preset (Custom: 1 / renderScale).
 float remasterUpscaleRatio(const RemasterSettings& settings);
 std::string describeRemaster(const RemasterSettings& settings);
+// Mip LOD bias for world textures rendered at renderWidth and upscaled by a temporal upscaler to displayWidth.
+// AMD's FSR rule, FidelityFX SDK 2.4.0 docs/techniques/super-resolution-upscaler.md (FSR 3.1) and
+// super-resolution-ml.md (FSR 4), "Mipmap biasing": mipBias = log2(renderResolution/displayResolution) - 1.0.
+// Native (render >= display) and an empty size give 0: nothing is upscaled, retail's mip choice stays.
+float remasterMipLodBias(std::uint32_t renderWidth, std::uint32_t displayWidth);
 
 } // namespace ke
