@@ -130,6 +130,10 @@ private:
     Image reactive_;
     Image outputDepth_;
     Image upscaled_; // the upscaler's output (output extent, storage)
+    // FSR's exposure input: 1x1 R32_SFLOAT holding 1.0 (the scene colour is what is displayed; FSR requires the
+    // texture unless auto exposure is on). Filled by prepareTargets the first frame after it is made.
+    Image exposure_;
+    bool exposureFilled_ = false;
     Image uiLayer_;  // HDR: the UI pass's SDR layer (output extent)
     int hdrMode_ = 0;
     VkFormat uiFormat_ = VK_FORMAT_UNDEFINED;

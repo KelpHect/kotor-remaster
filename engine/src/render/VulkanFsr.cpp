@@ -1,6 +1,7 @@
 #include "render/VulkanFsr.h"
 
 #include "core/Log.h"
+#include "render/VulkanGuards.h"
 
 #include <SDL3/SDL.h>
 
@@ -135,6 +136,11 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
 {
     destroy();
     fallbackReason_.clear();
+    if (!refusedAll_.empty()) {
+        error = concat("FSR refused: ", refusedAll_);
+        fallbackReason_ = refusedAll_;
+        return false;
+    }
     if (device == refusedDevice_ && device != VK_NULL_HANDLE) {
         error = refusedError_;
         fallbackReason_ = refusedReason_;
@@ -144,7 +150,9 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
         fallbackReason_ = error;
         return false;
     }
-    VkDeviceContext deviceContext{device, physicalDevice, vkGetDeviceProcAddr};
+    // The gated entry points (render/VulkanGuards.h): a runtime shader declaring a capability or extension the
+    // device did not enable is refused before the driver sees it.
+    VkDeviceContext deviceContext{device, physicalDevice, fsrDeviceProcAddr()};
 
     // What the runtime offers here (newest first).
     std::uint64_t count = 0;
@@ -209,11 +217,18 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
     const char* forced = SDL_getenv("KOTOR_FSR_FORCE_FALLBACK");
     const bool forceFallback = forced != nullptr && *forced != 0 && *forced != '0';
     ffxContext context = nullptr;
+    // A shader the capability gate refuses while the context is made (render/VulkanGuards.h) fails it too.
+    std::string refusal;
     auto createWith = [&](std::size_t pick) {
         overrideVersion.versionId = ids[pick];
         backend.header.pNext = &overrideVersion.header;
         context = nullptr;
-        const ffxReturnCode_t code = functions_->createContext(&context, &createDesc.header, nullptr);
+        (void)takeFsrShaderRefusal();
+        ffxReturnCode_t code = functions_->createContext(&context, &createDesc.header, nullptr);
+        refusal = takeFsrShaderRefusal();
+        if (code == FFX_API_RETURN_OK && !refusal.empty()) {
+            code = FFX_API_RETURN_ERROR_RUNTIME_ERROR;
+        }
         if (code != FFX_API_RETURN_OK && context != nullptr) {
             // A context the runtime half made before failing still holds its device objects.
             functions_->destroyContext(&context, nullptr);
@@ -227,9 +242,16 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
         pick = versions_.size();
     } else if (pick == versions_.size()) {
         fallbackReason_ = fsr4UnsupportedReason(physicalDevice);
+    } else if (!refusedMl_.empty()) {
+        fallbackReason_ = refusedMl_;
+        pick = versions_.size();
     } else {
         const ffxReturnCode_t result = createWith(pick);
-        if (result != FFX_API_RETURN_OK || context == nullptr) {
+        if (!refusal.empty()) {
+            refusedMl_ = concat("FSR 4 ML shaders need what this device does not enable: ", fsrRefusalReason(refusal));
+            fallbackReason_ = refusedMl_;
+            pick = versions_.size();
+        } else if (result != FFX_API_RETURN_OK || context == nullptr) {
             fallbackReason_ = concat("FSR 4 ML failed to start (code ", result, ")");
             pick = versions_.size();
         }
@@ -241,8 +263,12 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
             return false;
         }
         const ffxReturnCode_t result = createWith(pick);
+        if (!refusal.empty()) {
+            refusedAll_ = concat("FSR 3.1 shaders need what this device does not enable: ", fsrRefusalReason(refusal));
+        }
         if (result != FFX_API_RETURN_OK || context == nullptr) {
-            error = concat("FSR 3.1 fallback failed to start (code ", result, "; ", fallbackReason_, ")");
+            error = concat("FSR 3.1 fallback failed to start (code ", result, "; ", fallbackReason_,
+                           refusedAll_.empty() ? std::string() : concat("; ", refusedAll_), ")");
             refusedDevice_ = device;
             refusedError_ = error;
             refusedReason_ = fallbackReason_;
@@ -260,6 +286,27 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
     }
     if (!machineLearning() && fallbackReason_.empty()) {
         fallbackReason_ = "the runtime chose it";
+    }
+    // The inputs this version requires (FFX_API_QUERY_DESC_TYPE_UPSCALE_GET_RESOURCE_REQUIREMENTS) against what
+    // dispatch() hands it: colour, depth, motion vectors, exposure and the reactive mask (no transparency and
+    // composition mask). A required one we do not provide is an integration error: logged, named.
+    {
+        ffxQueryDescUpscaleGetResourceRequirements requirements{};
+        requirements.header.type = FFX_API_QUERY_DESC_TYPE_UPSCALE_GET_RESOURCE_REQUIREMENTS;
+        const ffxReturnCode_t queried = functions_->query(&context, &requirements.header);
+        const std::uint64_t provided = FFX_API_QUERY_RESOURCE_INPUT_COLOR | FFX_API_QUERY_RESOURCE_INPUT_DEPTH
+            | FFX_API_QUERY_RESOURCE_INPUT_MV | FFX_API_QUERY_RESOURCE_INPUT_EXPOSURE
+            | FFX_API_QUERY_RESOURCE_INPUT_REACTIVEMASK;
+        if (queried != FFX_API_RETURN_OK) {
+            logInfo(concat("FSR upscaler ", versionName_, ": no resource requirements query (code ", queried, ")"));
+        } else if ((requirements.required_resources & ~provided) != 0) {
+            logError(concat("FSR upscaler ", versionName_, " requires inputs not provided: mask 0x",
+                            requirements.required_resources & ~provided, " (required 0x",
+                            requirements.required_resources, ")"));
+        } else {
+            logInfo(concat("FSR upscaler ", versionName_, " inputs: required mask ", requirements.required_resources,
+                           ", optional mask ", requirements.optional_resources, ", all required provided"));
+        }
     }
     logInfo(concat("FSR upscaler ", versionName_, " (offered: ", offered, ") render ", maxRender.width, "x",
                    maxRender.height, " output ", maxOutput.width, "x", maxOutput.height,
@@ -294,7 +341,7 @@ bool VulkanFsr::dispatch(VkCommandBuffer commandBuffer, const Inputs& in)
     desc.color = resourceFor(in.colour, in.colourInfo);
     desc.depth = resourceFor(in.depth, in.depthInfo);
     desc.motionVectors = resourceFor(in.motion, in.motionInfo);
-    desc.exposure = resourceFor(VK_NULL_HANDLE, {});
+    desc.exposure = resourceFor(in.exposure, in.exposureInfo);
     desc.reactive = resourceFor(in.reactive, in.reactiveInfo);
     desc.transparencyAndComposition = resourceFor(VK_NULL_HANDLE, {});
     desc.output = resourceFor(in.output, in.outputInfo);

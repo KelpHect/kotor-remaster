@@ -14,6 +14,7 @@
 //    or a frame past its hard limit turns its features off for the session and quarantines them.
 
 #include "render/GpuSafety.h"
+#include "render/SpirvCapabilities.h"
 
 #include <volk.h>
 
@@ -31,6 +32,23 @@ void installVulkanGuards();
 std::uint32_t refusedShaderCount();
 // Clears the "a shader was refused" flag and returns what it held ("" when none since the last call).
 std::string takeShaderRefusal();
+
+// The runtime shader capability gate (render/SpirvCapabilities.h). Call right after vkCreateDevice with the
+// create info that made the device: the features and extensions it enabled are what every module, ours and
+// the FSR runtimes', may declare from then on. A module declaring more is refused before the driver sees it.
+DeviceShaderSupport describeDevice(const VkDeviceCreateInfo& createInfo, VkPhysicalDevice physicalDevice,
+                                   std::uint32_t apiVersion);
+void setDeviceShaderSupport(DeviceShaderSupport support);
+// The vkGetDeviceProcAddr to hand the FSR runtimes (VkDeviceContext::vkDeviceProcAddr): it resolves the driver's
+// entry points, except shader module and pipeline creation, which check each module against the device first
+// and refuse (VK_ERROR_FEATURE_NOT_PRESENT, logged) one that declares what the device did not enable. The FSR
+// backend reports that as an API error (FFX_ERROR_BACKEND_API_ERROR), so no pipeline of it is created.
+PFN_vkGetDeviceProcAddr fsrDeviceProcAddr();
+// The first FSR module refusal since the last call ("" when none): the backend then restarts FSR without it.
+std::string takeFsrShaderRefusal();
+std::uint32_t fsrRefusedShaderCount();
+// A refusal line without its prefix and suffix: "capability X needs VK_Y (feature)" (for notices).
+std::string fsrRefusalReason(const std::string& line);
 
 class GpuWatchdog {
 public:

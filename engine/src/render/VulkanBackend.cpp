@@ -1044,6 +1044,13 @@ public:
             }
         }
 
+        // The capability gate refused an FSR runtime shader (render/VulkanGuards.h): no pipeline of it was made, so
+        // FSR has not run it. Between frames, as a settings change does: FSR 4 off for the session (3.1, with the
+        // notice), or every FSR version off when a 3.1 shader was refused.
+        if (std::string refusal = takeFsrShaderRefusal(); !refusal.empty()) {
+            restartFsrWithout(refusal);
+        }
+
         const VkFence frameFence = inFlightFences_[currentFrame_];
         VkResult result = vkWaitForFences(device_, 1, &frameFence, VK_TRUE, gpuWaitTimeoutNs());
         checkGpu(result, "vkWaitForFences (frame in flight)");
@@ -1534,6 +1541,17 @@ private:
         VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative{
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
         VkPhysicalDeviceShaderFloat8FeaturesEXT float8{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
+        // What the FSR runtimes' shaders declare besides (amd_fidelityfx_framegeneration_vk.dll: SPV_KHR_compute_
+        // shader_derivatives, SPV_EXT_shader_image_int64; the FidelityFX sample enables them too). Each only when
+        // the device offers it; a shader declaring one the device lacks is refused by the capability gate
+        // (render/VulkanGuards.h fsrDeviceProcAddr) and FSR restarts without it.
+        VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+        VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT imageInt64{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT};
+        VkPhysicalDeviceShaderBfloat16FeaturesKHR bfloat16{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR};
+        VkPhysicalDeviceCooperativeMatrix2FeaturesNV cooperative2{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV};
         RayTracingDeviceFeatures rayTracing; // chained only when remaster.rt_* asks (docs/remaster/raytracing.md)
         std::vector<const char*> extensions;
     };
@@ -1598,6 +1616,17 @@ private:
             tail = &f.float8.pNext;
             f.extensions.push_back(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
         }
+        const auto chainIf = [&](const char* extension, auto& features) {
+            if (hasExtension(available, extension)) {
+                *tail = &features;
+                tail = &features.pNext;
+                f.extensions.push_back(extension);
+            }
+        };
+        chainIf(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, f.derivatives);
+        chainIf(VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME, f.imageInt64);
+        chainIf(VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME, f.bfloat16);
+        chainIf(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME, f.cooperative2);
         // Remaster ray tracing (docs/remaster/raytracing.md): the ray query extensions only when a
         // remaster.rt_* setting asks and the device has them.
         const RayTracingSettings& rt = options_.remaster.rayTracing;
@@ -1634,6 +1663,9 @@ private:
         f.features12.bufferDeviceAddressMultiDevice = VK_FALSE;
         f.features13.dynamicRendering = VK_TRUE;
         f.cooperative.cooperativeMatrixRobustBufferAccess = VK_FALSE;
+        f.imageInt64.sparseImageInt64Atomics = VK_FALSE; // no sparse images here
+        f.cooperative2.cooperativeMatrixWorkgroupScope = VK_FALSE;
+        f.cooperative2.cooperativeMatrixFlexibleDimensions = VK_FALSE;
         if (deviceRayQuery_) {
             f.rayTracing.trim();
         }
@@ -1645,7 +1677,10 @@ private:
         logInfo(concat("Vulkan remaster device: independentBlend ", f.features2.features.independentBlend == VK_TRUE,
                        " cooperativeMatrix ", cooperative && f.cooperative.cooperativeMatrix == VK_TRUE, " float8 ",
                        float8 && f.float8.shaderFloat8 == VK_TRUE, " float16 ", f.features12.shaderFloat16 == VK_TRUE,
-                       " subgroupSizeControl ", f.features13.subgroupSizeControl == VK_TRUE));
+                       " subgroupSizeControl ", f.features13.subgroupSizeControl == VK_TRUE, " computeDerivatives ",
+                       f.derivatives.computeDerivativeGroupLinear == VK_TRUE, " imageInt64Atomics ",
+                       f.imageInt64.shaderImageInt64Atomics == VK_TRUE, " bfloat16 ", f.bfloat16.shaderBFloat16Type == VK_TRUE,
+                       " VK_NV_cooperative_matrix2 ", hasExtension(available, VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME)));
     }
 
     // On screen: not --hidden or --headless, and the window is neither hidden nor minimized right now.
@@ -1804,6 +1839,8 @@ private:
         // Before any other device call: only manifest-verified shaders reach the driver, and a lost device ends
         // the process at the first call that reports it (render/VulkanGuards.h).
         installVulkanGuards();
+        // Every module (ours, the FSR runtimes') may declare only what this create info enabled.
+        setDeviceShaderSupport(describeDevice(createInfo, physicalDevice_, deviceApiVersion_));
         setVramBudgetExtension(memoryBudget_);
         {
             const VramBudget vram = queryVramBudget(physicalDevice_);
@@ -2489,6 +2526,29 @@ private:
         frameGen_.waitForPresents();
         frameGen_.destroyContext();
         frame_.setFrameGen(nullptr);
+    }
+
+    void restartFsrWithout(const std::string& refusal)
+    {
+        const std::string reason = fsrRefusalReason(refusal);
+        const bool machineLearning = fsr_.machineLearning() || frameGen_.machineLearning();
+        if (machineLearning) {
+            const std::string text = concat("FSR 4 shaders need what this device does not enable: ", reason);
+            fsr_.refuseMachineLearning(text);
+            frameGen_.refuseMachineLearning(text);
+        } else {
+            const std::string text = concat("FSR shaders need what this device does not enable: ", reason);
+            fsr_.refuseAll(text);
+            frameGen_.refuseAll(text);
+        }
+        logWarn(concat("GPU safety: restarting FSR ", machineLearning ? "without FSR 4 (3.1 fallback)" : "off",
+                       ": ", reason));
+        if (!remasterActive_) {
+            return;
+        }
+        quiesceFrameGen();
+        gpuIdle(device_, "vkDeviceWaitIdle (FSR shader refused)");
+        configureRemaster();
     }
 
     void configureFrameGeneration()
