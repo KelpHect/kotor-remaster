@@ -29,6 +29,10 @@ void main()
         imageStore(outDirect, pixel, vec4(0.0));
         return;
     }
+    if (imageLoad(gEmission, pixel).w > 0.5) {
+        AT(diRes, index) = diPack(diEmpty()); // lightmapped: pt_primary wrote its light into outDirect
+        return;
+    }
     DiReservoir own = diUnpack(AT(diRes, pixelCount() + index));
     DiReservoir r = diEmpty();
     vec3 dir;

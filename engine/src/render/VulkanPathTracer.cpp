@@ -1023,7 +1023,28 @@ bool VulkanPathTracer::prepare(VkCommandBuffer commandBuffer, const kotor::Scene
     PtParams params{};
     copy3(params.sunDir, sunDir, sunOn ? 1.0f : 0.0f);
     copy3(params.sunColour, sunColour, 0.0f);
-    copy3(params.sky, toLinear(scene.ambient), owner_->emissiveThreshold());
+    // The sky: the ambient every lit thing gets in Classic, the sun's ambient-only light (ARE SunAmbient) plus
+    // GL_LIGHT_MODEL_AMBIENT (ARE DynAmbientColor, retail 00451674; Material.cpp sampleLights). An area like
+    // unk_m41aa has a black sun and lights its creatures with DynAmbient alone. A surface open to the whole sky
+    // gets exactly that ambient (D = L for a uniform sky); an occluded one gets less.
+    const kotor::Vec3 ambient = scene.ambient + scene.dynamicAmbient;
+    const kotor::Vec3 skyColour{std::min(ambient.x, 1.0f), std::min(ambient.y, 1.0f), std::min(ambient.z, 1.0f)};
+    copy3(params.sky, toLinear(skyColour), owner_->emissiveThreshold());
+    if (pathTracing_) {
+        // What light the path tracer gathers (docs/remaster/pathtracing.md "Lighting reconstruction"), in display
+        // terms. Logged when it changes (one path tracer per process).
+        static std::string logged;
+        const auto rgb = [](kotor::Vec3 c) { return concat(c.x, " ", c.y, " ", c.z); };
+        std::string lights = concat("sun ", sunOn ? rgb(scene.diffuse) : std::string("off"),
+                                    " (ARE sun/moon diffuse), sky ", rgb(skyColour),
+                                    " (ARE sun ambient + DynAmbientColor), lamps ", rtLightCount, ", emitters ",
+                                    emitterCount_);
+        if (lights != logged) {
+            logInfo(concat("remaster path tracer light: ", lights,
+                           "; lightmapped surfaces are lit by their lightmap, the rest is path traced"));
+            logged = std::move(lights);
+        }
+    }
     params.counts[0] = lightCount_;
     params.counts[1] = emitterCount_;
     params.counts[2] = causticLightCount_ > 0 ? static_cast<std::uint32_t>(targets_.size()) : 0u;
