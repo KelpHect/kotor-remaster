@@ -1218,7 +1218,6 @@ namespace {
 using kotor::Vec3;
 using nav::length2D;
 
-constexpr float kPi = 3.14159265358979323846f;
 // Retail defaults 004ed6e0 when appearance.2da has no value.
 constexpr float kDefaultPersonalSpace = 0.6f;
 

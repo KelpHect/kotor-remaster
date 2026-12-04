@@ -745,6 +745,7 @@ extern "C" __declspec(dllimport) int __stdcall GetKeyNameTextW(long lParam, wcha
 
 namespace {
 
+#if defined(_WIN32)
 // Retail key id (keymap.2da language0, swkotor.ini [Keymapping]) to DirectInput scancode, as the
 // key table builder 005e1880 stores them (param_1[id + 0x59] = DIK, read back by 005e0230).
 constexpr std::array<std::pair<int, int>, 104> kKeyIdToDik{{
@@ -761,6 +762,7 @@ constexpr std::array<std::pair<int, int>, 104> kKeyIdToDik{{
     {96, 0x0E}, {97, 0x1A}, {98, 0x1B}, {99, 0x27}, {100, 0x28}, {101, 0x29}, {102, 0x2B}, {103, 0x33},
     {104, 0x34}, {105, 0x35}, {106, 0x37}, {107, 0xB3}, {108, 0xB5}, {110, 0x00},
 }};
+#endif
 
 // Retail names a key with DirectInput's own object name (005e3d10 calls the keyboard device's
 // GetObjectInfo), which is the system's key name for the scancode. Off Windows the shipped
