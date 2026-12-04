@@ -51,6 +51,7 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 cloud1;           // x type (0 cumulus, 1 stratus, 2 cirrus, 3 haze), y scale, zw wind offset (m)
     vec4 cloud2;           // rgb albedo, w ground shadows
     vec4 cloud3;           // x cloud shadow map half size (m), yz its centre, w seed
+    vec4 skyZenith;        // rgb the procedural sky's tint straight up (1 at the horizon)
     vec4 lightPosition[kAtmosMaxLights]; // xyz, w radius
     vec4 lightColour[kAtmosMaxLights];   // linear rgb x intensity, w flags (1 volumetric, 2 relight)
     vec4 lightSpot[kAtmosMaxLights];     // xyz direction, w 1 = spot

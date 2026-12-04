@@ -42,7 +42,8 @@ void main()
             vec3 world = atmosWorldAt(uv, drawn);
             float elevation = asin(clamp(worldsBackdropSin(world), -1.0, 1.0));
             float keep = asin(clamp(atmos.horizon0.z, -1.0, 1.0));
-            if (elevation < keep - atmos.horizon0.w) {
+            // The ground: below both the kept band and the horizon (the painted haze just above it is not ground).
+            if (elevation < min(keep - atmos.horizon0.w, -0.005)) {
                 buckets[0] = 1;
             } else if (elevation > keep + atmos.horizon0.w && elevation < keep + atmos.horizon0.w + 0.06) {
                 buckets[0] = 3;

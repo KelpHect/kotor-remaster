@@ -225,14 +225,16 @@ void main()
         float ground = 0.0;
         if (atmos.horizon1.w > 0.5 && dome) {
             vec3 domePoint = atmosWorldAt(vUv, drawn);
-            ground = atmos.horizon2.w > 0.5 ? worldsPaintedGround(domePoint) : 0.0;
+            ground = atmos.horizon2.w > 0.5 ? worldsPaintedGround(domePoint) * worldsGroundLike(painted) : 0.0;
             painted = mix(painted, worldsMatchBackdrop(painted, horizonSky(dir)), ground);
         }
         vec3 back = painted;
         if (atmos.skySunDisc.w > 0.5) {
             // The scene light file's sky replaces the area's sky dome; with a horizon block, the painted ground below
             // "keep_below" stays.
-            back = mix(proceduralSky(dir) * atmos.skyDaylight.w, painted, ground);
+            // Lane worlds: the zenith tint, from none at the horizon to all of it straight up.
+            vec3 zenith = mix(vec3(1.0), atmos.skyZenith.rgb, sqrt(clamp(dir.z, 0.0, 1.0)));
+            back = mix(proceduralSky(dir) * (zenith * atmos.skyDaylight.w), painted, ground);
         }
         float openSky = (1.0 - ground) * smoothstep(-0.02, 0.01, dir.z);
         if (atmos.keyLight.w > 0.5) {
