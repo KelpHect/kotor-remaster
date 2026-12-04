@@ -22,7 +22,10 @@ layout(location = 0) out vec4 outShade;
 layout(location = 1) out vec4 outGeometry;
 #else
 layout(location = 0) out vec4 outNormal; // xyz world normal facing the eye, w = 1 lightmapped, 0.5 lit, 0.25 unlit
-layout(location = 1) out vec4 outAlbedo; // rgb texel x material, a = 1 where a surface is
+// rgb texel x material; a: the surface's cover, the alpha scene_rt.frag blends a blended batch with (1 for the
+// others): composite.frag lays AO / GI / emissive light on the pixel by it, so a leaf card's see-through texels
+// do not take light the pixel does not show.
+layout(location = 1) out vec4 outAlbedo;
 #ifdef RM_TRACED
 // xyz: scene_rt.frag's `normal` (front-facing, bump-mapped), w: kTraced* flags (rt_traced.glsl); 0 = no surface.
 layout(location = 2) out vec4 outShade;
@@ -113,7 +116,17 @@ void main()
     bool glowing = max(vTint.r, max(vTint.g, vTint.b)) >= 0.5;
     float kind = pc.params.w > 0.5 || glowing ? 0.25 : (pc.params.y > 0.5 ? 1.0 : 0.5);
 #ifndef RM_MIRROR
+    // scene_rt.frag's output alpha; only a blended batch (VulkanScene's reactive class 1 in viewProjection[13])
+    // blends with it.
+    float cover = pc.params.w > 2.5 ? texel.a : texel.a * vTint.a;
+    if (pc.params.z > 0.5) {
+        cover = pc.params.z > 1.5 ? vTint.a * (pc.params.z - 2.0) : vTint.a;
+    }
+    if (pc.params.w > 1.5 && pc.params.w < 2.5) {
+        cover = 1.0;
+    }
+    bool blended = abs(pc.viewProjection[3][1] - 1.0) < 0.5;
     outNormal = vec4(normal, kind);
-    outAlbedo = vec4(texel.rgb, 1.0);
+    outAlbedo = vec4(texel.rgb, blended ? clamp(cover, 0.0, 1.0) : 1.0);
 #endif
 }

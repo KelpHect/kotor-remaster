@@ -199,8 +199,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmGBufferFragSpv",
-      "sha256": "9d0140eb669d33e1ff5490c7031e0620b7619e78a5bef124c3011a8c3471ad0a",
-      "bytes": 4292
+      "sha256": "7a2a297b28d6ab73ca61f53d21417f9b855dc0b763c34d295119c628ebd521eb",
+      "bytes": 5792
     },
     {
       "module": "rt/gbuffer.frag.rm_traced",
@@ -210,8 +210,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmGBufferTracedFragSpv",
-      "sha256": "71a194af25178bc540ac23b2ad9f3a4c1247fd634c1e0cf37dcef063c4aec353",
-      "bytes": 8980
+      "sha256": "44ce6062cd80684a94cee1d69f0669ed856576325776f874b42f2002c53ec202",
+      "bytes": 10448
     },
     {
       "module": "rt/gbuffer.frag.rm_mirror",
@@ -311,8 +311,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmCompositeFragSpv",
-      "sha256": "1461c2103ce58278fb9cfd4a98db3dd7f20a684e1826c20443785abaf811db85",
-      "bytes": 3768
+      "sha256": "29076290a9e399c9dd7a412a06db533284e3855fbe74b4d5befbbd7dba11db6b",
+      "bytes": 4024
     },
     {
       "module": "rt/shadowmap.vert",
