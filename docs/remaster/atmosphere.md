@@ -35,6 +35,7 @@ keys starting with `_` are notes.
 | `ambient.colour`, `ambient.intensity` | the ARE SunAmbient = colour x intensity; the intensity also scales DynAmbient |
 | `fog.enabled`, `fog.colour`, `fog.near`, `fog.far`, `fog.density` | the area's linear fog; density > 1 divides near and far |
 | `exposure` | stops, in linear light before the haze and the grade |
+| `gi_strength` | share of the ray-traced GI bounce laid on lightmapped surfaces in a frame that is not relit (default 0.35, 0..4; 0 = none). raytracing.md "GI" |
 | `grade.lift`, `gamma`, `gain` | per channel, ASC CDL style |
 | `grade.temperature`, `tint` | -1..1 white balance, luminance kept |
 | `grade.saturation`, `contrast` | contrast around mid grey in log space |

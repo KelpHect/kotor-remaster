@@ -1,0 +1,60 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// The reflection denoiser's a-trous pass (rt_refl_denoise.glsl): a 5 x 5 edge-stopping blur, its spacing scaled
+// by the roughness, within the same layer, plane, normal and roughness; the luminance stop loosens while the
+// history is young. Run twice (spacing 1, then 2); the second writes the reflection target.
+#include "rt_refl_denoise.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float kKernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(rtFrame.frame.zw);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    vec4 center = texelFetch(inSignal, pixel, 0);
+    vec4 surface = texelFetch(inSurface, pixel, 0);
+    int layer = surfaceLayer(surface);
+    float roughness = surfaceRoughness(surface);
+    if (layer <= 0 || roughness < kSharpRoughness) {
+        writeOut(pixel, center, layer);
+        return;
+    }
+    vec3 normal = layerNormal(pixel, layer);
+    float frames = max(signalFrames(center), 1.0);
+    int step = max(1, int(float(rp.step) * mix(1.0, 3.0, smoothstep(0.1, 0.6, roughness)) + 0.5));
+    float plane = 0.04 * float(step) * (1.0 + 0.02 * length(surface.xyz - rtFrame.eye.xyz));
+    float centerLum = luminance(center.rgb);
+    float sigmaLum = (centerLum + 0.02) * (0.6 + 4.0 * inversesqrt(frames));
+    vec3 light = vec3(0.0);
+    float hit = 0.0;
+    float weight = 0.0;
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            ivec2 tap = pixel + ivec2(x, y) * step;
+            if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) {
+                continue;
+            }
+            vec4 q = texelFetch(inSurface, tap, 0);
+            if (surfaceLayer(q) != layer) {
+                continue;
+            }
+            vec4 value = texelFetch(inSignal, tap, 0);
+            float w = kKernel[abs(x)] * kKernel[abs(y)];
+            w *= pow(max(dot(normal, layerNormal(tap, layer)), 0.0), 16.0);
+            w *= exp(-abs(dot(normal, q.xyz - surface.xyz)) / plane);
+            w *= exp(-abs(surfaceRoughness(q) - roughness) * 10.0);
+            w *= exp(-abs(luminance(value.rgb) - centerLum) / sigmaLum);
+            light += value.rgb * w;
+            hit += signalHit(value) * w;
+            weight += w;
+        }
+    }
+    vec4 result = weight > 1e-6 ? packSignal(light / weight, hit / weight, frames) : center;
+    writeOut(pixel, result, layer);
+}

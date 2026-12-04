@@ -57,6 +57,9 @@ struct RayTracingSettings {
     bool shadowMaps = false;  // remaster.shadow_maps / --shadow-maps: the raster shadow path (S17-01)
     bool forceUnsupported = false; // --rt-unsupported: act as if the device had no ray queries (fallback tests)
     bool stats = false;       // --rt-stats: GPU timestamps of each pass, logged every 60 frames
+    // --rt-full-workload (or KOTOR_RT_FULL_WORKLOAD=1): no canary ramp, the heavy features run their full workload
+    // from a scene's first frame (captures on a shared GPU); the watchdog's per-pass and per-frame limits still hold.
+    bool fullWorkload = false;
     std::string denoiser = "auto"; // remaster.rt_denoiser 0 auto 1 svgf 2 none 3 amd / --rt-denoiser
     int aoRays = 2;           // remaster.rt_ao_rays / --rt-ao-rays: rays per pixel per frame
     float aoRadius = 1.2f;    // world units

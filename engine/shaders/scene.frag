@@ -3,6 +3,13 @@
 // Remaster relight mode (lane relight): scene_relight.frag, the REMASTER variant lit live (relight.glsl, set 5).
 #extension GL_GOOGLE_include_directive : require
 #endif
+#ifdef NATURE
+// Lane nature (docs/remaster/nature.md): scene_rm_nature.frag / scene_relight_nature.frag, the foliage and grass
+// light terms (nature_shade.glsl) at three hooks.
+#extension GL_GOOGLE_include_directive : require
+#include "nature_frame.glsl"
+layout(location = 8) in vec2 vNature;
+#endif
 
 layout(location = 0) in vec3 vWorld;
 layout(location = 1) in vec3 vNormal;
@@ -51,10 +58,16 @@ layout(set = 4, binding = 0) uniform Frame {
     mat4 unjitteredViewProjection;
     mat4 previousViewProjection;
     vec4 frameParams; // w: the texture mip bias for the temporal upscaler (log2(render / output) - 1; 0 without)
+#ifdef NATURE
+    NATURE_FRAME_FIELDS
+#endif
 } frame;
 #endif
 #ifdef RELIGHT
 #include "relight.glsl"
+#endif
+#ifdef NATURE
+#include "nature_shade.glsl"
 #endif
 
 #ifdef REMASTER
@@ -117,6 +130,9 @@ void main()
         discard;
         return; // SPIR-V 1.6 discard demotes to a helper that would run on: end it here
     }
+#ifdef NATURE
+    texel.rgb = natureGrassTexel(texel.rgb, vTexCoord * pc.uv.xy + pc.uv.zw); // hook 1: grass ground and roots
+#endif
     if (pc.params.w > 3.5) {
         // Vertex program 0078de48 and the texture shader / ATI shader of 004331d0 / 00432d70: the frame
         // (set 2 here) is read at the pixel moved by 0.1 x the expanded ring texel, x right and y up
@@ -169,18 +185,29 @@ void main()
 #ifdef RELIGHT
     } else if (pc.motion.w < -0.5) {
         // Relight (relight.glsl): the texel as albedo; the lightmap kept only as an occlusion term (motion.w:
-        // -(1 + roughness x 255 + 256 x metalness x 255), VulkanScene::relightMaterial; >= 0 is the texture index).
+        // -(1 + roughness x 255 + 256 x metalness x 255 + 65536 x emitter slot), VulkanScene::relightMaterial; >= 0 is
+        // the texture index).
         float packed = -pc.motion.w - 1.0;
         float roughness = clamp(mod(packed, 256.0) / 255.0, 0.02, 1.0);
-        float metalness = clamp(floor(packed / 256.0) / 255.0, 0.0, 1.0);
+        float metalness = clamp(mod(floor(packed / 256.0), 256.0) / 255.0, 0.0, 1.0);
+        int emitterSlot = int(floor(packed / 65536.0));
         vec3 albedo = pow(texel.rgb, vec3(2.2));
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {
             float baked = dot(texture(lightmapTexture, vTexCoord1).rgb, vec3(0.2126, 0.7152, 0.0722));
             occlusion = mix(1.0, clamp(baked * 1.4, 0.0, 1.0), rl.skyRadiance.w);
         }
-        RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy);
+        RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
+                                         relightIndirect(gl_FragCoord));
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
+        if (emitterSlot > 0 && emitterSlot <= kRelightEmitters) {
+            // Its own glow (a light, a screen, a lamp's bulb or window as the lamp switches: docs/remaster/relight.md).
+            vec4 emitter = rl.emitters[emitterSlot - 1];
+            radiance += albedo * (emitter.x * surfaceEmissionMask(emitter.z > 0.5 ? kSurfEmitChroma : 0u, emitter.xy, texel.rgb));
+        }
+#ifdef NATURE
+        radiance += natureRelight(vWorld, normal, albedo, gl_FragCoord.xy); // hook 2: sun through leaves, sheen
+#endif
         if (rl.params.y > 0.5) {
             radiance = relightDebug(vWorld, normal, lit, gl_FragCoord.xy);
         }
@@ -217,6 +244,10 @@ void main()
         // The exe sets no colour scale (no RGB_SCALE push), so a lit colour tops out at the texel.
         litTerm = min(light + vTint.rgb, vec3(1.0));
         color = texel.rgb * litTerm + specular * (1.0 - texel.a);
+#ifdef NATURE
+        // Hook 3: the sun through the foliage, by the share of light the bake gives here.
+        color += natureTranslucency(vWorld, normal, texel.rgb, clamp(dot(litTerm, vec3(0.299, 0.587, 0.114)) * 1.5, 0.0, 1.0));
+#endif
     }
     if (pc.params.z > 0.5) {
         vec3 r = reflect(normalize(vWorld - pc.eye.xyz), normal);
@@ -245,6 +276,17 @@ void main()
         fragColor = vec4(surfaceDebugColour(drawSurface().kind) * (0.35 + 0.65 * facing), pc.motion.y > 1.5 ? alpha : 1.0);
         writeRemasterTargets(fragColor);
         return;
+    }
+#endif
+#if defined(REMASTER) && !defined(RELIGHT)
+    // Remaster emission (surface_material.glsl, docs/remaster/materials.md "Emission"): a light, sign or screen
+    // adds its own light in linear HDR, above SDR white, so bloom, the tone map and FSR see it glow. Opaque and
+    // alpha-blended batches (an additive one adds its light already), not the force shell.
+    if (pc.params.w < 2.5 && pc.motion.y < 1.5 && pc.motion.w >= 0.0) {
+        vec3 emitted = surfaceEmission(drawSurface(), texel.rgb);
+        if (max(emitted.r, max(emitted.g, emitted.b)) > 0.0) {
+            color = pow(pow(max(color, vec3(0.0)), vec3(2.2)) + emitted, vec3(1.0 / 2.2));
+        }
     }
 #endif
     if (pc.fogColor.w > 0.5) {

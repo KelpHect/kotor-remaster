@@ -140,11 +140,13 @@ bool VulkanRelight::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
         return false;
     }
 
-    // Set 5: 0 the frame block, 1 the cascades with a depth compare, 2 the cascades' depth (the blocker search).
-    VkDescriptorSetLayoutBinding bindings[3]{};
-    const VkDescriptorType types[3] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                       VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
-    for (std::uint32_t i = 0; i < 3; ++i) {
+    // Set 5: 0 the frame block, 1 the cascades with a depth compare, 2 the cascades' depth (the blocker search),
+    // 3 the ray-traced GI and 4 the depth of the G-buffer it was traced from (attachGi; placeholders without it).
+    VkDescriptorSetLayoutBinding bindings[kBindings]{};
+    const VkDescriptorType types[kBindings] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+    for (std::uint32_t i = 0; i < kBindings; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = types[i];
         bindings[i].descriptorCount = 1;
@@ -152,7 +154,7 @@ bool VulkanRelight::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
     }
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 3;
+    layoutInfo.bindingCount = kBindings;
     layoutInfo.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &setLayout_) != VK_SUCCESS) {
         error = "vkCreateDescriptorSetLayout(relight) failed";
@@ -174,6 +176,7 @@ bool VulkanRelight::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
         return false;
     }
 
+    giAttached_.assign(slots_, false);
     buffers_.assign(slots_, VK_NULL_HANDLE);
     memory_.assign(slots_, VK_NULL_HANDLE);
     mapped_.assign(slots_, nullptr);
@@ -202,7 +205,7 @@ bool VulkanRelight::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
         }
     }
     const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slots_},
-                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2u * slots_}};
+                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kBindings - 1u) * slots_}};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.maxSets = slots_;
@@ -239,6 +242,7 @@ bool VulkanRelight::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
         writes[1].pImageInfo = &compare;
         writes[2].pImageInfo = &depth;
         vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
+        detachGi(slot);
     }
     logInfo(concat("Remaster relight: ready, ", kCascades, " shadow cascades of ", shadowSize_, "x", shadowSize_,
                    linearCompare ? "" : " (no filtered depth compare)",
@@ -472,7 +476,7 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         const std::vector<kotor::SceneLight::Light>& lights = scene.sceneLight->lights;
         for (std::size_t i = 0; i < state.fileLightCount && i < lights.size(); ++i) {
             const kotor::SceneLight::Light& light = lights[i];
-            const float scale = light.intensity * (light.onAtNight ? sky.night : 1.0f);
+            const float scale = light.intensity * kotor::lampLevel(light, i, sky);
             if (scale <= 1e-4f) {
                 continue;
             }
@@ -616,7 +620,16 @@ VkDescriptorSet VulkanRelight::prepare(VkCommandBuffer cmd, std::uint32_t slot, 
         return VK_NULL_HANDLE;
     }
     fillBlock(scene, camera, extent);
+    // The emitters' glow this frame (lamps switch with the time of day: VulkanScene::updateLampGlow).
+    std::memset(block_.emitters, 0, sizeof(block_.emitters));
+    const std::vector<std::array<float, 4>>& emitters = sceneRenderer.relightEmitters();
+    for (std::size_t i = 0; i < emitters.size() && i < std::size(block_.emitters); ++i) {
+        std::memcpy(block_.emitters[i], emitters[i].data(), sizeof(block_.emitters[i]));
+    }
     std::memcpy(mapped_[slot], &block_, sizeof(block_));
+    if (giAttached_[slot]) {
+        detachGi(slot);
+    }
     // Last frame's scene pass read the cascades; this frame writes them, then the scene pass reads them.
     imageBarrier(cmd, shadow_.image, shadowInitialized_ ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
@@ -630,6 +643,45 @@ VkDescriptorSet VulkanRelight::prepare(VkCommandBuffer cmd, std::uint32_t slot, 
                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     ++frameIndex_;
     return sets_[slot];
+}
+
+void VulkanRelight::writeGiImages(std::uint32_t slot, VkImageView gi, VkImageView depth, VkImageLayout layout)
+{
+    const VkDescriptorImageInfo images[2] = {{depthSampler_, gi, layout}, {depthSampler_, depth, layout}};
+    VkWriteDescriptorSet writes[2]{};
+    for (std::uint32_t i = 0; i < 2; ++i) {
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = sets_[slot];
+        writes[i].dstBinding = 3u + i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        writes[i].pImageInfo = &images[i];
+    }
+    vkUpdateDescriptorSets(device_, 2, writes, 0, nullptr);
+}
+
+// Placeholders the shader never reads (rl.gi.x is 0): a cascade's depth, which the scene pass samples anyway.
+void VulkanRelight::detachGi(std::uint32_t slot)
+{
+    writeGiImages(slot, shadow_.layerViews[0], shadow_.layerViews[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    block_.gi[0] = 0.0f;
+    block_.gi[1] = 0.0f;
+    if (mapped_[slot] != nullptr) {
+        std::memcpy(static_cast<char*>(mapped_[slot]) + offsetof(FrameBlock, gi), block_.gi, sizeof(block_.gi));
+    }
+    giAttached_[slot] = false;
+}
+
+void VulkanRelight::attachGi(std::uint32_t slot, VkImageView gi, VkImageView depth, float strength)
+{
+    if (slot >= slots_ || sets_[slot] == VK_NULL_HANDLE || gi == VK_NULL_HANDLE || depth == VK_NULL_HANDLE) {
+        return;
+    }
+    writeGiImages(slot, gi, depth, VK_IMAGE_LAYOUT_GENERAL);
+    block_.gi[0] = 1.0f;
+    block_.gi[1] = strength;
+    std::memcpy(static_cast<char*>(mapped_[slot]) + offsetof(FrameBlock, gi), block_.gi, sizeof(block_.gi));
+    giAttached_[slot] = true;
 }
 
 void VulkanRelight::shutdown()
