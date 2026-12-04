@@ -3306,7 +3306,8 @@ float GameSession::soundObstruction(kotor::Vec3 from, kotor::Vec3 to)
         }
         if (objectNearest < nearest) {
             // GetObstructionFactor 0050ccf0: a placeable adds 0.4 (_DAT_0073e320), a door 0.55 (_DAT_00747b84).
-            total += objectHit->door ? 0.55f : 0.4f;
+            // objectNearest < nearest <= 2 means a facet set it, so objectHit is not null.
+            total += objectHit->door ? 0.55f : 0.4f; // NOLINT(clang-analyzer-core.NullDereference)
             hitObjects.push_back(objectHit->entity);
             nearest = objectNearest;
         } else {
@@ -7726,7 +7727,8 @@ bool GameSession::load(const std::filesystem::path& path)
         gold_ = gold;
         journal_ = std::move(journal);
         selectedCompanion_ = -1;
-        if (partyLoad.present) {
+        const bool partyTableSaved = partyLoad.present; // read before partyLoad is moved from
+        if (partyTableSaved) {
             restorePartyTable(std::move(partyLoad));
             party.clear();
             companionSaves.clear();
@@ -7747,7 +7749,7 @@ bool GameSession::load(const std::filesystem::path& path)
                 companion.sheet.maxHp = saved.maxHp;
             }
         }
-        if (!partyLoad.present && leaderTag != "PC") {
+        if (!partyTableSaved && leaderTag != "PC") {
             setPartyLeader(leaderTag);
         }
         syncPartyViews();
