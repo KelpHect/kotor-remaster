@@ -18,11 +18,13 @@ layout(push_constant) uniform Push {
     float pad2;
 } pc;
 
-float luma(vec3 c) {
+float luma(vec3 c)
+{
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
-vec3 tap(vec2 offset) {
+vec3 tap(vec2 offset)
+{
     // An overflowed half-float scene texel (Inf, or NaN from Inf * 0) would spread through the whole blur chain
     // and back into the scene: such texels count as black, others are kept finite.
     vec3 c = textureLod(source, vUv + offset * pc.sourceTexel, 0.0).rgb;
@@ -31,7 +33,8 @@ vec3 tap(vec2 offset) {
     return pc.firstStep > 0.5 && pc.sceneGamma > 0.0 ? pow(c, vec3(pc.sceneGamma)) : c;
 }
 
-void main() {
+void main()
+{
     vec3 a = tap(vec2(-2.0, -2.0)), b = tap(vec2(0.0, -2.0)), c = tap(vec2(2.0, -2.0));
     vec3 d = tap(vec2(-2.0, 0.0)), e = tap(vec2(0.0, 0.0)), f = tap(vec2(2.0, 0.0));
     vec3 g = tap(vec2(-2.0, 2.0)), h = tap(vec2(0.0, 2.0)), i = tap(vec2(2.0, 2.0));

@@ -25,25 +25,29 @@ const float PI = 3.14159265;
 const int SLICES = 3;
 const int STEPS = 6;
 
-float linearDepth(float d) {
+float linearDepth(float d)
+{
     return pc.nearClip * pc.farClip / (pc.farClip - d * (pc.farClip - pc.nearClip));
 }
 
 // View space: x right, y up, z forward (positive), from a top-left uv.
-vec3 viewPosition(vec2 uv) {
+vec3 viewPosition(vec2 uv)
+{
     float z = linearDepth(textureLod(depthTexture, uv, 0.0).r);
     vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     return vec3(ndc * pc.tanHalfFov * z, z);
 }
 
-float fastAcos(float x) {
+float fastAcos(float x)
+{
     x = clamp(x, -1.0, 1.0); // dot products of unit vectors can round past 1: sqrt of a negative is NaN
     float r = -0.156583 * abs(x) + PI * 0.5;
     r *= sqrt(1.0 - abs(x));
     return x >= 0.0 ? r : PI - r;
 }
 
-void main() {
+void main()
+{
     float d = textureLod(depthTexture, vUv, 0.0).r;
     if (d >= 1.0) {
         outVisibility = 1.0;

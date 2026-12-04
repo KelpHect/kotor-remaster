@@ -80,7 +80,7 @@ AO, bloom and the tone map run on the remaster frame's HDR scene target. If they
 ## S16-04 AO, bloom, tone map
 
 `VulkanPostFx` (`engine/src/render/VulkanPostFx.{h,cpp}`, shaders `engine/shaders/post_*`; the SPIR-V
-is embedded by `scripts/embed_spirv.py`).
+is embedded by `scripts/shaders.py update`).
 
 It runs in `VulkanBackend::recordRemasterFrame`:
 

@@ -25,11 +25,11 @@ void main()
     vec3 normal;
     uint record;
     if (!ptHas(kFlagPathTracing) || !loadPrimary(pixel, position, normal, record)) {
-        diRes[index] = diPack(diEmpty());
+        AT(diRes, index) = diPack(diEmpty());
         imageStore(outDirect, pixel, vec4(0.0));
         return;
     }
-    DiReservoir own = diUnpack(diRes[pixelCount() + index]);
+    DiReservoir own = diUnpack(AT(diRes, pixelCount() + index));
     DiReservoir r = diEmpty();
     vec3 dir;
     float dist;
@@ -53,7 +53,7 @@ void main()
                 || abs(dot(qPosition - position, normal)) > 0.05 + 0.01 * distance) {
                 continue;
             }
-            DiReservoir other = diUnpack(diRes[pixelCount() + pixelIndex(q)]);
+            DiReservoir other = diUnpack(AT(diRes, pixelCount() + pixelIndex(q)));
             if (other.light == kNone || other.M <= 0.0) {
                 continue;
             }
@@ -72,6 +72,6 @@ void main()
         }
     }
     r.M = min(r.M, 20.0 * 8.0);
-    diRes[index] = diPack(r);
+    AT(diRes, index) = diPack(r);
     imageStore(outDirect, pixel, vec4(direct, 1.0));
 }

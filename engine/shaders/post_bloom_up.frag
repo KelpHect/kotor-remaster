@@ -15,12 +15,14 @@ layout(push_constant) uniform Push {
     float pad0;
 } pc;
 
-void main() {
+void main()
+{
     vec2 r = pc.sourceTexel * pc.radius;
     vec3 sum = textureLod(source, vUv, 0.0).rgb * 4.0;
     sum += (textureLod(source, vUv + vec2(-r.x, 0.0), 0.0).rgb + textureLod(source, vUv + vec2(r.x, 0.0), 0.0).rgb
-          + textureLod(source, vUv + vec2(0.0, -r.y), 0.0).rgb + textureLod(source, vUv + vec2(0.0, r.y), 0.0).rgb) * 2.0;
+            + textureLod(source, vUv + vec2(0.0, -r.y), 0.0).rgb + textureLod(source, vUv + vec2(0.0, r.y), 0.0).rgb)
+        * 2.0;
     sum += textureLod(source, vUv + vec2(-r.x, -r.y), 0.0).rgb + textureLod(source, vUv + vec2(r.x, -r.y), 0.0).rgb
-         + textureLod(source, vUv + vec2(-r.x, r.y), 0.0).rgb + textureLod(source, vUv + vec2(r.x, r.y), 0.0).rgb;
+        + textureLod(source, vUv + vec2(-r.x, r.y), 0.0).rgb + textureLod(source, vUv + vec2(r.x, r.y), 0.0).rgb;
     outColour = vec4(sum / 16.0, 1.0);
 }

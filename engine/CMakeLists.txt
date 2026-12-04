@@ -1021,3 +1021,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         endif()
     endif()
 endif()
+
+# The shader toolchain gate (glslc -Werror, spirv-val, spirv-opt, reflection, lint, clang-format, RGA):
+# cmake/Shaders.cmake; `ctest -L shaders`.
+include(cmake/Shaders.cmake)

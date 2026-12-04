@@ -108,7 +108,7 @@ vec3 lightSamplePoint(RtLight l, vec3 receiver, vec2 u)
         uint pick = min(uint(u.x * float(l.info.z)), l.info.z - 1u);
         float rescaled = fract(u.x * float(l.info.z));
         vec2 bary;
-        return emissivePoint(emissive[l.info.y + pick], vec2(rescaled, u.y), bary);
+        return emissivePoint(AT(emissive, l.info.y + pick), vec2(rescaled, u.y), bary);
     }
     float radius = l.position.w;
     if (radius <= 0.0) {

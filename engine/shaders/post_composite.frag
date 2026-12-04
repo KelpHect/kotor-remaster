@@ -21,7 +21,8 @@ layout(push_constant) uniform Push {
     float pad0;
 } pc;
 
-vec3 pbrNeutral(vec3 colour) {
+vec3 pbrNeutral(vec3 colour)
+{
     const float startCompression = 0.8 - 0.04;
     const float desaturation = 0.15;
     float peak = max(colour.r, max(colour.g, colour.b));
@@ -35,7 +36,8 @@ vec3 pbrNeutral(vec3 colour) {
     return mix(colour, vec3(newPeak), g);
 }
 
-void main() {
+void main()
+{
     vec3 stored = max(textureLod(sceneTexture, vUv, 0.0).rgb, vec3(0.0));
     vec3 linear = pc.sceneGamma > 0.0 ? pow(stored, vec3(pc.sceneGamma)) : stored;
     if (pc.intensity > 0.0) {

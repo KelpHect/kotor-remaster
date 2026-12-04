@@ -15,7 +15,8 @@ layout(push_constant) uniform Compose {
     vec4 view;    // x: 0 frame, 1 motion vectors, 2 reactive, 3 depth
 } pc;
 
-void main() {
+void main()
+{
     int view = int(pc.view.x + 0.5);
     if (view == 1) {
         vec2 mv = texture(motion, vUv).xy * pc.source.xy; // pixels
