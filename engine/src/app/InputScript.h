@@ -17,6 +17,7 @@
 //   script <file.ncs>   run a compiled script with the live runtime (the retail walk's override scripts)
 //   camera ex ey ez fx fy fz ux uy uz fovy   draw the world from this camera (retail's recorded one)
 //   camera off          back to the game's camera
+//   hud off | hud on    hide or show the in-game HUD layer (capture tooling; same state as --hide-hud)
 //   waitfor <condition> [timeout ms]   hold the script clock until the game is in that state (or the
 //                       timeout passes, default 60000; logged either way); every later step moves by the
 //                       time waited. Conditions (Application decides them): nogui | gui <screen> |
@@ -44,7 +45,7 @@ class InputScript {
 public:
     struct Step {
         std::uint64_t atMs = 0;
-        enum class Kind { Move, Down, Up, KeyDown, KeyUp, Shot, Script, Camera, WaitFor, Walk, End } kind = Kind::Move;
+        enum class Kind { Move, Down, Up, KeyDown, KeyUp, Shot, Script, Camera, Hud, WaitFor, Walk, End } kind = Kind::Move;
         float x = 0.0f;
         float y = 0.0f;
         int button = SDL_BUTTON_LEFT;
@@ -102,6 +103,8 @@ public:
     // Scripts (file paths) due since the last call, to run before the frame; and the camera override.
     std::vector<std::string> takeScripts() { std::vector<std::string> out; out.swap(scripts_); return out; }
     const Camera& camera() const { return camera_; }
+    // The last `hud on|off` step since the previous call: 1 hide, 0 show, -1 none.
+    int takeHud() { const int out = hud_; hud_ = -1; return out; }
 
 private:
     std::vector<Step> steps_;
@@ -122,6 +125,7 @@ private:
     bool groupRun_ = true;
     std::uint64_t waitStartMs_ = 0;
     WaitResult waitResult_;
+    int hud_ = -1;
 };
 
 } // namespace ke
