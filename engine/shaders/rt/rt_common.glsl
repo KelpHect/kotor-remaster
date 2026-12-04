@@ -64,6 +64,11 @@ const uint kMaxCandidates = 64u;
 // into a zero-length one (no hit, nothing traversed), and keeps tmin above 0 so a ray never starts
 // on the triangle it leaves from. The finite test reads the bits: no fast-math fold can drop it.
 const float kRayTMin = 1e-3;
+// KOTOR_RT_PHASE=trivial (rt_frame.glsl kFeatureTrivialRays): the least work a ray query can do. Uniform
+// (a frame block bit), so the loops keep uniform bounds.
+bool rtTrivialRays() { return (rtFrame.frame.x & kFeatureTrivialRays) != 0u; }
+// Opaque: no candidate is ever handed to the shader, so each loop runs one rayQueryProceedEXT.
+uint rtRayFlags(uint flags) { return rtTrivialRays() ? (gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT) : flags; }
 const float kRayTMax = 1e5;
 bool rtFinite(float x) { return (floatBitsToUint(x) & 0x7F800000u) != 0x7F800000u; }
 bool rtFinite(vec3 v) { return rtFinite(v.x) && rtFinite(v.y) && rtFinite(v.z); }
@@ -77,6 +82,9 @@ void rtSafeRay(inout vec3 origin, inout vec3 dir, inout float tmax)
         return;
     }
     tmax = clamp(tmax, kRayTMin, kRayTMax);
+    if (rtTrivialRays()) {
+        tmax = 2.0 * kRayTMin;
+    }
 }
 
 bool rtRecordValid(uint record) { return record < min(rtRecordCount(), uint(records.length())); }
@@ -153,7 +161,7 @@ float traceVisibility(vec3 origin, vec3 dir, float tmax, uint mask)
 {
     rayQueryEXT rq;
     rtSafeRay(origin, dir, tmax);
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, mask, origin, kRayTMin, dir, tmax);
+    rayQueryInitializeEXT(rq, tlas, rtRayFlags(gl_RayFlagsTerminateOnFirstHitEXT), mask, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
     while (visits < kMaxCandidates && rayQueryProceedEXT(rq)) {
         ++visits;
@@ -185,7 +193,7 @@ Surface traceClosest(vec3 origin, vec3 dir, float tmax, uint mask)
 {
     rayQueryEXT rq;
     rtSafeRay(origin, dir, tmax);
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, mask, origin, kRayTMin, dir, tmax);
+    rayQueryInitializeEXT(rq, tlas, rtRayFlags(gl_RayFlagsNoneEXT), mask, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
     while (visits < kMaxCandidates && rayQueryProceedEXT(rq)) {
         ++visits;
