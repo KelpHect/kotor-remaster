@@ -2261,6 +2261,12 @@ Vec3 batchFogColour(const TextureBatch& batch, Vec3 sceneFog);
 float batchShadeMode(const TextureBatch& batch);
 // The alpha reference a batch draws with from `eye`: grass fades out by distance (retail 004a6d30).
 float batchAlphaRef(const TextureBatch& batch, Vec3 eye);
+// Remaster: the alpha test that makes a batch matter to rays, shadow maps and the haze depth (docs/remaster/
+// raytracing.md "What goes into a BLAS"); below 0 no test. A punch-through cutout keeps its reference. A blended
+// batch (retail's default state: leaf cards, panes) draws every texel above 0 but shows what lies behind a mostly
+// clear one, so it is matter from half alpha up. An environment-masked one keeps its reference (its alpha selects
+// the map, not cover).
+float matterAlphaRef(const TextureBatch& batch);
 // The self illumination a mesh draws with: none when it has a lightmap.
 Vec3 meshEmission(const MdlMeshTriangle& triangle);
 // Unpacks a TPC cube map (TXI `cube 1`, six faces stacked) into a latitude-longitude image the

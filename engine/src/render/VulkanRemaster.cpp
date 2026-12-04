@@ -2560,9 +2560,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             // blended one (retail's default state, leaf cards included) rasterises every texel above 0 but shows
             // what lies behind a mostly clear one, so to a ray it is solid from half alpha up: lace, not a
             // block. An environment-masked one keeps its own rule (its alpha selects the map, not cover).
-            const bool coverBlend = batch.blend == kotor::BlendMode::Alpha && !batch.envMask;
-            part.alphaRef = coverBlend ? std::max(batch.alphaRef, 0.5f)
-                                       : (batch.alphaRef >= 0.0f ? batch.alphaRef : 0.5f);
+            part.alphaRef = std::max(kotor::matterAlphaRef(batch), 0.0f);
             // KotOR's material data for hit shading (rt_common.glsl HitMaterial), nothing invented.
             part.envmap = batch.envmap < white && batch.envmap < textureCapacity_ ? batch.envmap : UINT32_MAX;
             part.bumpmap = batch.bumpmap < white && batch.bumpmap < textureCapacity_ ? batch.bumpmap : UINT32_MAX;
