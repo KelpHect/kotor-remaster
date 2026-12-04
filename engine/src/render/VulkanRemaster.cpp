@@ -2079,6 +2079,7 @@ bool VulkanRemaster::filterRtTriangles(const RemasterInstance& instance, BlasEnt
             }
         }
     }
+    ++rtFilterLog_.meshes;
     const double diagonal2 = (hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1])
         + (hi[2] - lo[2]) * (hi[2] - lo[2]);
     static thread_local std::vector<std::uint32_t> kept;
@@ -2091,8 +2092,10 @@ bool VulkanRemaster::filterRtTriangles(const RemasterInstance& instance, BlasEnt
             const std::uint32_t b = indices[part.sourceFirst + i + 1u];
             const std::uint32_t c = indices[part.sourceFirst + i + 2u];
             ++sanitize_.rtTriangles;
+            ++rtFilterLog_.triangles;
             if (a == b || b == c || a == c) {
                 ++sanitize_.rtDroppedDuplicate;
+                ++rtFilterLog_.duplicate;
                 continue;
             }
             const kotor::Vec3& pa = vertices[a].position;
@@ -2110,6 +2113,7 @@ bool VulkanRemaster::filterRtTriangles(const RemasterInstance& instance, BlasEnt
                                            e3[0] * e3[0] + e3[1] * e3[1] + e3[2] * e3[2]});
             if (!(area2 > kSliver * edge2) || !(area2 > kDegenerateRelative * diagonal2)) {
                 ++sanitize_.rtDroppedArea;
+                ++rtFilterLog_.area;
                 continue;
             }
             kept.push_back(a);
@@ -2151,6 +2155,13 @@ bool VulkanRemaster::filterRtTriangles(const RemasterInstance& instance, BlasEnt
 void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                                                  const std::vector<RemasterInstance>& instances)
 {
+    if (rtFilterLog_.meshes != 0) {
+        logInfo(concat("remaster RT geometry", scene_ != nullptr ? concat(" on ", scene_->module) : std::string(),
+                       ": ", rtFilterLog_.meshes, " meshes (re)described, ", rtFilterLog_.triangles,
+                       " triangles, dropped from the BLAS inputs ", rtFilterLog_.duplicate + rtFilterLog_.area, " (",
+                       rtFilterLog_.duplicate, " repeated index, ", rtFilterLog_.area, " zero or near-zero area)"));
+        rtFilterLog_ = {};
+    }
     SlotResources& data = slotData_[slot_];
     // Set again only once this frame's TLAS is recorded: an early return below (no memory) must not leave
     // the set pointing at a TLAS created this frame but never built, or at last frame's records.
