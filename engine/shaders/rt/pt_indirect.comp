@@ -46,7 +46,8 @@ void main()
     imageStore(outSpecular, pixel, vec4(specular, 1.0));
 
     GiReservoir r = giEmpty();
-    if (maxOf(albedo.rgb) > 0.0) {
+    // A lightmapped surface's indirect light is in its lightmap (pt_primary): no paths for it.
+    if (maxOf(albedo.rgb) > 0.0 && imageLoad(gEmission, pixel).w <= 0.5) {
         int samples = int(clamp(pt.flags.z, 1u, uint(kMaxSamples)));
         for (int i = 0; i < samples; ++i) {
             vec3 dir = cosineSample(normal, vec2(rnd(), rnd()));

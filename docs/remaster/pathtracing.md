@@ -140,17 +140,26 @@ first bounce; that is not done here. The reference mode uses no denoiser.
 
 ## Lighting reconstruction
 
-KotOR bakes most area light into lightmaps. The path tracer ignores the lightmaps: they are light already
-gathered, and adding them would count it twice. It rebuilds the light from the sources that shaped them.
+KotOR bakes most area light into lightmaps, and many of the lights that shaped them are not in the module at
+all (an outdoor area such as unk_m41aa has a dim ARE sun and a bright lightmapped beach). So a lightmapped
+surface takes its lightmap as the light that reaches it, direct and indirect, exactly the Classic
+`texel x lightmap` (capped at 1, in linear terms): `pt_primary` writes it as the pixel's direct light and flags
+the pixel (`gEmission.w = 1`), and `pt_di`, `pt_indirect` and `pt_gi` sample nothing for it (its mirror lobe
+is still traced). A path that meets a lightmapped surface takes `albedo x lightmap` as the light leaving it (a
+diffuse radiance cache) and ends there, or goes on along its mirror lobe. Light-list sampling on top would
+count that light twice.
+
+Everything without a lightmap (creatures, placeables, vertex-lit room parts) is path traced from the sources
+below, and its indirect light comes off the lightmapped world.
 
 | Source | Where it comes from | In the path tracer |
 |---|---|---|
 | Area lights | `Scene::lights`: the MDL lights of the LYT rooms (and the module's), posed by the room scriptloops | Point lights. Skipped: ambient-only lights, black lights, lights with zero radius or multiplier. Colour `toLinear(colour x multiplier)`. Attenuation `(1 / (1 + k d^2))^2.2` with `k = 9 / (2 r^2)` (rm-rt's frame block; retail's quadratic falloff, 004a2a00, in display terms). A window `sat(1 - (d/r)^4)^2` takes it to zero at its radius |
-| The sun | Retail's gidy_sun at (4000, 4500, 7000), colour ARE SunDiffuse (`Scene::diffuse`, resolved for IsNight): Material.cpp sampleLights, 00608edd | A directional light towards that point, colour `toLinear(diffuse)`. Inside, its shadow rays end on the roof. `--pt-no-sun` removes it |
-| Sky | ARE SunAmbient (`Scene::ambient`) | The radiance a ray that leaves the area sees: `toLinear(ambient)`. A mirror ray that leaves instead sees the batch's environment map (the latitude-longitude lookup of `scene.frag`) |
+| The sun | Retail's gidy_sun at (4000, 4500, 7000), colour ARE SunDiffuse (`Scene::diffuse`, resolved for IsNight): Material.cpp sampleLights, 00608edd | A directional light towards that point, colour `toLinear(diffuse)`. Inside, its shadow rays end on the roof. Unlit geometry (sky domes) does not shadow it: the closest hit decides (`ptSunVisibility`). `--pt-no-sun` removes it |
+| Sky | ARE SunAmbient (`Scene::ambient`) plus DynAmbientColor (`Scene::dynamicAmbient`, retail's GL_LIGHT_MODEL_AMBIENT, 00451674) | The radiance a ray that leaves the area sees: `toLinear(min(ambient + dynamicAmbient, 1))`, so a surface open to the whole sky gets the Classic ambient. unk_m41aa has a black sun and lights its creatures with DynAmbient alone. A mirror ray that leaves instead sees the batch's environment map (the latitude-longitude lookup of `scene.frag`) |
 | Emissive surfaces | MDL `selfillumcolor` per vertex (`SceneVertex::selfIllum`) on the static mesh's non-lightmapped batches | Each triangle with mean linear self-illumination above 0.01 joins the light list as an area light (the strongest 65536). Its radiance is `texel x selfIllum`. Paths that hit such a triangle after a diffuse bounce add nothing (next-event estimation counted it); after a mirror bounce they add it |
 | Unlit surfaces | `batchShadeMode > 0.5` (unlit parts the BLAS holds) | Emit their texel, reflect nothing |
-| Lightmaps | `TextureBatch::lightmap` | Ignored |
+| Lightmaps | `TextureBatch::lightmap` (rm-rt's `kGeomLightmap` records) | The light of lightmapped surfaces, and what paths see leave them (above) |
 
 Light is counted in the Classic shader's own units. A surface lit by D shows `albedo x D`, and in display
 terms that is the Classic `texel x light`. KotOR's textures and light colours are display-encoded. The

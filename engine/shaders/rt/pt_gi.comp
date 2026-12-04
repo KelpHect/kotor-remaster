@@ -29,6 +29,11 @@ void main()
         imageStore(outIndirect, pixel, vec4(0.0));
         return;
     }
+    if (imageLoad(gEmission, pixel).w > 0.5) {
+        giStore(index, giEmpty()); // lightmapped: its indirect light is in the lightmap (pt_primary)
+        imageStore(outIndirect, pixel, vec4(0.0));
+        return;
+    }
     GiReservoir own = giLoad(pixelCount() + index);
     GiReservoir r = giEmpty();
     float target = giTarget(own, position, normal);

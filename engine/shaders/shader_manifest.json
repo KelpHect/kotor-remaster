@@ -298,8 +298,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtPrimaryCompSpv",
-      "sha256": "164f2e7f1d274189d904daea9d1309d85b37fe45a53affe3a0d533c76a96b5b0",
-      "bytes": 80244
+      "sha256": "5997f6c551d24ec5daca2278e183744a764d85608df41783f6a4bbf6f688a29f",
+      "bytes": 86356
     },
     {
       "module": "rt/pt_di.comp",
@@ -307,8 +307,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtDiCompSpv",
-      "sha256": "fd5e22f4ecea84d981b60e47bd4940b3822b505acf7bbe334a3a343afcce0162",
-      "bytes": 56808
+      "sha256": "beac980b34790c676ebc92ca82dfa7b7ae7b9fbff6d7f06422563179d1ee6a48",
+      "bytes": 61088
     },
     {
       "module": "rt/pt_indirect.comp",
@@ -316,8 +316,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtIndirectCompSpv",
-      "sha256": "fb76c593e035180791ed5aab02f182413813486afc66a11a76e88d44a83089ae",
-      "bytes": 93932
+      "sha256": "0f76ba46b6254864a1a2940ada358b4ebc164b1ae5e32fdf1a2f2d4d72941974",
+      "bytes": 100716
     },
     {
       "module": "rt/pt_gi.comp",
@@ -325,8 +325,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPtGiCompSpv",
-      "sha256": "f6d68af68d27e3bbe411918fff910c3c976d29c276e97f5065a58e24cc85ff0d",
-      "bytes": 46772
+      "sha256": "dde91f3401a4cb69e1d04839d37bc8cf42211e5453bec1a4424fe6ddb24f97cc",
+      "bytes": 47120
     },
     {
       "module": "rt/pt_accumulate.comp",

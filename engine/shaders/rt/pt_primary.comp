@@ -54,8 +54,15 @@ void main()
     imageStore(gPosition, pixel, vec4(s.position, s.t));
     imageStore(gNormal, pixel, vec4(s.normal, uintBitsToFloat(s.record)));
     imageStore(gAlbedo, pixel, vec4(sh.albedo, sh.mirror));
-    imageStore(gEmission, pixel, vec4(sh.emission, 0.0));
+    // gEmission.w 1: lightmapped (pt_common ptShade), its direct light is the lightmap, written here for
+    // pt_di to keep; no reservoirs (pt_di, pt_indirect, pt_gi leave such a pixel alone).
+    imageStore(gEmission, pixel, vec4(sh.emission, sh.baked ? 1.0 : 0.0));
     if (!ptHas(kFlagPathTracing)) {
+        return;
+    }
+    if (sh.baked) {
+        imageStore(outDirect, pixel, vec4(sh.light, 1.0));
+        AT(diRes, pixelCount() + index) = diPack(diEmpty());
         return;
     }
     if (maxOf(sh.albedo) <= 0.0 || lightTotal() == 0u) {
