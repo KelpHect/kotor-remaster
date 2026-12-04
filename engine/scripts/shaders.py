@@ -44,6 +44,16 @@ INTERFACE = SHADERS / "interface.json"
 
 # The compile target: the engine requires a Vulkan 1.3+ device (VulkanBackend), so SPIR-V 1.6.
 TARGET = ["--target-env=vulkan1.4", "--target-spv=spv1.6"]
+# The Classic renderer's modules stay at SPIR-V 1.5: from 1.6 glslang turns `discard` into
+# OpDemoteToHelperInvocation (a capability, a device feature, and execution that continues as a helper),
+# where Classic's retail-faithful path needs OpKill and nothing beyond core Vulkan 1.0 capabilities.
+CLASSIC = {"scene.vert", "scene.frag", "effect.vert", "effect.frag", "shadow.vert", "shadow.frag", "ui.vert",
+           "ui.frag"}
+CLASSIC_TARGET = ["--target-env=vulkan1.4", "--target-spv=spv1.5"]
+
+
+def target_of(name: str) -> list[str]:
+    return CLASSIC_TARGET if name in CLASSIC else TARGET
 # What the validation layer passes to spirv-val (VK_LAYER_KHRONOS_validation, Vulkan 1.4 device).
 VAL_FLAGS = ["--relax-block-layout", "--uniform-buffer-standard-layout", "--scalar-block-layout",
              "--allow-localsizeid", "--target-env", "vulkan1.4"]
@@ -149,7 +159,7 @@ def compile_all(out: Path) -> dict[str, bytes]:
     failed = False
     for name, source, defines, _sink in MODULES:
         target = spv_dir / module_file(name)
-        cmd = [glslc, *TARGET, "-Werror", f"-I{SHADERS}", f"-I{SHADERS / 'rt'}"]
+        cmd = [glslc, *target_of(name), "-Werror", f"-I{SHADERS}", f"-I{SHADERS / 'rt'}"]
         cmd += [f"-D{d}" for d in defines]
         cmd += [str(SHADERS / source), "-o", str(target)]
         result = run(cmd)
@@ -217,7 +227,8 @@ def generate(out: Path) -> dict[str, bytes]:
         else:
             headers.setdefault(sink[1], []).append((sink[2], source, defines, data))
             sink_name = sink[2]
-        manifest["modules"].append({"module": name, "source": source, "defines": defines, "sink": sink_name,
+        manifest["modules"].append({"module": name, "source": source, "defines": defines,
+                                    "target": target_of(name)[1].split("=")[1], "sink": sink_name,
                                     "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
     for header, entries in headers.items():
         path = tree / "src" / "render" / header
@@ -263,6 +274,17 @@ def cmd_check(args) -> int:
     for spv in SHADERS.glob("*.spv"):
         if spv.name not in sinks:
             print(f"FAIL check: shaders/{spv.name} has no source module in shaders.py")
+            bad += 1
+    # Every .spv the C++ loads and every embedded module it names must be one of ours (so in the manifest the
+    # runtime shader guard checks).
+    symbols = {s[2] for _, _, _, s in MODULES if s[0] == "header"}
+    for src in sorted((ENGINE / "src").rglob("*.cpp")):
+        text = src.read_text(encoding="utf-8", errors="replace")
+        for name in set(re.findall(r'"(\w+\.(?:vert|frag|comp)\.spv)"', text)) - sinks:
+            print(f"FAIL check: {src.relative_to(ENGINE).as_posix()} loads {name}, which no module builds")
+            bad += 1
+        for name in set(re.findall(r"\b(k\w+Spv)\b", text)) - symbols:
+            print(f"FAIL check: {src.relative_to(ENGINE).as_posix()} uses {name}, which no module builds")
             bad += 1
     print(f"check: {len(MODULES)} modules, {len(generated_files(out))} generated files, {bad} mismatches")
     return 1 if bad else 0
@@ -431,6 +453,56 @@ def interface_header(iface: dict) -> str:
     return "\n".join(lines)
 
 
+# SPIR-V capabilities a module may declare, and the device feature that makes each legal. Classic modules
+# may declare only core Vulkan 1.0 ones; the remaster's also DemoteToHelperInvocation (Vulkan 1.3 core,
+# enabled by both device paths); the ray tracing modules the features VulkanRemaster's queryRemasterCaps
+# requires before it turns ray tracing on. Each feature must be named in the C++ that enables or requires it.
+CAPABILITY_NAMES = {0: "Matrix", 1: "Shader", 50: "ImageQuery", 4472: "RayQueryKHR", 5301: "ShaderNonUniform",
+                    5302: "RuntimeDescriptorArray", 5307: "SampledImageArrayNonUniformIndexing",
+                    5347: "PhysicalStorageBufferAddresses", 5379: "DemoteToHelperInvocation"}
+CAPABILITY_FEATURE = {"Matrix": None, "Shader": None, "ImageQuery": None,
+                      "DemoteToHelperInvocation": "shaderDemoteToHelperInvocation",
+                      "RayQueryKHR": "rayQuery", "ShaderNonUniform": "shaderSampledImageArrayNonUniformIndexing",
+                      "RuntimeDescriptorArray": "runtimeDescriptorArray",
+                      "SampledImageArrayNonUniformIndexing": "shaderSampledImageArrayNonUniformIndexing",
+                      "PhysicalStorageBufferAddresses": "bufferDeviceAddress"}
+CLASSIC_CAPABILITIES = {"Matrix", "Shader"}
+REMASTER_CAPABILITIES = CLASSIC_CAPABILITIES | {"ImageQuery", "DemoteToHelperInvocation"}
+RT_CAPABILITIES = set(CAPABILITY_FEATURE)
+
+
+def capabilities(data: bytes) -> list[str]:
+    words = struct.unpack(f"<{len(data) // 4}I", data)
+    out, i = [], 5
+    while i < len(words):
+        count, opcode = words[i] >> 16, words[i] & 0xFFFF
+        if count == 0:
+            break
+        if opcode == 17:  # OpCapability
+            out.append(CAPABILITY_NAMES.get(words[i + 1], f"#{words[i + 1]}"))
+        i += count
+    return out
+
+
+def check_capabilities(out: Path) -> int:
+    cpp = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in RENDER.glob("Vulkan*.cpp"))
+    bad = 0
+    for name, *_ in MODULES:
+        allowed = (CLASSIC_CAPABILITIES if name in CLASSIC
+                   else RT_CAPABILITIES if name.startswith("rt/") else REMASTER_CAPABILITIES)
+        for cap in capabilities((out / "spv" / module_file(name)).read_bytes()):
+            if cap not in allowed:
+                print(f"FAIL reflect {name}: declares capability {cap}, not allowed for this module's device path")
+                bad += 1
+                continue
+            feature = CAPABILITY_FEATURE.get(cap)
+            if feature and not re.search(r"\b" + feature + r"\b", cpp):
+                print(f"FAIL reflect {name}: capability {cap} needs the device feature {feature}, which no "
+                      "src/render/Vulkan*.cpp enables or requires")
+                bad += 1
+    return bad
+
+
 def cmd_reflect(args) -> int:
     iface = interface_of(Path(args.out))
     if args.write:
@@ -461,7 +533,8 @@ def cmd_reflect(args) -> int:
         if name not in iface:
             print(f"FAIL reflect: interface.json names {name}, which no module builds")
             bad += 1
-    print(f"reflect: {len(iface)} modules, {bad} mismatches")
+    bad += check_capabilities(Path(args.out))
+    print(f"reflect: {len(iface)} modules, {bad} mismatches (interface and capabilities)")
     return 1 if bad else 0
 
 
