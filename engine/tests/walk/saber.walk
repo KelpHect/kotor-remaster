@@ -1,0 +1,10 @@
+# Capture tooling for a drawn lightsaber (tests/walk/STEPS.md: jedi, give, stance): the player becomes a Jedi Guardian
+# through AddMultiClass, which brings the lightsaber feat, so the blue saber equips through the normal rules; the
+# weapons come out with no enemy (the hum, the power-up sound, the powerup clip) and go away again.
+jedi guardian
+give g_w_lghtsbr01 equip
+stance draw
+idle 2
+sheet
+stance sheathe
+idle 1

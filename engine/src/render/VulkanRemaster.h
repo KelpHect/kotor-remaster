@@ -3,6 +3,7 @@
 #include "kotor/Formats.h"
 #include "render/GpuSafety.h"
 #include "render/RemasterSettings.h"
+#include "render/SaberLights.h"
 #include "render/SceneView.h"
 
 #include <volk.h>
@@ -543,6 +544,8 @@ private:
     std::uint32_t lightCount_ = 0;
     std::uint32_t emissiveCount_ = 0;
     std::vector<LightSummary> lightSummaries_;
+    // This frame's lit lightsaber blades (render/SaberLights.h); lights[] lists them after the area's lights.
+    std::vector<SaberBladeLight> saberLights_;
     std::vector<EmissiveSummary> emissiveSummaries_;
     bool emissiveLogged_ = false;   // the per-scene emissive breakdown was logged
     std::array<Image, 2> positions_{};

@@ -643,6 +643,9 @@ void killCreature(ScriptApi api, std::uint32_t object, std::uint32_t killer);
 void resurrectCreature(ScriptApi api, std::uint32_t object);
 // A creature that dies leaves combat at once, paused or not (the combat tick does it only when it runs).
 void leaveCombatOnDeath(ScriptApi api, std::uint32_t object);
+// Weapons out or away with no fight (authoring and captures): the combat state retail's 004f2610 sets, held until
+// sheathed. Drawing powers a held lightsaber (hum, power-up sound, powerup clip); sheathing is 004f2610 state 0.
+bool setWeaponsDrawn(ScriptApi api, std::uint32_t object, bool drawn);
 // retail 004b6da0: downed party members stand up 5 s after no hostile perceives the party.
 void tickTempDeathRecovery(ScriptApi api, float dt);
 void changeForcePoints(ScriptApi api, std::uint32_t object, std::int32_t delta);

@@ -681,6 +681,35 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
                        " worn=", worn ? 1 : 0));
         return done(game, made != script::kObjectInvalid && (!wear || worn), concat("item=", resref));
     }
+    if (verb_ == "jedi") {
+        // Authoring and captures only: `jedi [guardian|consular|sentinel]` makes the player a Jedi as Dantooine's
+        // k_pdan_makejedi does, through the script action AddMultiClass (ACT_389, retail 0052ddc0), which grants the
+        // class's level-1 feats (lightsaber proficiency among them). OK when the class is held.
+        const std::string which = positional().empty() ? std::string("guardian") : lowerText(positional()[0]);
+        const std::int32_t classId = which == "guardian" ? 3 : which == "consular" ? 4 : which == "sentinel" ? 5 : -1;
+        if (classId < 0) {
+            return done(game, false, "reason=usage: jedi [guardian|consular|sentinel]");
+        }
+        const std::uint32_t pc = game.scriptWorld().pc;
+        game.actionAsForTest(pc, 389, {{script::Value::makeInt(classId)}, {script::Value::makeObject(pc)}});
+        const CharacterSheet& sheet = game.character();
+        const bool held = sheet.classId == classId || sheet.secondClassId == classId;
+        logInfo(concat("WALK jedi step=", stepNo_, " class=", classId, " held=", held ? 1 : 0, " saber_feat=",
+                       sheet.hasFeat(43) ? 1 : 0, " feats=", sheet.feats.size()));
+        return done(game, held, concat("class=", classId));
+    }
+    if (verb_ == "stance") {
+        // Authoring and captures only: `stance draw` brings the controlled creature's weapons out with no enemy, as
+        // entering combat does (retail SetCombatState 004f2610 -> CSWCItem::PowerItem 00647130: a lightsaber hums,
+        // plays its power-up sound and its powerup clip); `stance sheathe` puts them away (004f2610 state 0).
+        const std::string how = positional().empty() ? std::string() : lowerText(positional()[0]);
+        if (how != "draw" && how != "sheathe") {
+            return done(game, false, "reason=usage: stance draw|sheathe");
+        }
+        const bool ok = setWeaponsDrawn(ScriptApi{game}, game.controlledObject(), how == "draw");
+        logInfo(concat("WALK stance step=", stepNo_, " ", how, " ok=", ok ? 1 : 0));
+        return done(game, ok, how);
+    }
     if (verb_ == "save" && !positional().empty()) {
         // Authoring and captures only: `save <path>` writes the player state as --save/--load use it (GameSession::save).
         const bool ok = game.save(std::filesystem::path(positional()[0]));
