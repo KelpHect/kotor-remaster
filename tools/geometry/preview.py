@@ -323,7 +323,7 @@ def gather():
     degrees = [len(adj[i]) for i in range(len(pts))]
 
     return {
-        "ifo": ifo, "git": git, "pth": pth,
+        "ifo": ifo, "git": git,
         "entry": entry, "entry_dir": edir,
         "rooms": rooms, "woks": woks, "mdls": mdls,
         "hooks": hooks, "hook_mdl": hook_mdl,
