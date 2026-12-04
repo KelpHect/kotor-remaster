@@ -254,8 +254,9 @@ class TestRaster(unittest.TestCase):
         tex.set(1, 1, (255, 0, 0), 0)
         img = Image(8, 8, 3, fill=(7, 7, 7))
         z = raster.new_zbuf(8, 8)
-        raster.tri_tex(img, z, [(0, 0, 1.0), (7, 0, 1.0), (0, 7, 1.0)],
-                           [(0, 0), (1, 0), (0, 1)], tex)
+        raster.tri_tex(
+            img, z, [(0, 0, 1.0), (7, 0, 1.0), (0, 7, 1.0)], [(0, 0), (1, 0), (0, 1)], tex
+        )
         self.assertEqual(img.get(2, 2), (7, 7, 7))
 
     def test_blit_stretch(self):
