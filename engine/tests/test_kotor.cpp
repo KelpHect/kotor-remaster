@@ -473,6 +473,48 @@ void testRelight()
            "relight: a sun direction with time_of_day refused");
     expect(!ke::kotor::parseSceneLight(R"({"relight": {"lightmap_ao": 2}})", refusedFile, error),
            "relight: lightmap_ao out of range refused");
+
+    // Lane nature: the "nature" block, the wind fallback, the dense grass built from retail's blades.
+    {
+        ke::kotor::SceneLight natureFile;
+        expect(ke::kotor::parseSceneLight(R"({"nature": {"wind": {"azimuth": 90, "gustiness": 0.5},
+            "grass": {"density": 2, "distance": 40}, "textures": {"LKA_Vine01": {"sway": "hanging", "flex": 2}}}})",
+                                          natureFile, error),
+               "nature: the block parses");
+        expect(natureFile.nature && natureFile.nature->grassDensity == 2.0f && !natureFile.nature->windStrength
+                   && natureFile.nature->textures.count("lka_vine01") == 1
+                   && natureFile.nature->textures.at("lka_vine01").sway == ke::kotor::NatureSway::Hanging,
+               "nature: keys read, texture names lower case");
+        expect(!ke::kotor::parseSceneLight(R"({"nature": {"textures": {"a": {"sway": "sideways"}}}})", refusedFile, error),
+               "nature: an unknown sway refused");
+        ke::kotor::Scene grassScene;
+        grassScene.grassField.wind = {0.7f, 0.7f, 0.0f};
+        const ke::kotor::NatureWind wind = ke::kotor::natureWind(*natureFile.nature, grassScene);
+        expect(std::fabs(wind.direction.x - 1.0f) < 1e-5f && std::fabs(wind.direction.y) < 1e-5f && wind.strength > 0.6f,
+               "nature: azimuth 90 blows along +x, the strength from WindPower");
+        // One retail blade (BL, BR, TR, TL) in one grass batch: it stays and gains a neighbour.
+        for (const Vec3 p : {Vec3{0.0f, 0.0f, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}, Vec3{1.0f, 0.0f, 1.0f}, Vec3{0.0f, 0.0f, 1.0f}}) {
+            ke::kotor::SceneVertex v;
+            v.position = p;
+            v.normal = {0.0f, 0.0f, 1.0f};
+            grassScene.vertices.push_back(v);
+        }
+        grassScene.indices = {0, 1, 2, 0, 2, 3};
+        ke::kotor::TextureBatch grassBatch;
+        grassBatch.indexCount = 6;
+        grassBatch.maxDistance = 30.0f;
+        grassBatch.blend = ke::kotor::BlendMode::Alpha;
+        grassScene.batches.push_back(grassBatch);
+        grassScene.grassField.bins.push_back({});
+        const std::size_t blades = ke::kotor::buildNatureGrass(grassScene, *natureFile.nature);
+        expect(blades == 2 && grassScene.batches.size() == 2 && grassScene.batches[0].indexCount == 0
+                   && grassScene.batches[1].natureGrass && grassScene.batches[1].indexCount == 12
+                   && grassScene.batches[1].blend == ke::kotor::BlendMode::Opaque && grassScene.grassField.bins.empty(),
+               "nature: the retail blade gives way to two dense blades, solid, and the CPU sway stops");
+        const ke::kotor::SceneVertex& tip = grassScene.vertices[grassScene.indices[grassScene.batches[1].firstIndex + 2]];
+        expect(tip.selfIllum.x == 1.0f && tip.selfIllum.z > 0.5f && grassScene.vertices.size() % 4u == 0u,
+               "nature: a blade's tip carries its height fraction and height");
+    }
     ke::kotor::Scene scene;
     ke::kotor::applySceneLight(std::make_shared<ke::kotor::SceneLight>(file), scene);
     expect(scene.relight != nullptr && scene.relight->relight && scene.relight->fileLightCount == 1,
