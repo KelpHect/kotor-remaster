@@ -47,6 +47,16 @@ constexpr std::uint32_t kFeatureGi = 8u;
 constexpr std::uint32_t kFeatureShadowMap = 16u;
 constexpr std::uint32_t kFeatureEmissive = 32u;
 constexpr std::uint32_t kFeatureSoftShadows = 64u;
+// KOTOR_RT_PHASE=trivial (rt_frame.glsl): every ray query opaque, first hit, one candidate, a tiny tmax.
+constexpr std::uint32_t kFeatureTrivialRays = 128u;
+
+// KOTOR_RT_PHASE (diagnostic, read once): "build" builds the acceleration structures and traces no ray;
+// "trivial" traces every ray as cheaply as a ray query allows.
+const std::string& rtPhase()
+{
+    static const std::string phase = gpuSafetyEnv("KOTOR_RT_PHASE");
+    return phase;
+}
 constexpr int kMaxRtLights = 32;
 
 // shaders/rt/rt_lights.glsl
@@ -2750,7 +2760,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             ++blasBuilds_;
         }
     }
-    static const bool buildOnly = gpuSafetyEnv("KOTOR_RT_PHASE") == "build";
+    const bool buildOnly = rtPhase() == "build";
     traceHeld_ = buildOnly || buildsDeferred_ > 0 || buildTriangles_ >= kBlasHoldTriangles;
     if ((!builds.empty() || buildsDeferred_ > 0) && (asStatsLogged_ < 6 || buildTriangles_ >= kBlasHoldTriangles)
         && asStatsLogged_ < 64) {
@@ -2774,7 +2784,8 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                        " deferred ", buildsDeferred_, ", largest BLAS ", largestTriangles, " triangles ",
                        largestStorage / 1024u, " KiB storage ", largestScratch / 1024u, " KiB scratch, scratch total ",
                        scratchTotal / 1024u, " KiB, TLAS instances ", instanceCount, ", BLAS cached ", blas_.size(),
-                       traceHeld_ ? (buildOnly ? ", no rays (KOTOR_RT_PHASE=build)" : ", no rays this frame") : ""));
+                       traceHeld_ ? (buildOnly ? ", no rays (KOTOR_RT_PHASE=build)" : ", no rays this frame")
+                                  : (rtPhase() == "trivial" ? ", trivial rays (KOTOR_RT_PHASE=trivial)" : "")));
     }
     if (!infos.empty()) {
         vkCmdBuildAccelerationStructuresKHR(commandBuffer, static_cast<std::uint32_t>(infos.size()), infos.data(),
@@ -3131,7 +3142,8 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
         static_cast<std::uint64_t>(static_cast<double>(kAoRayBudget) * scale) / pixels, 1u, 16u));
     block.frame[0] = (modes_.rtShadows ? kFeatureShadows : 0u) | (modes_.rtReflections ? kFeatureReflections : 0u)
         | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u)
-        | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u);
+        | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u)
+        | (rtPhase() == "trivial" ? kFeatureTrivialRays : 0u);
     block.counts[0] = lightCount_;
     block.counts[1] = emissiveCount_;
     block.counts[2] = static_cast<std::uint32_t>(std::clamp(settings_.shadowRays, 1, 16));

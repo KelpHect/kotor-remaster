@@ -8,6 +8,8 @@ const uint kFeatureGi = 8u;
 const uint kFeatureShadowMap = 16u;
 const uint kFeatureEmissive = 32u;
 const uint kFeatureSoftShadows = 64u;
+// KOTOR_RT_PHASE=trivial (diagnostic): every ray query opaque, first hit, one candidate, a tiny tmax.
+const uint kFeatureTrivialRays = 128u;
 const int kMaxRtLights = 32;
 
 layout(set = RT_SET, binding = 1, std140) uniform RtFrame {

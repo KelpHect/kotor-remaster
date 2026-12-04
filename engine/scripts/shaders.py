@@ -50,10 +50,15 @@ TARGET = ["--target-env=vulkan1.4", "--target-spv=spv1.6"]
 CLASSIC = {"scene.vert", "scene.frag", "effect.vert", "effect.frag", "shadow.vert", "shadow.frag", "ui.vert",
            "ui.frag"}
 CLASSIC_TARGET = ["--target-env=vulkan1.4", "--target-spv=spv1.5"]
+# The ray tracing fragment shaders that discard: SPIR-V 1.5 too, so a discarded fragment ends (OpKill) and
+# leaves its wave, instead of running on as a demoted helper next to lanes inside a ray query loop (lane
+# rm-audit, 4 Dec: a TDR on the RX 9070 XT on the first frame that traced from scene_rt.frag). Ray query
+# needs SPIR-V 1.4.
+KILL = {"rt/scene_rt.frag.rm_ray_query", "rt/scene_rt.frag.rm_shadow_map", "rt/gbuffer.frag"}
 
 
 def target_of(name: str) -> list[str]:
-    return CLASSIC_TARGET if name in CLASSIC else TARGET
+    return CLASSIC_TARGET if name in CLASSIC or name in KILL else TARGET
 # What the validation layer passes to spirv-val (VK_LAYER_KHRONOS_validation, Vulkan 1.4 device).
 VAL_FLAGS = ["--relax-block-layout", "--uniform-buffer-standard-layout", "--scalar-block-layout",
              "--allow-localsizeid", "--target-env", "vulkan1.4"]
