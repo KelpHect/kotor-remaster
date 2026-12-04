@@ -366,42 +366,6 @@ void paintBark(GuiSystem* barkGui, const std::string& text, ImDrawList* draw, fl
 
 LoadScreenProbe* gLoadProbe = nullptr; // the front-end gate's view of the loading screen
 
-// Fills [low, high] with `color` except the rectangles in `holes` (where a 3D model
-// control draws underneath the UI). Horizontal bands keep it to a few quads.
-void fillExcluding(ImDrawList* draw, ImVec2 low, ImVec2 high, ImU32 color,
-                   const std::vector<std::pair<ImVec2, ImVec2>>& holes)
-{
-    std::vector<float> ys = {low.y, high.y};
-    for (const auto& hole : holes) {
-        ys.push_back(std::clamp(hole.first.y, low.y, high.y));
-        ys.push_back(std::clamp(hole.second.y, low.y, high.y));
-    }
-    std::sort(ys.begin(), ys.end());
-    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
-    for (std::size_t band = 0; band + 1 < ys.size(); ++band) {
-        const float y0 = ys[band];
-        const float y1 = ys[band + 1];
-        std::vector<std::pair<float, float>> cuts;
-        for (const auto& hole : holes) {
-            if (hole.first.y < y1 && hole.second.y > y0) {
-                cuts.emplace_back(std::clamp(hole.first.x, low.x, high.x),
-                                  std::clamp(hole.second.x, low.x, high.x));
-            }
-        }
-        std::sort(cuts.begin(), cuts.end());
-        float x = low.x;
-        for (const auto& cut : cuts) {
-            if (cut.first > x) {
-                draw->AddRectFilled(ImVec2(x, y0), ImVec2(cut.first, y1), color);
-            }
-            x = std::max(x, cut.second);
-        }
-        if (x < high.x) {
-            draw->AddRectFilled(ImVec2(x, y0), ImVec2(high.x, y1), color);
-        }
-    }
-}
-
 // --texture-wrap-check: renders one shipped room triangle whose UVs run far past 1 with a
 // probe texture (R = U texel, G = V texel, B constant) under each wrap setting and measures
 // the presented frame. Where a coordinate leaves [0,1] a clamped axis pins its channel to the
@@ -1803,6 +1767,11 @@ void drawSystemsUi(GameSession& game)
         }
         break;
     case UiPanel::None:
+    case UiPanel::Equipment: // the shipped screens draw these (GameScreens::update); no debug panel
+    case UiPanel::Abilities:
+    case UiPanel::Messages:
+    case UiPanel::Map:
+    case UiPanel::LevelUp:
         break;
     }
     ImGui::End();

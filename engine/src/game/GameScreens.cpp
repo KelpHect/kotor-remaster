@@ -119,6 +119,7 @@ std::string GameScreens::wanted() const
     case UiPanel::Character: return "character";
     case UiPanel::Loot: return "container";
     case UiPanel::Merchant: return game_.activeMerchant() >= 0 ? "store" : "";
+    case UiPanel::Party: // returned above when its screen is open
     case UiPanel::None: break;
     }
     return {};
