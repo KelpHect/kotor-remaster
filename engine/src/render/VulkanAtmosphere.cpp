@@ -173,7 +173,6 @@ bool skyName(const std::string& name)
            });
 }
 
-constexpr float kSkyRoomExtent = 300.0f; // metres across: no walkable KotOR room comes near
 
 } // namespace
 
@@ -711,11 +710,18 @@ void VulkanAtmosphere::findSkyRooms(const kotor::Scene& scene)
     skyRooms_.assign(rooms, 0u);
     std::vector<kotor::Vec3> lo(rooms, kotor::Vec3{1e30f, 1e30f, 1e30f});
     std::vector<kotor::Vec3> hi(rooms, kotor::Vec3{-1e30f, -1e30f, -1e30f});
+    // Retail's own sky marker: the model header turns fog off (MDL header byte 83, the mesh draw at 0x4739a7;
+    // TextureBatch::noFog). A room is sky when every opaque batch it has is fog-free. Size alone is not
+    // enough: danm14aa's m14aa_01g (306 m) is distant terrain with the Enclave on it, fogged like any room.
+    std::vector<std::size_t> fogged(rooms, 0u), fogFree(rooms, 0u);
     for (const kotor::TextureBatch& batch : scene.batches) {
         if (batch.room < 0 || static_cast<std::size_t>(batch.room) >= rooms) {
             continue;
         }
         const std::size_t r = static_cast<std::size_t>(batch.room);
+        if (batch.blend != kotor::BlendMode::Additive) {
+            (batch.noFog ? fogFree : fogged)[r] += batch.indexCount;
+        }
         const std::size_t end = std::min<std::size_t>(static_cast<std::size_t>(batch.firstIndex) + batch.indexCount,
                                                       scene.indices.size());
         for (std::size_t i = batch.firstIndex; i < end; ++i) {
@@ -731,7 +737,7 @@ void VulkanAtmosphere::findSkyRooms(const kotor::Scene& scene)
     std::string found;
     for (std::size_t r = 0; r < rooms; ++r) {
         const float extent = hi[r].x >= lo[r].x ? std::max(hi[r].x - lo[r].x, hi[r].y - lo[r].y) : 0.0f;
-        if (skyName(scene.rooms[r].room) || extent > kSkyRoomExtent) {
+        if (skyName(scene.rooms[r].room) || (fogFree[r] > 0u && fogged[r] == 0u)) {
             skyRooms_[r] = 1u;
             found += concat(found.empty() ? "" : ", ", scene.rooms[r].room, " (", static_cast<int>(extent), " m)");
         }
