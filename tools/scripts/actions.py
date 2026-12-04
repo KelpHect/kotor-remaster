@@ -91,7 +91,6 @@ def action_usage_bytes(data: bytes) -> dict:
     """Decode one NCS payload; return per-action occurrence counts + anomalies."""
     usage: Counter = Counter()
     argc_hist: dict[int, Counter] = defaultdict(Counter)
-    anomalies = []
     for off, aid, argc in ncs.iter_actions(data):
         usage[aid] += 1
         argc_hist[aid][argc] += 1

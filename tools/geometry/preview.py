@@ -378,7 +378,6 @@ def build_stats(d):
                if z is not None]
     origins = [(room["origin"][0], room["origin"][1]) for room in rooms]
     wb = bounds(wok_all)
-    eb = bounds(entity_pts)
     render = [wb[0] - WORLD_PAD, wb[1] - WORLD_PAD,
               wb[3] + WORLD_PAD, wb[4] + WORLD_PAD]
     outside = [room["name"] for room in rooms

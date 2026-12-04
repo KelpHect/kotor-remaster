@@ -438,7 +438,6 @@ def build_synthetic_game(root):
     os.makedirs(os.path.join(root, "data"), exist_ok=True)
     os.makedirs(os.path.join(root, "modules"), exist_ok=True)
     area = "t01aa"
-    md = good_module()  # reuse builders for payloads
     wok = wok_bytes([(0, 0, 0), (4, 0, 0), (4, 4, 0), (0, 4, 0)],
                     [(0, 1, 2), (0, 2, 3)], [10, 10])
     mdx = mdx_bytes([(0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)])
