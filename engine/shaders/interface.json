@@ -4063,7 +4063,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1424,
+    "block_size": 1552,
     "block": "AtmosFrame"
    }
   ],
@@ -4114,7 +4114,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1424,
+    "block_size": 1552,
     "block": "AtmosFrame"
    },
    {
@@ -4125,6 +4125,30 @@
     "count": 1,
     "dim": "image2D",
     "format": "r32f"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_skyview.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 1552,
+    "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 9,
+    "kind": "storage_image",
+    "name": "skyOut",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
    }
   ],
   "push_constant_bytes": 0
@@ -4180,8 +4204,16 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1424,
+    "block_size": 1552,
     "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 10,
+    "kind": "combined_image_sampler",
+    "name": "skyView",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 0

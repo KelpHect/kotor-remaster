@@ -21,7 +21,8 @@
         }
     ],
     "volumetrics": {
-        "enabled": true, "density": 0.004, "height_falloff": 0.05, "base_height": null, "anisotropy": 0.45,
-        "intensity": 0.5, "colour": [1.0, 0.97, 0.92], "max_distance": 90, "ambient": 0.4, "sun_shafts": 1.0
+        "enabled": true, "density": 0.0025, "height_falloff": 0.08, "base_height": null, "anisotropy": 0.5,
+        "intensity": 0.6, "colour": [1.0, 0.97, 0.92], "max_distance": 90, "ambient": 0.3, "sun_shafts": 1.0,
+        "clear_distance": 12, "sky_veil": 0.35
     }
 }
