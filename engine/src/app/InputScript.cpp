@@ -22,7 +22,7 @@ std::string pad(std::size_t value, int width)
 bool isWalkVerb(const std::string& op)
 {
     static const char* const verbs[] = {"goto", "use", "talk", "dialogue", "autodialogue", "fight", "module",
-                                        "expect", "idle", "partyselect", "galaxy", "note", "list", "loot", "equip", "heal", "levelup", "leader", "unlock", "opendoor", "sheet", "cast", "item"};
+                                        "expect", "idle", "partyselect", "galaxy", "note", "list", "loot", "equip", "give", "heal", "levelup", "leader", "unlock", "opendoor", "sheet", "cast", "item"};
     for (const char* verb : verbs) {
         if (op == verb) {
             return true;

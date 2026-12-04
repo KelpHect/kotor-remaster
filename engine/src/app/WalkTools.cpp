@@ -670,6 +670,17 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         }
         return done(game, true, concat("worn=", worn, " of=", gear.size()));
     }
+    if (verb_ == "give" && !positional().empty()) {
+        // Authoring and captures only (not a retail action): `give <resref> [equip]` makes the item in the controlled
+        // character's inventory as CreateItemOnObject does (ACT_31, GameSession::giveItem), then wears it if asked.
+        const std::string resref = positional()[0];
+        const std::uint32_t made = game.giveItem(resref, game.objectOfBody(game.playerEntity()), 1, script::kObjectInvalid);
+        const bool wear = positional().size() > 1 && positional()[1] == "equip";
+        const bool worn = made != script::kObjectInvalid && wear && game.equipItem(resref);
+        logInfo(concat("WALK give step=", stepNo_, " item=", resref, " made=", made != script::kObjectInvalid ? 1 : 0,
+                       " worn=", worn ? 1 : 0));
+        return done(game, made != script::kObjectInvalid && (!wear || worn), concat("item=", resref));
+    }
     if (verb_ == "levelup") {
         // The sheet's Level Up with Recommended on every step and Accept, or the Auto Level Up button (005af480:
         // experience alone never gives the player the level). OK when the XP has earned a level and it was taken;
