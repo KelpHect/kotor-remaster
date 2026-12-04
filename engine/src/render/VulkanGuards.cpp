@@ -1,0 +1,600 @@
+#include "render/VulkanGuards.h"
+
+#include "core/Log.h"
+#include "render/GpuFatal.h"
+
+#if __has_include("render/ShaderManifest.h")
+#include "render/ShaderManifest.h"
+#define KOTOR_HAS_SHADER_MANIFEST 1
+#else
+#define KOTOR_HAS_SHADER_MANIFEST 0
+#endif
+
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace ke {
+
+// ---- shader manifest ------------------------------------------------------------------------------------
+
+namespace {
+
+// Third-party SPIR-V compiled into the engine that the engine hands to the driver itself: Dear ImGui's Vulkan
+// backend (imgui 1.93.0, backends/imgui_impl_vulkan.cpp __glsl_shader_vert_spv / __glsl_shader_frag_spv). An
+// ImGui update changes these; the UI then refuses to start (logged) until they are updated here.
+constexpr ShaderManifestEntry kThirdPartyShaders[] = {
+    {"imgui __glsl_shader_vert_spv", 1296u, "8871c1fcd41459f5d29b817331c3fdc914ac1c428f3a8b0be60530f062452ed6"},
+    {"imgui __glsl_shader_frag_spv", 900u, "1de277fa9e3fa22815608f1dd32fd97b1fbb74eadec68b817570c73fcf6aedc9"},
+};
+
+const std::vector<ShaderManifestEntry>& manifestEntries()
+{
+    static const std::vector<ShaderManifestEntry> entries = [] {
+        std::vector<ShaderManifestEntry> out(std::begin(kThirdPartyShaders), std::end(kThirdPartyShaders));
+#if KOTOR_HAS_SHADER_MANIFEST
+        for (const auto& entry : shader_manifest::kEntries) {
+            out.push_back({entry.sink, static_cast<std::uint32_t>(entry.bytes), entry.sha256});
+        }
+#endif
+        return out;
+    }();
+    return entries;
+}
+
+} // namespace
+
+std::span<const ShaderManifestEntry> shaderManifest()
+{
+    return manifestEntries();
+}
+
+// ---- wrapped entry points ---------------------------------------------------------------------------------
+
+namespace {
+
+struct RealEntryPoints {
+    PFN_vkCreateShaderModule createShaderModule = nullptr;
+    PFN_vkCreateGraphicsPipelines createGraphicsPipelines = nullptr;
+    PFN_vkCreateComputePipelines createComputePipelines = nullptr;
+    PFN_vkQueueSubmit queueSubmit = nullptr;
+    PFN_vkQueueSubmit2 queueSubmit2 = nullptr;
+    PFN_vkQueueWaitIdle queueWaitIdle = nullptr;
+    PFN_vkDeviceWaitIdle deviceWaitIdle = nullptr;
+    PFN_vkWaitForFences waitForFences = nullptr;
+    PFN_vkGetFenceStatus getFenceStatus = nullptr;
+    PFN_vkGetQueryPoolResults getQueryPoolResults = nullptr;
+    PFN_vkAcquireNextImageKHR acquireNextImage = nullptr;
+    PFN_vkQueuePresentKHR queuePresent = nullptr;
+    PFN_vkMapMemory mapMemory = nullptr;
+    PFN_vkWaitSemaphores waitSemaphores = nullptr;
+    PFN_vkGetSemaphoreCounterValue getSemaphoreCounterValue = nullptr;
+};
+RealEntryPoints g_real;
+std::atomic<std::uint32_t> g_refused{0};
+std::mutex g_refusalMutex;
+std::string g_refusal;
+std::atomic<std::uint64_t> g_submits{0};
+std::uint64_t g_forceLostAt = 0;
+std::string g_tamperTarget;
+
+// A lost device ends the process before anything else touches it (render/GpuFatal.h, exit 70).
+inline VkResult lostCheck(VkResult result, const char* what)
+{
+    if (result == VK_ERROR_DEVICE_LOST) {
+        gpuFatal(kExitGpuDeviceLost, concat(what, " reported VK_ERROR_DEVICE_LOST"));
+    }
+    return result;
+}
+
+void noteRefusal(const std::string& line)
+{
+    g_refused.fetch_add(1);
+    logError(line);
+    std::lock_guard lock(g_refusalMutex);
+    g_refusal = g_refusal.empty() ? line : g_refusal;
+}
+
+// True when `code` is a shipped, build-time validated module (its SHA-256 and size are in the manifest).
+bool verifiedSpirv(const std::uint32_t* code, std::size_t bytes, const char* where)
+{
+    if (code == nullptr || bytes == 0 || bytes % 4u != 0) {
+        noteRefusal(concat("GPU safety: shader refused (", where, "): no SPIR-V or a size of ", bytes,
+                           " bytes (not whole words)"));
+        return false;
+    }
+    Sha256 digest = sha256(code, bytes);
+    const ShaderManifestEntry* entry = findShaderManifestEntry(shaderManifest(), digest, bytes);
+    if (entry != nullptr && !g_tamperTarget.empty() && g_tamperTarget == entry->name) {
+        // Test hook: the module as if one byte had changed after the build (its digest no longer matches).
+        std::vector<std::uint32_t> copy(code, code + bytes / 4u);
+        copy[copy.size() / 2u] ^= 0x00010000u;
+        digest = sha256(copy.data(), bytes);
+        logWarn(concat("GPU safety: KOTOR_GPU_DEBUG_TAMPER_SHADER changed one byte of ", entry->name));
+        entry = findShaderManifestEntry(shaderManifest(), digest, bytes);
+    }
+    if (entry == nullptr) {
+        noteRefusal(concat("GPU safety: shader refused (", where, "): ", bytes, " bytes, SHA-256 ", sha256Hex(digest),
+                           " is not in the build-time shader manifest (", shaderManifest().size(),
+                           " entries); the feature that needs it stays off"));
+        return false;
+    }
+    return true;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* info,
+                                                         const VkAllocationCallbacks* allocator, VkShaderModule* module)
+{
+    if (info == nullptr || !verifiedSpirv(info->pCode, info->codeSize, "vkCreateShaderModule")) {
+        if (module != nullptr) {
+            *module = VK_NULL_HANDLE;
+        }
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    return g_real.createShaderModule(device, info, allocator, module);
+}
+
+// A stage must name a module (a created, hence verified, one) or carry verified SPIR-V inline in its chain.
+bool stageAcceptable(const VkPipelineShaderStageCreateInfo& stage)
+{
+    if (stage.module != VK_NULL_HANDLE) {
+        return true;
+    }
+    for (const auto* next = static_cast<const VkBaseInStructure*>(stage.pNext); next != nullptr; next = next->pNext) {
+        if (next->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) {
+            const auto* inline_ = reinterpret_cast<const VkShaderModuleCreateInfo*>(next);
+            return verifiedSpirv(inline_->pCode, inline_->codeSize, "inline pipeline stage");
+        }
+    }
+    return false;
+}
+
+template <typename CreateInfo>
+bool pipelinesAcceptable(std::uint32_t count, const CreateInfo* infos, const char* kind)
+{
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const VkPipelineShaderStageCreateInfo* stages = nullptr;
+        std::uint32_t stageCount = 0;
+        if constexpr (std::is_same_v<CreateInfo, VkComputePipelineCreateInfo>) {
+            stages = &infos[i].stage;
+            stageCount = 1;
+        } else {
+            stages = infos[i].pStages;
+            stageCount = infos[i].stageCount;
+        }
+        for (std::uint32_t s = 0; s < stageCount; ++s) {
+            if (!stageAcceptable(stages[s])) {
+                noteRefusal(concat("GPU safety: ", kind, " pipeline refused: stage ", s,
+                                   " has no verified shader module (refused or not created)"));
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedCreateGraphicsPipelines(VkDevice device, VkPipelineCache cache,
+                                                              std::uint32_t count,
+                                                              const VkGraphicsPipelineCreateInfo* infos,
+                                                              const VkAllocationCallbacks* allocator,
+                                                              VkPipeline* pipelines)
+{
+    if (!pipelinesAcceptable(count, infos, "graphics")) {
+        for (std::uint32_t i = 0; i < count; ++i) {
+            pipelines[i] = VK_NULL_HANDLE;
+        }
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    return lostCheck(g_real.createGraphicsPipelines(device, cache, count, infos, allocator, pipelines),
+                     "vkCreateGraphicsPipelines");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedCreateComputePipelines(VkDevice device, VkPipelineCache cache,
+                                                             std::uint32_t count,
+                                                             const VkComputePipelineCreateInfo* infos,
+                                                             const VkAllocationCallbacks* allocator,
+                                                             VkPipeline* pipelines)
+{
+    if (!pipelinesAcceptable(count, infos, "compute")) {
+        for (std::uint32_t i = 0; i < count; ++i) {
+            pipelines[i] = VK_NULL_HANDLE;
+        }
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    return lostCheck(g_real.createComputePipelines(device, cache, count, infos, allocator, pipelines),
+                     "vkCreateComputePipelines");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedQueueSubmit(VkQueue queue, std::uint32_t count, const VkSubmitInfo* submits,
+                                                  VkFence fence)
+{
+    const std::uint64_t n = g_submits.fetch_add(1) + 1;
+    if (g_forceLostAt != 0 && n >= g_forceLostAt) {
+        logWarn(concat("GPU safety: KOTOR_GPU_DEBUG_DEVICE_LOST: submission ", n, " reports VK_ERROR_DEVICE_LOST"));
+        return lostCheck(VK_ERROR_DEVICE_LOST, "vkQueueSubmit (forced, KOTOR_GPU_DEBUG_DEVICE_LOST)");
+    }
+    return lostCheck(g_real.queueSubmit(queue, count, submits, fence), "vkQueueSubmit");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedQueueSubmit2(VkQueue queue, std::uint32_t count, const VkSubmitInfo2* submits,
+                                                   VkFence fence)
+{
+    return lostCheck(g_real.queueSubmit2(queue, count, submits, fence), "vkQueueSubmit2");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedQueueWaitIdle(VkQueue queue)
+{
+    return lostCheck(g_real.queueWaitIdle(queue), "vkQueueWaitIdle");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedDeviceWaitIdle(VkDevice device)
+{
+    return lostCheck(g_real.deviceWaitIdle(device), "vkDeviceWaitIdle");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedWaitForFences(VkDevice device, std::uint32_t count, const VkFence* fences,
+                                                    VkBool32 waitAll, std::uint64_t timeout)
+{
+    return lostCheck(g_real.waitForFences(device, count, fences, waitAll, timeout), "vkWaitForFences");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedGetFenceStatus(VkDevice device, VkFence fence)
+{
+    return lostCheck(g_real.getFenceStatus(device, fence), "vkGetFenceStatus");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedGetQueryPoolResults(VkDevice device, VkQueryPool pool, std::uint32_t first,
+                                                          std::uint32_t count, std::size_t size, void* data,
+                                                          VkDeviceSize stride, VkQueryResultFlags flags)
+{
+    return lostCheck(g_real.getQueryPoolResults(device, pool, first, count, size, data, stride, flags),
+                     "vkGetQueryPoolResults");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedAcquireNextImage(VkDevice device, VkSwapchainKHR swapchain, std::uint64_t timeout,
+                                                       VkSemaphore semaphore, VkFence fence, std::uint32_t* index)
+{
+    return lostCheck(g_real.acquireNextImage(device, swapchain, timeout, semaphore, fence, index),
+                     "vkAcquireNextImageKHR");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedQueuePresent(VkQueue queue, const VkPresentInfoKHR* info)
+{
+    return lostCheck(g_real.queuePresent(queue, info), "vkQueuePresentKHR");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedMapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset,
+                                                VkDeviceSize size, VkMemoryMapFlags flags, void** data)
+{
+    return lostCheck(g_real.mapMemory(device, memory, offset, size, flags, data), "vkMapMemory");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo* info,
+                                                     std::uint64_t timeout)
+{
+    return lostCheck(g_real.waitSemaphores(device, info, timeout), "vkWaitSemaphores");
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL guardedGetSemaphoreCounterValue(VkDevice device, VkSemaphore semaphore,
+                                                               std::uint64_t* value)
+{
+    return lostCheck(g_real.getSemaphoreCounterValue(device, semaphore, value), "vkGetSemaphoreCounterValue");
+}
+
+template <typename Pfn>
+void wrap(Pfn& global, Pfn& real, Pfn guarded)
+{
+    if (global == nullptr || global == guarded) {
+        return; // not loaded (extension absent), or already wrapped
+    }
+    real = global;
+    global = guarded;
+}
+
+} // namespace
+
+void installVulkanGuards()
+{
+    if (const std::string text = gpuSafetyEnv("KOTOR_GPU_DEBUG_DEVICE_LOST"); !text.empty()) {
+        g_forceLostAt = std::strtoull(text.c_str(), nullptr, 10);
+    }
+    if (std::string text = gpuSafetyEnv("KOTOR_GPU_DEBUG_TAMPER_SHADER"); !text.empty()) {
+        g_tamperTarget = text;
+    }
+    wrap(vkCreateShaderModule, g_real.createShaderModule, &guardedCreateShaderModule);
+    wrap(vkCreateGraphicsPipelines, g_real.createGraphicsPipelines, &guardedCreateGraphicsPipelines);
+    wrap(vkCreateComputePipelines, g_real.createComputePipelines, &guardedCreateComputePipelines);
+    wrap(vkQueueSubmit, g_real.queueSubmit, &guardedQueueSubmit);
+    wrap(vkQueueSubmit2, g_real.queueSubmit2, &guardedQueueSubmit2);
+    wrap(vkQueueWaitIdle, g_real.queueWaitIdle, &guardedQueueWaitIdle);
+    wrap(vkDeviceWaitIdle, g_real.deviceWaitIdle, &guardedDeviceWaitIdle);
+    wrap(vkWaitForFences, g_real.waitForFences, &guardedWaitForFences);
+    wrap(vkGetFenceStatus, g_real.getFenceStatus, &guardedGetFenceStatus);
+    wrap(vkGetQueryPoolResults, g_real.getQueryPoolResults, &guardedGetQueryPoolResults);
+    wrap(vkAcquireNextImageKHR, g_real.acquireNextImage, &guardedAcquireNextImage);
+    wrap(vkQueuePresentKHR, g_real.queuePresent, &guardedQueuePresent);
+    wrap(vkMapMemory, g_real.mapMemory, &guardedMapMemory);
+    wrap(vkWaitSemaphores, g_real.waitSemaphores, &guardedWaitSemaphores);
+    wrap(vkGetSemaphoreCounterValue, g_real.getSemaphoreCounterValue, &guardedGetSemaphoreCounterValue);
+    logInfo(concat("GPU safety: shader manifest ", shaderManifest().size(), " entries",
+                   KOTOR_HAS_SHADER_MANIFEST ? "" : " (ShaderManifest.h missing from this build: every shader is refused)",
+                   "; lost-device exits wrapped", g_forceLostAt != 0 ? concat(" (forced at submission ", g_forceLostAt, ")") : std::string()));
+}
+
+std::uint32_t refusedShaderCount()
+{
+    return g_refused.load();
+}
+
+std::string takeShaderRefusal()
+{
+    std::lock_guard lock(g_refusalMutex);
+    std::string out;
+    out.swap(g_refusal);
+    return out;
+}
+
+// ---- watchdog ---------------------------------------------------------------------------------------------
+
+const char* GpuWatchdog::segmentName(Segment segment)
+{
+    switch (segment) {
+    case kPrepare: return "ray tracing prepare";
+    case kScene: return "scene";
+    case kMidScene: return "path tracing";
+    case kPost: return "post";
+    case kResolve: return "resolve";
+    case kHdr: return "hdr compose";
+    case kFrame: return "frame";
+    case kSegmentCount: break;
+    }
+    return "?";
+}
+
+std::uint32_t GpuWatchdog::segmentFeatures(Segment segment)
+{
+    switch (segment) {
+    case kPrepare: return kGpuRayTracingFeatures;
+    case kScene: return kGpuRtShadows | kGpuRtReflections | kGpuShadowMaps;
+    case kMidScene: return kGpuPathTracing | kGpuCaustics;
+    case kPost: return kGpuPostAo | kGpuBloom;
+    case kResolve: return kGpuFsr;
+    case kHdr: return kGpuHdr;
+    case kFrame:
+    case kSegmentCount: break;
+    }
+    return 0;
+}
+
+namespace {
+
+double envMs(const char* name, double fallback)
+{
+    const std::string text = gpuSafetyEnv(name);
+    if (text.empty()) {
+        return fallback;
+    }
+    const double value = std::strtod(text.c_str(), nullptr);
+    return value > 0.0 ? value : fallback;
+}
+
+} // namespace
+
+bool GpuWatchdog::initialize(VkDevice device, VkPhysicalDevice physicalDevice, std::uint32_t queueFamily,
+                             std::uint32_t slots, bool cpuDevice)
+{
+    shutdown();
+    device_ = device;
+    slots_ = std::min(slots, kMaxSlots);
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+    std::uint32_t familyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> families(familyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, families.data());
+    const std::uint32_t validBits = queueFamily < familyCount ? families[queueFamily].timestampValidBits : 0u;
+    if (validBits == 0 || properties.limits.timestampPeriod <= 0.0f) {
+        logWarn("GPU watchdog: the queue has no timestamps; per-pass GPU time limits are off");
+        return false;
+    }
+    validMask_ = validBits >= 64 ? ~0ull : (1ull << validBits) - 1ull;
+    periodNs_ = properties.limits.timestampPeriod;
+    const double factor = cpuDevice ? 40.0 : 1.0;
+    limits_.passMs = envMs("KOTOR_GPU_WATCHDOG_PASS_MS", 100.0 * factor);
+    limits_.frameMs = envMs("KOTOR_GPU_WATCHDOG_FRAME_MS", 250.0 * factor);
+    VkQueryPoolCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = kSegmentCount * 2u * slots_;
+    if (vkCreateQueryPool(device_, &info, nullptr, &pool_) != VK_SUCCESS) {
+        pool_ = VK_NULL_HANDLE;
+        logWarn("GPU watchdog: no timestamp query pool; per-pass GPU time limits are off");
+        return false;
+    }
+    recorded_ = {};
+    if (const std::string text = gpuSafetyEnv("KOTOR_GPU_DEBUG_SLOW_PASS"); !text.empty()) {
+        // Busy work only where no GPU watchdog of the OS can reset anything: a software device (lavapipe).
+        const std::size_t colon = text.find(':');
+        const std::string name = text.substr(0, colon);
+        for (std::uint32_t s = 0; s < kSegmentCount; ++s) {
+            std::string candidate = segmentName(static_cast<Segment>(s));
+            for (char& c : candidate) {
+                c = c == ' ' ? '_' : c;
+            }
+            if (name == candidate) {
+                slowSegment_ = static_cast<int>(s);
+            }
+        }
+        std::uint32_t mib = 256;
+        slowCount_ = 8;
+        if (colon != std::string::npos) {
+            const std::string amount = text.substr(colon + 1);
+            const std::size_t x = amount.find('x');
+            mib = static_cast<std::uint32_t>(std::strtoul(amount.c_str(), nullptr, 10));
+            slowCount_ = x != std::string::npos ? static_cast<std::uint32_t>(std::strtoul(amount.c_str() + x + 1, nullptr, 10)) : 8u;
+        }
+        slowBytes_ = static_cast<VkDeviceSize>(std::clamp<std::uint32_t>(mib, 1u, 1024u)) * 1024u * 1024u;
+        slowCount_ = std::clamp<std::uint32_t>(slowCount_, 1u, 64u);
+        if (!cpuDevice) {
+            logWarn("GPU watchdog: KOTOR_GPU_DEBUG_SLOW_PASS ignored on a hardware GPU (software devices only)");
+            slowSegment_ = -1;
+        } else if (slowSegment_ < 0 || slowSegment_ == kScene || slowSegment_ == kFrame) {
+            logWarn(concat("GPU watchdog: KOTOR_GPU_DEBUG_SLOW_PASS segment '", name,
+                           "' unknown or inside rendering (ray_tracing_prepare, path_tracing, post, resolve, hdr_compose)"));
+            slowSegment_ = -1;
+        } else {
+            VkBufferCreateInfo buffer{};
+            buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            buffer.size = slowBytes_;
+            buffer.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            VkMemoryRequirements requirements{};
+            VkPhysicalDeviceMemoryProperties memory{};
+            vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memory);
+            if (vkCreateBuffer(device_, &buffer, nullptr, &slowBuffer_) == VK_SUCCESS) {
+                vkGetBufferMemoryRequirements(device_, slowBuffer_, &requirements);
+                std::uint32_t type = UINT32_MAX;
+                for (std::uint32_t i = 0; i < memory.memoryTypeCount && type == UINT32_MAX; ++i) {
+                    if ((requirements.memoryTypeBits & (1u << i)) != 0) {
+                        type = i;
+                    }
+                }
+                VkMemoryAllocateInfo allocate{};
+                allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+                allocate.allocationSize = requirements.size;
+                allocate.memoryTypeIndex = type;
+                if (type == UINT32_MAX || vkAllocateMemory(device_, &allocate, nullptr, &slowMemory_) != VK_SUCCESS
+                    || vkBindBufferMemory(device_, slowBuffer_, slowMemory_, 0) != VK_SUCCESS) {
+                    slowSegment_ = -1;
+                }
+            } else {
+                slowSegment_ = -1;
+            }
+            if (slowSegment_ >= 0) {
+                logWarn(concat("GPU watchdog: KOTOR_GPU_DEBUG_SLOW_PASS: ", slowCount_, " x ", slowBytes_ >> 20u,
+                               " MiB of buffer fills inside the ", segmentName(static_cast<Segment>(slowSegment_)),
+                               " segment every frame"));
+            }
+        }
+    }
+    logInfo(concat("GPU watchdog: on, limits ", limits_.passMs, " ms per pass, ", limits_.frameMs, " ms per frame",
+                   cpuDevice ? " (software device: x40)" : ""));
+    return true;
+}
+
+void GpuWatchdog::shutdown()
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    if (pool_ != VK_NULL_HANDLE) {
+        vkDestroyQueryPool(device_, pool_, nullptr);
+        pool_ = VK_NULL_HANDLE;
+    }
+    if (slowBuffer_ != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device_, slowBuffer_, nullptr);
+        slowBuffer_ = VK_NULL_HANDLE;
+    }
+    if (slowMemory_ != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, slowMemory_, nullptr);
+        slowMemory_ = VK_NULL_HANDLE;
+    }
+    slowSegment_ = -1;
+    recorded_ = {};
+    device_ = VK_NULL_HANDLE;
+}
+
+void GpuWatchdog::beginFrame(VkCommandBuffer commandBuffer, std::uint32_t slot)
+{
+    if (pool_ == VK_NULL_HANDLE) {
+        return;
+    }
+    slot_ = slot % slots_;
+    vkCmdResetQueryPool(commandBuffer, pool_, slot_ * kSegmentCount * 2u, kSegmentCount * 2u);
+    beganMask_[slot_] = 0;
+    endedMask_[slot_] = 0;
+    recorded_[slot_] = true;
+    begin(commandBuffer, kFrame, true);
+}
+
+void GpuWatchdog::begin(VkCommandBuffer commandBuffer, Segment segment, bool outsideRendering)
+{
+    const std::uint32_t bit = 1u << segment;
+    if (pool_ == VK_NULL_HANDLE || !recorded_[slot_] || (beganMask_[slot_] & bit) != 0) {
+        return;
+    }
+    vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool_,
+                        (slot_ * kSegmentCount + segment) * 2u);
+    beganMask_[slot_] |= bit;
+    if (outsideRendering && slowSegment_ == static_cast<int>(segment)) {
+        busyWork(commandBuffer, segment);
+    }
+}
+
+void GpuWatchdog::end(VkCommandBuffer commandBuffer, Segment segment)
+{
+    const std::uint32_t bit = 1u << segment;
+    if (pool_ == VK_NULL_HANDLE || (beganMask_[slot_] & bit) == 0 || (endedMask_[slot_] & bit) != 0) {
+        return;
+    }
+    vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool_,
+                        (slot_ * kSegmentCount + segment) * 2u + 1u);
+    endedMask_[slot_] |= bit;
+}
+
+void GpuWatchdog::endFrame(VkCommandBuffer commandBuffer)
+{
+    end(commandBuffer, kFrame);
+}
+
+void GpuWatchdog::busyWork(VkCommandBuffer commandBuffer, Segment segment)
+{
+    (void)segment;
+    VkMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    for (std::uint32_t i = 0; i < slowCount_; ++i) {
+        // Each fill after the last one (and after the last frame's): no write-after-write hazard.
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                             &barrier, 0, nullptr, 0, nullptr);
+        vkCmdFillBuffer(commandBuffer, slowBuffer_, 0, VK_WHOLE_SIZE, 0x5A5A0000u + i);
+    }
+}
+
+GpuWatchdog::Reading GpuWatchdog::read(std::uint32_t slot)
+{
+    Reading reading;
+    slot %= std::max(slots_, 1u);
+    if (pool_ == VK_NULL_HANDLE || !recorded_[slot]) {
+        return reading;
+    }
+    recorded_[slot] = false;
+    reading.scale = scales_[slot];
+    const std::uint32_t both = beganMask_[slot] & endedMask_[slot];
+    for (std::uint32_t s = 0; s < kSegmentCount; ++s) {
+        if ((both & (1u << s)) == 0) {
+            continue;
+        }
+        std::uint64_t values[4]{}; // begin, begin availability, end, end availability
+        const VkResult result = vkGetQueryPoolResults(device_, pool_, (slot * kSegmentCount + s) * 2u, 2u,
+                                                      sizeof(values), values, 2u * sizeof(std::uint64_t),
+                                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        if (result != VK_SUCCESS || values[1] == 0 || values[3] == 0) {
+            continue;
+        }
+        const std::uint64_t begin = values[0] & validMask_;
+        const std::uint64_t end = values[2] & validMask_;
+        const std::uint64_t ticks = end >= begin ? end - begin : (validMask_ - begin) + end + 1u;
+        reading.ms[s] = static_cast<double>(ticks) * periodNs_ * 1e-6;
+        reading.written |= 1u << s;
+    }
+    reading.valid = (reading.written & (1u << kFrame)) != 0;
+    return reading;
+}
+
+} // namespace ke

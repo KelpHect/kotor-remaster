@@ -2,6 +2,7 @@
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
 #include "kotor/TextureCache.h"
+#include "render/GpuSafety.h"
 #include "render/RemasterSettings.h"
 #include "script/ActionTable.h"
 #include "script/Ncs.h"
@@ -9,12 +10,14 @@
 #include "script/Vm.h"
 #include "script/World.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -462,6 +465,147 @@ void testTextureCache()
     fs::remove_all(root, ec);
 }
 
+// GPU safety (render/GpuSafety.h): SHA-256, the crash sentinel and safe mode, the quarantine, the driver blocklist
+// and the geometry sanitising, all CPU-side.
+void testGpuSafety()
+{
+    namespace fs = std::filesystem;
+    const auto hex = [](const std::string& text) { return ke::sha256Hex(ke::sha256(text.data(), text.size())); };
+    expect(hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "sha256 empty");
+    expect(hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 abc");
+    expect(hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
+               == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+           "sha256 two-block padding");
+    expect(hex(std::string(1000, 'a')) == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3",
+           "sha256 1000 bytes");
+    const ke::ShaderManifestEntry manifest[] = {{"abc", 3u, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}};
+    expect(ke::findShaderManifestEntry(manifest, ke::sha256("abc", 3), 3) == &manifest[0], "manifest finds a listed blob");
+    expect(ke::findShaderManifestEntry(manifest, ke::sha256("abd", 3), 3) == nullptr, "manifest refuses a changed blob");
+
+    // Feature groups.
+    ke::RemasterSettings classic;
+    expect(ke::gpuFeaturesOf(classic) == 0, "default settings run no GPU feature (Classic)");
+    ke::RemasterSettings rt;
+    rt.enabled = true;
+    rt.rayTracing.shadows = true;
+    rt.rayTracing.pathTracing = true;
+    rt.frameGeneration = true;
+    const std::uint32_t asked = ke::gpuFeaturesOf(rt);
+    expect(ke::gpuFeatureList(asked) == "remaster,rt_shadows,pt,frame_generation,fsr", "feature list names");
+    expect(ke::parseGpuFeatureList(ke::gpuFeatureList(asked)) == asked, "feature list round trip");
+    ke::RemasterSettings off = rt;
+    ke::disableGpuFeatures(off, ke::kGpuRtShadows | ke::kGpuFrameGen);
+    expect(!off.rayTracing.shadows && !off.frameGeneration && off.rayTracing.pathTracing && off.enabled,
+           "disable turns off only what is named");
+    ke::disableGpuFeatures(off, ke::kGpuRemasterFrame);
+    expect(!off.enabled && !off.rayTracing.pathTracing && ke::gpuFeaturesOf(off) == 0, "remaster off is Classic");
+
+    // The crash sentinel: a marker left by an unfinished run starts the next one in safe mode.
+    const fs::path dir = fs::temp_directory_path() / "kotor_gpu_safety_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    {
+        ke::GpuSentinel first;
+        first.setDirectory(dir);
+        ke::RemasterSettings settings = rt;
+        const ke::GpuSafetyStartup start = first.startup(settings, false);
+        expect(!start.safeMode && start.refused == 0 && start.notice.empty(), "first run: no safe mode");
+        first.arm(ke::gpuFeaturesOf(settings), "startup");
+        expect(fs::exists(first.markerPath()), "arm writes the marker");
+        // The process dies here (device lost, hard reset): the marker stays.
+    }
+    {
+        ke::GpuSentinel second;
+        second.setDirectory(dir);
+        ke::RemasterSettings settings = rt;
+        const ke::GpuSafetyStartup start = second.startup(settings, false);
+        expect(start.safeMode, "a leftover marker starts safe mode");
+        expect(!settings.enabled && ke::gpuFeaturesOf(settings) == 0, "safe mode is Classic");
+        expect((start.quarantined & asked) == asked, "every feature in the marker is quarantined");
+        expect(!fs::exists(second.markerPath()) && fs::exists(second.quarantinePath()),
+               "the marker is consumed, the quarantine written");
+        expect(start.notice.find("--remaster-reset-safe-mode") != std::string::npos, "the notice says how to re-enable");
+    }
+    {
+        // A later run: no marker, but the quarantine keeps the crashed features off (no repeat on its own).
+        ke::GpuSentinel third;
+        third.setDirectory(dir);
+        ke::RemasterSettings settings = rt;
+        settings.bloom = true;
+        const ke::GpuSafetyStartup start = third.startup(settings, false);
+        expect(!start.safeMode && start.refused == asked, "quarantined features refused again");
+        expect(!settings.enabled && !settings.bloom, "remaster quarantined: Classic");
+        // Clean frames clear the marker; a clean exit too.
+        third.arm(ke::kGpuHiresTextures, "startup");
+        for (std::uint32_t i = 0; i < ke::GpuSentinel::kClearAfterFrames; ++i) {
+            third.frameCompleted();
+        }
+        expect(!fs::exists(third.markerPath()), "the marker goes after the first frames");
+        third.arm(ke::kGpuHiresTextures, "module");
+        third.clear();
+        expect(!fs::exists(third.markerPath()), "a clean exit removes the marker");
+    }
+    {
+        ke::GpuSentinel reset;
+        reset.setDirectory(dir);
+        ke::RemasterSettings settings = rt;
+        const ke::GpuSafetyStartup start = reset.startup(settings, true);
+        expect(!start.safeMode && start.refused == 0 && settings == rt && !fs::exists(reset.quarantinePath()),
+               "--remaster-reset-safe-mode re-enables everything");
+        // The watchdog's quarantine and a fatal GPU error's are both remembered.
+        reset.arm(ke::gpuFeaturesOf(settings), "startup");
+        reset.quarantine(ke::kGpuPathTracing, "GPU watchdog: test");
+        reset.fatal("device lost: test");
+        reset.clear();
+    }
+    {
+        ke::GpuSentinel after;
+        after.setDirectory(dir);
+        ke::RemasterSettings settings = rt;
+        settings.rayTracing.pathTracing = false;
+        const ke::GpuSafetyStartup start = after.startup(settings, false);
+        expect(!start.safeMode && (start.quarantined & ke::kGpuPathTracing) != 0
+                   && (start.quarantined & ke::kGpuRtShadows) != 0,
+               "watchdog and fatal-error quarantines persist");
+    }
+    fs::remove_all(dir, ec);
+
+    // Driver blocklist.
+    ke::GpuDeviceIdentity amd;
+    amd.vendorId = 0x1002;
+    amd.driverVersion = 8414210;
+    amd.deviceName = "AMD Radeon RX 9070 XT";
+    const ke::GpuBlockEntry table[] = {{0x1002, 0, 0, 8414000, 8414999, ke::kGpuRtShadows, "test"}};
+    std::vector<std::string> lines;
+    expect(ke::gpuBlockedFeatures(amd, table, lines) == ke::kGpuRtShadows && lines.size() == 1, "blocklist match");
+    amd.driverVersion = 9000000;
+    expect(ke::gpuBlockedFeatures(amd, table, lines) == 0, "blocklist version range");
+    amd.vendorId = 0x10DE;
+    amd.driverVersion = 8414210;
+    expect(ke::gpuBlockedFeatures(amd, table, lines) == 0, "blocklist vendor");
+
+    // Geometry sanitising.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float positions[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, nan, 0, 0, 2e6f, 0, 0};
+    const std::uint32_t good[] = {0, 1, 2};
+    const std::uint32_t mixed[] = {0, 1, 2, 0, 1, 3, 0, 1, 4, 0, 1, 5, 0, 1, 9, 0, 0, 1};
+    ke::GeometryCheck check = ke::checkTriangles(positions, 12, 6, good, 0, 3);
+    expect(!check.rejected() && check.triangles == 1 && check.degenerate == 0, "a good triangle passes");
+    check = ke::checkTriangles(positions, 12, 6, mixed, 0, 18);
+    expect(check.triangles == 6 && check.degenerate == 2 && check.nonFinite == 1 && check.outOfRange == 1
+               && check.badIndex == 1 && check.rejected(),
+           "collinear and repeated-index triangles counted, NaN / huge / bad index rejected");
+    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1};
+    float broken[16];
+    std::copy(std::begin(identity), std::end(identity), broken);
+    expect(ke::finiteTransform(identity), "an affine transform passes");
+    broken[5] = nan;
+    expect(!ke::finiteTransform(broken), "a NaN transform is refused");
+    std::copy(std::begin(identity), std::end(identity), broken);
+    broken[3] = 0.5f;
+    expect(!ke::finiteTransform(broken), "a projective transform is refused");
+}
+
 } // namespace
 
 int main()
@@ -481,6 +625,7 @@ int main()
     testPythonRandom();
     testTextureCache();
     testRemasterPostSettings();
+    testGpuSafety();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;
