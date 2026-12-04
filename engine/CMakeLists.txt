@@ -236,6 +236,7 @@ add_executable(kotor_engine
     src/render/VulkanMemoryBudget.cpp
     src/render/VulkanGuards.cpp
     src/render/VulkanPost.cpp
+    src/render/SaberLights.cpp
     src/render/VulkanRemaster.cpp
     src/render/VulkanPathTracer.cpp
     src/render/VulkanPostFx.cpp
@@ -328,7 +329,7 @@ add_custom_command(TARGET kotor_engine POST_BUILD
 # ---------------------------------------------------------------------------
 if(KOTOR_ENGINE_BUILD_TESTS)
     enable_testing()
-    add_executable(kotor_tests tests/test_kotor.cpp src/render/RemasterSettings.cpp src/render/GpuSafety.cpp
+    add_executable(kotor_tests tests/test_kotor.cpp src/render/RemasterSettings.cpp src/render/GpuSafety.cpp src/render/SaberLights.cpp
         src/render/SpirvCapabilities.cpp src/core/Log.cpp)
     target_link_libraries(kotor_tests PRIVATE kotor_engine_options kotor_data kotor_script)
     add_test(NAME kotor_formats COMMAND kotor_tests)
