@@ -1,5 +1,6 @@
 #pragma once
 
+#include "kotor/AtmosSky.h"
 #include "kotor/Formats.h"
 #include "render/SceneView.h"
 
@@ -70,9 +71,16 @@ private:
     bool createPipelines(VkDescriptorSetLayout textureSetLayout, std::string& error);
     void writeSets();
     // Depth only, the area's matter with alpha cutouts: the sun shadow map, or the haze depth from the eye.
-    void renderDepth(VkCommandBuffer cmd, const kotor::Scene& scene, const VulkanScene& sceneRenderer,
-                     const float* viewProj, const Image& target, VkExtent2D extent, VkPipeline pipeline);
+    void renderDepth(VkCommandBuffer cmd, const VulkanScene& sceneRenderer, const float* viewProj,
+                     const Image& target, VkExtent2D extent, VkPipeline pipeline);
     void readTimings(std::uint32_t slot);
+    // The area's sky rooms: an LYT name ending in _sky (Taris), or a room far wider than any place one can walk
+    // (danm13's m13aa_01f dome). Cached per scene; logged once.
+    void findSkyRooms(const kotor::Scene& scene);
+    bool skyRoom(std::int32_t room) const
+    {
+        return room >= 0 && static_cast<std::size_t>(room) < skyRooms_.size() && skyRooms_[static_cast<std::size_t>(room)] != 0u;
+    }
 
     VkDevice device_ = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
@@ -90,8 +98,10 @@ private:
     VkPipeline compositePipeline_ = VK_NULL_HANDLE;
     VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline hazeDepthPipeline_ = VK_NULL_HANDLE; // the shadow pipeline without the slope bias
+    VkPipeline skyPipeline_ = VK_NULL_HANDLE;       // the sky-view table (atmos_skyview.comp)
     VkSampler nearest_ = VK_NULL_HANDLE;
     VkSampler shadowSampler_ = VK_NULL_HANDLE;
+    VkSampler linear_ = VK_NULL_HANDLE; // the sky-view table: wraps in azimuth
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     // [slot * 2 + parity]: parity p writes history_[p] / distance_[p] and reads the other.
     std::vector<VkDescriptorSet> sets_;
@@ -107,6 +117,15 @@ private:
     std::array<Image, 2> history_{};
     std::array<Image, 2> distance_{};
     Image sceneCopy_;
+    std::vector<std::uint8_t> skyRooms_;
+    const kotor::Scene* skyRoomsFor_ = nullptr;
+    std::uint32_t skyRoomsRevision_ = 0;
+    std::string skyRoomsModule_;
+    kotor::AtmosSky sky_;               // this frame's sky (cached while the sun and moon stand still)
+    const kotor::SkyParams* skyFor_ = nullptr;
+    kotor::Vec3 skySun_{};
+    kotor::Vec3 skyMoon_{};
+    Image skyLut_; // the procedural sky's radiance per direction (kSkyLutWidth x kSkyLutHeight)
     bool imagesInitialized_ = false;
     bool historyValid_ = false;
     kotor::Vec3 previousEye_{};
@@ -126,6 +145,8 @@ private:
     std::uint64_t timed_ = 0;
 
     static constexpr std::uint32_t kShadowSize = 2048;
+    static constexpr std::uint32_t kSkyLutWidth = 256;
+    static constexpr std::uint32_t kSkyLutHeight = 128;
     static constexpr VkFormat kShadowFormat = VK_FORMAT_D32_SFLOAT;
     static constexpr VkFormat kHazeFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kDistanceFormat = VK_FORMAT_R32_SFLOAT;

@@ -121,6 +121,7 @@ MODULES += [
     ("atmos_shadow.frag", "atmos_shadow.frag", [], ("header", "VulkanAtmosShaders.h", "kAtmosShadowFragSpv")),
     ("atmos_march.comp", "atmos_march.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosMarchCompSpv")),
     ("atmos_temporal.comp", "atmos_temporal.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosTemporalCompSpv")),
+    ("atmos_skyview.comp", "atmos_skyview.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosSkyviewCompSpv")),
     ("atmos_composite.frag", "atmos_composite.frag", [], ("header", "VulkanAtmosShaders.h", "kAtmosCompositeFragSpv")),
 ]
 # Remaster relight mode (lane relight, docs/remaster/relight.md): the key light's cascaded shadow map. The lit scene
@@ -765,7 +766,7 @@ def cmd_format(args) -> int:
 # kind of thing that turns a heavy frame into a watchdog reset). VGPR budget: 128 keeps 8 waves per SIMD on RDNA.
 HOT = {"rt/scene_rt.frag.rm_ray_query", "rt/rt_ao.comp", "rt/rt_gi.comp", "rt/rt_emissive.comp",
        "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene_relight.frag", "scene.frag", "post_gtao.frag",
-       "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag"}
+       "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag", "atmos_skyview.comp"}
 ASICS = ["gfx1201", "gfx1100", "gfx1030"]
 
 

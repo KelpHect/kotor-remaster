@@ -8,6 +8,8 @@
 
 #include "core/Log.h"
 #include "kotor/SceneLight.h"
+#include "kotor/AtmosSky.h"
+#include "kotor/Relight.h"
 
 #include <SDL3/SDL.h>
 
@@ -41,6 +43,13 @@ struct AtmosFrame {
     float grade2[4];
     float grade3[4];
     float range[4];
+    float skySun[4];
+    float skyMoon[4];
+    float skyMoonLight[4];
+    float skySunDisc[4];
+    float skyParams[4];
+    float skyClouds[4];
+    float skyDaylight[4];
     float lightPosition[16][4];
     float lightColour[16][4];
     float lightSpot[16][4];
@@ -156,17 +165,15 @@ int debugViewFromEnvironment()
     return view == "scatter" ? 1 : view == "transmittance" ? 2 : view == "shadow" ? 3 : 0;
 }
 
-bool skyRoom(const kotor::Scene& scene, std::int32_t room)
+bool skyName(const std::string& name)
 {
-    if (room < 0 || static_cast<std::size_t>(room) >= scene.rooms.size()) {
-        return false;
-    }
-    const std::string& name = scene.rooms[static_cast<std::size_t>(room)].room;
     return name.size() > 4u
         && std::equal(name.end() - 4, name.end(), "_sky", [](char a, char b) {
                return std::tolower(static_cast<unsigned char>(a)) == b;
            });
 }
+
+constexpr float kSkyRoomExtent = 300.0f; // metres across: no walkable KotOR room comes near
 
 } // namespace
 
@@ -178,6 +185,7 @@ struct VulkanAtmosphere::Settings {
     kotor::SceneLight::Grade grade;
     const std::vector<kotor::SceneLight::Light>* lights = nullptr;
     bool relight = false;
+    const kotor::SkyParams* sky = nullptr; // the file's procedural sky, when it asks for one
 
     Settings(const kotor::Scene* scene, bool flag, bool relightAllowed)
     {
@@ -193,9 +201,12 @@ struct VulkanAtmosphere::Settings {
             lights = &file->lights;
             relight = relightAllowed
                 && std::any_of(file->lights.begin(), file->lights.end(), [](const auto& l) { return l.relight; });
+            if (file->sky.enabled) {
+                sky = &file->sky;
+            }
         }
     }
-    bool composite() const { return volumetrics || relight || exposure != 0.0f || !grade.neutral(); }
+    bool composite() const { return volumetrics || relight || exposure != 0.0f || !grade.neutral() || sky != nullptr; }
 };
 
 std::uint32_t VulkanAtmosphere::findMemoryType(std::uint32_t typeBits, VkMemoryPropertyFlags properties) const
@@ -311,6 +322,16 @@ bool VulkanAtmosphere::initialize(VkDevice device, VkPhysicalDevice physicalDevi
         error = "vkCreateSampler(atmosphere) failed";
         return false;
     }
+    {
+        VkSamplerCreateInfo linearInfo = samplerInfo;
+        linearInfo.magFilter = VK_FILTER_LINEAR;
+        linearInfo.minFilter = VK_FILTER_LINEAR;
+        linearInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        if (vkCreateSampler(device_, &linearInfo, nullptr, &linear_) != VK_SUCCESS) {
+            error = "vkCreateSampler(atmosphere sky) failed";
+            return false;
+        }
+    }
     // Hardware 2x2 PCF where the device filters depth compares.
     samplerInfo.magFilter = linearCompare ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     samplerInfo.minFilter = samplerInfo.magFilter;
@@ -322,15 +343,17 @@ bool VulkanAtmosphere::initialize(VkDevice device, VkPhysicalDevice physicalDevi
     }
 
     // One set for every pass: 0 depth, 1 sun shadow, 2 march, 3 history in, 4 history out (the haze the
-    // composite reads), 5 distance, 6 scene copy, 7 frame block, 8 previous distance.
-    const VkDescriptorType types[9] = {
+    // composite reads), 5 distance, 6 scene copy, 7 frame block, 8 previous distance, 9 the sky-view table (written),
+    // 10 the sky-view table (sampled).
+    const VkDescriptorType types[11] = {
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
-    VkDescriptorSetLayoutBinding bindings[9]{};
-    for (std::uint32_t i = 0; i < 9; ++i) {
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+    VkDescriptorSetLayoutBinding bindings[11]{};
+    for (std::uint32_t i = 0; i < 11; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = types[i];
         bindings[i].descriptorCount = 1;
@@ -338,7 +361,7 @@ bool VulkanAtmosphere::initialize(VkDevice device, VkPhysicalDevice physicalDevi
     }
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 9;
+    layoutInfo.bindingCount = 11;
     layoutInfo.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &setLayout_) != VK_SUCCESS) {
         error = "vkCreateDescriptorSetLayout(atmosphere) failed";
@@ -429,7 +452,8 @@ bool VulkanAtmosphere::createPipelines(VkDescriptorSetLayout textureSetLayout, s
     const VkShaderModule fullscreen = module(kPostFullscreenVertSpv, sizeof(kPostFullscreenVertSpv));
     const VkShaderModule shadowVert = module(kAtmosShadowVertSpv, sizeof(kAtmosShadowVertSpv));
     const VkShaderModule shadowFrag = module(kAtmosShadowFragSpv, sizeof(kAtmosShadowFragSpv));
-    const VkShaderModule all[6] = {march, temporal, composite, fullscreen, shadowVert, shadowFrag};
+    const VkShaderModule skyview = module(kAtmosSkyviewCompSpv, sizeof(kAtmosSkyviewCompSpv));
+    const VkShaderModule all[7] = {march, temporal, composite, fullscreen, shadowVert, shadowFrag, skyview};
     bool ok = std::all_of(std::begin(all), std::end(all), [](VkShaderModule m) { return m != VK_NULL_HANDLE; });
 
     if (ok) {
@@ -443,6 +467,8 @@ bool VulkanAtmosphere::createPipelines(VkDescriptorSetLayout textureSetLayout, s
         ok = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &marchPipeline_) == VK_SUCCESS;
         info.stage.module = temporal;
         ok = ok && vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &temporalPipeline_) == VK_SUCCESS;
+        info.stage.module = skyview;
+        ok = ok && vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &skyPipeline_) == VK_SUCCESS;
     }
 
     // The shared fixed-function state of the two raster pipelines.
@@ -591,6 +617,8 @@ bool VulkanAtmosphere::resize(VkExtent2D extent, std::string& error)
         || !createImage(distance_[0], kDistanceFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
         || !createImage(distance_[1], kDistanceFormat, half_, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
         || !createImage(sceneCopy_, colourFormat_, extent, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(skyLut_, kHazeFormat, {kSkyLutWidth, kSkyLutHeight}, storage | VK_IMAGE_USAGE_SAMPLED_BIT,
                         VK_IMAGE_ASPECT_COLOR_BIT, error)) {
         return false;
     }
@@ -599,8 +627,8 @@ bool VulkanAtmosphere::resize(VkExtent2D extent, std::string& error)
         pool_ = VK_NULL_HANDLE;
     }
     const std::uint32_t setCount = slots_ * 2u;
-    const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3u * setCount},
-                                           {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5u * setCount},
+    const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4u * setCount},
+                                           {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6u * setCount},
                                            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, setCount}};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -646,17 +674,19 @@ void VulkanAtmosphere::writeSets()
             VkDescriptorImageInfo copy{nearest_, sceneCopy_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             VkDescriptorBufferInfo frame{frameBuffers_[slot], 0, sizeof(AtmosFrame)};
             VkDescriptorImageInfo previous{VK_NULL_HANDLE, distance_[1u - parity].view, VK_IMAGE_LAYOUT_GENERAL};
-            VkWriteDescriptorSet writes[8]{};
-            const std::uint32_t bindings[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-            const VkDescriptorImageInfo* images[8] = {&shadow, &march, &historyIn, &historyOut, &distance, &copy,
-                                                      nullptr, &previous};
-            for (std::uint32_t i = 0; i < 8; ++i) {
+            VkDescriptorImageInfo skyOut{VK_NULL_HANDLE, skyLut_.view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo skyIn{linear_, skyLut_.view, VK_IMAGE_LAYOUT_GENERAL};
+            VkWriteDescriptorSet writes[10]{};
+            const std::uint32_t bindings[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+            const VkDescriptorImageInfo* images[10] = {&shadow, &march, &historyIn, &historyOut, &distance, &copy,
+                                                       nullptr, &previous, &skyOut, &skyIn};
+            for (std::uint32_t i = 0; i < 10; ++i) {
                 writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[i].dstSet = set;
                 writes[i].dstBinding = bindings[i];
                 writes[i].descriptorCount = 1;
                 const std::uint32_t b = bindings[i];
-                writes[i].descriptorType = b == 1 || b == 6 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                writes[i].descriptorType = b == 1 || b == 6 || b == 10 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
                     : b == 7                                ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                                                             : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                 writes[i].pImageInfo = images[i];
@@ -664,9 +694,49 @@ void VulkanAtmosphere::writeSets()
                     writes[i].pBufferInfo = &frame;
                 }
             }
-            vkUpdateDescriptorSets(device_, 8, writes, 0, nullptr);
+            vkUpdateDescriptorSets(device_, 10, writes, 0, nullptr);
         }
     }
+}
+
+void VulkanAtmosphere::findSkyRooms(const kotor::Scene& scene)
+{
+    if (skyRoomsFor_ == &scene && skyRoomsRevision_ == scene.meshRevision && skyRoomsModule_ == scene.module) {
+        return;
+    }
+    skyRoomsFor_ = &scene;
+    skyRoomsRevision_ = scene.meshRevision;
+    skyRoomsModule_ = scene.module;
+    const std::size_t rooms = scene.rooms.size();
+    skyRooms_.assign(rooms, 0u);
+    std::vector<kotor::Vec3> lo(rooms, kotor::Vec3{1e30f, 1e30f, 1e30f});
+    std::vector<kotor::Vec3> hi(rooms, kotor::Vec3{-1e30f, -1e30f, -1e30f});
+    for (const kotor::TextureBatch& batch : scene.batches) {
+        if (batch.room < 0 || static_cast<std::size_t>(batch.room) >= rooms) {
+            continue;
+        }
+        const std::size_t r = static_cast<std::size_t>(batch.room);
+        const std::size_t end = std::min<std::size_t>(static_cast<std::size_t>(batch.firstIndex) + batch.indexCount,
+                                                      scene.indices.size());
+        for (std::size_t i = batch.firstIndex; i < end; ++i) {
+            const std::uint32_t v = scene.indices[i];
+            if (v >= scene.vertices.size()) {
+                continue;
+            }
+            const kotor::Vec3 p = scene.vertices[v].position;
+            lo[r] = {std::min(lo[r].x, p.x), std::min(lo[r].y, p.y), std::min(lo[r].z, p.z)};
+            hi[r] = {std::max(hi[r].x, p.x), std::max(hi[r].y, p.y), std::max(hi[r].z, p.z)};
+        }
+    }
+    std::string found;
+    for (std::size_t r = 0; r < rooms; ++r) {
+        const float extent = hi[r].x >= lo[r].x ? std::max(hi[r].x - lo[r].x, hi[r].y - lo[r].y) : 0.0f;
+        if (skyName(scene.rooms[r].room) || extent > kSkyRoomExtent) {
+            skyRooms_[r] = 1u;
+            found += concat(found.empty() ? "" : ", ", scene.rooms[r].room, " (", static_cast<int>(extent), " m)");
+        }
+    }
+    logInfo(concat("Remaster atmosphere sky rooms for ", scene.module, ": ", found.empty() ? std::string("none") : found));
 }
 
 bool VulkanAtmosphere::wanted(const kotor::Scene* scene) const
@@ -697,8 +767,8 @@ void VulkanAtmosphere::readTimings(std::uint32_t slot)
     queryWritten_[slot] = false;
 }
 
-void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const kotor::Scene& scene, const VulkanScene& sceneRenderer,
-                                   const float* viewProj, const Image& target, VkExtent2D extent, VkPipeline pipeline)
+void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& sceneRenderer, const float* viewProj,
+                                   const Image& target, VkExtent2D extent, VkPipeline pipeline)
 {
     VkRenderingAttachmentInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -741,7 +811,7 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const kotor::Scene& scen
             // Matter only: no glows, effects, flares, water, grass cards, or the sky dome.
             if (batch.indexCount < 3u || batch.blend == kotor::BlendMode::Additive || batch.shell != 0u || batch.unlit
                 || !batch.depthTest || !batch.writeDepth || batch.envOnlyAlpha >= 0.0f || batch.maxDistance > 0.0f
-                || skyRoom(scene, batch.room)
+                || skyRoom(batch.room)
                 || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                 continue;
             }
@@ -780,6 +850,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     }
     const kotor::Scene& scene = *frame.scene;
     readTimings(slot);
+    findSkyRooms(scene);
     if (queries_ != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(cmd, queries_, slot * 4u, 4u);
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries_, slot * 4u);
@@ -799,7 +870,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         setDepthView_[slot * 2u + parity] = hazeDepth_.view;
     }
     if (!imagesInitialized_) {
-        for (Image* image : {&march_, &history_[0], &history_[1], &distance_[0], &distance_[1]}) {
+        for (Image* image : {&march_, &history_[0], &history_[1], &distance_[0], &distance_[1], &skyLut_}) {
             imageBarrier(cmd, image->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                          VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, kCompute | kFragment, kRead | kWrite);
         }
@@ -821,13 +892,22 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     const bool cut = frame.motion->cut || !historyValid_;
     set4(block.eye, eye, haze.maxDistance);
     set4(block.previousEye, cut ? eye : previousEye_, cut ? 0.0f : kHistoryBlend);
-    kotor::Vec3 sunDir = kotor::normalize(scene.sunPosition - eye);
-    if (const kotor::SceneLight* file = scene.sceneLight.get()) {
-        if (const std::optional<kotor::Vec3> asked = file->sunDirection()) {
-            sunDir = *asked;
-        }
-    }
+    // The shared key light (kotor/Relight.h: the time of day's sun, or the moon by night; else the file's or
+    // retail's sun) and its colour, which the time of day keeps in Scene::diffuse.
+    const kotor::Vec3 sunDir = kotor::sunDirection(scene);
     const kotor::Vec3 sunColour = toLinear(scene.diffuse) * (haze.intensity * haze.sunShafts);
+    const kotor::AtmosSky* sky = nullptr;
+    if (settings.sky != nullptr) {
+        // The sky for the shared sun and moon; recomputed only when they or the file move.
+        const auto [sunAt, moonAt] = kotor::sharedSunAndMoon(scene);
+        if (skyFor_ != settings.sky || kotor::length(sunAt - skySun_) > 1e-4f || kotor::length(moonAt - skyMoon_) > 1e-4f) {
+            sky_ = kotor::computeAtmosSky(*settings.sky, sunAt, moonAt);
+            skyFor_ = settings.sky;
+            skySun_ = sunAt;
+            skyMoon_ = moonAt;
+        }
+        sky = &sky_;
+    }
     const bool sunOn = settings.volumetrics && sunDir.z > -0.05f && (sunColour.x + sunColour.y + sunColour.z) > 0.0f;
     // The sun shadow map: an orthographic box of half size max distance around the eye, its centre snapped to the
     // map's texels so the shafts do not crawl when the camera moves.
@@ -857,8 +937,15 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     m[15] = 1.0f;
     set4(block.sunDirection, sunDir, sunOn ? 1.0f : 0.0f);
     set4(block.sunRadiance, sunOn ? sunColour : kotor::Vec3{}, std::clamp(haze.anisotropy, -0.95f, 0.95f));
-    const kotor::Vec3 ambient = toLinear(scene.ambient + scene.dynamicAmbient) * (haze.ambient * haze.intensity);
-    set4(block.ambientRadiance, ambient, haze.density);
+    kotor::Vec3 ambient = toLinear(scene.ambient + scene.dynamicAmbient) * (haze.ambient * haze.intensity);
+    float density = haze.density;
+    if (sky != nullptr) {
+        // In-scatter of the sky itself: its horizon colour; thicker at dawn and dusk.
+        ambient = kotor::Vec3{sky->horizon.x * haze.colour.x, sky->horizon.y * haze.colour.y, sky->horizon.z * haze.colour.z}
+            * (haze.ambient * haze.intensity);
+        density *= sky->hazeDensityScale;
+    }
+    set4(block.ambientRadiance, ambient, density);
     set4(block.medium, haze.colour, haze.heightFalloff);
     const float baseHeight = haze.baseHeight.value_or(scene.entry.z);
 
@@ -919,6 +1006,26 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     set4(block.grade3, balance, g.neutral() ? 0.0f : 1.0f);
     block.range[0] = haze.clearDistance;
     block.range[1] = std::clamp(haze.skyVeil, 0.0f, 1.0f);
+    if (sky != nullptr) {
+        const kotor::SkyParams& p = *settings.sky;
+        set4(block.skySun, sky->sunDirection, p.turbidity);
+        set4(block.skyMoon, sky->moonDirection, 0.5f);
+        // The moon's light above the atmosphere, for the sky's own glow around it (dim: the eye adapts in game).
+        const kotor::Vec3 moonTop = kotor::Vec3{0.62f, 0.72f, 1.0f} * (0.004f * p.moonBrightness);
+        set4(block.skyMoonLight, sky->moonElevation > -5.0f ? moonTop : kotor::Vec3{},
+             0.35f * p.moonBrightness * (1.0f - 0.85f * (1.0f - sky->night)));
+        set4(block.skySunDisc, sky->sunColour * (4.0f * p.brightness), 1.0f);
+        block.skyParams[0] = sky->radianceScale;
+        block.skyParams[1] = p.stars;
+        block.skyParams[2] = sky->night;
+        block.skyParams[3] = static_cast<float>(std::fmod(static_cast<double>(SDL_GetTicks()) / 1000.0, 100000.0));
+        constexpr float kRadians = 3.14159265358979323846f / 180.0f;
+        block.skyClouds[0] = p.cloudCoverage;
+        block.skyClouds[1] = p.cloudSpeed;
+        block.skyClouds[2] = p.cloudDirection * kRadians;
+        block.skyClouds[3] = sky->twilight;
+        set4(block.skyDaylight, kotor::Vec3{1.0f, 1.0f, 1.0f}, sky->skyAdaptation);
+    }
     std::memcpy(frameMapped_[slot], &block, sizeof(block));
 
     if (loggedFor_ != scene.sceneLight.get() || loggedModule_ != scene.module || loggedVolumetrics_ != settings.volumetrics) {
@@ -934,6 +1041,8 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                                     " m, sky veil ", haze.skyVeil, ", ", kSteps, " steps at ", half_.width, "x",
                                     half_.height, ")")
                            : std::string("off"),
+                       sky != nullptr ? concat(", sky (sun elevation ", sky->sunElevation, ", moon ", sky->moonElevation, ")")
+                                      : std::string(", no sky"),
                        ", exposure ", settings.exposure, " stops, grade ", g.neutral() ? "neutral" : "on", ", lights ",
                        lightCount, " (", hazeLights, " in the haze, ", relitLights, " relit)"));
     }
@@ -949,7 +1058,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
                      VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        renderDepth(cmd, scene, sceneRenderer, sunOn ? block.sunViewProj : nullptr, sunShadow_,
+        renderDepth(cmd, sceneRenderer, sunOn ? block.sunViewProj : nullptr, sunShadow_,
                     {kShadowSize, kShadowSize}, shadowPipeline_);
         imageBarrier(cmd, sunShadow_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
@@ -960,7 +1069,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
                  VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    renderDepth(cmd, scene, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_);
+    renderDepth(cmd, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_);
     imageBarrier(cmd, hazeDepth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kCompute | kFragment, kRead);
@@ -982,6 +1091,12 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         parity_ = 1u - parity_;
     } else {
         historyValid_ = false;
+    }
+    if (sky != nullptr) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computeLayout_, 0, 1, &set, 0, nullptr);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, skyPipeline_);
+        vkCmdDispatch(cmd, (kSkyLutWidth + 7u) / 8u, (kSkyLutHeight + 7u) / 8u, 1);
+        memoryBarrier(cmd, kCompute, kWrite, kFragment, kRead);
     }
     if (queries_ != VK_NULL_HANDLE) {
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, slot * 4u + 2u);
@@ -1060,6 +1175,7 @@ void VulkanAtmosphere::shutdown()
         destroyImage(image);
     }
     destroyImage(sceneCopy_);
+    destroyImage(skyLut_);
     for (std::size_t i = 0; i < frameBuffers_.size(); ++i) {
         if (frameBuffers_[i] != VK_NULL_HANDLE) {
             vkDestroyBuffer(device_, frameBuffers_[i], nullptr);
@@ -1080,7 +1196,7 @@ void VulkanAtmosphere::shutdown()
         pool_ = VK_NULL_HANDLE;
     }
     for (VkPipeline* pipeline : {&marchPipeline_, &temporalPipeline_, &compositePipeline_, &shadowPipeline_,
-                                  &hazeDepthPipeline_}) {
+                                  &hazeDepthPipeline_, &skyPipeline_}) {
         if (*pipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(device_, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
@@ -1096,7 +1212,7 @@ void VulkanAtmosphere::shutdown()
         vkDestroyDescriptorSetLayout(device_, setLayout_, nullptr);
         setLayout_ = VK_NULL_HANDLE;
     }
-    for (VkSampler* sampler : {&nearest_, &shadowSampler_}) {
+    for (VkSampler* sampler : {&nearest_, &shadowSampler_, &linear_}) {
         if (*sampler != VK_NULL_HANDLE) {
             vkDestroySampler(device_, *sampler, nullptr);
             *sampler = VK_NULL_HANDLE;

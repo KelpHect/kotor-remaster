@@ -109,6 +109,7 @@ add_library(kotor_data STATIC
     src/kotor/Scene.cpp
     src/kotor/SceneLight.cpp
     src/kotor/Relight.cpp
+    src/kotor/AtmosSky.cpp
     src/kotor/Texture.cpp
     src/kotor/Material.cpp
     src/kotor/TextureCache.cpp

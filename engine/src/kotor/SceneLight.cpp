@@ -377,7 +377,7 @@ std::optional<Vec3> SceneLight::sunDirection() const
 
 bool SceneLight::needsComposite() const
 {
-    if (exposure != 0.0f || !grade.neutral()) {
+    if (exposure != 0.0f || !grade.neutral() || sky.enabled) {
         return true;
     }
     return std::any_of(lights.begin(), lights.end(), [](const Light& light) { return light.relight; });
@@ -721,6 +721,47 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "sky") {
+            SkyParams& sky = light.sky;
+            sky.enabled = true;
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, sky.enabled);
+                }
+                if (k == "turbidity") {
+                    return s.number(f, p, 0.0f, 10.0f, sky.turbidity);
+                }
+                if (k == "brightness") {
+                    return s.number(f, p, 0.0f, 10.0f, sky.brightness);
+                }
+                if (k == "stars") {
+                    return s.number(f, p, 0.0f, 10.0f, sky.stars);
+                }
+                if (k == "moon_brightness") {
+                    return s.number(f, p, 0.0f, 10.0f, sky.moonBrightness);
+                }
+                if (k == "twilight_haze") {
+                    return s.number(f, p, 0.0f, 10.0f, sky.twilightHaze);
+                }
+                if (k == "clouds") {
+                    return s.object(f, p, [&](const std::string& ck, const JsonValue& cf, const std::string& cp, bool& ckn) {
+                        if (ck == "coverage") {
+                            return s.number(cf, cp, 0.0f, 1.0f, sky.cloudCoverage);
+                        }
+                        if (ck == "speed") {
+                            return s.number(cf, cp, 0.0f, 1.0f, sky.cloudSpeed);
+                        }
+                        if (ck == "direction") {
+                            return s.number(cf, cp, -360.0f, 360.0f, sky.cloudDirection);
+                        }
+                        ckn = false;
+                        return true;
+                    });
+                }
+                kn = false;
+                return true;
+            });
+        }
         known = false;
         return true;
     });
@@ -873,6 +914,15 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         line << "volumetrics " << (*v.enabled ? "on" : "off") << " density " << v.density << " falloff "
              << v.heightFalloff << " g " << v.anisotropy << " intensity " << v.intensity << " max distance "
              << v.maxDistance << " clear distance " << v.clearDistance << " sky veil " << v.skyVeil;
+        log.push_back(line.str());
+    }
+    if (light.sky.enabled) {
+        const SkyParams& s = light.sky;
+        std::ostringstream line;
+        line.precision(3);
+        line << "procedural sky: turbidity " << s.turbidity << " brightness " << s.brightness << " stars " << s.stars
+             << " moon " << s.moonBrightness << " clouds " << s.cloudCoverage << " twilight haze " << s.twilightHaze
+             << " (sun and moon from " << (light.timeOfDay ? "the time of day" : "the scene's sun") << ")";
         log.push_back(line.str());
     }
     scene.sceneLight = file;
