@@ -65,10 +65,14 @@ if(KOTOR_SANITIZE)
             target_link_options(kotor_engine_options INTERFACE -fsanitize=float-cast-overflow)
         endif()
     endif()
-    # Runtime options for every registered test (kotor_sanitize_tests() at the end of CMakeLists.txt).
-    set(KOTOR_SANITIZER_ENV
-        "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:strict_init_order=1:check_initialization_order=1:abort_on_error=0:halt_on_error=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/cmake/lsan.supp"
-        CACHE STRING "Environment appended to every test in a sanitizer build")
+    # Runtime options for every registered test (kotor_sanitize_tests() at the end of CMakeLists.txt). MSVC's ASan
+    # has no leak checker and refuses detect_leaks.
+    if(MSVC)
+        set(_kotor_san_env "ASAN_OPTIONS=detect_stack_use_after_return=1:strict_init_order=1:check_initialization_order=1:halt_on_error=1:windows_hook_rtl_allocators=true")
+    else()
+        set(_kotor_san_env "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:strict_init_order=1:check_initialization_order=1:abort_on_error=0:halt_on_error=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/cmake/lsan.supp")
+    endif()
+    set(KOTOR_SANITIZER_ENV "${_kotor_san_env}" CACHE STRING "Environment appended to every test in a sanitizer build")
 endif()
 
 if(KOTOR_CLANG_TIDY)
