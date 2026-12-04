@@ -52,6 +52,8 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.presentFps = std::clamp(static_cast<int>(value), 0, 1000);
     } else if (key == "cinematic_pillarbox") {
         out.cinematicPillarbox = on;
+    } else if (key == "volumetrics") {
+        out.volumetrics = on;
     } else if (key == "rt_shadows") {
         out.rayTracing.shadows = on;
     } else if (key == "rt_ao") {
@@ -153,12 +155,13 @@ bool readRemasterSettings(const std::filesystem::path& path, RemasterSettings& o
             continue;
         }
         const std::string key = line.substr(prefix.size(), equals - prefix.size());
-        if (key == "hires_textures") {
+        if (key == "hires_textures" || key == "scene_light" || key == "scene_light_dir") {
             std::string folder = line.substr(equals + 1);
             while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) {
                 folder.pop_back();
             }
-            out.hiresTextures = std::filesystem::path(folder);
+            (key == "hires_textures" ? out.hiresTextures : key == "scene_light" ? out.sceneLight : out.sceneLightDir) =
+                std::filesystem::path(folder);
             any = true;
             continue;
         }
@@ -267,6 +270,13 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
             return false;
         }
         out.hiresTextures = std::filesystem::path(value);
+    } else if (name == "--remaster-scene-light" || name == "--remaster-scene-light-dir") {
+        if (value.empty()) {
+            return false;
+        }
+        (name == "--remaster-scene-light" ? out.sceneLight : out.sceneLightDir) = std::filesystem::path(value);
+    } else if (name == "--remaster-volumetrics") {
+        out.volumetrics = true;
     } else if (name == "--remaster-post-fallback") {
         out.postFallback = value;
     } else if (name == "--remaster-msaa" || name == "--remaster-anisotropy") {
@@ -472,6 +482,11 @@ std::string describeRemaster(const RemasterSettings& settings)
     if (settings.hdr != RemasterHdr::Off) {
         out << ", hdr " << remasterHdrName(settings.hdr) << " paper white " << settings.hdrPaperWhite << " peak "
             << settings.hdrPeak << " black " << settings.hdrBlack << (settings.hdrWideGamut ? " wide gamut" : "");
+    }
+    if (settings.atmosphereAsked()) {
+        out << ", volumetrics " << (settings.volumetrics ? "on" : "off") << ", scene light "
+            << (settings.sceneLight.empty() ? "none" : settings.sceneLight.string()) << ", scene light dir "
+            << (settings.sceneLightDir.empty() ? "none" : settings.sceneLightDir.string());
     }
     out << post.str();
     return out.str();

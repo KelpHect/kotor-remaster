@@ -13,6 +13,7 @@
 #include "render/VulkanMemoryBudget.h"
 #include "render/VulkanPost.h"
 #include "render/VulkanPostFx.h"
+#include "render/VulkanAtmosphere.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
 
@@ -1246,6 +1247,7 @@ public:
         }
         remasterPost_.shutdown();
         postFx_.shutdown();
+        atmosphere_.shutdown();
         frame_.setUpscaler(nullptr);
         fsr_.destroy();
         frame_.shutdown();
@@ -2515,7 +2517,25 @@ private:
         }
         remasterAvailable_ = true;
         enablePostFx();
+        enableAtmosphere();
         configureRemaster();
+    }
+
+    // Lane atmos: a scene light file's look (exposure, grade, relit lights) and the volumetric haze on the HDR
+    // target (render/VulkanAtmosphere.h). Built only when asked (--remaster-volumetrics, a scene light file or
+    // folder); it records nothing for a scene that asks for none of it.
+    void enableAtmosphere()
+    {
+        if (!remaster_.atmosphereAsked()) {
+            return;
+        }
+        std::string error;
+        if (!atmosphere_.initialize(device_, physicalDevice_, VulkanFrame::kColourFormat,
+                                    sceneRenderer_.textureSetLayout(), remaster_.volumetrics, kMaxFramesInFlight,
+                                    error)) {
+            logWarn(concat("Remaster atmosphere unavailable, frame kept without it: ", error));
+            atmosphere_.shutdown();
+        }
     }
 
     // rm-post S16-04: AO, bloom and the SDR tone map on the remaster frame's HDR target. Each is opt-in;
@@ -2629,6 +2649,12 @@ private:
         if (!postError.empty()) {
             logWarn(concat("Remaster video effect target failed: ", postError));
         }
+        std::string atmosphereError;
+        if (!atmosphere_.resize(frame_.renderExtent(), atmosphereError)) {
+            logWarn(concat("Remaster atmosphere targets failed, frame kept without them: ", atmosphereError));
+            atmosphere_.shutdown();
+        }
+        atmosphere_.resetHistory();
         remasterActive_ = sceneRenderer_.depthSampleView() != VK_NULL_HANDLE;
         updateHdrLevels();
         sceneChanged_ = true;
@@ -2904,10 +2930,30 @@ private:
         if (rayTracing) {
             rayTracing_.endFrame(commandBuffer);
         }
-        if (drawScene && postFx_.active() && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE) {
-            // rm-post: AO, bloom, tone map on the HDR target, reading the scene depth read-only.
+        const bool depthReadable = sceneRenderer_.depthSampleView() != VK_NULL_HANDLE;
+        const bool atmosphere = drawScene && depthReadable && atmosphere_.wanted(scene_);
+        const bool post = drawScene && depthReadable && postFx_.active();
+        if (atmosphere || post) {
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        }
+        if (atmosphere) {
+            // Lane atmos: exposure, haze and grade in linear light, before AO, bloom, the tone map and the upscaler.
+            VulkanAtmosphere::Frame atmosphereFrame;
+            atmosphereFrame.scene = scene_;
+            atmosphereFrame.camera = camera_;
+            atmosphereFrame.motion = &motion;
+            atmosphereFrame.extent = render;
+            atmosphereFrame.colour = colourImage;
+            atmosphereFrame.colourView = frame_.colourView();
+            atmosphereFrame.depthView = sceneRenderer_.depthSampleView();
+            atmosphereFrame.depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            // The path tracer lights the scene light file's lights itself (they are area lights to it).
+            atmosphereFrame.relightAllowed = !(rayTracing && rayTracing_.modes().midScene());
+            atmosphere_.record(commandBuffer, currentFrame_, atmosphereFrame, sceneRenderer_);
+        }
+        if (post) {
+            // rm-post: AO, bloom, tone map on the HDR target, reading the scene depth read-only.
             VulkanPostFx::Camera camera;
             camera.fovYDegrees = camera_.fovYDegrees;
             camera.aspect = render.height > 0 ? static_cast<float>(render.width) / static_cast<float>(render.height) : 1.0f;
@@ -2917,6 +2963,8 @@ private:
             postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
                            sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera);
             watchdog_.end(commandBuffer, GpuWatchdog::kPost);
+        }
+        if (atmosphere || post) {
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         }
@@ -3516,6 +3564,7 @@ private:
     bool fgRecordStarted_ = false;
     VulkanPost remasterPost_; // the Classic post passes on the HDR scene target
     VulkanPostFx postFx_;     // rm-post AO / bloom / tonemap on the HDR scene target (S16-04)
+    VulkanAtmosphere atmosphere_; // lane atmos: scene light look and volumetric haze on the HDR target
     bool remasterDevice_ = false; // the device was created with the remaster features
     bool memoryBudget_ = false;   // VK_EXT_memory_budget enabled (VRAM budget queries)
     // HDR display output (docs/remaster/frame.md).

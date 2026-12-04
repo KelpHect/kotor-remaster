@@ -1,5 +1,6 @@
 #include "app/ApplicationInternal.h"
 #include "app/ApplicationGates.h"
+#include "kotor/SceneLight.h"
 
 namespace ke {
 
@@ -1010,6 +1011,42 @@ int runApplication(const Options& options)
             logInfo(concat("Loaded player state from ", savePath));
         } else {
             logWarn(concat("Could not load player state from ", savePath));
+        }
+    }
+    // Remaster per-scene lighting (kotor/SceneLight.h): only while the remaster frame runs, so Classic, GL and a
+    // remaster frame that fell back never see a file. Applied to the scene loaded now and to every later module.
+    if (game && (!remaster.sceneLight.empty() || !remaster.sceneLightDir.empty())) {
+        if (state.backend->remasterStatus().empty()) {
+            logWarn("Remaster scene light: not applied, the remaster frame is not running");
+        } else {
+            const std::filesystem::path file = remaster.sceneLight;
+            const std::filesystem::path dir = remaster.sceneLightDir;
+            const auto apply = [file, dir](kotor::Scene& scene) {
+                const std::filesystem::path path = kotor::resolveSceneLight(file, dir, scene.module);
+                if (path.empty()) {
+                    logInfo(concat("Remaster scene light: none for module ", scene.module));
+                    return;
+                }
+                auto light = std::make_shared<kotor::SceneLight>();
+                std::string lightError;
+                if (!kotor::loadSceneLight(path, *light, lightError)) {
+                    logWarn(concat("Remaster scene light ", path.string(), " refused: ", lightError));
+                    return;
+                }
+                if (!light->appliesTo(scene.module)) {
+                    logWarn(concat("Remaster scene light ", path.string(), " is for module ", light->module,
+                                   ", not ", scene.module, ": not applied"));
+                    return;
+                }
+                const std::vector<std::string> lines = kotor::applySceneLight(light, scene);
+                logInfo(concat("Remaster scene light ", path.string(), " applied to ", scene.module, " (",
+                               lines.size(), " changes)"));
+                for (const std::string& line : lines) {
+                    logInfo(concat("  scene light: ", line));
+                }
+            };
+            apply(game->scene());
+            game->setSceneHook(apply);
         }
     }
     if (game) {

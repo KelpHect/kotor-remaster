@@ -154,6 +154,18 @@ struct RemasterSettings {
     // Tests: behave as a device without these features ("msaa,anisotropy,ao,bloom,tonemap").
     std::string postFallback;
 
+    // ---- per-scene lighting and atmosphere (lane atmos, docs/remaster/atmosphere.md) ------------------------
+    // remaster.scene_light / --remaster-scene-light: a scene light file (kotor/SceneLight.h) for every module;
+    // remaster.scene_light_dir / --remaster-scene-light-dir: <dir>/<module>.json, preferred when it exists.
+    // Our own authored files, never game data. Applied only while the remaster frame runs.
+    std::filesystem::path sceneLight;
+    std::filesystem::path sceneLightDir;
+    // remaster.volumetrics / --remaster-volumetrics: sun shafts and height haze (half-resolution raymarch through
+    // the sun shadow map, temporal accumulation, composite before the tone map and the upscaler). A scene light
+    // file can turn it on or off for its scene.
+    bool volumetrics = false;
+    bool atmosphereAsked() const { return volumetrics || !sceneLight.empty() || !sceneLightDir.empty(); }
+
     bool postFalls(const std::string& feature) const;
     bool postAny() const
     {

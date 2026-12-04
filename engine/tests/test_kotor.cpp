@@ -1,6 +1,7 @@
 #include "app/FramePacer.h"
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
+#include "kotor/SceneLight.h"
 #include "kotor/TextureCache.h"
 #include "render/GpuSafety.h"
 #include "render/SpirvCapabilities.h"
@@ -385,6 +386,107 @@ void testRemasterPostSettings()
     expect(!ke::applyRemasterArg("--remaster-hires-textures", "", args), "--remaster-hires-textures needs a folder");
 }
 
+// Lane atmos: the scene light file reader, the settings keys and the data-level apply.
+void testSceneLight()
+{
+    using ke::kotor::SceneLight;
+    SceneLight light;
+    std::string error;
+    const char* json = R"({
+        // a comment line
+        "version": 1, "module": "DANM13", "_note": "ignored",
+        "sun": {"azimuth": 90, "elevation": 30, "color": [1.0, 0.8, 0.6], "intensity": 1.5},
+        "ambient": {"intensity": 0.5},
+        "exposure": 0.5,
+        "grade": {"temperature": 0.2, "saturation": 1.1},
+        "fog": {"enabled": false, "density": 2},
+        "lights": [{"type": "spot", "position": [1, 2, 3], "direction": [0, 0, -2], "cone": 20, "relight": true}],
+        "volumetrics": {"enabled": true, "density": 0.02, "base_height": null, "max_distance": 60}
+    })";
+    expect(ke::kotor::parseSceneLight(json, light, error), "scene light: a full file parses");
+    expect(light.appliesTo("danm13") && !light.appliesTo("danm14"), "scene light: module match ignores case");
+    const std::optional<ke::kotor::Vec3> sun = light.sunDirection();
+    expect(sun && std::fabs(sun->x - 0.866f) < 1e-3f && std::fabs(sun->y) < 1e-3f && std::fabs(sun->z - 0.5f) < 1e-3f,
+           "scene light: azimuth 90 is +X (east), elevation 30");
+    expect(light.lights.size() == 1 && light.lights[0].spot && std::fabs(light.lights[0].direction.z + 1.0f) < 1e-6f
+               && light.lights[0].relight,
+           "scene light: a spot light, its direction normalised");
+    expect(light.volumetrics.enabled && *light.volumetrics.enabled && !light.volumetrics.baseHeight
+               && light.volumetrics.maxDistance == 60.0f,
+           "scene light: volumetrics");
+    expect(light.needsComposite(), "scene light: exposure and grade need the composite");
+
+    ke::kotor::Scene scene;
+    scene.diffuse = {0.5f, 0.5f, 0.5f};
+    scene.ambient = {0.4f, 0.4f, 0.4f};
+    scene.dynamicAmbient = {0.2f, 0.2f, 0.2f};
+    scene.fogOn = true;
+    scene.fogNear = 10.0f;
+    scene.fogFar = 100.0f;
+    const std::size_t lightsBefore = scene.lights.size();
+    auto shared = std::make_shared<SceneLight>(light);
+    const std::vector<std::string> log = ke::kotor::applySceneLight(shared, scene);
+    expect(!log.empty() && scene.sceneLight == shared, "scene light: applied and kept on the scene");
+    expect(std::fabs(scene.diffuse.x - 1.5f) < 1e-6f && std::fabs(scene.diffuse.z - 0.9f) < 1e-6f,
+           "scene light: sun colour times intensity");
+    expect(std::fabs(scene.ambient.x - 0.2f) < 1e-6f && std::fabs(scene.dynamicAmbient.x - 0.1f) < 1e-6f,
+           "scene light: ambient intensity scales both ambients");
+    expect(!scene.fogOn && scene.fogNear == 5.0f && scene.fogFar == 50.0f, "scene light: fog off, density halves the range");
+    expect(scene.lights.size() == lightsBefore + 1 && scene.lights.back().dynamicType == 1, "scene light: light appended");
+    expect(std::fabs(ke::kotor::length(scene.sunPosition) - ke::kotor::length(ke::kotor::Vec3{4000.0f, 4500.0f, 7000.0f}))
+               < 1.0f && scene.sunPosition.x > 0.0f,
+           "scene light: the sun keeps retail's distance in the asked direction");
+
+    const auto refused = [&](const char* text) {
+        SceneLight ignored;
+        std::string why;
+        return !ke::kotor::parseSceneLight(text, ignored, why) && !why.empty();
+    };
+    expect(refused(R"({"sun": {"azimuth": 10}})"), "scene light: azimuth without elevation refused");
+    expect(refused(R"({"sunn": {}})"), "scene light: unknown key refused");
+    expect(refused(R"({"exposure": 99})"), "scene light: out of range refused");
+    expect(refused(R"({"lights": [{"colour": [1, 1, 1]}]})"), "scene light: a light without a position refused");
+    expect(refused(R"({"exposure": 1,})"), "scene light: trailing comma refused");
+    expect(refused(R"({"exposure": 1} x)"), "scene light: text after the document refused");
+    SceneLight empty;
+    expect(ke::kotor::parseSceneLight("{}", empty, error) && !empty.needsComposite() && !empty.sunDirection(),
+           "scene light: an empty file changes nothing");
+    ke::kotor::Scene untouched;
+    const ke::kotor::Vec3 sunBefore = untouched.sunPosition;
+    ke::kotor::applySceneLight(std::make_shared<SceneLight>(empty), untouched);
+    expect(untouched.sunPosition.x == sunBefore.x && untouched.fogFar == ke::kotor::Scene{}.fogFar,
+           "scene light: an empty file keeps the area's values");
+
+    ke::RemasterSettings settings;
+    expect(!settings.atmosphereAsked(), "atmosphere settings default to off");
+    expect(ke::applyRemasterArg("--remaster-volumetrics", "", settings) && settings.volumetrics,
+           "--remaster-volumetrics");
+    expect(ke::applyRemasterArg("--remaster-scene-light", "C:/a/b.json", settings)
+               && settings.sceneLight == std::filesystem::path("C:/a/b.json"),
+           "--remaster-scene-light");
+    expect(!ke::applyRemasterArg("--remaster-scene-light-dir", "", settings), "--remaster-scene-light-dir needs a folder");
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "kotor_scene_light_test";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    {
+        std::ofstream out(dir / "danm13.json");
+        out << "{}";
+    }
+    expect(ke::kotor::resolveSceneLight("x.json", dir, "danm13") == dir / "danm13.json"
+               && ke::kotor::resolveSceneLight("x.json", dir, "danm14") == fs::path("x.json"),
+           "scene light: <dir>/<module>.json first, the file otherwise");
+    const fs::path ini = dir / "settings.ini";
+    {
+        std::ofstream out(ini, std::ios::binary);
+        out << "remaster.volumetrics=1\r\nremaster.scene_light_dir=D:/lights \r\n";
+    }
+    ke::RemasterSettings read;
+    expect(ke::readRemasterSettings(ini, read) && read.volumetrics && read.sceneLightDir == fs::path("D:/lights"),
+           "remaster.volumetrics and remaster.scene_light_dir keys");
+    fs::remove_all(dir, ec);
+}
+
 void testTextureCache()
 {
     namespace fs = std::filesystem;
@@ -710,6 +812,7 @@ int main()
     testPythonRandom();
     testTextureCache();
     testRemasterPostSettings();
+    testSceneLight();
     testGpuSafety();
     testSpirvCapabilities();
     if (failures != 0) {

@@ -2714,15 +2714,15 @@ void VulkanScene::syncRayTracingTextures()
 // The meshes the acceleration structures hold: what recordMeshes would draw this frame (visible,
 // alive or a corpse, not an effect model or a distortion pass), VIS ignored, since rays see past
 // what the camera's room shows.
-std::vector<RemasterInstance> VulkanScene::collectRayTracingInstances() const
+std::vector<RemasterInstance> VulkanScene::collectInstances(bool rayBuffers) const
 {
     std::vector<RemasterInstance> out;
     out.reserve(meshes_.size());
     for (const GpuMesh& mesh : meshes_) {
         // A mesh uploaded before ray tracing was on has no device addresses: building from it would read
-        // through an invalid address.
+        // through an invalid address. (Rasterising it, as the sun shadow map does, needs none.)
         if (!mesh.visible || mesh.fx || mesh.vertexBuffer == VK_NULL_HANDLE || mesh.indexBuffer == VK_NULL_HANDLE
-            || !mesh.rtBuffers || distorted(mesh)) {
+            || (rayBuffers && !mesh.rtBuffers) || distorted(mesh)) {
             continue;
         }
         RemasterInstance instance;
