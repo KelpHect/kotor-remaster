@@ -40,7 +40,7 @@ keys starting with `_` are notes.
 | `grade.saturation`, `contrast` | contrast around mid grey in log space |
 | `lights[]` | `type` point or spot, `position`, `colour`, `radius` (m), `intensity`, `casts_shadow`, `direction`, `cone` (half angle), `softness`, `volumetric` (scatters in the haze, default on), `relight` (screen-space light on surfaces, default off) |
 | `volumetrics` | `enabled`, `density` (per m at the base height), `height_falloff` (per m), `base_height` (world z, default the area's entry), `anisotropy` (HG g), `intensity`, `colour`, `max_distance` (m), `ambient`, `sun_shafts`, `clear_distance` (m: no haze nearer, full density from twice it), `sky_veil` (0..1, the share of the haze in front of the sky) |
-| `sky` | the procedural sky and time of day, below |
+| `sky` | the procedural sky, below: `enabled` (default on when the block is there), `turbidity`, `brightness`, `stars`, `moon_brightness`, `twilight_haze`, `clouds.coverage`, `clouds.speed`, `clouds.direction`. The hour comes from lane relight's `time_of_day` |
 
 ## Extra lights
 
@@ -85,6 +85,28 @@ make FSR trust its history less and show more noise). The frame has no transpare
 **Cost.** Budget: under 1 ms at 1440p on an RX 9070 XT. The march is 1280x720 x 32 steps with one shadow tap
 per step; the passes write GPU timestamps (`Remaster atmosphere GPU: ...` every 600 frames and at exit). Not
 measured on the real GPU in this lane (software Vulkan only).
+
+## Sky (`"sky"`)
+
+**One sun.** The sun and the moon come from lane relight's time of day (`kotor/Relight.h`: `time_of_day` in the
+file, script steps `time <h>` and `timelapse <a> <b> <s>`; `Scene::relight->sky`). `kotor::sharedSunAndMoon(scene)`
+(`kotor/AtmosSky.h`) reads it (without a time of day: the file's or retail's sun, the moon opposite), and
+`kotor::sunDirection(scene)` gives the key light (the moon at night). The haze's light and the sun shadow map
+follow the key light and `Scene::diffuse`; the sky follows the sun and the moon. Nothing here keeps a second clock.
+
+- **Atmosphere**: Hillaire 2020 constants (Rayleigh, Mie, ozone; km), single scattering with a flat
+  multiple-scattering term. `computeAtmosSky` integrates it on the CPU for the sun's colour, the horizon colour
+  and the eye's adaptation (cached while the sun stands still); `atmos_skyview.comp` fills a 256x128 sky-view
+  table each frame (azimuth x elevation, denser at the horizon) lit by the sun and the moon, plus an orange
+  twilight band toward a set sun (the light scattered more than once that single scattering misses).
+- **Composite**: sky pixels (no matter in the haze depth) take the table times the adaptation, the sun disc, a moon
+  disc shaded by the real sun direction (its phase follows), procedural stars at night (twinkling), and drifting
+  procedural clouds lit by the sky and the sun. No textures, nothing downloaded.
+- **Sky rooms**: an LYT room named `*_sky`, or one wider than 300 m (danm13's `M13aa_99z` dome, 1247 m), is not
+  matter: it stays out of the haze depth and the sun shadow map, so the procedural sky replaces it.
+- **Haze**: its ambient is the sky's horizon colour; density x `1 + twilight_haze` at dawn and dusk, x 1.3 at night.
+- **Night on lightmapped rooms**: the baked rooms keep their light unless the file also has lane relight's
+  `"relight"` block (the world lit live); use both for a time-lapse.
 
 ## Open
 

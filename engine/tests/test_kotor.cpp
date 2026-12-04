@@ -494,6 +494,34 @@ void testSceneLight()
            "scene light: volumetrics");
     expect(light.volumetrics.clearDistance == 12.0f && std::fabs(light.volumetrics.skyVeil - 0.4f) < 1e-6f,
            "scene light: clear distance and sky veil");
+    {
+        SceneLight withClouds;
+        expect(ke::kotor::parseSceneLight(R"({"sky": {"stars": 2, "clouds": {"coverage": 0.3}}})", withClouds, error)
+                   && withClouds.sky.enabled && withClouds.sky.stars == 2.0f && withClouds.sky.cloudCoverage == 0.3f
+                   && withClouds.needsComposite(),
+               "scene light: sky");
+    }
+    {
+        // The procedural sky follows whatever sun it is given (the shared one, kotor/Relight.h).
+        ke::kotor::SkyParams params;
+        params.enabled = true;
+        const auto at = [](float elevationDegrees) {
+            const float e = elevationDegrees * 3.14159265f / 180.0f;
+            return ke::kotor::Vec3{0.0f, std::cos(e), std::sin(e)};
+        };
+        const ke::kotor::AtmosSky noon = ke::kotor::computeAtmosSky(params, at(65.0f), at(-65.0f));
+        const ke::kotor::AtmosSky dusk = ke::kotor::computeAtmosSky(params, at(4.0f), at(-4.0f));
+        const ke::kotor::AtmosSky night = ke::kotor::computeAtmosSky(params, at(-40.0f), at(40.0f));
+        expect(noon.night == 0.0f && night.night == 1.0f && dusk.twilight > 0.5f, "sky: night and twilight weights");
+        expect(dusk.sunColour.z < dusk.sunColour.x && dusk.sunColour.x < noon.sunColour.x,
+               "sky: low sun is dimmer and redder");
+        expect(dusk.hazeDensityScale > noon.hazeDensityScale, "sky: thicker haze at dusk");
+        expect(night.skyAdaptation > noon.skyAdaptation && night.moonColour.z > night.moonColour.x,
+               "sky: the eye adapts at night, the moon is blue");
+        ke::kotor::Scene scene;
+        const auto [sharedSun, sharedMoon] = ke::kotor::sharedSunAndMoon(scene);
+        expect(sharedSun.z > 0.0f && std::fabs(sharedMoon.z + sharedSun.z) < 1e-5f, "sky: without a time of day, retail's sun");
+    }
     expect(light.needsComposite(), "scene light: exposure and grade need the composite");
 
     ke::kotor::Scene scene;
@@ -525,6 +553,7 @@ void testSceneLight()
     expect(refused(R"({"sun": {"azimuth": 10}})"), "scene light: azimuth without elevation refused");
     expect(refused(R"({"sunn": {}})"), "scene light: unknown key refused");
     expect(refused(R"({"volumetrics": {"sky_veil": 2}})"), "scene light: sky veil above 1 refused");
+    expect(refused(R"({"sky": {"time_of_day": 12}})"), "scene light: the hour belongs to time_of_day, not sky");
     expect(refused(R"({"exposure": 99})"), "scene light: out of range refused");
     expect(refused(R"({"lights": [{"colour": [1, 1, 1]}]})"), "scene light: a light without a position refused");
     expect(refused(R"({"exposure": 1,})"), "scene light: trailing comma refused");

@@ -10,6 +10,7 @@
 
 #include "kotor/Formats.h"
 #include "kotor/Relight.h"
+#include "kotor/AtmosSky.h"
 
 #include <filesystem>
 #include <optional>
@@ -91,6 +92,7 @@ struct SceneLight {
     // moves the sun with the hours (then "sun" may not give a direction).
     std::optional<RelightSettings> relight;
     std::optional<TimeOfDaySettings> timeOfDay;
+    SkyParams sky;
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;
