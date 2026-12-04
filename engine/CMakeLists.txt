@@ -163,6 +163,10 @@ target_link_libraries(kotor_script PUBLIC kotor_engine_options)
 add_executable(kotor_engine
     src/main.cpp
     src/app/Application.cpp
+    src/app/ApplicationTestsChargen.cpp
+    src/app/ApplicationTestsCore.cpp
+    src/app/ApplicationTestsSystems.cpp
+    src/app/ApplicationUi.cpp
     src/app/Args.cpp
     src/app/InputScript.cpp
     src/app/Soak.cpp
