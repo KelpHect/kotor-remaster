@@ -60,13 +60,60 @@ room texture in a metal area is metal); `lmi_bed01` read fabric ("bed" dropped);
 Left to the override file (not game data, outside the repository): `plc_reptab2` metal, `plc_ssldcrps` metal,
 `lmi_bed01` stone, `lma_seat01` fabric.
 
+## Emission
+
+Lights, signs and screens glow in the remaster: their bright texels add light above SDR white in the HDR
+target (so bloom glows around them, the tone map keeps them bright and FSR sees them as solid surfaces), and
+their triangles join rm-rt's `emissive[]` list, which `rt_emissive.comp` and the path tracer sample. Classic
+never reads it (`scene.frag.spv` and `scene_relight.frag.spv` are byte-identical).
+
+Why the Endar Spire's tube panels and monitors did not glow: the table had an `emissive` class but nothing
+drew emission from it, and the RT list takes only triangles whose vertices carry self-illumination. Room
+meshes with a lightmap carry none: retail 00473af6 zeroes the emission on the lightmapped path
+(`Material.cpp meshEmission`), so `lhr_lit01`'s MDL colour (1, 1, 1) never reached the vertices. The
+monitors (`lhr_panl02`, `lhr_panl03`) had self-illumination 1 too, but their name read metal.
+
+Evidence, in order (`classifySurface`):
+
+1. The MDL self-illumination colour as authored, lightmapped meshes included (`TextureBatch::selfIllumColour`):
+   at least 0.5 on the strongest channel. KotOR sets white on many meshes that only draw full bright
+   (`lhr_wall07`, droids, doors), so alone it decides nothing.
+2. TXI: an additive texture adds its light already and gets no extra emission; a sky dome (no fog) never
+   emits, and the emitter list keeps leaving sky batches out.
+3. The name, with (1): lights `lit*`, `lite`, `light`, `lamp`, `glow`, `neon`, `bulb` (`lhr_lit01`,
+   `lts_lite08`, `lmi_lite05`, `lma_light06`); signs `sign` (`lma_msign01`); screens `screen`, `scrn`,
+   `monitor`, `display`, `panl`, `pnl`, `comp`, `kiosk`, `console`, `terminal` (`lhr_panl02`, `plc_kiosk3`).
+
+| Emitter | Strength | Threshold | Mask |
+|---|---|---|---|
+| light | 6 | 0.72 | luminance |
+| sign | 4 | 0.3 | luminance |
+| screen | 4 | 0.2 | luminance x saturation (the face, not the grey housing) |
+
+Emission (linear) = texel_linear x strength x mask; the mask is `smoothstep(threshold, threshold + 0.15,
+luminance)` of the display-encoded texel, times `smoothstep(0.35, 0.6, saturation)` for screens. So a tube
+panel's tubes glow and its grey frame does not. Raster: `scene_rm.frag` and `scene_rt.frag` add it to the
+colour in linear light before fog (opaque and alpha batches, not additive ones, not relight). RT:
+`writeLights` puts every triangle of an emitter into `emissive[]` with flag 8 (masked, threshold in
+`radiance.w`) and 16 (saturation), radiance strength^(1/2.2) (the emissive pass reads it display encoded,
+the path tracer linearises it). The path tracer's `ptShade` adds the same emission at a hit.
+
+Checked: end_m01aa / end_m01ab (`lhr_lit01`, `lhr_lit02`, `lhr_panl01-03`), tar_m02aa (`lts_lite08`,
+`lmi_lite05`, `plc_kiosk1/3`), manm26aa (`lma_light03/06`, `lma_msign01/02`). The headless
+`--texture-dump <dir>` writes `materials.tsv` with each texture's class, evidence, self-illumination and
+emission.
+
+Overrides: `"emissive_strength"` (0 turns it off), `"emissive_threshold"` (0..1), `"emissive_chroma"` (bool).
+A texture made `"class": "emissive"` without a strength glows like a sign.
+
 ## Overrides
 
 `--remaster-materials <file>` or `remaster.materials=<file>` in settings.ini: a JSON file outside the
 install and the repository (example: `docs/remaster/materials.example.json`).
 
 ```json
-{"textures": {"lhr_wall01": {"class": "metal", "roughness": 0.4, "metalness": 1, "f0": 0.04, "reflects_env": true}}}
+{"textures": {"lhr_wall01": {"class": "metal", "roughness": 0.4, "metalness": 1, "f0": 0.04, "reflects_env": true},
+               "lts_nums": {"class": "emissive", "emissive_strength": 3, "emissive_threshold": 0.3}}}
 ```
 
 Every field is optional; a class resets roughness, metalness and F0 to its defaults first. Keys starting
@@ -80,7 +127,7 @@ also `GeomRecord.texture` and the bindless `textures[]` index of the ray tracing
 ```glsl
 // shaders/surface_material.glsl (std430; kotor::GpuSurfaceMaterial, 32 bytes)
 struct SurfaceMaterial { uint kind; uint flags; float roughness; float metalness; float f0; float envWeight;
-                         uint source; uint pad; };
+                         uint source; uint pad; }; // pad: emission, two halves (strength, threshold)
 // buffer: uvec4 surfaceHeader (x records, y 1 = debug view); SurfaceMaterial surfaceRecords[];
 ```
 
@@ -98,7 +145,8 @@ struct SurfaceMaterial { uint kind; uint flags; float roughness; float metalness
 
 The table is host-visible (16384 records), written only where the device is idle (scene upload,
 `syncMeshes` when textures arrive). `flags`: 1 env masked (weight 1 - texel alpha), 2 env only (weight
-`envWeight`), 4 water procedure, 8 additive, 16 bump map, 32 override.
+`envWeight`), 4 water procedure, 8 additive, 16 bump map, 32 override, 64 self-lit, 128 emission needs a
+saturated texel.
 
 ## Debug view
 

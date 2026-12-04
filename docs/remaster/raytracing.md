@@ -28,7 +28,7 @@ All of them need `--remaster`. The settings.ini keys sit beside rm-frame's under
 |---|---|---|---|
 | `--rt-shadows` | `remaster.rt_shadows=1` | Ray-traced shadows from the area's lights and the object lights | Shadow maps (`--shadow-maps`) |
 | `--rt-ao` | `remaster.rt_ao=1` | Ray-traced ambient occlusion | remaster frame without it |
-| `--rt-reflections` | `remaster.rt_reflections=1` | Ray-traced mirror reflections on environment-mapped surfaces (floors, water) | Classic environment map |
+| `--rt-reflections` | `remaster.rt_reflections=1` | Ray-traced reflections by surface material (Fresnel, GGX for rough surfaces, denoised) | Classic environment map |
 | `--rt-gi` | `remaster.rt_gi=1` | One-bounce diffuse GI with a world-space radiance cache | remaster frame without it |
 | `--shadow-maps` | `remaster.shadow_maps=1` | Raster dynamic shadows (S17-01): a distance cube for the shadow light | (raster) |
 | `--rt-denoiser auto\|svgf\|none\|amd` | `remaster.rt_denoiser=0..3` | Denoiser for AO and GI | `amd` logs that it is DX12-only and uses `svgf` |
@@ -121,6 +121,15 @@ lit, every mirror ray a miss), `counter` reserves and starts no query, `trivial`
 in the other passes. The passes record in the `scene` watchdog segment, just before the scene pass
 (outside rendering), as the fragment rays counted there before: a slow traced pass turns off only
 `rt_shadows` and `rt_reflections`. The G-buffer and the mirror layer stay in `prepare`.
+
+Below the full workload (the canary's 1/4 and 1/16) the two passes trace at a lower resolution instead of
+until the budget runs out (`rt_traced.glsl` tracedStride, `rtFrame.shadowParams.y`): one pixel of each 2x2
+(1/4) or 4x4 (1/16) block traces, a different one each frame, and the others blend the nearby traced pixels
+on their own plane (tent weights), or trace themselves at an edge. Before, a 1/16 budget ran dry a quarter
+down the screen (every invocation reserves 8 rays) and the shadows and reflections below it vanished: the
+player's shadow on Tatooine came and went with the shared GPU's load. AO keeps at least one ray per pixel;
+GI and emissive have no budget. `--rt-full-workload` (or `KOTOR_RT_FULL_WORKLOAD=1`) skips the canary ramp for
+captures on a shared GPU, logged as FORCED FULL WORKLOAD; the watchdog's limits still hold.
 
 Barriers: the G-buffer's and the mirror layer's attachment writes before the compute reads (`COLOR_ATTACHMENT_OUTPUT` and
 `LATE_FRAGMENT_TESTS` to `COMPUTE_SHADER` and `FRAGMENT_SHADER`), and the passes' storage writes before
@@ -269,21 +278,52 @@ path tracer sample them with the emissive triangles.
 
 ## Reflections
 
-These cover every environment-mapped batch, which is how KotOR marks reflective materials: water
-(Manaan, the Leviathan), glass, polished metal and wet floors (Taris, `lev_m40aa`). How much a surface
-reflects comes only from its material data: the TXI or model environment map, the texture alpha as the
-mask (`1 - alpha`, or `alpha` with `envMask`), water's `envOnlyAlpha`, and the bump map's normal. No
-roughness or PBR term is added.
+Every surface reflects by its material (`docs/remaster/materials.md`, `shaders/rt/rt_specular.glsl`). Retail
+marks reflective materials with an environment map (water, glass, polished metal, wet floors); the material
+table adds what the surface is, and the two combine:
 
-- Rays see the whole TLAS, so objects off screen, behind the camera and moving (creatures, doors,
-  droids) appear in reflections.
+| Class | F0 | Strength | Roughness (table) |
+|---|---|---|---|
+| metal | the albedo's hue, 0.55 to 0.9 by its brightness | 1; 0.25 and at least 0.4 rough without a retail env map | 0.35, at most 0.25 when retail-shiny |
+| water | 0.02 | 1 | 0.05 |
+| glass | 0.04 | 1 | 0.05 |
+| polished | 0.05 | 0.6 | 0.2, at most 0.15 |
+| stone, wood, fabric, skin, foliage, unknown | 0.03 to 0.04 | 0.3 | 0.55 to 0.95 |
+| sky, emissive | - | 0 | - |
 
-- The mirror ray from the surface (`rt_reflections.comp`) replaces the environment-map sample. It uses `reflect(view, normal)`
-  with the bump-mapped normal when there is one.
-- The closest hit is shaded as texture × lightmap (or ambient + lights) with fog.
-- A miss keeps the Classic cube/sphere environment map, so the sky and anything past the trace
-  distance look as before.
-- Water batches are not in the BLAS but still trace rays: water reflects the world, not itself.
+- The weight is Schlick's Fresnel with a roughness-limited grazing term (`F0 + (max(1 - r, F0) - F0)(1 - cos)^5`)
+  times the strength. A rough surface never turns into a mirror: stone reaches about 0.05 at grazing angles.
+- Retail's env weight (`1 - texel alpha`, 0046ff70) multiplies the strength of an env-masked texture, so the
+  artist's mask stays, and lifts a retail-shiny dielectric's F0 up to 0.15.
+- `rt_reflections.comp` traces one ray per pixel where the weight at the view is at least 0.03: for the mirror
+  layer's surface (environment-mapped, as before), or for the G-buffer's own surface when it has no env map but
+  its material reflects and lies in front. `gbuffer.frag` writes the material record and texel alpha into the
+  geometry target's w (RGBA32F). Below roughness 0.1 the ray is the mirror direction; above it a GGX
+  visible-normal sample (at most roughness 0.6), jittered per pixel and frame.
+- The hit is shaded as texture x lightmap (or ambient + lights) with fog. A miss keeps the Classic
+  environment map on a mirror-layer surface and adds nothing elsewhere.
+- `scene_rt.frag` lays the reflection on at the weight, and the surface's own colour gives up as much (metal
+  most). Water (retail: the map alone at `wateralpha`) blends at `0.35 x wateralpha + weight`: faint looking
+  down, a mirror at grazing angles. An alpha-blended pane's reflection raises its cover.
+- Rays see the whole TLAS, so objects off screen, behind the camera and moving appear in reflections. Water
+  batches are not in the BLAS but still trace rays.
+
+### Reflection denoiser
+
+Between `rt_reflections.comp` and the scene pass (`VulkanRemaster::denoiseReflections`,
+`shaders/rt/rt_refl_denoise.glsl`):
+
+1. `rt_refl_temporal.comp`: reprojects each pixel's traced surface with the camera's motion (`prevViewProj`)
+   into the last frame's history; a tap counts only on the same layer, within 2 cm + 1 % of the distance and
+   0.1 of the roughness. The history is clamped to this frame's 3 x 3 neighbourhood (mean +- (1 + 1.5 r)
+   sigma) and kept 4 frames at roughness 0.1, up to 32 at 0.5 and above.
+2. `rt_refl_atrous.comp` twice (spacing 1, then 2, times 1 to 3 by roughness): 5 x 5 edge-stopping weights on
+   layer, plane, normal (power 16), roughness and luminance (looser while the history is young). The second
+   writes the target the scene pass reads.
+
+A sharp surface (roughness below 0.1: water, glass) passes through untouched: its ray has no noise, so it
+cannot ghost. Images: the traced surface (two, by frame parity), the history (two) and one intermediate, all
+RGBA32F. History drops on a cut (`tuning2.z`) and on a resize.
 
 ## AO and GI (screen passes)
 
@@ -296,10 +336,8 @@ roughness or PBR term is added.
    glowing (vertex self-illumination of at least one half: lamps and light panels take no AO, GI or
    emissive light).
 2. **Rays.** `rt_ao.comp` traces `aoRays` cosine rays within `aoRadius` (1.2 m) and stores the open
-   fraction. `rt_gi.comp` handles only dynamically lit pixels, since lightmaps already hold their
-   bounce. It traces one cosine ray, takes the closest hit and shades it. Non-lightmapped hits add
-   albedo × the radiance cache's value at the hit, which gives a second bounce. A miss reads the
-   sky (fog colour, or ambient).
+   fraction. `rt_gi.comp` traces one cosine ray per pixel and stores the light arriving (irradiance / π).
+   What the hit sends back depends on the frame (see "GI" below). A miss reads the sky.
 3. **Denoise** (below).
 4. **Composite.** Inside the scene pass, after every surface the G-buffer holds (the solid ones, then
    the sorted blended ones that are not additive) and before the additive glows and the particles, two
@@ -313,6 +351,47 @@ roughness or PBR term is added.
    alpha reference rasterises its clear texels too (retail leaf cards, `lda_leaf02` in danm13), so
    the G-buffer holds them; at full weight their GI made pale clumps and their AO dark cards in the
    canopies. With the weight, a clear texel takes neither, and a half-clear one half of each.
+
+### GI
+
+The GI pass bounces whatever lights the frame, so its colour is the colour of what the rays meet: a white wall
+beside a red trim takes red, a floor near a fire takes orange. Two frames:
+
+- **Retail** (lightmaps, no relight block). A hit is lit as Classic lights it: its lightmap, or the ambient plus
+  the frame lights, plus its self-illumination. Non-lightmapped hits add albedo × the radiance cache. Receivers:
+  dynamically lit surfaces, at `remaster.rt_gi_strength` (60 %), and lightmapped ones at the scene light file's
+  **`gi_strength`** (default 0.35; 0 turns it off). The lightmap already holds the baked light, so the bounce on top
+  of it is a share, enough for the colour bleed without lighting the room twice.
+- **Relit** (lane relight, docs/remaster/relight.md). Nothing baked is left to hold the bounce, so it is traced
+  from the live light (`GiLightBlock`, `rt_gi.comp` set 3, a copy of the relight frame block made each frame by
+  `VulkanBackend::giLightBlock`). A hit's albedo (the texel in linear light; a rough metal reflects it too, as F0,
+  so dielectric or metal every surface bounces its albedo) times the light on it:
+  - the key light (sun or moon) through one shadow ray toward a point on its disc;
+  - the relight lights (the file's own and the area's, `retail_lights`), one picked by what it brings, through
+    its shadow ray, weighted by the pick; so a lamp behind a wall lights nothing through it;
+  - its cached bounce (the radiance cache: one more bounce each frame, so light keeps bouncing), or before the
+    cache holds it, relight's sky hemisphere dimmed by the hit's lightmap;
+  - plus what it emits: vertex self-illumination when `--rt-emissive` is off (that pass samples those triangles
+    itself), and on **emissive-class** surfaces (the material table: light strips, screens) without vertex
+    self-illumination, the texel at `kGiPanelRadiance` (8). Those are lightmapped panels, which the emissive pass
+    does not sample, so the GI rays are what lets them light the wall and floor around them. When the emissive
+    lane gives them their own emission and puts them in `emissive[]`, `giRelitHit` must stop counting them.
+  - A sky dome (class sky) and a miss send the relight sky (from above) or ground colour (from below).
+  - One ray's value is clamped to 16 (fireflies).
+
+  Every relit surface receives it, lightmapped or not. `scene_relight.frag` reads the denoised result
+  (`VulkanRelight::attachGi`: set 5 bindings 3 and 4, the GI and the G-buffer depth; the fragment takes it only where
+  the G-buffer holds its own surface) and uses it **in place of** relight's unoccluded sky hemisphere: the rays see
+  the sky where it is open and walls where it is not, so interiors are not lit by a sky they cannot see. It feeds
+  the diffuse lobe and, weighted by the Fresnel term, the specular one (the material table makes the Endar Spire's
+  walls metal, which have no diffuse lobe to bleed colour into). The composite then adds no GI (it would add it in the target's 2.2 encoding).
+
+With relight and `--rt-shadows` / `--rt-reflections`, the relit batches keep the relight pipelines (their key light
+has its own cascades); the batches relight does not touch (unlit, sky, creatures with `"creatures": false`) take the
+ray tracing scene pipelines. Relit surfaces therefore get no traced mirror reflections yet.
+
+The radiance cache holds light in the frame's units (linear when relit, the target's encoding otherwise): switching
+between the two clears it.
 
 ### Radiance cache
 
@@ -357,8 +436,8 @@ Candidates evaluated:
 - `amd`: logs that Ray Regeneration is DX12-only and uses `svgf`. A Vulkan Ray Regeneration build
   can implement the interface without other changes.
 
-Ray-traced shadows and reflections are not denoised: they use one hard ray per light and one mirror
-ray, which do not need it (soft shadows: 4-bit visibility per light, 15 levels). Soft shadows (area-light cones) would need the FidelityFX shadow denoiser,
+Ray-traced shadows are not denoised: one hard ray per light does not need it (soft shadows: 4-bit
+visibility per light, 15 levels). Reflections have their own denoiser (see "Reflection denoiser"). Soft shadows (area-light cones) would need the FidelityFX shadow denoiser,
 which is MIT and Vulkan. That is an open item.
 
 Motion vectors and jitter belong to lane rm-frame. Until its foundation lands, reprojection uses the
