@@ -5,6 +5,8 @@
 #include "render/VulkanFrame.h"
 #include "render/VulkanFrameGen.h"
 #include "render/GpuFatal.h"
+#include "render/GpuSafety.h"
+#include "render/VulkanGuards.h"
 #include "render/VulkanFsr.h"
 #include "render/VulkanRemaster.h"
 #include "render/DisplayHdr.h"
@@ -393,6 +395,10 @@ public:
         if (!pickPhysicalDevice(error)) {
             return false;
         }
+        // GPU safety (render/GpuSafety.h): known-bad driver combinations are refused, then the crash marker
+        // names every feature about to run before the device is created for them.
+        applyGpuBlocklist();
+        gpuSentinel().arm(gpuFeaturesOf(options_.remaster), "startup");
         if (!createDevice(error)) {
             return false;
         }
@@ -444,6 +450,10 @@ public:
             remaster_ = options_.remaster;
             enableRemasterFrame();
             initializeRayTracing();
+            if (remasterAvailable_) {
+                // Per-pass GPU time limits (render/VulkanGuards.h); the Classic frame never records them.
+                watchdog_.initialize(device_, physicalDevice_, graphicsFamily_, kMaxFramesInFlight, cpuDevice_);
+            }
         } else if (options_.remaster.rayTracing.anyAsked()) {
             logWarn("remaster: ray tracing / shadow maps asked without the remaster frame (--remaster); Classic look");
         }
@@ -560,6 +570,10 @@ public:
         }
         quiesceFrameGen();
         gpuIdle(device_, "vkDeviceWaitIdle (remaster settings)");
+        // The features the new settings run (the options panel: an explicit user choice) are named by the crash
+        // marker before they run.
+        gpuSentinel().arm(gpuFeaturesOf(settings), "settings");
+        startCanary("settings");
         if (!settings.enabled) {
             remasterActive_ = false;
             sceneRenderer_.setDepthSampled(false);
@@ -603,8 +617,18 @@ public:
 
     void setScene(const kotor::Scene* scene) override
     {
+        logSanitizeTally();
         scene_ = scene;
         sceneChanged_ = true;
+        if (scene_ != nullptr) {
+            sceneModule_ = scene_->module;
+            // A new module: new geometry, lights and textures. The marker names the features again (a device lost
+            // on this module's first frames is recorded) and the heavy ones ramp up again (the canary).
+            if (const std::uint32_t features = activeGpuFeatures(); features != 0) {
+                gpuSentinel().arm(features, concat("module ", scene_->module));
+            }
+            startCanary(concat("module ", scene_->module));
+        }
         if (scene_ != nullptr && sceneReady_) {
             // The previous scene's buffers and images may still be in flight.
             gpuIdle(device_, "vkDeviceWaitIdle (backend setScene)");
@@ -1028,6 +1052,17 @@ public:
             return FrameStatus::Fatal;
         }
         readGpuTime(currentFrame_);
+        // GPU safety: this slot's frame completed (the crash marker goes after enough of them), its pass times are
+        // checked against the watchdog's limits, and a trip turns its features off before the next frame records.
+        gpuSentinel().frameCompleted();
+        readWatchdog(currentFrame_);
+        if (watchdogTrip_ != 0) {
+            applyWatchdogTrip();
+        }
+        if (std::string refusal = takeShaderRefusal(); !refusal.empty()) {
+            appendNotice("A shader failed its integrity check and was not loaded; the feature that needs it is off "
+                         "(see the log)");
+        }
 
         std::uint32_t imageIndex = 0;
         result = frameGen_.wrapped()
@@ -1136,7 +1171,11 @@ public:
             // motion vectors and the HUD-less image, all destroyed below.
             quiesceFrameGen();
             gpuIdle(device_, "vkDeviceWaitIdle (backend shutdown)");
+            // The device idled without a fault: a clean exit, the crash marker goes.
+            logSanitizeTally();
+            gpuSentinel().clear();
         }
+        watchdog_.shutdown();
         logGpuTimes();
         if (gpuTimes_ != VK_NULL_HANDLE) {
             vkDestroyQueryPool(device_, gpuTimes_, nullptr);
@@ -1736,6 +1775,10 @@ private:
             vkGetPhysicalDeviceFeatures2(physicalDevice_, &query);
             enabled.robustBufferAccess = query.features.robustBufferAccess;
             features13.robustImageAccess = supported13.robustImageAccess;
+            // The scene fragment shaders built for SPIR-V 1.6 declare DemoteToHelperInvocation (their discard):
+            // without the feature the driver runs them outside the spec (VUID-VkShaderModuleCreateInfo-pCode-08740).
+            // Core and mandatory in Vulkan 1.3.
+            features13.shaderDemoteToHelperInvocation = supported13.shaderDemoteToHelperInvocation;
             robust.robustness2.robustBufferAccess2 =
                 robust.robustness2.robustBufferAccess2 == VK_TRUE && enabled.robustBufferAccess == VK_TRUE ? VK_TRUE
                                                                                                           : VK_FALSE;
@@ -1756,6 +1799,9 @@ private:
         }
 
         volkLoadDevice(device_);
+        // Before any other device call: only manifest-verified shaders reach the driver, and a lost device ends
+        // the process at the first call that reports it (render/VulkanGuards.h).
+        installVulkanGuards();
         setVramBudgetExtension(memoryBudget_);
         {
             const VramBudget vram = queryVramBudget(physicalDevice_);
@@ -2511,6 +2557,10 @@ private:
             vkCmdResetQueryPool(commandBuffer, gpuTimes_, currentFrame_ * 2u, 2u);
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u);
         }
+        // GPU watchdog (render/VulkanGuards.h): this frame's pass times, tagged with the canary's workload.
+        const float workload = canaryScale();
+        watchdog_.beginFrame(commandBuffer, currentFrame_);
+        watchdog_.setScale(currentFrame_, workload);
         VkImageMemoryBarrier toColor{};
         toColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         toColor.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -2528,6 +2578,7 @@ private:
         frame_.prepareTargets(commandBuffer);
         const bool rayTracing = rayTracingOn_ && sceneReady_ && scene_ != nullptr;
         if (rayTracing) {
+            rayTracing_.setWorkloadScale(workload);
             rayTracing_.beginFrame(commandBuffer, currentFrame_);
         }
 
@@ -2602,7 +2653,9 @@ private:
         }
         if (rayTracing) {
             // Acceleration structures, shadow map, G-buffer and the AO/GI rays, before the scene pass.
+            watchdog_.begin(commandBuffer, GpuWatchdog::kPrepare, true);
             sceneRenderer_.prepareRayTracing(commandBuffer, camera_, render);
+            watchdog_.end(commandBuffer, GpuWatchdog::kPrepare);
         }
         if (rayTracing && rayTracing_.modes().midScene()) {
             // Path tracing / caustics (lane rm-pt) between the solid and the blended surfaces: outside
@@ -2616,10 +2669,13 @@ private:
                 sceneTargets.depth = sceneRenderer_.depthImage();
                 sceneTargets.depthView = sceneRenderer_.depthSampleView();
                 sceneTargets.extent = render;
+                watchdog_.begin(commands, GpuWatchdog::kMidScene, true);
                 rayTracing_.traceMidScene(commands, sceneTargets);
+                watchdog_.end(commands, GpuWatchdog::kMidScene);
                 resume(true, true);
             });
         }
+        watchdog_.begin(commandBuffer, GpuWatchdog::kScene, false);
         begin(true, true);
         if (drawScene) {
             sceneRenderer_.draw(commandBuffer, camera_, render);
@@ -2628,6 +2684,7 @@ private:
         if (rayTracing) {
             rayTracing_.endScene(commandBuffer);
         }
+        watchdog_.end(commandBuffer, GpuWatchdog::kScene);
         // The Classic order of FrameBufferModifications (blur, distortion, video effect), on the HDR target.
         const VkImage colourImage = frame_.colourImage();
         if (drawScene && remasterPost_.blurReady()) {
@@ -2670,14 +2727,20 @@ private:
             camera.aspect = render.height > 0 ? static_cast<float>(render.width) / static_cast<float>(render.height) : 1.0f;
             camera.nearClip = camera_.nearClip;
             camera.farClip = camera_.farClip;
+            watchdog_.begin(commandBuffer, GpuWatchdog::kPost, true);
             postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
                            sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera);
+            watchdog_.end(commandBuffer, GpuWatchdog::kPost);
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         }
 
-        frame_.setFrameGenId(drawScene ? fgFrameId_ + 1 : 0); // 0: no generation inputs this frame
+        // 0: no generation inputs this frame (menus; and the canary's first frames of a scene, so frame
+        // generation starts only once the scene's frames proved fast enough).
+        frame_.setFrameGenId(drawScene && canaryPhase_ >= kCanaryPhases - 1 ? fgFrameId_ + 1 : 0);
+        watchdog_.begin(commandBuffer, GpuWatchdog::kResolve, true);
         frame_.resolve(commandBuffer, sceneRenderer_, swapchainImages_[imageIndex], swapchainViews_[imageIndex], camera_);
+        watchdog_.end(commandBuffer, GpuWatchdog::kResolve);
         const bool generationInputs = frame_.frameGenPrepared();
         if (generationInputs && frame_.hdrMode() == 0) {
             frame_.captureHudless(commandBuffer, swapchainImages_[imageIndex]); // before the UI
@@ -2736,7 +2799,9 @@ private:
             vkCmdEndRendering(commandBuffer);
         }
         if (hdr) {
+            watchdog_.begin(commandBuffer, GpuWatchdog::kHdr, true);
             frame_.composeHdr(commandBuffer, swapchainViews_[imageIndex]);
+            watchdog_.end(commandBuffer, GpuWatchdog::kHdr);
             if (generationInputs) {
                 frame_.captureHudless(commandBuffer, swapchainImages_[imageIndex]);
             }
@@ -2753,6 +2818,7 @@ private:
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u + 1u);
             gpuTimeWritten_[currentFrame_] = true;
         }
+        watchdog_.endFrame(commandBuffer);
         if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
             error = "vkEndCommandBuffer failed";
             return false;
@@ -3312,6 +3378,282 @@ private:
         }
         rayTracingOn_ = true;
         rayTracing_.resize(frame_.renderExtent());
+    }
+
+    // ---- GPU safety (render/GpuSafety.h, render/VulkanGuards.h) -------------------------------------------
+    GpuWatchdog watchdog_;
+    bool cpuDevice_ = false;          // a software rasteriser (lavapipe): no OS GPU watchdog, far slower
+    std::uint32_t watchdogTrip_ = 0;  // features a completed frame's pass times condemned (applied before recording)
+    std::string watchdogReason_;
+    std::uint32_t watchdogUnblamedLogs_ = 0;
+    // Warm-up: the first frames after a module load or a settings change build every BLAS and may compile
+    // shader variants at first use (software devices do); they trip only beyond kWatchdogWarmupFactor x the limit.
+    static constexpr std::uint32_t kWatchdogWarmupFrames = 8;
+    static constexpr double kWatchdogWarmupFactor = 4.0;
+    std::uint32_t watchdogWarmup_ = kWatchdogWarmupFrames;
+    std::string sceneModule_;
+    // The canary: a scene's heavy features (ray tracing, path tracing, caustics, frame generation) start at a
+    // fraction of their workload and ramp up only while the measured passes stay well within the limit.
+    static constexpr int kCanaryPhases = 3;
+    static constexpr std::array<float, kCanaryPhases> kCanaryScales{1.0f / 16.0f, 1.0f / 4.0f, 1.0f};
+    static constexpr std::uint32_t kCanaryReadings = 4; // completed frames measured at a level before ramping
+    int canaryPhase_ = kCanaryPhases - 1;
+    std::uint32_t canaryReadings_ = 0;
+    double canaryMaxMs_ = 0.0;
+    bool canaryHoldLogged_ = false;
+
+    void appendNotice(const std::string& text)
+    {
+        pendingNotice_ = pendingNotice_.empty() ? text : concat(pendingNotice_, "\n", text);
+    }
+
+    // Known-bad (vendor, driver, feature) combinations are refused before the device is created for them.
+    void applyGpuBlocklist()
+    {
+        VkPhysicalDeviceDriverProperties driver{};
+        driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+        VkPhysicalDeviceProperties2 properties{};
+        properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties.pNext = &driver;
+        vkGetPhysicalDeviceProperties2(physicalDevice_, &properties);
+        cpuDevice_ = properties.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+        GpuDeviceIdentity identity;
+        identity.vendorId = properties.properties.vendorID;
+        identity.deviceId = properties.properties.deviceID;
+        identity.driverId = static_cast<std::uint32_t>(driver.driverID);
+        identity.driverVersion = properties.properties.driverVersion;
+        identity.deviceName = properties.properties.deviceName;
+        identity.driverInfo = concat(driver.driverName, " ", driver.driverInfo);
+        logInfo(concat("GPU safety: device vendor 0x", std::hex, identity.vendorId, " device 0x", identity.deviceId,
+                       std::dec, " driver id ", identity.driverId, " '", identity.driverInfo, "' version ",
+                       identity.driverVersion, cpuDevice_ ? " (software device)" : ""));
+        std::vector<std::string> lines;
+        const std::uint32_t blocked = gpuBlockedFeatures(identity, lines);
+        for (const std::string& line : lines) {
+            logWarn(line);
+        }
+        const std::uint32_t refused = blocked & gpuFeaturesOf(options_.remaster);
+        if (refused != 0) {
+            disableGpuFeatures(options_.remaster, refused);
+            appendNotice(concat("Off on this graphics driver (a known driver problem): ", gpuFeatureList(refused)));
+            logWarn(concat("GPU blocklist: refused for this run: ", gpuFeatureList(refused)));
+        }
+    }
+
+    // The features running now (what the frame actually does, after every fallback).
+    std::uint32_t activeGpuFeatures() const
+    {
+        std::uint32_t features = gpuFeaturesOf(options_.remaster) & kGpuHiresTextures;
+        if (!remasterActive_) {
+            return features;
+        }
+        features |= kGpuRemasterFrame;
+        if (rayTracingOn_) {
+            const RemasterModes& m = rayTracing_.modes();
+            features |= (m.rtShadows ? kGpuRtShadows : 0u) | (m.rtAo ? kGpuRtAo : 0u) | (m.rtGi ? kGpuRtGi : 0u)
+                | (m.rtReflections ? kGpuRtReflections : 0u) | (m.rtEmissive ? kGpuRtEmissive : 0u)
+                | (m.pathTracing ? kGpuPathTracing : 0u) | (m.caustics ? kGpuCaustics : 0u)
+                | (m.shadowMaps ? kGpuShadowMaps : 0u);
+        }
+        if (postFx_.active()) {
+            features |= (remaster_.ao ? kGpuPostAo : 0u) | (remaster_.bloom || remaster_.tonemap ? kGpuBloom : 0u);
+        }
+        if (upscalerLabel_.rfind("FSR", 0) == 0) {
+            features |= kGpuFsr;
+        }
+        if (hdrMode_ != 0) {
+            features |= kGpuHdr;
+        }
+        if (!frameGenLabel_.empty() && frameGenLabel_.rfind("off", 0) != 0) {
+            features |= kGpuFrameGen;
+        }
+        return features;
+    }
+
+    float canaryScale() const { return kCanaryScales[static_cast<std::size_t>(canaryPhase_)]; }
+
+    void startCanary(const std::string& reason)
+    {
+        canaryReadings_ = 0;
+        canaryMaxMs_ = 0.0;
+        canaryHoldLogged_ = false;
+        watchdogWarmup_ = kWatchdogWarmupFrames;
+        const std::uint32_t heavy = activeGpuFeatures() & kGpuHeavyFeatures;
+        if (heavy == 0) {
+            canaryPhase_ = kCanaryPhases - 1;
+            return;
+        }
+        if (!watchdog_.ready()) {
+            canaryPhase_ = kCanaryPhases - 1;
+            logWarn(concat("GPU canary (", reason, "): no GPU timestamps to measure ", gpuFeatureList(heavy),
+                           " with; they run at full workload"));
+            return;
+        }
+        canaryPhase_ = 0;
+        logInfo(concat("GPU canary (", reason, "): ", gpuFeatureList(heavy), " start at 1/", 1.0f / kCanaryScales[0],
+                       " of their workload; full only once the frames prove fast enough"));
+    }
+
+    // A completed frame's pass times (no stall: its fence was waited on): the watchdog's limits, then the canary.
+    void readWatchdog(std::uint32_t slot)
+    {
+        const GpuWatchdog::Reading reading = watchdog_.read(slot);
+        if (!reading.valid) {
+            return;
+        }
+        const GpuWatchdog::Limits& configured = watchdog_.limits();
+        GpuWatchdog::Limits limits = configured;
+        const bool warmup = watchdogWarmup_ > 0;
+        if (warmup) {
+            --watchdogWarmup_;
+            limits.passMs *= kWatchdogWarmupFactor;
+            limits.frameMs *= kWatchdogWarmupFactor;
+            if (reading.ms[GpuWatchdog::kFrame] > configured.frameMs) {
+                logInfo(concat("GPU watchdog: warm-up frame took ", reading.ms[GpuWatchdog::kFrame],
+                               " ms (BLAS builds, first-use shader compiles); limits x", kWatchdogWarmupFactor,
+                               " for ", kWatchdogWarmupFrames, " frames after a load"));
+            }
+        }
+        const std::uint32_t active = activeGpuFeatures();
+        std::uint32_t trip = 0;
+        std::string why;
+        for (std::uint32_t s = 0; s < GpuWatchdog::kFrame; ++s) {
+            const auto segment = static_cast<GpuWatchdog::Segment>(s);
+            if ((reading.written & (1u << s)) == 0 || reading.ms[s] <= limits.passMs) {
+                continue;
+            }
+            const std::uint32_t features = GpuWatchdog::segmentFeatures(segment) & active;
+            if (features != 0) {
+                trip |= features;
+                why += concat("the ", GpuWatchdog::segmentName(segment), " pass took ", reading.ms[s], " ms (limit ",
+                              limits.passMs, " ms); ");
+            } else if (watchdogUnblamedLogs_++ < 4) {
+                logWarn(concat("GPU watchdog: the ", GpuWatchdog::segmentName(segment), " pass took ", reading.ms[s],
+                               " ms (limit ", limits.passMs, " ms) with no remaster feature in it to turn off"));
+            }
+        }
+        if (trip == 0 && reading.ms[GpuWatchdog::kFrame] > limits.frameMs) {
+            int heaviest = -1;
+            for (std::uint32_t s = 0; s < GpuWatchdog::kFrame; ++s) {
+                const auto segment = static_cast<GpuWatchdog::Segment>(s);
+                if ((reading.written & (1u << s)) != 0 && (GpuWatchdog::segmentFeatures(segment) & active) != 0
+                    && (heaviest < 0 || reading.ms[s] > reading.ms[static_cast<std::size_t>(heaviest)])) {
+                    heaviest = static_cast<int>(s);
+                }
+            }
+            if (heaviest >= 0) {
+                const auto segment = static_cast<GpuWatchdog::Segment>(heaviest);
+                trip = GpuWatchdog::segmentFeatures(segment) & active;
+                why = concat("the frame took ", reading.ms[GpuWatchdog::kFrame], " ms (limit ", limits.frameMs,
+                             " ms), the heaviest pass ", GpuWatchdog::segmentName(segment), " ",
+                             reading.ms[static_cast<std::size_t>(heaviest)], " ms; ");
+            } else if (watchdogUnblamedLogs_++ < 4) {
+                logWarn(concat("GPU watchdog: the frame took ", reading.ms[GpuWatchdog::kFrame], " ms (limit ",
+                               limits.frameMs, " ms) with no remaster feature to turn off"));
+            }
+        }
+        if (trip != 0) {
+            watchdogTrip_ |= trip;
+            watchdogReason_ += why;
+            return;
+        }
+        // The canary: only frames recorded at the current level count, after the warm-up.
+        if (warmup || canaryPhase_ >= kCanaryPhases - 1 || reading.scale != canaryScale()) {
+            return;
+        }
+        double heavyMs = 0.0;
+        for (const GpuWatchdog::Segment segment : {GpuWatchdog::kPrepare, GpuWatchdog::kScene, GpuWatchdog::kMidScene}) {
+            if ((reading.written & (1u << segment)) != 0) {
+                heavyMs = std::max(heavyMs, reading.ms[segment]);
+            }
+        }
+        canaryMaxMs_ = std::max(canaryMaxMs_, heavyMs);
+        if (++canaryReadings_ < kCanaryReadings) {
+            return;
+        }
+        // Work scales with the level: what the next level would take, if every measured ms grew with it.
+        const float next = kCanaryScales[static_cast<std::size_t>(canaryPhase_ + 1)];
+        const double predicted = canaryMaxMs_ * static_cast<double>(next / canaryScale());
+        if (predicted <= 0.5 * limits.passMs) {
+            logInfo(concat("GPU canary: ", canaryMaxMs_, " ms at 1/", 1.0f / canaryScale(), " of the workload, ",
+                           predicted, " ms predicted at ", next >= 1.0f ? std::string("full") : concat("1/", 1.0f / next),
+                           " (limit ", limits.passMs, " ms): ramping up"));
+            ++canaryPhase_;
+            canaryReadings_ = 0;
+            canaryMaxMs_ = 0.0;
+        } else if (!canaryHoldLogged_) {
+            canaryHoldLogged_ = true;
+            logWarn(concat("GPU canary: ", canaryMaxMs_, " ms at 1/", 1.0f / canaryScale(), " of the workload predicts ",
+                           predicted, " ms at the next level, more than half the ", limits.passMs,
+                           " ms limit: this scene keeps the reduced workload"));
+            appendNotice(concat("Ray tracing runs at reduced quality in this area (the GPU is too slow for the full "
+                                "workload: ", static_cast<int>(predicted), " ms a pass predicted)"));
+        }
+    }
+
+    // Turns the watchdog's condemned features off for the rest of the session (idle device, then rebuilt without
+    // them) and quarantines them, so the next start keeps them off too until the user re-enables them.
+    void applyWatchdogTrip()
+    {
+        const std::uint32_t features = watchdogTrip_;
+        const std::string reason = watchdogReason_;
+        watchdogTrip_ = 0;
+        watchdogReason_.clear();
+        logError(concat("GPU watchdog: ", reason, "turning off ", gpuFeatureList(features),
+                        " for the rest of the session"));
+        gpuSentinel().quarantine(features, concat("GPU watchdog: ", reason));
+        quiesceFrameGen();
+        gpuIdle(device_, "vkDeviceWaitIdle (GPU watchdog)");
+        if ((features & kGpuRayTracingFeatures) != 0 && rayTracingOn_) {
+            // Every ray traced pass goes for this session (the scene pipelines were built for the full set);
+            // only the condemned ones are quarantined for the next start.
+            sceneRenderer_.setRayTracing(nullptr);
+            rayTracing_.shutdown();
+            rayTracingOn_ = false;
+            disableGpuFeatures(remaster_, kGpuRayTracingFeatures);
+            disableGpuFeatures(options_.remaster, kGpuRayTracingFeatures);
+            logWarn("GPU watchdog: ray tracing off for this session");
+        }
+        if ((features & (kGpuPostAo | kGpuBloom)) != 0) {
+            disableGpuFeatures(remaster_, features & (kGpuPostAo | kGpuBloom));
+            postFx_.shutdown();
+            enablePostFx();
+            std::string postError;
+            if (!postFx_.resize(frame_.renderExtent(), postError)) {
+                postFx_.shutdown();
+            }
+        }
+        if ((features & (kGpuFsr | kGpuFrameGen)) != 0) {
+            disableGpuFeatures(remaster_, features & (kGpuFsr | kGpuFrameGen));
+            configureRemaster();
+        } else if (remaster_.frameGeneration) {
+            configureFrameGeneration(); // quiesced above
+        }
+        if ((features & kGpuHdr) != 0) {
+            logWarn("GPU watchdog: HDR output keeps its swapchain until the game restarts; it is quarantined, so the "
+                    "next start is SDR");
+        }
+        sceneChanged_ = true;
+        appendNotice(concat("GPU watchdog: ", gpuFeatureList(features),
+                            " turned off (a GPU pass ran too long).\nStart once with --remaster-reset-safe-mode to "
+                            "re-enable."));
+        gpuSentinel().arm(activeGpuFeatures(), "after the GPU watchdog");
+        startCanary("after the GPU watchdog");
+    }
+
+    // What the geometry and light sanitising refused on the module that is ending.
+    void logSanitizeTally()
+    {
+        if (!rayTracingOn_ || sceneModule_.empty()) {
+            return;
+        }
+        const SanitizeTally tally = rayTracing_.takeSanitizeTally();
+        if (tally.any()) {
+            logWarn(concat("GPU safety: sanitising on ", sceneModule_, ": ", tally.describe()));
+        } else {
+            logInfo(concat("GPU safety: sanitising on ", sceneModule_, ": nothing refused (", tally.geometry.triangles,
+                           " triangles checked)"));
+        }
     }
 
     std::string deviceName_ = "unknown";

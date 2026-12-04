@@ -42,6 +42,7 @@
 #include "kotor/TextureCache.h"
 #include "render/Backend.h"
 #include "render/Bmp.h"
+#include "render/GpuSafety.h"
 #include "script/Corpus.h"
 
 #include "imgui.h"
@@ -10244,7 +10245,10 @@ void drawRemasterNotice(const std::string& text, int framesLeft)
     ImGui::Begin("##remaster_notice", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs
                      | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    // Long notices (safe mode names every feature it turned off) wrap inside the screen.
+    ImGui::PushTextWrapPos(std::max(io.DisplaySize.x * 0.9f - 2.0f * ImGui::GetStyle().WindowPadding.x, 64.0f));
     ImGui::TextUnformatted(text.c_str());
+    ImGui::PopTextWrapPos();
     ImGui::End();
 }
 
@@ -11123,6 +11127,7 @@ int runApplication(const Options& options)
     // before the backend starts because the Vulkan device is created for them. All off: Classic.
     Options backendOptions = options;
     std::filesystem::path remasterFile;
+    std::string gpuSafetyNotice;
     {
         if (!options.settingsFile.empty()) {
             remasterFile = options.settingsFile;
@@ -11136,6 +11141,16 @@ int runApplication(const Options& options)
         for (const auto& [name, value] : options.remasterArgs) {
             applyRemasterArg(name, value, backendOptions.remaster);
         }
+        // GPU safety (render/GpuSafety.h): the crash marker and the quarantine live beside the settings file (the
+        // user's settings directory, never the game folder). A marker left by a run that never finished starts
+        // this run in safe mode (Classic); quarantined features stay off until --remaster-reset-safe-mode.
+        if (!remasterFile.empty()) {
+            std::error_code ignored;
+            const std::filesystem::path absolute = std::filesystem::absolute(remasterFile, ignored);
+            gpuSentinel().setDirectory(absolute.has_parent_path() ? absolute.parent_path() : absolute);
+            const GpuSafetyStartup safety = gpuSentinel().startup(backendOptions.remaster, options.remasterResetSafeMode);
+            gpuSafetyNotice = safety.notice;
+        }
         if (backendOptions.remaster.enabled || backendOptions.remaster.postAny()) {
             logInfo(concat("Remaster: ", describeRemaster(backendOptions.remaster)));
         }
@@ -11144,8 +11159,8 @@ int runApplication(const Options& options)
     // What the HDR calibration and remaster options panels edit, live.
     RemasterSettings remasterLive = backendOptions.remaster;
     bool remasterOptionsOpen = remasterLive.optionsPanel;
-    std::string remasterNotice;
-    int remasterNoticeFrames = 0;
+    std::string remasterNotice = gpuSafetyNotice;
+    int remasterNoticeFrames = gpuSafetyNotice.empty() ? 0 : 1200; // the safe mode notice: 20 s at 60 fps
 
     std::vector<BackendKind> candidates;
     if (options.backend == BackendKind::Auto) {
