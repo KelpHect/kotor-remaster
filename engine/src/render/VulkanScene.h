@@ -60,6 +60,13 @@ public:
     // The caller has waited for the device: a dropped mesh may have been in flight.
     bool syncMeshes(const kotor::Scene& scene, std::string& error);
     void refreshEntityMeshes(const kotor::Scene& scene);
+    // Ray tracing: an animated mesh's vertices live in one buffer per frame in flight, so the CPU never writes
+    // vertices a frame still in flight draws, builds a BLAS from or traces against. refreshEntityMeshes keeps
+    // only the newest copy; the backend calls releaseFrameSlot(s) once frame slot s's fence has signalled and
+    // uploadDynamicVertices(s, n) while recording slot s, which writes that copy into slot s of each ring and
+    // binds it for the frame (raster draw, BLAS build / refit, hit shading).
+    void releaseFrameSlot(std::uint32_t frameSlot);
+    void uploadDynamicVertices(std::uint32_t frameSlot, std::uint32_t frameSlots);
     // Re-uploads vertices [first, first + count) of the area mesh (the grass wind moves them).
     void refreshSceneVertices(const kotor::Scene& scene, std::size_t first, std::size_t count);
     // What shows where no geometry is: the fog colour when the area has fog, as on GL.
@@ -201,6 +208,14 @@ private:
         std::uint64_t revision = 0; // bumped when refreshEntityMeshes moves the vertices (BLAS refits)
         std::uint64_t positionHash = 0; // the positions revision was last bumped for (ray tracing only)
         bool rtBuffers = false; // the buffers carry the device address / AS input usage (uploadMesh with ray tracing)
+        // The vertex ring (ray tracing, animated meshes): vertexRing[0] is the buffer uploadMesh made (vertexMemory,
+        // the BLAS cache identity); vertexBuffer is this frame's slot. ringWrite[s]: the latestWrite slot s holds.
+        bool vertexRingOn = false;
+        std::array<VkBuffer, 4> vertexRing{};
+        std::array<VkDeviceMemory, 4> vertexRingMemory{};
+        std::array<std::uint64_t, 4> ringWrite{};
+        std::vector<kotor::SceneVertex> latestVertices;
+        std::uint64_t latestWrite = 0;
         // Remaster motion history (only kept while the remaster pass runs). A mesh whose vertices the
         // CPU re-poses (skinned, animated nodes, danglymesh) keeps the positions it was last drawn with;
         // the others read their own position as the previous one.
@@ -393,6 +408,10 @@ private:
     VkDeviceSize frameStride_ = 256;
     const SceneMotion* motion_ = nullptr;  // set while a remaster pass records
     std::uint32_t motionSlot_ = 0;
+    // Vertex ring slots handed to a frame that has not been waited for yet (uploadDynamicVertices sets,
+    // releaseFrameSlot clears): a write into a busy slot would race the GPU, so it is refused and logged.
+    std::array<bool, 4> vertexSlotBusy_{};
+    bool vertexSlotLogged_ = false;
     std::uint64_t motionFrame_ = 0;        // counts remaster passes
     float motionSeconds_ = 0.0f;           // scene clock since the last remaster pass
     float lastMotionClock_ = -1.0f;

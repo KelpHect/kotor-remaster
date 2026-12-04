@@ -1052,6 +1052,8 @@ public:
             return FrameStatus::Fatal;
         }
         readGpuTime(currentFrame_);
+        // This slot's frame completed: its vertex ring slots may be written again (VulkanScene.h).
+        sceneRenderer_.releaseFrameSlot(currentFrame_);
         // GPU safety: this slot's frame completed (the crash marker goes after enough of them), its pass times are
         // checked against the watchdog's limits, and a trip turns its features off before the next frame records.
         gpuSentinel().frameCompleted();
@@ -2575,6 +2577,8 @@ private:
                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &toColor);
         sceneRenderer_.prepareDepth(commandBuffer);
         sceneRenderer_.updateProceduralTextures(commandBuffer, currentFrame_, kMaxFramesInFlight);
+        // Animated meshes' vertices into this slot of their ring (ray tracing; VulkanScene.h).
+        sceneRenderer_.uploadDynamicVertices(currentFrame_, kMaxFramesInFlight);
         frame_.prepareTargets(commandBuffer);
         const bool rayTracing = rayTracingOn_ && sceneReady_ && scene_ != nullptr;
         if (rayTracing) {
@@ -2962,6 +2966,8 @@ private:
         if (sceneReady_) {
             sceneRenderer_.prepareDepth(commandBuffer);
             sceneRenderer_.updateProceduralTextures(commandBuffer, currentFrame_, kMaxFramesInFlight);
+            // Animated meshes' vertices into this slot of their ring (ray tracing; VulkanScene.h).
+            sceneRenderer_.uploadDynamicVertices(currentFrame_, kMaxFramesInFlight);
         }
 
         const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(frameIndex_) * 0.02f);
@@ -3651,8 +3657,7 @@ private:
         if (tally.any()) {
             logWarn(concat("GPU safety: sanitising on ", sceneModule_, ": ", tally.describe()));
         } else {
-            logInfo(concat("GPU safety: sanitising on ", sceneModule_, ": nothing refused (", tally.geometry.triangles,
-                           " triangles checked)"));
+            logInfo(concat("GPU safety: sanitising on ", sceneModule_, ": nothing refused; ", tally.describe()));
         }
     }
 
