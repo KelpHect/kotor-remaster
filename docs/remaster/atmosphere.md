@@ -35,12 +35,13 @@ keys starting with `_` are notes.
 | `ambient.colour`, `ambient.intensity` | the ARE SunAmbient = colour x intensity; the intensity also scales DynAmbient |
 | `fog.enabled`, `fog.colour`, `fog.near`, `fog.far`, `fog.density` | the area's linear fog; density > 1 divides near and far |
 | `exposure` | stops, in linear light before the haze and the grade |
+| `gi_strength` | share of the ray-traced GI bounce laid on lightmapped surfaces in a frame that is not relit (default 0.35, 0..4; 0 = none). raytracing.md "GI" |
 | `grade.lift`, `gamma`, `gain` | per channel, ASC CDL style |
 | `grade.temperature`, `tint` | -1..1 white balance, luminance kept |
 | `grade.saturation`, `contrast` | contrast around mid grey in log space |
 | `lights[]` | `type` point or spot, `position`, `colour`, `radius` (m), `intensity`, `casts_shadow`, `direction`, `cone` (half angle), `softness`, `volumetric` (scatters in the haze, default on), `relight` (screen-space light on surfaces, default off) |
 | `volumetrics` | `enabled`, `density` (per m at the base height), `height_falloff` (per m), `base_height` (world z, default the area's entry), `anisotropy` (HG g), `intensity`, `colour`, `max_distance` (m), `ambient`, `sun_shafts`, `clear_distance` (m: no haze nearer, full density from twice it), `sky_veil` (0..1, the share of the haze in front of the sky) |
-| `sky` | the procedural sky, below: `enabled` (default on when the block is there), `turbidity`, `brightness`, `stars`, `moon_brightness`, `twilight_haze`, `clouds.coverage`, `clouds.speed`, `clouds.direction`. The hour comes from lane relight's `time_of_day` |
+| `sky` | the procedural sky, below: `enabled` (default on when the block is there), `turbidity`, `brightness`, `stars`, `moon_brightness`, `twilight_haze`, `clouds.coverage`, `clouds.speed`, `clouds.direction`, `rooms` (the area rooms that are sky: the procedural sky replaces them and the haze treats them as infinitely far; without it only rooms named `*_sky` count. The log line "atmosphere sky rooms" lists the fog-free rooms as candidates, but walkable terrain can be fog-free too, so check by eye; `"enabled": false` keeps the list without drawing the procedural sky). The hour comes from lane relight's `time_of_day` |
 
 ## Extra lights
 

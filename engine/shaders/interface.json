@@ -176,7 +176,7 @@
     "kind": "uniform_buffer",
     "name": "RelightFrame",
     "count": 1,
-    "block_size": 2448,
+    "block_size": 2464,
     "block": "RelightFrame"
    },
    {
@@ -194,6 +194,22 @@
     "name": "relightShadowDepth",
     "count": 1,
     "dim": "sampler2DArray"
+   },
+   {
+    "set": 5,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "relightGi",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 5,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "relightGiDepth",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -853,6 +869,15 @@
     "name": "mirrorGeometry",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "storage_image",
+    "name": "outSurface",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
    }
   ],
   "push_constant_bytes": 0
@@ -982,9 +1007,180 @@
     "name": "mirrorGeometry",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 8,
+    "kind": "storage_image",
+    "name": "outSurface",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
    }
   ],
   "push_constant_bytes": 0
+ },
+ "rt/rt_refl_temporal.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "inSignal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "inSurface",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "inHistory",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "inPrevSurface",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "gShade",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "mirrorShade",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_image",
+    "name": "outSignal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "storage_image",
+    "name": "outFinal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
+ "rt/rt_refl_atrous.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "inSignal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "inSurface",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "inHistory",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "inPrevSurface",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "gShade",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "mirrorShade",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 6,
+    "kind": "storage_image",
+    "name": "outSignal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 1,
+    "binding": 7,
+    "kind": "storage_image",
+    "name": "outFinal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   }
+  ],
+  "push_constant_bytes": 16
  },
  "rt/rt_ao.comp": {
   "stage": "comp",
@@ -1225,6 +1421,15 @@
     "element_stride": 16,
     "block": "CacheValue",
     "readonly": false
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "GiLight",
+    "count": 1,
+    "block_size": 1616,
+    "block": "GiLight"
    }
   ],
   "push_constant_bytes": 16

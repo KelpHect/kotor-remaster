@@ -173,7 +173,6 @@ bool skyName(const std::string& name)
            });
 }
 
-constexpr float kSkyRoomExtent = 300.0f; // metres across: no walkable KotOR room comes near
 
 } // namespace
 
@@ -701,21 +700,31 @@ void VulkanAtmosphere::writeSets()
 
 void VulkanAtmosphere::findSkyRooms(const kotor::Scene& scene)
 {
-    if (skyRoomsFor_ == &scene && skyRoomsRevision_ == scene.meshRevision && skyRoomsModule_ == scene.module) {
+    if (skyRoomsFor_ == &scene && skyRoomsRevision_ == scene.meshRevision && skyRoomsModule_ == scene.module
+        && skyRoomsFile_ == scene.sceneLight.get()) {
         return;
     }
     skyRoomsFor_ = &scene;
+    skyRoomsFile_ = scene.sceneLight.get();
     skyRoomsRevision_ = scene.meshRevision;
     skyRoomsModule_ = scene.module;
     const std::size_t rooms = scene.rooms.size();
     skyRooms_.assign(rooms, 0u);
     std::vector<kotor::Vec3> lo(rooms, kotor::Vec3{1e30f, 1e30f, 1e30f});
     std::vector<kotor::Vec3> hi(rooms, kotor::Vec3{-1e30f, -1e30f, -1e30f});
+    // Sky rooms come from the scene file's "sky": {"rooms": [...]}, else only *_sky names. Size is not a test
+    // (danm14aa's m14aa_01g, 306 m, is the distant terrain with the Enclave), nor retail's fog-free header flag
+    // (MDL byte 83, 0x4739a7): Tatooine's dunes and Korriban's valley floor are fog-free walkable terrain. The
+    // fog-free rooms are logged as candidates for the file's list.
+    std::vector<std::size_t> fogged(rooms, 0u), fogFree(rooms, 0u);
     for (const kotor::TextureBatch& batch : scene.batches) {
         if (batch.room < 0 || static_cast<std::size_t>(batch.room) >= rooms) {
             continue;
         }
         const std::size_t r = static_cast<std::size_t>(batch.room);
+        if (batch.blend != kotor::BlendMode::Additive) {
+            (batch.noFog ? fogFree : fogged)[r] += batch.indexCount;
+        }
         const std::size_t end = std::min<std::size_t>(static_cast<std::size_t>(batch.firstIndex) + batch.indexCount,
                                                       scene.indices.size());
         for (std::size_t i = batch.firstIndex; i < end; ++i) {
@@ -729,14 +738,28 @@ void VulkanAtmosphere::findSkyRooms(const kotor::Scene& scene)
         }
     }
     std::string found;
+    std::string candidates;
+    const kotor::SceneLight* file = scene.sceneLight.get();
+    const kotor::SkyParams* sky = file != nullptr ? &file->sky : nullptr;
     for (std::size_t r = 0; r < rooms; ++r) {
         const float extent = hi[r].x >= lo[r].x ? std::max(hi[r].x - lo[r].x, hi[r].y - lo[r].y) : 0.0f;
-        if (skyName(scene.rooms[r].room) || extent > kSkyRoomExtent) {
+        const std::string& name = scene.rooms[r].room;
+        const bool listed = sky != nullptr && sky->roomsSet
+            && std::any_of(sky->rooms.begin(), sky->rooms.end(), [&](const std::string& want) {
+                   return want.size() == name.size()
+                       && std::equal(want.begin(), want.end(), name.begin(), [](char a, char b) {
+                              return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                          });
+               });
+        if (sky != nullptr && sky->roomsSet ? listed : skyName(name)) {
             skyRooms_[r] = 1u;
-            found += concat(found.empty() ? "" : ", ", scene.rooms[r].room, " (", static_cast<int>(extent), " m)");
+            found += concat(found.empty() ? "" : ", ", name, " (", static_cast<int>(extent), " m)");
+        } else if (fogFree[r] > 0u && fogged[r] == 0u) {
+            candidates += concat(candidates.empty() ? "" : ", ", name, " (", static_cast<int>(extent), " m)");
         }
     }
-    logInfo(concat("Remaster atmosphere sky rooms for ", scene.module, ": ", found.empty() ? std::string("none") : found));
+    logInfo(concat("Remaster atmosphere sky rooms for ", scene.module, ": ", found.empty() ? std::string("none") : found,
+                   "; fog-free candidates (\"sky\": {\"rooms\": [...]}): ", candidates.empty() ? std::string("none") : candidates));
 }
 
 bool VulkanAtmosphere::wanted(const kotor::Scene* scene) const

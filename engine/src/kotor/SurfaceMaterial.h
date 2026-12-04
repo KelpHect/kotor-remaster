@@ -71,9 +71,9 @@ inline constexpr std::uint32_t kSurfaceSelfLit = 64u;   // MDL self-illumination
 inline constexpr std::uint32_t kSurfaceEmitChroma = 128u; // emission also needs a saturated texel (screens)
 
 // Remaster emission strengths per emitter kind (linear radiance per unit of linear texel colour).
-inline constexpr float kEmissiveLightStrength = 4.0f;
-inline constexpr float kEmissiveSignStrength = 3.0f;
-inline constexpr float kEmissiveScreenStrength = 2.5f;
+inline constexpr float kEmissiveLightStrength = 6.0f;
+inline constexpr float kEmissiveSignStrength = 4.0f;
+inline constexpr float kEmissiveScreenStrength = 4.0f;
 
 struct SurfaceMaterial {
     SurfaceClass surface = SurfaceClass::Unknown;

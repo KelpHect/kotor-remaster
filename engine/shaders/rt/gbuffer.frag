@@ -29,7 +29,9 @@ layout(location = 1) out vec4 outAlbedo;
 #ifdef RM_TRACED
 // xyz: scene_rt.frag's `normal` (front-facing, bump-mapped), w: kTraced* flags (rt_traced.glsl); 0 = no surface.
 layout(location = 2) out vec4 outShade;
-// xyz: the triangle's geometric normal facing the eye (scene_rt.frag geometricNormal), w = 1.
+// xyz: the triangle's geometric normal facing the eye (scene_rt.frag geometricNormal); w: 1 + the batch's surface
+// material record (its scene texture index, the remaster push block's motion.w) + the texel's alpha / 2, for
+// rt_reflections.comp (RGBA32F: exact past 16384 records).
 layout(location = 3) out vec4 outGeometry;
 #endif
 #endif
@@ -106,7 +108,9 @@ void main()
     // (its shadows come from dynamic casters only), 4 environment mapped (a mirror ray).
     float flags = (pc.params.w < 0.5 ? 1.0 : 0.0) + (pc.params.y > 0.5 ? 2.0 : 0.0) + (pc.params.z > 0.5 ? 4.0 : 0.0);
     outShade = vec4(shade, flags + 8.0); // 8: a surface is here (0 is the clear value)
-    outGeometry = vec4(geometric, 1.0);
+    // pc.viewProjection[3] is the remaster push block's motion (this pipeline's layout): w the material record.
+    float record = floor(max(pc.viewProjection[3][3], 0.0));
+    outGeometry = vec4(geometric, 1.0 + record + clamp(texel.a, 0.0, 1.0) * 0.499);
 #endif
     if (dot(normal, toEye) < 0.0) {
         normal = geometric;
@@ -126,6 +130,11 @@ void main()
         cover = 1.0;
     }
     bool blended = abs(pc.viewProjection[3][1] - 1.0) < 0.5;
+    if (blended && cover < 0.1) {
+        // A (nearly) clear texel of a blended surface (the square around a scorch decal) shows what lies behind it: leave the
+        // pixel to that surface, or it takes no GI / AO of its own and the decal's square shows.
+        discard;
+    }
     outNormal = vec4(normal, kind);
     outAlbedo = vec4(texel.rgb, blended ? clamp(cover, 0.0, 1.0) : 1.0);
 #endif
