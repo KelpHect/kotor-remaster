@@ -37,9 +37,13 @@ endif()
 
 if(KOTOR_MSVC_ANALYZE AND MSVC)
     # The VS rule-set folder resolves the Include lines of the curated rule set.
+    # cl.exe is <VS>/VC/Tools/MSVC/<version>/bin/Host<arch>/<arch>/cl.exe.
     get_filename_component(_kotor_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
-    set(_kotor_rule_dir "${_kotor_cl_dir}/../../../../../../Team Tools/Static Analysis Tools/Rule Sets")
+    set(_kotor_rule_dir "${_kotor_cl_dir}/../../../../../../../Team Tools/Static Analysis Tools/Rule Sets")
     get_filename_component(_kotor_rule_dir "${_kotor_rule_dir}" ABSOLUTE)
+    if(NOT EXISTS "${_kotor_rule_dir}/NativeRecommendedRules.ruleset")
+        message(FATAL_ERROR "KOTOR_MSVC_ANALYZE: no VS rule sets at ${_kotor_rule_dir}")
+    endif()
     target_compile_options(kotor_engine_options INTERFACE
         /analyze /analyze:WX- /analyze:external- /analyze:plugin EspXEngine.dll
         "/analyze:rulesetdirectory${_kotor_rule_dir}"
