@@ -58,6 +58,27 @@ const uint kVertexFloats = 14u;
 // it has committed. Bounds the work of one ray whatever the scene holds.
 const uint kMaxCandidates = 64u;
 
+// Ray query arguments must be finite, with 0 <= tmin <= tmax (VK_KHR_ray_query, RayTmin/RayTmax and
+// RayOrigin/RayDirection rules); anything else is undefined behaviour, which a software rasteriser
+// shrugs off and a hardware traversal may never finish. rtSafeRay rewrites a ray that breaks them
+// into a zero-length one (no hit, nothing traversed), and keeps tmin above 0 so a ray never starts
+// on the triangle it leaves from. The finite test reads the bits: no fast-math fold can drop it.
+const float kRayTMin = 1e-3;
+const float kRayTMax = 1e5;
+bool rtFinite(float x) { return (floatBitsToUint(x) & 0x7F800000u) != 0x7F800000u; }
+bool rtFinite(vec3 v) { return rtFinite(v.x) && rtFinite(v.y) && rtFinite(v.z); }
+void rtSafeRay(inout vec3 origin, inout vec3 dir, inout float tmax)
+{
+    if (!rtFinite(origin) || !rtFinite(dir) || !rtFinite(tmax) || dot(dir, dir) < 1e-12
+        || max(abs(origin.x), max(abs(origin.y), abs(origin.z))) > kRayTMax) {
+        origin = vec3(0.0);
+        dir = vec3(0.0, 0.0, 1.0);
+        tmax = kRayTMin;
+        return;
+    }
+    tmax = clamp(tmax, kRayTMin, kRayTMax);
+}
+
 bool rtRecordValid(uint record) { return record < min(rtRecordCount(), uint(records.length())); }
 bool rtTextureValid(uint tex) { return tex < rtTextureCount(); }
 // rtRecord(record), or record 0 for an index past this frame's records (callers check rtRecordValid
@@ -131,7 +152,8 @@ bool candidateSolid(uint record, uint primitive, vec2 bary)
 float traceVisibility(vec3 origin, vec3 dir, float tmax, uint mask)
 {
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, mask, origin, 0.0, dir, max(tmax, 0.0));
+    rtSafeRay(origin, dir, tmax);
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsTerminateOnFirstHitEXT, mask, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
     while (visits < kMaxCandidates && rayQueryProceedEXT(rq)) {
         ++visits;
@@ -162,7 +184,8 @@ struct Surface {
 Surface traceClosest(vec3 origin, vec3 dir, float tmax, uint mask)
 {
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, mask, origin, 0.0, dir, max(tmax, 0.0));
+    rtSafeRay(origin, dir, tmax);
+    rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoneEXT, mask, origin, kRayTMin, dir, tmax);
     uint visits = 0u;
     while (visits < kMaxCandidates && rayQueryProceedEXT(rq)) {
         ++visits;
