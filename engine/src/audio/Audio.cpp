@@ -1253,8 +1253,8 @@ void Mixer::mix(float* interleavedStereo, int frames)
             const float busRight = buffer[static_cast<std::size_t>(frame) * 2u + 1u] * volume;
             left += busLeft;
             right += busRight;
-            busSquares[bus] += static_cast<double>(busLeft) * busLeft
-                + static_cast<double>(busRight) * busRight;
+            busSquares[bus] += static_cast<double>(busLeft) * static_cast<double>(busLeft)
+                + static_cast<double>(busRight) * static_cast<double>(busRight);
             busPeaks[bus] = std::max({busPeaks[bus], std::fabs(busLeft), std::fabs(busRight)});
             if (capture != nullptr) {
                 capture->block[bus][static_cast<std::size_t>(frame) * 2u] = pcm16(busLeft);
@@ -1275,8 +1275,8 @@ void Mixer::mix(float* interleavedStereo, int frames)
         }
         interleavedStereo[static_cast<std::size_t>(frame) * 2u] = left;
         interleavedStereo[static_cast<std::size_t>(frame) * 2u + 1u] = right;
-        sumSquares += static_cast<double>(left) * left
-            + static_cast<double>(right) * right;
+        sumSquares += static_cast<double>(left) * static_cast<double>(left)
+            + static_cast<double>(right) * static_cast<double>(right);
     }
     if (capture != nullptr) {
         for (int stream = 0; stream < 7; ++stream) {

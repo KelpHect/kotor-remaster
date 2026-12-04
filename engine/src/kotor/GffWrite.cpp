@@ -364,8 +364,8 @@ GffNodePtr GffNode::fromGff(const Gff& gff, std::uint32_t structIndex)
             if (source.data + size > gff.fieldData().size()) {
                 throw FormatError("GFF vector field data truncated");
             }
-            field.raw.assign(gff.fieldData().begin() + source.data,
-                             gff.fieldData().begin() + source.data + size);
+            field.raw.assign(gff.fieldData().begin() + static_cast<std::ptrdiff_t>(source.data),
+                             gff.fieldData().begin() + static_cast<std::ptrdiff_t>(source.data + size));
             if (size >= 12u) {
                 std::memcpy(&field.vector.x, gff.fieldData().data() + source.data, 4);
                 std::memcpy(&field.vector.y, gff.fieldData().data() + source.data + 4u, 4);

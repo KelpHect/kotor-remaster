@@ -775,7 +775,7 @@ void readCreatureItems(Entity& entity, const Gff& utc, std::uint32_t root)
                 resref = lower(textField(utc, item, "Tag"));
             }
             if (!resref.empty()) {
-                entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, -1});
+                entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, -1, false, 0u, {}});
             }
         }
     }
@@ -796,7 +796,7 @@ void readCreatureItems(Entity& entity, const Gff& utc, std::uint32_t root)
                     break;
                 }
             }
-            entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, slot});
+            entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, slot, false, 0u, {}});
         }
     }
 }
