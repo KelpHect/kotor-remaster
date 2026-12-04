@@ -583,6 +583,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                     if (k == "relight") {
                         return s.boolean(f, p, one.relight);
                     }
+                    if (k == "on_at_night") {
+                        return s.boolean(f, p, one.onAtNight);
+                    }
                     kn = false;
                     return true;
                 });
@@ -638,10 +641,88 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "relight") {
+            // Lane relight (kotor/Relight.h).
+            RelightSettings& r = light.relight.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "lightmap_ao") {
+                    return s.number(f, p, 0.0f, 1.0f, r.lightmapAo);
+                }
+                if (k == "sun_intensity") {
+                    return s.number(f, p, 0.0f, kColourMax, r.sunIntensity);
+                }
+                if (k == "sky_intensity") {
+                    return s.number(f, p, 0.0f, kColourMax, r.skyIntensity);
+                }
+                if (k == "sky_colour" || k == "ground_colour") {
+                    Vec3 c;
+                    if (!s.vec3(f, p, 0.0f, kColourMax, c)) {
+                        return false;
+                    }
+                    (k == "sky_colour" ? r.skyColour : r.groundColour) = c;
+                    return true;
+                }
+                if (k == "retail_lights") {
+                    return s.number(f, p, 0.0f, kColourMax, r.retailLights);
+                }
+                if (k == "retail_light_radius") {
+                    return s.number(f, p, 0.0f, 1000.0f, r.retailLightRadius);
+                }
+                if (k == "roughness") {
+                    return s.number(f, p, 0.02f, 1.0f, r.roughness);
+                }
+                if (k == "metalness") {
+                    return s.number(f, p, 0.0f, 1.0f, r.metalness);
+                }
+                if (k == "specular") {
+                    return s.number(f, p, 0.0f, 4.0f, r.specular);
+                }
+                if (k == "shadow_distance") {
+                    return s.number(f, p, 5.0f, 500.0f, r.shadowDistance);
+                }
+                if (k == "shadow_softness") {
+                    return s.number(f, p, 0.0f, 8.0f, r.shadowSoftness);
+                }
+                if (k == "creatures") {
+                    return s.boolean(f, p, r.creatures);
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "time_of_day") {
+            TimeOfDaySettings& t = light.timeOfDay.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "hours") {
+                    return s.number(f, p, 0.0f, 24.0f, t.hours);
+                }
+                if (k == "latitude") {
+                    return s.number(f, p, -89.0f, 89.0f, t.latitude);
+                }
+                if (k == "north_azimuth") {
+                    return s.number(f, p, -360.0f, 360.0f, t.northAzimuth);
+                }
+                if (k == "day_of_year") {
+                    return s.number(f, p, 1.0f, 366.0f, t.dayOfYear);
+                }
+                if (k == "moon_colour") {
+                    return s.vec3(f, p, 0.0f, 4.0f, t.moonColour);
+                }
+                if (k == "moon_intensity") {
+                    return s.number(f, p, 0.0f, kColourMax, t.moonIntensity);
+                }
+                kn = false;
+                return true;
+            });
+        }
         known = false;
         return true;
     });
     if (!ok) {
+        return false;
+    }
+    if (light.timeOfDay && light.sun.azimuth) {
+        error = "$.sun: azimuth and elevation come from time_of_day when it is given";
         return false;
     }
     out = std::move(light);
@@ -789,6 +870,10 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         log.push_back(line.str());
     }
     scene.sceneLight = file;
+    // Lane relight: the relight / time of day state (kotor/Relight.h), after the file's lights are in.
+    for (std::string& line : applyRelight(light, scene)) {
+        log.push_back(std::move(line));
+    }
     return log;
 }
 

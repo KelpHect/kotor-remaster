@@ -46,6 +46,18 @@
       "bytes": 20016
     },
     {
+      "module": "scene_relight.frag",
+      "source": "scene.frag",
+      "defines": [
+        "REMASTER",
+        "RELIGHT"
+      ],
+      "target": "spv1.6",
+      "sink": "scene_relight.frag.spv",
+      "sha256": "caefcf1c172b3e1d7ed4d0cccc54b9ed04a63f718c54cabaff67cacf1e2f5b16",
+      "bytes": 42752
+    },
+    {
       "module": "effect.vert",
       "source": "effect.vert",
       "defines": [],
@@ -417,6 +429,24 @@
       "sink": "kAtmosCompositeFragSpv",
       "sha256": "8461e5872401344dd6177448f7b5aacf9eec3c836e65c741adee78d0e2e62caf",
       "bytes": 19556
+    },
+    {
+      "module": "relight_shadow.vert",
+      "source": "relight_shadow.vert",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kRelightShadowVertSpv",
+      "sha256": "4f1ac40044682818b84e220dec4476134038a0c78906e0001f13a723ba699e24",
+      "bytes": 2004
+    },
+    {
+      "module": "relight_shadow.frag",
+      "source": "relight_shadow.frag",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kRelightShadowFragSpv",
+      "sha256": "9438f77e0b9139b2f969c0fefd4040ad9a7896283bcd8cde4b06dc0be3d69eb3",
+      "bytes": 1272
     }
   ]
 }
