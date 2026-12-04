@@ -242,6 +242,10 @@ bool VulkanFsr::create(VkDevice device, VkPhysicalDevice physicalDevice, VkExten
     } else if (!refusedMl_.empty()) {
         fallbackReason_ = refusedMl_;
         pick = versions_.size();
+    } else if (const std::string gap = fsr4DeviceGap(); !gap.empty()) {
+        refusedMl_ = gap;
+        fallbackReason_ = gap;
+        pick = versions_.size();
     } else {
         const ffxReturnCode_t result = createWith(pick);
         if (!refusal.empty()) {

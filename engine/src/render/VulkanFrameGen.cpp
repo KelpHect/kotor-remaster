@@ -385,6 +385,9 @@ bool VulkanFrameGen::createContext(VkDevice device, VkPhysicalDevice physicalDev
                                                          : "GPU doesn't support FSR 4 frame generation";
     } else if (!refusedMl_.empty()) {
         fallbackReason_ = refusedMl_;
+    } else if (const std::string gap = fsr4DeviceGap(); !gap.empty()) {
+        refusedMl_ = gap;
+        fallbackReason_ = gap;
     } else {
         const ffxReturnCode_t code = createWith(four);
         if (code == FFX_API_RETURN_OK && context != nullptr) {
