@@ -73,7 +73,7 @@ public:
         uses_ << "kind\towner\ttexture\tlightmap\tblend\tdepth_write\talpha_ref\ttwo_sided\tenv_mask\tenv\tcycle_x"
                  "\tcycle_y\tcycle_fps\tscroll_u\tscroll_v\thint\tfades\tbeaming\tshadow\tunlit\tno_fog\tself_r"
                  "\tself_g\tself_b\tnode_alpha\temit_update\temit_render\temit_blend\tcount\n";
-        scene_.textures.push_back({"__default", {}});
+        scene_.textures.push_back({"__default", {}, {}});
         scene_.textureIndex["__default"] = 0;
     }
 
@@ -357,7 +357,7 @@ int runMaterialFamilyTest(GameSession& game)
         ok = ok && condition;
     };
     kotor::Scene scene;
-    scene.textures.push_back({"__default", {}});
+    scene.textures.push_back({"__default", {}, {}});
     scene.textureIndex["__default"] = 0;
     scene.alphaTest = 0.2f;
     {
@@ -802,7 +802,7 @@ int runMaterialFamilyTest(GameSession& game)
     // top drifts back over the foot and the top edge takes the foot's width.
     {
         kotor::Scene grassScene;
-        grassScene.textures.push_back({"__default", {}});
+        grassScene.textures.push_back({"__default", {}, {}});
         grassScene.textureIndex["__default"] = 0;
         // Retail grows grass on the room's AABB faces (00456f30 bins the part answering vtable +0x48,
         // PartAABB) with that node's surfaces, lightmap and lightmap uvs. A face whose surface row
@@ -1039,7 +1039,7 @@ int runMaterialFamilyTest(GameSession& game)
     // Lens flares, 00457ec0: a sprite with position 1 sits on the line to the light, size and colour
     // fall with distance, nothing draws behind the camera or beyond the flare radius.
     kotor::Scene flares;
-    flares.textures.push_back({"t", {}});
+    flares.textures.push_back({"t", {}, {}});
     kotor::FlareLight light;
     light.local = {10.0f, 0.0f, 0.0f};
     light.radius = 20.0f;

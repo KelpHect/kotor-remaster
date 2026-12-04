@@ -318,7 +318,7 @@ struct QuestFlowOps {
             for (const auto& node : g.dialogueTrail_) {
                 out << module << '\t' << resref << '\t' << paths << '\t' << (node.first ? 'R' : 'E') << node.second << '\n';
             }
-            endsSeen += g.activeDialogue_.has_value() ? 0 : 1;
+            endsSeen += g.activeDialogue_.has_value() ? 0u : 1u;
             g.pendingModule_.clear();
             g.sim_->pendingLinkedTo.clear();
             // Done once a path found nothing new.

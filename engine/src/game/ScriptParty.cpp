@@ -562,7 +562,8 @@ std::size_t GameSession::ensureNpcEntity(int npc, const kotor::Vec3* position, f
     entityObjects_[index] = id;
     object->valid = true;
     object->tag = entity.tag.empty() ? slot.tag : entity.tag;
-    object->position = {entity.position.x, entity.position.y, entity.position.z};
+    object->position = {static_cast<double>(entity.position.x), static_cast<double>(entity.position.y),
+                        static_cast<double>(entity.position.z)};
     object->hp = entity.hitPoints;
     object->attrs["object_type"] = static_cast<std::int64_t>(1);
     object->attrs["faction"] = static_cast<std::int64_t>(entity.faction);

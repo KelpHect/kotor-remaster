@@ -134,7 +134,7 @@ float lineParam(Vec3 p, Vec3 q, Vec3 a, Vec3 b)
 bool closedAny(const Link& link, const std::vector<char>& closed)
 {
     for (const int door : link.doors) {
-        if (door >= 0 && static_cast<std::size_t>(door) < closed.size() && closed[door] != 0) {
+        if (door >= 0 && static_cast<std::size_t>(door) < closed.size() && closed[static_cast<std::size_t>(door)] != 0) {
             return true;
         }
     }
@@ -321,12 +321,12 @@ void NavMesh::buildLinks()
         Link link;
         link.to = to;
         // CCW triangles: the neighbour lies right of p -> q when `from` lies left.
-        if (triCross(p, q, centroid(tris_[from])) < 0.0f) {
+        if (triCross(p, q, centroid(tris_[static_cast<std::size_t>(from)])) < 0.0f) {
             std::swap(p, q);
         }
         link.p = p;
         link.q = q;
-        perTri[from].push_back(link);
+        perTri[static_cast<std::size_t>(from)].push_back(link);
     };
     for (const auto& [key, sides] : edges) {
         if (sides.size() == 1) {
@@ -336,7 +336,7 @@ void NavMesh::buildLinks()
         for (std::size_t i = 0; i < sides.size(); ++i) {
             for (std::size_t j = 0; j < sides.size(); ++j) {
                 if (i != j) {
-                    const Tri& tri = tris_[sides[i].tri];
+                    const Tri& tri = tris_[static_cast<std::size_t>(sides[i].tri)];
                     addLink(sides[i].tri, sides[j].tri, tri.v[sides[i].edge],
                             tri.v[(sides[i].edge + 1) % 3]);
                 }
@@ -348,7 +348,7 @@ void NavMesh::buildLinks()
     // subdivided differently. Only edges the walkmesh marks as leading to another room
     // count there, so two rooms that merely touch back to back stay apart.
     for (std::size_t i = 0; i < open.size(); ++i) {
-        const Tri& a = tris_[open[i].tri];
+        const Tri& a = tris_[static_cast<std::size_t>(open[i].tri)];
         const Vec3 a0 = a.v[open[i].edge];
         const Vec3 a1 = a.v[(open[i].edge + 1) % 3];
         const float lenA = length2D(a0, a1);
@@ -356,7 +356,7 @@ void NavMesh::buildLinks()
             continue;
         }
         for (std::size_t j = i + 1; j < open.size(); ++j) {
-            const Tri& b = tris_[open[j].tri];
+            const Tri& b = tris_[static_cast<std::size_t>(open[j].tri)];
             const bool roomSeam = a.room != b.room && ((a.seamEdges >> open[i].edge) & 1u) != 0
                 && ((b.seamEdges >> open[j].edge) & 1u) != 0;
             if (!a.fromCut && !b.fromCut && !roomSeam) {
@@ -465,7 +465,8 @@ void NavMesh::buildGrid()
         const int y1 = cell(std::max({tri.v[0].y, tri.v[1].y, tri.v[2].y}), minY, gridH_);
         for (int y = y0; y <= y1; ++y) {
             for (int x = x0; x <= x1; ++x) {
-                grid_[static_cast<std::size_t>(y) * gridW_ + x].push_back(static_cast<int>(t));
+                grid_[static_cast<std::size_t>(y) * static_cast<std::size_t>(gridW_)
+                      + static_cast<std::size_t>(x)].push_back(static_cast<int>(t));
             }
         }
     }
@@ -473,7 +474,7 @@ void NavMesh::buildGrid()
 
 bool NavMesh::containsPoint(int tri, float x, float y) const
 {
-    const Tri& t = tris_[tri];
+    const Tri& t = tris_[static_cast<std::size_t>(tri)];
     const Vec3 p{x, y, 0.0f};
     for (int e = 0; e < 3; ++e) {
         const Vec3& a = t.v[e];
@@ -488,7 +489,7 @@ bool NavMesh::containsPoint(int tri, float x, float y) const
 
 float NavMesh::height(int tri, float x, float y) const
 {
-    const Tri& t = tris_[tri];
+    const Tri& t = tris_[static_cast<std::size_t>(tri)];
     const Vec3 p{x, y, 0.0f};
     const float area = triCross(t.v[0], t.v[1], t.v[2]);
     if (std::fabs(area) < 1.0e-9f) {
@@ -512,7 +513,8 @@ int NavMesh::locate(Vec3 point) const
     }
     int best = -1;
     float bestDelta = std::numeric_limits<float>::max();
-    for (const int tri : grid_[static_cast<std::size_t>(y) * gridW_ + x]) {
+    for (const int tri : grid_[static_cast<std::size_t>(y) * static_cast<std::size_t>(gridW_)
+                                                      + static_cast<std::size_t>(x)]) {
         if (!containsPoint(tri, point.x, point.y)) {
             continue;
         }
@@ -575,8 +577,8 @@ RayResult NavMesh::ray(Vec3 from, int fromTri, Vec3 to, const std::vector<char>&
     float reached = 0.0f;
     const auto cover = [&](int tri, float x, float y) {
         const float z = height(tri, x, y);
-        if (spans->empty() || spans->back().room != tris_[tri].room) {
-            spans->push_back({tris_[tri].room, {x, y, z}, {x, y, z}, z, z});
+        if (spans->empty() || spans->back().room != tris_[static_cast<std::size_t>(tri)].room) {
+            spans->push_back({tris_[static_cast<std::size_t>(tri)].room, {x, y, z}, {x, y, z}, z, z});
         }
         RoomSpan& span = spans->back();
         span.to = {x, y, z};
@@ -584,7 +586,7 @@ RayResult NavMesh::ray(Vec3 from, int fromTri, Vec3 to, const std::vector<char>&
         span.zMax = std::max(span.zMax, z);
     };
     for (int guard = 0; guard < 2048; ++guard) {
-        const Tri& tri = tris_[current];
+        const Tri& tri = tris_[static_cast<std::size_t>(current)];
         if (spans != nullptr) {
             cover(current, from.x + dx * reached, from.y + dy * reached);
             if (containsPoint(current, to.x, to.y)) {
@@ -647,7 +649,7 @@ RayResult NavMesh::ray(Vec3 from, int fromTri, Vec3 to, const std::vector<char>&
                 edgeLen = thisLen;
             }
             for (int l = 0; l < tri.linkCount; ++l) {
-                const Link& link = links_[tri.firstLink + l];
+                const Link& link = links_[static_cast<std::size_t>(tri.firstLink + l)];
                 if (link.to == previous) {
                     continue;
                 }
@@ -659,7 +661,7 @@ RayResult NavMesh::ray(Vec3 from, int fromTri, Vec3 to, const std::vector<char>&
                     continue;
                 }
                 if (closedAny(link, closed)) {
-                    blockedBy = link.doors[0] >= 0 && closed[link.doors[0]] != 0 ? link.doors[0]
+                    blockedBy = link.doors[0] >= 0 && closed[static_cast<std::size_t>(link.doors[0])] != 0 ? link.doors[0]
                                                                                   : link.doors[1];
                     continue;
                 }
@@ -822,36 +824,36 @@ bool NavMesh::search(int start, int goal, Vec3 from, Vec3 to, float radius,
     std::vector<Node> nodes(tris_.size());
     using Item = std::pair<float, int>;
     std::priority_queue<Item, std::vector<Item>, std::greater<>> open;
-    nodes[start].g = 0.0f;
-    nodes[start].entry = from;
+    nodes[static_cast<std::size_t>(start)].g = 0.0f;
+    nodes[static_cast<std::size_t>(start)].entry = from;
     open.push({length3D(from, to), start});
     while (!open.empty()) {
         const int current = open.top().second;
         open.pop();
-        Node& node = nodes[current];
+        Node& node = nodes[static_cast<std::size_t>(current)];
         if (node.done) {
             continue;
         }
         node.done = true;
         if (reached != nullptr) {
-            (*reached)[current] = 1;
+            (*reached)[static_cast<std::size_t>(current)] = 1;
         }
         if (current == goal) {
             corridor.clear();
             viaLink.clear();
-            for (int at = goal; at != -1; at = nodes[at].parent) {
+            for (int at = goal; at != -1; at = nodes[static_cast<std::size_t>(at)].parent) {
                 corridor.push_back(at);
-                viaLink.push_back(nodes[at].link);
+                viaLink.push_back(nodes[static_cast<std::size_t>(at)].link);
             }
             std::reverse(corridor.begin(), corridor.end());
             std::reverse(viaLink.begin(), viaLink.end());
             return true;
         }
-        const Tri& tri = tris_[current];
+        const Tri& tri = tris_[static_cast<std::size_t>(current)];
         for (int l = 0; l < tri.linkCount; ++l) {
             const int linkIndex = tri.firstLink + l;
-            const Link& link = links_[linkIndex];
-            if (nodes[link.to].done || (closed != nullptr && closedAny(link, *closed))) {
+            const Link& link = links_[static_cast<std::size_t>(linkIndex)];
+            if (nodes[static_cast<std::size_t>(link.to)].done || (closed != nullptr && closedAny(link, *closed))) {
                 continue;
             }
             // Cost through the point of the portal nearest where this triangle was
@@ -861,8 +863,8 @@ bool NavMesh::search(int start, int goal, Vec3 from, Vec3 to, float radius,
             const Vec3 entry = closestOnSegment2D(node.entry, lerp(link.p, link.q, margin),
                                                   lerp(link.p, link.q, 1.0f - margin));
             const float g = node.g + length3D(node.entry, entry);
-            if (g < nodes[link.to].g) {
-                Node& next = nodes[link.to];
+            if (g < nodes[static_cast<std::size_t>(link.to)].g) {
+                Node& next = nodes[static_cast<std::size_t>(link.to)];
                 next.g = g;
                 next.parent = current;
                 next.link = linkIndex;
@@ -887,7 +889,7 @@ void NavMesh::funnel(const std::vector<int>& corridor, const std::vector<int>& v
     portals.reserve(corridor.size() + 1);
     portals.push_back({from, from, corridor.front()});
     for (std::size_t i = 1; i < corridor.size(); ++i) {
-        const Link& link = links_[viaLink[i]];
+        const Link& link = links_[static_cast<std::size_t>(viaLink[i])];
         const float portal = length2D(link.p, link.q);
         const float margin = portal > 1.0e-5f ? std::min(radius, portal * 0.45f) / portal : 0.0f;
         // Link::to lies right of p -> q, so heading through it q is on the left.
@@ -951,7 +953,7 @@ void NavMesh::funnel(const std::vector<int>& corridor, const std::vector<int>& v
     out.corridor = corridor;
     out.doorsCrossed.clear();
     for (std::size_t i = 1; i < viaLink.size(); ++i) {
-        for (const int door : links_[viaLink[i]].doors) {
+        for (const int door : links_[static_cast<std::size_t>(viaLink[i])].doors) {
             if (door >= 0) {
                 out.doorsCrossed.push_back(door);
             }
@@ -1000,16 +1002,16 @@ PathResult NavMesh::findPath(Vec3 from, Vec3 to, float radius,
     // Would it connect if the doors were open?
     if (search(start, goal, from, target, radius, nullptr, corridor, viaLink, nullptr)) {
         for (std::size_t i = 1; i < corridor.size(); ++i) {
-            const Link& link = links_[viaLink[i]];
+            const Link& link = links_[static_cast<std::size_t>(viaLink[i])];
             if (!closedAny(link, closed)) {
                 continue;
             }
             result.status = PathStatus::DoorBlocked;
-            result.blockingDoor = link.doors[0] >= 0 && closed[link.doors[0]] != 0 ? link.doors[0]
+            result.blockingDoor = link.doors[0] >= 0 && closed[static_cast<std::size_t>(link.doors[0])] != 0 ? link.doors[0]
                                                                                     : link.doors[1];
             const int before = corridor[i - 1];
             const Vec3 mid = lerp(link.p, link.q, 0.5f);
-            const Vec3 toward = centroid(tris_[before]);
+            const Vec3 toward = centroid(tris_[static_cast<std::size_t>(before)]);
             const float gap = length2D(mid, toward);
             Vec3 stop = lerp(mid, toward, gap > 1.0e-4f ? std::min(1.0f, kDoorBackoff / gap) : 0.0f);
             stop.z = height(before, stop.x, stop.y);
@@ -1534,11 +1536,11 @@ std::vector<nav::Waypoint> readWaypoints(const kotor::Scene& scene, kotor::Insta
     const kotor::Gff gff = kotor::Gff::parse(std::move(*data), scene.area + ".pth");
     const auto number = [&](std::uint32_t row, const char* name) {
         const kotor::GffField* field = gff.field(row, name);
-        return field != nullptr ? static_cast<float>(gff.number(*field)) : 0.0f;
+        return field != nullptr ? gff.number(*field) : 0.0f;
     };
     const auto integer = [&](std::uint32_t row, const char* name) {
         const kotor::GffField* field = gff.field(row, name);
-        return field != nullptr ? static_cast<int>(gff.integer(*field)) : 0;
+        return field != nullptr ? gff.integer(*field) : 0;
     };
     std::vector<int> destinations;
     if (const kotor::GffField* list = gff.field(gff.rootIndex(), "Path_Conections")) {
@@ -3199,7 +3201,8 @@ int runPathfindingFamilyTest(GameSession& game)
             }
             char line[200];
             std::snprintf(line, sizeof line, "%s timing: mesh build %.2f ms, long query avg %.1f us, max %.1f us (%d runs, length %.1f)",
-                          tag.c_str(), buildMs, total / kRuns, worst, kRuns, longest.length);
+                          tag.c_str(), buildMs, total / kRuns, worst, kRuns,
+                          static_cast<double>(longest.length));
             info(line);
             check(worst < 1667.0, tag + ".long_query_under_tenth_of_frame");
             // The retail plan between every pair of waypoints, the long ones among them.
@@ -3246,8 +3249,10 @@ int runPathfindingFamilyTest(GameSession& game)
         char line[240];
         std::snprintf(line, sizeof line,
                       "%s walk: frames=%d seconds=%.2f expected=%.2f travelled=%.1f route=%.1f maxStep=%.4f limit=%.4f rooms=%zu gap=%.2f",
-                      tag.c_str(), walk.frames, walk.frames * kFrame, expected, walk.travelled,
-                      longest.length, walk.maxStep, run * kFrame, walk.rooms.size(), finalGap);
+                      tag.c_str(), walk.frames, static_cast<double>(static_cast<float>(walk.frames) * kFrame),
+                      static_cast<double>(expected), static_cast<double>(walk.travelled),
+                      static_cast<double>(longest.length), static_cast<double>(walk.maxStep),
+                      static_cast<double>(run * kFrame), walk.rooms.size(), static_cast<double>(finalGap));
         info(line);
         info(tag + " walk ended at " + std::to_string(game.position().x) + "," + std::to_string(game.position().y)
              + " target " + std::to_string(pth[endB].point.x) + "," + std::to_string(pth[endB].point.y));
@@ -3263,7 +3268,7 @@ int runPathfindingFamilyTest(GameSession& game)
         check(walk.jumps == 0, tag + ".walk_no_teleport(" + std::to_string(walk.jumps) + ")");
         check(walk.offFloor == 0, tag + ".walk_every_step_on_floor(" + std::to_string(walk.offFloor) + ")");
         check(walk.rooms.size() >= 3, tag + ".walk_visited_3_rooms");
-        check(walk.frames * kFrame <= expected * 1.25f + 1.0f, tag + ".walk_at_table_speed");
+        check(static_cast<float>(walk.frames) * kFrame <= expected * 1.25f + 1.0f, tag + ".walk_at_table_speed");
 
         // ---- a closed door blocks, an opened one passes ---------------------------
         for (kotor::Entity& entity : game.scene_.entities) {
@@ -3536,7 +3541,8 @@ int runPathfindingFamilyTest(GameSession& game)
         Vec3 nearestPoint;
         mesh->nearest(offMesh, nearestPoint);
         std::snprintf(line, sizeof line, "%s off-mesh target: end is %.2f from the nearest walkable point, path length %.1f",
-                      tag.c_str(), length2D(adjusted.points.back(), nearestPoint), adjusted.length);
+                      tag.c_str(), static_cast<double>(length2D(adjusted.points.back(), nearestPoint)),
+                      static_cast<double>(adjusted.length));
         info(line);
         check(!game.pathExists(game.position_, offMesh), tag + ".offmesh_is_not_a_path");
         // The adjusted end, or the safe spot that replaces it when nobody can stand there (004c2347).
@@ -3634,8 +3640,11 @@ int runPathfindingFamilyTest(GameSession& game)
                 ++frames;
             }
             std::snprintf(line, sizeof line, "%s avoidance: leg=%.1f rate=%.2f finished in %.2f s, gap to goal %.2f, to safe goal %.2f queue %zu",
-                          tag.c_str(), legLength, rate, frames * kFrame, length2D(api.position(mover), goal),
-                          length2D(api.position(mover), moverGoal), game.actorQueueSize(mover));
+                          tag.c_str(), static_cast<double>(legLength), static_cast<double>(rate),
+                          static_cast<double>(static_cast<float>(frames) * kFrame),
+                          static_cast<double>(length2D(api.position(mover), goal)),
+                          static_cast<double>(length2D(api.position(mover), moverGoal)),
+                          game.actorQueueSize(mover));
             info(line);
             check(game.actorQueueSize(mover) == 0 && length2D(api.position(mover), moverGoal) < 0.5f,
                   tag + ".creatures_do_not_stick");
@@ -3702,8 +3711,10 @@ int runPathfindingFamilyTest(GameSession& game)
             const float gap = length2D(game.scene_.entities[follower].position, game.position());
             std::snprintf(line, sizeof line,
                           "%s follow: seconds=%.2f (leader expected %.2f) gap=%.2f rooms=%zu travelled=%.1f maxStep=%.4f",
-                          tag.c_str(), frames * kFrame, expectedSeconds, gap, followed.rooms.size(),
-                          followed.travelled, followed.maxStep);
+                          tag.c_str(), static_cast<double>(static_cast<float>(frames) * kFrame),
+                          static_cast<double>(expectedSeconds), static_cast<double>(gap),
+                          followed.rooms.size(), static_cast<double>(followed.travelled),
+                          static_cast<double>(followed.maxStep));
             info(line);
             check(gap < 4.0f, tag + ".companion_caught_up");
             check(followed.rooms.size() >= 3, tag + ".companion_crossed_rooms");

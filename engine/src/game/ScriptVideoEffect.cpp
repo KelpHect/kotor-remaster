@@ -115,7 +115,7 @@ int runVideoEffectFamilyTest(GameSession& game, const std::string& fixtureDir)
         std::vector<std::uint8_t> frame(64 * 64 * 4, 255);
         for (int y = 0; y < 64; ++y) {
             for (int x = 0; x < 64; ++x) {
-                std::uint8_t* px = &frame[(static_cast<std::size_t>(y) * 64 + x) * 4];
+                std::uint8_t* px = &frame[(static_cast<std::size_t>(y) * 64 + static_cast<std::size_t>(x)) * 4];
                 px[0] = static_cast<std::uint8_t>(x * 4);
                 px[1] = static_cast<std::uint8_t>(y * 4);
                 px[2] = 128;

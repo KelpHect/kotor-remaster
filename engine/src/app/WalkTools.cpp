@@ -116,7 +116,7 @@ WalkDriver::WalkDriver(bool godmode, double fixedDt)
 std::string WalkDriver::where(GameSession& game) const
 {
     const kotor::Vec3 at = game.controlledPosition();
-    return concat("module=", game.module(), " pos=", fixed(at.x), ",", fixed(at.y), ",", fixed(at.z));
+    return concat("module=", game.module(), " pos=", fixed(static_cast<double>(at.x)), ",", fixed(static_cast<double>(at.y)), ",", fixed(static_cast<double>(at.z)));
 }
 
 double WalkDriver::option(const std::string& key, double fallback) const
@@ -1004,7 +1004,7 @@ int WalkDriver::beginGoto(GameSession& game)
         }
         targetText_ += concat("(", kindName(entity.kind), ")");
     }
-    stop_ = static_cast<float>(option("stop", defaultStop));
+    stop_ = static_cast<float>(option("stop", static_cast<double>(defaultStop)));
     doorClicks_ = 0;
     gotoModule_ = game.module();
     return 0;
@@ -1019,8 +1019,8 @@ int WalkDriver::pollGoto(GameSession& game)
     if (sim_ - stepStart_ > timeout_) {
         const kotor::Vec3 at = game.controlledPosition();
         return done(game, false, concat("reason=timeout phase=", phase_ == 0 ? "waiting-for-control" : "moving", " block=",
-                                        lastBlock_.empty() ? "-" : lastBlock_, " target=", targetText_, " at=", fixed(targetX_),
-                                        ",", fixed(targetY_), " remaining=", fixed(dist2D(at, {targetX_, targetY_, 0.0f}))));
+                                        lastBlock_.empty() ? "-" : lastBlock_, " target=", targetText_, " at=", fixed(static_cast<double>(targetX_)),
+                                        ",", fixed(static_cast<double>(targetY_)), " remaining=", fixed(static_cast<double>(dist2D(at, {targetX_, targetY_, 0.0f})))));
     }
     if (phase_ == 0) {
         lastBlock_ = blockReason(game);
@@ -1036,7 +1036,7 @@ int WalkDriver::pollGoto(GameSession& game)
                 const kotor::Entity& entity = game.scene().entities[door];
                 blocker = concat("door:", entity.tag, " open=", entity.open ? 1 : 0, " locked=", entity.locked ? 1 : 0);
             }
-            return done(game, false, concat("reason=unreachable target=", targetText_, " at=", fixed(targetX_), ",", fixed(targetY_),
+            return done(game, false, concat("reason=unreachable target=", targetText_, " at=", fixed(static_cast<double>(targetX_)), ",", fixed(static_cast<double>(targetY_)),
                                             " blocker=", blocker));
         }
         phase_ = 1;
@@ -1066,13 +1066,13 @@ int WalkDriver::pollGoto(GameSession& game)
             lastProgressAt_ = sim_;
         } else if (sim_ - lastProgressAt_ > 6.0) {
             return done(game, false, concat("reason=stuck queue=", game.controlledQueueText(), " target=", targetText_, " remaining=",
-                                            fixed(dist2D(at, {targetX_, targetY_, 0.0f}))));
+                                            fixed(static_cast<double>(dist2D(at, {targetX_, targetY_, 0.0f})))));
         }
         return 0;
     }
     const float remaining = dist2D(at, {targetX_, targetY_, 0.0f});
     if (remaining <= std::max(stop_, 0.5f) + 0.6f) {
-        return done(game, true, concat("target=", targetText_, " remaining=", fixed(remaining)));
+        return done(game, true, concat("target=", targetText_, " remaining=", fixed(static_cast<double>(remaining))));
     }
     if (game.moveOutcome() == GameSession::MoveOutcome::DoorBlocked) {
         const std::size_t door = game.moveBlockingDoor();
@@ -1093,7 +1093,7 @@ int WalkDriver::pollGoto(GameSession& game)
             blocker = concat("door:", entity.tag, " open=", entity.open ? 1 : 0, " locked=", entity.locked ? 1 : 0,
                              " key=", entity.keyName.empty() ? "-" : entity.keyName);
         }
-        return done(game, false, concat("reason=blocked target=", targetText_, " remaining=", fixed(remaining), " blocker=", blocker));
+        return done(game, false, concat("reason=blocked target=", targetText_, " remaining=", fixed(static_cast<double>(remaining)), " blocker=", blocker));
     }
     if (game.moveOutcome() == GameSession::MoveOutcome::Unreachable && !(game.moveAborted() && retries_ < 6)) {
         // A walk aborted against a creature in its way (005d0840 "totally blocked", the bump limit): the way is still
@@ -1101,13 +1101,13 @@ int WalkDriver::pollGoto(GameSession& game)
         std::size_t unusedDoor = kNone;
         if (retries_ < 6 && game.pathExists(at, {targetX_, targetY_, targetZ_}, &unusedDoor)) {
             ++retries_;
-            logInfo(concat("WALK note step=", stepNo_, " goto aborted against a creature remaining=", fixed(remaining),
+            logInfo(concat("WALK note step=", stepNo_, " goto aborted against a creature remaining=", fixed(static_cast<double>(remaining)),
                            " retry=", retries_));
             phase_ = 0;
             retryWaitUntil_ = sim_ + 2.0;
             return 0;
         }
-        return done(game, false, concat("reason=unreachable target=", targetText_, " remaining=", fixed(remaining)));
+        return done(game, false, concat("reason=unreachable target=", targetText_, " remaining=", fixed(static_cast<double>(remaining))));
     }
     // The walk ended short without a verdict: a scene or script took the control (the player would click again).
     const std::string block = blockReason(game);
@@ -1120,13 +1120,13 @@ int WalkDriver::pollGoto(GameSession& game)
             }
         }
         logInfo(concat("WALK note step=", stepNo_, " goto interrupted block=", block.empty() ? "-" : block, " remaining=",
-                       fixed(remaining), " retry=", retries_, " move=", static_cast<int>(game.moveOutcome()), " at=",
-                       fixed(at.x), ",", fixed(at.y)));
+                       fixed(static_cast<double>(remaining)), " retry=", retries_, " move=", static_cast<int>(game.moveOutcome()), " at=",
+                       fixed(static_cast<double>(at.x)), ",", fixed(static_cast<double>(at.y))));
         phase_ = 0;
         retryWaitUntil_ = sim_ + 2.0; // the player clicks again a moment later, not in the same frame
         return 0;
     }
-    return done(game, false, concat("reason=ended-short target=", targetText_, " remaining=", fixed(remaining), " block=",
+    return done(game, false, concat("reason=ended-short target=", targetText_, " remaining=", fixed(static_cast<double>(remaining)), " block=",
                                     block.empty() ? "-" : block));
 }
 
@@ -1244,7 +1244,7 @@ int WalkDriver::pollUse(GameSession& game)
             lastProgressY_ = at.y;
             lastProgressAt_ = sim_;
         } else if (sim_ - lastProgressAt_ > 6.0) {
-            return done(game, false, concat("reason=stuck tag=", useTag_, " distance=", fixed(dist2D(at, entity.position))));
+            return done(game, false, concat("reason=stuck tag=", useTag_, " distance=", fixed(static_cast<double>(dist2D(at, entity.position)))));
         }
         return 0;
     }
@@ -1273,7 +1273,7 @@ int WalkDriver::pollUse(GameSession& game)
         } else if (outcome >= 0) {
             return done(game, false, concat("reason=", useOutcomeName(outcome), " tag=", useTag_, " locked=", entity.locked ? 1 : 0,
                                             " key=", entity.keyName.empty() ? "-" : entity.keyName, " distance=",
-                                            fixed(dist2D(at, entity.position))));
+                                            fixed(static_cast<double>(dist2D(at, entity.position)))));
         }
         if (lockedAt_ >= 0.0) {
             if (entity.kind == kotor::EntityKind::Door && entity.open) {
@@ -1284,7 +1284,7 @@ int WalkDriver::pollUse(GameSession& game)
             }
             return done(game, false, concat("reason=locked tag=", useTag_, " locked=", entity.locked ? 1 : 0, " key=",
                                             entity.keyName.empty() ? "-" : entity.keyName, " distance=",
-                                            fixed(dist2D(at, entity.position))));
+                                            fixed(static_cast<double>(dist2D(at, entity.position)))));
         }
     }
     if (takeoverSeen_ && !blockReason(game).empty()) {
@@ -1320,7 +1320,7 @@ int WalkDriver::pollUse(GameSession& game)
         blocker = " blocker=door:" + game.scene().entities[game.moveBlockingDoor()].tag;
     }
     return done(game, false, concat("reason=", talk_ ? "no-conversation" : "walk-ended-short", " tag=", useTag_, " distance=",
-                                    fixed(dist2D(at, entity.position)), " move=", static_cast<int>(game.moveOutcome()), blocker));
+                                    fixed(static_cast<double>(dist2D(at, entity.position))), " move=", static_cast<int>(game.moveOutcome()), blocker));
 }
 
 // dialogue -----------------------------------------------------------------------------------------
@@ -1420,7 +1420,7 @@ int WalkDriver::pollFight(GameSession& game)
         fightEver_.insert(key);
         ++count;
         if (alive.size() < 200) {
-            alive += (alive.empty() ? "" : ",") + entity.tag + "@" + fixed(distance, 1) + "/hp" + std::to_string(entity.hitPoints);
+            alive += (alive.empty() ? "" : ",") + entity.tag + "@" + fixed(static_cast<double>(distance), 1) + "/hp" + std::to_string(entity.hitPoints);
         }
         if (distance < nearestDistance) {
             nearestDistance = distance;
@@ -1602,7 +1602,7 @@ int WalkDriver::doExpect(GameSession& game)
             return done(game, false, "reason=unknown-target tag=" + args[1]);
         }
         const float distance = dist2D(game.controlledPosition(), game.scene().entities[index].position);
-        return verdict(distance <= std::atof(args[2].c_str()), concat("distance=", fixed(distance)));
+        return verdict(static_cast<double>(distance) <= std::atof(args[2].c_str()), concat("distance=", fixed(static_cast<double>(distance))));
     }
     if (what == "item" && args.size() >= 4) {
         // How many of an item the party carries or wears (the stacks of the inventory with that resref).
@@ -1654,8 +1654,8 @@ int WalkDriver::doList(GameSession& game)
         if (entity.kind == kotor::EntityKind::Creature) {
             extra += concat(" hostile=", entity.hostile ? 1 : 0, " dead=", entity.dead ? 1 : 0, " hp=", entity.hitPoints);
         }
-        logInfo(concat("WALK entity #", i, " obj=", game.objectForEntityIndex(i), " tag=", entity.tag, " kind=", kindName(entity.kind), " pos=", fixed(entity.position.x), ",",
-                       fixed(entity.position.y), ",", fixed(entity.position.z), " dist=", fixed(distance, 1), extra));
+        logInfo(concat("WALK entity #", i, " obj=", game.objectForEntityIndex(i), " tag=", entity.tag, " kind=", kindName(entity.kind), " pos=", fixed(static_cast<double>(entity.position.x)), ",",
+                       fixed(static_cast<double>(entity.position.y)), ",", fixed(static_cast<double>(entity.position.z)), " dist=", fixed(static_cast<double>(distance), 1), extra));
     }
     return done(game, true, concat("entities=", printed));
 }
@@ -1708,7 +1708,7 @@ int WalkDriver::finish(GameSession* game, bool scriptFinished, const std::string
     std::sort(sorted.begin(), sorted.end());
     double total = 0.0;
     for (const float value : sorted) {
-        total += value;
+        total += static_cast<double>(value);
     }
     const auto at = [&](double fraction) {
         return sorted.empty() ? 0.0f : sorted[std::min(sorted.size() - 1, static_cast<std::size_t>(fraction * static_cast<double>(sorted.size())))];
@@ -1718,11 +1718,12 @@ int WalkDriver::finish(GameSession* game, bool scriptFinished, const std::string
     for (const float value : sorted) {
         if (value > 250.0f) {
             ++stalls;
-            stallMs += value;
+            stallMs += static_cast<double>(value);
         }
     }
     logInfo(concat("WALK frames count=", sorted.size(), " avg_ms=", fixed(sorted.empty() ? 0.0 : total / static_cast<double>(sorted.size())),
-                   " p50_ms=", fixed(at(0.5)), " p99_ms=", fixed(at(0.99)), " max_ms=", fixed(sorted.empty() ? 0.0 : sorted.back()),
+                   " p50_ms=", fixed(static_cast<double>(at(0.5))), " p99_ms=", fixed(static_cast<double>(at(0.99))),
+                   " max_ms=", fixed(sorted.empty() ? 0.0 : static_cast<double>(sorted.back())),
                    " stalls_over_250ms=", stalls, " stall_total_ms=", fixed(stallMs, 0)));
     for (const auto& [module, ms] : loads_) {
         logInfo(concat("WALK load-time module=", module, " ms=", fixed(ms, 0)));
@@ -1787,8 +1788,8 @@ bool walkStartAtWaypoint(GameSession& game, const std::string& tag)
     for (const kotor::Entity& entity : game.scene().entities) {
         if (entity.kind == kotor::EntityKind::Waypoint && lowerText(entity.tag) == wanted) {
             const bool ok = game.walkPlaceLeader(entity.position, entity.bearing);
-            logInfo(concat("WALK start waypoint=", tag, " ok=", ok ? 1 : 0, " pos=", fixed(entity.position.x), ",", fixed(entity.position.y),
-                           ",", fixed(entity.position.z)));
+            logInfo(concat("WALK start waypoint=", tag, " ok=", ok ? 1 : 0, " pos=", fixed(static_cast<double>(entity.position.x)), ",", fixed(static_cast<double>(entity.position.y)),
+                           ",", fixed(static_cast<double>(entity.position.z))));
             return ok;
         }
     }

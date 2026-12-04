@@ -22,7 +22,7 @@ double pointsExact(float cr, const std::array<float, 4>& fractionalMin)
 {
     if (cr <= 0.0f || cr >= 1.0f) {
         if (cr >= 0.0f && cr <= 50.0f) {
-            return tablePoints(static_cast<int>(cr));
+            return static_cast<double>(tablePoints(static_cast<int>(cr)));
         }
         return std::pow(1.5, static_cast<double>(cr));
     }

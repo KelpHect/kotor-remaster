@@ -184,8 +184,8 @@ void DialogueScreen::updateComputer()
                 const kotor::GuiControl& proto = list->proto.front();
                 const float dim = proto.hilight.present ? static_cast<float>(proto.hilight.dimension) : 0.0f;
                 float total = 0.0f;
-                for (const std::string& text : lines) {
-                    total += painter_->measureText(proto.font, text, static_cast<float>(proto.extent.width) - 2.0f * dim)
+                for (const std::string& entryText : lines) {
+                    total += painter_->measureText(proto.font, entryText, static_cast<float>(proto.extent.width) - 2.0f * dim)
                         + 2.0f * dim;
                 }
                 overflow = total > static_cast<float>(list->extent.top + list->extent.height - proto.extent.top);

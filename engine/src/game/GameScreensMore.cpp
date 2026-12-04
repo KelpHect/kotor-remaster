@@ -57,7 +57,8 @@ std::string lowerOfText(std::string text)
 std::string alnumLower(const std::string& text)
 {
     std::string out;
-    for (const unsigned char c : text) {
+    for (const char raw : text) {
+        const unsigned char c = static_cast<unsigned char>(raw);
         if (std::isalnum(c) != 0) {
             out += static_cast<char>(std::tolower(c));
         }

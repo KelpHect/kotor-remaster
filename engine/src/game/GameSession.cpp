@@ -1184,7 +1184,7 @@ void GameSession::updateTimers(float dt)
     // Retail UpdateState 004b0b70 runs due events in time order until the head is later than
     // the time it read, so a command posted with no delay by one of them runs in this pass.
     // The cap only stops a script that keeps posting itself from hanging the frame.
-    scriptWorld_.advanceClock(dt);
+    scriptWorld_.advanceClock(static_cast<double>(dt));
     int ranThisPass = 0;
     while (ranThisPass++ < 4096) {
         const std::optional<script::Timer> next = scriptWorld_.popDue();
@@ -1349,7 +1349,7 @@ void GameSession::syncPlayerToScriptWorld()
     if (pc == nullptr) {
         return;
     }
-    pc->position = {position_.x, position_.y, position_.z};
+    pc->position = {static_cast<double>(position_.x), static_cast<double>(position_.y), static_cast<double>(position_.z)};
     pc->hp = playerHp_;
     pc->attrs["level"] = static_cast<std::int64_t>(character_.level);
     pc->attrs["xp"] = static_cast<std::int64_t>(character_.xp);
@@ -1759,7 +1759,7 @@ HeadQuat headSlerp(HeadQuat a, HeadQuat b, float t)
     }
     HeadQuat out{};
     if (dot > 0.9995f) {
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             out[i] = a[i] + (b[i] - a[i]) * t;
         }
     } else {
@@ -1767,7 +1767,7 @@ HeadQuat headSlerp(HeadQuat a, HeadQuat b, float t)
         const float sinTheta = std::sin(theta);
         const float s0 = std::sin((1.0f - t) * theta) / sinTheta;
         const float s1 = std::sin(t * theta) / sinTheta;
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             out[i] = a[i] * s0 + b[i] * s1;
         }
     }
@@ -1863,7 +1863,8 @@ void GameSession::syncEntityToScriptWorld(std::size_t index)
         return;
     }
     const kotor::Entity& entity = scene_.entities[index];
-    object->position = {entity.position.x, entity.position.y, entity.position.z};
+    object->position = {static_cast<double>(entity.position.x), static_cast<double>(entity.position.y),
+                        static_cast<double>(entity.position.z)};
     object->hp = entity.hitPoints;
     object->valid = !entity.dead;
     object->tag = entity.tag.empty() ? object->tag : entity.tag;
@@ -2219,7 +2220,8 @@ void GameSession::initScriptWorld()
                 tag = "entity_" + std::to_string(i);
             }
             script::GameObject& object = scriptWorld_.addObject(tag, 100, 0, !entity.dead);
-            object.position = {entity.position.x, entity.position.y, entity.position.z};
+            object.position = {static_cast<double>(entity.position.x), static_cast<double>(entity.position.y),
+                               static_cast<double>(entity.position.z)};
             object.hp = entity.hitPoints;
             object.attrs["ac"] = static_cast<std::int64_t>(
                 entity.defense > 0 ? entity.defense : 10);
@@ -2390,7 +2392,7 @@ void GameSession::flushScriptEvents()
 
 void GameSession::updateScripts(float dt)
 {
-    heartbeatTimer_ += dt;
+    heartbeatTimer_ += static_cast<double>(dt);
     if (heartbeatTimer_ >= 6.0) {
         heartbeatTimer_ = 0.0;
         runSceneHook("Mod_OnHeartbeat", scriptWorld_.pc);
@@ -2487,7 +2489,7 @@ bool GameSession::seekMovie(float seconds)
     }
     movieFrameIndex_ = index;
     if (audio_ && movieAudioVoice_ != 0) {
-        audio_->mixer().setVoiceCursor(movieAudioVoice_, movieTime_);
+        audio_->mixer().setVoiceCursor(movieAudioVoice_, static_cast<double>(movieTime_));
     }
     return true;
 }
@@ -2602,7 +2604,7 @@ void GameSession::advanceMovie(float dt)
         }
     }
     if (audio_ && movieAudioVoice_ != 0) {
-        audio_->mixer().setVoiceCursor(movieAudioVoice_, movieTime_);
+        audio_->mixer().setVoiceCursor(movieAudioVoice_, static_cast<double>(movieTime_));
     }
     if (movieTime_ >= movieDuration_) {
         movieTime_ = movieDuration_;
@@ -2665,7 +2667,7 @@ bool GameSession::startPazaak(std::int32_t opponentDeck, std::string endScript,
             const kotor::TwoDa decks = kotor::TwoDa::parse(std::move(*data), "pazaakdecks");
             std::size_t row = static_cast<std::size_t>(std::max(0, opponentDeck));
             if (opponentDeck < 0 && decks.rowCount() > 0) {
-                row = static_cast<std::size_t>((seed >> 3) % decks.rowCount());
+                row = (seed >> 3) % decks.rowCount();
             }
             for (std::size_t column = 0; column < 10 && column < decks.columnCount() && row < decks.rowCount(); ++column) {
                 const std::string cell = decks.cell(row, column);
@@ -6525,7 +6527,7 @@ bool GameSession::addJournalQuest(const std::string& plotId, std::int32_t state,
     if (const JournalCategory* category = journalCategory(plotId); category != nullptr) {
         const auto entry = category->entries.find(state);
         if (entry != category->entries.end()) {
-            const std::int32_t plot = plotXp(category->plotIndex, entry->second.xpPercentage);
+            const std::int32_t plot = plotXp(category->plotIndex, static_cast<double>(entry->second.xpPercentage));
             giveXp(plot);
             statusFeedback(2, plot);
         }
@@ -7056,7 +7058,7 @@ std::optional<std::vector<script::Value>> GameSession::action(
     case 342: // GetLevelByPosition
         return intCells(character_.level);
     case 343: // GetLevelByClass
-        return intCells(static_cast<std::int64_t>(intArg(0)) == character_.classId
+        return intCells(intArg(0) == character_.classId
                             ? character_.level
                             : 0);
     case 701: // GetIsConversationActive
@@ -7610,9 +7612,8 @@ bool GameSession::load(const std::filesystem::path& path)
                                                               : first + 1);
                 if (first != std::string::npos && second != std::string::npos) {
                     merchantDeltas.push_back({value.substr(0, first),
-                                              static_cast<std::size_t>(
-                                                  std::stoul(value.substr(first + 1,
-                                                                          second - first - 1))),
+                                              std::stoul(value.substr(first + 1,
+                                                                      second - first - 1)),
                                               std::stoi(value.substr(second + 1))});
                 }
             } else if (key == "merchant_gold") {
@@ -8073,7 +8074,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
             if (local.type == 1) {
                 scriptWorld_.setLocal(object, local.name, script::Value::makeInt(local.integer));
             } else if (local.type == 2) {
-                scriptWorld_.setLocal(object, local.name, script::Value::makeFloat(local.number));
+                scriptWorld_.setLocal(object, local.name, script::Value::makeFloat(static_cast<double>(local.number)));
             } else if (local.type == 3) {
                 scriptWorld_.setLocal(object, local.name, script::Value::makeString(local.text));
             }
@@ -8111,7 +8112,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
                     data.args.push_back(script::Value::makeInt(value));
                 }
                 for (const float value : held.floats) {
-                    data.args.push_back(script::Value::makeFloat(value));
+                    data.args.push_back(script::Value::makeFloat(static_cast<double>(value)));
                 }
                 const std::int64_t id = api.sim().engine.add(std::move(data));
                 applyEffectRecord(api, durationType, id, entityObjects_[index], held.duration, script::kObjectInvalid,
