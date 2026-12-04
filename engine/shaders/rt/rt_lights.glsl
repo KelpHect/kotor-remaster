@@ -21,6 +21,8 @@ struct RtLight {
 const uint kEmissiveAdditive = 1u; // drawn ONE / SRC_ALPHA: the texel's alpha scales the light
 const uint kEmissiveParticle = 2u;
 const uint kEmissiveTwoSided = 4u;
+const uint kEmissiveMasked = 8u;  // a remaster emitter (surface table): only texels past radiance.w's luminance glow
+const uint kEmissiveChroma = 16u; // ... and only saturated ones (screens; surface_material.glsl kSurfEmitChroma)
 
 struct RtEmissive {
     vec4 p0;       // xyz, w = area
@@ -28,7 +30,8 @@ struct RtEmissive {
     vec4 p2;       // xyz, w = flags (bits)
     vec4 uv01;     // uv of p0, uv of p1
     vec4 uv2;      // uv of p2, unused
-    vec4 radiance; // rgb: what scales the texel (self-illumination or vertex colour x strength), w = unused
+    vec4 radiance; // rgb: what scales the texel (self-illumination or vertex colour x strength), w = the
+                   // luminance threshold of a kEmissiveMasked emitter
 };
 
 layout(set = RT_SET, binding = 3, std430) readonly buffer RtLights { RtLight lights[]; };
@@ -93,6 +96,17 @@ vec3 emissiveRadiance(RtEmissive e, vec2 bary, float cosine)
     vec3 colour = texel.rgb * e.radiance.rgb;
     if ((flags & kEmissiveAdditive) != 0u) {
         colour *= texel.a;
+    }
+    if ((flags & kEmissiveMasked) != 0u) {
+        // The same mask as the raster emission (surface_material.glsl surfaceEmissionMask).
+        float luminance = dot(texel.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float mask = smoothstep(e.radiance.w, e.radiance.w + 0.15, luminance);
+        if ((flags & kEmissiveChroma) != 0u) {
+            float high = max(texel.r, max(texel.g, texel.b));
+            float low = min(texel.r, min(texel.g, texel.b));
+            mask *= smoothstep(0.35, 0.6, (high - low) / max(high, 1e-3));
+        }
+        colour *= mask;
     }
     return colour;
 }

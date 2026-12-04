@@ -14,6 +14,11 @@
 #define REMASTER 1
 #define RT_SET 5
 #include "rt_frame.glsl"
+#ifdef NATURE
+// Lane nature (docs/remaster/nature.md): the RM_TRACED build with the grass and foliage terms (nature_shade.glsl).
+#include "../nature_frame.glsl"
+layout(location = 8) in vec2 vNature;
+#endif
 #ifdef RM_TRACED
 layout(set = RT_SET, binding = 6) uniform usampler2D tracedShadow;    // rt_shadows.comp: 4 bits per casting light
 // The denoised reflection (rt_refl_denoise.glsl): rgb the reflected light x hit fraction, a = layer (1 the mirror
@@ -89,7 +94,24 @@ layout(set = 4, binding = 0) uniform Frame {
     mat4 unjitteredViewProjection;
     mat4 previousViewProjection;
     vec4 frameParams; // w: the texture mip bias for the temporal upscaler (log2(render / output) - 1; 0 without)
+#ifdef NATURE
+    NATURE_FRAME_FIELDS
+#endif
 } frame;
+// Surface materials (surface_material.glsl, docs/remaster/materials.md): this draw's record is pc.motion.w
+// (RM_TRACED declares the table above, for the traced reflection's strength).
+#include "surface_material.glsl"
+#ifndef RM_TRACED
+layout(set = 4, binding = 1, std430) readonly buffer SurfaceMaterials { SURFACE_TABLE_BODY; };
+#endif
+SurfaceMaterial drawSurface()
+{
+    uint index = uint(max(pc.motion.w, 0.0));
+    return surfaceRecords[index < surfaceHeader.x ? index : 0u];
+}
+#ifdef NATURE
+#include "../nature_shade.glsl"
+#endif
 
 const float kRingBytes[32] = float[32](135.0, 135.0, 134.0, 133.0, 132.0, 131.0, 130.0, 128.0, 127.0, 126.0,
                                        124.0, 123.0, 122.0, 121.0, 120.0, 119.0, 119.0, 119.0, 120.0, 121.0, 122.0, 123.0, 124.0, 126.0, 127.0,
@@ -302,6 +324,9 @@ void main()
         // SPIR-V 1.6: demoted to a helper, which runs on so its quad's derivatives below stay defined.
         discard;
     }
+#ifdef NATURE
+    texel.rgb = natureGrassTexel(texel.rgb, vTexCoord * pc.uv.xy + pc.uv.zw); // hook 1: grass ground and roots
+#endif
     if (pc.params.w > 3.5) {
         vec2 uv = gl_FragCoord.xy * pc.lightPositions[0].xy;
         float n = ringSample(uv, pc.lightPositions[0].z) * 2.0 - 1.0;
@@ -385,6 +410,10 @@ void main()
         }
         litTerm = min(light + vTint.rgb, vec3(1.0));
         color = texel.rgb * litTerm + specular * (1.0 - texel.a);
+#ifdef NATURE
+        // Hook 2: the sun through the foliage, by the share of light the bake (less the traced shadows) gives here.
+        color += natureTranslucency(vWorld, normal, texel.rgb, clamp(dot(litTerm, vec3(0.299, 0.587, 0.114)) * 1.5, 0.0, 1.0));
+#endif
     }
 #ifdef RM_TRACED
     // Ray-traced reflections by material (rt_specular.glsl): the reflectance at this view.
@@ -458,6 +487,15 @@ void main()
 #endif
     if (pc.params.w > 1.5 && pc.params.w < 2.5) {
         alpha = 1.0;
+    }
+    // Remaster emission (surface_material.glsl, docs/remaster/materials.md "Emission"): a light, sign or screen
+    // adds its own light in linear HDR, above SDR white, so bloom, the tone map and FSR see it glow. Opaque and
+    // alpha-blended batches (an additive one adds its light already), not the force shell.
+    if (pc.params.w < 2.5 && pc.motion.y < 1.5 && pc.motion.w >= 0.0) {
+        vec3 emitted = surfaceEmission(drawSurface(), texel.rgb);
+        if (max(emitted.r, max(emitted.g, emitted.b)) > 0.0) {
+            color = pow(pow(max(color, vec3(0.0)), vec3(2.2)) + emitted, vec3(1.0 / 2.2));
+        }
     }
     if (pc.fogColor.w > 0.5) {
         float fog = clamp((length(vWorld - pc.eye.xyz) - pc.eye.w) / max(pc.ambient.w - pc.eye.w, 1.0), 0.0, 1.0);

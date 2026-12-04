@@ -40,16 +40,17 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 bool giRelit() { return gl.mode.x > 0.5; }
 
-// The material table's class of a hit (kSurfUnknown without a table).
-uint giSurfaceKind(GeomRecord r)
+// The material table's record of a hit (an unknown record without a table).
+SurfaceMaterial giSurface(GeomRecord r)
 {
+    SurfaceMaterial none = SurfaceMaterial(kSurfUnknown, 0u, 1.0, 0.0, 0.04, 0.0, 0u, 0u);
     uvec2 address = uvec2(r.pad0, r.pad1);
     if (all(equal(address, uvec2(0u)))) {
-        return kSurfUnknown;
+        return none;
     }
     SurfaceTable table = SurfaceTable(address);
     uint count = table.surfaceHeader.x;
-    return count == 0u ? kSurfUnknown : table.surfaceRecords[r.texture < count ? r.texture : 0u].kind;
+    return count == 0u ? none : table.surfaceRecords[r.texture < count ? r.texture : 0u];
 }
 
 // The sky seen along a direction (relit): relight's sky from above, its ground bounce from below.
@@ -89,21 +90,25 @@ vec3 giRelitHit(Surface s, vec3 dir, ivec2 pixel, float dist)
     float lod = hitLod(r.texture, dist);
     vec4 texel = rtTexel(r.texture, s.uv, lod);
     vec3 albedo = pow(texel.rgb, vec3(2.2));
-    uint kind = giSurfaceKind(r);
+    SurfaceMaterial surface = giSurface(r);
+    uint kind = surface.kind;
     if (kind == kSurfSky) {
         return giSkyRadiance(dir); // a sky dome stands for the sky
     }
     if ((r.flags & kGeomUnlit) != 0u) {
         return albedo; // drawn full bright: the texel is what it sends
     }
-    // What it glows with. The ReSTIR emissive pass (rt_emissive.comp) samples the self-illuminated triangles
-    // directly, so while it runs a GI ray does not count them again. Emissive-class surfaces without vertex
-    // self-illumination (lightmapped light strips, screens) are not in its list: their texel glows here.
+    // What it glows with. The ReSTIR emissive pass (rt_emissive.comp) samples the self-illuminated triangles and
+    // the material table's emitters (lights, signs, screens: writeLights) directly, so while it runs a GI ray does
+    // not count them again; without it their emission (surface_material.glsl) glows here. Emissive-class surfaces
+    // that are neither keep the stand-in glow.
     vec3 emission = vec3(0.0);
+    bool emitter = unpackHalf2x16(surface.pad).x > 0.0;
     if ((rtFrame.frame.x & kFeatureEmissive) == 0u) {
         emission += albedo * pow(clamp(s.selfIllum, vec3(0.0), vec3(1.0)), vec3(2.2));
+        emission += surfaceEmission(surface, texel.rgb);
     }
-    if (kind == kSurfEmissive && dot(s.selfIllum, s.selfIllum) < 0.25) {
+    if (kind == kSurfEmissive && !emitter && dot(s.selfIllum, s.selfIllum) < 0.25) {
         emission += albedo * gl.mode.w;
     }
 
