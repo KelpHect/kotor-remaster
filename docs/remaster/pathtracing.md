@@ -161,6 +161,9 @@ below, and its indirect light comes off the lightmapped world.
 | Unlit surfaces | `batchShadeMode > 0.5` (unlit parts the BLAS holds) | Emit their texel, reflect nothing |
 | Lightmaps | `TextureBatch::lightmap` (rm-rt's `kGeomLightmap` records) | The light of lightmapped surfaces, and what paths see leave them (above) |
 | Creature shadow | `pickShadowLight` / `buildShadowFrame`'s fan (00450730) | Lightmapped primaries darken by the fan's alpha where the first hit towards the shadow light is a dynamic mesh (`ptCreatureShadow`) |
+| Lamp colour | `WorldLight::colour` without the multiplier (`RtLight.info.w` carries it) | Retail's object binder 004a3f70 lights creatures and placeables with the colour alone; only vertex-lit surfaces take lamp samples |
+| Sun-like lamps | Radius above 1000 (retail's threshold, 0073d6fc) | Their shadow rays stop at 100 units and pass unlit shells: the backdrop and sky dome around the area shadow nothing (unk_m41aa's only creature light sits at (-398, 464, 510)) |
+| Light sum | `pt_accumulate` `retailSum` | Direct and indirect are added on display values and clamped at 1, as retail's vertex lighting adds ambient and lamps; each keeps its traced visibility. Lightmapped pixels are unchanged |
 | Texture mips | Each hit triangle's UV and lightmap-UV density (`ptLod`) | The cone footprint in texels; rt_common's one-repeat-per-unit guess read mips several levels too small |
 
 Light is counted in the Classic shader's own units. A surface lit by D shows `albedo x D`, and in display

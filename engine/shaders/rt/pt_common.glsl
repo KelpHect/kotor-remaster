@@ -316,7 +316,7 @@ float ptVisibility(vec3 origin, vec3 dir, float tmax)
     return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT ? transmit : 0.0;
 }
 
-// The sun's shadow ray. Retail's sun is a point light far outside the area (gidy_sun at 4000, 4500, 7000), so
+// The sun's and the lamps' shadow ray. Retail's sun is a point light far outside the area (gidy_sun at 4000, 4500, 7000), so
 // whatever lies between is in front of it, except unlit geometry: the sky dome (and other unlit shells) that
 // encloses an outdoor area would otherwise put the whole area in its shadow. The closest hit decides: unlit,
 // the sun shines through it; anything else, the point is in shadow. Transmissive surfaces as ptVisibility.
@@ -517,7 +517,12 @@ vec3 lightSample(uint id, vec2 u, vec3 p, vec3 n, out vec3 dir, out float dist)
         float attenuation = pow(1.0 / (1.0 + k * d2), 2.2);
         float x = dist / max(sqrt(4.5 / k), 0.1);
         float window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
-        return toLinear(l.colour.rgb) * attenuation * window * window * max(dot(n, dir), 0.0);
+        // The colour without its multiplier: what lamps light is vertex-lit (creatures, placeables, room parts
+        // without a lightmap; lightmapped surfaces take no lamp samples), and retail's object binder 004a3f70
+        // gives those the colour alone (Material.cpp sampleLights).
+        float multiplier = uintBitsToFloat(l.info.w);
+        vec3 colour = multiplier > 0.0 ? l.colour.rgb / multiplier : l.colour.rgb;
+        return toLinear(colour) * attenuation * window * window * max(dot(n, dir), 0.0);
     }
     RtEmissive e = AT(emissive, id - ptLightCount());
     vec2 bary;
@@ -535,23 +540,37 @@ vec3 lightSample(uint id, vec2 u, vec3 p, vec3 n, out vec3 dir, out float dist)
     return radiance * abs(cosLight) * cosSurface * e.p0.w / (kPi * d2);
 }
 
+// Beyond this, nothing shadows a sun-like lamp (world units; engine choice, about an area's scale).
+const float kSunLampShadowReach = 100.0;
+
 // The shadow ray of a light sample: emitters and lamps do not shadow themselves.
+// - Emitter triangles lie in the area: any hit shadows them.
+// - Lamps: rm-rt's rule (the last 10 % of the ray, at least 0.25 and at most 1 unit, is the lamp's housing).
+// - A sun-like lamp, radius above 1000 (retail's own threshold for such lights, 0073d6fc in the shadow fan
+//   0044ff50): unk_m41aa's light at (-398, 464, 510), radius 5000, is the only light retail binds to the
+//   player. It stands outside the area, so the sky dome and the backdrop scenery around the area lie between;
+//   neither shadows anything in retail, nor in the area's lightmaps (the sand under it is lit). Its shadow ray
+//   stops at kSunLampShadowReach and passes unlit shells, like the sun's.
+// - The sun: ptSunVisibility.
 float lightVisibility(uint id, vec3 p, vec3 n, vec3 dir, float dist)
 {
     vec3 origin = ptOffset(p, n);
     float tmax = dist;
-    if (id < ptLightCount()) {
-        if (id != 0u) {
-            // rm-rt's rule: the last 10 % of the ray, at least 0.25 and at most 1 unit, is not traced (the lamp's housing).
-            tmax = dist - clamp(dist * 0.1, 0.25, 1.0);
-        }
-    } else {
+    bool sunLike = id == 0u;
+    if (id >= ptLightCount()) {
         tmax = dist * 0.995 - 0.01;
+    } else if (id != 0u) {
+        tmax = dist - clamp(dist * 0.1, 0.25, 1.0);
+        RtLight l = AT(lights, id - 1u);
+        if (l.colour.w < 9.0 / (2.0 * 1000.0 * 1000.0)) { // k = 9 / (2 r^2): r above 1000
+            sunLike = true;
+            tmax = min(tmax, kSunLampShadowReach);
+        }
     }
     if (tmax <= 0.0) {
         return 1.0;
     }
-    return id == 0u ? ptSunVisibility(origin, dir, tmax) : ptVisibility(origin, dir, tmax);
+    return sunLike ? ptSunVisibility(origin, dir, tmax) : ptVisibility(origin, dir, tmax);
 }
 
 // One next-event estimate (no reuse): a light picked by its weight, its D over the pick probability.

@@ -112,7 +112,7 @@ static_assert(sizeof(GeomRecord) == 80, "GeomRecord must match shaders/rt/rt_com
 struct RtLight {
     float position[4]; // xyz, w = source sphere radius
     float colour[4];   // rgb colour x multiplier, w = quadratic attenuation
-    std::uint32_t info[4]; // flags, first fixture triangle, fixture triangle count, unused
+    std::uint32_t info[4]; // flags, first fixture triangle, fixture triangle count, multiplier (float bits)
 };
 static_assert(sizeof(RtLight) == 48, "RtLight must match shaders/rt/rt_lights.glsl");
 
@@ -3058,6 +3058,9 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
         out.colour[2] = light.colour.z * light.multiplier;
         out.colour[3] = 9.0f / (2.0f * radius * radius);
         out.info[0] = (light.shadow ? kLightShadow : 0u) | (light.fading || light.dynamicType != 0 ? kLightDynamic : 0u);
+        // The multiplier alone (float bits): retail lights creatures and placeables with the colour without it
+        // (object binder 004a3f70; Material.cpp sampleLights), which the path tracer follows.
+        std::memcpy(&out.info[3], &light.multiplier, sizeof(float));
         lights.push_back(out);
     }
     std::size_t fixtures = 0;
