@@ -1382,6 +1382,27 @@ private:
                 });
             if (hasKhronos) {
                 layers.push_back("VK_LAYER_KHRONOS_validation");
+                // FSR 4 frame generation's swapchain (amd_fidelityfx_framegeneration_vk, provider 4.0.0) hands at
+                // least one handle straight to the driver, bypassing the layers. The validation layer's unique
+                // (wrapped) handles then reach the driver as pointers and it faults (amdvlk64 IcdPresentBuffers,
+                // RX 9070 XT, 4 Dec 2026; the same run without validation works). With frame generation asked,
+                // validation keeps every check but leaves the handles unwrapped.
+                if (fgDebugUtils) {
+                    std::uint32_t layerExtensionCount = 0;
+                    vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &layerExtensionCount, nullptr);
+                    std::vector<VkExtensionProperties> layerExtensions(layerExtensionCount);
+                    if (layerExtensionCount > 0) {
+                        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &layerExtensionCount,
+                                                               layerExtensions.data());
+                    }
+                    if (hasExtension(layerExtensions, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)) {
+                        extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+                        validationUnwrapped_ = true;
+                    } else {
+                        logWarn("Frame generation with validation: VK_EXT_validation_features unavailable, so the "
+                                "layer wraps handles and FSR 4 frame generation may crash");
+                    }
+                }
             } else {
                 logWarn("VK_LAYER_KHRONOS_validation is not installed; continuing without it");
             }
@@ -1402,6 +1423,15 @@ private:
         createInfo.ppEnabledExtensionNames = extensions.data();
         createInfo.enabledLayerCount = static_cast<std::uint32_t>(layers.size());
         createInfo.ppEnabledLayerNames = layers.data();
+        const VkValidationFeatureDisableEXT unwrapped[] = {VK_VALIDATION_FEATURE_DISABLE_UNIQUE_HANDLES_EXT};
+        VkValidationFeaturesEXT validationFeatures{};
+        validationFeatures.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+        validationFeatures.disabledValidationFeatureCount = 1;
+        validationFeatures.pDisabledValidationFeatures = unwrapped;
+        if (validationUnwrapped_) {
+            createInfo.pNext = &validationFeatures;
+            logInfo("Vulkan validation: unique handles off (FSR frame generation calls the driver directly)");
+        }
 
         VkResult result = vkCreateInstance(&createInfo, nullptr, &instance_);
         if (result != VK_SUCCESS) {
@@ -3490,6 +3520,7 @@ private:
     bool memoryBudget_ = false;   // VK_EXT_memory_budget enabled (VRAM budget queries)
     // HDR display output (docs/remaster/frame.md).
     bool hdrInstance_ = false;  // VK_EXT_swapchain_colorspace enabled
+    bool validationUnwrapped_ = false; // validation layer without unique handles (FSR frame generation)
     bool hdrMetadata_ = false;  // VK_EXT_hdr_metadata enabled
     bool hdrRefused_ = false;   // the remaster frame is unavailable: HDR output would have no tone mapping
     int hdrMode_ = 0;           // 0 SDR, 1 HDR10, 2 scRGB (this swapchain)
