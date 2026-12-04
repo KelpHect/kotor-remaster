@@ -101,7 +101,7 @@ void EncounterPlanner::initial(std::vector<EncounterPick>& picks, int cap)
         int next = i;
         if (entry.singleSpawn && !spawnedLocal) {
             add(picks, entry); // a single-spawn creature comes in first, whatever the budget
-            spawnedLocal = true;
+            spawnedLocal = true; // NOLINT(clang-analyzer-deadcode.DeadStores): mirrors the retail local
         } else if (cr != 0.0f && points <= budget + tolerance) {
             if (i + 1 < count && list[static_cast<std::size_t>(i + 1)].cr == cr) {
                 int groupSize = 1;
