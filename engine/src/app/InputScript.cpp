@@ -31,6 +31,12 @@ bool isWalkVerb(const std::string& op)
     return false;
 }
 
+// Cinema lines (app/Cinema.h): the application runs them; the parser only passes them through.
+bool isCinemaVerb(const std::string& op)
+{
+    return op == "campath" || op == "track" || op == "orbit" || op == "dolly" || op == "dof" || op == "record";
+}
+
 } // namespace
 
 bool InputScript::hasWalkSteps() const
@@ -75,6 +81,7 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
     std::string line;
     int lineNumber = 0;
     int groups = 0;
+    bool inCampath = false; // between `campath begin` and `campath end`, `key` is a camera key
     while (std::getline(in, line)) {
         ++lineNumber;
         if (const std::size_t hash = line.find('#'); hash != std::string::npos) {
@@ -106,6 +113,19 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
                 return bad();
             }
             step.group = ++groups;
+        }
+        if (isCinemaVerb(op) || (inCampath && op == "key") || (op == "camera" && line.find(" here") != std::string::npos)) {
+            std::string second;
+            words >> second;
+            if (op == "campath") {
+                inCampath = second == "begin" ? true : second == "end" ? false : inCampath;
+            }
+            const std::size_t first = line.find_first_not_of(" \t\r");
+            const std::size_t last = line.find_last_not_of(" \t\r");
+            step.name = line.substr(first, last - first + 1);
+            step.kind = Step::Kind::Cinema;
+            steps_.push_back(step);
+            continue;
         }
         if (op == "section") {
             if (!(words >> section)) {
@@ -195,6 +215,10 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
             step.kind = Step::Kind::Camera;
             if (first == "off") {
                 step.camera[9] = 0.0f;
+                Step stop = step;
+                stop.kind = Step::Kind::Cinema;
+                stop.name = "campath stop";
+                steps_.push_back(stop);
             } else {
                 try {
                     step.camera[0] = std::stof(first);
@@ -373,6 +397,9 @@ std::vector<std::string> InputScript::advance(std::uint64_t nowMs, SDL_Window* w
             return shots;
         case Step::Kind::Script:
             scripts_.push_back(step.name);
+            break;
+        case Step::Kind::Cinema:
+            cinema_.push_back(step.name);
             break;
         case Step::Kind::Camera:
             camera_.on = step.camera[9] > 0.0f;

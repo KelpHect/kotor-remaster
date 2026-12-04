@@ -179,3 +179,18 @@ matrix and the numbers. `kotor_formats` holds the texture cache unit tests.
 - settings.ini holds the options. The options screens do not show them yet.
 - MSAA inside the remaster frame (multisampled HDR, motion and reactive targets) is not done; FSR
   covers anti-aliasing there.
+
+## Capture depth of field (lane/cinema)
+
+Capture tooling for the blog video, not a player option: the input-script line `dof <focus|track> <f-number>`
+(`engine/src/app/Cinema.h`) turns it on, and nothing is built until then. `VulkanDof`
+(`engine/src/render/VulkanDof.{h,cpp}`, shaders `engine/shaders/dof_*`) runs inside `VulkanPostFx::record`,
+after AO and before bloom and the tone map, at render resolution, before FSR (with no other post effect on,
+it runs alone at the same point). After FSR there is no depth, and the tone map is already in this chain, so
+this is the one place where "before the tone map" holds. Bloom then blooms the defocused image, as a lens does.
+
+- Thin-lens circle of confusion from the scene depth; the focal length follows the vertical field of view on
+  a 24 mm sensor, so f-numbers mean what they do on a full-frame camera.
+- Half-resolution prefilter (nearest of four depths), a 48-tap golden-angle gather sorted by signed CoC (no
+  halo around a sharp subject, near-field blur spreads over what is behind it), and a full-resolution
+  composite that leaves in-focus pixels untouched.

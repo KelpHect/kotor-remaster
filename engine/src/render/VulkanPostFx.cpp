@@ -539,7 +539,8 @@ void VulkanPostFx::readTimings(std::uint32_t slot)
 }
 
 void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colour, VkImageView colourView,
-                          VkImageView depthView, VkImageLayout depthLayout, const Camera& camera)
+                          VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
+                          const std::function<void()>& afterAo)
 {
     if (!active() || slot >= slotSets_.size() || extent_.width == 0 || colourView == VK_NULL_HANDLE) {
         return;
@@ -605,6 +606,9 @@ void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colou
     }
     if (queries_ != VK_NULL_HANDLE) {
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, slot * 3u + 1u);
+    }
+    if (afterAo) {
+        afterAo();
     }
 
     if (settings_.bloom && bloom_.levels > 0) {

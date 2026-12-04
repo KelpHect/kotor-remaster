@@ -85,6 +85,9 @@ MODULES: list[tuple[str, str, list[str], tuple]] = [
     ("post_bloom_down.frag", "post_bloom_down.frag", [], ("header", "VulkanPostFxShaders.h", "kPostBloomDownFragSpv")),
     ("post_bloom_up.frag", "post_bloom_up.frag", [], ("header", "VulkanPostFxShaders.h", "kPostBloomUpFragSpv")),
     ("post_composite.frag", "post_composite.frag", [], ("header", "VulkanPostFxShaders.h", "kPostCompositeFragSpv")),
+    ("dof_prefilter.frag", "dof_prefilter.frag", [], ("header", "VulkanDofShaders.h", "kDofPrefilterFragSpv")),
+    ("dof_gather.frag", "dof_gather.frag", [], ("header", "VulkanDofShaders.h", "kDofGatherFragSpv")),
+    ("dof_composite.frag", "dof_composite.frag", [], ("header", "VulkanDofShaders.h", "kDofCompositeFragSpv")),
 ]
 _RT = [
     ("kRmSceneTracedFragSpv", "scene_rt.frag", ["RM_TRACED"]),
@@ -137,6 +140,7 @@ HEADER_NOTES = {
     "VulkanShadowShaders.h": "the stencil shadow pipelines",
     "VulkanUiShaders.h": "the additive UI pipeline",
     "VulkanPostFxShaders.h": "the remaster post passes (AO, bloom, tone map)",
+    "VulkanDofShaders.h": "the capture depth of field passes (app/Cinema.h `dof`)",
     "VulkanRemasterShaders.h": "the remaster ray tracing and path tracing pipelines",
     "VulkanAtmosShaders.h": "the remaster atmosphere (sun shadow map, volumetric haze, scene light composite)",
     "VulkanRelightShaders.h": "the remaster relight mode (the key light's cascaded shadow map)",

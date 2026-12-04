@@ -111,6 +111,20 @@ inline constexpr std::uint32_t kPostCompositeFragPushConstantBytes = 16u;
 inline constexpr std::uint32_t kPostCompositeFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
 inline constexpr std::uint32_t kPostCompositeFragSet0Binding1Count = 1u; // combined_image_sampler bloomTexture
 
+// dof_prefilter.frag (frag)
+inline constexpr std::uint32_t kDofPrefilterFragPushConstantBytes = 32u;
+inline constexpr std::uint32_t kDofPrefilterFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kDofPrefilterFragSet0Binding1Count = 1u; // combined_image_sampler depthTexture
+
+// dof_gather.frag (frag)
+inline constexpr std::uint32_t kDofGatherFragPushConstantBytes = 32u;
+inline constexpr std::uint32_t kDofGatherFragSet0Binding0Count = 1u; // combined_image_sampler halfTexture
+
+// dof_composite.frag (frag)
+inline constexpr std::uint32_t kDofCompositeFragPushConstantBytes = 32u;
+inline constexpr std::uint32_t kDofCompositeFragSet0Binding0Count = 1u; // combined_image_sampler blurTexture
+inline constexpr std::uint32_t kDofCompositeFragSet0Binding1Count = 1u; // combined_image_sampler depthTexture
+
 // rt/scene_rt.frag.rm_traced (frag)
 inline constexpr std::uint32_t kRtSceneRtFragRmTracedPushConstantBytes = 256u;
 inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
