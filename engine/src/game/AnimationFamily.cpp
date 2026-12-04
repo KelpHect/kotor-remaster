@@ -835,7 +835,10 @@ int runAnimationFamilyTest(GameSession& game)
             game.updateAnimations(kTick);
         }
     };
-    const auto clipOf = [&](std::size_t entity) { return lowerOf(bodyMesh(scene, entity)->animation); };
+    const auto clipOf = [&](std::size_t entity) {
+        const kotor::EntityMesh* mesh = bodyMesh(scene, entity);
+        return mesh != nullptr ? lowerOf(mesh->animation) : std::string{};
+    };
     const auto equipCase = [&](std::size_t entity, const WieldCase& c) {
         const std::uint32_t object = game.objectOfBody(entity);
         grantWeaponFeats(game, object); // Whether the sheet may hold it is the items gate's matter.
@@ -1042,7 +1045,9 @@ int runAnimationFamilyTest(GameSession& game)
             // The first attack this mesh has played may not be index 0 by now; compare the family.
             const std::string family(c.attack, 2);
             check(attack.rfind(family, 0) == 0, tag + "_attack_clip");
-            const float attackLength = bodyMesh(scene, entity)->model->animationDuration(bodyMesh(scene, entity)->animation);
+            const kotor::EntityMesh* attackMesh = bodyMesh(scene, entity);
+            const float attackLength = attackMesh != nullptr && attackMesh->model != nullptr
+                ? attackMesh->model->animationDuration(attackMesh->animation) : 0.0f;
             check(attackLength > 0.0f, tag + "_attack_length");
             pump(entity, 0.0f, 3);
             check(clipOf(entity) == attack, tag + "_attack_plays_out");

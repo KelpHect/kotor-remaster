@@ -221,9 +221,9 @@ struct BinkPlayer::Impl {
         std::vector<float> samples;
         int sampleRate = 0;
         int channels = 0;
-        const auto append = [&](const AVFrame* decoded) {
-            const int frameChannels = decoded->ch_layout.nb_channels;
-            const int frameRate = decoded->sample_rate;
+        const auto append = [&](const AVFrame* got) {
+            const int frameChannels = got->ch_layout.nb_channels;
+            const int frameRate = got->sample_rate;
             if (frameChannels <= 0 || frameRate <= 0) {
                 return;
             }
@@ -234,8 +234,8 @@ struct BinkPlayer::Impl {
             if (frameRate != sampleRate || frameChannels != channels) {
                 return;
             }
-            const std::int64_t start = decoded->pts != AV_NOPTS_VALUE
-                ? av_rescale_q(decoded->pts, audioFormat->streams[stream]->time_base,
+            const std::int64_t start = got->pts != AV_NOPTS_VALUE
+                ? av_rescale_q(got->pts, audioFormat->streams[stream]->time_base,
                                AVRational{1, frameRate})
                 : static_cast<std::int64_t>(
                       samples.size() / static_cast<std::size_t>(channels));
@@ -249,14 +249,14 @@ struct BinkPlayer::Impl {
                 samples.resize(offset, 0.0f);
             }
             samples.resize(offset
-                           + static_cast<std::size_t>(decoded->nb_samples)
+                           + static_cast<std::size_t>(got->nb_samples)
                                * static_cast<std::size_t>(channels));
-            for (int i = 0; i < decoded->nb_samples; ++i) {
+            for (int i = 0; i < got->nb_samples; ++i) {
                 for (int c = 0; c < channels; ++c) {
                     samples[offset + static_cast<std::size_t>(i)
                                 * static_cast<std::size_t>(channels)
                             + static_cast<std::size_t>(c)] =
-                        sampleValue(decoded, i, c, channels);
+                        sampleValue(got, i, c, channels);
                 }
             }
         };
