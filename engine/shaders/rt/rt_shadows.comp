@@ -61,18 +61,10 @@ float lightVisibility(TracedSurface s, ivec2 pixel, vec3 lightPos, uint mask, in
     return lit / float(rays);
 }
 
-void main()
+// The packed visibility of every casting light at a receiver.
+uvec4 shadowsAt(TracedSurface s, ivec2 pixel)
 {
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
-        return;
-    }
     uvec4 packed = uvec4(0xFFFFu); // every slot lit
-    TracedSurface s;
-    if ((rtFrame.frame.x & kFeatureShadows) == 0u || !loadTracedSurface(pixel, s) || (s.flags & kTracedReceiver) == 0u) {
-        imageStore(outShadow, pixel, packed);
-        return;
-    }
     uint mask = (s.flags & kTracedLightmapped) != 0u ? kMaskDynamic : kMaskAll;
     int count = rtFrameLightCount();
     int slot = 0;
@@ -100,5 +92,70 @@ void main()
         uvec4 channel = uvec4(equal(uvec4(uint(here >> 2)), uvec4(0u, 1u, 2u, 3u)));
         packed = (packed & ~(channel * (15u << shift))) | channel * (level << shift);
     }
-    imageStore(outShadow, pixel, packed);
+    return packed;
+}
+
+// A reduced workload's representatives' results (rt_traced.glsl tracedStride).
+shared uvec4 sTracedShadow[kTracedGroupPixels];
+
+// The stand-ins' visibilities (rt_traced.glsl tracedStandIns), blended per light slot: the four nibbles of each
+// channel in n0..n3.
+void addShadow(int i, float w, inout vec4 n0, inout vec4 n1, inout vec4 n2, inout vec4 n3)
+{
+    if (i < 0 || w <= 0.0) {
+        return;
+    }
+    uvec4 packed = sTracedShadow[clamp(i, 0, int(kTracedGroupPixels) - 1)];
+    n0 += vec4(packed & 15u) * w;
+    n1 += vec4((packed >> 4u) & 15u) * w;
+    n2 += vec4((packed >> 8u) & 15u) * w;
+    n3 += vec4((packed >> 12u) & 15u) * w;
+}
+
+uvec4 blendShadows(ivec4 index, vec4 weight)
+{
+    vec4 n0 = vec4(0.0), n1 = vec4(0.0), n2 = vec4(0.0), n3 = vec4(0.0);
+    addShadow(index.x, weight.x, n0, n1, n2, n3);
+    addShadow(index.y, weight.y, n0, n1, n2, n3);
+    addShadow(index.z, weight.z, n0, n1, n2, n3);
+    addShadow(index.w, weight.w, n0, n1, n2, n3);
+    return uvec4(clamp(n0 + 0.5, 0.0, 15.0)) | (uvec4(clamp(n1 + 0.5, 0.0, 15.0)) << 4u)
+        | (uvec4(clamp(n2 + 0.5, 0.0, 15.0)) << 8u) | (uvec4(clamp(n3 + 0.5, 0.0, 15.0)) << 12u);
+}
+
+void main()
+{
+    // No early return: every invocation of the group reaches the barrier below.
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    bool inside = all(lessThan(uvec2(pixel), rtFrame.frame.zw));
+    TracedSurface s = noTracedSurface();
+    bool receiver = inside && (rtFrame.frame.x & kFeatureShadows) != 0u && loadTracedSurface(pixel, s)
+        && (s.flags & kTracedReceiver) != 0u;
+    uvec4 packed = uvec4(0xFFFFu); // every slot lit
+    uint stride = tracedStride();
+    if (stride == 1u) {
+        if (receiver) {
+            packed = shadowsAt(s, pixel);
+        }
+    } else {
+        bool representative = tracedRepresentative(stride);
+        if (representative && receiver) {
+            packed = shadowsAt(s, pixel);
+        }
+        shareTracedSurface(representative && receiver, s);
+        sTracedShadow[tracedLocalIndex()] = packed;
+        barrier();
+        ivec4 index;
+        vec4 weight;
+        if (!representative && receiver) {
+            if (tracedStandIns(s, stride, index, weight)) {
+                packed = blendShadows(index, weight);
+            } else {
+                packed = shadowsAt(s, pixel);
+            }
+        }
+    }
+    if (inside) {
+        imageStore(outShadow, pixel, packed);
+    }
 }

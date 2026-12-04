@@ -3929,6 +3929,15 @@ private:
 
     float canaryScale() const { return kCanaryScales[static_cast<std::size_t>(canaryPhase_)]; }
 
+    bool fullWorkloadForced() const
+    {
+        if (remaster_.rayTracing.fullWorkload) {
+            return true;
+        }
+        const char* value = SDL_getenv("KOTOR_RT_FULL_WORKLOAD");
+        return value != nullptr && value[0] != '\0' && std::string_view(value) != "0";
+    }
+
     void startCanary(const std::string& reason)
     {
         canaryReadings_ = 0;
@@ -3944,6 +3953,14 @@ private:
             canaryPhase_ = kCanaryPhases - 1;
             logWarn(concat("GPU canary (", reason, "): no GPU timestamps to measure ", gpuFeatureList(heavy),
                            " with; they run at full workload"));
+            return;
+        }
+        if (fullWorkloadForced()) {
+            // Captures on a shared GPU: the ramp would hold a busy GPU's scenes at a reduced workload. The watchdog
+            // still turns a feature off past its per-pass or per-frame limit.
+            canaryPhase_ = kCanaryPhases - 1;
+            logWarn(concat("GPU canary (", reason, "): FORCED FULL WORKLOAD (--rt-full-workload / KOTOR_RT_FULL_WORKLOAD): ",
+                           gpuFeatureList(heavy), " run at full workload from the first frame, no ramp; the watchdog limits still hold"));
             return;
         }
         canaryPhase_ = 0;

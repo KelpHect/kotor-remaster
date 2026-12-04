@@ -269,8 +269,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmShadowsCompSpv",
-      "sha256": "caec0056250c137b09961f6861d9e379a2fd8c5c7cd225d6d59b40a509ef7f45",
-      "bytes": 37984
+      "sha256": "cd0efd7c6bde61664ee5903789ed37bd72c431ffda2edebd17f1b0b7abe99698",
+      "bytes": 52904
     },
     {
       "module": "rt/rt_reflections.comp",
@@ -278,8 +278,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflectionsCompSpv",
-      "sha256": "8b3db044218e0deffae4fbf705dbb0f5b167fce644ebfe35cdbd76468e2fd910",
-      "bytes": 56432
+      "sha256": "8b086bb2f5c9e44c019e60c1aa3849959e2aad4133d9378ab430dac99b3ce743",
+      "bytes": 70012
     },
     {
       "module": "rt/rt_refl_temporal.comp",
