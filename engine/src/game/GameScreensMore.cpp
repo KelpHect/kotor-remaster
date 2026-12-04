@@ -84,11 +84,6 @@ constexpr EquipSlot kEquipSlots[] = {
 
 constexpr std::size_t kMaxLogLines = 200;
 
-std::string signedNumber(int value)
-{
-    return (value >= 0 ? "+" : "") + std::to_string(value);
-}
-
 } // namespace
 
 // ---- helpers --------------------------------------------------------------------
@@ -243,7 +238,7 @@ void GameScreens::refreshEquipment()
         const InventoryItem* item = itemByObject(game_.wornItemObject(pc, slot.index));
         const std::string label = std::string("LBL_INV_") + slot.suffix;
         const bool ghost = slot.index == 5 && item == nullptr && doubleRight;
-        if (const kotor::GuiControl* control = gui_.control(label)) {
+        if (gui_.control(label) != nullptr) {
             const InventoryItem* shown = ghost ? rightHand : item;
             const std::string icon = shown != nullptr ? itemInfo(*shown).icon : std::string{};
             gui_.setFill(label, icon.empty() ? std::string(slot.empty) : icon);

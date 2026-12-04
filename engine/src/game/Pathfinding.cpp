@@ -1917,9 +1917,7 @@ float GameSession::creatureMoveRate(std::uint32_t object, bool run)
     loadMovementTables();
     const std::vector<float>& rates = run ? nav_->runRates : nav_->walkRates;
     int row = 0;
-    bool pc = false;
     if (object == scriptWorld_.pc) {
-        pc = true;
         for (std::size_t r = 0; r < nav_->rateNames.size(); ++r) {
             if (nav_->rateNames[r] == "PLAYER") {
                 row = static_cast<int>(r);

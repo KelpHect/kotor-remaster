@@ -1863,20 +1863,6 @@ const kotor::TwoDa* tableFor(kotor::Install& install, const std::string& name)
     return it->second.has_value() ? &*it->second : nullptr;
 }
 
-std::int32_t cellValue(const kotor::TwoDa& table, const std::string& row, const char* column,
-                       std::int32_t fallback)
-{
-    const std::string text = table.cell(row, column);
-    if (text.empty() || text == "****") {
-        return fallback;
-    }
-    try {
-        return static_cast<std::int32_t>(std::stol(text, nullptr, 0));
-    } catch (const std::exception&) {
-        return fallback;
-    }
-}
-
 } // namespace
 
 // An item's ACTIVATE_ITEM property names a spell (its subtype is the spells.2da row, 004f8c70),
