@@ -1,0 +1,36 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Ray-traced reflections (--rt-reflections), per mirror-layer pixel (the nearest environment-mapped
+// surface there, VulkanRemaster::beginMirror): the mirror ray's
+// closest hit, shaded Classic-style with fog. What scene_rt.frag traced per fragment before (rays run
+// only from compute, rt_traced.glsl); the scene shader puts it in place of the environment map's sample
+// where the ray hit, and keeps the map where it missed.
+
+#define RT_SET 0
+#include "rt_common.glsl"
+#include "rt_traced.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
+        return;
+    }
+    vec4 result = vec4(0.0); // a = 0: no hit, the environment map stays
+    TracedSurface s;
+    if ((rtFrame.frame.x & kFeatureReflections) != 0u && loadMirrorSurface(pixel, s) && (s.flags & kTracedEnvMapped) != 0u
+        && !tracedRaysOff() && reserveRay() && !tracedCounterOnly()) {
+        // scene_rt.frag's mirror ray: reflect(view, normal) with its bump-mapped normal, from the surface
+        // pushed off along the triangle's normal; past the longest traced ray the map stays.
+        vec3 r = reflect(normalize(s.position - rtFrame.eye.xyz), s.shade);
+        Surface hit = traceClosest(s.position + s.geometry * s.offset, r, rtFrame.fogRange.z, kMaskAll);
+        if (hit.hit) {
+            float travelled = length(s.position - rtFrame.eye.xyz) + hit.t;
+            result = vec4(applyFog(shadeSurface(hit, travelled), hit.t), 1.0);
+        }
+    }
+    imageStore(outReflection, pixel, result);
+}

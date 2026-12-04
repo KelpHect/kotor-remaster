@@ -51,15 +51,14 @@ TARGET = ["--target-env=vulkan1.4", "--target-spv=spv1.6"]
 CLASSIC = {"scene.vert", "scene.frag", "effect.vert", "effect.frag", "shadow.vert", "shadow.frag", "ui.vert",
            "ui.frag"}
 CLASSIC_TARGET = ["--target-env=vulkan1.4", "--target-spv=spv1.5"]
-# The ray tracing fragment shaders that discard: SPIR-V 1.5 too, so a discarded fragment ends (OpKill) and
-# leaves its wave, instead of running on as a demoted helper next to lanes inside a ray query loop (lane
-# rm-audit, 4 Dec: a TDR on the RX 9070 XT on the first frame that traced from scene_rt.frag). Ray query
-# needs SPIR-V 1.4.
-KILL = {"rt/scene_rt.frag.rm_ray_query", "rt/scene_rt.frag.rm_shadow_map", "rt/gbuffer.frag"}
+# The remaster's fragment shaders that discard (scene_rt.frag, gbuffer.frag) stay at SPIR-V 1.6: discard is a
+# demote, and the helper runs on so its quad's derivatives stay defined. No fragment or vertex shader may
+# declare RayQueryKHR (check_capabilities): rays run only from compute (lane rm-audit, 4 Dec: any frame drawn
+# with a ray query in scene_rt.frag hung the RX 9070 XT, even with no query executed).
 
 
 def target_of(name: str) -> list[str]:
-    return CLASSIC_TARGET if name in CLASSIC or name in KILL else TARGET
+    return CLASSIC_TARGET if name in CLASSIC else TARGET
 # What the validation layer passes to spirv-val (VK_LAYER_KHRONOS_validation, Vulkan 1.4 device).
 VAL_FLAGS = ["--relax-block-layout", "--uniform-buffer-standard-layout", "--scalar-block-layout",
              "--allow-localsizeid", "--target-env", "vulkan1.4"]
@@ -87,9 +86,13 @@ MODULES: list[tuple[str, str, list[str], tuple]] = [
     ("post_composite.frag", "post_composite.frag", [], ("header", "VulkanPostFxShaders.h", "kPostCompositeFragSpv")),
 ]
 _RT = [
-    ("kRmSceneRayQueryFragSpv", "scene_rt.frag", ["RM_RAY_QUERY"]),
+    ("kRmSceneTracedFragSpv", "scene_rt.frag", ["RM_TRACED"]),
     ("kRmSceneShadowMapFragSpv", "scene_rt.frag", ["RM_SHADOW_MAP"]),
     ("kRmGBufferFragSpv", "gbuffer.frag", []),
+    ("kRmGBufferTracedFragSpv", "gbuffer.frag", ["RM_TRACED"]),
+    ("kRmGBufferMirrorFragSpv", "gbuffer.frag", ["RM_MIRROR"]),
+    ("kRmShadowsCompSpv", "rt_shadows.comp", []),
+    ("kRmReflectionsCompSpv", "rt_reflections.comp", []),
     ("kRmAoCompSpv", "rt_ao.comp", []),
     ("kRmGiCompSpv", "rt_gi.comp", []),
     ("kRmEmissiveCompSpv", "rt_emissive.comp", []),
@@ -523,6 +526,11 @@ def check_capabilities(out: Path) -> int:
                 print(f"FAIL reflect {name}: declares capability {cap}, not allowed for this module's device path")
                 bad += 1
                 continue
+            if cap == "RayQueryKHR" and not name.endswith(".comp"):
+                print(f"FAIL reflect {name}: a ray query outside a compute shader (rays run only from compute: "
+                      "docs/remaster/raytracing.md \"Rays from compute\")")
+                bad += 1
+                continue
             feature = CAPABILITY_FEATURE.get(cap)
             if feature and not re.search(r"\b" + feature + r"\b", cpp):
                 print(f"FAIL reflect {name}: capability {cap} needs the device feature {feature}, which no "
@@ -745,7 +753,7 @@ def cmd_format(args) -> int:
 # ---------------------------------------------------------------------------------------------------- rga
 # Passes that run every frame for every pixel: a scratch spill there is a stall (and on the scene pass, the
 # kind of thing that turns a heavy frame into a watchdog reset). VGPR budget: 128 keeps 8 waves per SIMD on RDNA.
-HOT = {"rt/scene_rt.frag.rm_ray_query", "rt/rt_ao.comp", "rt/rt_gi.comp", "rt/rt_emissive.comp",
+HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.comp", "rt/rt_ao.comp", "rt/rt_gi.comp", "rt/rt_emissive.comp",
        "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene.frag", "post_gtao.frag"}
 ASICS = ["gfx1201", "gfx1100", "gfx1030"]
 
