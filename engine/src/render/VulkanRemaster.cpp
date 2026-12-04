@@ -3178,6 +3178,7 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
                            m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14]};
     };
 
+    std::size_t skyBatches = 0; // self-illuminated sky batches left out (logged with the breakdown)
     if (modes_.rtEmissive || modes_.softShadows || modes_.pathTracing) {
         for (const RemasterInstance& instance : instances) {
             if (instance.batches == nullptr || instance.vertices == nullptr || instance.indices == nullptr
@@ -3192,6 +3193,13 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
                     continue;
                 }
                 const bool additive = batch.blend == kotor::BlendMode::Additive;
+                // The area's sky: a model whose header turns fog off (MDL header byte 83, retail's mesh draw at
+                // 0x4739a7; Geometry.cpp affectedByFog_). Its full self-illumination is how retail draws the sky
+                // unlit, not a light: the sky's light is GI's sky term. Room and placeable meshes keep fog on.
+                if (!additive && batch.noFog) {
+                    skyBatches += 1u;
+                    continue;
+                }
                 const std::size_t end = std::min<std::size_t>(batch.firstIndex + batch.indexCount, indices.size());
                 for (std::size_t i = batch.firstIndex; i + 2u < end; i += 3u) {
                     const std::uint32_t a = indices[i];
@@ -3331,7 +3339,8 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
                             top[i].first, "@", glowSum[texture] / static_cast<float>(top[i].first));
         }
         logInfo(concat("remaster: emissive triangles ", gathered.size(), " (self-illuminated ", selfLit, ", additive ",
-                       additive, ", particles ", particle, "); most from:", names));
+                       additive, ", particles ", particle, "; sky batches left out ", skyBatches, "); most from:",
+                       names));
     }
     std::stable_sort(gathered.begin(), gathered.end(),
                      [](const Gathered& a, const Gathered& b) { return a.owner < b.owner; });

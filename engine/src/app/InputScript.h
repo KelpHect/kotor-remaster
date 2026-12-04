@@ -22,7 +22,7 @@
 //                       timeout passes, default 60000; logged either way); every later step moves by the
 //                       time waited. Conditions (Application decides them): nogui | gui <screen> |
 //                       panel <screen> | nopanel | dialogue | nodialogue | entry <n> | replies | status |
-//                       nostatus
+//                       nostatus | nofade (the global script fade, e.g. the module's fade-in, is clear)
 //   goto|use|talk|dialogue|autodialogue|fight|module|expect|idle|partyselect|note|list|loot|equip|leader|unlock ...
 //                       walk steps (app/WalkTools.h): the script plays the game through the player's own paths and
 //                       holds every later step until the step reports done; a failed step ends the script. The
