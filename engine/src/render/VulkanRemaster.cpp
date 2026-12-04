@@ -1546,8 +1546,9 @@ bool VulkanRemaster::createGBufferPipeline(std::string& error)
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
     dynamic.dynamicStateCount = 6;
     dynamic.pDynamicStates = dynamicStates;
+    // The geometry target is RGBA32F: its w holds the surface material record (gbuffer.frag outGeometry).
     VkFormat colours[4] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT,
-                           VK_FORMAT_R16G16B16A16_SFLOAT};
+                           VK_FORMAT_R32G32B32A32_SFLOAT};
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering.colorAttachmentCount = colourCount;
@@ -1577,7 +1578,7 @@ bool VulkanRemaster::createGBufferPipeline(std::string& error)
             return false;
         }
         stages[1].module = mirror;
-        colours[1] = VK_FORMAT_R16G16B16A16_SFLOAT; // colours[0] already is
+        colours[1] = VK_FORMAT_R32G32B32A32_SFLOAT; // the geometry target; colours[0], the shade one, already is
         rendering.colorAttachmentCount = 2;
         blend.attachmentCount = 2;
         result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &mirrorPipeline_);
@@ -1907,14 +1908,14 @@ bool VulkanRemaster::createScreenImages(std::string& error)
     }
     // Bytes per pixel: the G-buffer (8 + 4 + 4); with the screen passes three noisy signals (3 x 8), two
     // positions (2 x 16), the emissive reservoirs (2 x kReservoirBytes) and the denoiser's 4 RGBA16F images per
-    // signal (3 x 32); with the traced scene passes the G-buffer's shade and geometry normals (2 x 8) and, per
-    // frame in flight, the shadow (8) and reflection (8) targets; with --rt-reflections the mirror layer (4 + 2 x 8).
+    // signal (3 x 32); with the traced scene passes the G-buffer's shade (8) and geometry (16) targets and, per
+    // frame in flight, the shadow (8) and reflection (8) targets; with --rt-reflections the mirror layer (4 + 8 + 16).
     const VkDeviceSize pixels = static_cast<VkDeviceSize>(extent_.width) * extent_.height;
     const bool screen = modes_.screenPasses();
     const bool traced = modes_.tracedScene();
     const VkDeviceSize screenBytes = pixels
         * (16u + (screen ? 24u + 32u + (modes_.rtEmissive ? 2u * kReservoirBytes : 0u) + 96u : 0u)
-           + (traced ? 16u + 16u * slots_ + (modes_.rtReflections ? 20u : 0u) : 0u));
+           + (traced ? 24u + 16u * slots_ + (modes_.rtReflections ? 28u : 0u) : 0u));
     if (modes_.rtEmissive && !storageRangeAllows(physicalDevice_, pixels * kReservoirBytes, "emissive reservoirs")) {
         error = "the emissive reservoirs are larger than the device can bind";
         return false;
@@ -1941,14 +1942,14 @@ bool VulkanRemaster::createScreenImages(std::string& error)
     }
     if (traced) {
         if (!createImage(VK_FORMAT_R16G16B16A16_SFLOAT, attachment, VK_IMAGE_ASPECT_COLOR_BIT, gShade_, error)
-            || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, attachment, VK_IMAGE_ASPECT_COLOR_BIT, gGeometry_, error)) {
+            || !createImage(VK_FORMAT_R32G32B32A32_SFLOAT, attachment, VK_IMAGE_ASPECT_COLOR_BIT, gGeometry_, error)) {
             return false;
         }
         if (modes_.rtReflections
             && (!createImage(VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                              VK_IMAGE_ASPECT_DEPTH_BIT, mDepth_, error)
                 || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, attachment, VK_IMAGE_ASPECT_COLOR_BIT, mShade_, error)
-                || !createImage(VK_FORMAT_R16G16B16A16_SFLOAT, attachment, VK_IMAGE_ASPECT_COLOR_BIT, mGeometry_,
+                || !createImage(VK_FORMAT_R32G32B32A32_SFLOAT, attachment, VK_IMAGE_ASPECT_COLOR_BIT, mGeometry_,
                                 error))) {
             return false;
         }

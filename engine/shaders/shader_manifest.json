@@ -179,8 +179,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmSceneTracedFragSpv",
-      "sha256": "a2df21512bf3396d9480d5fa8f2608d7a1f8a825e69b03339b0ffe7db1204862",
-      "bytes": 37152
+      "sha256": "189384c693900179f419f03c66d18a08ea846759293f1dc8cdb60c555067add6",
+      "bytes": 47464
     },
     {
       "module": "rt/scene_rt.frag.rm_shadow_map",
@@ -190,8 +190,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmSceneShadowMapFragSpv",
-      "sha256": "80d06b418fe5fb997b2a06de9901ff1b1ed4af805b0cba33c51674980b69e8de",
-      "bytes": 34660
+      "sha256": "7ffd99df66de2ca7f99ff32f4651a196f92994802479c5e4dc74e711dc10acf5",
+      "bytes": 34728
     },
     {
       "module": "rt/gbuffer.frag",
@@ -210,8 +210,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmGBufferTracedFragSpv",
-      "sha256": "44ce6062cd80684a94cee1d69f0669ed856576325776f874b42f2002c53ec202",
-      "bytes": 10448
+      "sha256": "2c1ff49f00cfcfa03253b193965070914f38dd3a81c9b8175246192537e9120a",
+      "bytes": 10748
     },
     {
       "module": "rt/gbuffer.frag.rm_mirror",
@@ -221,8 +221,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmGBufferMirrorFragSpv",
-      "sha256": "eadffe10a53ac482f32142e63dd17830f713c24cf4acb9b9abe9c7ac032d98ed",
-      "bytes": 8588
+      "sha256": "d15f764974355c0c8fc155fc3554ef2e1d73d2f72ecda3666f268866eb9621e7",
+      "bytes": 8904
     },
     {
       "module": "rt/rt_shadows.comp",
@@ -230,8 +230,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmShadowsCompSpv",
-      "sha256": "976e2608176c28b05c598bf9002469cf5068ee0d6b6880ccc589d7781273476b",
-      "bytes": 37708
+      "sha256": "9b4378691af2e7422e6e6048881a6ab332d9758103145efc54bc034af9aba9f7",
+      "bytes": 37848
     },
     {
       "module": "rt/rt_reflections.comp",
@@ -239,8 +239,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflectionsCompSpv",
-      "sha256": "296232d69155aa797d1734568ffbaa86b21bc5b2e7ef1948085cf04a397cd53f",
-      "bytes": 39136
+      "sha256": "4ac5987310bdeb93b5c4e80a37636c965eec1a51b1cd2246a023371c815a5451",
+      "bytes": 55884
     },
     {
       "module": "rt/rt_ao.comp",
