@@ -3142,6 +3142,7 @@ void VulkanScene::prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCa
     }
     const std::vector<RemasterInstance> instances = collectRayTracingInstances();
     rt_->setSurfaceTable(surfaceAddress_);
+    rt_->setSurfaceRecords(&surfaceRecords_);
     rt_->prepare(commandBuffer, *scene_, camera, extent, motion_->viewProjection, motion_->previous, motion_->cut,
                  instances, shadowFocus_);
     rtPrepared_ = rt_->prepared();

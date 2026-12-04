@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "kotor/SurfaceMaterial.h"
 #include "render/GpuSafety.h"
 #include "render/RemasterSettings.h"
 #include "render/SaberLights.h"
@@ -184,6 +185,8 @@ public:
     // The surface material table's device address (VulkanScene::surfaceTableAddress), written into every
     // GeomRecord (lane materials, shaders/surface_material.glsl). 0: none.
     void setSurfaceTable(VkDeviceAddress address) { surfaceTable_ = address; }
+    // The table's CPU copy (VulkanScene::surfaceRecords_): its emitters (lights, signs, screens) join emissive[].
+    void setSurfaceRecords(const std::vector<kotor::GpuSurfaceMaterial>* records) { surfaceRecords_ = records; }
     // The scene's textures (index = Scene::textures index) for hit shading and alpha tests.
     void setTextures(const std::vector<VkImageView>& views, const std::vector<VkSampler>& samplers);
     void resize(VkExtent2D extent);
@@ -498,6 +501,7 @@ private:
     VkSampler cubeSampler_ = VK_NULL_HANDLE;
     std::uint32_t textureCapacity_ = 0;
     VkDeviceAddress surfaceTable_ = 0;
+    const std::vector<kotor::GpuSurfaceMaterial>* surfaceRecords_ = nullptr;
     std::vector<VkImageView> textureViews_;
     std::vector<VkSampler> textureSamplers_;
 

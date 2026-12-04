@@ -1132,6 +1132,51 @@ void testSurfaceClassifier()
                && !kotor::parseSurfaceOverrides(R"({"textures": {"x": {"roughness": 1})", bad, error),
            "surfaces: bad override JSON is refused");
     expect(sizeof(kotor::GpuSurfaceMaterial) == 32u, "surfaces: GPU record is 32 bytes");
+
+    // Remaster emission. end_m01aa's tube panels (lhr_lit01) are lightmapped: their vertices carry no
+    // self-illumination (retail 00473af6), the MDL's colour (1, 1, 1) is still the evidence.
+    const auto emitter = [](const char* name, float authored, bool noFog = false) {
+        kotor::SurfaceEvidence e;
+        e.name = name;
+        e.roomGeometry = true;
+        e.lightmapped = true;
+        e.authoredSelfIllum = authored;
+        e.noFog = noFog;
+        e.areaClass = SurfaceClass::Metal;
+        return kotor::classifySurface(e);
+    };
+    const kotor::SurfaceMaterial tubes = emitter("lhr_lit01", 1.0f);
+    expect(tubes.surface == SurfaceClass::Emissive && tubes.emissiveStrength == kotor::kEmissiveLightStrength
+               && tubes.emissiveThreshold > 0.6f && (tubes.flags & kotor::kSurfaceEmitChroma) == 0u,
+           "surfaces: lightmapped tube panel with MDL self-illumination emits");
+    const kotor::SurfaceMaterial monitor = emitter("lhr_panl02", 1.0f);
+    expect(monitor.surface == SurfaceClass::Metal && monitor.emissiveStrength == kotor::kEmissiveScreenStrength
+               && (monitor.flags & kotor::kSurfaceEmitChroma) != 0u,
+           "surfaces: self-illuminated computer panel is a screen (saturated texels glow)");
+    expect(emitter("lma_msign01", 1.0f).emissiveStrength == kotor::kEmissiveSignStrength, "surfaces: sign emits");
+    expect(emitter("lhr_wall07", 1.0f).emissiveStrength == 0.0f && emitter("lhr_lit01", 0.2f).emissiveStrength == 0.0f,
+           "surfaces: white self-illumination alone, or a dim light, does not emit");
+    expect(emitter("lhr_lit01", 1.0f, true).emissiveStrength == 0.0f, "surfaces: the sky dome never emits");
+    const kotor::GpuSurfaceMaterial tubeGpu = kotor::toGpu(tubes);
+    const std::array<float, 2> unpacked = kotor::unpackEmission(tubeGpu.emission);
+    expect(unpacked[0] == kotor::kEmissiveLightStrength && std::fabs(unpacked[1] - tubes.emissiveThreshold) < 1e-3f
+               && kotor::toGpu(emitter("lhr_wall07", 1.0f)).emission == 0u,
+           "surfaces: emission packs as two halves");
+    kotor::SurfaceOverrides glow;
+    expect(kotor::parseSurfaceOverrides(
+               R"({"textures": {"lts_nums": {"class": "emissive", "emissive_strength": 5, "emissive_threshold": 0.4},
+                   "lhr_panl01": {"emissive_strength": 0}}})",
+               glow, error),
+           "surfaces: emission override parses");
+    kotor::SurfaceMaterial nums = classify("lts_nums", "");
+    kotor::applySurfaceOverride(glow["lts_nums"], nums);
+    kotor::SurfaceMaterial console = emitter("lhr_panl01", 1.0f);
+    kotor::applySurfaceOverride(glow["lhr_panl01"], console);
+    expect(nums.surface == SurfaceClass::Emissive && nums.emissiveStrength == 5.0f && nums.emissiveThreshold == 0.4f
+               && console.emissiveStrength == 0.0f && kotor::toGpu(console).emission == 0u,
+           "surfaces: override sets and clears emission");
+}
+
 // Remaster saber light (render/SaberLights.h): points spread along the blade's long axis, in its colour, none
 // for a folded blade; the colour comes from the coloured texels, else from the texture's name.
 void testSaberLights()

@@ -247,6 +247,17 @@ void main()
         return;
     }
 #endif
+#if defined(REMASTER) && !defined(RELIGHT)
+    // Remaster emission (surface_material.glsl, docs/remaster/materials.md "Emission"): a light, sign or screen
+    // adds its own light in linear HDR, above SDR white, so bloom, the tone map and FSR see it glow. Opaque and
+    // alpha-blended batches (an additive one adds its light already), not the force shell.
+    if (pc.params.w < 2.5 && pc.motion.y < 1.5 && pc.motion.w >= 0.0) {
+        vec3 emitted = surfaceEmission(drawSurface(), texel.rgb);
+        if (max(emitted.r, max(emitted.g, emitted.b)) > 0.0) {
+            color = pow(pow(max(color, vec3(0.0)), vec3(2.2)) + emitted, vec3(1.0 / 2.2));
+        }
+    }
+#endif
     if (pc.fogColor.w > 0.5) {
         float fog = clamp((length(vWorld - pc.eye.xyz) - pc.eye.w) / max(pc.ambient.w - pc.eye.w, 1.0), 0.0, 1.0);
         color = mix(color, pc.fogColor.rgb, fog);
