@@ -432,7 +432,7 @@ void applyBodyTexture(Install& install, const Entity& entity, std::string& textu
         }
         return;
     }
-    char suffix[8];
+    char suffix[12]; // "%02d" of any int fits
     std::snprintf(suffix, sizeof(suffix), "%02d", std::max(1, static_cast<int>(entity.bodyVariant.texture)));
     std::string wanted = entity.texture + suffix;
     if (!shipped(wanted)) {
