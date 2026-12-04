@@ -5,6 +5,7 @@
 #include "render/GpuSafety.h"
 #include "render/SpirvCapabilities.h"
 #include "render/RemasterSettings.h"
+#include "render/SaberLights.h"
 #include "script/ActionTable.h"
 #include "script/Ncs.h"
 #include "script/Random.h"
@@ -693,6 +694,52 @@ void testSpirvCapabilities()
 
 } // namespace
 
+// Remaster saber light (render/SaberLights.h): points spread along the blade's long axis, in its colour, none
+// for a folded blade; the colour comes from the coloured texels, else from the texture's name.
+void testSaberLights()
+{
+    std::vector<ke::kotor::Vec3> blade;
+    for (int i = 0; i <= 10; ++i) {
+        const float t = static_cast<float>(i) * 0.1f;
+        blade.push_back({1.0f + 0.01f * static_cast<float>(i % 2), 2.0f, 1.0f + t});
+        blade.push_back({1.02f, 2.01f, 1.0f + t});
+    }
+    std::vector<ke::SaberBladeLight> lights;
+    ke::saberPointsAlong(blade, {0.2f, 0.5f, 1.0f}, 1.0f, 0.0f, 0.0f, lights);
+    expect(lights.size() >= 3u && lights.size() <= static_cast<std::size_t>(ke::kSaberLightMaxPoints),
+           "saber light: a 1 m blade gets several points");
+    bool along = !lights.empty();
+    float lowest = 10.0f;
+    float highest = -10.0f;
+    for (const ke::SaberBladeLight& light : lights) {
+        along = along && std::fabs(light.position.x - 1.01f) < 0.05f && std::fabs(light.position.y - 2.0f) < 0.05f
+            && light.colour.z > light.colour.x && light.radius == ke::kSaberLightRadius;
+        lowest = std::min(lowest, light.position.z);
+        highest = std::max(highest, light.position.z);
+    }
+    expect(along, "saber light: points on the blade's axis, in its colour");
+    expect(lowest < 1.3f && highest > 1.7f, "saber light: points span the blade");
+    std::vector<ke::SaberBladeLight> folded;
+    ke::saberPointsAlong(std::vector<ke::kotor::Vec3>(6, ke::kotor::Vec3{1.0f, 1.0f, 1.0f}), {1.0f, 0.0f, 0.0f}, 1.0f, 0.0f,
+                         0.0f, folded);
+    expect(folded.empty(), "saber light: a folded blade gives no light");
+    std::vector<ke::SaberBladeLight> off;
+    ke::saberPointsAlong(blade, {1.0f, 0.0f, 0.0f}, 0.0f, 0.0f, 0.0f, off);
+    expect(off.empty(), "saber light: a powered-down blade gives no light");
+
+    ke::kotor::Texture green;
+    green.name = "w_lsabregren01";
+    green.image.width = 2;
+    green.image.height = 1;
+    green.image.rgba = {255, 255, 255, 255, 40, 220, 30, 255}; // a white core texel and a green rim texel
+    const ke::kotor::Vec3 colour = ke::saberBladeColour(green);
+    expect(colour.y == 1.0f && colour.x < 0.5f && colour.z < 0.5f, "saber light: colour from the coloured texels");
+    ke::kotor::Texture named;
+    named.name = "w_lsabrered01";
+    const ke::kotor::Vec3 red = ke::saberBladeColour(named);
+    expect(red.x == 1.0f && red.y < 0.5f, "saber light: colour by name without texels");
+}
+
 int main()
 {
     testFramePacing();
@@ -712,6 +759,7 @@ int main()
     testRemasterPostSettings();
     testGpuSafety();
     testSpirvCapabilities();
+    testSaberLights();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;
