@@ -1533,6 +1533,7 @@ struct TextureBatch {
     std::int32_t room = -1;
     Vec3 center;            // back-to-front sort, grass chunk range
     float maxDistance = 0.0f; // > 0: not drawn when the camera is farther than this (grass)
+    bool natureGrass = false; // lane nature (kotor/Nature.h): the remaster's dense grass, never in Classic
     // A room batch without a lightmap has no per-entity light to read: filled at load.
     bool bakedLight = false;
     // Part of a model retail draws as its own object after RenderShadows (a reference node's model, or

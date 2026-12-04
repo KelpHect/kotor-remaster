@@ -11,6 +11,7 @@
 #include "kotor/Formats.h"
 #include "kotor/Relight.h"
 #include "kotor/AtmosSky.h"
+#include "kotor/Nature.h"
 
 #include <filesystem>
 #include <optional>
@@ -93,6 +94,8 @@ struct SceneLight {
     std::optional<RelightSettings> relight;
     std::optional<TimeOfDaySettings> timeOfDay;
     SkyParams sky;
+    // Lane nature (kotor/Nature.h): wind on foliage, the dense grass, the foliage light terms.
+    std::optional<NatureSettings> nature;
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;
