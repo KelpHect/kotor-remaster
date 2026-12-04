@@ -1030,6 +1030,7 @@ int runApplication(const Options& options)
     std::unique_ptr<UserSettings> userSettings;
     std::unique_ptr<FrontEnd> frontEnd;
     std::unique_ptr<GuiSystem> hudGui;
+    bool hudHidden = options.hideHud; // capture only: --hide-hud, toggled by the script's `hud on|off`
     std::unique_ptr<GuiSystem> pauseGui; // pause.gui, CSWGuiInGamePause (006c03b0)
     std::unique_ptr<GuiSystem> tooltipGui; // tooltip<size>.gui, the pointer's box (00624af0)
     std::unique_ptr<GuiSystem> barkGui;    // barkbubble.gui, BarkString's box (006a9770)
@@ -1478,6 +1479,9 @@ int runApplication(const Options& options)
             inputScriptShots = inputScript.advance(options.fixedDt > 0.0 ? static_cast<std::uint64_t>(inputScriptLogicalMs + 0.5)
                                                                      : SDL_GetTicks() - inputScriptStart,
                                                  state.window, walkCondition, walkHook);
+            if (const int hudStep = inputScript.takeHud(); hudStep >= 0) {
+                hudHidden = hudStep == 1;
+            }
             if (const InputScript::WaitResult waited = inputScript.takeWaitResult(); waited.fresh) {
                 logInfo(concat("input script: waitfor ", waited.condition, waited.timedOut ? " TIMED OUT after " : " met after ",
                                waited.waitedMs, " ms"));
@@ -2180,7 +2184,7 @@ int runApplication(const Options& options)
                         drawGameUi(*game, smoothedFrameMs > 0.0 ? static_cast<float>(1000.0 / smoothedFrameMs) : 0.0f,
                                    game->interactionPrompt(), options.debugUi || !hud);
                         if (hud && hudGui && gGuiPainter != nullptr && !game->miniGameActive()
-                            && !game->dialogue().active && options.captureCamera.empty()) {
+                            && !game->dialogue().active && options.captureCamera.empty() && !hudHidden) {
                             // The shipped HUD over the world: no backdrop, the world is behind it.
                             const ImGuiIO& hudIo = ImGui::GetIO();
                             // ENGINE CHOICE: the HUD is not scaled to fit like a menu. The 800x600
@@ -2521,7 +2525,7 @@ int runApplication(const Options& options)
                         }
                         // BarkString's box, over the HUD and over the 3D minigames (the turret's
                         // "Incoming fighters!"). NOT TRACED: its draw order against the dialog screen.
-                        if (hud && barkGui && gGuiPainter != nullptr && options.captureCamera.empty()) {
+                        if (hud && barkGui && gGuiPainter != nullptr && options.captureCamera.empty() && !hudHidden) {
                             const ImGuiIO& barkIo = ImGui::GetIO();
                             hud->updateBark(ImGui::GetTime());
                             if (hud->bark().visible) {

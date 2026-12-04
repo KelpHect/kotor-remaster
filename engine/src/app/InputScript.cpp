@@ -173,6 +173,14 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
             step.kind = Step::Kind::Shot;
             step.name = outDir_ + "/" + name + ".bmp";
             steps_.push_back(step);
+        } else if (op == "hud") {
+            std::string state;
+            if (!(words >> state) || (state != "on" && state != "off")) {
+                return bad();
+            }
+            step.kind = Step::Kind::Hud;
+            step.name = state;
+            steps_.push_back(step);
         } else if (op == "script") {
             if (!(words >> step.name)) {
                 return bad();
@@ -361,6 +369,9 @@ std::vector<std::string> InputScript::advance(std::uint64_t nowMs, SDL_Window* w
                 camera_.up[i] = step.camera[static_cast<std::size_t>(6 + i)];
             }
             camera_.fovy = step.camera[9];
+            break;
+        case Step::Kind::Hud:
+            hud_ = step.name == "off" ? 1 : 0;
             break;
         case Step::Kind::WaitFor:
         case Step::Kind::Walk:

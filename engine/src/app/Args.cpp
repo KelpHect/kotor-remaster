@@ -493,6 +493,10 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.noMovies = true;
             continue;
         }
+        if (arg == "--hide-hud") {
+            result.options.hideHud = true;
+            continue;
+        }
         if (arg == "--startup-movies") {
             result.options.startupMovies = true;
             continue;
