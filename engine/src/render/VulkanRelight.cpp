@@ -71,7 +71,7 @@ int debugViewFromEnvironment()
         return 0;
     }
     const std::string_view view(value);
-    return view == "shadow" ? 1 : view == "cascades" ? 2 : view == "light" ? 3 : 0;
+    return view == "shadow" ? 1 : view == "cascades" ? 2 : view == "light" ? 3 : view == "relit" ? 4 : view == "fill" ? 5 : 0;
 }
 
 bool skyRoom(const kotor::Scene& scene, std::int32_t room)
@@ -458,6 +458,10 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         block.cascadeDepth[c] = 2.0f * range;
     }
     block.cascadeSplit[3] = splits[kCascades];
+    // w (no fourth cascade): the scene file's exposure undone, for the object fill (scene.frag relightObjectFill):
+    // Classic's object light is a level already on screen, and the exposure that lifts the relit rooms doubled it
+    // on creatures (kas_m23aa at +1 stop: Wookiees twice as bright as Classic, their grey-olive fur teal).
+    block.cascadeTexel[3] = scene.sceneLight != nullptr ? std::exp2(-scene.sceneLight->exposure) : 1.0f;
     block.cascadeDepth[3] = kLightSize * s.shadowSoftness;
     set4(block.keyDirection, l, keyLights_ ? 1.0f : 0.0f);
     set4(block.keyRadiance, sky.keyRadiance, keyLights_ ? 1.0f : 0.0f);
