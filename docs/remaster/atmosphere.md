@@ -112,6 +112,65 @@ follow the key light and `Scene::diffuse`; the sky follows the sun and the moon.
 - **Night on lightmapped rooms**: the baked rooms keep their light unless the file also has lane relight's
   `"relight"` block (the world lit live); use both for a time-lapse.
 
+## Worlds (lane worlds): the horizon, our own sky, ground dust, shaft control
+
+Everything here is opt-in per scene file and Remaster only; a file without these keys records exactly what it
+did before. Shaders `atmos_worlds.glsl` (shared), `atmos_measure.comp`, `atmos_resolve.comp`, `atmos_far.comp`,
+`atmos_clouds.comp`, `atmos_cloudshadow.comp`; all compute or the existing composite, no ray queries. Everything
+that moves moves with the game clock (`Scene::clock`), so recordings repeat exactly, and with the time of day.
+
+| key | what it does |
+|---|---|
+| `sky.suns[]` | our own sun discs: `azimuth_offset`, `elevation_offset` (degrees from the key sun; the first is the key sun), `colour`, `intensity`, `diameter` (degrees), `limb_darkening` (u of `1 - u (1 - mu)`), `light` (a second sun's share of the key light in the haze, the clouds and the far terrain). Drawn over the procedural or the painted sky, behind the clouds; they replace the procedural sky's own disc. At most 4 |
+| `sky.moons[]` | up to 4 moons fixed on the sky like a painted dome's: `azimuth` (degrees, 0 toward +y, 90 toward +x, as the sun discs), `elevation`, `diameter` (degrees across), `colour`, `day` (the lit side by day, x the sky's brightness behind it: a pale disc, its dark side the sky), `night` (x a full moon's radiance), `texture` (maria contrast), `earthshine` (the dark side, x the lit side). Each is a sphere lit by the key sun (its phase follows the time of day), behind the clouds; drawn over the procedural or the painted sky. Dantooine: two pale moons low in the north-west, as retail paints them |
+| `sky.volumetric_clouds` | `type` cumulus, stratus, cirrus or haze; `coverage`, `bottom`, `thickness` (m above the ground), `density`, `scale`, `speed` (m per game second), `direction` (compass, toward), `shadows` (0..1 on the sunlit ground), `colour` (albedo tint), `seed`. Replaces the procedural sky's flat cloud layer |
+| `horizon` | `match` (0..1: the painted backdrop's ground moved onto the walkable terrain's measured edge colour), `saturation`, `keep_below` (degrees seen from the backdrop's centre: the painted ground line; with the procedural sky on, the painted backdrop is kept below it and the procedural sky drawn above it, so retail's painted suns go), `softness` (degrees), `measure_from` (m: terrain this far away near the ground is the "edge"), `visibility` (m: the aerial perspective's e-folding distance beyond the haze) |
+| `horizon.far_terrain` | procedural dunes past the module edge to the horizon: `height` (world z; default the haze's base), `amplitude`, `wavelength`, `direction` (crests across the wind), `ripples`, `start` (m), `fade_start`, `fade_end` (m, faded into the matched backdrop), `sink` (m below the height) |
+| `volumetrics.ground_dust` | a ground-hugging dust layer in the haze march: `density` (per m), `height` (e-folding m above the base height), `colour` (albedo), `scale` (m, wisp size), `contrast` (0 uniform .. 2 sparse wisps), `wind_speed`, `wind_direction`, `reach` (m). Not cleared near the eye |
+| `volumetrics.shaft_limit` | the haze's scattered light is scaled by the exposure and soft-limited to this many times the scene's measured mean luminance (0 = off, as before) |
+| `volumetrics.light_scatter` | scales the point and spot lights in the haze (default 1, physical; 5-15 gives a lantern a visible halo in night mist). The file's lamps scatter at their switched level (`on_at`: dark by day), and with a `relight` block the area's own lights (those relight lights surfaces with, `retail_lights`) scatter too. Each light is integrated over each march step in closed form (the windowed inverse square along the ray), so a lamp a few metres across never falls between samples; not cleared near the eye. Unshadowed |
+| `volumetrics.light_glow_limit` | soft limit of the lights' scattered light, as a share of the brightest light's linear luminance (default 0.3): a halo never blooms into a white blob |
+| `volumetrics.shaft_phase_max` | caps the sun's Henyey-Greenstein peak (isotropic = 1), so a low sun in view glows instead of whiting out |
+| `volumetrics.forward_distance` | m (default 0, off): the sun's forward peak above isotropic fades in from a quarter of this distance to it, so the glow toward a low sun sits on far terrain and the sky, and a backlit player, stone or grass a few metres away keeps its deep shadows (Dantooine toward the sun) |
+| `sky.mode` | `"procedural"` (default: our sky replaces the sky rooms) or `"hybrid"`: the painted dome (retail's, or a pack's with `--override-dir`) stays as the far layer. It is graded by the time of day (dimmed and warmed toward dusk), its highlights lifted into HDR, and above the horizon it crossfades to the procedural night sky (stars, moon) as night falls. Our suns, moons, clouds, far terrain and haze go over it as over the procedural sky; the sky rooms stay out of the rays and the relight |
+| `sky.painted_sun` | hybrid: `azimuth`, `elevation` (degrees, as the moons), `radius` (degrees, default 10): the painted sun is masked (soft over the outer 40 %) and filled with the painted sky just outside the mask at the same elevation, left and right of it (the procedural sky at the painted brightness when neither side is on screen), so our key sun is the only sun |
+| `sky.highlight_lift` | hybrid: the painted sky's highlights (luminance 0.55 to 1) scaled up to x (1 + this) at white, outside the painted sun's mask (default 0.5) |
+| `sky.horizon_blend` | hybrid: degrees above the horizon over which the painted sky meets our aerial blue (default 0, off: on Dantooine 4 degrees drew a pale stripe; the painted ground below the horizon stays), so the haze over the terrain and the sky behind it share one colour |
+| `sky.zenith_tint` | rgb: the procedural sky multiplied by it straight up, by none at the horizon (`sqrt` of the elevation's sine between): a painted sky's deep zenith blue. Default 1,1,1 |
+| `relight.lightmap_tint` | 0..1 (default 0): the share of the lightmap's chroma (linear, luminance 1) kept on the relit albedo. Retail colours sand, grass and rock through the bake (Tatooine's dunes are a pale texture under a gold lightmap); without it a relit dune turns white |
+| `relight.gi_fill` | scales the traced bounce that replaces the sky hemisphere when RT GI is on (default 1): the shadow fill, so sunlit shadows are never black |
+
+**Measurements.** `atmos_measure.comp` reads one pixel in 16 of the scene before the haze into four buckets (the
+walkable terrain's far edge, the painted backdrop's ground, every surface, the painted sky just above the
+backdrop's horizon); `atmos_resolve.comp` keeps smoothed means (a fifth of each frame; a bucket with nothing in
+view keeps its mean). The backdrop's centre is the middle of the sky rooms' bounds (logged: "Remaster
+atmosphere backdrop"); a backdrop pixel's elevation is measured from it at the ground height, so `keep_below`
+does not move with the eye.
+
+**Far terrain.** For pixels with no matter in the haze depth, a 64-step geometric heightfield march (curved
+planet) with a bisection refine; transverse dunes with a gentle windward slope and a steep slip face, bent by
+noise, on a long swell; ripple normals that fade by 1.8 km. Lit by the key sun and the second sun with the
+dunes' own soft shadows and the cloud shadows, plus the sky; coloured as `edge mean x light(n) / light(flat)`,
+so flat far ground has the measured edge colour exactly. Then the aerial perspective toward the horizon sky.
+The haze march treats it as ground (full haze in front, not the sky veil).
+
+**Clouds.** A quarter-resolution march through the layer on the curved planet: a weather map (coverage, type,
+wind), 3D value-noise shape and erosion, Beer's law with a powder term, three octaves of multiple scattering and
+a dual-lobe phase (silver lining), the sky's light from above; a second sun lights them too. Far clouds sink into
+the horizon colour. Temporal: last frame's result for the same direction (20 % new). The cloud shadow map
+(256², 12 km square around the eye) darkens the sunlit ground in the composite (normal from the depth, the haze's
+sun shadow map for what the sun reaches), the far terrain, and the haze's sun light (shafts through the gaps).
+
+**Order.** rm-post's AO runs before the atmosphere when both are on: AO darkens the surface only, and the haze in
+front softens it with depth like everything else (applied after, it darkened the haze in front of a shadowed spot).
+Creatures are not in the haze's sun shadow map (their shadow columns drew dark ghosts over distant people). With
+the procedural sky on, the listed sky rooms are also out of the rays' acceleration structure: reflections and GI
+miss to the procedural sky. A `horizon` block that keeps the painted ground keeps the dome drawn; otherwise the
+scene pass leaves the sky rooms out and the sky goes under what was drawn over it (the HDR alpha).
+
+**Open.** The second sun lights the haze, clouds and far terrain, not relit surfaces (one key light in relight).
+Wind-blown sand off the crests is lane vfx's particle streaks; the dust layer is the volumetric side.
+
 ## Water (`"water"`)
 
 Our own water surface in place of retail's water and surf planes: [water.md](water.md). It is drawn into the haze

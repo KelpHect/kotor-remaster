@@ -101,6 +101,7 @@ struct RemasterInstance {
     const std::vector<std::uint32_t>* indices = nullptr;
     std::array<float, 16> model{}; // column major
     bool dynamic = false;          // a creature, door or placeable (instance mask kMaskDynamic)
+    bool creature = false;         // lane worlds: a creature (the haze's sun shadow map leaves them out)
     // View culling (render/Culling.h), model space: one box per batch (the area's rooms; an invalid box is never
     // culled), or the whole mesh's box (moving meshes, whose batches move with their vertices).
     const std::vector<CullBox>* batchBoxes = nullptr;
@@ -229,6 +230,9 @@ public:
         float lightSpot[kGiLights][4];     // xyz direction, w cos(outer cone)
     };
     void setGiLight(const GiLightBlock& block) { giLight_ = block; }
+    // Lane worlds: rooms (Scene::rooms, nonzero = hidden) the rays do not see: the sky rooms the procedural sky
+    // replaces, so reflections and GI miss to that sky instead of the old dome's painted clouds. Null: none.
+    void setHiddenRooms(const std::vector<std::uint8_t>* rooms) { hiddenRooms_ = rooms; }
     bool relitFrame() const { return giLight_.mode[0] > 0.5f; }
     // After traceScreen: this frame's denoised GI (irradiance / pi) and the G-buffer depth it was traced from, or
     // VK_NULL_HANDLE when GI did not run this frame. Both stay in GENERAL.
@@ -660,6 +664,7 @@ private:
     // structure as transmissive geometry (kGeomTransmissive) only while these run.
     std::unique_ptr<VulkanPathTracer> pathTracer_;
     bool includeTransmissive_ = false;
+    const std::vector<std::uint8_t>* hiddenRooms_ = nullptr;
     const kotor::Scene* scene_ = nullptr; // the scene of the frame being prepared
     std::unordered_map<std::uint32_t, bool> paneTextures_; // texture -> translucent over most of its area
     bool translucentPane(std::uint32_t texture);

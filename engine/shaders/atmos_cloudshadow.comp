@@ -1,0 +1,42 @@
+#version 460
+// Remaster worlds, the cloud shadow map (render/VulkanAtmosphere.h): for each texel of a square around the eye
+// on the ground, the transmittance of the cloud layer toward the key sun. The composite darkens the sunlit
+// ground with it, the haze's sun shafts pass through its gaps, the far terrain takes it.
+#include "atmos_common.glsl"
+#include "atmos_worlds.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 16, rgba16f) uniform writeonly image2D shadowOut;
+
+const int kShadowSteps = 16;
+
+void main()
+{
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(shadowOut);
+    if (texel.x >= size.x || texel.y >= size.y) {
+        return;
+    }
+    vec2 uv = (vec2(texel) + 0.5) / vec2(size);
+    vec3 ground = vec3(atmos.cloud3.yz + (uv * 2.0 - 1.0) * atmos.cloud3.x, atmos.horizon2.z);
+    vec3 toSun = atmos.sunDirection.xyz;
+    float transmittance = 1.0;
+    if (toSun.z > 0.01) {
+        float bottom = kWorldsPlanet + atmos.cloud0.y;
+        float top = bottom + atmos.cloud0.z;
+        float enter = max(worldsShell(ground, toSun, bottom).y, 0.0);
+        float leave = min(worldsShell(ground, toSun, top).y, enter + atmos.cloud0.z * 6.0);
+        if (leave > enter) {
+            float dt = (leave - enter) / float(kShadowSteps);
+            float depth = 0.0;
+            for (int s = 0; s < kShadowSteps; ++s) {
+                vec3 p = ground + toSun * (enter + (float(s) + 0.5) * dt);
+                depth += worldsCloudDensity(p, worldsCloudHeight(p), false) * dt;
+            }
+            // Light scattered forward through a thin cloud still reaches the ground: not all of it is lost.
+            transmittance = mix(exp(-depth), exp(-depth * 0.25), 0.3);
+        }
+    }
+    imageStore(shadowOut, texel, vec4(transmittance, 0.0, 0.0, 1.0));
+}

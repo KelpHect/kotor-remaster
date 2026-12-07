@@ -25,6 +25,52 @@ bool waterNameMatches(std::string_view name, std::string_view pattern)
     return true;
 }
 
+std::vector<float> standingShare(const Scene& scene)
+{
+    std::vector<float> flat(scene.textures.size(), 0.0f);
+    std::vector<float> steep(scene.textures.size(), 0.0f);
+    const auto add = [&](const TextureBatch& batch, const std::vector<SceneVertex>& vertices,
+                         const std::vector<std::uint32_t>& indices) {
+        if (batch.texture >= flat.size()) {
+            return;
+        }
+        for (std::uint32_t i = 0; i + 2 < batch.indexCount; i += 3) {
+            const std::size_t at = static_cast<std::size_t>(batch.firstIndex) + i;
+            if (at + 2 >= indices.size()) {
+                break;
+            }
+            const std::uint32_t i0 = indices[at];
+            const std::uint32_t i1 = indices[at + 1];
+            const std::uint32_t i2 = indices[at + 2];
+            if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size()) {
+                continue;
+            }
+            const Vec3 n = cross(vertices[i1].position - vertices[i0].position,
+                                 vertices[i2].position - vertices[i0].position);
+            const float len = length(n);
+            if (len < 1e-8f) {
+                continue;
+            }
+            // Steeper than 45 degrees stands.
+            (std::fabs(n.z) / len < 0.7071f ? steep : flat)[batch.texture] += 0.5f * len;
+        }
+    };
+    for (const TextureBatch& batch : scene.batches) {
+        add(batch, scene.vertices, scene.indices);
+    }
+    for (const EntityMesh& mesh : scene.entityMeshes) {
+        for (const TextureBatch& batch : mesh.batches) {
+            add(batch, mesh.vertices, mesh.indices);
+        }
+    }
+    std::vector<float> share(scene.textures.size(), 0.0f);
+    for (std::size_t i = 0; i < share.size(); ++i) {
+        const float total = flat[i] + steep[i];
+        share[i] = total > 0.0f ? steep[i] / total : 0.0f;
+    }
+    return share;
+}
+
 std::vector<std::uint8_t> hiddenWaterTextures(const Scene& scene, const WaterSettings& water,
                                               const std::vector<SurfaceMaterial>& materials)
 {
@@ -32,9 +78,12 @@ std::vector<std::uint8_t> hiddenWaterTextures(const Scene& scene, const WaterSet
     if (!water.enabled) {
         return hidden;
     }
+    // The surface replaces lying water only: a Water-class texture whose triangles mostly stand (falls, fountain
+    // sheets, manm26ac's lma_waterfall spines) stays drawn, as retail's.
+    const std::vector<float> standing = standingShare(scene);
     for (std::size_t i = 0; i < scene.textures.size(); ++i) {
         const bool waterClass = water.hideWaterClass && i < materials.size()
-            && materials[i].surface == SurfaceClass::Water;
+            && materials[i].surface == SurfaceClass::Water && standing[i] <= 0.5f;
         const bool named = std::any_of(water.hide.begin(), water.hide.end(), [&](const std::string& pattern) {
             return waterNameMatches(scene.textures[i].name, pattern);
         });
