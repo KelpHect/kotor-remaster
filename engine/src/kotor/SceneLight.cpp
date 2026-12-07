@@ -699,6 +699,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "shaft_phase_max") {
                     return s.number(f, p, 0.0f, 1000.0f, vol.shaftPhaseMax);
                 }
+                if (k == "forward_distance") {
+                    return s.number(f, p, 0.0f, 1000.0f, vol.forwardDistance);
+                }
                 if (k == "light_scatter") {
                     return s.number(f, p, 0.0f, 256.0f, vol.lightScatter);
                 }

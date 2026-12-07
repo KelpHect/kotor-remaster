@@ -181,7 +181,7 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPostGtaoFragSpv",
-      "sha256": "0b03a165e8a97ea6a09aa341f826c7a90055a05f0c28fab60a291bb51d24c3c7",
+      "sha256": "52454e49688c0f71ec2a378bc6cba62c0270c224321d2adc67a0e83d6dcc29c9",
       "bytes": 13928
     },
     {
@@ -405,8 +405,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmCompositeFragSpv",
-      "sha256": "bf28eed1e53b8ebe8774e2b18b6c015fe48e878f7f84fe4d7bc63ea8787a44bf",
-      "bytes": 4252
+      "sha256": "6e902db31bf2d05229516d1b517592f5be9548c92b7cd100abd88f68d1666800",
+      "bytes": 4392
     },
     {
       "module": "rt/shadowmap.vert",
@@ -543,8 +543,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosMarchCompSpv",
-      "sha256": "471ed67c527847b290142a41c2a16cec41e7685b11a44daacc076d1250cb9dbf",
-      "bytes": 32980
+      "sha256": "99ab6340a867e73bea15623beceb20b79551fa998ca11446695da15b4f1db9ab",
+      "bytes": 33688
     },
     {
       "module": "atmos_temporal.comp",

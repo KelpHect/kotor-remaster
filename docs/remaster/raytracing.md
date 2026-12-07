@@ -332,7 +332,9 @@ RGBA32F. History drops on a cut (`tuning2.z`) and on a resize.
 
 ## AO and GI (screen passes)
 
-AO rays skip their first few centimetres (6 cm, 0.4 % of the eye distance further out): where two terrain meshes
+In a relit frame the AO multiplies the live sun too (relight has its own sky occlusion and shadows), so it darkens
+to at most 0.35 there (`kRelitAoFloor`, composite.frag: `mix(0.35, 1, ao)`): a crease the rays see as closed went
+black in full sun (unk_m41aa's shoreline lip). AO rays skip their first few centimetres (6 cm, 0.4 % of the eye distance further out): where two terrain meshes
 meet with one a hair above the other, every ray from the lower one started under the upper and the seam went black.
 
 1. **G-buffer prepass.** Every batch that writes depth and is not additive is recorded once more

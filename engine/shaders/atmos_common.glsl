@@ -41,7 +41,7 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 dust0;            // ground dust: x extinction per metre, y e-folding height, z wisp scale (m), w contrast
     vec4 dust1;            // xy wind offset (m, the clock x the wind), z reach (m), w 1 = on
     vec4 dustColour;       // rgb scattering albedo, w unused
-    vec4 shaft;            // x limit (x the scene's mean luminance, 0 = off), y phase cap (0 = none)
+    vec4 shaft;            // x limit (x the scene's mean luminance, 0 = off), y phase cap (0 = none), z forward distance
     vec4 horizon0;         // x match, y saturation, z sin(keep below), w softness (radians)
     vec4 horizon1;         // xyz the backdrop's centre (z = the ground), w 1 = horizon block
     vec4 horizon2;         // x measure from (m), y visibility (m), z ground z, w 1 = keep the painted backdrop

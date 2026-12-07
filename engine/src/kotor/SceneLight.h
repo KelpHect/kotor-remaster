@@ -104,6 +104,7 @@ struct SceneLight {
         // mean luminance, after the exposure (0 = off; then the haze is not scaled by the exposure, as before).
         float shaftLimit = 0.0f;
         float shaftPhaseMax = 0.0f;      // cap of the Henyey-Greenstein peak (isotropic = 1; 0 = none)
+        float forwardDistance = 0.0f;    // m: the phase's forward peak fades in from a quarter of it to it (0 = off)
         // Lane worlds: point and spot lights in the haze (a lantern's halo in the mist). light_scatter scales them (the
         // file's lamps at their switched level, and with a relight block the area's own lights too); light_glow_limit
         // soft-limits their scattered light to this share of the brightest light's linear luminance, so a halo

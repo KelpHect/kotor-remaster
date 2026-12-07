@@ -22,7 +22,7 @@ layout(push_constant) uniform CompositePush {
     float mode;
     float emissiveOn;
     float giLightmapStrength; // the scene file's gi_strength (0: lightmapped surfaces take no GI)
-    float pad1;
+    float aoFloor;            // lane worlds: the darkest AO (relit frames, where it also scales the live sun)
     float pad2;
 } cp;
 
@@ -40,7 +40,8 @@ void main()
         vec4 surface = texelFetch(gAlbedo, pixel, 0);
         float cover = clamp(surface.a, 0.0, 1.0);
         if (cp.aoOn > 0.5) {
-            scale = mix(1.0, clamp(texelFetch(aoSignal, pixel, 0).r, 0.0, 1.0), cover);
+            float ao = clamp(texelFetch(aoSignal, pixel, 0).r, 0.0, 1.0);
+            scale = mix(1.0, mix(cp.aoFloor, 1.0, ao), cover);
         }
         vec3 albedo = surface.rgb * cover;
         float giStrength = n.w < 0.75 ? cp.giStrength : cp.giLightmapStrength;

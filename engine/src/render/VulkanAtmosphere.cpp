@@ -1333,6 +1333,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         block.shaft[0] = haze.shaftLimit;
     }
     block.shaft[1] = settings.volumetrics ? haze.shaftPhaseMax : 0.0f;
+    block.shaft[2] = settings.volumetrics ? haze.forwardDistance : 0.0f;
     if (settings.horizon != nullptr) {
         const kotor::HorizonParams& h = *settings.horizon;
         block.horizon0[0] = h.match;

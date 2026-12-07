@@ -83,7 +83,7 @@ void main()
     float falloffMul = -1.0 / falloffRange;
     float falloffAdd = falloffFrom / falloffRange + 1.0;
 
-    float minHeight = 0.06 + 0.004 * P.z;
+    float minHeight = 0.1 + 0.005 * P.z;
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float noiseStep = fract(noise * 7.0 + 0.5);
     float visibility = 0.0;
