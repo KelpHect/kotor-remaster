@@ -253,6 +253,7 @@ add_executable(kotor_engine
     src/render/VulkanFsr.cpp
     src/render/VulkanMemoryBudget.cpp
     src/render/VulkanGuards.cpp
+    src/render/GpuProfiler.cpp
     src/render/VulkanPost.cpp
     src/render/SaberLights.cpp
     src/render/VulkanSciFi.cpp

@@ -10,6 +10,10 @@
 // Instance masks (VulkanRemaster.cpp kMask*).
 const uint kMaskStatic = 1u;
 const uint kMaskDynamic = 2u;
+// Lane perf: small dynamic instances (VulkanRemaster.cpp kMaskSmall): dynamic to the shadow and reflection rays, left
+// out of the AO and GI rays (kMaskGiAo).
+const uint kMaskSmall = 4u;
+const uint kMaskGiAo = kMaskStatic | kMaskDynamic;
 const uint kMaskAll = 0xFFu;
 
 // GeomRecord.flags (VulkanRemaster.cpp kGeom*).

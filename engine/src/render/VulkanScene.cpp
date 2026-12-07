@@ -1,4 +1,5 @@
 #include "render/VulkanScene.h"
+#include "render/GpuProfiler.h"
 #include "render/VulkanShadowShaders.h"
 #include "render/ShaderInterface.h"
 #include "render/VulkanMemoryBudget.h"
@@ -1135,6 +1136,49 @@ void VulkanScene::destroyTextures()
     }
 }
 
+void VulkanScene::padCullBox(CullBox& box) const
+{
+    if (!box.valid()) {
+        return;
+    }
+    // Jitter and rounding; with lane nature the wind may move a plant's vertices by up to ~6 % of its height (a gale,
+    // the most supple flex) plus the branch flutter, all in the vertex shader.
+    float pad = 0.05f;
+    if (natureCapable_) {
+        pad += 0.5f + 0.06f * (box.high.z - box.low.z);
+    }
+    box.grow(pad);
+}
+
+void VulkanScene::buildCullBoxes(GpuMesh& mesh, const std::vector<kotor::SceneVertex>& vertices,
+                                 const std::vector<std::uint32_t>& indices) const
+{
+    mesh.meshBox = {};
+    for (const kotor::SceneVertex& vertex : vertices) {
+        mesh.meshBox.add(vertex.position);
+    }
+    padCullBox(mesh.meshBox);
+    // A moving mesh's vertex ring may draw a pose a frame older than the CPU's, and force shells grow along the normal.
+    mesh.meshBox.grow(0.25f);
+    mesh.cullBoxes.assign(mesh.batches.size(), CullBox{});
+    mesh.batchVertexRange.assign(mesh.batches.size(), {UINT32_MAX, 0u});
+    for (std::size_t b = 0; b < mesh.batches.size(); ++b) {
+        const kotor::TextureBatch& batch = mesh.batches[b];
+        const std::size_t end = std::min<std::size_t>(std::size_t{batch.firstIndex} + batch.indexCount, indices.size());
+        CullBox& box = mesh.cullBoxes[b];
+        std::array<std::uint32_t, 2>& range = mesh.batchVertexRange[b];
+        for (std::size_t i = batch.firstIndex; i < end; ++i) {
+            const std::uint32_t index = indices[i];
+            if (index < vertices.size()) {
+                box.add(vertices[index].position);
+                range[0] = std::min(range[0], index);
+                range[1] = std::max(range[1], index);
+            }
+        }
+        padCullBox(box);
+    }
+}
+
 VulkanScene::GpuMesh VulkanScene::uploadMesh(const std::vector<kotor::SceneVertex>& vertices,
                                              const std::vector<std::uint32_t>& indices,
                                              const std::vector<kotor::TextureBatch>& batches,
@@ -1145,6 +1189,7 @@ VulkanScene::GpuMesh VulkanScene::uploadMesh(const std::vector<kotor::SceneVerte
     mesh.batches = batches;
     filterWaterBatches(mesh.batches);
     mesh.vertexBytes = vertices.size() * sizeof(kotor::SceneVertex);
+    buildCullBoxes(mesh, vertices, indices);
     if (natureCapable_) {
         // Lane nature: where each batch stands (its sway weights run from its lowest to its highest point).
         // Ground tells itself apart by its shape: most of its area faces up and it spreads far wider than it rises.
@@ -1231,6 +1276,14 @@ void VulkanScene::refreshSceneVertices(const kotor::Scene& scene, std::size_t fi
         std::memcpy(mapped, scene.vertices.data() + first, bytes);
         vkUnmapMemory(device_, meshes_.front().vertexMemory);
     }
+    // These vertices move (animated room parts): their batches are never view-culled from now on.
+    GpuMesh& rooms = meshes_.front();
+    for (std::size_t b = 0; b < rooms.batchVertexRange.size() && b < rooms.cullBoxes.size(); ++b) {
+        const std::array<std::uint32_t, 2>& range = rooms.batchVertexRange[b];
+        if (range[0] <= range[1] && range[0] < first + count && range[1] >= first) {
+            rooms.cullBoxes[b] = CullBox{};
+        }
+    }
 }
 
 void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
@@ -1291,6 +1344,15 @@ void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
                     ++mesh.revision;
                 }
             }
+        }
+        if (written && remasterReady()) {
+            // View culling: the box of the new pose.
+            mesh.meshBox = {};
+            for (const kotor::SceneVertex& vertex : entityMesh.vertices) {
+                mesh.meshBox.add(vertex.position);
+            }
+            padCullBox(mesh.meshBox);
+            mesh.meshBox.grow(0.25f);
         }
         if (remasterReady()) {
             // Remaster motion: the CPU re-posed this mesh (skin, animated nodes, danglymesh); keep the
@@ -2146,6 +2208,13 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
     if (!blendedOnly) {
         blended.clear();
     }
+    // Lane perf: view culling of the remaster's main view (and its G-buffer and mirror layers, which share its jittered
+    // matrix, so every layer drops the same batches). Classic never culls: it stays byte for byte as it was.
+    const CullFrustum frustum = viewCulling_ && motion_ != nullptr && view == nullptr
+        ? CullFrustum(motion_->viewProjection) : CullFrustum{};
+    std::size_t culledBatches = 0;
+    std::size_t culledMeshes = 0;
+    std::size_t keptBatches = 0;
     const std::span<GpuMesh> meshList = blendedOnly ? std::span<GpuMesh>{} : std::span<GpuMesh>(meshes_);
     for (GpuMesh& mesh : meshList) {
         if (!mesh.visible || mesh.vertexBuffer == VK_NULL_HANDLE || mesh.indexBuffer == VK_NULL_HANDLE) {
@@ -2189,6 +2258,12 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                 light = kotor::objectSceneLight(*scene_, mesh.entity, meshCenter);
             }
         }
+        const bool roomMesh = &mesh == &meshes_.front();
+        if (frustum.active() && !roomMesh && !frustum.visible(mesh.meshBox, model.data())) {
+            settleMotion(mesh, model.data());
+            ++culledMeshes;
+            continue;
+        }
         setModelRows(push.modelRows, model.data());
         bindMeshVertices(commandBuffer, mesh, push, model.data());
         vkCmdBindIndexBuffer(commandBuffer, mesh.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
@@ -2200,6 +2275,14 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             }
             if (batch.maxDistance > 0.0f && kotor::length(batch.center - camera.eye) > batch.maxDistance) {
                 continue;
+            }
+            if (frustum.active() && roomMesh) {
+                const std::size_t b = static_cast<std::size_t>(&batch - mesh.batches.data());
+                if (b < mesh.cullBoxes.size() && batch.distort == 0.0f && !frustum.visible(mesh.cullBoxes[b], nullptr)) {
+                    ++culledBatches;
+                    continue;
+                }
+                ++keptBatches;
             }
             natureKey_ = view == nullptr ? natureKey(mesh, batch) : 0u;
             if (natureKey_ != 0u && batch.blend == kotor::BlendMode::Alpha) {
@@ -2243,6 +2326,11 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                 natureKey_ = 0u;
             }
         }
+    }
+    if (frustum.active() && (phase_ == Phase::Opaque || phase_ == Phase::All)) {
+        gpuProfiler().count("room-batches-drawn", static_cast<double>(keptBatches));
+        gpuProfiler().count("room-batches-culled", static_cast<double>(culledBatches));
+        gpuProfiler().count("meshes-culled", static_cast<double>(culledMeshes));
     }
     if (phase_ == Phase::Opaque) {
         return drawnMeshes;
@@ -3222,6 +3310,22 @@ void VulkanScene::bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh,
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, &mesh.vertexBuffer, &offset);
         return;
     }
+    settleMotion(mesh, model);
+    std::memcpy(push.viewProjection, mesh.previousModelRows.data(), sizeof(float) * 12u);
+    push.viewProjection[12] = 0.0f; // binding 1 holds previous model-space positions
+    push.viewProjection[14] = motionSeconds_;
+    const bool history = mesh.animated && mesh.previousMapped != nullptr;
+    const VkBuffer buffers[2] = {mesh.vertexBuffer, history ? mesh.previousBuffer : mesh.vertexBuffer};
+    const VkDeviceSize offsets[2] = {0, history ? mesh.previousOffset : offsetof(kotor::SceneVertex, position)};
+    const VkDeviceSize strides[2] = {sizeof(kotor::SceneVertex), history ? sizeof(kotor::Vec3) : sizeof(kotor::SceneVertex)};
+    vkCmdBindVertexBuffers2(commandBuffer, 0, 2, buffers, offsets, nullptr, strides);
+}
+
+void VulkanScene::settleMotion(GpuMesh& mesh, const float* model)
+{
+    if (motion_ == nullptr) {
+        return;
+    }
     const std::size_t vertexCount = static_cast<std::size_t>(mesh.vertexBytes / sizeof(kotor::SceneVertex));
     if (mesh.motionFrame != motionFrame_) {
         // First draw of this mesh in this remaster pass: settle what "the last frame" was for it.
@@ -3253,14 +3357,6 @@ void VulkanScene::bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh,
             }
         }
     }
-    std::memcpy(push.viewProjection, mesh.previousModelRows.data(), sizeof(float) * 12u);
-    push.viewProjection[12] = 0.0f; // binding 1 holds previous model-space positions
-    push.viewProjection[14] = motionSeconds_;
-    const bool history = mesh.animated && mesh.previousMapped != nullptr;
-    const VkBuffer buffers[2] = {mesh.vertexBuffer, history ? mesh.previousBuffer : mesh.vertexBuffer};
-    const VkDeviceSize offsets[2] = {0, history ? mesh.previousOffset : offsetof(kotor::SceneVertex, position)};
-    const VkDeviceSize strides[2] = {sizeof(kotor::SceneVertex), history ? sizeof(kotor::Vec3) : sizeof(kotor::SceneVertex)};
-    vkCmdBindVertexBuffers2(commandBuffer, 0, 2, buffers, offsets, nullptr, strides);
 }
 
 std::vector<char> VulkanScene::shaderSpv(const char* file)
@@ -3644,6 +3740,8 @@ std::vector<RemasterInstance> VulkanScene::collectInstances(bool rayBuffers) con
             mesh.indexCount != 0 ? mesh.indexCount : (meshIndex == 0 && scene_ != nullptr ? scene_->indices.size() : 0u));
         instance.model = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
                           0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        instance.batchBoxes = meshIndex == 0 ? &mesh.cullBoxes : nullptr;
+        instance.meshBox = mesh.meshBox;
         if (mesh.entity == UINT32_MAX) {
             // The area's rooms: one static BLAS. Other meshes without an entity (rooms that move with
             // scriptloop clips, animated room parts) have their own, refitted when they animate.
@@ -3697,6 +3795,7 @@ void VulkanScene::prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCa
             waterLayerHook_(commandBuffer, false);
         }
         rt_->endGBuffer(commandBuffer);
+        gpuProfiler().mark(commandBuffer, "gbuffer");
         if (rt_->mirrorReady()) {
             rt_->beginMirror(commandBuffer);
             phase_ = Phase::Mirror;
@@ -3706,6 +3805,7 @@ void VulkanScene::prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCa
                 waterLayerHook_(commandBuffer, true);
             }
             rt_->endGBuffer(commandBuffer);
+            gpuProfiler().mark(commandBuffer, "mirror");
         }
         rt_->traceScreen(commandBuffer);
     }

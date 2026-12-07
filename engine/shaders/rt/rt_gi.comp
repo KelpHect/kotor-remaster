@@ -121,7 +121,7 @@ vec3 giRelitHit(Surface s, vec3 dir, ivec2 pixel, float dist)
         if (nl > 0.0) {
             vec2 u = sample2(pixel, 1u);
             vec3 l = normalize(gl.key.xyz + cosineDirection(gl.key.xyz, u) * gl.keyRadiance.w);
-            irradiance += gl.keyRadiance.rgb * nl * traceVisibility(origin, l, rtFrame.fogRange.z, kMaskAll);
+            irradiance += gl.keyRadiance.rgb * nl * traceVisibility(origin, l, rtFrame.fogRange.z, kMaskGiAo);
         }
     }
     // The relight lights: one picked by what it brings (luminance), its shadow ray, weighted by the pick.
@@ -145,7 +145,7 @@ vec3 giRelitHit(Surface s, vec3 dir, ivec2 pixel, float dist)
                 float d = length(toLight);
                 // The last tenth of the ray (0.25..1 m) is not traced: the lamp's own housing does not block it.
                 float reach = d - clamp(d * 0.1, 0.25, 1.0);
-                float visible = reach > 0.0 ? traceVisibility(origin, toLight / d, reach, kMaskAll) : 1.0;
+                float visible = reach > 0.0 ? traceVisibility(origin, toLight / d, reach, kMaskGiAo) : 1.0;
                 irradiance += c * (total / weight) * visible;
                 break;
             }
@@ -189,29 +189,39 @@ void main()
         return;
     }
     vec3 origin = offsetOrigin(position, normal);
-    vec3 dir = cosineDirection(normal, sample2(pixel, 0u));
-    Surface s = traceClosest(origin, dir, rtFrame.fogRange.z, kMaskAll);
-    float dist = length(position - rtFrame.eye.xyz) + s.t;
-    vec3 incoming;
-    if (giRelit()) {
-        incoming = s.hit ? giRelitHit(s, dir, pixel, dist) : giSkyRadiance(dir);
-        // Fireflies: one ray that meets a bright emitter or a sunlit patch in a dark room.
-        float peak = max(incoming.r, max(incoming.g, incoming.b));
-        incoming *= peak > 16.0 ? 16.0 / peak : 1.0;
-    } else {
-        incoming = rtFrame.sky.rgb;
-        if (s.hit) {
-            incoming = shadeSurface(s, dist);
-            GeomRecord r = rtRecord(s.record);
-            if ((r.flags & (kGeomLightmap | kGeomUnlit)) == 0u) {
-                vec4 cached = cacheLookup(s.position, s.normal, rtFrame.eye.xyz);
-                if (cached.w > 0.0) {
-                    vec3 albedo = textureLod(textures[nonuniformEXT(rtTex(r.texture))], s.uv, hitLod(r.texture, s.t)).rgb;
-                    incoming += albedo * cached.rgb * 0.8;
+    // One cosine ray per pixel on the base quality level; more when the frame-time budget has room (lane perf). Their
+    // mean is the pixel's estimate: the same light, a fraction of the variance.
+    uint rays = giRaysPerPixel();
+    vec3 incoming = vec3(0.0);
+    for (uint i = 0u; i < min(rays, 16u); ++i) {
+        vec3 dir = cosineDirection(normal, sample2n(pixel, i, rays));
+        Surface s = traceClosest(origin, dir, rtFrame.fogRange.z, kMaskGiAo);
+        float dist = length(position - rtFrame.eye.xyz) + s.t;
+        vec3 one;
+        if (giRelit()) {
+            // The hit's own light samples (key-light disc, light pick) decorrelated per ray: ray 0 keeps the pixel's.
+            ivec2 salt = pixel + ivec2(int(i) * 7919, int(i) * 6151);
+            one = s.hit ? giRelitHit(s, dir, salt, dist) : giSkyRadiance(dir);
+            // Fireflies: one ray that meets a bright emitter or a sunlit patch in a dark room.
+            float peak = max(one.r, max(one.g, one.b));
+            one *= peak > 16.0 ? 16.0 / peak : 1.0;
+        } else {
+            one = rtFrame.sky.rgb;
+            if (s.hit) {
+                one = shadeSurface(s, dist);
+                GeomRecord r = rtRecord(s.record);
+                if ((r.flags & (kGeomLightmap | kGeomUnlit)) == 0u) {
+                    vec4 cached = cacheLookup(s.position, s.normal, rtFrame.eye.xyz);
+                    if (cached.w > 0.0) {
+                        vec3 albedo = textureLod(textures[nonuniformEXT(rtTex(r.texture))], s.uv, hitLod(r.texture, s.t)).rgb;
+                        one += albedo * cached.rgb * 0.8;
+                    }
                 }
             }
         }
+        incoming += one;
     }
+    incoming /= float(rays);
     cacheAdd(position, normal, rtFrame.eye.xyz, incoming);
     imageStore(outSignal, pixel, vec4(incoming, 1.0));
 }
