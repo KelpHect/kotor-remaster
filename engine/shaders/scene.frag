@@ -177,6 +177,13 @@ vec2 pbrParallax(vec2 uv, PbrFrame f, float depth, out bool moved)
     }
     return hit;
 }
+#include "thin_card.glsl"
+// lightColours[3] bit 31: a relit object (a creature, door or placeable: VulkanScene::drawBatch, relight "creatures");
+// the bump fields stay in bits 0..27.
+const uint kRelitObjectBit = 0x80000000u;
+#define BUMP_FIELD (pc.lightColours[3] & ~kRelitObjectBit)
+#else
+#define BUMP_FIELD pc.lightColours[3]
 #endif
 #ifdef NATURE
 #include "nature_shade.glsl"
@@ -233,6 +240,48 @@ void writeRemasterTargets(vec4 colour)
     fragMotion = vec4(vPreviousClip.w > 1e-6 ? (previous - current) * 0.5 : vec2(0.0), 0.0, solid ? 1.0 : 0.0);
     float strength = pc.motion.y > 1.5 ? max(colour.r, max(colour.g, colour.b)) * colour.a : colour.a;
     fragReactive = solid ? 0.0 : clamp(strength * 0.9, 0.0, 0.9);
+    if (pc.motion.y < 0.5) {
+        // An opaque batch covers its pixel whole: the HDR alpha holds the cover of what is drawn (frame.md "HDR
+        // alpha"), and the texel's own alpha (an env mask, a cutout's reference) is not cover. Without this a blended
+        // leaf over an opaque texel of alpha < 1 left a part uncovered and the procedural sky showed through.
+        fragColor.a = 1.0;
+    }
+}
+#endif
+
+#ifdef RELIGHT
+// The relit object's fill (docs/remaster/relight.md "Characters"): Classic's object light, ambient plus the three
+// object lights as scene.vert evaluates them (per fragment here), taken as a floor under the relight: where the
+// relight is weak (night, away from the lamps) the object keeps Classic's level and colour, where it is strong its
+// key and falloff show and the retail share drops to a soft fill. Plus a rim from the light around the object
+// (the traced bounce, else the sky hemisphere, and the retail fill) so a figure separates from its background.
+struct RelightObjectFill {
+    vec3 light; // linear irradiance added to the relit result (times the albedo)
+};
+const float kObjectFillMin = 0.6;   // the retail share kept under a strong relight
+const float kObjectFillGive = 0.5;  // how much of the relight's own light replaces the retail share
+const float kObjectRim = 0.45;
+RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 indirect)
+{
+    vec3 light = pc.ambient.rgb;
+    for (int i = 0; i < 3; ++i) {
+        vec3 toLight = pc.lightPositions[i].xyz;
+        float attenuation = 1.0;
+        if (pc.lightPositions[i].w >= 0.0) {
+            toLight -= world;
+            attenuation = 1.0 / (1.0 + pc.lightPositions[i].w * dot(toLight, toLight));
+            toLight = normalize(toLight);
+        }
+        light += unpackUnorm4x8(pc.lightColours[i]).rgb * 4.0 * attenuation * max(dot(normal, toLight), 0.0);
+    }
+    vec3 retail = pow(min(light, vec3(1.0)), vec3(2.2));
+    RelightObjectFill fill;
+    fill.light = max(retail - relit * kObjectFillGive, retail * kObjectFillMin);
+    // Rim: grazing view angles take the surrounding light (no shadowing: a soft wrap, not a lamp).
+    float nv = clamp(dot(normal, normalize(rl.eye.xyz - world)), 0.0, 1.0);
+    vec3 around = indirect.w > 0.5 ? indirect.rgb : mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, 0.5 + 0.5 * normal.z);
+    fill.light += pow(1.0 - nv, 3.0) * kObjectRim * (around + retail);
+    return fill;
 }
 #endif
 
@@ -287,7 +336,7 @@ void main()
     if (!gl_FrontFacing) {
         normal = -normal;
     }
-    if (pc.lightColours[3] != 0u) {
+    if (BUMP_FIELD != 0u) {
         // Program 83025c dots the map's normal with the mesh's frame; here the frame comes from the
         // screen derivatives (engine choice). Same maths as the GLSL in GlScene.cpp.
         vec2 cells = vec2(float(pc.lightColours[3] & 31u), float((pc.lightColours[3] >> 5u) & 31u));
@@ -364,9 +413,21 @@ void main()
             float baked = dot(texture(lightmapTexture, vTexCoord1).rgb, vec3(0.2126, 0.7152, 0.0722));
             occlusion = mix(1.0, clamp(baked * 1.4, 0.0, 1.0), rl.skyRadiance.w);
         }
+        // Leaf, grass and fence cards: two-sided, little specular (relight.glsl gRelightThin).
+        bool cutout = pc.params.x >= 0.0 || abs(pc.motion.y - 1.0) < 0.5;
+        gRelightThin = thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5) ? 1.0 : 0.0;
+        vec4 indirect = relightIndirect(gl_FragCoord);
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
-                                         relightIndirect(gl_FragCoord));
+                                         indirect);
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
+        if ((pc.lightColours[3] & kRelitObjectBit) != 0u) {
+            // A relit creature, door or placeable: retail lights it per vertex from the area's ambient and its three
+            // nearest object lights (the Classic route), which carries the area's level and colour; the relight
+            // alone (a dim night hemisphere, falloff points, GI) left faces near black and armour grey.
+            RelightObjectFill fill = relightObjectFill(vWorld, normal, lit.irradiance, indirect);
+            radiance += albedo * fill.light;
+            lit.irradiance += fill.light;
+        }
         if (emitterSlot > 0 && emitterSlot <= kRelightEmitters) {
             // Its own glow (a light, a screen, a lamp's bulb or window as the lamp switches: docs/remaster/relight.md).
             vec4 emitter = rl.emitters[emitterSlot - 1];
@@ -428,7 +489,7 @@ void main()
             // without a lightmap. Without a lightmap, retail's route without fragment shaders (0046ff70, the one
             // the retail captures take) draws the cube map alone under the vertex lighting (texture env MODULATE),
             // then the texture over it with SRC_ALPHA / ONE_MINUS_SRC_ALPHA (0073f270): the reflection is lit.
-            color = pc.params.y > 0.5 || pc.lightColours[3] != 0u ? color + env * (1.0 - texel.a) : mix(env * (pc.params.z > 1.1 ? vec3(1.0) : litTerm), color, texel.a);
+            color = pc.params.y > 0.5 || BUMP_FIELD != 0u ? color + env * (1.0 - texel.a) : mix(env * (pc.params.z > 1.1 ? vec3(1.0) : litTerm), color, texel.a);
             alpha = vTint.a;
         }
     }
