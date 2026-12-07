@@ -314,6 +314,9 @@ void main()
 #else
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
 #endif
+#ifdef NATURE
+    texel.a = natureGrassAlpha(texel.a, vTexCoord * pc.uv.xy + pc.uv.zw); // hook 0: smooth cutout of near blades
+#endif
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
         return; // SPIR-V 1.6 discard demotes to a helper that would run on: end it here
@@ -423,7 +426,11 @@ void main()
             }
         }
         roughness = max(roughness, pbrSf.r);
-        gRelightAo = pbrSf.g;
+        // The AO relative to the texture's mean (its last mip): the crevices darker, the rest a little lighter, the
+        // light it receives on average unchanged. As an absolute factor it dimmed every bounce of the traced GI, which
+        // feeds on this light: kas_m23aa's GI-lit night went 36% darker from a mean AO of 0.9.
+        float pbrMeanAo = textureLod(pbrSurface, pbrUv, 16.0).g;
+        gRelightAo = clamp(pbrSf.g / max(pbrMeanAo, 0.25), 0.0, 1.15);
         gRelightCavity = pbrSf.b;
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {
@@ -433,6 +440,9 @@ void main()
         // Leaf, grass and fence cards: two-sided, little specular (relight.glsl gRelightThin).
         bool cutout = pc.params.x >= 0.0 || abs(pc.motion.y - 1.0) < 0.5;
         gRelightThin = thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5) ? 1.0 : 0.0;
+#ifdef NATURE
+        natureRough(roughness, metalness); // hook 3: grass blades fully rough, no highlight; foliage at least 0.9
+#endif
         vec4 indirect = relightIndirect(gl_FragCoord);
         if ((pc.lightColours[3] & kRelitObjectBit) != 0u) {
             // A relit object has no lightmap to say how much sky it sees: the full hemisphere (sky x3.5 on Kashyyyk at

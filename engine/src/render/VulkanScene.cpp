@@ -2452,18 +2452,28 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
                                      envmap ? textures_[batch.envmap].descriptor : white,
                                      bump ? textures_[batch.bumpmap].descriptor : white};
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout(), 0, 4, sets, 0, nullptr);
+    // Lane pbr: the texture's material maps on sets 6 and 7 (the flat pair without maps); entities (batch.room < 0)
+    // read no parallax depth. The relit pass shades with them; the ray tracing scene pipelines and the G-buffer /
+    // mirror layer read their roughness (a rougher surface reflects less: scene_rt.frag, rt_reflections.comp).
+    const PbrMaps& maps = batch.texture < pbr_.size() && pbr_[batch.texture].present ? pbr_[batch.texture] : pbrFlat_;
+    const VkDescriptorSet pbrSets[2] = {maps.normalHeight.descriptor,
+                                        batch.room < 0 ? maps.entityDescriptor : maps.surface.descriptor};
+    const bool pbrBound = pbrSets[0] != VK_NULL_HANDLE && pbrSets[1] != VK_NULL_HANDLE;
     if (rtScene && !particlePass) {
         const VkDescriptorSet rtSet = rt_->sceneSet();
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rtLayout_, 5, 1, &rtSet, 0, nullptr);
+        if (pbrBound) {
+            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rtLayout_, 6, 2, pbrSets, 0, nullptr);
+        }
+    }
+    if (motion_ != nullptr && layer && pbrBound && gbufferLayout_ != VK_NULL_HANDLE) {
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, gbufferLayout_, 6, 2, pbrSets, 0,
+                                nullptr);
     }
     if (relitPass && !rtScene && !particlePass) {
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 5, 1, &relightSet_, 0,
                                 nullptr);
-        // Lane pbr: the texture's material maps; entities (batch.room < 0) read no parallax depth.
-        const PbrMaps& maps = batch.texture < pbr_.size() && pbr_[batch.texture].present ? pbr_[batch.texture] : pbrFlat_;
-        const VkDescriptorSet pbrSets[2] = {maps.normalHeight.descriptor,
-                                            batch.room < 0 ? maps.entityDescriptor : maps.surface.descriptor};
-        if (pbrSets[0] != VK_NULL_HANDLE && pbrSets[1] != VK_NULL_HANDLE) {
+        if (pbrBound) {
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 6, 2, pbrSets, 0,
                                     nullptr);
         }
@@ -2475,7 +2485,8 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     // Lane nature: the first instance carries the nature key (scene_nature.vert); 0 everywhere else.
     const std::uint32_t firstInstance = motion_ != nullptr ? natureKey_ : 0u;
     if (indexed) {
-        vkCmdDrawIndexed(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0, firstInstance);
+        const std::uint32_t count = natureIndices_ != 0u ? natureIndices_ : batch.indexCount;
+        vkCmdDrawIndexed(commandBuffer, count, 1, batch.firstIndex, 0, firstInstance);
     } else {
         vkCmdDraw(commandBuffer, batch.indexCount, 1, batch.firstIndex, firstInstance);
     }
@@ -2599,6 +2610,17 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                 ++keptBatches;
             }
             natureKey_ = view == nullptr ? natureKey(mesh, batch) : 0u;
+            if (batch.natureGrass && natureKey_ != 0u) {
+                natureIndices_ = natureGrassIndices(batch, camera.eye, viewProjection.m);
+                if (natureIndices_ == 0u) {
+                    natureKey_ = 0u;
+                    continue;
+                }
+                drawBatch(commandBuffer, batch, push, light, true);
+                natureIndices_ = 0u;
+                natureKey_ = 0u;
+                continue;
+            }
             if (natureKey_ != 0u && batch.blend == kotor::BlendMode::Alpha) {
                 // Lane nature: swaying foliage draws solid with an alpha cutout, so it writes the depth and the motion
                 // vectors of its sway (a blended surface writes neither, and FSR would smear it).
@@ -3156,6 +3178,24 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
         destroyRemaster();
         return false;
     }
+    // The ray tracing G-buffer and mirror layer (VulkanRemaster): the remaster sets, an unused set 5 and the batch's
+    // material maps on sets 6 and 7 (lane pbr: the roughness the reflections read).
+    {
+        VkPhysicalDeviceProperties deviceProperties{};
+        vkGetPhysicalDeviceProperties(physicalDevice_, &deviceProperties);
+        const VkDescriptorSetLayout gbufferSets[8] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                      descriptorSetLayout_, frameSetLayout_,     descriptorSetLayout_,
+                                                      descriptorSetLayout_, descriptorSetLayout_};
+        VkPipelineLayoutCreateInfo gbufferInfo = pipelineLayoutInfo;
+        gbufferInfo.setLayoutCount = 8;
+        gbufferInfo.pSetLayouts = gbufferSets;
+        if (deviceProperties.limits.maxBoundDescriptorSets < 8
+            || vkCreatePipelineLayout(device_, &gbufferInfo, nullptr, &gbufferLayout_) != VK_SUCCESS) {
+            error = "vkCreatePipelineLayout(remaster G-buffer) failed (needs 8 descriptor sets)";
+            destroyRemaster();
+            return false;
+        }
+    }
     if (!createBuffer(frameStride_ * kRemasterSlots, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, frameBuffer_,
                       frameMemory_, error)
@@ -3468,6 +3508,41 @@ void VulkanScene::writeNatureTextures(const kotor::Scene& scene)
     logInfo(concat("remaster nature: ", count, " foliage textures sway:", picked));
 }
 
+std::uint32_t VulkanScene::natureGrassIndices(const kotor::TextureBatch& batch, kotor::Vec3 eye,
+                                              const float* viewProjection) const
+{
+    // The batch's sphere (kotor::buildNatureGrass: its blades' bounds and their widest LOD). Outside the view
+    // frustum (column-major clip rows; the left, right, bottom and top planes): nothing.
+    const float kRadius = std::max(batch.natureRadius, 4.5f);
+    const kotor::Vec3 centre = batch.center;
+    const float* m = viewProjection;
+    for (int plane = 0; plane < 4; ++plane) {
+        const int row = plane / 2;
+        const float sign = plane % 2 == 0 ? 1.0f : -1.0f;
+        const float a = m[3] + sign * m[row];
+        const float b = m[7] + sign * m[4 + row];
+        const float c = m[11] + sign * m[8 + row];
+        const float d = m[15] + sign * m[12 + row];
+        const float scale = std::sqrt(a * a + b * b + c * c);
+        if (scale > 0.0f && a * centre.x + b * centre.y + c * centre.z + d < -kRadius * scale) {
+            return 0u;
+        }
+    }
+    // The distance LOD (nature_wind.glsl natureGrassShape): the blades are sorted by their random, so the share
+    // the nearest blade keeps is a prefix of the batch.
+    const kotor::NatureSettings* nature = scene_ != nullptr && scene_->sceneLight != nullptr && scene_->sceneLight->nature
+        ? &*scene_->sceneLight->nature : nullptr;
+    const kotor::NatureSettings defaults;
+    const kotor::NatureSettings& n = nature != nullptr ? *nature : defaults;
+    const float end = std::clamp(n.grassDistance, 10.0f, 400.0f);
+    const float nearest = std::max(std::hypot(batch.center.x - eye.x, batch.center.y - eye.y) - kRadius, 0.0f);
+    const float share = kotor::natureGrassShare(nearest, std::clamp(n.grassNear, 5.0f, end));
+    constexpr std::uint32_t kBladeIndices = 12u;
+    const std::uint32_t blades = batch.indexCount / kBladeIndices;
+    const std::uint32_t drawn = std::min(blades, static_cast<std::uint32_t>(std::ceil(share * static_cast<float>(blades))) + 1u);
+    return drawn * kBladeIndices;
+}
+
 std::uint32_t VulkanScene::natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const
 {
     if (!natureCapable_ || motion_ == nullptr || natureTextures_.empty()) {
@@ -3519,6 +3594,10 @@ void VulkanScene::destroyRemaster()
             vkDestroyPipeline(device_, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
         }
+    }
+    if (gbufferLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, gbufferLayout_, nullptr);
+        gbufferLayout_ = VK_NULL_HANDLE;
     }
     if (remasterLayout_ != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(device_, remasterLayout_, nullptr);
@@ -3601,15 +3680,16 @@ void VulkanScene::setRemasterPass(const SceneMotion* motion, std::uint32_t slot)
         const kotor::NatureSettings defaults;
         const kotor::NatureSettings& n = nature != nullptr ? *nature : defaults;
         const kotor::NatureWind wind = nature != nullptr ? kotor::natureWind(n, *scene_) : kotor::NatureWind{};
-        const float grassEnd = std::clamp(n.grassDistance, 10.0f, 200.0f);
+        const float grassEnd = std::clamp(n.grassDistance, 10.0f, 400.0f);
+        const float grassNear = std::clamp(n.grassNear, 5.0f, grassEnd);
         // The key light (the sun, the moon at night) as every pass reads it (kotor/Relight.h).
         const kotor::Vec3 sun = scene_ != nullptr ? kotor::sunDirection(*scene_) : kotor::Vec3{0.0f, 0.0f, 1.0f};
         const kotor::Vec3 sunColour = scene_ != nullptr ? scene_->diffuse : kotor::Vec3{};
         const float fields[28] = {wind.direction.x, wind.direction.y, wind.strength, clock,
                                   clock - motionSeconds_, n.gustiness, n.gustSpeed, nature != nullptr ? 1.0f : 0.0f,
                                   0.012f * n.trunk, 0.035f * n.branch, 0.012f * n.leaf, 0.45f * n.grassBend,
-                                  grassEnd * 0.55f, grassEnd, n.grassGroundBlend, n.grassRootAo,
-                                  n.translucency, n.sheen, 0.0f, 0.0f,
+                                  grassNear, grassEnd, n.grassGroundBlend, n.grassRootAo,
+                                  n.translucency, n.sheen, n.grassFlowers, n.grassFlowerHue / 360.0f,
                                   sun.x, sun.y, sun.z, sun.z > -0.05f ? 1.0f : 0.0f,
                                   sunColour.x, sunColour.y, sunColour.z, 0.0f};
         std::memcpy(block + 52, fields, sizeof(fields));
@@ -3689,18 +3769,20 @@ bool VulkanScene::enableRayTracing(VkFormat colour, VkFormat motion, VkFormat re
     }
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
-    if (properties.limits.maxBoundDescriptorSets < 6) {
-        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 6");
+    if (properties.limits.maxBoundDescriptorSets < 8) {
+        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 8");
         return false;
     }
     VkPushConstantRange push{};
     push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     push.size = sizeof(PushConstants);
-    const VkDescriptorSetLayout setLayouts[6] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
-                                                 descriptorSetLayout_, frameSetLayout_, rt_->sceneSetLayout()};
+    // Sets 6 and 7: the batch's material maps (lane pbr: their roughness governs the traced reflection's weight).
+    const VkDescriptorSetLayout setLayouts[8] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                 descriptorSetLayout_, frameSetLayout_, rt_->sceneSetLayout(),
+                                                 descriptorSetLayout_, descriptorSetLayout_};
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layoutInfo.setLayoutCount = 6;
+    layoutInfo.setLayoutCount = 8;
     layoutInfo.pSetLayouts = setLayouts;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &push;
