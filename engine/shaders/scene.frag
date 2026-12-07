@@ -204,6 +204,9 @@ void main()
             float baked = dot(texture(lightmapTexture, vTexCoord1).rgb, vec3(0.2126, 0.7152, 0.0722));
             occlusion = mix(1.0, clamp(baked * 1.4, 0.0, 1.0), rl.skyRadiance.w);
         }
+#ifdef NATURE
+        natureRough(roughness, metalness); // hook 3: grass blades fully rough, no highlight; foliage at least 0.9
+#endif
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
                                          relightIndirect(gl_FragCoord));
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));

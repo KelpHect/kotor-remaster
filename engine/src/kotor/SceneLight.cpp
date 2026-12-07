@@ -820,7 +820,10 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                             return s.number(gf, gp, 1.0f, 8.0f, n.grassDensity);
                         }
                         if (gk == "distance") {
-                            return s.number(gf, gp, 10.0f, 200.0f, n.grassDistance);
+                            return s.number(gf, gp, 10.0f, 400.0f, n.grassDistance);
+                        }
+                        if (gk == "near") {
+                            return s.number(gf, gp, 5.0f, 100.0f, n.grassNear);
                         }
                         if (gk == "height") {
                             return s.number(gf, gp, 0.25f, 4.0f, n.grassHeight);
@@ -830,6 +833,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                         }
                         if (gk == "root_ao") {
                             return s.number(gf, gp, 0.0f, 1.0f, n.grassRootAo);
+                        }
+                        if (gk == "flowers") {
+                            return s.number(gf, gp, 0.0f, 0.5f, n.grassFlowers);
+                        }
+                        if (gk == "flower_hue") {
+                            return s.number(gf, gp, 0.0f, 360.0f, n.grassFlowerHue);
                         }
                         gkn = false;
                         return true;

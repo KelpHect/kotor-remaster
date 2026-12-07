@@ -102,6 +102,15 @@ float relightShadowAt(vec3 world, vec3 normal, float nl, vec2 pixel)
     return mix(1.0, lit / 16.0, rl.params.w);
 }
 
+#ifdef NATURE
+// Lane nature (nature_shade.glsl): the specular share of the surface being shaded; scene.frag sets 0 for a grass
+// blade, so it takes no highlight or sky reflection. Without NATURE the specular is as the uniform says.
+float gNatureSpecular = 1.0;
+#define RELIGHT_SPECULAR (rl.groundRadiance.w * gNatureSpecular)
+#else
+#define RELIGHT_SPECULAR rl.groundRadiance.w
+#endif
+
 // GGX / Smith (height-correlated) / Schlick, times pi (the units above); with the diffuse lobe.
 vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
 {
@@ -118,7 +127,7 @@ vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
     float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
     float vis = 0.5 / max(gv + gl, 1e-5);
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * rl.groundRadiance.w) * nl;
+    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * RELIGHT_SPECULAR) * nl;
 }
 
 struct RelightResult {
@@ -173,10 +182,10 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
     float nv = max(dot(n, v), 0.0);
     vec3 fresnel = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
     if (indirect.w > 0.5) {
-        result.radiance += (diffuse + fresnel * rl.groundRadiance.w) * indirect.rgb;
+        result.radiance += (diffuse + fresnel * RELIGHT_SPECULAR) * indirect.rgb;
         result.irradiance += indirect.rgb;
     } else {
-        result.radiance += diffuse * hemisphere + reflected * fresnel * (1.0 - roughness) * rl.groundRadiance.w;
+        result.radiance += diffuse * hemisphere + reflected * fresnel * (1.0 - roughness) * RELIGHT_SPECULAR;
         result.irradiance += hemisphere;
     }
 

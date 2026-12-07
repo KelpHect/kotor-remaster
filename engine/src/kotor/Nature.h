@@ -45,14 +45,17 @@ struct NatureSettings {
     float grassBend = 1.0f;          // grass blades
     // Foliage light (relight path, nature_shade.glsl).
     float translucency = 0.6f;       // sun through back-lit leaves and blades
-    float sheen = 0.25f;             // soft specular sheen on leaves
+    float sheen = 0.05f;             // soft specular sheen on leaves (blades: none)
     // Area grass (retail's blades, CAurTriangleBin): `density` x as many, drawn out to `distance`.
     bool grass = true;
     float grassDensity = 3.0f;       // blades per retail blade (1 .. 8)
-    float grassDistance = 60.0f;     // metres; retail draws 30
+    float grassDistance = 250.0f;    // metres, where the field ends (retail draws 30)
+    float grassNear = 25.0f;         // metres of full density; past it fewer, wider blades (the distance LOD)
     float grassHeight = 1.0f;        // scales the blade height (Grass_QuadSize)
     float grassGroundBlend = 0.5f;   // how far up the blade the ground colour reaches (share of its height)
-    float grassRootAo = 0.5f;        // darkening at the roots (0 .. 1)
+    float grassRootAo = 0.3f;        // darkening at the roots (0 .. 1)
+    float grassFlowers = 0.0f;       // share of the dense blades that flower: their tips take the flower colour
+    float grassFlowerHue = 270.0f;   // the flowers' hue in degrees (270: lavender, Dantooine's meadows)
     // Per texture: the sway class and flex, over the automatic pick (material table class foliage).
     std::map<std::string, NatureTextureRule> textures;
 };
@@ -64,16 +67,29 @@ struct NatureWind {
 };
 NatureWind natureWind(const NatureSettings& settings, const Scene& scene);
 
-// The blade data the nature grass vertices carry in SceneVertex::selfIllum (nature_wind.glsl reads it, then
-// draws the blade unlit-free: vTint = (0, 0, 0, alpha)): x height fraction (0 root, 1 tip), y the blade's random
-// (0..1), z the blade's height (m).
+// The blade data the nature grass vertices carry (nature_wind.glsl reads it, then draws the blade with no tint:
+// vTint = (0, 0, 0, alpha)): in SceneVertex::selfIllum x the height fraction (0 root, 1 tip), y the blade's random
+// (0..1, which also gives its yaw), z the blade's height (m); in SceneVertex::normal xy the ground normal's (z is
+// rebuilt) and z the corner's signed half width along the blade.
+//
+// Within each batch the blades are sorted by their random: the distance LOD keeps the blades whose random is under
+// its share, so a far batch draws only the first ones (VulkanScene::natureGrassIndices). Each blade is two
+// triangles each way round, drawn culled, so the blade always faces the eye and keeps the ground's normal.
 //
 // Builds the dense grass from retail's blades (Material.cpp addGrass): every retail blade stays and gains
 // `grassDensity - 1` neighbours scattered around it on its ground plane, with its texture quarter and lightmap
 // uv; the retail grass batches are emptied (index count 0) and its CPU sway stops (GrassField::bins cleared).
-// The new batches draw alpha-tested and solid (they write depth and motion), out to `grassDistance`.
+// The new batches draw alpha-tested and solid (they write depth and motion), out to `grassDistance`, every blade
+// of a bin in one batch.
 // Returns the number of blades built.
 std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings);
+
+// A blade's yaw (radians) from its random; nature_wind.glsl natureGrassShape computes the same.
+float natureGrassTurn(float random);
+
+// The distance LOD: the share of a bin's blades left at `distance` metres from the eye (all out to `nearDistance`,
+// then nearDistance / distance); nature_wind.glsl natureGrassShape computes the same.
+float natureGrassShare(float distance, float nearDistance);
 
 // The automatic rule of a texture the material table calls foliage (name tokens: vines and moss hang, palm
 // fronds are supple), before the file's own rules.

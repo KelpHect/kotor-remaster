@@ -2042,7 +2042,8 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     // Lane nature: the first instance carries the nature key (scene_nature.vert); 0 everywhere else.
     const std::uint32_t firstInstance = motion_ != nullptr ? natureKey_ : 0u;
     if (indexed) {
-        vkCmdDrawIndexed(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0, firstInstance);
+        const std::uint32_t count = natureIndices_ != 0u ? natureIndices_ : batch.indexCount;
+        vkCmdDrawIndexed(commandBuffer, count, 1, batch.firstIndex, 0, firstInstance);
     } else {
         vkCmdDraw(commandBuffer, batch.indexCount, 1, batch.firstIndex, firstInstance);
     }
@@ -2140,6 +2141,17 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                 continue;
             }
             natureKey_ = view == nullptr ? natureKey(mesh, batch) : 0u;
+            if (batch.natureGrass && natureKey_ != 0u) {
+                natureIndices_ = natureGrassIndices(batch, camera.eye, viewProjection.m);
+                if (natureIndices_ == 0u) {
+                    natureKey_ = 0u;
+                    continue;
+                }
+                drawBatch(commandBuffer, batch, push, light, true);
+                natureIndices_ = 0u;
+                natureKey_ = 0u;
+                continue;
+            }
             if (natureKey_ != 0u && batch.blend == kotor::BlendMode::Alpha) {
                 // Lane nature: swaying foliage draws solid with an alpha cutout, so it writes the depth and the motion
                 // vectors of its sway (a blended surface writes neither, and FSR would smear it).
@@ -2863,6 +2875,42 @@ void VulkanScene::writeNatureTextures(const kotor::Scene& scene)
     logInfo(concat("remaster nature: ", count, " foliage textures sway:", picked));
 }
 
+std::uint32_t VulkanScene::natureGrassIndices(const kotor::TextureBatch& batch, kotor::Vec3 eye,
+                                              const float* viewProjection) const
+{
+    // A bin's blades lie within about 3.5 m of its centre (a 2.6 m cell, the scatter, the widening) and rise under
+    // 2 m: a sphere of 4.5 m around a point 1 m up. Outside the view frustum (column-major clip rows; the left,
+    // right, bottom and top planes): nothing.
+    constexpr float kRadius = 4.5f;
+    const kotor::Vec3 centre = batch.center + kotor::Vec3{0.0f, 0.0f, 1.0f};
+    const float* m = viewProjection;
+    for (int plane = 0; plane < 4; ++plane) {
+        const int row = plane / 2;
+        const float sign = plane % 2 == 0 ? 1.0f : -1.0f;
+        const float a = m[3] + sign * m[row];
+        const float b = m[7] + sign * m[4 + row];
+        const float c = m[11] + sign * m[8 + row];
+        const float d = m[15] + sign * m[12 + row];
+        const float scale = std::sqrt(a * a + b * b + c * c);
+        if (scale > 0.0f && a * centre.x + b * centre.y + c * centre.z + d < -kRadius * scale) {
+            return 0u;
+        }
+    }
+    // The distance LOD (nature_wind.glsl natureGrassShape): the blades are sorted by their random, so the share
+    // the nearest blade keeps is a prefix of the batch.
+    const kotor::NatureSettings* nature = scene_ != nullptr && scene_->sceneLight != nullptr && scene_->sceneLight->nature
+        ? &*scene_->sceneLight->nature : nullptr;
+    const kotor::NatureSettings defaults;
+    const kotor::NatureSettings& n = nature != nullptr ? *nature : defaults;
+    const float end = std::clamp(n.grassDistance, 10.0f, 400.0f);
+    const float nearest = std::max(std::hypot(batch.center.x - eye.x, batch.center.y - eye.y) - kRadius, 0.0f);
+    const float share = kotor::natureGrassShare(nearest, std::clamp(n.grassNear, 5.0f, end));
+    constexpr std::uint32_t kBladeIndices = 12u;
+    const std::uint32_t blades = batch.indexCount / kBladeIndices;
+    const std::uint32_t drawn = std::min(blades, static_cast<std::uint32_t>(std::ceil(share * static_cast<float>(blades))) + 1u);
+    return drawn * kBladeIndices;
+}
+
 std::uint32_t VulkanScene::natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const
 {
     if (!natureCapable_ || motion_ == nullptr || natureTextures_.empty()) {
@@ -2995,15 +3043,16 @@ void VulkanScene::setRemasterPass(const SceneMotion* motion, std::uint32_t slot)
         const kotor::NatureSettings defaults;
         const kotor::NatureSettings& n = nature != nullptr ? *nature : defaults;
         const kotor::NatureWind wind = nature != nullptr ? kotor::natureWind(n, *scene_) : kotor::NatureWind{};
-        const float grassEnd = std::clamp(n.grassDistance, 10.0f, 200.0f);
+        const float grassEnd = std::clamp(n.grassDistance, 10.0f, 400.0f);
+        const float grassNear = std::clamp(n.grassNear, 5.0f, grassEnd);
         // The key light (the sun, the moon at night) as every pass reads it (kotor/Relight.h).
         const kotor::Vec3 sun = scene_ != nullptr ? kotor::sunDirection(*scene_) : kotor::Vec3{0.0f, 0.0f, 1.0f};
         const kotor::Vec3 sunColour = scene_ != nullptr ? scene_->diffuse : kotor::Vec3{};
         const float fields[28] = {wind.direction.x, wind.direction.y, wind.strength, clock,
                                   clock - motionSeconds_, n.gustiness, n.gustSpeed, nature != nullptr ? 1.0f : 0.0f,
                                   0.012f * n.trunk, 0.035f * n.branch, 0.012f * n.leaf, 0.45f * n.grassBend,
-                                  grassEnd * 0.55f, grassEnd, n.grassGroundBlend, n.grassRootAo,
-                                  n.translucency, n.sheen, 0.0f, 0.0f,
+                                  grassNear, grassEnd, n.grassGroundBlend, n.grassRootAo,
+                                  n.translucency, n.sheen, n.grassFlowers, n.grassFlowerHue / 360.0f,
                                   sun.x, sun.y, sun.z, sun.z > -0.05f ? 1.0f : 0.0f,
                                   sunColour.x, sunColour.y, sunColour.z, 0.0f};
         std::memcpy(block + 52, fields, sizeof(fields));

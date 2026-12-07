@@ -19,8 +19,9 @@ batch with nature key 0, which is the same image.
 "nature": {
   "wind": {"azimuth": 45, "strength": 0.8, "gustiness": 0.7, "gust_speed": 6,
            "trunk": 1, "branch": 1, "leaf": 1, "grass": 1},
-  "translucency": 0.6, "sheen": 0.25,
-  "grass": {"enabled": true, "density": 3, "distance": 60, "height": 1, "ground_blend": 0.5, "root_ao": 0.5},
+  "translucency": 0.6, "sheen": 0.05,
+  "grass": {"enabled": true, "density": 3, "distance": 250, "near": 25, "height": 1, "ground_blend": 0.5,
+            "root_ao": 0.3},
   "textures": {"lka_tree05": {"sway": "none"}, "lun_palm01": {"sway": "rooted", "flex": 2}}
 }
 ```
@@ -33,12 +34,13 @@ batch with nature key 0, which is the same image.
 | `wind.gust_speed` | 6 | m/s a gust front travels downwind |
 | `wind.trunk`, `branch`, `leaf`, `grass` | 1 | amplitude scales of the four layers |
 | `translucency` | 0.6 | sun through back-lit leaves and blades |
-| `sheen` | 0.25 | soft specular sheen on leaves (relight path) |
+| `sheen` | 0.05 | soft specular sheen on leaves (relight path); grass blades have none |
 | `grass.enabled` | true | the dense grass (needs the area's own grass, ARE Grass_*) |
 | `grass.density` | 3 | blades per retail blade, 1 .. 8 (at most 900 000 blades in all) |
-| `grass.distance` | 60 | metres the grass reaches (retail: 30); it thins and shrinks from 55 % of it |
+| `grass.distance` | 250 | metres the grass reaches, 10 .. 400 (retail: 30); every blade shrinks over the last 15 % |
+| `grass.near` | 25 | metres of full density; past it the distance LOD keeps fewer, wider blades (below) |
 | `grass.height` | 1 | scales the blade height |
-| `grass.ground_blend`, `root_ao` | 0.5, 0.5 | the ground colour toward the root (share of the height), occlusion at the root |
+| `grass.ground_blend`, `root_ao` | 0.5, 0.3 | the ground colour toward the root (share of the height), occlusion at the root |
 | `textures` | | per texture (resref): `sway` rooted, hanging or none; `flex` 0..4 (amplitude: x0.5, x1, x1.6, x2.4) |
 
 The log says what runs: `scene light: nature: wind azimuth .. strength .., grass <n> blades out to <m> m` and
@@ -81,16 +83,30 @@ the leaves sharp); a camera cut gives no sway motion.
 
 Retail's own blades (Material.cpp `addGrass`: CAurTriangleBin, the ARE's Grass_TexName, Grass_Density,
 Grass_QuadSize, Grass_Prob_*) stay and each gains `density - 1` neighbours scattered on its ground plane within
-about one retail spacing, with its texture quarter and lightmap uv, a random turn and 0.8 - 1.2 x height. The
-retail grass batches are emptied and their CPU sway (`stepGrassWind`) has nothing left to move. The new batches
-draw solid with an alpha cutout at 0.45 (depth, motion), out to `distance`; past 55 % of it blades thin out by
-their random and shrink to their roots, so the field has no edge. A blade carries its height fraction, random and
-height in the tint attribute (drawn with no tint).
+about one retail spacing, with its texture quarter and lightmap uv, a turn from its random and 0.8 - 1.2 x height.
+So the grass grows only where retail's does: the area's faces with a grass surface material, never paths, stone or
+floors. The retail grass batches are emptied and their CPU sway (`stepGrassWind`) has nothing left to move. The new
+batches (one per retail bin, 2.6 m) draw solid with an alpha cutout at 0.3 (depth, motion; low, so a magnified thin blade stays one stem), out to `distance`.
+
+- **Distance LOD**: out to `near` every blade; past it only the share `near / d` of them, each widened by `d / near`
+  (at most 3.5 times), so the far meadow stays covered with about the blade count of a 25 m disc times the log of
+  the reach. A bin's blades are sorted by their random, so the CPU draws only the prefix its nearest point keeps
+  (`VulkanScene::natureGrassIndices`) and skips bins outside the view frustum; the vertex shader
+  (`natureGrassShape`) grows a blade from its root as it crosses its threshold and shrinks every blade over the
+  last 15 % of `distance`: no ring, no edge.
+- **Grounding**: a blade carries the ground normal (its normal's xy; z holds the corner's signed half width) and is
+  drawn both ways round with back faces culled, so its normal never flips: it takes the ground's sun, shade and
+  lightmap. Grass cards take no traced AO (lane alpha, `kKindNoAo`) and are not in the BLAS (no self shadows).
+- A blade carries its height fraction, random and height in the tint attribute (drawn with no tint).
 
 ## Light (`nature_shade.glsl`)
 
-- **Grass**: the ground's colour (the grass texture's mean, darker and greyer) toward the root up to
-  `ground_blend` of the height, and occlusion at the root (`root_ao`).
+- **Matte** (hook 3): a grass blade is fully rough with no specular at all (relight: `natureRough` and
+  `gNatureSpecular` in relight.glsl under NATURE; the traced scene: no material reflection), since its ground normal
+  seen at a grazing angle would shine; other foliage is at least roughness 0.9 (the material table's foliage class).
+  The terrain under the grass takes the foliage class from its grass-named texture (roughness 0.9, lane blog).
+- **Grass**: the ground's colour (the grass texture's mean, a little darker and greyer) toward the root up to
+  `ground_blend` of the height, and a soft occlusion at the root (`root_ao`).
 - **Relight path** (hook in `scene.frag` RELIGHT, `natureRelight`): the key light through the leaf, shadowed on
   the side it enters (`relightShadowAt`), some through any lit leaf seen from its dark side and most when looking
   toward the sun; a soft sheen (a wide highlight and a little grazing fuzz) on the lit side of leaves.

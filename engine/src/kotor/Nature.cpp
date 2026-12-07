@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <vector>
 
 namespace ke::kotor {
 
@@ -70,6 +72,17 @@ NatureTextureRule natureRuleOfName(const std::string& lowerName)
     return rule;
 }
 
+float natureGrassTurn(float random)
+{
+    const float scaled = random * 61.0f;
+    return (scaled - std::floor(scaled)) * 6.2831853f;
+}
+
+float natureGrassShare(float distance, float nearDistance)
+{
+    return distance > nearDistance ? nearDistance / distance : 1.0f;
+}
+
 std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
 {
     GrassField& field = scene.grassField;
@@ -110,13 +123,19 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
         const float spread = std::clamp(0.8f / std::sqrt(perSquareMetre), 0.15f, 1.2f);
         batch.firstIndex = static_cast<std::uint32_t>(scene.indices.size());
         batch.blend = BlendMode::Opaque; // solid and alpha tested: writes depth and the motion FSR needs
-        batch.alphaRef = 0.45f;
-        batch.twoSided = true;
+        batch.alphaRef = 0.3f; // low: a thin blade magnified stays one stem, not a string of beads
         batch.natureGrass = true;
-        batch.maxDistance = std::clamp(settings.grassDistance, 10.0f, 200.0f) + 2.6f;
+        batch.maxDistance = std::clamp(settings.grassDistance, 10.0f, 400.0f) + 2.6f;
         batch.showsBehind = true;
+        batch.twoSided = false; // each blade is drawn both ways round instead (Nature.h)
         BladeRandom random;
         random.state = 0x9e3779b9u ^ static_cast<std::uint32_t>(b * 2654435761u);
+        struct Blade {
+            float random = 0.0f;
+            SceneVertex corners[4];
+        };
+        std::vector<Blade> blades;
+        blades.reserve(static_cast<std::size_t>(static_cast<float>(quads) * (density + 1.0f)));
         for (std::uint32_t q = 0; q < quads; ++q) {
             const std::uint32_t at = scene.indices[firstIndex + q * 6u];
             if (static_cast<std::size_t>(at) + 4u > scene.vertices.size()) {
@@ -125,8 +144,7 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
             const SceneVertex source[4] = {scene.vertices[at], scene.vertices[at + 1u], scene.vertices[at + 2u],
                                            scene.vertices[at + 3u]};
             const Vec3 base = (source[0].position + source[1].position) * 0.5f;
-            const Vec3 across = source[1].position - source[0].position;
-            const float width = length(across);
+            const float width = length(source[1].position - source[0].position);
             const float height = width; // retail's blade is Grass_QuadSize wide and high (addGrass)
             if (width <= 1e-4f) {
                 continue;
@@ -142,7 +160,6 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
             }
             for (int k = 0; k < copies; ++k) {
                 Vec3 at0 = base;
-                Vec3 direction = across * (1.0f / width);
                 float top = retailTop;
                 if (k > 0) {
                     const float angle = random.unit() * 6.2831853f;
@@ -151,34 +168,42 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
                     const float dy = std::sin(angle) * radius;
                     // On the retail blade's ground plane.
                     at0 = {base.x + dx, base.y + dy, base.z - (ground.x * dx + ground.y * dy) / ground.z};
-                    const float turn = random.unit() * 6.2831853f;
-                    direction = {std::cos(turn), std::sin(turn), 0.0f};
                     top = 0.8f + 0.4f * random.unit();
                 } else {
                     random.unit();
                 }
                 top *= std::clamp(settings.grassHeight, 0.25f, 4.0f);
-                const float bladeRandom = random.unit();
+                Blade blade;
+                blade.random = random.unit();
+                // The yaw follows from the random (nature_wind.glsl natureGrassShape widens the blade along it).
+                const float turn = natureGrassTurn(blade.random);
+                const Vec3 direction{std::cos(turn), std::sin(turn), 0.0f};
                 const float half = width * 0.5f;
                 const float rise = height * top;
-                const std::uint32_t first = static_cast<std::uint32_t>(scene.vertices.size());
-                const auto push = [&](int corner, Vec3 position, float fraction) {
-                    SceneVertex vertex = source[corner];
+                const auto corner = [&](int c, Vec3 position, float fraction, float side) {
+                    SceneVertex vertex = source[c];
                     vertex.position = position;
-                    vertex.normal = ground;
-                    vertex.selfIllum = {fraction, bladeRandom, rise};
+                    vertex.normal = {ground.x, ground.y, side * half};
+                    vertex.selfIllum = {fraction, blade.random, rise};
                     vertex.alpha = 1.0f;
-                    scene.vertices.push_back(vertex);
+                    blade.corners[c] = vertex;
                 };
-                push(0, at0 - direction * half, 0.0f);
-                push(1, at0 + direction * half, 0.0f);
-                push(2, at0 + direction * (half * top) + Vec3{0.0f, 0.0f, rise}, 1.0f);
-                push(3, at0 - direction * (half * top) + Vec3{0.0f, 0.0f, rise}, 1.0f);
-                for (const std::uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u}) {
-                    scene.indices.push_back(first + index);
-                }
-                ++built;
+                corner(0, at0 - direction * half, 0.0f, -1.0f);
+                corner(1, at0 + direction * half, 0.0f, 1.0f);
+                corner(2, at0 + direction * (half * top) + Vec3{0.0f, 0.0f, rise}, 1.0f, 1.0f);
+                corner(3, at0 - direction * (half * top) + Vec3{0.0f, 0.0f, rise}, 1.0f, -1.0f);
+                blades.push_back(blade);
             }
+        }
+        std::stable_sort(blades.begin(), blades.end(),
+                         [](const Blade& a, const Blade& c) { return a.random < c.random; });
+        for (const Blade& blade : blades) {
+            const std::uint32_t first = static_cast<std::uint32_t>(scene.vertices.size());
+            scene.vertices.insert(scene.vertices.end(), std::begin(blade.corners), std::end(blade.corners));
+            for (const std::uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u, 0u, 2u, 1u, 0u, 3u, 2u}) {
+                scene.indices.push_back(first + index);
+            }
+            ++built;
         }
         batch.indexCount = static_cast<std::uint32_t>(scene.indices.size()) - batch.firstIndex;
         scene.batches[b].indexCount = 0; // the retail blades give way to the dense ones
