@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -1697,10 +1698,31 @@ public:
     void addRim(const std::string& stem);
     void setOverlayRoot(std::filesystem::path root);
     const std::filesystem::path& overlayRoot() const { return overlayRoot_; }
+    // `pack` (optional) receives 0, or the 1-based number of the extra override folder the bytes came from.
     std::optional<std::vector<std::uint8_t>> find(const std::string& resref, std::uint32_t type,
-                                                  std::string* source = nullptr);
+                                                  std::string* source = nullptr, int* pack = nullptr);
+    // Texture lookup: a loose file (the Override folders; TPC before TGA) beats every archive, as a directory
+    // beats ERF, RIM and BIF in the resource manager; below that, TPC before TGA.
     std::optional<std::vector<std::uint8_t>> findTexture(const std::string& resref, std::uint32_t* type,
-                                                         std::string* source = nullptr);
+                                                         std::string* source = nullptr, int* pack = nullptr);
+
+    // Extra Override folders outside the install (community packs, read-only). Each acts as the game's Override
+    // folder and a later one beats an earlier one. Folders given to setDefaultOverrideDirs() are added to every
+    // Install made afterwards.
+    static void setDefaultOverrideDirs(std::vector<std::filesystem::path> dirs);
+    static const std::vector<std::filesystem::path>& defaultOverrideDirs();
+    // Largest texture side a pack texture keeps (larger ones are box-filtered down at load); 0 = unlimited.
+    static void setPackTextureMaxSize(int pixels);
+    static int packTextureMaxSize();
+    void addOverrideDir(const std::filesystem::path& dir);
+    const std::vector<std::filesystem::path>& overrideDirs() const { return packDirs_; }
+    std::size_t overrideDirFileCount(std::size_t index) const;
+    // Lines for the log: what the folders shadow in the bound module's resources (count by type and the first
+    // names), and what the run has read from them so far.
+    std::vector<std::string> packShadowReport() const;
+    std::vector<std::string> packUsageReport() const;
+    // One line per resource read from an extra override folder, once per run: type, resref, file (tab separated).
+    std::vector<std::string> packUsageFileLines() const;
     std::vector<std::string> resourceNames(std::uint32_t type) const;
 
     // dialog.tlk of this install, read once. Null when missing or malformed.
@@ -1727,6 +1749,7 @@ private:
     struct LooseFile {
         std::uint32_t type = 0;
         std::filesystem::path path;
+        int pack = 0; // 0: the install or overlay; n: extra override folder n
     };
 
     const BifFile& bif(std::uint32_t index);
@@ -1735,7 +1758,8 @@ private:
     void addLayer(int pass, int order, const std::filesystem::path& path,
                   const std::string& name);
     void sortLayers();
-    void indexLooseDirectory(const std::filesystem::path& directory);
+    void indexLooseDirectory(const std::filesystem::path& directory, int pack = 0);
+    bool existsBelowLoose(const std::string& resref, std::uint32_t type) const;
     void rebuildLooseIndex();
 
     std::filesystem::path root_;
@@ -1748,6 +1772,11 @@ private:
     std::unordered_map<std::string, std::vector<LooseFile>> loose_;
     int nextSequence_ = 0;
     void dropResolvedCaches();
+    std::vector<std::filesystem::path> packDirs_;
+    std::vector<std::size_t> packFileCounts_;
+    mutable std::map<std::uint32_t, std::set<std::string>> packUsed_;
+    mutable std::map<std::pair<std::uint32_t, std::string>, std::string> packUsedPaths_;
+    mutable std::mutex packMutex_;
 
     std::shared_ptr<const Tlk> dialogTlk_;
     bool dialogTlkRead_ = false;
@@ -2155,6 +2184,9 @@ struct Scene {
     std::vector<std::uint8_t> visibleRooms;
     std::unordered_map<std::string, std::uint32_t> textureIndex; // lower-case name to index
     std::map<std::string, std::uint32_t> missingTextures;        // failed lookups, with uses
+    // Bytes (with the mip chain) of the textures read from extra override folders, against kPackTextureBudget.
+    std::uint64_t packTextureBytes = 0;
+    std::uint32_t packTexturesShrunk = 0;
     float clock = 0.0f;            // seconds, drives UV animation and procedures
     std::vector<ProceduralTexture> procedurals;
     std::size_t proceduralsScanned = 0; // textures looked at for a procedure
