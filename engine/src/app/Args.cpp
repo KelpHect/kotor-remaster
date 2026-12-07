@@ -136,13 +136,13 @@ ParseResult parseArguments(int argc, char** argv)
             || arg == "--pt-no-restir" || arg == "--pt-no-sun" || arg == "--remaster-hdr-calibrate"
             || arg == "--remaster-hdr-wide-gamut" || arg == "--remaster-options" || arg == "--remaster-ao"
             || arg == "--remaster-bloom" || arg == "--remaster-tonemap" || arg == "--remaster-volumetrics"
-            || arg == "--remaster-debug-materials") {
+            || arg == "--remaster-debug-materials" || arg == "--remaster-no-culling") {
             result.options.remasterArgs.emplace_back(std::string(arg), std::string());
             continue;
         }
         if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
             || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
-            || arg == "--rt-denoiser" || arg == "--rt-ao-rays" || arg == "--rt-shadow-rays" || arg == "--pt-bounces"
+            || arg == "--rt-denoiser" || arg == "--rt-ao-rays" || arg == "--rt-quality" || arg == "--rt-budget-ms" || arg == "--rt-shadow-rays" || arg == "--pt-bounces"
             || arg == "--pt-spp" || arg == "--pt-exposure" || arg == "--rt-caustic-strength"
             || arg == "--remaster-hdr" || arg == "--remaster-hdr-peak" || arg == "--remaster-hdr-paper-white"
             || arg == "--remaster-hdr-black"
@@ -151,7 +151,7 @@ ParseResult parseArguments(int argc, char** argv)
             || arg == "--remaster-bloom-knee" || arg == "--remaster-hires-textures"
             || arg == "--remaster-post-fallback" || arg == "--remaster-fg-record"
             || arg == "--remaster-fg-record-frames" || arg == "--remaster-scene-light"
-            || arg == "--remaster-scene-light-dir" || arg == "--remaster-materials") {
+            || arg == "--remaster-scene-light-dir" || arg == "--remaster-materials" || arg == "--remaster-pbr-dir") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1043,6 +1043,16 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.gpuTimes = true;
             continue;
         }
+        if (arg == "--perf-log") {
+            // An optional frame count follows (default 120).
+            result.options.perfLog = 120;
+            if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
+                if (!parseInteger(argv[++i], 1, result.options.perfLog)) {
+                    return fail(std::move(result), "--perf-log takes a frame count >= 1");
+                }
+            }
+            continue;
+        }
         if (arg == "--texture-dump") {
             const char* value = requireValue();
             if (value == nullptr || *value == '\0') {
@@ -1164,6 +1174,9 @@ void printUsage()
         << "  --shadow-maps         Raster shadow maps for the dynamic shadows (needs --remaster)\n"
         << "  --rt-denoiser <auto|svgf|none|amd>  AO/GI denoiser (amd: svgf until AMD ships it for Vulkan)\n"
         << "  --rt-ao-rays <n>      AO rays per pixel per frame (default 2)\n"
+        << "  --rt-quality <level>  Rays per pixel for GI, rough reflections and AO: base|medium|high|ultra, or auto\n"
+        << "                        (default: steps up while the GPU frame fits --rt-budget-ms)\n"
+        << "  --rt-budget-ms <ms>   GPU frame-time budget of --rt-quality auto (default 16.7)\n"
         << "  --rt-soft-shadows     Soft ray-traced shadows from each light's fixture or sphere (with --rt-shadows)\n"
         << "  --rt-shadow-rays <n>  Shadow rays per light per pixel for soft shadows (default 2)\n"
         << "  --rt-emissive         Glowing surfaces light the scene, ReSTIR DI (needs --remaster)\n"
@@ -1188,6 +1201,7 @@ void printUsage()
         << "  --remaster-hdr-calibrate  HDR calibration pattern and panel\n"
         << "  --remaster-msaa <n>   Multisampled world pass, Classic frame (1 = off; device maximum at most)\n"
         << "  --remaster-anisotropy <n>  Anisotropic scene texture filtering (1 = off; 16 with --remaster)\n"
+        << "  --remaster-pbr-dir <dir>  Generated material maps (tools/pbr/pbr_gen.py): normal, parallax, roughness, AO\n"
         << "  --remaster-hires-textures <dir>  Texture replacements from a folder outside the install\n"
         << "  --remaster-ao         Ambient occlusion on the remaster frame (--remaster-ao-radius m,\n"
         << "                        --remaster-ao-strength k)\n"
@@ -1195,6 +1209,7 @@ void printUsage()
         << "                        (--remaster-bloom-intensity k, --remaster-bloom-knee k)\n"
         << "  --remaster-tonemap    PBR Neutral tone map of the remaster frame for SDR output\n"
         << "  --remaster-volumetrics  Sun shafts and height haze on the remaster frame\n"
+        << "  --remaster-no-culling   No view culling of the remaster's raster views (A/B timing)\n"
         << "  --remaster-scene-light <file.json>  Per-scene lighting override (sun, ambient, fog, lights, grade)\n"
         << "  --remaster-scene-light-dir <dir>    Per-module files: <dir>/<module>.json\n"
         << "  --remaster-post-fallback <list>  Act as a device without msaa,anisotropy,ao,bloom,tonemap\n"
@@ -1240,6 +1255,7 @@ void printUsage()
         << "  --minigame-render-check  Compare a minigame frame with and without its meshes\n"
         << "  --texture-wrap-check  Render a tiled room triangle under each wrap mode and measure it\n"
         << "  --gpu-times           Vulkan GPU time per frame, summary at exit\n"
+        << "  --perf-log [n]        Per-pass GPU times of the remaster frame, a summary every n frames (120)\n"
         << "  --texture-dump <dir>  Write the module's scene textures (TGA) and a list, then exit\n"
         << "  --resize-at <frame>:<w>x<h> Resize the window at that frame (tests)\n"
         << "  --localization-test   Assert TLK language and localized paths\n"

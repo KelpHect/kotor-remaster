@@ -1,7 +1,9 @@
 #include "render/VulkanScene.h"
+#include "render/GpuProfiler.h"
 #include "render/VulkanShadowShaders.h"
 #include "render/ShaderInterface.h"
 #include "render/VulkanMemoryBudget.h"
+#include "render/VulkanVfxShaders.h"
 
 #include "core/Log.h"
 #include "kotor/SceneLight.h"
@@ -21,6 +23,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -688,7 +691,7 @@ bool VulkanScene::createScenePipelines(const char* vertexFile, const char* fragm
                                        std::uint32_t formatCount, bool remaster, VkPipelineLayout layout,
                                        VkSampleCountFlagBits samples, VkPipeline& opaque, VkPipeline& alpha,
                                        VkPipeline& additive, std::string& error,
-                                       std::span<const std::uint32_t> fragmentSpv)
+                                       std::span<const std::uint32_t> fragmentSpv, VkPipeline* modulate)
 {
     const std::filesystem::path dir = shaderDirectory();
     const std::vector<char> vertexCode = readFile(dir / vertexFile);
@@ -868,6 +871,10 @@ bool VulkanScene::createScenePipelines(const char* vertexFile, const char* fragm
                                                 VK_BLEND_FACTOR_ONE);
     (void)alphaResult;
     (void)additiveResult;
+    if (modulate != nullptr) {
+        // Lane holo's screen overlay: the colour target scaled by the fragment's colour (DST_COLOR / ZERO).
+        (void)createBlend(*modulate, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO);
+    }
     vkDestroyShaderModule(device_, fragment, nullptr);
     vkDestroyShaderModule(device_, vertex, nullptr);
     if (result != VK_SUCCESS) {
@@ -1122,11 +1129,55 @@ void VulkanScene::destroyTextures()
         }
     }
     textures_.clear();
+    destroyPbrMaps();
     hiresBytes_ = 0;
     hiresCapLogged_ = false;
     if (descriptorPool_ != VK_NULL_HANDLE) {
         vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
         descriptorPool_ = VK_NULL_HANDLE;
+    }
+}
+
+void VulkanScene::padCullBox(CullBox& box) const
+{
+    if (!box.valid()) {
+        return;
+    }
+    // Jitter and rounding; with lane nature the wind may move a plant's vertices by up to ~6 % of its height (a gale,
+    // the most supple flex) plus the branch flutter, all in the vertex shader.
+    float pad = 0.05f;
+    if (natureCapable_) {
+        pad += 0.5f + 0.06f * (box.high.z - box.low.z);
+    }
+    box.grow(pad);
+}
+
+void VulkanScene::buildCullBoxes(GpuMesh& mesh, const std::vector<kotor::SceneVertex>& vertices,
+                                 const std::vector<std::uint32_t>& indices) const
+{
+    mesh.meshBox = {};
+    for (const kotor::SceneVertex& vertex : vertices) {
+        mesh.meshBox.add(vertex.position);
+    }
+    padCullBox(mesh.meshBox);
+    // A moving mesh's vertex ring may draw a pose a frame older than the CPU's, and force shells grow along the normal.
+    mesh.meshBox.grow(0.25f);
+    mesh.cullBoxes.assign(mesh.batches.size(), CullBox{});
+    mesh.batchVertexRange.assign(mesh.batches.size(), {UINT32_MAX, 0u});
+    for (std::size_t b = 0; b < mesh.batches.size(); ++b) {
+        const kotor::TextureBatch& batch = mesh.batches[b];
+        const std::size_t end = std::min<std::size_t>(std::size_t{batch.firstIndex} + batch.indexCount, indices.size());
+        CullBox& box = mesh.cullBoxes[b];
+        std::array<std::uint32_t, 2>& range = mesh.batchVertexRange[b];
+        for (std::size_t i = batch.firstIndex; i < end; ++i) {
+            const std::uint32_t index = indices[i];
+            if (index < vertices.size()) {
+                box.add(vertices[index].position);
+                range[0] = std::min(range[0], index);
+                range[1] = std::max(range[1], index);
+            }
+        }
+        padCullBox(box);
     }
 }
 
@@ -1140,6 +1191,7 @@ VulkanScene::GpuMesh VulkanScene::uploadMesh(const std::vector<kotor::SceneVerte
     mesh.batches = batches;
     filterWaterBatches(mesh.batches);
     mesh.vertexBytes = vertices.size() * sizeof(kotor::SceneVertex);
+    buildCullBoxes(mesh, vertices, indices);
     if (natureCapable_) {
         // Lane nature: where each batch stands (its sway weights run from its lowest to its highest point).
         // Ground tells itself apart by its shape: most of its area faces up and it spreads far wider than it rises.
@@ -1226,6 +1278,14 @@ void VulkanScene::refreshSceneVertices(const kotor::Scene& scene, std::size_t fi
         std::memcpy(mapped, scene.vertices.data() + first, bytes);
         vkUnmapMemory(device_, meshes_.front().vertexMemory);
     }
+    // These vertices move (animated room parts): their batches are never view-culled from now on.
+    GpuMesh& rooms = meshes_.front();
+    for (std::size_t b = 0; b < rooms.batchVertexRange.size() && b < rooms.cullBoxes.size(); ++b) {
+        const std::array<std::uint32_t, 2>& range = rooms.batchVertexRange[b];
+        if (range[0] <= range[1] && range[0] < first + count && range[1] >= first) {
+            rooms.cullBoxes[b] = CullBox{};
+        }
+    }
 }
 
 void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
@@ -1286,6 +1346,15 @@ void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
                     ++mesh.revision;
                 }
             }
+        }
+        if (written && remasterReady()) {
+            // View culling: the box of the new pose.
+            mesh.meshBox = {};
+            for (const kotor::SceneVertex& vertex : entityMesh.vertices) {
+                mesh.meshBox.add(vertex.position);
+            }
+            padCullBox(mesh.meshBox);
+            mesh.meshBox.grow(0.25f);
         }
         if (remasterReady()) {
             // Remaster motion: the CPU re-posed this mesh (skin, animated nodes, danglymesh); keep the
@@ -1487,7 +1556,311 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
         syncRayTracingTextures();
     }
     writeSurfaceTable(scene);
+    loadPbrMaps(scene);
     return true;
+}
+
+// ---- Lane pbr: generated material maps (docs/remaster/pbr.md) -------------------------------------------------
+
+namespace {
+
+bool loadPbrPng(const std::filesystem::path& file, kotor::Image& out)
+{
+    SDL_Surface* loaded = SDL_LoadPNG(file.string().c_str());
+    if (loaded == nullptr) {
+        return false;
+    }
+    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(loaded);
+    if (rgba == nullptr) {
+        return false;
+    }
+    out.width = rgba->w;
+    out.height = rgba->h;
+    out.rgba.resize(static_cast<std::size_t>(rgba->w) * static_cast<std::size_t>(rgba->h) * 4u);
+    for (int y = 0; y < rgba->h; ++y) {
+        std::memcpy(out.rgba.data() + static_cast<std::size_t>(y) * rgba->w * 4u,
+                    static_cast<const std::uint8_t*>(rgba->pixels) + static_cast<std::size_t>(y) * rgba->pitch,
+                    static_cast<std::size_t>(rgba->w) * 4u);
+    }
+    SDL_DestroySurface(rgba);
+    return true;
+}
+
+std::string lowerName(std::string text)
+{
+    for (char& ch : text) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return text;
+}
+
+} // namespace
+
+bool VulkanScene::createPbrTexture(const std::string& name, kotor::Image image, std::uint8_t wrap,
+                                   GpuTexture& texture, VkImageView* entityView, VkDescriptorSet* entityDescriptor)
+{
+    kotor::Texture source;
+    source.name = name;
+    source.image = std::move(image);
+    std::string error;
+    if (!createTexture(source, texture, error)) {
+        logWarn(concat("pbr: ", name, ": ", error));
+        return false;
+    }
+    texture.wrap = static_cast<std::uint8_t>(wrap & 3u);
+    texture.sampler = pbrSamplers_[texture.wrap];
+    const auto describe = [&](VkImageView view, VkDescriptorSet& set) {
+        VkDescriptorSetAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocate.descriptorPool = pbrPool_;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &descriptorSetLayout_;
+        if (vkAllocateDescriptorSets(device_, &allocate, &set) != VK_SUCCESS) {
+            set = VK_NULL_HANDLE;
+            return false;
+        }
+        VkDescriptorImageInfo imageInfo{};
+        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        imageInfo.imageView = view;
+        imageInfo.sampler = texture.sampler;
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = set;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &imageInfo;
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        return true;
+    };
+    if (!describe(texture.view, texture.descriptor)) {
+        return false;
+    }
+    if (entityView != nullptr && entityDescriptor != nullptr) {
+        // The same image with its alpha (the parallax depth) read as 0: entities (creatures, doors, placeables)
+        // take the normal, roughness and AO but never parallax.
+        std::uint32_t mipLevels = 1;
+        for (int size = std::max(source.image.width, source.image.height); size > 1; size /= 2) {
+            ++mipLevels;
+        }
+        VkImageViewCreateInfo viewInfo{};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = texture.image;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+        viewInfo.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                               VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_ZERO};
+        viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
+        if (vkCreateImageView(device_, &viewInfo, nullptr, entityView) != VK_SUCCESS) {
+            *entityView = VK_NULL_HANDLE;
+            return false;
+        }
+        if (!describe(*entityView, *entityDescriptor)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void VulkanScene::loadPbrMaps(const kotor::Scene& scene)
+{
+    destroyPbrMaps();
+    // The scene light file's "pbr" block: its folder and scales; "enabled": false turns the maps off.
+    std::filesystem::path dir = pbrDir_;
+    float normalScale = 1.0f;
+    float parallaxScale = 1.0f;
+    float aoScale = 1.0f;
+    if (scene.sceneLight != nullptr && scene.sceneLight->pbr) {
+        const kotor::SceneLight::Pbr& file = *scene.sceneLight->pbr;
+        if (!file.enabled) {
+            dir.clear();
+        } else if (!file.dir.empty()) {
+            dir = file.dir;
+        }
+        normalScale = file.normal;
+        parallaxScale = file.parallax;
+        aoScale = file.ao;
+    }
+    // Samplers: the texture's wrap, anisotropic, no upscaler LOD bias (a sharper normal or height mip shimmers).
+    VkSamplerCreateInfo samplerInfo{};
+    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    samplerInfo.magFilter = VK_FILTER_LINEAR;
+    samplerInfo.minFilter = VK_FILTER_LINEAR;
+    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.anisotropyEnable = maxAnisotropy_ > 1.0f ? VK_TRUE : VK_FALSE;
+    samplerInfo.maxAnisotropy = std::min(8.0f, maxAnisotropy_);
+    samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
+    for (int flags = 0; flags < 4; ++flags) {
+        samplerInfo.addressModeU = (flags & 1) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        samplerInfo.addressModeV = (flags & 2) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        if (vkCreateSampler(device_, &samplerInfo, nullptr, &pbrSamplers_[flags]) != VK_SUCCESS) {
+            logWarn("pbr: sampler creation failed: no material maps");
+            destroyPbrMaps();
+            return;
+        }
+    }
+    // The index (tools/pbr/pbr_gen.py): resref class normal_strength parallax_metres source.
+    std::unordered_map<std::string, float> parallax;
+    if (!dir.empty()) {
+        std::ifstream index(dir / "index.txt");
+        if (!index) {
+            logWarn(concat("pbr: no index.txt in ", dir.string(), ": no material maps"));
+            dir.clear();
+        }
+        std::string line;
+        while (index && std::getline(index, line)) {
+            if (line.empty() || line[0] == '#') {
+                continue;
+            }
+            std::istringstream fields(line);
+            std::string name;
+            std::string kind;
+            float strength = 0.0f;
+            float depth = 0.0f;
+            if (fields >> name >> kind >> strength >> depth) {
+                parallax[lowerName(name)] = depth;
+            }
+        }
+    }
+    const std::size_t count = textures_.size();
+    VkDescriptorPoolSize poolSize{};
+    poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    poolSize.descriptorCount = static_cast<std::uint32_t>(parallax.empty() ? 3u : 3u * count + 3u);
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.maxSets = poolSize.descriptorCount;
+    poolInfo.poolSizeCount = 1;
+    poolInfo.pPoolSizes = &poolSize;
+    if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &pbrPool_) != VK_SUCCESS) {
+        logWarn("pbr: descriptor pool failed: no material maps");
+        destroyPbrMaps();
+        return;
+    }
+    // The flat pair: a normal straight out (128, 128, 255), roughness 0 (the table's stays), AO and cavity 1,
+    // no parallax. Bound wherever a texture has no maps: the relit pass draws exactly as without maps.
+    kotor::Image flatNormal;
+    flatNormal.width = 1;
+    flatNormal.height = 1;
+    flatNormal.rgba = {128u, 128u, 255u, 255u};
+    kotor::Image flatSurface = flatNormal;
+    flatSurface.rgba = {0u, 255u, 255u, 0u};
+    if (!createPbrTexture("__pbr_flat_n", flatNormal, 0u, pbrFlat_.normalHeight, nullptr, nullptr)
+        || !createPbrTexture("__pbr_flat_s", flatSurface, 0u, pbrFlat_.surface, &pbrFlat_.entityView,
+                             &pbrFlat_.entityDescriptor)) {
+        logWarn("pbr: the flat maps failed");
+        return;
+    }
+    if (parallax.empty()) {
+        return;
+    }
+    pbr_.resize(std::min(count, scene.textures.size()));
+    std::size_t loaded = 0;
+    std::string missing;
+    for (std::size_t i = 0; i < pbr_.size(); ++i) {
+        const std::string name = lowerName(scene.textures[i].name);
+        const auto entry = parallax.find(name);
+        if (entry == parallax.end()) {
+            continue;
+        }
+        kotor::Image n;
+        kotor::Image h;
+        kotor::Image r;
+        kotor::Image ao;
+        if (!loadPbrPng(dir / (name + "_n.png"), n) || !loadPbrPng(dir / (name + "_h.png"), h)
+            || !loadPbrPng(dir / (name + "_r.png"), r) || !loadPbrPng(dir / (name + "_ao.png"), ao)
+            || h.width != n.width || h.height != n.height || r.width != n.width || r.height != n.height
+            || ao.width != n.width || ao.height != n.height) {
+            missing += " " + name;
+            continue;
+        }
+        // Normal + height: the scene file's normal scale tilts the map's normal by that much.
+        const std::size_t texels = static_cast<std::size_t>(n.width) * static_cast<std::size_t>(n.height);
+        for (std::size_t t = 0; t < texels; ++t) {
+            std::uint8_t* px = &n.rgba[t * 4u];
+            if (normalScale != 1.0f) {
+                float x = (static_cast<float>(px[0]) - 128.0f) / 127.0f * normalScale;
+                float y = (static_cast<float>(px[1]) - 128.0f) / 127.0f * normalScale;
+                float z = (static_cast<float>(px[2]) - 128.0f) / 127.0f;
+                const float length = std::sqrt(x * x + y * y + z * z);
+                if (length > 1e-6f) {
+                    x /= length;
+                    y /= length;
+                    z /= length;
+                }
+                px[0] = static_cast<std::uint8_t>(std::clamp(std::lround(128.0f + x * 127.0f), 0L, 255L));
+                px[1] = static_cast<std::uint8_t>(std::clamp(std::lround(128.0f + y * 127.0f), 0L, 255L));
+                px[2] = static_cast<std::uint8_t>(std::clamp(std::lround(128.0f + z * 127.0f), 0L, 255L));
+            }
+            px[3] = h.rgba[t * 4u];
+        }
+        // Roughness, AO (scaled), cavity, parallax depth (metres / 0.1).
+        const float depth = std::clamp(entry->second * parallaxScale / 0.1f, 0.0f, 1.0f);
+        const auto depthByte = static_cast<std::uint8_t>(std::lround(depth * 255.0f));
+        for (std::size_t t = 0; t < texels; ++t) {
+            std::uint8_t* px = &ao.rgba[t * 4u];
+            const float occlusion = 1.0f - (1.0f - static_cast<float>(px[0]) / 255.0f) * aoScale;
+            px[3] = depthByte;
+            px[2] = px[1];
+            px[1] = static_cast<std::uint8_t>(std::clamp(std::lround(occlusion * 255.0f), 0L, 255L));
+            px[0] = r.rgba[t * 4u];
+        }
+        const std::uint8_t wrap = textures_[i].wrap;
+        PbrMaps& maps = pbr_[i];
+        if (!createPbrTexture(name + "_n", std::move(n), wrap, maps.normalHeight, nullptr, nullptr)
+            || !createPbrTexture(name + "_s", std::move(ao), wrap, maps.surface, &maps.entityView, &maps.entityDescriptor)) {
+            missing += " " + name;
+            continue;
+        }
+        maps.present = true;
+        ++loaded;
+    }
+    logInfo(concat("pbr: material maps for ", loaded, " of ", scene.textures.size(), " textures from ", dir.string(),
+                   " (normal x", normalScale, ", parallax x", parallaxScale, ", ao x", aoScale, ")",
+                   missing.empty() ? std::string() : concat("; unreadable:", missing)));
+}
+
+void VulkanScene::destroyPbrMaps()
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    const auto destroy = [&](GpuTexture& texture) {
+        if (texture.view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device_, texture.view, nullptr);
+        }
+        if (texture.image != VK_NULL_HANDLE) {
+            vkDestroyImage(device_, texture.image, nullptr);
+        }
+        if (texture.memory != VK_NULL_HANDLE) {
+            vkFreeMemory(device_, texture.memory, nullptr);
+        }
+        texture = GpuTexture{};
+    };
+    const auto destroyMaps = [&](PbrMaps& maps) {
+        if (maps.entityView != VK_NULL_HANDLE) {
+            vkDestroyImageView(device_, maps.entityView, nullptr);
+        }
+        destroy(maps.normalHeight);
+        destroy(maps.surface);
+        maps = PbrMaps{};
+    };
+    for (PbrMaps& maps : pbr_) {
+        destroyMaps(maps);
+    }
+    pbr_.clear();
+    destroyMaps(pbrFlat_);
+    if (pbrPool_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device_, pbrPool_, nullptr);
+        pbrPool_ = VK_NULL_HANDLE;
+    }
+    for (VkSampler& sampler : pbrSamplers_) {
+        if (sampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device_, sampler, nullptr);
+            sampler = VK_NULL_HANDLE;
+        }
+    }
 }
 
 bool VulkanScene::addTexture(const kotor::Texture& source, bool lightmap, GpuTexture& texture, std::string& error)
@@ -1998,11 +2371,43 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         // motion.w: the batch's surface material record (its scene texture index, surface_material.glsl), or in a
         // relit pass a negative relight material (relightMaterial; lanes materials + relight share the slot).
         push.viewProjection[15] = relitPass ? relitMaterial : static_cast<float>(batch.texture);
+        if (relitPass && relitMaterial < 0.0f && batch.room < 0) {
+            // A relit creature, door or placeable: scene.frag adds retail's object light (the ambient and the three
+            // lights above) as a fill under the relight (relightObjectFill). Bit 31, above the bump fields.
+            push.lightColours[3] |= 0x80000000u;
+        }
         if (phase_ == Phase::GBuffer && batch.maxDistance > 0.0f) {
             // gbuffer.frag: a grass card, which the rays do not see (not in the BLAS), takes no traced AO: its
             // hemisphere half in the ground darkened every blade.
             push.viewProjection[15] = -1.0f;
         }
+    }
+    if (particleVfxDraw_ && particleSettings_ != nullptr && scene_ != nullptr) {
+        // Lane vfx (shaders/vfx_particle.frag): the sprite's look, in the light slots a particle never uses.
+        const std::string_view name = batch.texture < scene_->textures.size()
+            ? std::string_view(scene_->textures[batch.texture].name) : std::string_view();
+        kotor::ParticleLook look = kotor::particleLook(name, batch.blend);
+        if (batch.vfxKind != 0u) {
+            // An ambient effect (kotor::appendAmbientParticles): its shape comes from the shader, not a texture.
+            look = {};
+            look.kind = static_cast<kotor::ParticleKind>(batch.vfxKind);
+            look.lit = false; // sand and dust in full sun: the shader brightens them by the sun share
+            look.emissive = batch.blend == kotor::BlendMode::Additive;
+        }
+        const kotor::ParticleVfxSettings& vfx = *particleSettings_;
+        push.lightPositions[0] = static_cast<float>(look.kind);
+        push.lightPositions[1] = look.lit ? vfx.lit : 0.0f;
+        push.lightPositions[2] = look.emissive || batch.blend == kotor::BlendMode::Additive ? vfx.emissive : 1.0f;
+        push.lightPositions[3] = look.billow ? vfx.motion : 0.0f;
+        push.lightPositions[4] = vfx.soft;
+        push.lightPositions[5] = vfx.backlight;
+        push.lightPositions[6] = 0.0f;
+        push.lightPositions[7] = 0.0f;
+    }
+    // Lane holo: a saber blade, hologram or force field of a scene with a "scifi" block draws on its own pipeline.
+    if (motion_ != nullptr && !layer && !energyKinds_.empty() && drawEnergyBatch(commandBuffer, batch, push, indexed, false)) {
+        push.fogColor[3] = fogOnForFrame;
+        return;
     }
     vkCmdPushConstants(commandBuffer, activeLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(push), &push);
@@ -2032,6 +2437,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
             : batch.blend == kotor::BlendMode::Alpha                ? msaa_.alpha
                                                                     : msaa_.opaque;
     }
+    const bool particlePass = particleVfxDraw_ && particlePipelines_.opaque != VK_NULL_HANDLE && !msaaActive_;
+    if (particlePass) {
+        activePipeline = batch.blend == kotor::BlendMode::Additive ? particlePipelines_.additive
+            : batch.blend == kotor::BlendMode::Alpha ? particlePipelines_.alpha : particlePipelines_.opaque;
+    }
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activePipeline);
     vkCmdSetCullMode(commandBuffer, batch.twoSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
     vkCmdSetDepthWriteEnable(commandBuffer, batch.writeDepth ? VK_TRUE : VK_FALSE);
@@ -2042,12 +2452,24 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
                                      envmap ? textures_[batch.envmap].descriptor : white,
                                      bump ? textures_[batch.bumpmap].descriptor : white};
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout(), 0, 4, sets, 0, nullptr);
-    if (rtScene) {
+    if (rtScene && !particlePass) {
         const VkDescriptorSet rtSet = rt_->sceneSet();
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rtLayout_, 5, 1, &rtSet, 0, nullptr);
     }
-    if (relitPass && !rtScene) {
+    if (relitPass && !rtScene && !particlePass) {
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 5, 1, &relightSet_, 0,
+                                nullptr);
+        // Lane pbr: the texture's material maps; entities (batch.room < 0) read no parallax depth.
+        const PbrMaps& maps = batch.texture < pbr_.size() && pbr_[batch.texture].present ? pbr_[batch.texture] : pbrFlat_;
+        const VkDescriptorSet pbrSets[2] = {maps.normalHeight.descriptor,
+                                            batch.room < 0 ? maps.entityDescriptor : maps.surface.descriptor};
+        if (pbrSets[0] != VK_NULL_HANDLE && pbrSets[1] != VK_NULL_HANDLE) {
+            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 6, 2, pbrSets, 0,
+                                    nullptr);
+        }
+    }
+    if (particlePass) {
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, particleLayout_, 5, 1, &particleSet_, 0,
                                 nullptr);
     }
     // Lane nature: the first instance carries the nature key (scene_nature.vert); 0 everywhere else.
@@ -2057,6 +2479,10 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         vkCmdDrawIndexed(commandBuffer, count, 1, batch.firstIndex, 0, firstInstance);
     } else {
         vkCmdDraw(commandBuffer, batch.indexCount, 1, batch.firstIndex, firstInstance);
+    }
+    // Lane holo: a screen of a scene with a "scifi" block takes its overlay over what was just drawn.
+    if (motion_ != nullptr && !layer && !energyKinds_.empty()) {
+        drawEnergyBatch(commandBuffer, batch, push, indexed, true);
     }
 }
 
@@ -2097,6 +2523,13 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
     if (!blendedOnly) {
         blended.clear();
     }
+    // Lane perf: view culling of the remaster's main view (and its G-buffer and mirror layers, which share its jittered
+    // matrix, so every layer drops the same batches). Classic never culls: it stays byte for byte as it was.
+    const CullFrustum frustum = viewCulling_ && motion_ != nullptr && view == nullptr
+        ? CullFrustum(motion_->viewProjection) : CullFrustum{};
+    std::size_t culledBatches = 0;
+    std::size_t culledMeshes = 0;
+    std::size_t keptBatches = 0;
     const std::span<GpuMesh> meshList = blendedOnly ? std::span<GpuMesh>{} : std::span<GpuMesh>(meshes_);
     for (GpuMesh& mesh : meshList) {
         if (!mesh.visible || mesh.vertexBuffer == VK_NULL_HANDLE || mesh.indexBuffer == VK_NULL_HANDLE) {
@@ -2140,9 +2573,16 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                 light = kotor::objectSceneLight(*scene_, mesh.entity, meshCenter);
             }
         }
+        const bool roomMesh = &mesh == &meshes_.front();
+        if (frustum.active() && !roomMesh && !frustum.visible(mesh.meshBox, model.data())) {
+            settleMotion(mesh, model.data());
+            ++culledMeshes;
+            continue;
+        }
         setModelRows(push.modelRows, model.data());
         bindMeshVertices(commandBuffer, mesh, push, model.data());
         vkCmdBindIndexBuffer(commandBuffer, mesh.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+        drawingMesh_ = &mesh;
         for (const kotor::TextureBatch& batch : mesh.batches) {
             if (batch.room >= 0 && rooms != nullptr && static_cast<std::size_t>(batch.room) < rooms->size()
                 && (*rooms)[static_cast<std::size_t>(batch.room)] == 0u) {
@@ -2150,6 +2590,14 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             }
             if (batch.maxDistance > 0.0f && kotor::length(batch.center - camera.eye) > batch.maxDistance) {
                 continue;
+            }
+            if (frustum.active() && roomMesh) {
+                const std::size_t b = static_cast<std::size_t>(&batch - mesh.batches.data());
+                if (b < mesh.cullBoxes.size() && batch.distort == 0.0f && !frustum.visible(mesh.cullBoxes[b], nullptr)) {
+                    ++culledBatches;
+                    continue;
+                }
+                ++keptBatches;
             }
             natureKey_ = view == nullptr ? natureKey(mesh, batch) : 0u;
             if (batch.natureGrass && natureKey_ != 0u) {
@@ -2205,6 +2653,11 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             }
         }
     }
+    if (frustum.active() && (phase_ == Phase::Opaque || phase_ == Phase::All)) {
+        gpuProfiler().count("room-batches-drawn", static_cast<double>(keptBatches));
+        gpuProfiler().count("room-batches-culled", static_cast<double>(culledBatches));
+        gpuProfiler().count("meshes-culled", static_cast<double>(culledMeshes));
+    }
     if (phase_ == Phase::Opaque) {
         return drawnMeshes;
     }
@@ -2220,10 +2673,16 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
         setModelRows(push.modelRows, pending.model.data());
         bindMeshVertices(commandBuffer, *pending.mesh, push, pending.model.data());
         vkCmdBindIndexBuffer(commandBuffer, pending.mesh->indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+        drawingMesh_ = pending.mesh;
         drawBatch(commandBuffer, *pending.batch, push, pending.light, true);
     }
+    drawingMesh_ = nullptr;
     if (phase_ == Phase::GBuffer || phase_ == Phase::Mirror || phase_ == Phase::Blended) {
         return drawnMeshes; // the particles go with the additive surfaces, after the composite
+    }
+    // Lane holo: the saber ribbons, with the additive surfaces (remaster scenes with a "scifi" block only).
+    if (motion_ != nullptr && view == nullptr && !energyKinds_.empty()) {
+        drawSaberRibbons(commandBuffer, push);
     }
     // Particles: rebuilt per frame into one slice of a host-visible ring.
     if ((view == nullptr || view->drawParticles) && scene_ != nullptr && !scene_->particleMesh.vertices.empty()) {
@@ -2279,10 +2738,33 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                                         0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
             setModelRows(push.modelRows, identity);
             const kotor::SampledLight none;
+            // Lane vfx: with a particle set this frame, the sprites draw on the particle pipelines with the depth
+            // read-only (soft particles); chunk pieces (solid, depth writing) first, as before.
+            const bool vfx = particleSet_ != VK_NULL_HANDLE && particlePipelines_.opaque != VK_NULL_HANDLE
+                && motion_ != nullptr && view == nullptr && !msaaActive_ && particleHook_;
+            bool hooked = false;
             for (const kotor::TextureBatch& batch : scene_->particleMesh.batches) {
-                if (batch.firstIndex + batch.indexCount <= available && !waterHides(batch.texture)) {
+                if (batch.firstIndex + batch.indexCount > available || waterHides(batch.texture)) {
+                    continue;
+                }
+                if (vfx && batch.writeDepth) {
                     drawBatch(commandBuffer, batch, push, none, false);
                 }
+            }
+            for (const kotor::TextureBatch& batch : scene_->particleMesh.batches) {
+                if (batch.firstIndex + batch.indexCount > available || (vfx && batch.writeDepth) || waterHides(batch.texture)) {
+                    continue;
+                }
+                if (vfx && !hooked) {
+                    particleHook_(commandBuffer, true);
+                    hooked = true;
+                }
+                particleVfxDraw_ = vfx;
+                drawBatch(commandBuffer, batch, push, none, false);
+                particleVfxDraw_ = false;
+            }
+            if (hooked) {
+                particleHook_(commandBuffer, false);
             }
         }
     }
@@ -2529,7 +3011,9 @@ void VulkanScene::shutdown()
     destroyDepth();
     destroyRayTracing();
     destroyRelight();
+    destroyParticleVfx();
     destroyRemaster();
+    destroySaberRibbons();
     if (particleMapped_ != nullptr) {
         vkUnmapMemory(device_, particleMemory_);
         particleMapped_ = nullptr;
@@ -2735,6 +3219,12 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
         return false;
     }
     remaster_ = built;
+    {
+        std::string energyError;
+        if (!createEnergyPipelines(formats, 3, energyError)) {
+            logWarn(concat("Remaster sci-fi energy surfaces unavailable: ", energyError));
+        }
+    }
     if (shadowLayout_ != VK_NULL_HANDLE) {
         std::string shadowError;
         if (!createShadowVariants(formats, 3, VK_SAMPLE_COUNT_1_BIT, remaster_.shadowVolume, remaster_.shadowFan, shadowError)) {
@@ -2941,6 +3431,7 @@ void VulkanScene::writeSurfaceTable(const kotor::Scene& scene)
         }
     }
     logInfo(concat("remaster materials: ", count, " textures, drawn as surfaces:", summary));
+    classifyEnergy(scene);
     writeNatureTextures(scene);
 }
 
@@ -3068,6 +3559,7 @@ void VulkanScene::destroyRemaster()
     if (device_ == VK_NULL_HANDLE) {
         return;
     }
+    destroyEnergyPipelines();
     for (VkPipeline* pipeline : {&remaster_.opaque, &remaster_.alpha, &remaster_.additive, &remaster_.shadowVolume,
                                  &remaster_.shadowFan}) {
         if (*pipeline != VK_NULL_HANDLE) {
@@ -3180,6 +3672,22 @@ void VulkanScene::bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh,
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, &mesh.vertexBuffer, &offset);
         return;
     }
+    settleMotion(mesh, model);
+    std::memcpy(push.viewProjection, mesh.previousModelRows.data(), sizeof(float) * 12u);
+    push.viewProjection[12] = 0.0f; // binding 1 holds previous model-space positions
+    push.viewProjection[14] = motionSeconds_;
+    const bool history = mesh.animated && mesh.previousMapped != nullptr;
+    const VkBuffer buffers[2] = {mesh.vertexBuffer, history ? mesh.previousBuffer : mesh.vertexBuffer};
+    const VkDeviceSize offsets[2] = {0, history ? mesh.previousOffset : offsetof(kotor::SceneVertex, position)};
+    const VkDeviceSize strides[2] = {sizeof(kotor::SceneVertex), history ? sizeof(kotor::Vec3) : sizeof(kotor::SceneVertex)};
+    vkCmdBindVertexBuffers2(commandBuffer, 0, 2, buffers, offsets, nullptr, strides);
+}
+
+void VulkanScene::settleMotion(GpuMesh& mesh, const float* model)
+{
+    if (motion_ == nullptr) {
+        return;
+    }
     const std::size_t vertexCount = static_cast<std::size_t>(mesh.vertexBytes / sizeof(kotor::SceneVertex));
     if (mesh.motionFrame != motionFrame_) {
         // First draw of this mesh in this remaster pass: settle what "the last frame" was for it.
@@ -3211,14 +3719,6 @@ void VulkanScene::bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh,
             }
         }
     }
-    std::memcpy(push.viewProjection, mesh.previousModelRows.data(), sizeof(float) * 12u);
-    push.viewProjection[12] = 0.0f; // binding 1 holds previous model-space positions
-    push.viewProjection[14] = motionSeconds_;
-    const bool history = mesh.animated && mesh.previousMapped != nullptr;
-    const VkBuffer buffers[2] = {mesh.vertexBuffer, history ? mesh.previousBuffer : mesh.vertexBuffer};
-    const VkDeviceSize offsets[2] = {0, history ? mesh.previousOffset : offsetof(kotor::SceneVertex, position)};
-    const VkDeviceSize strides[2] = {sizeof(kotor::SceneVertex), history ? sizeof(kotor::Vec3) : sizeof(kotor::SceneVertex)};
-    vkCmdBindVertexBuffers2(commandBuffer, 0, 2, buffers, offsets, nullptr, strides);
 }
 
 std::vector<char> VulkanScene::shaderSpv(const char* file)
@@ -3288,18 +3788,20 @@ bool VulkanScene::enableRelight(VkFormat colour, VkFormat motion, VkFormat react
     }
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
-    if (properties.limits.maxBoundDescriptorSets < 6) {
-        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 6");
+    if (properties.limits.maxBoundDescriptorSets < 8) {
+        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 8");
         return false;
     }
     VkPushConstantRange push{};
     push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     push.size = sizeof(PushConstants);
-    const VkDescriptorSetLayout setLayouts[6] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
-                                                 descriptorSetLayout_, frameSetLayout_, relightSet};
+    // Sets 6 and 7: the batch's material maps (lane pbr, loadPbrMaps; the flat pair without maps).
+    const VkDescriptorSetLayout setLayouts[8] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                 descriptorSetLayout_, frameSetLayout_, relightSet,
+                                                 descriptorSetLayout_, descriptorSetLayout_};
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layoutInfo.setLayoutCount = 6;
+    layoutInfo.setLayoutCount = 8;
     layoutInfo.pSetLayouts = setLayouts;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &push;
@@ -3340,6 +3842,77 @@ void VulkanScene::destroyRelight()
         relightLayout_ = VK_NULL_HANDLE;
     }
     relightSet_ = VK_NULL_HANDLE;
+}
+
+// Remaster particles (lane vfx, render/VulkanParticleVfx.h): the scene pipelines with vfx_particle.frag. Same sets 0-4
+// and push block as the remaster pipelines; set 5 is VulkanParticleVfx's.
+bool VulkanScene::enableParticleVfx(VkFormat colour, VkFormat motion, VkFormat reactive,
+                                    VkDescriptorSetLayout particleSet, std::string& error)
+{
+    if (particlePipelines_.opaque != VK_NULL_HANDLE) {
+        return true;
+    }
+    if (!remasterReady() || particleSet == VK_NULL_HANDLE) {
+        error = "the remaster pipelines or the particle set are not ready";
+        return false;
+    }
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+    if (properties.limits.maxBoundDescriptorSets < 6) {
+        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 6");
+        return false;
+    }
+    VkPushConstantRange push{};
+    push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    push.size = sizeof(PushConstants);
+    const VkDescriptorSetLayout setLayouts[6] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                 descriptorSetLayout_, frameSetLayout_, particleSet};
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = 6;
+    layoutInfo.pSetLayouts = setLayouts;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &particleLayout_) != VK_SUCCESS) {
+        error = "vkCreatePipelineLayout(particle scene) failed";
+        return false;
+    }
+    const VkFormat formats[3] = {colour, motion, reactive};
+    RemasterPipelines built;
+    if (!createScenePipelines("scene_rm.vert.spv", "vfx_particle.frag", formats, 3, true, particleLayout_,
+                              VK_SAMPLE_COUNT_1_BIT, built.opaque, built.alpha, built.additive, error,
+                              std::span<const std::uint32_t>(kVfxParticleFragSpv))
+        || built.alpha == VK_NULL_HANDLE || built.additive == VK_NULL_HANDLE) {
+        particlePipelines_ = built;
+        destroyParticleVfx();
+        if (error.empty()) {
+            error = "particle blend pipelines failed";
+        }
+        return false;
+    }
+    particlePipelines_ = built;
+    logInfo("Vulkan remaster particle pipelines ready (soft, lit, billowing, emissive)");
+    return true;
+}
+
+void VulkanScene::destroyParticleVfx()
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    for (VkPipeline* pipeline : {&particlePipelines_.opaque, &particlePipelines_.alpha, &particlePipelines_.additive}) {
+        if (*pipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device_, *pipeline, nullptr);
+            *pipeline = VK_NULL_HANDLE;
+        }
+    }
+    if (particleLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, particleLayout_, nullptr);
+        particleLayout_ = VK_NULL_HANDLE;
+    }
+    particleSet_ = VK_NULL_HANDLE;
+    particleSettings_ = nullptr;
+    particleHook_ = {};
 }
 
 // The relight material of a batch, packed for scene.frag (motion.w): the batch's texture index (>= 0) keeps the
@@ -3434,7 +4007,8 @@ void VulkanScene::updateLampGlow()
         if (!glow) {
             return;
         }
-        const float now = sky != nullptr ? kotor::lampGlowStrength(*glow, file, *sky) : glow->strength;
+        const float now = sky != nullptr ? kotor::lampGlowStrength(*glow, file, *sky, scene_->clock)
+                                          : kotor::lampGlowFlicker(*glow, file, scene_->clock);
         if (!glow->lamps.empty() || glow->strength != tableStrength) {
             emitterOverrides_[&batch] = {now, glow->threshold, glow->chroma};
         }
@@ -3530,6 +4104,8 @@ std::vector<RemasterInstance> VulkanScene::collectInstances(bool rayBuffers) con
             mesh.indexCount != 0 ? mesh.indexCount : (meshIndex == 0 && scene_ != nullptr ? scene_->indices.size() : 0u));
         instance.model = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
                           0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        instance.batchBoxes = meshIndex == 0 ? &mesh.cullBoxes : nullptr;
+        instance.meshBox = mesh.meshBox;
         if (mesh.entity == UINT32_MAX) {
             // The area's rooms: one static BLAS. Other meshes without an entity (rooms that move with
             // scriptloop clips, animated room parts) have their own, refitted when they animate.
@@ -3583,6 +4159,7 @@ void VulkanScene::prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCa
             waterLayerHook_(commandBuffer, false);
         }
         rt_->endGBuffer(commandBuffer);
+        gpuProfiler().mark(commandBuffer, "gbuffer");
         if (rt_->mirrorReady()) {
             rt_->beginMirror(commandBuffer);
             phase_ = Phase::Mirror;
@@ -3592,6 +4169,7 @@ void VulkanScene::prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCa
                 waterLayerHook_(commandBuffer, true);
             }
             rt_->endGBuffer(commandBuffer);
+            gpuProfiler().mark(commandBuffer, "mirror");
         }
         rt_->traceScreen(commandBuffer);
     }

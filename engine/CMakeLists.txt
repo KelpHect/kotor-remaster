@@ -116,6 +116,7 @@ add_library(kotor_data STATIC
     src/kotor/SaveGame.cpp
     src/kotor/Scene.cpp
     src/kotor/SceneLight.cpp
+    src/kotor/SciFi.cpp
     src/kotor/Relight.cpp
     src/kotor/Water.cpp
     src/kotor/Nature.cpp
@@ -125,6 +126,7 @@ add_library(kotor_data STATIC
     src/kotor/SurfaceMaterial.cpp
     src/kotor/TextureCache.cpp
     src/kotor/Particles.cpp
+    src/kotor/ParticleVfx.cpp
     src/kotor/Tlk.cpp
     src/kotor/TwoDa.cpp)
 target_include_directories(kotor_data PUBLIC src)
@@ -251,8 +253,10 @@ add_executable(kotor_engine
     src/render/VulkanFsr.cpp
     src/render/VulkanMemoryBudget.cpp
     src/render/VulkanGuards.cpp
+    src/render/GpuProfiler.cpp
     src/render/VulkanPost.cpp
     src/render/SaberLights.cpp
+    src/render/VulkanSciFi.cpp
     src/render/VulkanRemaster.cpp
     src/render/VulkanPathTracer.cpp
     src/render/VulkanPostFx.cpp
@@ -260,6 +264,8 @@ add_executable(kotor_engine
     src/render/VulkanRelight.cpp
     src/render/VulkanWater.cpp
     src/render/VulkanDof.cpp
+    src/render/VulkanHeatHaze.cpp
+    src/render/VulkanParticleVfx.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)

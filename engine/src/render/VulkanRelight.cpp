@@ -3,6 +3,7 @@
 #include "render/VulkanRelight.h"
 #include "render/ShaderInterface.h"
 #include "render/VulkanRelightShaders.h"
+#include "render/SaberLights.h"
 #include "render/VulkanScene.h"
 
 #include "core/Log.h"
@@ -31,7 +32,11 @@ constexpr float kNearSplit = 0.5f;      // metres: where the first cascade start
 constexpr float kSplitBlend = 0.7f;     // practical split scheme: share of the logarithmic split
 constexpr float kCasterReach = 120.0f;  // metres toward the light beyond a cascade's sphere that still cast into it
 constexpr float kLightSize = 0.02f;     // tan of the key light's apparent radius at softness 1 (PCSS)
+constexpr float kRetailLightSize = 0.25f; // an area light's source size, a share of its radius (soft near field)
 
+// What a blade or hologram light gives the relit scene over its RT strength (tuned on danm14aa at night).
+constexpr float kRelightSaberGain = 8.0f;
+constexpr float kRelightSaberReach = 2.4f; // x the light's reach: at night the blade is the key light around its bearer
 float toLinear(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 kotor::Vec3 toLinear(kotor::Vec3 c) { return {toLinear(c.x), toLinear(c.y), toLinear(c.z)}; }
 
@@ -476,7 +481,7 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         const std::vector<kotor::SceneLight::Light>& lights = scene.sceneLight->lights;
         for (std::size_t i = 0; i < state.fileLightCount && i < lights.size(); ++i) {
             const kotor::SceneLight::Light& light = lights[i];
-            const float scale = light.intensity * kotor::lampLevel(light, i, sky);
+            const float scale = light.intensity * kotor::lampLevel(light, i, sky, scene.clock);
             if (scale <= 1e-4f) {
                 continue;
             }
@@ -501,6 +506,21 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
                                   light.radius, nullptr});
         }
     }
+    // The lit lightsaber blades and the holograms (render/SaberLights.h): the relit scene is lit only from this list, so
+    // without them a drawn blade lit nothing around it (the RT passes and the unrelit remaster already take them).
+    std::vector<SaberBladeLight> moving = saberBladeLights(scene);
+    std::vector<SaberBladeLight> holograms = hologramLights(scene);
+    moving.insert(moving.end(), holograms.begin(), holograms.end());
+    for (const SaberBladeLight& light : moving) {
+        // Already linear light (the RT passes take it as it is); a blade's strength is split over its points.
+        const kotor::Vec3 colour = light.colour * kRelightSaberGain;
+        if (colour.x + colour.y + colour.z <= 1e-4f) {
+            continue;
+        }
+        // Nearest first, and a blade before any area light at the same reach: it is what the eye follows.
+        candidates.push_back({kotor::length(light.position - eye) - light.radius - 1000.0f, light.position, colour,
+                              light.radius, nullptr});
+    }
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.reach < b.reach; });
     std::size_t count = 0;
     for (const Candidate& candidate : candidates) {
@@ -510,6 +530,11 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         set4(block.lightPosition[count], candidate.position, candidate.radius);
         const bool spot = candidate.file != nullptr && candidate.file->spot;
         set4(block.lightColour[count], candidate.colour, spot ? 1.0f : 0.0f);
+        // A point light's w of lightSpot (unused without a cone): its source size in metres, a soft near field
+        // (relight.glsl, rt_gi.comp). The area's own lights sit just under the ceiling fixtures (tar_m02aa: white,
+        // radius 4, 0.7 m below the ceiling); as points their full strength at the ceiling read as blown white
+        // spots. The file's lights stay points, as authored.
+        set4(block.lightSpot[count], kotor::Vec3{}, candidate.file == nullptr ? kRetailLightSize * candidate.radius : 0.0f);
         if (spot) {
             constexpr float kRadians = 3.14159265358979323846f / 180.0f;
             const float outer = candidate.file->coneDegrees * kRadians;
@@ -571,9 +596,14 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
         ShadowPush push{};
         std::memcpy(push.viewProj, block_.cascadeViewProj[c], sizeof(push.viewProj));
+        // Lane perf: only casters inside this cascade's side planes (its depth range keeps those toward the light).
+        const CullFrustum frustum(sceneRenderer.viewCulling() ? block_.cascadeViewProj[c] : nullptr);
         VkDescriptorSet bound = VK_NULL_HANDLE;
         for (const RemasterInstance& instance : casters) {
             if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE || instance.indexBuffer == VK_NULL_HANDLE) {
+                continue;
+            }
+            if (instance.batchBoxes == nullptr && !frustum.visible(instance.meshBox, instance.model.data())) {
                 continue;
             }
             for (int row = 0; row < 3; ++row) {
@@ -591,6 +621,12 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
                     || skyRoom(scene, batch.room)
                     || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                     continue;
+                }
+                if (instance.batchBoxes != nullptr) {
+                    const std::size_t b = static_cast<std::size_t>(&batch - instance.batches->data());
+                    if (b < instance.batchBoxes->size() && !frustum.visible((*instance.batchBoxes)[b], instance.model.data())) {
+                        continue;
+                    }
                 }
                 const VkDescriptorSet texture = sceneRenderer.textureDescriptor(batch.texture);
                 if (texture == VK_NULL_HANDLE) {

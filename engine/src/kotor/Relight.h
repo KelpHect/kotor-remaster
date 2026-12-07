@@ -95,6 +95,9 @@ std::vector<std::string> applyRelight(const SceneLight& file, Scene& scene);
 // Moves the time of day (no-op without a time_of_day block): the sky, the scene's sun position and colour,
 // its ambient, and the file's lamps that light up at night.
 bool setTimeOfDay(Scene& scene, float hours);
+// Once a frame: the file lamps with "flicker" set their Scene::lights colour for this moment (the haze and the
+// objects' binder read it; the relight pass and the lamps' glow take the same level from lampLevel / scene.clock).
+void updateLampFlicker(Scene& scene);
 // The one place every pass reads the sun from: toward the key light (sun, or the moon at night).
 Vec3 sunDirection(const Scene& scene);
 

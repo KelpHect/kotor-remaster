@@ -198,6 +198,7 @@ struct Options {
     int vmBudget = 0x1FFFF; // Retail's instruction limit (005d2bd0).
     // rm-post test tools (the rm-post settings themselves live in `remaster`).
     bool gpuTimes = false;   // --gpu-times: Vulkan timestamps around each frame, summary at exit
+    int perfLog = 0;         // --perf-log [frames]: per-pass GPU times of the remaster frame, a summary every n frames
     std::string textureDump; // --texture-dump DIR: write the module's scene textures and exit (tests)
     // --resize-at FRAME:WxH: the window takes this size at that frame (resize tests).
     int resizeFrame = 0;
