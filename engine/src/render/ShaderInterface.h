@@ -52,6 +52,8 @@ inline constexpr std::uint32_t kSceneRelightFragSet5Binding1Count = 1u; // combi
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding2Count = 1u; // combined_image_sampler relightShadowDepth
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding3Count = 1u; // combined_image_sampler relightGi
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding4Count = 1u; // combined_image_sampler relightGiDepth
+inline constexpr std::uint32_t kSceneRelightFragSet6Binding0Count = 1u; // combined_image_sampler pbrNormalHeight
+inline constexpr std::uint32_t kSceneRelightFragSet7Binding0Count = 1u; // combined_image_sampler pbrSurface
 
 // scene_nature.vert (vert)
 inline constexpr std::uint32_t kSceneNatureVertPushConstantBytes = 256u;
@@ -87,6 +89,8 @@ inline constexpr std::uint32_t kSceneRelightNatureFragSet5Binding1Count = 1u; //
 inline constexpr std::uint32_t kSceneRelightNatureFragSet5Binding2Count = 1u; // combined_image_sampler relightShadowDepth
 inline constexpr std::uint32_t kSceneRelightNatureFragSet5Binding3Count = 1u; // combined_image_sampler relightGi
 inline constexpr std::uint32_t kSceneRelightNatureFragSet5Binding4Count = 1u; // combined_image_sampler relightGiDepth
+inline constexpr std::uint32_t kSceneRelightNatureFragSet6Binding0Count = 1u; // combined_image_sampler pbrNormalHeight
+inline constexpr std::uint32_t kSceneRelightNatureFragSet7Binding0Count = 1u; // combined_image_sampler pbrSurface
 
 // effect.vert (vert)
 inline constexpr std::uint32_t kEffectVertPushConstantBytes = 0u;
@@ -108,6 +112,23 @@ inline constexpr std::uint32_t kRemasterComposeFragSet0Binding3Count = 1u; // co
 inline constexpr std::uint32_t kRemasterHdrFragPushConstantBytes = 48u;
 inline constexpr std::uint32_t kRemasterHdrFragSet0Binding0Count = 1u; // combined_image_sampler scene
 inline constexpr std::uint32_t kRemasterHdrFragSet0Binding1Count = 1u; // combined_image_sampler ui
+
+// energy.vert (vert)
+inline constexpr std::uint32_t kEnergyVertPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyVertSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyVertSet4Binding0BlockBytes = 208u;
+
+// energy.frag (frag)
+inline constexpr std::uint32_t kEnergyFragPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kEnergyFragSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyFragSet4Binding0BlockBytes = 208u;
+
+// energy_overlay.frag (frag)
+inline constexpr std::uint32_t kEnergyOverlayFragPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyOverlayFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kEnergyOverlayFragSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyOverlayFragSet4Binding0BlockBytes = 208u;
 
 // shadow.vert (vert)
 inline constexpr std::uint32_t kShadowVertPushConstantBytes = 112u;
@@ -891,7 +912,7 @@ inline constexpr std::uint32_t kAtmosMarchCompSet0Binding1Count = 1u; // combine
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding2Count = 1u; // storage_image marchOut
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding5Count = 1u; // storage_image halfDistanceOut
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7BlockBytes = 1552u;
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7BlockBytes = 2080u;
 
 // atmos_temporal.comp (comp)
 inline constexpr std::uint32_t kAtmosTemporalCompPushConstantBytes = 0u;
@@ -900,13 +921,13 @@ inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding3Count = 1u; // stor
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding4Count = 1u; // storage_image historyOut
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding5Count = 1u; // storage_image halfDistance
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7BlockBytes = 1552u;
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7BlockBytes = 2080u;
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding8Count = 1u; // storage_image previousHalfDistance
 
 // atmos_skyview.comp (comp)
 inline constexpr std::uint32_t kAtmosSkyviewCompPushConstantBytes = 0u;
 inline constexpr std::uint32_t kAtmosSkyviewCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosSkyviewCompSet0Binding7BlockBytes = 1552u;
+inline constexpr std::uint32_t kAtmosSkyviewCompSet0Binding7BlockBytes = 2080u;
 inline constexpr std::uint32_t kAtmosSkyviewCompSet0Binding9Count = 1u; // storage_image skyOut
 
 // atmos_composite.frag (frag)
@@ -917,7 +938,7 @@ inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding4Count = 1u; // sto
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding5Count = 1u; // storage_image halfDistance
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding6Count = 1u; // combined_image_sampler sceneCopy
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7BlockBytes = 1552u;
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7BlockBytes = 2080u;
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding10Count = 1u; // combined_image_sampler skyView
 
 // relight_shadow.vert (vert)
@@ -926,6 +947,23 @@ inline constexpr std::uint32_t kRelightShadowVertPushConstantBytes = 128u;
 // relight_shadow.frag (frag)
 inline constexpr std::uint32_t kRelightShadowFragPushConstantBytes = 128u;
 inline constexpr std::uint32_t kRelightShadowFragSet0Binding0Count = 1u; // combined_image_sampler baseTexture
+
+// heat_haze.frag (frag)
+inline constexpr std::uint32_t kHeatHazeFragPushConstantBytes = 0u;
+inline constexpr std::uint32_t kHeatHazeFragSet0Binding0Count = 1u; // combined_image_sampler sceneCopy
+inline constexpr std::uint32_t kHeatHazeFragSet0Binding1Count = 1u; // combined_image_sampler sceneDepth
+inline constexpr std::uint32_t kHeatHazeFragSet0Binding2Count = 1u; // uniform_buffer HazeFrame
+inline constexpr std::uint32_t kHeatHazeFragSet0Binding2BlockBytes = 640u;
+
+// vfx_particle.frag (frag)
+inline constexpr std::uint32_t kVfxParticleFragPushConstantBytes = 256u;
+inline constexpr std::uint32_t kVfxParticleFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kVfxParticleFragSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kVfxParticleFragSet4Binding0BlockBytes = 208u;
+inline constexpr std::uint32_t kVfxParticleFragSet5Binding0Count = 1u; // combined_image_sampler sceneDepth
+inline constexpr std::uint32_t kVfxParticleFragSet5Binding1Count = 1u; // uniform_buffer VfxFrame
+inline constexpr std::uint32_t kVfxParticleFragSet5Binding1BlockBytes = 672u;
+inline constexpr std::uint32_t kVfxParticleFragSet5Binding2Count = 1u; // combined_image_sampler keyShadow
 
 // water.frag (frag)
 inline constexpr std::uint32_t kWaterFragPushConstantBytes = 0u;

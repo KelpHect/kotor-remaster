@@ -21,7 +21,16 @@ void main()
     vec2 previous = (clip.xy / clip.w * 0.5 + 0.5) * vec2(size) - 0.5;
     ivec2 base = ivec2(floor(previous));
     vec2 f = previous - vec2(base);
-    float tolerance = 0.02 + 0.01 * length(position.xyz - rtFrame.eye.xyz);
+    // History is kept where the old position lies on the same surface: close to its plane (tolerance), and within
+    // the area a couple of pixels cover along it. A floor seen at a grazing angle spans metres per pixel, so the
+    // sub-pixel camera jitter alone moved its positions past a fixed distance and threw its history away every
+    // frame: the 1-4 ray GI then never accumulated there (lane perf: the low-frequency blotches on floors).
+    float eyeDistance = length(position.xyz - rtFrame.eye.xyz);
+    float tolerance = 0.02 + 0.01 * eyeDistance;
+    vec3 normal = texelFetch(inNormal, pixel, 0).xyz;
+    vec3 toEye = (rtFrame.eye.xyz - position.xyz) / max(eyeDistance, 1e-4);
+    float facing = max(abs(dot(normal, toEye)), 0.05);
+    float reach = tolerance + 2.0 * eyeDistance * rtFrame.eye.w / facing;
     vec4 sum = vec4(0.0);
     float weight = 0.0;
     for (int i = 0; i < 4; ++i) {
@@ -30,7 +39,8 @@ void main()
             continue;
         }
         vec4 old = texelFetch(inPrevPosition, tap, 0);
-        if (old.w <= 0.0 || distance(old.xyz, position.xyz) > tolerance) {
+        vec3 offset = old.xyz - position.xyz;
+        if (old.w <= 0.0 || abs(dot(normal, offset)) > tolerance || length(offset) > reach) {
             continue;
         }
         float w = ((i & 1) != 0 ? f.x : 1.0 - f.x) * ((i >> 1) != 0 ? f.y : 1.0 - f.y);

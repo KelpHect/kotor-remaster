@@ -56,7 +56,13 @@ void main()
     vec2 previous = (clip.xy / clip.w * 0.5 + 0.5) * vec2(size) - 0.5;
     ivec2 base = ivec2(floor(previous));
     vec2 f = previous - vec2(base);
-    float tolerance = 0.02 + 0.01 * length(position - rtFrame.eye.xyz);
+    // Same surface: near its plane, and within a couple of pixels' footprint along it (a grazing floor spans
+    // metres per pixel; the camera jitter alone used to throw its history away; lane perf).
+    float eyeDistance = length(position - rtFrame.eye.xyz);
+    float tolerance = 0.02 + 0.01 * eyeDistance;
+    vec3 normal = layerNormal(pixel, layer);
+    float facing = max(abs(dot(normal, (rtFrame.eye.xyz - position) / max(eyeDistance, 1e-4))), 0.05);
+    float reach = tolerance + 2.0 * eyeDistance * rtFrame.eye.w / facing;
     vec3 light = vec3(0.0);
     float hit = 0.0;
     float frames = 0.0;
@@ -67,7 +73,7 @@ void main()
             continue;
         }
         vec4 old = texelFetch(inPrevSurface, tap, 0);
-        if (surfaceLayer(old) != layer || distance(old.xyz, position) > tolerance
+        if (surfaceLayer(old) != layer || abs(dot(normal, old.xyz - position)) > tolerance || distance(old.xyz, position) > reach
             || abs(surfaceRoughness(old) - roughness) > 0.1) {
             continue;
         }

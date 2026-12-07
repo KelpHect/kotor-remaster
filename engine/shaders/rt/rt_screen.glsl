@@ -38,15 +38,36 @@ uint pcgHash(uint v)
     return (word >> 22u) ^ word;
 }
 
+// The per-pixel start of the sample sequence (lane perf): interleaved gradient noise (Jimenez 2014), spatially
+// stratified, so neighbouring pixels take well-spread samples and the noise left is fine-grained, which the a-trous
+// filter removes, instead of white noise, whose low frequencies it smears into blotches.
+float interleavedGradient(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+vec2 pixelJitter(ivec2 pixel)
+{
+    return vec2(interleavedGradient(vec2(pixel)), interleavedGradient(vec2(pixel.yx) + vec2(113.0, 61.0)));
+}
+
 // Two numbers in [0, 1) for this pixel, frame and sample: R2 low-discrepancy over the frames,
 // scrambled per pixel.
 vec2 sample2(ivec2 pixel, uint index)
 {
-    uint seed = pcgHash(uint(pixel.x) * 1973u + uint(pixel.y) * 9277u);
-    vec2 jitter = vec2(seed & 0xFFFFu, seed >> 16u) / 65536.0;
+    vec2 jitter = pixelJitter(pixel);
     float n = float(rtFrame.frame.y * 4u + index);
     return fract(jitter + n * vec2(0.7548776662, 0.5698402910));
 }
+
+// The same sequence for passes that take `perFrame` samples per pixel and frame (up to 4 it is sample2's), so the
+// frames' sets never overlap.
+vec2 sample2n(ivec2 pixel, uint index, uint perFrame)
+{
+    vec2 jitter = pixelJitter(pixel);
+    float n = float(rtFrame.frame.y * max(perFrame, 4u) + index);
+    return fract(jitter + n * vec2(0.7548776662, 0.5698402910));
+}
+
+// Rays per pixel the quality level gives the GI and the rough reflections (rtFrame.shadowParams.z / w; lane perf):
+// 1 on the base level, more when the frame-time budget has room (VulkanBackend's ray quality).
+uint giRaysPerPixel() { return uint(clamp(rtFrame.shadowParams.z, 1.0, 16.0)); }
 
 vec3 cosineDirection(vec3 normal, vec2 u)
 {

@@ -63,6 +63,10 @@ public:
                             const SceneCamera& camera, VkExtent2D extent, const VulkanScene& sceneRenderer);
     // This frame's block (after prepare), for other passes that light with the same sky.
     const FrameBlock& frameBlock() const { return block_; }
+    // The key light's shadow cascades (a 2D array, SHADER_READ_ONLY after prepare) and their compare sampler, for
+    // other passes (the particles' spores); null before the first relit frame.
+    VkImageView shadowArrayView() const { return shadowInitialized_ ? shadow_.arrayView : VK_NULL_HANDLE; }
+    VkSampler shadowCompareSampler() const { return compareSampler_; }
     // After prepare and the ray tracer's screen passes, before the scene pass: the relit surfaces take this frame's
     // ray-traced GI (rt_gi.comp, denoised; both images in GENERAL) in place of the unoccluded sky hemisphere.
     void attachGi(std::uint32_t slot, VkImageView gi, VkImageView depth, float strength);
