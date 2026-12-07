@@ -151,7 +151,7 @@ ParseResult parseArguments(int argc, char** argv)
             || arg == "--remaster-bloom-knee" || arg == "--remaster-hires-textures"
             || arg == "--remaster-post-fallback" || arg == "--remaster-fg-record"
             || arg == "--remaster-fg-record-frames" || arg == "--remaster-scene-light"
-            || arg == "--remaster-scene-light-dir" || arg == "--remaster-materials") {
+            || arg == "--remaster-scene-light-dir" || arg == "--remaster-materials" || arg == "--remaster-pbr-dir") {
             const char* value = requireValue();
             RemasterSettings probe;
             if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
@@ -1188,6 +1188,7 @@ void printUsage()
         << "  --remaster-hdr-calibrate  HDR calibration pattern and panel\n"
         << "  --remaster-msaa <n>   Multisampled world pass, Classic frame (1 = off; device maximum at most)\n"
         << "  --remaster-anisotropy <n>  Anisotropic scene texture filtering (1 = off; 16 with --remaster)\n"
+        << "  --remaster-pbr-dir <dir>  Generated material maps (tools/pbr/pbr_gen.py): normal, parallax, roughness, AO\n"
         << "  --remaster-hires-textures <dir>  Texture replacements from a folder outside the install\n"
         << "  --remaster-ao         Ambient occlusion on the remaster frame (--remaster-ao-radius m,\n"
         << "                        --remaster-ao-strength k)\n"
