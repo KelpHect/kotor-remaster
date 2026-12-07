@@ -151,6 +151,10 @@ struct Options {
     double seconds = 0.0;    // 0 = unlimited
     std::string title = "KotOR Remaster - Engine Scaffold";
     std::string install;
+    // --override-dir (repeatable; KOTOR_OVERRIDE_DIRS entries come first): folders that act as extra Override
+    // folders, outside the install. --override-max-size: largest texture side a pack texture keeps.
+    std::vector<std::string> overrideDirs;
+    int overrideMaxSize = 2048;
     std::string module;
     std::string screenshot;
     // Gallery shots: entry | creature[:n] | placeable[:n] | door[:n] | x,y,z,lx,ly,lz[,fov].

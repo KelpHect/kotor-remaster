@@ -2,6 +2,7 @@
 // texture, the light a dynamic object reads, and VIS room culling.
 
 #include "kotor/Formats.h"
+#include "kotor/TextureCache.h"
 
 #include <vector>
 #include <cstdlib>
@@ -35,16 +36,31 @@ bool imageHasAlpha(const Image& image)
 }
 
 // Loads one shipped texture with its TXI. Returns false when absent or undecodable.
-bool loadTexture(Install& install, const std::string& name, Texture& out)
+// VRAM the textures read from extra override folders may take together in one scene (RGBA8 plus mips). The
+// shared-GPU cap is 3000 MB for the whole run; the rest is geometry, the remaster targets and ray tracing.
+constexpr std::uint64_t kPackTextureBudget = 1200ull * 1024u * 1024u;
+
+std::uint64_t textureBytes(int width, int height)
+{
+    return static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4u * 4u / 3u;
+}
+
+bool loadTexture(Install& install, const std::string& name, Texture& out, Scene* scene = nullptr)
 {
     std::uint32_t type = 0;
-    auto data = install.findTexture(name, &type);
+    int texturePack = 0;
+    auto data = install.findTexture(name, &type, nullptr, &texturePack);
     if (!data.has_value()) {
         return false;
     }
     try {
-        const auto separate = install.find(name, 2022);
+        int txiPack = 0;
+        const auto separate = install.find(name, 2022, nullptr, &txiPack);
         std::string txiText = type == resType(ResType::Tpc) ? tpcEmbeddedTxi(*data) : std::string{};
+        // A TXI in an override folder replaces the one embedded in a shipped TPC; a pack TPC keeps its own.
+        if (separate.has_value() && txiPack > 0 && texturePack == 0) {
+            txiText.clear();
+        }
         if (txiText.empty() && separate.has_value()) {
             txiText.assign(separate->begin(), separate->end());
         }
@@ -68,6 +84,29 @@ bool loadTexture(Install& install, const std::string& name, Texture& out)
                                      out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * static_cast<std::size_t>(y + 1)),
                                      out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * static_cast<std::size_t>(out.image.height - 1 - y)));
                 }
+            }
+        }
+        if (texturePack > 0 && out.image.width > 0 && out.image.height > 0) {
+            // Community packs ship up to 4K textures: box-filter down to --override-max-size, and further while
+            // the scene's pack textures together exceed the VRAM budget.
+            const int cap = Install::packTextureMaxSize();
+            const int original = std::max(out.image.width, out.image.height);
+            const auto fits = [&](const Image& image) {
+                const int side = std::max(image.width, image.height);
+                if (cap > 0 && side > cap) {
+                    return false;
+                }
+                return scene == nullptr || side <= 256
+                    || scene->packTextureBytes + textureBytes(image.width, image.height) <= kPackTextureBudget;
+            };
+            while (!fits(out.image) && out.image.width >= 2 && out.image.height >= 2) {
+                out.image = downsampleImage(out.image, out.image.width / 2, out.image.height / 2);
+            }
+            if (std::max(out.image.width, out.image.height) < original && scene != nullptr) {
+                ++scene->packTexturesShrunk;
+            }
+            if (scene != nullptr) {
+                scene->packTextureBytes += textureBytes(out.image.width, out.image.height);
             }
         }
         out.hasAlpha = imageHasAlpha(out.image);
@@ -170,7 +209,7 @@ std::uint32_t ensureOptionalTexture(Scene& scene, Install& install, const std::s
         return it->second;
     }
     Texture texture;
-    if (!loadTexture(install, name, texture)) {
+    if (!loadTexture(install, name, texture, &scene)) {
         scene.textureIndex[name] = kNoTexture;
         return kNoTexture;
     }
