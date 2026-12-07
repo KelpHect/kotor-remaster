@@ -967,6 +967,242 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "scifi") {
+            // Lane holo (kotor/SciFi.h): the energy surfaces. A sub-block is an object of its knobs or a boolean.
+            SciFiSettings& sf = light.scifi;
+            sf.enabled = true;
+            const auto part = [&](const JsonValue& f, const std::string& p, bool& on, auto&& knob) {
+                if (const bool* b = f.boolean()) {
+                    on = *b;
+                    return true;
+                }
+                return s.object(f, p, [&](const std::string& k, const JsonValue& g, const std::string& q, bool& kn) {
+                    if (k == "enabled") {
+                        return s.boolean(g, q, on);
+                    }
+                    float* target = knob(k);
+                    if (target == nullptr) {
+                        kn = false;
+                        return true;
+                    }
+                    return s.number(g, q, 0.0f, 8.0f, *target);
+                });
+            };
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, sf.enabled);
+                }
+                if (k == "sabers") {
+                    return part(f, p, sf.saber.on, [&](const std::string& n) -> float* {
+                        return n == "core" ? &sf.saber.core : n == "glow" ? &sf.saber.glow
+                            : n == "flicker" ? &sf.saber.flicker : n == "trail" ? &sf.saber.trail : nullptr;
+                    });
+                }
+                if (k == "holograms") {
+                    return part(f, p, sf.hologram.on, [&](const std::string& n) -> float* {
+                        return n == "intensity" ? &sf.hologram.intensity : n == "scanlines" ? &sf.hologram.scanlines
+                            : n == "jitter" ? &sf.hologram.jitter : n == "light" ? &sf.hologram.light : nullptr;
+                    });
+                }
+                if (k == "force_fields") {
+                    return part(f, p, sf.forceField.on, [&](const std::string& n) -> float* {
+                        return n == "intensity" ? &sf.forceField.intensity : n == "edge" ? &sf.forceField.edge : nullptr;
+                    });
+                }
+                if (k == "screens") {
+                    return part(f, p, sf.screen.on, [&](const std::string& n) -> float* {
+                        return n == "grid" ? &sf.screen.grid : n == "flicker" ? &sf.screen.flicker : nullptr;
+                    });
+                }
+                if (k == "textures") {
+                    return s.object(f, p, [&](const std::string& name, const JsonValue& g, const std::string& q, bool&) {
+                        const std::string* word = g.string();
+                        EnergyKind kind = EnergyKind::None;
+                        if (word == nullptr || !parseEnergyKind(*word, kind)) {
+                            return s.fail(q, "expected saber, hologram, force_field, screen or none");
+                        }
+                        std::string lower = name;
+                        std::transform(lower.begin(), lower.end(), lower.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        sf.textures.emplace_back(std::move(lower), kind);
+                        return true;
+                    });
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "water") {
+            // Lane water (kotor/Water.h, docs/remaster/water.md).
+            WaterSettings& w = light.water.emplace();
+            const auto colour = [&](const JsonValue& f, const std::string& p, Vec3& out) {
+                return s.vec3(f, p, 0.0f, 4.0f, out);
+            };
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, w.enabled);
+                }
+                if (k == "hide_water_class") {
+                    return s.boolean(f, p, w.hideWaterClass);
+                }
+                if (k == "hide" || k == "keep") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > 64) {
+                        return s.fail(p, "expected an array of at most 64 texture names");
+                    }
+                    std::vector<std::string>& names = k == "hide" ? w.hide : w.keep;
+                    names.clear();
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string* name = (*list)[i].string();
+                        if (name == nullptr || name->empty() || *name == "*") {
+                            return s.fail(p + "[" + std::to_string(i) + "]", "expected a texture name");
+                        }
+                        names.push_back(*name);
+                    }
+                    return true;
+                }
+                if (k == "auto_bodies") {
+                    return s.boolean(f, p, w.autoBodies);
+                }
+                if (k == "bodies") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > kMaxWaterBodies) {
+                        return s.fail(p, "expected an array of at most 4 bodies");
+                    }
+                    w.bodies.clear();
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string at = p + "[" + std::to_string(i) + "]";
+                        WaterSettings::Body body;
+                        bool hasHeight = false;
+                        bool hasMin = false;
+                        bool hasMax = false;
+                        const auto corner = [&](const JsonValue& c, const std::string& cp, float& x, float& y) {
+                            const JsonArray* xy = c.array();
+                            if (xy == nullptr || xy->size() != 2) {
+                                return s.fail(cp, "expected [x, y]");
+                            }
+                            return s.number((*xy)[0], cp + "[0]", -kBig, kBig, x)
+                                && s.number((*xy)[1], cp + "[1]", -kBig, kBig, y);
+                        };
+                        const bool bodyOk = s.object((*list)[i], at,
+                                                     [&](const std::string& bk, const JsonValue& bf, const std::string& bp,
+                                                         bool& bkn) {
+                            if (bk == "height") {
+                                hasHeight = true;
+                                return s.number(bf, bp, -kBig, kBig, body.height);
+                            }
+                            if (bk == "min") {
+                                hasMin = true;
+                                return corner(bf, bp, body.minX, body.minY);
+                            }
+                            if (bk == "max") {
+                                hasMax = true;
+                                return corner(bf, bp, body.maxX, body.maxY);
+                            }
+                            if (bk == "waves") {
+                                return s.number(bf, bp, 0.0f, 1.0f, body.waves);
+                            }
+                            if (bk == "infinite") {
+                                return s.boolean(bf, bp, body.infinite);
+                            }
+                            bkn = false;
+                            return true;
+                        });
+                        if (!bodyOk) {
+                            return false;
+                        }
+                        if (!hasHeight) {
+                            return s.fail(at, "a body needs a height");
+                        }
+                        if (!body.infinite && (!hasMin || !hasMax || body.maxX <= body.minX || body.maxY <= body.minY)) {
+                            return s.fail(at, "a body needs min < max, or \"infinite\": true");
+                        }
+                        w.bodies.push_back(body);
+                    }
+                    return true;
+                }
+                if (k == "calm_area") {
+                    return s.number(f, p, 0.0f, 1.0e7f, w.calmArea);
+                }
+                if (k == "shore_jitter") {
+                    return s.number(f, p, 0.0f, 1.0f, w.shoreJitter);
+                }
+                if (k == "margin") {
+                    return s.number(f, p, 0.0f, 100.0f, w.margin);
+                }
+                if (k == "shallow_colour") {
+                    return colour(f, p, w.shallowColour);
+                }
+                if (k == "deep_colour") {
+                    return colour(f, p, w.deepColour);
+                }
+                if (k == "absorption") {
+                    return s.vec3(f, p, 0.0f, 100.0f, w.absorption);
+                }
+                if (k == "scattering") {
+                    return s.number(f, p, 0.0f, 8.0f, w.scattering);
+                }
+                if (k == "refraction") {
+                    return s.number(f, p, 0.0f, 8.0f, w.refraction);
+                }
+                if (k == "reflection") {
+                    return s.number(f, p, 0.0f, 4.0f, w.reflection);
+                }
+                if (k == "roughness") {
+                    return s.number(f, p, 0.005f, 1.0f, w.roughness);
+                }
+                if (k == "turbidity") {
+                    return s.number(f, p, 0.0f, 20.0f, w.turbidity);
+                }
+                if (k == "reflection_blur") {
+                    return s.number(f, p, 0.0f, 4.0f, w.reflectionBlur);
+                }
+                if (k == "subsurface") {
+                    return s.number(f, p, 0.0f, 8.0f, w.subsurface);
+                }
+                if (k == "wind_direction") {
+                    return s.number(f, p, -360.0f, 360.0f, w.windDirection);
+                }
+                if (k == "wind_speed") {
+                    return s.number(f, p, 0.0f, 40.0f, w.windSpeed);
+                }
+                if (k == "wave_height") {
+                    return s.number(f, p, 0.0f, 5.0f, w.waveHeight);
+                }
+                if (k == "wavelength") {
+                    return s.number(f, p, 0.5f, 200.0f, w.wavelength);
+                }
+                if (k == "choppiness") {
+                    return s.number(f, p, 0.0f, 1.0f, w.choppiness);
+                }
+                if (k == "detail") {
+                    return s.number(f, p, 0.0f, 4.0f, w.detail);
+                }
+                if (k == "detail_scale") {
+                    return s.number(f, p, 0.1f, 10.0f, w.detailScale);
+                }
+                if (k == "speed") {
+                    return s.number(f, p, 0.0f, 10.0f, w.speed);
+                }
+                if (k == "foam") {
+                    return s.number(f, p, 0.0f, 4.0f, w.foam);
+                }
+                if (k == "shore_foam_width") {
+                    return s.number(f, p, 0.0f, 20.0f, w.shoreFoamWidth);
+                }
+                if (k == "swash") {
+                    return s.number(f, p, 0.0f, 2.0f, w.swash);
+                }
+                if (k == "wet_sand") {
+                    return s.number(f, p, 0.0f, 4.0f, w.wetSand);
+                }
+                if (k == "crest_foam") {
+                    return s.number(f, p, 0.0f, 4.0f, w.crestFoam);
+                }
+                kn = false;
+                return true;
+            });
+        }
         if (key == "nature") {
             // Lane nature (kotor/Nature.h).
             NatureSettings& n = light.nature.emplace();
@@ -1293,6 +1529,15 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         line << "procedural sky: turbidity " << s.turbidity << " brightness " << s.brightness << " stars " << s.stars
              << " moon " << s.moonBrightness << " clouds " << s.cloudCoverage << " twilight haze " << s.twilightHaze
              << " (sun and moon from " << (light.timeOfDay ? "the time of day" : "the scene's sun") << ")";
+        log.push_back(line.str());
+    }
+    if (light.water && light.water->enabled) {
+        const WaterSettings& w = *light.water;
+        std::ostringstream line;
+        line.precision(3);
+        line << "water: hides " << (w.hideWaterClass ? "the Water class" : "no class") << " and " << w.hide.size()
+             << " names, " << w.bodies.size() << " bodies from the file" << (w.autoBodies ? " plus the hidden water's" : "")
+             << ", waves " << w.waveHeight << " m x " << w.wavelength << " m toward " << w.windDirection << " deg";
         log.push_back(line.str());
     }
     if (light.nature) {

@@ -481,6 +481,67 @@
   ],
   "push_constant_bytes": 48
  },
+ "energy.vert": {
+  "stage": "vert",
+  "bindings": [
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "energy.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "energy_overlay.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
  "shadow.vert": {
   "stage": "vert",
   "bindings": [],
@@ -4821,5 +4882,129 @@
    }
   ],
   "push_constant_bytes": 256
+ },
+ "water.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "WaterFrame",
+    "count": 1,
+    "block_size": 944,
+    "block": "WaterFrame"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "sceneColour",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "waterMasks",
+    "count": 1,
+    "dim": "sampler2DArray"
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "combined_image_sampler",
+    "name": "skyView",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "traced",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "water.frag.water_depth": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "WaterFrame",
+    "count": 1,
+    "block_size": 944,
+    "block": "WaterFrame"
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "waterMasks",
+    "count": 1,
+    "dim": "sampler2DArray"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "water.frag.water_gbuffer": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "WaterFrame",
+    "count": 1,
+    "block_size": 944,
+    "block": "WaterFrame"
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "waterMasks",
+    "count": 1,
+    "dim": "sampler2DArray"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "water.frag.water_mirror": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "WaterFrame",
+    "count": 1,
+    "block_size": 944,
+    "block": "WaterFrame"
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "combined_image_sampler",
+    "name": "waterMasks",
+    "count": 1,
+    "dim": "sampler2DArray"
+   }
+  ],
+  "push_constant_bytes": 0
  }
 }

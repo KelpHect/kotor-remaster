@@ -33,6 +33,12 @@ surfaces) take their light live, in linear light, then return to the scene targe
 - **Lightmap**: kept only as an occlusion / detail term, `mix(1, lightmap luminance x 1.4, lightmap_ao)` on the
   hemisphere.
 - Retail's stencil shadows are not drawn in a relit pass (the key light casts real ones).
+- **Thin cards** (leaves, grass blades, fences, grates: an alpha-tested or blended batch whose texture's mean alpha,
+  its smallest mip, is below 0.9; not environment mapped; `shaders/thin_card.glsl`): lit from both faces, the light
+  on the far face passing through at 0.6 (key light, lights, the hemisphere), with a fifth of the specular. The
+  G-buffer gives them no traced AO (`kKindNoAo`, as grass): a bush's cards hide each other's hemisphere. Before, the
+  one-sided light and the AO left kas_m23aa's bushes (lka_tree05, lka_leaf03) black at night, and the sky's
+  specular on the few cards facing it read as cyan speckles.
 
 ## The file
 

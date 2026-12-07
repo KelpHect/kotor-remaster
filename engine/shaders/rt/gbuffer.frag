@@ -52,6 +52,7 @@ layout(push_constant) uniform PushConstants {
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D sceneTexture;
+#include "../thin_card.glsl"
 #ifdef RM_TRACED
 layout(set = 3, binding = 0) uniform sampler2D bumpTexture;
 // rm-frame's frame block (scene.vert): the scene pass's texture mip bias, so the alpha test keeps exactly the
@@ -144,8 +145,12 @@ void main()
     // emissive list's default threshold) glows by itself, so it counts as unlit: no AO, GI or emissive light.
     bool glowing = max(vTint.r, max(vTint.g, vTint.b)) >= 0.5;
     float kind = pc.params.w > 0.5 || glowing ? 0.25 : (pc.params.y > 0.5 ? 1.0 : 0.5);
-    if (kind > 0.3 && pc.viewProjection[3][3] < -0.5) {
-        kind += kKindNoAo; // a grass card (VulkanScene::drawBatch): GI and emissive light, no AO (rt_screen.glsl)
+    bool cutout = pc.params.x >= 0.0 || abs(pc.viewProjection[3][1] - 1.0) < 0.5;
+    if (kind > 0.3 && (pc.viewProjection[3][3] < -0.5 || thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5))) {
+        // A grass card (VulkanScene::drawBatch) or another thin card (leaves, fences): GI and emissive light, no AO
+        // (rt_screen.glsl). The cards of a bush or a canopy hide each other's hemisphere, and the traced AO turned
+        // whole bushes black (kas_m23aa lka_tree05 / lka_leaf03).
+        kind += kKindNoAo;
     }
 #ifndef RM_MIRROR
     outNormal = vec4(normal, kind);
