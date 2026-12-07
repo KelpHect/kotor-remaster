@@ -42,8 +42,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_rm.frag.spv",
-      "sha256": "20190d2ec06ace713115fe7048b9e5da0054671ebacf5205f68321d1221276a3",
-      "bytes": 26320
+      "sha256": "b2fd329509abafd3fdff8dd730fd6beb11db18ed6ccc256ef6bc2e678b479b2d",
+      "bytes": 26796
     },
     {
       "module": "scene_relight.frag",
@@ -54,8 +54,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight.frag.spv",
-      "sha256": "203b803b614bc7438a91d1fb2e29555226d295d9f08c0549dd8ca489bd4832ae",
-      "bytes": 50144
+      "sha256": "17fa6828140e45874c4f4dff9dfd65f48de788257eaf72da181518af2610585b",
+      "bytes": 50620
     },
     {
       "module": "scene_nature.vert",
@@ -78,8 +78,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_rm_nature.frag.spv",
-      "sha256": "5bc01a92fe0d9c8b8c72572ab175a3e59b49fbdb17b802dcd07e19528c5df01d",
-      "bytes": 31380
+      "sha256": "2f5c21b77a40f0fb1f652983878dfe963feb69aba1a687c265fca37ec7413d9c",
+      "bytes": 31856
     },
     {
       "module": "scene_relight_nature.frag",
@@ -91,8 +91,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight_nature.frag.spv",
-      "sha256": "c9a6fc78622cd701d87902317699ba71cc6f2e6a72b6eefce0d0a1a7481783f1",
-      "bytes": 58524
+      "sha256": "3c2d099e5038d8052705387ee73473da66568b35f7d49dafe4856694f3ed65fc",
+      "bytes": 58984
     },
     {
       "module": "effect.vert",
@@ -219,8 +219,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPostGtaoApplyFragSpv",
-      "sha256": "e994e396d8fee6924a986dec35d70b3f6b4ffb72a6e1c79a5f81c9cd7e926ebe",
-      "bytes": 4192
+      "sha256": "176f8933fe54c9c63bd2bf61e6cf74ee6512fe0d9c897845b0c9425849836eae",
+      "bytes": 4680
     },
     {
       "module": "post_bloom_down.frag",
@@ -284,8 +284,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmSceneTracedFragSpv",
-      "sha256": "5da55d24960402d5e704024c3a90aa06e1fe6d607621401d535706a98f350a9b",
-      "bytes": 51604
+      "sha256": "8575f8b59a20c14b69a8c7dd02ec30595a06319fec9c7401f894dd2194053299",
+      "bytes": 52064
     },
     {
       "module": "rt/scene_rt.frag.rm_shadow_map",
@@ -295,8 +295,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmSceneShadowMapFragSpv",
-      "sha256": "43c1649850efef53b8cc841b384c4f9fae2b67234ae1ae0e93e3802804e3a91b",
-      "bytes": 39400
+      "sha256": "a883ee2ff905cbd5b70b446a624bf7d076c3e945512365900e1689110f243b80",
+      "bytes": 39860
     },
     {
       "module": "rt/gbuffer.frag",
@@ -304,8 +304,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmGBufferFragSpv",
-      "sha256": "3ec7c4f48926c8fd3ea5ed3392edff3c9fc19bd751b4d48743aa20c5ee04f452",
-      "bytes": 5936
+      "sha256": "9d9bd1a937b43d8d1eecacc43e8ea62b1655a6c1be95a2e312f4d8b27b21f77f",
+      "bytes": 6388
     },
     {
       "module": "rt/gbuffer.frag.rm_traced",
@@ -315,8 +315,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmGBufferTracedFragSpv",
-      "sha256": "9336f1e4e96b10a4bda12cc95706f4e15a9bf2160765600df44649136237e85c",
-      "bytes": 10892
+      "sha256": "4d0b9ec78668eb7cd77ec31eabbc568a5b9adc2d50406b926162c845fb7e5ee0",
+      "bytes": 11344
     },
     {
       "module": "rt/gbuffer.frag.rm_mirror",
@@ -326,8 +326,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmGBufferMirrorFragSpv",
-      "sha256": "d15f764974355c0c8fc155fc3554ef2e1d73d2f72ecda3666f268866eb9621e7",
-      "bytes": 8904
+      "sha256": "c833689999e89c470e9dc08e6167f1a9e32a07228245c733cf6c3468eaccbe9e",
+      "bytes": 9232
     },
     {
       "module": "rt/rt_shadows.comp",
@@ -371,8 +371,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmAoCompSpv",
-      "sha256": "e7b7ad060d8bb52dc08fad1dae34e4b7111c0df6958d71856b012b3faad2ac18",
-      "bytes": 24920
+      "sha256": "355308cd02d9926297be724d504fbf1617978c52a57196ed7cbbe845f91d0e79",
+      "bytes": 25436
     },
     {
       "module": "rt/rt_gi.comp",
@@ -545,8 +545,8 @@
       ],
       "target": "spv1.6",
       "sink": "kRmSceneTracedNatureFragSpv",
-      "sha256": "1ca08955319f45dd1f102b7ac4e432cf2718fd8d941c4ff407c2145fae036f5e",
-      "bytes": 56632
+      "sha256": "33ec78d6b66f9c041fd8df56909ef2190453bb87a8a7fb00b3d6480bffc555bb",
+      "bytes": 57092
     },
     {
       "module": "atmos_shadow.vert",
@@ -599,8 +599,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosCompositeFragSpv",
-      "sha256": "07680bdcda1dbc2c3d04f2b026b6d2f11c988cd88cfaeba9352f0a2b9be76cfc",
-      "bytes": 33264
+      "sha256": "de25fe0d0fb0d95a403e7c57765e756e945ba610eac14ea6b787a3a4722b9828",
+      "bytes": 33500
     },
     {
       "module": "relight_shadow.vert",

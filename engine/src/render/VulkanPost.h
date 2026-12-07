@@ -14,8 +14,10 @@ namespace ke {
 // effect the backend keeps its single-pass path and this class is idle.
 class VulkanPost {
 public:
+    // keepAlpha (the remaster frame's HDR target): the effects leave the target's alpha alone, the cover of what
+    // was drawn over the sky (VulkanAtmosphere::replacesSky).
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkCommandPool commandPool,
-                    VkQueue queue, VkFormat colorFormat, std::string& error);
+                    VkQueue queue, VkFormat colorFormat, std::string& error, bool keepAlpha = false);
     bool resize(VkExtent2D extent, std::string& error);
     void shutdown();
 
@@ -64,6 +66,7 @@ private:
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
     VkFormat colorFormat_ = VK_FORMAT_UNDEFINED;
+    bool keepAlpha_ = false;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
