@@ -12,6 +12,8 @@
 #include "kotor/Relight.h"
 #include "kotor/AtmosSky.h"
 #include "kotor/ParticleVfx.h"
+#include "kotor/SciFi.h"
+#include "kotor/Water.h"
 #include "kotor/Nature.h"
 
 #include <filesystem>
@@ -123,6 +125,10 @@ struct SceneLight {
     // Lane vfx (kotor/ParticleVfx.h): the heat haze pass and the modern particle rendering; absent = off.
     std::optional<HeatHazeSettings> heatHaze;
     std::optional<ParticleVfxSettings> particles;
+    // Lane holo (kotor/SciFi.h, docs/remaster/scifi.md): the modern energy surfaces, on with a "scifi" block.
+    SciFiSettings scifi;
+    // Lane water (kotor/Water.h): our own water surface in place of retail's water and surf planes.
+    std::optional<WaterSettings> water;
     // Lane nature (kotor/Nature.h): wind on foliage, the dense grass, the foliage light terms.
     std::optional<NatureSettings> nature;
     bool hasSun = false;

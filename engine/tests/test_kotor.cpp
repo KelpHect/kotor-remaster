@@ -4,8 +4,10 @@
 #include "kotor/Formats.h"
 #include "kotor/ParticleVfx.h"
 #include "kotor/SceneLight.h"
+#include "kotor/SciFi.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
+#include "kotor/Water.h"
 #include "render/GpuSafety.h"
 #include "render/SpirvCapabilities.h"
 #include "render/RemasterSettings.h"
@@ -1476,6 +1478,148 @@ void testParticleVfx()
     expect(ke::kotor::lampFlicker(lamp, 0, 3.0f) == 1.0f, "vfx: no flicker key, a steady lamp");
 }
 
+// Lane holo (kotor/SciFi.h): the "scifi" block of a scene light file and which texture is which energy surface.
+void testSciFi()
+{
+    using ke::kotor::EnergyKind;
+    std::string error;
+    ke::kotor::SceneLight none;
+    expect(ke::kotor::parseSceneLight("{}", none, error) && !none.scifi.enabled, "scifi: off without a block");
+    ke::kotor::SceneLight light;
+    const char* json = R"({"scifi": {"sabers": {"core": 1.5, "trail": 0}, "holograms": {"jitter": 0.5},
+        "force_fields": false, "screens": {"grid": 0.8}, "textures": {"LHR_Map01": "hologram", "lts_screen": "none"}}})";
+    expect(ke::kotor::parseSceneLight(json, light, error), "scifi: a full block parses");
+    const ke::kotor::SciFiSettings& sf = light.scifi;
+    expect(sf.enabled && sf.saber.on && sf.saber.core == 1.5f && sf.saber.trail == 0.0f && sf.hologram.jitter == 0.5f
+               && !sf.forceField.on && sf.screen.grid == 0.8f && sf.textures.size() == 2u
+               && sf.textures[0].first == "lhr_map01" && sf.textures[0].second == EnergyKind::Hologram,
+           "scifi: the block's values");
+    ke::kotor::SceneLight bad;
+    expect(!ke::kotor::parseSceneLight(R"({"scifi": {"textures": {"x": "plasma"}}})", bad, error),
+           "scifi: an unknown kind is refused");
+    expect(!ke::kotor::parseSceneLight(R"({"scifi": {"sabers": {"core": 20}}})", bad, error),
+           "scifi: an out-of-range knob is refused");
+    ke::kotor::SceneLight off;
+    expect(ke::kotor::parseSceneLight(R"({"scifi": {"enabled": false}})", off, error) && !off.scifi.enabled,
+           "scifi: enabled false turns the block off");
+
+    // The retail rules.
+    expect(ke::kotor::energyKindOf("w_lsabreblue01", "w_lghtsbr_001", true, false) == EnergyKind::Saber, "scifi: blade");
+    expect(ke::kotor::energyKindOf("c_holovandar", "c_holovandar", true, false) == EnergyKind::Hologram, "scifi: hologram");
+    expect(ke::kotor::energyKindOf("plc_starmap14", "plc_starmap", true, false) == EnergyKind::Hologram,
+           "scifi: the Star Map's projection");
+    expect(ke::kotor::energyKindOf("door_field", "dor_lsi06", true, false) == EnergyKind::ForceField, "scifi: field door");
+    expect(ke::kotor::energyKindOf("plc_frcdist02", "plc_fccage", true, false) == EnergyKind::ForceField,
+           "scifi: force cage");
+    expect(ke::kotor::energyKindOf("fx_flare08", "", true, false) == EnergyKind::None, "scifi: a flare is no energy surface");
+    expect(ke::kotor::energyKindOf("w_lsabreblue01", "", false, false) == EnergyKind::None,
+           "scifi: an opaque blade texture is not a blade");
+    expect(ke::kotor::energyKindOf("lts_screen01", "", false, false) == EnergyKind::Screen, "scifi: screen by name");
+    expect(ke::kotor::energyKindOf("lhr_panl02", "", false, true) == EnergyKind::Screen,
+           "scifi: screen by lane/emissive's flag");
+
+    ke::kotor::Scene scene;
+    for (const char* name : {"w_lsabrered01", "lts_screen01", "lhr_map01", "door_field", "lhr_wall01"}) {
+        ke::kotor::Texture texture;
+        texture.name = name;
+        scene.textures.push_back(texture);
+    }
+    for (std::uint32_t t = 0; t < 5u; ++t) {
+        ke::kotor::TextureBatch batch;
+        batch.texture = t;
+        batch.blend = t == 1u || t == 4u ? ke::kotor::BlendMode::Opaque : ke::kotor::BlendMode::Additive;
+        scene.batches.push_back(batch);
+    }
+    const std::vector<EnergyKind> kinds = ke::kotor::classifySceneEnergy(scene, sf, {});
+    expect(kinds.size() == 5u && kinds[0] == EnergyKind::Saber && kinds[1] == EnergyKind::Screen
+               && kinds[2] == EnergyKind::Hologram && kinds[3] == EnergyKind::None && kinds[4] == EnergyKind::None,
+           "scifi: scene kinds (listed hologram, force fields off)");
+    const std::vector<EnergyKind> offKinds = ke::kotor::classifySceneEnergy(scene, none.scifi, {});
+    expect(std::all_of(offKinds.begin(), offKinds.end(), [](EnergyKind k) { return k == EnergyKind::None; }),
+           "scifi: nothing without the block");
+
+    // The blade's core and its light share one flicker.
+    expect(ke::saberFlicker(1.25f, 3.0f, 1.0f) != 1.0f && ke::saberFlicker(1.25f, 3.0f, 0.0f) == 1.0f
+               && std::fabs(ke::saberFlicker(1.25f, 3.0f, 2.0f) - 1.0f - 2.0f * (ke::saberFlicker(1.25f, 3.0f) - 1.0f)) < 1e-5f,
+           "scifi: saber flicker depth");
+}
+
+// Lane water (kotor/Water.h): the file's block, the hidden textures and the bodies built from the hidden water.
+void testWater()
+{
+    ke::kotor::SceneLight file;
+    std::string error;
+    const char* json = R"({
+        "water": {"hide": ["lun_waves", "fx_surf*"], "wave_height": 0.2, "wind_direction": 90,
+                  "bodies": [{"height": 3, "infinite": true, "waves": 0.5}], "shallow_colour": [0.2, 0.9, 0.8],
+                  "turbidity": 1.2, "swash": 0.1, "wet_sand": 0.3, "keep": ["lma_waterfall"], "calm_area": 800,
+                  "shore_jitter": 0.04}
+    })";
+    expect(ke::kotor::parseSceneLight(json, file, error), "water: a file with a water block parses");
+    expect(file.water && file.water->hide.size() == 2 && std::fabs(file.water->waveHeight - 0.2f) < 1e-6f
+               && file.water->bodies.size() == 1 && file.water->bodies[0].infinite && file.water->bodies[0].height == 3.0f
+               && file.water->turbidity == 1.2f && file.water->swash == 0.1f && file.water->keep.size() == 1
+               && file.water->bodies[0].waves == 0.5f && file.water->calmArea == 800.0f && file.water->shoreJitter == 0.04f,
+           "water: keys read");
+    ke::kotor::SceneLight refused;
+    expect(!ke::kotor::parseSceneLight(R"({"water": {"bodies": [{"height": 1, "min": [0, 0], "max": [0, 5]}]}})", refused,
+                                       error),
+           "water: an empty rectangle is refused");
+    expect(!ke::kotor::parseSceneLight(R"({"water": {"waves": 3}})", refused, error), "water: an unknown key is refused");
+    expect(ke::kotor::waterNameMatches("FX_SURF02", "fx_surf*") && !ke::kotor::waterNameMatches("fx_sur", "fx_surf*")
+               && ke::kotor::waterNameMatches("lun_waves", "LUN_WAVES") && !ke::kotor::waterNameMatches("lun_waves2", "lun_waves"),
+           "water: hide patterns (case, prefix)");
+
+    // A scene: a flat water square at z 2 (Water class), a surf texture, and sand.
+    ke::kotor::Scene scene;
+    for (const char* name : {"lun_water01", "lun_waves", "lun_sand01"}) {
+        ke::kotor::Texture texture;
+        texture.name = name;
+        scene.textures.push_back(texture);
+    }
+    const auto quad = [&](float x0, float y0, float x1, float y1, float z, std::uint32_t texture) {
+        const std::uint32_t base = static_cast<std::uint32_t>(scene.vertices.size());
+        for (const auto& [x, y] : {std::pair{x0, y0}, std::pair{x1, y0}, std::pair{x1, y1}, std::pair{x0, y1}}) {
+            ke::kotor::SceneVertex v;
+            v.position = {x, y, z};
+            scene.vertices.push_back(v);
+        }
+        ke::kotor::TextureBatch batch;
+        batch.texture = texture;
+        batch.firstIndex = static_cast<std::uint32_t>(scene.indices.size());
+        batch.indexCount = 6;
+        for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            scene.indices.push_back(base + i);
+        }
+        scene.batches.push_back(batch);
+    };
+    quad(0.0f, 0.0f, 20.0f, 20.0f, 2.0f, 0);
+    quad(5.0f, 5.0f, 6.0f, 6.0f, 2.5f, 1);
+    quad(-10.0f, -10.0f, 0.0f, 0.0f, 3.0f, 2);
+    std::vector<ke::kotor::SurfaceMaterial> materials(3);
+    materials[0].surface = ke::kotor::SurfaceClass::Water;
+    materials[2].surface = ke::kotor::SurfaceClass::Stone;
+    ke::kotor::WaterSettings settings;
+    settings.hide = {"lun_waves"};
+    settings.margin = 2.0f;
+    const ke::kotor::WaterLayout layout = ke::kotor::buildWaterLayout(scene, settings, materials);
+    expect(layout.hiddenTextures == std::vector<std::uint8_t>{1u, 1u, 0u}, "water: the Water class and the named surf hidden");
+    expect(layout.materialTexture == 0u, "water: the material record is the hidden Water-class texture");
+    expect(layout.bodies.size() == 1 && std::fabs(layout.bodies[0].height - 2.0f) < 1e-4f && layout.bodies[0].mask == 0
+               && std::fabs(layout.bodies[0].minX + 2.0f) < 1e-4f && std::fabs(layout.bodies[0].maxY - 22.0f) < 1e-4f,
+           "water: one body at the water's height, its rectangle grown by the margin");
+    // 20 x 20 m of water: a small sheltered body keeps area / calm_area of the waves (5000 m2 by default).
+    expect(std::fabs(layout.bodies[0].waves - 400.0f / 5000.0f) < 1e-4f, "water: a small body is nearly still");
+    const std::size_t n = ke::kotor::kWaterMaskSize;
+    expect(layout.masks.size() == n * n && layout.masks[(n / 2) * n + n / 2] == 255u && layout.masks[0] == 255u,
+           "water: the mask covers the water and grows into the margin");
+    settings.hideWaterClass = false;
+    settings.autoBodies = false;
+    const ke::kotor::WaterLayout named = ke::kotor::buildWaterLayout(scene, settings, materials);
+    expect(named.hiddenTextures == std::vector<std::uint8_t>{0u, 1u, 0u} && named.bodies.empty(),
+           "water: without the class only the names hide, and no automatic bodies");
+}
+
 int main()
 {
     testFramePacing();
@@ -1495,6 +1639,7 @@ int main()
     testTextureCache();
     testRemasterPostSettings();
     testSceneLight();
+    testWater();
     testRemasterMipLodBias();
     testMatterAlphaRef();
     testRelight();
@@ -1503,6 +1648,7 @@ int main()
     testSurfaceClassifier();
     testSaberLights();
     testParticleVfx();
+    testSciFi();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

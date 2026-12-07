@@ -78,6 +78,10 @@ MODULES: list[tuple[str, str, list[str], tuple]] = [
     ("effect.frag", "effect.frag", [], ("file", "effect.frag.spv")),
     ("remaster_compose.frag", "remaster_compose.frag", [], ("file", "remaster_compose.frag.spv")),
     ("remaster_hdr.frag", "remaster_hdr.frag", [], ("file", "remaster_hdr.frag.spv")),
+    # Lane holo (docs/remaster/scifi.md): the sci-fi energy surfaces (saber blades, holograms, force fields, screens).
+    ("energy.vert", "energy.vert", [], ("file", "energy.vert.spv")),
+    ("energy.frag", "energy.frag", [], ("file", "energy.frag.spv")),
+    ("energy_overlay.frag", "energy.frag", ["ENERGY_OVERLAY"], ("file", "energy_overlay.frag.spv")),
     ("shadow.vert", "shadow.vert", [], ("header", "VulkanShadowShaders.h", "kShadowVertSpv")),
     ("shadow.frag", "shadow.frag", [], ("header", "VulkanShadowShaders.h", "kShadowFragSpv")),
     ("ui.vert", "ui.vert", [], ("header", "VulkanUiShaders.h", "kUiVertSpv")),
@@ -152,6 +156,15 @@ MODULES += [
     ("vfx_particle.frag", "vfx_particle.frag", [], ("header", "VulkanVfxShaders.h", "kVfxParticleFragSpv")),
 ]
 
+# Remaster water (lane water, docs/remaster/water.md): the shaded surface, its depth, and its ray tracing G-buffer and
+# mirror layer records. The vertex stage is post_fullscreen.vert.
+MODULES += [
+    ("water.frag", "water.frag", [], ("header", "VulkanWaterShaders.h", "kWaterFragSpv")),
+    ("water.frag.water_depth", "water.frag", ["WATER_DEPTH"], ("header", "VulkanWaterShaders.h", "kWaterDepthFragSpv")),
+    ("water.frag.water_gbuffer", "water.frag", ["WATER_GBUFFER"], ("header", "VulkanWaterShaders.h", "kWaterGbufferFragSpv")),
+    ("water.frag.water_mirror", "water.frag", ["WATER_MIRROR"], ("header", "VulkanWaterShaders.h", "kWaterMirrorFragSpv")),
+]
+
 HEADER_NOTES = {
     "VulkanShadowShaders.h": "the stencil shadow pipelines",
     "VulkanUiShaders.h": "the additive UI pipeline",
@@ -161,6 +174,7 @@ HEADER_NOTES = {
     "VulkanAtmosShaders.h": "the remaster atmosphere (sun shadow map, volumetric haze, scene light composite)",
     "VulkanRelightShaders.h": "the remaster relight mode (the key light's cascaded shadow map)",
     "VulkanVfxShaders.h": "the remaster effects (heat haze, particles)",
+    "VulkanWaterShaders.h": "the remaster water surface (lane water)",
 }
 
 

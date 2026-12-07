@@ -109,6 +109,23 @@ inline constexpr std::uint32_t kRemasterHdrFragPushConstantBytes = 48u;
 inline constexpr std::uint32_t kRemasterHdrFragSet0Binding0Count = 1u; // combined_image_sampler scene
 inline constexpr std::uint32_t kRemasterHdrFragSet0Binding1Count = 1u; // combined_image_sampler ui
 
+// energy.vert (vert)
+inline constexpr std::uint32_t kEnergyVertPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyVertSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyVertSet4Binding0BlockBytes = 208u;
+
+// energy.frag (frag)
+inline constexpr std::uint32_t kEnergyFragPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kEnergyFragSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyFragSet4Binding0BlockBytes = 208u;
+
+// energy_overlay.frag (frag)
+inline constexpr std::uint32_t kEnergyOverlayFragPushConstantBytes = 256u;
+inline constexpr std::uint32_t kEnergyOverlayFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kEnergyOverlayFragSet4Binding0Count = 1u; // uniform_buffer Frame
+inline constexpr std::uint32_t kEnergyOverlayFragSet4Binding0BlockBytes = 208u;
+
 // shadow.vert (vert)
 inline constexpr std::uint32_t kShadowVertPushConstantBytes = 112u;
 
@@ -943,5 +960,33 @@ inline constexpr std::uint32_t kVfxParticleFragSet5Binding0Count = 1u; // combin
 inline constexpr std::uint32_t kVfxParticleFragSet5Binding1Count = 1u; // uniform_buffer VfxFrame
 inline constexpr std::uint32_t kVfxParticleFragSet5Binding1BlockBytes = 672u;
 inline constexpr std::uint32_t kVfxParticleFragSet5Binding2Count = 1u; // combined_image_sampler keyShadow
+
+// water.frag (frag)
+inline constexpr std::uint32_t kWaterFragPushConstantBytes = 0u;
+inline constexpr std::uint32_t kWaterFragSet0Binding0Count = 1u; // uniform_buffer WaterFrame
+inline constexpr std::uint32_t kWaterFragSet0Binding0BlockBytes = 944u;
+inline constexpr std::uint32_t kWaterFragSet0Binding1Count = 1u; // combined_image_sampler sceneColour
+inline constexpr std::uint32_t kWaterFragSet0Binding2Count = 1u; // combined_image_sampler sceneDepth
+inline constexpr std::uint32_t kWaterFragSet0Binding3Count = 1u; // combined_image_sampler waterMasks
+inline constexpr std::uint32_t kWaterFragSet0Binding4Count = 1u; // combined_image_sampler skyView
+inline constexpr std::uint32_t kWaterFragSet0Binding5Count = 1u; // combined_image_sampler traced
+
+// water.frag.water_depth (frag)
+inline constexpr std::uint32_t kWaterFragWaterDepthPushConstantBytes = 0u;
+inline constexpr std::uint32_t kWaterFragWaterDepthSet0Binding0Count = 1u; // uniform_buffer WaterFrame
+inline constexpr std::uint32_t kWaterFragWaterDepthSet0Binding0BlockBytes = 944u;
+inline constexpr std::uint32_t kWaterFragWaterDepthSet0Binding3Count = 1u; // combined_image_sampler waterMasks
+
+// water.frag.water_gbuffer (frag)
+inline constexpr std::uint32_t kWaterFragWaterGbufferPushConstantBytes = 0u;
+inline constexpr std::uint32_t kWaterFragWaterGbufferSet0Binding0Count = 1u; // uniform_buffer WaterFrame
+inline constexpr std::uint32_t kWaterFragWaterGbufferSet0Binding0BlockBytes = 944u;
+inline constexpr std::uint32_t kWaterFragWaterGbufferSet0Binding3Count = 1u; // combined_image_sampler waterMasks
+
+// water.frag.water_mirror (frag)
+inline constexpr std::uint32_t kWaterFragWaterMirrorPushConstantBytes = 0u;
+inline constexpr std::uint32_t kWaterFragWaterMirrorSet0Binding0Count = 1u; // uniform_buffer WaterFrame
+inline constexpr std::uint32_t kWaterFragWaterMirrorSet0Binding0BlockBytes = 944u;
+inline constexpr std::uint32_t kWaterFragWaterMirrorSet0Binding3Count = 1u; // combined_image_sampler waterMasks
 
 } // namespace ke::shader_interface
