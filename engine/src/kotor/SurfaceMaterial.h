@@ -112,6 +112,7 @@ struct SurfaceEvidence {
     bool drawn = true;           // some batch draws it as its texture (false: only a lightmap / env / bump map)
     // Area-weighted surfacemat.2da votes of the walkmesh under its upward faces (row -> weight).
     std::map<std::uint32_t, float> walkVotes;
+    float roomArea = 0.0f;       // the area of its room triangles, every facing (walkVotes' share of it: a floor)
     SurfaceClass areaClass = SurfaceClass::Unknown; // the area's dominant walkmesh class
 };
 

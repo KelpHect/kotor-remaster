@@ -3208,12 +3208,23 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
         && surfaceRecords_[batch.texture].source != static_cast<std::uint32_t>(kotor::SurfaceSource::Default)) {
         roughness = surfaceRecords_[batch.texture].roughness;
         metalness = surfaceRecords_[batch.texture].metalness;
+    } else if (batch.room < 0) {
+        // A creature, door or placeable texture the material table does not know: the file's defaults are for the
+        // area's rooms (end_m01ab's glossy deck metal); on a character they made hair and clothes read as plastic.
+        roughness = std::max(roughness, 0.8f);
+        metalness = 0.0f;
     } else {
+        // A room texture the material table does not know: rough and dielectric (docs/remaster/relight.md
+        // "Material"). The file's `roughness` may only make it rougher and its `metalness` is not used: glossy
+        // defaults (end_m01ab's roughness 0.2, metalness 0.7) put a shine on every rock, sand and bark the
+        // classifier had no evidence for.
+        roughness = std::max(roughness, 0.8f);
+        metalness = 0.0f;
         const std::size_t realTextures = textures_.size() - 1u;
         if (batch.envmap < realTextures && batch.envMask) {
-            roughness = std::min(roughness, 0.55f);
+            roughness = 0.55f;
         } else if (batch.bumpmap < realTextures && batch.bumpSpecular > 0.0f) {
-            roughness = std::min(roughness, 0.5f);
+            roughness = 0.6f;
         }
     }
     const float r = std::round(std::clamp(roughness, 0.0f, 1.0f) * 255.0f);

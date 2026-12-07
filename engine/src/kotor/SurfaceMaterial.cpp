@@ -445,9 +445,9 @@ SurfaceMaterial surfaceDefaults(SurfaceClass surface)
     case SurfaceClass::Glass: m.roughness = 0.05f; m.f0 = 0.04f; break;
     case SurfaceClass::Polished: m.roughness = 0.2f; m.f0 = 0.05f; break;
     case SurfaceClass::Stone: m.roughness = 0.85f; m.f0 = 0.04f; break;
-    case SurfaceClass::Wood: m.roughness = 0.7f; m.f0 = 0.04f; break;
+    case SurfaceClass::Wood: m.roughness = 0.85f; m.f0 = 0.04f; break; // worn planks, bark: matte
     case SurfaceClass::Fabric: m.roughness = 0.95f; m.f0 = 0.03f; break;
-    case SurfaceClass::Skin: m.roughness = 0.55f; m.f0 = 0.028f; break;
+    case SurfaceClass::Skin: m.roughness = 0.65f; m.f0 = 0.028f; break; // heads carry the hair: matte
     case SurfaceClass::Foliage: m.roughness = 0.9f; m.f0 = 0.03f; break; // matte: grass-named terrain must not shine
     case SurfaceClass::Emissive: m.roughness = 0.5f; m.f0 = 0.04f; break;
     case SurfaceClass::Sky: m.roughness = 1.0f; m.f0 = 0.0f; break;
@@ -559,10 +559,17 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
             m = make(SurfaceClass::Metal, SurfaceSource::Txi, why);
         } else if (containsAny(envName, {"window", "glass"})) {
             m = make(SurfaceClass::Glass, SurfaceSource::Txi, why);
-        } else if (named == SurfaceClass::Skin || named == SurfaceClass::Fabric) {
-            m = make(named, SurfaceSource::Name, why + ", name"); // cm_specmap on heads: a skin sheen
+        } else if (named == SurfaceClass::Skin || named == SurfaceClass::Fabric
+                   || (named == SurfaceClass::Stone && !containsAny(nameStem(e.name), {"marble"}))) {
+            // cm_specmap on heads: a skin sheen; cm_unwbeach on Unknown World's sand (lun_sand04): wet sand, still
+            // rough ground, not a polished floor.
+            m = make(named, SurfaceSource::Name, why + ", name");
         } else if (walkDecides && walkClass == SurfaceClass::Metal) {
             m = make(SurfaceClass::Metal, SurfaceSource::Walkmesh, why + ", " + walkWhy);
+        } else if ((walkDecides && walkClass == SurfaceClass::Wood) || (!walkDecides && named == SurfaceClass::Wood)) {
+            // Kashyyyk's walkways (lka_wall01: cm_kashyyyk over a wood walkmesh): worn planks, not a polished floor.
+            m = make(SurfaceClass::Wood, walkDecides ? SurfaceSource::Walkmesh : SurfaceSource::Name,
+                     why + ", " + (walkDecides ? walkWhy : std::string("name")));
         } else if (walkDecides) {
             m = make(SurfaceClass::Polished, SurfaceSource::Walkmesh, why + ", " + walkWhy);
         } else if (e.roomGeometry && e.areaClass == SurfaceClass::Metal && named == SurfaceClass::Unknown) {
@@ -572,8 +579,13 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
         } else {
             m = make(SurfaceClass::Polished, SurfaceSource::Txi, why);
         }
-        // A retail-reflective surface is smoother than its class's default.
-        m.roughness = std::min(m.roughness, m.surface == SurfaceClass::Metal ? 0.25f : 0.15f);
+        // A retail-reflective surface is smoother than its class's default; skin and cloth are not: retail's
+        // cm_specmap on a head or body is a faint sheen on its masked texels, and capping the whole texture at 0.15
+        // made hair, skin and bodysuits read as plastic, and Kashyyyk's planks as lacquer. They keep their class's roughness.
+        if (m.surface != SurfaceClass::Skin && m.surface != SurfaceClass::Fabric && m.surface != SurfaceClass::Wood
+            && m.surface != SurfaceClass::Stone) {
+            m.roughness = std::min(m.roughness, m.surface == SurfaceClass::Metal ? 0.25f : 0.15f);
+        }
     } else if (named != SurfaceClass::Unknown) {
         // A name that says what the thing is (bark, rock, leaf, grate) beats the ground under it: tree trunks
         // stand on grass, rocks in it.
@@ -587,14 +599,29 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
     } else {
         m = make(SurfaceClass::Unknown, SurfaceSource::Default, "no evidence");
     }
-    if (m.surface == SurfaceClass::Metal && m.source == SurfaceSource::Area && !envMapped) {
-        // Metal only because the area's floors are: walls and ceilings retail gave no environment map are painted
-        // panels over metal (the Endar Spire's white walls and ceilings), not bare metal: a dielectric lobe, satin.
-        // Bare metal is what retail made shiny (CM_baremetal, gunmetal). Floors keep their walkmesh's metal.
-        m.metalness = 0.0f;
-        m.roughness = 0.5f;
-        m.f0 = 0.04f;
-        m.evidence += ", painted (no retail env map)";
+    if (m.surface == SurfaceClass::Metal && !envMapped
+        && (e.roomGeometry || e.name.starts_with("plc_")
+            || (m.source == SurfaceSource::Name && entityClassFromName(e.name) != SurfaceClass::Metal))) {
+        // Metal by inference only (the walkmesh, the area, the name): retail gave it no environment map, so retail
+        // never drew it shiny. Real metal is what retail env-mapped (CM_baremetal, gunmetal, the Endar Spire's
+        // lhr_flr01 under cm_endar). A floor (half or more of its room area over a metal walkmesh) stays a worn
+        // deck plate: metal, but rough, so it takes no mirror highlights (Manaan's sunlit decks keep their metal).
+        // Everything else (walls, ceilings, trims, pipes, panels, consoles, and doors, which are entities metal by
+        // their name: lhr_dor01; never droids) is paint over metal: a
+        // dielectric lobe, satin.
+        float walked = 0.0f;
+        for (const auto& [row, weight] : e.walkVotes) {
+            walked += surfacematClass(row) == SurfaceClass::Metal ? weight : 0.0f;
+        }
+        if (e.roomArea > 0.0f && walked >= 0.5f * e.roomArea) {
+            m.roughness = std::max(m.roughness, 0.55f);
+            m.evidence += ", worn deck (no retail env map)";
+        } else {
+            m.metalness = 0.0f;
+            m.roughness = 0.5f;
+            m.f0 = 0.04f;
+            m.evidence += ", painted (no retail env map)";
+        }
     }
     m.reflectsEnv = envMapped || m.surface == SurfaceClass::Water;
     m.envWeight = e.envOnlyAlpha >= 0.0f ? e.envOnlyAlpha : txi.waterAlpha >= 0.0f ? txi.waterAlpha : 0.0f;
@@ -852,6 +879,7 @@ std::vector<SurfaceMaterial> classifySceneSurfaces(const Scene& scene, const Sur
             }
             const Vec3 n = cross(vertices[ib].position - va.position, vertices[ic].position - va.position);
             const float area2 = length(n);
+            e.roomArea += 0.5f * area2;
             if (area2 < 1e-6f || n.z / area2 < 0.7f) {
                 continue; // walls and ceilings stand on nothing
             }
