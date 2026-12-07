@@ -112,6 +112,15 @@ struct SkyParams {
     // the deep zenith blue of the painted sky it replaces. {1,1,1} = none.
     Vec3 zenithTint{1.0f, 1.0f, 1.0f};
     VolumetricClouds clouds;
+    // Lane worlds: "mode": "hybrid" keeps the painted dome (retail's, or a texture pack's) as the far layer, graded by
+    // the time of day and crossfaded to the procedural night sky; our suns, moons, clouds and haze go over it.
+    bool hybrid = false;
+    bool paintedSunSet = false;    // "painted_sun": the painted sun masked out (ours is the only sun)
+    float paintedSunAzimuth = 0.0f;   // degrees, as the moons (0 toward +y, 90 toward +x)
+    float paintedSunElevation = 30.0f;
+    float paintedSunRadius = 10.0f;   // degrees: the mask's radius (soft over its outer 40 %)
+    float highlightLift = 0.5f;       // the painted highlights lifted into HDR (x (1 + this) at white)
+    float horizonBlend = 0.0f;        // degrees above the horizon over which the painted sky meets our aerial blue (0 off)
 };
 
 // The sky for one sun and moon position.

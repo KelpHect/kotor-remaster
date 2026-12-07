@@ -84,6 +84,8 @@ struct AtmosFrame {
     float vfx[4];          // lane vfx: x particle volumes
     float volume[16][4];   // centre, radius (m)
     float volumeInfo[16][4]; // albedo, extinction per metre at the centre
+    float hybrid0[4];        // lane worlds hybrid sky: toward the painted sun, cos of its mask radius (0 = none)
+    float hybrid1[4];        // highlight lift, sin of the horizon blend, unused, 1 = hybrid
 };
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosMarchCompSet0Binding7BlockBytes);
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosCompositeFragSet0Binding7BlockBytes);
@@ -921,7 +923,9 @@ bool VulkanAtmosphere::replacesSky(const kotor::Scene* scene) const
     // Lane worlds: a horizon block that keeps the painted ground below "keep_below" needs the dome drawn.
     const Settings settings(scene, volumetricsFlag_, true);
     const bool keepsPainted = settings.horizon != nullptr && settings.horizon->keepBelow > -89.0f;
-    return wanted(scene) && settings.sky != nullptr && !keepsPainted;
+    // Lane worlds: the hybrid sky keeps the painted dome as its far layer.
+    const bool hybrid = settings.skyFile != nullptr && settings.skyFile->hybrid;
+    return wanted(scene) && settings.sky != nullptr && !keepsPainted && !hybrid;
 }
 
 void VulkanAtmosphere::readTimings(std::uint32_t slot)
@@ -1464,6 +1468,20 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         }
         block.moonParams[0][0] = static_cast<float>(count);
         block.moonParams[0][1] = sky != nullptr ? sky->night : 0.0f;
+    }
+    // Lane worlds: the hybrid sky (sky.mode "hybrid"): the painted dome graded under our suns, moons and haze.
+    if (settings.skyFile != nullptr && settings.skyFile->hybrid && settings.sky != nullptr) {
+        const kotor::SkyParams& file = *settings.skyFile;
+        if (file.paintedSunSet) {
+            const float azimuth = file.paintedSunAzimuth * kDegrees;
+            const float elevation = file.paintedSunElevation * kDegrees;
+            const kotor::Vec3 at{std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
+                                 std::sin(elevation)};
+            set4(block.hybrid0, at, std::cos(file.paintedSunRadius * kDegrees));
+        }
+        block.hybrid1[0] = file.highlightLift;
+        block.hybrid1[1] = std::sin(file.horizonBlend * kDegrees);
+        block.hybrid1[3] = 1.0f;
     }
     if (settings.worlds() && !loggedWorlds_) {
         loggedWorlds_ = true;

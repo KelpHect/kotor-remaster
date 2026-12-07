@@ -1461,6 +1461,36 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "zenith_tint") {
                     return s.vec3(f, p, 0.0f, 2.0f, sky.zenithTint);
                 }
+                if (k == "mode") {
+                    const std::string* mode = f.string();
+                    if (mode == nullptr || (*mode != "procedural" && *mode != "hybrid")) {
+                        return s.fail(p, "expected \"procedural\" or \"hybrid\"");
+                    }
+                    sky.hybrid = *mode == "hybrid";
+                    return true;
+                }
+                if (k == "painted_sun") {
+                    sky.paintedSunSet = true;
+                    return s.object(f, p, [&](const std::string& pk, const JsonValue& pf, const std::string& pp, bool& pkn) {
+                        if (pk == "azimuth") {
+                            return s.number(pf, pp, -360.0f, 360.0f, sky.paintedSunAzimuth);
+                        }
+                        if (pk == "elevation") {
+                            return s.number(pf, pp, -10.0f, 90.0f, sky.paintedSunElevation);
+                        }
+                        if (pk == "radius") {
+                            return s.number(pf, pp, 0.5f, 60.0f, sky.paintedSunRadius);
+                        }
+                        pkn = false;
+                        return true;
+                    });
+                }
+                if (k == "highlight_lift") {
+                    return s.number(f, p, 0.0f, 8.0f, sky.highlightLift);
+                }
+                if (k == "horizon_blend") {
+                    return s.number(f, p, 0.0f, 45.0f, sky.horizonBlend);
+                }
                 if (k == "suns") {
                     const JsonArray* list = f.array();
                     if (list == nullptr || list->size() > 4) {
