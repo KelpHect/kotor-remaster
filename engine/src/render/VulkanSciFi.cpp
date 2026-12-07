@@ -6,7 +6,8 @@
 //   saber, hologram, force field  drawn instead of the batch, on energy_.additive (energy.vert + energy.frag; retail's
 //                                 SRC_ALPHA / ONE), with the push block's light slots carrying the energy parameters
 //                                 (shaders/energy_common.glsl). A swinging blade is retail's own sweep (Geometry.cpp
-//                                 PartLightsaber): energy.frag finds it by its degenerate UV mapping.
+//                                 PartLightsaber): energy.frag finds it by its degenerate UV mapping
+//                                 and, when the blade truly swings (saberSweepMetres), draws it as a coloured trail.
 //   screen                        drawn as the scene draws it, then energy_.overlay (scene_rm.vert, so the same
 //                                 depth, + energy_overlay.frag) scales it: pixel grid, refresh band, flicker.
 
@@ -28,6 +29,40 @@ namespace {
 float meshSeed(std::uint64_t uid)
 {
     return static_cast<float>(uid % 61u) * 0.73f;
+}
+
+// How far the blade sweeps this frame, in metres at the tip (0 = still): retail draws a blade as its sweep from the
+// trail ring's samples (kotor::SaberTrail, PartLightsaber 00471860), 12 ms back and as far ahead. The node's move plus
+// its turn over the ring (turn angle x a blade's reach, about a metre), both passes. A blade swaying at idle sweeps a
+// few centimetres, a swing tens of centimetres.
+float saberSweepMetres(const kotor::Scene& scene, std::uint64_t uid)
+{
+    constexpr float kBladeReach = 1.0f;
+    float sweep = 0.0f;
+    for (const kotor::EntityMesh& mesh : scene.entityMeshes) {
+        if (mesh.uid != uid) {
+            continue;
+        }
+        for (const kotor::SaberTrail& trail : mesh.saberTrails) {
+            if (trail.count < 2) {
+                continue;
+            }
+            const std::size_t ring = 20u; // Geometry.cpp kTrailRing (00740a4c)
+            const std::size_t newest = (static_cast<std::size_t>(trail.head) + ring - 1u) % ring;
+            const std::size_t oldest = static_cast<std::size_t>(trail.tail) % ring;
+            const auto& a = trail.rotation[newest];
+            const auto& b = trail.rotation[oldest];
+            const float dot = std::min(1.0f, std::fabs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]));
+            const float turn = 2.0f * std::acos(dot);
+            const float move = kotor::length(trail.position[newest] - trail.position[oldest]);
+            const float metres = 2.0f * (move + turn * kBladeReach);
+            if (std::isfinite(metres)) {
+                sweep = std::max(sweep, metres);
+            }
+        }
+        break;
+    }
+    return sweep;
 }
 
 } // namespace
@@ -171,6 +206,9 @@ bool VulkanScene::drawEnergyBatch(VkCommandBuffer commandBuffer, const kotor::Te
         e[5] = saberFlicker(clock, saberPhase(uid), settings.saber.flicker);
         e[6] = saberPhase(uid);
         e[7] = settings.saber.trail;
+        // Only a real swing becomes a trail: a blade swaying at idle is all sweep too, and must keep its core
+        // (energy.frag saber()).
+        e[8] = drawingMesh_ != nullptr ? saberSweepMetres(*scene_, uid) : 0.0f;
         e[10] = settings.saber.core;
         e[11] = settings.saber.glow;
         break;

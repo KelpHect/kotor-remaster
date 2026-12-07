@@ -79,10 +79,14 @@ float facing()
 // The blade: retail's w_lsabre texture is a radial glow, white at the centre line and the blade's colour
 // falling off around it. Its whiteness (the lowest channel) is the core, its brightness the profile: the core goes
 // white-hot past 1 and the colour falls off as a smooth HDR glow in a deeper shade of the blade's colour.
-// The swing: retail draws a moving blade as its sweep (Geometry.cpp, PartLightsaber 00471860): strips from where the
-// blade was to where it is, every row keeping the blade's own texture coordinates, so along the sweep the
-// texture never changes and its mapping is degenerate (the screen derivatives of the UVs are parallel). There the
-// blade becomes an afterimage: no white core, a thin veil of its coloured glow (sabers.trail), so a swing reads as a clean coloured arc instead of a white sheet.
+// The swing (the motion trail): retail draws a moving blade as its sweep (Geometry.cpp, PartLightsaber 00471860):
+// strips from where the blade was to where it is (and, extrapolated, where it goes), every strip row taking one row of
+// the blade's texture coordinates, so along the motion the texture never changes and its mapping is degenerate (the
+// screen derivatives of the UVs are parallel). Shaded as the blade, every strip is the white core: a white sheet the
+// width of the swing. There the blade becomes its trail instead: no white core, a veil of its coloured glow
+// (sabers.trail), so a swing reads as a coloured arc; a blade swaying at idle sweeps only centimetres and stays
+// the blade (lightPositions[2].x, the sweep's reach). The blade itself is the sweep's
+// two fins (the rows across the blade, a full 2D mapping): core and glow.
 vec4 saber(out float reactive)
 {
     vec4 texel = sampleBase(vec2(0.0));
@@ -95,19 +99,28 @@ vec4 saber(out float reactive)
     // The glow in a deeper shade of the blade's colour (the light of a plasma is saturated; only its centre
     // clips to white), so the bloom around the blade keeps the colour.
     vec3 deep = pow(colour, vec3(1.7));
-    vec3 glow = deep * (pow(profile, 1.4) * 2.3 + profile * 0.35) * pc.lightPositions[2].w;
+    // The glow reaches exactly zero before the blade planes' edges (the texture's faint rim stays dark), so the planes
+    // never show as a rectangle, however bright the night exposure lifts them.
+    float halo = smoothstep(0.12, 1.0, profile);
+    vec3 glow = deep * (halo * halo * 2.4 + halo * 0.3) * pc.lightPositions[2].w;
     // The hot centre is white, its edge already the blade's colour: the core blends into the glow, not onto it.
     vec3 hot = mix(deep, vec3(1.0), 0.35 + 0.65 * core * core) * coreLight;
     vec2 du = dFdx(vTexCoord);
     vec2 dv = dFdy(vTexCoord);
     float spread = length(du) * length(dv);
-    float sweep = spread > 1e-12 ? 1.0 - smoothstep(0.04, 0.2, abs(du.x * dv.y - du.y * dv.x) / spread) : 1.0;
-    vec3 veil = deep * pow(profile, 2.0) * 0.55 * pc.lightPositions[1].w;
+    float sweep = spread > 1e-12 ? 1.0 - smoothstep(0.04, 0.2, abs(du.x * dv.y - du.y * dv.x) / spread) : 0.0;
+    // A blade swaying at idle is all sweep too (its strips are its core line): only a real swing becomes the trail.
+    sweep *= smoothstep(0.06, 0.2, pc.lightPositions[2].x);
+    // The veil: the core row's colour, brightest along the blade's length where the core runs (the strip's texel), in
+    // the deep shade with a little white, so a fast arc glows coloured and never white.
+    vec3 veil = mix(deep, vec3(1.0), 0.12) * (0.25 + 0.5 * profile) * 0.6 * pc.lightPositions[1].w;
     vec3 light = mix(glow + hot, veil, sweep);
     float alpha = texel.a * vTint.a;
     vec3 rgb = light * fogKeep() * pc.lightPositions[2].y;
     // Thin and fast: FSR must take the blade and its sweep from this frame, not its history.
-    reactive = max(profile * 1.2, core) * alpha * 0.9;
+    // Only where the blade visibly shines: a reactive rim over the dark planes would show the raw, unaccumulated frame
+    // behind them (a grey plate over noisy grass at night).
+    reactive = mix(min(max(halo * 1.5, core), 1.0), 0.8, sweep) * alpha * 0.9;
     return vec4(rgb, alpha);
 }
 

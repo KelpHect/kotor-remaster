@@ -55,11 +55,19 @@ motion (masked: the surface behind keeps its motion) and FSR's reactive mask (bl
 
 - **Saber blade** (`energy.frag saber()`): retail's blade texture is a radial glow, white on the centre line. Its
   lowest channel (whiteness) is the core: white-hot at 2.6 x `core`, a hint of the blade's colour at its edge. Its
-  brightest channel is the profile: the colour falls off as `profile^1.6`, an HDR glow. The core flickers with the
+  brightest channel is the profile: the colour falls off as an HDR glow. The core flickers with the
   blade's light (`saberFlicker`, same phase and depth), and the colour is the light's (`saberBladeColour`).
-  - **Smear**: a blade the CPU poses draws 16 more copies (instanced) spread over its last 1.6 x `trail` frames of
-    motion, fading with age, their shares summing to one blade; only the blade's own on-screen motion smears (a
-    still blade under a moving camera stays sharp, the hilt end smears less than the tip). Never across a cut.
+  - **Trail**: retail draws a moving blade as its sweep (Geometry.cpp, PartLightsaber 00471860): strips from where
+    the blade was (12 ms back) to where it goes (12 ms ahead), each strip taking one row of the blade's texture
+    coordinates, so along the motion the mapping is degenerate. Shaded as the blade those strips are all white core (a
+    white sheet the width of the swing). `energy.frag` finds them by the parallel screen derivatives of the UVs and draws
+    them as a veil of the blade's colour (`trail` scales it); the blade itself is the sweep's two fins (core and glow).
+    A blade swaying at idle is all sweep too (its strips are its core line), so only a real swing becomes the trail:
+    `VulkanSciFi saberSweepMetres` measures the tip's reach over the trail ring (the node's move plus its turn x 1 m,
+    both passes) and the veil fades in from 6 to 20 cm.
+  - **Edges**: the glow reaches zero before the blade planes' edges, so the planes never show as a slab at night.
+  - **Light**: the blade's points (`saberBladeLights`) light the RT passes and, with relight on, the relit scene too
+    (`VulkanRelight::fillBlock`, ahead of the area lights: at night it is the key light around its bearer).
   - **FSR**: the blade and its smear write a high reactive value (up to 0.9), so Native AA takes them from the
     current frame and leaves no ghost.
 - **Hologram** (`hologram()`): the shipped texture and its cycle with the red and blue channels split sideways

@@ -6,7 +6,7 @@
 //                      tint), w: the kind (ENERGY_*)
 //   lightPositions[1]  x: the scene clock (s), y: the flicker (saber: render/SaberLights' saberFlicker, so the
 //                      blade and its light breathe together), z: a per-mesh seed, w: the saber sweep's brightness
-//   lightPositions[2]  x: -, y: intensity, z / w: the kind's two knobs
+//   lightPositions[2]  x: saber: how far the blade sweeps this frame (m, VulkanSciFi saberSweepMetres), y: intensity, z / w: the kind's two knobs
 //                      (saber: core, glow; hologram: jitter, scanlines; force field: edge, -; screen: grid, flicker)
 
 const float ENERGY_SABER = 1.0;

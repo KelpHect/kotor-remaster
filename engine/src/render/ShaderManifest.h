@@ -28,7 +28,7 @@ inline constexpr Entry kEntries[] = {
     {"remaster_compose.frag", "remaster_compose.frag.spv", "df270f49dfdbe6a18ffecab2e560a26b9bd5a0e47f6bbf8ff4d1156afdeb2dab", 3876u},
     {"remaster_hdr.frag", "remaster_hdr.frag.spv", "5dbcea6c7e663576893d622657bb4906cf40f127fb287a7a8a02cc5058696627", 14952u},
     {"energy.vert", "energy.vert.spv", "e82404c1865995c3db513757e7ee986ad42834a41ec10369ab9d9a8c75728bdb", 9052u},
-    {"energy.frag", "energy.frag.spv", "075ad9353b701d52a4339608a626b814664df55ad3a63bcc0729caa7c987fc09", 21020u},
+    {"energy.frag", "energy.frag.spv", "d9c6221490f23219c2ed592cb22b689e8d717c84fe58cbd583fdbc480c6e9ef2", 21404u},
     {"energy_overlay.frag", "energy_overlay.frag.spv", "f10876ce59bf01a603a8477269adcebc216644a96c49a49f43bbb4e818224d97", 9512u},
     {"shadow.vert", "kShadowVertSpv", "a8f52254e76ddfca68bea6b2037cd11346bdc6f70419d060b3b435d80206988e", 1588u},
     {"shadow.frag", "kShadowFragSpv", "c176f3b7708ca724cb5b3b012bb264a0ba9e45f615c03e8d96c5d602b46ba107", 1936u},
