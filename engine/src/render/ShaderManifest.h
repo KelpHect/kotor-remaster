@@ -77,10 +77,10 @@ inline constexpr Entry kEntries[] = {
     {"atmos_composite.frag", "kAtmosCompositeFragSpv", "de25fe0d0fb0d95a403e7c57765e756e945ba610eac14ea6b787a3a4722b9828", 33500u},
     {"relight_shadow.vert", "kRelightShadowVertSpv", "4f1ac40044682818b84e220dec4476134038a0c78906e0001f13a723ba699e24", 2004u},
     {"relight_shadow.frag", "kRelightShadowFragSpv", "9438f77e0b9139b2f969c0fefd4040ad9a7896283bcd8cde4b06dc0be3d69eb3", 1272u},
-    {"water.frag", "kWaterFragSpv", "9e5ebef661e61f31e5ef9f002163dcdd8ee1059e6fa6392a998388afe948162b", 60528u},
-    {"water.frag.water_depth", "kWaterDepthFragSpv", "cf2f43a53186ae600017d77b4a7d9ab09b1ad4c23b41908274355f6a756d67a6", 24768u},
-    {"water.frag.water_gbuffer", "kWaterGbufferFragSpv", "673d2a71dbc730fd382e8348f3b279f549459d81b3c3bd603d3184e06b43ea56", 25432u},
-    {"water.frag.water_mirror", "kWaterMirrorFragSpv", "ad38e3f6a5b7c53f9340e788c1f308147eefc5e124a39cefee627be7e2388952", 25164u},
+    {"water.frag", "kWaterFragSpv", "ad0a50fcfba895a02af7a4547a7dce5900eee36f25c2efc8367111a51c103e79", 64316u},
+    {"water.frag.water_depth", "kWaterDepthFragSpv", "b1ff9ebc274b6e95deff114c0853f4b27aff6b674d70a1a569a6a2950b664f65", 25620u},
+    {"water.frag.water_gbuffer", "kWaterGbufferFragSpv", "722963c0ccfef2dfba8d1b458d0771ea7a7cce387219e628dcb2379195b5ca41", 26284u},
+    {"water.frag.water_mirror", "kWaterMirrorFragSpv", "5efb748999e82065507ae31c9c607e4e0b953082a61429d3858d9ee71f3d467f", 26016u},
 };
 
 } // namespace ke::shader_manifest

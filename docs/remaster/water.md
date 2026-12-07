@@ -50,7 +50,9 @@ the material table classes as Water and the names the file lists, and the water 
    - **foam**: along the shore and the contact line with walls and pillars, where the water is thinner than
      `shore_foam_width` (bands moving toward the shore,
      broken by noise), and on the sharpest crests (`crest_foam`);
-   - a soft edge where the water thins out, and retail's fog;
+   - a soft edge where the water thins out (by water depth, shifted by `shore_jitter`'s noise, so the waterline is
+     organic and the ground the water left reads wet), and retail's fog;
+   - thin sheets (the first 40 cm) reflect less: a few centimetres over sand read as wet ground, not a glass pane;
    - **the beach**: where the ground rises just above the rest level (flat ground, inside the body), the swash runs
      up it in slow staggered surges (`swash`) and the sand stays darker up to `wet_sand`.
    Where the ground lies above the rest level the water ends, in every build (a crest never laps over the sand).
@@ -86,7 +88,9 @@ out of the acceleration structure and the analytic surface is not a triangle mes
 | `keep` | [] | names never hidden (a Water-class waterfall) |
 | `hide_water_class` | true | hide what the material table classes as Water |
 | `auto_bodies` | true | a body per height of the hidden Water-class surfaces |
-| `bodies` | [] | `{"height": z, "min": [x, y], "max": [x, y]}` or `{"height": z, "infinite": true}` |
+| `bodies` | [] | `{"height": z, "min": [x, y], "max": [x, y]}` or `{"height": z, "infinite": true}`; optional `"waves"` 0..1 (default 1) |
+| `calm_area` | 5000 m2 | an automatic body smaller than this is sheltered: it keeps area / calm_area of the waves (at least 5 %) and a third of the ripples, so pools and channels stay nearly still while the open sea keeps its swell |
+| `shore_jitter` | 0.05 m | the waterline draws back from where the ground crosses the rest level by up to this much water depth (noise, slowly lapping), so it never follows the ground mesh's straight edges; the ground it leaves stays wet |
 | `margin` | 4 m | how far an automatic body's mask grows past retail's mesh |
 | `shallow_colour`, `deep_colour` | turquoise, deep blue | the in-scattered colour, thin to deep |
 | `absorption` | [0.45, 0.09, 0.06] | per metre |

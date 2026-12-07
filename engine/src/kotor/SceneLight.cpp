@@ -838,6 +838,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                                 hasMax = true;
                                 return corner(bf, bp, body.maxX, body.maxY);
                             }
+                            if (bk == "waves") {
+                                return s.number(bf, bp, 0.0f, 1.0f, body.waves);
+                            }
                             if (bk == "infinite") {
                                 return s.boolean(bf, bp, body.infinite);
                             }
@@ -856,6 +859,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                         w.bodies.push_back(body);
                     }
                     return true;
+                }
+                if (k == "calm_area") {
+                    return s.number(f, p, 0.0f, 1.0e7f, w.calmArea);
+                }
+                if (k == "shore_jitter") {
+                    return s.number(f, p, 0.0f, 1.0f, w.shoreJitter);
                 }
                 if (k == "margin") {
                     return s.number(f, p, 0.0f, 100.0f, w.margin);
