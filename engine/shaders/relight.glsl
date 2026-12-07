@@ -109,6 +109,14 @@ float relightShadowAt(vec3 world, vec3 normal, float nl, vec2 pixel)
     return mix(1.0, lit / 16.0, rl.params.w);
 }
 
+#ifdef NATURE
+// Lane nature (nature_shade.glsl): the specular share of the surface being shaded; scene.frag sets 0 for a grass
+// blade, so it takes no highlight or sky reflection. Without NATURE the specular is as the uniform says.
+float gNatureSpecular = 1.0;
+#define RELIGHT_SPECULAR (rl.groundRadiance.w * gNatureSpecular)
+#else
+#define RELIGHT_SPECULAR rl.groundRadiance.w
+#endif
 // A thin card (a leaf, a grass blade, a fence: a cutout texture drawn blended or alpha tested; scene.frag sets it per
 // fragment, relightThinCard): lit from both sides, the far side's light passing through at kRelightThrough, and
 // little specular. Leaf cards are dark textures facing every way; one-sided lighting left most of a bush black, and
@@ -139,7 +147,7 @@ vec3 relightBrdfSized(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float rough
     float vis = 0.5 / max(gv + gl, 1e-5);
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     float specularScale = mix(1.0, kRelightThinSpecular, gRelightThin);
-    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * rl.groundRadiance.w * specularScale * gRelightCavity) * nl;
+    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * RELIGHT_SPECULAR * specularScale * gRelightCavity) * nl;
 }
 
 vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
@@ -227,11 +235,11 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
     float nv = max(dot(n, v), 0.0);
     vec3 fresnel = (f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0)) * mix(1.0, kRelightThinSpecular, gRelightThin);
     if (indirect.w > 0.5) {
-        result.radiance += (diffuse + fresnel * rl.groundRadiance.w * gRelightCavity) * indirect.rgb * gRelightAo;
+        result.radiance += (diffuse + fresnel * RELIGHT_SPECULAR * gRelightCavity) * indirect.rgb * gRelightAo;
         result.irradiance += indirect.rgb * gRelightAo;
     } else {
         result.radiance += diffuse * hemisphere * gRelightAo
-            + reflected * fresnel * (1.0 - roughness) * rl.groundRadiance.w * gRelightAo * gRelightCavity;
+            + reflected * fresnel * (1.0 - roughness) * RELIGHT_SPECULAR * gRelightAo * gRelightCavity;
         result.irradiance += hemisphere * gRelightAo;
     }
 

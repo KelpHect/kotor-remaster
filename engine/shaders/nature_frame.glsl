@@ -3,8 +3,9 @@
 //   natureWind       xy: direction (unit), z: strength, w: scene time (s)
 //   natureTime       x: the last frame's scene time, y: gustiness, z: gust speed (m/s), w: 1 when the block is on
 //   natureAmp        trunk (per metre of height), branch (m), leaf (m), grass (share of the blade's height)
-//   natureGrass      x, y: grass fade start and end (m), z: ground blend (share of the height), w: root occlusion
-//   natureLight      x: translucency, y: sheen
+//   natureGrass      x: full grass density out to (m), y: the field's end (m), z: ground blend (share of the
+//                    height), w: root occlusion
+//   natureLight      x: translucency, y: sheen, z: the share of grass blades that flower, w: the flowers' hue (0..1)
 //   natureSun        xyz: toward the key light (kotor::sunDirection), w: 1 when it lights
 //   natureSunColour  rgb: its colour, display-referred (Scene::diffuse)
 #define NATURE_FRAME_FIELDS \
