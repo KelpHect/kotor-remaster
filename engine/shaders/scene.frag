@@ -66,6 +66,7 @@ layout(set = 4, binding = 0) uniform Frame {
 #endif
 #ifdef RELIGHT
 #include "relight.glsl"
+#include "thin_card.glsl"
 #endif
 #ifdef NATURE
 #include "nature_shade.glsl"
@@ -122,6 +123,12 @@ void writeRemasterTargets(vec4 colour)
     fragMotion = vec4(vPreviousClip.w > 1e-6 ? (previous - current) * 0.5 : vec2(0.0), 0.0, solid ? 1.0 : 0.0);
     float strength = pc.motion.y > 1.5 ? max(colour.r, max(colour.g, colour.b)) * colour.a : colour.a;
     fragReactive = solid ? 0.0 : clamp(strength * 0.9, 0.0, 0.9);
+    if (pc.motion.y < 0.5) {
+        // An opaque batch covers its pixel whole: the HDR alpha holds the cover of what is drawn (frame.md "HDR
+        // alpha"), and the texel's own alpha (an env mask, a cutout's reference) is not cover. Without this a blended
+        // leaf over an opaque texel of alpha < 1 left a part uncovered and the procedural sky showed through.
+        fragColor.a = 1.0;
+    }
 }
 #endif
 
@@ -207,6 +214,9 @@ void main()
             float baked = dot(texture(lightmapTexture, vTexCoord1).rgb, vec3(0.2126, 0.7152, 0.0722));
             occlusion = mix(1.0, clamp(baked * 1.4, 0.0, 1.0), rl.skyRadiance.w);
         }
+        // Leaf, grass and fence cards: two-sided, little specular (relight.glsl gRelightThin).
+        bool cutout = pc.params.x >= 0.0 || abs(pc.motion.y - 1.0) < 0.5;
+        gRelightThin = thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5) ? 1.0 : 0.0;
 #ifdef NATURE
         natureRough(roughness, metalness); // hook 3: grass blades fully rough, no highlight; foliage at least 0.9
 #endif

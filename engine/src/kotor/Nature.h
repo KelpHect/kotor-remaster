@@ -54,6 +54,8 @@ struct NatureSettings {
     float grassHeight = 1.0f;        // scales the blade height (Grass_QuadSize)
     float grassGroundBlend = 0.5f;   // how far up the blade the ground colour reaches (share of its height)
     float grassRootAo = 0.3f;        // darkening at the roots (0 .. 1)
+    float grassCover = 0.0f;         // short ground-cover blades per retail blade (0 .. 6), under the tall tufts
+    float grassCoverHeight = 0.3f;   // their height, a share of the retail blade's (0.1 .. 1)
     float grassFlowers = 0.0f;       // share of the dense blades that flower: their tips take the flower colour
     float grassFlowerHue = 270.0f;   // the flowers' hue in degrees (270: lavender, Dantooine's meadows)
     // Per texture: the sway class and flex, over the automatic pick (material table class foliage).

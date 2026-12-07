@@ -25,6 +25,36 @@ struct BladeRandom {
     }
 };
 
+// A smooth value noise over the ground (0..1, about `cell` metres per feature): it breaks the regular rhythm of the
+// blades around retail's (their height and how many stay), the same on every run and machine.
+float groundHash(int x, int y)
+{
+    std::uint32_t h = static_cast<std::uint32_t>(x) * 374761393u + static_cast<std::uint32_t>(y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return static_cast<float>((h ^ (h >> 16u)) & 0xffffffu) * (1.0f / 16777216.0f);
+}
+
+float groundNoise(float x, float y, float cell)
+{
+    const float fx = x / cell;
+    const float fy = y / cell;
+    const int ix = static_cast<int>(std::floor(fx));
+    const int iy = static_cast<int>(std::floor(fy));
+    float tx = fx - static_cast<float>(ix);
+    float ty = fy - static_cast<float>(iy);
+    tx = tx * tx * (3.0f - 2.0f * tx);
+    ty = ty * ty * (3.0f - 2.0f * ty);
+    const float a = groundHash(ix, iy) + (groundHash(ix + 1, iy) - groundHash(ix, iy)) * tx;
+    const float b = groundHash(ix, iy + 1) + (groundHash(ix + 1, iy + 1) - groundHash(ix, iy + 1)) * tx;
+    return a + (b - a) * ty;
+}
+
+// Two octaves: patches of about 7 m with 2.5 m detail.
+float meadowNoise(float x, float y)
+{
+    return 0.65f * groundNoise(x, y, 7.0f) + 0.35f * groundNoise(x + 31.7f, y - 17.3f, 2.5f);
+}
+
 // Blades the dense grass may hold in all (about 290 bytes each on the GPU): the density drops to fit.
 constexpr std::size_t kMaxNatureBlades = 900000u;
 
@@ -104,6 +134,10 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
     float density = std::clamp(settings.grassDensity, 1.0f, 8.0f);
     density = std::min(density, static_cast<float>(kMaxNatureBlades) / static_cast<float>(retailBlades));
     density = std::max(density, 1.0f);
+    // The ground cover takes what the cap leaves.
+    float cover = std::clamp(settings.grassCover, 0.0f, 6.0f);
+    cover = std::min(cover, std::max(static_cast<float>(kMaxNatureBlades) / static_cast<float>(retailBlades) - density, 0.0f));
+    const float coverHeight = std::clamp(settings.grassCoverHeight, 0.1f, 1.0f);
     // The blades keep their batch's lightmap and room; quads of four vertices from a multiple of four.
     while (scene.vertices.size() % 4u != 0u) {
         scene.vertices.push_back(SceneVertex{});
@@ -135,7 +169,7 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
             SceneVertex corners[4];
         };
         std::vector<Blade> blades;
-        blades.reserve(static_cast<std::size_t>(static_cast<float>(quads) * (density + 1.0f)));
+        blades.reserve(static_cast<std::size_t>(static_cast<float>(quads) * (density + cover + 2.0f)));
         for (std::uint32_t q = 0; q < quads; ++q) {
             const std::uint32_t at = scene.indices[firstIndex + q * 6u];
             if (static_cast<std::size_t>(at) + 4u > scene.vertices.size()) {
@@ -158,12 +192,19 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
             if (random.unit() < density - static_cast<float>(copies)) {
                 ++copies;
             }
-            for (int k = 0; k < copies; ++k) {
+            int covers = static_cast<int>(cover);
+            if (random.unit() < cover - static_cast<float>(covers)) {
+                ++covers;
+            }
+            for (int k = 0; k < copies + covers; ++k) {
+                const bool isCover = k >= copies;
                 Vec3 at0 = base;
                 float top = retailTop;
                 if (k > 0) {
                     const float angle = random.unit() * 6.2831853f;
-                    const float radius = spread * std::sqrt(random.unit());
+                    // The cover spreads evenly a little wider (it fills the ground between the tufts).
+                    const float reach = isCover ? std::min(spread * 1.8f, 2.2f) : spread;
+                    const float radius = reach * std::sqrt(random.unit());
                     const float dx = std::cos(angle) * radius;
                     const float dy = std::sin(angle) * radius;
                     // On the retail blade's ground plane.
@@ -172,13 +213,24 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
                 } else {
                     random.unit();
                 }
+                const float patch = meadowNoise(at0.x, at0.y);
+                if (isCover) {
+                    top *= coverHeight * (0.75f + 0.5f * patch);
+                } else {
+                    // Tall tufts in patches: taller where the noise is high, and the extra ones thin out where it is
+                    // low (the cover holds the ground there), so no regular clump rhythm shows.
+                    top *= 0.65f + 0.7f * patch;
+                    if (k > 1 && random.unit() > 0.35f + 0.9f * patch) {
+                        continue;
+                    }
+                }
                 top *= std::clamp(settings.grassHeight, 0.25f, 4.0f);
                 Blade blade;
                 blade.random = random.unit();
                 // The yaw follows from the random (nature_wind.glsl natureGrassShape widens the blade along it).
                 const float turn = natureGrassTurn(blade.random);
                 const Vec3 direction{std::cos(turn), std::sin(turn), 0.0f};
-                const float half = width * 0.5f;
+                const float half = width * (isCover ? 0.8f : 0.5f);
                 const float rise = height * top;
                 const auto corner = [&](int c, Vec3 position, float fraction, float side) {
                     SceneVertex vertex = source[c];
@@ -197,6 +249,22 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
         }
         std::stable_sort(blades.begin(), blades.end(),
                          [](const Blade& a, const Blade& c) { return a.random < c.random; });
+        // The bin's bounds from its blades (a retail bin's faces may reach far past its 2.6 m cell), plus the
+        // distance LOD's widening (3.5 x a half width), for the CPU's view culling (VulkanScene::natureGrassIndices).
+        if (!blades.empty()) {
+            Vec3 low = blades.front().corners[0].position;
+            Vec3 high = low;
+            float widest = 0.0f;
+            for (const Blade& blade : blades) {
+                for (const SceneVertex& v : blade.corners) {
+                    low = {std::min(low.x, v.position.x), std::min(low.y, v.position.y), std::min(low.z, v.position.z)};
+                    high = {std::max(high.x, v.position.x), std::max(high.y, v.position.y), std::max(high.z, v.position.z)};
+                    widest = std::max(widest, std::fabs(v.normal.z));
+                }
+            }
+            batch.center = (low + high) * 0.5f;
+            batch.natureRadius = length(high - low) * 0.5f + 3.5f * widest;
+        }
         for (const Blade& blade : blades) {
             const std::uint32_t first = static_cast<std::uint32_t>(scene.vertices.size());
             scene.vertices.insert(scene.vertices.end(), std::begin(blade.corners), std::end(blade.corners));

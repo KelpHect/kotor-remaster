@@ -487,6 +487,11 @@ bool VulkanScene::createShadowVariants(const VkFormat* formats, std::uint32_t fo
     fanAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
     fanAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
         | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    if (formatCount > 1u) {
+        // Remaster: the HDR alpha is the cover of what is drawn (atmos_composite.frag lays the procedural sky under
+        // it); a shadow darkens what is there and covers nothing.
+        fanAttachment.colorWriteMask &= ~VK_COLOR_COMPONENT_A_BIT;
+    }
     std::array<VkPipelineColorBlendAttachmentState, 3> fanAttachments{fanAttachment, masked[1], masked[2]};
     VkPipelineColorBlendStateCreateInfo fanBlend = blend;
     fanBlend.pAttachments = fanAttachments.data();
@@ -1133,6 +1138,7 @@ VulkanScene::GpuMesh VulkanScene::uploadMesh(const std::vector<kotor::SceneVerte
     GpuMesh mesh;
     mesh.entity = entity;
     mesh.batches = batches;
+    filterWaterBatches(mesh.batches);
     mesh.vertexBytes = vertices.size() * sizeof(kotor::SceneVertex);
     if (natureCapable_) {
         // Lane nature: where each batch stands (its sway weights run from its lowest to its highest point).
@@ -1458,6 +1464,7 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
         }
     }
 
+    updateWaterLayout(scene);
     GpuMesh room = uploadMesh(scene.vertices, scene.indices, scene.batches, UINT32_MAX, error);
     // A module can have no static geometry at all: M12ab's rooms all move with scriptloop clips
     // (00646180), so everything it draws is in entity meshes. Draws skip a mesh without buffers.
@@ -1642,6 +1649,9 @@ bool VulkanScene::syncMeshes(const kotor::Scene& scene, std::string& error)
         // The white stand-in stays last.
         textures_.insert(textures_.end() - 1, texture);
     }
+    if (knownTextures != scene.textures.size()) {
+        updateWaterLayout(scene);
+    }
     std::unordered_map<std::uint64_t, std::size_t> held;
     held.reserve(meshes_.size());
     for (std::size_t i = 1; i < meshes_.size(); ++i) {
@@ -1660,6 +1670,7 @@ bool VulkanScene::syncMeshes(const kotor::Scene& scene, std::string& error)
             next.push_back(std::move(meshes_[found->second]));
             meshes_[found->second] = GpuMesh{};
             next.back().batches = entityMesh.batches;
+            filterWaterBatches(next.back().batches);
             next.back().entity = entityMesh.entity;
             ++reused;
         } else {
@@ -2269,7 +2280,7 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             setModelRows(push.modelRows, identity);
             const kotor::SampledLight none;
             for (const kotor::TextureBatch& batch : scene_->particleMesh.batches) {
-                if (batch.firstIndex + batch.indexCount <= available) {
+                if (batch.firstIndex + batch.indexCount <= available && !waterHides(batch.texture)) {
                     drawBatch(commandBuffer, batch, push, none, false);
                 }
             }
@@ -2288,7 +2299,9 @@ void VulkanScene::draw(VkCommandBuffer commandBuffer, const SceneCamera& camera,
     msaaActive_ = msaaReady();
     std::size_t drawnMeshes = 0;
     const bool midScene = rt_ != nullptr && rtPrepared_ && motion_ != nullptr && midSceneHook_ && rt_->midSceneReady();
-    if (rt_ != nullptr && rtPrepared_ && motion_ != nullptr && (rt_->traced() || midScene)) {
+    const bool rtSplit = rt_ != nullptr && rtPrepared_ && motion_ != nullptr && (rt_->traced() || midScene);
+    const bool water = motion_ != nullptr && waterOn_ && waterSceneHook_;
+    if (rtSplit || water) {
         // AO, GI and the emissive light composite onto every surface that writes depth (the solid and
         // the blended ones), before the additive glows and the particles. Path tracing and caustics
         // (lane rm-pt) run there too.
@@ -2300,7 +2313,13 @@ void VulkanScene::draw(VkCommandBuffer commandBuffer, const SceneCamera& camera,
         }
         phase_ = Phase::Blended;
         recordMeshes(commandBuffer, camera, aspect, nullptr);
-        rt_->composite(commandBuffer, extent);
+        if (rtSplit) {
+            rt_->composite(commandBuffer, extent);
+        }
+        if (water) {
+            // Lane water: over every surface that writes depth, under the glows and the particles.
+            waterSceneHook_(commandBuffer, rtSplit && rt_->traced());
+        }
         phase_ = Phase::BlendedAdditive;
         recordMeshes(commandBuffer, camera, aspect, nullptr);
         phase_ = Phase::All;
@@ -2779,6 +2798,101 @@ bool VulkanScene::createSurfaceTable(std::string& error)
     return true;
 }
 
+void VulkanScene::updateWaterLayout(const kotor::Scene& scene)
+{
+    // Lane water: only in the remaster frame, only for a scene light file with an enabled "water" block (the file
+    // itself applies only to the remaster frame).
+    const bool wanted = remasterReady() && scene.sceneLight != nullptr && scene.sceneLight->water
+        && scene.sceneLight->water->enabled;
+    if (!wanted) {
+        if (waterOn_) {
+            ++waterRevision_;
+        }
+        waterOn_ = false;
+        waterLayout_ = {};
+        if (rt_ != nullptr) {
+            rt_->setWaterHidden(nullptr);
+        }
+        return;
+    }
+    if (!surfaceOverridesRead_ && !surfaceOverridesPath_.empty()) {
+        surfaceOverridesRead_ = true;
+        std::string why;
+        if (!kotor::loadSurfaceOverrides(surfaceOverridesPath_, surfaceOverrides_, why)) {
+            surfaceOverrides_.clear();
+        }
+    }
+    const std::vector<kotor::SurfaceMaterial> table =
+        kotor::classifySceneSurfaces(scene, surfaceOverrides_.empty() ? nullptr : &surfaceOverrides_);
+    waterLayout_ = kotor::buildWaterLayout(scene, *scene.sceneLight->water, table);
+    waterOn_ = true;
+    ++waterRevision_;
+    if (rt_ != nullptr) {
+        rt_->setWaterHidden(&waterLayout_.hiddenTextures);
+    }
+    std::string names;
+    for (const std::string& name : waterLayout_.hiddenNames) {
+        names += (names.empty() ? "" : " ") + name;
+    }
+    std::size_t roomBatches = 0;
+    for (const kotor::TextureBatch& batch : scene.batches) {
+        roomBatches += waterHides(batch.texture) ? 1u : 0u;
+    }
+    std::size_t entityBatches = 0;
+    for (const kotor::EntityMesh& mesh : scene.entityMeshes) {
+        for (const kotor::TextureBatch& batch : mesh.batches) {
+            entityBatches += waterHides(batch.texture) ? 1u : 0u;
+        }
+    }
+    logInfo(concat("Remaster water: hides ", waterLayout_.hiddenNames.size(), " textures (", names, "): ", roomBatches,
+                   " room batches, ", entityBatches, " entity batches; ", waterLayout_.bodies.size(), " bodies"));
+    if (const char* scan = SDL_getenv("KOTOR_WATER_SCAN"); scan != nullptr && *scan == '1') {
+        // Which surfaces could be retail's water and surf: every texture with its batches, blend, UV motion and height.
+        const auto describe = [&](const kotor::TextureBatch& batch, const std::vector<kotor::SceneVertex>& vertices,
+                                  const std::vector<std::uint32_t>& indices, const char* owner, bool byVertex) {
+            float lo = 1e30f;
+            float hi = -1e30f;
+            for (std::uint32_t i = 0; i < batch.indexCount; ++i) {
+                const std::size_t at = static_cast<std::size_t>(batch.firstIndex) + i;
+                const std::size_t vi = byVertex ? at : (at < indices.size() ? indices[at] : vertices.size());
+                if (vi < vertices.size()) {
+                    lo = std::min(lo, vertices[vi].position.z);
+                    hi = std::max(hi, vertices[vi].position.z);
+                }
+            }
+            const std::string name = batch.texture < scene.textures.size() ? scene.textures[batch.texture].name : "?";
+            logInfo(concat("water scan: ", owner, " ", name, " blend ", static_cast<int>(batch.blend), " tris ",
+                           batch.indexCount / 3u, " scroll ", batch.scrollU, ",", batch.scrollV, " cycle ", batch.cycleX,
+                           "x", batch.cycleY, " env-only ", batch.envOnlyAlpha, " room ", batch.room, " z ", lo, "..", hi));
+        };
+        for (const kotor::TextureBatch& batch : scene.batches) {
+            describe(batch, scene.vertices, scene.indices, "room", false);
+        }
+        for (const kotor::EntityMesh& mesh : scene.entityMeshes) {
+            for (const kotor::TextureBatch& batch : mesh.batches) {
+                describe(batch, mesh.vertices, mesh.indices, mesh.entity == UINT32_MAX ? "room-part" : "entity", false);
+            }
+        }
+        for (const kotor::TextureBatch& batch : scene.particleMesh.batches) {
+            describe(batch, scene.particleMesh.vertices, {}, "particles", true);
+        }
+    }
+}
+
+void VulkanScene::filterWaterBatches(std::vector<kotor::TextureBatch>& batches) const
+{
+    if (!waterOn_) {
+        return;
+    }
+    std::erase_if(batches, [&](const kotor::TextureBatch& batch) { return waterHides(batch.texture); });
+}
+
+float VulkanScene::waterMaterialF0() const
+{
+    const std::uint32_t texture = waterLayout_.materialTexture;
+    return texture < surfaceRecords_.size() ? surfaceRecords_[texture].f0 : 0.02f;
+}
+
 void VulkanScene::writeSurfaceTable(const kotor::Scene& scene)
 {
     if (surfaceMapped_ == nullptr) {
@@ -2878,11 +2992,10 @@ void VulkanScene::writeNatureTextures(const kotor::Scene& scene)
 std::uint32_t VulkanScene::natureGrassIndices(const kotor::TextureBatch& batch, kotor::Vec3 eye,
                                               const float* viewProjection) const
 {
-    // A bin's blades lie within about 3.5 m of its centre (a 2.6 m cell, the scatter, the widening) and rise under
-    // 2 m: a sphere of 4.5 m around a point 1 m up. Outside the view frustum (column-major clip rows; the left,
-    // right, bottom and top planes): nothing.
-    constexpr float kRadius = 4.5f;
-    const kotor::Vec3 centre = batch.center + kotor::Vec3{0.0f, 0.0f, 1.0f};
+    // The batch's sphere (kotor::buildNatureGrass: its blades' bounds and their widest LOD). Outside the view
+    // frustum (column-major clip rows; the left, right, bottom and top planes): nothing.
+    const float kRadius = std::max(batch.natureRadius, 4.5f);
+    const kotor::Vec3 centre = batch.center;
     const float* m = viewProjection;
     for (int plane = 0; plane < 4; ++plane) {
         const int row = plane / 2;
@@ -3466,12 +3579,18 @@ void VulkanScene::prepareRayTracing(VkCommandBuffer commandBuffer, const SceneCa
         const float aspect = extent.height > 0 ? static_cast<float>(extent.width) / extent.height : 1.0f;
         recordMeshes(commandBuffer, camera, aspect, nullptr);
         phase_ = Phase::All;
+        if (waterOn_ && waterLayerHook_ && rt_->modes().tracedScene()) {
+            waterLayerHook_(commandBuffer, false);
+        }
         rt_->endGBuffer(commandBuffer);
         if (rt_->mirrorReady()) {
             rt_->beginMirror(commandBuffer);
             phase_ = Phase::Mirror;
             recordMeshes(commandBuffer, camera, aspect, nullptr);
             phase_ = Phase::All;
+            if (waterOn_ && waterLayerHook_) {
+                waterLayerHook_(commandBuffer, true);
+            }
             rt_->endGBuffer(commandBuffer);
         }
         rt_->traceScreen(commandBuffer);

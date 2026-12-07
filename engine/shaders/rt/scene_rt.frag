@@ -149,6 +149,12 @@ void writeRemasterTargets(vec4 colour)
     fragMotion = vec4(vPreviousClip.w > 1e-6 ? (previous - current) * 0.5 : vec2(0.0), 0.0, solid ? 1.0 : 0.0);
     float strength = pc.motion.y > 1.5 ? max(colour.r, max(colour.g, colour.b)) * colour.a : colour.a;
     fragReactive = solid ? 0.0 : clamp(strength * 0.9, 0.0, 0.9);
+    if (pc.motion.y < 0.5) {
+        // An opaque batch covers its pixel whole: the HDR alpha holds the cover of what is drawn (frame.md "HDR
+        // alpha"), and the texel's own alpha (an env mask, a cutout's reference) is not cover. Without this a blended
+        // leaf over an opaque texel of alpha < 1 left a part uncovered and the procedural sky showed through.
+        fragColor.a = 1.0;
+    }
 }
 #endif
 
