@@ -201,8 +201,17 @@ void main()
         vec3 albedo = pow(texel.rgb, vec3(2.2));
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {
-            float baked = dot(texture(lightmapTexture, vTexCoord1).rgb, vec3(0.2126, 0.7152, 0.0722));
+            vec3 bakedRgb = texture(lightmapTexture, vTexCoord1).rgb;
+            float baked = dot(bakedRgb, vec3(0.2126, 0.7152, 0.0722));
             occlusion = mix(1.0, clamp(baked * 1.4, 0.0, 1.0), rl.skyRadiance.w);
+            if (rl.gi.z > 0.0) {
+                // Lane worlds (relight lightmap_tint): retail colours sand and rock through the bake; keep its chroma
+                // (linear, luminance 1) on the albedo, so a relit dune keeps its gold.
+                vec3 bakedLinear = pow(bakedRgb, vec3(2.2));
+                float bakedLum = dot(bakedLinear, vec3(0.2126, 0.7152, 0.0722));
+                vec3 chroma = bakedLum > 1e-3 ? clamp(bakedLinear / bakedLum, vec3(0.0), vec3(3.0)) : vec3(1.0);
+                albedo *= mix(vec3(1.0), chroma, rl.gi.z);
+            }
         }
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
                                          relightIndirect(gl_FragCoord));

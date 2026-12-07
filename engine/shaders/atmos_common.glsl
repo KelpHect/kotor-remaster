@@ -22,7 +22,8 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 grade1;           // rgb 1 / gamma, w saturation
     vec4 grade2;           // rgb gain, w contrast
     vec4 grade3;           // rgb white balance, w 1 = grade on
-    vec4 range;            // x clear distance (metres, 0 = none), y sky veil (share of the haze before the sky)
+    vec4 range;            // x clear distance (metres, 0 = none), y sky veil (share of the haze before the sky), z the
+                           // lights' haze strength, w the cap of their glow (linear luminance, 0 = none)
     vec4 skySun;           // procedural sky (kotor/SkyState.h): xyz toward the sun, w turbidity
     vec4 skyMoon;          // xyz toward the moon, w phase (0 new, 0.5 full)
     vec4 skyMoonLight;     // rgb the moon's light above the atmosphere, w the disc's brightness

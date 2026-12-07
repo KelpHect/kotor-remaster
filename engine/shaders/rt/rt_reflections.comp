@@ -48,6 +48,19 @@ bool tracedMaterial(float tag, out SurfaceMaterial m, out float texelAlpha)
     return true;
 }
 
+// Lane worlds: the hit's surface class is the sky (a dome: MDL no fog, or a listed sky room's texture).
+bool hitIsSkyDome(Surface s)
+{
+    GeomRecord r = rtRecord(s.record);
+    uvec2 address = uvec2(r.pad0, r.pad1);
+    if (address == uvec2(0u)) {
+        return false;
+    }
+    SurfaceTable table = SurfaceTable(address);
+    uint count = table.surfaceHeader.x;
+    return count != 0u && r.texture < count && table.surfaceRecords[r.texture].kind == kSurfSky;
+}
+
 uint pcgHash(uint v)
 {
     uint state = v * 747796405u + 2891336453u;
@@ -120,6 +133,11 @@ bool reflectionAt(TracedSurface s, bool base, float roughness, ivec2 pixel, out 
     vec3 r = reflectionDirection(view, s.shade, roughness, pixel);
     Surface hit = traceClosest(s.position + s.geometry * s.offset, r, rtFrame.fogRange.z, kMaskAll);
     traced = vec4(s.position, (base ? 2.0 : 1.0) + clamp(roughness, 0.0, 1.0) * 0.49);
+    if (hit.hit && hitIsSkyDome(hit)) {
+        // Lane worlds: a painted sky dome is the sky, not a mirror image of its clouds: the ray left the area (a
+        // miss: the environment map stays on a mirror-layer surface). Covers scenes whose dome stays in the TLAS.
+        hit.hit = false;
+    }
     if (hit.hit) {
         float travelled = length(s.position - rtFrame.eye.xyz) + hit.t;
         result = vec4(applyFog(shadeSurface(hit, travelled), hit.t), 1.0);
