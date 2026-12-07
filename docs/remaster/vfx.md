@@ -39,10 +39,29 @@ unlit sprite draw never reads.
 | `particles.lit`, `backlight`, `sun` | smoke and dust shaded by the sun (share; default 1 with a time of day or a file sun, else 0), sky, ambient and the 8 nearest lights; back light through thin edges |
 | `particles.emissive` | HDR gain on fire, sparks and glows (into the bloom) |
 | `particles.motion` | curl-noise billowing of smoke inside its flipbook cell |
+| `particles.firefly_density` | x retail's firefly count (bug emitters), extras wandering near the originals (0-4, default 1); read with `"enabled": false` too |
 | `particles.spark_blur` | seconds of shutter: camera-facing spark sprites become streaks along their motion across the view, head at the particle (default 1/30; 0 = round sprites as retail) |
 | `particles.lights`, `light_intensity`, `light_radius` | fire and spark emitters become short-range flickering lights |
 | `particles.volumetric` | large smoke / steam emitters add density to the volumetric haze |
 | `particles.ambient[]` | `motes`, `streaks` (blowing sand / floor dust), `embers` (from fire emitters), `fireflies` (night insects, fade in from `night`), `devils` (dust devils), `spores` (see below). None is on unless listed: no scene gets fireflies or spores by default |
+
+### Retail fireflies (always, in Remaster)
+
+Retail's bug emitters (node named `bug*` or `*firefl*`; kas_m23aa `bugs09`, `bugs11`, texture `fx_flare03`) drew as
+white flare discs that read as snow. `Particles.cpp` tags their sprite batches `vfxKind = kVfxRetailFirefly` (11;
+Classic never reads it) and the remaster particle shader draws each as a warm yellow-green point: an HDR core about two
+pixels across that reaches the bloom, and a soft halo about 4-8 px across at 1080p, whatever the sprite's size (the
+corner derivatives give pixels). `shapeRetailFireflies` (Remaster frames only, after `buildParticleMesh`) grows any
+sprite under 24 px across so the halo fits. Each blinks on its own (3-6 s from the particle's seed) and glows about
+60% of the time; far ones are a little dimmer (down to 45% past 18 m) so a deep view does not read as a star field.
+Retail's emitter still spawns and moves them, and the near-camera fade keeps them off the lens. A scene without a
+`"particles"` block gets this too (`particleVfxForDraw`: firefly-only defaults); every other sprite then draws as
+before.
+
+`particles.firefly_density` (0-4, default 1) multiplies retail's count: each bug gets `density - 1` extra copies (the
+fraction by the seed), 0.8-2.2 m away, wandering slowly around it, with seeds (blinks) of their own, in a batch after
+the rest. It is read even with `"enabled": false`, so `"particles": {"enabled": false, "firefly_density": 2.5}`
+thickens the fireflies alone (Kashyyyk: 2-3).
 
 ### Spores (`"type": "spores"`)
 
