@@ -72,4 +72,4 @@ haze adds its own share with MAX. There is still no separate transparency-and-co
 - Motes are not shadowed (the particle shader has no sun shadow map); they sparkle by the sun's forward phase.
 - Sprites that spin (retail `particleRot`) still spin; the billow breaks up the flat rotating card.
 - The RT emissive pass (lane emissive) does not see particles; they light through the light list.
-- Ambient effects sit at a fixed height above `base_height`, not on the terrain; soft fading hides buried ones.
+- Ambient effects follow the walkable floor under them (a coarse grid of the walkmesh, up to four stacked floors, none above the eye); off the walkmesh or with a fixed `base_height` they use that plane.

@@ -539,8 +539,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kVfxParticleFragSpv",
-      "sha256": "3809439c0508c25e1dd70be331a6bda68cddc89a0c95b2db933844266be1e40d",
-      "bytes": 28504
+      "sha256": "f95acf60ec80e61089e9e188ebc33e750bceafe42ed9aa731af4fdf9a7a69eb2",
+      "bytes": 29276
     }
   ]
 }
