@@ -139,7 +139,7 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
     } else if (key == "tonemap") {
         out.tonemap = on;
     } else if (key == "bloom_knee") {
-        out.bloomKnee = std::clamp(value, 0.0f, 1.0f);
+        out.bloomKnee = std::clamp(value, 0.0f, 4.0f);
     } else if (key == "debug_materials") {
         out.debugMaterials = on;
     } else {

@@ -258,9 +258,8 @@ void writeRemasterTargets(vec4 colour)
 struct RelightObjectFill {
     vec3 light; // linear irradiance added to the relit result (times the albedo)
 };
-const float kObjectFillMin = 0.6;   // the retail share kept under a strong relight
-const float kObjectFillGive = 0.5;  // how much of the relight's own light replaces the retail share
-const float kObjectRim = 0.45;
+const float kObjectSky = 0.2;  // the share of the sky hemisphere or traced bounce a relit object takes
+const float kObjectRim = 0.12; // lane blacks: 0.45 lit every grazing edge of a dark suit or hair like a sheen
 RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 indirect)
 {
     vec3 light = pc.ambient.rgb;
@@ -276,7 +275,10 @@ RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 in
     }
     vec3 retail = pow(min(light, vec3(1.0)), vec3(2.2));
     RelightObjectFill fill;
-    fill.light = max(retail - relit * kObjectFillGive, retail * kObjectFillMin);
+    // Lane blacks: a floor, not an extra light. The fill tops the relight up to Classic's level where it falls short
+    // and adds nothing where the relight already reaches it; adding at least 0.6 of Classic's object light on top of
+    // the relight lit suits, hair and plates twice (grey, silvery, a sheen at night).
+    fill.light = max(retail - relit, vec3(0.0));
     // Rim: grazing view angles take the surrounding light (no shadowing: a soft wrap, not a lamp).
     float nv = clamp(dot(normal, normalize(rl.eye.xyz - world)), 0.0, 1.0);
     vec3 around = indirect.w > 0.5 ? indirect.rgb : mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, 0.5 + 0.5 * normal.z);
@@ -363,6 +365,9 @@ void main()
     }
     vec3 color;
     vec3 litTerm = vec3(1.0);
+#ifdef RELIGHT
+    float gRelitEnvWeight = -1.0; // >= 0: a relit fragment's weight for retail's env map
+#endif
     float alpha = texel.a * vTint.a;
     if (pc.params.w > 2.5) {
         // Force shell: the program's colour is env[12].w = 1, so the pass is the texel, unlit, at its own alpha.
@@ -379,7 +384,19 @@ void main()
         float packed = -pc.motion.w - 1.0;
         float roughness = clamp(mod(packed, 256.0) / 255.0, 0.02, 1.0);
         float metalness = clamp(mod(floor(packed / 256.0), 256.0) / 255.0, 0.0, 1.0);
+        // The retail env map below: only on room surfaces the table calls metal. Not on relit objects: their metal
+        // texels (the env mask) take the relight's own specular; retail's chrome cube map, lit by the relit
+        // irradiance, turned armour plates white (kas_m23aa at night).
+        gRelitEnvWeight = (pc.lightColours[3] & kRelitObjectBit) != 0u ? 0.0 : metalness;
         int emitterSlot = int(floor(packed / 65536.0));
+        if (pc.params.z > 0.5 && pc.params.z < 1.5) {
+            // Retail's env mask (0046ff70: the env map at 1 - texel alpha) says which texels are the bare metal; the
+            // rest of the texture (paint, decals, grime) is not.
+            metalness *= 1.0 - texel.a;
+            // Nor are they smooth: only the masked texels keep the record's roughness (an armour plate, a floor's
+            // polished inlay); cloth, skin and paint around them are matte.
+            roughness = mix(max(roughness, 0.7), roughness, 1.0 - texel.a);
+        }
         vec3 albedo = pow(texel.rgb, vec3(2.2));
         // Lane pbr: the maps' normal (its shortening in the mips widens the lobe: Toksvig), roughness (never
         // glossier than the table), AO and cavity.
@@ -427,6 +444,13 @@ void main()
         natureRough(roughness, metalness); // hook 3: grass blades fully rough, no highlight; foliage at least 0.9
 #endif
         vec4 indirect = relightIndirect(gl_FragCoord);
+        if ((pc.lightColours[3] & kRelitObjectBit) != 0u) {
+            // A relit object has no lightmap to say how much sky it sees: the full hemisphere (sky x3.5 on Kashyyyk at
+            // night), or the traced bounce that sees the same sky (gi_strength 1.5), lit figures near white under a canopy
+            // whose floor its lightmap keeps dark, and the smooth shape shading read as a sheen. It takes a fifth of either;
+            // Classic's object light (relightObjectFill) stays the floor, so it is never darker than Classic.
+            occlusion = kObjectSky;
+        }
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
                                          indirect);
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
@@ -495,11 +519,22 @@ void main()
             color = env;
             alpha = vTint.a * (pc.params.z - 2.0);
         } else {
+            // A relit fragment shades its own specular (relight.glsl, the material's roughness and metalness, the env
+            // mask): retail's env map on top doubled it, and on skin, cloth, wood and paint whose TXI names an env
+            // map (cm_specmap, cm_baremetal on pfbd01, cm_kashyyyk) it was the plastic and wet look. It stays only on
+            // what the material table calls metal (gRelitEnvWeight; -1 outside relight: retail's maths).
             // Retail ATI program 830258 with a lightmap adds the environment. The bump route 00470860 adds with or
             // without a lightmap. Without a lightmap, retail's route without fragment shaders (0046ff70, the one
             // the retail captures take) draws the cube map alone under the vertex lighting (texture env MODULATE),
             // then the texture over it with SRC_ALPHA / ONE_MINUS_SRC_ALPHA (0073f270): the reflection is lit.
-            color = pc.params.y > 0.5 || BUMP_FIELD != 0u ? color + env * (1.0 - texel.a) : mix(env * (pc.params.z > 1.1 ? vec3(1.0) : litTerm), color, texel.a);
+#ifdef RELIGHT
+            if (gRelitEnvWeight >= 0.0) {
+                color += env * (pc.params.y > 0.5 ? vec3(1.0) : litTerm) * ((1.0 - texel.a) * gRelitEnvWeight);
+            } else
+#endif
+            {
+                color = pc.params.y > 0.5 || BUMP_FIELD != 0u ? color + env * (1.0 - texel.a) : mix(env * (pc.params.z > 1.1 ? vec3(1.0) : litTerm), color, texel.a);
+            }
             alpha = vTint.a;
         }
     }

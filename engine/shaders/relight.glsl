@@ -189,7 +189,8 @@ vec4 relightIndirect(vec4 fragCoord)
 
 // `indirect` (relightIndirect): where w is 1, the traced bounce replaces the sky hemisphere (the rays see the sky
 // where it is open, and walls where it is not), for the diffuse lobe and, as the light a rough surface reflects, for
-// the specular one: the material table makes most walls metal, which have no diffuse lobe to bleed colour into.
+// the specular one. The kept lightmap occlusion dims it as it dims the hemisphere: one denoised ray per pixel
+// cannot see a crevice, a corner or the space under a ledge, which the lightmap baked at texel scale.
 RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion, float roughness, float metalness, vec2 pixel,
                            vec4 indirect)
 {
@@ -235,8 +236,9 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
     float nv = max(dot(n, v), 0.0);
     vec3 fresnel = (f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0)) * mix(1.0, kRelightThinSpecular, gRelightThin);
     if (indirect.w > 0.5) {
-        result.radiance += (diffuse + fresnel * RELIGHT_SPECULAR * gRelightCavity) * indirect.rgb * gRelightAo;
-        result.irradiance += indirect.rgb * gRelightAo;
+        vec3 bounce = indirect.rgb * occlusion * gRelightAo;
+        result.radiance += (diffuse + fresnel * RELIGHT_SPECULAR * gRelightCavity) * bounce;
+        result.irradiance += bounce;
     } else {
         result.radiance += diffuse * hemisphere * gRelightAo
             + reflected * fresnel * (1.0 - roughness) * RELIGHT_SPECULAR * gRelightAo * gRelightCavity;
