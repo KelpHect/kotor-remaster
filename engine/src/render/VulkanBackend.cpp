@@ -457,6 +457,7 @@ public:
         if (sceneReady_ && options_.remaster.enabled && remasterDevice_) {
             remaster_ = options_.remaster;
             sceneRenderer_.setViewCulling(remaster_.culling);
+            rayTracing_.setRtCulling(remaster_.culling);
             enableRemasterFrame();
             initializeRayTracing();
             if (remasterAvailable_) {
@@ -2622,7 +2623,7 @@ private:
             || !sceneRenderer_.enableRemaster(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
                                               VulkanFrame::kReactiveFormat, error)
             || !remasterPost_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_,
-                                         VulkanFrame::kColourFormat, error)) {
+                                         VulkanFrame::kColourFormat, error, true)) {
             logWarn(concat("Remaster frame unavailable, Classic kept: ", error));
             frame_.shutdown();
             refuseHdr();
@@ -2994,7 +2995,10 @@ private:
         const bool rayTracing = rayTracingOn_ && sceneReady_ && scene_ != nullptr;
         if (rayTracing) {
             rayTracing_.setWorkloadScale(workload);
-            rayTracing_.setRayQuality(remaster_.rayTracing.quality >= 0 ? remaster_.rayTracing.quality : rayQuality_);
+            // A pinned level as asked; auto under --rt-full-workload (final stills on a shared GPU, whose timings say
+            // nothing about the player's frame) takes "high"; else the measured level (updateRayQuality).
+            rayTracing_.setRayQuality(remaster_.rayTracing.quality >= 0 ? remaster_.rayTracing.quality
+                                      : fullWorkloadForced() ? kFullWorkloadQuality : rayQuality_);
             rayTracing_.beginFrame(commandBuffer, currentFrame_);
         }
         gpuProfiler().mark(commandBuffer, "setup");
@@ -3021,6 +3025,14 @@ private:
             targets[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             targets[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             targets[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        }
+        // The procedural sky replaces the sky rooms (VulkanAtmosphere::replacesSky): they are left out, and the HDR
+        // target starts at 0 so its alpha is the cover of what is drawn over the sky.
+        const bool skyReplaced = sceneReady_ && scene_ != nullptr && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE
+            && atmosphere_.replacesSky(scene_);
+        sceneRenderer_.setHiddenRooms(skyReplaced ? &atmosphere_.skyRoomsOf(*scene_) : nullptr);
+        if (skyReplaced) {
+            sky.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
         }
         targets[0].clearValue = sky;
         VkRenderingAttachmentInfo depthAttachment{};
@@ -3157,6 +3169,7 @@ private:
         }
         vkCmdEndRendering(commandBuffer);
         sceneRenderer_.setRemasterPass(nullptr, 0);
+        sceneRenderer_.setHiddenRooms(nullptr);
         gpuProfiler().mark(commandBuffer, "classic-fx");
         if (rayTracing) {
             rayTracing_.endFrame(commandBuffer);
@@ -3216,7 +3229,8 @@ private:
                 // The depth of field runs between AO and bloom (render/VulkanDof.h).
                 postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
                                sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera,
-                               dofRun ? dofPass : std::function<void()>{});
+                               dofRun ? dofPass : std::function<void()>{}, frame_.reactiveImage(),
+                               frame_.reactiveView());
             } else {
                 dofPass();
             }
@@ -3932,6 +3946,7 @@ private:
     // Lane perf: the ray quality level of --rt-quality auto (rays per pixel for GI, rough reflections and AO), its
     // ceiling (lowered when a step had to come back down) and the frames measured at the current level.
     static constexpr std::uint32_t kQualityReadings = 30;
+    static constexpr int kFullWorkloadQuality = 2; // --rt-quality auto with --rt-full-workload: high
     int rayQuality_ = 0;
     int rayQualityCeiling_ = 3;
     std::uint32_t qualityReadings_ = 0;
@@ -4158,7 +4173,7 @@ private:
     // which overestimates (the raster does not grow), so a step up is never optimistic.
     void updateRayQuality(const GpuWatchdog::Reading& reading, bool warmup)
     {
-        if (!rayTracingOn_ || remaster_.rayTracing.quality >= 0 || options_.fixedDt > 0.0) {
+        if (!rayTracingOn_ || remaster_.rayTracing.quality >= 0 || options_.fixedDt > 0.0 || fullWorkloadForced()) {
             return;
         }
         if (warmup || canaryPhase_ < kCanaryPhases - 1 || reading.scale < 1.0f

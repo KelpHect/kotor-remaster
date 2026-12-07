@@ -33,6 +33,10 @@ constexpr std::uint32_t kMaskSmall = 4u;
 constexpr float kSmallInstanceRadius = 0.2f;
 // What VulkanScene pads a moving mesh's view-culling box by (buildCullBoxes: jitter, then the vertex ring's lag).
 constexpr float kMeshBoxPad = 0.3f;
+// TLAS culling (VulkanRemaster::rtKeeps): the radius around the eye inside which every dynamic instance stays in the
+// TLAS, and the margin of the view's side planes beyond it (metres).
+constexpr float kRtKeepRadius = 24.0f;
+constexpr float kRtViewMargin = 4.0f;
 constexpr std::uint32_t kGeomAlphaTest = 1u;
 constexpr std::uint32_t kGeomLightmap = 2u;
 constexpr std::uint32_t kGeomDynamic = 4u;
@@ -2339,7 +2343,7 @@ void VulkanRemaster::readTimestamps(std::uint32_t slot)
         logInfo(concat("remaster gpu ms (avg of ", timeFrames_, " frames, ", extent_.width, "x", extent_.height,
                        "): as ", ms(kStampAs), " shadowmap ", ms(kStampShadowMap), " gbuffer ", ms(kStampGBuffer),
                        " rays ", ms(kStampRays), " denoise ", ms(kStampDenoise), " scene ", ms(kStampScene),
-                       " post+ui ", ms(kStampEnd), " frame ", ms(0), " | ray quality ", rayQuality_, " lights ", lightCount_, " emissive ", emissiveCount_, " instances ", lastInstanceCount_, " (small ", smallInstances_, ") blas ",
+                       " post+ui ", ms(kStampEnd), " frame ", ms(0), " | ray quality ", rayQuality_, " lights ", lightCount_, " emissive ", emissiveCount_, " instances ", lastInstanceCount_, " (small ", smallInstances_, ", culled ", rtCulled_, ") blas ",
                        blas_.size(), " (", blasBytes_ / (1024u * 1024u), " MiB) builds ", blasBuilds_, " refits ",
                        blasUpdates_));
         timeSums_ = {};
@@ -2574,8 +2578,37 @@ const char* VulkanRemaster::checkTlasInstance(const Placed& p, const std::unorde
     return nullptr;
 }
 
+bool VulkanRemaster::rtKeeps(const RemasterInstance& instance, const kotor::Vec3& eye, const CullFrustum& frustum) const
+{
+    if (!frustum.active() || !instance.dynamic || instance.key == kStaticKey || !instance.meshBox.valid()) {
+        return true;
+    }
+    // The box in world space (rotation + translation of the model matrix, as CullFrustum::visible).
+    const CullBox& box = instance.meshBox;
+    const float* m = instance.model.data();
+    const kotor::Vec3 c{(box.low.x + box.high.x) * 0.5f, (box.low.y + box.high.y) * 0.5f, (box.low.z + box.high.z) * 0.5f};
+    const kotor::Vec3 e{(box.high.x - box.low.x) * 0.5f, (box.high.y - box.low.y) * 0.5f, (box.high.z - box.low.z) * 0.5f};
+    const kotor::Vec3 wc{m[0] * c.x + m[4] * c.y + m[8] * c.z + m[12], m[1] * c.x + m[5] * c.y + m[9] * c.z + m[13],
+                         m[2] * c.x + m[6] * c.y + m[10] * c.z + m[14]};
+    const kotor::Vec3 we{std::abs(m[0]) * e.x + std::abs(m[4]) * e.y + std::abs(m[8]) * e.z,
+                         std::abs(m[1]) * e.x + std::abs(m[5]) * e.y + std::abs(m[9]) * e.z,
+                         std::abs(m[2]) * e.x + std::abs(m[6]) * e.y + std::abs(m[10]) * e.z};
+    // Near the eye: kept whatever the direction, for the off-screen shadows (a lamp's or the sun's) and reflections
+    // (behind the camera in a polished floor) of what stands around the viewer.
+    const float dx = std::max(std::abs(wc.x - eye.x) - we.x, 0.0f);
+    const float dy = std::max(std::abs(wc.y - eye.y) - we.y, 0.0f);
+    const float dz = std::max(std::abs(wc.z - eye.z) - we.z, 0.0f);
+    if (dx * dx + dy * dy + dz * dz <= kRtKeepRadius * kRtKeepRadius) {
+        return true;
+    }
+    // Farther: kept when inside the view's side planes grown by kRtViewMargin plus three times its height (a low sun
+    // casts a shadow about three heights long into the view from a tree or a building outside it).
+    return frustum.visible(wc, we, kRtViewMargin + 3.0f * 2.0f * we.z);
+}
+
 void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
-                                                 const std::vector<RemasterInstance>& instances)
+                                                 const std::vector<RemasterInstance>& instances,
+                                                 const kotor::Vec3& eye, const float* viewProjection)
 {
     if (rtFilterLog_.meshes != 0) {
         logInfo(concat("remaster RT geometry", scene_ != nullptr ? concat(" on ", scene_->module) : std::string(),
@@ -2616,6 +2649,9 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     std::unordered_set<const Blas*> queued;
     VkDeviceSize scratchTotal = 0;
     blasBytes_ = 0;
+    // TLAS culling (setRtCulling): not with the path tracer, nor in KOTOR_RT_PHASE=static.
+    const CullFrustum rtFrustum(rtCulling_ && !pathTracer_ && viewProjection != nullptr ? viewProjection : nullptr);
+    rtCulled_ = 0;
 
     // `vertexBuffer`: this frame's vertices (an animated mesh's ring slot); the indices are the entry's
     // filtered list (no zero-area triangles), not the mesh's raster index buffer.
@@ -2652,6 +2688,12 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     for (const RemasterInstance& instance : instances) {
         if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE
             || instance.indexBuffer == VK_NULL_HANDLE || instance.vertexCount == 0 || instance.indexCount < 3u) {
+            continue;
+        }
+        if (!rtKeeps(instance, eye, rtFrustum)) {
+            // Out of this frame's TLAS, no refit: its BLAS stays (lastUsed) for 120 frames, so it comes back with a
+            // refit, not a full build.
+            ++rtCulled_;
             continue;
         }
         const auto at = std::lower_bound(keys.begin(), keys.end(), instance.key);
@@ -2705,9 +2747,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
             // blended one (retail's default state, leaf cards included) rasterises every texel above 0 but shows
             // what lies behind a mostly clear one, so to a ray it is solid from half alpha up: lace, not a
             // block. An environment-masked one keeps its own rule (its alpha selects the map, not cover).
-            const bool coverBlend = batch.blend == kotor::BlendMode::Alpha && !batch.envMask;
-            part.alphaRef = coverBlend ? std::max(batch.alphaRef, 0.5f)
-                                       : (batch.alphaRef >= 0.0f ? batch.alphaRef : 0.5f);
+            part.alphaRef = std::max(kotor::matterAlphaRef(batch), 0.0f);
             // KotOR's material data for hit shading (rt_common.glsl HitMaterial), nothing invented.
             part.envmap = batch.envmap < white && batch.envmap < textureCapacity_ ? batch.envmap : UINT32_MAX;
             part.bumpmap = batch.bumpmap < white && batch.bumpmap < textureCapacity_ ? batch.bumpmap : UINT32_MAX;
@@ -3962,7 +4002,7 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     if (modes_.rayTracing()) {
         writeLights(scene, instances); // before the descriptors: the buffers may grow
         // A texture index past what the set holds would read an unwritten descriptor.
-        buildAccelerationStructures(commandBuffer, instances);
+        buildAccelerationStructures(commandBuffer, instances, camera.eye, viewProjection);
         updateSlotSets();
     }
     stamp(commandBuffer, kStampAs);

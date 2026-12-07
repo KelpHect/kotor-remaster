@@ -55,6 +55,16 @@ public:
     bool record(VkCommandBuffer cmd, std::uint32_t slot, const Frame& frame, const VulkanScene& sceneRenderer);
     // A camera cut, a new scene or a resize: no history next frame.
     void resetHistory() { historyValid_ = false; }
+    // The file's procedural sky replaces the area's sky rooms (docs/remaster/atmosphere.md "Sky"). The scene pass
+    // then leaves the sky rooms out and clears the HDR target to 0, so its alpha is the cover of what was drawn over
+    // the sky (glows, smoke, leaf fringes) and the composite lays the sky under it instead of over it.
+    bool replacesSky(const kotor::Scene* scene) const;
+    // This scene's sky rooms (1 = sky), indexed by kotor::TextureBatch::room.
+    const std::vector<std::uint8_t>& skyRoomsOf(const kotor::Scene& scene)
+    {
+        findSkyRooms(scene);
+        return skyRooms_;
+    }
 
 private:
     struct Image {
@@ -71,8 +81,10 @@ private:
     bool createPipelines(VkDescriptorSetLayout textureSetLayout, std::string& error);
     void writeSets();
     // Depth only, the area's matter with alpha cutouts: the sun shadow map, or the haze depth from the eye.
+    // `cameraView`: the haze depth, which also leaves out the rooms the area's VIS table hides from the camera's room
+    // (as the scene pass does; lane perf).
     void renderDepth(VkCommandBuffer cmd, const VulkanScene& sceneRenderer, const float* viewProj,
-                     const Image& target, VkExtent2D extent, VkPipeline pipeline);
+                     const Image& target, VkExtent2D extent, VkPipeline pipeline, bool cameraView = false);
     void readTimings(std::uint32_t slot);
     // The area's sky rooms: an LYT name ending in _sky (Taris), or a room far wider than any place one can walk
     // (danm13's m13aa_01f dome). Cached per scene; logged once.

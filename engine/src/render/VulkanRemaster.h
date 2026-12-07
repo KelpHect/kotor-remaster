@@ -182,6 +182,10 @@ public:
     // Ray quality level 0..3 (lane perf; RayTracingSettings::quality): GI rays, rough-reflection rays and AO rays per
     // pixel (kRayQuality in VulkanRemaster.cpp). Applies at the full workload only.
     void setRayQuality(int level) { rayQuality_ = std::clamp(level, 0, 3); }
+    // TLAS culling (lane perf; RemasterSettings::culling): a creature, door or placeable that is neither near the eye
+    // (kRtKeepRadius) nor inside the view's side planes (with a margin) stays out of this frame's TLAS, and its BLAS is
+    // not refit. Never with the path tracer (its bounces see the whole area).
+    void setRtCulling(bool on) { rtCulling_ = on; }
     int rayQuality() const { return rayQuality_; }
     // The rays per pixel a level gives: GI, rough reflections, AO (with the settings' AO rays as the floor).
     struct RayCounts {
@@ -478,7 +482,10 @@ private:
     };
     const char* checkTlasInstance(const Placed& p, const std::unordered_set<const Blas*>& queued,
                                   const VkAccelerationStructureInstanceKHR& instance) const;
-    void buildAccelerationStructures(VkCommandBuffer commandBuffer, const std::vector<RemasterInstance>& instances);
+    void buildAccelerationStructures(VkCommandBuffer commandBuffer, const std::vector<RemasterInstance>& instances,
+                                     const kotor::Vec3& eye, const float* viewProjection);
+    // TLAS culling: whether a dynamic instance stays in this frame's TLAS (setRtCulling).
+    bool rtKeeps(const RemasterInstance& instance, const kotor::Vec3& eye, const CullFrustum& frustum) const;
     void writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
                          const float* viewProjection, const float* previousViewProjection);
     // lights[] and emissive[] for this frame (rt_lights.glsl); fills lightIndex_ (scene light -> lights[]).
@@ -651,6 +658,8 @@ private:
     float workloadScale_ = 1.0f;
     int rayQuality_ = 0;
     std::uint32_t smallInstances_ = 0; // this frame's instances under the small mask (kMaskSmall)
+    bool rtCulling_ = true;
+    std::uint32_t rtCulled_ = 0;       // this frame's dynamic instances TLAS culling left out
     SanitizeTally sanitize_;
     // Sanitising results per BLAS entry key and vertex revision (a dynamic mesh is checked again when it moves).
     struct SanitizedMesh {

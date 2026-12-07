@@ -7,6 +7,7 @@
 #define RT_SET 0
 #include "rt_common.glsl"
 #include "rt_screen.glsl"
+#include "rt_kind.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -23,7 +24,7 @@ void main()
     if (sp.writePosition != 0u) {
         imageStore(outPosition, pixel, vec4(position, surface ? 1.0 : 0.0));
     }
-    if (!surface || kind < 0.3) {
+    if (!surface || !kindTakesAo(kind)) {
         imageStore(outSignal, pixel, vec4(1.0, 0.0, 0.0, 1.0));
         return;
     }
