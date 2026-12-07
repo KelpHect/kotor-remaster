@@ -177,8 +177,9 @@ matrix and the numbers. `kotor_formats` holds the texture cache unit tests.
 
 ## Open
 
-- AO is applied after the whole scene, including blended and additive surfaces, and it also darkens
-  emissive surfaces. A pre-transparency AO needs a split of the remaster scene pass.
+- AO is applied after the whole scene. Blended and additive surfaces keep their light by the reactive mask
+  (frame.md), but the depth AO reads is the nearest surface that writes depth, a blended one included, and AO
+  still darkens emissive surfaces. A pre-transparency AO needs a split of the remaster scene pass.
 - The texture cache does not read DDS/BCn files. It does not replace UI or font textures (GUI textures
   go through a different upload).
 - settings.ini holds the options. The options screens do not show them yet.

@@ -2614,7 +2614,7 @@ private:
             || !sceneRenderer_.enableRemaster(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
                                               VulkanFrame::kReactiveFormat, error)
             || !remasterPost_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_,
-                                         VulkanFrame::kColourFormat, error)) {
+                                         VulkanFrame::kColourFormat, error, true)) {
             logWarn(concat("Remaster frame unavailable, Classic kept: ", error));
             frame_.shutdown();
             refuseHdr();
@@ -3011,6 +3011,14 @@ private:
             targets[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             targets[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         }
+        // The procedural sky replaces the sky rooms (VulkanAtmosphere::replacesSky): they are left out, and the HDR
+        // target starts at 0 so its alpha is the cover of what is drawn over the sky.
+        const bool skyReplaced = sceneReady_ && scene_ != nullptr && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE
+            && atmosphere_.replacesSky(scene_);
+        sceneRenderer_.setHiddenRooms(skyReplaced ? &atmosphere_.skyRoomsOf(*scene_) : nullptr);
+        if (skyReplaced) {
+            sky.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+        }
         targets[0].clearValue = sky;
         VkRenderingAttachmentInfo depthAttachment{};
         depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -3141,6 +3149,7 @@ private:
         }
         vkCmdEndRendering(commandBuffer);
         sceneRenderer_.setRemasterPass(nullptr, 0);
+        sceneRenderer_.setHiddenRooms(nullptr);
         if (rayTracing) {
             rayTracing_.endFrame(commandBuffer);
         }
@@ -3198,7 +3207,8 @@ private:
                 // The depth of field runs between AO and bloom (render/VulkanDof.h).
                 postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
                                sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera,
-                               dofRun ? dofPass : std::function<void()>{});
+                               dofRun ? dofPass : std::function<void()>{}, frame_.reactiveImage(),
+                               frame_.reactiveView());
             } else {
                 dofPass();
             }

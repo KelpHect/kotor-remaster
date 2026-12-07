@@ -60,7 +60,7 @@ tracer runs.
 All compute or plain raster; no ray queries.
 
 0. **Haze depth**: the area's matter drawn depth-only from the eye with this frame's (jittered) projection, alpha
-   cutouts tested like the shadow map. The scene's own depth holds the whole card of blended foliage (retail
+   cutouts tested like the shadow map (`kotor::matterAlphaRef`, the rays' test). The scene's own depth holds the whole card of blended foliage (retail
    draws canopies blended with depth writes), which made the haze treat a canopy's gaps as solid; the haze
    integrates against this depth instead, and the leaves keep the haze of the wall behind their gaps.
 1. **Sun shadow map**: 2048², D32, orthographic, a box of half size `max_distance` around the eye (texel-snapped)
@@ -102,7 +102,8 @@ follow the key light and `Scene::diffuse`; the sky follows the sun and the moon.
   and the eye's adaptation (cached while the sun stands still); `atmos_skyview.comp` fills a 256x128 sky-view
   table each frame (azimuth x elevation, denser at the horizon) lit by the sun and the moon, plus an orange
   twilight band toward a set sun (the light scattered more than once that single scattering misses).
-- **Composite**: sky pixels (no matter in the haze depth) take the table times the adaptation, the sun disc, a moon
+- **Composite**: sky pixels (no matter in the haze depth) take, under what the scene pass drew over the sky (frame.md
+  "HDR alpha"; the sky rooms are left out of the scene pass), the table times the adaptation, the sun disc, a moon
   disc shaded by the real sun direction (its phase follows), procedural stars at night (twinkling), and drifting
   procedural clouds lit by the sky and the sun. No textures, nothing downloaded.
 - **Sky rooms**: an LYT room named `*_sky`, or one wider than 300 m (danm13's `M13aa_99z` dome, 1247 m), is not

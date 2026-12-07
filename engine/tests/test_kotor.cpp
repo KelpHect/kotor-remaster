@@ -370,6 +370,29 @@ void testRemasterMipLodBias()
     expect(ke::remasterMipLodBias(0, 1920) == 0.0f && ke::remasterMipLodBias(1280, 0) == 0.0f, "empty size: 0");
 }
 
+// Remaster alpha: the one alpha test rays, shadow maps, the haze depth and the G-buffer share (kotor::matterAlphaRef).
+void testMatterAlphaRef()
+{
+    ke::kotor::TextureBatch opaque;
+    expect(ke::kotor::matterAlphaRef(opaque) < 0.0f, "opaque: no test");
+    ke::kotor::TextureBatch cutout;
+    cutout.alphaRef = 0.6f;
+    expect(ke::kotor::matterAlphaRef(cutout) == 0.6f, "punch-through keeps its reference");
+    ke::kotor::TextureBatch leaf;
+    leaf.blend = ke::kotor::BlendMode::Alpha;
+    leaf.alphaRef = 0.0f; // retail's default blend state: every texel above 0 is drawn
+    expect(ke::kotor::matterAlphaRef(leaf) == 0.5f, "blended leaf card or pane: matter from half alpha up");
+    leaf.alphaRef = 0.7f;
+    expect(ke::kotor::matterAlphaRef(leaf) == 0.7f, "blended with a higher reference keeps it");
+    ke::kotor::TextureBatch envMasked;
+    envMasked.blend = ke::kotor::BlendMode::Alpha;
+    envMasked.envMask = true;
+    envMasked.alphaRef = 0.0f;
+    expect(ke::kotor::matterAlphaRef(envMasked) == 0.0f, "environment-masked: alpha selects the map, not cover");
+    envMasked.alphaRef = -1.0f;
+    expect(ke::kotor::matterAlphaRef(envMasked) == 0.5f, "environment-masked blended without a reference: one half");
+}
+
 // rm-post settings: settings.ini keys and --remaster-* options land in RemasterSettings; defaults are off.
 void testRemasterPostSettings()
 {
@@ -1340,6 +1363,7 @@ int main()
     testRemasterPostSettings();
     testSceneLight();
     testRemasterMipLodBias();
+    testMatterAlphaRef();
     testRelight();
     testGpuSafety();
     testSpirvCapabilities();
