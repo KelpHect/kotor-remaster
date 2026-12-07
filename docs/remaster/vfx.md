@@ -35,7 +35,7 @@ unlit sprite draw never reads.
 | `heat_haze.speed`, `near` | how fast the air boils; no shimmer nearer the eye than `near` m |
 | `heat_haze.base_height` | ground z; default the volumetrics' base height, else the entry point |
 | `heat_haze.fires`, `sources` | fire emitters (with `particles`) and listed points distort the air above them |
-| `particles.soft` | metres of depth fade where a sprite meets geometry (0 = retail's hard edge) |
+| `particles.soft` | metres of depth fade where a sprite meets geometry (0 = retail's hard edge); every sprite also fades out from 1.5 m to 0.75 m from the eye |
 | `particles.lit`, `backlight`, `sun` | smoke and dust shaded by the sun (share; default 1 with a time of day or a file sun, else 0), sky, ambient and the 8 nearest lights; back light through thin edges |
 | `particles.emissive` | HDR gain on fire, sparks and glows (into the bloom) |
 | `particles.motion` | curl-noise billowing of smoke inside its flipbook cell |
@@ -46,15 +46,17 @@ unlit sprite draw never reads.
 
 ### Spores (`"type": "spores"`)
 
-Sparse, soft specks (spores, pollen, dust) drifting slowly on lazy loops in a box around the eye (default radius 14 m,
-height 0.3-7 m above the floor, 160 x `density`, 0.035 m), additive and **dark unless lit**: the key light (sun, or
-the moon at night) reaches them through the relight shadow cascades (one tap; set 5 binding 2 of the particle shader,
-bound on relit frames) and glints forward-scattered, so they show in the light shafts and moonlit gaps and vanish in
-shade; the nearest lamps (the particle light list) light them too. Without relight they take the key light unshadowed;
-past the shadows' reach they stay dark. Keep it subtle. Under a moon the key light is dim: at `density` 0.5 and
-`opacity` 1 they barely show; Kashyyyk at 23:00 (scenes/kas_m23aa) needed about `density` 1-2, `size` 0.05-0.06,
-`opacity` 2-3 to read near the lanterns and in the moonlit gaps (gpu-tests/vfx/k2). Example:
-`{"type": "spores", "density": 1.5, "size": 0.05, "opacity": 2, "colour": [0.9, 1.0, 0.85], "speed": 0.6}`.
+Sparse, tiny specks (spores, pollen, dust) drifting slowly on lazy loops in a box around the eye (default radius 14 m,
+height 0.3-7 m above the floor, 160 x `density`, 0.012 m, never more than about 3 px across at 1080p), additive and
+**dark unless the key light reaches them**: the sun or moon through the relight shadow cascades (one tap; set 5
+binding 2 of the particle shader, bound on relit frames), forward-scattered, so they show only inside light shafts.
+Lamps do not light them, and without relight (no cascades) or past the shadows' reach they stay dark. Nothing within
+1.5 m of the eye (full from 3 m).
+
+Kashyyyk (kas_m23aa, 23:00): off. The first version read as snow / dust specks in the user's screenshot (too big,
+too bright, lit by the lanterns, a blurred blob at the lens); after the fix they no longer read as specks but add
+nothing visible under the moon either (gpu-tests/vfx/k5). Use them in day scenes with real sun shafts, `density`
+0.5-1.
 
 ## Heat haze
 

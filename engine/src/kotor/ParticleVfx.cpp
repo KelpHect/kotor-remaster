@@ -578,7 +578,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
             const float lo = effect.heightMax > 0.0f ? effect.heightMin : 0.3f;
             const float hi = effect.heightMax > 0.0f ? effect.heightMax : 7.0f;
             const int count = static_cast<int>(std::min(effect.density * 160.0f, 2000.0f));
-            const float size = effect.size > 0.0f ? effect.size : 0.035f;
+            const float size = effect.size > 0.0f ? effect.size : 0.012f;
             const Vec3 colour = effect.colourSet ? effect.colour : Vec3{1.0f, 0.97f, 0.9f};
             const Vec3 drift = wind * (0.05f * effect.speed);
             for (int i = 0; i < count; ++i) {
@@ -596,9 +596,15 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                     + std::fmod(h3 * band + 0.25f * std::sin(t * rate * 1.7f + h1 * kTau) - 0.02f * effect.speed * t
                                     + 64.0f * band,
                                 band);
-                const float fade = edgeFade(at, eye, radius) * std::clamp(length(at - eye) - 0.6f, 0.0f, 1.0f);
-                build.quad(at, size * (0.7f + 0.6f * h2), 0.0f, {}, colour, 0.7f * effect.opacity * fade, h1, 0.5f,
-                           drift);
+                // Nothing within 1.5 m of the eye (a close speck becomes a blurred blob), full from 3 m; and never
+                // more than about 3 pixels across at 1080p (about 1 mrad per pixel), so a near one stays a mote.
+                const float distance = length(at - eye);
+                const float fade = edgeFade(at, eye, radius) * std::clamp((distance - 1.5f) / 1.5f, 0.0f, 1.0f);
+                if (fade <= 0.0f) {
+                    continue;
+                }
+                const float width = std::min(size * (0.7f + 0.6f * h2), distance * 0.003f);
+                build.quad(at, width, 0.0f, {}, colour, 0.35f * effect.opacity * fade, h1, 0.5f, drift);
             }
             break;
         }
