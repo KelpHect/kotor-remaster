@@ -12,6 +12,7 @@
 #include "kotor/Relight.h"
 #include "kotor/AtmosSky.h"
 #include "kotor/Water.h"
+#include "kotor/Nature.h"
 
 #include <filesystem>
 #include <optional>
@@ -20,6 +21,11 @@
 #include <vector>
 
 namespace ke::kotor {
+
+// Remaster ray-traced GI on lightmapped surfaces in a retail (not relit) frame: the share of the traced bounce added
+// on top of the lightmap, which already holds the baked light (docs/remaster/raytracing.md "GI"). The scene light
+// file's "gi_strength" replaces it; 0 leaves the lightmaps as they are.
+inline constexpr float kDefaultGiStrength = 0.35f;
 
 struct SceneLight {
     struct Sun {
@@ -64,6 +70,21 @@ struct SceneLight {
         bool volumetric = true;          // scatters in the haze
         bool relight = false;            // also lights the visible surfaces in screen space (lightmapped rooms)
         bool onAtNight = false;          // lane relight: a lamp, lit as the time of day's night falls (kotor/Relight.h)
+        // Lamp switching (kotor/Relight.h lampLevel; docs/remaster/relight.md "Lamps"). on_at: the sun elevation
+        // (degrees) below which the lamp is on; spread: a random offset per lamp (degrees, +-), so lamps come on one
+        // by one; warmup: how it comes on over warmup_span degrees of the sun's travel (a ramp, or a fluorescent
+        // flicker). Deterministic: a function of the time of day and the lamp's index.
+        std::optional<float> onAt;
+        float spread = 0.0f;
+        enum class Warmup : std::uint8_t { Ramp, Flicker } warmup = Warmup::Ramp;
+        float warmupSpan = 0.75f;
+        // The lamp's own geometry: these textures glow with it (resrefs, lower case), or, without a list, the
+        // material table's emitters within emissive_radius metres of it (-1: 2 m for a switching lamp).
+        std::vector<std::string> emissiveTextures;
+        float emissiveRadius = -1.0f;
+        float emissiveStrength = 0.0f;   // 0: the table's strength, else 4 (docs/remaster/materials.md "Emission")
+        float emissiveThreshold = -1.0f; // < 0: the table's threshold, else 0.3
+        bool emissiveChroma = false;     // only saturated texels glow
     };
     struct Volumetrics {
         std::optional<bool> enabled;     // overrides --remaster-volumetrics for this scene
@@ -86,6 +107,7 @@ struct SceneLight {
     Ambient ambient;
     Fog fog;
     float exposure = 0.0f;               // stops
+    float giStrength = kDefaultGiStrength; // "gi_strength": RT GI on lightmapped surfaces of a retail frame (0..4)
     Grade grade;
     std::vector<Light> lights;
     Volumetrics volumetrics;
@@ -96,6 +118,8 @@ struct SceneLight {
     SkyParams sky;
     // Lane water (kotor/Water.h): our own water surface in place of retail's water and surf planes.
     std::optional<WaterSettings> water;
+    // Lane nature (kotor/Nature.h): wind on foliage, the dense grass, the foliage light terms.
+    std::optional<NatureSettings> nature;
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;
@@ -119,5 +143,27 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
 // The file for a module: <dir>/<module>.json when it exists, else `file` (either may be empty).
 std::filesystem::path resolveSceneLight(const std::filesystem::path& file, const std::filesystem::path& dir,
                                         const std::string& module);
+
+// Lamps (docs/remaster/relight.md "Lamps"): whether a file light switches with the time of day (on_at or
+// on_at_night), and how far on it is (0..1). With on_at the lamp comes on as the sun sinks below on_at (+- spread,
+// a fixed random per lamp `index`) over warmup_span degrees, as a smooth ramp or a fluorescent flicker, and goes
+// off the same way at dawn; on_at_night alone follows the sky's night. Deterministic in the time of day.
+bool lampSwitches(const SceneLight::Light& lamp);
+float lampLevel(const SceneLight::Light& lamp, std::size_t index, const SkyState& sky);
+
+// How a batch glows in the remaster (an emitter of the material table, or a lamp's own geometry). `lamps`: the
+// file lights it follows (indices into SceneLight::lights), empty when it always glows.
+struct LampGlow {
+    float strength = 0.0f;
+    float threshold = 0.0f;
+    bool chroma = false;
+    std::vector<std::uint32_t> lamps;
+};
+// `texture`: the batch's texture resref (lower case); `centre`: where it is (world); `table*`: its material table
+// emission (strength 0: none). Empty when the batch does not glow.
+std::optional<LampGlow> lampGlowFor(const SceneLight* file, const std::string& texture, Vec3 centre, float tableStrength,
+                                    float tableThreshold, bool tableChroma);
+// The glow's strength this moment: strength x the brightest of its lamps (x 1 without lamps).
+float lampGlowStrength(const LampGlow& glow, const SceneLight* file, const SkyState& sky);
 
 } // namespace ke::kotor

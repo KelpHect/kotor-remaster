@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "kotor/SurfaceMaterial.h"
 #include "render/GpuSafety.h"
 #include "render/RemasterSettings.h"
 #include "render/SaberLights.h"
@@ -184,6 +185,34 @@ public:
     // The surface material table's device address (VulkanScene::surfaceTableAddress), written into every
     // GeomRecord (lane materials, shaders/surface_material.glsl). 0: none.
     void setSurfaceTable(VkDeviceAddress address) { surfaceTable_ = address; }
+    // The table's CPU copy (VulkanScene::surfaceRecords_): its emitters (lights, signs, screens) join emissive[].
+    void setSurfaceRecords(const std::vector<kotor::GpuSurfaceMaterial>* records) { surfaceRecords_ = records; }
+    // Batches whose glow this frame is not their texture's record (lamps switched by the time of day).
+    void setEmitterOverrides(const std::unordered_map<const kotor::TextureBatch*, kotor::EmitterOverride>* overrides)
+    {
+        emitterOverrides_ = overrides;
+    }
+
+    // The light the GI rays bounce (rt_gi.comp GiLight, std140; docs/remaster/raytracing.md "AO and GI"). Relit frame
+    // (lane relight): the relight frame block's key light, sky and lights, so the bounce is of the live light. Retail
+    // frame: only mode[1], the scene file's gi_strength for lightmapped receivers. Set before prepare each frame.
+    static constexpr std::size_t kGiLights = 32;
+    struct GiLightBlock {
+        float key[4];         // xyz toward the key light, w 1 = it lights
+        float keyRadiance[4]; // rgb, w the key light's angular radius (tan)
+        float sky[4];         // rgb from above, w relight's lightmap_ao
+        float ground[4];      // rgb from below, w unused
+        float mode[4];        // x 1 relit, y gi_strength (retail, lightmapped), z light count, w emissive-class radiance
+        float lightPosition[kGiLights][4]; // xyz, w radius
+        float lightColour[kGiLights][4];   // rgb linear, w 0 point, 2 + cos(inner cone) spot
+        float lightSpot[kGiLights][4];     // xyz direction, w cos(outer cone)
+    };
+    void setGiLight(const GiLightBlock& block) { giLight_ = block; }
+    bool relitFrame() const { return giLight_.mode[0] > 0.5f; }
+    // After traceScreen: this frame's denoised GI (irradiance / pi) and the G-buffer depth it was traced from, or
+    // VK_NULL_HANDLE when GI did not run this frame. Both stay in GENERAL.
+    VkImageView giResultView() const { return traced_ && modes_.rtGi ? giResult_ : VK_NULL_HANDLE; }
+    VkImageView gbufferDepthView() const { return gDepth_.view; }
     // The scene's textures (index = Scene::textures index) for hit shading and alpha tests.
     void setTextures(const std::vector<VkImageView>& views, const std::vector<VkSampler>& samplers);
     void resize(VkExtent2D extent);
@@ -214,7 +243,7 @@ public:
     // The G-buffer's targets with the traced scene passes (gbuffer.frag RM_TRACED): normal, albedo, shade, geometry;
     // the mirror layer uses the last two. Lane water draws into both (render/VulkanWater.h).
     static constexpr std::array<VkFormat, 4> kGBufferFormats = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM,
-                                                                VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT};
+                                                                VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT};
     void beginMirror(VkCommandBuffer commandBuffer);
     void traceScreen(VkCommandBuffer commandBuffer);
     // The G-buffer and ray passes can run this frame (prepared, targets sized).
@@ -246,7 +275,7 @@ public:
     VkPipeline gbufferPipeline() const { return gbufferPipeline_; }
     VkPipeline mirrorPipeline() const { return mirrorPipeline_; }
     // The fragment shader of the scene variant (shaders/rt/scene_rt.frag) and its set 5.
-    std::span<const std::uint32_t> sceneFragmentSpv() const;
+    std::span<const std::uint32_t> sceneFragmentSpv(bool nature = false) const;
     VkDescriptorSetLayout sceneSetLayout() const
     {
         return modes_.tracedScene() ? tracedSceneSetLayout_ : smSetLayout_;
@@ -383,6 +412,10 @@ private:
         VkDescriptorSet smSet = VK_NULL_HANDLE;     // shadow map variant set (frame, cube)
         VkDescriptorSet aoSet = VK_NULL_HANDLE;     // screen set of the AO pass
         VkDescriptorSet giSet = VK_NULL_HANDLE;     // screen set of the GI pass
+        VkDescriptorSet giLightSet = VK_NULL_HANDLE; // set 3 of the GI pass: the GiLight block
+        VkBuffer giLightBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory giLightMemory = VK_NULL_HANDLE;
+        void* giLightMapped = nullptr;
         VkDescriptorSet emissiveSet = VK_NULL_HANDLE; // screen set of the emissive pass
         std::array<VkDescriptorSet, 2> reservoirSets{}; // emissive pass 0 and 1 (set 2)
         VkDescriptorSet compositeSet = VK_NULL_HANDLE;
@@ -390,6 +423,8 @@ private:
         // (one per frame in flight: the scene pass of this slot's frame reads them).
         VkDescriptorSet tracedSet = VK_NULL_HANDLE;
         VkDescriptorSet tracedSceneSet = VK_NULL_HANDLE;
+        // The reflection denoiser's set (1) per pass: temporal, a-trous 1, a-trous 2 (rt_refl_denoise.glsl).
+        std::array<VkDescriptorSet, 3> reflectionDenoiseSets{};
         // lights[] and emissive[] (shaders/rt/rt_lights.glsl), host visible, rewritten every frame.
         VkBuffer lightBuffer = VK_NULL_HANDLE;
         VkDeviceMemory lightMemory = VK_NULL_HANDLE;
@@ -413,6 +448,7 @@ private:
     bool createTracedResources(std::string& error);
     void writeTracedSets();
     void traceScene(VkCommandBuffer commandBuffer);
+    void denoiseReflections(VkCommandBuffer commandBuffer);
     bool sceneTargetsReady() const;
     void destroyScreenImages();
     bool createScreenImages(std::string& error);
@@ -485,6 +521,8 @@ private:
     VkPipeline mirrorPipeline_ = VK_NULL_HANDLE; // the RM_TRACED G-buffer shader on the mirror layer's targets
     VkPipelineLayout screenLayout_ = VK_NULL_HANDLE;   // AO (rt set, screen set)
     VkPipelineLayout giLayout_ = VK_NULL_HANDLE;       // GI (rt set, screen set, cache set)
+    VkDescriptorSetLayout giLightSetLayout_ = VK_NULL_HANDLE; // the GI pass's set 3 (GiLight)
+    GiLightBlock giLight_{};
     VkPipeline aoPipeline_ = VK_NULL_HANDLE;
     VkPipeline giPipeline_ = VK_NULL_HANDLE;
     VkPipeline cacheResolvePipeline_ = VK_NULL_HANDLE;
@@ -502,10 +540,17 @@ private:
     VkPipelineLayout tracedLayout_ = VK_NULL_HANDLE;
     VkPipeline shadowsPipeline_ = VK_NULL_HANDLE;
     VkPipeline reflectionsPipeline_ = VK_NULL_HANDLE;
+    // The reflection denoiser (rt_refl_temporal.comp, rt_refl_atrous.comp): set 0 the rt set, set 1 its images.
+    VkDescriptorSetLayout reflectionDenoiseSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout reflectionDenoiseLayout_ = VK_NULL_HANDLE;
+    VkPipeline reflectionTemporalPipeline_ = VK_NULL_HANDLE;
+    VkPipeline reflectionAtrousPipeline_ = VK_NULL_HANDLE;
     VkSampler pointSampler_ = VK_NULL_HANDLE;
     VkSampler cubeSampler_ = VK_NULL_HANDLE;
     std::uint32_t textureCapacity_ = 0;
     VkDeviceAddress surfaceTable_ = 0;
+    const std::vector<kotor::GpuSurfaceMaterial>* surfaceRecords_ = nullptr;
+    const std::unordered_map<const kotor::TextureBatch*, kotor::EmitterOverride>* emitterOverrides_ = nullptr;
     std::vector<VkImageView> textureViews_;
     std::vector<VkSampler> textureSamplers_;
 
@@ -538,7 +583,13 @@ private:
     Image mGeometry_; //   its gGeometry_ (RGBA16F)
     std::array<Image, kMaxSlots> tracedShadow_{};     // rt_shadows.comp: 4 bits per casting light (RGBA16UI)
     const std::vector<std::uint8_t>* waterHidden_ = nullptr;
-    std::array<Image, kMaxSlots> tracedReflection_{}; // rt_reflections.comp: rgb, a = hit (RGBA16F)
+    std::array<Image, kMaxSlots> tracedReflection_{}; // the denoised reflection the scene pass reads (RGBA16F)
+    // The reflection denoiser (--rt-reflections, RGBA32F): the traced surface per pixel and the accumulated signal,
+    // this frame's and the last (frame parity), and the a-trous passes' intermediate.
+    std::array<Image, 2> reflectionSurface_{};
+    std::array<Image, 2> reflectionHistory_{};
+    Image reflectionTemp_;
+    bool reflectionHistoryValid_ = false;
     Image aoNoisy_;
     Image giNoisy_;
     Image emissiveNoisy_;
@@ -565,6 +616,7 @@ private:
     std::unique_ptr<RemasterDenoiser> denoiser_;
     std::unique_ptr<RemasterRadianceCache> cache_;
     bool cacheCleared_ = false;
+    bool cacheRelit_ = false; // the cache holds a relit frame's light (linear), not a retail one's
 
     // Shadow map (raster fallback).
     Image shadowCube_;          // R32F, 6 layers, cube compatible
