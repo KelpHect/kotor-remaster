@@ -31,7 +31,7 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 skySunDisc;       // rgb the sun disc (after the atmosphere), w 1 = the procedural sky is on
     vec4 skyParams;        // x radiance scale, y stars, z night (0..1), w seconds (clouds, twinkle)
     vec4 skyClouds;        // x coverage, y speed, z direction (radians, compass), w twilight (0..1)
-    vec4 skyDaylight;      // rgb unused (1), w the sky's adaptation gain
+    vec4 skyDaylight;      // x lane worlds' moon_day_face (0..1), yz unused (1), w the sky's adaptation gain
     // Lane worlds (docs/remaster/atmosphere.md "Worlds").
     vec4 worldTime;        // x game seconds (the scene clock), y 1 = history (no cut), z 1 = far terrain, w 1 = clouds
     vec4 sun2Direction;    // xyz toward the second sun, w its share of the key light (haze, far terrain, clouds)
