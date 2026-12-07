@@ -548,22 +548,17 @@ void VulkanPostFx::readTimings(std::uint32_t slot)
     queryWritten_[slot] = false;
 }
 
-void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colour, VkImageView colourView,
-                          VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
-                          const std::function<void()>& afterAo, VkImage reactive, VkImageView reactiveView)
+void VulkanPostFx::recordAo(VkCommandBuffer cmd, std::uint32_t slot, VkImage colour, VkImageView colourView,
+                            VkImageView depthView, VkImageLayout depthLayout, const Camera& camera, VkImage reactive,
+                            VkImageView reactiveView)
 {
+    (void)colour;
     if (!active() || slot >= slotSets_.size() || extent_.width == 0 || colourView == VK_NULL_HANDLE) {
         return;
-    }
-    readTimings(slot);
-    if (queries_ != VK_NULL_HANDLE) {
-        vkCmdResetQueryPool(cmd, queries_, slot * 3u, 3u);
-        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries_, slot * 3u);
     }
     SlotSets& sets = slotSets_[slot];
     const float tanHalfY = std::tan(camera.fovYDegrees * 0.5f * 3.14159265f / 180.0f);
     const float texel[2] = {1.0f / static_cast<float>(extent_.width), 1.0f / static_cast<float>(extent_.height)};
-
     if (settings_.ao && depthView != VK_NULL_HANDLE) {
         if (sets.depthView != depthView) {
             writeSet(sets.gtao, 0, nearest_, depthView, depthLayout);
@@ -630,6 +625,25 @@ void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colou
             imageBarrier(cmd, reactive, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kFragment, kShaderRead, kColourOut, kColourWrite);
         }
+    }
+}
+
+void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colour, VkImageView colourView,
+                          VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
+                          const std::function<void()>& afterAo, VkImage reactive, VkImageView reactiveView,
+                          bool aoDone)
+{
+    if (!active() || slot >= slotSets_.size() || extent_.width == 0 || colourView == VK_NULL_HANDLE) {
+        return;
+    }
+    readTimings(slot);
+    if (queries_ != VK_NULL_HANDLE) {
+        vkCmdResetQueryPool(cmd, queries_, slot * 3u, 3u);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries_, slot * 3u);
+    }
+    SlotSets& sets = slotSets_[slot];
+    if (!aoDone) {
+        recordAo(cmd, slot, colour, colourView, depthView, depthLayout, camera, reactive, reactiveView);
     }
     if (queries_ != VK_NULL_HANDLE) {
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, slot * 3u + 1u);

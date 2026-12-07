@@ -1,0 +1,26 @@
+#version 460
+// Remaster worlds (render/VulkanAtmosphere.h): this frame's measurement sums (atmos_measure.comp) into the
+// smoothed means. A bucket nothing fell into keeps its last mean; the first measurement is taken whole.
+#include "atmos_common.glsl"
+#include "atmos_worlds.glsl"
+
+layout(local_size_x = 4, local_size_y = 1, local_size_z = 1) in;
+
+const float kWorldsMeasureRate = 0.2; // share of this frame's mean (about five frames to settle)
+const uint kWorldsMeasureMinimum = 24u; // samples a bucket needs to count
+
+void main()
+{
+    int b = int(gl_LocalInvocationID.x);
+    if (b >= kWorldsBuckets) {
+        return;
+    }
+    uint n = measure.sums[b * 4 + 3];
+    if (n < kWorldsMeasureMinimum) {
+        return;
+    }
+    vec3 mean = vec3(measure.sums[b * 4 + 0], measure.sums[b * 4 + 1], measure.sums[b * 4 + 2]) / (kWorldsFixed * float(n));
+    vec4 before = measure.means[b];
+    float rate = before.w > 0.5 && atmos.worldTime.y > 0.5 ? kWorldsMeasureRate : 1.0;
+    measure.means[b] = vec4(mix(before.rgb, mean, rate), 1.0);
+}

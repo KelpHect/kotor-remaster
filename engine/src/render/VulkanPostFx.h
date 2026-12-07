@@ -65,7 +65,13 @@ public:
     void record(VkCommandBuffer commandBuffer, std::uint32_t slot, VkImage colour, VkImageView colourView,
                 VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
                 const std::function<void()>& afterAo = {}, VkImage reactive = VK_NULL_HANDLE,
-                VkImageView reactiveView = VK_NULL_HANDLE);
+                VkImageView reactiveView = VK_NULL_HANDLE, bool aoDone = false);
+
+    // The AO pass alone, as in record (same arguments). Lane worlds: with the remaster atmosphere on, AO runs before
+    // it, so it darkens the surface only and the haze in front softens it with depth; record then takes aoDone.
+    void recordAo(VkCommandBuffer commandBuffer, std::uint32_t slot, VkImage colour, VkImageView colourView,
+                  VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
+                  VkImage reactive = VK_NULL_HANDLE, VkImageView reactiveView = VK_NULL_HANDLE);
 
     // GPU time of the last completed frames (ms, averaged); 0 when unmeasured.
     double aoMilliseconds() const { return timed_ > 0 ? aoTotal_ / timed_ : 0.0; }

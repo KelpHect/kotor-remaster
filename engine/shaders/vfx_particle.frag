@@ -177,7 +177,15 @@ void main()
     }
     vec3 colour = texel.rgb * vTint.rgb;
     float alpha = texel.a * vTint.a;
-    if (kind > 10.5) {
+    if (kind > 11.5) {
+        // Retail falling-water spray (kotor::kVfxRetailSpray, manm26ac lma_waves02): white mist instead of a grey
+        // card. The texture's own breakup, lifted to a cool white, round (no square edge where it cuts the water or
+        // the wall; the soft fade below does the rest) and a little thinner at the core of a dense curtain.
+        float breakup = luminance(texel.rgb);
+        float round = 1.0 - smoothstep(0.6, 1.0, length(corner));
+        colour = vec3(0.86, 0.93, 1.0) * mix(0.75, 1.15, breakup) * max(luminance(vTint.rgb), 0.6);
+        alpha = clamp(texel.a * vTint.a * (1.0 + 0.6 * breakup), 0.0, 1.0) * round;
+    } else if (kind > 10.5) {
         // Retail fireflies (kas_m23aa bugs09 / bugs11, kotor::kVfxRetailFirefly): retail's white flare disc becomes
         // a warm yellow-green point: an HDR core about two pixels across that blooms, and a soft halo about 4-8 px
         // across, whatever the sprite's size (kotor::shapeRetailFireflies grows the quad to hold it). Each blinks on
@@ -251,7 +259,9 @@ void main()
             vec4 behind = vfx.invViewProj * vec4(screen * 2.0 - 1.0, d, 1.0);
             float sceneDepthM = viewDepth(behind.xyz / behind.w);
             float gap = sceneDepthM - fragDepth;
-            fade = smoothstep(0.0, 1.0, clamp(gap / soft, 0.0, 1.0));
+            // Spray hugs the wall it falls down: a short fade, or the curtain vanishes into it.
+            float reach = kind > 11.5 ? min(soft, 0.06) : soft;
+            fade = smoothstep(0.0, 1.0, clamp(gap / reach, 0.0, 1.0));
         }
     }
     // Nothing right at the lens: a sprite within 1.5 m of the eye (a retail bug, a spore) would fill the screen as

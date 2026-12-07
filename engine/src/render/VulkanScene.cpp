@@ -2753,11 +2753,11 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             const bool vfx = particleSet_ != VK_NULL_HANDLE && particlePipelines_.opaque != VK_NULL_HANDLE
                 && motion_ != nullptr && view == nullptr && !msaaActive_ && particleHook_;
             bool hooked = false;
-            // Without the file's "particles" block only retail's fireflies take the particle pipelines
-            // (kotor::particleVfxForDraw); the other sprites draw as before, ahead of them.
+            // Without the file's "particles" block only retail's fireflies and water spray take the particle
+            // pipelines (kotor::particleVfxForDraw); the other sprites draw as before, ahead of them.
             const bool firefliesOnly = vfx && particleSettings_ != nullptr && particleSettings_->firefliesOnly;
             const auto before = [&](const kotor::TextureBatch& batch) {
-                return vfx && (batch.writeDepth || (firefliesOnly && batch.vfxKind != kotor::kVfxRetailFirefly));
+                return vfx && (batch.writeDepth || (firefliesOnly && batch.vfxKind < kotor::kVfxRetailFirefly));
             };
             for (const kotor::TextureBatch& batch : scene_->particleMesh.batches) {
                 if (batch.firstIndex + batch.indexCount > available || waterHides(batch.texture)) {
@@ -3976,6 +3976,22 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
             })) {
             return keep; // the sky dome keeps its own light
         }
+        // Lane worlds: a scene light file's listed sky rooms too (tat_m18aa's dome m18aa_05a: relit, one panel of
+        // the painted sky turned grey-violet against the next).
+        const kotor::SceneLight* file = scene_->sceneLight.get();
+        if (file != nullptr && file->sky.roomsSet
+            && std::any_of(file->sky.rooms.begin(), file->sky.rooms.end(), [&](const std::string& want) {
+                   return want.size() == name.size()
+                       && std::equal(want.begin(), want.end(), name.begin(), [](char a, char b) {
+                              return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                          });
+               })) {
+            return keep;
+        }
+    }
+    if (batch.texture < surfaceRecords_.size()
+        && surfaceRecords_[batch.texture].surface == static_cast<std::uint32_t>(kotor::SurfaceClass::Sky)) {
+        return keep; // Lane worlds: any sky-class surface (a dome model) keeps its own light
     }
     float roughness = settings.roughness;
     float metalness = settings.metalness;
@@ -4181,6 +4197,7 @@ std::vector<RemasterInstance> VulkanScene::collectInstances(bool rayBuffers) con
             instance.model[14] = entity.position.z;
             instance.key = mesh.uid;
             instance.dynamic = true;
+            instance.creature = entity.kind == kotor::EntityKind::Creature;
         }
         out.push_back(instance);
     }

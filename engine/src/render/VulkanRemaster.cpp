@@ -56,6 +56,7 @@ constexpr std::uint64_t kBlasBuildTrianglesPerFrame = 131072u;
 constexpr std::uint64_t kBlasHoldTriangles = 32768u;
 constexpr std::uint32_t kFeatureReflections = 2u;
 constexpr std::uint32_t kFeatureAo = 4u;
+constexpr float kRelitAoFloor = 0.35f; // lane worlds: RT AO's darkest in a relit frame (composite.frag)
 constexpr std::uint32_t kFeatureGi = 8u;
 constexpr std::uint32_t kFeatureShadowMap = 16u;
 constexpr std::uint32_t kFeatureEmissive = 32u;
@@ -2725,6 +2726,15 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                 || (water && !includeTransmissive_)) {
                 continue;
             }
+            if (hiddenRooms_ != nullptr && batch.room >= 0 && static_cast<std::size_t>(batch.room) < hiddenRooms_->size()
+                && (*hiddenRooms_)[static_cast<std::size_t>(batch.room)] != 0u) {
+                continue; // a sky room the procedural sky replaces (setHiddenRooms)
+            }
+            if (waterHidden_ != nullptr && batch.texture < waterHidden_->size() && (*waterHidden_)[batch.texture] != 0u) {
+                // Lane worlds: retail water and surf the water block replaces are not drawn, so rays do not see
+                // them either (no reflection, shadow or AO from a surface that is not there).
+                continue;
+            }
             // Path tracing / caustics: water and translucent panes are transmissive (lane rm-pt).
             const bool transmissive = includeTransmissive_
                 && (water
@@ -4246,11 +4256,16 @@ void VulkanRemaster::composite(VkCommandBuffer commandBuffer, VkExtent2D extent)
         float mode;
         float emissiveOn;
         float giLightmapStrength;
-        float pad[2];
+        float aoFloor;
+        float pad;
     } push{modes_.rtAo ? 1.0f : 0.0f,
            // A relit frame lays the GI on in scene_relight.frag (linear light), not here.
            modes_.rtGi && !relitFrame() ? 1.0f : 0.0f, settings_.giStrength, 0.0f, modes_.rtEmissive ? 1.0f : 0.0f,
-           giLight_.mode[1], {}};
+           giLight_.mode[1],
+           // Lane worlds: in a relit frame the AO multiplies the live sun too (relight has its own sky occlusion and
+           // shadows), so a crease the rays see as closed went black in full sun (unk_m41aa's shoreline lip): it
+           // darkens to at most kRelitAoFloor there.
+           relitFrame() ? kRelitAoFloor : 0.0f, 0.0f};
     const VkDescriptorSet set = slotData_[slot_].compositeSet;
     for (const VkPipeline pipeline : {compositeScale_, compositeAdd_}) {
         if (pipeline == compositeScale_ && !modes_.rtAo) {

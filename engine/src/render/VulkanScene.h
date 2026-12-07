@@ -192,6 +192,8 @@ public:
     {
         return index < textures_.size() ? textures_[index].descriptor : VK_NULL_HANDLE;
     }
+    // Lane worlds: retail water and surf the water block replaces (not drawn, so they cast no shadow either).
+    bool waterHidesTexture(std::uint32_t texture) const { return waterHides(texture); }
     VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
     // The ray tracing G-buffer's layout: the remaster sets 0-4 and the material maps on sets 6 and 7 (lane pbr).
     VkPipelineLayout gbufferPipelineLayout() const { return gbufferLayout_; }

@@ -105,6 +105,8 @@ target linear, `sceneGamma` becomes 0 and nothing else changes.
 pixel position (no frame index, so it is deterministic), each with a horizon search on both sides.
 
 - It is computed from the scene depth into an R8 visibility target.
+- A sample occludes only above 10 cm (+0.5 % of its distance) over the tangent plane, so a small step between two
+  terrain meshes draws a fainter line (unk_m41aa's beach still shows one with `--remaster-ao`; the traced AO does not).
 - A depth-aware 5x5 blur follows.
 - The scene is multiplied by `visibility^strength` in linear light. On the encoded target this is a
   multiply by `visibility^(strength/2.2)`.
