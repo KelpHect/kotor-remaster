@@ -3133,7 +3133,8 @@ private:
                 }
             }
             const VkDescriptorSet particleSet = particleVfx_.ready()
-                ? particleVfx_.prepare(currentFrame_, *scene_, camera_, motion, render, sceneRenderer_.depthSampleView())
+                ? particleVfx_.prepare(currentFrame_, *scene_, camera_, motion, render, sceneRenderer_.depthSampleView(),
+                                       relightSet != VK_NULL_HANDLE ? &relight_ : nullptr)
                 : VK_NULL_HANDLE;
             sceneRenderer_.setParticleVfxPass(
                 particleSet, kotor::sceneParticleVfx(*scene_), [&](VkCommandBuffer commands, bool before) {

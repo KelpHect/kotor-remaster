@@ -2323,6 +2323,10 @@ int runApplication(const Options& options)
                 }
                 kotor::stepParticles(worldScene, std::min(static_cast<float>(deltaMs / 1000.0), 0.08f), frameCamera.eye);
                 kotor::buildParticleMesh(worldScene, frameCamera.eye, frameCamera.forward, frameCamera.up);
+                // Remaster only (a scene light file's "particles"): sparks drawn as motion streaks.
+                kotor::stretchSparks(worldScene, frameCamera.eye);
+                // Remaster only (a scene light file lamp's "flicker"): this moment's flame level for the haze and binder.
+                kotor::updateLampFlicker(worldScene);
                 // Remaster only (a scene light file's "particles" "ambient"): motes, blowing sand, embers, fireflies.
                 kotor::appendAmbientParticles(worldScene, frameCamera.eye, frameCamera.forward, frameCamera.up);
                 // Grass wind, once a drawn frame (retail 004a6d30 -> 004a68b0); the blades move in place.

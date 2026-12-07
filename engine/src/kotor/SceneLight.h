@@ -78,6 +78,10 @@ struct SceneLight {
         float spread = 0.0f;
         enum class Warmup : std::uint8_t { Ramp, Flicker } warmup = Warmup::Ramp;
         float warmupSpan = 0.75f;
+        // A steady flame flicker on top (lanterns, torches, braziers): the light, its glow and its haze waver by up
+        // to +-flicker/2 of the level, flicker_speed x a candle's rate. Deterministic in scene time. 0 = steady.
+        float flicker = 0.0f;
+        float flickerSpeed = 1.0f;
         // The lamp's own geometry: these textures glow with it (resrefs, lower case), or, without a list, the
         // material table's emitters within emissive_radius metres of it (-1: 2 m for a switching lamp).
         std::vector<std::string> emissiveTextures;
@@ -149,8 +153,11 @@ std::filesystem::path resolveSceneLight(const std::filesystem::path& file, const
 // on_at_night), and how far on it is (0..1). With on_at the lamp comes on as the sun sinks below on_at (+- spread,
 // a fixed random per lamp `index`) over warmup_span degrees, as a smooth ramp or a fluorescent flicker, and goes
 // off the same way at dawn; on_at_night alone follows the sky's night. Deterministic in the time of day.
+// A lamp with "flicker" counts as switching too (its level moves). `seconds`: scene time for the flicker (Scene::clock).
 bool lampSwitches(const SceneLight::Light& lamp);
-float lampLevel(const SceneLight::Light& lamp, std::size_t index, const SkyState& sky);
+float lampLevel(const SceneLight::Light& lamp, std::size_t index, const SkyState& sky, float seconds = 0.0f);
+// The flicker factor alone (1 for a steady lamp), around 1.
+float lampFlicker(const SceneLight::Light& lamp, std::size_t index, float seconds);
 
 // How a batch glows in the remaster (an emitter of the material table, or a lamp's own geometry). `lamps`: the
 // file lights it follows (indices into SceneLight::lights), empty when it always glows.
@@ -165,6 +172,8 @@ struct LampGlow {
 std::optional<LampGlow> lampGlowFor(const SceneLight* file, const std::string& texture, Vec3 centre, float tableStrength,
                                     float tableThreshold, bool tableChroma);
 // The glow's strength this moment: strength x the brightest of its lamps (x 1 without lamps).
-float lampGlowStrength(const LampGlow& glow, const SceneLight* file, const SkyState& sky);
+float lampGlowStrength(const LampGlow& glow, const SceneLight* file, const SkyState& sky, float seconds = 0.0f);
+// Without a sky (no time of day): strength x the brightest flicker of its lamps.
+float lampGlowFlicker(const LampGlow& glow, const SceneLight* file, float seconds);
 
 } // namespace ke::kotor

@@ -427,6 +427,92 @@ const FloorGrid& floorGrid(const Scene& scene)
     return grid;
 }
 
+} // namespace
+
+void stretchSparks(Scene& scene, Vec3 eye)
+{
+    const ParticleVfxSettings* vfx = sceneParticleVfx(scene);
+    ParticleMesh& mesh = scene.particleMesh;
+    if (vfx == nullptr || vfx->sparkBlur <= 0.0f || mesh.velocities.size() != mesh.vertices.size()) {
+        return;
+    }
+    constexpr float kHalfDiagonal = 0.70710678f;
+    for (const TextureBatch& batch : mesh.batches) {
+        if (batch.vfxKind != 0u || batch.writeDepth || batch.texture >= scene.textures.size()
+            || particleLook(scene.textures[batch.texture].name, batch.blend).kind != ParticleKind::Spark) {
+            continue;
+        }
+        const std::size_t end = std::min<std::size_t>(std::size_t{batch.firstIndex} + batch.indexCount,
+                                                       mesh.vertices.size());
+        // Sprites are six vertices, corners {0, 1, 2, 0, 2, 3} (Particles.cpp buildParticleMesh).
+        for (std::size_t q = batch.firstIndex; q + 6 <= end; q += 6) {
+            SceneVertex* v = &mesh.vertices[q];
+            const Vec3 corners[4] = {v[0].position, v[1].position, v[2].position, v[5].position};
+            const Vec3 centre = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25f;
+            const Vec3 toward = centre - eye;
+            const float distance = length(toward);
+            if (distance < 1e-3f) {
+                continue;
+            }
+            const Vec3 viewDir = toward * (1.0f / distance);
+            const Vec3 velocity = mesh.velocities[q];
+            // The motion across the view (what a shutter smears); motion toward the eye leaves a dot.
+            const Vec3 across = velocity - viewDir * dot(velocity, viewDir);
+            const float speed = length(across);
+            if (speed < 1e-4f) {
+                continue;
+            }
+            const Vec3 along = across * (1.0f / speed);
+            const Vec3 side = normalize(cross(viewDir, along));
+            // Retail's sparks are mostly "Motion_Blur" quads, already laid along the particle's direction at a fixed
+            // length; the rest face the camera. An aligned quad keeps its texture's orientation (corners by where they
+            // sit), a camera-facing one turns its "up" along the motion (corners by normal.xy).
+            const Vec3 edgeA = normalize(corners[1] - corners[0]);
+            const Vec3 edgeB = normalize(corners[3] - corners[0]);
+            const Vec3 heading = normalize(velocity);
+            const bool aligned = std::fabs(dot(edgeA, heading)) > 0.98f || std::fabs(dot(edgeB, heading)) > 0.98f;
+            float halfLength = 0.0f;
+            float halfWidth = 0.0f;
+            for (const Vec3& corner : corners) {
+                halfLength = std::max(halfLength, std::fabs(dot(corner - centre, along)));
+                halfWidth = std::max(halfWidth, std::fabs(dot(corner - centre, side)));
+            }
+            if (!aligned) {
+                float radius = 0.0f;
+                for (const Vec3& corner : corners) {
+                    radius = std::max(radius, length(corner - centre));
+                }
+                halfLength = halfWidth = radius * kHalfDiagonal;
+            }
+            if (halfWidth < 1e-5f) {
+                continue;
+            }
+            // The path of the last shutter, beyond what the quad already covers (an aligned quad's own length stands
+            // for part of it).
+            const float streak = std::min(speed * vfx->sparkBlur, 24.0f * halfWidth);
+            const float extra = aligned ? streak - 2.0f * halfLength : streak;
+            if (extra < 0.25f * halfWidth) {
+                continue;
+            }
+            // Head at the particle, tail back along the path; the same light spread over a longer streak (square
+            // root: a hot core stays bright, as on film).
+            const float keep = std::max(std::sqrt(2.0f * halfLength / (2.0f * halfLength + extra)), 0.35f);
+            for (int i = 0; i < 6; ++i) {
+                SceneVertex& vertex = v[i];
+                const Vec3 offset = vertex.position - centre;
+                const float sx = (aligned ? dot(offset, side) : vertex.normal.x) >= 0.0f ? 1.0f : -1.0f;
+                const float sy = (aligned ? dot(offset, along) : vertex.normal.y) >= 0.0f ? 1.0f : -1.0f;
+                vertex.position = centre + side * (sx * halfWidth)
+                    + along * (sy > 0.0f ? halfLength : -(halfLength + extra));
+                vertex.normal = {sx, sy, 1.0f};
+                vertex.alpha *= keep;
+            }
+        }
+    }
+}
+
+namespace {
+
 // Edge fade of a wrapped field: nothing pops in at the box's border.
 float edgeFade(Vec3 at, Vec3 eye, float radius)
 {
@@ -470,7 +556,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
         batch.twoSided = true;
         batch.vfxKind = static_cast<std::uint8_t>(5u + static_cast<unsigned>(effect.type));
         const bool glowing = effect.type == AmbientEffect::Type::Embers || effect.type == AmbientEffect::Type::Fireflies
-            || effect.type == AmbientEffect::Type::Motes;
+            || effect.type == AmbientEffect::Type::Motes || effect.type == AmbientEffect::Type::Spores;
         batch.blend = glowing ? BlendMode::Additive : BlendMode::Alpha;
         batch.noFog = glowing;
         batch.firstIndex = static_cast<std::uint32_t>(out.vertices.size());
@@ -485,6 +571,37 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
         wind = length(wind) > 1e-4f ? normalize(wind) : Vec3{1.0f, 0.0f, 0.0f};
         const std::uint32_t salt = effectIndex * 7919u;
         switch (effect.type) {
+        case AmbientEffect::Type::Spores: {
+            // Few, soft, slow: each wanders on its own lazy loop and sinks / rises a little; the shader lights it
+            // only where the key light (through the shadow cascades) or a lamp reaches it.
+            const float radius = effect.radius > 0.0f ? effect.radius : 14.0f;
+            const float lo = effect.heightMax > 0.0f ? effect.heightMin : 0.3f;
+            const float hi = effect.heightMax > 0.0f ? effect.heightMax : 7.0f;
+            const int count = static_cast<int>(std::min(effect.density * 160.0f, 2000.0f));
+            const float size = effect.size > 0.0f ? effect.size : 0.035f;
+            const Vec3 colour = effect.colourSet ? effect.colour : Vec3{1.0f, 0.97f, 0.9f};
+            const Vec3 drift = wind * (0.05f * effect.speed);
+            for (int i = 0; i < count; ++i) {
+                const auto k = static_cast<std::uint32_t>(i);
+                const float h1 = hashf(k, salt + 1u), h2 = hashf(k, salt + 2u), h3 = hashf(k, salt + 3u),
+                            h4 = hashf(k, salt + 4u);
+                const float loop = 0.4f * effect.speed;
+                const float rate = 0.05f + 0.07f * h4;
+                Vec3 at{h1 * 1000.0f + drift.x * t + loop * std::sin(t * rate * kTau + h2 * kTau),
+                        h2 * 1000.0f + drift.y * t + loop * std::cos(t * rate * 0.83f * kTau + h3 * kTau), 0.0f};
+                at.x = wrapAround(at.x, eye.x, radius);
+                at.y = wrapAround(at.y, eye.y, radius);
+                const float band = std::max(hi - lo, 0.1f);
+                at.z = floorAt(at.x, at.y) + lo
+                    + std::fmod(h3 * band + 0.25f * std::sin(t * rate * 1.7f + h1 * kTau) - 0.02f * effect.speed * t
+                                    + 64.0f * band,
+                                band);
+                const float fade = edgeFade(at, eye, radius) * std::clamp(length(at - eye) - 0.6f, 0.0f, 1.0f);
+                build.quad(at, size * (0.7f + 0.6f * h2), 0.0f, {}, colour, 0.7f * effect.opacity * fade, h1, 0.5f,
+                           drift);
+            }
+            break;
+        }
         case AmbientEffect::Type::Motes: {
             // Specks drifting slowly in a box around the eye; the shader makes them sparkle toward the sun.
             const float radius = effect.radius > 0.0f ? effect.radius : 6.0f;

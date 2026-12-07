@@ -116,6 +116,9 @@ void main()
     if (haze.shape.x > 0.0) {
         float path = layerPath(eye, dir, min(surface, 4000.0));
         amount = (1.0 - exp(-path / max(haze.shape.w, 1.0))) * smoothstep(haze.params.y, haze.params.y * 2.5 + 1.0, surface);
+        // What stands up out of the hot layer (hulls, rocks, people) keeps its detail: the shimmer hugs the ground
+        // line it was seen across, and fades with the seen point's height above the hot ground.
+        amount *= exp(-max(world.z - haze.params.x, 0.0) / (2.0 * max(haze.shape.y, 0.1)));
     }
     // Finer, faster noise far away (the same air cells, smaller on screen).
     float far = clamp(surface / max(haze.shape.w * 2.0, 1.0), 0.0, 1.0);

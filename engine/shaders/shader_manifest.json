@@ -597,8 +597,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kHeatHazeFragSpv",
-      "sha256": "e748d0af9a0f7b1ec53793e5d3721b5ad9a936a271654d6855896f6e492d2bbe",
-      "bytes": 16412
+      "sha256": "875886db93bdd8dd350a183d6fcccaf1be63bcb524c9443b921080b98b68f979",
+      "bytes": 16732
     },
     {
       "module": "vfx_particle.frag",
@@ -606,8 +606,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kVfxParticleFragSpv",
-      "sha256": "f95acf60ec80e61089e9e188ebc33e750bceafe42ed9aa731af4fdf9a7a69eb2",
-      "bytes": 29276
+      "sha256": "f33cf7cc02f228e0a5bf1e265eba04d56d0993f4d70788e381048dd672103ad0",
+      "bytes": 34768
     }
   ]
 }

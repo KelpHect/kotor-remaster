@@ -941,6 +941,7 @@ inline constexpr std::uint32_t kVfxParticleFragSet4Binding0Count = 1u; // unifor
 inline constexpr std::uint32_t kVfxParticleFragSet4Binding0BlockBytes = 208u;
 inline constexpr std::uint32_t kVfxParticleFragSet5Binding0Count = 1u; // combined_image_sampler sceneDepth
 inline constexpr std::uint32_t kVfxParticleFragSet5Binding1Count = 1u; // uniform_buffer VfxFrame
-inline constexpr std::uint32_t kVfxParticleFragSet5Binding1BlockBytes = 448u;
+inline constexpr std::uint32_t kVfxParticleFragSet5Binding1BlockBytes = 672u;
+inline constexpr std::uint32_t kVfxParticleFragSet5Binding2Count = 1u; // combined_image_sampler keyShadow
 
 } // namespace ke::shader_interface

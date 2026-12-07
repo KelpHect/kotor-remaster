@@ -49,6 +49,7 @@ layout(set = 4, binding = 0) uniform Frame {
 
 const int kVfxMaxLights = 8;
 layout(set = 5, binding = 0) uniform sampler2D sceneDepth;
+layout(set = 5, binding = 2) uniform sampler2DArrayShadow keyShadow; // partially bound: read only with shadowParams.x
 layout(set = 5, binding = 1, std140) uniform VfxFrame {
     mat4 invViewProj;       // jittered clip -> world
     vec4 eyeTime;           // xyz eye, w scene seconds
@@ -61,6 +62,9 @@ layout(set = 5, binding = 1, std140) uniform VfxFrame {
     vec4 skyColour;         // rgb sky light from above, w unused
     vec4 lightPosition[kVfxMaxLights]; // xyz, w radius (m)
     vec4 lightColour[kVfxMaxLights];   // rgb, w unused
+    mat4 shadowViewProj[3]; // the relight key light's cascades: world -> shadow clip (xy -1..1, depth 0..1)
+    vec4 shadowSplit;       // view distance where each cascade ends; w: where the shadows end
+    vec4 shadowParams;      // x: 1 when the cascades are bound this frame
 } vfx;
 
 const float kKindSmoke = 1.0;
@@ -104,6 +108,27 @@ vec2 curl(vec2 p)
 float viewDepth(vec3 world)
 {
     return dot(world - vfx.eyeTime.xyz, vfx.forward.xyz);
+}
+
+// The key light reaching a point in the air (one tap of the relight cascades; 1 without them, 0 past the shadows'
+// reach so nothing glows unshadowed in the distance).
+float keyLightAt(vec3 world)
+{
+    if (vfx.shadowParams.x < 0.5) {
+        return 1.0;
+    }
+    float distanceToEye = length(world - vfx.eyeTime.xyz);
+    if (distanceToEye >= vfx.shadowSplit.w) {
+        return 0.0;
+    }
+    int cascade = distanceToEye < vfx.shadowSplit.x ? 0 : distanceToEye < vfx.shadowSplit.y ? 1
+                                                                                            : 2;
+    vec4 s = vfx.shadowViewProj[cascade] * vec4(world, 1.0);
+    vec2 uv = s.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || s.z >= 1.0) {
+        return 1.0;
+    }
+    return textureGrad(keyShadow, vec4(uv, float(cascade), s.z - 0.0005), vec2(0.0), vec2(0.0));
 }
 
 float luminance(vec3 c)
@@ -154,7 +179,7 @@ void main()
     float alpha = texel.a * vTint.a;
     if (kind > 4.5) {
         // Ambient effects (kotor/ParticleVfx.cpp appendAmbientParticles): the white texel, shaped here from the quad's
-        // own corner. 5 motes, 6 streaks, 7 embers, 8 fireflies, 9 dust devils.
+        // own corner. 5 motes, 6 streaks, 7 embers, 8 fireflies, 9 dust devils, 10 spores.
         float r2 = dot(corner, corner);
         float shape = exp(-r2 * 4.0);
         if (kind > 5.5 && kind < 6.5) {
@@ -162,11 +187,33 @@ void main()
                 * (0.7 + 0.3 * noise(vec2(corner.x * 3.0 + seed * 40.0, seed * 13.0)));
         } else if (kind > 7.5 && kind < 8.5) {
             shape = exp(-r2 * 28.0) + 0.3 * exp(-r2 * 4.0);
-        } else if (kind > 8.5) {
+        } else if (kind > 8.5 && kind < 9.5) {
             shape = max(1.0 - r2, 0.0) * max(1.0 - r2, 0.0) * (0.55 + 0.45 * noise(corner * 2.5 + seed * 31.0));
+        } else if (kind > 9.5) {
+            shape = exp(-r2 * 3.0) * max(1.0 - r2, 0.0);
         }
         alpha *= shape;
-        if (kind < 5.5 && vfx.sunDirection.w > 0.0) {
+        if (kind > 9.5) {
+            // Spores: dark unless lit. The key light (sun or moon) through its shadow, forward-scattered toward the
+            // eye (they glint in the shafts), and the lamps near them; a trace of the ambient.
+            vec3 light = vfx.ambientColour.rgb * 0.04;
+            if (vfx.sunDirection.w > 0.0) {
+                vec3 view = normalize(vWorld - vfx.eyeTime.xyz);
+                float g = 0.6;
+                float phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * dot(view, normalize(vfx.sunDirection.xyz)), 1e-3), 1.5);
+                light += vfx.sunColour.rgb * vfx.sunDirection.w * keyLightAt(vWorld) * min(0.25 + phase * 0.2, 2.5);
+            }
+            int lights = clamp(int(vfx.forward.w), 0, kVfxMaxLights);
+            for (int i = 0; i < kVfxMaxLights && i < lights; ++i) {
+                vec3 toLight = vfx.lightPosition[i].xyz - vWorld;
+                float radius = max(vfx.lightPosition[i].w, 0.1);
+                float ratio = dot(toLight, toLight) / (radius * radius);
+                if (ratio < 1.0) {
+                    light += vfx.lightColour[i].rgb * (1.0 - ratio) * (1.0 - ratio);
+                }
+            }
+            colour *= light;
+        } else if (kind < 5.5 && vfx.sunDirection.w > 0.0) {
             // Motes catch the light toward the sun (forward scattering): they show in the shafts and against the light.
             vec3 view = normalize(vWorld - vfx.eyeTime.xyz);
             float g = 0.75;
@@ -174,7 +221,7 @@ void main()
             colour *= (vfx.ambientColour.rgb * 0.6 + vfx.sunColour.rgb * vfx.sunDirection.w * min(phase * 0.12, 3.0));
         } else if (kind < 5.5) {
             colour *= vfx.ambientColour.rgb + vfx.skyColour.rgb;
-        } else if (kind < 6.5 || kind > 8.5) {
+        } else if (kind < 6.5 || (kind > 8.5 && kind < 9.5)) {
             // Blowing sand and dust devils: sunlit grains, a little brighter than the ground they leave.
             // Lit like the ground they leave (the scene's sun, sky and ambient), so they keep its tint.
             vec3 sunLight = vfx.sunColour.rgb * vfx.sunDirection.w * max(normalize(vfx.sunDirection.xyz).z, 0.2);

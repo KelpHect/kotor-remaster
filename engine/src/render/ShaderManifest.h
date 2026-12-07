@@ -77,8 +77,8 @@ inline constexpr Entry kEntries[] = {
     {"atmos_composite.frag", "kAtmosCompositeFragSpv", "074fe20717b514e490fcdeb8d014a766026cab729a9c4816cf5a9348b8c157bf", 33696u},
     {"relight_shadow.vert", "kRelightShadowVertSpv", "4f1ac40044682818b84e220dec4476134038a0c78906e0001f13a723ba699e24", 2004u},
     {"relight_shadow.frag", "kRelightShadowFragSpv", "9438f77e0b9139b2f969c0fefd4040ad9a7896283bcd8cde4b06dc0be3d69eb3", 1272u},
-    {"heat_haze.frag", "kHeatHazeFragSpv", "e748d0af9a0f7b1ec53793e5d3721b5ad9a936a271654d6855896f6e492d2bbe", 16412u},
-    {"vfx_particle.frag", "kVfxParticleFragSpv", "f95acf60ec80e61089e9e188ebc33e750bceafe42ed9aa731af4fdf9a7a69eb2", 29276u},
+    {"heat_haze.frag", "kHeatHazeFragSpv", "875886db93bdd8dd350a183d6fcccaf1be63bcb524c9443b921080b98b68f979", 16732u},
+    {"vfx_particle.frag", "kVfxParticleFragSpv", "f33cf7cc02f228e0a5bf1e265eba04d56d0993f4d70788e381048dd672103ad0", 34768u},
 };
 
 } // namespace ke::shader_manifest
