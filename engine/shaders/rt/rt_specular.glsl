@@ -65,6 +65,10 @@ SurfaceSpecular surfaceSpecular(SurfaceMaterial m, vec3 albedo, float texelAlpha
         s.strength *= 0.25;
         s.roughness = max(s.roughness, 0.4);
     }
+    // A rough surface reflects nothing a ray can show (lane blacks): the class strength's faint sheen on stone, wood,
+    // skin, cloth and paint, through Schlick's grazing term, read as every texture trying to reflect. Fade from
+    // roughness 0.35 to nothing at kSpecularSampleRoughness.
+    s.strength *= 1.0 - smoothstep(0.35, kSpecularSampleRoughness, s.roughness);
     return s;
 }
 
