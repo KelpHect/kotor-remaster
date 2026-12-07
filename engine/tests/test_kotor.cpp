@@ -1881,10 +1881,18 @@ void testWater()
         batch.showsBehind = batch.texture == 0u || batch.texture == 2u || batch.texture == 3u;
         batch.alphaRef = batch.texture == 2u ? 0.0f : -1.0f;
     }
-    expect(ke::kotor::translucentWashTextures(scene) == std::vector<std::uint8_t>{1u, 0u, 1u, 0u},
-           "water: flat translucent layers are washes, a standing fall and an opaque layer are not");
+    // Opaque ground 20 cm under the sand layer; nothing under the water square.
+    ke::kotor::Texture ground;
+    ground.name = "lun_ground";
+    scene.textures.push_back(ground);
+    quad(-10.0f, -10.0f, 0.0f, 0.0f, 2.8f, 4);
+    expect(ke::kotor::translucentWashTextures(scene) == std::vector<std::uint8_t>{0u, 0u, 1u, 0u, 0u},
+           "water: a flat translucent layer on the ground is a wash; one over nothing, a fall and opaque layers are not");
     scene.batches[2].alphaRef = 0.6f;
     expect(ke::kotor::translucentWashTextures(scene)[2] == 0u, "water: a cutout layer is matter, not a wash");
+    scene.batches[2].alphaRef = 0.0f;
+    scene.batches.back().indexCount = 0;
+    expect(ke::kotor::translucentWashTextures(scene)[2] == 0u, "water: a translucent layer high over nothing is matter");
 }
 
 int main()
