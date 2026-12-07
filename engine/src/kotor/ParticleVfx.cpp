@@ -7,7 +7,9 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace ke::kotor {
 
@@ -304,6 +306,127 @@ struct AmbientBuilder {
     }
 };
 
+
+// The walkable floor's height on a coarse grid (built once per loaded scene): ambient effects follow the terrain
+// (dunes, canyon floors) instead of one plane.
+struct FloorGrid {
+    const void* key = nullptr;
+    std::size_t facets = 0;
+    float minX = 0.0f;
+    float minY = 0.0f;
+    float cell = 1.0f;
+    int width = 0;
+    int height = 0;
+    static constexpr int kLayers = 4; // floors stacked over one cell (bridges, ledges, roofs)
+    std::vector<std::array<float, kLayers>> z;
+
+    void build(const Scene& scene)
+    {
+        key = scene.collision.data();
+        facets = scene.collision.size();
+        z.clear();
+        width = height = 0;
+        float maxX = -1e30f, maxY = -1e30f;
+        minX = minY = 1e30f;
+        for (const CollisionFacet& facet : scene.collision) {
+            if (!facet.walkable) {
+                continue;
+            }
+            for (const std::uint32_t index : {facet.a, facet.b, facet.c}) {
+                const Vec3& v = scene.collisionVertices[index];
+                minX = std::min(minX, v.x);
+                minY = std::min(minY, v.y);
+                maxX = std::max(maxX, v.x);
+                maxY = std::max(maxY, v.y);
+            }
+        }
+        if (maxX < minX) {
+            return;
+        }
+        cell = std::max(1.0f, std::max(maxX - minX, maxY - minY) / 1024.0f);
+        width = static_cast<int>((maxX - minX) / cell) + 1;
+        height = static_cast<int>((maxY - minY) / cell) + 1;
+        std::array<float, kLayers> empty{};
+        empty.fill(-1e30f);
+        z.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), empty);
+        for (const CollisionFacet& facet : scene.collision) {
+            if (!facet.walkable) {
+                continue;
+            }
+            const Vec3& a = scene.collisionVertices[facet.a];
+            const Vec3& b = scene.collisionVertices[facet.b];
+            const Vec3& c = scene.collisionVertices[facet.c];
+            const float den = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+            if (std::fabs(den) < 1e-8f) {
+                continue;
+            }
+            const int x0 = std::max(static_cast<int>((std::min({a.x, b.x, c.x}) - minX) / cell) - 1, 0);
+            const int x1 = std::min(static_cast<int>((std::max({a.x, b.x, c.x}) - minX) / cell) + 1, width - 1);
+            const int y0 = std::max(static_cast<int>((std::min({a.y, b.y, c.y}) - minY) / cell) - 1, 0);
+            const int y1 = std::min(static_cast<int>((std::max({a.y, b.y, c.y}) - minY) / cell) + 1, height - 1);
+            for (int gy = y0; gy <= y1; ++gy) {
+                for (int gx = x0; gx <= x1; ++gx) {
+                    const float x = minX + (static_cast<float>(gx) + 0.5f) * cell;
+                    const float y = minY + (static_cast<float>(gy) + 0.5f) * cell;
+                    const float u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / den;
+                    const float v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / den;
+                    const float w = 1.0f - u - v;
+                    if (u < -1e-3f || v < -1e-3f || w < -1e-3f) {
+                        continue;
+                    }
+                    auto& layers = z[static_cast<std::size_t>(gy) * static_cast<std::size_t>(width)
+                                     + static_cast<std::size_t>(gx)];
+                    const float level = u * a.z + v * b.z + w * c.z;
+                    // Keep distinct floors; when full, the lowest gives way.
+                    bool merged = false;
+                    for (float& layer : layers) {
+                        if (std::fabs(layer - level) < 0.5f) {
+                            layer = std::max(layer, level);
+                            merged = true;
+                            break;
+                        }
+                    }
+                    if (!merged) {
+                        const auto lowest = std::min_element(layers.begin(), layers.end());
+                        if (*lowest < level) {
+                            *lowest = level;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The highest floor under (x, y) not above `below`, or `fallback` off the walkmesh.
+    float at(float x, float y, float below, float fallback) const
+    {
+        if (width == 0) {
+            return fallback;
+        }
+        const int gx = static_cast<int>(std::floor((x - minX) / cell));
+        const int gy = static_cast<int>(std::floor((y - minY) / cell));
+        if (gx < 0 || gy < 0 || gx >= width || gy >= height) {
+            return fallback;
+        }
+        float best = -1e30f;
+        for (const float layer : z[static_cast<std::size_t>(gy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(gx)]) {
+            if (layer <= below && layer > best) {
+                best = layer;
+            }
+        }
+        return best > -1e29f ? best : fallback;
+    }
+};
+
+const FloorGrid& floorGrid(const Scene& scene)
+{
+    static FloorGrid grid;
+    if (grid.key != scene.collision.data() || grid.facets != scene.collision.size()) {
+        grid.build(scene);
+    }
+    return grid;
+}
+
 // Edge fade of a wrapped field: nothing pops in at the box's border.
 float edgeFade(Vec3 at, Vec3 eye, float radius)
 {
@@ -352,6 +475,12 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
         batch.noFog = glowing;
         batch.firstIndex = static_cast<std::uint32_t>(out.vertices.size());
         const float base = effect.baseHeight.value_or(ground);
+        const FloorGrid& floor = floorGrid(scene);
+        // Off the walkmesh (and with a fixed "base_height") the plane; else the floor under the point.
+        const auto floorAt = [&](float x, float y) {
+            // The floor level the viewer is on: nothing above the eye (roofs, ledges over the camera).
+            return effect.baseHeight ? base : floor.at(x, y, eye.z + 0.5f, base);
+        };
         Vec3 wind{effect.wind.x, effect.wind.y, 0.0f};
         wind = length(wind) > 1e-4f ? normalize(wind) : Vec3{1.0f, 0.0f, 0.0f};
         const std::uint32_t salt = effectIndex * 7919u;
@@ -375,7 +504,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 at.x = wrapAround(at.x, eye.x, radius);
                 at.y = wrapAround(at.y, eye.y, radius);
                 const float band = std::max(hi - lo, 0.1f);
-                at.z = base + lo + std::fmod(h3 * band + 0.05f * std::sin(t * 0.4f + h1 * kTau) + band, band);
+                at.z = floorAt(at.x, at.y) + lo + std::fmod(h3 * band + 0.05f * std::sin(t * 0.4f + h1 * kTau) + band, band);
                 const float fade = edgeFade(at, eye, radius) * (0.55f + 0.45f * std::sin(t * 1.3f + h1 * 40.0f));
                 build.quad(at, size * (0.6f + 0.8f * h2), 0.0f, {}, colour, 0.8f * effect.opacity * fade, h1, 0.5f,
                            drift);
@@ -388,7 +517,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
             const float lo = effect.heightMax > 0.0f ? effect.heightMin : 0.05f;
             const float hi = effect.heightMax > 0.0f ? effect.heightMax : 1.1f;
             const int count = static_cast<int>(std::min(effect.density * 260.0f, 3000.0f));
-            const float width = effect.size > 0.0f ? effect.size : 0.09f;
+            const float width = effect.size > 0.0f ? effect.size : 0.2f;
             const Vec3 colour = effect.colourSet ? effect.colour : Vec3{1.0f, 0.88f, 0.68f};
             const float speed = 7.0f * effect.speed;
             for (int i = 0; i < count; ++i) {
@@ -403,7 +532,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 at.x = wrapAround(at.x, eye.x, radius);
                 at.y = wrapAround(at.y, eye.y, radius);
                 const float lift = std::pow(h3, 2.0f);
-                at.z = base + lo + (hi - lo) * lift + 0.08f * std::sin(t * 3.0f + h1 * 30.0f);
+                at.z = floorAt(at.x, at.y) + lo + (hi - lo) * lift + 0.08f * std::sin(t * 3.0f + h1 * 30.0f);
                 // Gusts: each streak shows for part of a few-second cycle.
                 const float gust = std::sin(t * (0.6f + 0.5f * h2) + h4 * kTau);
                 const float show = std::clamp(gust * 1.6f - 0.2f, 0.0f, 1.0f);
@@ -412,7 +541,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 }
                 const float len = (2.0f + 4.0f * h1) * (0.7f + 0.3f * effect.speed);
                 const float fade = edgeFade(at, eye, radius) * show * (1.0f - 0.6f * lift);
-                build.quad(at, width * (0.6f + 0.8f * h4), len, wind, colour, 0.45f * effect.opacity * fade, h2,
+                build.quad(at, width * (0.6f + 0.8f * h4), len, wind, colour, 0.6f * effect.opacity * fade, h2,
                            0.5f, wind * run);
             }
             break;
@@ -482,7 +611,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                         0.0f};
                 at.x = wrapAround(at.x, eye.x, radius);
                 at.y = wrapAround(at.y, eye.y, radius);
-                at.z = base + lo + (hi - lo) * (0.5f + 0.5f * std::sin(t * 0.17f * s + h4 * kTau) * 0.8f + 0.2f * (h3 - 0.5f));
+                at.z = floorAt(at.x, at.y) + lo + (hi - lo) * (0.5f + 0.5f * std::sin(t * 0.17f * s + h4 * kTau) * 0.8f + 0.2f * (h3 - 0.5f));
                 const float period = 2.0f + 3.0f * h3;
                 const float pulse = std::pow(std::max(std::sin(kTau * (t / period + h4)), 0.0f), 3.0f);
                 const float glow = (0.08f + 0.92f * pulse) * fadeIn * edgeFade(at, eye, radius);
@@ -509,7 +638,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 Vec3 foot = wind * (1.5f * effect.speed * age * lifeSpan) + Vec3{b1 * 1000.0f, b2 * 1000.0f, 0.0f};
                 foot.x = wrapAround(foot.x, eye.x, radius);
                 foot.y = wrapAround(foot.y, eye.y, radius);
-                foot.z = base;
+                foot.z = floorAt(foot.x, foot.y);
                 const float life = std::sin(age * 3.14159265f);
                 const float fade = life * edgeFade(foot, eye, radius);
                 if (fade <= 0.02f || length(foot - eye) < 6.0f) {
@@ -524,7 +653,7 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                     const float r = 0.25f + 0.9f * h / tall;
                     const Vec3 at = foot + Vec3{r * std::cos(spin), r * std::sin(spin), h};
                     const float size = (effect.size > 0.0f ? effect.size : 0.8f) * (0.6f + 1.4f * u);
-                    build.quad(at, size, 0.0f, {}, colour, 0.16f * effect.opacity * fade * (1.0f - 0.7f * u),
+                    build.quad(at, size, 0.0f, {}, colour, 0.35f * effect.opacity * fade * (1.0f - 0.7f * u),
                                hashf(p, salt + 6u), u, wind * 1.5f);
                 }
             }

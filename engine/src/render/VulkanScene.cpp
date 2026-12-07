@@ -1938,7 +1938,7 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
             // An ambient effect (kotor::appendAmbientParticles): its shape comes from the shader, not a texture.
             look = {};
             look.kind = static_cast<kotor::ParticleKind>(batch.vfxKind);
-            look.lit = batch.blend == kotor::BlendMode::Alpha;
+            look.lit = false; // sand and dust in full sun: the shader brightens them by the sun share
             look.emissive = batch.blend == kotor::BlendMode::Additive;
         }
         const kotor::ParticleVfxSettings& vfx = *particleSettings_;

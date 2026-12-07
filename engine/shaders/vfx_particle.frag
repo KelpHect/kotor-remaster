@@ -174,6 +174,11 @@ void main()
             colour *= (vfx.ambientColour.rgb * 0.6 + vfx.sunColour.rgb * vfx.sunDirection.w * min(phase * 0.12, 3.0));
         } else if (kind < 5.5) {
             colour *= vfx.ambientColour.rgb + vfx.skyColour.rgb;
+        } else if (kind < 6.5 || kind > 8.5) {
+            // Blowing sand and dust devils: sunlit grains, a little brighter than the ground they leave.
+            // Lit like the ground they leave (the scene's sun, sky and ambient), so they keep its tint.
+            vec3 sunLight = vfx.sunColour.rgb * vfx.sunDirection.w * max(normalize(vfx.sunDirection.xyz).z, 0.2);
+            colour *= sunLight + vfx.ambientColour.rgb + vfx.skyColour.rgb * 0.5;
         }
     }
 
