@@ -104,6 +104,14 @@ path half a day later. The sun's colour comes from the air mass (gold, then red,
 below it; the moon (cool, dim) takes over as the key light below -2°. Lights in `lights[]` with `"on_at_night": true`
 follow the dusk (`SkyState::night`).
 
+Lane worlds, both optional (a file without them keeps its day look all night):
+- `"moon_key": "sky"` takes the moon key light from the brightest (`night`) disc of `sky.moons`, the moon the player
+  sees, instead of the lunar path (`"path"`, the default).
+- `"night": {...}` is the look at full night, blended in by `SkyState::night`: `exposure` (stops added, 0), `saturation`
+  (x the grade's, 1), `temperature` (added to the grade's, 0), `contrast` (x the grade's, 1), `fill` (x the sky / ground
+  hemisphere under the moon key, 1), `sky_gain` (cap on the procedural sky's night adaptation gain, 2.5 = none),
+  `haze` (x the haze's key light, 1: a low moon in front of the camera otherwise lays a fog band on the view).
+
 ## Lamps
 
 A light in `lights[]` switches with the time of day when it has `on_at` (or the older `on_at_night`). Its own

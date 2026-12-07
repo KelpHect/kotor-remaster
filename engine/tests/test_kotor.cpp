@@ -501,6 +501,25 @@ void testRelight()
     expect(!ke::kotor::parseSceneLight(R"({"relight": {"lightmap_ao": 2}})", refusedFile, error),
            "relight: lightmap_ao out of range refused");
 
+    // Lane worlds: the night look and the moon key from the sky's moon discs.
+    {
+        ke::kotor::SceneLight nightFile;
+        expect(ke::kotor::parseSceneLight(R"({
+            "time_of_day": {"hours": 22.5, "moon_key": "sky",
+                            "night": {"exposure": -0.5, "saturation": 0.6, "temperature": -0.3, "fill": 0.5, "sky_gain": 1.2}},
+            "sky": {"moons": [{"azimuth": -59, "elevation": 16, "night": 1.0}, {"azimuth": -41, "elevation": 13, "night": 0.9}]}
+        })", nightFile, error) && nightFile.timeOfDay && nightFile.timeOfDay->moonKeyFromSky && nightFile.timeOfDay->night
+                   && nightFile.timeOfDay->night->fill == 0.5f && nightFile.timeOfDay->night->skyGain == 1.2f,
+               "relight: time_of_day night look and moon_key read");
+        expect(!ke::kotor::parseSceneLight(R"({"time_of_day": {"moon_key": "both"}})", refusedFile, error),
+               "relight: an unknown moon_key refused");
+        ke::kotor::TimeOfDaySettings fromSky;
+        fromSky.moonDirection = ke::kotor::Vec3{-0.8f, 0.5f, 0.28f};
+        const ke::kotor::SkyState keyed = ke::kotor::skyAt(fromSky, 23.0f);
+        expect(keyed.keyIsMoon && keyed.keyDirection.x < -0.7f && keyed.moonElevation > 10.0f && keyed.moonElevation < 20.0f,
+               "relight: the moon key follows the sky's moon disc");
+    }
+
     // Lane nature: the "nature" block, the wind fallback, the dense grass built from retail's blades.
     {
         ke::kotor::SceneLight natureFile;

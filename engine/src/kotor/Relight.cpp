@@ -103,6 +103,13 @@ void refresh(SceneRelight& state, Scene& scene)
     }
     sky.skyRadiance = sky.skyRadiance * s.skyIntensity;
     sky.groundRadiance = sky.groundRadiance * s.skyIntensity;
+    if (state.timeOfDay && state.timeOfDay->night) {
+        // The night look's fill: less sky and bounce under the moon key, so the moon and the lamps model the scene
+        // (a flat hemisphere is what makes a night read as an overcast day).
+        const float fill = 1.0f + (state.timeOfDay->night->fill - 1.0f) * std::clamp(sky.night, 0.0f, 1.0f);
+        sky.skyRadiance = sky.skyRadiance * fill;
+        sky.groundRadiance = sky.groundRadiance * fill;
+    }
     state.sky = sky;
     if (!state.timeOfDay) {
         return;
@@ -152,7 +159,14 @@ SkyState skyAt(const TimeOfDaySettings& time, float hours)
     SkyState sky;
     sky.hours = wrapHours(hours);
     sky.sunDirection = solarDirection(sky.hours, time.latitude, time.northAzimuth, time.dayOfYear, &sky.sunElevation);
-    sky.moonDirection = lunarDirection(sky.hours, time.latitude, time.northAzimuth, time.dayOfYear, &sky.moonElevation);
+    if (time.moonDirection) {
+        // "moon_key": "sky": the light comes from the moon the player sees (a fixed disc on the sky).
+        sky.moonDirection = normalize(*time.moonDirection);
+        sky.moonElevation = std::asin(std::clamp(sky.moonDirection.z, -1.0f, 1.0f)) / kRadians;
+    } else {
+        sky.moonDirection =
+            lunarDirection(sky.hours, time.latitude, time.northAzimuth, time.dayOfYear, &sky.moonElevation);
+    }
     const float el = sky.sunElevation;
 
     // The sun: gold near the horizon, gone a little below it.
@@ -214,6 +228,22 @@ std::vector<std::string> applyRelight(const SceneLight& file, Scene& scene)
     state->relight = file.relight.has_value();
     state->settings = file.relight.value_or(RelightSettings{});
     state->timeOfDay = file.timeOfDay;
+    if (state->timeOfDay && state->timeOfDay->moonKeyFromSky) {
+        // The brightest night disc of sky.moons, in the direction the atmosphere pass draws it (compass azimuth:
+        // 0 toward +y, 90 toward +x).
+        const MoonDisc* brightest = nullptr;
+        for (const MoonDisc& moon : file.sky.moons) {
+            if (brightest == nullptr || moon.night > brightest->night) {
+                brightest = &moon;
+            }
+        }
+        if (brightest != nullptr) {
+            const float az = brightest->azimuth * kRadians;
+            const float el = brightest->elevation * kRadians;
+            state->timeOfDay->moonDirection =
+                Vec3{std::sin(az) * std::cos(el), std::cos(az) * std::cos(el), std::sin(el)};
+        }
+    }
     state->fileLightCount = std::min(file.lights.size(), scene.lights.size());
     state->firstFileLight = scene.lights.size() - state->fileLightCount;
     state->sky.hours = file.timeOfDay ? wrapHours(file.timeOfDay->hours) : 12.0f;
