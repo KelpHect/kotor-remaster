@@ -1246,6 +1246,13 @@ void testSurfaceClassifier()
         expect(classify("lhr_dor01", "", {}, false).metalness == 0.0f, "surfaces: a door metal by its name is painted");
         const kotor::SurfaceMaterial sand = classify("lun_sand04", "envmaptexture CM_unwbeach\r\n", {{1u, 10.0f}});
         expect(sand.surface == SurfaceClass::Stone && sand.roughness >= 0.8f, "surfaces: env-mapped sand stays rough");
+        const kotor::SurfaceMaterial speeder = classify("plc_spdra01", "envmaptexture mycube\r\n", {}, false);
+        expect(speeder.roughness >= 0.6f && speeder.metalness == 0.0f && speeder.reflectsEnv,
+               "surfaces: an env map with no other evidence is rough, not polished");
+        expect(classify("v_dshanty01", "bumpyshinytexture CM_tat\r\n").roughness >= 0.6f,
+               "surfaces: Tatooine plaster under cm_tat is rough");
+        expect(classify("plc_spdrwin01", "envmaptexture mycube\r\n", {}, false).surface == SurfaceClass::Glass,
+               "surfaces: a speeder windscreen is glass");
     }
     expect(classify("lhr_wall01", "", {}, false, SurfaceClass::Metal).surface == SurfaceClass::Unknown,
            "surfaces: entities do not take the area class");

@@ -25,7 +25,7 @@ Render trimesh faces carry a material field too (face +0x10), but on shipped roo
 material ids, not surfacemat rows: in m13aa the sky domes read Wood, Stone, Water, Grass and Dirt, one per
 dome, and `lda_rock06` reads Dirt everywhere. The classifier ignores it.
 
-An env-mapped texture is metal when its map says so or the walkmesh under it is Metal; over a wood, grass or carpet walkmesh it keeps that class (rough); polished otherwise (stone floors).
+An env-mapped texture is metal when its map says so or the walkmesh under it is Metal; over a wood, grass or carpet walkmesh it keeps that class (rough); polished over any other walkmesh (stone floors). With no other evidence (no metal or glass in its map's name or its own, no walkmesh) it is rough: roughness 0.7, no metal (speeder paint `plc_spdra01` and `plc_spdrb01` under `mycube`, wreck hulls `lun_hamhed` and `lun_engin01` under `cm_unw*`, Tatooine plaster `v_dshanty01` under `cm_tat`, Sith armour `plc_ssldcrps`); a `win0` name under an env map is a windscreen, glass (`plc_spdrwin01`).
 A retail-reflective surface keeps at most roughness 0.25 (metal) or 0.15 (others); skin, cloth and wood keep their class's.
 
 ## Defaults: rough unless identified

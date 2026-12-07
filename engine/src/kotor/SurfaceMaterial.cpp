@@ -580,14 +580,21 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
             m = make(SurfaceClass::Metal, SurfaceSource::Area, why + ", area walkmesh metal");
         } else if (named == SurfaceClass::Metal || named == SurfaceClass::Glass) {
             m = make(named, SurfaceSource::Name, why + ", name");
+        } else if (containsAny(nameStem(e.name), {"win0"})) {
+            // A vehicle's windscreen under a reflection map (plc_spdrwin01 under mycube).
+            m = make(SurfaceClass::Glass, SurfaceSource::Name, why + ", windscreen name");
         } else {
-            m = make(SurfaceClass::Polished, SurfaceSource::Txi, why);
+            // The env map and nothing else: retail adds a faint reflection in its masked texels, not a polish.
+            // Speeder paint (plc_spdra01, plc_spdrb01 under mycube), wreck hulls (lun_hamhed, lun_engin01 under
+            // cm_unw*), Tatooine plaster (v_dshanty01 under cm_tat), Sith armour (plc_ssldcrps): rough, no metal.
+            m = make(SurfaceClass::Unknown, SurfaceSource::Txi, why + ", no other evidence: rough");
+            m.roughness = 0.7f;
         }
         // A retail-reflective surface is smoother than its class's default; skin and cloth are not: retail's
         // cm_specmap on a head or body is a faint sheen on its masked texels, and capping the whole texture at 0.15
         // made hair, skin and bodysuits read as plastic, and Kashyyyk's planks as lacquer. They keep their class's roughness.
         if (m.surface != SurfaceClass::Skin && m.surface != SurfaceClass::Fabric && m.surface != SurfaceClass::Wood
-            && m.surface != SurfaceClass::Stone && m.surface != SurfaceClass::Foliage) {
+            && m.surface != SurfaceClass::Stone && m.surface != SurfaceClass::Foliage && m.surface != SurfaceClass::Unknown) {
             m.roughness = std::min(m.roughness, m.surface == SurfaceClass::Metal ? 0.25f : 0.15f);
         }
         if (m.surface == SurfaceClass::Metal && !e.roomGeometry && !e.name.starts_with("plc_")
