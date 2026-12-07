@@ -688,7 +688,7 @@ bool VulkanScene::createScenePipelines(const char* vertexFile, const char* fragm
                                        std::uint32_t formatCount, bool remaster, VkPipelineLayout layout,
                                        VkSampleCountFlagBits samples, VkPipeline& opaque, VkPipeline& alpha,
                                        VkPipeline& additive, std::string& error,
-                                       std::span<const std::uint32_t> fragmentSpv)
+                                       std::span<const std::uint32_t> fragmentSpv, VkPipeline* modulate)
 {
     const std::filesystem::path dir = shaderDirectory();
     const std::vector<char> vertexCode = readFile(dir / vertexFile);
@@ -868,6 +868,10 @@ bool VulkanScene::createScenePipelines(const char* vertexFile, const char* fragm
                                                 VK_BLEND_FACTOR_ONE);
     (void)alphaResult;
     (void)additiveResult;
+    if (modulate != nullptr) {
+        // Lane holo's screen overlay: the colour target scaled by the fragment's colour (DST_COLOR / ZERO).
+        (void)createBlend(*modulate, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO);
+    }
     vkDestroyShaderModule(device_, fragment, nullptr);
     vkDestroyShaderModule(device_, vertex, nullptr);
     if (result != VK_SUCCESS) {
@@ -2004,6 +2008,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
             push.viewProjection[15] = -1.0f;
         }
     }
+    // Lane holo: a saber blade, hologram or force field of a scene with a "scifi" block draws on its own pipeline.
+    if (motion_ != nullptr && !layer && !energyKinds_.empty() && drawEnergyBatch(commandBuffer, batch, push, indexed, false)) {
+        push.fogColor[3] = fogOnForFrame;
+        return;
+    }
     vkCmdPushConstants(commandBuffer, activeLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(push), &push);
     push.fogColor[3] = fogOnForFrame;
@@ -2056,6 +2065,10 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         vkCmdDrawIndexed(commandBuffer, batch.indexCount, 1, batch.firstIndex, 0, firstInstance);
     } else {
         vkCmdDraw(commandBuffer, batch.indexCount, 1, batch.firstIndex, firstInstance);
+    }
+    // Lane holo: a screen of a scene with a "scifi" block takes its overlay over what was just drawn.
+    if (motion_ != nullptr && !layer && !energyKinds_.empty()) {
+        drawEnergyBatch(commandBuffer, batch, push, indexed, true);
     }
 }
 
@@ -2142,6 +2155,7 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
         setModelRows(push.modelRows, model.data());
         bindMeshVertices(commandBuffer, mesh, push, model.data());
         vkCmdBindIndexBuffer(commandBuffer, mesh.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+        drawingMesh_ = &mesh;
         for (const kotor::TextureBatch& batch : mesh.batches) {
             if (batch.room >= 0 && rooms != nullptr && static_cast<std::size_t>(batch.room) < rooms->size()
                 && (*rooms)[static_cast<std::size_t>(batch.room)] == 0u) {
@@ -2208,10 +2222,16 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
         setModelRows(push.modelRows, pending.model.data());
         bindMeshVertices(commandBuffer, *pending.mesh, push, pending.model.data());
         vkCmdBindIndexBuffer(commandBuffer, pending.mesh->indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+        drawingMesh_ = pending.mesh;
         drawBatch(commandBuffer, *pending.batch, push, pending.light, true);
     }
+    drawingMesh_ = nullptr;
     if (phase_ == Phase::GBuffer || phase_ == Phase::Mirror || phase_ == Phase::Blended) {
         return drawnMeshes; // the particles go with the additive surfaces, after the composite
+    }
+    // Lane holo: the saber ribbons, with the additive surfaces (remaster scenes with a "scifi" block only).
+    if (motion_ != nullptr && view == nullptr && !energyKinds_.empty()) {
+        drawSaberRibbons(commandBuffer, push);
     }
     // Particles: rebuilt per frame into one slice of a host-visible ring.
     if ((view == nullptr || view->drawParticles) && scene_ != nullptr && !scene_->particleMesh.vertices.empty()) {
@@ -2518,6 +2538,7 @@ void VulkanScene::shutdown()
     destroyRayTracing();
     destroyRelight();
     destroyRemaster();
+    destroySaberRibbons();
     if (particleMapped_ != nullptr) {
         vkUnmapMemory(device_, particleMemory_);
         particleMapped_ = nullptr;
@@ -2723,6 +2744,12 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
         return false;
     }
     remaster_ = built;
+    {
+        std::string energyError;
+        if (!createEnergyPipelines(formats, 3, energyError)) {
+            logWarn(concat("Remaster sci-fi energy surfaces unavailable: ", energyError));
+        }
+    }
     if (shadowLayout_ != VK_NULL_HANDLE) {
         std::string shadowError;
         if (!createShadowVariants(formats, 3, VK_SAMPLE_COUNT_1_BIT, remaster_.shadowVolume, remaster_.shadowFan, shadowError)) {
@@ -2929,6 +2956,7 @@ void VulkanScene::writeSurfaceTable(const kotor::Scene& scene)
         }
     }
     logInfo(concat("remaster materials: ", count, " textures, drawn as surfaces:", summary));
+    classifyEnergy(scene);
     writeNatureTextures(scene);
 }
 
@@ -3021,6 +3049,7 @@ void VulkanScene::destroyRemaster()
     if (device_ == VK_NULL_HANDLE) {
         return;
     }
+    destroyEnergyPipelines();
     for (VkPipeline* pipeline : {&remaster_.opaque, &remaster_.alpha, &remaster_.additive, &remaster_.shadowVolume,
                                  &remaster_.shadowFan}) {
         if (*pipeline != VK_NULL_HANDLE) {
