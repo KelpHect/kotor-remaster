@@ -77,6 +77,10 @@ inline constexpr Entry kEntries[] = {
     {"atmos_composite.frag", "kAtmosCompositeFragSpv", "a294a1bade7a170d4575c09b4013142c54edf979809d336bfab1b47a054102dc", 33616u},
     {"relight_shadow.vert", "kRelightShadowVertSpv", "4f1ac40044682818b84e220dec4476134038a0c78906e0001f13a723ba699e24", 2004u},
     {"relight_shadow.frag", "kRelightShadowFragSpv", "9438f77e0b9139b2f969c0fefd4040ad9a7896283bcd8cde4b06dc0be3d69eb3", 1272u},
+    {"water.frag", "kWaterFragSpv", "ad0a50fcfba895a02af7a4547a7dce5900eee36f25c2efc8367111a51c103e79", 64316u},
+    {"water.frag.water_depth", "kWaterDepthFragSpv", "b1ff9ebc274b6e95deff114c0853f4b27aff6b674d70a1a569a6a2950b664f65", 25620u},
+    {"water.frag.water_gbuffer", "kWaterGbufferFragSpv", "722963c0ccfef2dfba8d1b458d0771ea7a7cce387219e628dcb2379195b5ca41", 26284u},
+    {"water.frag.water_mirror", "kWaterMirrorFragSpv", "5efb748999e82065507ae31c9c607e4e0b953082a61429d3858d9ee71f3d467f", 26016u},
 };
 
 } // namespace ke::shader_manifest
