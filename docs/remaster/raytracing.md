@@ -346,6 +346,9 @@ RGBA32F. History drops on a cut (`tuning2.z`) and on a resize.
    Two draws replace a dual-source blend, so no extra device feature is needed. The sorted order
    puts every additive surface last, so the split keeps the single pass's draw order. Additive glows
    and particles stay un-occluded, as in Classic.
+   A blended texel at or below half cover is a hole to the G-buffer, as to the rays (`kotor::matterAlphaRef`): the
+   surface behind a leaf card's clear part or a pane keeps the pixel, its traced shadows, AO and GI. Grass cards
+   (not in the BLAS) take GI but no AO (`rt_kind.glsl`): half their hemisphere is the ground.
    Both draws are weighted by the surface's **cover**, the G-buffer albedo's alpha: the alpha the
    scene shader blends a blended batch with (1 for every other batch). A blended batch without an
    alpha reference rasterises its clear texels too (retail leaf cards, `lda_leaf02` in danm13), so
@@ -528,6 +531,51 @@ kotor_engine --vulkan --hidden --install <game> --width 1920 --height 1080 --fra
 
 Leave out `--remaster` and the switches for the Classic image. Captures of game content stay local
 and are never committed.
+
+## Culling and ray quality (lane perf)
+
+**View culling** (`render/Culling.h`, on by default, `--remaster-no-culling` / `remaster.culling 0` for A/B timing):
+the remaster's raster views test each room batch (per-batch boxes of the area mesh) and each creature, door and
+placeable (its mesh box) against the view's four side planes, never near or far, with padding for jitter, wind
+sway and the vertex ring's one-frame lag. Applied to the main view and its G-buffer and mirror layers, the haze
+depth (which also takes the area's VIS room flags, as the scene pass does), the relight cascades and the sun
+shadow map (their own side planes; their depth range keeps the casters toward the light). Classic never culls.
+
+**TLAS culling** (same switch, never with the path tracer): a dynamic instance stays in the TLAS when it is within
+24 m of the eye (off-screen shadows and reflections of what stands around the viewer), or inside the view's side
+planes grown by 4 m plus three times its height (a low sun's shadow from outside the view). Otherwise it is left
+out and its BLAS is not refit; the BLAS is kept 120 frames, so it returns with a refit. Dynamic instances under
+0.2 m (hilts, items) go under mask 4: in shadow and reflection rays, not in the AO and GI rays.
+
+**Ray quality** (`--rt-quality base|medium|high|ultra|auto`, `remaster.rt_quality` 0..3, -1 auto):
+
+| level | GI rays | rough-reflection rays | AO rays |
+|---|---|---|---|
+| base | 1 | 1 | the AO setting (2) |
+| medium | 2 | 2 | 4 |
+| high | 4 | 4 | 6 |
+| ultra | 8 | 8 | 8 |
+
+Auto starts at base and every 30 full-workload frames steps up while the predicted GPU frame stays within 90 % of
+`--rt-budget-ms` (default 16.7), down past 105 %. `--fixed-dt` runs stay at base; `--rt-full-workload` (final
+stills) takes high. The per-pixel sample start is interleaved gradient noise (fine-grained, which the a-trous
+filter removes, instead of white noise it smears into blotches). A camera cut keeps the AO and GI history
+(reprojected through the true previous camera, kept only where the world position matches), so shot /
+reverse-shot dialogue does not restart from one noisy ray.
+
+`--perf-log [n]` logs each pass's GPU time (averages over n frames, default 120).
+
+Measured 7 Dec, RX 9070 XT shared with up to three other GPU jobs (so absolute numbers carry noise), 1920x1080,
+full RT set, FSR native AA, `--gpu-times` GPU frame averages; lane/blog b93509b as "before":
+
+| scene | before | culling (base rays) | culling + high |
+|---|---|---|---|
+| tar_m02aa opening dialogue | 26.9 ms | 17.4 ms | 26.0 ms |
+| end_m01ab corridor + pan | 17.7 ms | 12.4 ms | 23.5 ms |
+| danm14aa courtyard + pan | 24.3 ms | 13.6 ms | 16.2 ms |
+
+Noise, tar_m02aa dialogue (5 `--fixed-dt` frames), luma RMSE against an ultra render of the same frames:
+before 0.91-1.13, high 0.52-0.64.
 
 ## Numbers
 

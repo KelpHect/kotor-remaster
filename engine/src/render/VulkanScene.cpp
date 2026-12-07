@@ -829,9 +829,22 @@ bool VulkanScene::createScenePipelines(const char* vertexFile, const char* fragm
         attachment.srcAlphaBlendFactor = source;
         attachment.dstAlphaBlendFactor = destination;
         attachment.alphaBlendOp = VK_BLEND_OP_ADD;
-        // Remaster: what blends keeps the motion of the surface behind it and raises the reactive value.
+        // Remaster: what blends raises the reactive value. Its motion goes in by the shader's motion w (1 for a
+        // solid texel: retail blends most walls and characters at alpha 1; 0 keeps the motion of the surface
+        // behind a see-through one).
         std::array<VkPipelineColorBlendAttachmentState, 3> blended{attachment, attachments[1], attachments[2]};
-        blended[1].colorWriteMask = 0;
+        // The HDR alpha is the cover of what is drawn (atmos_composite.frag lays the procedural sky under it): an
+        // alpha blend covers by its alpha (ONE, ONE_MINUS_SRC_ALPHA), an additive one adds light and covers nothing.
+        blended[0].srcAlphaBlendFactor = destination == VK_BLEND_FACTOR_ONE ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
+        blended[0].dstAlphaBlendFactor = destination == VK_BLEND_FACTOR_ONE ? VK_BLEND_FACTOR_ONE
+                                                                            : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blended[1].blendEnable = VK_TRUE;
+        blended[1].srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blended[1].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blended[1].colorBlendOp = VK_BLEND_OP_ADD;
+        blended[1].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blended[1].dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blended[1].alphaBlendOp = VK_BLEND_OP_ADD;
         blended[2].blendEnable = VK_TRUE;
         blended[2].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         blended[2].dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -1961,6 +1974,10 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (batch.texture + 1u >= textures_.size() || batch.indexCount == 0) {
         return;
     }
+    if (motion_ != nullptr && hiddenRooms_ != nullptr && batch.room >= 0
+        && static_cast<std::size_t>(batch.room) < hiddenRooms_->size() && (*hiddenRooms_)[static_cast<std::size_t>(batch.room)] != 0u) {
+        return; // a sky room the remaster's procedural sky replaces (setHiddenRooms)
+    }
     // The G-buffer holds the surfaces the composite lands on: everything that writes depth except the
     // additive glows (retail blends most default-state surfaces, walls and characters included).
     const bool layer = phase_ == Phase::GBuffer || phase_ == Phase::Mirror;
@@ -2032,6 +2049,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         // motion.w: the batch's surface material record (its scene texture index, surface_material.glsl), or in a
         // relit pass a negative relight material (relightMaterial; lanes materials + relight share the slot).
         push.viewProjection[15] = relitPass ? relitMaterial : static_cast<float>(batch.texture);
+        if (phase_ == Phase::GBuffer && batch.maxDistance > 0.0f) {
+            // gbuffer.frag: a grass card, which the rays do not see (not in the BLAS), takes no traced AO: its
+            // hemisphere half in the ground darkened every blade.
+            push.viewProjection[15] = -1.0f;
+        }
     }
     vkCmdPushConstants(commandBuffer, activeLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(push), &push);

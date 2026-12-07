@@ -768,6 +768,11 @@ bool VulkanAtmosphere::wanted(const kotor::Scene* scene) const
     return ready() && pool_ != VK_NULL_HANDLE && Settings(scene, volumetricsFlag_, true).composite();
 }
 
+bool VulkanAtmosphere::replacesSky(const kotor::Scene* scene) const
+{
+    return wanted(scene) && Settings(scene, volumetricsFlag_, true).sky != nullptr;
+}
+
 void VulkanAtmosphere::readTimings(std::uint32_t slot)
 {
     if (queries_ == VK_NULL_HANDLE || slot >= queryWritten_.size() || !queryWritten_[slot]) {
@@ -792,7 +797,7 @@ void VulkanAtmosphere::readTimings(std::uint32_t slot)
 }
 
 void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& sceneRenderer, const float* viewProj,
-                                   const Image& target, VkExtent2D extent, VkPipeline pipeline)
+                                   const Image& target, VkExtent2D extent, VkPipeline pipeline, bool cameraView)
 {
     VkRenderingAttachmentInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -821,6 +826,9 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
     // Lane perf: only what lies inside the view's side planes (the sun map's depth range keeps the casters toward
     // the sun; the haze depth is the camera's own view).
     const CullFrustum frustum(sceneRenderer.viewCulling() ? viewProj : nullptr);
+    // The camera's view also takes the VIS table's room culling, exactly what the scene pass draws (VulkanScene
+    // recordMeshes): a room the scene pass leaves out never fogs the pixels in front of it either.
+    const std::vector<std::uint8_t>* rooms = cameraView && sceneRenderer.viewCulling() ? sceneRenderer.visibleRooms() : nullptr;
     VkDescriptorSet bound = VK_NULL_HANDLE;
     for (const RemasterInstance& instance : sceneRenderer.collectShadowCasters()) {
         if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE || instance.indexBuffer == VK_NULL_HANDLE) {
@@ -845,6 +853,10 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
                 || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                 continue;
             }
+            if (rooms != nullptr && batch.room >= 0
+                && static_cast<std::size_t>(batch.room) < rooms->size() && (*rooms)[static_cast<std::size_t>(batch.room)] == 0u) {
+                continue;
+            }
             if (instance.batchBoxes != nullptr) {
                 const std::size_t b = static_cast<std::size_t>(&batch - instance.batches->data());
                 if (b < instance.batchBoxes->size() && !frustum.visible((*instance.batchBoxes)[b], instance.model.data())) {
@@ -855,10 +867,9 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
             if (texture == VK_NULL_HANDLE) {
                 continue;
             }
-            // Alpha-tested cutouts at their own reference; blended surfaces at one half, as the rays test them.
-            push.alpha[0] = batch.alphaRef >= 0.0f ? batch.alphaRef
-                : batch.blend == kotor::BlendMode::Alpha ? 0.5f
-                                                        : -1.0f;
+            // The rays' alpha test (kotor::matterAlphaRef): cutouts at their reference, blended surfaces from half alpha
+            // up (their own reference of 0 let a leaf card's or a pane's faint texels block the light and the haze).
+            push.alpha[0] = kotor::matterAlphaRef(batch);
             vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                sizeof(push), &push);
             if (texture != bound) {
@@ -1107,7 +1118,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
                  VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    renderDepth(cmd, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_);
+    renderDepth(cmd, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_, true);
     gpuProfiler().mark(cmd, "atmos-haze-depth");
     imageBarrier(cmd, hazeDepth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,

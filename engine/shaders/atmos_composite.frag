@@ -163,17 +163,22 @@ vec3 surfaceNormal(vec2 uv, vec3 world)
 
 void main()
 {
-    vec3 stored = max(textureLod(sceneCopy, vUv, 0.0).rgb, vec3(0.0));
-    vec3 linear = pow(stored, vec3(kSceneGamma)) * atmos.grade0.w;
+    vec4 copied = textureLod(sceneCopy, vUv, 0.0);
+    vec3 stored = max(copied.rgb, vec3(0.0));
     float depth = textureLod(sceneDepth, vUv, 0.0).r;
     bool sky = depth >= 1.0;
     vec3 world = atmosWorldAt(vUv, sky ? 0.999999 : depth);
     float distanceHere = sky ? kAtmosSkyDistance : length(world - atmos.eye.xyz);
     int debugView = int(atmos.shadow.w);
     if (sky && atmos.skySunDisc.w > 0.5) {
-        // The scene light file's sky replaces the area's sky dome (the haze depth has no sky rooms).
-        linear = proceduralSky(normalize(world - atmos.eye.xyz)) * (atmos.skyDaylight.w * atmos.grade0.w);
+        // The scene light file's sky replaces the area's sky dome (the haze depth has no sky rooms). The scene pass
+        // left the sky rooms out and started at 0, so the target holds only what was drawn over the sky (glows,
+        // smoke, sparks, leaf fringes below the haze depth's cutout), blended in the stored (gamma) space, and its
+        // alpha is their cover: the sky goes under them, as the dome did.
+        vec3 skyStored = pow(proceduralSky(normalize(world - atmos.eye.xyz)) * atmos.skyDaylight.w, vec3(1.0 / kSceneGamma));
+        stored += (1.0 - clamp(copied.a, 0.0, 1.0)) * skyStored;
     }
+    vec3 linear = pow(stored, vec3(kSceneGamma)) * atmos.grade0.w;
 
     int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
     if (!sky && lightCount > 0) {
