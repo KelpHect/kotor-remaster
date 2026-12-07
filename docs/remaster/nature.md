@@ -41,6 +41,7 @@ batch with nature key 0, which is the same image.
 | `grass.near` | 25 | metres of full density; past it the distance LOD keeps fewer, wider blades (below) |
 | `grass.height` | 1 | scales the blade height |
 | `grass.ground_blend`, `root_ao` | 0.5, 0.3 | the ground colour toward the root (share of the height), occlusion at the root |
+| `grass.cover`, `cover_height` | 0, 0.3 | short ground-cover blades per retail blade (0 .. 6; the 900 000 cap takes them last), spread up to 1.8 retail spacings (2.2 m), at that share of the blade height; a 7 m / 2.5 m value noise sets the tall blades' height and thins their extra copies, so the meadow is one carpet with no clump rhythm (danm14aa: density 2, cover 5, cover_height 0.75) |
 | `grass.flowers`, `flower_hue` | 0, 270 | share of blades (0 .. 0.5) whose top third carries floret spikes in that hue (270: lavender, Dantooine); the texture's own pink-purple florets take the hue too. Near blades whose texture is magnified get a smoothed cutout (`natureGrassAlpha`). |
 | `textures` | | per texture (resref): `sway` rooted, hanging or none; `flex` 0..4 (amplitude: x0.5, x1, x1.6, x2.4) |
 
