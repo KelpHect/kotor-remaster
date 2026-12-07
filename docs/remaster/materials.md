@@ -25,7 +25,7 @@ Render trimesh faces carry a material field too (face +0x10), but on shipped roo
 material ids, not surfacemat rows: in m13aa the sky domes read Wood, Stone, Water, Grass and Dirt, one per
 dome, and `lda_rock06` reads Dirt everywhere. The classifier ignores it.
 
-An env-mapped texture is metal when its map says so or the walkmesh under it is Metal, wood over a wood walkmesh, polished otherwise.
+An env-mapped texture is metal when its map says so or the walkmesh under it is Metal; over a wood, grass or carpet walkmesh it keeps that class (rough); polished otherwise (stone floors).
 A retail-reflective surface keeps at most roughness 0.25 (metal) or 0.15 (others); skin, cloth and wood keep their class's.
 
 ## Defaults: rough unless identified
@@ -57,8 +57,9 @@ Used only when the retail data says nothing, marked `name` or `area` in the log:
 - **Wood under an env map** (Kashyyyk's walkway planks `lka_wall01`, `cm_kashyyyk` over a wood walkmesh) stays
   wood (before: polished, roughness 0.15, which made the walkways and rails read as lacquer).
 - **Skin and cloth under an env map** (`CM_specmap` heads, armour bodies) keep their class's roughness; the
-  retail-reflective cap (0.25 metal, 0.15 others) made hair, skin and bodysuits read as plastic. Skin is 0.65 (the
-  head texture carries the hair).
+  retail-reflective cap (0.25 metal, 0.15 others) made hair, skin and bodysuits read as plastic. Skin is 0.75 (the
+  head texture carries the hair). A character body under a metal env map (`pfbd01`, `pfbe*`, Sith armour) is metal
+  only on its env-masked plates (relight.md "Env mask"), and those at roughness 0.5: worn, lightly metallic.
 - **Entity names** (KotOR's model naming): `P[MF]H*` and `N_/P_<name>H[nn]` heads = skin, `P[MF]B*`,
   `N_COMM*`, `COMM_*` and other `N_` / `P_` bodies = fabric, `twilek_*` = skin, `C_DRD*` / `N_ASTRO*` = metal,
   other `C_*` creatures = skin. A head with a `CM_specmap` env map stays skin (with its sheen).
@@ -66,7 +67,7 @@ Used only when the retail data says nothing, marked `name` or `area` in the log:
 - A name that says what the thing is beats the walkmesh under it (tree bark stands on grass).
 
 Class values (`surfaceDefaults`): metal 0.35 / 1 / albedo; water 0.05 / 0 / 0.02; glass 0.05 / 0 / 0.04;
-polished 0.2 / 0 / 0.05; stone 0.85 / 0 / 0.04; wood 0.85 / 0 / 0.04; fabric 0.95 / 0 / 0.03; skin 0.65 / 0 /
+polished 0.2 / 0 / 0.05; stone 0.85 / 0 / 0.04; wood 0.85 / 0 / 0.04; fabric 0.95 / 0 / 0.03; skin 0.75 / 0 /
 0.028; foliage 0.9 / 0 / 0.03; emissive 0.5 / 0 / 0.04; sky 1 / 0 / 0; unknown 0.8 / 0 / 0.04
 (roughness / metalness / F0).
 
