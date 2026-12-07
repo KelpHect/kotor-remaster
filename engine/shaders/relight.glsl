@@ -13,7 +13,7 @@ const int kRelightEmitters = 128; // VulkanScene::kRelightEmitters
 layout(set = 5, binding = 0, std140) uniform RelightFrame {
     mat4 cascadeViewProj[4]; // world -> shadow clip (xy -1..1, depth 0..1)
     vec4 cascadeSplit;       // view distance where each cascade ends; w: where the shadows end
-    vec4 cascadeTexel;       // metres per texel of each cascade
+    vec4 cascadeTexel;       // metres per texel of each cascade; w: 2^-exposure of the scene file (object fill)
     vec4 cascadeDepth;       // metres per unit of shadow depth, per cascade; w: the key light's size (tan)
     vec4 keyDirection;       // xyz toward the key light, w: 1 when it lights
     vec4 keyRadiance;        // rgb, w: 1 with shadows

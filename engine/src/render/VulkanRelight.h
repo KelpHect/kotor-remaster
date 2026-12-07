@@ -30,7 +30,7 @@ public:
     struct FrameBlock {
         float cascadeViewProj[4][16];
         float cascadeSplit[4];
-        float cascadeTexel[4];
+        float cascadeTexel[4]; // w: 2^-exposure of the scene file (the object fill)
         float cascadeDepth[4];
         float keyDirection[4];
         float keyRadiance[4];
