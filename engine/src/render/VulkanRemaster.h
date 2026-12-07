@@ -265,6 +265,8 @@ public:
     VkImageView reflectionView() const { return tracedReflection_[slot_].view; }
     // Lane water: the textures it hides (retail's surf particles cast no emissive light then); null: none.
     void setWaterHidden(const std::vector<std::uint8_t>* hidden) { waterHidden_ = hidden; }
+    // Lane worlds: translucent washes over the ground (kotor::translucentWashTextures) stop no ray; null: none.
+    void setWashTextures(const std::vector<std::uint8_t>* wash) { washTextures_ = wash; }
     // The G-buffer's targets with the traced scene passes (gbuffer.frag RM_TRACED): normal, albedo, shade, geometry;
     // the mirror layer uses the last two. Lane water draws into both (render/VulkanWater.h).
     static constexpr std::array<VkFormat, 4> kGBufferFormats = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM,
@@ -614,6 +616,7 @@ private:
     Image mGeometry_; //   its gGeometry_ (RGBA16F)
     std::array<Image, kMaxSlots> tracedShadow_{};     // rt_shadows.comp: 4 bits per casting light (RGBA16UI)
     const std::vector<std::uint8_t>* waterHidden_ = nullptr;
+    const std::vector<std::uint8_t>* washTextures_ = nullptr;
     std::array<Image, kMaxSlots> tracedReflection_{}; // the denoised reflection the scene pass reads (RGBA16F)
     // The reflection denoiser (--rt-reflections, RGBA32F): the traced surface per pixel and the accumulated signal,
     // this frame's and the last (frame parity), and the a-trous passes' intermediate.
