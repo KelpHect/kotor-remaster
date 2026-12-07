@@ -2206,10 +2206,17 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
             const Vec3 positions[4] = {particle.position - hx - hy, particle.position + hx - hy,
                                        particle.position + hx + hy, particle.position - hx + hy};
             const Vec2 uvs[4] = {{u0, v0 + dv}, {u0 + du, v0 + dv}, {u0 + du, v0}, {u0, v0}};
+            // Remaster only (shaders/vfx_particle.frag; Classic's unlit sprites read neither): normal.xy holds the
+            // corner on the camera's right and up (a soft ball's normal, the billow's frame), uv1 the particle's seed
+            // and its life fraction.
+            const float cornerScale = 1.0f / std::max(std::max(size, sizeY) * 0.5f, 1e-6f);
+            const Vec2 life{static_cast<float>(particle.seed % 65521u) / 65521.0f, t};
             for (int i = 0; i < 4; ++i) {
                 corners[i].position = positions[i];
-                corners[i].normal = {0.0f, 0.0f, 1.0f};
+                const Vec3 offset = positions[i] - particle.position;
+                corners[i].normal = {dot(offset, viewRight) * cornerScale, dot(offset, viewUp) * cornerScale, 1.0f};
                 corners[i].uv = uvs[i];
+                corners[i].uv1 = life;
                 corners[i].selfIllum = colour;
                 corners[i].alpha = alpha;
             }

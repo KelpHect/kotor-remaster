@@ -2,6 +2,7 @@
 #include "render/VulkanShadowShaders.h"
 #include "render/ShaderInterface.h"
 #include "render/VulkanMemoryBudget.h"
+#include "render/VulkanVfxShaders.h"
 
 #include "core/Log.h"
 #include "kotor/SceneLight.h"
@@ -2013,6 +2014,28 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
             push.viewProjection[15] = -1.0f;
         }
     }
+    if (particleVfxDraw_ && particleSettings_ != nullptr && scene_ != nullptr) {
+        // Lane vfx (shaders/vfx_particle.frag): the sprite's look, in the light slots a particle never uses.
+        const std::string_view name = batch.texture < scene_->textures.size()
+            ? std::string_view(scene_->textures[batch.texture].name) : std::string_view();
+        kotor::ParticleLook look = kotor::particleLook(name, batch.blend);
+        if (batch.vfxKind != 0u) {
+            // An ambient effect (kotor::appendAmbientParticles): its shape comes from the shader, not a texture.
+            look = {};
+            look.kind = static_cast<kotor::ParticleKind>(batch.vfxKind);
+            look.lit = false; // sand and dust in full sun: the shader brightens them by the sun share
+            look.emissive = batch.blend == kotor::BlendMode::Additive;
+        }
+        const kotor::ParticleVfxSettings& vfx = *particleSettings_;
+        push.lightPositions[0] = static_cast<float>(look.kind);
+        push.lightPositions[1] = look.lit ? vfx.lit : 0.0f;
+        push.lightPositions[2] = look.emissive || batch.blend == kotor::BlendMode::Additive ? vfx.emissive : 1.0f;
+        push.lightPositions[3] = look.billow ? vfx.motion : 0.0f;
+        push.lightPositions[4] = vfx.soft;
+        push.lightPositions[5] = vfx.backlight;
+        push.lightPositions[6] = 0.0f;
+        push.lightPositions[7] = 0.0f;
+    }
     // Lane holo: a saber blade, hologram or force field of a scene with a "scifi" block draws on its own pipeline.
     if (motion_ != nullptr && !layer && !energyKinds_.empty() && drawEnergyBatch(commandBuffer, batch, push, indexed, false)) {
         push.fogColor[3] = fogOnForFrame;
@@ -2046,6 +2069,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
             : batch.blend == kotor::BlendMode::Alpha                ? msaa_.alpha
                                                                     : msaa_.opaque;
     }
+    const bool particlePass = particleVfxDraw_ && particlePipelines_.opaque != VK_NULL_HANDLE && !msaaActive_;
+    if (particlePass) {
+        activePipeline = batch.blend == kotor::BlendMode::Additive ? particlePipelines_.additive
+            : batch.blend == kotor::BlendMode::Alpha ? particlePipelines_.alpha : particlePipelines_.opaque;
+    }
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activePipeline);
     vkCmdSetCullMode(commandBuffer, batch.twoSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
     vkCmdSetDepthWriteEnable(commandBuffer, batch.writeDepth ? VK_TRUE : VK_FALSE);
@@ -2056,12 +2084,16 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
                                      envmap ? textures_[batch.envmap].descriptor : white,
                                      bump ? textures_[batch.bumpmap].descriptor : white};
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout(), 0, 4, sets, 0, nullptr);
-    if (rtScene) {
+    if (rtScene && !particlePass) {
         const VkDescriptorSet rtSet = rt_->sceneSet();
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rtLayout_, 5, 1, &rtSet, 0, nullptr);
     }
-    if (relitPass && !rtScene) {
+    if (relitPass && !rtScene && !particlePass) {
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 5, 1, &relightSet_, 0,
+                                nullptr);
+    }
+    if (particlePass) {
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, particleLayout_, 5, 1, &particleSet_, 0,
                                 nullptr);
     }
     // Lane nature: the first instance carries the nature key (scene_nature.vert); 0 everywhere else.
@@ -2292,10 +2324,33 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
                                         0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
             setModelRows(push.modelRows, identity);
             const kotor::SampledLight none;
+            // Lane vfx: with a particle set this frame, the sprites draw on the particle pipelines with the depth
+            // read-only (soft particles); chunk pieces (solid, depth writing) first, as before.
+            const bool vfx = particleSet_ != VK_NULL_HANDLE && particlePipelines_.opaque != VK_NULL_HANDLE
+                && motion_ != nullptr && view == nullptr && !msaaActive_ && particleHook_;
+            bool hooked = false;
             for (const kotor::TextureBatch& batch : scene_->particleMesh.batches) {
-                if (batch.firstIndex + batch.indexCount <= available && !waterHides(batch.texture)) {
+                if (batch.firstIndex + batch.indexCount > available || waterHides(batch.texture)) {
+                    continue;
+                }
+                if (vfx && batch.writeDepth) {
                     drawBatch(commandBuffer, batch, push, none, false);
                 }
+            }
+            for (const kotor::TextureBatch& batch : scene_->particleMesh.batches) {
+                if (batch.firstIndex + batch.indexCount > available || (vfx && batch.writeDepth) || waterHides(batch.texture)) {
+                    continue;
+                }
+                if (vfx && !hooked) {
+                    particleHook_(commandBuffer, true);
+                    hooked = true;
+                }
+                particleVfxDraw_ = vfx;
+                drawBatch(commandBuffer, batch, push, none, false);
+                particleVfxDraw_ = false;
+            }
+            if (hooked) {
+                particleHook_(commandBuffer, false);
             }
         }
     }
@@ -2542,6 +2597,7 @@ void VulkanScene::shutdown()
     destroyDepth();
     destroyRayTracing();
     destroyRelight();
+    destroyParticleVfx();
     destroyRemaster();
     destroySaberRibbons();
     if (particleMapped_ != nullptr) {
@@ -3328,6 +3384,77 @@ void VulkanScene::destroyRelight()
     relightSet_ = VK_NULL_HANDLE;
 }
 
+// Remaster particles (lane vfx, render/VulkanParticleVfx.h): the scene pipelines with vfx_particle.frag. Same sets 0-4
+// and push block as the remaster pipelines; set 5 is VulkanParticleVfx's.
+bool VulkanScene::enableParticleVfx(VkFormat colour, VkFormat motion, VkFormat reactive,
+                                    VkDescriptorSetLayout particleSet, std::string& error)
+{
+    if (particlePipelines_.opaque != VK_NULL_HANDLE) {
+        return true;
+    }
+    if (!remasterReady() || particleSet == VK_NULL_HANDLE) {
+        error = "the remaster pipelines or the particle set are not ready";
+        return false;
+    }
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+    if (properties.limits.maxBoundDescriptorSets < 6) {
+        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 6");
+        return false;
+    }
+    VkPushConstantRange push{};
+    push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    push.size = sizeof(PushConstants);
+    const VkDescriptorSetLayout setLayouts[6] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                 descriptorSetLayout_, frameSetLayout_, particleSet};
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = 6;
+    layoutInfo.pSetLayouts = setLayouts;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &particleLayout_) != VK_SUCCESS) {
+        error = "vkCreatePipelineLayout(particle scene) failed";
+        return false;
+    }
+    const VkFormat formats[3] = {colour, motion, reactive};
+    RemasterPipelines built;
+    if (!createScenePipelines("scene_rm.vert.spv", "vfx_particle.frag", formats, 3, true, particleLayout_,
+                              VK_SAMPLE_COUNT_1_BIT, built.opaque, built.alpha, built.additive, error,
+                              std::span<const std::uint32_t>(kVfxParticleFragSpv))
+        || built.alpha == VK_NULL_HANDLE || built.additive == VK_NULL_HANDLE) {
+        particlePipelines_ = built;
+        destroyParticleVfx();
+        if (error.empty()) {
+            error = "particle blend pipelines failed";
+        }
+        return false;
+    }
+    particlePipelines_ = built;
+    logInfo("Vulkan remaster particle pipelines ready (soft, lit, billowing, emissive)");
+    return true;
+}
+
+void VulkanScene::destroyParticleVfx()
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    for (VkPipeline* pipeline : {&particlePipelines_.opaque, &particlePipelines_.alpha, &particlePipelines_.additive}) {
+        if (*pipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device_, *pipeline, nullptr);
+            *pipeline = VK_NULL_HANDLE;
+        }
+    }
+    if (particleLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, particleLayout_, nullptr);
+        particleLayout_ = VK_NULL_HANDLE;
+    }
+    particleSet_ = VK_NULL_HANDLE;
+    particleSettings_ = nullptr;
+    particleHook_ = {};
+}
+
 // The relight material of a batch, packed for scene.frag (motion.w): the batch's texture index (>= 0) keeps the
 // batch as the remaster draws it, else -(1 + roughness x 255 + 256 x metalness x 255). Roughness / metalness come
 // from the material table (lane materials) where it knows the surface; for the Default records the relight
@@ -3420,7 +3547,8 @@ void VulkanScene::updateLampGlow()
         if (!glow) {
             return;
         }
-        const float now = sky != nullptr ? kotor::lampGlowStrength(*glow, file, *sky) : glow->strength;
+        const float now = sky != nullptr ? kotor::lampGlowStrength(*glow, file, *sky, scene_->clock)
+                                          : kotor::lampGlowFlicker(*glow, file, scene_->clock);
         if (!glow->lamps.empty() || glow->strength != tableStrength) {
             emitterOverrides_[&batch] = {now, glow->threshold, glow->chroma};
         }

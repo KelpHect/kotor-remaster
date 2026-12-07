@@ -72,6 +72,7 @@ void main()
     vec3 sunLight = atmos.sunRadiance.rgb * sunPhase;
     bool sunOn = dot(sunLight, sunLight) > 0.0;
     int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
+    int volumeCount = clamp(int(atmos.vfx.x), 0, kAtmosMaxVolumes);
 
     // Clear near the eye, full density from twice the clear distance; a thinner veil in front of the sky.
     float clear = atmos.range.x;
@@ -85,9 +86,22 @@ void main()
         if (clear > 0.0) {
             sigma *= smoothstep(clear, 2.0 * clear, t);
         }
+        // Lane vfx: smoke and steam emitters add their own soft balls of density (not cleared near the eye).
+        vec3 albedo = atmos.medium.rgb * sigma;
+        for (int v = 0; v < kAtmosMaxVolumes && v < volumeCount; ++v) {
+            vec3 d = p - atmos.volume[v].xyz;
+            float r = max(atmos.volume[v].w, 0.1);
+            float q = dot(d, d) / (r * r);
+            if (q < 1.0) {
+                float add = atmos.volumeInfo[v].w * (1.0 - q) * (1.0 - q);
+                sigma += add;
+                albedo += atmos.volumeInfo[v].rgb * add;
+            }
+        }
         if (sigma <= 0.0) {
             continue;
         }
+        albedo /= sigma;
         vec3 light = atmos.ambientRadiance.rgb;
         if (sunOn) {
             light += sunLight * sunVisibility(p);
@@ -105,7 +119,7 @@ void main()
         }
         float stepTransmittance = exp(-sigma * dt);
         // Energy-conserving step: the light scattered over the step, attenuated by what lies before it.
-        scattered += transmittance * (1.0 - stepTransmittance) * light * atmos.medium.rgb;
+        scattered += transmittance * (1.0 - stepTransmittance) * light * albedo;
         transmittance *= stepTransmittance;
     }
     imageStore(marchOut, pixel, vec4(scattered, transmittance));

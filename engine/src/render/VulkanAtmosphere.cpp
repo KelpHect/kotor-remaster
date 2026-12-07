@@ -1,6 +1,7 @@
 // Remaster atmosphere: the scene light file's look and the volumetric haze (see VulkanAtmosphere.h).
 
 #include "render/VulkanAtmosphere.h"
+#include "kotor/ParticleVfx.h"
 #include "render/ShaderInterface.h"
 #include "render/VulkanAtmosShaders.h"
 #include "render/VulkanPostFxShaders.h"
@@ -54,6 +55,9 @@ struct AtmosFrame {
     float lightColour[16][4];
     float lightSpot[16][4];
     float lightCone[16][4];
+    float vfx[4];          // lane vfx: x particle volumes
+    float volume[16][4];   // centre, radius (m)
+    float volumeInfo[16][4]; // albedo, extinction per metre at the centre
 };
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosMarchCompSet0Binding7BlockBytes);
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosCompositeFragSet0Binding7BlockBytes);
@@ -1010,6 +1014,33 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
             ++lightCount;
         }
     }
+    // Lane vfx (kotor/ParticleVfx.h): large smoke and steam emitters thicken the haze where they are, and fire
+    // lights glow in it, when the scene light file asks for "particles".
+    std::uint32_t volumes = 0;
+    if (settings.volumetrics) {
+        const kotor::ParticleVfxFrame particles = kotor::gatherParticleVfx(scene, eye);
+        for (const kotor::ParticleVolume& volume : particles.volumes) {
+            if (volumes >= 16u) {
+                break;
+            }
+            set4(block.volume[volumes], volume.centre, volume.radius);
+            set4(block.volumeInfo[volumes], volume.albedo, volume.density);
+            ++volumes;
+        }
+        for (const kotor::ParticleLight& fire : particles.lights) {
+            if (lightCount >= kMaxLights) {
+                break;
+            }
+            set4(block.lightPosition[lightCount], fire.position, fire.radius * 1.5f);
+            set4(block.lightColour[lightCount], toLinear(fire.colour) * 2.0f, 1.0f);
+            set4(block.lightSpot[lightCount], {0.0f, 0.0f, -1.0f}, 0.0f);
+            block.lightCone[lightCount][0] = 1.0f;
+            block.lightCone[lightCount][1] = 0.0f;
+            ++lightCount;
+            ++hazeLights;
+        }
+    }
+    block.vfx[0] = static_cast<float>(volumes);
     block.params[0] = baseHeight;
     block.params[1] = static_cast<float>(kSteps);
     block.params[2] = static_cast<float>(frameIndex_ % 4096u);
