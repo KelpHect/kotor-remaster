@@ -51,7 +51,7 @@ Used only when the retail data says nothing, marked `name` or `area` in the log:
 
 Class values (`surfaceDefaults`): metal 0.35 / 1 / albedo; water 0.05 / 0 / 0.02; glass 0.05 / 0 / 0.04;
 polished 0.2 / 0 / 0.05; stone 0.85 / 0 / 0.04; wood 0.7 / 0 / 0.04; fabric 0.95 / 0 / 0.03; skin 0.55 / 0 /
-0.028; foliage 0.6 / 0 / 0.03; emissive 0.5 / 0 / 0.04; sky 1 / 0 / 0; unknown 0.8 / 0 / 0.04
+0.028; foliage 0.9 / 0 / 0.03; emissive 0.5 / 0 / 0.04; sky 1 / 0 / 0; unknown 0.8 / 0 / 0.04
 (roughness / metalness / F0).
 
 ## Checked by eye (lavapipe, 960x540, 4 Dec)

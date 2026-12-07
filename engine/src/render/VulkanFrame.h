@@ -83,6 +83,7 @@ public:
     void prepareTargets(VkCommandBuffer commandBuffer);
     VkImage colourImage() const { return colour_.image; }
     VkImage motionImage() const { return motion_.image; }
+    VkImage reactiveImage() const { return reactive_.image; }
     VkImageView colourView() const { return colour_.view; }
     VkImageView motionView() const { return motion_.view; }
     VkImageView reactiveView() const { return reactive_.view; }

@@ -55,6 +55,16 @@ public:
     bool record(VkCommandBuffer cmd, std::uint32_t slot, const Frame& frame, const VulkanScene& sceneRenderer);
     // A camera cut, a new scene or a resize: no history next frame.
     void resetHistory() { historyValid_ = false; }
+    // The file's procedural sky replaces the area's sky rooms (docs/remaster/atmosphere.md "Sky"). The scene pass
+    // then leaves the sky rooms out and clears the HDR target to 0, so its alpha is the cover of what was drawn over
+    // the sky (glows, smoke, leaf fringes) and the composite lays the sky under it instead of over it.
+    bool replacesSky(const kotor::Scene* scene) const;
+    // This scene's sky rooms (1 = sky), indexed by kotor::TextureBatch::room.
+    const std::vector<std::uint8_t>& skyRoomsOf(const kotor::Scene& scene)
+    {
+        findSkyRooms(scene);
+        return skyRooms_;
+    }
 
 private:
     struct Image {
