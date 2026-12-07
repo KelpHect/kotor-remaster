@@ -99,7 +99,8 @@ bool waterNameMatches(std::string_view name, std::string_view pattern);
 // Per scene texture: the share of its triangles' area (room and entity meshes) steeper than 45 degrees, 0 without any.
 std::vector<float> standingShare(const Scene& scene);
 // Per scene texture: 1 for a translucent wash that lies flat (every batch alpha blended, showing what is behind it,
-// without a cutout test, and at most a fifth of its area steeper than 45 degrees), such as unk_m41aa's lun_sand02
+// without a cutout test, at most a fifth of its area steeper than 45 degrees, room geometry only, and most of it within
+// 60 cm above another flat room surface: a shade cloth over a street is matter), such as unk_m41aa's lun_sand02
 // painted over the beach about 11 cm above the sand. It is paint, not matter: it casts no sun shadow and stops
 // no ray (a wash floating over the ground shadowed and occluded the whole shore in the relit frame).
 std::vector<std::uint8_t> translucentWashTextures(const Scene& scene);

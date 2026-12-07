@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <unordered_map>
 
 namespace ke::kotor {
 
@@ -87,15 +88,116 @@ std::vector<std::uint8_t> translucentWashTextures(const Scene& scene)
     for (const TextureBatch& batch : scene.batches) {
         visit(batch);
     }
+    // Only room geometry: a layer on a placeable or creature is never a ground wash.
     for (const EntityMesh& mesh : scene.entityMeshes) {
         for (const TextureBatch& batch : mesh.batches) {
-            visit(batch);
+            if (batch.texture < state.size()) {
+                state[batch.texture] = 2u;
+            }
         }
     }
     const std::vector<float> standing = standingShare(scene);
     std::vector<std::uint8_t> wash(scene.textures.size(), 0u);
+    bool any = false;
     for (std::size_t i = 0; i < wash.size(); ++i) {
         wash[i] = state[i] == 1u && standing[i] <= 0.2f ? 1u : 0u;
+        any = any || wash[i] != 0u;
+    }
+    if (!any) {
+        return wash;
+    }
+    // It must lie on the ground: most of its vertices within 60 cm above another flat room surface (a translucent
+    // awning or shade cloth high over the street still casts its shadow). The other flat triangles go in a 2 m grid.
+    const auto vertexAt = [&](std::uint32_t index, Vec3& out) {
+        if (index >= scene.indices.size() || scene.indices[index] >= scene.vertices.size()) {
+            return false;
+        }
+        out = scene.vertices[scene.indices[index]].position;
+        return true;
+    };
+    constexpr float kCell = 2.0f;
+    std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> grid; // cell -> first index of a triangle
+    const auto key = [](int x, int y) {
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(y);
+    };
+    for (const TextureBatch& batch : scene.batches) {
+        if (batch.texture < wash.size() && wash[batch.texture] != 0u) {
+            continue;
+        }
+        for (std::uint32_t i = 0; i + 2 < batch.indexCount; i += 3) {
+            Vec3 p0;
+            Vec3 p1;
+            Vec3 p2;
+            const std::uint32_t at = batch.firstIndex + i;
+            if (!vertexAt(at, p0) || !vertexAt(at + 1, p1) || !vertexAt(at + 2, p2)) {
+                continue;
+            }
+            const Vec3 n = cross(p1 - p0, p2 - p0);
+            const float len = length(n);
+            if (len < 1e-8f || std::fabs(n.z) / len < 0.7071f) {
+                continue;
+            }
+            const int x0 = static_cast<int>(std::floor(std::min({p0.x, p1.x, p2.x}) / kCell));
+            const int x1 = static_cast<int>(std::floor(std::max({p0.x, p1.x, p2.x}) / kCell));
+            const int y0 = static_cast<int>(std::floor(std::min({p0.y, p1.y, p2.y}) / kCell));
+            const int y1 = static_cast<int>(std::floor(std::max({p0.y, p1.y, p2.y}) / kCell));
+            if (static_cast<long long>(x1 - x0 + 1) * (y1 - y0 + 1) > 4096) {
+                continue; // a sea or sky plane, not the ground under a wash
+            }
+            for (int x = x0; x <= x1; ++x) {
+                for (int y = y0; y <= y1; ++y) {
+                    grid[key(x, y)].push_back(at);
+                }
+            }
+        }
+    }
+    std::vector<std::uint32_t> near(wash.size(), 0u);
+    std::vector<std::uint32_t> seen(wash.size(), 0u);
+    for (const TextureBatch& batch : scene.batches) {
+        if (batch.texture >= wash.size() || wash[batch.texture] == 0u) {
+            continue;
+        }
+        const std::uint32_t step = std::max<std::uint32_t>(1u, batch.indexCount / 512u);
+        for (std::uint32_t i = 0; i < batch.indexCount; i += step) {
+            Vec3 v;
+            if (!vertexAt(batch.firstIndex + i, v)) {
+                continue;
+            }
+            ++seen[batch.texture];
+            const auto cell = grid.find(key(static_cast<int>(std::floor(v.x / kCell)), static_cast<int>(std::floor(v.y / kCell))));
+            if (cell == grid.end()) {
+                continue;
+            }
+            float best = 1e9f;
+            for (const std::uint32_t at : cell->second) {
+                Vec3 a0;
+                Vec3 a1;
+                Vec3 a2;
+                vertexAt(at, a0);
+                vertexAt(at + 1, a1);
+                vertexAt(at + 2, a2);
+                const float d = (a1.y - a2.y) * (a0.x - a2.x) + (a2.x - a1.x) * (a0.y - a2.y);
+                if (std::fabs(d) < 1e-9f) {
+                    continue;
+                }
+                const float l0 = ((a1.y - a2.y) * (v.x - a2.x) + (a2.x - a1.x) * (v.y - a2.y)) / d;
+                const float l1 = ((a2.y - a0.y) * (v.x - a2.x) + (a0.x - a2.x) * (v.y - a2.y)) / d;
+                const float l2 = 1.0f - l0 - l1;
+                if (l0 < -1e-3f || l1 < -1e-3f || l2 < -1e-3f) {
+                    continue;
+                }
+                const float above = v.z - (l0 * a0.z + l1 * a1.z + l2 * a2.z);
+                if (std::fabs(above) < std::fabs(best)) {
+                    best = above;
+                }
+            }
+            if (best > -0.05f && best < 0.6f) {
+                ++near[batch.texture];
+            }
+        }
+    }
+    for (std::size_t i = 0; i < wash.size(); ++i) {
+        wash[i] = wash[i] != 0u && seen[i] > 0u && near[i] * 2u >= seen[i] ? 1u : 0u;
     }
     return wash;
 }
