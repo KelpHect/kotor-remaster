@@ -237,6 +237,15 @@ struct VulkanAtmosphere::Settings {
             }
             exposure = file->exposure;
             grade = file->grade;
+            if (scene->relight != nullptr && scene->relight->timeOfDay && scene->relight->timeOfDay->night) {
+                // Lane worlds: the time of day's night look, blended in as the night falls (cool, desaturated, darker).
+                const kotor::TimeOfDaySettings::Night& n = *scene->relight->timeOfDay->night;
+                const float t = std::clamp(scene->relight->sky.night, 0.0f, 1.0f);
+                exposure += n.exposure * t;
+                grade.saturation *= 1.0f + (n.saturation - 1.0f) * t;
+                grade.temperature += n.temperature * t;
+                grade.contrast *= 1.0f + (n.contrast - 1.0f) * t;
+            }
             lights = &file->lights;
             relight = relightAllowed
                 && std::any_of(file->lights.begin(), file->lights.end(), [](const auto& l) { return l.relight; });
@@ -1123,13 +1132,26 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     // The shared key light (kotor/Relight.h: the time of day's sun, or the moon by night; else the file's or
     // retail's sun) and its colour, which the time of day keeps in Scene::diffuse.
     const kotor::Vec3 sunDir = kotor::sunDirection(scene);
-    const kotor::Vec3 sunColour = toLinear(scene.diffuse) * (haze.intensity * haze.sunShafts);
+    float nightHaze = 1.0f;
+    if (scene.relight != nullptr && scene.relight->timeOfDay && scene.relight->timeOfDay->night) {
+        // Lane worlds: the night look's haze: a low moon in front of the camera must not lay a fog band on the view.
+        nightHaze = 1.0f + (scene.relight->timeOfDay->night->haze - 1.0f) * std::clamp(scene.relight->sky.night, 0.0f, 1.0f);
+    }
+    const kotor::Vec3 sunColour = toLinear(scene.diffuse) * (haze.intensity * haze.sunShafts * nightHaze);
     const kotor::AtmosSky* sky = nullptr;
     if (settings.sky != nullptr) {
         // The sky for the shared sun and moon; recomputed only when they or the file move.
         const auto [sunAt, moonAt] = kotor::sharedSunAndMoon(scene);
         if (skyFor_ != settings.sky || kotor::length(sunAt - skySun_) > 1e-4f || kotor::length(moonAt - skyMoon_) > 1e-4f) {
             sky_ = kotor::computeAtmosSky(*settings.sky, sunAt, moonAt);
+            if (scene.relight != nullptr && scene.relight->timeOfDay && scene.relight->timeOfDay->night) {
+                // Lane worlds: the night look caps the sky's adaptation gain (2.5 lifts the night dome to a dusk blue
+                // and the clouds to grey, and hides the stars).
+                const float cap = scene.relight->timeOfDay->night->skyGain;
+                if (sky_.skyAdaptation > cap) {
+                    sky_.skyAdaptation += (cap - sky_.skyAdaptation) * std::clamp(sky_.night, 0.0f, 1.0f);
+                }
+            }
             skyFor_ = settings.sky;
             skySun_ = sunAt;
             skyMoon_ = moonAt;
@@ -1314,8 +1336,12 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         set4(block.skyMoon, sky->moonDirection, 0.5f);
         // The moon's light above the atmosphere, for the sky's own glow around it (dim: the eye adapts in game).
         const kotor::Vec3 moonTop = kotor::Vec3{0.62f, 0.72f, 1.0f} * (0.004f * p.moonBrightness);
+        // Lane worlds: with "moon_key": "sky" the sky.moons discs are the moon; the procedural disc would sit on
+        // top of one (a dark disc on the day sky), so only its glow is kept (brightness 0: the shader skips the disc).
+        const bool discsAreTheMoon = scene.relight != nullptr && scene.relight->timeOfDay
+            && scene.relight->timeOfDay->moonDirection.has_value();
         set4(block.skyMoonLight, sky->moonElevation > -5.0f ? moonTop : kotor::Vec3{},
-             0.35f * p.moonBrightness * (1.0f - 0.85f * (1.0f - sky->night)));
+             discsAreTheMoon ? 0.0f : 0.35f * p.moonBrightness * (1.0f - 0.85f * (1.0f - sky->night)));
         set4(block.skySunDisc, sky->sunColour * (4.0f * p.brightness), 1.0f);
         block.skyParams[0] = sky->radianceScale;
         block.skyParams[1] = p.stars;

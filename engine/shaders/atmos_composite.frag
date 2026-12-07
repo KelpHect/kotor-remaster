@@ -101,10 +101,11 @@ vec3 proceduralSky(vec3 dir)
         }
     }
 
-    // The moon: a lit sphere, its phase from the sun's real direction, with darker seas.
+    // The moon: a lit sphere, its phase from the sun's real direction, with darker seas. Lane worlds: brightness 0
+    // (skyMoonLight.w, "moon_key": "sky") means the sky.moons discs are the moon: no procedural disc at all.
     vec3 moonDir = atmos.skyMoon.xyz;
     float cosMoon = dot(dir, moonDir);
-    if (cosMoon > cos(kSkyMoonRadius * 1.2)) {
+    if (atmos.skyMoonLight.w > 0.0 && cosMoon > cos(kSkyMoonRadius * 1.2)) {
         vec3 side = normalize(cross(moonDir, abs(moonDir.z) > 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)));
         vec3 upAxis = cross(side, moonDir);
         vec2 q = vec2(dot(dir, side), dot(dir, upAxis)) / kSkyMoonRadius;
