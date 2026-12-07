@@ -193,6 +193,8 @@ public:
         return index < textures_.size() ? textures_[index].descriptor : VK_NULL_HANDLE;
     }
     VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
+    // The ray tracing G-buffer's layout: the remaster sets 0-4 and the material maps on sets 6 and 7 (lane pbr).
+    VkPipelineLayout gbufferPipelineLayout() const { return gbufferLayout_; }
     VkDescriptorSetLayout frameSetLayout() const { return frameSetLayout_; }
     static std::vector<char> shaderSpv(const char* file);
 
@@ -546,6 +548,7 @@ private:
     } remaster_;
     VkDescriptorSetLayout frameSetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout remasterLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout gbufferLayout_ = VK_NULL_HANDLE; // remasterLayout_ + an unused set 5 + the pbr sets 6 and 7
     VkDescriptorPool framePool_ = VK_NULL_HANDLE;
     VkDescriptorSet frameSet_ = VK_NULL_HANDLE;
     VkBuffer frameBuffer_ = VK_NULL_HANDLE;
@@ -628,12 +631,15 @@ private:
     float relightMaterial(const kotor::TextureBatch& batch) const;
     // Lane nature: the draw's nature key (shaders/nature_wind.glsl), 0 for a still surface.
     std::uint32_t natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const;
+    // A nature grass batch's index count this frame: 0 outside the view, else its distance LOD's prefix.
+    std::uint32_t natureGrassIndices(const kotor::TextureBatch& batch, kotor::Vec3 eye, const float* viewProjection) const;
     void writeNatureTextures(const kotor::Scene& scene);
     bool natureCapable_ = false;
     bool viewCulling_ = true;
     // Per scene texture: the sway class (bits 0-1), the flex level (bits 2-3), 16 when the file named it.
     std::vector<std::uint8_t> natureTextures_;
     std::uint32_t natureKey_ = 0; // drawBatch's first instance
+    std::uint32_t natureIndices_ = 0; // drawBatch's index count for a nature grass batch (its distance LOD), 0: all
     RemasterPipelines relightPipelines_;          // opaque, alpha, additive with scene_relight.frag
     VkPipelineLayout relightLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the relight set)
     VkDescriptorSet relightSet_ = VK_NULL_HANDLE;

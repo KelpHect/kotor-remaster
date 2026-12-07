@@ -4078,7 +4078,7 @@ private:
                                               VulkanFrame::kReactiveFormat};
         if (!rayTracing_.initialize(device_, physicalDevice_, graphicsQueue_, commandPool_, formats,
                                     sceneRenderer_.depthFormat(), modes, rt, kMaxFramesInFlight,
-                                    sceneRenderer_.remasterPipelineLayout(),
+                                    sceneRenderer_.gbufferPipelineLayout(),
                                     VulkanScene::shaderSpv(sceneRenderer_.sceneVertexFile()), error)) {
             logError(concat("remaster: ray tracing initialization failed, remaster frame without it: ", error));
             rayTracing_.shutdown();

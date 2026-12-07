@@ -80,15 +80,22 @@ void main()
     uint natureKey = uint(gl_InstanceIndex);
     uint nature = natureKind(natureKey);
     vec4 tint = nature == 3u ? vec4(0.0, 0.0, 0.0, aTint.a) : aTint;
+    if (nature == 3u) {
+        // A blade has the ground's normal (xy in the normal, z its half width): it takes the ground's light.
+        vNormal = vec3(aNormal.xy, sqrt(max(1.0 - dot(aNormal.xy, aNormal.xy), 0.0)));
+    }
     vec3 swayNormal = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 0.0, 1.0);
     vec3 unmoved = world.xyz;
     if (nature != 0u) {
         world.xyz += natureSway(natureKey, local.xyz, unmoved, swayNormal, aTint.rgb, frame.natureWind.w);
         if (nature == 3u) {
-            world.z -= aTint.x * aTint.z * (1.0 - natureGrassKeep(unmoved, pc.eye.xyz, aTint.y));
+            world.xyz += natureGrassShape(unmoved, pc.eye.xyz, aTint.rgb, aNormal.z);
         }
     }
-    vNature = vec2(float(nature), nature == 3u ? aTint.x : 0.0);
+    // A flowering blade (the share frame.natureLight.z, picked by a hash of its random, so the distance LOD keeps
+    // the same share) is class 4 to the fragment shaders (nature_shade.glsl natureGrassTexel).
+    bool flower = nature == 3u && fract(aTint.y * 173.7) < frame.natureLight.z;
+    vNature = vec2(flower ? 4.0 : float(nature), nature == 3u ? aTint.x : 0.0);
     vWorld = world.xyz;
 #endif
     vTexCoord = aTexCoord;
@@ -129,7 +136,7 @@ void main()
         vec3 previousUnmoved = previousWorld;
         previousWorld += natureSway(natureKey, aPrevious, previousUnmoved, swayNormal, aTint.rgb, frame.natureTime.x);
         if (nature == 3u) {
-            previousWorld.z -= aTint.x * aTint.z * (1.0 - natureGrassKeep(previousUnmoved, pc.eye.xyz, aTint.y));
+            previousWorld += natureGrassShape(previousUnmoved, pc.eye.xyz, aTint.rgb, aNormal.z);
         }
     }
 #endif

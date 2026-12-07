@@ -120,11 +120,21 @@ vec3 natureSway(uint key, vec3 local, vec3 world, vec3 normal, vec3 blade, float
     return offset;
 }
 
-// The grass blade's share left after the distance fade: blades thin out (by their random) and shrink to their roots
-// between the fade start and end (frame.natureGrass.xy), so the field has no edge.
-float natureGrassKeep(vec3 world, vec3 eye, float random)
+// The grass blade's distance LOD (frame.natureGrass x: full density out to, y: the field's end): past x only the
+// blades whose random is under x / d stay (kotor::natureGrassShare; the CPU draws just those, a bin's blades being
+// sorted by their random) and they widen along their yaw by d / x, up to 3.5 times, so the field covers about the
+// same share of the ground. A blade crossing its threshold grows from or shrinks to its root, and over the last
+// 15 % before the end every blade shrinks, so the field has no ring and no edge. Returns this vertex's offset:
+// `blade` the tint data, `side` its signed half width (the normal's z).
+vec3 natureGrassShape(vec3 world, vec3 eye, vec3 blade, float side)
 {
     float d = length(world.xy - eye.xy);
-    float left = 1.0 - smoothstep(frame.natureGrass.x, frame.natureGrass.y, d);
-    return clamp((left - random * 0.85) * 5.0, 0.0, 1.0);
+    float near = frame.natureGrass.x;
+    float share = d > near ? near / d : 1.0;
+    float grow = clamp((share - blade.y) / (0.25 * share), 0.0, 1.0);
+    grow *= 1.0 - smoothstep(0.85 * frame.natureGrass.y, frame.natureGrass.y, d);
+    float scaled = blade.y * 61.0; // kotor::natureGrassTurn
+    float turn = (scaled - floor(scaled)) * kNatureTau;
+    float widen = min(1.0 / share, 3.5) - 1.0;
+    return vec3(vec2(cos(turn), sin(turn)) * (side * widen), -blade.x * blade.z * (1.0 - grow));
 }

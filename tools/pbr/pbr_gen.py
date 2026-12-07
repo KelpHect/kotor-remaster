@@ -391,7 +391,14 @@ def read_materials_log(path: Path) -> dict[str, str]:
     for line in path.read_text(errors="replace").splitlines():
         m = pattern.search(line)
         if m and not m.group(4).startswith("not drawn"):
-            out[m.group(1).lower()] = m.group(2).lower()
+            cls = m.group(2).lower()
+            # A TXI environment map made the engine call it polished or metal, but the walkmesh says what is walked
+            # on (kas_m23aa lka_wall01: "txi env cm_kashyyyk, walkmesh wood 100%", the shining walkway planks): the
+            # walkmesh's class, so the maps' roughness floor is the wood's and not the polish's.
+            walked = re.search(r"walkmesh (\w+) (\d+)%", m.group(4))
+            if cls in ("polished", "metal") and "txi env" in m.group(4) and walked and int(walked.group(2)) >= 50                     and walked.group(1).lower() in PROFILES:
+                cls = walked.group(1).lower()
+            out[m.group(1).lower()] = cls
     return out
 
 

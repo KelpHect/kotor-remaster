@@ -19,7 +19,9 @@ Classic never reads them.
 | `index.txt` | `resref class normal_strength parallax_metres source` |
 
 `tools/pbr/gen_blog.ps1` runs it for the blog modules. Inputs: the modules' room models (`--modules`), engine logs
-made with `--remaster-debug-materials` (`--materials-log`: the textures every object draws and their classes), extra
+made with `--remaster-debug-materials` (`--materials-log`: the textures every object draws and their classes; a
+polished or metal class that only a TXI environment map gave yields to a walkmesh class of 50 % or more, as with
+kas_m23aa's walkway planks lka_wall01), extra
 resrefs (`--textures`). `--override-dir` takes a texture pack folder: a higher-resolution copy of a texture is the
 source the maps are made from, and a pack's own `<resref>_n` / `_normal`, `_height` / `_disp`, `_rough`, `_ao` maps
 replace the derived ones (pack normals are read as OpenGL convention, +y up). A TXI `bumpmaptexture` (retail's grey
@@ -64,10 +66,15 @@ Shading (shaders/scene.frag RELIGHT, relight.glsl):
   through the map's bumps. Its mip shortening widens the GGX lobe (Toksvig), so distant detail does not sparkle
   under FSR. The shadow lookup keeps the surface's own normal. The maps sample without the upscaler's LOD bias.
 - Roughness: `max(table, map)`: nothing gets glossier than before.
-- AO: multiplies the sky / ground hemisphere and the ray-traced GI; cavity multiplies the specular lobes.
+- AO: relative to the texture's mean AO (its last mip), so crevices darken and the average light stays: it
+  multiplies the sky / ground hemisphere and the ray-traced GI, and the GI feeds on the lit result, so an absolute
+  AO compounded over the bounces (kas_m23aa 36 % darker from a mean of 0.9). Cavity multiplies the specular lobes.
 - Parallax occlusion mapping (8-24 steps by view angle, linear refinement), faded out between 6 and 18 m and with
   its shift limited at grazing angles (no swimming), plus a 6-tap self-shadow toward the key light. Not
   tessellation: the walkmesh and the feet stay where they are, and the rays see the same geometry.
 
-Open: the ray tracing G-buffer (rt/gbuffer.frag) and scene_rt.frag (non-relit Remaster batches) still use the
-geometric normal.
+Ray tracing: the G-buffer and mirror layer (rt/gbuffer.frag, VulkanScene::gbufferPipelineLayout) and the ray tracing
+scene pipelines (rt/scene_rt.frag: the batches the relit pass does not draw) bind the same sets 6 and 7. Their
+roughness is a floor on the material record's: gbuffer.frag stores it above the traced flags in the shade target
+(x 16, 63 steps), rt_reflections.comp takes it for the reflection's lobe and weight, scene_rt.frag for the weight it
+lays the traced reflection on with. The normal map stays out of the rays and of scene_rt.frag.
