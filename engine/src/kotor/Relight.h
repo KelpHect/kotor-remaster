@@ -49,6 +49,22 @@ struct TimeOfDaySettings {
     float dayOfYear = 172.0f;        // 1..365 (172: the June solstice)
     Vec3 moonColour{0.62f, 0.72f, 1.0f};
     float moonIntensity = 1.0f;      // scales the moon
+    // "moon_key": "sky": the moon key light comes from the brightest of the file's sky.moons discs (the moons the
+    // player sees) instead of the lunar path; set by applyRelight from the file's sky block.
+    bool moonKeyFromSky = false;
+    std::optional<Vec3> moonDirection; // the resolved disc direction (toward the moon, z up)
+    // "night": { ... }: the look at full night (SkyState::night 1), blended in by the night factor. A file without
+    // it keeps the day look all night (the old behaviour).
+    struct Night {
+        float exposure = 0.0f;       // stops added to the file's exposure
+        float saturation = 1.0f;     // multiplies the grade's saturation
+        float temperature = 0.0f;    // added to the grade's temperature (negative: cooler)
+        float contrast = 1.0f;       // multiplies the grade's contrast
+        float fill = 1.0f;           // multiplies the sky / ground hemisphere (the fill under the moon key)
+        float skyGain = 2.5f;        // cap of the procedural sky's night adaptation gain (AtmosSky::skyAdaptation)
+        float haze = 1.0f;           // multiplies the haze's key light (the moon's shafts and forward glow)
+    };
+    std::optional<Night> night;
 };
 
 // The light of the sky at one moment (linear, see Units above).
