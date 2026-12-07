@@ -703,14 +703,15 @@ int runApplication(const Options& options)
                 std::vector<kotor::SurfaceEvidence> evidence;
                 const std::vector<kotor::SurfaceMaterial> surfaces = kotor::classifySceneSurfaces(game->scene(), nullptr, &evidence);
                 std::ofstream materials(dir / "materials.tsv");
-                materials << "index\tname\tclass\tsource\tselfillum_vertex\tselfillum_mdl\tlightmapped\troom\temissive_strength\temissive_threshold\tevidence\n";
+                materials << "index\tname\tclass\tsource\tselfillum_vertex\tselfillum_mdl\tlightmapped\troom\temissive_strength\temissive_threshold\tevidence\troughness\tmetalness\treflects_env\n";
                 for (std::size_t i = 0; i < surfaces.size() && i < evidence.size(); ++i) {
                     const kotor::SurfaceMaterial& m = surfaces[i];
                     const kotor::SurfaceEvidence& e = evidence[i];
                     materials << i << '\t' << game->scene().textures[i].name << '\t' << kotor::surfaceClassName(m.surface) << '\t'
                               << kotor::surfaceSourceName(m.source) << '\t' << e.selfIllum << '\t' << e.authoredSelfIllum
                               << '\t' << (e.lightmapped ? 1 : 0) << '\t' << (e.roomGeometry ? 1 : 0) << '\t'
-                              << m.emissiveStrength << '\t' << m.emissiveThreshold << '\t' << m.evidence << "\n";
+                              << m.emissiveStrength << '\t' << m.emissiveThreshold << '\t' << m.evidence << '\t' << m.roughness
+                              << '\t' << m.metalness << '\t' << (m.reflectsEnv ? 1 : 0) << "\n";
                 }
                 logInfo(concat("Texture dump: ", game->scene().textures.size(), " textures to ", dir.string()));
                 return 0;

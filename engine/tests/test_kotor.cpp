@@ -1252,6 +1252,39 @@ void testSurfaceClassifier()
     const kotor::SurfaceMaterial endarWall = classify("lhr_wall01", "", {}, true, SurfaceClass::Metal);
     expect(endarWall.surface == SurfaceClass::Metal && endarWall.source == kotor::SurfaceSource::Area,
            "surfaces: an unknown room texture takes the area's walkmesh class");
+    expect(endarWall.metalness == 0.0f && endarWall.roughness >= 0.5f && endarWall.f0 == 0.04f,
+           "surfaces: area-inferred metal without a retail env map is painted (dielectric)");
+    {
+        // lhr_trim01 / lhr_wall01 are metal by the walkmesh under a few upward faces (trim tops), most of their area
+        // is wall: painted. A floor (most of its area over a metal walkmesh) stays a rough deck plate.
+        const auto evidence = [](const char* name, float walked, float area) {
+            kotor::SurfaceEvidence e;
+            e.name = name;
+            e.roomGeometry = true;
+            e.walkVotes = {{10u, walked}};
+            e.roomArea = area;
+            return kotor::classifySurface(e);
+        };
+        const kotor::SurfaceMaterial trim = evidence("lhr_trim01", 2.0f, 20.0f);
+        const kotor::SurfaceMaterial deck = evidence("lhr_flr02", 18.0f, 20.0f);
+        expect(trim.surface == SurfaceClass::Metal && trim.metalness == 0.0f,
+               "surfaces: walkmesh-voted wall texture without an env map is painted");
+        expect(deck.surface == SurfaceClass::Metal && deck.metalness == 1.0f && deck.roughness >= 0.55f,
+               "surfaces: metal floor without an env map is a rough deck plate");
+        expect(classify("lhr_pipe01", "", {}, true).metalness == 0.0f && classify("plc_comppnl", "", {}, false).metalness == 0.0f,
+               "surfaces: name-inferred metal without an env map is painted");
+        expect(classify("c_drdprot02", "", {}, false).metalness == 1.0f, "surfaces: droids keep their metal");
+        expect(classify("lhr_dor01", "", {}, false).metalness == 0.0f, "surfaces: a door metal by its name is painted");
+        const kotor::SurfaceMaterial sand = classify("lun_sand04", "envmaptexture CM_unwbeach\r\n", {{1u, 10.0f}});
+        expect(sand.surface == SurfaceClass::Stone && sand.roughness >= 0.8f, "surfaces: env-mapped sand stays rough");
+        const kotor::SurfaceMaterial speeder = classify("plc_spdra01", "envmaptexture mycube\r\n", {}, false);
+        expect(speeder.roughness >= 0.6f && speeder.metalness == 0.0f && speeder.reflectsEnv,
+               "surfaces: an env map with no other evidence is rough, not polished");
+        expect(classify("v_dshanty01", "bumpyshinytexture CM_tat\r\n").roughness >= 0.6f,
+               "surfaces: Tatooine plaster under cm_tat is rough");
+        expect(classify("plc_spdrwin01", "envmaptexture mycube\r\n", {}, false).surface == SurfaceClass::Glass,
+               "surfaces: a speeder windscreen is glass");
+    }
     expect(classify("lhr_wall01", "", {}, false, SurfaceClass::Metal).surface == SurfaceClass::Unknown,
            "surfaces: entities do not take the area class");
     // Entity textures by KotOR's model names; twilek_m01 keeps its cm_specmap sheen as skin.
@@ -1263,6 +1296,15 @@ void testSurfaceClassifier()
            "surfaces: creature heads skin, bodies fabric, droids metal");
     const kotor::SurfaceMaterial twilek = classify("twilek_m01", "envmaptexture CM_specmap\r\n", {}, false);
     expect(twilek.surface == SurfaceClass::Skin && twilek.reflectsEnv, "surfaces: cm_specmap head is skin");
+    const kotor::SurfaceMaterial plank = classify("lka_wall01", "envmaptexture CM_kashyyyk\r\n", {{5u, 10.0f}});
+    expect(plank.surface == SurfaceClass::Wood && plank.roughness >= 0.8f && plank.reflectsEnv,
+           "surfaces: env-mapped wood walkway stays rough wood");
+    expect(classify("pfhc01", "envmaptexture CM_specmap\r\n", {}, false).roughness >= 0.6f,
+           "surfaces: env-mapped head (hair) stays matte skin");
+    const kotor::SurfaceMaterial suit = classify("pfbd01", "envmaptexture cm_baremetal\t\r\n", {}, false);
+    expect(suit.surface == SurfaceClass::Metal && suit.roughness >= 0.5f, "surfaces: a body under cm_baremetal has worn plates, not chrome");
+    expect(classify("lda_grass01", "envmaptexture CM_dantne\r\n", {{3u, 10.0f}}).surface == SurfaceClass::Foliage,
+           "surfaces: env-mapped grass over a grass walkmesh stays foliage");
     // lda_bark04 stands on grass: the name wins over the walkmesh under it.
     expect(classify("lda_bark04", "", {{3u, 20.0f}}).surface == SurfaceClass::Wood, "surfaces: bark over grass is wood");
     expect(kotor::surfacematClass(10u) == SurfaceClass::Metal && kotor::surfacematClass(7u) == SurfaceClass::Unknown

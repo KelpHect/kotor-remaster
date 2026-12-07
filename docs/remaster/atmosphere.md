@@ -36,7 +36,7 @@ keys starting with `_` are notes.
 | `fog.enabled`, `fog.colour`, `fog.near`, `fog.far`, `fog.density` | the area's linear fog; density > 1 divides near and far |
 | `exposure` | stops, in linear light before the haze and the grade |
 | `gi_strength` | share of the ray-traced GI bounce laid on lightmapped surfaces in a frame that is not relit (default 0.35, 0..4; 0 = none). raytracing.md "GI" |
-| `grade.lift`, `gamma`, `gain` | per channel, ASC CDL style |
+| `grade.lift`, `gamma`, `gain` | per channel; gain and gamma in linear light, lift on the display-referred value (as a grading tool's lift): 0.01 puts black at 1 % of the display range. Before lane blacks lift was applied in linear light, where the 2.2 encoding turned 0.01 into 12 % (milky blacks) |
 | `grade.temperature`, `tint` | -1..1 white balance, luminance kept |
 | `grade.saturation`, `contrast` | contrast around mid grey in log space |
 | `lights[]` | `type` point or spot, `position`, `colour`, `radius` (m), `intensity`, `casts_shadow`, `direction`, `cone` (half angle), `softness`, `volumetric` (scatters in the haze, default on), `relight` (screen-space light on surfaces, default off) |
@@ -70,7 +70,9 @@ All compute or plain raster; no ray queries.
    `max_distance`), 32 steps, offset per pixel and per frame by interleaved gradient noise. Density
    `density x exp(-falloff x (z - base))` (at most 4x below the base). Light: the sun through the shadow map
    (hardware 2x2 PCF) with a Henyey-Greenstein phase, the ambient (isotropic), and the file's lights
-   (windowed inverse square, cone, HG). Energy-conserving steps. Output: scattered light (rgb), transmittance (a),
+   (windowed inverse square, cone, HG). In an **enclosed** area (no sky room, no fog-free room, no `sky` block; the
+   "atmosphere sky rooms" log line says "enclosed") the ambient term is 0: no sky lights the air of a corridor, and a
+   flat ambient in-scatter laid a constant veil over every dark corner. Only the lights (and a sun) scatter there. Energy-conserving steps. Output: scattered light (rgb), transmittance (a),
    and the block's distance.
 3. **Temporal** (`atmos_temporal.comp`): a depth-aware 3x3 mean of the march, blended (8 %) with last frame's
    result reprojected through the last view-projection, clamped to the neighbourhood, dropped on a distance
