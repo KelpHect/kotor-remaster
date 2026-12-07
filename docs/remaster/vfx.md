@@ -63,6 +63,14 @@ fraction by the seed), 0.8-2.2 m away, wandering slowly around it, with seeds (b
 the rest. It is read even with `"enabled": false`, so `"particles": {"enabled": false, "firefly_density": 2.5}`
 thickens the fireflies alone (Kashyyyk: 2-3).
 
+### Retail water spray (always, in Remaster)
+
+Emitters whose texture name holds `waves`, `spray`, `splash`, `waterfall` or `foam` (manm26ac `lma_waves02`, the
+curtain along the channel partitions) are tagged `vfxKind = kVfxRetailSpray` (12) and drawn on the particle
+pipelines as round, cool-white mist from the texture's own breakup, with a short (6 cm) soft fade so the curtain
+hugging its wall does not vanish into it. Like the fireflies, a scene without a `"particles"` block gets this alone.
+A water block's `hide` list still hides them by name.
+
 ### Spores (`"type": "spores"`)
 
 Sparse, tiny specks (spores, pollen, dust) drifting slowly on lazy loops in a box around the eye (default radius 14 m,
