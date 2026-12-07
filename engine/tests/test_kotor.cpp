@@ -2,9 +2,12 @@
 #include "app/FramePacer.h"
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
+#include "kotor/ParticleVfx.h"
 #include "kotor/SceneLight.h"
+#include "kotor/SciFi.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
+#include "render/Culling.h"
 #include "kotor/Water.h"
 #include "render/GpuSafety.h"
 #include "render/SpirvCapabilities.h"
@@ -502,10 +505,11 @@ void testRelight()
     {
         ke::kotor::SceneLight natureFile;
         expect(ke::kotor::parseSceneLight(R"({"nature": {"wind": {"azimuth": 90, "gustiness": 0.5},
-            "grass": {"density": 2, "distance": 40}, "textures": {"LKA_Vine01": {"sway": "hanging", "flex": 2}}}})",
+            "grass": {"density": 2, "distance": 40, "flowers": 0.05, "cover": 2}, "textures": {"LKA_Vine01": {"sway": "hanging", "flex": 2}}}})",
                                           natureFile, error),
                "nature: the block parses");
         expect(natureFile.nature && natureFile.nature->grassDensity == 2.0f && !natureFile.nature->windStrength
+                   && natureFile.nature->grassFlowers == 0.05f && natureFile.nature->grassCover == 2.0f && natureFile.nature->grassFlowerHue == 270.0f
                    && natureFile.nature->textures.count("lka_vine01") == 1
                    && natureFile.nature->textures.at("lka_vine01").sway == ke::kotor::NatureSway::Hanging,
                "nature: keys read, texture names lower case");
@@ -530,14 +534,44 @@ void testRelight()
         grassBatch.blend = ke::kotor::BlendMode::Alpha;
         grassScene.batches.push_back(grassBatch);
         grassScene.grassField.bins.push_back({});
-        const std::size_t blades = ke::kotor::buildNatureGrass(grassScene, *natureFile.nature);
+        ke::kotor::NatureSettings noCover = *natureFile.nature;
+        noCover.grassCover = 0.0f;
+        const std::size_t blades = ke::kotor::buildNatureGrass(grassScene, noCover);
         expect(blades == 2 && grassScene.batches.size() == 2 && grassScene.batches[0].indexCount == 0
-                   && grassScene.batches[1].natureGrass && grassScene.batches[1].indexCount == 12
+                   && grassScene.batches[1].natureGrass && grassScene.batches[1].indexCount == 24
+                   && !grassScene.batches[1].twoSided
                    && grassScene.batches[1].blend == ke::kotor::BlendMode::Opaque && grassScene.grassField.bins.empty(),
-               "nature: the retail blade gives way to two dense blades, solid, and the CPU sway stops");
-        const ke::kotor::SceneVertex& tip = grassScene.vertices[grassScene.indices[grassScene.batches[1].firstIndex + 2]];
-        expect(tip.selfIllum.x == 1.0f && tip.selfIllum.z > 0.5f && grassScene.vertices.size() % 4u == 0u,
-               "nature: a blade's tip carries its height fraction and height");
+               "nature: the retail blade gives way to two dense blades (each drawn both ways round), solid, and the CPU "
+               "sway stops");
+        const std::uint32_t firstBlade = grassScene.batches[1].firstIndex;
+        const ke::kotor::SceneVertex& tip = grassScene.vertices[grassScene.indices[firstBlade + 2]];
+        const ke::kotor::SceneVertex& root = grassScene.vertices[grassScene.indices[firstBlade]];
+        const ke::kotor::SceneVertex& second = grassScene.vertices[grassScene.indices[firstBlade + 12]];
+        expect(tip.selfIllum.x == 1.0f && tip.selfIllum.z > 0.5f && grassScene.vertices.size() % 4u == 0u
+                   && std::fabs(root.normal.z + 0.5f) < 1e-5f && root.normal.x == 0.0f && root.normal.y == 0.0f
+                   && root.selfIllum.y <= second.selfIllum.y,
+               "nature: a blade carries its height fraction, height, the ground normal and its half width, sorted by "
+               "its random");
+        {
+            ke::kotor::Scene coverScene;
+            coverScene.vertices.assign(grassScene.vertices.begin(), grassScene.vertices.begin() + 4);
+            coverScene.indices = {0, 1, 2, 0, 2, 3};
+            coverScene.batches.push_back(grassBatch);
+            coverScene.grassField.bins.push_back({});
+            float tallest = 0.0f;
+            float lowest = 10.0f;
+            const std::size_t withCover = ke::kotor::buildNatureGrass(coverScene, *natureFile.nature);
+            for (const ke::kotor::SceneVertex& v : coverScene.vertices) {
+                if (v.selfIllum.x == 1.0f) {
+                    tallest = std::max(tallest, v.selfIllum.z);
+                    lowest = std::min(lowest, v.selfIllum.z);
+                }
+            }
+            expect(withCover == 4 && lowest < 0.5f * tallest,
+                   "nature: the ground cover adds short blades under the tall ones");
+        }
+        expect(ke::kotor::natureGrassShare(10.0f, 25.0f) == 1.0f && ke::kotor::natureGrassShare(100.0f, 25.0f) == 0.25f,
+               "nature: the grass LOD keeps every blade near and near / d of them past it");
     }
     ke::kotor::Scene scene;
     ke::kotor::applySceneLight(std::make_shared<ke::kotor::SceneLight>(file), scene);
@@ -1248,6 +1282,39 @@ void testSurfaceClassifier()
     const kotor::SurfaceMaterial endarWall = classify("lhr_wall01", "", {}, true, SurfaceClass::Metal);
     expect(endarWall.surface == SurfaceClass::Metal && endarWall.source == kotor::SurfaceSource::Area,
            "surfaces: an unknown room texture takes the area's walkmesh class");
+    expect(endarWall.metalness == 0.0f && endarWall.roughness >= 0.5f && endarWall.f0 == 0.04f,
+           "surfaces: area-inferred metal without a retail env map is painted (dielectric)");
+    {
+        // lhr_trim01 / lhr_wall01 are metal by the walkmesh under a few upward faces (trim tops), most of their area
+        // is wall: painted. A floor (most of its area over a metal walkmesh) stays a rough deck plate.
+        const auto evidence = [](const char* name, float walked, float area) {
+            kotor::SurfaceEvidence e;
+            e.name = name;
+            e.roomGeometry = true;
+            e.walkVotes = {{10u, walked}};
+            e.roomArea = area;
+            return kotor::classifySurface(e);
+        };
+        const kotor::SurfaceMaterial trim = evidence("lhr_trim01", 2.0f, 20.0f);
+        const kotor::SurfaceMaterial deck = evidence("lhr_flr02", 18.0f, 20.0f);
+        expect(trim.surface == SurfaceClass::Metal && trim.metalness == 0.0f,
+               "surfaces: walkmesh-voted wall texture without an env map is painted");
+        expect(deck.surface == SurfaceClass::Metal && deck.metalness == 1.0f && deck.roughness >= 0.55f,
+               "surfaces: metal floor without an env map is a rough deck plate");
+        expect(classify("lhr_pipe01", "", {}, true).metalness == 0.0f && classify("plc_comppnl", "", {}, false).metalness == 0.0f,
+               "surfaces: name-inferred metal without an env map is painted");
+        expect(classify("c_drdprot02", "", {}, false).metalness == 1.0f, "surfaces: droids keep their metal");
+        expect(classify("lhr_dor01", "", {}, false).metalness == 0.0f, "surfaces: a door metal by its name is painted");
+        const kotor::SurfaceMaterial sand = classify("lun_sand04", "envmaptexture CM_unwbeach\r\n", {{1u, 10.0f}});
+        expect(sand.surface == SurfaceClass::Stone && sand.roughness >= 0.8f, "surfaces: env-mapped sand stays rough");
+        const kotor::SurfaceMaterial speeder = classify("plc_spdra01", "envmaptexture mycube\r\n", {}, false);
+        expect(speeder.roughness >= 0.6f && speeder.metalness == 0.0f && speeder.reflectsEnv,
+               "surfaces: an env map with no other evidence is rough, not polished");
+        expect(classify("v_dshanty01", "bumpyshinytexture CM_tat\r\n").roughness >= 0.6f,
+               "surfaces: Tatooine plaster under cm_tat is rough");
+        expect(classify("plc_spdrwin01", "envmaptexture mycube\r\n", {}, false).surface == SurfaceClass::Glass,
+               "surfaces: a speeder windscreen is glass");
+    }
     expect(classify("lhr_wall01", "", {}, false, SurfaceClass::Metal).surface == SurfaceClass::Unknown,
            "surfaces: entities do not take the area class");
     // Entity textures by KotOR's model names; twilek_m01 keeps its cm_specmap sheen as skin.
@@ -1259,6 +1326,15 @@ void testSurfaceClassifier()
            "surfaces: creature heads skin, bodies fabric, droids metal");
     const kotor::SurfaceMaterial twilek = classify("twilek_m01", "envmaptexture CM_specmap\r\n", {}, false);
     expect(twilek.surface == SurfaceClass::Skin && twilek.reflectsEnv, "surfaces: cm_specmap head is skin");
+    const kotor::SurfaceMaterial plank = classify("lka_wall01", "envmaptexture CM_kashyyyk\r\n", {{5u, 10.0f}});
+    expect(plank.surface == SurfaceClass::Wood && plank.roughness >= 0.8f && plank.reflectsEnv,
+           "surfaces: env-mapped wood walkway stays rough wood");
+    expect(classify("pfhc01", "envmaptexture CM_specmap\r\n", {}, false).roughness >= 0.6f,
+           "surfaces: env-mapped head (hair) stays matte skin");
+    const kotor::SurfaceMaterial suit = classify("pfbd01", "envmaptexture cm_baremetal\t\r\n", {}, false);
+    expect(suit.surface == SurfaceClass::Metal && suit.roughness >= 0.5f, "surfaces: a body under cm_baremetal has worn plates, not chrome");
+    expect(classify("lda_grass01", "envmaptexture CM_dantne\r\n", {{3u, 10.0f}}).surface == SurfaceClass::Foliage,
+           "surfaces: env-mapped grass over a grass walkmesh stays foliage");
     // lda_bark04 stands on grass: the name wins over the walkmesh under it.
     expect(classify("lda_bark04", "", {{3u, 20.0f}}).surface == SurfaceClass::Wood, "surfaces: bark over grass is wood");
     expect(kotor::surfacematClass(10u) == SurfaceClass::Metal && kotor::surfacematClass(7u) == SurfaceClass::Unknown
@@ -1374,6 +1450,315 @@ void testSaberLights()
     expect(red.x == 1.0f && red.y < 0.5f, "saber light: colour by name without texels");
 }
 
+// Lane perf: view culling keeps everything that could reach the view, and the ray quality settings.
+void testPerf()
+{
+    // A 60 degree view from the origin along +x (GL-style matrix, column major, y up = z world is not needed here).
+    const float f = 1.0f / std::tan(30.0f * 3.14159265f / 180.0f);
+    // View: x forward -> -z eye, y left -> -x eye... use eye axes: right = -y, up = z, back = -x.
+    const float view[16] = {0.0f, 0.0f, -1.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    const float n = 0.1f;
+    const float fa = 100.0f;
+    const float proj[16] = {f, 0.0f, 0.0f, 0.0f, 0.0f, f, 0.0f, 0.0f, 0.0f, 0.0f, (fa + n) / (n - fa), -1.0f,
+                            0.0f, 0.0f, 2.0f * fa * n / (n - fa), 0.0f};
+    float vp[16];
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) {
+                sum += proj[k * 4 + r] * view[c * 4 + k];
+            }
+            vp[c * 4 + r] = sum;
+        }
+    }
+    const ke::CullFrustum frustum(vp);
+    expect(frustum.active(), "culling: frustum from a view-projection");
+    const auto box = [](float x, float y, float z, float h) {
+        ke::CullBox b;
+        b.add({x - h, y - h, z - h});
+        b.add({x + h, y + h, z + h});
+        return b;
+    };
+    expect(frustum.visible(box(10.0f, 0.0f, 0.0f, 0.5f), nullptr), "culling: a box ahead is kept");
+    expect(!frustum.visible(box(-10.0f, 0.0f, 0.0f, 0.5f), nullptr), "culling: a box behind the eye is dropped");
+    expect(!frustum.visible(box(10.0f, 30.0f, 0.0f, 0.5f), nullptr), "culling: a box far to the side is dropped");
+    expect(frustum.visible(box(10.0f, 6.0f, 0.0f, 0.5f), nullptr), "culling: a box across the edge is kept");
+    expect(frustum.visible(box(500.0f, 0.0f, 0.0f, 0.5f), nullptr), "culling: past the far plane is kept (no depth test)");
+    expect(frustum.visible(box(0.0f, 0.0f, 0.0f, 0.05f), nullptr), "culling: a box around the eye is kept");
+    const float turned[16] = {-1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    expect(frustum.visible(box(-10.0f, 0.0f, 0.0f, 0.5f), turned), "culling: the model matrix places the box");
+    expect(ke::CullFrustum{}.visible(box(-10.0f, 0.0f, 0.0f, 0.5f), nullptr), "culling: no frustum culls nothing");
+    expect(frustum.visible(ke::CullBox{}, nullptr), "culling: an invalid box is never culled");
+
+    ke::RemasterSettings settings;
+    expect(settings.culling && settings.rayTracing.quality == -1, "perf: culling on and ray quality auto by default");
+    expect(ke::applyRemasterArg("--remaster-no-culling", "", settings) && !settings.culling, "--remaster-no-culling");
+    expect(ke::applyRemasterArg("--rt-quality", "high", settings) && settings.rayTracing.quality == 2, "--rt-quality high");
+    expect(!ke::applyRemasterArg("--rt-quality", "max", settings), "--rt-quality refuses an unknown level");
+    expect(ke::applyRemasterArg("--rt-budget-ms", "8.3", settings) && std::abs(settings.rayTracing.budgetMs - 8.3f) < 1e-4f,
+           "--rt-budget-ms");
+}
+
+void testParticleVfx()
+{
+    using ke::kotor::BlendMode;
+    using ke::kotor::ParticleKind;
+    expect(ke::kotor::particleLook("fxpa_smoke01", BlendMode::Alpha).kind == ParticleKind::Smoke
+               && ke::kotor::particleLook("fxpa_smoke01", BlendMode::Alpha).lit,
+           "vfx: blended smoke is lit smoke");
+    expect(ke::kotor::particleLook("FX_Fire01", BlendMode::Additive).kind == ParticleKind::Fire
+               && ke::kotor::particleLook("FX_Fire01", BlendMode::Additive).emissive,
+           "vfx: additive fire is emissive fire, any case");
+    expect(ke::kotor::particleLook("fxpa_spark", BlendMode::Additive).kind == ParticleKind::Spark,
+           "vfx: sparks");
+    expect(ke::kotor::particleLook("fx_forcepush", BlendMode::Additive).kind == ParticleKind::Glow,
+           "vfx: other additive sprites glow");
+    expect(ke::kotor::emitterBlend("Normal") == BlendMode::Alpha && ke::kotor::emitterBlend("Lighten") == BlendMode::Additive,
+           "vfx: emitter blend names as the batch takes them");
+
+    std::string error;
+    ke::kotor::SceneLight file;
+    expect(ke::kotor::parseSceneLight(R"({"heat_haze": {"strength": 1.5, "height": 3, "distance": 80, "speed": 0.8,
+        "sources": [{"position": [1, 2, 3], "radius": 2}]},
+        "particles": {"soft": 0.5, "lit": 0.8, "emissive": 2, "light_radius": 5,
+        "ambient": [{"type": "embers"}, {"type": "fireflies", "density": 2, "colour": [0.7, 1, 0.3], "height": [0.2, 2],
+                     "night": 0.6}]}})", file, error),
+           "vfx: heat_haze and particles parse");
+    expect(file.heatHaze && file.heatHaze->strength == 1.5f && file.heatHaze->height == 3.0f
+               && file.heatHaze->distance == 80.0f && file.heatHaze->sources.size() == 1u
+               && file.heatHaze->sources[0].radius == 2.0f && file.heatHaze->enabled,
+           "vfx: heat_haze values");
+    expect(file.particles && file.particles->soft == 0.5f && file.particles->emissive == 2.0f
+               && file.particles->ambient.size() == 2u && file.particles->ambient[1].heightMax == 2.0f
+               && file.particles->ambient[1].night == 0.6f && file.particles->lights,
+           "vfx: particles values");
+    ke::kotor::SceneLight refused;
+    expect(!ke::kotor::parseSceneLight(R"({"heat_haze": {"strenght": 1}})", refused, error), "vfx: unknown key refused");
+    expect(!ke::kotor::parseSceneLight(R"({"heat_haze": {"sources": [{"radius": 1}]}})", refused, error),
+           "vfx: a source needs a position");
+    ke::kotor::SceneLight none;
+    expect(ke::kotor::parseSceneLight(R"({"exposure": 0.5})", none, error) && !none.heatHaze && !none.particles,
+           "vfx: off without the blocks");
+
+    ke::kotor::Scene scene;
+    ke::kotor::Texture fire;
+    fire.name = "fx_fire01";
+    ke::kotor::Texture smoke;
+    smoke.name = "fxpa_smoke01";
+    scene.textures = {fire, smoke};
+    ke::kotor::EmitterInstance flames;
+    flames.header.blend = "Lighten";
+    flames.texture = 0;
+    ke::kotor::EmitterInstance cloud;
+    cloud.header.blend = "Normal";
+    cloud.texture = 1;
+    for (int i = 0; i < 12; ++i) {
+        ke::kotor::Particle p;
+        p.position = {10.0f + 0.05f * static_cast<float>(i), 5.0f, 1.0f + 0.1f * static_cast<float>(i)};
+        flames.particles.push_back(p);
+        p.position = {20.0f + 0.3f * static_cast<float>(i), 5.0f, 2.0f + 0.2f * static_cast<float>(i)};
+        cloud.particles.push_back(p);
+    }
+    scene.emitters = {flames, cloud};
+    expect(ke::kotor::gatherParticleVfx(scene, {}).lights.empty(), "vfx: nothing without a scene file");
+    auto light = std::make_shared<ke::kotor::SceneLight>(file);
+    scene.sceneLight = light;
+    const ke::kotor::ParticleVfxFrame frame = ke::kotor::gatherParticleVfx(scene, {});
+    expect(frame.lights.size() == 1u && frame.lights[0].colour.x > frame.lights[0].colour.z
+               && std::fabs(frame.lights[0].position.x - 10.3f) < 0.2f,
+           "vfx: the fire gives one warm light at its flames");
+    expect(frame.heat.size() == 2u, "vfx: the file's heat source and the fire's");
+    expect(frame.volumes.size() == 1u && std::fabs(frame.volumes[0].centre.x - 21.65f) < 0.2f
+               && frame.volumes[0].density > 0.0f,
+           "vfx: the smoke cloud adds density to the haze");
+
+    // Spark streaks: a camera-facing spark quad moving across the view becomes a streak trailing behind it.
+    ke::kotor::Texture spark;
+    spark.name = "fxpa_spark";
+    scene.textures.push_back(spark);
+    scene.particleMesh = {};
+    ke::kotor::TextureBatch sparks;
+    sparks.texture = 2;
+    sparks.blend = BlendMode::Additive;
+    sparks.writeDepth = false;
+    const ke::kotor::Vec3 at{0.0f, 10.0f, 0.0f}; // eye at the origin looking +Y, sprite 0.1 m across (x right, z up)
+    const ke::kotor::Vec3 square[4] = {{-0.05f, 10.0f, -0.05f}, {0.05f, 10.0f, -0.05f}, {0.05f, 10.0f, 0.05f},
+                                       {-0.05f, 10.0f, 0.05f}};
+    const float sign[4][2] = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
+    for (const int index : {0, 1, 2, 0, 2, 3}) {
+        ke::kotor::SceneVertex vertex;
+        vertex.position = square[index];
+        vertex.normal = {sign[index][0], sign[index][1], 1.0f};
+        vertex.alpha = 1.0f;
+        scene.particleMesh.vertices.push_back(vertex);
+        scene.particleMesh.velocities.push_back({6.0f, 0.0f, 0.0f}); // 6 m/s to the right
+    }
+    sparks.indexCount = 6;
+    scene.particleMesh.batches.push_back(sparks);
+    ke::kotor::stretchSparks(scene, {});
+    float minX = 1e9f;
+    float maxX = -1e9f;
+    for (const ke::kotor::SceneVertex& vertex : scene.particleMesh.vertices) {
+        minX = std::min(minX, vertex.position.x);
+        maxX = std::max(maxX, vertex.position.x);
+    }
+    expect(std::fabs(maxX - at.x - 0.05f) < 1e-3f && std::fabs(minX - (0.05f - 6.0f / 30.0f)) < 1e-3f
+               && scene.particleMesh.vertices[0].alpha < 1.0f && scene.particleMesh.vertices[0].alpha >= 0.35f,
+           "vfx: a spark quad along its motion grows to the path of 1/30 s, back from the particle, dimmer per pixel");
+    // Spores parse; lamp flicker: steady without the key, a gentle deterministic waver around full with it.
+    ke::kotor::SceneLight spores;
+    expect(ke::kotor::parseSceneLight(R"({"particles": {"ambient": [{"type": "spores", "density": 0.5}]},
+        "lights": [{"position": [0, 0, 2], "on_at_night": true, "flicker": 0.3, "flicker_speed": 1.5}]})", spores, error)
+               && spores.particles && spores.particles->ambient.size() == 1u
+               && spores.particles->ambient[0].type == ke::kotor::AmbientEffect::Type::Spores
+               && spores.lights.size() == 1u && spores.lights[0].flicker == 0.3f && spores.lights[0].flickerSpeed == 1.5f,
+           "vfx: spores and lamp flicker parse");
+    ke::kotor::SceneLight::Light lamp = spores.lights[0];
+    expect(ke::kotor::lampSwitches(lamp), "vfx: a flickering lamp counts as switching");
+    float low = 9.0f;
+    float high = 0.0f;
+    float sum = 0.0f;
+    for (int i = 0; i < 600; ++i) {
+        const float f = ke::kotor::lampFlicker(lamp, 0, static_cast<float>(i) / 60.0f);
+        low = std::min(low, f);
+        high = std::max(high, f);
+        sum += f;
+    }
+    expect(low > 0.75f && high < 1.25f && high - low > 0.08f && std::fabs(sum / 600.0f - 1.0f) < 0.06f
+               && ke::kotor::lampFlicker(lamp, 0, 1.25f) == ke::kotor::lampFlicker(lamp, 0, 1.25f),
+           "vfx: flicker wavers within +-flicker/2 around full, the same every run");
+    lamp.flicker = 0.0f;
+    expect(ke::kotor::lampFlicker(lamp, 0, 3.0f) == 1.0f, "vfx: no flicker key, a steady lamp");
+    // The flicker reaches the scene's light list (the haze, the binder, the ray tracer) once a frame.
+    ke::kotor::SceneLight night;
+    expect(ke::kotor::parseSceneLight(R"({"time_of_day": {"hours": 23, "latitude": 20},
+        "lights": [{"position": [0, 0, 2], "colour": [1, 0.7, 0.4], "on_at_night": true, "flicker": 0.5}]})", night,
+                                      error),
+           "vfx: night lamp file parses");
+    ke::kotor::Scene lit;
+    ke::kotor::applySceneLight(std::make_shared<ke::kotor::SceneLight>(night), lit);
+    float lo = 9.0f;
+    float hi = 0.0f;
+    for (int i = 0; i < 30; ++i) {
+        lit.clock = static_cast<float>(i) * 0.13f;
+        ke::kotor::updateLampFlicker(lit);
+        const float x = lit.lights.empty() ? 0.0f : lit.lights.back().colour.x;
+        lo = std::min(lo, x);
+        hi = std::max(hi, x);
+    }
+    expect(!lit.lights.empty() && hi > 0.0f && hi - lo > 0.05f * hi, "vfx: a flickering lamp's scene light wavers");
+    // Retail bugs: tagged as fireflies; a scene with them gets firefly-only particle defaults without a file block.
+    ke::kotor::Scene bugs;
+    ke::kotor::EmitterInstance bug;
+    bug.node = "Bugs09";
+    ke::kotor::EmitterInstance smoke16;
+    smoke16.node = "smoke16";
+    expect(ke::kotor::isRetailFireflyEmitter(bug) && !ke::kotor::isRetailFireflyEmitter(smoke16),
+           "vfx: bug emitters are fireflies, others are not");
+    expect(ke::kotor::particleVfxForDraw(bugs) == nullptr, "vfx: nothing to restyle without fireflies or a block");
+    bugs.emitters = {smoke16, bug};
+    const ke::kotor::ParticleVfxSettings* defaults = ke::kotor::particleVfxForDraw(bugs);
+    expect(defaults != nullptr && defaults->firefliesOnly && ke::kotor::sceneParticleVfx(bugs) == nullptr,
+           "vfx: retail fireflies alone get firefly-only defaults");
+
+    // A one-centimetre bug 10 m away grows to hold its glow; firefly_density 2 doubles it, read with the block off.
+    ke::kotor::SceneLight thick;
+    expect(ke::kotor::parseSceneLight(R"({"particles": {"enabled": false, "firefly_density": 2}})", thick, error)
+               && ke::kotor::sceneParticleVfx(bugs) == nullptr,
+           "vfx: firefly_density parses with the block off");
+    bugs.sceneLight = std::make_shared<ke::kotor::SceneLight>(thick);
+    expect(ke::kotor::fireflyDensity(bugs) == 2.0f && ke::kotor::particleVfxForDraw(bugs)->firefliesOnly,
+           "vfx: firefly_density read, still only the fireflies restyled");
+    ke::kotor::ParticleMesh& mesh = bugs.particleMesh;
+    const ke::kotor::Vec3 bugAt{10.0f, 0.0f, 0.0f};
+    const ke::kotor::Vec3 quad[4] = {{10.0f, -0.005f, -0.005f}, {10.0f, 0.005f, -0.005f}, {10.0f, 0.005f, 0.005f},
+                                     {10.0f, -0.005f, 0.005f}};
+    for (const int index : {0, 1, 2, 0, 2, 3}) {
+        ke::kotor::SceneVertex vertex;
+        vertex.position = quad[index];
+        vertex.uv1 = {0.3f, 0.5f};
+        mesh.vertices.push_back(vertex);
+    }
+    mesh.velocities.assign(mesh.vertices.size(), ke::kotor::Vec3{});
+    ke::kotor::TextureBatch fireflyBatch;
+    fireflyBatch.vfxKind = ke::kotor::kVfxRetailFirefly;
+    fireflyBatch.indexCount = 6;
+    mesh.batches.push_back(fireflyBatch);
+    ke::kotor::shapeRetailFireflies(bugs, {0.0f, 0.0f, 0.0f}, 60.0f);
+    const float grown = ke::kotor::length(mesh.vertices[0].position - bugAt);
+    expect(grown > 0.05f && grown < 0.3f, "vfx: a far firefly grows to hold its glow");
+    expect(mesh.batches.size() == 2u && mesh.batches[1].firstIndex == 6u && mesh.batches[1].indexCount == 6u
+               && mesh.velocities.size() == 12u && mesh.vertices[6].uv1.x != 0.3f
+               && ke::kotor::length(mesh.vertices[6].position - mesh.vertices[0].position) > 0.3f,
+           "vfx: firefly_density 2 adds one copy apart with its own seed");
+}
+
+// Lane holo (kotor/SciFi.h): the "scifi" block of a scene light file and which texture is which energy surface.
+void testSciFi()
+{
+    using ke::kotor::EnergyKind;
+    std::string error;
+    ke::kotor::SceneLight none;
+    expect(ke::kotor::parseSceneLight("{}", none, error) && !none.scifi.enabled, "scifi: off without a block");
+    ke::kotor::SceneLight light;
+    const char* json = R"({"scifi": {"sabers": {"core": 1.5, "trail": 0}, "holograms": {"jitter": 0.5},
+        "force_fields": false, "screens": {"grid": 0.8}, "textures": {"LHR_Map01": "hologram", "lts_screen": "none"}}})";
+    expect(ke::kotor::parseSceneLight(json, light, error), "scifi: a full block parses");
+    const ke::kotor::SciFiSettings& sf = light.scifi;
+    expect(sf.enabled && sf.saber.on && sf.saber.core == 1.5f && sf.saber.trail == 0.0f && sf.hologram.jitter == 0.5f
+               && !sf.forceField.on && sf.screen.grid == 0.8f && sf.textures.size() == 2u
+               && sf.textures[0].first == "lhr_map01" && sf.textures[0].second == EnergyKind::Hologram,
+           "scifi: the block's values");
+    ke::kotor::SceneLight bad;
+    expect(!ke::kotor::parseSceneLight(R"({"scifi": {"textures": {"x": "plasma"}}})", bad, error),
+           "scifi: an unknown kind is refused");
+    expect(!ke::kotor::parseSceneLight(R"({"scifi": {"sabers": {"core": 20}}})", bad, error),
+           "scifi: an out-of-range knob is refused");
+    ke::kotor::SceneLight off;
+    expect(ke::kotor::parseSceneLight(R"({"scifi": {"enabled": false}})", off, error) && !off.scifi.enabled,
+           "scifi: enabled false turns the block off");
+
+    // The retail rules.
+    expect(ke::kotor::energyKindOf("w_lsabreblue01", "w_lghtsbr_001", true, false) == EnergyKind::Saber, "scifi: blade");
+    expect(ke::kotor::energyKindOf("c_holovandar", "c_holovandar", true, false) == EnergyKind::Hologram, "scifi: hologram");
+    expect(ke::kotor::energyKindOf("plc_starmap14", "plc_starmap", true, false) == EnergyKind::Hologram,
+           "scifi: the Star Map's projection");
+    expect(ke::kotor::energyKindOf("door_field", "dor_lsi06", true, false) == EnergyKind::ForceField, "scifi: field door");
+    expect(ke::kotor::energyKindOf("plc_frcdist02", "plc_fccage", true, false) == EnergyKind::ForceField,
+           "scifi: force cage");
+    expect(ke::kotor::energyKindOf("fx_flare08", "", true, false) == EnergyKind::None, "scifi: a flare is no energy surface");
+    expect(ke::kotor::energyKindOf("w_lsabreblue01", "", false, false) == EnergyKind::None,
+           "scifi: an opaque blade texture is not a blade");
+    expect(ke::kotor::energyKindOf("lts_screen01", "", false, false) == EnergyKind::Screen, "scifi: screen by name");
+    expect(ke::kotor::energyKindOf("lhr_panl02", "", false, true) == EnergyKind::Screen,
+           "scifi: screen by lane/emissive's flag");
+
+    ke::kotor::Scene scene;
+    for (const char* name : {"w_lsabrered01", "lts_screen01", "lhr_map01", "door_field", "lhr_wall01"}) {
+        ke::kotor::Texture texture;
+        texture.name = name;
+        scene.textures.push_back(texture);
+    }
+    for (std::uint32_t t = 0; t < 5u; ++t) {
+        ke::kotor::TextureBatch batch;
+        batch.texture = t;
+        batch.blend = t == 1u || t == 4u ? ke::kotor::BlendMode::Opaque : ke::kotor::BlendMode::Additive;
+        scene.batches.push_back(batch);
+    }
+    const std::vector<EnergyKind> kinds = ke::kotor::classifySceneEnergy(scene, sf, {});
+    expect(kinds.size() == 5u && kinds[0] == EnergyKind::Saber && kinds[1] == EnergyKind::Screen
+               && kinds[2] == EnergyKind::Hologram && kinds[3] == EnergyKind::None && kinds[4] == EnergyKind::None,
+           "scifi: scene kinds (listed hologram, force fields off)");
+    const std::vector<EnergyKind> offKinds = ke::kotor::classifySceneEnergy(scene, none.scifi, {});
+    expect(std::all_of(offKinds.begin(), offKinds.end(), [](EnergyKind k) { return k == EnergyKind::None; }),
+           "scifi: nothing without the block");
+
+    // The blade's core and its light share one flicker.
+    expect(ke::saberFlicker(1.25f, 3.0f, 1.0f) != 1.0f && ke::saberFlicker(1.25f, 3.0f, 0.0f) == 1.0f
+               && std::fabs(ke::saberFlicker(1.25f, 3.0f, 2.0f) - 1.0f - 2.0f * (ke::saberFlicker(1.25f, 3.0f) - 1.0f)) < 1e-5f,
+           "scifi: saber flicker depth");
+}
+
 // Lane water (kotor/Water.h): the file's block, the hidden textures and the bodies built from the hidden water.
 void testWater()
 {
@@ -1453,6 +1838,7 @@ void testWater()
 int main()
 {
     testFramePacing();
+    testPerf();
     testCinema();
     testSha();
     testResref();
@@ -1477,6 +1863,8 @@ int main()
     testSpirvCapabilities();
     testSurfaceClassifier();
     testSaberLights();
+    testParticleVfx();
+    testSciFi();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

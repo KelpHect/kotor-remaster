@@ -1,6 +1,8 @@
 // Remaster atmosphere: the scene light file's look and the volumetric haze (see VulkanAtmosphere.h).
 
 #include "render/VulkanAtmosphere.h"
+#include "render/GpuProfiler.h"
+#include "kotor/ParticleVfx.h"
 #include "render/ShaderInterface.h"
 #include "render/VulkanAtmosShaders.h"
 #include "render/VulkanPostFxShaders.h"
@@ -79,6 +81,9 @@ struct AtmosFrame {
     float lightColour[16][4];
     float lightSpot[16][4];
     float lightCone[16][4];
+    float vfx[4];          // lane vfx: x particle volumes
+    float volume[16][4];   // centre, radius (m)
+    float volumeInfo[16][4]; // albedo, extinction per metre at the centre
 };
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosMarchCompSet0Binding7BlockBytes);
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosCompositeFragSet0Binding7BlockBytes);
@@ -895,8 +900,10 @@ void VulkanAtmosphere::findSkyRooms(const kotor::Scene& scene)
         logInfo(concat("Remaster atmosphere backdrop for ", scene.module, ": centre ", skyCentre_.x, ",", skyCentre_.y,
                        ", from z ", skyLo.z, " to ", skyHi.z, ", ", skyHi.x - skyLo.x, " x ", skyHi.y - skyLo.y, " m"));
     }
+    enclosed_ = found.empty() && candidates.empty();
     logInfo(concat("Remaster atmosphere sky rooms for ", scene.module, ": ", found.empty() ? std::string("none") : found,
-                   "; fog-free candidates (\"sky\": {\"rooms\": [...]}): ", candidates.empty() ? std::string("none") : candidates));
+                   "; fog-free candidates (\"sky\": {\"rooms\": [...]}): ", candidates.empty() ? std::string("none") : candidates,
+                   enclosed_ ? "; enclosed: the haze takes no ambient in-scatter" : ""));
 }
 
 bool VulkanAtmosphere::wanted(const kotor::Scene* scene) const
@@ -941,7 +948,7 @@ void VulkanAtmosphere::readTimings(std::uint32_t slot)
 }
 
 void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& sceneRenderer, const float* viewProj,
-                                   const Image& target, VkExtent2D extent, VkPipeline pipeline)
+                                   const Image& target, VkExtent2D extent, VkPipeline pipeline, bool cameraView)
 {
     VkRenderingAttachmentInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -967,6 +974,12 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     ShadowPush push{};
     std::memcpy(push.sunViewProj, viewProj, sizeof(push.sunViewProj));
+    // Lane perf: only what lies inside the view's side planes (the sun map's depth range keeps the casters toward
+    // the sun; the haze depth is the camera's own view).
+    const CullFrustum frustum(sceneRenderer.viewCulling() ? viewProj : nullptr);
+    // The camera's view also takes the VIS table's room culling, exactly what the scene pass draws (VulkanScene
+    // recordMeshes): a room the scene pass leaves out never fogs the pixels in front of it either.
+    const std::vector<std::uint8_t>* rooms = cameraView && sceneRenderer.viewCulling() ? sceneRenderer.visibleRooms() : nullptr;
     VkDescriptorSet bound = VK_NULL_HANDLE;
     // The sun shadow map leaves creatures out: a person's shadow volume in the haze is a thin column the
     // half-resolution march draws as a dark ghost over them (and their own shadow on the ground is relight's and
@@ -977,6 +990,9 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
             continue;
         }
         if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE || instance.indexBuffer == VK_NULL_HANDLE) {
+            continue;
+        }
+        if (instance.batchBoxes == nullptr && !frustum.visible(instance.meshBox, instance.model.data())) {
             continue;
         }
         for (int row = 0; row < 3; ++row) {
@@ -994,6 +1010,16 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
                 || skyRoom(batch.room)
                 || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                 continue;
+            }
+            if (rooms != nullptr && batch.room >= 0
+                && static_cast<std::size_t>(batch.room) < rooms->size() && (*rooms)[static_cast<std::size_t>(batch.room)] == 0u) {
+                continue;
+            }
+            if (instance.batchBoxes != nullptr) {
+                const std::size_t b = static_cast<std::size_t>(&batch - instance.batches->data());
+                if (b < instance.batchBoxes->size() && !frustum.visible((*instance.batchBoxes)[b], instance.model.data())) {
+                    continue;
+                }
             }
             const VkDescriptorSet texture = sceneRenderer.textureDescriptor(batch.texture);
             if (texture == VK_NULL_HANDLE) {
@@ -1142,6 +1168,10 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         ambient = kotor::Vec3{sky->horizon.x * haze.colour.x, sky->horizon.y * haze.colour.y, sky->horizon.z * haze.colour.z}
             * (haze.ambient * haze.intensity);
         density *= sky->hazeDensityScale;
+    } else if (enclosed_) {
+        // An interior (no sky room, nothing fog-free): no sky lights the air. A flat ambient in-scatter would lay a
+        // constant veil over every dark corner of the room; the haze scatters only its lights (and a sun, if any).
+        ambient = kotor::Vec3{};
     }
     set4(block.ambientRadiance, ambient, density);
     set4(block.medium, haze.colour, haze.heightFalloff);
@@ -1224,6 +1254,33 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     // Lane worlds: the lights' haze strength and the cap of their glow (linear, before the exposure).
     block.range[2] = scatter;
     block.range[3] = haze.lightGlowLimit * brightest;
+    // Lane vfx (kotor/ParticleVfx.h): large smoke and steam emitters thicken the haze where they are, and fire
+    // lights glow in it, when the scene light file asks for "particles".
+    std::uint32_t volumes = 0;
+    if (settings.volumetrics) {
+        const kotor::ParticleVfxFrame particles = kotor::gatherParticleVfx(scene, eye);
+        for (const kotor::ParticleVolume& volume : particles.volumes) {
+            if (volumes >= 16u) {
+                break;
+            }
+            set4(block.volume[volumes], volume.centre, volume.radius);
+            set4(block.volumeInfo[volumes], volume.albedo, volume.density);
+            ++volumes;
+        }
+        for (const kotor::ParticleLight& fire : particles.lights) {
+            if (lightCount >= kMaxLights) {
+                break;
+            }
+            set4(block.lightPosition[lightCount], fire.position, fire.radius * 1.5f);
+            set4(block.lightColour[lightCount], toLinear(fire.colour) * 2.0f, 1.0f);
+            set4(block.lightSpot[lightCount], {0.0f, 0.0f, -1.0f}, 0.0f);
+            block.lightCone[lightCount][0] = 1.0f;
+            block.lightCone[lightCount][1] = 0.0f;
+            ++lightCount;
+            ++hazeLights;
+        }
+    }
+    block.vfx[0] = static_cast<float>(volumes);
     block.params[0] = baseHeight;
     block.params[1] = static_cast<float>(kSteps);
     block.params[2] = static_cast<float>(frameIndex_ % 4096u);
@@ -1449,8 +1506,10 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
                      VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        gpuProfiler().mark(cmd, "atmos-setup");
         renderDepth(cmd, sceneRenderer, sunOn ? block.sunViewProj : nullptr, sunShadow_,
                     {kShadowSize, kShadowSize}, shadowPipeline_);
+        gpuProfiler().mark(cmd, "atmos-sun-shadow");
         imageBarrier(cmd, sunShadow_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kCompute | kFragment, kRead);
@@ -1460,7 +1519,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
                  VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    renderDepth(cmd, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_);
+    renderDepth(cmd, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_, true);
     if (frame.hazeDepthExtra) {
         memoryBarrier(cmd, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                       VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
@@ -1484,6 +1543,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         frame.hazeDepthExtra(cmd);
         vkCmdEndRendering(cmd);
     }
+    gpuProfiler().mark(cmd, "atmos-haze-depth");
     imageBarrier(cmd, hazeDepth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kCompute | kFragment, kRead);
@@ -1554,6 +1614,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         memoryBarrier(cmd, kCompute, kWrite, kCompute, kRead);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, temporalPipeline_);
         vkCmdDispatch(cmd, groupsX, groupsY, 1);
+        gpuProfiler().mark(cmd, "volumetrics");
         memoryBarrier(cmd, kCompute, kWrite, kFragment, kRead);
         historyValid_ = true;
         previousEye_ = eye;

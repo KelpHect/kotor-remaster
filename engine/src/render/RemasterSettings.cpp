@@ -54,6 +54,8 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.cinematicPillarbox = on;
     } else if (key == "volumetrics") {
         out.volumetrics = on;
+    } else if (key == "culling") {
+        out.culling = on;
     } else if (key == "rt_shadows") {
         out.rayTracing.shadows = on;
     } else if (key == "rt_ao") {
@@ -67,6 +69,10 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
     } else if (key == "rt_denoiser") {
         static constexpr const char* names[] = {"auto", "svgf", "none", "amd"};
         out.rayTracing.denoiser = names[std::clamp(static_cast<int>(value), 0, 3)];
+    } else if (key == "rt_quality") {
+        out.rayTracing.quality = std::clamp(static_cast<int>(value), -1, 3);
+    } else if (key == "rt_budget_ms") {
+        out.rayTracing.budgetMs = std::clamp(value, 4.0f, 100.0f);
     } else if (key == "rt_ao_rays") {
         out.rayTracing.aoRays = std::clamp(static_cast<int>(value), 1, 16);
     } else if (key == "rt_gi_strength") {
@@ -133,7 +139,7 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
     } else if (key == "tonemap") {
         out.tonemap = on;
     } else if (key == "bloom_knee") {
-        out.bloomKnee = std::clamp(value, 0.0f, 1.0f);
+        out.bloomKnee = std::clamp(value, 0.0f, 4.0f);
     } else if (key == "debug_materials") {
         out.debugMaterials = on;
     } else {
@@ -158,12 +164,13 @@ bool readRemasterSettings(const std::filesystem::path& path, RemasterSettings& o
         }
         const std::string key = line.substr(prefix.size(), equals - prefix.size());
         if (key == "hires_textures" || key == "scene_light" || key == "scene_light_dir"
-            || key == "materials") {
+            || key == "materials" || key == "pbr_dir") {
             std::string folder = line.substr(equals + 1);
             while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) {
                 folder.pop_back();
             }
             (key == "materials"        ? out.materials
+             : key == "pbr_dir"        ? out.pbrDir
              : key == "hires_textures" ? out.hiresTextures
              : key == "scene_light"    ? out.sceneLight
                                        : out.sceneLightDir) =
@@ -239,6 +246,15 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
             return false;
         }
         out.rayTracing.denoiser = value;
+    } else if (name == "--rt-quality") {
+        const int level = value == "auto" ? -1 : value == "base" ? 0 : value == "medium" ? 1 : value == "high" ? 2
+            : value == "ultra" ? 3 : -2;
+        if (level < -1) {
+            return false;
+        }
+        out.rayTracing.quality = level;
+    } else if (name == "--rt-budget-ms") {
+        return number(n) && n >= 4.0f && n <= 100.0f && applyRemasterKey("rt_budget_ms", n, out);
     } else if (name == "--rt-ao-rays") {
         return number(n) && n >= 1.0f && applyRemasterKey("rt_ao_rays", n, out);
     } else if (name == "--rt-shadow-rays") {
@@ -273,6 +289,11 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
             return false;
         }
         out.fgRecordFrames = static_cast<int>(n);
+    } else if (name == "--remaster-pbr-dir") {
+        if (value.empty()) {
+            return false;
+        }
+        out.pbrDir = std::filesystem::path(value);
     } else if (name == "--remaster-hires-textures") {
         if (value.empty()) {
             return false;
@@ -285,6 +306,8 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
         (name == "--remaster-scene-light" ? out.sceneLight : out.sceneLightDir) = std::filesystem::path(value);
     } else if (name == "--remaster-volumetrics") {
         out.volumetrics = true;
+    } else if (name == "--remaster-no-culling") {
+        out.culling = false;
     } else if (name == "--remaster-materials") {
         if (value.empty()) {
             return false;

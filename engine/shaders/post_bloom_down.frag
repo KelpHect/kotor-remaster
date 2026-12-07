@@ -1,8 +1,9 @@
 #version 450
 
 // Remaster S16-04: physically based bloom, downsample step (Jimenez 2014, 13 taps). The chain is linear
-// HDR light (the first step decodes a gamma-encoded scene target), never thresholded: the first step weights its four 2x2 groups by 1 / (1 + luma) (Karis
-// average) so single bright pixels do not flicker; an optional soft knee (knee > 0) is the only cut.
+// HDR light (the first step decodes a gamma-encoded scene target). The first step weights its four 2x2 groups by 1 / (1 + luma)
+// (Karis average) so single bright pixels do not flicker, then keeps only the light above the threshold (`knee`, linear
+// luma, with a soft quadratic knee half as wide; 0 = threshold-free): lit walls do not veil the dark corners.
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColour;
 
@@ -11,7 +12,7 @@ layout(set = 0, binding = 0) uniform sampler2D source;
 layout(push_constant) uniform Push {
     vec2 sourceTexel;
     float firstStep; // 1 on the scene colour
-    float knee;      // 0 = threshold-free
+    float knee;      // the threshold (linear luma); 0 = threshold-free
     float sceneGamma; // first step: 0 = linear scene, g = stored as linear^(1/g)
     float pad0;
     float pad1;
@@ -21,6 +22,20 @@ layout(push_constant) uniform Push {
 float luma(vec3 c)
 {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// The share of a colour above the threshold: a quadratic soft knee from threshold / 2 to threshold x 1.5, linear above.
+// The composite takes the same share off the pixel, so the bloom moves light and adds none.
+float bloomHighlightShare(vec3 c, float threshold)
+{
+    if (threshold <= 0.0) {
+        return 1.0;
+    }
+    float l = luma(c);
+    float knee = threshold * 0.5;
+    float soft = clamp(l - threshold + knee, 0.0, 2.0 * knee);
+    soft = soft * soft / (4.0 * knee);
+    return max(soft, l - threshold) / max(l, 1e-4);
 }
 
 vec3 tap(vec2 offset)
@@ -52,9 +67,8 @@ void main()
         total += w;
     }
     colour /= total;
-    if (pc.firstStep > 0.5 && pc.knee > 0.0) {
-        float soft = clamp(luma(colour) / pc.knee, 0.0, 1.0);
-        colour *= soft * soft;
+    if (pc.firstStep > 0.5) {
+        colour *= bloomHighlightShare(colour, pc.knee);
     }
     outColour = vec4(colour, 1.0);
 }

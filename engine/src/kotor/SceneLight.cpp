@@ -606,6 +606,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                     if (k == "warmup_span") {
                         return s.number(f, p, 0.01f, 30.0f, one.warmupSpan);
                     }
+                    if (k == "flicker") {
+                        return s.number(f, p, 0.0f, 1.0f, one.flicker);
+                    }
+                    if (k == "flicker_speed") {
+                        return s.number(f, p, 0.05f, 10.0f, one.flickerSpeed);
+                    }
                     if (k == "emissive_textures") {
                         const JsonArray* list = f.array();
                         if (list == nullptr) {
@@ -810,6 +816,33 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "pbr") {
+            SceneLight::Pbr& b = light.pbr.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, b.enabled);
+                }
+                if (k == "dir") {
+                    const auto* text = std::get_if<std::string>(&f.value);
+                    if (text == nullptr) {
+                        return s.fail(p, "expected a string");
+                    }
+                    b.dir = *text;
+                    return true;
+                }
+                if (k == "normal") {
+                    return s.number(f, p, 0.0f, 3.0f, b.normal);
+                }
+                if (k == "parallax") {
+                    return s.number(f, p, 0.0f, 3.0f, b.parallax);
+                }
+                if (k == "ao") {
+                    return s.number(f, p, 0.0f, 2.0f, b.ao);
+                }
+                kn = false;
+                return true;
+            });
+        }
         if (key == "time_of_day") {
             TimeOfDaySettings& t = light.timeOfDay.emplace();
             return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
@@ -830,6 +863,264 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 }
                 if (k == "moon_intensity") {
                     return s.number(f, p, 0.0f, kColourMax, t.moonIntensity);
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "heat_haze") {
+            // Lane vfx (kotor/ParticleVfx.h, docs/remaster/vfx.md).
+            HeatHazeSettings& h = light.heatHaze.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, h.enabled);
+                }
+                if (k == "strength") {
+                    return s.number(f, p, 0.0f, 16.0f, h.strength);
+                }
+                if (k == "height") {
+                    return s.number(f, p, 0.1f, 200.0f, h.height);
+                }
+                if (k == "distance") {
+                    return s.number(f, p, 1.0f, 5000.0f, h.distance);
+                }
+                if (k == "speed") {
+                    return s.number(f, p, 0.0f, 10.0f, h.speed);
+                }
+                if (k == "near") {
+                    return s.number(f, p, 0.0f, 1000.0f, h.nearDistance);
+                }
+                if (k == "base_height") {
+                    return s.optionalNumber(f, p, -kBig, kBig, h.baseHeight);
+                }
+                if (k == "fires") {
+                    return s.boolean(f, p, h.fires);
+                }
+                if (k == "sources") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > kMaxHeatSources) {
+                        return s.fail(p, "expected an array of at most 16 sources");
+                    }
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string at = p + "[" + std::to_string(i) + "]";
+                        HeatSource one;
+                        bool hasPosition = false;
+                        const bool sourceOk = s.object((*list)[i], at,
+                            [&](const std::string& sk, const JsonValue& sf, const std::string& sp, bool& skn) {
+                                if (sk == "position") {
+                                    hasPosition = true;
+                                    return s.vec3(sf, sp, -kBig, kBig, one.position);
+                                }
+                                if (sk == "radius") {
+                                    return s.number(sf, sp, 0.05f, 100.0f, one.radius);
+                                }
+                                if (sk == "height") {
+                                    return s.number(sf, sp, 0.1f, 200.0f, one.height);
+                                }
+                                if (sk == "strength") {
+                                    return s.number(sf, sp, 0.0f, 16.0f, one.strength);
+                                }
+                                skn = false;
+                                return true;
+                            });
+                        if (!sourceOk) {
+                            return false;
+                        }
+                        if (!hasPosition) {
+                            return s.fail(at, "a heat source needs a position");
+                        }
+                        h.sources.push_back(one);
+                    }
+                    return true;
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "particles") {
+            // Lane vfx (kotor/ParticleVfx.h, docs/remaster/vfx.md).
+            ParticleVfxSettings& pv = light.particles.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, pv.enabled);
+                }
+                if (k == "soft") {
+                    return s.number(f, p, 0.0f, 20.0f, pv.soft);
+                }
+                if (k == "lit") {
+                    return s.number(f, p, 0.0f, 1.0f, pv.lit);
+                }
+                if (k == "backlight") {
+                    return s.number(f, p, 0.0f, 4.0f, pv.backlight);
+                }
+                if (k == "sun") {
+                    return s.optionalNumber(f, p, 0.0f, 4.0f, pv.sun);
+                }
+                if (k == "emissive") {
+                    return s.number(f, p, 0.0f, 16.0f, pv.emissive);
+                }
+                if (k == "motion") {
+                    return s.number(f, p, 0.0f, 4.0f, pv.motion);
+                }
+                if (k == "spark_blur") {
+                    return s.number(f, p, 0.0f, 0.25f, pv.sparkBlur);
+                }
+                if (k == "firefly_density") {
+                    return s.number(f, p, 0.0f, 4.0f, pv.fireflyDensity);
+                }
+                if (k == "lights") {
+                    return s.boolean(f, p, pv.lights);
+                }
+                if (k == "light_intensity") {
+                    return s.number(f, p, 0.0f, kColourMax, pv.lightIntensity);
+                }
+                if (k == "light_radius") {
+                    return s.number(f, p, 0.1f, 50.0f, pv.lightRadius);
+                }
+                if (k == "volumetric") {
+                    return s.number(f, p, 0.0f, 10.0f, pv.volumetric);
+                }
+                if (k == "ambient") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > 16) {
+                        return s.fail(p, "expected an array of at most 16 ambient effects");
+                    }
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string at = p + "[" + std::to_string(i) + "]";
+                        AmbientEffect one;
+                        bool hasType = false;
+                        const bool effectOk = s.object((*list)[i], at,
+                            [&](const std::string& ak, const JsonValue& af, const std::string& ap, bool& akn) {
+                                if (ak == "type") {
+                                    const std::string* name = af.string();
+                                    static const std::pair<const char*, AmbientEffect::Type> kTypes[] = {
+                                        {"motes", AmbientEffect::Type::Motes}, {"streaks", AmbientEffect::Type::Streaks},
+                                        {"embers", AmbientEffect::Type::Embers},
+                                        {"fireflies", AmbientEffect::Type::Fireflies},
+                                        {"devils", AmbientEffect::Type::Devils},
+                                        {"spores", AmbientEffect::Type::Spores}};
+                                    for (const auto& [typeName, type] : kTypes) {
+                                        if (name != nullptr && *name == typeName) {
+                                            one.type = type;
+                                            hasType = true;
+                                            return true;
+                                        }
+                                    }
+                                    return s.fail(ap, "expected motes, streaks, embers, fireflies, devils or spores");
+                                }
+                                if (ak == "density") {
+                                    return s.number(af, ap, 0.0f, 20.0f, one.density);
+                                }
+                                if (ak == "colour") {
+                                    one.colourSet = true;
+                                    return s.vec3(af, ap, 0.0f, kColourMax, one.colour);
+                                }
+                                if (ak == "size") {
+                                    return s.number(af, ap, 0.0f, 20.0f, one.size);
+                                }
+                                if (ak == "radius") {
+                                    return s.number(af, ap, 0.0f, 500.0f, one.radius);
+                                }
+                                if (ak == "height") {
+                                    const JsonArray* range = af.array();
+                                    if (range == nullptr || range->size() != 2) {
+                                        return s.fail(ap, "expected [min, max] metres above the ground");
+                                    }
+                                    return s.number((*range)[0], ap + "[0]", -100.0f, 500.0f, one.heightMin)
+                                        && s.number((*range)[1], ap + "[1]", -100.0f, 500.0f, one.heightMax);
+                                }
+                                if (ak == "speed") {
+                                    return s.number(af, ap, 0.0f, 20.0f, one.speed);
+                                }
+                                if (ak == "opacity") {
+                                    return s.number(af, ap, 0.0f, 4.0f, one.opacity);
+                                }
+                                if (ak == "night") {
+                                    return s.number(af, ap, -1.0f, 1.0f, one.night);
+                                }
+                                if (ak == "wind") {
+                                    return s.vec3(af, ap, -100.0f, 100.0f, one.wind);
+                                }
+                                if (ak == "base_height") {
+                                    return s.optionalNumber(af, ap, -kBig, kBig, one.baseHeight);
+                                }
+                                akn = false;
+                                return true;
+                            });
+                        if (!effectOk) {
+                            return false;
+                        }
+                        if (!hasType) {
+                            return s.fail(at, "an ambient effect needs a type");
+                        }
+                        pv.ambient.push_back(one);
+                    }
+                    return true;
+                }
+                kn = false;
+                return true;
+            });
+        }
+        if (key == "scifi") {
+            // Lane holo (kotor/SciFi.h): the energy surfaces. A sub-block is an object of its knobs or a boolean.
+            SciFiSettings& sf = light.scifi;
+            sf.enabled = true;
+            const auto part = [&](const JsonValue& f, const std::string& p, bool& on, auto&& knob) {
+                if (const bool* b = f.boolean()) {
+                    on = *b;
+                    return true;
+                }
+                return s.object(f, p, [&](const std::string& k, const JsonValue& g, const std::string& q, bool& kn) {
+                    if (k == "enabled") {
+                        return s.boolean(g, q, on);
+                    }
+                    float* target = knob(k);
+                    if (target == nullptr) {
+                        kn = false;
+                        return true;
+                    }
+                    return s.number(g, q, 0.0f, 8.0f, *target);
+                });
+            };
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, sf.enabled);
+                }
+                if (k == "sabers") {
+                    return part(f, p, sf.saber.on, [&](const std::string& n) -> float* {
+                        return n == "core" ? &sf.saber.core : n == "glow" ? &sf.saber.glow
+                            : n == "flicker" ? &sf.saber.flicker : n == "trail" ? &sf.saber.trail : nullptr;
+                    });
+                }
+                if (k == "holograms") {
+                    return part(f, p, sf.hologram.on, [&](const std::string& n) -> float* {
+                        return n == "intensity" ? &sf.hologram.intensity : n == "scanlines" ? &sf.hologram.scanlines
+                            : n == "jitter" ? &sf.hologram.jitter : n == "light" ? &sf.hologram.light : nullptr;
+                    });
+                }
+                if (k == "force_fields") {
+                    return part(f, p, sf.forceField.on, [&](const std::string& n) -> float* {
+                        return n == "intensity" ? &sf.forceField.intensity : n == "edge" ? &sf.forceField.edge : nullptr;
+                    });
+                }
+                if (k == "screens") {
+                    return part(f, p, sf.screen.on, [&](const std::string& n) -> float* {
+                        return n == "grid" ? &sf.screen.grid : n == "flicker" ? &sf.screen.flicker : nullptr;
+                    });
+                }
+                if (k == "textures") {
+                    return s.object(f, p, [&](const std::string& name, const JsonValue& g, const std::string& q, bool&) {
+                        const std::string* word = g.string();
+                        EnergyKind kind = EnergyKind::None;
+                        if (word == nullptr || !parseEnergyKind(*word, kind)) {
+                            return s.fail(q, "expected saber, hologram, force_field, screen or none");
+                        }
+                        std::string lower = name;
+                        std::transform(lower.begin(), lower.end(), lower.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        sf.textures.emplace_back(std::move(lower), kind);
+                        return true;
+                    });
                 }
                 kn = false;
                 return true;
@@ -1055,7 +1346,10 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                             return s.number(gf, gp, 1.0f, 8.0f, n.grassDensity);
                         }
                         if (gk == "distance") {
-                            return s.number(gf, gp, 10.0f, 200.0f, n.grassDistance);
+                            return s.number(gf, gp, 10.0f, 400.0f, n.grassDistance);
+                        }
+                        if (gk == "near") {
+                            return s.number(gf, gp, 5.0f, 100.0f, n.grassNear);
                         }
                         if (gk == "height") {
                             return s.number(gf, gp, 0.25f, 4.0f, n.grassHeight);
@@ -1065,6 +1359,18 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                         }
                         if (gk == "root_ao") {
                             return s.number(gf, gp, 0.0f, 1.0f, n.grassRootAo);
+                        }
+                        if (gk == "cover") {
+                            return s.number(gf, gp, 0.0f, 6.0f, n.grassCover);
+                        }
+                        if (gk == "cover_height") {
+                            return s.number(gf, gp, 0.1f, 1.0f, n.grassCoverHeight);
+                        }
+                        if (gk == "flowers") {
+                            return s.number(gf, gp, 0.0f, 0.5f, n.grassFlowers);
+                        }
+                        if (gk == "flower_hue") {
+                            return s.number(gf, gp, 0.0f, 360.0f, n.grassFlowerHue);
                         }
                         gkn = false;
                         return true;

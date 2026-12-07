@@ -2,6 +2,7 @@
 // volumetric passes and the composite share. Mirrors VulkanAtmosphere.cpp AtmosFrame (std140).
 
 const int kAtmosMaxLights = 16;
+const int kAtmosMaxVolumes = 16;
 const int kAtmosMaxSteps = 64;
 const float kAtmosSkyDistance = 10000.0;
 
@@ -60,6 +61,9 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 lightColour[kAtmosMaxLights];   // linear rgb x intensity, w flags (1 volumetric, 2 relight)
     vec4 lightSpot[kAtmosMaxLights];     // xyz direction, w 1 = spot
     vec4 lightCone[kAtmosMaxLights];     // x cos inner, y cos outer
+    vec4 vfx;                            // lane vfx: x particle volumes
+    vec4 volume[kAtmosMaxVolumes];       // xyz centre, w radius (m): smoke and steam emitters (kotor/ParticleVfx.h)
+    vec4 volumeInfo[kAtmosMaxVolumes];   // rgb albedo, w extinction per metre at the centre
 } atmos;
 
 // The scene target stores light gamma-encoded like Classic (docs/remaster/frame.md "HDR scene colour").

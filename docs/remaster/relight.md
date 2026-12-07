@@ -24,14 +24,41 @@ listed `sky.rooms`, sky-class surfaces, unlit or effect surfaces) take their lig
   fragment's surface: the bounce of the sun, the sky, the lights and the emissive surfaces, with colour bleeding
   and occlusion (docs/remaster/raytracing.md "GI").
 - **Lights**: the file's lights and the area's own (not ambient-only, radius up to `retail_light_radius`), the 32
-  nearest the eye, a smooth window to the radius, spot cones. Unshadowed for now.
+  nearest the eye, a smooth window to the radius, spot cones. Unshadowed for now. The area's own lights are small spheres (source size 0.25 x their
+  radius, `lightSpot.w`): a soft near field `d^2 / (d^2 + size^2)` and a GGX lobe widened by `size / 2d` (Karis'
+  sphere-light normalisation), in relight.glsl and rt_gi.comp. As points, tar_m02aa's white ceiling lights (radius 4,
+  just under metal panels at roughness 0.25) made blown white specular spots. The file's lights stay points.
 - **Material**: the texel as albedo, Lambert plus GGX (Smith height-correlated, Schlick). Roughness / metalness come
   from `VulkanScene::relightMaterial`: the material table's record (docs/remaster/materials.md) where it knows the
-  surface; for its Default records the file's defaults, smoother where retail gave an environment map or bump specular.
+  surface; for its Default records rough dielectrics: roughness at least 0.8 (the file's `roughness` may only raise it),
+  metalness 0, 0.55 where retail gave an environment map, 0.6 for bump specular. Before lane blacks the file's defaults
+  applied as they were, and glossy ones (end_m01ab: 0.2, metalness 0.7) shone on every unknown rock, sand and bark.
   Packed into `motion.w` as `-(1 + roughness x 255 + 256 x metalness x 255)`; a value >= 0 is the texture index (the
   batch drawn as the remaster draws it).
 - **Lightmap**: kept only as an occlusion / detail term, `mix(1, lightmap luminance x 1.4, lightmap_ao)` on the
-  hemisphere.
+  hemisphere and on the ray-traced bounce that replaces it (one denoised GI ray per pixel cannot see a crevice, a
+  corner or the space under a ledge; the lightmap baked them at texel scale). Interiors lit by their own lights want
+  `lightmap_ao` 1: the baked shadows of retail's lights then shape the bounce, and the dark stretches between the
+  lamps stay dark.
+- **Env mask**: on a texture retail env-maps (`envmaptexture`, the env map at 1 - texel alpha), the metalness is
+  scaled by 1 - texel alpha, and the roughness of the other texels raised to at least 0.7: only the texels retail made
+  shiny are bare, smooth metal, not the paint, cloth, skin and decals around them.
+- **Entities without a record** (creatures, doors, placeables the material table leaves Default) take roughness at
+  least 0.8 and metalness 0, not the file's `roughness` / `metalness` (those are for the area's rooms).
+- **Characters** (creatures, doors, placeables: relit batches outside the rooms, push `lightColours[3]` bit 31): the
+  relight alone (a dim night hemisphere, falloff points, GI) left faces near black and armour grey, so they also take
+  retail's object light (the area ambient and the three object lights, scene.vert's maths per fragment) as a fill:
+  `max(retail - relit, 0)` times the albedo (a floor: a figure never falls below Classic's level, and nothing is
+  added where the relight reaches it; lane blacks, the old `max(retail - relit x 0.5, retail x 0.6)` lit suits and hair
+  twice, grey and silvery); plus a rim, `(1 - n.v)^3 x 0.12` (was 0.45, a sheen on every grazing edge) times
+  the surrounding light (the traced bounce, else the hemisphere, plus the retail fill) (`scene.frag`
+  `relightObjectFill`). A relit object has no lightmap to tell how much sky it sees, so it takes `kObjectSky` (0.2)
+  of the sky hemisphere and of the traced bounce: the whole sky (x3.5 on Kashyyyk at night, or the GI rays seeing it)
+  lit figures near white under a canopy whose floor stays dark, and their smooth shading read as a sheen.
+- **Retail env map** on a relit fragment: only on room textures the material table calls metal (weight = the record's
+  metalness, at 1 - texel alpha); never on relit objects, whose env-masked texels take the relight's own specular.
+  Retail's cube map on top of the relight doubled the specular and made cm_specmap heads, cm_baremetal suits
+  (pfbd01) and armour plates plastic or chrome.
 - Retail's stencil shadows are not drawn in a relit pass (the key light casts real ones).
 - **Thin cards** (leaves, grass blades, fences, grates: an alpha-tested or blended batch whose texture's mean alpha,
   its smallest mip, is below 0.9; not environment mapped; `shaders/thin_card.glsl`): lit from both faces, the light
@@ -52,10 +79,10 @@ listed `sky.rooms`, sky-class surfaces, unlit or effect surfaces) take their lig
 | `sun_colour` | time of day | lane worlds: replaces the sun's hue at its brightness (the moon keeps its own): retail tints sand and stone through a coloured sun |
 | `lightmap_tint` | 0 | lane worlds: share of the lightmap's chroma kept on the albedo (atmosphere.md "Worlds") |
 | `retail_lights`, `retail_light_radius` | 1, 20 m | the area's own lights: scale, largest radius taken |
-| `roughness`, `metalness`, `specular` | 0.8, 0, 1 | material defaults, GGX scale |
+| `roughness`, `metalness`, `specular` | 0.8, 0, 1 | material defaults (roughness only raises the 0.8 floor; metalness is not used since lane blacks), GGX scale |
 | `shadow_distance` | 80 m | the cascades' reach |
 | `shadow_softness` | 1 | scales the key light's size (penumbra width) |
-| `creatures` | true | false keeps creatures, doors and placeables as the remaster draws them |
+| `creatures` | true | false keeps creatures, doors and placeables as the remaster draws them (Classic light; relit ones get the "Characters" fill) |
 
 `"time_of_day"`: `hours` (local solar time), `latitude`, `north_azimuth` (where north lies on the area's compass:
 0 = +Y, 90 = +X), `day_of_year` (172), `moon_colour`, `moon_intensity`. With it the file may not give
@@ -78,6 +105,8 @@ list, so a lamp never lights the ground while its bulb stays dark (`kotor::lampL
 | `spread` | 0 | +- degrees, a fixed random offset per lamp: lamps come on one by one |
 | `warmup` | `"ramp"` | how it comes on: `"ramp"` (smooth) or `"flicker"` (a fluorescent tube striking) |
 | `warmup_span` | 0.75 | degrees of the sun's travel the warm-up takes |
+| `flicker` | 0 | a steady flame flicker (lanterns, torches, braziers): the level wavers by up to +-flicker/2 around full, two slow sways plus a soft ~9 Hz jitter, each lamp out of step. Moves the light, its own glowing geometry and its haze glow together. 0.1-0.3 reads as a lantern; a lamp with `flicker` alone (no `on_at`) is always on |
+| `flicker_speed` | 1 | x a candle's rate (0.5 a slow oil lamp, 2 a guttering torch) |
 | `emissive_textures` | none | resrefs that glow with this lamp (windows, building interiors: an `intensity` 0 lamp only glows) |
 | `emissive_radius` | 2 m | without a list: the material table's emitters (docs/remaster/materials.md "Emission") this near |
 | `emissive_strength` | table, else 4 | linear glow at full on |
@@ -85,7 +114,9 @@ list, so a lamp never lights the ground while its bulb stays dark (`kotor::lampL
 | `emissive_chroma` | false | only saturated texels glow |
 
 Deterministic: the level is a function of the sun's elevation (the hours) and the lamp's index in the file, never of
-frame time; a time-lapse plays it the same every run. A glowing batch takes the brightest of its lamps; KotOR merges
+frame time; a time-lapse plays it the same every run. The flicker is a function of scene time (`Scene::clock`) and the
+lamp's index, so recordings repeat it exactly (`kotor::lampFlicker`; `updateLampFlicker` sets the lamp's
+`Scene::lights` colour once a frame for the haze and the binder). A glowing batch takes the brightest of its lamps; KotOR merges
 a room's triangles of one texture into one batch, so lamps sharing a texture in one room switch together.
 
 ```json

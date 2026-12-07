@@ -62,6 +62,13 @@ struct RayTracingSettings {
     bool fullWorkload = false;
     std::string denoiser = "auto"; // remaster.rt_denoiser 0 auto 1 svgf 2 none 3 amd / --rt-denoiser
     int aoRays = 2;           // remaster.rt_ao_rays / --rt-ao-rays: rays per pixel per frame
+    // Ray quality (lane perf, docs/remaster/raytracing.md "Ray quality"): the rays per pixel of GI, rough reflections
+    // and AO. remaster.rt_quality / --rt-quality base|medium|high|ultra (0..3) pins a level; auto (-1, the default)
+    // starts at base and steps up while the measured GPU frame stays within remaster.rt_budget_ms / --rt-budget-ms
+    // (default 16.7: 60 fps), and back down past it. Runs with --fixed-dt (deterministic captures, tests) stay at base
+    // unless a level is pinned.
+    int quality = -1;
+    float budgetMs = 16.7f;
     float aoRadius = 1.2f;    // world units
     float giStrength = 0.6f;  // remaster.rt_gi_strength (percent)
     float shadowStrength = 0.85f; // remaster.rt_shadow_strength (percent): a blocked light's share a lightmap loses
@@ -150,16 +157,19 @@ struct RemasterSettings {
     // remaster frame on, off in Classic (anisotropyLevel()).
     int anisotropy = 0;
     std::filesystem::path hiresTextures;  // remaster.hires_textures: replacement folder outside the install
+    // remaster.pbr_dir / --remaster-pbr-dir: generated material maps (tools/pbr/pbr_gen.py, docs/remaster/pbr.md):
+    // normal, height (parallax), roughness and AO per texture, used by the relit pass. Outside the install.
+    std::filesystem::path pbrDir;
     // These run on the remaster frame's HDR scene target (enabled on), in linear light, before the output
     // stage; display mapping (SDR or HDR10/scRGB) stays the output stage's.
     bool ao = false;                      // remaster.ao: ground-truth ambient occlusion from the scene depth
     float aoRadius = 1.0f;                // remaster.ao_radius: world units (metres)
     float aoStrength = 1.0f;              // remaster.ao_strength: 0..2, exponent on the visibility
-    // remaster.bloom: energy-conserving bloom. The result is a lerp between the scene and its blurred mip
-    // chain (no light added), threshold-free unless a soft knee is set.
+    // remaster.bloom: energy-conserving bloom (no light added). The light above the threshold is spread by the
+    // blurred mip chain; with the threshold at 0 the whole scene is (a lerp with its blur, a veil over the blacks).
     bool bloom = false;
-    float bloomIntensity = 0.04f;         // remaster.bloom_intensity: lerp weight (0..1)
-    float bloomKnee = 0.0f;               // remaster.bloom_knee: optional soft knee (0 = threshold-free)
+    float bloomIntensity = 0.2f;          // remaster.bloom_intensity: share spread (0..1)
+    float bloomKnee = 0.8f;               // remaster.bloom_knee: the threshold, linear luma (0 = threshold-free)
     // remaster.tonemap: Khronos PBR Neutral into 0..1 for an SDR output (identity below ~0.76). An HDR
     // output stage maps the linear values to the display itself and leaves this off.
     bool tonemap = false;
@@ -176,6 +186,10 @@ struct RemasterSettings {
     // the sun shadow map, temporal accumulation, composite before the tone map and the upscaler). A scene light
     // file can turn it on or off for its scene.
     bool volumetrics = false;
+    // remaster.culling / --remaster-no-culling (lane perf): view culling of the remaster's raster views (render/Culling.h:
+    // the main view, G-buffer and mirror layers, haze depth, relight cascades, sun shadow). On by default; it never
+    // drops what could reach a pixel, so the frame is the same with it off (A/B timing).
+    bool culling = true;
     bool atmosphereAsked() const { return volumetrics || !sceneLight.empty() || !sceneLightDir.empty(); }
 
     bool postFalls(const std::string& feature) const;

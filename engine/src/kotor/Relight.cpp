@@ -257,7 +257,7 @@ bool setTimeOfDay(Scene& scene, float hours)
             const SceneLight::Light& lamp = lights[i];
             const std::size_t at = state.firstFileLight + i;
             if (lampSwitches(lamp) && at < scene.lights.size()) {
-                scene.lights[at].colour = lamp.colour * (lamp.intensity * lampLevel(lamp, i, state.sky));
+                scene.lights[at].colour = lamp.colour * (lamp.intensity * lampLevel(lamp, i, state.sky, scene.clock));
             }
         }
     }
@@ -280,13 +280,36 @@ float lampHash01(std::uint32_t x)
 
 bool lampSwitches(const SceneLight::Light& lamp)
 {
-    return lamp.onAt.has_value() || lamp.onAtNight;
+    return lamp.onAt.has_value() || lamp.onAtNight || lamp.flicker > 0.0f;
 }
 
-float lampLevel(const SceneLight::Light& lamp, std::size_t index, const SkyState& sky)
+float lampFlicker(const SceneLight::Light& lamp, std::size_t index, float seconds)
 {
+    if (lamp.flicker <= 0.0f) {
+        return 1.0f;
+    }
+    const std::uint32_t id = static_cast<std::uint32_t>(index);
+    const float t = seconds * lamp.flickerSpeed;
+    constexpr float kTau = 6.2831853f;
+    // A flame: two slow incommensurate sways and a smooth value noise at about 9 Hz (no strobing), each lamp out
+    // of step with the others.
+    const float sway = 0.45f * std::sin(kTau * (1.3f * t + lampHash01(id * 31u + 7u)))
+        + 0.25f * std::sin(kTau * (3.7f * t + lampHash01(id * 57u + 11u)));
+    const float u = 9.0f * t + 100.0f * lampHash01(id * 91u + 3u);
+    const float cell = std::floor(u);
+    const float f = u - cell;
+    const std::uint32_t k = static_cast<std::uint32_t>(static_cast<std::int64_t>(cell) & 0xffffff);
+    const float a = lampHash01(id * 7919u + k * 2654435761u) * 2.0f - 1.0f;
+    const float b = lampHash01(id * 7919u + (k + 1u) * 2654435761u) * 2.0f - 1.0f;
+    const float jitter = 0.3f * (a + (b - a) * f * f * (3.0f - 2.0f * f));
+    return std::max(1.0f + 0.5f * lamp.flicker * (sway + jitter), 0.0f);
+}
+
+float lampLevel(const SceneLight::Light& lamp, std::size_t index, const SkyState& sky, float seconds)
+{
+    const float flicker = lampFlicker(lamp, index, seconds);
     if (!lamp.onAt) {
-        return lamp.onAtNight ? std::clamp(sky.night, 0.0f, 1.0f) : 1.0f;
+        return (lamp.onAtNight ? std::clamp(sky.night, 0.0f, 1.0f) : 1.0f) * flicker;
     }
     const std::uint32_t id = static_cast<std::uint32_t>(index);
     const float threshold = *lamp.onAt + lamp.spread * (2.0f * lampHash01(id * 2654435761u + 17u) - 1.0f);
@@ -294,16 +317,16 @@ float lampLevel(const SceneLight::Light& lamp, std::size_t index, const SkyState
     // path backwards at dawn).
     const float p = std::clamp((threshold - sky.sunElevation) / std::max(lamp.warmupSpan, 0.01f), 0.0f, 1.0f);
     if (p <= 0.0f || p >= 1.0f) {
-        return p;
+        return p * flicker;
     }
     if (lamp.warmup == SceneLight::Light::Warmup::Ramp) {
-        return p * p * (3.0f - 2.0f * p);
+        return p * p * (3.0f - 2.0f * p) * flicker;
     }
     // A fluorescent tube striking: ten steps across the warm-up, each lit or dark by a fixed random draw that
     // favours lit as it warms; a lit step glows a little under full until the end.
     const std::uint32_t step = static_cast<std::uint32_t>(p * 10.0f);
     const bool lit = lampHash01(id * 977u + step * 7919u + 101u) < 0.2f + 0.8f * p;
-    return lit ? 0.55f + 0.45f * p : 0.04f;
+    return (lit ? 0.55f + 0.45f * p : 0.04f) * flicker;
 }
 
 std::optional<LampGlow> lampGlowFor(const SceneLight* file, const std::string& texture, Vec3 centre, float tableStrength,
@@ -344,7 +367,7 @@ std::optional<LampGlow> lampGlowFor(const SceneLight* file, const std::string& t
     return glow;
 }
 
-float lampGlowStrength(const LampGlow& glow, const SceneLight* file, const SkyState& sky)
+float lampGlowStrength(const LampGlow& glow, const SceneLight* file, const SkyState& sky, float seconds)
 {
     if (glow.lamps.empty() || file == nullptr) {
         return glow.strength;
@@ -352,10 +375,40 @@ float lampGlowStrength(const LampGlow& glow, const SceneLight* file, const SkySt
     float level = 0.0f;
     for (const std::uint32_t i : glow.lamps) {
         if (i < file->lights.size()) {
-            level = std::max(level, lampLevel(file->lights[i], i, sky));
+            level = std::max(level, lampLevel(file->lights[i], i, sky, seconds));
         }
     }
     return glow.strength * level;
+}
+
+float lampGlowFlicker(const LampGlow& glow, const SceneLight* file, float seconds)
+{
+    if (glow.lamps.empty() || file == nullptr) {
+        return glow.strength;
+    }
+    float level = 0.0f;
+    for (const std::uint32_t i : glow.lamps) {
+        if (i < file->lights.size()) {
+            level = std::max(level, lampFlicker(file->lights[i], i, seconds));
+        }
+    }
+    return glow.strength * level;
+}
+
+void updateLampFlicker(Scene& scene)
+{
+    if (scene.relight == nullptr || scene.sceneLight == nullptr) {
+        return;
+    }
+    const SceneRelight& state = *scene.relight;
+    const std::vector<SceneLight::Light>& lights = scene.sceneLight->lights;
+    for (std::size_t i = 0; i < state.fileLightCount && i < lights.size(); ++i) {
+        const SceneLight::Light& lamp = lights[i];
+        const std::size_t at = state.firstFileLight + i;
+        if (lamp.flicker > 0.0f && at < scene.lights.size()) {
+            scene.lights[at].colour = lamp.colour * (lamp.intensity * lampLevel(lamp, i, state.sky, scene.clock));
+        }
+    }
 }
 
 Vec3 sunDirection(const Scene& scene)

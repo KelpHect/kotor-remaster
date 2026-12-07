@@ -29,9 +29,9 @@ public:
         float aoFadeStart = 40.0f; // metres
         float aoFadeEnd = 80.0f;
         bool bloom = false;
-        float bloomIntensity = 0.04f;
-        float bloomKnee = 0.0f;
-        float bloomScatter = 0.7f;
+        float bloomIntensity = 0.2f;
+        float bloomKnee = 0.8f;
+        float bloomScatter = 0.35f; // the upsample mix: 0.7 put most of the moved light in the widest levels, a grey veil over the whole frame
         bool tonemap = false;
         // How the scene target stores light: 0 = linear, g = linear^(1/g). The remaster frame's target is
         // gamma-encoded like the Classic textures (docs/remaster/frame.md "HDR scene colour").
