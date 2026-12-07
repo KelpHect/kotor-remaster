@@ -1,4 +1,5 @@
 #include "render/VulkanRemaster.h"
+#include "kotor/ParticleVfx.h"
 #include "render/VulkanMemoryBudget.h"
 #include "render/VulkanPathTracer.h"
 #include "render/VulkanRemasterShaders.h"
@@ -3906,6 +3907,16 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     }
     scene_ = &scene;
     saberLights_ = saberBladeLights(scene);
+    // Lane vfx (kotor/ParticleVfx.h): fire and spark emitters light the scene like the blades (lights[], the frame
+    // lights), when the scene light file asks for "particles".
+    for (const kotor::ParticleLight& fire : kotor::gatherParticleVfx(scene, camera.eye).lights) {
+        SaberBladeLight light;
+        light.position = fire.position;
+        light.colour = fire.colour;
+        light.radius = fire.radius;
+        light.mesh = ~0ull - 1u; // no mesh: never a blade's instance key
+        saberLights_.push_back(light);
+    }
     // Lane holo: the holograms of a scene with a "scifi" block light it as the blades do (render/SaberLights.h).
     const std::vector<SaberBladeLight> holograms = hologramLights(scene);
     saberLights_.insert(saberLights_.end(), holograms.begin(), holograms.end());
