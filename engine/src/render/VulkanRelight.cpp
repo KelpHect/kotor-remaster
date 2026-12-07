@@ -3,6 +3,7 @@
 #include "render/VulkanRelight.h"
 #include "render/ShaderInterface.h"
 #include "render/VulkanRelightShaders.h"
+#include "render/SaberLights.h"
 #include "render/VulkanScene.h"
 
 #include "core/Log.h"
@@ -32,6 +33,9 @@ constexpr float kSplitBlend = 0.7f;     // practical split scheme: share of the 
 constexpr float kCasterReach = 120.0f;  // metres toward the light beyond a cascade's sphere that still cast into it
 constexpr float kLightSize = 0.02f;     // tan of the key light's apparent radius at softness 1 (PCSS)
 
+// What a blade or hologram light gives the relit scene over its RT strength (tuned on danm14aa at night).
+constexpr float kRelightSaberGain = 8.0f;
+constexpr float kRelightSaberReach = 2.4f; // x the light's reach: at night the blade is the key light around its bearer
 float toLinear(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 kotor::Vec3 toLinear(kotor::Vec3 c) { return {toLinear(c.x), toLinear(c.y), toLinear(c.z)}; }
 
@@ -500,6 +504,21 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
             candidates.push_back({kotor::length(light.position - eye) - light.radius, light.position, colour,
                                   light.radius, nullptr});
         }
+    }
+    // The lit lightsaber blades and the holograms (render/SaberLights.h): the relit scene is lit only from this list, so
+    // without them a drawn blade lit nothing around it (the RT passes and the unrelit remaster already take them).
+    std::vector<SaberBladeLight> moving = saberBladeLights(scene);
+    std::vector<SaberBladeLight> holograms = hologramLights(scene);
+    moving.insert(moving.end(), holograms.begin(), holograms.end());
+    for (const SaberBladeLight& light : moving) {
+        // Already linear light (the RT passes take it as it is); a blade's strength is split over its points.
+        const kotor::Vec3 colour = light.colour * kRelightSaberGain;
+        if (colour.x + colour.y + colour.z <= 1e-4f) {
+            continue;
+        }
+        // Nearest first, and a blade before any area light at the same reach: it is what the eye follows.
+        candidates.push_back({kotor::length(light.position - eye) - light.radius - 1000.0f, light.position, colour,
+                              light.radius, nullptr});
     }
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.reach < b.reach; });
     std::size_t count = 0;
