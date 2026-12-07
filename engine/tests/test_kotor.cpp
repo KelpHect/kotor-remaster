@@ -1263,11 +1263,9 @@ void testSurfaceClassifier()
            "surfaces: env-mapped wood walkway stays rough wood");
     expect(classify("pfhc01", "envmaptexture CM_specmap\r\n", {}, false).roughness >= 0.6f,
            "surfaces: env-mapped head (hair) stays matte skin");
-    const kotor::SurfaceMaterial suit = classify("pfbd01", "envmaptexture cm_baremetal	
-", {}, false);
+    const kotor::SurfaceMaterial suit = classify("pfbd01", "envmaptexture cm_baremetal\t\r\n", {}, false);
     expect(suit.surface == SurfaceClass::Metal && suit.roughness >= 0.5f, "surfaces: a body under cm_baremetal has worn plates, not chrome");
-    expect(classify("lda_grass01", "envmaptexture CM_dantne
-", {{3u, 10.0f}}).surface == SurfaceClass::Foliage,
+    expect(classify("lda_grass01", "envmaptexture CM_dantne\r\n", {{3u, 10.0f}}).surface == SurfaceClass::Foliage,
            "surfaces: env-mapped grass over a grass walkmesh stays foliage");
     // lda_bark04 stands on grass: the name wins over the walkmesh under it.
     expect(classify("lda_bark04", "", {{3u, 20.0f}}).surface == SurfaceClass::Wood, "surfaces: bark over grass is wood");
