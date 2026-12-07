@@ -102,6 +102,14 @@ float relightShadowAt(vec3 world, vec3 normal, float nl, vec2 pixel)
     return mix(1.0, lit / 16.0, rl.params.w);
 }
 
+// A thin card (a leaf, a grass blade, a fence: a cutout texture drawn blended or alpha tested; scene.frag sets it per
+// fragment, relightThinCard): lit from both sides, the far side's light passing through at kRelightThrough, and
+// little specular. Leaf cards are dark textures facing every way; one-sided lighting left most of a bush black, and
+// the sky's specular on the few facing ones read as cyan speckles (kas_m23aa at night).
+float gRelightThin = 0.0;
+const float kRelightThrough = 0.6;
+const float kRelightThinSpecular = 0.2;
+
 // GGX / Smith (height-correlated) / Schlick, times pi (the units above); with the diffuse lobe.
 vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
 {
@@ -118,7 +126,20 @@ vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
     float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
     float vis = 0.5 / max(gv + gl, 1e-5);
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * rl.groundRadiance.w) * nl;
+    float specularScale = mix(1.0, kRelightThinSpecular, gRelightThin);
+    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * rl.groundRadiance.w * specularScale) * nl;
+}
+
+// A thin card's side toward `l`: the lit side as it is, the far side flipped and dimmed to the light passing through.
+// Returns the normal to shade with and the weight (1 lit side, kRelightThrough through the card, 0 not lit).
+vec3 relightThinNormal(vec3 n, vec3 l, out float weight)
+{
+    weight = 1.0;
+    if (gRelightThin > 0.5 && dot(n, l) <= 0.0) {
+        weight = kRelightThrough;
+        return -n;
+    }
+    return n;
 }
 
 struct RelightResult {
@@ -158,20 +179,27 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
     // Key light.
     if (rl.keyDirection.w > 0.5) {
         vec3 l = rl.keyDirection.xyz;
-        float nl = dot(n, l);
+        float through;
+        vec3 side = relightThinNormal(n, l, through);
+        float nl = dot(side, l);
         if (nl > 0.0) {
-            float shadow = relightShadowAt(world, n, nl, pixel);
-            result.radiance += relightBrdf(n, v, l, diffuse, f0, roughness) * rl.keyRadiance.rgb * shadow;
+            float shadow = relightShadowAt(world, side, nl, pixel) * through;
+            result.radiance += relightBrdf(side, v, l, diffuse, f0, roughness) * rl.keyRadiance.rgb * shadow;
             result.irradiance += rl.keyRadiance.rgb * nl * shadow;
         }
     }
 
     // Sky and ground: the hemisphere above and below the normal, dimmed by the kept lightmap occlusion.
     vec3 hemisphere = mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, n.z * 0.5 + 0.5) * occlusion;
+    if (gRelightThin > 0.5) {
+        // Both faces take the hemisphere they see, the far one through the card.
+        vec3 back = mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, -n.z * 0.5 + 0.5) * occlusion;
+        hemisphere += back * kRelightThrough;
+    }
     vec3 r = reflect(-v, n);
     vec3 reflected = mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, smoothstep(-0.2, 0.2, r.z)) * occlusion;
     float nv = max(dot(n, v), 0.0);
-    vec3 fresnel = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
+    vec3 fresnel = (f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0)) * mix(1.0, kRelightThinSpecular, gRelightThin);
     if (indirect.w > 0.5) {
         result.radiance += (diffuse + fresnel * rl.groundRadiance.w) * indirect.rgb;
         result.irradiance += indirect.rgb;
@@ -190,7 +218,9 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
             continue;
         }
         vec3 l = toLight * inversesqrt(max(d2, 1e-6));
-        float nl = dot(n, l);
+        float through;
+        vec3 side = relightThinNormal(n, l, through);
+        float nl = dot(side, l);
         if (nl <= 0.0) {
             continue;
         }
@@ -199,8 +229,8 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
         if (rl.lightColour[i].w > 0.5) {
             falloff *= smoothstep(rl.lightSpot[i].w, rl.lightCone[i].x, dot(-l, rl.lightSpot[i].xyz));
         }
-        vec3 c = rl.lightColour[i].rgb * falloff;
-        result.radiance += relightBrdf(n, v, l, diffuse, f0, roughness) * c;
+        vec3 c = rl.lightColour[i].rgb * falloff * through;
+        result.radiance += relightBrdf(side, v, l, diffuse, f0, roughness) * c;
         result.irradiance += c * nl;
     }
     return result;
