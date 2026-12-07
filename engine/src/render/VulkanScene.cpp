@@ -487,6 +487,11 @@ bool VulkanScene::createShadowVariants(const VkFormat* formats, std::uint32_t fo
     fanAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
     fanAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
         | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    if (formatCount > 1u) {
+        // Remaster: the HDR alpha is the cover of what is drawn (atmos_composite.frag lays the procedural sky under
+        // it); a shadow darkens what is there and covers nothing.
+        fanAttachment.colorWriteMask &= ~VK_COLOR_COMPONENT_A_BIT;
+    }
     std::array<VkPipelineColorBlendAttachmentState, 3> fanAttachments{fanAttachment, masked[1], masked[2]};
     VkPipelineColorBlendStateCreateInfo fanBlend = blend;
     fanBlend.pAttachments = fanAttachments.data();
