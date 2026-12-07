@@ -68,6 +68,11 @@ listed `sky.rooms`, sky-class surfaces, unlit or effect surfaces) take their lig
   Retail's cube map on top of the relight doubled the specular and made cm_specmap heads, cm_baremetal suits
   (pfbd01) and armour plates plastic or chrome.
 - Retail's stencil shadows are not drawn in a relit pass (the key light casts real ones).
+- Translucent washes cast no shadow and stop no ray (`kotor::translucentWashTextures`): a texture whose batches are all
+  alpha blended, show what is behind them, have no cutout test and lie flat (at most a fifth of the area steeper than
+  45 degrees). Retail paints such layers over the ground (unk_m41aa `lun_sand02`, about 11 cm above the beach): as matter
+  they shadowed the sand under them and the AO rays outlined their edge in black. The log lists them
+  (`Remaster washes (no shadow, no ray): ...`).
 - **Thin cards** (leaves, grass blades, fences, grates: an alpha-tested or blended batch whose texture's mean alpha,
   its smallest mip, is below 0.9; not environment mapped; `shaders/thin_card.glsl`): lit from both faces, the light
   on the far face passing through at 0.6 (key light, lights, the hemisphere), with a fifth of the specular. The

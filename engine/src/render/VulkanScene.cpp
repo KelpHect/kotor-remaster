@@ -3324,6 +3324,20 @@ bool VulkanScene::createSurfaceTable(std::string& error)
 
 void VulkanScene::updateWaterLayout(const kotor::Scene& scene)
 {
+    // Lane worlds: translucent washes over the ground cast no shadow and stop no ray (with or without a water block).
+    washTextures_ = remasterReady() ? kotor::translucentWashTextures(scene) : std::vector<std::uint8_t>{};
+    if (rt_ != nullptr) {
+        rt_->setWashTextures(&washTextures_);
+    }
+    std::string washNames;
+    for (std::size_t i = 0; i < washTextures_.size() && i < scene.textures.size(); ++i) {
+        if (washTextures_[i] != 0u) {
+            washNames += (washNames.empty() ? "" : " ") + scene.textures[i].name;
+        }
+    }
+    if (!washNames.empty()) {
+        logInfo(concat("Remaster washes (no shadow, no ray): ", washNames));
+    }
     // Lane water: only in the remaster frame, only for a scene light file with an enabled "water" block (the file
     // itself applies only to the remaster frame).
     const bool wanted = remasterReady() && scene.sceneLight != nullptr && scene.sceneLight->water
