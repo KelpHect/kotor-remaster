@@ -2452,18 +2452,28 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
                                      envmap ? textures_[batch.envmap].descriptor : white,
                                      bump ? textures_[batch.bumpmap].descriptor : white};
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout(), 0, 4, sets, 0, nullptr);
+    // Lane pbr: the texture's material maps on sets 6 and 7 (the flat pair without maps); entities (batch.room < 0)
+    // read no parallax depth. The relit pass shades with them; the ray tracing scene pipelines and the G-buffer /
+    // mirror layer read their roughness (a rougher surface reflects less: scene_rt.frag, rt_reflections.comp).
+    const PbrMaps& maps = batch.texture < pbr_.size() && pbr_[batch.texture].present ? pbr_[batch.texture] : pbrFlat_;
+    const VkDescriptorSet pbrSets[2] = {maps.normalHeight.descriptor,
+                                        batch.room < 0 ? maps.entityDescriptor : maps.surface.descriptor};
+    const bool pbrBound = pbrSets[0] != VK_NULL_HANDLE && pbrSets[1] != VK_NULL_HANDLE;
     if (rtScene && !particlePass) {
         const VkDescriptorSet rtSet = rt_->sceneSet();
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rtLayout_, 5, 1, &rtSet, 0, nullptr);
+        if (pbrBound) {
+            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rtLayout_, 6, 2, pbrSets, 0, nullptr);
+        }
+    }
+    if (motion_ != nullptr && layer && pbrBound && gbufferLayout_ != VK_NULL_HANDLE) {
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, gbufferLayout_, 6, 2, pbrSets, 0,
+                                nullptr);
     }
     if (relitPass && !rtScene && !particlePass) {
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 5, 1, &relightSet_, 0,
                                 nullptr);
-        // Lane pbr: the texture's material maps; entities (batch.room < 0) read no parallax depth.
-        const PbrMaps& maps = batch.texture < pbr_.size() && pbr_[batch.texture].present ? pbr_[batch.texture] : pbrFlat_;
-        const VkDescriptorSet pbrSets[2] = {maps.normalHeight.descriptor,
-                                            batch.room < 0 ? maps.entityDescriptor : maps.surface.descriptor};
-        if (pbrSets[0] != VK_NULL_HANDLE && pbrSets[1] != VK_NULL_HANDLE) {
+        if (pbrBound) {
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 6, 2, pbrSets, 0,
                                     nullptr);
         }
@@ -3156,6 +3166,24 @@ bool VulkanScene::enableRemaster(VkFormat colour, VkFormat motion, VkFormat reac
         destroyRemaster();
         return false;
     }
+    // The ray tracing G-buffer and mirror layer (VulkanRemaster): the remaster sets, an unused set 5 and the batch's
+    // material maps on sets 6 and 7 (lane pbr: the roughness the reflections read).
+    {
+        VkPhysicalDeviceProperties deviceProperties{};
+        vkGetPhysicalDeviceProperties(physicalDevice_, &deviceProperties);
+        const VkDescriptorSetLayout gbufferSets[8] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                      descriptorSetLayout_, frameSetLayout_,     descriptorSetLayout_,
+                                                      descriptorSetLayout_, descriptorSetLayout_};
+        VkPipelineLayoutCreateInfo gbufferInfo = pipelineLayoutInfo;
+        gbufferInfo.setLayoutCount = 8;
+        gbufferInfo.pSetLayouts = gbufferSets;
+        if (deviceProperties.limits.maxBoundDescriptorSets < 8
+            || vkCreatePipelineLayout(device_, &gbufferInfo, nullptr, &gbufferLayout_) != VK_SUCCESS) {
+            error = "vkCreatePipelineLayout(remaster G-buffer) failed (needs 8 descriptor sets)";
+            destroyRemaster();
+            return false;
+        }
+    }
     if (!createBuffer(frameStride_ * kRemasterSlots, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, frameBuffer_,
                       frameMemory_, error)
@@ -3520,6 +3548,10 @@ void VulkanScene::destroyRemaster()
             *pipeline = VK_NULL_HANDLE;
         }
     }
+    if (gbufferLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, gbufferLayout_, nullptr);
+        gbufferLayout_ = VK_NULL_HANDLE;
+    }
     if (remasterLayout_ != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(device_, remasterLayout_, nullptr);
         remasterLayout_ = VK_NULL_HANDLE;
@@ -3689,18 +3721,20 @@ bool VulkanScene::enableRayTracing(VkFormat colour, VkFormat motion, VkFormat re
     }
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
-    if (properties.limits.maxBoundDescriptorSets < 6) {
-        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 6");
+    if (properties.limits.maxBoundDescriptorSets < 8) {
+        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 8");
         return false;
     }
     VkPushConstantRange push{};
     push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     push.size = sizeof(PushConstants);
-    const VkDescriptorSetLayout setLayouts[6] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
-                                                 descriptorSetLayout_, frameSetLayout_, rt_->sceneSetLayout()};
+    // Sets 6 and 7: the batch's material maps (lane pbr: their roughness governs the traced reflection's weight).
+    const VkDescriptorSetLayout setLayouts[8] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                 descriptorSetLayout_, frameSetLayout_, rt_->sceneSetLayout(),
+                                                 descriptorSetLayout_, descriptorSetLayout_};
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layoutInfo.setLayoutCount = 6;
+    layoutInfo.setLayoutCount = 8;
     layoutInfo.pSetLayouts = setLayouts;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &push;

@@ -862,6 +862,14 @@
     "name": "mirrorDepth",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -982,6 +990,14 @@
     "count": 1,
     "block_size": 208,
     "block": "Frame"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -1013,6 +1029,14 @@
     "count": 1,
     "block_size": 208,
     "block": "Frame"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -4594,6 +4618,14 @@
     "binding": 9,
     "kind": "combined_image_sampler",
     "name": "mirrorDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
     "count": 1,
     "dim": "sampler2D"
    }

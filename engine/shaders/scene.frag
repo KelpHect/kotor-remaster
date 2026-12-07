@@ -406,7 +406,11 @@ void main()
             }
         }
         roughness = max(roughness, pbrSf.r);
-        gRelightAo = pbrSf.g;
+        // The AO relative to the texture's mean (its last mip): the crevices darker, the rest a little lighter, the
+        // light it receives on average unchanged. As an absolute factor it dimmed every bounce of the traced GI, which
+        // feeds on this light: kas_m23aa's GI-lit night went 36% darker from a mean AO of 0.9.
+        float pbrMeanAo = textureLod(pbrSurface, pbrUv, 16.0).g;
+        gRelightAo = clamp(pbrSf.g / max(pbrMeanAo, 0.25), 0.0, 1.15);
         gRelightCavity = pbrSf.b;
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {

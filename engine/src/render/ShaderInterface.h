@@ -201,6 +201,7 @@ inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding6Count = 1u; // 
 inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding7Count = 1u; // combined_image_sampler tracedReflection
 inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding8Count = 1u; // combined_image_sampler tracedDepth
 inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet5Binding9Count = 1u; // combined_image_sampler mirrorDepth
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedSet7Binding0Count = 1u; // combined_image_sampler pbrSurface
 
 // rt/scene_rt.frag.rm_shadow_map (frag)
 inline constexpr std::uint32_t kRtSceneRtFragRmShadowMapPushConstantBytes = 256u;
@@ -227,6 +228,7 @@ inline constexpr std::uint32_t kRtGbufferFragRmTracedSet0Binding0Count = 1u; // 
 inline constexpr std::uint32_t kRtGbufferFragRmTracedSet3Binding0Count = 1u; // combined_image_sampler bumpTexture
 inline constexpr std::uint32_t kRtGbufferFragRmTracedSet4Binding0Count = 1u; // uniform_buffer Frame
 inline constexpr std::uint32_t kRtGbufferFragRmTracedSet4Binding0BlockBytes = 208u;
+inline constexpr std::uint32_t kRtGbufferFragRmTracedSet7Binding0Count = 1u; // combined_image_sampler pbrSurface
 
 // rt/gbuffer.frag.rm_mirror (frag)
 inline constexpr std::uint32_t kRtGbufferFragRmMirrorPushConstantBytes = 256u;
@@ -234,6 +236,7 @@ inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet0Binding0Count = 1u; // 
 inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet3Binding0Count = 1u; // combined_image_sampler bumpTexture
 inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet4Binding0Count = 1u; // uniform_buffer Frame
 inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet4Binding0BlockBytes = 208u;
+inline constexpr std::uint32_t kRtGbufferFragRmMirrorSet7Binding0Count = 1u; // combined_image_sampler pbrSurface
 
 // rt/rt_shadows.comp (comp)
 inline constexpr std::uint32_t kRtRtShadowsCompPushConstantBytes = 0u;
@@ -897,6 +900,7 @@ inline constexpr std::uint32_t kRtSceneRtFragRmTracedNatureSet5Binding6Count = 1
 inline constexpr std::uint32_t kRtSceneRtFragRmTracedNatureSet5Binding7Count = 1u; // combined_image_sampler tracedReflection
 inline constexpr std::uint32_t kRtSceneRtFragRmTracedNatureSet5Binding8Count = 1u; // combined_image_sampler tracedDepth
 inline constexpr std::uint32_t kRtSceneRtFragRmTracedNatureSet5Binding9Count = 1u; // combined_image_sampler mirrorDepth
+inline constexpr std::uint32_t kRtSceneRtFragRmTracedNatureSet7Binding0Count = 1u; // combined_image_sampler pbrSurface
 
 // atmos_shadow.vert (vert)
 inline constexpr std::uint32_t kAtmosShadowVertPushConstantBytes = 128u;
