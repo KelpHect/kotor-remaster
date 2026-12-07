@@ -163,6 +163,11 @@ scene pass leaves the sky rooms out and the sky goes under what was drawn over i
 **Open.** The second sun lights the haze, clouds and far terrain, not relit surfaces (one key light in relight).
 Wind-blown sand off the crests is lane vfx's particle streaks; the dust layer is the volumetric side.
 
+## Water (`"water"`)
+
+Our own water surface in place of retail's water and surf planes: [water.md](water.md). It is drawn into the haze
+depth, so the open sea is hazed by its distance and never replaced by the sky.
+
 ## Open
 
 - The path tracer keeps retail's sun direction (`VulkanPathTracer.cpp` kSun*): it should read

@@ -257,6 +257,18 @@ void main()
             // their cover: the sky goes under them, as the dome did.
             stored += (1.0 - clamp(copied.a, 0.0, 1.0)) * backStored;
         }
+    } else if (!sky && atmos.skySunDisc.w > 0.5 && atmos.horizon1.w < 0.5 && clamp(copied.a, 0.0, 1.0) < 1.0) {
+        // Lane alpha (lane/blog), with the worlds sky: where the haze depth holds matter but the pixel is only partly
+        // covered (a leaf card's edge texel over the sky; opaque batches write cover 1), the procedural sky goes under
+        // the rest, or a dark outline rings every leaf against the sky. Only when the dome is not kept (no horizon
+        // block), so the scene pass started at 0 there.
+        vec3 dir = normalize(world - atmos.eye.xyz);
+        vec3 zenith = mix(vec3(1.0), atmos.skyZenith.rgb, sqrt(clamp(dir.z, 0.0, 1.0)));
+        vec3 back = proceduralSky(dir) * (zenith * atmos.skyDaylight.w);
+        if (atmos.keyLight.w > 0.5) {
+            back += worldsSunDiscs(dir, 1.0) * smoothstep(-0.02, 0.01, dir.z);
+        }
+        stored += (1.0 - clamp(copied.a, 0.0, 1.0)) * pow(max(back, vec3(0.0)), vec3(1.0 / kSceneGamma));
     }
     vec3 linear = pow(stored, vec3(kSceneGamma)) * atmos.grade0.w;
     if (!sky && atmos.worldTime.w > 0.5 && atmos.cloud2.w > 0.0) {
