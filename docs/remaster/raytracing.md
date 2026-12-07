@@ -563,6 +563,11 @@ filter removes, instead of white noise it smears into blotches). A camera cut ke
 (reprojected through the true previous camera, kept only where the world position matches), so shot /
 reverse-shot dialogue does not restart from one noisy ray.
 
+The temporal passes (GI/AO/emissive `dn_temporal.comp`, reflections `rt_refl_temporal.comp`) keep a pixel's
+history when the reprojected old position lies within the distance tolerance of the surface's plane and within
+two pixel footprints along it (eye distance x pixel angle / facing). A fixed 3D distance rejected the history of
+grazing floors every frame (camera jitter alone moves their positions metres), which left low-frequency blotches.
+
 `--perf-log [n]` logs each pass's GPU time (averages over n frames, default 120).
 
 Measured 7 Dec, RX 9070 XT shared with up to three other GPU jobs (so absolute numbers carry noise), 1920x1080,
