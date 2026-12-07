@@ -32,6 +32,7 @@ constexpr float kNearSplit = 0.5f;      // metres: where the first cascade start
 constexpr float kSplitBlend = 0.7f;     // practical split scheme: share of the logarithmic split
 constexpr float kCasterReach = 120.0f;  // metres toward the light beyond a cascade's sphere that still cast into it
 constexpr float kLightSize = 0.02f;     // tan of the key light's apparent radius at softness 1 (PCSS)
+constexpr float kRetailLightSize = 0.25f; // an area light's source size, a share of its radius (soft near field)
 
 // What a blade or hologram light gives the relit scene over its RT strength (tuned on danm14aa at night).
 constexpr float kRelightSaberGain = 8.0f;
@@ -529,6 +530,11 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         set4(block.lightPosition[count], candidate.position, candidate.radius);
         const bool spot = candidate.file != nullptr && candidate.file->spot;
         set4(block.lightColour[count], candidate.colour, spot ? 1.0f : 0.0f);
+        // A point light's w of lightSpot (unused without a cone): its source size in metres, a soft near field
+        // (relight.glsl, rt_gi.comp). The area's own lights sit just under the ceiling fixtures (tar_m02aa: white,
+        // radius 4, 0.7 m below the ceiling); as points their full strength at the ceiling read as blown white
+        // spots. The file's lights stay points, as authored.
+        set4(block.lightSpot[count], kotor::Vec3{}, candidate.file == nullptr ? kRetailLightSize * candidate.radius : 0.0f);
         if (spot) {
             constexpr float kRadians = 3.14159265358979323846f / 180.0f;
             const float outer = candidate.file->coneDegrees * kRadians;

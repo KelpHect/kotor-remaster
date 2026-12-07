@@ -23,7 +23,7 @@ layout(set = 5, binding = 0, std140) uniform RelightFrame {
     vec4 params;             // x: 1 / shadow map size, y: debug view, z: frame index, w: shadow strength
     vec4 lightPosition[kRelightLights]; // xyz, w: radius (metres)
     vec4 lightColour[kRelightLights];   // rgb linear, w: 1 spot
-    vec4 lightSpot[kRelightLights];     // xyz the direction a spot points, w: cos of the outer cone
+    vec4 lightSpot[kRelightLights];     // xyz the direction a spot points, w: cos of the outer cone (a point: its size)
     vec4 lightCone[kRelightLights];     // x: cos of the inner cone
     vec4 gi;                 // x: 1 when the ray-traced GI is bound (bindings 3, 4), y: its strength
     // Glowing batches (VulkanScene::updateLampGlow; slot = the emitter in motion.w - 1): x strength now (a lamp's
@@ -111,7 +111,10 @@ const float kRelightThrough = 0.6;
 const float kRelightThinSpecular = 0.2;
 
 // GGX / Smith (height-correlated) / Schlick, times pi (the units above); with the diffuse lobe.
-vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
+// `widen`: a sphere light's size over twice its distance (Karis 2013, "Real Shading in UE4"): the lobe widened to
+// the light's apparent size and renormalised, so a light hugging a smooth surface reads as a soft highlight, not a
+// blown point (tar_m02aa: the area's ceiling lights over metal panels at roughness 0.25).
+vec3 relightBrdfSized(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness, float widen)
 {
     vec3 h = normalize(v + l);
     float nl = max(dot(n, l), 0.0);
@@ -120,14 +123,21 @@ vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
     float vh = max(dot(v, h), 0.0);
     float a = roughness * roughness;
     float a2 = a * a;
-    float dd = nh * nh * (a2 - 1.0) + 1.0;
-    float d = a2 / (kRelightPi * dd * dd);
+    float wide = clamp(a + widen, a, 1.0);
+    float wide2 = wide * wide;
+    float dd = nh * nh * (wide2 - 1.0) + 1.0;
+    float d = wide2 / (kRelightPi * dd * dd) * (a2 / wide2);
     float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
     float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
     float vis = 0.5 / max(gv + gl, 1e-5);
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     float specularScale = mix(1.0, kRelightThinSpecular, gRelightThin);
     return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * rl.groundRadiance.w * specularScale) * nl;
+}
+
+vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
+{
+    return relightBrdfSized(n, v, l, diffuse, f0, roughness, 0.0);
 }
 
 // A thin card's side toward `l`: the lit side as it is, the far side flipped and dimmed to the light passing through.
@@ -226,11 +236,18 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
         }
         float x = d2 / (radius * radius);
         float falloff = (1.0 - x) * (1.0 - x) / (1.0 + 4.0 * x);
+        float widen = 0.0;
         if (rl.lightColour[i].w > 0.5) {
             falloff *= smoothstep(rl.lightSpot[i].w, rl.lightCone[i].x, dot(-l, rl.lightSpot[i].xyz));
+        } else {
+            // A point light's source size (lightSpot.w, metres; the area's own lights): a soft near field and a
+            // highlight as wide as the light looks.
+            float size = rl.lightSpot[i].w;
+            falloff *= d2 / (d2 + size * size);
+            widen = size * 0.5 * inversesqrt(max(d2, 1e-6));
         }
         vec3 c = rl.lightColour[i].rgb * falloff * through;
-        result.radiance += relightBrdf(side, v, l, diffuse, f0, roughness) * c;
+        result.radiance += relightBrdfSized(side, v, l, diffuse, f0, roughness, widen) * c;
         result.irradiance += c * nl;
     }
     return result;
