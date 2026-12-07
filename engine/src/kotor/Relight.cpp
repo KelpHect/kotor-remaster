@@ -245,12 +245,106 @@ bool setTimeOfDay(Scene& scene, float hours)
         for (std::size_t i = 0; i < state.fileLightCount && i < lights.size(); ++i) {
             const SceneLight::Light& lamp = lights[i];
             const std::size_t at = state.firstFileLight + i;
-            if (lamp.onAtNight && at < scene.lights.size()) {
-                scene.lights[at].colour = lamp.colour * (lamp.intensity * state.sky.night);
+            if (lampSwitches(lamp) && at < scene.lights.size()) {
+                scene.lights[at].colour = lamp.colour * (lamp.intensity * lampLevel(lamp, i, state.sky));
             }
         }
     }
     return true;
+}
+
+namespace {
+
+float lampHash01(std::uint32_t x)
+{
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return static_cast<float>(x >> 8) * (1.0f / 16777216.0f);
+}
+
+} // namespace
+
+bool lampSwitches(const SceneLight::Light& lamp)
+{
+    return lamp.onAt.has_value() || lamp.onAtNight;
+}
+
+float lampLevel(const SceneLight::Light& lamp, std::size_t index, const SkyState& sky)
+{
+    if (!lamp.onAt) {
+        return lamp.onAtNight ? std::clamp(sky.night, 0.0f, 1.0f) : 1.0f;
+    }
+    const std::uint32_t id = static_cast<std::uint32_t>(index);
+    const float threshold = *lamp.onAt + lamp.spread * (2.0f * lampHash01(id * 2654435761u + 17u) - 1.0f);
+    // How far the sun has sunk past this lamp's switch point, over its warm-up span: 0 off .. 1 fully on (the same
+    // path backwards at dawn).
+    const float p = std::clamp((threshold - sky.sunElevation) / std::max(lamp.warmupSpan, 0.01f), 0.0f, 1.0f);
+    if (p <= 0.0f || p >= 1.0f) {
+        return p;
+    }
+    if (lamp.warmup == SceneLight::Light::Warmup::Ramp) {
+        return p * p * (3.0f - 2.0f * p);
+    }
+    // A fluorescent tube striking: ten steps across the warm-up, each lit or dark by a fixed random draw that
+    // favours lit as it warms; a lit step glows a little under full until the end.
+    const std::uint32_t step = static_cast<std::uint32_t>(p * 10.0f);
+    const bool lit = lampHash01(id * 977u + step * 7919u + 101u) < 0.2f + 0.8f * p;
+    return lit ? 0.55f + 0.45f * p : 0.04f;
+}
+
+std::optional<LampGlow> lampGlowFor(const SceneLight* file, const std::string& texture, Vec3 centre, float tableStrength,
+                                    float tableThreshold, bool tableChroma)
+{
+    LampGlow glow;
+    const SceneLight::Light* first = nullptr;
+    if (file != nullptr) {
+        for (std::size_t i = 0; i < file->lights.size(); ++i) {
+            const SceneLight::Light& lamp = file->lights[i];
+            if (!lampSwitches(lamp)) {
+                continue;
+            }
+            bool owns = false;
+            if (!lamp.emissiveTextures.empty()) {
+                owns = std::find(lamp.emissiveTextures.begin(), lamp.emissiveTextures.end(), texture)
+                    != lamp.emissiveTextures.end();
+            } else if (tableStrength > 0.0f) {
+                const float radius = lamp.emissiveRadius < 0.0f ? 2.0f : lamp.emissiveRadius;
+                owns = length(centre - lamp.position) <= radius;
+            }
+            if (owns) {
+                glow.lamps.push_back(static_cast<std::uint32_t>(i));
+                first = first == nullptr ? &lamp : first;
+            }
+        }
+    }
+    if (first == nullptr && tableStrength <= 0.0f) {
+        return std::nullopt;
+    }
+    glow.strength = first != nullptr && first->emissiveStrength > 0.0f ? first->emissiveStrength
+        : tableStrength > 0.0f                                          ? tableStrength
+                                                                        : 4.0f;
+    glow.threshold = first != nullptr && first->emissiveThreshold >= 0.0f ? first->emissiveThreshold
+        : tableStrength > 0.0f                                            ? tableThreshold
+                                                                          : 0.3f;
+    glow.chroma = first != nullptr && first->emissiveChroma ? true : tableStrength > 0.0f && tableChroma;
+    return glow;
+}
+
+float lampGlowStrength(const LampGlow& glow, const SceneLight* file, const SkyState& sky)
+{
+    if (glow.lamps.empty() || file == nullptr) {
+        return glow.strength;
+    }
+    float level = 0.0f;
+    for (const std::uint32_t i : glow.lamps) {
+        if (i < file->lights.size()) {
+            level = std::max(level, lampLevel(file->lights[i], i, sky));
+        }
+    }
+    return glow.strength * level;
 }
 
 Vec3 sunDirection(const Scene& scene)

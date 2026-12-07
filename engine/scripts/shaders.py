@@ -71,6 +71,9 @@ MODULES: list[tuple[str, str, list[str], tuple]] = [
     ("scene_rm.vert", "scene.vert", ["REMASTER"], ("file", "scene_rm.vert.spv")),
     ("scene_rm.frag", "scene.frag", ["REMASTER"], ("file", "scene_rm.frag.spv")),
     ("scene_relight.frag", "scene.frag", ["REMASTER", "RELIGHT"], ("file", "scene_relight.frag.spv")),
+    ("scene_nature.vert", "scene.vert", ["REMASTER", "NATURE"], ("file", "scene_nature.vert.spv")),
+    ("scene_rm_nature.frag", "scene.frag", ["REMASTER", "NATURE"], ("file", "scene_rm_nature.frag.spv")),
+    ("scene_relight_nature.frag", "scene.frag", ["REMASTER", "RELIGHT", "NATURE"], ("file", "scene_relight_nature.frag.spv")),
     ("effect.vert", "effect.vert", [], ("file", "effect.vert.spv")),
     ("effect.frag", "effect.frag", [], ("file", "effect.frag.spv")),
     ("remaster_compose.frag", "remaster_compose.frag", [], ("file", "remaster_compose.frag.spv")),
@@ -97,6 +100,8 @@ _RT = [
     ("kRmGBufferMirrorFragSpv", "gbuffer.frag", ["RM_MIRROR"]),
     ("kRmShadowsCompSpv", "rt_shadows.comp", []),
     ("kRmReflectionsCompSpv", "rt_reflections.comp", []),
+    ("kRmReflTemporalCompSpv", "rt_refl_temporal.comp", []),
+    ("kRmReflAtrousCompSpv", "rt_refl_atrous.comp", []),
     ("kRmAoCompSpv", "rt_ao.comp", []),
     ("kRmGiCompSpv", "rt_gi.comp", []),
     ("kRmEmissiveCompSpv", "rt_emissive.comp", []),
@@ -120,6 +125,9 @@ _RT = [
 for _symbol, _source, _defines in _RT:
     _name = "rt/" + _source + ("." + _defines[0].lower() if _defines else "")
     MODULES.append((_name, "rt/" + _source, _defines, ("header", "VulkanRemasterShaders.h", _symbol)))
+# Lane nature (docs/remaster/nature.md): the traced scene build with the grass and foliage light terms.
+MODULES.append(("rt/scene_rt.frag.rm_traced_nature", "rt/scene_rt.frag", ["RM_TRACED", "NATURE"],
+                ("header", "VulkanRemasterShaders.h", "kRmSceneTracedNatureFragSpv")))
 # The remaster atmosphere (lane atmos, docs/remaster/atmosphere.md): the sun shadow map, the volumetric haze and
 # the per-scene lighting composite.
 MODULES += [
@@ -787,7 +795,8 @@ def cmd_format(args) -> int:
 HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.comp", "rt/rt_ao.comp", "rt/rt_gi.comp",
        "rt/rt_emissive.comp", "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene_relight.frag", "scene.frag",
        "post_gtao.frag",
-       "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag", "atmos_skyview.comp"}
+       "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag", "atmos_skyview.comp",
+       "rt/rt_refl_temporal.comp", "rt/rt_refl_atrous.comp"}
 ASICS = ["gfx1201", "gfx1100", "gfx1030"]
 
 

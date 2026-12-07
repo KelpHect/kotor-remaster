@@ -1522,6 +1522,9 @@ struct TextureBatch {
     std::uint8_t vfxKind = 0;   // Remaster ambient effect (kotor/ParticleVfx.h appendAmbientParticles), or 0.
     Vec3 materialDiffuse{1.0f, 1.0f, 1.0f}; // GL material for the lit path (retail 00473b55).
     Vec3 materialAmbient{1.0f, 1.0f, 1.0f};
+    // The trimesh's self-illumination colour as authored (MDL controller 100). The vertices carry it only
+    // without a lightmap (meshEmission, retail 00473af6): kept here as evidence for the remaster's materials.
+    Vec3 selfIllumColour{};
     float transparencyHint = 0.0f;
     // UV animation: a scroll from the trimesh header, or a TXI cycle over an atlas.
     float scrollU = 0.0f;
@@ -1534,6 +1537,7 @@ struct TextureBatch {
     std::int32_t room = -1;
     Vec3 center;            // back-to-front sort, grass chunk range
     float maxDistance = 0.0f; // > 0: not drawn when the camera is farther than this (grass)
+    bool natureGrass = false; // lane nature (kotor/Nature.h): the remaster's dense grass, never in Classic
     // A room batch without a lightmap has no per-entity light to read: filled at load.
     bool bakedLight = false;
     // Part of a model retail draws as its own object after RenderShadows (a reference node's model, or
@@ -2262,6 +2266,12 @@ Vec3 batchFogColour(const TextureBatch& batch, Vec3 sceneFog);
 float batchShadeMode(const TextureBatch& batch);
 // The alpha reference a batch draws with from `eye`: grass fades out by distance (retail 004a6d30).
 float batchAlphaRef(const TextureBatch& batch, Vec3 eye);
+// Remaster: the alpha test that makes a batch matter to rays, shadow maps and the haze depth (docs/remaster/
+// raytracing.md "What goes into a BLAS"); below 0 no test. A punch-through cutout keeps its reference. A blended
+// batch (retail's default state: leaf cards, panes) draws every texel above 0 but shows what lies behind a mostly
+// clear one, so it is matter from half alpha up. An environment-masked one keeps its reference (its alpha selects
+// the map, not cover).
+float matterAlphaRef(const TextureBatch& batch);
 // The self illumination a mesh draws with: none when it has a lightmap.
 Vec3 meshEmission(const MdlMeshTriangle& triangle);
 // Unpacks a TPC cube map (TXI `cube 1`, six faces stacked) into a latitude-longitude image the

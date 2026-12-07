@@ -151,8 +151,8 @@ bool VulkanPostFx::initialize(VkDevice device, VkPhysicalDevice physicalDevice, 
         return false;
     }
 
-    VkDescriptorSetLayoutBinding bindings[2]{};
-    for (std::uint32_t i = 0; i < 2; ++i) {
+    VkDescriptorSetLayoutBinding bindings[3]{};
+    for (std::uint32_t i = 0; i < 3; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         bindings[i].descriptorCount = 1;
@@ -175,6 +175,16 @@ bool VulkanPostFx::initialize(VkDevice device, VkPhysicalDevice physicalDevice, 
     layoutInfo.bindingCount = 2;
     if (vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &setLayout2_) != VK_SUCCESS) {
         error = "vkCreateDescriptorSetLayout(post 2) failed";
+        return false;
+    }
+    layoutInfo.bindingCount = 3;
+    if (vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &setLayout3_) != VK_SUCCESS) {
+        error = "vkCreateDescriptorSetLayout(post 3) failed";
+        return false;
+    }
+    pipelineLayoutInfo.pSetLayouts = &setLayout3_;
+    if (vkCreatePipelineLayout(device_, &pipelineLayoutInfo, nullptr, &pipelineLayout3_) != VK_SUCCESS) {
+        error = "vkCreatePipelineLayout(post 3) failed";
         return false;
     }
     pipelineLayoutInfo.pSetLayouts = &setLayout1_;
@@ -327,7 +337,7 @@ bool VulkanPostFx::createPipelines(std::string& error)
     if (ok) {
         if (settings_.ao) {
             gtaoPipeline_ = makePipeline(gtao, pipelineLayout1_, VK_FORMAT_R8_UNORM, kNoBlend);
-            applyPipeline_ = makePipeline(apply, pipelineLayout2_, colourFormat_, kMultiply);
+            applyPipeline_ = makePipeline(apply, pipelineLayout3_, colourFormat_, kMultiply);
             ok = gtaoPipeline_ != VK_NULL_HANDLE && applyPipeline_ != VK_NULL_HANDLE;
         }
         if (ok && settings_.bloom) {
@@ -493,7 +503,7 @@ bool VulkanPostFx::resize(VkExtent2D extent, std::string& error)
     for (SlotSets& sets : slotSets_) {
         if (settings_.ao) {
             sets.gtao = allocate(setLayout1_);
-            sets.apply = allocate(setLayout2_);
+            sets.apply = allocate(setLayout3_);
         }
         if (settings_.bloom) {
             sets.down0 = allocate(setLayout1_);
@@ -540,7 +550,7 @@ void VulkanPostFx::readTimings(std::uint32_t slot)
 
 void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colour, VkImageView colourView,
                           VkImageView depthView, VkImageLayout depthLayout, const Camera& camera,
-                          const std::function<void()>& afterAo)
+                          const std::function<void()>& afterAo, VkImage reactive, VkImageView reactiveView)
 {
     if (!active() || slot >= slotSets_.size() || extent_.width == 0 || colourView == VK_NULL_HANDLE) {
         return;
@@ -560,6 +570,14 @@ void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colou
             writeSet(sets.apply, 0, nearest_, visibility_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             writeSet(sets.apply, 1, nearest_, depthView, depthLayout);
             sets.depthView = depthView;
+            sets.reactiveView = VK_NULL_HANDLE;
+        }
+        const bool reactiveOn = reactive != VK_NULL_HANDLE && reactiveView != VK_NULL_HANDLE;
+        const VkImageView reactiveBound = reactiveOn ? reactiveView : visibility_.view;
+        if (sets.reactiveView != reactiveBound) {
+            // Without a reactive mask the binding only has to be valid: the shader does not read it.
+            writeSet(sets.apply, 2, nearest_, reactiveBound, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            sets.reactiveView = reactiveBound;
         }
         imageBarrier(cmd, visibility_.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED,
                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kFragment, 0, kColourOut, kColourWrite);
@@ -590,8 +608,13 @@ void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colou
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 1, &scene, 0, nullptr, 0, nullptr);
         }
+        if (reactiveOn) {
+            imageBarrier(cmd, reactive, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColourOut, kColourWrite, kFragment, kShaderRead);
+        }
         fullscreen(cmd, colourView, extent_, true);
         ApplyPush apply{};
+        apply.pad[0] = reactiveOn ? 1.0f : 0.0f;
         apply.texel[0] = texel[0];
         apply.texel[1] = texel[1];
         apply.nearClip = camera.nearClip;
@@ -599,10 +622,14 @@ void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colou
         apply.strength = settings_.aoStrength;
         apply.sceneGamma = settings_.sceneGamma;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, applyPipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout2_, 0, 1, &sets.apply, 0, nullptr);
-        vkCmdPushConstants(cmd, pipelineLayout2_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(apply), &apply);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout3_, 0, 1, &sets.apply, 0, nullptr);
+        vkCmdPushConstants(cmd, pipelineLayout3_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(apply), &apply);
         vkCmdDraw(cmd, 3, 1, 0, 0);
         vkCmdEndRendering(cmd);
+        if (reactiveOn) {
+            imageBarrier(cmd, reactive, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kFragment, kShaderRead, kColourOut, kColourWrite);
+        }
     }
     if (queries_ != VK_NULL_HANDLE) {
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, slot * 3u + 1u);
@@ -742,13 +769,13 @@ void VulkanPostFx::shutdown()
             *pipeline = VK_NULL_HANDLE;
         }
     }
-    for (VkPipelineLayout* layout : {&pipelineLayout1_, &pipelineLayout2_}) {
+    for (VkPipelineLayout* layout : {&pipelineLayout1_, &pipelineLayout2_, &pipelineLayout3_}) {
         if (*layout != VK_NULL_HANDLE) {
             vkDestroyPipelineLayout(device_, *layout, nullptr);
             *layout = VK_NULL_HANDLE;
         }
     }
-    for (VkDescriptorSetLayout* layout : {&setLayout1_, &setLayout2_}) {
+    for (VkDescriptorSetLayout* layout : {&setLayout1_, &setLayout2_, &setLayout3_}) {
         if (*layout != VK_NULL_HANDLE) {
             vkDestroyDescriptorSetLayout(device_, *layout, nullptr);
             *layout = VK_NULL_HANDLE;
