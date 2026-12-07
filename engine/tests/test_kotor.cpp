@@ -3,6 +3,7 @@
 #include "game/DialogueShots.h"
 #include "kotor/Formats.h"
 #include "kotor/SceneLight.h"
+#include "kotor/SciFi.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
 #include "render/Culling.h"
@@ -1394,6 +1395,72 @@ void testPerf()
            "--rt-budget-ms");
 }
 
+// Lane holo (kotor/SciFi.h): the "scifi" block of a scene light file and which texture is which energy surface.
+void testSciFi()
+{
+    using ke::kotor::EnergyKind;
+    std::string error;
+    ke::kotor::SceneLight none;
+    expect(ke::kotor::parseSceneLight("{}", none, error) && !none.scifi.enabled, "scifi: off without a block");
+    ke::kotor::SceneLight light;
+    const char* json = R"({"scifi": {"sabers": {"core": 1.5, "trail": 0}, "holograms": {"jitter": 0.5},
+        "force_fields": false, "screens": {"grid": 0.8}, "textures": {"LHR_Map01": "hologram", "lts_screen": "none"}}})";
+    expect(ke::kotor::parseSceneLight(json, light, error), "scifi: a full block parses");
+    const ke::kotor::SciFiSettings& sf = light.scifi;
+    expect(sf.enabled && sf.saber.on && sf.saber.core == 1.5f && sf.saber.trail == 0.0f && sf.hologram.jitter == 0.5f
+               && !sf.forceField.on && sf.screen.grid == 0.8f && sf.textures.size() == 2u
+               && sf.textures[0].first == "lhr_map01" && sf.textures[0].second == EnergyKind::Hologram,
+           "scifi: the block's values");
+    ke::kotor::SceneLight bad;
+    expect(!ke::kotor::parseSceneLight(R"({"scifi": {"textures": {"x": "plasma"}}})", bad, error),
+           "scifi: an unknown kind is refused");
+    expect(!ke::kotor::parseSceneLight(R"({"scifi": {"sabers": {"core": 20}}})", bad, error),
+           "scifi: an out-of-range knob is refused");
+    ke::kotor::SceneLight off;
+    expect(ke::kotor::parseSceneLight(R"({"scifi": {"enabled": false}})", off, error) && !off.scifi.enabled,
+           "scifi: enabled false turns the block off");
+
+    // The retail rules.
+    expect(ke::kotor::energyKindOf("w_lsabreblue01", "w_lghtsbr_001", true, false) == EnergyKind::Saber, "scifi: blade");
+    expect(ke::kotor::energyKindOf("c_holovandar", "c_holovandar", true, false) == EnergyKind::Hologram, "scifi: hologram");
+    expect(ke::kotor::energyKindOf("plc_starmap14", "plc_starmap", true, false) == EnergyKind::Hologram,
+           "scifi: the Star Map's projection");
+    expect(ke::kotor::energyKindOf("door_field", "dor_lsi06", true, false) == EnergyKind::ForceField, "scifi: field door");
+    expect(ke::kotor::energyKindOf("plc_frcdist02", "plc_fccage", true, false) == EnergyKind::ForceField,
+           "scifi: force cage");
+    expect(ke::kotor::energyKindOf("fx_flare08", "", true, false) == EnergyKind::None, "scifi: a flare is no energy surface");
+    expect(ke::kotor::energyKindOf("w_lsabreblue01", "", false, false) == EnergyKind::None,
+           "scifi: an opaque blade texture is not a blade");
+    expect(ke::kotor::energyKindOf("lts_screen01", "", false, false) == EnergyKind::Screen, "scifi: screen by name");
+    expect(ke::kotor::energyKindOf("lhr_panl02", "", false, true) == EnergyKind::Screen,
+           "scifi: screen by lane/emissive's flag");
+
+    ke::kotor::Scene scene;
+    for (const char* name : {"w_lsabrered01", "lts_screen01", "lhr_map01", "door_field", "lhr_wall01"}) {
+        ke::kotor::Texture texture;
+        texture.name = name;
+        scene.textures.push_back(texture);
+    }
+    for (std::uint32_t t = 0; t < 5u; ++t) {
+        ke::kotor::TextureBatch batch;
+        batch.texture = t;
+        batch.blend = t == 1u || t == 4u ? ke::kotor::BlendMode::Opaque : ke::kotor::BlendMode::Additive;
+        scene.batches.push_back(batch);
+    }
+    const std::vector<EnergyKind> kinds = ke::kotor::classifySceneEnergy(scene, sf, {});
+    expect(kinds.size() == 5u && kinds[0] == EnergyKind::Saber && kinds[1] == EnergyKind::Screen
+               && kinds[2] == EnergyKind::Hologram && kinds[3] == EnergyKind::None && kinds[4] == EnergyKind::None,
+           "scifi: scene kinds (listed hologram, force fields off)");
+    const std::vector<EnergyKind> offKinds = ke::kotor::classifySceneEnergy(scene, none.scifi, {});
+    expect(std::all_of(offKinds.begin(), offKinds.end(), [](EnergyKind k) { return k == EnergyKind::None; }),
+           "scifi: nothing without the block");
+
+    // The blade's core and its light share one flicker.
+    expect(ke::saberFlicker(1.25f, 3.0f, 1.0f) != 1.0f && ke::saberFlicker(1.25f, 3.0f, 0.0f) == 1.0f
+               && std::fabs(ke::saberFlicker(1.25f, 3.0f, 2.0f) - 1.0f - 2.0f * (ke::saberFlicker(1.25f, 3.0f) - 1.0f)) < 1e-5f,
+           "scifi: saber flicker depth");
+}
+
 // Lane water (kotor/Water.h): the file's block, the hidden textures and the bodies built from the hidden water.
 void testWater()
 {
@@ -1498,6 +1565,7 @@ int main()
     testSpirvCapabilities();
     testSurfaceClassifier();
     testSaberLights();
+    testSciFi();
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
         return 1;

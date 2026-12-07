@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "kotor/SciFi.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
 #include "kotor/Water.h"
@@ -380,7 +381,8 @@ private:
     bool createScenePipelines(const char* vertexFile, const char* fragmentFile, const VkFormat* formats,
                               std::uint32_t formatCount, bool remaster, VkPipelineLayout layout,
                               VkSampleCountFlagBits samples, VkPipeline& opaque, VkPipeline& alpha, VkPipeline& additive,
-                              std::string& error, std::span<const std::uint32_t> fragmentSpv = {});
+                              std::string& error, std::span<const std::uint32_t> fragmentSpv = {},
+                              VkPipeline* modulate = nullptr);
     bool createShadowVariants(const VkFormat* formats, std::uint32_t formatCount, VkSampleCountFlagBits samples,
                               VkPipeline& volume, VkPipeline& fan, std::string& error);
     void destroyRemaster();
@@ -600,6 +602,42 @@ private:
     RemasterPipelines rtPipelines_;               // opaque, alpha, additive with the ray tracing fragment shader
     VkPipelineLayout rtLayout_ = VK_NULL_HANDLE;  // remasterLayout_ + set 5
     bool rtPrepared_ = false;                     // prepareRayTracing ran this frame
+
+    // Lane holo (render/VulkanSciFi.cpp, docs/remaster/scifi.md): the sci-fi energy surfaces of a scene whose light
+    // file has a "scifi" block. Remaster only: Classic never builds, binds or reads any of it, and a remaster scene
+    // without the block draws as before.
+    struct EnergyPipelines {
+        VkPipeline additive = VK_NULL_HANDLE; // energy.vert + energy.frag: blades and their smear, holograms, fields
+        VkPipeline overlay = VK_NULL_HANDLE;  // scene_rm.vert + energy_overlay.frag, multiply: the screen overlay
+    } energy_;
+    bool createEnergyPipelines(const VkFormat* formats, std::uint32_t formatCount, std::string& error);
+    void destroyEnergyPipelines();
+    // Per scene texture: its energy kind and colour (writeSurfaceTable, after the surface table).
+    void classifyEnergy(const kotor::Scene& scene);
+    // drawBatch's energy route: true when it drew the batch itself (blades, holograms, force fields). `pushed`
+    // false: before the batch's own draw; true: after it (the screen overlay).
+    bool drawEnergyBatch(VkCommandBuffer commandBuffer, const kotor::TextureBatch& batch, PushConstants& push,
+                         bool indexed, bool pushed);
+    std::vector<kotor::EnergyKind> energyKinds_;
+    std::vector<kotor::Vec3> energyColours_;
+    bool energyLogged_ = false;
+    // The saber ribbon (VulkanSciFi.cpp drawSaberRibbons): each lit blade's world line over the last ~0.1 s of scene
+    // time, keyed by mesh uid and blade, drawn after the blended batches as a fading ribbon plus, while the blade
+    // swings, the blade itself (the retail sweep then fades out, energy.frag saber()).
+    struct SaberRibbonSample {
+        float clock = 0.0f;
+        kotor::Vec3 base;
+        kotor::Vec3 tip;
+    };
+    std::unordered_map<std::uint64_t, std::vector<SaberRibbonSample>> saberHistory_;
+    std::unordered_map<std::uint64_t, std::array<float, 12>> saberModelRows_; // this frame's model rows per blade mesh
+    VkBuffer ribbonBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory ribbonMemory_ = VK_NULL_HANDLE;
+    void* ribbonMapped_ = nullptr;
+    std::uint64_t ribbonFrame_ = 0;
+    void drawSaberRibbons(VkCommandBuffer commandBuffer, PushConstants& push);
+    void destroySaberRibbons();
+    const GpuMesh* drawingMesh_ = nullptr; // the mesh drawBatch draws from (recordMeshes), null for particles
 };
 
 } // namespace ke

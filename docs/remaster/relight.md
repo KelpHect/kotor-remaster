@@ -24,7 +24,10 @@ surfaces) take their light live, in linear light, then return to the scene targe
   fragment's surface: the bounce of the sun, the sky, the lights and the emissive surfaces, with colour bleeding
   and occlusion (docs/remaster/raytracing.md "GI").
 - **Lights**: the file's lights and the area's own (not ambient-only, radius up to `retail_light_radius`), the 32
-  nearest the eye, a smooth window to the radius, spot cones. Unshadowed for now.
+  nearest the eye, a smooth window to the radius, spot cones. Unshadowed for now. The area's own lights are small spheres (source size 0.25 x their
+  radius, `lightSpot.w`): a soft near field `d^2 / (d^2 + size^2)` and a GGX lobe widened by `size / 2d` (Karis'
+  sphere-light normalisation), in relight.glsl and rt_gi.comp. As points, tar_m02aa's white ceiling lights (radius 4,
+  just under metal panels at roughness 0.25) made blown white specular spots. The file's lights stay points.
 - **Material**: the texel as albedo, Lambert plus GGX (Smith height-correlated, Schlick). Roughness / metalness come
   from `VulkanScene::relightMaterial`: the material table's record (docs/remaster/materials.md) where it knows the
   surface; for its Default records the file's defaults, smoother where retail gave an environment map or bump specular.
@@ -32,6 +35,13 @@ surfaces) take their light live, in linear light, then return to the scene targe
   batch drawn as the remaster draws it).
 - **Lightmap**: kept only as an occlusion / detail term, `mix(1, lightmap luminance x 1.4, lightmap_ao)` on the
   hemisphere.
+- **Characters** (creatures, doors, placeables: relit batches outside the rooms, push `lightColours[3]` bit 31): the
+  relight alone (a dim night hemisphere, falloff points, GI) left faces near black and armour grey, so they also take
+  retail's object light (the area ambient and the three object lights, scene.vert's maths per fragment) as a fill:
+  `max(retail - relit x 0.5, retail x 0.6)` times the albedo, so a figure never falls below Classic's level and
+  colour and the relight's key and falloff still show where they are strong; plus a rim, `(1 - n.v)^3 x 0.45` times
+  the surrounding light (the traced bounce, else the hemisphere, plus the retail fill) (`scene.frag`
+  `relightObjectFill`).
 - Retail's stencil shadows are not drawn in a relit pass (the key light casts real ones).
 - **Thin cards** (leaves, grass blades, fences, grates: an alpha-tested or blended batch whose texture's mean alpha,
   its smallest mip, is below 0.9; not environment mapped; `shaders/thin_card.glsl`): lit from both faces, the light
@@ -53,7 +63,7 @@ surfaces) take their light live, in linear light, then return to the scene targe
 | `roughness`, `metalness`, `specular` | 0.8, 0, 1 | material defaults, GGX scale |
 | `shadow_distance` | 80 m | the cascades' reach |
 | `shadow_softness` | 1 | scales the key light's size (penumbra width) |
-| `creatures` | true | false keeps creatures, doors and placeables as the remaster draws them |
+| `creatures` | true | false keeps creatures, doors and placeables as the remaster draws them (Classic light; relit ones get the "Characters" fill) |
 
 `"time_of_day"`: `hours` (local solar time), `latitude`, `north_azimuth` (where north lies on the area's compass:
 0 = +Y, 90 = +X), `day_of_year` (172), `moon_colour`, `moon_intensity`. With it the file may not give

@@ -77,6 +77,8 @@ vec3 giLightAt(int i, vec3 p, vec3 n, out vec3 toLight)
     float falloff = (1.0 - x) * (1.0 - x) / (1.0 + 4.0 * x);
     if (gl.lightColour[i].w > 0.5) {
         falloff *= smoothstep(gl.lightSpot[i].w, gl.lightColour[i].w - 2.0, dot(-l, gl.lightSpot[i].xyz));
+    } else {
+        falloff *= d2 / (d2 + gl.lightSpot[i].w * gl.lightSpot[i].w); // a point light's source size (relight.glsl)
     }
     return gl.lightColour[i].rgb * falloff * nl;
 }
