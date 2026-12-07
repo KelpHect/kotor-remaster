@@ -1998,6 +1998,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         // motion.w: the batch's surface material record (its scene texture index, surface_material.glsl), or in a
         // relit pass a negative relight material (relightMaterial; lanes materials + relight share the slot).
         push.viewProjection[15] = relitPass ? relitMaterial : static_cast<float>(batch.texture);
+        if (relitPass && relitMaterial < 0.0f && batch.room < 0) {
+            // A relit creature, door or placeable: scene.frag adds retail's object light (the ambient and the three
+            // lights above) as a fill under the relight (relightObjectFill). Bit 31, above the bump fields.
+            push.lightColours[3] |= 0x80000000u;
+        }
         if (phase_ == Phase::GBuffer && batch.maxDistance > 0.0f) {
             // gbuffer.frag: a grass card, which the rays do not see (not in the BLAS), takes no traced AO: its
             // hemisphere half in the ground darkened every blade.
