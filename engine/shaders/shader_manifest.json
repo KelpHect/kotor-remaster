@@ -635,8 +635,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kVfxParticleFragSpv",
-      "sha256": "e07fce1b79e719116816713d1e069eea3d01cebeae1ef41dac0f3134d3dfcdfd",
-      "bytes": 35452
+      "sha256": "8e0c2355636c5b8c91b86c71e35981cf6754f99afcb501f89634d780efb66bf8",
+      "bytes": 35968
     },
     {
       "module": "water.frag",

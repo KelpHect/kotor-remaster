@@ -72,6 +72,9 @@ struct ParticleVfxSettings {
     float emissive = 1.6f;   // fire and sparks: HDR gain into bloom (1 = retail)
     float motion = 1.0f;     // curl-noise billowing of smoke inside each sprite (0 = off)
     float sparkBlur = 1.0f / 30.0f; // seconds of shutter: camera-facing sparks stretch along their motion (0 = off)
+    // Retail's fireflies (kVfxRetailFirefly): x the emitter's own count, the extras wandering near the originals.
+    // Read even with "enabled": false (fireflyDensity), so a scene can thicken its fireflies alone.
+    float fireflyDensity = 1.0f;
     bool lights = true;      // fire and sparks light the scene (short-range lights, the RT light list)
     float lightIntensity = 1.0f;
     float lightRadius = 4.0f; // metres
@@ -158,6 +161,12 @@ bool isRetailFireflyEmitter(const EmitterInstance& emitter);
 // What the remaster particle pass draws with: the scene file's "particles" block, else (a scene with retail
 // fireflies) defaults that restyle only the fireflies (firefliesOnly); null when neither.
 const ParticleVfxSettings* particleVfxForDraw(const Scene& scene);
+// The file's "firefly_density" (its "particles" block, enabled or not), else 1.
+float fireflyDensity(const Scene& scene);
+// Remaster only, after buildParticleMesh: retail's firefly sprites grow to at least `minPixels` across at 1080 lines
+// (room for the shader's glow and halo; fovYDegrees the camera's) and gain fireflyDensity - 1 extra copies each,
+// offset a metre or two and drifting slowly, with seeds of their own (their own blink). Classic never calls it.
+void shapeRetailFireflies(Scene& scene, Vec3 eye, float fovYDegrees, float minPixels = 24.0f);
 
 // The settings of the scene's file, or null.
 const HeatHazeSettings* sceneHeatHaze(const Scene& scene);
