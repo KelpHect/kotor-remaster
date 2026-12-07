@@ -38,6 +38,13 @@ layout(set = 5, binding = 3) uniform sampler2D relightGi;
 layout(set = 5, binding = 4) uniform sampler2D relightGiDepth;
 
 const float kRelightPi = 3.14159265;
+
+// Lane pbr (docs/remaster/pbr.md): the material maps' terms at this fragment, set by scene.frag before relightShade.
+// Their defaults leave the shading as without maps.
+float gRelightAo = 1.0;               // the texture's ambient occlusion: the sky / ground hemisphere and the GI
+float gRelightCavity = 1.0;           // its cavity: the specular lobes (no shine inside cracks)
+float gRelightKeyShadow = 1.0;        // the parallax self-shadow toward the key light
+vec3 gRelightShadowNormal = vec3(0.0); // the surface's own normal for the shadow lookup (0: the shading normal)
 const vec2 kPoisson[16] = vec2[16](vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.09418410, -0.92938870),
                                    vec2(0.34495938, 0.29387760), vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464),
                                    vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379), vec2(0.44323325, -0.97511554),
@@ -132,7 +139,7 @@ vec3 relightBrdfSized(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float rough
     float vis = 0.5 / max(gv + gl, 1e-5);
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     float specularScale = mix(1.0, kRelightThinSpecular, gRelightThin);
-    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * rl.groundRadiance.w * specularScale) * nl;
+    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * rl.groundRadiance.w * specularScale * gRelightCavity) * nl;
 }
 
 vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
@@ -194,7 +201,16 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
         vec3 side = relightThinNormal(n, l, through);
         float nl = dot(side, l);
         if (nl > 0.0) {
-            float shadow = relightShadowAt(world, side, nl, pixel) * through;
+            vec3 geometric = dot(gRelightShadowNormal, gRelightShadowNormal) > 0.5 ? gRelightShadowNormal : side;
+            if (gRelightThin > 0.5 && dot(geometric, l) <= 0.0) {
+                geometric = -geometric;
+            }
+            float shadow = relightShadowAt(world, geometric, max(dot(geometric, l), 0.0), pixel) * through * gRelightKeyShadow;
+            if (dot(gRelightShadowNormal, gRelightShadowNormal) > 0.5) {
+                // A face turned away from the light stays dark: the map's bumps may not catch light it cannot see
+                // (lit speckles on a shadowed wall).
+                shadow *= smoothstep(0.0, 0.2, dot(geometric, l));
+            }
             result.radiance += relightBrdf(side, v, l, diffuse, f0, roughness) * rl.keyRadiance.rgb * shadow;
             result.irradiance += rl.keyRadiance.rgb * nl * shadow;
         }
@@ -212,12 +228,13 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
     float nv = max(dot(n, v), 0.0);
     vec3 fresnel = (f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0)) * mix(1.0, kRelightThinSpecular, gRelightThin);
     if (indirect.w > 0.5) {
-        vec3 bounce = indirect.rgb * occlusion;
-        result.radiance += (diffuse + fresnel * rl.groundRadiance.w) * bounce;
+        vec3 bounce = indirect.rgb * occlusion * gRelightAo;
+        result.radiance += (diffuse + fresnel * rl.groundRadiance.w * gRelightCavity) * bounce;
         result.irradiance += bounce;
     } else {
-        result.radiance += diffuse * hemisphere + reflected * fresnel * (1.0 - roughness) * rl.groundRadiance.w;
-        result.irradiance += hemisphere;
+        result.radiance += diffuse * hemisphere * gRelightAo
+            + reflected * fresnel * (1.0 - roughness) * rl.groundRadiance.w * gRelightAo * gRelightCavity;
+        result.irradiance += hemisphere * gRelightAo;
     }
 
     // Point and spot lights: a smooth window to the radius, the spot's cone.

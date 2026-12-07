@@ -55,17 +55,30 @@ uint pcgHash(uint v)
     return (word >> 22u) ^ word;
 }
 
-// Two numbers in [0, 1) for this pixel and frame: R2 over the frames, scrambled per pixel.
-vec2 sample2(ivec2 pixel)
+// The per-pixel start of the sample sequence (lane perf): interleaved gradient noise (Jimenez 2014), spatially
+// stratified, so neighbouring pixels take well-spread samples and the noise left is fine-grained, which the a-trous
+// filter removes, instead of white noise, whose low frequencies it smears into blotches.
+float interleavedGradient(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+vec2 pixelJitter(ivec2 pixel)
 {
-    uint seed = pcgHash(uint(pixel.x) * 1973u + uint(pixel.y) * 9277u);
-    vec2 jitter = vec2(seed & 0xFFFFu, seed >> 16u) / 65536.0;
-    return fract(jitter + float(rtFrame.frame.y) * vec2(0.7548776662, 0.5698402910));
+    return vec2(interleavedGradient(vec2(pixel)), interleavedGradient(vec2(pixel.yx) + vec2(113.0, 61.0)));
 }
+
+// Two numbers in [0, 1) for this pixel, frame and sample (`perFrame` samples a frame): R2 over the frames and
+// samples, scrambled per pixel. Sample 0 of one a frame is the sequence of before.
+vec2 sample2(ivec2 pixel, uint index, uint perFrame)
+{
+    vec2 jitter = pixelJitter(pixel);
+    return fract(jitter + float(rtFrame.frame.y * perFrame + index) * vec2(0.7548776662, 0.5698402910));
+}
+
+// GGX samples per pixel on a rough surface (rtFrame.shadowParams.w, the ray quality level; lane perf). A sharp one
+// traces its single mirror ray: more would only repeat it.
+uint roughRaysPerPixel() { return uint(clamp(rtFrame.shadowParams.w, 1.0, 16.0)); }
 
 // The reflection direction about `normal` for a view direction `view` (from the eye) and perceptual roughness:
 // the mirror direction when sharp, else a GGX visible-normal sample (Dupuy and Benyoub 2023, spherical caps).
-vec3 reflectionDirection(vec3 view, vec3 normal, float roughness, ivec2 pixel)
+vec3 reflectionDirection(vec3 view, vec3 normal, float roughness, ivec2 pixel, uint index, uint perFrame)
 {
     vec3 mirror = reflect(view, normal);
     if (roughness < kSpecularSharp) {
@@ -78,7 +91,7 @@ vec3 reflectionDirection(vec3 view, vec3 normal, float roughness, ivec2 pixel)
     vec3 wo = -view;
     vec3 local = vec3(dot(wo, tangent), dot(wo, bitangent), dot(wo, normal));
     vec3 stretched = normalize(vec3(local.xy * alpha, local.z));
-    vec2 u = sample2(pixel);
+    vec2 u = sample2(pixel, index, perFrame);
     float phi = 6.2831853 * u.x;
     float z = (1.0 - u.y) * (1.0 + stretched.z) - stretched.z;
     float sinTheta = sqrt(clamp(1.0 - z * z, 0.0, 1.0));
@@ -116,14 +129,24 @@ bool reflectionAt(TracedSurface s, bool base, float roughness, ivec2 pixel, out 
     }
     vec3 view = normalize(s.position - rtFrame.eye.xyz);
     // From the surface pushed off along the triangle's normal; past the longest traced ray nothing (the map
-    // stays on a mirror-layer surface).
-    vec3 r = reflectionDirection(view, s.shade, roughness, pixel);
-    Surface hit = traceClosest(s.position + s.geometry * s.offset, r, rtFrame.fogRange.z, kMaskAll);
-    traced = vec4(s.position, (base ? 2.0 : 1.0) + clamp(roughness, 0.0, 1.0) * 0.49);
-    if (hit.hit) {
-        float travelled = length(s.position - rtFrame.eye.xyz) + hit.t;
-        result = vec4(applyFog(shadeSurface(hit, travelled), hit.t), 1.0);
+    // stays on a mirror-layer surface). A rough surface averages its GGX samples (a = the share that hit, as the
+    // denoiser's accumulation of single samples would give).
+    uint rays = roughness < kSpecularSharp ? 1u : roughRaysPerPixel();
+    uint done = 0u;
+    for (uint i = 0u; i < min(rays, 16u); ++i) {
+        if (i > 0u && !reserveRay()) {
+            break;
+        }
+        vec3 r = reflectionDirection(view, s.shade, roughness, pixel, i, rays);
+        Surface hit = traceClosest(s.position + s.geometry * s.offset, r, rtFrame.fogRange.z, kMaskAll);
+        if (hit.hit) {
+            float travelled = length(s.position - rtFrame.eye.xyz) + hit.t;
+            result += vec4(applyFog(shadeSurface(hit, travelled), hit.t), 1.0);
+        }
+        ++done;
     }
+    result /= float(max(done, 1u));
+    traced = vec4(s.position, (base ? 2.0 : 1.0) + clamp(roughness, 0.0, 1.0) * 0.49);
     return true;
 }
 

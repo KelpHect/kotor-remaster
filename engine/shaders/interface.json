@@ -210,6 +210,22 @@
     "name": "relightGiDepth",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 6,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrNormalHeight",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -380,6 +396,22 @@
     "binding": 4,
     "kind": "combined_image_sampler",
     "name": "relightGiDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 6,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrNormalHeight",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
     "count": 1,
     "dim": "sampler2D"
    }

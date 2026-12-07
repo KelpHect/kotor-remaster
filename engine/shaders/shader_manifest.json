@@ -54,8 +54,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight.frag.spv",
-      "sha256": "54112f2ad817cd1e01b2a497835cf5816a2d58baff5f4d0eef9cf58bfbb22b59",
-      "bytes": 60456
+      "sha256": "15007636d51024e592a11a6bb7b8fb6df4c7cf1d752f072da3707dacdc6ada57",
+      "bytes": 77856
     },
     {
       "module": "scene_nature.vert",
@@ -91,8 +91,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight_nature.frag.spv",
-      "sha256": "c853e1e908a7510a4b01d020eec30c368a94ff6729151e18871b1614186b3722",
-      "bytes": 68788
+      "sha256": "1fc90a3d50b78ad3476da3209c36fe137a8155ccb31c41b52ef10bb099595039",
+      "bytes": 86188
     },
     {
       "module": "effect.vert",
@@ -335,7 +335,7 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmShadowsCompSpv",
-      "sha256": "cd0efd7c6bde61664ee5903789ed37bd72c431ffda2edebd17f1b0b7abe99698",
+      "sha256": "89c60e74a1927c468d08dbb2d9c05c26e36038fbf7efe5556c7f06190483dc3b",
       "bytes": 52904
     },
     {
@@ -344,8 +344,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflectionsCompSpv",
-      "sha256": "fc91faa151943f2db126baa55bb7b58a395de506ca07a0bca7df28668198c58a",
-      "bytes": 70204
+      "sha256": "da89606b41e20d814d0eca88d4796b9e369d1258f6fa41d358441b696858780d",
+      "bytes": 71572
     },
     {
       "module": "rt/rt_refl_temporal.comp",
@@ -353,8 +353,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflTemporalCompSpv",
-      "sha256": "b9561cb3021384fa2292a6d45c44044a1ee9ce3be602a09a4bc1d75ad9096f30",
-      "bytes": 14808
+      "sha256": "deb720b6acaa7ddfdeed16507ee69334a68399547abb39b275f6e43c44352ace",
+      "bytes": 16724
     },
     {
       "module": "rt/rt_refl_atrous.comp",
@@ -371,8 +371,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmAoCompSpv",
-      "sha256": "355308cd02d9926297be724d504fbf1617978c52a57196ed7cbbe845f91d0e79",
-      "bytes": 25436
+      "sha256": "1428bed58587ac7d66af20e6c8eb700f9783c527709b4762d488df5373021a5a",
+      "bytes": 25364
     },
     {
       "module": "rt/rt_gi.comp",
@@ -380,8 +380,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmGiCompSpv",
-      "sha256": "468e59e8df0e98e3c9ed1a3ffb20da9c26c55cc1bcb7a6e5839f4dfe18348504",
-      "bytes": 69520
+      "sha256": "40614ccedbe697c8db5fb8b0ac127376cc971e6df199444cdb4b886aef07da2b",
+      "bytes": 70984
     },
     {
       "module": "rt/rt_emissive.comp",
@@ -407,8 +407,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmDenoiseTemporalCompSpv",
-      "sha256": "7ef5c71a64e3565c1a9cc8186fbd2874bbfd8a90cf238b49bb06e9e4afb1dce9",
-      "bytes": 8216
+      "sha256": "59492d24d0b20ceb5e76346200537971c96cbd45ae1e0b65dec856d9767d7149",
+      "bytes": 9408
     },
     {
       "module": "rt/dn_atrous.comp",
