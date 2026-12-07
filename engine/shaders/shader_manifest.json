@@ -54,8 +54,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight.frag.spv",
-      "sha256": "50ce7d5aebd2d7473ab22bb35e69113b451ee3b57277df0beb17c79f9b3c5b92",
-      "bytes": 59332
+      "sha256": "b2bef7246d3faeb9dd967c06041ce6bd74180fba0636cdbd172d2823439572dd",
+      "bytes": 76768
     },
     {
       "module": "scene_nature.vert",
@@ -91,8 +91,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight_nature.frag.spv",
-      "sha256": "cc8eb3e3211b198288e1f341861cf9416482fbeddd55df592dbb54497f12802d",
-      "bytes": 67664
+      "sha256": "8db7651ee879173dcdabb9d8e7914141d45816474f7700783d3dcc699589323d",
+      "bytes": 85100
     },
     {
       "module": "effect.vert",

@@ -2626,6 +2626,8 @@ private:
         }
         // Lane materials: the surface material overrides and the class debug view (docs/remaster/materials.md).
         sceneRenderer_.setSurfaceMaterials(remaster_.materials, remaster_.debugMaterials);
+        // Lane pbr: generated material maps for the relit pass (docs/remaster/pbr.md).
+        sceneRenderer_.setPbrDir(remaster_.pbrDir);
         // Lane nature: a scene light file may ask for wind and dense grass (docs/remaster/nature.md).
         sceneRenderer_.setNatureCapable(!remaster_.sceneLight.empty() || !remaster_.sceneLightDir.empty());
         if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), error, hdrMode_,

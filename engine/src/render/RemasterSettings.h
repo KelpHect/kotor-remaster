@@ -157,6 +157,9 @@ struct RemasterSettings {
     // remaster frame on, off in Classic (anisotropyLevel()).
     int anisotropy = 0;
     std::filesystem::path hiresTextures;  // remaster.hires_textures: replacement folder outside the install
+    // remaster.pbr_dir / --remaster-pbr-dir: generated material maps (tools/pbr/pbr_gen.py, docs/remaster/pbr.md):
+    // normal, height (parallax), roughness and AO per texture, used by the relit pass. Outside the install.
+    std::filesystem::path pbrDir;
     // These run on the remaster frame's HDR scene target (enabled on), in linear light, before the output
     // stage; display mapping (SDR or HDR10/scRGB) stays the output stage's.
     bool ao = false;                      // remaster.ao: ground-truth ambient occlusion from the scene depth

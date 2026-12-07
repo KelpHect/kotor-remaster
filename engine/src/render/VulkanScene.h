@@ -207,6 +207,12 @@ public:
     }
     VkDeviceAddress surfaceTableAddress() const { return surfaceAddress_; }
 
+    // ---- remaster material maps (lane pbr, docs/remaster/pbr.md) ----------------------------------------
+    // Before upload: the folder of generated maps (tools/pbr/pbr_gen.py; empty: none, unless the scene light file's
+    // "pbr" block names one). The relit pass binds each texture's maps as sets 6 (normal + height) and 7
+    // (roughness, AO, cavity, parallax depth); textures without maps bind flat ones that change nothing.
+    void setPbrDir(std::filesystem::path dir) { pbrDir_ = std::move(dir); }
+
     // ---- remaster vegetation (lane nature, docs/remaster/nature.md) -------------------------------------
     // Before enableRemaster: true when a scene light file may ask for "nature". The remaster scene pipelines then
     // take scene_nature.vert (wind on foliage, the dense grass) and the frame block grows by the nature fields; a
@@ -509,6 +515,23 @@ private:
     // Remaster world samplers per wrap (anisotropy and/or LOD bias); null in Classic.
     VkSampler worldSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     std::shared_ptr<kotor::TextureCache> textureCache_;
+    // Lane pbr: per scene texture, its material maps (loadPbrMaps); index past the end or no maps: the flat pair.
+    struct PbrMaps {
+        GpuTexture normalHeight;            // rgb normal (128 = 0), a height
+        GpuTexture surface;                 // r roughness (0: the table's), g AO, b cavity, a parallax depth / 0.1 m
+        VkImageView entityView = VK_NULL_HANDLE; // `surface` with its parallax read as 0 (entities: no parallax)
+        VkDescriptorSet entityDescriptor = VK_NULL_HANDLE;
+        bool present = false;
+    };
+    void loadPbrMaps(const kotor::Scene& scene);
+    void destroyPbrMaps();
+    bool createPbrTexture(const std::string& name, kotor::Image image, std::uint8_t wrap, GpuTexture& texture,
+                          VkImageView* entityView, VkDescriptorSet* entityDescriptor);
+    std::filesystem::path pbrDir_;
+    std::vector<PbrMaps> pbr_;
+    PbrMaps pbrFlat_;
+    VkDescriptorPool pbrPool_ = VK_NULL_HANDLE;
+    VkSampler pbrSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     // High-resolution replacements on the GPU for this scene (mips included), at most kHiresVramCap.
     static constexpr VkDeviceSize kHiresVramCap = VkDeviceSize{2048} * 1024u * 1024u;
     VkDeviceSize hiresBytes_ = 0;
