@@ -312,6 +312,9 @@ void main()
 #else
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
 #endif
+#ifdef NATURE
+    texel.a = natureGrassAlpha(texel.a, vTexCoord * pc.uv.xy + pc.uv.zw); // hook 0: smooth cutout of near blades
+#endif
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
         return; // SPIR-V 1.6 discard demotes to a helper that would run on: end it here
@@ -420,6 +423,9 @@ void main()
         // Leaf, grass and fence cards: two-sided, little specular (relight.glsl gRelightThin).
         bool cutout = pc.params.x >= 0.0 || abs(pc.motion.y - 1.0) < 0.5;
         gRelightThin = thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5) ? 1.0 : 0.0;
+#ifdef NATURE
+        natureRough(roughness, metalness); // hook 3: grass blades fully rough, no highlight; foliage at least 0.9
+#endif
         vec4 indirect = relightIndirect(gl_FragCoord);
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
                                          indirect);
