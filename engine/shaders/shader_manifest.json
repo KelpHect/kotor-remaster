@@ -306,7 +306,7 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmShadowsCompSpv",
-      "sha256": "cd0efd7c6bde61664ee5903789ed37bd72c431ffda2edebd17f1b0b7abe99698",
+      "sha256": "89c60e74a1927c468d08dbb2d9c05c26e36038fbf7efe5556c7f06190483dc3b",
       "bytes": 52904
     },
     {
@@ -315,8 +315,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflectionsCompSpv",
-      "sha256": "8b086bb2f5c9e44c019e60c1aa3849959e2aad4133d9378ab430dac99b3ce743",
-      "bytes": 70012
+      "sha256": "2b0b6c62644189aa87d866c47dce35588ed59be595cbb8dc0d69a65f251503b9",
+      "bytes": 71380
     },
     {
       "module": "rt/rt_refl_temporal.comp",
@@ -342,8 +342,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmAoCompSpv",
-      "sha256": "e7b7ad060d8bb52dc08fad1dae34e4b7111c0df6958d71856b012b3faad2ac18",
-      "bytes": 24920
+      "sha256": "e90758c52f6a3c6eaf2dc460dd1d492dd7e5a391add2e0f1c1065cb379ff985c",
+      "bytes": 24848
     },
     {
       "module": "rt/rt_gi.comp",
@@ -351,8 +351,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmGiCompSpv",
-      "sha256": "e685af5f216a6761cacfb3825a4d52219fa333cb1fd7c1e38065e509fa338ec7",
-      "bytes": 69224
+      "sha256": "4ac42f43848445539830b22c4ac0461cee71e7c31b748a60f8ebadaf6513b105",
+      "bytes": 70688
     },
     {
       "module": "rt/rt_emissive.comp",

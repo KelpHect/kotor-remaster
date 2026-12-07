@@ -33,8 +33,8 @@ void main()
     vec3 origin = offsetOrigin(position, normal);
     float open = 0.0;
     for (int i = 0; i < rays; ++i) {
-        vec3 dir = cosineDirection(normal, sample2(pixel, uint(i)));
-        open += traceVisibility(origin, dir, radius, kMaskAll);
+        vec3 dir = cosineDirection(normal, sample2n(pixel, uint(i), uint(rays)));
+        open += traceVisibility(origin, dir, radius, kMaskGiAo);
     }
     imageStore(outSignal, pixel, vec4(open / float(rays), 0.0, 0.0, 1.0));
 }
