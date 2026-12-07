@@ -335,7 +335,7 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmShadowsCompSpv",
-      "sha256": "cd0efd7c6bde61664ee5903789ed37bd72c431ffda2edebd17f1b0b7abe99698",
+      "sha256": "89c60e74a1927c468d08dbb2d9c05c26e36038fbf7efe5556c7f06190483dc3b",
       "bytes": 52904
     },
     {
@@ -344,8 +344,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflectionsCompSpv",
-      "sha256": "8b086bb2f5c9e44c019e60c1aa3849959e2aad4133d9378ab430dac99b3ce743",
-      "bytes": 70012
+      "sha256": "2b0b6c62644189aa87d866c47dce35588ed59be595cbb8dc0d69a65f251503b9",
+      "bytes": 71380
     },
     {
       "module": "rt/rt_refl_temporal.comp",
@@ -353,8 +353,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflTemporalCompSpv",
-      "sha256": "b9561cb3021384fa2292a6d45c44044a1ee9ce3be602a09a4bc1d75ad9096f30",
-      "bytes": 14808
+      "sha256": "deb720b6acaa7ddfdeed16507ee69334a68399547abb39b275f6e43c44352ace",
+      "bytes": 16724
     },
     {
       "module": "rt/rt_refl_atrous.comp",
@@ -371,8 +371,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmAoCompSpv",
-      "sha256": "355308cd02d9926297be724d504fbf1617978c52a57196ed7cbbe845f91d0e79",
-      "bytes": 25436
+      "sha256": "1428bed58587ac7d66af20e6c8eb700f9783c527709b4762d488df5373021a5a",
+      "bytes": 25364
     },
     {
       "module": "rt/rt_gi.comp",
@@ -380,8 +380,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmGiCompSpv",
-      "sha256": "d755d830c47eaccedcc06879fc7206ad7c4eb49811effb64e7377e6b66468d6b",
-      "bytes": 69500
+      "sha256": "82c0151d9c662d8d0c74d3f314294720e96ea3bd2a19aab8a3f0859da286692a",
+      "bytes": 70964
     },
     {
       "module": "rt/rt_emissive.comp",
@@ -407,8 +407,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmDenoiseTemporalCompSpv",
-      "sha256": "7ef5c71a64e3565c1a9cc8186fbd2874bbfd8a90cf238b49bb06e9e4afb1dce9",
-      "bytes": 8216
+      "sha256": "59492d24d0b20ceb5e76346200537971c96cbd45ae1e0b65dec856d9767d7149",
+      "bytes": 9408
     },
     {
       "module": "rt/dn_atrous.comp",
