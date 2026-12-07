@@ -48,13 +48,21 @@ surfaces) take their light live, in linear light, then return to the scene targe
 - **Characters** (creatures, doors, placeables: relit batches outside the rooms, push `lightColours[3]` bit 31): the
   relight alone (a dim night hemisphere, falloff points, GI) left faces near black and armour grey, so they also take
   retail's object light (the area ambient and the three object lights, scene.vert's maths per fragment) as a fill:
-  `max(retail - relit, 0)` times the albedo (a floor: a figure never falls below Classic's level, and nothing is
+  `retail x max(1 - lum(relit) / lum(retail), 0)` times the albedo, by luminance (a per-channel `max(retail - relit, 0)`
+  took the lamps' red from the relight and the moon's blue-green from Classic: kas_m23aa's Wookiees read teal) (a floor: a figure never falls below Classic's level, and nothing is
   added where the relight reaches it; lane blacks, the old `max(retail - relit x 0.5, retail x 0.6)` lit suits and hair
   twice, grey and silvery); plus a rim, `(1 - n.v)^3 x 0.12` (was 0.45, a sheen on every grazing edge) times
   the surrounding light (the traced bounce, else the hemisphere, plus the retail fill) (`scene.frag`
   `relightObjectFill`). A relit object has no lightmap to tell how much sky it sees, so it takes `kObjectSky` (0.2)
   of the sky hemisphere and of the traced bounce: the whole sky (x3.5 on Kashyyyk at night, or the GI rays seeing it)
   lit figures near white under a canopy whose floor stays dark, and their smooth shading read as a sheen.
+  The retail fill is Classic's level on screen, so it is divided by the scene file's exposure (`2^-exposure`, in
+  `rl.cascadeTexel.w`): the exposure that lifts the relit rooms doubled it on creatures (kas_m23aa at +1 stop:
+  Wookiees twice Classic's brightness, their grey-olive fur under the moon's blue fill read teal).
+  The rim's surrounding light takes the same `kObjectSky` share, and a face turned away (a fur or hair card seen from
+  behind) is not grazing (`|n.v|`). Relit objects are never thin cards: a Wookiee's fur (`n_wookiem*`, mean alpha
+  0.87) is a cutout on a closed body, lit one-sided as retail does. `KOTOR_RELIGHT_DEBUG=relit` shows the relight
+  alone on objects, `fill` the object fill alone.
 - **Retail env map** on a relit fragment: only on room textures the material table calls metal (weight = the record's
   metalness, at 1 - texel alpha); never on relit objects, whose env-masked texels take the relight's own specular.
   Retail's cube map on top of the relight doubled the specular and made cm_specmap heads, cm_baremetal suits

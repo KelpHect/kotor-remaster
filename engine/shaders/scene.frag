@@ -260,7 +260,8 @@ struct RelightObjectFill {
 };
 const float kObjectSky = 0.2;  // the share of the sky hemisphere or traced bounce a relit object takes
 const float kObjectRim = 0.12; // lane blacks: 0.45 lit every grazing edge of a dark suit or hair like a sheen
-RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 indirect)
+// retailNormal: the vertex normal as scene.vert has it (one sided: a back face keeps its front normal, no normal map).
+RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 retailNormal, vec3 relit, vec4 indirect)
 {
     vec3 light = pc.ambient.rgb;
     for (int i = 0; i < 3; ++i) {
@@ -271,17 +272,26 @@ RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 in
             attenuation = 1.0 / (1.0 + pc.lightPositions[i].w * dot(toLight, toLight));
             toLight = normalize(toLight);
         }
-        light += unpackUnorm4x8(pc.lightColours[i]).rgb * 4.0 * attenuation * max(dot(normal, toLight), 0.0);
+        light += unpackUnorm4x8(pc.lightColours[i]).rgb * 4.0 * attenuation * max(dot(retailNormal, toLight), 0.0);
     }
-    vec3 retail = pow(min(light, vec3(1.0)), vec3(2.2));
+    // Classic's level on screen: the scene file's exposure (applied after, to everything) is undone here.
+    vec3 retail = pow(min(light, vec3(1.0)), vec3(2.2)) * rl.cascadeTexel.w;
     RelightObjectFill fill;
     // Lane blacks: a floor, not an extra light. The fill tops the relight up to Classic's level where it falls short
     // and adds nothing where the relight already reaches it; adding at least 0.6 of Classic's object light on top of
     // the relight lit suits, hair and plates twice (grey, silvery, a sheen at night).
-    fill.light = max(retail - relit, vec3(0.0));
-    // Rim: grazing view angles take the surrounding light (no shadowing: a soft wrap, not a lamp).
-    float nv = clamp(dot(normal, normalize(rl.eye.xyz - world)), 0.0, 1.0);
-    vec3 around = indirect.w > 0.5 ? indirect.rgb : mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, 0.5 + 0.5 * normal.z);
+    // By luminance, not per channel: a per-channel max took the lamps' red from the relight and the moonlit blue and
+    // green from Classic, a hue in neither (kas_m23aa's grey-brown Wookiees read teal).
+    const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
+    float retailLuma = dot(retail, kLuma);
+    fill.light = retail * (retailLuma > 1e-5 ? max(1.0 - dot(relit, kLuma) / retailLuma, 0.0) : 0.0);
+    // Rim: grazing view angles take the surrounding light (no shadowing: a soft wrap, not a lamp), at the object's
+    // share of the sky (kObjectSky) like the rest of its ambient. A face turned away (a fur or hair card seen from
+    // behind) is not grazing: |n.v|. Unoccluded, on Kashyyyk's sky x3.5, the rim on every fur card made the Wookiees
+    // a bright teal (KOTOR_RELIGHT_DEBUG=fill).
+    float nv = clamp(abs(dot(normal, normalize(rl.eye.xyz - world))), 0.0, 1.0);
+    vec3 around = (indirect.w > 0.5 ? indirect.rgb : mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, 0.5 + 0.5 * normal.z))
+        * kObjectSky;
     fill.light += pow(1.0 - nv, 3.0) * kObjectRim * (around + retail);
     return fill;
 }
@@ -439,7 +449,11 @@ void main()
         }
         // Leaf, grass and fence cards: two-sided, little specular (relight.glsl gRelightThin).
         bool cutout = pc.params.x >= 0.0 || abs(pc.motion.y - 1.0) < 0.5;
-        gRelightThin = thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5) ? 1.0 : 0.0;
+        // Not on a relit object: a creature's fur or hair (n_wookiem*, mean alpha 0.87) is a cutout on a closed body,
+        // lit one-sided as retail does; as a card the lamps behind a Wookiee lit its front at 0.6.
+        bool relitObject = (pc.lightColours[3] & kRelitObjectBit) != 0u;
+        bool card = !relitObject && thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5);
+        gRelightThin = card ? 1.0 : 0.0;
 #ifdef NATURE
         natureRough(roughness, metalness); // hook 3: grass blades fully rough, no highlight; foliage at least 0.9
 #endif
@@ -458,9 +472,13 @@ void main()
             // A relit creature, door or placeable: retail lights it per vertex from the area's ambient and its three
             // nearest object lights (the Classic route), which carries the area's level and colour; the relight
             // alone (a dim night hemisphere, falloff points, GI) left faces near black and armour grey.
-            RelightObjectFill fill = relightObjectFill(vWorld, normal, lit.irradiance, indirect);
+            RelightObjectFill fill = relightObjectFill(vWorld, normal, normalize(vNormal), lit.irradiance, indirect);
             radiance += albedo * fill.light;
-            lit.irradiance += fill.light;
+            if (rl.params.y > 3.5) { // KOTOR_RELIGHT_DEBUG relit (4): the relight alone; fill (5): the object fill alone
+                lit.irradiance = rl.params.y > 4.5 ? fill.light : lit.irradiance;
+            } else {
+                lit.irradiance += fill.light;
+            }
         }
         if (emitterSlot > 0 && emitterSlot <= kRelightEmitters) {
             // Its own glow (a light, a screen, a lamp's bulb or window as the lamp switches: docs/remaster/relight.md).
