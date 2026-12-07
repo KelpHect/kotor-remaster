@@ -11,6 +11,7 @@
 #include "kotor/Formats.h"
 #include "kotor/Relight.h"
 #include "kotor/AtmosSky.h"
+#include "kotor/Water.h"
 #include "kotor/Nature.h"
 
 #include <filesystem>
@@ -115,6 +116,8 @@ struct SceneLight {
     std::optional<RelightSettings> relight;
     std::optional<TimeOfDaySettings> timeOfDay;
     SkyParams sky;
+    // Lane water (kotor/Water.h): our own water surface in place of retail's water and surf planes.
+    std::optional<WaterSettings> water;
     // Lane nature (kotor/Nature.h): wind on foliage, the dense grass, the foliage light terms.
     std::optional<NatureSettings> nature;
     bool hasSun = false;
