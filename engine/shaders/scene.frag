@@ -147,8 +147,6 @@ void writeRemasterTargets(vec4 colour)
 struct RelightObjectFill {
     vec3 light; // linear irradiance added to the relit result (times the albedo)
 };
-const float kObjectFillMin = 0.6;   // the retail share kept under a strong relight
-const float kObjectFillGive = 0.5;  // how much of the relight's own light replaces the retail share
 const float kObjectRim = 0.12; // lane blacks: 0.45 lit every grazing edge of a dark suit or hair like a sheen
 RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 indirect)
 {
@@ -165,7 +163,10 @@ RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 in
     }
     vec3 retail = pow(min(light, vec3(1.0)), vec3(2.2));
     RelightObjectFill fill;
-    fill.light = max(retail - relit * kObjectFillGive, retail * kObjectFillMin);
+    // Lane blacks: a floor, not an extra light. The fill tops the relight up to Classic's level where it falls short
+    // and adds nothing where the relight already reaches it; adding at least 0.6 of Classic's object light on top of
+    // the relight lit suits, hair and plates twice (grey, silvery, a sheen at night).
+    fill.light = max(retail - relit, vec3(0.0));
     // Rim: grazing view angles take the surrounding light (no shadowing: a soft wrap, not a lamp).
     float nv = clamp(dot(normal, normalize(rl.eye.xyz - world)), 0.0, 1.0);
     vec3 around = indirect.w > 0.5 ? indirect.rgb : mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, 0.5 + 0.5 * normal.z);
@@ -249,7 +250,10 @@ void main()
         float packed = -pc.motion.w - 1.0;
         float roughness = clamp(mod(packed, 256.0) / 255.0, 0.02, 1.0);
         float metalness = clamp(mod(floor(packed / 256.0), 256.0) / 255.0, 0.0, 1.0);
-        gRelitEnvWeight = metalness; // the retail env map below: only on what the table calls metal
+        // The retail env map below: only on room surfaces the table calls metal. Not on relit objects: their metal
+        // texels (the env mask) take the relight's own specular; retail's chrome cube map, lit by the relit
+        // irradiance, turned armour plates white (kas_m23aa at night).
+        gRelitEnvWeight = (pc.lightColours[3] & kRelitObjectBit) != 0u ? 0.0 : metalness;
         int emitterSlot = int(floor(packed / 65536.0));
         if (pc.params.z > 0.5 && pc.params.z < 1.5) {
             // Retail's env mask (0046ff70: the env map at 1 - texel alpha) says which texels are the bare metal; the
