@@ -8,6 +8,7 @@
 
 const int kRelightLights = 32;
 const int kRelightCascades = 3;
+const int kRelightEmitters = 128; // VulkanScene::kRelightEmitters
 
 layout(set = 5, binding = 0, std140) uniform RelightFrame {
     mat4 cascadeViewProj[4]; // world -> shadow clip (xy -1..1, depth 0..1)
@@ -24,9 +25,17 @@ layout(set = 5, binding = 0, std140) uniform RelightFrame {
     vec4 lightColour[kRelightLights];   // rgb linear, w: 1 spot
     vec4 lightSpot[kRelightLights];     // xyz the direction a spot points, w: cos of the outer cone
     vec4 lightCone[kRelightLights];     // x: cos of the inner cone
+    vec4 gi;                 // x: 1 when the ray-traced GI is bound (bindings 3, 4), y: its strength
+    // Glowing batches (VulkanScene::updateLampGlow; slot = the emitter in motion.w - 1): x strength now (a lamp's
+    // level applied), y luminance threshold, z 1 = only saturated texels (surface_material.glsl surfaceEmissionMask).
+    vec4 emitters[kRelightEmitters];
 } rl;
 layout(set = 5, binding = 1) uniform sampler2DArrayShadow relightShadow;
 layout(set = 5, binding = 2) uniform sampler2DArray relightShadowDepth;
+// The ray-traced GI of this frame (rt_gi.comp, denoised: the light arriving, irradiance / pi, linear) and the depth
+// of the G-buffer it was traced from (VulkanRelight::attachGi). Bound to placeholders while rl.gi.x is 0.
+layout(set = 5, binding = 3) uniform sampler2D relightGi;
+layout(set = 5, binding = 4) uniform sampler2D relightGiDepth;
 
 const float kRelightPi = 3.14159265;
 const vec2 kPoisson[16] = vec2[16](vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.09418410, -0.92938870),
@@ -117,7 +126,26 @@ struct RelightResult {
     vec3 irradiance; // the light falling on it (for retail's environment map mix)
 };
 
-RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion, float roughness, float metalness, vec2 pixel)
+// The ray-traced indirect light at this fragment (rgb, w = 1), or w = 0 where there is none: no GI this frame, or
+// the G-buffer holds another surface at the pixel (one behind a blended surface).
+vec4 relightIndirect(vec4 fragCoord)
+{
+    if (rl.gi.x < 0.5) {
+        return vec4(0.0);
+    }
+    ivec2 pixel = ivec2(fragCoord.xy);
+    float depth = texelFetch(relightGiDepth, pixel, 0).r;
+    if (depth >= 1.0 || abs(depth - fragCoord.z) > 2e-5) {
+        return vec4(0.0);
+    }
+    return vec4(max(texelFetch(relightGi, pixel, 0).rgb, vec3(0.0)) * rl.gi.y, 1.0);
+}
+
+// `indirect` (relightIndirect): where w is 1, the traced bounce replaces the sky hemisphere (the rays see the sky
+// where it is open, and walls where it is not), for the diffuse lobe and, as the light a rough surface reflects, for
+// the specular one: the material table makes most walls metal, which have no diffuse lobe to bleed colour into.
+RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion, float roughness, float metalness, vec2 pixel,
+                           vec4 indirect)
 {
     vec3 v = normalize(rl.eye.xyz - world);
     vec3 n = normal;
@@ -144,8 +172,13 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
     vec3 reflected = mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, smoothstep(-0.2, 0.2, r.z)) * occlusion;
     float nv = max(dot(n, v), 0.0);
     vec3 fresnel = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
-    result.radiance += diffuse * hemisphere + reflected * fresnel * (1.0 - roughness) * rl.groundRadiance.w;
-    result.irradiance += hemisphere;
+    if (indirect.w > 0.5) {
+        result.radiance += (diffuse + fresnel * rl.groundRadiance.w) * indirect.rgb;
+        result.irradiance += indirect.rgb;
+    } else {
+        result.radiance += diffuse * hemisphere + reflected * fresnel * (1.0 - roughness) * rl.groundRadiance.w;
+        result.irradiance += hemisphere;
+    }
 
     // Point and spot lights: a smooth window to the radius, the spot's cone.
     int count = int(rl.eye.w);

@@ -20,6 +20,7 @@
 #include "render/VulkanRelight.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
+#include "kotor/SceneLight.h"
 
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
@@ -2612,12 +2613,14 @@ private:
         }
         // Lane materials: the surface material overrides and the class debug view (docs/remaster/materials.md).
         sceneRenderer_.setSurfaceMaterials(remaster_.materials, remaster_.debugMaterials);
+        // Lane nature: a scene light file may ask for wind and dense grass (docs/remaster/nature.md).
+        sceneRenderer_.setNatureCapable(!remaster_.sceneLight.empty() || !remaster_.sceneLightDir.empty());
         if (!frame_.initialize(device_, physicalDevice_, format_, sceneRenderer_.depthFormat(), error, hdrMode_,
                                uiFormat_)
             || !sceneRenderer_.enableRemaster(VulkanFrame::kColourFormat, VulkanFrame::kMotionFormat,
                                               VulkanFrame::kReactiveFormat, error)
             || !remasterPost_.initialize(device_, physicalDevice_, commandPool_, graphicsQueue_,
-                                         VulkanFrame::kColourFormat, error)) {
+                                         VulkanFrame::kColourFormat, error, true)) {
             logWarn(concat("Remaster frame unavailable, Classic kept: ", error));
             frame_.shutdown();
             refuseHdr();
@@ -2647,6 +2650,40 @@ private:
             atmosphere_.shutdown();
         }
     }
+
+    // What the ray-traced GI bounces this frame (VulkanRemaster::GiLightBlock, rt_gi.comp). Relit: the relight frame
+    // block's key light, sky and lights (filled by relight_.prepare), so the bounce is of the live light. Retail: the
+    // scene file's gi_strength for lightmapped surfaces.
+    VulkanRemaster::GiLightBlock giLightBlock(bool relit) const
+    {
+        VulkanRemaster::GiLightBlock out{};
+        const kotor::SceneLight* file = scene_ != nullptr ? scene_->sceneLight.get() : nullptr;
+        out.mode[1] = file != nullptr ? file->giStrength : kotor::kDefaultGiStrength;
+        if (!relit || scene_ == nullptr || scene_->relight == nullptr) {
+            return out;
+        }
+        const VulkanRelight::FrameBlock& block = relight_.frameBlock();
+        std::memcpy(out.key, block.keyDirection, sizeof(out.key));
+        std::memcpy(out.keyRadiance, block.keyRadiance, sizeof(out.keyRadiance));
+        out.keyRadiance[3] = block.cascadeDepth[3]; // the key light's size (tan), as the cascades' PCSS takes it
+        std::memcpy(out.sky, block.skyRadiance, sizeof(out.sky));
+        std::memcpy(out.ground, block.groundRadiance, sizeof(out.ground));
+        const std::size_t count = std::min<std::size_t>(static_cast<std::size_t>(std::max(block.eye[3], 0.0f)),
+                                                        VulkanRemaster::kGiLights);
+        out.mode[0] = 1.0f;
+        out.mode[2] = static_cast<float>(count);
+        out.mode[3] = kGiPanelRadiance;
+        for (std::size_t i = 0; i < count; ++i) {
+            std::memcpy(out.lightPosition[i], block.lightPosition[i], sizeof(out.lightPosition[i]));
+            std::memcpy(out.lightColour[i], block.lightColour[i], sizeof(out.lightColour[i]));
+            std::memcpy(out.lightSpot[i], block.lightSpot[i], sizeof(out.lightSpot[i]));
+            out.lightColour[i][3] = block.lightColour[i][3] > 0.5f ? 2.0f + block.lightCone[i][0] : 0.0f;
+        }
+        return out;
+    }
+    // Linear radiance of a white texel on an emissive-class surface (light strips, screens) that a GI ray meets in a
+    // relit frame, where nothing else makes it glow (docs/remaster/raytracing.md "GI").
+    static constexpr float kGiPanelRadiance = 8.0f;
 
     // Lane relight: the world lit live (render/VulkanRelight.h) for a scene light file with a "relight" block. Built
     // when a scene light file or folder is given; it records nothing for a scene without the block.
@@ -2986,6 +3023,14 @@ private:
             targets[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             targets[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         }
+        // The procedural sky replaces the sky rooms (VulkanAtmosphere::replacesSky): they are left out, and the HDR
+        // target starts at 0 so its alpha is the cover of what is drawn over the sky.
+        const bool skyReplaced = sceneReady_ && scene_ != nullptr && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE
+            && atmosphere_.replacesSky(scene_);
+        sceneRenderer_.setHiddenRooms(skyReplaced ? &atmosphere_.skyRoomsOf(*scene_) : nullptr);
+        if (skyReplaced) {
+            sky.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+        }
         targets[0].clearValue = sky;
         VkRenderingAttachmentInfo depthAttachment{};
         depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -3032,11 +3077,27 @@ private:
         if (drawScene) {
             sceneRenderer_.setRemasterPass(&motion, currentFrame_);
         }
+        // The emitters' glow this frame (lamps that switch with the time of day), for the relight block and the rays.
+        if (drawScene) {
+            sceneRenderer_.updateLampGlow();
+        }
+        // Lane relight: the key light's shadow cascades and the frame block, outside rendering; before the rays, whose
+        // GI bounces the same live light.
+        const VkDescriptorSet relightSet = drawScene && relight_.ready()
+            ? relight_.prepare(commandBuffer, currentFrame_, *scene_, camera_, render, sceneRenderer_)
+            : VK_NULL_HANDLE;
+        sceneRenderer_.setRelightPass(relightSet);
         if (rayTracing) {
+            rayTracing_.setGiLight(giLightBlock(relightSet != VK_NULL_HANDLE));
             // Acceleration structures, shadow map, G-buffer and the AO/GI rays, before the scene pass.
             watchdog_.begin(commandBuffer, GpuWatchdog::kPrepare, true);
             sceneRenderer_.prepareRayTracing(commandBuffer, camera_, render);
             watchdog_.end(commandBuffer, GpuWatchdog::kPrepare);
+            // The relit surfaces take the traced GI in place of the sky hemisphere (scene_relight.frag).
+            const VkImageView gi = rayTracing_.giResultView();
+            if (relightSet != VK_NULL_HANDLE && gi != VK_NULL_HANDLE) {
+                relight_.attachGi(currentFrame_, gi, rayTracing_.gbufferDepthView(), 1.0f);
+            }
         }
         if (rayTracing && rayTracing_.modes().midScene()) {
             // Path tracing / caustics (lane rm-pt) between the solid and the blended surfaces: outside
@@ -3056,11 +3117,6 @@ private:
                 resume(true, true);
             });
         }
-        // Lane relight: the key light's shadow cascades and the frame block, outside rendering.
-        sceneRenderer_.setRelightPass(drawScene && relight_.ready()
-                                          ? relight_.prepare(commandBuffer, currentFrame_, *scene_, camera_, render,
-                                                             sceneRenderer_)
-                                          : VK_NULL_HANDLE);
         // Lane vfx (render/VulkanParticleVfx.h): retail's sprites drawn soft, lit and billowing, with the depth
         // read-only around them. Built the first time a scene's light file asks for "particles".
         if (drawScene && VulkanParticleVfx::wanted(scene_) && !particleVfxFailed_
@@ -3152,6 +3208,7 @@ private:
         }
         vkCmdEndRendering(commandBuffer);
         sceneRenderer_.setRemasterPass(nullptr, 0);
+        sceneRenderer_.setHiddenRooms(nullptr);
         if (rayTracing) {
             rayTracing_.endFrame(commandBuffer);
         }
@@ -3236,7 +3293,8 @@ private:
                 // The depth of field runs between AO and bloom (render/VulkanDof.h).
                 postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
                                sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera,
-                               dofRun ? dofPass : std::function<void()>{});
+                               dofRun ? dofPass : std::function<void()>{}, frame_.reactiveImage(),
+                               frame_.reactiveView());
             } else {
                 dofPass();
             }
@@ -3909,7 +3967,7 @@ private:
         if (!rayTracing_.initialize(device_, physicalDevice_, graphicsQueue_, commandPool_, formats,
                                     sceneRenderer_.depthFormat(), modes, rt, kMaxFramesInFlight,
                                     sceneRenderer_.remasterPipelineLayout(),
-                                    VulkanScene::shaderSpv("scene_rm.vert.spv"), error)) {
+                                    VulkanScene::shaderSpv(sceneRenderer_.sceneVertexFile()), error)) {
             logError(concat("remaster: ray tracing initialization failed, remaster frame without it: ", error));
             rayTracing_.shutdown();
             return;
@@ -4019,6 +4077,15 @@ private:
 
     float canaryScale() const { return kCanaryScales[static_cast<std::size_t>(canaryPhase_)]; }
 
+    bool fullWorkloadForced() const
+    {
+        if (remaster_.rayTracing.fullWorkload) {
+            return true;
+        }
+        const char* value = SDL_getenv("KOTOR_RT_FULL_WORKLOAD");
+        return value != nullptr && value[0] != '\0' && std::string_view(value) != "0";
+    }
+
     void startCanary(const std::string& reason)
     {
         canaryReadings_ = 0;
@@ -4034,6 +4101,14 @@ private:
             canaryPhase_ = kCanaryPhases - 1;
             logWarn(concat("GPU canary (", reason, "): no GPU timestamps to measure ", gpuFeatureList(heavy),
                            " with; they run at full workload"));
+            return;
+        }
+        if (fullWorkloadForced()) {
+            // Captures on a shared GPU: the ramp would hold a busy GPU's scenes at a reduced workload. The watchdog
+            // still turns a feature off past its per-pass or per-frame limit.
+            canaryPhase_ = kCanaryPhases - 1;
+            logWarn(concat("GPU canary (", reason, "): FORCED FULL WORKLOAD (--rt-full-workload / KOTOR_RT_FULL_WORKLOAD): ",
+                           gpuFeatureList(heavy), " run at full workload from the first frame, no ramp; the watchdog limits still hold"));
             return;
         }
         canaryPhase_ = 0;

@@ -42,6 +42,10 @@ public:
         float lightColour[kLights][4];
         float lightSpot[kLights][4];
         float lightCone[kLights][4];
+        float gi[4]; // x 1: the ray-traced GI is bound (attachGi), y its strength
+        // The glowing batches' emission now (VulkanScene::relightEmitters, slot = motion.w's emitter - 1): strength,
+        // luminance threshold, chroma (1/0), unused.
+        float emitters[128][4];
     };
 
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkDescriptorSetLayout textureSetLayout,
@@ -59,6 +63,9 @@ public:
                             const SceneCamera& camera, VkExtent2D extent, const VulkanScene& sceneRenderer);
     // This frame's block (after prepare), for other passes that light with the same sky.
     const FrameBlock& frameBlock() const { return block_; }
+    // After prepare and the ray tracer's screen passes, before the scene pass: the relit surfaces take this frame's
+    // ray-traced GI (rt_gi.comp, denoised; both images in GENERAL) in place of the unoccluded sky hemisphere.
+    void attachGi(std::uint32_t slot, VkImageView gi, VkImageView depth, float strength);
 
 private:
     struct Image {
@@ -78,6 +85,10 @@ private:
     bool createPipeline(std::string& error);
     void fillBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent);
     void renderCascades(VkCommandBuffer cmd, const kotor::Scene& scene, const VulkanScene& sceneRenderer);
+    void writeGiImages(std::uint32_t slot, VkImageView gi, VkImageView depth, VkImageLayout layout);
+    void detachGi(std::uint32_t slot);
+
+    static constexpr std::uint32_t kBindings = 5;
 
     VkDevice device_ = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
@@ -94,6 +105,7 @@ private:
     std::vector<VkBuffer> buffers_;
     std::vector<VkDeviceMemory> memory_;
     std::vector<void*> mapped_;
+    std::vector<bool> giAttached_;
     Image shadow_;
     bool shadowInitialized_ = false;
     FrameBlock block_{};
