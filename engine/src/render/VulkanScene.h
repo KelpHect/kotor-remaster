@@ -192,8 +192,12 @@ public:
     {
         return index < textures_.size() ? textures_[index].descriptor : VK_NULL_HANDLE;
     }
-    // Lane worlds: retail water and surf the water block replaces (not drawn, so they cast no shadow either).
-    bool waterHidesTexture(std::uint32_t texture) const { return waterHides(texture); }
+    // Lane worlds: retail water and surf the water block replaces (not drawn, so they cast no shadow either), and a
+    // translucent wash lying over the ground (kotor::translucentWashTextures: paint, not matter).
+    bool castsNoShadow(std::uint32_t texture) const
+    {
+        return waterHides(texture) || (texture < washTextures_.size() && washTextures_[texture] != 0u);
+    }
     VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
     // The ray tracing G-buffer's layout: the remaster sets 0-4 and the material maps on sets 6 and 7 (lane pbr).
     VkPipelineLayout gbufferPipelineLayout() const { return gbufferLayout_; }
@@ -616,6 +620,7 @@ private:
         return waterOn_ && texture < waterLayout_.hiddenTextures.size() && waterLayout_.hiddenTextures[texture] != 0u;
     }
     kotor::WaterLayout waterLayout_;
+    std::vector<std::uint8_t> washTextures_; // kotor::translucentWashTextures (updateWaterLayout)
     bool waterOn_ = false;
     std::uint32_t waterRevision_ = 0;
     std::function<void(VkCommandBuffer, bool)> waterSceneHook_;

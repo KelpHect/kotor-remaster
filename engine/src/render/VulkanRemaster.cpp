@@ -2735,6 +2735,12 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                 // them either (no reflection, shadow or AO from a surface that is not there).
                 continue;
             }
+            if (washTextures_ != nullptr && batch.texture < washTextures_->size() && (*washTextures_)[batch.texture] != 0u
+                && !(water && includeTransmissive_)) {
+                // Lane worlds: a translucent wash painted over the ground (unk_m41aa lun_sand02, 11 cm above the sand)
+                // is not matter: no AO, GI or shadow ray stops on it (it darkened and outlined the whole shore).
+                continue;
+            }
             // Path tracing / caustics: water and translucent panes are transmissive (lane rm-pt).
             const bool transmissive = includeTransmissive_
                 && (water
