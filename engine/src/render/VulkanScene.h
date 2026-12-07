@@ -175,6 +175,8 @@ public:
     {
         return index < textures_.size() ? textures_[index].descriptor : VK_NULL_HANDLE;
     }
+    // Lane worlds: retail water and surf the water block replaces (not drawn, so they cast no shadow either).
+    bool waterHidesTexture(std::uint32_t texture) const { return waterHides(texture); }
     VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
     VkDescriptorSetLayout frameSetLayout() const { return frameSetLayout_; }
     static std::vector<char> shaderSpv(const char* file);

@@ -25,7 +25,7 @@ layout(set = 5, binding = 0, std140) uniform RelightFrame {
     vec4 lightColour[kRelightLights];   // rgb linear, w: 1 spot
     vec4 lightSpot[kRelightLights];     // xyz the direction a spot points, w: cos of the outer cone
     vec4 lightCone[kRelightLights];     // x: cos of the inner cone
-    vec4 gi;                 // x: 1 when the ray-traced GI is bound (bindings 3, 4), y: its strength
+    vec4 gi;                 // x: 1 when the ray-traced GI is bound (bindings 3, 4), y: its strength, z lightmap_tint
     // Glowing batches (VulkanScene::updateLampGlow; slot = the emitter in motion.w - 1): x strength now (a lamp's
     // level applied), y luminance threshold, z 1 = only saturated texels (surface_material.glsl surfaceEmissionMask).
     vec4 emitters[kRelightEmitters];

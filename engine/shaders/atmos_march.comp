@@ -154,6 +154,11 @@ void main()
     }
     vec3 sunLight = atmos.sunRadiance.rgb * sunPhase;
     bool sunOn = dot(sunLight, sunLight) > 0.0;
+    // Lane worlds (forward_distance): the forward peak above isotropic fades in with distance, so the sun's glow sits
+    // on far terrain and the sky, not as a veil over a backlit player a few metres away.
+    float forward = atmos.shaft.z;
+    vec3 sunIso = atmos.sunRadiance.rgb * min(sunPhase, 1.0);
+    vec3 sunForward = sunLight - sunIso;
     int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
 
     // Clear near the eye, full density from twice the clear distance; a thinner veil in front of the sky.
@@ -185,7 +190,11 @@ void main()
         vec3 light = atmos.ambientRadiance.rgb;
         if (sunOn) {
             float visible = sunVisibility(p) * cloudShadowAt(p);
-            light += (sunLight + secondSun) * visible;
+            vec3 sunHere = sunLight;
+            if (forward > 0.0) {
+                sunHere = sunIso + sunForward * smoothstep(0.25 * forward, forward, t);
+            }
+            light += (sunHere + secondSun) * visible;
         }
         // Lane worlds: the point and spot lights, integrated over the step in closed form (a lamp a few metres across
         // falls between 32 samples of a 200 m march): the light's mean over [t0, t1] along the ray.

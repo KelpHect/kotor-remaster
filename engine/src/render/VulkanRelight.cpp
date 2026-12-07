@@ -589,7 +589,7 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
                 // Matter only: no glows, effects, flares, water, grass cards, or the sky dome.
                 if (batch.indexCount < 3u || batch.blend == kotor::BlendMode::Additive || batch.shell != 0u || batch.unlit
                     || !batch.depthTest || !batch.writeDepth || batch.envOnlyAlpha >= 0.0f || batch.maxDistance > 0.0f
-                    || skyRoom(scene, batch.room)
+                    || skyRoom(scene, batch.room) || sceneRenderer.waterHidesTexture(batch.texture)
                     || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                     continue;
                 }
