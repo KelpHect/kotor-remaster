@@ -65,7 +65,7 @@ float lightVisibility(TracedSurface s, ivec2 pixel, vec3 lightPos, uint mask, in
 uvec4 shadowsAt(TracedSurface s, ivec2 pixel)
 {
     uvec4 packed = uvec4(0xFFFFu); // every slot lit
-    uint mask = (s.flags & kTracedLightmapped) != 0u ? kMaskDynamic : kMaskAll;
+    uint mask = (s.flags & kTracedLightmapped) != 0u ? (kMaskDynamic | kMaskSmall) : kMaskAll;
     int count = rtFrameLightCount();
     int slot = 0;
     for (int j = 0; j < count; ++j) {

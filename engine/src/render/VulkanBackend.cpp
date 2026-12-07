@@ -7,6 +7,7 @@
 #include "render/GpuFatal.h"
 #include "render/GpuSafety.h"
 #include "render/VulkanGuards.h"
+#include "render/GpuProfiler.h"
 #include "render/VulkanFsr.h"
 #include "render/VulkanRemaster.h"
 #include "render/DisplayHdr.h"
@@ -455,11 +456,16 @@ public:
         }
         if (sceneReady_ && options_.remaster.enabled && remasterDevice_) {
             remaster_ = options_.remaster;
+            sceneRenderer_.setViewCulling(remaster_.culling);
             enableRemasterFrame();
             initializeRayTracing();
             if (remasterAvailable_) {
                 // Per-pass GPU time limits (render/VulkanGuards.h); the Classic frame never records them.
                 watchdog_.initialize(device_, physicalDevice_, graphicsFamily_, kMaxFramesInFlight, cpuDevice_);
+                if (options_.perfLog > 0) {
+                    gpuProfiler().initialize(device_, physicalDevice_, kMaxFramesInFlight,
+                                             static_cast<std::uint32_t>(options_.perfLog));
+                }
             }
         } else if (options_.remaster.rayTracing.anyAsked()) {
             logWarn("remaster: ray tracing / shadow maps asked without the remaster frame (--remaster); Classic look");
@@ -1144,6 +1150,7 @@ public:
             return FrameStatus::Fatal;
         }
         readGpuTime(currentFrame_);
+        gpuProfiler().read(currentFrame_);
         if (recording_) {
             harvestRecorded(currentFrame_);
         }
@@ -1304,6 +1311,7 @@ public:
             gpuSentinel().clear();
         }
         watchdog_.shutdown();
+        gpuProfiler().shutdown();
         logGpuTimes();
         if (gpuTimes_ != VK_NULL_HANDLE) {
             vkDestroyQueryPool(device_, gpuTimes_, nullptr);
@@ -2965,6 +2973,7 @@ private:
         const float workload = canaryScale();
         watchdog_.beginFrame(commandBuffer, currentFrame_);
         watchdog_.setScale(currentFrame_, workload);
+        gpuProfiler().beginFrame(commandBuffer, currentFrame_, frame_.renderExtent().width, frame_.renderExtent().height);
         VkImageMemoryBarrier toColor{};
         toColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         toColor.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -2985,8 +2994,10 @@ private:
         const bool rayTracing = rayTracingOn_ && sceneReady_ && scene_ != nullptr;
         if (rayTracing) {
             rayTracing_.setWorkloadScale(workload);
+            rayTracing_.setRayQuality(remaster_.rayTracing.quality >= 0 ? remaster_.rayTracing.quality : rayQuality_);
             rayTracing_.beginFrame(commandBuffer, currentFrame_);
         }
+        gpuProfiler().mark(commandBuffer, "setup");
 
         const std::uint64_t nowNs = SDL_GetTicksNS();
         const double frameMs = lastFrameNs_ != 0 ? static_cast<double>(nowNs - lastFrameNs_) / 1e6 : 16.7;
@@ -3067,6 +3078,7 @@ private:
             ? relight_.prepare(commandBuffer, currentFrame_, *scene_, camera_, render, sceneRenderer_)
             : VK_NULL_HANDLE;
         sceneRenderer_.setRelightPass(relightSet);
+        gpuProfiler().mark(commandBuffer, "relight-cascades");
         if (rayTracing) {
             rayTracing_.setGiLight(giLightBlock(relightSet != VK_NULL_HANDLE));
             // Acceleration structures, shadow map, G-buffer and the AO/GI rays, before the scene pass.
@@ -3091,9 +3103,11 @@ private:
                 sceneTargets.depth = sceneRenderer_.depthImage();
                 sceneTargets.depthView = sceneRenderer_.depthSampleView();
                 sceneTargets.extent = render;
+                gpuProfiler().mark(commands, "raster-solid");
                 watchdog_.begin(commands, GpuWatchdog::kMidScene, true);
                 rayTracing_.traceMidScene(commands, sceneTargets);
                 watchdog_.end(commands, GpuWatchdog::kMidScene);
+                gpuProfiler().mark(commands, "pathtrace");
                 resume(true, true);
             });
         }
@@ -3102,10 +3116,12 @@ private:
             // The traced shadow and reflection passes (after the G-buffer, before the scene pass reads them).
             rayTracing_.traceSceneRays(commandBuffer);
         }
+        gpuProfiler().mark(commandBuffer, "rt-pending");
         begin(true, true);
         if (drawScene) {
             sceneRenderer_.draw(commandBuffer, camera_, render);
         }
+        gpuProfiler().mark(commandBuffer, "raster");
         sceneRenderer_.setMidSceneHook({});
         if (rayTracing) {
             rayTracing_.endScene(commandBuffer);
@@ -3141,6 +3157,7 @@ private:
         }
         vkCmdEndRendering(commandBuffer);
         sceneRenderer_.setRemasterPass(nullptr, 0);
+        gpuProfiler().mark(commandBuffer, "classic-fx");
         if (rayTracing) {
             rayTracing_.endFrame(commandBuffer);
         }
@@ -3177,6 +3194,7 @@ private:
             // The path tracer lights the scene light file's lights itself (they are area lights to it).
             atmosphereFrame.relightAllowed = !(rayTracing && rayTracing_.modes().midScene());
             atmosphere_.record(commandBuffer, currentFrame_, atmosphereFrame, sceneRenderer_);
+            gpuProfiler().mark(commandBuffer, "atmos-composite");
         }
         if (post) {
             // rm-post: AO, bloom, tone map on the HDR target, reading the scene depth read-only.
@@ -3203,6 +3221,7 @@ private:
                 dofPass();
             }
             watchdog_.end(commandBuffer, GpuWatchdog::kPost);
+            gpuProfiler().mark(commandBuffer, "post");
         }
         if (atmosphere || post) {
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
@@ -3213,8 +3232,10 @@ private:
         // generation starts only once the scene's frames proved fast enough).
         frame_.setFrameGenId(drawScene && canaryPhase_ >= kCanaryPhases - 1 ? fgFrameId_ + 1 : 0);
         watchdog_.begin(commandBuffer, GpuWatchdog::kResolve, true);
+        gpuProfiler().mark(commandBuffer, "misc");
         frame_.resolve(commandBuffer, sceneRenderer_, swapchainImages_[imageIndex], swapchainViews_[imageIndex], camera_);
         watchdog_.end(commandBuffer, GpuWatchdog::kResolve);
+        gpuProfiler().mark(commandBuffer, "resolve-fsr");
         const bool generationInputs = frame_.frameGenPrepared();
         if (generationInputs && frame_.hdrMode() == 0) {
             frame_.captureHudless(commandBuffer, swapchainImages_[imageIndex]); // before the UI
@@ -3288,6 +3309,8 @@ private:
             shadowProbeInFlight_ = true;
         }
         recordPresentTransition(commandBuffer, toColor);
+        gpuProfiler().mark(commandBuffer, "ui");
+        gpuProfiler().endFrame();
         if (gpuTimes_ != VK_NULL_HANDLE) {
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gpuTimes_, currentFrame_ * 2u + 1u);
             gpuTimeWritten_[currentFrame_] = true;
@@ -3906,6 +3929,14 @@ private:
     std::uint32_t canaryReadings_ = 0;
     double canaryMaxMs_ = 0.0;
     bool canaryHoldLogged_ = false;
+    // Lane perf: the ray quality level of --rt-quality auto (rays per pixel for GI, rough reflections and AO), its
+    // ceiling (lowered when a step had to come back down) and the frames measured at the current level.
+    static constexpr std::uint32_t kQualityReadings = 30;
+    int rayQuality_ = 0;
+    int rayQualityCeiling_ = 3;
+    std::uint32_t qualityReadings_ = 0;
+    double qualityFrameMs_ = 0.0;
+    double qualityRayMs_ = 0.0;
 
     void appendNotice(const std::string& text)
     {
@@ -3988,6 +4019,12 @@ private:
 
     void startCanary(const std::string& reason)
     {
+        // A new scene (or settings) starts the ray quality over at base.
+        rayQuality_ = 0;
+        rayQualityCeiling_ = 3;
+        qualityReadings_ = 0;
+        qualityFrameMs_ = 0.0;
+        qualityRayMs_ = 0.0;
         canaryReadings_ = 0;
         canaryMaxMs_ = 0.0;
         canaryHoldLogged_ = false;
@@ -4079,6 +4116,7 @@ private:
             watchdogReason_ += why;
             return;
         }
+        updateRayQuality(reading, warmup);
         // The canary: only frames recorded at the current level count, after the warm-up.
         if (warmup || canaryPhase_ >= kCanaryPhases - 1 || reading.scale != canaryScale()) {
             return;
@@ -4110,6 +4148,71 @@ private:
                            " ms limit: this scene keeps the reduced workload"));
             appendNotice(concat("Ray tracing runs at reduced quality in this area (the GPU is too slow for the full "
                                 "workload: ", static_cast<int>(predicted), " ms a pass predicted)"));
+        }
+    }
+
+    // Lane perf, --rt-quality auto: at the full workload, every kQualityReadings completed frames, one level up when the
+    // GPU frame predicted at the next level fits 90 % of the budget, one down (and the ceiling with it, so it does not
+    // swing back) when the measured frame passes the budget by 5 %. The prediction scales the ray passes' segments
+    // (prepare: G-buffer, AO, GI, denoise; scene: traced shadows and reflections, and the raster) by the ray count,
+    // which overestimates (the raster does not grow), so a step up is never optimistic.
+    void updateRayQuality(const GpuWatchdog::Reading& reading, bool warmup)
+    {
+        if (!rayTracingOn_ || remaster_.rayTracing.quality >= 0 || options_.fixedDt > 0.0) {
+            return;
+        }
+        if (warmup || canaryPhase_ < kCanaryPhases - 1 || reading.scale < 1.0f
+            || (reading.written & (1u << GpuWatchdog::kFrame)) == 0) {
+            qualityReadings_ = 0;
+            qualityFrameMs_ = 0.0;
+            qualityRayMs_ = 0.0;
+            return;
+        }
+        qualityFrameMs_ += reading.ms[GpuWatchdog::kFrame];
+        for (const GpuWatchdog::Segment segment : {GpuWatchdog::kPrepare, GpuWatchdog::kScene}) {
+            if ((reading.written & (1u << segment)) != 0) {
+                qualityRayMs_ += reading.ms[segment];
+            }
+        }
+        if (++qualityReadings_ < kQualityReadings) {
+            return;
+        }
+        const double n = static_cast<double>(qualityReadings_);
+        const double frameMs = qualityFrameMs_ / n;
+        const double rayMs = qualityRayMs_ / n;
+        qualityReadings_ = 0;
+        qualityFrameMs_ = 0.0;
+        qualityRayMs_ = 0.0;
+        const double budget = static_cast<double>(remaster_.rayTracing.budgetMs);
+        const auto cost = [&](int level) {
+            const VulkanRemaster::RayCounts rays = rayTracing_.rayCounts(level);
+            return static_cast<double>(rays.gi + rays.reflections) + 0.5 * static_cast<double>(rays.ao);
+        };
+        const auto describe = [&](int level) {
+            const VulkanRemaster::RayCounts rays = rayTracing_.rayCounts(level);
+            static constexpr std::array<const char*, 4> kNames{"base", "medium", "high", "ultra"};
+            return concat(kNames[static_cast<std::size_t>(level)], " (GI ", rays.gi, ", rough reflections ",
+                          rays.reflections, ", AO ", rays.ao, " rays a pixel)");
+        };
+        if (frameMs > budget * 1.05 && rayQuality_ > 0) {
+            rayQualityCeiling_ = rayQuality_ - 1;
+            --rayQuality_;
+            logInfo(concat("ray quality: GPU frame ", frameMs, " ms over the ", budget, " ms budget: down to ",
+                           describe(rayQuality_)));
+            return;
+        }
+        if (rayQuality_ >= rayQualityCeiling_) {
+            return;
+        }
+        const double predicted = frameMs + rayMs * (cost(rayQuality_ + 1) / cost(rayQuality_) - 1.0);
+        if (predicted <= budget * 0.9) {
+            ++rayQuality_;
+            logInfo(concat("ray quality: GPU frame ", frameMs, " ms, ", predicted, " ms predicted at the next level (budget ",
+                           budget, " ms): up to ", describe(rayQuality_)));
+        } else {
+            rayQualityCeiling_ = rayQuality_;
+            logInfo(concat("ray quality: GPU frame ", frameMs, " ms, ", predicted, " ms predicted at the next level, over 90 % of the ",
+                           budget, " ms budget: stays at ", describe(rayQuality_)));
         }
     }
 

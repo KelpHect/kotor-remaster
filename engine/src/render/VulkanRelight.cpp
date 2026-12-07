@@ -571,9 +571,14 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
         ShadowPush push{};
         std::memcpy(push.viewProj, block_.cascadeViewProj[c], sizeof(push.viewProj));
+        // Lane perf: only casters inside this cascade's side planes (its depth range keeps those toward the light).
+        const CullFrustum frustum(sceneRenderer.viewCulling() ? block_.cascadeViewProj[c] : nullptr);
         VkDescriptorSet bound = VK_NULL_HANDLE;
         for (const RemasterInstance& instance : casters) {
             if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE || instance.indexBuffer == VK_NULL_HANDLE) {
+                continue;
+            }
+            if (instance.batchBoxes == nullptr && !frustum.visible(instance.meshBox, instance.model.data())) {
                 continue;
             }
             for (int row = 0; row < 3; ++row) {
@@ -591,6 +596,12 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
                     || skyRoom(scene, batch.room)
                     || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                     continue;
+                }
+                if (instance.batchBoxes != nullptr) {
+                    const std::size_t b = static_cast<std::size_t>(&batch - instance.batches->data());
+                    if (b < instance.batchBoxes->size() && !frustum.visible((*instance.batchBoxes)[b], instance.model.data())) {
+                        continue;
+                    }
                 }
                 const VkDescriptorSet texture = sceneRenderer.textureDescriptor(batch.texture);
                 if (texture == VK_NULL_HANDLE) {

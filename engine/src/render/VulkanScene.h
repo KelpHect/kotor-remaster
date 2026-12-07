@@ -179,6 +179,9 @@ public:
     // take scene_nature.vert (wind on foliage, the dense grass) and the frame block grows by the nature fields; a
     // module without the block draws exactly as before (every draw's nature key is 0).
     void setNatureCapable(bool capable) { natureCapable_ = capable; }
+    // Lane perf: view culling of the remaster's raster views (render/Culling.h). Never in the Classic frame.
+    void setViewCulling(bool on) { viewCulling_ = on; }
+    bool viewCulling() const { return viewCulling_; }
     const char* sceneVertexFile() const { return natureCapable_ ? "scene_nature.vert.spv" : "scene_rm.vert.spv"; }
 
     bool uploadMovieFrame(int width, int height, const std::uint8_t* rgba,
@@ -289,6 +292,13 @@ private:
         // Lane nature (natureKey), only while natureCapable_: each batch's lowest and highest z in model space, the
         // share of its area facing up (normal z above 0.8) and its horizontal extent (m).
         std::vector<std::array<float, 4>> batchBounds;
+        // View culling (lane perf, render/Culling.h), model space, padded for what the vertex shader may still move
+        // (wind sway). cullBoxes: one per batch, only for the area's rooms (meshes_[0]); a batch whose vertices
+        // refreshSceneVertices rewrites gets an invalid box (never culled). meshBox: the whole mesh, rebuilt
+        // whenever its vertices are rewritten (creatures, doors, placeables).
+        std::vector<CullBox> cullBoxes;
+        std::vector<std::array<std::uint32_t, 2>> batchVertexRange; // lowest and highest vertex index (meshes_[0])
+        CullBox meshBox;
     };
 
     bool addTexture(const kotor::Texture& source, bool lightmap, GpuTexture& texture, std::string& error);
@@ -328,6 +338,13 @@ private:
     // Binds a mesh's vertices: binding 0 as Classic; in the remaster pass also binding 1 (the vertex as the
     // last frame drew it) and the motion fields of `push`.
     void bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh, PushConstants& push, const float* model);
+    // The remaster motion history of a mesh for this frame (bindMeshVertices's first part): also run for a mesh the
+    // view culls, so it comes back on screen with the right last-frame pose (no smear in FSR).
+    void settleMotion(GpuMesh& mesh, const float* model);
+    // The view-culling boxes of a mesh (uploadMesh) and their padding for the wind sway.
+    void buildCullBoxes(GpuMesh& mesh, const std::vector<kotor::SceneVertex>& vertices,
+                        const std::vector<std::uint32_t>& indices) const;
+    void padCullBox(CullBox& box) const;
     void prepareMeshMotion(GpuMesh& mesh, const float* model);
     void drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureBatch& batch, PushConstants& push,
                    const kotor::SampledLight& light, bool indexed);
@@ -539,6 +556,7 @@ private:
     std::uint32_t natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const;
     void writeNatureTextures(const kotor::Scene& scene);
     bool natureCapable_ = false;
+    bool viewCulling_ = true;
     // Per scene texture: the sway class (bits 0-1), the flex level (bits 2-3), 16 when the file named it.
     std::vector<std::uint8_t> natureTextures_;
     std::uint32_t natureKey_ = 0; // drawBatch's first instance
