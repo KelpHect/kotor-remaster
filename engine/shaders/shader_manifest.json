@@ -131,6 +131,35 @@
       "bytes": 14952
     },
     {
+      "module": "energy.vert",
+      "source": "energy.vert",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "energy.vert.spv",
+      "sha256": "fd0b3156af2f3e885836063ae9e8a2ded55f366ff0454e2a86377ede6daa1ce7",
+      "bytes": 9068
+    },
+    {
+      "module": "energy.frag",
+      "source": "energy.frag",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "energy.frag.spv",
+      "sha256": "ccc8aab7eebdcecf5352369c3cb4246e6b82a3883448aa104f23f6653037f2e6",
+      "bytes": 25272
+    },
+    {
+      "module": "energy_overlay.frag",
+      "source": "energy.frag",
+      "defines": [
+        "ENERGY_OVERLAY"
+      ],
+      "target": "spv1.6",
+      "sink": "energy_overlay.frag.spv",
+      "sha256": "dfd6184e0275bb43f38718c75df75f40720425f9bc68155b934fcee291d0d8f3",
+      "bytes": 9528
+    },
+    {
       "module": "shadow.vert",
       "source": "shadow.vert",
       "defines": [],
