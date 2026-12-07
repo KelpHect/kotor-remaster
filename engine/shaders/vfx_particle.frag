@@ -110,23 +110,23 @@ float viewDepth(vec3 world)
     return dot(world - vfx.eyeTime.xyz, vfx.forward.xyz);
 }
 
-// The key light reaching a point in the air (one tap of the relight cascades; 1 without them, 0 past the shadows'
-// reach so nothing glows unshadowed in the distance).
-float keyLightAt(vec3 world)
+// The key light reaching a point in the air: one tap of the relight cascades; `outside` without them, past the
+// shadows' reach or off the cascade.
+float keyLightAt(vec3 world, float outside)
 {
     if (vfx.shadowParams.x < 0.5) {
-        return 1.0;
+        return outside;
     }
     float distanceToEye = length(world - vfx.eyeTime.xyz);
     if (distanceToEye >= vfx.shadowSplit.w) {
-        return 0.0;
+        return outside;
     }
     int cascade = distanceToEye < vfx.shadowSplit.x ? 0 : distanceToEye < vfx.shadowSplit.y ? 1
                                                                                             : 2;
     vec4 s = vfx.shadowViewProj[cascade] * vec4(world, 1.0);
     vec2 uv = s.xy * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || s.z >= 1.0) {
-        return 1.0;
+        return outside;
     }
     return textureGrad(keyShadow, vec4(uv, float(cascade), s.z - 0.0005), vec2(0.0), vec2(0.0));
 }
@@ -194,23 +194,15 @@ void main()
         }
         alpha *= shape;
         if (kind > 9.5) {
-            // Spores: dark unless lit. The key light (sun or moon) through its shadow, forward-scattered toward the
-            // eye (they glint in the shafts), and the lamps near them; a trace of the ambient.
-            vec3 light = vfx.ambientColour.rgb * 0.04;
-            if (vfx.sunDirection.w > 0.0) {
+            // Spores: dark unless the key light (sun or moon) reaches them through its shadow cascades: they catch
+            // the light only inside the shafts, forward-scattered toward the eye. No cascades: nothing to show.
+            vec3 light = vec3(0.0);
+            if (vfx.sunDirection.w > 0.0 && vfx.shadowParams.x > 0.5) {
                 vec3 view = normalize(vWorld - vfx.eyeTime.xyz);
                 float g = 0.6;
-                float phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * dot(view, normalize(vfx.sunDirection.xyz)), 1e-3), 1.5);
-                light += vfx.sunColour.rgb * vfx.sunDirection.w * keyLightAt(vWorld) * min(0.25 + phase * 0.2, 2.5);
-            }
-            int lights = clamp(int(vfx.forward.w), 0, kVfxMaxLights);
-            for (int i = 0; i < kVfxMaxLights && i < lights; ++i) {
-                vec3 toLight = vfx.lightPosition[i].xyz - vWorld;
-                float radius = max(vfx.lightPosition[i].w, 0.1);
-                float ratio = dot(toLight, toLight) / (radius * radius);
-                if (ratio < 1.0) {
-                    light += vfx.lightColour[i].rgb * (1.0 - ratio) * (1.0 - ratio);
-                }
+                float phase = (1.0 - g * g)
+                    / pow(max(1.0 + g * g - 2.0 * g * dot(view, normalize(vfx.sunDirection.xyz)), 1e-3), 1.5);
+                light = vfx.sunColour.rgb * vfx.sunDirection.w * keyLightAt(vWorld, 0.0) * min(phase * 0.15, 1.5);
             }
             colour *= light;
         } else if (kind < 5.5 && vfx.sunDirection.w > 0.0) {
@@ -241,8 +233,10 @@ void main()
             float gap = sceneDepthM - fragDepth;
             fade = smoothstep(0.0, 1.0, clamp(gap / soft, 0.0, 1.0));
         }
-        fade *= smoothstep(0.15, 0.15 + max(soft, 0.3), fragDepth);
     }
+    // Nothing right at the lens: a sprite within 1.5 m of the eye (a retail bug, a spore) would fill the screen as
+    // a blurred blob; it fades out from 1.5 m to 0.75 m.
+    fade *= smoothstep(0.75, 1.5, fragDepth);
 
     if (litAmount > 0.0) {
         // A soft ball facing the eye: its normal from the corner, bulging toward the camera.

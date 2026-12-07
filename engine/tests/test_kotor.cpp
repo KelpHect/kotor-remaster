@@ -1476,6 +1476,24 @@ void testParticleVfx()
            "vfx: flicker wavers within +-flicker/2 around full, the same every run");
     lamp.flicker = 0.0f;
     expect(ke::kotor::lampFlicker(lamp, 0, 3.0f) == 1.0f, "vfx: no flicker key, a steady lamp");
+    // The flicker reaches the scene's light list (the haze, the binder, the ray tracer) once a frame.
+    ke::kotor::SceneLight night;
+    expect(ke::kotor::parseSceneLight(R"({"time_of_day": {"hours": 23, "latitude": 20},
+        "lights": [{"position": [0, 0, 2], "colour": [1, 0.7, 0.4], "on_at_night": true, "flicker": 0.5}]})", night,
+                                      error),
+           "vfx: night lamp file parses");
+    ke::kotor::Scene lit;
+    ke::kotor::applySceneLight(std::make_shared<ke::kotor::SceneLight>(night), lit);
+    float lo = 9.0f;
+    float hi = 0.0f;
+    for (int i = 0; i < 30; ++i) {
+        lit.clock = static_cast<float>(i) * 0.13f;
+        ke::kotor::updateLampFlicker(lit);
+        const float x = lit.lights.empty() ? 0.0f : lit.lights.back().colour.x;
+        lo = std::min(lo, x);
+        hi = std::max(hi, x);
+    }
+    expect(!lit.lights.empty() && hi > 0.0f && hi - lo > 0.05f * hi, "vfx: a flickering lamp's scene light wavers");
 }
 
 // Lane holo (kotor/SciFi.h): the "scifi" block of a scene light file and which texture is which energy surface.
