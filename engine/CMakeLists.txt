@@ -117,6 +117,7 @@ add_library(kotor_data STATIC
     src/kotor/Scene.cpp
     src/kotor/SceneLight.cpp
     src/kotor/Relight.cpp
+    src/kotor/Water.cpp
     src/kotor/AtmosSky.cpp
     src/kotor/Texture.cpp
     src/kotor/Material.cpp
@@ -256,6 +257,7 @@ add_executable(kotor_engine
     src/render/VulkanPostFx.cpp
     src/render/VulkanAtmosphere.cpp
     src/render/VulkanRelight.cpp
+    src/render/VulkanWater.cpp
     src/render/VulkanDof.cpp
     src/render/VulkanScene.cpp)
 

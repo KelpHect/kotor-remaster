@@ -1,0 +1,242 @@
+// Remaster water, the data half (see Water.h).
+
+#include "kotor/Water.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+
+namespace ke::kotor {
+
+bool waterNameMatches(std::string_view name, std::string_view pattern)
+{
+    const bool prefix = !pattern.empty() && pattern.back() == '*';
+    if (prefix) {
+        pattern.remove_suffix(1);
+    }
+    if (name.size() < pattern.size() || (!prefix && name.size() != pattern.size())) {
+        return false;
+    }
+    for (std::size_t i = 0; i < pattern.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(name[i])) != std::tolower(static_cast<unsigned char>(pattern[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<std::uint8_t> hiddenWaterTextures(const Scene& scene, const WaterSettings& water,
+                                              const std::vector<SurfaceMaterial>& materials)
+{
+    std::vector<std::uint8_t> hidden(scene.textures.size(), 0u);
+    if (!water.enabled) {
+        return hidden;
+    }
+    for (std::size_t i = 0; i < scene.textures.size(); ++i) {
+        const bool waterClass = water.hideWaterClass && i < materials.size()
+            && materials[i].surface == SurfaceClass::Water;
+        const bool named = std::any_of(water.hide.begin(), water.hide.end(), [&](const std::string& pattern) {
+            return waterNameMatches(scene.textures[i].name, pattern);
+        });
+        const bool kept = std::any_of(water.keep.begin(), water.keep.end(), [&](const std::string& pattern) {
+            return waterNameMatches(scene.textures[i].name, pattern);
+        });
+        hidden[i] = (waterClass || named) && !kept ? 1u : 0u;
+    }
+    return hidden;
+}
+
+namespace {
+
+struct Flat {
+    Vec3 a, b, c;
+    float z = 0.0f;
+    float area = 0.0f;
+};
+
+float edge(float ax, float ay, float bx, float by, float px, float py)
+{
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+} // namespace
+
+WaterLayout buildWaterLayout(const Scene& scene, const WaterSettings& water,
+                             const std::vector<SurfaceMaterial>& materials)
+{
+    WaterLayout layout;
+    layout.hiddenTextures = hiddenWaterTextures(scene, water, materials);
+    for (std::size_t i = 0; i < layout.hiddenTextures.size(); ++i) {
+        if (layout.hiddenTextures[i] == 0u) {
+            continue;
+        }
+        layout.hiddenNames.push_back(scene.textures[i].name);
+        if (layout.materialTexture == UINT32_MAX && i < materials.size() && materials[i].surface == SurfaceClass::Water) {
+            layout.materialTexture = static_cast<std::uint32_t>(i);
+        }
+    }
+    if (!water.enabled) {
+        return layout;
+    }
+    for (const WaterSettings::Body& body : water.bodies) {
+        if (layout.bodies.size() >= kMaxWaterBodies) {
+            break;
+        }
+        WaterBody b;
+        b.height = body.height;
+        b.minX = body.minX;
+        b.minY = body.minY;
+        b.maxX = body.maxX;
+        b.maxY = body.maxY;
+        b.infinite = body.infinite;
+        layout.bodies.push_back(b);
+    }
+    if (!water.autoBodies) {
+        return layout;
+    }
+
+    // The hidden Water-class room triangles that lie flat (not waterfalls), grouped by height.
+    std::vector<Flat> flats;
+    for (const TextureBatch& batch : scene.batches) {
+        if (batch.texture >= layout.hiddenTextures.size() || layout.hiddenTextures[batch.texture] == 0u
+            || batch.texture >= materials.size() || materials[batch.texture].surface != SurfaceClass::Water) {
+            continue;
+        }
+        for (std::uint32_t i = 0; i + 2 < batch.indexCount; i += 3) {
+            const std::size_t at = static_cast<std::size_t>(batch.firstIndex) + i;
+            if (at + 2 >= scene.indices.size()) {
+                break;
+            }
+            const std::uint32_t i0 = scene.indices[at];
+            const std::uint32_t i1 = scene.indices[at + 1];
+            const std::uint32_t i2 = scene.indices[at + 2];
+            if (i0 >= scene.vertices.size() || i1 >= scene.vertices.size() || i2 >= scene.vertices.size()) {
+                continue;
+            }
+            Flat f{scene.vertices[i0].position, scene.vertices[i1].position, scene.vertices[i2].position};
+            const Vec3 n = cross(f.b - f.a, f.c - f.a);
+            const float len = length(n);
+            if (len < 1e-6f || std::fabs(n.z) / len < 0.95f) {
+                continue;
+            }
+            f.area = 0.5f * len;
+            f.z = (f.a.z + f.b.z + f.c.z) / 3.0f;
+            flats.push_back(f);
+        }
+    }
+    struct Group {
+        float zSum = 0.0f;
+        float area = 0.0f;
+        float minX = 1e30f, minY = 1e30f, maxX = -1e30f, maxY = -1e30f;
+        std::vector<std::size_t> members;
+        float z() const { return area > 0.0f ? zSum / area : 0.0f; }
+    };
+    std::vector<Group> groups;
+    for (std::size_t i = 0; i < flats.size(); ++i) {
+        const Flat& f = flats[i];
+        Group* into = nullptr;
+        for (Group& g : groups) {
+            if (std::fabs(g.z() - f.z) < 0.75f) {
+                into = &g;
+                break;
+            }
+        }
+        if (into == nullptr) {
+            groups.emplace_back();
+            into = &groups.back();
+        }
+        into->zSum += f.z * f.area;
+        into->area += f.area;
+        for (const Vec3& p : {f.a, f.b, f.c}) {
+            into->minX = std::min(into->minX, p.x);
+            into->minY = std::min(into->minY, p.y);
+            into->maxX = std::max(into->maxX, p.x);
+            into->maxY = std::max(into->maxY, p.y);
+        }
+        into->members.push_back(i);
+    }
+    std::sort(groups.begin(), groups.end(), [](const Group& a, const Group& b) { return a.area > b.area; });
+    const float margin = std::max(water.margin, 0.0f);
+    constexpr std::size_t kCells = kWaterMaskSize;
+    for (const Group& g : groups) {
+        if (layout.bodies.size() >= kMaxWaterBodies || g.area < 1.0f) {
+            break;
+        }
+        WaterBody b;
+        b.height = g.z();
+        b.minX = g.minX - margin;
+        b.minY = g.minY - margin;
+        b.maxX = g.maxX + margin;
+        b.maxY = g.maxY + margin;
+        b.area = g.area;
+        // Top-down mask: the triangles rasterised at the cell centres, then grown by the margin.
+        const float cellX = (b.maxX - b.minX) / static_cast<float>(kCells);
+        const float cellY = (b.maxY - b.minY) / static_cast<float>(kCells);
+        std::vector<std::uint8_t> mask(kCells * kCells, 0u);
+        for (const std::size_t index : g.members) {
+            const Flat& f = flats[index];
+            const float lx = std::min({f.a.x, f.b.x, f.c.x});
+            const float hx = std::max({f.a.x, f.b.x, f.c.x});
+            const float ly = std::min({f.a.y, f.b.y, f.c.y});
+            const float hy = std::max({f.a.y, f.b.y, f.c.y});
+            const int x0 = std::clamp(static_cast<int>(std::floor((lx - b.minX) / cellX)), 0, static_cast<int>(kCells) - 1);
+            const int x1 = std::clamp(static_cast<int>(std::ceil((hx - b.minX) / cellX)), 0, static_cast<int>(kCells) - 1);
+            const int y0 = std::clamp(static_cast<int>(std::floor((ly - b.minY) / cellY)), 0, static_cast<int>(kCells) - 1);
+            const int y1 = std::clamp(static_cast<int>(std::ceil((hy - b.minY) / cellY)), 0, static_cast<int>(kCells) - 1);
+            const float w = edge(f.a.x, f.a.y, f.b.x, f.b.y, f.c.x, f.c.y);
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    const float px = b.minX + (static_cast<float>(x) + 0.5f) * cellX;
+                    const float py = b.minY + (static_cast<float>(y) + 0.5f) * cellY;
+                    const float e0 = edge(f.a.x, f.a.y, f.b.x, f.b.y, px, py);
+                    const float e1 = edge(f.b.x, f.b.y, f.c.x, f.c.y, px, py);
+                    const float e2 = edge(f.c.x, f.c.y, f.a.x, f.a.y, px, py);
+                    const bool inside = w > 0.0f ? (e0 >= 0.0f && e1 >= 0.0f && e2 >= 0.0f)
+                                                 : (e0 <= 0.0f && e1 <= 0.0f && e2 <= 0.0f);
+                    if (inside) {
+                        mask[static_cast<std::size_t>(y) * kCells + static_cast<std::size_t>(x)] = 255u;
+                    }
+                }
+            }
+            // A triangle smaller than a cell still marks the cell under its centre.
+            const float cx = (f.a.x + f.b.x + f.c.x) / 3.0f;
+            const float cy = (f.a.y + f.b.y + f.c.y) / 3.0f;
+            const int mx = std::clamp(static_cast<int>((cx - b.minX) / cellX), 0, static_cast<int>(kCells) - 1);
+            const int my = std::clamp(static_cast<int>((cy - b.minY) / cellY), 0, static_cast<int>(kCells) - 1);
+            mask[static_cast<std::size_t>(my) * kCells + static_cast<std::size_t>(mx)] = 255u;
+        }
+        // Grow by the margin (a square kernel, separable).
+        const int grow = static_cast<int>(std::ceil(margin / std::max(std::min(cellX, cellY), 1e-3f)));
+        if (grow > 0) {
+            std::vector<std::uint8_t> pass(mask.size(), 0u);
+            for (std::size_t y = 0; y < kCells; ++y) {
+                for (std::size_t x = 0; x < kCells; ++x) {
+                    std::uint8_t v = 0u;
+                    const int lo = std::max(static_cast<int>(x) - grow, 0);
+                    const int hi = std::min(static_cast<int>(x) + grow, static_cast<int>(kCells) - 1);
+                    for (int i = lo; i <= hi && v == 0u; ++i) {
+                        v = mask[y * kCells + static_cast<std::size_t>(i)];
+                    }
+                    pass[y * kCells + x] = v;
+                }
+            }
+            for (std::size_t y = 0; y < kCells; ++y) {
+                for (std::size_t x = 0; x < kCells; ++x) {
+                    std::uint8_t v = 0u;
+                    const int lo = std::max(static_cast<int>(y) - grow, 0);
+                    const int hi = std::min(static_cast<int>(y) + grow, static_cast<int>(kCells) - 1);
+                    for (int i = lo; i <= hi && v == 0u; ++i) {
+                        v = pass[static_cast<std::size_t>(i) * kCells + x];
+                    }
+                    mask[y * kCells + x] = v;
+                }
+            }
+        }
+        b.mask = static_cast<int>(layout.masks.size() / (kCells * kCells));
+        layout.masks.insert(layout.masks.end(), mask.begin(), mask.end());
+        layout.bodies.push_back(b);
+    }
+    return layout;
+}
+
+} // namespace ke::kotor
