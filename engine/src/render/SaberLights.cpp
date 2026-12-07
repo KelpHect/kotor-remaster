@@ -1,5 +1,7 @@
 #include "render/SaberLights.h"
 
+#include "kotor/SceneLight.h"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -130,7 +132,7 @@ kotor::Vec3 saberBladeColour(const kotor::Texture& texture)
 }
 
 void saberPointsAlong(const std::vector<kotor::Vec3>& positions, kotor::Vec3 colour, float scale, float clock,
-                      float phase, std::vector<SaberBladeLight>& out)
+                      float phase, std::vector<SaberBladeLight>& out, float flickerDepth)
 {
     if (positions.size() < 3u || !(scale > 0.0f)) {
         return;
@@ -153,8 +155,7 @@ void saberPointsAlong(const std::vector<kotor::Vec3>& positions, kotor::Vec3 col
         return; // the blade is out (the off clip folds it into the emitter)
     }
     const int points = std::clamp(static_cast<int>(std::lround(length / 0.3f)) + 1, 2, kSaberLightMaxPoints);
-    // A gentle flicker: two incommensurate waves, a few percent each.
-    const float flicker = 1.0f + 0.05f * std::sin(clock * 23.0f + phase) + 0.03f * std::sin(clock * 37.7f + phase * 1.7f);
+    const float flicker = saberFlicker(clock, phase, flickerDepth);
     const kotor::Vec3 each = colour * (kSaberLightStrength * scale * flicker / static_cast<float>(points));
     for (int i = 0; i < points; ++i) {
         SaberBladeLight light;
@@ -165,10 +166,97 @@ void saberPointsAlong(const std::vector<kotor::Vec3>& positions, kotor::Vec3 col
     }
 }
 
+float saberFlicker(float clock, float phase, float depth)
+{
+    // A gentle flicker: two incommensurate waves, a few percent each.
+    return 1.0f + depth * (0.05f * std::sin(clock * 23.0f + phase) + 0.03f * std::sin(clock * 37.7f + phase * 1.7f));
+}
+
+float saberPhase(std::uint64_t meshUid)
+{
+    return static_cast<float>(meshUid % 997u) * 0.37f;
+}
+
+float hologramFlicker(float clock, float seed)
+{
+    // energy.frag hologram(), without the glitch bursts (too short for a light to show).
+    return 0.93f + 0.05f * std::sin(clock * 47.0f + seed) + 0.03f * std::sin(clock * 113.0f + seed * 3.0f);
+}
+
+std::vector<SaberBladeLight> hologramLights(const kotor::Scene& scene)
+{
+    std::vector<SaberBladeLight> out;
+    const kotor::SceneLight* file = scene.sceneLight.get();
+    if (file == nullptr || !file->scifi.enabled || !file->scifi.hologram.on || !(file->scifi.hologram.light > 0.0f)) {
+        return out;
+    }
+    // The kinds, kept while the scene's textures and meshes stay the same.
+    static thread_local const kotor::Scene* cachedScene = nullptr;
+    static thread_local std::size_t cachedTextures = 0;
+    static thread_local std::size_t cachedMeshes = 0;
+    static thread_local std::vector<kotor::EnergyKind> kinds;
+    if (cachedScene != &scene || cachedTextures != scene.textures.size() || cachedMeshes != scene.entityMeshes.size()) {
+        kinds = kotor::classifySceneEnergy(scene, file->scifi, {});
+        cachedScene = &scene;
+        cachedTextures = scene.textures.size();
+        cachedMeshes = scene.entityMeshes.size();
+    }
+    const float strength = 0.9f * file->scifi.hologram.light * file->scifi.hologram.intensity;
+    for (const kotor::EntityMesh& mesh : scene.entityMeshes) {
+        if (!mesh.model || !mesh.visible || mesh.attachHidden || mesh.entity >= scene.entities.size()) {
+            continue;
+        }
+        const kotor::Entity& entity = scene.entities[mesh.entity];
+        if (entity.dead && !entity.corpse()) {
+            continue;
+        }
+        kotor::Vec3 sum{};
+        std::size_t count = 0;
+        std::uint32_t texture = UINT32_MAX;
+        for (const kotor::TextureBatch& batch : mesh.batches) {
+            if (batch.blend != kotor::BlendMode::Additive || batch.texture >= kinds.size()
+                || kinds[batch.texture] != kotor::EnergyKind::Hologram) {
+                continue;
+            }
+            texture = texture == UINT32_MAX ? batch.texture : texture;
+            const std::size_t end = std::min<std::size_t>(static_cast<std::size_t>(batch.firstIndex) + batch.indexCount,
+                                                          mesh.indices.size());
+            for (std::size_t i = batch.firstIndex; i < end; ++i) {
+                const std::uint32_t index = mesh.indices[i];
+                if (index < mesh.vertices.size()) {
+                    sum = sum + mesh.vertices[index].position;
+                    ++count;
+                }
+            }
+        }
+        if (texture == UINT32_MAX || count == 0u) {
+            continue;
+        }
+        const kotor::Vec3 p = sum * (1.0f / static_cast<float>(count));
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            continue;
+        }
+        const float c = std::cos(entity.drawBearing());
+        const float s = std::sin(entity.drawBearing());
+        SaberBladeLight light;
+        light.position = {entity.position.x + c * p.x - s * p.y, entity.position.y + s * p.x + c * p.y,
+                          entity.position.z + p.z};
+        const float flicker = hologramFlicker(scene.clock, static_cast<float>(mesh.uid % 61u) * 0.73f);
+        light.colour = saberBladeColour(scene.textures[texture]) * (strength * flicker);
+        light.radius = kHologramLightRadius;
+        light.mesh = 0; // not a blade: the RT emissive pass keeps the hologram's own glow (VulkanRemaster litBlade)
+        out.push_back(light);
+    }
+    return out;
+}
+
 std::vector<SaberBladeLight> saberBladeLights(const kotor::Scene& scene)
 {
     std::vector<SaberBladeLight> out;
     static thread_local std::vector<kotor::Vec3> blade;
+    // A scene's "scifi" block (lane holo) sets the flicker depth its blades' cores use: the light follows it.
+    const kotor::SceneLight* file = scene.sceneLight.get();
+    const float flickerDepth = file != nullptr && file->scifi.enabled && file->scifi.saber.on ? file->scifi.saber.flicker : 1.0f;
     for (const kotor::EntityMesh& mesh : scene.entityMeshes) {
         if (!mesh.attachModel || !mesh.model || !mesh.visible || mesh.attachHidden
             || mesh.entity >= scene.entities.size()) {
@@ -214,9 +302,9 @@ std::vector<SaberBladeLight> saberBladeLights(const kotor::Scene& scene)
         }
         const kotor::Vec3 colour = texture < scene.textures.size() ? saberBladeColour(scene.textures[texture])
                                                                    : kotor::Vec3{0.6f, 0.8f, 1.0f};
-        const float phase = static_cast<float>(mesh.uid % 997u) * 0.37f;
+        const float phase = saberPhase(mesh.uid);
         const std::size_t first = out.size();
-        saberPointsAlong(blade, colour, scale, scene.clock, phase, out);
+        saberPointsAlong(blade, colour, scale, scene.clock, phase, out, flickerDepth);
         for (std::size_t i = first; i < out.size(); ++i) {
             out[i].mesh = mesh.uid;
         }

@@ -3995,6 +3995,9 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     }
     scene_ = &scene;
     saberLights_ = saberBladeLights(scene);
+    // Lane holo: the holograms of a scene with a "scifi" block light it as the blades do (render/SaberLights.h).
+    const std::vector<SaberBladeLight> holograms = hologramLights(scene);
+    saberLights_.insert(saberLights_.end(), holograms.begin(), holograms.end());
     if (pathTracer_) {
         pathTracer_->setScene(scene);
         pathTracer_->setShadowFocus(shadowFocus);

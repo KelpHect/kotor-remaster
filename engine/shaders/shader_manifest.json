@@ -54,8 +54,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight.frag.spv",
-      "sha256": "9ca1c7585f45092fc07a4fb94f50e5c981f1b117e2a53f5c78f25a59e58ca54b",
-      "bytes": 53916
+      "sha256": "50ce7d5aebd2d7473ab22bb35e69113b451ee3b57277df0beb17c79f9b3c5b92",
+      "bytes": 59332
     },
     {
       "module": "scene_nature.vert",
@@ -91,8 +91,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight_nature.frag.spv",
-      "sha256": "3b4dc987bae66dc9e4c2f865e1c876af5b6934848819b53e5a77a633ddbdcaad",
-      "bytes": 62280
+      "sha256": "cc8eb3e3211b198288e1f341861cf9416482fbeddd55df592dbb54497f12802d",
+      "bytes": 67664
     },
     {
       "module": "effect.vert",
@@ -129,6 +129,35 @@
       "sink": "remaster_hdr.frag.spv",
       "sha256": "5dbcea6c7e663576893d622657bb4906cf40f127fb287a7a8a02cc5058696627",
       "bytes": 14952
+    },
+    {
+      "module": "energy.vert",
+      "source": "energy.vert",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "energy.vert.spv",
+      "sha256": "fd0b3156af2f3e885836063ae9e8a2ded55f366ff0454e2a86377ede6daa1ce7",
+      "bytes": 9068
+    },
+    {
+      "module": "energy.frag",
+      "source": "energy.frag",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "energy.frag.spv",
+      "sha256": "ccc8aab7eebdcecf5352369c3cb4246e6b82a3883448aa104f23f6653037f2e6",
+      "bytes": 25272
+    },
+    {
+      "module": "energy_overlay.frag",
+      "source": "energy.frag",
+      "defines": [
+        "ENERGY_OVERLAY"
+      ],
+      "target": "spv1.6",
+      "sink": "energy_overlay.frag.spv",
+      "sha256": "dfd6184e0275bb43f38718c75df75f40720425f9bc68155b934fcee291d0d8f3",
+      "bytes": 9528
     },
     {
       "module": "shadow.vert",
@@ -351,8 +380,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmGiCompSpv",
-      "sha256": "4ac42f43848445539830b22c4ac0461cee71e7c31b748a60f8ebadaf6513b105",
-      "bytes": 70688
+      "sha256": "82c0151d9c662d8d0c74d3f314294720e96ea3bd2a19aab8a3f0859da286692a",
+      "bytes": 70964
     },
     {
       "module": "rt/rt_emissive.comp",

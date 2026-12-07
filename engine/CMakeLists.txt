@@ -116,6 +116,7 @@ add_library(kotor_data STATIC
     src/kotor/SaveGame.cpp
     src/kotor/Scene.cpp
     src/kotor/SceneLight.cpp
+    src/kotor/SciFi.cpp
     src/kotor/Relight.cpp
     src/kotor/Water.cpp
     src/kotor/Nature.cpp
@@ -254,6 +255,7 @@ add_executable(kotor_engine
     src/render/GpuProfiler.cpp
     src/render/VulkanPost.cpp
     src/render/SaberLights.cpp
+    src/render/VulkanSciFi.cpp
     src/render/VulkanRemaster.cpp
     src/render/VulkanPathTracer.cpp
     src/render/VulkanPostFx.cpp

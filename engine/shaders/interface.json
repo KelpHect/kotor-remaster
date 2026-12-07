@@ -481,6 +481,67 @@
   ],
   "push_constant_bytes": 48
  },
+ "energy.vert": {
+  "stage": "vert",
+  "bindings": [
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "energy.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "energy_overlay.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
  "shadow.vert": {
   "stage": "vert",
   "bindings": [],
