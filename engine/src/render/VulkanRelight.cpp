@@ -463,6 +463,7 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
     set4(block.keyRadiance, sky.keyRadiance, keyLights_ ? 1.0f : 0.0f);
     set4(block.skyRadiance, sky.skyRadiance, s.lightmapAo);
     set4(block.groundRadiance, sky.groundRadiance, s.specular);
+    block.gi[2] = s.lightmapTint; // lane worlds: the lightmap's chroma on the albedo (attachGi keeps it)
 
     // Lights: the file's (lamps that light at night follow the dusk), then the area's own that are local lamps
     // rather than fill lights for the bake; the nearest to the eye first.
@@ -618,7 +619,7 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
                 // Matter only: no glows, effects, flares, water, grass cards, or the sky dome.
                 if (batch.indexCount < 3u || batch.blend == kotor::BlendMode::Additive || batch.shell != 0u || batch.unlit
                     || !batch.depthTest || !batch.writeDepth || batch.envOnlyAlpha >= 0.0f || batch.maxDistance > 0.0f
-                    || skyRoom(scene, batch.room)
+                    || skyRoom(scene, batch.room) || sceneRenderer.waterHidesTexture(batch.texture)
                     || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                     continue;
                 }

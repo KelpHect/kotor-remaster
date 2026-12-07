@@ -13,8 +13,8 @@ the remaster frame records nothing new and draws with its own pipelines.
 
 ## What it does
 
-Lightmapped and vertex-lit surfaces (rooms, creatures, doors, placeables; not the `_sky` rooms, unlit or effect
-surfaces) take their light live, in linear light, then return to the scene target's 2.2 encoding:
+Lightmapped and vertex-lit surfaces (rooms, creatures, doors, placeables; not the `_sky` rooms, a scene file's
+listed `sky.rooms`, sky-class surfaces, unlit or effect surfaces) take their light live, in linear light, then return to the scene target's 2.2 encoding:
 
 - **Key light**: the sun by day, the moon by night (`kotor::SkyState::keyDirection`). Three cascades (2048², bounding
   spheres of the view's slices, texel-snapped), PCSS: a blocker search, then a 16-tap Poisson filter with hardware
@@ -76,6 +76,8 @@ surfaces) take their light live, in linear light, then return to the scene targe
 | `lightmap_ao` | 0.25 | share of the lightmap kept as occlusion, 0..1 |
 | `sun_intensity`, `sky_intensity` | 1 | scale the key light, the hemisphere |
 | `sky_colour`, `ground_colour` | time of day | replace the hue at the time of day's brightness |
+| `sun_colour` | time of day | lane worlds: replaces the sun's hue at its brightness (the moon keeps its own): retail tints sand and stone through a coloured sun |
+| `lightmap_tint` | 0 | lane worlds: share of the lightmap's chroma kept on the albedo (atmosphere.md "Worlds") |
 | `retail_lights`, `retail_light_radius` | 1, 20 m | the area's own lights: scale, largest radius taken |
 | `roughness`, `metalness`, `specular` | 0.8, 0, 1 | material defaults (roughness only raises the 0.8 floor; metalness is not used since lane blacks), GGX scale |
 | `shadow_distance` | 80 m | the cascades' reach |

@@ -1,0 +1,160 @@
+#version 460
+// Remaster worlds, the far terrain (render/VulkanAtmosphere.h, docs/remaster/atmosphere.md "Worlds"): where the
+// eye sees past the area's matter (the sky rooms only), a heightfield march over procedural dunes that carry the
+// walkable ground on to the horizon, on the curved planet. Lit by the key sun and the second sun with the dunes'
+// own shadows and the cloud shadows, coloured from the measured edge of the walkable terrain (so the seam takes
+// the same colour), then the aerial perspective toward the horizon sky. Writes the colour before the exposure
+// (rgb) and its coverage (a: fades out between fade start and fade end into the matched backdrop).
+#include "atmos_common.glsl"
+#include "atmos_sky.glsl"
+#include "atmos_worlds.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D hazeDepth;
+layout(set = 0, binding = 10) uniform sampler2D skyView;
+layout(set = 0, binding = 12, rgba16f) uniform writeonly image2D farOut;
+layout(set = 0, binding = 17) uniform sampler2D cloudShadow;
+
+const int kFarSteps = 64;
+const int kFarRefine = 6;
+const int kFarShadowSteps = 10;
+
+float rayHeight(vec3 eye, vec3 dir, float t)
+{
+    // The planet curves away under a straight ray: the ground drops t^2 / 2R below it.
+    return eye.z + dir.z * t - t * t / (2.0 * kWorldsPlanet);
+}
+
+vec3 horizonColour(vec3 dir)
+{
+    if (atmos.skyAmbient.w > 0.5) {
+        vec3 flat_ = normalize(vec3(dir.xy, 0.0) + vec3(0.0, 0.0, 0.015));
+        return textureLod(skyView, skyUvAt(flat_), 0.0).rgb * atmos.skyDaylight.w;
+    }
+    return measure.means[3].w > 0.5 ? measure.means[3].rgb : atmos.skyAmbient.rgb;
+}
+
+float cloudShadowAt(vec3 world)
+{
+    if (atmos.worldTime.w < 0.5 || atmos.cloud2.w <= 0.0) {
+        return 1.0;
+    }
+    vec2 uv = (world.xy - atmos.cloud3.yz) / (2.0 * atmos.cloud3.x) + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        return 1.0;
+    }
+    return mix(1.0, textureLod(cloudShadow, uv, 0.0).r, atmos.cloud2.w);
+}
+
+// The lit share of a far terrain point toward `toSun`: the dunes between it and the sun, softly.
+float duneShadow(vec3 p, vec3 toSun)
+{
+    if (toSun.z <= 0.0) {
+        return 0.0;
+    }
+    float reach = max(atmos.far0.z, 10.0) * 3.0;
+    float lit = 1.0;
+    for (int i = 1; i <= kFarShadowSteps; ++i) {
+        float s = reach * pow(float(i) / float(kFarShadowSteps), 1.6);
+        vec3 q = p + toSun * s;
+        float gap = q.z - worldsFarHeight(q.xy);
+        lit = min(lit, clamp(gap / (0.04 * s + 0.2), 0.0, 1.0));
+    }
+    return lit;
+}
+
+// Small ripples across the wind: a normal tilt that fades out with distance (they are under a pixel by then).
+vec2 rippleSlope(vec2 xy, float distance)
+{
+    float fade = (1.0 - smoothstep(300.0, 1800.0, distance)) * atmos.far1.x;
+    if (fade <= 0.0) {
+        return vec2(0.0);
+    }
+    float a = atmos.far0.w;
+    vec2 along = vec2(sin(a), cos(a));
+    float bend = worldsNoise2(xy / 40.0) * 6.0;
+    float phase = dot(xy, along) / 7.0 + bend;
+    return along * (cos(phase * 2.0 * kWorldsPi) * 0.12 * fade);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(atmos.extent.xy);
+    if (pixel.x >= size.x || pixel.y >= size.y) {
+        return;
+    }
+    vec4 result = vec4(0.0);
+    float matter = texelFetch(hazeDepth, pixel, 0).r;
+    if (matter >= 1.0 && atmos.far2.y > 0.5) {
+        vec2 uv = (vec2(pixel) + 0.5) / atmos.extent.xy;
+        vec3 eye = atmos.eye.xyz;
+        vec3 dir = normalize(atmosWorldAt(uv, 0.999999) - eye);
+        float t0 = max(atmos.far1.y, 1.0);
+        float t1 = atmos.far1.w;
+        float top = atmos.far0.x + 2.0 * atmos.far0.y;
+        bool rising = dir.z > t1 / (2.0 * kWorldsPlanet) && rayHeight(eye, dir, t0) > top;
+        if (!rising) {
+            float hitT = -1.0;
+            float before = t0;
+            if (rayHeight(eye, dir, t0) < worldsFarHeight((eye + dir * t0).xy)) {
+                hitT = t0;
+            } else {
+                for (int i = 1; i <= kFarSteps; ++i) {
+                    float t = t0 * pow(t1 / t0, float(i) / float(kFarSteps));
+                    vec3 p = eye + dir * t;
+                    if (rayHeight(eye, dir, t) < worldsFarHeight(p.xy)) {
+                        float lo = before;
+                        float hi = t;
+                        for (int r = 0; r < kFarRefine; ++r) {
+                            float mid = 0.5 * (lo + hi);
+                            vec3 m = eye + dir * mid;
+                            if (rayHeight(eye, dir, mid) < worldsFarHeight(m.xy)) {
+                                hi = mid;
+                            } else {
+                                lo = mid;
+                            }
+                        }
+                        hitT = hi;
+                        break;
+                    }
+                    before = t;
+                }
+            }
+            if (hitT > 0.0) {
+                vec3 p = eye + dir * hitT;
+                p.z = worldsFarHeight(p.xy);
+                float e = max(0.6, hitT * 0.003);
+                float hx = worldsFarHeight(p.xy + vec2(e, 0.0)) - worldsFarHeight(p.xy - vec2(e, 0.0));
+                float hy = worldsFarHeight(p.xy + vec2(0.0, e)) - worldsFarHeight(p.xy - vec2(0.0, e));
+                vec2 slope = vec2(hx, hy) / (2.0 * e) + rippleSlope(p.xy, hitT);
+                vec3 n = normalize(vec3(-slope, 1.0));
+
+                vec3 toSun = atmos.sunDirection.xyz;
+                float key = max(dot(n, toSun), 0.0) * duneShadow(p, toSun) * cloudShadowAt(p);
+                vec3 light = atmos.keyLight.rgb * key;
+                vec3 flatLight = atmos.keyLight.rgb * max(toSun.z, 0.0);
+                if (atmos.sun2Direction.w > 0.0) {
+                    vec3 toSun2 = atmos.sun2Direction.xyz;
+                    float second = max(dot(n, toSun2), 0.0) * duneShadow(p, toSun2);
+                    light += atmos.keyLight.rgb * (atmos.sun2Direction.w * second);
+                    flatLight += atmos.keyLight.rgb * (atmos.sun2Direction.w * max(toSun2.z, 0.0));
+                }
+                light += atmos.skyAmbient.rgb * (0.55 + 0.45 * n.z);
+                flatLight += atmos.skyAmbient.rgb;
+                // The edge of the walkable terrain, as lit on the flat: the far terrain takes its colour, shaded.
+                vec3 edge = measure.means[0].w > 0.5 ? measure.means[0].rgb : vec3(0.55, 0.42, 0.28) * flatLight;
+                vec3 colour = edge * light / max(flatLight, vec3(1e-4));
+
+                // Aerial perspective beyond the haze's own reach (the march covers the first max distance).
+                float beyond = max(hitT - atmos.eye.w, 0.0);
+                float veil = 1.0 - exp(-beyond / max(atmos.horizon2.y, 1.0));
+                colour = mix(colour, horizonColour(dir), veil);
+                float coverage = 1.0 - smoothstep(atmos.far1.z, atmos.far1.w, hitT);
+                result = vec4(colour, coverage);
+            }
+        }
+    }
+    imageStore(farOut, pixel, result);
+}

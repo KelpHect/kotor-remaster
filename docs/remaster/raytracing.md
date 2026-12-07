@@ -148,6 +148,9 @@ KotOR content falls into three kinds:
 | Creatures (CPU-skinned every frame by `refreshEntityMeshes`) | One BLAS per mesh and per frame in flight, `ALLOW_UPDATE \| PREFER_FAST_BUILD` | Refit (`MODE_UPDATE`) when the mesh's vertex revision changes. Full rebuild after 64 refits, so quality does not drift |
 | Doors and placeables (entity meshes; animated ones are rewritten like creatures) | Same as creatures | Same: a mesh whose vertices never change is never refit |
 
+Not in any BLAS: the retail water and surf a scene file's `water` block hides (lane water draws its own surface);
+they are not drawn, so rays do not see them either.
+
 Details:
 
 - Each included `TextureBatch` is one BLAS geometry, so the hit's geometry index selects its record.
@@ -301,7 +304,9 @@ table adds what the surface is, and the two combine:
   geometry target's w (RGBA32F). Below roughness 0.1 the ray is the mirror direction; above it a GGX
   visible-normal sample (at most roughness 0.6), jittered per pixel and frame.
 - The hit is shaded as texture x lightmap (or ambient + lights) with fog. A miss keeps the Classic
-  environment map on a mirror-layer surface and adds nothing elsewhere.
+  environment map on a mirror-layer surface and adds nothing elsewhere. A hit on a sky-class surface (a painted dome,
+  MDL no fog) counts as a miss: the ray left the area, so the dome's painted clouds never show in a reflection, also
+  where the dome stays in the TLAS (no procedural sky, no scene file).
 - `scene_rt.frag` lays the reflection on at the weight, and the surface's own colour gives up as much (metal
   most). Water (retail: the map alone at `wateralpha`) blends at `0.35 x wateralpha + weight`: faint looking
   down, a mirror at grazing angles. An alpha-blended pane's reflection raises its cover.
@@ -326,6 +331,11 @@ cannot ghost. Images: the traced surface (two, by frame parity), the history (tw
 RGBA32F. History drops on a cut (`tuning2.z`) and on a resize.
 
 ## AO and GI (screen passes)
+
+In a relit frame the AO multiplies the live sun too (relight has its own sky occlusion and shadows), so it darkens
+to at most 0.35 there (`kRelitAoFloor`, composite.frag: `mix(0.35, 1, ao)`): a crease the rays see as closed went
+black in full sun (unk_m41aa's shoreline lip). AO rays skip their first few centimetres (6 cm, 0.4 % of the eye distance further out): where two terrain meshes
+meet with one a hair above the other, every ray from the lower one started under the upper and the seam went black.
 
 1. **G-buffer prepass.** Every batch that writes depth and is not additive is recorded once more
    (the solid ones and the sorted blended ones: retail blends most default-state surfaces, so most

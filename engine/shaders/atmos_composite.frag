@@ -6,6 +6,7 @@
 // of the scene, writes the scene target; alpha is untouched.
 #include "atmos_common.glsl"
 #include "atmos_sky.glsl"
+#include "atmos_worlds.glsl"
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColour;
@@ -16,6 +17,10 @@ layout(set = 0, binding = 4, rgba16f) uniform readonly image2D haze;
 layout(set = 0, binding = 5, r32f) uniform readonly image2D halfDistance;
 layout(set = 0, binding = 6) uniform sampler2D sceneCopy;
 layout(set = 0, binding = 10) uniform sampler2D skyView;
+layout(set = 0, binding = 12, rgba16f) uniform readonly image2D farTerrain;
+layout(set = 0, binding = 15) uniform sampler2D clouds;
+layout(set = 0, binding = 17) uniform sampler2D cloudShadow;
+layout(set = 0, binding = 18) uniform sampler2D drawnDepth;
 
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
 
@@ -139,8 +144,45 @@ vec3 proceduralSky(vec3 dir)
     // The sun disc and its rim, dimmed through the atmosphere (the colour has the transmittance).
     float cosSun = dot(dir, atmos.skySun.xyz);
     float disc = smoothstep(cos(kSkySunRadius), cos(kSkySunRadius * 0.8), cosSun);
-    colour += atmos.skySunDisc.rgb * disc * aboveHorizon;
+    // The scene's own sun discs (lane worlds) replace this one.
+    colour += atmos.skySunDisc.rgb * disc * aboveHorizon * (atmos.keyLight.w > 0.5 ? 0.0 : 1.0);
     return colour;
+}
+
+float cloudShadowAt(vec3 world)
+{
+    if (atmos.worldTime.w < 0.5 || atmos.cloud2.w <= 0.0) {
+        return 1.0;
+    }
+    vec2 uv = (world.xy - atmos.cloud3.yz) / (2.0 * atmos.cloud3.x) + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        return 1.0;
+    }
+    return mix(1.0, textureLod(cloudShadow, uv, 0.0).r, atmos.cloud2.w);
+}
+
+float sunShadowAt(vec3 world)
+{
+    if (atmos.sunDirection.w < 0.5) {
+        return 1.0;
+    }
+    vec4 clip = atmos.sunViewProj * vec4(world, 1.0);
+    vec2 suv = clip.xy * 0.5 + 0.5;
+    if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0))) || clip.z <= 0.0 || clip.z >= 1.0) {
+        return 1.0;
+    }
+    return texture(sunShadow, vec3(suv, clip.z - atmos.shadow.y));
+}
+
+// The horizon's sky colour toward `dir` (before the exposure): the procedural sky's, else the painted sky
+// measured just above the backdrop's horizon, else the sky light.
+vec3 horizonSky(vec3 dir)
+{
+    if (atmos.skyAmbient.w > 0.5) {
+        vec3 flat_ = normalize(vec3(dir.xy, 0.0) + vec3(0.0, 0.0, 0.015));
+        return textureLod(skyView, skyUvAt(flat_), 0.0).rgb * atmos.skyDaylight.w;
+    }
+    return measure.means[3].w > 0.5 ? measure.means[3].rgb : atmos.skyAmbient.rgb;
 }
 
 vec3 surfaceNormal(vec2 uv, vec3 world)
@@ -161,6 +203,84 @@ vec3 surfaceNormal(vec2 uv, vec3 world)
     return dot(n, atmos.eye.xyz - world) < 0.0 ? -n : n;
 }
 
+// Lane worlds, the hybrid sky (sky.mode "hybrid"): the painted dome (retail's, or a texture pack's) as the far layer.
+// Graded by the time of day (dimmed and warmed toward dusk), its highlights lifted into HDR, its own sun masked out
+// (ours stays the only sun), our aerial blue just above the horizon, and the procedural night sky above the horizon at
+// night. `ours` is the procedural sky in the same direction.
+// The painted sky just outside the painted sun's mask at the same elevation, left and right of it (a sky's gradient is
+// mostly vertical): the mask is filled from its rim with no disc of another sky. `fallback` where neither side is a
+// painted sky pixel on screen.
+vec3 hybridRimAt(vec3 rim, out bool ok)
+{
+    ok = false;
+    vec4 clip = atmos.previousViewProj * vec4(atmos.eye.xyz + rim * 1000.0, 1.0);
+    if (clip.w <= 0.0) {
+        return vec3(0.0);
+    }
+    vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.002))) || any(greaterThan(uv, vec2(0.998))) || textureLod(drawnDepth, uv, 0.0).r >= 1.0
+        || textureLod(sceneDepth, uv, 0.0).r < 1.0) {
+        return vec3(0.0); // off screen, or something stands in front of the rim
+    }
+    ok = true;
+    return pow(max(textureLod(sceneCopy, uv, 0.0).rgb, vec3(0.0)), vec3(kSceneGamma));
+}
+
+vec3 hybridRim(vec3 dir, vec3 fallback)
+{
+    vec3 centre = atmos.hybrid0.xyz;
+    float cosRim = cos(acos(clamp(atmos.hybrid0.w, -1.0, 1.0)) * 1.08);
+    float sinE = clamp(dir.z, -1.0, 1.0);
+    float cosE = sqrt(max(1.0 - sinE * sinE, 0.0));
+    float cosC = sqrt(max(1.0 - centre.z * centre.z, 0.0));
+    if (cosE * cosC < 1e-4) {
+        return fallback;
+    }
+    // The azimuth either side of the centre where the circle of this elevation leaves the mask.
+    float cosD = clamp((cosRim - sinE * centre.z) / (cosE * cosC), -1.0, 1.0);
+    float delta = acos(cosD);
+    float azC = atan(centre.x, centre.y);
+    vec3 sum = vec3(0.0);
+    float n = 0.0;
+    for (int side = -1; side <= 1; side += 2) {
+        float az = azC + float(side) * delta;
+        bool ok;
+        vec3 c = hybridRimAt(vec3(sin(az) * cosE, cos(az) * cosE, sinE), ok);
+        if (ok) {
+            sum += c;
+            n += 1.0;
+        }
+    }
+    return n > 0.0 ? sum / n : fallback;
+}
+
+vec3 hybridSky(vec3 dir, vec3 painted, vec3 ours)
+{
+    float sunZ = atmos.skySun.z;
+    float day = smoothstep(-0.05, 0.35, sunZ);
+    vec3 dusk = mix(vec3(1.0, 0.72, 0.52), vec3(1.0), smoothstep(0.02, 0.3, sunZ));
+    float mask = 0.0;
+    if (atmos.hybrid0.w > 0.0) {
+        float inner = cos(acos(atmos.hybrid0.w) * 0.6);
+        mask = smoothstep(atmos.hybrid0.w, inner, dot(dir, atmos.hybrid0.xyz));
+        if (mask > 0.0) {
+            // Without a painted rim in view: ours, at the painted sky's brightness here.
+            float paintedLum = dot(painted, vec3(0.2126, 0.7152, 0.0722));
+            float oursLum = max(dot(ours, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+            painted = mix(painted, hybridRim(dir, ours * min(paintedLum / oursLum, 1.0)), mask);
+        }
+    }
+    vec3 graded = painted * (mix(0.06, 1.0, day) * dusk);
+    float lum = dot(painted, vec3(0.2126, 0.7152, 0.0722));
+    graded *= 1.0 + atmos.hybrid1.x * smoothstep(0.55, 1.0, lum) * (1.0 - mask);
+    if (atmos.hybrid1.y > 0.0) {
+        // Only above the horizon: the painted ground (distant mesas, the sea) stays.
+        float band = smoothstep(0.0, 0.2 * atmos.hybrid1.y, dir.z) * (1.0 - smoothstep(0.0, atmos.hybrid1.y, dir.z));
+        graded = mix(graded, ours, band);
+    }
+    return mix(graded, ours, atmos.skyParams.z * smoothstep(-0.02, 0.03, dir.z));
+}
+
 void main()
 {
     vec4 copied = textureLod(sceneCopy, vUv, 0.0);
@@ -170,19 +290,80 @@ void main()
     vec3 world = atmosWorldAt(vUv, sky ? 0.999999 : depth);
     float distanceHere = sky ? kAtmosSkyDistance : length(world - atmos.eye.xyz);
     int debugView = int(atmos.shadow.w);
-    float cover = clamp(copied.a, 0.0, 1.0);
-    if (atmos.skySunDisc.w > 0.5 && (sky || cover < 1.0)) {
-        // The scene light file's sky replaces the area's sky dome (the haze depth has no sky rooms). The scene pass
-        // left the sky rooms out and started at 0, so the target holds only what was drawn over the sky (glows,
-        // smoke, sparks, leaf fringes below the haze depth's cutout), blended in the stored (gamma) space, and its
-        // alpha is their cover: the sky goes under them, as the dome did. Also where the haze depth holds matter:
-        // a leaf card's edge texel above the cutout (cover 0.5 to 1) over the sky covers only part of its pixel, and
-        // without the sky under it the rest stayed black, a dark outline round every leaf against the sky (opaque
-        // batches write cover 1, so only what was blended over nothing but the sky rooms is below 1).
-        vec3 skyStored = pow(proceduralSky(normalize(world - atmos.eye.xyz)) * atmos.skyDaylight.w, vec3(1.0 / kSceneGamma));
-        stored += (1.0 - cover) * skyStored;
+    bool worldsSky = atmos.keyLight.w > 0.5 || atmos.worldTime.w > 0.5 || atmos.far2.y > 0.5 || atmos.horizon1.w > 0.5
+        || atmos.moonParams[0].x > 0.5;
+    if (sky && (atmos.skySunDisc.w > 0.5 || worldsSky)) {
+        // The sky behind, in the scene's linear light before the exposure.
+        vec3 dir = normalize(world - atmos.eye.xyz);
+        float drawn = textureLod(drawnDepth, vUv, 0.0).r;
+        // The painted dome is drawn when the procedural sky does not replace it (VulkanAtmosphere::replacesSky:
+        // retail's sky, or a horizon block that keeps the painted ground).
+        bool dome = drawn < 1.0;
+        vec3 painted = pow(stored, vec3(kSceneGamma));
+        // Lane worlds: the painted backdrop's ground in the light of the walkable terrain.
+        float ground = 0.0;
+        if (atmos.horizon1.w > 0.5 && dome) {
+            vec3 domePoint = atmosWorldAt(vUv, drawn);
+            ground = atmos.horizon2.w > 0.5 ? worldsPaintedGround(domePoint) * worldsGroundLike(painted) : 0.0;
+            painted = mix(painted, worldsMatchBackdrop(painted, horizonSky(dir)), ground);
+        }
+        vec3 back = painted;
+        if (atmos.hybrid1.w > 0.5 && dome) {
+            vec3 zenith = mix(vec3(1.0), atmos.skyZenith.rgb, sqrt(clamp(dir.z, 0.0, 1.0)));
+            back = mix(hybridSky(dir, painted, proceduralSky(dir) * (zenith * atmos.skyDaylight.w)), painted, ground);
+        } else if (atmos.skySunDisc.w > 0.5) {
+            // The scene light file's sky replaces the area's sky dome; with a horizon block, the painted ground below
+            // "keep_below" stays.
+            // Lane worlds: the zenith tint, from none at the horizon to all of it straight up.
+            vec3 zenith = mix(vec3(1.0), atmos.skyZenith.rgb, sqrt(clamp(dir.z, 0.0, 1.0)));
+            back = mix(proceduralSky(dir) * (zenith * atmos.skyDaylight.w), painted, ground);
+        }
+        float openSky = (1.0 - ground) * smoothstep(-0.02, 0.01, dir.z);
+        // Lane worlds: the moons behind the sun's glare and the clouds.
+        back += worldsMoons(dir, back) * openSky;
+        if (atmos.keyLight.w > 0.5) {
+            back += worldsSunDiscs(dir, 1.0) * openSky;
+        }
+        if (atmos.worldTime.w > 0.5) {
+            vec4 cloud = textureLod(clouds, vUv, 0.0);
+            back = mix(back, back * cloud.a + cloud.rgb, openSky);
+        }
+        if (atmos.far2.y > 0.5) {
+            vec4 far = imageLoad(farTerrain, ivec2(gl_FragCoord.xy));
+            back = mix(back, far.rgb, far.a);
+        }
+        vec3 backStored = pow(max(back, vec3(0.0)), vec3(1.0 / kSceneGamma));
+        if (dome) {
+            stored = backStored;
+        } else {
+            // The scene pass left the sky rooms out and started at 0, so the target holds only what was drawn over
+            // the sky (glows, smoke, sparks, leaf fringes), blended in the stored (gamma) space, and its alpha is
+            // their cover: the sky goes under them, as the dome did.
+            stored += (1.0 - clamp(copied.a, 0.0, 1.0)) * backStored;
+        }
+    } else if (!sky && atmos.skySunDisc.w > 0.5 && atmos.horizon1.w < 0.5 && atmos.hybrid1.w < 0.5
+               && clamp(copied.a, 0.0, 1.0) < 1.0) {
+        // Lane alpha (lane/blog), with the worlds sky: where the haze depth holds matter but the pixel is only partly
+        // covered (a leaf card's edge texel over the sky; opaque batches write cover 1), the procedural sky goes under
+        // the rest, or a dark outline rings every leaf against the sky. Only when the dome is not kept (no horizon
+        // block), so the scene pass started at 0 there.
+        vec3 dir = normalize(world - atmos.eye.xyz);
+        vec3 zenith = mix(vec3(1.0), atmos.skyZenith.rgb, sqrt(clamp(dir.z, 0.0, 1.0)));
+        vec3 back = proceduralSky(dir) * (zenith * atmos.skyDaylight.w);
+        back += worldsMoons(dir, back) * smoothstep(-0.02, 0.01, dir.z);
+        if (atmos.keyLight.w > 0.5) {
+            back += worldsSunDiscs(dir, 1.0) * smoothstep(-0.02, 0.01, dir.z);
+        }
+        stored += (1.0 - clamp(copied.a, 0.0, 1.0)) * pow(max(back, vec3(0.0)), vec3(1.0 / kSceneGamma));
     }
     vec3 linear = pow(stored, vec3(kSceneGamma)) * atmos.grade0.w;
+    if (!sky && atmos.worldTime.w > 0.5 && atmos.cloud2.w > 0.0) {
+        // Lane worlds: cloud shadows on the sunlit ground (the haze's sun shadow map says what the sun reaches).
+        vec3 n = surfaceNormal(vUv, world);
+        float facing = smoothstep(0.0, 0.25, dot(n, atmos.sunDirection.xyz));
+        float shade = cloudShadowAt(world);
+        linear *= mix(1.0, shade, facing * sunShadowAt(world));
+    }
 
     int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
     if (!sky && lightCount > 0) {
@@ -212,7 +393,18 @@ void main()
         } else if (debugView == 2) {
             linear = vec3(h.a);
         } else {
-            linear = linear * h.a + h.rgb;
+            vec3 scatter = h.rgb;
+            if (atmos.shaft.x > 0.0) {
+                // Lane worlds: exposure-aware, and soft-limited to a multiple of the scene's measured level.
+                scatter *= atmos.grade0.w;
+                float lum = dot(scatter, kLuma);
+                float level = measure.means[2].w > 0.5 ? dot(measure.means[2].rgb, kLuma) : 0.18;
+                float limit = atmos.shaft.x * max(level, 0.02) * atmos.grade0.w;
+                if (lum > 1e-5) {
+                    scatter *= limit * (1.0 - exp(-lum / limit)) / lum;
+                }
+            }
+            linear = linear * h.a + scatter;
         }
     }
     if (debugView == 3) {
