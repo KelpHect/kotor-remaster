@@ -864,6 +864,42 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "moon_intensity") {
                     return s.number(f, p, 0.0f, kColourMax, t.moonIntensity);
                 }
+                if (k == "moon_key") {
+                    const std::string* mode = f.string();
+                    if (mode == nullptr || (*mode != "sky" && *mode != "path")) {
+                        return s.fail(p, "expected \"sky\" (the brightest sky.moons disc) or \"path\" (the lunar path)");
+                    }
+                    t.moonKeyFromSky = *mode == "sky";
+                    return true;
+                }
+                if (k == "night") {
+                    TimeOfDaySettings::Night& n = t.night.emplace();
+                    return s.object(f, p, [&](const std::string& nk, const JsonValue& nf, const std::string& np, bool& nkn) {
+                        if (nk == "exposure") {
+                            return s.number(nf, np, -8.0f, 8.0f, n.exposure);
+                        }
+                        if (nk == "saturation") {
+                            return s.number(nf, np, 0.0f, 4.0f, n.saturation);
+                        }
+                        if (nk == "temperature") {
+                            return s.number(nf, np, -1.0f, 1.0f, n.temperature);
+                        }
+                        if (nk == "contrast") {
+                            return s.number(nf, np, 0.25f, 4.0f, n.contrast);
+                        }
+                        if (nk == "fill") {
+                            return s.number(nf, np, 0.0f, 4.0f, n.fill);
+                        }
+                        if (nk == "sky_gain") {
+                            return s.number(nf, np, 0.0f, 2.5f, n.skyGain);
+                        }
+                        if (nk == "haze") {
+                            return s.number(nf, np, 0.0f, 4.0f, n.haze);
+                        }
+                        nkn = false;
+                        return true;
+                    });
+                }
                 kn = false;
                 return true;
             });

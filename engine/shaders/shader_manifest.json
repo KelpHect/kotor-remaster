@@ -599,8 +599,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosCompositeFragSpv",
-      "sha256": "76aa2f6e56d7d75e74bcf9918c000b4c8e83e07f0d0362cf41f5e56880cb692f",
-      "bytes": 73540
+      "sha256": "faafc93dc7c95e0e5cc21b049a44cd372d44c0912216a8985e5eddd2e52b1451",
+      "bytes": 73620
     },
     {
       "module": "atmos_measure.comp",
