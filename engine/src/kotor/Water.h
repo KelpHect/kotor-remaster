@@ -30,10 +30,17 @@ struct WaterSettings {
         float maxX = 0.0f;
         float maxY = 0.0f;
         bool infinite = false; // the open sea out to the horizon (no rectangle)
+        float waves = -1.0f;   // the waves' share on this body, 0 (still) .. 1; below 0: by its size (calm_area)
     };
     bool autoBodies = true;
     std::vector<Body> bodies;
     float margin = 4.0f;     // metres an automatic body's mask grows past the hidden mesh (under the shore)
+    // Small and sheltered water is nearly still: an automatic body smaller than this (square metres) keeps only
+    // area / calm_area of the waves (at least 5 %), and the ripples fade toward a third. The open sea keeps them all.
+    float calmArea = 5000.0f;
+    // Metres of water depth the shoreline wanders by (noise, slowly lapping), so the waterline never follows the
+    // ground mesh's straight edges.
+    float shoreJitter = 0.05f;
     // Optics (colours display-referred like the file's other colours).
     Vec3 shallowColour{0.30f, 0.90f, 0.85f}; // the in-scattered colour where the water is thin
     Vec3 deepColour{0.02f, 0.16f, 0.30f};    // and where it is deep
@@ -73,6 +80,7 @@ struct WaterBody {
     bool infinite = false;
     int mask = -1;           // layer in WaterLayout::masks, or -1: the whole rectangle
     float area = 0.0f;       // square metres of hidden mesh (automatic bodies)
+    float waves = 1.0f;      // the waves' share on this body (WaterSettings::calmArea)
 };
 
 inline constexpr std::uint32_t kWaterMaskSize = 256;

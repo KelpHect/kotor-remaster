@@ -89,6 +89,7 @@ WaterLayout buildWaterLayout(const Scene& scene, const WaterSettings& water,
         b.maxX = body.maxX;
         b.maxY = body.maxY;
         b.infinite = body.infinite;
+        b.waves = body.waves >= 0.0f ? body.waves : 1.0f;
         layout.bodies.push_back(b);
     }
     if (!water.autoBodies) {
@@ -169,6 +170,7 @@ WaterLayout buildWaterLayout(const Scene& scene, const WaterSettings& water,
         b.maxX = g.maxX + margin;
         b.maxY = g.maxY + margin;
         b.area = g.area;
+        b.waves = water.calmArea > 0.0f ? std::clamp(g.area / water.calmArea, 0.05f, 1.0f) : 1.0f;
         // Top-down mask: the triangles rasterised at the cell centres, then grown by the margin.
         const float cellX = (b.maxX - b.minX) / static_cast<float>(kCells);
         const float cellY = (b.maxY - b.minY) / static_cast<float>(kCells);

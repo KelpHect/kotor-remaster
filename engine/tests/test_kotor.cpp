@@ -1351,13 +1351,15 @@ void testWater()
     std::string error;
     const char* json = R"({
         "water": {"hide": ["lun_waves", "fx_surf*"], "wave_height": 0.2, "wind_direction": 90,
-                  "bodies": [{"height": 3, "infinite": true}], "shallow_colour": [0.2, 0.9, 0.8],
-                  "turbidity": 1.2, "swash": 0.1, "wet_sand": 0.3, "keep": ["lma_waterfall"]}
+                  "bodies": [{"height": 3, "infinite": true, "waves": 0.5}], "shallow_colour": [0.2, 0.9, 0.8],
+                  "turbidity": 1.2, "swash": 0.1, "wet_sand": 0.3, "keep": ["lma_waterfall"], "calm_area": 800,
+                  "shore_jitter": 0.04}
     })";
     expect(ke::kotor::parseSceneLight(json, file, error), "water: a file with a water block parses");
     expect(file.water && file.water->hide.size() == 2 && std::fabs(file.water->waveHeight - 0.2f) < 1e-6f
                && file.water->bodies.size() == 1 && file.water->bodies[0].infinite && file.water->bodies[0].height == 3.0f
-               && file.water->turbidity == 1.2f && file.water->swash == 0.1f && file.water->keep.size() == 1,
+               && file.water->turbidity == 1.2f && file.water->swash == 0.1f && file.water->keep.size() == 1
+               && file.water->bodies[0].waves == 0.5f && file.water->calmArea == 800.0f && file.water->shoreJitter == 0.04f,
            "water: keys read");
     ke::kotor::SceneLight refused;
     expect(!ke::kotor::parseSceneLight(R"({"water": {"bodies": [{"height": 1, "min": [0, 0], "max": [0, 5]}]}})", refused,
@@ -1406,6 +1408,8 @@ void testWater()
     expect(layout.bodies.size() == 1 && std::fabs(layout.bodies[0].height - 2.0f) < 1e-4f && layout.bodies[0].mask == 0
                && std::fabs(layout.bodies[0].minX + 2.0f) < 1e-4f && std::fabs(layout.bodies[0].maxY - 22.0f) < 1e-4f,
            "water: one body at the water's height, its rectangle grown by the margin");
+    // 20 x 20 m of water: a small sheltered body keeps area / calm_area of the waves (5000 m2 by default).
+    expect(std::fabs(layout.bodies[0].waves - 400.0f / 5000.0f) < 1e-4f, "water: a small body is nearly still");
     const std::size_t n = ke::kotor::kWaterMaskSize;
     expect(layout.masks.size() == n * n && layout.masks[(n / 2) * n + n / 2] == 255u && layout.masks[0] == 255u,
            "water: the mask covers the water and grows into the margin");

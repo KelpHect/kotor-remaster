@@ -47,6 +47,7 @@ struct WaterFrame {
     float waveB[kWaves][4];
     float bodyRect[kBodies][4];
     float bodyInfo[kBodies][4];
+    float bodyWave[kBodies][4];
 };
 static_assert(sizeof(WaterFrame) == shader_interface::kWaterFragSet0Binding0BlockBytes);
 
@@ -553,7 +554,7 @@ void VulkanWater::setLayout(const kotor::Scene* scene, const kotor::WaterLayout*
     for (const kotor::WaterBody& body : bodies_) {
         logInfo(concat("Remaster water body: height ", body.height, body.infinite ? " infinite" : "", " x ", body.minX,
                        "..", body.maxX, " y ", body.minY, "..", body.maxY, " mask ", body.mask, " area ", body.area,
-                       " m2"));
+                       " m2 waves ", body.waves));
     }
 }
 
@@ -719,7 +720,11 @@ void VulkanWater::beginFrame(VkCommandBuffer cmd, std::uint32_t slot, const koto
         block.bodyInfo[i][0] = b.height;
         block.bodyInfo[i][1] = b.mask >= 0 ? static_cast<float>(b.mask) : -1.0f;
         block.bodyInfo[i][2] = b.infinite ? 1.0f : 0.0f;
-        block.bodyInfo[i][3] = totalLarge + 0.01f;
+        block.bodyInfo[i][3] = totalLarge * b.waves + 0.01f;
+        block.bodyWave[i][0] = b.waves;
+        block.bodyWave[i][1] = 0.33f + 0.67f * b.waves; // ripples: a third stays on still water
+        block.bodyWave[i][2] = w.shoreJitter;
+        block.bodyWave[i][3] = 0.0f;
     }
     block.params[0] = static_cast<float>(bodyCount);
     block.params[1] = totalHeight;

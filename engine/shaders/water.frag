@@ -51,6 +51,7 @@ layout(set = 0, binding = 0, std140) uniform WaterFrame {
     vec4 waveB[kWaterWaves]; // x angular frequency, y steepness, z phase, w wavelength
     vec4 bodyRect[kWaterBodies]; // min x, min y, max x, max y
     vec4 bodyInfo[kWaterBodies]; // x height, y mask layer (-1 none), z 1 = infinite, w total amplitude
+    vec4 bodyWave[kWaterBodies]; // x the waves' share (small and sheltered water ~0), y the ripples', z shore jitter (m)
 } water;
 
 layout(set = 0, binding = 3) uniform sampler2DArray waterMasks;
@@ -82,15 +83,18 @@ float waveFade(int i, float footprint)
     return clamp(water.waveB[i].w / max(footprint, 1e-4) * 0.25 - 0.5, 0.0, 1.0);
 }
 
-float waterHeight(vec2 p, float t)
+float waterHeight(vec2 p, float t, float share)
 {
+    if (share <= 0.0) {
+        return 0.0;
+    }
     float h = 0.0;
     for (int i = 0; i < kWaterHeightWaves; ++i) {
         vec4 a = water.waveA[i];
         vec4 b = water.waveB[i];
         h += a.w * sin(a.z * dot(a.xy, p) - b.x * t + b.z);
     }
-    return h;
+    return h * share;
 }
 
 // Value noise with its derivatives (xy) and value (z).
@@ -118,7 +122,7 @@ vec3 waterNoise(vec2 p)
 }
 
 // The surface at p: the normal (Gerstner, then ripples) and the crest factor (0 trough .. 1 sharp crest).
-vec3 waterNormal(vec2 p, float t, float footprint, out float crest)
+vec3 waterNormal(vec2 p, float t, float footprint, vec2 share, out float crest)
 {
     vec3 n = vec3(0.0, 0.0, 1.0);
     float sharp = 0.0;
@@ -128,7 +132,7 @@ vec3 waterNormal(vec2 p, float t, float footprint, out float crest)
         vec4 b = water.waveB[i];
         float fade = waveFade(i, footprint);
         float phase = a.z * dot(a.xy, p) - b.x * t + b.z;
-        float ka = a.z * a.w * fade;
+        float ka = a.z * a.w * fade * share.x;
         float c = cos(phase);
         float s = sin(phase);
         n.xy -= a.xy * (ka * c);
@@ -139,7 +143,7 @@ vec3 waterNormal(vec2 p, float t, float footprint, out float crest)
     // How near this point is to every wave cresting at once (1).
     crest = clamp(sharp / sharpest, 0.0, 1.0);
     // Ripples: two layers of noise drifting with the wind at different scales and angles.
-    float strength = water.detail.x * clamp(1.5 - footprint * water.detail.y * 6.0, 0.0, 1.0);
+    float strength = water.detail.x * share.y * clamp(1.5 - footprint * water.detail.y * 6.0, 0.0, 1.0);
     if (strength > 0.0) {
         vec2 wind = water.detail.zw;
         vec2 side = vec2(-wind.y, wind.x);
@@ -196,6 +200,7 @@ WaterHit traceWater(vec3 origin, vec3 dir)
         }
         float h = water.bodyInfo[b].x;
         float amp = water.bodyInfo[b].w;
+        float share = water.bodyWave[b].x;
         if (origin.z < h - amp) {
             continue; // under the water: not drawn from below
         }
@@ -211,14 +216,14 @@ WaterHit traceWater(vec3 origin, vec3 dir)
         // March the height field from the top of the wave slab to its bottom, then bisect the crossing.
         float lo = t0;
         float hi = t1;
-        float fLo = origin.z + dir.z * lo - (h + waterHeight(origin.xy + dir.xy * lo, t));
+        float fLo = origin.z + dir.z * lo - (h + waterHeight(origin.xy + dir.xy * lo, t, share));
         bool crossed = fLo <= 0.0;
         if (!crossed) {
             for (int i = 1; i <= kWaterMarchSteps; ++i) {
                 float s = float(i) / float(kWaterMarchSteps);
                 float tt = mix(t0, t1, s * s);
                 vec3 q = origin + dir * tt;
-                float f = q.z - (h + waterHeight(q.xy, t));
+                float f = q.z - (h + waterHeight(q.xy, t, share));
                 if (f <= 0.0) {
                     hi = tt;
                     crossed = true;
@@ -232,7 +237,7 @@ WaterHit traceWater(vec3 origin, vec3 dir)
             for (int i = 0; i < kWaterRefineSteps; ++i) {
                 float mid = 0.5 * (lo + hi);
                 vec3 q = origin + dir * mid;
-                if (q.z - (h + waterHeight(q.xy, t)) > 0.0) {
+                if (q.z - (h + waterHeight(q.xy, t, share)) > 0.0) {
                     lo = mid;
                 } else {
                     hi = mid;
@@ -363,7 +368,7 @@ float lapHeight(vec2 xy, float t)
     // The run-up: slow surges along the shore, staggered by position so the line breathes rather than pulses.
     vec2 wind = water.detail.zw;
     float wave = 0.5 + 0.5 * sin(t * 0.85 - dot(xy, wind) * 0.35 + waterNoise(xy * 0.08).z * 5.0);
-    return water.optics.w * wave * wave;
+    return water.optics.w * (0.2 + 0.8 * wave * wave);
 }
 
 void beach(vec2 uv, float sceneD, int body)
@@ -390,8 +395,8 @@ void beach(vec2 uv, float sceneD, int body)
     float wet = 1.0 - smoothstep(water.optics.z * 0.35, water.optics.z, above);
     vec3 colour = mix(sand, sand * sand * 1.6 * vec3(0.9, 0.95, 1.0) + sand * 0.15, wet * 0.55);
     // The swash: a thin sheet with lace foam at its leading edge.
-    float lap = lapHeight(ground.xy, t);
-    float sheet = 1.0 - smoothstep(lap - 0.015, lap, above);
+    float lap = lapHeight(ground.xy, t) + water.bodyWave[body].z * (waterNoise(ground.xy * 0.35 + 3.0).z - 0.5);
+    float sheet = 1.0 - smoothstep(lap - 0.03, lap, above);
     if (sheet > 0.0) {
         float lace = foamPattern(ground.xy * 1.6, t);
         float front = smoothstep(lap - 0.04, lap - 0.005, above);
@@ -400,7 +405,11 @@ void beach(vec2 uv, float sceneD, int body)
         float sunUp = water.sunDirection.w * max(water.sunDirection.z, 0.0);
         vec3 foamLight = water.sunRadiance.rgb * (0.25 + 0.75 * sunUp) * 0.6 + ambient * 0.9;
         foamLight = mix(foamLight, vec3(dot(foamLight, vec3(0.2126, 0.7152, 0.0722))), 0.55);
-        vec3 film = mix(colour * (water.shallow.rgb * 0.5 + 0.5), skyAt(reflect(viewRay(uv), vec3(0.0, 0.0, 1.0))), 0.12);
+        // A clear film: the wet sand under it with a faint tint of the water and a sheen of the sky (never darker
+        // than the wet sand around it, which would draw a dark line along the shore).
+        vec3 film = mix(colour * mix(vec3(1.0), water.shallow.rgb * 0.5 + 0.5, 0.3),
+                        skyAt(reflect(viewRay(uv), vec3(0.0, 0.0, 1.0))), 0.15);
+        film = max(film, colour);
         vec3 laceColour = foamLight * 0.85;
         laceColour *= min(1.0, 0.85 / max(max(laceColour.r, max(laceColour.g, laceColour.b)), 1e-3));
         film = mix(film, laceColour, foamCover * water.foam.x);
@@ -440,7 +449,7 @@ void main()
     float testDepth = max(depth, restDepth > 0.0 && restDepth < 1.0 ? restDepth : depth);
     float footprint = max(w.t * water.misc.x, 1e-4);
     float crest = 0.0;
-    vec3 n = waterNormal(w.position.xy, water.eye.w, footprint, crest);
+    vec3 n = waterNormal(w.position.xy, water.eye.w, footprint, water.bodyWave[w.body].xy, crest);
     // Seen from above: keep the normal on the eye's side.
     if (dot(n, -dir) < 0.02) {
         n = normalize(n + dir * (dot(n, dir) + 0.02));
@@ -483,9 +492,10 @@ void main()
         vec3 q = p + refracted * min(straightDistance, 4.0) * water.deep.w;
         vec4 clip = water.viewProj * vec4(q, 1.0);
         vec2 candidate = clip.w > 1e-4 ? clip.xy / clip.w * 0.5 + 0.5 : uv;
-        candidate = clamp(candidate, vec2(0.0), vec2(1.0));
-        float candidateDepth = textureLod(sceneDepth, candidate, 0.0).r;
-        if (candidateDepth > depth) {
+        // Off the screen there is nothing to refract: stay straight through (a clamp would smear the edge texels).
+        bool onScreen = all(greaterThanEqual(candidate, vec2(0.0))) && all(lessThanEqual(candidate, vec2(1.0)));
+        float candidateDepth = onScreen ? textureLod(sceneDepth, candidate, 0.0).r : 0.0;
+        if (onScreen && candidateDepth > depth) {
             refractUv = candidate;
             pathLength = candidateDepth < 1.0 ? length(worldAt(candidate, candidateDepth) - p) : 1e4;
         }
@@ -493,6 +503,17 @@ void main()
     vec3 behind = decode(textureLod(sceneColour, refractUv, 0.0).rgb);
     vec3 behindStraight = decode(textureLod(sceneColour, uv, 0.0).rgb);
     float verticalDepth = floorSeen ? max(h - floorStraight.z, 0.0) : 1e4;
+    // The shoreline: the water ends a little short of where the ground crosses the rest level, by a noise that also
+    // laps slowly, so the waterline and its foam never follow the ground mesh's straight edges.
+    float jitter = water.bodyWave[w.body].z;
+    float shoreShift = 0.0;
+    if (jitter > 0.0 && floorSeen) {
+        float n1 = waterNoise(p.xy * 0.35 + 3.0).z;
+        float n2 = waterNoise(p.xy * 1.4 + 11.0).z;
+        float lapping = 0.5 + 0.5 * sin(water.eye.w * 0.8 - dot(p.xy, water.detail.zw) * 0.3 + n1 * 6.0);
+        shoreShift = jitter * (0.6 * n1 + 0.25 * n2 + 0.35 * lapping);
+    }
+    float shoreDepth = verticalDepth - shoreShift; // below 0: the ground the water left, still wet
 
     // Absorption and turbidity along the path below (the floor fades into the water's own colour within a few
     // metres), and the light the water scatters toward the eye.
@@ -559,7 +580,7 @@ void main()
     float shoreWidth = max(water.foam.y, 0.01);
     // Thin water: over a shallow floor, and the contact line along walls and pillars (the view ray meets them
     // just below the surface).
-    float thin = verticalDepth;
+    float thin = max(shoreDepth, 0.0);
     float shore = floorSeen ? 1.0 - smoothstep(0.0, shoreWidth, thin) : 0.0;
     float pattern = foamPattern(p.xy * 1.8, time);
     float bands = 0.5 + 0.5 * sin(thin / shoreWidth * 9.0 - time * 1.7 + pattern * 4.0);
@@ -584,8 +605,11 @@ void main()
     colour = mix(colour, foamColour, foamCover);
 
     // A soft edge where the water meets the ground, so the shore has no hard line.
-    float edge = smoothstep(0.0, 0.08, min(straightDistance, verticalDepth + 0.02));
-    colour = mix(behindStraight, colour, edge);
+    float edge = smoothstep(0.0, 0.04, min(straightDistance, shoreDepth));
+    // Where the water drew back the ground stays wet: darker, drying within a few centimetres of height.
+    float wetness = floorSeen ? 0.5 * (1.0 - smoothstep(0.0, max(jitter * 1.5, 0.02), -shoreDepth)) : 0.0;
+    vec3 ground = mix(behindStraight, behindStraight * behindStraight * 1.6 + behindStraight * 0.15, wetness);
+    colour = mix(ground, colour, edge);
 
     vec3 encoded = encode(colour);
     // Retail's fog, as the scene's own surfaces have it.
