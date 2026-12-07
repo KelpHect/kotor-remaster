@@ -573,6 +573,22 @@ private:
     std::vector<kotor::EnergyKind> energyKinds_;
     std::vector<kotor::Vec3> energyColours_;
     bool energyLogged_ = false;
+    // The saber ribbon (VulkanSciFi.cpp drawSaberRibbons): each lit blade's world line over the last ~0.1 s of scene
+    // time, keyed by mesh uid and blade, drawn after the blended batches as a fading ribbon plus, while the blade
+    // swings, the blade itself (the retail sweep then fades out, energy.frag saber()).
+    struct SaberRibbonSample {
+        float clock = 0.0f;
+        kotor::Vec3 base;
+        kotor::Vec3 tip;
+    };
+    std::unordered_map<std::uint64_t, std::vector<SaberRibbonSample>> saberHistory_;
+    std::unordered_map<std::uint64_t, std::array<float, 12>> saberModelRows_; // this frame's model rows per blade mesh
+    VkBuffer ribbonBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory ribbonMemory_ = VK_NULL_HANDLE;
+    void* ribbonMapped_ = nullptr;
+    std::uint64_t ribbonFrame_ = 0;
+    void drawSaberRibbons(VkCommandBuffer commandBuffer, PushConstants& push);
+    void destroySaberRibbons();
     const GpuMesh* drawingMesh_ = nullptr; // the mesh drawBatch draws from (recordMeshes), null for particles
 };
 

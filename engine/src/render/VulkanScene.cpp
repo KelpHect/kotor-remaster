@@ -2223,6 +2223,10 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
     if (phase_ == Phase::GBuffer || phase_ == Phase::Mirror || phase_ == Phase::Blended) {
         return drawnMeshes; // the particles go with the additive surfaces, after the composite
     }
+    // Lane holo: the saber ribbons, with the additive surfaces (remaster scenes with a "scifi" block only).
+    if (motion_ != nullptr && view == nullptr && !energyKinds_.empty()) {
+        drawSaberRibbons(commandBuffer, push);
+    }
     // Particles: rebuilt per frame into one slice of a host-visible ring.
     if ((view == nullptr || view->drawParticles) && scene_ != nullptr && !scene_->particleMesh.vertices.empty()) {
         constexpr VkDeviceSize kSliceBytes = 8u * 1024u * 1024u;
@@ -2520,6 +2524,7 @@ void VulkanScene::shutdown()
     destroyRayTracing();
     destroyRelight();
     destroyRemaster();
+    destroySaberRibbons();
     if (particleMapped_ != nullptr) {
         vkUnmapMemory(device_, particleMemory_);
         particleMapped_ = nullptr;
