@@ -587,10 +587,10 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
     } else {
         m = make(SurfaceClass::Unknown, SurfaceSource::Default, "no evidence");
     }
-    if (m.surface == SurfaceClass::Metal && !envMapped && (e.roomGeometry || e.name.starts_with("plc_"))) {
-        // Metal by inference only (the walkmesh, the area, the name): retail gave it no environment map, so it is a
-        // painted panel over metal (the Endar Spire's white walls and ceilings), not bare metal: a dielectric
-        // lobe, satin. Bare metal is what retail made shiny (CM_baremetal, gunmetal).
+    if (m.surface == SurfaceClass::Metal && m.source == SurfaceSource::Area && !envMapped) {
+        // Metal only because the area's floors are: walls and ceilings retail gave no environment map are painted
+        // panels over metal (the Endar Spire's white walls and ceilings), not bare metal: a dielectric lobe, satin.
+        // Bare metal is what retail made shiny (CM_baremetal, gunmetal). Floors keep their walkmesh's metal.
         m.metalness = 0.0f;
         m.roughness = 0.5f;
         m.f0 = 0.04f;

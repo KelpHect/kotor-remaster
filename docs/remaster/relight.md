@@ -31,7 +31,12 @@ surfaces) take their light live, in linear light, then return to the scene targe
   Packed into `motion.w` as `-(1 + roughness x 255 + 256 x metalness x 255)`; a value >= 0 is the texture index (the
   batch drawn as the remaster draws it).
 - **Lightmap**: kept only as an occlusion / detail term, `mix(1, lightmap luminance x 1.4, lightmap_ao)` on the
-  hemisphere.
+  hemisphere and on the ray-traced bounce that replaces it (one denoised GI ray per pixel cannot see a crevice, a
+  corner or the space under a ledge; the lightmap baked them at texel scale). Interiors lit by their own lights want
+  `lightmap_ao` 1: the baked shadows of retail's lights then shape the bounce, and the dark stretches between the
+  lamps stay dark.
+- **Env mask**: on a texture retail env-maps (`envmaptexture`, the env map at 1 - texel alpha), the metalness is
+  scaled by 1 - texel alpha: only the texels retail made shiny are bare metal, not the paint and decals around them.
 - Retail's stencil shadows are not drawn in a relit pass (the key light casts real ones).
 
 ## The file

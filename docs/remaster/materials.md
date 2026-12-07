@@ -37,6 +37,12 @@ Used only when the retail data says nothing, marked `name` or `area` in the log:
   tech/hull/vent/fighter/hawk/..., rock/stone/brick/marble/dirt/sand/....
 - **Area class**: a room texture still unknown takes the area's dominant walkmesh class when that is metal,
   stone or wood (the Endar Spire's walls are metal, Dantooine's courtyard walls stone). Entities never do.
+- **Painted metal**: a texture that is metal only by the area class (walls and ceilings: no walkmesh under them,
+  no name) and that retail gave no environment map is a painted panel over metal, not bare metal: metalness 0,
+  roughness 0.5, F0 0.04 (evidence "painted (no retail env map)"). Floors keep their walkmesh's metal (making
+  Manaan's sunlit metal decks diffuse washed them out). The Endar Spire's white walls and ceilings were full metal (F0 = the
+  white albedo), which put a sheen on everything and took their diffuse light away. Bare metal is what retail made
+  shiny (`CM_baremetal`, `gunmetal`); creatures keep their class (droids).
 - **Entity names** (KotOR's model naming): `P[MF]H*` and `N_/P_<name>H[nn]` heads = skin, `P[MF]B*`,
   `N_COMM*`, `COMM_*` and other `N_` / `P_` bodies = fabric, `twilek_*` = skin, `C_DRD*` / `N_ASTRO*` = metal,
   other `C_*` creatures = skin. A head with a `CM_specmap` env map stays skin (with its sheen).

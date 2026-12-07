@@ -383,8 +383,12 @@ beside a red trim takes red, a floor near a fire takes orange. Two frames:
   (`VulkanRelight::attachGi`: set 5 bindings 3 and 4, the GI and the G-buffer depth; the fragment takes it only where
   the G-buffer holds its own surface) and uses it **in place of** relight's unoccluded sky hemisphere: the rays see
   the sky where it is open and walls where it is not, so interiors are not lit by a sky they cannot see. It feeds
-  the diffuse lobe and, weighted by the Fresnel term, the specular one (the material table makes the Endar Spire's
-  walls metal, which have no diffuse lobe to bleed colour into). The composite then adds no GI (it would add it in the target's 2.2 encoding).
+  the diffuse lobe and, weighted by the Fresnel term, the specular one, both times relight's kept lightmap occlusion
+  (relight.md "Lightmap"). The composite then adds no GI (it would add it in the target's 2.2 encoding).
+
+  The radiance cache's later bounces count at half (`kGiRelitCacheBounce`, `rt_gi.comp`): KotOR's texels carry baked
+  light, so a white corridor's albedo (0.6 to 0.8) made the bounces sum to 3 to 5 times the first and lit every
+  corner alike (the Endar Spire read as a uniformly lit white tube with milky blacks).
 
 With relight and `--rt-shadows` / `--rt-reflections`, the relit batches keep the relight pipelines (their key light
 has its own cascades); the batches relight does not touch (unlit, sky, creatures with `"creatures": false`) take the

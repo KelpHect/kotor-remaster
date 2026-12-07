@@ -118,6 +118,7 @@ private:
     std::array<Image, 2> distance_{};
     Image sceneCopy_;
     std::vector<std::uint8_t> skyRooms_;
+    bool enclosed_ = false; // no sky room, no fog-free room: an interior (the haze takes no ambient in-scatter)
     const kotor::Scene* skyRoomsFor_ = nullptr;
     const void* skyRoomsFile_ = nullptr; // the scene file the sky rooms were taken from
     std::uint32_t skyRoomsRevision_ = 0;
