@@ -51,8 +51,10 @@ height 0.3-7 m above the floor, 160 x `density`, 0.035 m), additive and **dark u
 the moon at night) reaches them through the relight shadow cascades (one tap; set 5 binding 2 of the particle shader,
 bound on relit frames) and glints forward-scattered, so they show in the light shafts and moonlit gaps and vanish in
 shade; the nearest lamps (the particle light list) light them too. Without relight they take the key light unshadowed;
-past the shadows' reach they stay dark. Keep it subtle: `density` 0.3-0.8, `opacity` <= 1. Example (Kashyyyk night):
-`{"type": "spores", "density": 0.5, "colour": [0.9, 1.0, 0.85], "speed": 0.6}`.
+past the shadows' reach they stay dark. Keep it subtle. Under a moon the key light is dim: at `density` 0.5 and
+`opacity` 1 they barely show; Kashyyyk at 23:00 (scenes/kas_m23aa) needed about `density` 1-2, `size` 0.05-0.06,
+`opacity` 2-3 to read near the lanterns and in the moonlit gaps (gpu-tests/vfx/k2). Example:
+`{"type": "spores", "density": 1.5, "size": 0.05, "opacity": 2, "colour": [0.9, 1.0, 0.85], "speed": 0.6}`.
 
 ## Heat haze
 
