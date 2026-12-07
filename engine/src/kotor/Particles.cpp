@@ -2133,6 +2133,8 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
         // Classic never reads vfxKind.
         if (isRetailFireflyEmitter(emitter)) {
             batch.vfxKind = kVfxRetailFirefly;
+        } else if (emitter.texture < scene.textures.size() && isWaterSprayTexture(scene.textures[emitter.texture].name)) {
+            batch.vfxKind = kVfxRetailSpray;
         }
         batch.firstIndex = static_cast<std::uint32_t>(out.vertices.size());
         // 0048f040 fills its vertex array from the end (list[0] in the last slot), so the newest particle draws first

@@ -169,14 +169,27 @@ bool isRetailFireflyEmitter(const EmitterInstance& emitter)
     return name.rfind("bug", 0) == 0 || name.find("firefl") != std::string::npos;
 }
 
+bool isWaterSprayTexture(std::string_view textureName)
+{
+    const std::string name = lower(textureName);
+    for (const char* part : {"waves", "spray", "splash", "waterfall", "foam"}) {
+        if (name.find(part) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const ParticleVfxSettings* particleVfxForDraw(const Scene& scene)
 {
     if (const ParticleVfxSettings* file = sceneParticleVfx(scene)) {
         return file;
     }
-    const bool fireflies = std::any_of(scene.emitters.begin(), scene.emitters.end(),
-                                       [](const EmitterInstance& emitter) { return isRetailFireflyEmitter(emitter); });
-    if (!fireflies) {
+    const bool restyled = std::any_of(scene.emitters.begin(), scene.emitters.end(), [&](const EmitterInstance& emitter) {
+        return isRetailFireflyEmitter(emitter)
+            || (emitter.texture < scene.textures.size() && isWaterSprayTexture(scene.textures[emitter.texture].name));
+    });
+    if (!restyled) {
         return nullptr;
     }
     static const ParticleVfxSettings defaults = [] {

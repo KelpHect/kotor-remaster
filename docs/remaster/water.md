@@ -86,7 +86,7 @@ out of the acceleration structure and the analytic surface is not a triangle mes
 | `enabled` | true | |
 | `hide` | [] | more texture names to hide; a trailing `*` matches a prefix |
 | `keep` | [] | names never hidden (a Water-class waterfall) |
-| `hide_water_class` | true | hide what the material table classes as Water |
+| `hide_water_class` | true | hide what the material table classes as Water and mostly lies flat; a Water-class texture whose triangles mostly stand (steeper than 45 degrees: falls, fountain sheets, manm26ac `lma_waterfall`) stays drawn (`standingShare`) |
 | `auto_bodies` | true | a body per height of the hidden Water-class surfaces |
 | `bodies` | [] | `{"height": z, "min": [x, y], "max": [x, y]}` or `{"height": z, "infinite": true}`; optional `"waves"` 0..1 (default 1) |
 | `calm_area` | 5000 m2 | an automatic body smaller than this is sheltered: it keeps area / calm_area of the waves (at least 5 %) and a third of the ripples, so pools and channels stay nearly still while the open sea keeps its swell |

@@ -83,7 +83,7 @@ struct ParticleVfxSettings {
     // particle pipelines: "ambient": [{"type": ...}, ...].
     std::vector<AmbientEffect> ambient;
     // Not a file key: set on the defaults particleVfxForDraw gives a scene without a block, where only retail's
-    // fireflies take the particle pipelines and every other sprite draws as before.
+    // fireflies and water spray take the particle pipelines and every other sprite draws as before.
     bool firefliesOnly = false;
 };
 
@@ -158,8 +158,13 @@ void stretchSparks(Scene& scene, Vec3 eye);
 // shader draws them as tiny warm glowing points with a slow blink instead of retail's white flare discs.
 inline constexpr std::uint8_t kVfxRetailFirefly = 11;
 bool isRetailFireflyEmitter(const EmitterInstance& emitter);
+// Retail's falling-water spray and splash sprites (texture name with waves, spray, splash, waterfall or foam; manm26ac
+// lma_waves02 along the channel partitions): tagged kVfxRetailSpray, drawn as soft round white mist on the remaster
+// particle pipelines (no hard sprite edge where they cut the water).
+inline constexpr std::uint8_t kVfxRetailSpray = 12;
+bool isWaterSprayTexture(std::string_view textureName);
 // What the remaster particle pass draws with: the scene file's "particles" block, else (a scene with retail
-// fireflies) defaults that restyle only the fireflies (firefliesOnly); null when neither.
+// fireflies or water spray) defaults that restyle only those (firefliesOnly); null when neither.
 const ParticleVfxSettings* particleVfxForDraw(const Scene& scene);
 // The file's "firefly_density" (its "particles" block, enabled or not), else 1.
 float fireflyDensity(const Scene& scene);
