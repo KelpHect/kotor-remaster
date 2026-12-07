@@ -120,7 +120,7 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
         // A retail bin is a 2.6 m cell (InitGrassBins 00456e00): the blades per square metre give the spacing,
         // and the new blades scatter within about one spacing of their retail blade.
         const float perSquareMetre = std::max(static_cast<float>(quads) / (2.6f * 2.6f), 0.25f);
-        const float spread = std::clamp(0.8f / std::sqrt(perSquareMetre), 0.15f, 1.2f);
+        const float spread = std::clamp(1.2f / std::sqrt(perSquareMetre), 0.15f, 1.5f);
         batch.firstIndex = static_cast<std::uint32_t>(scene.indices.size());
         batch.blend = BlendMode::Opaque; // solid and alpha tested: writes depth and the motion FSR needs
         batch.alphaRef = 0.3f; // low: a thin blade magnified stays one stem, not a string of beads
