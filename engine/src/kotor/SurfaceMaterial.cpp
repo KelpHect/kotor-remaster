@@ -448,7 +448,7 @@ SurfaceMaterial surfaceDefaults(SurfaceClass surface)
     case SurfaceClass::Wood: m.roughness = 0.7f; m.f0 = 0.04f; break;
     case SurfaceClass::Fabric: m.roughness = 0.95f; m.f0 = 0.03f; break;
     case SurfaceClass::Skin: m.roughness = 0.55f; m.f0 = 0.028f; break;
-    case SurfaceClass::Foliage: m.roughness = 0.6f; m.f0 = 0.03f; break;
+    case SurfaceClass::Foliage: m.roughness = 0.9f; m.f0 = 0.03f; break; // matte: grass-named terrain must not shine
     case SurfaceClass::Emissive: m.roughness = 0.5f; m.f0 = 0.04f; break;
     case SurfaceClass::Sky: m.roughness = 1.0f; m.f0 = 0.0f; break;
     default: m.roughness = 0.8f; m.f0 = 0.04f; break;
