@@ -131,6 +131,16 @@ struct SceneLight {
     std::optional<WaterSettings> water;
     // Lane nature (kotor/Nature.h): wind on foliage, the dense grass, the foliage light terms.
     std::optional<NatureSettings> nature;
+    // Lane pbr (docs/remaster/pbr.md): "pbr": {"enabled", "dir", "normal", "parallax", "ao"}: the generated
+    // material maps for this scene (dir replaces --remaster-pbr-dir; the scales multiply the maps' strengths).
+    struct Pbr {
+        bool enabled = true;
+        std::string dir;
+        float normal = 1.0f;
+        float parallax = 1.0f;
+        float ao = 1.0f;
+    };
+    std::optional<Pbr> pbr;
     bool hasSun = false;
     bool hasAmbient = false;
     bool hasFog = false;

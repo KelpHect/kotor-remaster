@@ -1,4 +1,5 @@
 #include "render/VulkanRemaster.h"
+#include "render/GpuProfiler.h"
 #include "kotor/ParticleVfx.h"
 #include "render/VulkanMemoryBudget.h"
 #include "render/VulkanPathTracer.h"
@@ -26,6 +27,17 @@ namespace {
 // Instance masks and geometry record flags: shaders/rt/rt_common.glsl.
 constexpr std::uint32_t kMaskStatic = 1u;
 constexpr std::uint32_t kMaskDynamic = 2u;
+// Lane perf: a dynamic instance smaller than kSmallInstanceRadius (a hilt, a dropped item, a grenade): in the shadow
+// and reflection rays like any dynamic one, left out of the AO and GI rays (rt_common.glsl kMaskGiAo), whose
+// cosine-weighted, denoised result it cannot change visibly.
+constexpr std::uint32_t kMaskSmall = 4u;
+constexpr float kSmallInstanceRadius = 0.2f;
+// What VulkanScene pads a moving mesh's view-culling box by (buildCullBoxes: jitter, then the vertex ring's lag).
+constexpr float kMeshBoxPad = 0.3f;
+// TLAS culling (VulkanRemaster::rtKeeps): the radius around the eye inside which every dynamic instance stays in the
+// TLAS, and the margin of the view's side planes beyond it (metres).
+constexpr float kRtKeepRadius = 24.0f;
+constexpr float kRtViewMargin = 4.0f;
 constexpr std::uint32_t kGeomAlphaTest = 1u;
 constexpr std::uint32_t kGeomLightmap = 2u;
 constexpr std::uint32_t kGeomDynamic = 4u;
@@ -1790,9 +1802,11 @@ void VulkanRemaster::traceScene(VkCommandBuffer commandBuffer)
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, tracedLayout_, 0, 2, sets, 0, nullptr);
         vkCmdPushConstants(commandBuffer, tracedLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pad), pad);
         vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+        gpuProfiler().mark(commandBuffer, pipeline == shadowsPipeline_ ? "rt-shadows" : "rt-reflections");
     }
     if (denoise) {
         denoiseReflections(commandBuffer);
+        gpuProfiler().mark(commandBuffer, "refl-denoise");
     }
     // Storage writes -> the scene pass's fragment reads (and the screen passes' compute, which follow).
     VkMemoryBarrier barrier{};
@@ -2329,7 +2343,7 @@ void VulkanRemaster::readTimestamps(std::uint32_t slot)
         logInfo(concat("remaster gpu ms (avg of ", timeFrames_, " frames, ", extent_.width, "x", extent_.height,
                        "): as ", ms(kStampAs), " shadowmap ", ms(kStampShadowMap), " gbuffer ", ms(kStampGBuffer),
                        " rays ", ms(kStampRays), " denoise ", ms(kStampDenoise), " scene ", ms(kStampScene),
-                       " post+ui ", ms(kStampEnd), " frame ", ms(0), " | lights ", lightCount_, " emissive ", emissiveCount_, " instances ", lastInstanceCount_, " blas ",
+                       " post+ui ", ms(kStampEnd), " frame ", ms(0), " | ray quality ", rayQuality_, " lights ", lightCount_, " emissive ", emissiveCount_, " instances ", lastInstanceCount_, " (small ", smallInstances_, ", culled ", rtCulled_, ") blas ",
                        blas_.size(), " (", blasBytes_ / (1024u * 1024u), " MiB) builds ", blasBuilds_, " refits ",
                        blasUpdates_));
         timeSums_ = {};
@@ -2564,8 +2578,37 @@ const char* VulkanRemaster::checkTlasInstance(const Placed& p, const std::unorde
     return nullptr;
 }
 
+bool VulkanRemaster::rtKeeps(const RemasterInstance& instance, const kotor::Vec3& eye, const CullFrustum& frustum) const
+{
+    if (!frustum.active() || !instance.dynamic || instance.key == kStaticKey || !instance.meshBox.valid()) {
+        return true;
+    }
+    // The box in world space (rotation + translation of the model matrix, as CullFrustum::visible).
+    const CullBox& box = instance.meshBox;
+    const float* m = instance.model.data();
+    const kotor::Vec3 c{(box.low.x + box.high.x) * 0.5f, (box.low.y + box.high.y) * 0.5f, (box.low.z + box.high.z) * 0.5f};
+    const kotor::Vec3 e{(box.high.x - box.low.x) * 0.5f, (box.high.y - box.low.y) * 0.5f, (box.high.z - box.low.z) * 0.5f};
+    const kotor::Vec3 wc{m[0] * c.x + m[4] * c.y + m[8] * c.z + m[12], m[1] * c.x + m[5] * c.y + m[9] * c.z + m[13],
+                         m[2] * c.x + m[6] * c.y + m[10] * c.z + m[14]};
+    const kotor::Vec3 we{std::abs(m[0]) * e.x + std::abs(m[4]) * e.y + std::abs(m[8]) * e.z,
+                         std::abs(m[1]) * e.x + std::abs(m[5]) * e.y + std::abs(m[9]) * e.z,
+                         std::abs(m[2]) * e.x + std::abs(m[6]) * e.y + std::abs(m[10]) * e.z};
+    // Near the eye: kept whatever the direction, for the off-screen shadows (a lamp's or the sun's) and reflections
+    // (behind the camera in a polished floor) of what stands around the viewer.
+    const float dx = std::max(std::abs(wc.x - eye.x) - we.x, 0.0f);
+    const float dy = std::max(std::abs(wc.y - eye.y) - we.y, 0.0f);
+    const float dz = std::max(std::abs(wc.z - eye.z) - we.z, 0.0f);
+    if (dx * dx + dy * dy + dz * dz <= kRtKeepRadius * kRtKeepRadius) {
+        return true;
+    }
+    // Farther: kept when inside the view's side planes grown by kRtViewMargin plus three times its height (a low sun
+    // casts a shadow about three heights long into the view from a tree or a building outside it).
+    return frustum.visible(wc, we, kRtViewMargin + 3.0f * 2.0f * we.z);
+}
+
 void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
-                                                 const std::vector<RemasterInstance>& instances)
+                                                 const std::vector<RemasterInstance>& instances,
+                                                 const kotor::Vec3& eye, const float* viewProjection)
 {
     if (rtFilterLog_.meshes != 0) {
         logInfo(concat("remaster RT geometry", scene_ != nullptr ? concat(" on ", scene_->module) : std::string(),
@@ -2606,6 +2649,9 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     std::unordered_set<const Blas*> queued;
     VkDeviceSize scratchTotal = 0;
     blasBytes_ = 0;
+    // TLAS culling (setRtCulling): not with the path tracer, nor in KOTOR_RT_PHASE=static.
+    const CullFrustum rtFrustum(rtCulling_ && !pathTracer_ && viewProjection != nullptr ? viewProjection : nullptr);
+    rtCulled_ = 0;
 
     // `vertexBuffer`: this frame's vertices (an animated mesh's ring slot); the indices are the entry's
     // filtered list (no zero-area triangles), not the mesh's raster index buffer.
@@ -2642,6 +2688,12 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     for (const RemasterInstance& instance : instances) {
         if (instance.batches == nullptr || instance.vertexBuffer == VK_NULL_HANDLE
             || instance.indexBuffer == VK_NULL_HANDLE || instance.vertexCount == 0 || instance.indexCount < 3u) {
+            continue;
+        }
+        if (!rtKeeps(instance, eye, rtFrustum)) {
+            // Out of this frame's TLAS, no refit: its BLAS stays (lastUsed) for 120 frames, so it comes back with a
+            // refit, not a full build.
+            ++rtCulled_;
             continue;
         }
         const auto at = std::lower_bound(keys.begin(), keys.end(), instance.key);
@@ -3005,6 +3057,7 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
     // TLAS sizes.
     const std::uint32_t instanceCount = static_cast<std::uint32_t>(placed.size());
     lastInstanceCount_ = instanceCount;
+    smallInstances_ = 0;
     if (data.tlasCapacity < std::max(instanceCount, 1u)) {
         retire(data.tlas);
         data.tlasCapacity = std::max(64u, instanceCount * 2u);
@@ -3100,6 +3153,18 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
         }
         instance.instanceCustomIndex = recordBase & 0xFFFFFFu;
         instance.mask = p.instance->dynamic ? kMaskDynamic : kMaskStatic;
+        if (p.instance->dynamic && p.instance->key != kStaticKey && p.instance->meshBox.valid()) {
+            const CullBox& box = p.instance->meshBox;
+            const kotor::Vec3 half{(box.high.x - box.low.x) * 0.5f - kMeshBoxPad, (box.high.y - box.low.y) * 0.5f - kMeshBoxPad,
+                                   (box.high.z - box.low.z) * 0.5f - kMeshBoxPad};
+            const float radius = std::sqrt(std::max(half.x, 0.0f) * std::max(half.x, 0.0f)
+                                           + std::max(half.y, 0.0f) * std::max(half.y, 0.0f)
+                                           + std::max(half.z, 0.0f) * std::max(half.z, 0.0f));
+            if (radius < kSmallInstanceRadius) {
+                instance.mask = kMaskSmall;
+                ++smallInstances_;
+            }
+        }
         instance.instanceShaderBindingTableRecordOffset = 0;
         instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         instance.accelerationStructureReference = p.blas->address;
@@ -3604,6 +3669,16 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
     }
 }
 
+VulkanRemaster::RayCounts VulkanRemaster::rayCounts(int level) const
+{
+    // base, medium, high, ultra. Base is the ray tracing of before: one GI ray, one reflection ray, the AO setting.
+    static constexpr std::array<int, 4> kGi{1, 2, 4, 8};
+    static constexpr std::array<int, 4> kReflections{1, 2, 4, 8};
+    static constexpr std::array<int, 4> kAo{0, 4, 6, 8};
+    const auto q = static_cast<std::size_t>(std::clamp(level, 0, 3));
+    return {kGi[q], kReflections[q], std::clamp(std::max(settings_.aoRays, kAo[q]), 1, 16)};
+}
+
 void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamera& camera, VkExtent2D extent,
                                      const float* viewProjection, const float* previousViewProjection)
 {
@@ -3616,7 +3691,12 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     const Mat4 invViewProj = inverse(viewProj);
     std::memcpy(block.viewProj, viewProj.m, sizeof(block.viewProj));
     std::memcpy(block.invViewProj, invViewProj.m, sizeof(block.invViewProj));
-    std::memcpy(block.prevViewProj, previousViewProjection, sizeof(block.prevViewProj));
+    // After a cut rm-frame hands the current matrix as the previous one; the denoiser's reprojection wants the camera
+    // the last frame's positions were drawn with.
+    std::memcpy(block.prevViewProj, cutPending_ && hasLastViewProj_ ? lastViewProj_.data() : previousViewProjection,
+                sizeof(block.prevViewProj));
+    std::memcpy(lastViewProj_.data(), viewProjection, sizeof(float) * 16u);
+    hasLastViewProj_ = true;
     const float pixelAngle = 2.0f * std::tan(camera.fovYDegrees * 3.14159265f / 360.0f)
         / static_cast<float>(std::max(extent.height, 1u));
     block.eye[0] = camera.eye.x;
@@ -3636,7 +3716,11 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.tuning[0] = std::clamp(settings_.shadowStrength, 0.0f, 1.0f);
     block.tuning[1] = settings_.aoRadius;
     block.tuning[2] = settings_.giStrength;
-    block.tuning[3] = static_cast<float>(std::clamp(settings_.aoRays, 1, 16));
+    // The ray quality level (lane perf) only at the full workload: the canary's reduced levels keep the base rays.
+    const RayCounts rays = rayCounts(workloadScale_ >= 1.0f ? rayQuality_ : 0);
+    block.tuning[3] = static_cast<float>(rays.ao);
+    block.shadowParams[2] = static_cast<float>(rays.gi);
+    block.shadowParams[3] = static_cast<float>(rays.reflections);
     // Ray budgets (kSceneRayBudget, kAoRayBudget): the scene pass's counter, and the AO rays per pixel the
     // AO budget allows at this resolution (16 at most, 1 at least).
     const std::uint64_t pixels = std::max<std::uint64_t>(static_cast<std::uint64_t>(extent.width) * extent.height, 1u);
@@ -3661,7 +3745,7 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
     block.tuning2[3] = static_cast<float>(data.hasFrame ? data.recordCount : 0u);
     block.tuning2[0] = settings_.emissiveStrength;
     block.tuning2[1] = settings_.lightRadius;
-    block.tuning2[2] = resetHistory_ ? 1.0f : 0.0f;
+    block.tuning2[2] = resetHistory_ || cutPending_ ? 1.0f : 0.0f;
     block.frame[1] = static_cast<std::uint32_t>(frameNumber_);
     block.frame[2] = extent.width;
     block.frame[3] = extent.height;
@@ -3900,7 +3984,12 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
                              bool cut, const std::vector<RemasterInstance>& instances, kotor::Vec3 shadowFocus)
 {
     if (cut) {
-        resetHistory_ = true; // rm-frame's cut (new scene, teleport, camera shot change): no reprojection
+        // rm-frame's cut (teleport, camera shot change, a dialogue's next line): the reflections and the emissive
+        // reservoirs start over (view-dependent), but AO, GI and the emissive light keep their history: their
+        // temporal pass reprojects through the true last camera (writeFrameBlock) and keeps only the pixels whose
+        // world position matches, so shot / reverse-shot dialogue cameras reuse what both saw (lane perf: the
+        // blotchy 1-ray GI that followed every cut). A new scene or a resize still drops everything (resetHistory_).
+        cutPending_ = true;
     }
     if (!ready_) {
         return;
@@ -3927,14 +4016,16 @@ void VulkanRemaster::prepare(VkCommandBuffer commandBuffer, const kotor::Scene& 
     if (modes_.rayTracing()) {
         writeLights(scene, instances); // before the descriptors: the buffers may grow
         // A texture index past what the set holds would read an unwritten descriptor.
-        buildAccelerationStructures(commandBuffer, instances);
+        buildAccelerationStructures(commandBuffer, instances, camera.eye, viewProjection);
         updateSlotSets();
     }
     stamp(commandBuffer, kStampAs);
+    gpuProfiler().mark(commandBuffer, "as-build");
     if (modes_.shadowMaps) {
         renderShadowMap(commandBuffer, scene, instances, shadowFocus);
     }
     stamp(commandBuffer, kStampShadowMap);
+    gpuProfiler().mark(commandBuffer, "shadow-cube");
     writeFrameBlock(scene, camera, extent, viewProjection, previousViewProjection);
     preparedExtent_ = extent;
     // No rays without this frame's TLAS and at least one texture descriptor (texture 0 stands in for
@@ -4039,6 +4130,7 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
         denoiser_->reset();
     }
     resetHistory_ = false;
+    cutPending_ = false;
     const auto screenSet = [&](VkDescriptorSet set, VkImageView signal) {
         writeImage(set, 0, sampled, gNormal_.view, pointSampler_);
         writeImage(set, 1, sampled, gAlbedo_.view, pointSampler_);
@@ -4058,6 +4150,7 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, screenLayout_, 0, 2, sets, 0, nullptr);
         vkCmdPushConstants(commandBuffer, screenLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
         vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+        gpuProfiler().mark(commandBuffer, "rt-ao");
     }
     if (modes_.rtGi) {
         if (!cacheCleared_) {
@@ -4078,9 +4171,11 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giLayout_, 0, 4, sets, 0, nullptr);
         vkCmdPushConstants(commandBuffer, giLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
         vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+        gpuProfiler().mark(commandBuffer, "rt-gi");
         computeBarrier(commandBuffer);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, cacheResolvePipeline_);
         vkCmdDispatch(commandBuffer, (cache_->entries() + 63u) / 64u, 1, 1);
+        gpuProfiler().mark(commandBuffer, "rt-gi-cache");
     }
     if (modes_.rtEmissive && emissivePipeline_ != VK_NULL_HANDLE && reservoirBuffers_[0] != VK_NULL_HANDLE) {
         // Pass 0 reads the last frame's reservoirs and writes this frame's; pass 1 reads this frame's.
@@ -4117,6 +4212,7 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
             computeBarrier(commandBuffer);
         }
         push.pad[0] = 0u;
+        gpuProfiler().mark(commandBuffer, "rt-emissive");
     }
     computeBarrier(commandBuffer);
     stamp(commandBuffer, kStampRays);
@@ -4128,6 +4224,7 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
         ? denoiser_->denoise(*this, commandBuffer, slot_, RemasterSignal::Emissive, emissiveNoisy_.view)
         : emissiveNoisy_.view;
     stamp(commandBuffer, kStampDenoise);
+    gpuProfiler().mark(commandBuffer, "denoise");
     writeImage(data.compositeSet, 0, sampled, aoResult_, pointSampler_);
     writeImage(data.compositeSet, 1, sampled, giResult_, pointSampler_);
     writeImage(data.compositeSet, 2, sampled, gNormal_.view, pointSampler_);
@@ -4214,6 +4311,7 @@ void VulkanRemaster::endFrame(VkCommandBuffer commandBuffer)
         return;
     }
     stamp(commandBuffer, kStampEnd);
+    cutPending_ = false;
     traced_ = false;
     sceneTraced_ = false;
     sceneRaysRecorded_ = false;

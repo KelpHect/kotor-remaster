@@ -7,6 +7,7 @@
 #include "kotor/SciFi.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
+#include "render/Culling.h"
 #include "kotor/Water.h"
 #include "render/GpuSafety.h"
 #include "render/SpirvCapabilities.h"
@@ -1383,6 +1384,55 @@ void testSaberLights()
     expect(red.x == 1.0f && red.y < 0.5f, "saber light: colour by name without texels");
 }
 
+// Lane perf: view culling keeps everything that could reach the view, and the ray quality settings.
+void testPerf()
+{
+    // A 60 degree view from the origin along +x (GL-style matrix, column major, y up = z world is not needed here).
+    const float f = 1.0f / std::tan(30.0f * 3.14159265f / 180.0f);
+    // View: x forward -> -z eye, y left -> -x eye... use eye axes: right = -y, up = z, back = -x.
+    const float view[16] = {0.0f, 0.0f, -1.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    const float n = 0.1f;
+    const float fa = 100.0f;
+    const float proj[16] = {f, 0.0f, 0.0f, 0.0f, 0.0f, f, 0.0f, 0.0f, 0.0f, 0.0f, (fa + n) / (n - fa), -1.0f,
+                            0.0f, 0.0f, 2.0f * fa * n / (n - fa), 0.0f};
+    float vp[16];
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) {
+                sum += proj[k * 4 + r] * view[c * 4 + k];
+            }
+            vp[c * 4 + r] = sum;
+        }
+    }
+    const ke::CullFrustum frustum(vp);
+    expect(frustum.active(), "culling: frustum from a view-projection");
+    const auto box = [](float x, float y, float z, float h) {
+        ke::CullBox b;
+        b.add({x - h, y - h, z - h});
+        b.add({x + h, y + h, z + h});
+        return b;
+    };
+    expect(frustum.visible(box(10.0f, 0.0f, 0.0f, 0.5f), nullptr), "culling: a box ahead is kept");
+    expect(!frustum.visible(box(-10.0f, 0.0f, 0.0f, 0.5f), nullptr), "culling: a box behind the eye is dropped");
+    expect(!frustum.visible(box(10.0f, 30.0f, 0.0f, 0.5f), nullptr), "culling: a box far to the side is dropped");
+    expect(frustum.visible(box(10.0f, 6.0f, 0.0f, 0.5f), nullptr), "culling: a box across the edge is kept");
+    expect(frustum.visible(box(500.0f, 0.0f, 0.0f, 0.5f), nullptr), "culling: past the far plane is kept (no depth test)");
+    expect(frustum.visible(box(0.0f, 0.0f, 0.0f, 0.05f), nullptr), "culling: a box around the eye is kept");
+    const float turned[16] = {-1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    expect(frustum.visible(box(-10.0f, 0.0f, 0.0f, 0.5f), turned), "culling: the model matrix places the box");
+    expect(ke::CullFrustum{}.visible(box(-10.0f, 0.0f, 0.0f, 0.5f), nullptr), "culling: no frustum culls nothing");
+    expect(frustum.visible(ke::CullBox{}, nullptr), "culling: an invalid box is never culled");
+
+    ke::RemasterSettings settings;
+    expect(settings.culling && settings.rayTracing.quality == -1, "perf: culling on and ray quality auto by default");
+    expect(ke::applyRemasterArg("--remaster-no-culling", "", settings) && !settings.culling, "--remaster-no-culling");
+    expect(ke::applyRemasterArg("--rt-quality", "high", settings) && settings.rayTracing.quality == 2, "--rt-quality high");
+    expect(!ke::applyRemasterArg("--rt-quality", "max", settings), "--rt-quality refuses an unknown level");
+    expect(ke::applyRemasterArg("--rt-budget-ms", "8.3", settings) && std::abs(settings.rayTracing.budgetMs - 8.3f) < 1e-4f,
+           "--rt-budget-ms");
+}
+
 void testParticleVfx()
 {
     using ke::kotor::BlendMode;
@@ -1678,6 +1728,7 @@ void testWater()
 int main()
 {
     testFramePacing();
+    testPerf();
     testCinema();
     testSha();
     testResref();
