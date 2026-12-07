@@ -63,6 +63,10 @@ layout(set = 4, binding = 0) uniform Frame {
     mat4 previousViewProjection;
     vec4 frameParams; // w: the texture mip bias for the temporal upscaler
 } frame;
+// Lane pbr (docs/remaster/pbr.md, VulkanScene::gbufferPipelineLayout): the batch's material maps; set 7 r is the
+// roughness (0: the material table's), which rt_reflections.comp takes as a floor (never glossier). The flat pair
+// without maps.
+layout(set = 7, binding = 0) uniform sampler2D pbrSurface;
 #endif
 
 // A blended texel at or below this cover is a hole to the G-buffer, as to the rays (kotor::matterAlphaRef).
@@ -133,6 +137,10 @@ void main()
     // rt_traced.glsl kTraced*: 1 a shadow receiver (scene_rt.frag lights it: shade mode 0), 2 lightmapped
     // (its shadows come from dynamic casters only), 4 environment mapped (a mirror ray).
     float flags = (pc.params.w < 0.5 ? 1.0 : 0.0) + (pc.params.y > 0.5 ? 2.0 : 0.0) + (pc.params.z > 0.5 ? 4.0 : 0.0);
+    // Above the flags, x 16: the material map's roughness in 63 steps (rt_traced.glsl kTracedRoughnessSteps; 0 = no
+    // map). At most 8 + 7 + 16 x 63 = 1023: exact in the RGBA16F target.
+    float mapRoughness = texture(pbrSurface, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w).r;
+    flags += 16.0 * floor(clamp(mapRoughness, 0.0, 1.0) * 63.0 + 0.5);
     outShade = vec4(shade, flags + 8.0); // 8: a surface is here (0 is the clear value)
     // pc.viewProjection[3] is the remaster push block's motion (this pipeline's layout): w the material record.
     float record = floor(max(pc.viewProjection[3][3], 0.0));
