@@ -833,6 +833,21 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.install = value;
             continue;
         }
+        if (arg == "--override-dir") {
+            const char* value = requireValue();
+            if (value == nullptr || *value == '\0') {
+                return fail(std::move(result), "--override-dir requires a folder");
+            }
+            result.options.overrideDirs.emplace_back(value);
+            continue;
+        }
+        if (arg == "--override-max-size") {
+            const char* value = requireValue();
+            if (!parseInteger(value, 0, result.options.overrideMaxSize)) {
+                return fail(std::move(result), "--override-max-size requires a pixel count (0 = unlimited)");
+            }
+            continue;
+        }
         if (arg == "--minigame-render-check") {
             result.options.minigameRenderCheck = true;
             continue;
@@ -1221,6 +1236,9 @@ void printUsage()
         << "\n"
         << "KotOR module (C++ data layer):\n"
         << "  --install <dir>       KotOR install (default: KOTOR_INSTALL or the Steam path)\n"
+        << "  --override-dir <dir>  An extra Override folder outside the install (read-only; repeatable, the last\n"
+        << "                        wins; KOTOR_OVERRIDE_DIRS holds more, ';' separated, which come first)\n"
+        << "  --override-max-size <px>  Largest side of a pack texture (default 2048; larger ones are downsampled)\n"
         << "  --module <stem>       Load one module, e.g. end_m01aa or tar_m02af\n"
         << "  --scene-stats         Parse the module, print counts, then exit\n"
         << "  --content-stats       Print one JSON content line, then exit\n"
