@@ -77,7 +77,7 @@ inline constexpr Entry kEntries[] = {
     {"atmos_march.comp", "kAtmosMarchCompSpv", "46a89ec059b0f02aa9f65a3252dc494ac2f6a49264b575067de70cc35083218d", 35496u},
     {"atmos_temporal.comp", "kAtmosTemporalCompSpv", "f5f0dfb783ad56840ab4e7738580a6747d2938fa66550a55a910f7e8e4b35dc5", 13008u},
     {"atmos_skyview.comp", "kAtmosSkyviewCompSpv", "f72787c3c95c32814c4f7cd6523e90d3697e283a623845d44f98aa1b98f07505", 18940u},
-    {"atmos_composite.frag", "kAtmosCompositeFragSpv", "faafc93dc7c95e0e5cc21b049a44cd372d44c0912216a8985e5eddd2e52b1451", 73620u},
+    {"atmos_composite.frag", "kAtmosCompositeFragSpv", "b223cb8a5711316c51c96e3b95e5cba56ed79120b788a462e166442764f4561b", 79960u},
     {"atmos_measure.comp", "kAtmosMeasureCompSpv", "b17d74014cfcfd571ab2289b2aed840b2896d7214eed1879455af413116361a5", 11840u},
     {"atmos_resolve.comp", "kAtmosResolveCompSpv", "5081d29dc22d0db6a2cc80c6f84f97f95cd15814b30af076c88d3db6105e6bb8", 6108u},
     {"atmos_far.comp", "kAtmosFarCompSpv", "33f3f4c2143e13646c69d79d2fa4d0d3cb6bde907328473b199a9256e5d8d98c", 30460u},
