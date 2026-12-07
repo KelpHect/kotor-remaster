@@ -13,8 +13,8 @@ the remaster frame records nothing new and draws with its own pipelines.
 
 ## What it does
 
-Lightmapped and vertex-lit surfaces (rooms, creatures, doors, placeables; not the `_sky` rooms, unlit or effect
-surfaces) take their light live, in linear light, then return to the scene target's 2.2 encoding:
+Lightmapped and vertex-lit surfaces (rooms, creatures, doors, placeables; not the `_sky` rooms, a scene file's
+listed `sky.rooms`, sky-class surfaces, unlit or effect surfaces) take their light live, in linear light, then return to the scene target's 2.2 encoding:
 
 - **Key light**: the sun by day, the moon by night (`kotor::SkyState::keyDirection`). Three cascades (2048², bounding
   spheres of the view's slices, texel-snapped), PCSS: a blocker search, then a 16-tap Poisson filter with hardware

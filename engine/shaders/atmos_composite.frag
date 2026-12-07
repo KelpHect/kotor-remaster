@@ -212,7 +212,8 @@ void main()
     vec3 world = atmosWorldAt(vUv, sky ? 0.999999 : depth);
     float distanceHere = sky ? kAtmosSkyDistance : length(world - atmos.eye.xyz);
     int debugView = int(atmos.shadow.w);
-    bool worldsSky = atmos.keyLight.w > 0.5 || atmos.worldTime.w > 0.5 || atmos.far2.y > 0.5 || atmos.horizon1.w > 0.5;
+    bool worldsSky = atmos.keyLight.w > 0.5 || atmos.worldTime.w > 0.5 || atmos.far2.y > 0.5 || atmos.horizon1.w > 0.5
+        || atmos.moonParams[0].x > 0.5;
     if (sky && (atmos.skySunDisc.w > 0.5 || worldsSky)) {
         // The sky behind, in the scene's linear light before the exposure.
         vec3 dir = normalize(world - atmos.eye.xyz);
@@ -237,6 +238,8 @@ void main()
             back = mix(proceduralSky(dir) * (zenith * atmos.skyDaylight.w), painted, ground);
         }
         float openSky = (1.0 - ground) * smoothstep(-0.02, 0.01, dir.z);
+        // Lane worlds: the moons behind the sun's glare and the clouds.
+        back += worldsMoons(dir, back) * openSky;
         if (atmos.keyLight.w > 0.5) {
             back += worldsSunDiscs(dir, 1.0) * openSky;
         }
@@ -265,6 +268,7 @@ void main()
         vec3 dir = normalize(world - atmos.eye.xyz);
         vec3 zenith = mix(vec3(1.0), atmos.skyZenith.rgb, sqrt(clamp(dir.z, 0.0, 1.0)));
         vec3 back = proceduralSky(dir) * (zenith * atmos.skyDaylight.w);
+        back += worldsMoons(dir, back) * smoothstep(-0.02, 0.01, dir.z);
         if (atmos.keyLight.w > 0.5) {
             back += worldsSunDiscs(dir, 1.0) * smoothstep(-0.02, 0.01, dir.z);
         }

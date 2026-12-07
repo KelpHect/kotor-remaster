@@ -118,6 +118,47 @@ vec3 worldsSunDiscs(vec3 dir, float aboveHorizon)
     return sum * aboveHorizon;
 }
 
+// Lane worlds: the planet's moons (sky.moons) over the sky colour `behind` (scene scale): each a sphere lit by the
+// key sun (its phase), with procedural maria; by day its lit side adds a share of the sky behind it (a pale disc,
+// the dark side is the sky), at night its own radiance. Soft edge, no aureole.
+vec3 worldsMoons(vec3 dir, vec3 behind)
+{
+    int count = clamp(int(atmos.moonParams[0].x), 0, 4);
+    if (count == 0) {
+        return vec3(0.0);
+    }
+    vec3 toSun = dot(atmos.skySun.xyz, atmos.skySun.xyz) > 0.25 ? normalize(atmos.skySun.xyz) : vec3(0.0, 0.0, 1.0);
+    float night = clamp(atmos.moonParams[0].y, 0.0, 1.0);
+    float skyLuma = dot(behind, vec3(0.2126, 0.7152, 0.0722));
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 4 && i < count; ++i) {
+        vec3 centre = atmos.moonDisc[i].xyz;
+        float radius = max(atmos.moonDisc[i].w, 1e-4);
+        float angle = acos(clamp(dot(dir, centre), -1.0, 1.0));
+        if (angle > radius * 1.04) {
+            continue;
+        }
+        // The point on the sphere seen along dir: x across the disc, the normal toward the viewer.
+        float x = min(angle / radius, 1.0);
+        vec3 side = dir - centre * dot(dir, centre);
+        vec3 across = dot(side, side) > 1e-12 ? normalize(side) : vec3(0.0);
+        vec3 normal = across * x - centre * sqrt(max(1.0 - x * x, 0.0));
+        float lit = smoothstep(-0.05, 0.12, dot(normal, toSun));
+        // Maria: low-frequency noise fixed on the sphere (the moon keeps its face).
+        vec3 local = normal * 3.0 + vec3(float(i) * 7.3, 1.7, 4.1);
+        float maria = smoothstep(0.42, 0.68, worldsNoise3(local)) * 0.7 + worldsNoise3(local * 4.0) * 0.3;
+        float albedo = 1.0 - atmos.moonParams[i].z * maria;
+        float edge = smoothstep(radius * 1.04, radius * 0.96, angle);
+        float limb = 0.75 + 0.25 * sqrt(max(1.0 - x * x, 0.0));
+        float shine = mix(atmos.moonParams[i].w, 1.0, lit);
+        vec3 tint = atmos.moonColour[i].rgb / max(dot(atmos.moonColour[i].rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+        vec3 day = tint * (skyLuma * atmos.moonColour[i].w);
+        vec3 nightLight = atmos.moonColour[i].rgb;
+        sum += mix(day, nightLight + day, night) * (albedo * limb * shine * edge);
+    }
+    return sum;
+}
+
 // ---- the painted backdrop ----
 
 // Sine of the elevation of a backdrop point seen from the backdrop's centre on the ground.

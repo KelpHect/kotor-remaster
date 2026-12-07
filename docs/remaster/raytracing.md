@@ -148,6 +148,9 @@ KotOR content falls into three kinds:
 | Creatures (CPU-skinned every frame by `refreshEntityMeshes`) | One BLAS per mesh and per frame in flight, `ALLOW_UPDATE \| PREFER_FAST_BUILD` | Refit (`MODE_UPDATE`) when the mesh's vertex revision changes. Full rebuild after 64 refits, so quality does not drift |
 | Doors and placeables (entity meshes; animated ones are rewritten like creatures) | Same as creatures | Same: a mesh whose vertices never change is never refit |
 
+Not in any BLAS: the retail water and surf a scene file's `water` block hides (lane water draws its own surface);
+they are not drawn, so rays do not see them either.
+
 Details:
 
 - Each included `TextureBatch` is one BLAS geometry, so the hit's geometry index selects its record.
@@ -328,6 +331,9 @@ cannot ghost. Images: the traced surface (two, by frame parity), the history (tw
 RGBA32F. History drops on a cut (`tuning2.z`) and on a resize.
 
 ## AO and GI (screen passes)
+
+AO rays skip their first few centimetres (6 cm, 0.4 % of the eye distance further out): where two terrain meshes
+meet with one a hair above the other, every ray from the lower one started under the upper and the seam went black.
 
 1. **G-buffer prepass.** Every batch that writes depth and is not additive is recorded once more
    (the solid ones and the sorted blended ones: retail blends most default-state surfaces, so most

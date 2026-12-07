@@ -2676,6 +2676,11 @@ void VulkanRemaster::buildAccelerationStructures(VkCommandBuffer commandBuffer,
                 && (*hiddenRooms_)[static_cast<std::size_t>(batch.room)] != 0u) {
                 continue; // a sky room the procedural sky replaces (setHiddenRooms)
             }
+            if (waterHidden_ != nullptr && batch.texture < waterHidden_->size() && (*waterHidden_)[batch.texture] != 0u) {
+                // Lane worlds: retail water and surf the water block replaces are not drawn, so rays do not see
+                // them either (no reflection, shadow or AO from a surface that is not there).
+                continue;
+            }
             // Path tracing / caustics: water and translucent panes are transmissive (lane rm-pt).
             const bool transmissive = includeTransmissive_
                 && (water
