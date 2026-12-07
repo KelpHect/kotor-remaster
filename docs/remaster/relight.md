@@ -48,10 +48,15 @@ surfaces) take their light live, in linear light, then return to the scene targe
 - **Characters** (creatures, doors, placeables: relit batches outside the rooms, push `lightColours[3]` bit 31): the
   relight alone (a dim night hemisphere, falloff points, GI) left faces near black and armour grey, so they also take
   retail's object light (the area ambient and the three object lights, scene.vert's maths per fragment) as a fill:
-  `max(retail - relit x 0.5, retail x 0.6)` times the albedo, so a figure never falls below Classic's level and
-  colour and the relight's key and falloff still show where they are strong; plus a rim, `(1 - n.v)^3 x 0.45` times
+  `max(retail - relit, 0)` times the albedo (a floor: a figure never falls below Classic's level, and nothing is
+  added where the relight reaches it; lane blacks, the old `max(retail - relit x 0.5, retail x 0.6)` lit suits and hair
+  twice, grey and silvery); plus a rim, `(1 - n.v)^3 x 0.12` (was 0.45, a sheen on every grazing edge) times
   the surrounding light (the traced bounce, else the hemisphere, plus the retail fill) (`scene.frag`
   `relightObjectFill`).
+- **Retail env map** on a relit fragment: only on room textures the material table calls metal (weight = the record's
+  metalness, at 1 - texel alpha); never on relit objects, whose env-masked texels take the relight's own specular.
+  Retail's cube map on top of the relight doubled the specular and made cm_specmap heads, cm_baremetal suits
+  (pfbd01) and armour plates plastic or chrome.
 - Retail's stencil shadows are not drawn in a relit pass (the key light casts real ones).
 - **Thin cards** (leaves, grass blades, fences, grates: an alpha-tested or blended batch whose texture's mean alpha,
   its smallest mip, is below 0.9; not environment mapped; `shaders/thin_card.glsl`): lit from both faces, the light
