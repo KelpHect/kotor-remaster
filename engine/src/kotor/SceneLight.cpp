@@ -746,6 +746,33 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "pbr") {
+            SceneLight::Pbr& b = light.pbr.emplace();
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, b.enabled);
+                }
+                if (k == "dir") {
+                    const auto* text = std::get_if<std::string>(&f.value);
+                    if (text == nullptr) {
+                        return s.fail(p, "expected a string");
+                    }
+                    b.dir = *text;
+                    return true;
+                }
+                if (k == "normal") {
+                    return s.number(f, p, 0.0f, 3.0f, b.normal);
+                }
+                if (k == "parallax") {
+                    return s.number(f, p, 0.0f, 3.0f, b.parallax);
+                }
+                if (k == "ao") {
+                    return s.number(f, p, 0.0f, 2.0f, b.ao);
+                }
+                kn = false;
+                return true;
+            });
+        }
         if (key == "time_of_day") {
             TimeOfDaySettings& t = light.timeOfDay.emplace();
             return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {

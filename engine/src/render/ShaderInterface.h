@@ -52,6 +52,8 @@ inline constexpr std::uint32_t kSceneRelightFragSet5Binding1Count = 1u; // combi
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding2Count = 1u; // combined_image_sampler relightShadowDepth
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding3Count = 1u; // combined_image_sampler relightGi
 inline constexpr std::uint32_t kSceneRelightFragSet5Binding4Count = 1u; // combined_image_sampler relightGiDepth
+inline constexpr std::uint32_t kSceneRelightFragSet6Binding0Count = 1u; // combined_image_sampler pbrNormalHeight
+inline constexpr std::uint32_t kSceneRelightFragSet7Binding0Count = 1u; // combined_image_sampler pbrSurface
 
 // scene_nature.vert (vert)
 inline constexpr std::uint32_t kSceneNatureVertPushConstantBytes = 256u;
@@ -87,6 +89,8 @@ inline constexpr std::uint32_t kSceneRelightNatureFragSet5Binding1Count = 1u; //
 inline constexpr std::uint32_t kSceneRelightNatureFragSet5Binding2Count = 1u; // combined_image_sampler relightShadowDepth
 inline constexpr std::uint32_t kSceneRelightNatureFragSet5Binding3Count = 1u; // combined_image_sampler relightGi
 inline constexpr std::uint32_t kSceneRelightNatureFragSet5Binding4Count = 1u; // combined_image_sampler relightGiDepth
+inline constexpr std::uint32_t kSceneRelightNatureFragSet6Binding0Count = 1u; // combined_image_sampler pbrNormalHeight
+inline constexpr std::uint32_t kSceneRelightNatureFragSet7Binding0Count = 1u; // combined_image_sampler pbrSurface
 
 // effect.vert (vert)
 inline constexpr std::uint32_t kEffectVertPushConstantBytes = 0u;

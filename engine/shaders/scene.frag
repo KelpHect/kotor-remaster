@@ -66,6 +66,117 @@ layout(set = 4, binding = 0) uniform Frame {
 #endif
 #ifdef RELIGHT
 #include "relight.glsl"
+// Lane pbr (docs/remaster/pbr.md, VulkanScene::loadPbrMaps): the batch's generated material maps. Set 6: rgb the
+// tangent-space normal (128 = 0; +x along +u, +y along +v), a the height (1 high). Set 7: r roughness (0: the
+// material table's), g ambient occlusion, b cavity, a the parallax depth / 0.1 m (0 on entities: no parallax).
+// Without maps both are flat and change nothing.
+layout(set = 6, binding = 0) uniform sampler2D pbrNormalHeight;
+layout(set = 7, binding = 0) uniform sampler2D pbrSurface;
+
+// The surface's frame at this fragment from the screen derivatives (the vertices carry no tangents): t and b the
+// unit directions of +u and +v in the surface plane, lu and lv the metres per unit of u and v.
+struct PbrFrame {
+    float detail; // 1 where the maps' texels are at least ~pixel sized; toward 0 where they are magnified
+    vec3 t;
+    vec3 b;
+    vec3 n;
+    float lu;
+    float lv;
+    bool ok;
+    vec2 du1;
+    vec2 du2;
+};
+PbrFrame pbrFrame(vec3 n, vec2 uv)
+{
+    PbrFrame f;
+    f.du1 = dFdx(uv);
+    f.du2 = dFdy(uv);
+    vec3 dp1 = dFdx(vWorld);
+    vec3 dp2 = dFdy(vWorld);
+    float det = f.du1.x * f.du2.y - f.du2.x * f.du1.y;
+    f.ok = abs(det) > 1e-14;
+    float inv = f.ok ? 1.0 / det : 0.0;
+    vec3 dpdu = (dp1 * f.du2.y - dp2 * f.du1.y) * inv;
+    vec3 dpdv = (dp2 * f.du1.x - dp1 * f.du2.x) * inv;
+    dpdu -= n * dot(n, dpdu);
+    dpdv -= n * dot(n, dpdv);
+    f.lu = length(dpdu);
+    f.lv = length(dpdv);
+    f.ok = f.ok && f.lu > 1e-6 && f.lv > 1e-6;
+    f.t = f.ok ? dpdu / f.lu : vec3(1.0, 0.0, 0.0);
+    f.b = f.ok ? dpdv / f.lv : vec3(0.0, 1.0, 0.0);
+    f.n = n;
+    // A magnified texture (a texel over several pixels) has no relief finer than its texels to show: bumps made
+    // from its texels turn into soft blobs. Its normal and parallax fade out.
+    vec2 texels = vec2(textureSize(pbrNormalHeight, 0));
+    float perPixel = max(length(f.du1 * texels), length(f.du2 * texels));
+    f.detail = smoothstep(0.2, 0.8, perPixel);
+    return f;
+}
+
+float pbrHeight(vec2 uv, PbrFrame f)
+{
+    return textureGrad(pbrNormalHeight, uv, f.du1, f.du2).a;
+}
+
+// Parallax occlusion mapping: where the eye's ray meets the height field under `uv`, `depth` metres deep at
+// height 0. Faded out with distance (no shimmer far off) and limited at grazing angles (no swimming). Also the
+// self-shadow toward the key light from the point it found (gRelightKeyShadow).
+vec2 pbrParallax(vec2 uv, PbrFrame f, float depth, out bool moved)
+{
+    moved = false;
+    vec3 toEye = pc.eye.xyz - vWorld;
+    float distanceToEye = length(toEye);
+    depth *= (1.0 - smoothstep(6.0, 18.0, distanceToEye)) * f.detail;
+    vec3 v = toEye / max(distanceToEye, 1e-4);
+    vec3 vt = vec3(dot(v, f.t), dot(v, f.b), dot(v, f.n));
+    if (depth < 1e-4 || vt.z < 0.05) {
+        return uv;
+    }
+    // The uv shift at full depth: along the view's horizontal part, in each axis' own metres per unit.
+    vec2 shift = -vec2(vt.x / f.lu, vt.y / f.lv) / max(vt.z, 0.35) * depth;
+    int steps = int(mix(24.0, 8.0, clamp(vt.z, 0.0, 1.0)));
+    float stepSize = 1.0 / float(steps);
+    vec2 p = uv;
+    float ray = 0.0;
+    float surface = 1.0 - pbrHeight(p, f);
+    vec2 previousP = p;
+    float previousRay = 0.0;
+    float previousSurface = surface;
+    for (int i = 0; i < 24; ++i) {
+        if (i >= steps || ray >= surface) {
+            break;
+        }
+        previousP = p;
+        previousRay = ray;
+        previousSurface = surface;
+        p += shift * stepSize;
+        ray += stepSize;
+        surface = 1.0 - pbrHeight(p, f);
+    }
+    // Between the last step above the surface and the first below it.
+    float after = surface - ray;
+    float before = previousSurface - previousRay;
+    float w = abs(after - before) > 1e-5 ? clamp(after / (after - before), 0.0, 1.0) : 0.0;
+    vec2 hit = mix(p, previousP, w);
+    float hitDepth = mix(ray, previousRay, w);
+    moved = true;
+    if (rl.keyDirection.w > 0.5 && hitDepth > 0.02) {
+        vec3 l = rl.keyDirection.xyz;
+        vec3 lt = vec3(dot(l, f.t), dot(l, f.b), dot(l, f.n));
+        if (lt.z > 0.0) {
+            vec2 rise = vec2(lt.x / f.lu, lt.y / f.lv) / max(lt.z, 0.2) * depth;
+            float blocked = 0.0;
+            for (int j = 1; j <= 6; ++j) {
+                float s = hitDepth * float(j) / 6.0;
+                float above = (hitDepth - s) - (1.0 - pbrHeight(hit + rise * s, f));
+                blocked = max(blocked, above);
+            }
+            gRelightKeyShadow = 1.0 - 0.85 * smoothstep(0.02, 0.2, blocked);
+        }
+    }
+    return hit;
+}
 #endif
 #ifdef NATURE
 #include "nature_shade.glsl"
@@ -128,7 +239,26 @@ void writeRemasterTargets(vec4 colour)
 // Same maths as the GLSL in GlScene.cpp.
 void main()
 {
-#ifdef REMASTER
+#if defined(RELIGHT)
+    // Lane pbr: the surface frame (derivatives: before any discard), then parallax on relit batches.
+    vec3 pbrGeometric = normalize(vNormal);
+    if (!gl_FrontFacing) {
+        pbrGeometric = -pbrGeometric;
+    }
+    vec2 pbrUv = vTexCoord * pc.uv.xy + pc.uv.zw;
+    PbrFrame pbr = pbrFrame(pbrGeometric, pbrUv);
+    bool relitBatch = pc.motion.w < -0.5 && pc.params.w < 0.5 && pc.params.z < 0.5;
+    bool parallaxMoved = false;
+    if (relitBatch && pbr.ok) {
+        float depth = textureGrad(pbrSurface, pbrUv, pbr.du1, pbr.du2).a * 0.1;
+        if (depth > 1e-4) {
+            pbrUv = pbrParallax(pbrUv, pbr, depth, parallaxMoved);
+        }
+    }
+    vec4 texel = parallaxMoved
+        ? textureGrad(sceneTexture, pbrUv, pbr.du1 * exp2(frame.frameParams.w), pbr.du2 * exp2(frame.frameParams.w))
+        : texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
+#elif defined(REMASTER)
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
 #else
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
@@ -199,6 +329,36 @@ void main()
         float metalness = clamp(mod(floor(packed / 256.0), 256.0) / 255.0, 0.0, 1.0);
         int emitterSlot = int(floor(packed / 65536.0));
         vec3 albedo = pow(texel.rgb, vec3(2.2));
+        // Lane pbr: the maps' normal (its shortening in the mips widens the lobe: Toksvig), roughness (never
+        // glossier than the table), AO and cavity.
+        vec4 pbrNh = textureGrad(pbrNormalHeight, pbrUv, pbr.du1, pbr.du2);
+        vec4 pbrSf = textureGrad(pbrSurface, pbrUv, pbr.du1, pbr.du2);
+        vec3 pbrN = (pbrNh.xyz * 255.0 - 128.0) / 127.0;
+        if (pbr.ok && (pbrN.x != 0.0 || pbrN.y != 0.0)) {
+            float pbrLength = max(length(pbrN), 1e-3);
+            pbrN /= pbrLength;
+            // Seen at a grazing angle the map's tilt fades out: its texel-sized relief would sparkle there.
+            // Far off it fades to 40 % (no distant shimmer under the upscaler).
+            float viewCos = abs(dot(pbrGeometric, normalize(pc.eye.xyz - vWorld)));
+            float far = mix(1.0, 0.4, smoothstep(25.0, 60.0, length(pc.eye.xyz - vWorld)));
+            pbrN = normalize(vec3(pbrN.xy * smoothstep(0.03, 0.3, viewCos) * pbr.detail * far, pbrN.z));
+            gRelightShadowNormal = normal;
+            vec3 mapped = normalize(pbr.t * pbrN.x + pbr.b * pbrN.y + normal * pbrN.z);
+            // Keep it facing the eye (a tilt past the silhouette would light the back).
+            vec3 toEye = normalize(pc.eye.xyz - vWorld);
+            float facing = dot(mapped, toEye);
+            if (facing < 0.02) {
+                mapped = normalize(mapped + toEye * (0.02 - facing));
+            }
+            normal = mapped;
+            float variance = clamp((1.0 - pbrLength) / pbrLength, 0.0, 1.0);
+            if (variance > 0.0) {
+                roughness = sqrt(min(roughness * roughness + variance, 1.0));
+            }
+        }
+        roughness = max(roughness, pbrSf.r);
+        gRelightAo = pbrSf.g;
+        gRelightCavity = pbrSf.b;
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {
             float baked = dot(texture(lightmapTexture, vTexCoord1).rgb, vec3(0.2126, 0.7152, 0.0722));
