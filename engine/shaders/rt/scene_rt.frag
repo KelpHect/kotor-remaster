@@ -333,6 +333,9 @@ vec3 blockedAreaLight(vec3 normal, vec3 origin)
 void main()
 {
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
+#ifdef NATURE
+    texel.a = natureGrassAlpha(texel.a, vTexCoord * pc.uv.xy + pc.uv.zw); // hook 0: smooth cutout of near blades
+#endif
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         // SPIR-V 1.6: demoted to a helper, which runs on so its quad's derivatives below stay defined.
         discard;
@@ -437,6 +440,11 @@ void main()
         float cosView = dot(normal, normalize(pc.eye.xyz - vWorld));
         specular = drawSpecular(uint(max(pc.motion.w, 0.0)), texel.rgb, texel.a, cosView, materialKnown);
     }
+#ifdef NATURE
+    if (vNature.x > 2.5) {
+        specular = vec3(0.0); // hook 3: a grass blade is matte (its ground normal at a grazing view would mirror)
+    }
+#endif
 #endif
     if (pc.params.z > 0.5) {
         vec3 r = reflect(normalize(vWorld - pc.eye.xyz), normal);
