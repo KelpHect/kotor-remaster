@@ -193,7 +193,9 @@ void main()
         float blink = 0.08 + 0.92 * smoothstep(0.0, 0.08, phase) * (1.0 - smoothstep(0.54, 0.64, phase));
         // Far ones a little dimmer: a lamp seen from further, not a star field.
         float far = clamp(8.0 / max(length(vWorld - vfx.eyeTime.xyz), 1.0), 0.45, 1.0);
-        colour = vec3(0.80, 1.0, 0.38) * (1.0 + 5.0 * core);
+        // Firefly light (about 560 nm): a warm yellow-green core, the halo a touch warmer, both short of neon.
+        float coreShare = core / max(core + halo, 1e-4);
+        colour = mix(vec3(0.98, 0.92, 0.50), vec3(0.88, 1.0, 0.50), coreShare) * (1.0 + 5.0 * core);
         alpha = clamp(vTint.a * 1.6, 0.0, 1.0) * clamp(core + halo, 0.0, 1.0) * edge * blink * far;
     } else if (kind > 4.5) {
         // Ambient effects (kotor/ParticleVfx.cpp appendAmbientParticles): the white texel, shaped here from the quad's
