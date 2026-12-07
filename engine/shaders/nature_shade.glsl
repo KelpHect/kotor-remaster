@@ -83,6 +83,7 @@ void natureRough(inout float roughness, inout float metalness)
         roughness = 1.0;
         metalness = 0.0;
         gNatureSpecular = 0.0;
+        gRelightThin = 0.0; // a blade is shaded with the ground's normal, not as a two-sided card
     } else if (vNature.x > 0.5) {
         roughness = max(roughness, 0.9);
         metalness = 0.0;

@@ -5,6 +5,7 @@
 #include "kotor/SceneLight.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
+#include "kotor/Water.h"
 #include "render/GpuSafety.h"
 #include "render/SpirvCapabilities.h"
 #include "render/RemasterSettings.h"
@@ -501,11 +502,11 @@ void testRelight()
     {
         ke::kotor::SceneLight natureFile;
         expect(ke::kotor::parseSceneLight(R"({"nature": {"wind": {"azimuth": 90, "gustiness": 0.5},
-            "grass": {"density": 2, "distance": 40, "flowers": 0.05}, "textures": {"LKA_Vine01": {"sway": "hanging", "flex": 2}}}})",
+            "grass": {"density": 2, "distance": 40, "flowers": 0.05, "cover": 2}, "textures": {"LKA_Vine01": {"sway": "hanging", "flex": 2}}}})",
                                           natureFile, error),
                "nature: the block parses");
         expect(natureFile.nature && natureFile.nature->grassDensity == 2.0f && !natureFile.nature->windStrength
-                   && natureFile.nature->grassFlowers == 0.05f && natureFile.nature->grassFlowerHue == 270.0f
+                   && natureFile.nature->grassFlowers == 0.05f && natureFile.nature->grassCover == 2.0f && natureFile.nature->grassFlowerHue == 270.0f
                    && natureFile.nature->textures.count("lka_vine01") == 1
                    && natureFile.nature->textures.at("lka_vine01").sway == ke::kotor::NatureSway::Hanging,
                "nature: keys read, texture names lower case");
@@ -530,7 +531,9 @@ void testRelight()
         grassBatch.blend = ke::kotor::BlendMode::Alpha;
         grassScene.batches.push_back(grassBatch);
         grassScene.grassField.bins.push_back({});
-        const std::size_t blades = ke::kotor::buildNatureGrass(grassScene, *natureFile.nature);
+        ke::kotor::NatureSettings noCover = *natureFile.nature;
+        noCover.grassCover = 0.0f;
+        const std::size_t blades = ke::kotor::buildNatureGrass(grassScene, noCover);
         expect(blades == 2 && grassScene.batches.size() == 2 && grassScene.batches[0].indexCount == 0
                    && grassScene.batches[1].natureGrass && grassScene.batches[1].indexCount == 24
                    && !grassScene.batches[1].twoSided
@@ -546,6 +549,24 @@ void testRelight()
                    && root.selfIllum.y <= second.selfIllum.y,
                "nature: a blade carries its height fraction, height, the ground normal and its half width, sorted by "
                "its random");
+        {
+            ke::kotor::Scene coverScene;
+            coverScene.vertices.assign(grassScene.vertices.begin(), grassScene.vertices.begin() + 4);
+            coverScene.indices = {0, 1, 2, 0, 2, 3};
+            coverScene.batches.push_back(grassBatch);
+            coverScene.grassField.bins.push_back({});
+            float tallest = 0.0f;
+            float lowest = 10.0f;
+            const std::size_t withCover = ke::kotor::buildNatureGrass(coverScene, *natureFile.nature);
+            for (const ke::kotor::SceneVertex& v : coverScene.vertices) {
+                if (v.selfIllum.x == 1.0f) {
+                    tallest = std::max(tallest, v.selfIllum.z);
+                    lowest = std::min(lowest, v.selfIllum.z);
+                }
+            }
+            expect(withCover == 4 && lowest < 0.5f * tallest,
+                   "nature: the ground cover adds short blades under the tall ones");
+        }
         expect(ke::kotor::natureGrassShare(10.0f, 25.0f) == 1.0f && ke::kotor::natureGrassShare(100.0f, 25.0f) == 0.25f,
                "nature: the grass LOD keeps every blade near and near / d of them past it");
     }
@@ -1354,6 +1375,82 @@ void testSaberLights()
     expect(red.x == 1.0f && red.y < 0.5f, "saber light: colour by name without texels");
 }
 
+// Lane water (kotor/Water.h): the file's block, the hidden textures and the bodies built from the hidden water.
+void testWater()
+{
+    ke::kotor::SceneLight file;
+    std::string error;
+    const char* json = R"({
+        "water": {"hide": ["lun_waves", "fx_surf*"], "wave_height": 0.2, "wind_direction": 90,
+                  "bodies": [{"height": 3, "infinite": true, "waves": 0.5}], "shallow_colour": [0.2, 0.9, 0.8],
+                  "turbidity": 1.2, "swash": 0.1, "wet_sand": 0.3, "keep": ["lma_waterfall"], "calm_area": 800,
+                  "shore_jitter": 0.04}
+    })";
+    expect(ke::kotor::parseSceneLight(json, file, error), "water: a file with a water block parses");
+    expect(file.water && file.water->hide.size() == 2 && std::fabs(file.water->waveHeight - 0.2f) < 1e-6f
+               && file.water->bodies.size() == 1 && file.water->bodies[0].infinite && file.water->bodies[0].height == 3.0f
+               && file.water->turbidity == 1.2f && file.water->swash == 0.1f && file.water->keep.size() == 1
+               && file.water->bodies[0].waves == 0.5f && file.water->calmArea == 800.0f && file.water->shoreJitter == 0.04f,
+           "water: keys read");
+    ke::kotor::SceneLight refused;
+    expect(!ke::kotor::parseSceneLight(R"({"water": {"bodies": [{"height": 1, "min": [0, 0], "max": [0, 5]}]}})", refused,
+                                       error),
+           "water: an empty rectangle is refused");
+    expect(!ke::kotor::parseSceneLight(R"({"water": {"waves": 3}})", refused, error), "water: an unknown key is refused");
+    expect(ke::kotor::waterNameMatches("FX_SURF02", "fx_surf*") && !ke::kotor::waterNameMatches("fx_sur", "fx_surf*")
+               && ke::kotor::waterNameMatches("lun_waves", "LUN_WAVES") && !ke::kotor::waterNameMatches("lun_waves2", "lun_waves"),
+           "water: hide patterns (case, prefix)");
+
+    // A scene: a flat water square at z 2 (Water class), a surf texture, and sand.
+    ke::kotor::Scene scene;
+    for (const char* name : {"lun_water01", "lun_waves", "lun_sand01"}) {
+        ke::kotor::Texture texture;
+        texture.name = name;
+        scene.textures.push_back(texture);
+    }
+    const auto quad = [&](float x0, float y0, float x1, float y1, float z, std::uint32_t texture) {
+        const std::uint32_t base = static_cast<std::uint32_t>(scene.vertices.size());
+        for (const auto& [x, y] : {std::pair{x0, y0}, std::pair{x1, y0}, std::pair{x1, y1}, std::pair{x0, y1}}) {
+            ke::kotor::SceneVertex v;
+            v.position = {x, y, z};
+            scene.vertices.push_back(v);
+        }
+        ke::kotor::TextureBatch batch;
+        batch.texture = texture;
+        batch.firstIndex = static_cast<std::uint32_t>(scene.indices.size());
+        batch.indexCount = 6;
+        for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            scene.indices.push_back(base + i);
+        }
+        scene.batches.push_back(batch);
+    };
+    quad(0.0f, 0.0f, 20.0f, 20.0f, 2.0f, 0);
+    quad(5.0f, 5.0f, 6.0f, 6.0f, 2.5f, 1);
+    quad(-10.0f, -10.0f, 0.0f, 0.0f, 3.0f, 2);
+    std::vector<ke::kotor::SurfaceMaterial> materials(3);
+    materials[0].surface = ke::kotor::SurfaceClass::Water;
+    materials[2].surface = ke::kotor::SurfaceClass::Stone;
+    ke::kotor::WaterSettings settings;
+    settings.hide = {"lun_waves"};
+    settings.margin = 2.0f;
+    const ke::kotor::WaterLayout layout = ke::kotor::buildWaterLayout(scene, settings, materials);
+    expect(layout.hiddenTextures == std::vector<std::uint8_t>{1u, 1u, 0u}, "water: the Water class and the named surf hidden");
+    expect(layout.materialTexture == 0u, "water: the material record is the hidden Water-class texture");
+    expect(layout.bodies.size() == 1 && std::fabs(layout.bodies[0].height - 2.0f) < 1e-4f && layout.bodies[0].mask == 0
+               && std::fabs(layout.bodies[0].minX + 2.0f) < 1e-4f && std::fabs(layout.bodies[0].maxY - 22.0f) < 1e-4f,
+           "water: one body at the water's height, its rectangle grown by the margin");
+    // 20 x 20 m of water: a small sheltered body keeps area / calm_area of the waves (5000 m2 by default).
+    expect(std::fabs(layout.bodies[0].waves - 400.0f / 5000.0f) < 1e-4f, "water: a small body is nearly still");
+    const std::size_t n = ke::kotor::kWaterMaskSize;
+    expect(layout.masks.size() == n * n && layout.masks[(n / 2) * n + n / 2] == 255u && layout.masks[0] == 255u,
+           "water: the mask covers the water and grows into the margin");
+    settings.hideWaterClass = false;
+    settings.autoBodies = false;
+    const ke::kotor::WaterLayout named = ke::kotor::buildWaterLayout(scene, settings, materials);
+    expect(named.hiddenTextures == std::vector<std::uint8_t>{0u, 1u, 0u} && named.bodies.empty(),
+           "water: without the class only the names hide, and no automatic bodies");
+}
+
 int main()
 {
     testFramePacing();
@@ -1373,6 +1470,7 @@ int main()
     testTextureCache();
     testRemasterPostSettings();
     testSceneLight();
+    testWater();
     testRemasterMipLodBias();
     testMatterAlphaRef();
     testRelight();
