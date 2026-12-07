@@ -401,7 +401,9 @@ void beach(vec2 uv, float sceneD, int body)
         vec3 foamLight = water.sunRadiance.rgb * (0.25 + 0.75 * sunUp) * 0.6 + ambient * 0.9;
         foamLight = mix(foamLight, vec3(dot(foamLight, vec3(0.2126, 0.7152, 0.0722))), 0.55);
         vec3 film = mix(colour * (water.shallow.rgb * 0.5 + 0.5), skyAt(reflect(viewRay(uv), vec3(0.0, 0.0, 1.0))), 0.12);
-        film = mix(film, foamLight * 0.85, foamCover * water.foam.x);
+        vec3 laceColour = foamLight * 0.85;
+        laceColour *= min(1.0, 0.85 / max(max(laceColour.r, max(laceColour.g, laceColour.b)), 1e-3));
+        film = mix(film, laceColour, foamCover * water.foam.x);
         colour = mix(colour, film, sheet);
     }
     vec3 encoded = encode(colour);
@@ -514,6 +516,10 @@ void main()
     float f0 = water.foam.w;
     float fresnel = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
     fresnel = min(fresnel, 0.95) * water.skyHorizon.w;
+    // A sheet a few centimetres deep over sand is broken by the grains under it: it reads as wet ground with a
+    // sheen, never as a glass pane mirroring the palms. The reflection grows with the depth over the first 40 cm.
+    float sheetDepth = floorSeen ? verticalDepth : 1e4;
+    fresnel *= mix(0.2, 1.0, smoothstep(0.02, 0.4, sheetDepth));
     vec3 reflected = vec3(0.0);
     bool found = false;
     if (water.fogColour.w > 0.5) {
@@ -553,7 +559,7 @@ void main()
     float shoreWidth = max(water.foam.y, 0.01);
     // Thin water: over a shallow floor, and the contact line along walls and pillars (the view ray meets them
     // just below the surface).
-    float thin = min(verticalDepth, straightDistance * 2.0);
+    float thin = verticalDepth;
     float shore = floorSeen ? 1.0 - smoothstep(0.0, shoreWidth, thin) : 0.0;
     float pattern = foamPattern(p.xy * 1.8, time);
     float bands = 0.5 + 0.5 * sin(thin / shoreWidth * 9.0 - time * 1.7 + pattern * 4.0);
@@ -561,13 +567,21 @@ void main()
     // Thin lines of foam running in toward the shore, frayed by the noise, and a lace line where the water ends.
     float lines = pow(bands, 6.0);
     float lip = 1.0 - smoothstep(0.0, shoreWidth * 0.25, thin);
-    float shoreFoam = shore * smoothstep(0.5, 0.85, pattern * 0.6 + lines * 0.55 + lip * (0.1 + 0.4 * pattern));
+    float shoreFoam = shore * smoothstep(0.55, 0.9, pattern * 0.65 + lines * 0.5 + lip * 0.35 * pattern);
+    // Along walls and pillars (deep water, the view ray meets them just below the surface): a faint broken wash
+    // where the ripples slap the wall, not a lit outline.
+    float wallThin = straightDistance * 2.0;
+    float wall = floorSeen && verticalDepth > shoreWidth ? 1.0 - smoothstep(0.0, shoreWidth * 1.5, wallThin) : 0.0;
+    shoreFoam = max(shoreFoam, wall * 0.35 * smoothstep(0.45, 0.8, pattern));
     float crestFoam = smoothstep(0.7, 0.95, crest) * smoothstep(0.5, 0.75, pattern) * water.foam.z;
     float foamCover = clamp((shoreFoam + crestFoam) * water.foam.x, 0.0, 0.8);
     vec3 foamLight = water.sunRadiance.rgb * (0.25 + 0.75 * sunUp) * 0.6 + ambient * 0.9;
     // Foam is white: the light's tint only in part.
     foamLight = mix(foamLight, vec3(dot(foamLight, vec3(0.2126, 0.7152, 0.0722))), 0.55);
-    colour = mix(colour, foamLight * 0.7, foamCover);
+    // Foam is a bright diffuse surface, as bright as lit white sand, never a glowing line.
+    vec3 foamColour = foamLight * 0.7;
+    foamColour *= min(1.0, 0.85 / max(max(foamColour.r, max(foamColour.g, foamColour.b)), 1e-3));
+    colour = mix(colour, foamColour, foamCover);
 
     // A soft edge where the water meets the ground, so the shore has no hard line.
     float edge = smoothstep(0.0, 0.08, min(straightDistance, verticalDepth + 0.02));
