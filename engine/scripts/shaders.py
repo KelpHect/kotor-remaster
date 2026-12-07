@@ -149,6 +149,13 @@ MODULES += [
     ("relight_shadow.frag", "relight_shadow.frag", [], ("header", "VulkanRelightShaders.h", "kRelightShadowFragSpv")),
 ]
 
+# Remaster effects (lane vfx, docs/remaster/vfx.md): the heat haze pass and the particle fragment shader the scene
+# pipelines take for retail's emitters (soft, lit, billowing, emissive).
+MODULES += [
+    ("heat_haze.frag", "heat_haze.frag", [], ("header", "VulkanVfxShaders.h", "kHeatHazeFragSpv")),
+    ("vfx_particle.frag", "vfx_particle.frag", [], ("header", "VulkanVfxShaders.h", "kVfxParticleFragSpv")),
+]
+
 # Remaster water (lane water, docs/remaster/water.md): the shaded surface, its depth, and its ray tracing G-buffer and
 # mirror layer records. The vertex stage is post_fullscreen.vert.
 MODULES += [
@@ -166,6 +173,7 @@ HEADER_NOTES = {
     "VulkanRemasterShaders.h": "the remaster ray tracing and path tracing pipelines",
     "VulkanAtmosShaders.h": "the remaster atmosphere (sun shadow map, volumetric haze, scene light composite)",
     "VulkanRelightShaders.h": "the remaster relight mode (the key light's cascaded shadow map)",
+    "VulkanVfxShaders.h": "the remaster effects (heat haze, particles)",
     "VulkanWaterShaders.h": "the remaster water surface (lane water)",
 }
 

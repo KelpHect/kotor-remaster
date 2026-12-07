@@ -96,6 +96,8 @@ list, so a lamp never lights the ground while its bulb stays dark (`kotor::lampL
 | `spread` | 0 | +- degrees, a fixed random offset per lamp: lamps come on one by one |
 | `warmup` | `"ramp"` | how it comes on: `"ramp"` (smooth) or `"flicker"` (a fluorescent tube striking) |
 | `warmup_span` | 0.75 | degrees of the sun's travel the warm-up takes |
+| `flicker` | 0 | a steady flame flicker (lanterns, torches, braziers): the level wavers by up to +-flicker/2 around full, two slow sways plus a soft ~9 Hz jitter, each lamp out of step. Moves the light, its own glowing geometry and its haze glow together. 0.1-0.3 reads as a lantern; a lamp with `flicker` alone (no `on_at`) is always on |
+| `flicker_speed` | 1 | x a candle's rate (0.5 a slow oil lamp, 2 a guttering torch) |
 | `emissive_textures` | none | resrefs that glow with this lamp (windows, building interiors: an `intensity` 0 lamp only glows) |
 | `emissive_radius` | 2 m | without a list: the material table's emitters (docs/remaster/materials.md "Emission") this near |
 | `emissive_strength` | table, else 4 | linear glow at full on |
@@ -103,7 +105,9 @@ list, so a lamp never lights the ground while its bulb stays dark (`kotor::lampL
 | `emissive_chroma` | false | only saturated texels glow |
 
 Deterministic: the level is a function of the sun's elevation (the hours) and the lamp's index in the file, never of
-frame time; a time-lapse plays it the same every run. A glowing batch takes the brightest of its lamps; KotOR merges
+frame time; a time-lapse plays it the same every run. The flicker is a function of scene time (`Scene::clock`) and the
+lamp's index, so recordings repeat it exactly (`kotor::lampFlicker`; `updateLampFlicker` sets the lamp's
+`Scene::lights` colour once a frame for the haze and the binder). A glowing batch takes the brightest of its lamps; KotOR merges
 a room's triangles of one texture into one batch, so lamps sharing a texture in one room switch together.
 
 ```json
