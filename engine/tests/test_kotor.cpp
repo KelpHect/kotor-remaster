@@ -1507,6 +1507,37 @@ void testParticleVfx()
     const ke::kotor::ParticleVfxSettings* defaults = ke::kotor::particleVfxForDraw(bugs);
     expect(defaults != nullptr && defaults->firefliesOnly && ke::kotor::sceneParticleVfx(bugs) == nullptr,
            "vfx: retail fireflies alone get firefly-only defaults");
+
+    // A one-centimetre bug 10 m away grows to hold its glow; firefly_density 2 doubles it, read with the block off.
+    ke::kotor::SceneLight thick;
+    expect(ke::kotor::parseSceneLight(R"({"particles": {"enabled": false, "firefly_density": 2}})", thick, error)
+               && ke::kotor::sceneParticleVfx(bugs) == nullptr,
+           "vfx: firefly_density parses with the block off");
+    bugs.sceneLight = std::make_shared<ke::kotor::SceneLight>(thick);
+    expect(ke::kotor::fireflyDensity(bugs) == 2.0f && ke::kotor::particleVfxForDraw(bugs)->firefliesOnly,
+           "vfx: firefly_density read, still only the fireflies restyled");
+    ke::kotor::ParticleMesh& mesh = bugs.particleMesh;
+    const ke::kotor::Vec3 bugAt{10.0f, 0.0f, 0.0f};
+    const ke::kotor::Vec3 quad[4] = {{10.0f, -0.005f, -0.005f}, {10.0f, 0.005f, -0.005f}, {10.0f, 0.005f, 0.005f},
+                                     {10.0f, -0.005f, 0.005f}};
+    for (const int index : {0, 1, 2, 0, 2, 3}) {
+        ke::kotor::SceneVertex vertex;
+        vertex.position = quad[index];
+        vertex.uv1 = {0.3f, 0.5f};
+        mesh.vertices.push_back(vertex);
+    }
+    mesh.velocities.assign(mesh.vertices.size(), ke::kotor::Vec3{});
+    ke::kotor::TextureBatch fireflyBatch;
+    fireflyBatch.vfxKind = ke::kotor::kVfxRetailFirefly;
+    fireflyBatch.indexCount = 6;
+    mesh.batches.push_back(fireflyBatch);
+    ke::kotor::shapeRetailFireflies(bugs, {0.0f, 0.0f, 0.0f}, 60.0f);
+    const float grown = ke::kotor::length(mesh.vertices[0].position - bugAt);
+    expect(grown > 0.05f && grown < 0.3f, "vfx: a far firefly grows to hold its glow");
+    expect(mesh.batches.size() == 2u && mesh.batches[1].firstIndex == 6u && mesh.batches[1].indexCount == 6u
+               && mesh.velocities.size() == 12u && mesh.vertices[6].uv1.x != 0.3f
+               && ke::kotor::length(mesh.vertices[6].position - mesh.vertices[0].position) > 0.3f,
+           "vfx: firefly_density 2 adds one copy apart with its own seed");
 }
 
 // Lane holo (kotor/SciFi.h): the "scifi" block of a scene light file and which texture is which energy surface.

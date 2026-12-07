@@ -179,18 +179,22 @@ void main()
     float alpha = texel.a * vTint.a;
     if (kind > 10.5) {
         // Retail fireflies (kas_m23aa bugs09 / bugs11, kotor::kVfxRetailFirefly): retail's white flare disc becomes
-        // a tiny warm yellow-green point, a pixel or two across whatever the sprite's size, with a faint halo and a
-        // slow blink of its own (2.5-5.5 s, from the particle's seed). Retail moves them; the soft fade keeps them
-        // off the lens.
+        // a warm yellow-green point: an HDR core about two pixels across that blooms, and a soft halo about 4-8 px
+        // across, whatever the sprite's size (kotor::shapeRetailFireflies grows the quad to hold it). Each blinks on
+        // its own (3-6 s, from the particle's seed), glowing about 60% of the time. Retail moves them; the soft
+        // fade keeps them off the lens.
         float pixelsPerCorner = 1.0 / max(max(length(cX), length(cY)), 1e-4);
         float radiusPx = length(corner) * pixelsPerCorner;
-        float sigma = clamp(pixelsPerCorner * 0.25, 0.7, 1.6);
-        float core = exp(-radiusPx * radiusPx / (sigma * sigma));
-        float halo = 0.18 * exp(-radiusPx * radiusPx / (9.0 * sigma * sigma));
-        float period = 2.5 + 3.0 * fract(seed * 7.13);
-        float blink = 0.12 + 0.88 * pow(max(sin(6.2831853 * (vfx.eyeTime.w / period + seed * 3.7)), 0.0), 2.0);
-        colour = vec3(0.80, 1.0, 0.38);
-        alpha = vTint.a * (core + halo) * blink;
+        float core = exp(-radiusPx * radiusPx / 1.4);
+        float halo = 0.45 * exp(-radiusPx * radiusPx / 9.0);
+        float edge = 1.0 - smoothstep(0.8, 1.0, length(corner));
+        float period = 3.0 + 3.0 * fract(seed * 7.13);
+        float phase = fract(vfx.eyeTime.w / period + seed * 3.7);
+        float blink = 0.08 + 0.92 * smoothstep(0.0, 0.08, phase) * (1.0 - smoothstep(0.54, 0.64, phase));
+        // Far ones a little dimmer: a lamp seen from further, not a star field.
+        float far = clamp(8.0 / max(length(vWorld - vfx.eyeTime.xyz), 1.0), 0.45, 1.0);
+        colour = vec3(0.80, 1.0, 0.38) * (1.0 + 5.0 * core);
+        alpha = clamp(vTint.a * 1.6, 0.0, 1.0) * clamp(core + halo, 0.0, 1.0) * edge * blink * far;
     } else if (kind > 4.5) {
         // Ambient effects (kotor/ParticleVfx.cpp appendAmbientParticles): the white texel, shaped here from the quad's
         // own corner. 5 motes, 6 streaks, 7 embers, 8 fireflies, 9 dust devils, 10 spores.
