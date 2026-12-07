@@ -52,7 +52,9 @@ surfaces) take their light live, in linear light, then return to the scene targe
   added where the relight reaches it; lane blacks, the old `max(retail - relit x 0.5, retail x 0.6)` lit suits and hair
   twice, grey and silvery); plus a rim, `(1 - n.v)^3 x 0.12` (was 0.45, a sheen on every grazing edge) times
   the surrounding light (the traced bounce, else the hemisphere, plus the retail fill) (`scene.frag`
-  `relightObjectFill`).
+  `relightObjectFill`). A relit object has no lightmap to tell how much sky it sees, so it takes `kObjectSky` (0.2)
+  of the sky hemisphere and of the traced bounce: the whole sky (x3.5 on Kashyyyk at night, or the GI rays seeing it)
+  lit figures near white under a canopy whose floor stays dark, and their smooth shading read as a sheen.
 - **Retail env map** on a relit fragment: only on room textures the material table calls metal (weight = the record's
   metalness, at 1 - texel alpha); never on relit objects, whose env-masked texels take the relight's own specular.
   Retail's cube map on top of the relight doubled the specular and made cm_specmap heads, cm_baremetal suits

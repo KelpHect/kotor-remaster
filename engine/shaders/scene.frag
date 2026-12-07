@@ -258,6 +258,7 @@ void writeRemasterTargets(vec4 colour)
 struct RelightObjectFill {
     vec3 light; // linear irradiance added to the relit result (times the albedo)
 };
+const float kObjectSky = 0.2;  // the share of the sky hemisphere or traced bounce a relit object takes
 const float kObjectRim = 0.12; // lane blacks: 0.45 lit every grazing edge of a dark suit or hair like a sheen
 RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 indirect)
 {
@@ -433,6 +434,13 @@ void main()
         bool cutout = pc.params.x >= 0.0 || abs(pc.motion.y - 1.0) < 0.5;
         gRelightThin = thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5) ? 1.0 : 0.0;
         vec4 indirect = relightIndirect(gl_FragCoord);
+        if ((pc.lightColours[3] & kRelitObjectBit) != 0u) {
+            // A relit object has no lightmap to say how much sky it sees: the full hemisphere (sky x3.5 on Kashyyyk at
+            // night), or the traced bounce that sees the same sky (gi_strength 1.5), lit figures near white under a canopy
+            // whose floor its lightmap keeps dark, and the smooth shape shading read as a sheen. It takes a fifth of either;
+            // Classic's object light (relightObjectFill) stays the floor, so it is never darker than Classic.
+            occlusion = kObjectSky;
+        }
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
                                          indirect);
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
