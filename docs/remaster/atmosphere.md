@@ -55,6 +55,14 @@ depth (normal from the depth's derivatives, the surface's own colour at a fixed 
 is an approximation and can add to what an object already gets from the same light; it is off while the path
 tracer runs.
 
+With a `relight` block (relight.md) the relight pass already lights the visible surfaces with every light in the
+file, with its true albedo, falloff and cone, whatever its `relight` flag. `relight: true` then adds the
+composite's approximation on top: the light counts twice, and the fixed-reflectance albedo paints a flat,
+saturated patch on dark ground (danm14aa at night: the speeder's flood lamp, colour [1, 0.6, 0.28], made a red
+disc on the grass several times brighter than its relit pool). In a relit scene leave `relight` off for new lamps.
+The engine still applies the composite term there because the lamps already tuned with it (the door lanterns,
+korr_m36aa, manm26ac, tar_m02aa) would change.
+
 ## The haze (`--remaster-volumetrics`)
 
 All compute or plain raster; no ray queries.
