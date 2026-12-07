@@ -1548,8 +1548,7 @@ bool VulkanRemaster::createGBufferPipeline(std::string& error)
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
     dynamic.dynamicStateCount = 6;
     dynamic.pDynamicStates = dynamicStates;
-    VkFormat colours[4] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT,
-                           VK_FORMAT_R16G16B16A16_SFLOAT};
+    VkFormat colours[4] = {kGBufferFormats[0], kGBufferFormats[1], kGBufferFormats[2], kGBufferFormats[3]};
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering.colorAttachmentCount = colourCount;
@@ -1579,7 +1578,8 @@ bool VulkanRemaster::createGBufferPipeline(std::string& error)
             return false;
         }
         stages[1].module = mirror;
-        colours[1] = VK_FORMAT_R16G16B16A16_SFLOAT; // colours[0] already is
+        colours[0] = kGBufferFormats[2];
+        colours[1] = kGBufferFormats[3];
         rendering.colorAttachmentCount = 2;
         blend.attachmentCount = 2;
         result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &mirrorPipeline_);
@@ -3241,7 +3241,8 @@ void VulkanRemaster::writeLights(const kotor::Scene& scene, const std::vector<Re
         // Particles are world space already (Particles.cpp ParticleMesh): additive ones glow.
         const kotor::ParticleMesh& particles = scene.particleMesh;
         for (const kotor::TextureBatch& batch : particles.batches) {
-            if (batch.blend != kotor::BlendMode::Additive || batch.texture >= white || batch.texture >= textureCapacity_) {
+            if (batch.blend != kotor::BlendMode::Additive || batch.texture >= white || batch.texture >= textureCapacity_
+                || (waterHidden_ != nullptr && batch.texture < waterHidden_->size() && (*waterHidden_)[batch.texture] != 0u)) {
                 continue;
             }
             const std::size_t end = std::min<std::size_t>(batch.firstIndex + batch.indexCount, particles.vertices.size());

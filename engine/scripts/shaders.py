@@ -137,6 +137,15 @@ MODULES += [
     ("relight_shadow.frag", "relight_shadow.frag", [], ("header", "VulkanRelightShaders.h", "kRelightShadowFragSpv")),
 ]
 
+# Remaster water (lane water, docs/remaster/water.md): the shaded surface, its depth, and its ray tracing G-buffer and
+# mirror layer records. The vertex stage is post_fullscreen.vert.
+MODULES += [
+    ("water.frag", "water.frag", [], ("header", "VulkanWaterShaders.h", "kWaterFragSpv")),
+    ("water.frag.water_depth", "water.frag", ["WATER_DEPTH"], ("header", "VulkanWaterShaders.h", "kWaterDepthFragSpv")),
+    ("water.frag.water_gbuffer", "water.frag", ["WATER_GBUFFER"], ("header", "VulkanWaterShaders.h", "kWaterGbufferFragSpv")),
+    ("water.frag.water_mirror", "water.frag", ["WATER_MIRROR"], ("header", "VulkanWaterShaders.h", "kWaterMirrorFragSpv")),
+]
+
 HEADER_NOTES = {
     "VulkanShadowShaders.h": "the stencil shadow pipelines",
     "VulkanUiShaders.h": "the additive UI pipeline",
@@ -145,6 +154,7 @@ HEADER_NOTES = {
     "VulkanRemasterShaders.h": "the remaster ray tracing and path tracing pipelines",
     "VulkanAtmosShaders.h": "the remaster atmosphere (sun shadow map, volumetric haze, scene light composite)",
     "VulkanRelightShaders.h": "the remaster relight mode (the key light's cascaded shadow map)",
+    "VulkanWaterShaders.h": "the remaster water surface (lane water)",
 }
 
 

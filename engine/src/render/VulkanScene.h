@@ -3,6 +3,7 @@
 #include "kotor/Formats.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
+#include "kotor/Water.h"
 #include "render/Backend.h"
 #include "render/SceneView.h"
 #include "render/VulkanRemaster.h"
@@ -132,6 +133,18 @@ public:
     // Path tracing / caustics (lane rm-pt): called between the solid and the blended surfaces when the
     // remaster passes run mid-scene. The hook ends the rendering, records the passes and resumes it.
     void setMidSceneHook(std::function<void(VkCommandBuffer)> hook) { midSceneHook_ = std::move(hook); }
+    // Lane water (render/VulkanWater.h): the scene's water layout (hidden textures, bodies, masks) while a scene light
+    // file's "water" block runs (remaster only; null otherwise), and its draws: `scene` between the blended and the
+    // additive surfaces (outside rendering on return as on entry; true = the traced reflection ran this frame),
+    // `layer` inside the G-buffer (false) and the mirror layer (true).
+    const kotor::WaterLayout* waterLayout() const { return waterOn_ ? &waterLayout_ : nullptr; }
+    std::uint32_t waterRevision() const { return waterRevision_; }
+    float waterMaterialF0() const;
+    void setWaterHooks(std::function<void(VkCommandBuffer, bool)> scene, std::function<void(VkCommandBuffer, bool)> layer)
+    {
+        waterSceneHook_ = std::move(scene);
+        waterLayerHook_ = std::move(layer);
+    }
     // Builds the scene pipelines with the ray tracing fragment shader (sets 0-4 as the remaster
     // pipelines, set 5 the ray tracing set). After enableRemaster.
     bool enableRayTracing(VkFormat colour, VkFormat motion, VkFormat reactive, std::string& error);
@@ -495,6 +508,18 @@ private:
         kotor::SampledLight light;
         float distance;
     };
+    // Lane water: what the water hides, from the scene light file (updateWaterLayout at upload and sync).
+    void updateWaterLayout(const kotor::Scene& scene);
+    void filterWaterBatches(std::vector<kotor::TextureBatch>& batches) const;
+    bool waterHides(std::uint32_t texture) const
+    {
+        return waterOn_ && texture < waterLayout_.hiddenTextures.size() && waterLayout_.hiddenTextures[texture] != 0u;
+    }
+    kotor::WaterLayout waterLayout_;
+    bool waterOn_ = false;
+    std::uint32_t waterRevision_ = 0;
+    std::function<void(VkCommandBuffer, bool)> waterSceneHook_;
+    std::function<void(VkCommandBuffer, bool)> waterLayerHook_;
     std::vector<RemasterInstance> collectRayTracingInstances() const { return collectInstances(true); }
     std::vector<RemasterInstance> collectInstances(bool rayBuffers) const;
     void syncRayTracingTextures();

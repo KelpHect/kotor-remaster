@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,9 @@ public:
         VkImageView depthView = VK_NULL_HANDLE; // depth aspect, readable in depthLayout for the whole call
         VkImageLayout depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         bool relightAllowed = true;        // off while the path tracer lights the extra lights itself
+        // Lane water: draws the water surface into the haze depth (inside its rendering scope, D32), so the open
+        // sea is matter to the haze and not sky.
+        std::function<void(VkCommandBuffer)> hazeDepthExtra;
     };
 
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkFormat colourFormat,
@@ -55,6 +59,11 @@ public:
     bool record(VkCommandBuffer cmd, std::uint32_t slot, const Frame& frame, const VulkanScene& sceneRenderer);
     // A camera cut, a new scene or a resize: no history next frame.
     void resetHistory() { historyValid_ = false; }
+    // The procedural sky's sky-view table (GENERAL, last frame's), its sampler and its scale to the scene target, for
+    // lane water's reflections; null while no sky ran.
+    VkImageView skyTableView() const { return skyFor_ != nullptr && imagesInitialized_ ? skyLut_.view : VK_NULL_HANDLE; }
+    VkSampler skyTableSampler() const { return linear_; }
+    float skyTableScale() const { return sky_.skyAdaptation; }
 
 private:
     struct Image {
