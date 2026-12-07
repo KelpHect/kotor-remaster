@@ -163,6 +163,126 @@ const HeatHazeSettings* sceneHeatHaze(const Scene& scene)
     return &*scene.sceneLight->heatHaze;
 }
 
+bool isRetailFireflyEmitter(const EmitterInstance& emitter)
+{
+    const std::string name = lower(emitter.node);
+    return name.rfind("bug", 0) == 0 || name.find("firefl") != std::string::npos;
+}
+
+const ParticleVfxSettings* particleVfxForDraw(const Scene& scene)
+{
+    if (const ParticleVfxSettings* file = sceneParticleVfx(scene)) {
+        return file;
+    }
+    const bool fireflies = std::any_of(scene.emitters.begin(), scene.emitters.end(),
+                                       [](const EmitterInstance& emitter) { return isRetailFireflyEmitter(emitter); });
+    if (!fireflies) {
+        return nullptr;
+    }
+    static const ParticleVfxSettings defaults = [] {
+        ParticleVfxSettings s;
+        s.firefliesOnly = true;
+        return s;
+    }();
+    return &defaults;
+}
+
+float fireflyDensity(const Scene& scene)
+{
+    if (scene.sceneLight == nullptr || !scene.sceneLight->particles) {
+        return 1.0f;
+    }
+    return scene.sceneLight->particles->fireflyDensity;
+}
+
+namespace {
+
+// A value in [0, 1) from a particle's seed and a salt, the same every frame.
+float seedHash(float seed, std::uint32_t salt)
+{
+    std::uint32_t h = static_cast<std::uint32_t>(seed * 65521.0f) * 2654435761u ^ (salt * 0x9e3779b9u);
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return static_cast<float>(h >> 8) / 16777216.0f;
+}
+
+} // namespace
+
+void shapeRetailFireflies(Scene& scene, Vec3 eye, float fovYDegrees, float minPixels)
+{
+    ParticleMesh& mesh = scene.particleMesh;
+    const bool velocities = mesh.velocities.size() == mesh.vertices.size();
+    // Metres per pixel at one metre, on a 1080-line frame.
+    const float pixel = 2.0f * std::tan(std::clamp(fovYDegrees, 10.0f, 150.0f) * 0.5f * 0.01745329f) / 1080.0f;
+    const float density = std::clamp(fireflyDensity(scene), 0.0f, 4.0f);
+    const std::size_t batchCount = mesh.batches.size();
+    for (std::size_t b = 0; b < batchCount; ++b) {
+        if (mesh.batches[b].vfxKind != kVfxRetailFirefly) {
+            continue;
+        }
+        const std::uint32_t first = mesh.batches[b].firstIndex;
+        const std::size_t end = std::min<std::size_t>(std::size_t{first} + mesh.batches[b].indexCount,
+                                                      mesh.vertices.size());
+        // Sprites are six vertices, corners {0, 1, 2, 0, 2, 3} (Particles.cpp buildParticleMesh).
+        for (std::size_t q = first; q + 6 <= end; q += 6) {
+            SceneVertex* v = &mesh.vertices[q];
+            const Vec3 centre = (v[0].position + v[1].position + v[2].position + v[5].position) * 0.25f;
+            float radius = 0.0f;
+            for (int i = 0; i < 6; ++i) {
+                radius = std::max(radius, length(v[i].position - centre));
+            }
+            const float wanted = length(centre - eye) * pixel * minPixels * 0.5f;
+            if (radius > 1e-6f && radius < wanted) {
+                const float grow = wanted / radius;
+                for (int i = 0; i < 6; ++i) {
+                    v[i].position = centre + (v[i].position - centre) * grow;
+                }
+            }
+        }
+        if (density <= 1.0f) {
+            continue;
+        }
+        // The extra fireflies: a batch of their own after everything (the indices before stay as they are).
+        TextureBatch extra = mesh.batches[b];
+        extra.firstIndex = static_cast<std::uint32_t>(mesh.vertices.size());
+        for (std::size_t q = first; q + 6 <= end; q += 6) {
+            const float seed = mesh.vertices[q].uv1.x;
+            const float wanted = density - 1.0f;
+            const int copies = static_cast<int>(wanted) + (seedHash(seed, 7u) < wanted - std::floor(wanted) ? 1 : 0);
+            for (int k = 1; k <= copies; ++k) {
+                const auto salt = static_cast<std::uint32_t>(k) * 16u;
+                // Around the original, mostly sideways, then a slow wander of its own.
+                const float angle = 6.2831853f * seedHash(seed, salt + 1u);
+                const float reach = 0.8f + 1.4f * seedHash(seed, salt + 2u);
+                const float rise = (seedHash(seed, salt + 3u) - 0.5f) * 0.8f;
+                const float phase = 6.2831853f * seedHash(seed, salt + 4u);
+                const float rate = 0.25f + 0.3f * seedHash(seed, salt + 5u);
+                const float t = scene.clock * rate + phase;
+                const Vec3 offset{std::cos(angle) * reach + 0.35f * std::sin(t),
+                                  std::sin(angle) * reach + 0.35f * std::sin(t * 1.31f + 1.7f),
+                                  rise + 0.2f * std::sin(t * 0.77f + 0.4f)};
+                const float newSeed = seedHash(seed, salt + 6u);
+                for (int i = 0; i < 6; ++i) {
+                    SceneVertex vertex = mesh.vertices[q + static_cast<std::size_t>(i)];
+                    vertex.position = vertex.position + offset;
+                    vertex.uv1.x = newSeed;
+                    mesh.vertices.push_back(vertex);
+                    if (velocities) {
+                        mesh.velocities.push_back(mesh.velocities[q + static_cast<std::size_t>(i)]);
+                    }
+                }
+            }
+        }
+        extra.indexCount = static_cast<std::uint32_t>(mesh.vertices.size()) - extra.firstIndex;
+        if (extra.indexCount > 0) {
+            mesh.batches.push_back(extra);
+        }
+    }
+}
+
 const ParticleVfxSettings* sceneParticleVfx(const Scene& scene)
 {
     if (scene.sceneLight == nullptr || !scene.sceneLight->particles || !scene.sceneLight->particles->enabled) {

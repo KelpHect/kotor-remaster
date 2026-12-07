@@ -2753,16 +2753,22 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
             const bool vfx = particleSet_ != VK_NULL_HANDLE && particlePipelines_.opaque != VK_NULL_HANDLE
                 && motion_ != nullptr && view == nullptr && !msaaActive_ && particleHook_;
             bool hooked = false;
+            // Without the file's "particles" block only retail's fireflies take the particle pipelines
+            // (kotor::particleVfxForDraw); the other sprites draw as before, ahead of them.
+            const bool firefliesOnly = vfx && particleSettings_ != nullptr && particleSettings_->firefliesOnly;
+            const auto before = [&](const kotor::TextureBatch& batch) {
+                return vfx && (batch.writeDepth || (firefliesOnly && batch.vfxKind != kotor::kVfxRetailFirefly));
+            };
             for (const kotor::TextureBatch& batch : scene_->particleMesh.batches) {
                 if (batch.firstIndex + batch.indexCount > available || waterHides(batch.texture)) {
                     continue;
                 }
-                if (vfx && batch.writeDepth) {
+                if (before(batch)) {
                     drawBatch(commandBuffer, batch, push, none, false);
                 }
             }
             for (const kotor::TextureBatch& batch : scene_->particleMesh.batches) {
-                if (batch.firstIndex + batch.indexCount > available || (vfx && batch.writeDepth) || waterHides(batch.texture)) {
+                if (batch.firstIndex + batch.indexCount > available || before(batch) || waterHides(batch.texture)) {
                     continue;
                 }
                 if (vfx && !hooked) {

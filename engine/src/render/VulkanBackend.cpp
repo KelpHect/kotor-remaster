@@ -3232,7 +3232,7 @@ private:
                                        relightSet != VK_NULL_HANDLE ? &relight_ : nullptr)
                 : VK_NULL_HANDLE;
             sceneRenderer_.setParticleVfxPass(
-                particleSet, kotor::sceneParticleVfx(*scene_), [&](VkCommandBuffer commands, bool before) {
+                particleSet, kotor::particleVfxForDraw(*scene_), [&](VkCommandBuffer commands, bool before) {
                     vkCmdEndRendering(commands);
                     VkImageMemoryBarrier barrier{};
                     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
