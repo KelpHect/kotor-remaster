@@ -43,6 +43,8 @@ surfaces) take their light live, in linear light, then return to the scene targe
 | `lightmap_ao` | 0.25 | share of the lightmap kept as occlusion, 0..1 |
 | `sun_intensity`, `sky_intensity` | 1 | scale the key light, the hemisphere |
 | `sky_colour`, `ground_colour` | time of day | replace the hue at the time of day's brightness |
+| `sun_colour` | time of day | lane worlds: replaces the sun's hue at its brightness (the moon keeps its own): retail tints sand and stone through a coloured sun |
+| `lightmap_tint` | 0 | lane worlds: share of the lightmap's chroma kept on the albedo (atmosphere.md "Worlds") |
 | `retail_lights`, `retail_light_radius` | 1, 20 m | the area's own lights: scale, largest radius taken |
 | `roughness`, `metalness`, `specular` | 0.8, 0, 1 | material defaults, GGX scale |
 | `shadow_distance` | 80 m | the cascades' reach |

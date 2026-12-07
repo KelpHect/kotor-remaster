@@ -301,7 +301,9 @@ table adds what the surface is, and the two combine:
   geometry target's w (RGBA32F). Below roughness 0.1 the ray is the mirror direction; above it a GGX
   visible-normal sample (at most roughness 0.6), jittered per pixel and frame.
 - The hit is shaded as texture x lightmap (or ambient + lights) with fog. A miss keeps the Classic
-  environment map on a mirror-layer surface and adds nothing elsewhere.
+  environment map on a mirror-layer surface and adds nothing elsewhere. A hit on a sky-class surface (a painted dome,
+  MDL no fog) counts as a miss: the ray left the area, so the dome's painted clouds never show in a reflection, also
+  where the dome stays in the TLAS (no procedural sky, no scene file).
 - `scene_rt.frag` lays the reflection on at the weight, and the surface's own colour gives up as much (metal
   most). Water (retail: the map alone at `wateralpha`) blends at `0.35 x wateralpha + weight`: faint looking
   down, a mirror at grazing angles. An alpha-blended pane's reflection raises its cover.

@@ -1143,40 +1143,83 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
     set4(block.medium, haze.colour, haze.heightFalloff);
     const float baseHeight = haze.baseHeight.value_or(scene.entry.z);
 
-    // The scene light file's lights: the nearest that reach the haze or relight the view.
+    // The scene light file's lights: the nearest that reach the haze or relight the view. Lane worlds: a lamp at its
+    // switched level (relight's time of day: off by day, on at dusk), and with a relight block the area's own lights in
+    // the haze too (the ones relight lights surfaces with), so a lantern has its halo in the mist.
+    struct Candidate {
+        float reach;
+        kotor::Vec3 position;
+        kotor::Vec3 colour; // linear
+        float radius;
+        std::uint32_t flags;
+        const kotor::SceneLight::Light* file;
+    };
+    std::vector<Candidate> candidates;
+    const kotor::SceneRelight* relit = scene.relight != nullptr ? scene.relight.get() : nullptr;
+    const float scatter = haze.lightScatter;
+    if (settings.lights != nullptr) {
+        for (std::size_t i = 0; i < settings.lights->size(); ++i) {
+            const kotor::SceneLight::Light& light = (*settings.lights)[i];
+            const bool inHaze = settings.volumetrics && light.volumetric && scatter > 0.0f;
+            const bool relight = settings.relight && light.relight;
+            const float reach = kotor::length(light.position - eye) - light.radius;
+            const float level = relit != nullptr ? kotor::lampLevel(light, i, relit->sky) : 1.0f;
+            if ((inHaze || relight) && level > 1e-4f && reach < std::max(haze.maxDistance, 200.0f)) {
+                const std::uint32_t flags = (inHaze ? 1u : 0u) | (relight ? 2u : 0u);
+                candidates.push_back({reach, light.position, toLinear(light.colour) * (light.intensity * level), light.radius,
+                                      flags, &light});
+            }
+        }
+    }
+    if (relit != nullptr && settings.volumetrics && scatter > 0.0f && relit->settings.retailLights > 0.0f) {
+        const std::size_t fileFirst = relit->firstFileLight;
+        const std::size_t fileEnd = relit->firstFileLight + relit->fileLightCount;
+        for (std::size_t i = 0; i < scene.lights.size(); ++i) {
+            if (i >= fileFirst && i < fileEnd) {
+                continue;
+            }
+            const kotor::Scene::WorldLight& light = scene.lights[i];
+            if (light.ambientOnly || light.radius <= 0.0f || light.radius > relit->settings.retailLightRadius) {
+                continue;
+            }
+            const kotor::Vec3 colour = toLinear(light.colour * light.multiplier) * relit->settings.retailLights;
+            const float reach = kotor::length(light.position - eye) - light.radius;
+            if (colour.x + colour.y + colour.z > 1e-4f && reach < std::max(haze.maxDistance, 200.0f)) {
+                candidates.push_back({reach, light.position, colour, light.radius, 1u, nullptr});
+            }
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.reach < b.reach; });
     std::uint32_t lightCount = 0;
     std::uint32_t hazeLights = 0;
     std::uint32_t relitLights = 0;
-    if (settings.lights != nullptr) {
-        std::vector<std::pair<float, const kotor::SceneLight::Light*>> order;
-        for (const kotor::SceneLight::Light& light : *settings.lights) {
-            const bool inHaze = settings.volumetrics && light.volumetric;
-            const bool relight = settings.relight && light.relight;
-            const float reach = kotor::length(light.position - eye) - light.radius;
-            if ((inHaze || relight) && reach < std::max(haze.maxDistance, 200.0f)) {
-                order.emplace_back(reach, &light);
-            }
+    float brightest = 0.0f;
+    for (const Candidate& c : candidates) {
+        if (lightCount >= kMaxLights) {
+            break;
         }
-        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        for (const auto& [reach, light] : order) {
-            if (lightCount >= kMaxLights) {
-                break;
-            }
-            const std::uint32_t flags = (settings.volumetrics && light->volumetric ? 1u : 0u)
-                | (settings.relight && light->relight ? 2u : 0u);
-            hazeLights += flags & 1u;
-            relitLights += (flags >> 1) & 1u;
-            set4(block.lightPosition[lightCount], light->position, light->radius);
-            set4(block.lightColour[lightCount], toLinear(light->colour) * light->intensity, static_cast<float>(flags));
-            set4(block.lightSpot[lightCount], light->direction, light->spot ? 1.0f : 0.0f);
+        hazeLights += c.flags & 1u;
+        relitLights += (c.flags >> 1) & 1u;
+        // The haze's share: light_scatter on the haze flag's lights (relight-only lights keep their colour).
+        if ((c.flags & 1u) != 0u) {
+            brightest = std::max(brightest, 0.2126f * c.colour.x + 0.7152f * c.colour.y + 0.0722f * c.colour.z);
+        }
+        set4(block.lightPosition[lightCount], c.position, c.radius);
+        set4(block.lightColour[lightCount], c.colour, static_cast<float>(c.flags));
+        const bool spot = c.file != nullptr && c.file->spot;
+        set4(block.lightSpot[lightCount], spot ? c.file->direction : kotor::Vec3{0.0f, 0.0f, -1.0f}, spot ? 1.0f : 0.0f);
+        if (spot) {
             constexpr float kRadians = 3.14159265358979323846f / 180.0f;
-            const float outer = light->coneDegrees * kRadians;
-            const float inner = outer * (1.0f - std::clamp(light->softness, 0.0f, 1.0f));
+            const float outer = c.file->coneDegrees * kRadians;
+            const float inner = outer * (1.0f - std::clamp(c.file->softness, 0.0f, 1.0f));
             block.lightCone[lightCount][0] = std::cos(inner);
             block.lightCone[lightCount][1] = std::cos(outer);
-            ++lightCount;
         }
+        ++lightCount;
     }
+    // Lane worlds: the lights' haze strength and the cap of their glow (linear, before the exposure).
+    block.range[2] = scatter;
+    block.range[3] = haze.lightGlowLimit * brightest;
     block.params[0] = baseHeight;
     block.params[1] = static_cast<float>(kSteps);
     block.params[2] = static_cast<float>(frameIndex_ % 4096u);

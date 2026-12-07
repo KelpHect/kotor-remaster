@@ -699,6 +699,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "shaft_phase_max") {
                     return s.number(f, p, 0.0f, 1000.0f, vol.shaftPhaseMax);
                 }
+                if (k == "light_scatter") {
+                    return s.number(f, p, 0.0f, 256.0f, vol.lightScatter);
+                }
+                if (k == "light_glow_limit") {
+                    return s.number(f, p, 0.0f, 16.0f, vol.lightGlowLimit);
+                }
                 if (k == "ground_dust") {
                     SceneLight::Volumetrics::GroundDust& dust = vol.groundDust;
                     dust.enabled = true;
@@ -754,12 +760,23 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "gi_fill") {
                     return s.number(f, p, 0.0f, 8.0f, r.giFill);
                 }
+                if (k == "lightmap_tint") {
+                    return s.number(f, p, 0.0f, 1.0f, r.lightmapTint);
+                }
                 if (k == "sky_colour" || k == "ground_colour") {
                     Vec3 c;
                     if (!s.vec3(f, p, 0.0f, kColourMax, c)) {
                         return false;
                     }
                     (k == "sky_colour" ? r.skyColour : r.groundColour) = c;
+                    return true;
+                }
+                if (k == "sun_colour") {
+                    Vec3 c;
+                    if (!s.vec3(f, p, 0.0f, kColourMax, c)) {
+                        return false;
+                    }
+                    r.sunColour = c;
                     return true;
                 }
                 if (k == "retail_lights") {
