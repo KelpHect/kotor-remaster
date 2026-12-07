@@ -758,8 +758,10 @@ void VulkanAtmosphere::findSkyRooms(const kotor::Scene& scene)
             candidates += concat(candidates.empty() ? "" : ", ", name, " (", static_cast<int>(extent), " m)");
         }
     }
+    enclosed_ = found.empty() && candidates.empty();
     logInfo(concat("Remaster atmosphere sky rooms for ", scene.module, ": ", found.empty() ? std::string("none") : found,
-                   "; fog-free candidates (\"sky\": {\"rooms\": [...]}): ", candidates.empty() ? std::string("none") : candidates));
+                   "; fog-free candidates (\"sky\": {\"rooms\": [...]}): ", candidates.empty() ? std::string("none") : candidates,
+                   enclosed_ ? "; enclosed: the haze takes no ambient in-scatter" : ""));
 }
 
 bool VulkanAtmosphere::wanted(const kotor::Scene* scene) const
@@ -967,6 +969,10 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         ambient = kotor::Vec3{sky->horizon.x * haze.colour.x, sky->horizon.y * haze.colour.y, sky->horizon.z * haze.colour.z}
             * (haze.ambient * haze.intensity);
         density *= sky->hazeDensityScale;
+    } else if (enclosed_) {
+        // An interior (no sky room, nothing fog-free): no sky lights the air. A flat ambient in-scatter would lay a
+        // constant veil over every dark corner of the room; the haze scatters only its lights (and a sun, if any).
+        ambient = kotor::Vec3{};
     }
     set4(block.ambientRadiance, ambient, density);
     set4(block.medium, haze.colour, haze.heightFalloff);
