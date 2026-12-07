@@ -96,8 +96,11 @@ struct WaterLayout {
 
 // `name` against a hide pattern (case-insensitive; "foo*" matches a prefix).
 bool waterNameMatches(std::string_view name, std::string_view pattern);
-// The textures not drawn while the water runs. `materials` is the material table (classifySceneSurfaces), one per
-// scene texture.
+// Per scene texture: the share of its triangles' area (room and entity meshes) steeper than 45 degrees, 0 without any.
+std::vector<float> standingShare(const Scene& scene);
+// The textures not drawn while the water runs: the file's names, and the Water class where it mostly lies flat
+// (standing water, falls and fountain sheets, stays). `materials` is the material table (classifySceneSurfaces),
+// one per scene texture.
 std::vector<std::uint8_t> hiddenWaterTextures(const Scene& scene, const WaterSettings& water,
                                               const std::vector<SurfaceMaterial>& materials);
 // The water bodies: the file's, then the hidden Water-class room surfaces grouped by height (flat triangles only),

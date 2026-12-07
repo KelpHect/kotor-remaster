@@ -1630,6 +1630,19 @@ void testParticleVfx()
     const ke::kotor::ParticleVfxSettings* defaults = ke::kotor::particleVfxForDraw(bugs);
     expect(defaults != nullptr && defaults->firefliesOnly && ke::kotor::sceneParticleVfx(bugs) == nullptr,
            "vfx: retail fireflies alone get firefly-only defaults");
+    expect(ke::kotor::isWaterSprayTexture("LMA_Waves02") && ke::kotor::isWaterSprayTexture("fx_splash01")
+               && !ke::kotor::isWaterSprayTexture("fx_smoke01") && !ke::kotor::isWaterSprayTexture("fx_flare03"),
+           "vfx: water spray textures by name");
+    ke::kotor::Scene sprayScene;
+    ke::kotor::Texture sprayTexture;
+    sprayTexture.name = "lma_waves02";
+    sprayScene.textures.push_back(sprayTexture);
+    ke::kotor::EmitterInstance spray;
+    spray.node = "waterfall01";
+    spray.texture = 0;
+    sprayScene.emitters.push_back(spray);
+    expect(ke::kotor::particleVfxForDraw(sprayScene) != nullptr && ke::kotor::particleVfxForDraw(sprayScene)->firefliesOnly,
+           "vfx: retail water spray gets the restyle-only defaults");
 
     // A one-centimetre bug 10 m away grows to hold its glow; firefly_density 2 doubles it, read with the block off.
     ke::kotor::SceneLight thick;
@@ -1803,6 +1816,33 @@ void testWater()
     const ke::kotor::WaterLayout named = ke::kotor::buildWaterLayout(scene, settings, materials);
     expect(named.hiddenTextures == std::vector<std::uint8_t>{0u, 1u, 0u} && named.bodies.empty(),
            "water: without the class only the names hide, and no automatic bodies");
+
+    // A Water-class fall standing at the pool's edge (manm26ac lma_waterfall): drawn, not replaced.
+    ke::kotor::Texture fall;
+    fall.name = "lma_waterfall";
+    scene.textures.push_back(fall);
+    const std::uint32_t base = static_cast<std::uint32_t>(scene.vertices.size());
+    for (const ke::kotor::Vec3 p : {ke::kotor::Vec3{0.0f, 0.0f, 2.0f}, ke::kotor::Vec3{4.0f, 0.0f, 2.0f},
+                                    ke::kotor::Vec3{4.0f, 0.3f, 4.0f}, ke::kotor::Vec3{0.0f, 0.3f, 4.0f}}) {
+        ke::kotor::SceneVertex v;
+        v.position = p;
+        scene.vertices.push_back(v);
+    }
+    ke::kotor::TextureBatch fallBatch;
+    fallBatch.texture = 3;
+    fallBatch.firstIndex = static_cast<std::uint32_t>(scene.indices.size());
+    fallBatch.indexCount = 6;
+    for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) {
+        scene.indices.push_back(base + i);
+    }
+    scene.batches.push_back(fallBatch);
+    materials.resize(4);
+    materials[3].surface = ke::kotor::SurfaceClass::Water;
+    settings.hideWaterClass = true;
+    settings.autoBodies = true;
+    const ke::kotor::WaterLayout falls = ke::kotor::buildWaterLayout(scene, settings, materials);
+    expect(falls.hiddenTextures == std::vector<std::uint8_t>{1u, 1u, 0u, 0u} && falls.bodies.size() == 1,
+           "water: a standing Water-class fall stays drawn, the flat water is still replaced");
 }
 
 int main()
