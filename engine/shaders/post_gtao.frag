@@ -83,6 +83,7 @@ void main()
     float falloffMul = -1.0 / falloffRange;
     float falloffAdd = falloffFrom / falloffRange + 1.0;
 
+    float minHeight = 0.06 + 0.004 * P.z;
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float noiseStep = fract(noise * 7.0 + 0.5);
     float visibility = 0.0;
@@ -106,8 +107,11 @@ void main()
             s *= s;
             vec2 offset = s * screenRadius * omega * pc.texel;
             offset = sign(offset) * max(abs(offset), pc.texel); // at least one pixel away
-            vec3 delta0 = viewPosition(vUv + offset) - P;
-            vec3 delta1 = viewPosition(vUv - offset) - P;
+            // Lane worlds: a sample counts only above a small height over the tangent plane, so a step of a few
+            // centimetres (two terrain meshes meeting one above the other, or a crack showing the ground under them:
+            // unk_m41aa's beach) does not draw a dark line.
+            vec3 delta0 = viewPosition(vUv + offset) - P - N * minHeight;
+            vec3 delta1 = viewPosition(vUv - offset) - P - N * minHeight;
             float dist0 = length(delta0);
             float dist1 = length(delta1);
             float shc0 = dot(delta0 / max(dist0, 1e-4), V);

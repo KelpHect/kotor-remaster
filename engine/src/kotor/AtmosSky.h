@@ -29,6 +29,20 @@ struct SunDisc {
     float light = 0.0f;           // a second sun's share of the key light it adds to the haze and far terrain
 };
 
+// Lane worlds: one of the planet's moons on the sky ("sky": {"moons": [...]}): a disc fixed on the sky like the
+// painted dome's moons (compass azimuth, elevation), its phase lit by the key sun, pale against the day sky and
+// brighter at night. Drawn behind the clouds, over the procedural or the painted sky.
+struct MoonDisc {
+    float azimuth = 0.0f;          // compass degrees (0 north, 90 east), as the scene's north_azimuth sets north
+    float elevation = 30.0f;       // degrees above the horizon
+    float diameter = 8.0f;         // degrees across (retail paints its moons large)
+    Vec3 colour{0.92f, 0.92f, 0.95f}; // albedo tint (display-referred)
+    float day = 0.6f;              // the lit side by day: x the sky's own brightness behind it (a pale disc)
+    float night = 1.0f;            // the lit side at night: x a full moon's radiance
+    float texture = 0.35f;         // contrast of the procedural maria (0 = a flat disc)
+    float earthshine = 0.04f;      // the dark side's faint light, x the lit side
+};
+
 // Lane worlds: raymarched volumetric clouds ("sky": {"volumetric_clouds": {...}}), weather-map driven, lit by the
 // sun(s) with a multiple-scattering approximation; they shadow the ground through a cloud shadow map.
 struct VolumetricClouds {
@@ -93,6 +107,7 @@ struct SkyParams {
     bool roomsSet = false;
     // Lane worlds. A file may give "suns" or "volumetric_clouds" with "enabled": false (the painted sky kept).
     std::vector<SunDisc> suns;
+    std::vector<MoonDisc> moons; // lane worlds: at most 4
     // Lane worlds: the procedural sky's colour multiplied toward the zenith (1 at the horizon, this straight up):
     // the deep zenith blue of the painted sky it replaces. {1,1,1} = none.
     Vec3 zenithTint{1.0f, 1.0f, 1.0f};

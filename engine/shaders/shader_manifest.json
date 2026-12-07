@@ -181,8 +181,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPostGtaoFragSpv",
-      "sha256": "958b7f8f3b7adabc558c95e581334c0a3885b27ad22a34465ff619a40d57d010",
-      "bytes": 13628
+      "sha256": "0b03a165e8a97ea6a09aa341f826c7a90055a05f0c28fab60a291bb51d24c3c7",
+      "bytes": 13928
     },
     {
       "module": "post_gtao_apply.frag",
@@ -342,8 +342,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmAoCompSpv",
-      "sha256": "355308cd02d9926297be724d504fbf1617978c52a57196ed7cbbe845f91d0e79",
-      "bytes": 25436
+      "sha256": "d512bd283340efb541a7fc6443edcc5cf5e785ab7c01ecb6d1eab3c4ca668043",
+      "bytes": 25824
     },
     {
       "module": "rt/rt_gi.comp",
@@ -543,8 +543,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosMarchCompSpv",
-      "sha256": "bc0d0c4146b5589b09e09b1d75269a19932c6ebea5a94732e8ccf80f6039b725",
-      "bytes": 32740
+      "sha256": "471ed67c527847b290142a41c2a16cec41e7685b11a44daacc076d1250cb9dbf",
+      "bytes": 32980
     },
     {
       "module": "atmos_temporal.comp",
@@ -552,8 +552,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosTemporalCompSpv",
-      "sha256": "664876c22dd3859e71450c7cab142c70adf1ff7e6bca19c9f7b26f62acc7855a",
-      "bytes": 12484
+      "sha256": "d660adce51cc1fbca15d48d16e0f029570e288f6e7378565f8ff624a42faaf66",
+      "bytes": 12724
     },
     {
       "module": "atmos_skyview.comp",
@@ -561,8 +561,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosSkyviewCompSpv",
-      "sha256": "85e9ef84c05ff13909080881e8481641da4bd1cd65a43f668a02dd868e62a56b",
-      "bytes": 18416
+      "sha256": "433fa8d53e29235ce1eeb2ee60b977ebfb4dcb9697c8fc9d96b82bf79de12890",
+      "bytes": 18656
     },
     {
       "module": "atmos_composite.frag",
@@ -570,8 +570,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosCompositeFragSpv",
-      "sha256": "a59456c4d43d2668f0fdc2dba7b015b0afab0abc375b00a4b47df12b5f4f38b9",
-      "bytes": 54460
+      "sha256": "50437025c7eb6285f8e31961699c46cfdf4aa858173062d0cd31e04d865cc10c",
+      "bytes": 64660
     },
     {
       "module": "atmos_measure.comp",
@@ -579,8 +579,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosMeasureCompSpv",
-      "sha256": "a5aacfca39d1914fa88cc37087d1b8d4defa49d059d42219e9ad466af7d5a9be",
-      "bytes": 11316
+      "sha256": "837f388e75c5cc9f1db6e955660547649aa3bd64f759bfda4aefded53c348741",
+      "bytes": 11556
     },
     {
       "module": "atmos_resolve.comp",
@@ -588,8 +588,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosResolveCompSpv",
-      "sha256": "bbdafd2027c5d8fd03a03c8f6cc69b32da3de4c129d51c167507d1ac1f12835e",
-      "bytes": 5584
+      "sha256": "7c68a8739c77497a8f1849df0589751752728729834a91e02b1c742da7634d4a",
+      "bytes": 5824
     },
     {
       "module": "atmos_far.comp",
@@ -597,8 +597,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosFarCompSpv",
-      "sha256": "22adbd6a95d8b2af5c4d0923e65b5ad1cd1f222591a7b2ebe1f97c04b875ee41",
-      "bytes": 29936
+      "sha256": "7a00aec11cf833d65ce7cc7d8795a2e96095defb4b4677a49aebeadc1fec6371",
+      "bytes": 30176
     },
     {
       "module": "atmos_clouds.comp",
@@ -606,8 +606,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosCloudsCompSpv",
-      "sha256": "83273c0ca474aef3f6130651741241b3351f39a95881a98814eb96e22a9f1268",
-      "bytes": 36236
+      "sha256": "c08a1af0ffd9f48ad5fd3646793007c32796071786d8636cd8c8553b360da6fd",
+      "bytes": 36476
     },
     {
       "module": "atmos_cloudshadow.comp",
@@ -615,8 +615,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosCloudshadowCompSpv",
-      "sha256": "21b2df37489683c8c87159a5c0415f3ae62aeccbba15c3839e718aba42bcf5ac",
-      "bytes": 24228
+      "sha256": "80a9945bf6049a2f516c776e3dbc1179e48f4e5117678635afb8e44191bd940b",
+      "bytes": 24468
     },
     {
       "module": "relight_shadow.vert",

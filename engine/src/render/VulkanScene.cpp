@@ -3315,6 +3315,22 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
             })) {
             return keep; // the sky dome keeps its own light
         }
+        // Lane worlds: a scene light file's listed sky rooms too (tat_m18aa's dome m18aa_05a: relit, one panel of
+        // the painted sky turned grey-violet against the next).
+        const kotor::SceneLight* file = scene_->sceneLight.get();
+        if (file != nullptr && file->sky.roomsSet
+            && std::any_of(file->sky.rooms.begin(), file->sky.rooms.end(), [&](const std::string& want) {
+                   return want.size() == name.size()
+                       && std::equal(want.begin(), want.end(), name.begin(), [](char a, char b) {
+                              return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                          });
+               })) {
+            return keep;
+        }
+    }
+    if (batch.texture < surfaceRecords_.size()
+        && surfaceRecords_[batch.texture].surface == static_cast<std::uint32_t>(kotor::SurfaceClass::Sky)) {
+        return keep; // Lane worlds: any sky-class surface (a dome model) keeps its own light
     }
     float roughness = settings.roughness;
     float metalness = settings.metalness;

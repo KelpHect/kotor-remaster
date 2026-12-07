@@ -4569,7 +4569,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {
@@ -4648,7 +4648,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {
@@ -4672,7 +4672,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {
@@ -4738,7 +4738,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {
@@ -4821,7 +4821,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {
@@ -4855,7 +4855,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {
@@ -4889,7 +4889,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {
@@ -4940,7 +4940,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {
@@ -4991,7 +4991,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 1984,
+    "block_size": 2176,
     "block": "AtmosFrame"
    },
    {

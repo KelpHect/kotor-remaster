@@ -72,6 +72,9 @@ struct AtmosFrame {
     float cloud2[4];
     float cloud3[4];
     float skyZenith[4];
+    float moonDisc[4][4];
+    float moonColour[4][4];
+    float moonParams[4][4];
     float lightPosition[16][4];
     float lightColour[16][4];
     float lightSpot[16][4];
@@ -91,6 +94,7 @@ static_assert(sizeof(ShadowPush) == shader_interface::kAtmosShadowVertPushConsta
 // atmos_worlds.glsl AtmosMeasure: 16 uint sums, then 4 vec4 means.
 constexpr VkDeviceSize kMeasureBytes = 16u * 4u + 4u * 16u;
 constexpr float kDiscRadiance = 40.0f;     // a sun disc's radiance on the scene target, x the file's intensity
+constexpr float kMoonNightRadiance = 0.25f; // lane worlds: a full moon's lit side at night (scene target), x "night"
 constexpr float kCloudHistoryBlend = 0.2f; // weight of this frame's clouds once history is valid
 
 constexpr std::uint32_t kSteps = 32;           // raymarch steps per half-resolution pixel
@@ -1384,6 +1388,24 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         block.skyZenith[0] = settings.sky->zenithTint.x;
         block.skyZenith[1] = settings.sky->zenithTint.y;
         block.skyZenith[2] = settings.sky->zenithTint.z;
+    }
+    // Lane worlds: the planet's moons (atmosphere.md "Worlds", sky.moons).
+    if (settings.skyFile != nullptr && !settings.skyFile->moons.empty()) {
+        const std::vector<kotor::MoonDisc>& moons = settings.skyFile->moons;
+        const std::size_t count = std::min<std::size_t>(moons.size(), 4u);
+        for (std::size_t i = 0; i < count; ++i) {
+            const kotor::MoonDisc& moon = moons[i];
+            const float azimuth = moon.azimuth * kDegrees;
+            const float elevation = moon.elevation * kDegrees;
+            const kotor::Vec3 at{std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
+                                 std::sin(elevation)};
+            set4(block.moonDisc[i], at, 0.5f * moon.diameter * kDegrees);
+            set4(block.moonColour[i], toLinear(moon.colour) * (kMoonNightRadiance * moon.night), moon.day);
+            block.moonParams[i][2] = moon.texture;
+            block.moonParams[i][3] = moon.earthshine;
+        }
+        block.moonParams[0][0] = static_cast<float>(count);
+        block.moonParams[0][1] = sky != nullptr ? sky->night : 0.0f;
     }
     if (settings.worlds() && !loggedWorlds_) {
         loggedWorlds_ = true;

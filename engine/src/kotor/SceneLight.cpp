@@ -1197,6 +1197,50 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                     }
                     return true;
                 }
+                if (k == "moons") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > 4) {
+                        return s.fail(p, "expected an array of at most 4 moons");
+                    }
+                    sky.moons.clear();
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        MoonDisc moon;
+                        const bool ok = s.object((*list)[i], p + "[" + std::to_string(i) + "]",
+                                                 [&](const std::string& mk, const JsonValue& mf, const std::string& mp, bool& mkn) {
+                            if (mk == "azimuth") {
+                                return s.number(mf, mp, -360.0f, 360.0f, moon.azimuth);
+                            }
+                            if (mk == "elevation") {
+                                return s.number(mf, mp, -10.0f, 90.0f, moon.elevation);
+                            }
+                            if (mk == "diameter") {
+                                return s.number(mf, mp, 0.1f, 40.0f, moon.diameter);
+                            }
+                            if (mk == "colour") {
+                                return s.vec3(mf, mp, 0.0f, 2.0f, moon.colour);
+                            }
+                            if (mk == "day") {
+                                return s.number(mf, mp, 0.0f, 4.0f, moon.day);
+                            }
+                            if (mk == "night") {
+                                return s.number(mf, mp, 0.0f, 16.0f, moon.night);
+                            }
+                            if (mk == "texture") {
+                                return s.number(mf, mp, 0.0f, 1.0f, moon.texture);
+                            }
+                            if (mk == "earthshine") {
+                                return s.number(mf, mp, 0.0f, 1.0f, moon.earthshine);
+                            }
+                            mkn = false;
+                            return true;
+                        });
+                        if (!ok) {
+                            return false;
+                        }
+                        sky.moons.push_back(moon);
+                    }
+                    return true;
+                }
                 if (k == "volumetric_clouds") {
                     VolumetricClouds& c = sky.clouds;
                     c.enabled = true;
