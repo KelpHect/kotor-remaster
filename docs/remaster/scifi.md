@@ -57,14 +57,15 @@ motion (masked: the surface behind keeps its motion) and FSR's reactive mask (bl
   lowest channel (whiteness) is the core: white-hot at 2.6 x `core`, a hint of the blade's colour at its edge. Its
   brightest channel is the profile: the colour falls off as an HDR glow. The core flickers with the
   blade's light (`saberFlicker`, same phase and depth), and the colour is the light's (`saberBladeColour`).
-  - **Trail**: retail draws a moving blade as its sweep (Geometry.cpp, PartLightsaber 00471860): strips from where
-    the blade was (12 ms back) to where it goes (12 ms ahead), each strip taking one row of the blade's texture
-    coordinates, so along the motion the mapping is degenerate. Shaded as the blade those strips are all white core (a
-    white sheet the width of the swing). `energy.frag` finds them by the parallel screen derivatives of the UVs and draws
-    them as a veil of the blade's colour (`trail` scales it); the blade itself is the sweep's two fins (core and glow).
-    A blade swaying at idle is all sweep too (its strips are its core line), so only a real swing becomes the trail:
-    `VulkanSciFi saberSweepMetres` measures the tip's reach over the trail ring (the node's move plus its turn x 1 m,
-    both passes) and the veil fades in from 6 to 20 cm.
+  - **Trail**: retail draws a moving blade as its sweep (Geometry.cpp, PartLightsaber 00471860): strips 12 ms back and
+    12 ms ahead, each taking one row of the blade's texture coordinates, so shaded as the blade they are all white core
+    (a white fan). At rest the sweep is the blade (core and glow, as retail). While the blade truly swings
+    (`VulkanSciFi saberSweepMetres`: the tip's reach over the SaberTrail ring, the veil fading in from 6 to 20 cm) the
+    retail sweep fades out and `drawSaberRibbons` draws the blade and its ribbon instead: the blade's line each frame
+    (principal axis of the saber batches' vertices, hilt end toward the opaque batches, placed by the model rows its
+    own draw used), kept for 0.12 s of scene time, drawn as a Catmull-Rom ribbon from a quarter up the blade to the
+    tip, brightest toward the tip and fading fast with age (`energy.frag saberRibbon`, kind 5), plus a
+    camera-facing blade strip with core and glow. `trail` scales the ribbon.
   - **Edges**: the glow reaches zero before the blade planes' edges, so the planes never show as a slab at night.
   - **Light**: the blade's points (`saberBladeLights`) light the RT passes and, with relight on, the relit scene too
     (`VulkanRelight::fillBlock`, ahead of the area lights: at night it is the key light around its bearer).

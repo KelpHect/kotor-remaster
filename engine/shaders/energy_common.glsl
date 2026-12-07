@@ -13,6 +13,10 @@ const float ENERGY_SABER = 1.0;
 const float ENERGY_HOLOGRAM = 2.0;
 const float ENERGY_FORCE_FIELD = 3.0;
 const float ENERGY_SCREEN = 4.0;
+// The saber ribbon (VulkanSciFi drawSaberRibbons): the blade's path over the last 0.12 s, and the blade itself while it
+// swings. Its vertices carry uv = (across 0 inner .. 1 tip, age 0 .. 1) on the ribbon, (side -1 .. 1, -1) on the blade,
+// uv1.x = along the blade (0 hilt, 1 tip), alpha = the vertex's weight.
+const float ENERGY_SABER_RIBBON = 5.0;
 
 float energyHash(float n)
 {

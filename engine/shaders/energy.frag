@@ -110,11 +110,15 @@ vec4 saber(out float reactive)
     float spread = length(du) * length(dv);
     float sweep = spread > 1e-12 ? 1.0 - smoothstep(0.04, 0.2, abs(du.x * dv.y - du.y * dv.x) / spread) : 0.0;
     // A blade swaying at idle is all sweep too (its strips are its core line): only a real swing becomes the trail.
-    sweep *= smoothstep(0.06, 0.2, pc.lightPositions[2].x);
+    float swing = smoothstep(0.06, 0.2, pc.lightPositions[2].x);
+    sweep *= swing;
     // The veil: the core row's colour, brightest along the blade's length where the core runs (the strip's texel), in
     // the deep shade with a little white, so a fast arc glows coloured and never white.
     vec3 veil = mix(deep, vec3(1.0), 0.12) * (0.25 + 0.5 * profile) * 0.6 * pc.lightPositions[1].w;
     vec3 light = mix(glow + hot, veil, sweep);
+    // While the blade truly swings, VulkanSciFi drawSaberRibbons draws the blade and its ribbon: retail's sweep (and
+    // its two fins 12 ms behind and ahead of the blade) fade out, so a swing never reads as a fan.
+    light *= 1.0 - swing;
     float alpha = texel.a * vTint.a;
     vec3 rgb = light * fogKeep() * pc.lightPositions[2].y;
     // Thin and fast: FSR must take the blade and its sweep from this frame, not its history.
@@ -122,6 +126,38 @@ vec4 saber(out float reactive)
     // behind them (a grey plate over noisy grass at night).
     reactive = mix(min(max(halo * 1.5, core), 1.0), 0.8, sweep) * alpha * 0.9;
     return vec4(rgb, alpha);
+}
+
+// The saber ribbon (VulkanSciFi drawSaberRibbons, energy_common.glsl ENERGY_SABER_RIBBON). The ribbon: the blade's path
+// as a thin curved band, brightest toward the tip (it moves fastest) and fading fast with age, soft at both long
+// edges, a touch of white only right behind the blade. The blade (uv.y < 0), drawn while it swings: a camera-facing
+// strip with a white core and its coloured glow, as saber() draws a blade at rest.
+vec4 saberRibbon(out float reactive)
+{
+    vec3 colour = pc.lightPositions[0].rgb;
+    vec3 deep = pow(colour, vec3(1.7));
+    float flicker = pc.lightPositions[1].y;
+    float weight = vTint.a;
+    vec3 light;
+    if (vTexCoord.y < 0.0) {
+        float s = abs(vTexCoord.x);
+        float tipEnd = 1.0 - smoothstep(0.9, 1.0, vTexCoord1.x);
+        float core = exp(-s * s * 45.0) * tipEnd;
+        float glow = max(exp(-s * s * 6.0) - exp(-6.0), 0.0) * tipEnd;
+        vec3 hot = mix(deep, vec3(1.0), 0.35 + 0.65 * core) * core * 2.3 * pc.lightPositions[2].z * flicker;
+        light = (hot + deep * glow * 1.4 * pc.lightPositions[2].w) * weight;
+        reactive = clamp(max(core, glow) * 1.2, 0.0, 1.0) * weight * 0.9;
+    } else {
+        float across = clamp(vTexCoord.x, 0.0, 1.0);
+        float age = clamp(vTexCoord.y, 0.0, 1.0);
+        float edges = smoothstep(0.0, 0.55, across) * (1.0 - smoothstep(0.88, 1.0, across));
+        float fade = pow(1.0 - age, 3.0);
+        float behind = smoothstep(0.0, 0.03, age); // the blade itself sits at age 0
+        float w = edges * fade * behind * weight;
+        light = (deep * 1.3 + vec3(0.35) * exp(-age * 14.0)) * w * pc.lightPositions[1].w * flicker;
+        reactive = clamp(w * 1.5, 0.0, 1.0) * 0.8;
+    }
+    return vec4(light * fogKeep() * pc.lightPositions[2].y, 1.0);
 }
 
 // The hologram: the shipped texture (its 2x2 cycle cells) with chromatic flicker, scanlines in world height,
@@ -226,6 +262,8 @@ void main()
     float kind = pc.lightPositions[0].w;
     if (abs(kind - ENERGY_SABER) < 0.5) {
         colour = saber(reactive);
+    } else if (abs(kind - ENERGY_SABER_RIBBON) < 0.5) {
+        colour = saberRibbon(reactive);
     } else if (abs(kind - ENERGY_HOLOGRAM) < 0.5) {
         colour = hologram(reactive);
     } else {
