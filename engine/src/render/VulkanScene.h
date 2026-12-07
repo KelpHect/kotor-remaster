@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "kotor/ParticleVfx.h"
 #include "kotor/SciFi.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
@@ -166,6 +167,21 @@ public:
     // Between setRemasterPass and the scene pass: the relit pass draws with `set` as set 5 (VK_NULL_HANDLE: the
     // remaster pipelines as before). The ray tracing scene pipelines win when both run.
     void setRelightPass(VkDescriptorSet set) { relightSet_ = set; }
+    // ---- remaster particles (lane vfx, render/VulkanParticleVfx.h, docs/remaster/vfx.md) -------------------------
+    // Builds the scene pipelines with vfx_particle.frag: sets 0-4 as the remaster pipelines, set 5 `particleSet`
+    // (VulkanParticleVfx::setLayout). After enableRemaster.
+    bool enableParticleVfx(VkFormat colour, VkFormat motion, VkFormat reactive, VkDescriptorSetLayout particleSet,
+                           std::string& error);
+    // Between setRemasterPass and the scene pass: retail's sprite emitters draw with `set` as set 5 and `settings`;
+    // `hook(cmd, true)` before them (the backend makes the depth read-only), `hook(cmd, false)` after. VK_NULL_HANDLE:
+    // the particles draw as before.
+    void setParticleVfxPass(VkDescriptorSet set, const kotor::ParticleVfxSettings* settings,
+                            std::function<void(VkCommandBuffer, bool)> hook)
+    {
+        particleSet_ = set;
+        particleSettings_ = settings;
+        particleHook_ = std::move(hook);
+    }
     // Remaster: rooms the scene pass leaves out (VulkanAtmosphere's sky rooms while its procedural sky replaces
     // them), indexed by kotor::TextureBatch::room; nullptr draws every room.
     void setHiddenRooms(const std::vector<std::uint8_t>* rooms) { hiddenRooms_ = rooms; }
@@ -598,6 +614,14 @@ private:
     RemasterPipelines relightPipelines_;          // opaque, alpha, additive with scene_relight.frag
     VkPipelineLayout relightLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the relight set)
     VkDescriptorSet relightSet_ = VK_NULL_HANDLE;
+    // Remaster particles (enableParticleVfx / setParticleVfxPass).
+    void destroyParticleVfx();
+    RemasterPipelines particlePipelines_;          // opaque, alpha, additive with vfx_particle.frag
+    VkPipelineLayout particleLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the particle set)
+    VkDescriptorSet particleSet_ = VK_NULL_HANDLE;
+    const kotor::ParticleVfxSettings* particleSettings_ = nullptr;
+    std::function<void(VkCommandBuffer, bool)> particleHook_;
+    bool particleVfxDraw_ = false;                 // drawBatch: this batch is a sprite on the particle pipelines
     const std::vector<std::uint8_t>* hiddenRooms_ = nullptr;
     RemasterPipelines rtPipelines_;               // opaque, alpha, additive with the ray tracing fragment shader
     VkPipelineLayout rtLayout_ = VK_NULL_HANDLE;  // remasterLayout_ + set 5
