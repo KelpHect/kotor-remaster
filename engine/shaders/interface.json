@@ -615,6 +615,14 @@
     "name": "depthTexture",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "reactiveTexture",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 32

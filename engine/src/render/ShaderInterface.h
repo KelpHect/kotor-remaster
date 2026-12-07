@@ -151,6 +151,7 @@ inline constexpr std::uint32_t kPostGtaoFragSet0Binding0Count = 1u; // combined_
 inline constexpr std::uint32_t kPostGtaoApplyFragPushConstantBytes = 32u;
 inline constexpr std::uint32_t kPostGtaoApplyFragSet0Binding0Count = 1u; // combined_image_sampler visibilityTexture
 inline constexpr std::uint32_t kPostGtaoApplyFragSet0Binding1Count = 1u; // combined_image_sampler depthTexture
+inline constexpr std::uint32_t kPostGtaoApplyFragSet0Binding2Count = 1u; // combined_image_sampler reactiveTexture
 
 // post_bloom_down.frag (frag)
 inline constexpr std::uint32_t kPostBloomDownFragPushConstantBytes = 32u;
