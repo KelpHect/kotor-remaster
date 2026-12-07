@@ -164,12 +164,13 @@ bool readRemasterSettings(const std::filesystem::path& path, RemasterSettings& o
         }
         const std::string key = line.substr(prefix.size(), equals - prefix.size());
         if (key == "hires_textures" || key == "scene_light" || key == "scene_light_dir"
-            || key == "materials") {
+            || key == "materials" || key == "pbr_dir") {
             std::string folder = line.substr(equals + 1);
             while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) {
                 folder.pop_back();
             }
             (key == "materials"        ? out.materials
+             : key == "pbr_dir"        ? out.pbrDir
              : key == "hires_textures" ? out.hiresTextures
              : key == "scene_light"    ? out.sceneLight
                                        : out.sceneLightDir) =
@@ -288,6 +289,11 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
             return false;
         }
         out.fgRecordFrames = static_cast<int>(n);
+    } else if (name == "--remaster-pbr-dir") {
+        if (value.empty()) {
+            return false;
+        }
+        out.pbrDir = std::filesystem::path(value);
     } else if (name == "--remaster-hires-textures") {
         if (value.empty()) {
             return false;

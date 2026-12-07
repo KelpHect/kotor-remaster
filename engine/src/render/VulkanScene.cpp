@@ -23,6 +23,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -1128,6 +1129,7 @@ void VulkanScene::destroyTextures()
         }
     }
     textures_.clear();
+    destroyPbrMaps();
     hiresBytes_ = 0;
     hiresCapLogged_ = false;
     if (descriptorPool_ != VK_NULL_HANDLE) {
@@ -1554,7 +1556,311 @@ bool VulkanScene::upload(const kotor::Scene& scene, std::string& error)
         syncRayTracingTextures();
     }
     writeSurfaceTable(scene);
+    loadPbrMaps(scene);
     return true;
+}
+
+// ---- Lane pbr: generated material maps (docs/remaster/pbr.md) -------------------------------------------------
+
+namespace {
+
+bool loadPbrPng(const std::filesystem::path& file, kotor::Image& out)
+{
+    SDL_Surface* loaded = SDL_LoadPNG(file.string().c_str());
+    if (loaded == nullptr) {
+        return false;
+    }
+    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(loaded);
+    if (rgba == nullptr) {
+        return false;
+    }
+    out.width = rgba->w;
+    out.height = rgba->h;
+    out.rgba.resize(static_cast<std::size_t>(rgba->w) * static_cast<std::size_t>(rgba->h) * 4u);
+    for (int y = 0; y < rgba->h; ++y) {
+        std::memcpy(out.rgba.data() + static_cast<std::size_t>(y) * rgba->w * 4u,
+                    static_cast<const std::uint8_t*>(rgba->pixels) + static_cast<std::size_t>(y) * rgba->pitch,
+                    static_cast<std::size_t>(rgba->w) * 4u);
+    }
+    SDL_DestroySurface(rgba);
+    return true;
+}
+
+std::string lowerName(std::string text)
+{
+    for (char& ch : text) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return text;
+}
+
+} // namespace
+
+bool VulkanScene::createPbrTexture(const std::string& name, kotor::Image image, std::uint8_t wrap,
+                                   GpuTexture& texture, VkImageView* entityView, VkDescriptorSet* entityDescriptor)
+{
+    kotor::Texture source;
+    source.name = name;
+    source.image = std::move(image);
+    std::string error;
+    if (!createTexture(source, texture, error)) {
+        logWarn(concat("pbr: ", name, ": ", error));
+        return false;
+    }
+    texture.wrap = static_cast<std::uint8_t>(wrap & 3u);
+    texture.sampler = pbrSamplers_[texture.wrap];
+    const auto describe = [&](VkImageView view, VkDescriptorSet& set) {
+        VkDescriptorSetAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocate.descriptorPool = pbrPool_;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &descriptorSetLayout_;
+        if (vkAllocateDescriptorSets(device_, &allocate, &set) != VK_SUCCESS) {
+            set = VK_NULL_HANDLE;
+            return false;
+        }
+        VkDescriptorImageInfo imageInfo{};
+        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        imageInfo.imageView = view;
+        imageInfo.sampler = texture.sampler;
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = set;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &imageInfo;
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        return true;
+    };
+    if (!describe(texture.view, texture.descriptor)) {
+        return false;
+    }
+    if (entityView != nullptr && entityDescriptor != nullptr) {
+        // The same image with its alpha (the parallax depth) read as 0: entities (creatures, doors, placeables)
+        // take the normal, roughness and AO but never parallax.
+        std::uint32_t mipLevels = 1;
+        for (int size = std::max(source.image.width, source.image.height); size > 1; size /= 2) {
+            ++mipLevels;
+        }
+        VkImageViewCreateInfo viewInfo{};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = texture.image;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+        viewInfo.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                               VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_ZERO};
+        viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
+        if (vkCreateImageView(device_, &viewInfo, nullptr, entityView) != VK_SUCCESS) {
+            *entityView = VK_NULL_HANDLE;
+            return false;
+        }
+        if (!describe(*entityView, *entityDescriptor)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void VulkanScene::loadPbrMaps(const kotor::Scene& scene)
+{
+    destroyPbrMaps();
+    // The scene light file's "pbr" block: its folder and scales; "enabled": false turns the maps off.
+    std::filesystem::path dir = pbrDir_;
+    float normalScale = 1.0f;
+    float parallaxScale = 1.0f;
+    float aoScale = 1.0f;
+    if (scene.sceneLight != nullptr && scene.sceneLight->pbr) {
+        const kotor::SceneLight::Pbr& file = *scene.sceneLight->pbr;
+        if (!file.enabled) {
+            dir.clear();
+        } else if (!file.dir.empty()) {
+            dir = file.dir;
+        }
+        normalScale = file.normal;
+        parallaxScale = file.parallax;
+        aoScale = file.ao;
+    }
+    // Samplers: the texture's wrap, anisotropic, no upscaler LOD bias (a sharper normal or height mip shimmers).
+    VkSamplerCreateInfo samplerInfo{};
+    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    samplerInfo.magFilter = VK_FILTER_LINEAR;
+    samplerInfo.minFilter = VK_FILTER_LINEAR;
+    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.anisotropyEnable = maxAnisotropy_ > 1.0f ? VK_TRUE : VK_FALSE;
+    samplerInfo.maxAnisotropy = std::min(8.0f, maxAnisotropy_);
+    samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
+    for (int flags = 0; flags < 4; ++flags) {
+        samplerInfo.addressModeU = (flags & 1) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        samplerInfo.addressModeV = (flags & 2) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        if (vkCreateSampler(device_, &samplerInfo, nullptr, &pbrSamplers_[flags]) != VK_SUCCESS) {
+            logWarn("pbr: sampler creation failed: no material maps");
+            destroyPbrMaps();
+            return;
+        }
+    }
+    // The index (tools/pbr/pbr_gen.py): resref class normal_strength parallax_metres source.
+    std::unordered_map<std::string, float> parallax;
+    if (!dir.empty()) {
+        std::ifstream index(dir / "index.txt");
+        if (!index) {
+            logWarn(concat("pbr: no index.txt in ", dir.string(), ": no material maps"));
+            dir.clear();
+        }
+        std::string line;
+        while (index && std::getline(index, line)) {
+            if (line.empty() || line[0] == '#') {
+                continue;
+            }
+            std::istringstream fields(line);
+            std::string name;
+            std::string kind;
+            float strength = 0.0f;
+            float depth = 0.0f;
+            if (fields >> name >> kind >> strength >> depth) {
+                parallax[lowerName(name)] = depth;
+            }
+        }
+    }
+    const std::size_t count = textures_.size();
+    VkDescriptorPoolSize poolSize{};
+    poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    poolSize.descriptorCount = static_cast<std::uint32_t>(parallax.empty() ? 3u : 3u * count + 3u);
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.maxSets = poolSize.descriptorCount;
+    poolInfo.poolSizeCount = 1;
+    poolInfo.pPoolSizes = &poolSize;
+    if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &pbrPool_) != VK_SUCCESS) {
+        logWarn("pbr: descriptor pool failed: no material maps");
+        destroyPbrMaps();
+        return;
+    }
+    // The flat pair: a normal straight out (128, 128, 255), roughness 0 (the table's stays), AO and cavity 1,
+    // no parallax. Bound wherever a texture has no maps: the relit pass draws exactly as without maps.
+    kotor::Image flatNormal;
+    flatNormal.width = 1;
+    flatNormal.height = 1;
+    flatNormal.rgba = {128u, 128u, 255u, 255u};
+    kotor::Image flatSurface = flatNormal;
+    flatSurface.rgba = {0u, 255u, 255u, 0u};
+    if (!createPbrTexture("__pbr_flat_n", flatNormal, 0u, pbrFlat_.normalHeight, nullptr, nullptr)
+        || !createPbrTexture("__pbr_flat_s", flatSurface, 0u, pbrFlat_.surface, &pbrFlat_.entityView,
+                             &pbrFlat_.entityDescriptor)) {
+        logWarn("pbr: the flat maps failed");
+        return;
+    }
+    if (parallax.empty()) {
+        return;
+    }
+    pbr_.resize(std::min(count, scene.textures.size()));
+    std::size_t loaded = 0;
+    std::string missing;
+    for (std::size_t i = 0; i < pbr_.size(); ++i) {
+        const std::string name = lowerName(scene.textures[i].name);
+        const auto entry = parallax.find(name);
+        if (entry == parallax.end()) {
+            continue;
+        }
+        kotor::Image n;
+        kotor::Image h;
+        kotor::Image r;
+        kotor::Image ao;
+        if (!loadPbrPng(dir / (name + "_n.png"), n) || !loadPbrPng(dir / (name + "_h.png"), h)
+            || !loadPbrPng(dir / (name + "_r.png"), r) || !loadPbrPng(dir / (name + "_ao.png"), ao)
+            || h.width != n.width || h.height != n.height || r.width != n.width || r.height != n.height
+            || ao.width != n.width || ao.height != n.height) {
+            missing += " " + name;
+            continue;
+        }
+        // Normal + height: the scene file's normal scale tilts the map's normal by that much.
+        const std::size_t texels = static_cast<std::size_t>(n.width) * static_cast<std::size_t>(n.height);
+        for (std::size_t t = 0; t < texels; ++t) {
+            std::uint8_t* px = &n.rgba[t * 4u];
+            if (normalScale != 1.0f) {
+                float x = (static_cast<float>(px[0]) - 128.0f) / 127.0f * normalScale;
+                float y = (static_cast<float>(px[1]) - 128.0f) / 127.0f * normalScale;
+                float z = (static_cast<float>(px[2]) - 128.0f) / 127.0f;
+                const float length = std::sqrt(x * x + y * y + z * z);
+                if (length > 1e-6f) {
+                    x /= length;
+                    y /= length;
+                    z /= length;
+                }
+                px[0] = static_cast<std::uint8_t>(std::clamp(std::lround(128.0f + x * 127.0f), 0L, 255L));
+                px[1] = static_cast<std::uint8_t>(std::clamp(std::lround(128.0f + y * 127.0f), 0L, 255L));
+                px[2] = static_cast<std::uint8_t>(std::clamp(std::lround(128.0f + z * 127.0f), 0L, 255L));
+            }
+            px[3] = h.rgba[t * 4u];
+        }
+        // Roughness, AO (scaled), cavity, parallax depth (metres / 0.1).
+        const float depth = std::clamp(entry->second * parallaxScale / 0.1f, 0.0f, 1.0f);
+        const auto depthByte = static_cast<std::uint8_t>(std::lround(depth * 255.0f));
+        for (std::size_t t = 0; t < texels; ++t) {
+            std::uint8_t* px = &ao.rgba[t * 4u];
+            const float occlusion = 1.0f - (1.0f - static_cast<float>(px[0]) / 255.0f) * aoScale;
+            px[3] = depthByte;
+            px[2] = px[1];
+            px[1] = static_cast<std::uint8_t>(std::clamp(std::lround(occlusion * 255.0f), 0L, 255L));
+            px[0] = r.rgba[t * 4u];
+        }
+        const std::uint8_t wrap = textures_[i].wrap;
+        PbrMaps& maps = pbr_[i];
+        if (!createPbrTexture(name + "_n", std::move(n), wrap, maps.normalHeight, nullptr, nullptr)
+            || !createPbrTexture(name + "_s", std::move(ao), wrap, maps.surface, &maps.entityView, &maps.entityDescriptor)) {
+            missing += " " + name;
+            continue;
+        }
+        maps.present = true;
+        ++loaded;
+    }
+    logInfo(concat("pbr: material maps for ", loaded, " of ", scene.textures.size(), " textures from ", dir.string(),
+                   " (normal x", normalScale, ", parallax x", parallaxScale, ", ao x", aoScale, ")",
+                   missing.empty() ? std::string() : concat("; unreadable:", missing)));
+}
+
+void VulkanScene::destroyPbrMaps()
+{
+    if (device_ == VK_NULL_HANDLE) {
+        return;
+    }
+    const auto destroy = [&](GpuTexture& texture) {
+        if (texture.view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device_, texture.view, nullptr);
+        }
+        if (texture.image != VK_NULL_HANDLE) {
+            vkDestroyImage(device_, texture.image, nullptr);
+        }
+        if (texture.memory != VK_NULL_HANDLE) {
+            vkFreeMemory(device_, texture.memory, nullptr);
+        }
+        texture = GpuTexture{};
+    };
+    const auto destroyMaps = [&](PbrMaps& maps) {
+        if (maps.entityView != VK_NULL_HANDLE) {
+            vkDestroyImageView(device_, maps.entityView, nullptr);
+        }
+        destroy(maps.normalHeight);
+        destroy(maps.surface);
+        maps = PbrMaps{};
+    };
+    for (PbrMaps& maps : pbr_) {
+        destroyMaps(maps);
+    }
+    pbr_.clear();
+    destroyMaps(pbrFlat_);
+    if (pbrPool_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device_, pbrPool_, nullptr);
+        pbrPool_ = VK_NULL_HANDLE;
+    }
+    for (VkSampler& sampler : pbrSamplers_) {
+        if (sampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device_, sampler, nullptr);
+            sampler = VK_NULL_HANDLE;
+        }
+    }
 }
 
 bool VulkanScene::addTexture(const kotor::Texture& source, bool lightmap, GpuTexture& texture, std::string& error)
@@ -2153,6 +2459,14 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (relitPass && !rtScene && !particlePass) {
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 5, 1, &relightSet_, 0,
                                 nullptr);
+        // Lane pbr: the texture's material maps; entities (batch.room < 0) read no parallax depth.
+        const PbrMaps& maps = batch.texture < pbr_.size() && pbr_[batch.texture].present ? pbr_[batch.texture] : pbrFlat_;
+        const VkDescriptorSet pbrSets[2] = {maps.normalHeight.descriptor,
+                                            batch.room < 0 ? maps.entityDescriptor : maps.surface.descriptor};
+        if (pbrSets[0] != VK_NULL_HANDLE && pbrSets[1] != VK_NULL_HANDLE) {
+            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, relightLayout_, 6, 2, pbrSets, 0,
+                                    nullptr);
+        }
     }
     if (particlePass) {
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, particleLayout_, 5, 1, &particleSet_, 0,
@@ -3426,18 +3740,20 @@ bool VulkanScene::enableRelight(VkFormat colour, VkFormat motion, VkFormat react
     }
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
-    if (properties.limits.maxBoundDescriptorSets < 6) {
-        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 6");
+    if (properties.limits.maxBoundDescriptorSets < 8) {
+        error = concat("maxBoundDescriptorSets ", properties.limits.maxBoundDescriptorSets, " < 8");
         return false;
     }
     VkPushConstantRange push{};
     push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     push.size = sizeof(PushConstants);
-    const VkDescriptorSetLayout setLayouts[6] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
-                                                 descriptorSetLayout_, frameSetLayout_, relightSet};
+    // Sets 6 and 7: the batch's material maps (lane pbr, loadPbrMaps; the flat pair without maps).
+    const VkDescriptorSetLayout setLayouts[8] = {descriptorSetLayout_, descriptorSetLayout_, descriptorSetLayout_,
+                                                 descriptorSetLayout_, frameSetLayout_, relightSet,
+                                                 descriptorSetLayout_, descriptorSetLayout_};
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layoutInfo.setLayoutCount = 6;
+    layoutInfo.setLayoutCount = 8;
     layoutInfo.pSetLayouts = setLayouts;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &push;
