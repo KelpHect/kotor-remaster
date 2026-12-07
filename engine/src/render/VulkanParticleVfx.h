@@ -18,6 +18,7 @@
 namespace ke {
 
 struct SceneMotion;
+class VulkanRelight;
 
 class VulkanParticleVfx {
 public:
@@ -30,12 +31,14 @@ public:
 
     // This frame's set: the depth view (read in DEPTH_STENCIL_READ_ONLY_OPTIMAL) and the block.
     VkDescriptorSet prepare(std::uint32_t slot, const kotor::Scene& scene, const SceneCamera& camera,
-                            const SceneMotion& motion, VkExtent2D extent, VkImageView depthView);
+                            const SceneMotion& motion, VkExtent2D extent, VkImageView depthView,
+                            const VulkanRelight* relight = nullptr);
 
 private:
     struct SlotState {
         VkDescriptorSet set = VK_NULL_HANDLE;
         VkImageView depthView = VK_NULL_HANDLE;
+        VkImageView shadowView = VK_NULL_HANDLE;
     };
     VkDevice device_ = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;

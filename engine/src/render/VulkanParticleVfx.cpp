@@ -2,6 +2,7 @@
 
 #include "render/VulkanParticleVfx.h"
 #include "render/ShaderInterface.h"
+#include "render/VulkanRelight.h"
 #include "render/VulkanScene.h"
 
 #include "core/Log.h"
@@ -30,6 +31,11 @@ struct VfxFrame {
     float skyColour[4];
     float lightPosition[kMaxLights][4];
     float lightColour[kMaxLights][4];
+    // The relight key light's shadow cascades (VulkanRelight), for the ambient spores: world -> shadow clip, the
+    // view distance where each cascade ends (w: where the shadows end), x: 1 when bound this frame.
+    float shadowViewProj[3][16];
+    float shadowSplit[4];
+    float shadowParams[4];
 };
 static_assert(sizeof(VfxFrame) == shader_interface::kVfxParticleFragSet5Binding1BlockBytes);
 
@@ -91,7 +97,17 @@ bool VulkanParticleVfx::initialize(VkDevice device, VkPhysicalDevice physicalDev
         error = "vkCreateSampler(particles) failed";
         return false;
     }
-    VkDescriptorSetLayoutBinding bindings[2]{};
+    // Binding 2 (the relight shadow cascades) is written only on relit frames: partially bound, read only when the
+    // block says it is there.
+    VkPhysicalDeviceVulkan12Features features12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceFeatures2 features2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    features2.pNext = &features12;
+    vkGetPhysicalDeviceFeatures2(physicalDevice_, &features2);
+    if (features12.descriptorBindingPartiallyBound != VK_TRUE) {
+        error = "descriptorBindingPartiallyBound unsupported (particles)";
+        return false;
+    }
+    VkDescriptorSetLayoutBinding bindings[3]{};
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[0].descriptorCount = 1;
@@ -99,9 +115,17 @@ bool VulkanParticleVfx::initialize(VkDevice device, VkPhysicalDevice physicalDev
     bindings[1] = bindings[0];
     bindings[1].binding = 1;
     bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    bindings[2] = bindings[0];
+    bindings[2].binding = 2;
+    const VkDescriptorBindingFlags bindingFlags[3] = {0, 0, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT};
+    VkDescriptorSetLayoutBindingFlagsCreateInfo flagInfo{};
+    flagInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+    flagInfo.bindingCount = 3;
+    flagInfo.pBindingFlags = bindingFlags;
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 2;
+    layoutInfo.pNext = &flagInfo;
+    layoutInfo.bindingCount = 3;
     layoutInfo.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &setLayout_) != VK_SUCCESS) {
         setLayout_ = VK_NULL_HANDLE;
@@ -143,7 +167,7 @@ bool VulkanParticleVfx::initialize(VkDevice device, VkPhysicalDevice physicalDev
         return false;
     }
     vkBindBufferMemory(device_, uniforms_, uniformMemory_, 0);
-    const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, slots_},
+    const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, slots_ * 2u},
                                            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slots_}};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -185,7 +209,8 @@ bool VulkanParticleVfx::initialize(VkDevice device, VkPhysicalDevice physicalDev
 }
 
 VkDescriptorSet VulkanParticleVfx::prepare(std::uint32_t slot, const kotor::Scene& scene, const SceneCamera& camera,
-                                           const SceneMotion& motion, VkExtent2D extent, VkImageView depthView)
+                                           const SceneMotion& motion, VkExtent2D extent, VkImageView depthView,
+                                           const VulkanRelight* relight)
 {
     const kotor::ParticleVfxSettings* settings = kotor::sceneParticleVfx(scene);
     if (!ready() || settings == nullptr || slot >= slotState_.size() || depthView == VK_NULL_HANDLE) {
@@ -205,6 +230,27 @@ VkDescriptorSet VulkanParticleVfx::prepare(std::uint32_t slot, const kotor::Scen
         state.depthView = depthView;
     }
     VfxFrame block{};
+    if (relight != nullptr && relight->shadowArrayView() != VK_NULL_HANDLE) {
+        if (state.shadowView != relight->shadowArrayView()) {
+            const VkDescriptorImageInfo shadow{relight->shadowCompareSampler(), relight->shadowArrayView(),
+                                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = state.set;
+            write.dstBinding = 2;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &shadow;
+            vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+            state.shadowView = relight->shadowArrayView();
+        }
+        const VulkanRelight::FrameBlock& lit = relight->frameBlock();
+        for (int c = 0; c < 3; ++c) {
+            std::memcpy(block.shadowViewProj[c], lit.cascadeViewProj[c], sizeof(block.shadowViewProj[c]));
+        }
+        std::memcpy(block.shadowSplit, lit.cascadeSplit, sizeof(block.shadowSplit));
+        block.shadowParams[0] = lit.keyRadiance[3] > 0.5f ? 1.0f : 0.0f;
+    }
     inverse(motion.viewProjection, block.invViewProj);
     const kotor::Vec3 forward = kotor::normalize(camera.forward);
     const kotor::Vec3 right = kotor::normalize(kotor::cross(forward, camera.up));

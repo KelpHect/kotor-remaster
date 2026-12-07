@@ -606,6 +606,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                     if (k == "warmup_span") {
                         return s.number(f, p, 0.01f, 30.0f, one.warmupSpan);
                     }
+                    if (k == "flicker") {
+                        return s.number(f, p, 0.0f, 1.0f, one.flicker);
+                    }
+                    if (k == "flicker_speed") {
+                        return s.number(f, p, 0.05f, 10.0f, one.flickerSpeed);
+                    }
                     if (k == "emissive_textures") {
                         const JsonArray* list = f.array();
                         if (list == nullptr) {
@@ -865,6 +871,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "motion") {
                     return s.number(f, p, 0.0f, 4.0f, pv.motion);
                 }
+                if (k == "spark_blur") {
+                    return s.number(f, p, 0.0f, 0.25f, pv.sparkBlur);
+                }
                 if (k == "lights") {
                     return s.boolean(f, p, pv.lights);
                 }
@@ -894,7 +903,8 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                                         {"motes", AmbientEffect::Type::Motes}, {"streaks", AmbientEffect::Type::Streaks},
                                         {"embers", AmbientEffect::Type::Embers},
                                         {"fireflies", AmbientEffect::Type::Fireflies},
-                                        {"devils", AmbientEffect::Type::Devils}};
+                                        {"devils", AmbientEffect::Type::Devils},
+                                        {"spores", AmbientEffect::Type::Spores}};
                                     for (const auto& [typeName, type] : kTypes) {
                                         if (name != nullptr && *name == typeName) {
                                             one.type = type;
@@ -902,7 +912,7 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                                             return true;
                                         }
                                     }
-                                    return s.fail(ap, "expected motes, streaks, embers, fireflies or devils");
+                                    return s.fail(ap, "expected motes, streaks, embers, fireflies, devils or spores");
                                 }
                                 if (ak == "density") {
                                     return s.number(af, ap, 0.0f, 20.0f, one.density);

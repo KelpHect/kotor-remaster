@@ -44,6 +44,8 @@ struct AmbientEffect {
         Embers,    // glowing embers rising from fire emitters
         Fireflies, // glowing insects wandering near the ground, pulsing, at night
         Devils,    // dust devils: a few slow whirls of sand
+        Spores,    // sparse soft motes / spores drifting slowly, seen only where the key light or a lamp reaches them
+                   // (the relight shadow cascades: light shafts, moonlight); dark elsewhere
     };
     Type type = Type::Motes;
     float density = 1.0f;          // x the type's typical count
@@ -69,6 +71,7 @@ struct ParticleVfxSettings {
     std::optional<float> sun; // the sun's share on smoke; default 1 with a time of day or a file sun, else 0 (indoors)
     float emissive = 1.6f;   // fire and sparks: HDR gain into bloom (1 = retail)
     float motion = 1.0f;     // curl-noise billowing of smoke inside each sprite (0 = off)
+    float sparkBlur = 1.0f / 30.0f; // seconds of shutter: camera-facing sparks stretch along their motion (0 = off)
     bool lights = true;      // fire and sparks light the scene (short-range lights, the RT light list)
     float lightIntensity = 1.0f;
     float lightRadius = 4.0f; // metres
@@ -138,6 +141,11 @@ ParticleVfxFrame gatherParticleVfx(const Scene& scene, Vec3 eye);
 // quads on the untextured white texture, shaped by vfx_particle.frag (TextureBatch::vfxKind). Does nothing
 // without a "particles" block with "ambient" entries.
 void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up);
+
+// Remaster only, after buildParticleMesh: retail's camera-facing spark sprites become streaks along their motion
+// across the view (the path of the last `sparkBlur` seconds, head at the particle). Does nothing without a
+// "particles" block.
+void stretchSparks(Scene& scene, Vec3 eye);
 
 // The settings of the scene's file, or null.
 const HeatHazeSettings* sceneHeatHaze(const Scene& scene);

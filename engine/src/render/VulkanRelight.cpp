@@ -476,7 +476,7 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         const std::vector<kotor::SceneLight::Light>& lights = scene.sceneLight->lights;
         for (std::size_t i = 0; i < state.fileLightCount && i < lights.size(); ++i) {
             const kotor::SceneLight::Light& light = lights[i];
-            const float scale = light.intensity * kotor::lampLevel(light, i, sky);
+            const float scale = light.intensity * kotor::lampLevel(light, i, sky, scene.clock);
             if (scale <= 1e-4f) {
                 continue;
             }

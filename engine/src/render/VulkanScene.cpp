@@ -3399,7 +3399,8 @@ void VulkanScene::updateLampGlow()
         if (!glow) {
             return;
         }
-        const float now = sky != nullptr ? kotor::lampGlowStrength(*glow, file, *sky) : glow->strength;
+        const float now = sky != nullptr ? kotor::lampGlowStrength(*glow, file, *sky, scene_->clock)
+                                          : kotor::lampGlowFlicker(*glow, file, scene_->clock);
         if (!glow->lamps.empty() || glow->strength != tableStrength) {
             emitterOverrides_[&batch] = {now, glow->threshold, glow->chroma};
         }
