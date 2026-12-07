@@ -202,6 +202,9 @@ void main()
             // Retail's env mask (0046ff70: the env map at 1 - texel alpha) says which texels are the bare metal; the
             // rest of the texture (paint, decals, grime) is not.
             metalness *= 1.0 - texel.a;
+            // Nor are they smooth: only the masked texels keep the record's roughness (an armour plate, a floor's
+            // polished inlay); cloth, skin and paint around them are matte.
+            roughness = mix(max(roughness, 0.7), roughness, 1.0 - texel.a);
         }
         vec3 albedo = pow(texel.rgb, vec3(2.2));
         float occlusion = 1.0;

@@ -25,8 +25,15 @@ Render trimesh faces carry a material field too (face +0x10), but on shipped roo
 material ids, not surfacemat rows: in m13aa the sky domes read Wood, Stone, Water, Grass and Dirt, one per
 dome, and `lda_rock06` reads Dirt everywhere. The classifier ignores it.
 
-An env-mapped texture is metal when its map says so or the walkmesh under it is Metal, polished otherwise.
-A retail-reflective surface keeps at most roughness 0.25 (metal) or 0.15 (others).
+An env-mapped texture is metal when its map says so or the walkmesh under it is Metal, wood over a wood walkmesh, polished otherwise.
+A retail-reflective surface keeps at most roughness 0.25 (metal) or 0.15 (others); skin, cloth and wood keep their class's.
+
+## Defaults: rough unless identified
+
+Only identified surfaces are glossy: retail env-mapped metal (masked per texel), glass, polished floors (env-mapped
+over a stone walkmesh, marble), water and emissive screens. Everything else is rough: unknown 0.8 / 0 / 0.04, and in
+relight a Default record takes at least roughness 0.8, metalness 0 whatever the scene file says (relight.md). The
+`--texture-dump` table lists `roughness`, `metalness` and `reflects_env` per texture.
 
 ## Engine inference (not retail)
 
@@ -37,12 +44,21 @@ Used only when the retail data says nothing, marked `name` or `area` in the log:
   tech/hull/vent/fighter/hawk/..., rock/stone/brick/marble/dirt/sand/....
 - **Area class**: a room texture still unknown takes the area's dominant walkmesh class when that is metal,
   stone or wood (the Endar Spire's walls are metal, Dantooine's courtyard walls stone). Entities never do.
-- **Painted metal**: a texture that is metal only by the area class (walls and ceilings: no walkmesh under them,
-  no name) and that retail gave no environment map is a painted panel over metal, not bare metal: metalness 0,
-  roughness 0.5, F0 0.04 (evidence "painted (no retail env map)"). Floors keep their walkmesh's metal (making
-  Manaan's sunlit metal decks diffuse washed them out). The Endar Spire's white walls and ceilings were full metal (F0 = the
-  white albedo), which put a sheen on everything and took their diffuse light away. Bare metal is what retail made
-  shiny (`CM_baremetal`, `gunmetal`); creatures keep their class (droids).
+- **Painted metal**: a room, placeable or door (an entity metal by its name, `lhr_dor01`; never a droid) texture that is metal only by inference (the walkmesh, the area class, the
+  name) and that retail gave no environment map is not bare metal: retail never drew it shiny. Most of them are
+  painted panels (the Endar Spire's white and red walls, trims, pipes, consoles: metal by the walkmesh under their
+  trim tops, the area or their name): metalness 0, roughness 0.5, F0 0.04 (evidence "painted (no retail env map)").
+  A floor (half or more of its room area over a metal walkmesh, `SurfaceEvidence::roomArea`) stays metal as a worn
+  deck plate, roughness at least 0.55 ("worn deck"), so Manaan's sunlit decks keep their metal but take no mirror
+  highlights. Real metal is what retail env-mapped (`CM_baremetal`, `gunmetal`, `lhr_flr01` under `cm_endar`);
+  creatures keep their class (droids).
+- **Rough ground under an env map** (a stone-named texture that is not marble: Unknown World's beach `lun_sand04`
+  under `cm_unwbeach`) stays stone, rough; before, it was polished at roughness 0.15 and the sand shone.
+- **Wood under an env map** (Kashyyyk's walkway planks `lka_wall01`, `cm_kashyyyk` over a wood walkmesh) stays
+  wood (before: polished, roughness 0.15, which made the walkways and rails read as lacquer).
+- **Skin and cloth under an env map** (`CM_specmap` heads, armour bodies) keep their class's roughness; the
+  retail-reflective cap (0.25 metal, 0.15 others) made hair, skin and bodysuits read as plastic. Skin is 0.65 (the
+  head texture carries the hair).
 - **Entity names** (KotOR's model naming): `P[MF]H*` and `N_/P_<name>H[nn]` heads = skin, `P[MF]B*`,
   `N_COMM*`, `COMM_*` and other `N_` / `P_` bodies = fabric, `twilek_*` = skin, `C_DRD*` / `N_ASTRO*` = metal,
   other `C_*` creatures = skin. A head with a `CM_specmap` env map stays skin (with its sheen).
@@ -50,7 +66,7 @@ Used only when the retail data says nothing, marked `name` or `area` in the log:
 - A name that says what the thing is beats the walkmesh under it (tree bark stands on grass).
 
 Class values (`surfaceDefaults`): metal 0.35 / 1 / albedo; water 0.05 / 0 / 0.02; glass 0.05 / 0 / 0.04;
-polished 0.2 / 0 / 0.05; stone 0.85 / 0 / 0.04; wood 0.7 / 0 / 0.04; fabric 0.95 / 0 / 0.03; skin 0.55 / 0 /
+polished 0.2 / 0 / 0.05; stone 0.85 / 0 / 0.04; wood 0.85 / 0 / 0.04; fabric 0.95 / 0 / 0.03; skin 0.65 / 0 /
 0.028; foliage 0.9 / 0 / 0.03; emissive 0.5 / 0 / 0.04; sky 1 / 0 / 0; unknown 0.8 / 0 / 0.04
 (roughness / metalness / F0).
 

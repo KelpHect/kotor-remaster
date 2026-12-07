@@ -27,7 +27,9 @@ surfaces) take their light live, in linear light, then return to the scene targe
   nearest the eye, a smooth window to the radius, spot cones. Unshadowed for now.
 - **Material**: the texel as albedo, Lambert plus GGX (Smith height-correlated, Schlick). Roughness / metalness come
   from `VulkanScene::relightMaterial`: the material table's record (docs/remaster/materials.md) where it knows the
-  surface; for its Default records the file's defaults, smoother where retail gave an environment map or bump specular.
+  surface; for its Default records rough dielectrics: roughness at least 0.8 (the file's `roughness` may only raise it),
+  metalness 0, 0.55 where retail gave an environment map, 0.6 for bump specular. Before lane blacks the file's defaults
+  applied as they were, and glossy ones (end_m01ab: 0.2, metalness 0.7) shone on every unknown rock, sand and bark.
   Packed into `motion.w` as `-(1 + roughness x 255 + 256 x metalness x 255)`; a value >= 0 is the texture index (the
   batch drawn as the remaster draws it).
 - **Lightmap**: kept only as an occlusion / detail term, `mix(1, lightmap luminance x 1.4, lightmap_ao)` on the
@@ -36,7 +38,10 @@ surfaces) take their light live, in linear light, then return to the scene targe
   `lightmap_ao` 1: the baked shadows of retail's lights then shape the bounce, and the dark stretches between the
   lamps stay dark.
 - **Env mask**: on a texture retail env-maps (`envmaptexture`, the env map at 1 - texel alpha), the metalness is
-  scaled by 1 - texel alpha: only the texels retail made shiny are bare metal, not the paint and decals around them.
+  scaled by 1 - texel alpha, and the roughness of the other texels raised to at least 0.7: only the texels retail made
+  shiny are bare, smooth metal, not the paint, cloth, skin and decals around them.
+- **Entities without a record** (creatures, doors, placeables the material table leaves Default) take roughness at
+  least 0.8 and metalness 0, not the file's `roughness` / `metalness` (those are for the area's rooms).
 - Retail's stencil shadows are not drawn in a relit pass (the key light casts real ones).
 
 ## The file
@@ -49,7 +54,7 @@ surfaces) take their light live, in linear light, then return to the scene targe
 | `sun_intensity`, `sky_intensity` | 1 | scale the key light, the hemisphere |
 | `sky_colour`, `ground_colour` | time of day | replace the hue at the time of day's brightness |
 | `retail_lights`, `retail_light_radius` | 1, 20 m | the area's own lights: scale, largest radius taken |
-| `roughness`, `metalness`, `specular` | 0.8, 0, 1 | material defaults, GGX scale |
+| `roughness`, `metalness`, `specular` | 0.8, 0, 1 | material defaults (roughness only raises the 0.8 floor; metalness is not used since lane blacks), GGX scale |
 | `shadow_distance` | 80 m | the cascades' reach |
 | `shadow_softness` | 1 | scales the key light's size (penumbra width) |
 | `creatures` | true | false keeps creatures, doors and placeables as the remaster draws them |
