@@ -126,6 +126,10 @@ While the scene light file's procedural sky replaces the sky rooms (`VulkanAtmos
 leaves the sky rooms out, clears the HDR target to 0 and its alpha holds the cover of what is drawn: alpha blends
 `ONE, ONE_MINUS_SRC_ALPHA`, additive `ZERO, ONE`, the effects (`VulkanPost` keepAlpha) leave it alone.
 `atmos_composite.frag` lays the sky under that cover, so glows, smoke, sparks and leaf fringes over the sky stay.
+Opaque batches write cover 1 (their texel alpha is an env mask or a cutout, not cover) and the stencil shadow fan
+leaves the alpha alone, so the cover is below 1 only where something was blended over the sky alone. The composite
+lays the sky under every such pixel, also where the haze depth holds matter: a leaf card's edge texel above the
+cutout (cover 0.5 to 1) otherwise kept black for its uncovered part, a dark outline round leaves against the sky.
 
 ## Depth
 

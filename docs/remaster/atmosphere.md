@@ -112,6 +112,11 @@ follow the key light and `Scene::diffuse`; the sky follows the sun and the moon.
 - **Night on lightmapped rooms**: the baked rooms keep their light unless the file also has lane relight's
   `"relight"` block (the world lit live); use both for a time-lapse.
 
+## Water (`"water"`)
+
+Our own water surface in place of retail's water and surf planes: [water.md](water.md). It is drawn into the haze
+depth, so the open sea is hazed by its distance and never replaced by the sky.
+
 ## Open
 
 - The path tracer keeps retail's sun direction (`VulkanPathTracer.cpp` kSun*): it should read

@@ -170,13 +170,17 @@ void main()
     vec3 world = atmosWorldAt(vUv, sky ? 0.999999 : depth);
     float distanceHere = sky ? kAtmosSkyDistance : length(world - atmos.eye.xyz);
     int debugView = int(atmos.shadow.w);
-    if (sky && atmos.skySunDisc.w > 0.5) {
+    float cover = clamp(copied.a, 0.0, 1.0);
+    if (atmos.skySunDisc.w > 0.5 && (sky || cover < 1.0)) {
         // The scene light file's sky replaces the area's sky dome (the haze depth has no sky rooms). The scene pass
         // left the sky rooms out and started at 0, so the target holds only what was drawn over the sky (glows,
         // smoke, sparks, leaf fringes below the haze depth's cutout), blended in the stored (gamma) space, and its
-        // alpha is their cover: the sky goes under them, as the dome did.
+        // alpha is their cover: the sky goes under them, as the dome did. Also where the haze depth holds matter:
+        // a leaf card's edge texel above the cutout (cover 0.5 to 1) over the sky covers only part of its pixel, and
+        // without the sky under it the rest stayed black, a dark outline round every leaf against the sky (opaque
+        // batches write cover 1, so only what was blended over nothing but the sky rooms is below 1).
         vec3 skyStored = pow(proceduralSky(normalize(world - atmos.eye.xyz)) * atmos.skyDaylight.w, vec3(1.0 / kSceneGamma));
-        stored += (1.0 - clamp(copied.a, 0.0, 1.0)) * skyStored;
+        stored += (1.0 - cover) * skyStored;
     }
     vec3 linear = pow(stored, vec3(kSceneGamma)) * atmos.grade0.w;
 

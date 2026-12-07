@@ -15,6 +15,7 @@
 #include "render/VulkanDof.h"
 #include "render/VulkanPostFx.h"
 #include "render/VulkanAtmosphere.h"
+#include "render/VulkanWater.h"
 #include "render/VulkanRelight.h"
 #include "render/VulkanUiShaders.h"
 #include "core/Log.h"
@@ -1347,6 +1348,9 @@ public:
         postFx_.shutdown();
         atmosphere_.shutdown();
         relight_.shutdown();
+        water_.shutdown();
+        waterFailed_ = false;
+        waterRevision_ = UINT32_MAX;
         frame_.setUpscaler(nullptr);
         fsr_.destroy();
         frame_.shutdown();
@@ -2949,6 +2953,58 @@ private:
         }
     }
 
+    // Lane water (render/VulkanWater.h): built the first time a scene asks for it (a scene light file with a "water"
+    // block); this frame's block written before the G-buffer. False when the frame draws no water.
+    bool prepareWater(VkCommandBuffer commandBuffer, const SceneMotion& motion, VkExtent2D render, bool rayTracing)
+    {
+        const kotor::WaterLayout* layout = sceneRenderer_.waterLayout();
+        if (layout == nullptr || scene_ == nullptr || sceneRenderer_.depthSampleView() == VK_NULL_HANDLE) {
+            return false;
+        }
+        if (!water_.ready() && !waterFailed_) {
+            VulkanWater::Formats formats;
+            formats.colour = VulkanFrame::kColourFormat;
+            formats.motion = VulkanFrame::kMotionFormat;
+            formats.reactive = VulkanFrame::kReactiveFormat;
+            formats.sceneDepth = sceneRenderer_.depthFormat();
+            if (rayTracingOn_ && rayTracing_.modes().tracedScene()) {
+                formats.gbuffer = VulkanRemaster::kGBufferFormats;
+                formats.mirror = rayTracing_.modes().rtReflections;
+            }
+            std::string waterError;
+            if (!water_.initialize(device_, physicalDevice_, formats, kMaxFramesInFlight, waterError)) {
+                logWarn(concat("Remaster water unavailable, retail water hidden without it: ", waterError));
+                water_.shutdown();
+                waterFailed_ = true;
+            }
+            waterRevision_ = UINT32_MAX;
+        }
+        if (!water_.ready()) {
+            return false;
+        }
+        std::string waterError;
+        if (!water_.resize(render, waterError)) {
+            logWarn(concat("Remaster water target failed: ", waterError));
+            return false;
+        }
+        if (waterRevision_ != sceneRenderer_.waterRevision()) {
+            waterRevision_ = sceneRenderer_.waterRevision();
+            water_.setLayout(scene_, layout, layout->materialTexture, sceneRenderer_.waterMaterialF0());
+        }
+        VulkanWater::Inputs inputs;
+        if (atmosphere_.ready()) {
+            inputs.skyView = atmosphere_.skyTableView();
+            inputs.skySampler = atmosphere_.skyTableSampler();
+            inputs.skyScale = atmosphere_.skyTableScale();
+        }
+        if (rayTracing && rayTracing_.modes().rtReflections) {
+            inputs.reflectionView = rayTracing_.reflectionView();
+        }
+        inputs.depthSampleView = sceneRenderer_.depthSampleView();
+        water_.beginFrame(commandBuffer, currentFrame_, *scene_, camera_, motion, render, inputs);
+        return water_.active();
+    }
+
     bool recordRemasterFrame(VkCommandBuffer commandBuffer, std::uint32_t imageIndex, std::string& error)
     {
         VkCommandBufferBeginInfo beginInfo{};
@@ -3075,6 +3131,25 @@ private:
             ? relight_.prepare(commandBuffer, currentFrame_, *scene_, camera_, render, sceneRenderer_)
             : VK_NULL_HANDLE;
         sceneRenderer_.setRelightPass(relightSet);
+        const bool waterOn = drawScene && prepareWater(commandBuffer, motion, render, rayTracing);
+        if (waterOn) {
+            sceneRenderer_.setWaterHooks(
+                [&](VkCommandBuffer commands, bool traced) {
+                    vkCmdEndRendering(commands);
+                    VulkanWater::SceneTargets sceneTargets;
+                    sceneTargets.colour = frame_.colourImage();
+                    sceneTargets.colourView = frame_.colourView();
+                    sceneTargets.motionView = frame_.motionView();
+                    sceneTargets.reactiveView = frame_.reactiveView();
+                    sceneTargets.depth = sceneRenderer_.depthImage();
+                    sceneTargets.depthView = sceneRenderer_.depthView();
+                    sceneTargets.depthSampleView = sceneRenderer_.depthSampleView();
+                    sceneTargets.extent = render;
+                    water_.drawScene(commands, sceneTargets, traced);
+                    resume(true, true);
+                },
+                [&](VkCommandBuffer commands, bool mirror) { water_.drawLayer(commands, mirror); });
+        }
         if (rayTracing) {
             rayTracing_.setGiLight(giLightBlock(relightSet != VK_NULL_HANDLE));
             // Acceleration structures, shadow map, G-buffer and the AO/GI rays, before the scene pass.
@@ -3115,6 +3190,7 @@ private:
             sceneRenderer_.draw(commandBuffer, camera_, render);
         }
         sceneRenderer_.setMidSceneHook({});
+        sceneRenderer_.setWaterHooks({}, {});
         if (rayTracing) {
             rayTracing_.endScene(commandBuffer);
         }
@@ -3185,6 +3261,9 @@ private:
             atmosphereFrame.depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
             // The path tracer lights the scene light file's lights itself (they are area lights to it).
             atmosphereFrame.relightAllowed = !(rayTracing && rayTracing_.modes().midScene());
+            if (waterOn) {
+                atmosphereFrame.hazeDepthExtra = [&](VkCommandBuffer commands) { water_.drawHazeDepth(commands); };
+            }
             atmosphere_.record(commandBuffer, currentFrame_, atmosphereFrame, sceneRenderer_);
         }
         if (post) {
@@ -3829,6 +3908,9 @@ private:
     VulkanPostFx postFx_;     // rm-post AO / bloom / tonemap on the HDR scene target (S16-04)
     VulkanAtmosphere atmosphere_; // lane atmos: scene light look and volumetric haze on the HDR target
     VulkanRelight relight_;       // lane relight: the world lit live (sun, sky, lights) instead of its lightmaps
+    VulkanWater water_;           // lane water: our own water surface for a scene light file's "water" block
+    bool waterFailed_ = false;
+    std::uint32_t waterRevision_ = UINT32_MAX;
     bool remasterDevice_ = false; // the device was created with the remaster features
     bool memoryBudget_ = false;   // VK_EXT_memory_budget enabled (VRAM budget queries)
     // HDR display output (docs/remaster/frame.md).
