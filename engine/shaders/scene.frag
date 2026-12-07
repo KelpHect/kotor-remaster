@@ -66,7 +66,124 @@ layout(set = 4, binding = 0) uniform Frame {
 #endif
 #ifdef RELIGHT
 #include "relight.glsl"
+// Lane pbr (docs/remaster/pbr.md, VulkanScene::loadPbrMaps): the batch's generated material maps. Set 6: rgb the
+// tangent-space normal (128 = 0; +x along +u, +y along +v), a the height (1 high). Set 7: r roughness (0: the
+// material table's), g ambient occlusion, b cavity, a the parallax depth / 0.1 m (0 on entities: no parallax).
+// Without maps both are flat and change nothing.
+layout(set = 6, binding = 0) uniform sampler2D pbrNormalHeight;
+layout(set = 7, binding = 0) uniform sampler2D pbrSurface;
+
+// The surface's frame at this fragment from the screen derivatives (the vertices carry no tangents): t and b the
+// unit directions of +u and +v in the surface plane, lu and lv the metres per unit of u and v.
+struct PbrFrame {
+    float detail; // 1 where the maps' texels are at least ~pixel sized; toward 0 where they are magnified
+    vec3 t;
+    vec3 b;
+    vec3 n;
+    float lu;
+    float lv;
+    bool ok;
+    vec2 du1;
+    vec2 du2;
+};
+PbrFrame pbrFrame(vec3 n, vec2 uv)
+{
+    PbrFrame f;
+    f.du1 = dFdx(uv);
+    f.du2 = dFdy(uv);
+    vec3 dp1 = dFdx(vWorld);
+    vec3 dp2 = dFdy(vWorld);
+    float det = f.du1.x * f.du2.y - f.du2.x * f.du1.y;
+    f.ok = abs(det) > 1e-14;
+    float inv = f.ok ? 1.0 / det : 0.0;
+    vec3 dpdu = (dp1 * f.du2.y - dp2 * f.du1.y) * inv;
+    vec3 dpdv = (dp2 * f.du1.x - dp1 * f.du2.x) * inv;
+    dpdu -= n * dot(n, dpdu);
+    dpdv -= n * dot(n, dpdv);
+    f.lu = length(dpdu);
+    f.lv = length(dpdv);
+    f.ok = f.ok && f.lu > 1e-6 && f.lv > 1e-6;
+    f.t = f.ok ? dpdu / f.lu : vec3(1.0, 0.0, 0.0);
+    f.b = f.ok ? dpdv / f.lv : vec3(0.0, 1.0, 0.0);
+    f.n = n;
+    // A magnified texture (a texel over several pixels) has no relief finer than its texels to show: bumps made
+    // from its texels turn into soft blobs. Its normal and parallax fade out.
+    vec2 texels = vec2(textureSize(pbrNormalHeight, 0));
+    float perPixel = max(length(f.du1 * texels), length(f.du2 * texels));
+    f.detail = smoothstep(0.2, 0.8, perPixel);
+    return f;
+}
+
+float pbrHeight(vec2 uv, PbrFrame f)
+{
+    return textureGrad(pbrNormalHeight, uv, f.du1, f.du2).a;
+}
+
+// Parallax occlusion mapping: where the eye's ray meets the height field under `uv`, `depth` metres deep at
+// height 0. Faded out with distance (no shimmer far off) and limited at grazing angles (no swimming). Also the
+// self-shadow toward the key light from the point it found (gRelightKeyShadow).
+vec2 pbrParallax(vec2 uv, PbrFrame f, float depth, out bool moved)
+{
+    moved = false;
+    vec3 toEye = pc.eye.xyz - vWorld;
+    float distanceToEye = length(toEye);
+    depth *= (1.0 - smoothstep(6.0, 18.0, distanceToEye)) * f.detail;
+    vec3 v = toEye / max(distanceToEye, 1e-4);
+    vec3 vt = vec3(dot(v, f.t), dot(v, f.b), dot(v, f.n));
+    if (depth < 1e-4 || vt.z < 0.05) {
+        return uv;
+    }
+    // The uv shift at full depth: along the view's horizontal part, in each axis' own metres per unit.
+    vec2 shift = -vec2(vt.x / f.lu, vt.y / f.lv) / max(vt.z, 0.35) * depth;
+    int steps = int(mix(24.0, 8.0, clamp(vt.z, 0.0, 1.0)));
+    float stepSize = 1.0 / float(steps);
+    vec2 p = uv;
+    float ray = 0.0;
+    float surface = 1.0 - pbrHeight(p, f);
+    vec2 previousP = p;
+    float previousRay = 0.0;
+    float previousSurface = surface;
+    for (int i = 0; i < 24; ++i) {
+        if (i >= steps || ray >= surface) {
+            break;
+        }
+        previousP = p;
+        previousRay = ray;
+        previousSurface = surface;
+        p += shift * stepSize;
+        ray += stepSize;
+        surface = 1.0 - pbrHeight(p, f);
+    }
+    // Between the last step above the surface and the first below it.
+    float after = surface - ray;
+    float before = previousSurface - previousRay;
+    float w = abs(after - before) > 1e-5 ? clamp(after / (after - before), 0.0, 1.0) : 0.0;
+    vec2 hit = mix(p, previousP, w);
+    float hitDepth = mix(ray, previousRay, w);
+    moved = true;
+    if (rl.keyDirection.w > 0.5 && hitDepth > 0.02) {
+        vec3 l = rl.keyDirection.xyz;
+        vec3 lt = vec3(dot(l, f.t), dot(l, f.b), dot(l, f.n));
+        if (lt.z > 0.0) {
+            vec2 rise = vec2(lt.x / f.lu, lt.y / f.lv) / max(lt.z, 0.2) * depth;
+            float blocked = 0.0;
+            for (int j = 1; j <= 6; ++j) {
+                float s = hitDepth * float(j) / 6.0;
+                float above = (hitDepth - s) - (1.0 - pbrHeight(hit + rise * s, f));
+                blocked = max(blocked, above);
+            }
+            gRelightKeyShadow = 1.0 - 0.85 * smoothstep(0.02, 0.2, blocked);
+        }
+    }
+    return hit;
+}
 #include "thin_card.glsl"
+// lightColours[3] bit 31: a relit object (a creature, door or placeable: VulkanScene::drawBatch, relight "creatures");
+// the bump fields stay in bits 0..27.
+const uint kRelitObjectBit = 0x80000000u;
+#define BUMP_FIELD (pc.lightColours[3] & ~kRelitObjectBit)
+#else
+#define BUMP_FIELD pc.lightColours[3]
 #endif
 #ifdef NATURE
 #include "nature_shade.glsl"
@@ -132,13 +249,73 @@ void writeRemasterTargets(vec4 colour)
 }
 #endif
 
+#ifdef RELIGHT
+// The relit object's fill (docs/remaster/relight.md "Characters"): Classic's object light, ambient plus the three
+// object lights as scene.vert evaluates them (per fragment here), taken as a floor under the relight: where the
+// relight is weak (night, away from the lamps) the object keeps Classic's level and colour, where it is strong its
+// key and falloff show and the retail share drops to a soft fill. Plus a rim from the light around the object
+// (the traced bounce, else the sky hemisphere, and the retail fill) so a figure separates from its background.
+struct RelightObjectFill {
+    vec3 light; // linear irradiance added to the relit result (times the albedo)
+};
+const float kObjectSky = 0.2;  // the share of the sky hemisphere or traced bounce a relit object takes
+const float kObjectRim = 0.12; // lane blacks: 0.45 lit every grazing edge of a dark suit or hair like a sheen
+RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 relit, vec4 indirect)
+{
+    vec3 light = pc.ambient.rgb;
+    for (int i = 0; i < 3; ++i) {
+        vec3 toLight = pc.lightPositions[i].xyz;
+        float attenuation = 1.0;
+        if (pc.lightPositions[i].w >= 0.0) {
+            toLight -= world;
+            attenuation = 1.0 / (1.0 + pc.lightPositions[i].w * dot(toLight, toLight));
+            toLight = normalize(toLight);
+        }
+        light += unpackUnorm4x8(pc.lightColours[i]).rgb * 4.0 * attenuation * max(dot(normal, toLight), 0.0);
+    }
+    vec3 retail = pow(min(light, vec3(1.0)), vec3(2.2));
+    RelightObjectFill fill;
+    // Lane blacks: a floor, not an extra light. The fill tops the relight up to Classic's level where it falls short
+    // and adds nothing where the relight already reaches it; adding at least 0.6 of Classic's object light on top of
+    // the relight lit suits, hair and plates twice (grey, silvery, a sheen at night).
+    fill.light = max(retail - relit, vec3(0.0));
+    // Rim: grazing view angles take the surrounding light (no shadowing: a soft wrap, not a lamp).
+    float nv = clamp(dot(normal, normalize(rl.eye.xyz - world)), 0.0, 1.0);
+    vec3 around = indirect.w > 0.5 ? indirect.rgb : mix(rl.groundRadiance.rgb, rl.skyRadiance.rgb, 0.5 + 0.5 * normal.z);
+    fill.light += pow(1.0 - nv, 3.0) * kObjectRim * (around + retail);
+    return fill;
+}
+#endif
+
 // Same maths as the GLSL in GlScene.cpp.
 void main()
 {
-#ifdef REMASTER
+#if defined(RELIGHT)
+    // Lane pbr: the surface frame (derivatives: before any discard), then parallax on relit batches.
+    vec3 pbrGeometric = normalize(vNormal);
+    if (!gl_FrontFacing) {
+        pbrGeometric = -pbrGeometric;
+    }
+    vec2 pbrUv = vTexCoord * pc.uv.xy + pc.uv.zw;
+    PbrFrame pbr = pbrFrame(pbrGeometric, pbrUv);
+    bool relitBatch = pc.motion.w < -0.5 && pc.params.w < 0.5 && pc.params.z < 0.5;
+    bool parallaxMoved = false;
+    if (relitBatch && pbr.ok) {
+        float depth = textureGrad(pbrSurface, pbrUv, pbr.du1, pbr.du2).a * 0.1;
+        if (depth > 1e-4) {
+            pbrUv = pbrParallax(pbrUv, pbr, depth, parallaxMoved);
+        }
+    }
+    vec4 texel = parallaxMoved
+        ? textureGrad(sceneTexture, pbrUv, pbr.du1 * exp2(frame.frameParams.w), pbr.du2 * exp2(frame.frameParams.w))
+        : texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
+#elif defined(REMASTER)
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w);
 #else
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
+#endif
+#ifdef NATURE
+    texel.a = natureGrassAlpha(texel.a, vTexCoord * pc.uv.xy + pc.uv.zw); // hook 0: smooth cutout of near blades
 #endif
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
@@ -164,7 +341,7 @@ void main()
     if (!gl_FrontFacing) {
         normal = -normal;
     }
-    if (pc.lightColours[3] != 0u) {
+    if (BUMP_FIELD != 0u) {
         // Program 83025c dots the map's normal with the mesh's frame; here the frame comes from the
         // screen derivatives (engine choice). Same maths as the GLSL in GlScene.cpp.
         vec2 cells = vec2(float(pc.lightColours[3] & 31u), float((pc.lightColours[3] >> 5u) & 31u));
@@ -188,6 +365,9 @@ void main()
     }
     vec3 color;
     vec3 litTerm = vec3(1.0);
+#ifdef RELIGHT
+    float gRelitEnvWeight = -1.0; // >= 0: a relit fragment's weight for retail's env map
+#endif
     float alpha = texel.a * vTint.a;
     if (pc.params.w > 2.5) {
         // Force shell: the program's colour is env[12].w = 1, so the pass is the texel, unlit, at its own alpha.
@@ -204,8 +384,54 @@ void main()
         float packed = -pc.motion.w - 1.0;
         float roughness = clamp(mod(packed, 256.0) / 255.0, 0.02, 1.0);
         float metalness = clamp(mod(floor(packed / 256.0), 256.0) / 255.0, 0.0, 1.0);
+        // The retail env map below: only on room surfaces the table calls metal. Not on relit objects: their metal
+        // texels (the env mask) take the relight's own specular; retail's chrome cube map, lit by the relit
+        // irradiance, turned armour plates white (kas_m23aa at night).
+        gRelitEnvWeight = (pc.lightColours[3] & kRelitObjectBit) != 0u ? 0.0 : metalness;
         int emitterSlot = int(floor(packed / 65536.0));
+        if (pc.params.z > 0.5 && pc.params.z < 1.5) {
+            // Retail's env mask (0046ff70: the env map at 1 - texel alpha) says which texels are the bare metal; the
+            // rest of the texture (paint, decals, grime) is not.
+            metalness *= 1.0 - texel.a;
+            // Nor are they smooth: only the masked texels keep the record's roughness (an armour plate, a floor's
+            // polished inlay); cloth, skin and paint around them are matte.
+            roughness = mix(max(roughness, 0.7), roughness, 1.0 - texel.a);
+        }
         vec3 albedo = pow(texel.rgb, vec3(2.2));
+        // Lane pbr: the maps' normal (its shortening in the mips widens the lobe: Toksvig), roughness (never
+        // glossier than the table), AO and cavity.
+        vec4 pbrNh = textureGrad(pbrNormalHeight, pbrUv, pbr.du1, pbr.du2);
+        vec4 pbrSf = textureGrad(pbrSurface, pbrUv, pbr.du1, pbr.du2);
+        vec3 pbrN = (pbrNh.xyz * 255.0 - 128.0) / 127.0;
+        if (pbr.ok && (pbrN.x != 0.0 || pbrN.y != 0.0)) {
+            float pbrLength = max(length(pbrN), 1e-3);
+            pbrN /= pbrLength;
+            // Seen at a grazing angle the map's tilt fades out: its texel-sized relief would sparkle there.
+            // Far off it fades to 40 % (no distant shimmer under the upscaler).
+            float viewCos = abs(dot(pbrGeometric, normalize(pc.eye.xyz - vWorld)));
+            float far = mix(1.0, 0.4, smoothstep(25.0, 60.0, length(pc.eye.xyz - vWorld)));
+            pbrN = normalize(vec3(pbrN.xy * smoothstep(0.03, 0.3, viewCos) * pbr.detail * far, pbrN.z));
+            gRelightShadowNormal = normal;
+            vec3 mapped = normalize(pbr.t * pbrN.x + pbr.b * pbrN.y + normal * pbrN.z);
+            // Keep it facing the eye (a tilt past the silhouette would light the back).
+            vec3 toEye = normalize(pc.eye.xyz - vWorld);
+            float facing = dot(mapped, toEye);
+            if (facing < 0.02) {
+                mapped = normalize(mapped + toEye * (0.02 - facing));
+            }
+            normal = mapped;
+            float variance = clamp((1.0 - pbrLength) / pbrLength, 0.0, 1.0);
+            if (variance > 0.0) {
+                roughness = sqrt(min(roughness * roughness + variance, 1.0));
+            }
+        }
+        roughness = max(roughness, pbrSf.r);
+        // The AO relative to the texture's mean (its last mip): the crevices darker, the rest a little lighter, the
+        // light it receives on average unchanged. As an absolute factor it dimmed every bounce of the traced GI, which
+        // feeds on this light: kas_m23aa's GI-lit night went 36% darker from a mean AO of 0.9.
+        float pbrMeanAo = textureLod(pbrSurface, pbrUv, 16.0).g;
+        gRelightAo = clamp(pbrSf.g / max(pbrMeanAo, 0.25), 0.0, 1.15);
+        gRelightCavity = pbrSf.b;
         float occlusion = 1.0;
         if (pc.params.y > 0.5) {
             vec3 bakedRgb = texture(lightmapTexture, vTexCoord1).rgb;
@@ -223,9 +449,28 @@ void main()
         // Leaf, grass and fence cards: two-sided, little specular (relight.glsl gRelightThin).
         bool cutout = pc.params.x >= 0.0 || abs(pc.motion.y - 1.0) < 0.5;
         gRelightThin = thinCard(vTexCoord * pc.uv.xy + pc.uv.zw, cutout, pc.params.z > 0.5) ? 1.0 : 0.0;
+#ifdef NATURE
+        natureRough(roughness, metalness); // hook 3: grass blades fully rough, no highlight; foliage at least 0.9
+#endif
+        vec4 indirect = relightIndirect(gl_FragCoord);
+        if ((pc.lightColours[3] & kRelitObjectBit) != 0u) {
+            // A relit object has no lightmap to say how much sky it sees: the full hemisphere (sky x3.5 on Kashyyyk at
+            // night), or the traced bounce that sees the same sky (gi_strength 1.5), lit figures near white under a canopy
+            // whose floor its lightmap keeps dark, and the smooth shape shading read as a sheen. It takes a fifth of either;
+            // Classic's object light (relightObjectFill) stays the floor, so it is never darker than Classic.
+            occlusion = kObjectSky;
+        }
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
-                                         relightIndirect(gl_FragCoord));
+                                         indirect);
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
+        if ((pc.lightColours[3] & kRelitObjectBit) != 0u) {
+            // A relit creature, door or placeable: retail lights it per vertex from the area's ambient and its three
+            // nearest object lights (the Classic route), which carries the area's level and colour; the relight
+            // alone (a dim night hemisphere, falloff points, GI) left faces near black and armour grey.
+            RelightObjectFill fill = relightObjectFill(vWorld, normal, lit.irradiance, indirect);
+            radiance += albedo * fill.light;
+            lit.irradiance += fill.light;
+        }
         if (emitterSlot > 0 && emitterSlot <= kRelightEmitters) {
             // Its own glow (a light, a screen, a lamp's bulb or window as the lamp switches: docs/remaster/relight.md).
             vec4 emitter = rl.emitters[emitterSlot - 1];
@@ -283,11 +528,22 @@ void main()
             color = env;
             alpha = vTint.a * (pc.params.z - 2.0);
         } else {
+            // A relit fragment shades its own specular (relight.glsl, the material's roughness and metalness, the env
+            // mask): retail's env map on top doubled it, and on skin, cloth, wood and paint whose TXI names an env
+            // map (cm_specmap, cm_baremetal on pfbd01, cm_kashyyyk) it was the plastic and wet look. It stays only on
+            // what the material table calls metal (gRelitEnvWeight; -1 outside relight: retail's maths).
             // Retail ATI program 830258 with a lightmap adds the environment. The bump route 00470860 adds with or
             // without a lightmap. Without a lightmap, retail's route without fragment shaders (0046ff70, the one
             // the retail captures take) draws the cube map alone under the vertex lighting (texture env MODULATE),
             // then the texture over it with SRC_ALPHA / ONE_MINUS_SRC_ALPHA (0073f270): the reflection is lit.
-            color = pc.params.y > 0.5 || pc.lightColours[3] != 0u ? color + env * (1.0 - texel.a) : mix(env * (pc.params.z > 1.1 ? vec3(1.0) : litTerm), color, texel.a);
+#ifdef RELIGHT
+            if (gRelitEnvWeight >= 0.0) {
+                color += env * (pc.params.y > 0.5 ? vec3(1.0) : litTerm) * ((1.0 - texel.a) * gRelitEnvWeight);
+            } else
+#endif
+            {
+                color = pc.params.y > 0.5 || BUMP_FIELD != 0u ? color + env * (1.0 - texel.a) : mix(env * (pc.params.z > 1.1 ? vec3(1.0) : litTerm), color, texel.a);
+            }
             alpha = vTint.a;
         }
     }

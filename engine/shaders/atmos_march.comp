@@ -160,6 +160,7 @@ void main()
     vec3 sunIso = atmos.sunRadiance.rgb * min(sunPhase, 1.0);
     vec3 sunForward = sunLight - sunIso;
     int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
+    int volumeCount = clamp(int(atmos.vfx.x), 0, kAtmosMaxVolumes);
 
     // Clear near the eye, full density from twice the clear distance; a thinner veil in front of the sky.
     float clear = atmos.range.x;
@@ -179,14 +180,23 @@ void main()
         }
         // Lane worlds: the ground dust has its own albedo; it is not cleared near the eye (it is at the feet).
         float dust = dustDensity(p, t);
-        vec3 albedoHere = atmos.medium.rgb;
-        if (dust > 0.0) {
-            albedoHere = (atmos.medium.rgb * sigma + atmos.dustColour.rgb * dust) / (sigma + dust);
-            sigma += dust;
+        vec3 albedo = atmos.medium.rgb * sigma + atmos.dustColour.rgb * dust;
+        sigma += dust;
+        // Lane vfx: smoke and steam emitters add their own soft balls of density (not cleared near the eye).
+        for (int v = 0; v < kAtmosMaxVolumes && v < volumeCount; ++v) {
+            vec3 d = p - atmos.volume[v].xyz;
+            float r = max(atmos.volume[v].w, 0.1);
+            float q = dot(d, d) / (r * r);
+            if (q < 1.0) {
+                float add = atmos.volumeInfo[v].w * (1.0 - q) * (1.0 - q);
+                sigma += add;
+                albedo += atmos.volumeInfo[v].rgb * add;
+            }
         }
         if (sigma <= 0.0 && lampSigma <= 0.0) {
             continue;
         }
+        albedo = sigma > 0.0 ? albedo / sigma : atmos.medium.rgb;
         vec3 light = atmos.ambientRadiance.rgb;
         if (sunOn) {
             float visible = sunVisibility(p) * cloudShadowAt(p);
@@ -209,7 +219,7 @@ void main()
         }
         float stepTransmittance = exp(-sigma * dt);
         // Energy-conserving step: the light scattered over the step, attenuated by what lies before it.
-        scattered += transmittance * (1.0 - stepTransmittance) * light * albedoHere;
+        scattered += transmittance * (1.0 - stepTransmittance) * light * albedo;
         lampScattered += transmittance * (1.0 - exp(-lampSigma * dt)) * lamps * atmos.medium.rgb;
         transmittance *= stepTransmittance;
     }

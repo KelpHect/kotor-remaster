@@ -23,7 +23,7 @@ rm-frame's. Device-level choices are made when the backend starts.
 | `remaster.ao=1` | `--remaster-ao` | yes | ground-truth AO from the scene depth (S16-04) |
 | `remaster.ao_radius` / `ao_strength` | `--remaster-ao-radius m` / `--remaster-ao-strength k` | | 1 m / 1.0 |
 | `remaster.bloom=1` | `--remaster-bloom` | yes | energy-conserving bloom (S16-04) |
-| `remaster.bloom_intensity` / `bloom_knee` | `--remaster-bloom-intensity k` / `--remaster-bloom-knee k` | | 0.04 / 0 (threshold-free) |
+| `remaster.bloom_intensity` / `bloom_knee` | `--remaster-bloom-intensity k` / `--remaster-bloom-knee k` | | 0.2 / 0.8 (share spread / threshold, linear luma; knee 0 = threshold-free) |
 | `remaster.tonemap=1` | `--remaster-tonemap` | yes | highlight compression (PBR Neutral curve) for SDR output |
 | — | `--remaster-post-fallback a,b` | | tests: act as a device without msaa, anisotropy, ao, bloom or tonemap |
 
@@ -119,9 +119,14 @@ AO only darkens.
 - The chain is a half-resolution RGBA16F mip chain of up to 6 levels.
 - The first downsample decodes the scene to linear light and uses a 13-tap filter. Its five groups are
   weighted by a normalised Karis average.
-- There is no threshold. An optional soft knee (`bloom_knee`) is the only cut.
+- A threshold (`bloom_knee`, linear luma, default 0.8) with a quadratic soft knee from half to 1.5 times it: only
+  light above it (light strips, lamps, specular highlights) enters the chain. Threshold-free (knee 0, the old
+  default at intensity 0.04), every lit wall veiled the dark corners: in linear light 4 % of the scene's mean lifted
+  black to about 20/255 once encoded (lane blacks measured p1 21 -> 17 on end_m01ab from bloom alone).
 - The upsample is a 3x3 tent blended with a constant: `level = mix(level, tent(next), 0.7)`.
-- The composite is `linear = mix(linear, bloom, intensity)`, with intensity 0.04 by default.
+- The composite moves the light: with a threshold `linear += intensity x (bloom - linear x share)`, where `share`
+  is this pixel's part above the threshold, so the spread light leaves its source (intensity 0.2 by default);
+  threshold-free `linear = mix(linear, bloom, intensity)`.
 
 Each step is a convex combination of blurred copies of the scene, so no light is added. The gate checks
 that the mean level stays put.

@@ -43,7 +43,7 @@ struct CompositePush {
     float intensity;
     float sceneGamma;
     float tonemap;
-    float pad;
+    float threshold;
 };
 struct UpPush {
     float sourceTexel[2];
@@ -735,6 +735,7 @@ void VulkanPostFx::record(VkCommandBuffer cmd, std::uint32_t slot, VkImage colou
         composite.intensity = sampled ? std::clamp(settings_.bloomIntensity, 0.0f, 1.0f) : 0.0f;
         composite.sceneGamma = settings_.sceneGamma;
         composite.tonemap = settings_.tonemap ? 1.0f : 0.0f;
+        composite.threshold = settings_.bloomKnee;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, compositePipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout2_, 0, 1, &compositeSet_, 0, nullptr);
         vkCmdPushConstants(cmd, pipelineLayout2_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(composite), &composite);

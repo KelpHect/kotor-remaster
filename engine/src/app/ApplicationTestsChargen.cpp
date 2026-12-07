@@ -1511,6 +1511,85 @@ int runVfsTest(GameSession& game, const std::string& fixtureDirectory)
         check(false, "merge_fixtures");
     }
 
+    // Extra override folders (--override-dir): each acts as Override, the last one wins, and a folder beats
+    // the module RIM, patch.erf, the texture packs and the BIFs; a loose TGA beats a TPC in an archive.
+    {
+        const std::filesystem::path packA = temporary / "packA";
+        const std::filesystem::path packB = temporary / "packB" / "Override"; // given as the pack root below
+        std::filesystem::create_directories(packA, error);
+        std::filesystem::create_directories(packB, error);
+        std::vector<std::uint8_t> bytesA = appearance.value_or(std::vector<std::uint8_t>{});
+        std::vector<std::uint8_t> bytesB = bytesA;
+        bytesA.push_back(1u);
+        bytesB.push_back(2u);
+        bytesB.push_back(2u);
+        check(writeBytes(packA / "APPEARANCE.2DA", bytesA), "pack_write_a");
+        check(writeBytes(packB / "appearance.2da", bytesB), "pack_write_b");
+        check(writeBytes(packA / "end_door05.utd", bytesA), "pack_write_utd");
+        kotor::Install packed(game.installPath());
+        packed.bindModule("end_m01aa");
+        packed.addPacks();
+        packed.addOverrideDir(packA);
+        int pack = -1;
+        auto got = packed.find("appearance", kotor::resType(kotor::ResType::TwoDa), &source, &pack);
+        check(got.has_value() && *got == bytesA && pack == 1 && source.find("(loose)") != std::string::npos,
+              "pack_beats_bif_case_insensitive");
+        got = packed.find("end_door05", 2042, &source, &pack);
+        check(got.has_value() && *got == bytesA && pack == 1, "pack_beats_module_rim");
+        packed.addOverrideDir(temporary / "packB");
+        got = packed.find("appearance", kotor::resType(kotor::ResType::TwoDa), &source, &pack);
+        check(got.has_value() && *got == bytesB && pack == 2, "later_pack_wins");
+        check(packed.overrideDirFileCount(0) == 2 && packed.overrideDirFileCount(1) == 1, "pack_file_counts");
+        // Same two folders in the other order: now packA is the later one.
+        kotor::Install reversed(game.installPath());
+        reversed.addOverrideDir(temporary / "packB");
+        reversed.addOverrideDir(packA);
+        got = reversed.find("appearance", kotor::resType(kotor::ResType::TwoDa), &source, &pack);
+        check(got.has_value() && *got == bytesA && pack == 2, "pack_order_reversed");
+        // Never touched: the usage report names what was read.
+        const std::vector<std::string> usage = packed.packUsageReport();
+        check(!usage.empty() && usage.front().find("2da=1") != std::string::npos, "pack_usage_report");
+        const std::vector<std::string> shadow = packed.packShadowReport();
+        check(shadow.size() == 2 && shadow.front().find("2da=1 [appearance]") != std::string::npos,
+              "pack_shadow_report");
+
+        // TGA against TPC: a pack TGA beats a TPC in patch.erf or a texture pack; with both loose, TPC wins.
+        std::string tpcName;
+        for (const std::string& name : packed.resourceNames(kotor::resType(kotor::ResType::Tpc))) {
+            std::uint32_t kind = 0;
+            if (packed.findTexture(name, &kind, &source).has_value() && kind == kotor::resType(kotor::ResType::Tpc)
+                && source.find("(loose)") == std::string::npos && source.find("(KEY)") == std::string::npos) {
+                tpcName = name;
+                break;
+            }
+        }
+        check(!tpcName.empty(), "archive_tpc_found");
+        if (!tpcName.empty()) {
+            const std::vector<std::uint8_t> tgaBytes = {1u, 2u, 3u};
+            const std::vector<std::uint8_t> tpcBytes = {4u, 5u, 6u, 7u};
+            check(writeBytes(packA / (tpcName + ".tga"), tgaBytes), "pack_write_tga");
+            kotor::Install textured(game.installPath());
+            textured.bindModule("end_m01aa");
+            textured.addPacks();
+            std::uint32_t kind = 0;
+            check(textured.findTexture(tpcName, &kind, &source).has_value()
+                      && kind == kotor::resType(kotor::ResType::Tpc),
+                  "texture_baseline_tpc");
+            textured.addOverrideDir(packA);
+            got = textured.findTexture(tpcName, &kind, &source, &pack);
+            check(got.has_value() && kind == kotor::resType(kotor::ResType::Tga) && *got == tgaBytes && pack == 1,
+                  "pack_tga_beats_archive_tpc");
+            check(writeBytes(packA / (tpcName + ".tpc"), tpcBytes), "pack_write_tpc");
+            textured.addOverrideDir(packA); // reindex (same folder, later copy)
+            got = textured.findTexture(tpcName, &kind, &source, &pack);
+            check(got.has_value() && kind == kotor::resType(kotor::ResType::Tpc) && *got == tpcBytes,
+                  "pack_tpc_beats_pack_tga");
+        }
+        // No folder, no change.
+        kotor::Install plain(game.installPath());
+        check(plain.overrideDirs().empty() && plain.packShadowReport().empty(), "no_pack_no_change");
+    }
+
     install.setOverlayRoot(game.installPath());
     std::filesystem::remove_all(temporary, error);
     logInfo("vfs test: PASS");

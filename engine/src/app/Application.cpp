@@ -1,6 +1,8 @@
 #include "app/ApplicationInternal.h"
 #include "app/ApplicationGates.h"
+#include "kotor/CaseFs.h"
 #include "kotor/SceneLight.h"
+#include "kotor/ParticleVfx.h"
 #include "kotor/SurfaceMaterial.h"
 #include "app/Cinema.h"
 #include "app/Recorder.h"
@@ -32,6 +34,56 @@ int runApplication(const Options& options)
     }
     if (options.selfTest) {
         return runImGuiSelfTest();
+    }
+
+    // Extra Override folders (community packs outside the install, read-only): KOTOR_OVERRIDE_DIRS entries
+    // first, then every --override-dir; a later folder beats an earlier one.
+    std::vector<std::filesystem::path> packDirs;
+    {
+        std::vector<std::string> requested;
+        std::string envDirs;
+#if defined(_WIN32)
+        {
+            char* value = nullptr;
+            std::size_t length = 0;
+            if (_dupenv_s(&value, &length, "KOTOR_OVERRIDE_DIRS") == 0 && value != nullptr) {
+                envDirs = value;
+                std::free(value);
+            }
+        }
+#else
+        if (const char* value = std::getenv("KOTOR_OVERRIDE_DIRS"); value != nullptr) {
+            envDirs = value;
+        }
+#endif
+        {
+            std::string rest = envDirs;
+            while (!rest.empty()) {
+                const std::size_t cut = rest.find(';');
+                if (cut != 0) {
+                    requested.push_back(rest.substr(0, cut));
+                }
+                rest = cut == std::string::npos ? std::string{} : rest.substr(cut + 1);
+            }
+        }
+        requested.insert(requested.end(), options.overrideDirs.begin(), options.overrideDirs.end());
+        // Remaster only: Classic stays identical to retail, so without --remaster the folders are ignored.
+        const bool remasterRun = std::any_of(options.remasterArgs.begin(), options.remasterArgs.end(),
+                                             [](const auto& arg) { return arg.first == "--remaster"; });
+        if (!remasterRun && !requested.empty()) {
+            logInfo("override-dir: ignored without --remaster (Classic stays retail)");
+            requested.clear();
+        }
+        for (const std::string& dir : requested) {
+            std::error_code packError;
+            if (std::filesystem::is_directory(kotor::caseResolve(dir), packError)) {
+                packDirs.push_back(kotor::caseResolve(dir));
+            } else {
+                logWarn(concat("override-dir: ", dir, " is not a folder (ignored)"));
+            }
+        }
+        kotor::Install::setDefaultOverrideDirs(packDirs);
+        kotor::Install::setPackTextureMaxSize(options.overrideMaxSize);
     }
 
     std::optional<GameSession> game;
@@ -73,6 +125,13 @@ int runApplication(const Options& options)
         try {
             game.emplace(installPath, startModule, options.language,
                          options.retailDifferentialTest || !options.engineTrace.empty());
+            for (std::size_t packIndex = 0; packIndex < game->install().overrideDirs().size(); ++packIndex) {
+                logInfo(concat("override-dir: ", game->install().overrideDirs()[packIndex].string(), " (",
+                               game->install().overrideDirFileCount(packIndex), " files)"));
+            }
+            for (const std::string& line : game->install().packShadowReport()) {
+                logInfo(line);
+            }
             logInfo(concat("Language: ", game->localization().languageName(),
                            " (", game->languageId(), ") tlk entries=",
                            game->localization().entryCount()));
@@ -644,14 +703,15 @@ int runApplication(const Options& options)
                 std::vector<kotor::SurfaceEvidence> evidence;
                 const std::vector<kotor::SurfaceMaterial> surfaces = kotor::classifySceneSurfaces(game->scene(), nullptr, &evidence);
                 std::ofstream materials(dir / "materials.tsv");
-                materials << "index\tname\tclass\tsource\tselfillum_vertex\tselfillum_mdl\tlightmapped\troom\temissive_strength\temissive_threshold\tevidence\n";
+                materials << "index\tname\tclass\tsource\tselfillum_vertex\tselfillum_mdl\tlightmapped\troom\temissive_strength\temissive_threshold\tevidence\troughness\tmetalness\treflects_env\n";
                 for (std::size_t i = 0; i < surfaces.size() && i < evidence.size(); ++i) {
                     const kotor::SurfaceMaterial& m = surfaces[i];
                     const kotor::SurfaceEvidence& e = evidence[i];
                     materials << i << '\t' << game->scene().textures[i].name << '\t' << kotor::surfaceClassName(m.surface) << '\t'
                               << kotor::surfaceSourceName(m.source) << '\t' << e.selfIllum << '\t' << e.authoredSelfIllum
                               << '\t' << (e.lightmapped ? 1 : 0) << '\t' << (e.roomGeometry ? 1 : 0) << '\t'
-                              << m.emissiveStrength << '\t' << m.emissiveThreshold << '\t' << m.evidence << "\n";
+                              << m.emissiveStrength << '\t' << m.emissiveThreshold << '\t' << m.evidence << '\t' << m.roughness
+                              << '\t' << m.metalness << '\t' << (m.reflectsEnv ? 1 : 0) << "\n";
                 }
                 logInfo(concat("Texture dump: ", game->scene().textures.size(), " textures to ", dir.string()));
                 return 0;
@@ -2322,6 +2382,16 @@ int runApplication(const Options& options)
                 }
                 kotor::stepParticles(worldScene, std::min(static_cast<float>(deltaMs / 1000.0), 0.08f), frameCamera.eye);
                 kotor::buildParticleMesh(worldScene, frameCamera.eye, frameCamera.forward, frameCamera.up);
+                // Remaster only (a scene light file's "particles"): sparks drawn as motion streaks.
+                kotor::stretchSparks(worldScene, frameCamera.eye);
+                // Remaster only: retail's bugs get room for their glow, and the file's firefly_density extras.
+                if (!state.backend->remasterStatus().empty()) {
+                    kotor::shapeRetailFireflies(worldScene, frameCamera.eye, frameCamera.fovYDegrees);
+                }
+                // Remaster only (a scene light file lamp's "flicker"): this moment's flame level for the haze and binder.
+                kotor::updateLampFlicker(worldScene);
+                // Remaster only (a scene light file's "particles" "ambient"): motes, blowing sand, embers, fireflies.
+                kotor::appendAmbientParticles(worldScene, frameCamera.eye, frameCamera.forward, frameCamera.up);
                 // Grass wind, once a drawn frame (retail 004a6d30 -> 004a68b0); the blades move in place.
                 const auto grassMoved = kotor::stepGrassWind(worldScene, static_cast<float>(deltaMs / 1000.0), frameCamera.eye);
                 if (grassMoved.second > grassMoved.first) {
@@ -3456,6 +3526,33 @@ int runApplication(const Options& options)
     const double averageMs = frames > 0 ? (totalSeconds * 1000.0) / static_cast<double>(frames) : 0.0;
 
     logInfo(concat("Exit: ", exitReason));
+    if (game) {
+        for (const std::string& line : game->install().packUsageReport()) {
+            logInfo(line);
+        }
+        if (!packDirs.empty()) {
+            // The credit list: every resource the run read from an extra override folder, once.
+            const std::filesystem::path logDir = !options.inputScriptOut.empty()
+                ? std::filesystem::path(options.inputScriptOut)
+                : (!options.screenshot.empty() ? std::filesystem::path(options.screenshot).parent_path()
+                                               : std::filesystem::path("."));
+            std::error_code logError;
+            std::filesystem::create_directories(logDir, logError);
+            std::ofstream creditLog(logDir / "override-resources.txt", std::ios::trunc);
+            if (creditLog) {
+                for (const auto& dir : packDirs) {
+                    creditLog << "# override-dir " << dir.string() << "\n";
+                }
+                creditLog << "# type\tresref\tfile\n";
+                for (const std::string& line : game->install().packUsageFileLines()) {
+                    creditLog << line << "\n";
+                }
+            }
+            logInfo(concat("override-dir textures: ", game->scene().packTextureBytes / (1024u * 1024u),
+                           " MiB with mips in module ", game->module(), " (", game->scene().packTexturesShrunk,
+                           " downsampled, max side ", options.overrideMaxSize, ")"));
+        }
+    }
     if (state.textureCache) {
         const auto& cacheStats = state.textureCache->stats();
         logInfo(concat("hires textures: replaced ", cacheStats.replaced, " refused ", cacheStats.refused,

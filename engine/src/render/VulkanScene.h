@@ -1,6 +1,8 @@
 #pragma once
 
 #include "kotor/Formats.h"
+#include "kotor/ParticleVfx.h"
+#include "kotor/SciFi.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
 #include "kotor/Water.h"
@@ -165,6 +167,21 @@ public:
     // Between setRemasterPass and the scene pass: the relit pass draws with `set` as set 5 (VK_NULL_HANDLE: the
     // remaster pipelines as before). The ray tracing scene pipelines win when both run.
     void setRelightPass(VkDescriptorSet set) { relightSet_ = set; }
+    // ---- remaster particles (lane vfx, render/VulkanParticleVfx.h, docs/remaster/vfx.md) -------------------------
+    // Builds the scene pipelines with vfx_particle.frag: sets 0-4 as the remaster pipelines, set 5 `particleSet`
+    // (VulkanParticleVfx::setLayout). After enableRemaster.
+    bool enableParticleVfx(VkFormat colour, VkFormat motion, VkFormat reactive, VkDescriptorSetLayout particleSet,
+                           std::string& error);
+    // Between setRemasterPass and the scene pass: retail's sprite emitters draw with `set` as set 5 and `settings`;
+    // `hook(cmd, true)` before them (the backend makes the depth read-only), `hook(cmd, false)` after. VK_NULL_HANDLE:
+    // the particles draw as before.
+    void setParticleVfxPass(VkDescriptorSet set, const kotor::ParticleVfxSettings* settings,
+                            std::function<void(VkCommandBuffer, bool)> hook)
+    {
+        particleSet_ = set;
+        particleSettings_ = settings;
+        particleHook_ = std::move(hook);
+    }
     // Remaster: rooms the scene pass leaves out (VulkanAtmosphere's sky rooms while its procedural sky replaces
     // them), indexed by kotor::TextureBatch::room; nullptr draws every room.
     void setHiddenRooms(const std::vector<std::uint8_t>* rooms) { hiddenRooms_ = rooms; }
@@ -178,6 +195,8 @@ public:
     // Lane worlds: retail water and surf the water block replaces (not drawn, so they cast no shadow either).
     bool waterHidesTexture(std::uint32_t texture) const { return waterHides(texture); }
     VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
+    // The ray tracing G-buffer's layout: the remaster sets 0-4 and the material maps on sets 6 and 7 (lane pbr).
+    VkPipelineLayout gbufferPipelineLayout() const { return gbufferLayout_; }
     VkDescriptorSetLayout frameSetLayout() const { return frameSetLayout_; }
     static std::vector<char> shaderSpv(const char* file);
 
@@ -192,11 +211,25 @@ public:
     }
     VkDeviceAddress surfaceTableAddress() const { return surfaceAddress_; }
 
+    // ---- remaster material maps (lane pbr, docs/remaster/pbr.md) ----------------------------------------
+    // Before upload: the folder of generated maps (tools/pbr/pbr_gen.py; empty: none, unless the scene light file's
+    // "pbr" block names one). The relit pass binds each texture's maps as sets 6 (normal + height) and 7
+    // (roughness, AO, cavity, parallax depth); textures without maps bind flat ones that change nothing.
+    void setPbrDir(std::filesystem::path dir) { pbrDir_ = std::move(dir); }
+
     // ---- remaster vegetation (lane nature, docs/remaster/nature.md) -------------------------------------
     // Before enableRemaster: true when a scene light file may ask for "nature". The remaster scene pipelines then
     // take scene_nature.vert (wind on foliage, the dense grass) and the frame block grows by the nature fields; a
     // module without the block draws exactly as before (every draw's nature key is 0).
     void setNatureCapable(bool capable) { natureCapable_ = capable; }
+    // Lane perf: view culling of the remaster's raster views (render/Culling.h). Never in the Classic frame.
+    void setViewCulling(bool on) { viewCulling_ = on; }
+    bool viewCulling() const { return viewCulling_; }
+    // The area's VIS room flags for this frame's camera (Scene::visibleRooms), or null when nothing is culled by room.
+    const std::vector<std::uint8_t>* visibleRooms() const
+    {
+        return scene_ != nullptr && !scene_->visibleRooms.empty() ? &scene_->visibleRooms : nullptr;
+    }
     const char* sceneVertexFile() const { return natureCapable_ ? "scene_nature.vert.spv" : "scene_rm.vert.spv"; }
 
     bool uploadMovieFrame(int width, int height, const std::uint8_t* rgba,
@@ -307,6 +340,13 @@ private:
         // Lane nature (natureKey), only while natureCapable_: each batch's lowest and highest z in model space, the
         // share of its area facing up (normal z above 0.8) and its horizontal extent (m).
         std::vector<std::array<float, 4>> batchBounds;
+        // View culling (lane perf, render/Culling.h), model space, padded for what the vertex shader may still move
+        // (wind sway). cullBoxes: one per batch, only for the area's rooms (meshes_[0]); a batch whose vertices
+        // refreshSceneVertices rewrites gets an invalid box (never culled). meshBox: the whole mesh, rebuilt
+        // whenever its vertices are rewritten (creatures, doors, placeables).
+        std::vector<CullBox> cullBoxes;
+        std::vector<std::array<std::uint32_t, 2>> batchVertexRange; // lowest and highest vertex index (meshes_[0])
+        CullBox meshBox;
     };
 
     bool addTexture(const kotor::Texture& source, bool lightmap, GpuTexture& texture, std::string& error);
@@ -346,6 +386,13 @@ private:
     // Binds a mesh's vertices: binding 0 as Classic; in the remaster pass also binding 1 (the vertex as the
     // last frame drew it) and the motion fields of `push`.
     void bindMeshVertices(VkCommandBuffer commandBuffer, GpuMesh& mesh, PushConstants& push, const float* model);
+    // The remaster motion history of a mesh for this frame (bindMeshVertices's first part): also run for a mesh the
+    // view culls, so it comes back on screen with the right last-frame pose (no smear in FSR).
+    void settleMotion(GpuMesh& mesh, const float* model);
+    // The view-culling boxes of a mesh (uploadMesh) and their padding for the wind sway.
+    void buildCullBoxes(GpuMesh& mesh, const std::vector<kotor::SceneVertex>& vertices,
+                        const std::vector<std::uint32_t>& indices) const;
+    void padCullBox(CullBox& box) const;
     void prepareMeshMotion(GpuMesh& mesh, const float* model);
     void drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureBatch& batch, PushConstants& push,
                    const kotor::SampledLight& light, bool indexed);
@@ -360,7 +407,8 @@ private:
     bool createScenePipelines(const char* vertexFile, const char* fragmentFile, const VkFormat* formats,
                               std::uint32_t formatCount, bool remaster, VkPipelineLayout layout,
                               VkSampleCountFlagBits samples, VkPipeline& opaque, VkPipeline& alpha, VkPipeline& additive,
-                              std::string& error, std::span<const std::uint32_t> fragmentSpv = {});
+                              std::string& error, std::span<const std::uint32_t> fragmentSpv = {},
+                              VkPipeline* modulate = nullptr);
     bool createShadowVariants(const VkFormat* formats, std::uint32_t formatCount, VkSampleCountFlagBits samples,
                               VkPipeline& volume, VkPipeline& fan, std::string& error);
     void destroyRemaster();
@@ -471,6 +519,23 @@ private:
     // Remaster world samplers per wrap (anisotropy and/or LOD bias); null in Classic.
     VkSampler worldSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     std::shared_ptr<kotor::TextureCache> textureCache_;
+    // Lane pbr: per scene texture, its material maps (loadPbrMaps); index past the end or no maps: the flat pair.
+    struct PbrMaps {
+        GpuTexture normalHeight;            // rgb normal (128 = 0), a height
+        GpuTexture surface;                 // r roughness (0: the table's), g AO, b cavity, a parallax depth / 0.1 m
+        VkImageView entityView = VK_NULL_HANDLE; // `surface` with its parallax read as 0 (entities: no parallax)
+        VkDescriptorSet entityDescriptor = VK_NULL_HANDLE;
+        bool present = false;
+    };
+    void loadPbrMaps(const kotor::Scene& scene);
+    void destroyPbrMaps();
+    bool createPbrTexture(const std::string& name, kotor::Image image, std::uint8_t wrap, GpuTexture& texture,
+                          VkImageView* entityView, VkDescriptorSet* entityDescriptor);
+    std::filesystem::path pbrDir_;
+    std::vector<PbrMaps> pbr_;
+    PbrMaps pbrFlat_;
+    VkDescriptorPool pbrPool_ = VK_NULL_HANDLE;
+    VkSampler pbrSamplers_[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     // High-resolution replacements on the GPU for this scene (mips included), at most kHiresVramCap.
     static constexpr VkDeviceSize kHiresVramCap = VkDeviceSize{2048} * 1024u * 1024u;
     VkDeviceSize hiresBytes_ = 0;
@@ -485,6 +550,7 @@ private:
     } remaster_;
     VkDescriptorSetLayout frameSetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout remasterLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout gbufferLayout_ = VK_NULL_HANDLE; // remasterLayout_ + an unused set 5 + the pbr sets 6 and 7
     VkDescriptorPool framePool_ = VK_NULL_HANDLE;
     VkDescriptorSet frameSet_ = VK_NULL_HANDLE;
     VkBuffer frameBuffer_ = VK_NULL_HANDLE;
@@ -567,18 +633,66 @@ private:
     float relightMaterial(const kotor::TextureBatch& batch) const;
     // Lane nature: the draw's nature key (shaders/nature_wind.glsl), 0 for a still surface.
     std::uint32_t natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const;
+    // A nature grass batch's index count this frame: 0 outside the view, else its distance LOD's prefix.
+    std::uint32_t natureGrassIndices(const kotor::TextureBatch& batch, kotor::Vec3 eye, const float* viewProjection) const;
     void writeNatureTextures(const kotor::Scene& scene);
     bool natureCapable_ = false;
+    bool viewCulling_ = true;
     // Per scene texture: the sway class (bits 0-1), the flex level (bits 2-3), 16 when the file named it.
     std::vector<std::uint8_t> natureTextures_;
     std::uint32_t natureKey_ = 0; // drawBatch's first instance
+    std::uint32_t natureIndices_ = 0; // drawBatch's index count for a nature grass batch (its distance LOD), 0: all
     RemasterPipelines relightPipelines_;          // opaque, alpha, additive with scene_relight.frag
     VkPipelineLayout relightLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the relight set)
     VkDescriptorSet relightSet_ = VK_NULL_HANDLE;
+    // Remaster particles (enableParticleVfx / setParticleVfxPass).
+    void destroyParticleVfx();
+    RemasterPipelines particlePipelines_;          // opaque, alpha, additive with vfx_particle.frag
+    VkPipelineLayout particleLayout_ = VK_NULL_HANDLE; // remasterLayout_ + set 5 (the particle set)
+    VkDescriptorSet particleSet_ = VK_NULL_HANDLE;
+    const kotor::ParticleVfxSettings* particleSettings_ = nullptr;
+    std::function<void(VkCommandBuffer, bool)> particleHook_;
+    bool particleVfxDraw_ = false;                 // drawBatch: this batch is a sprite on the particle pipelines
     const std::vector<std::uint8_t>* hiddenRooms_ = nullptr;
     RemasterPipelines rtPipelines_;               // opaque, alpha, additive with the ray tracing fragment shader
     VkPipelineLayout rtLayout_ = VK_NULL_HANDLE;  // remasterLayout_ + set 5
     bool rtPrepared_ = false;                     // prepareRayTracing ran this frame
+
+    // Lane holo (render/VulkanSciFi.cpp, docs/remaster/scifi.md): the sci-fi energy surfaces of a scene whose light
+    // file has a "scifi" block. Remaster only: Classic never builds, binds or reads any of it, and a remaster scene
+    // without the block draws as before.
+    struct EnergyPipelines {
+        VkPipeline additive = VK_NULL_HANDLE; // energy.vert + energy.frag: blades and their smear, holograms, fields
+        VkPipeline overlay = VK_NULL_HANDLE;  // scene_rm.vert + energy_overlay.frag, multiply: the screen overlay
+    } energy_;
+    bool createEnergyPipelines(const VkFormat* formats, std::uint32_t formatCount, std::string& error);
+    void destroyEnergyPipelines();
+    // Per scene texture: its energy kind and colour (writeSurfaceTable, after the surface table).
+    void classifyEnergy(const kotor::Scene& scene);
+    // drawBatch's energy route: true when it drew the batch itself (blades, holograms, force fields). `pushed`
+    // false: before the batch's own draw; true: after it (the screen overlay).
+    bool drawEnergyBatch(VkCommandBuffer commandBuffer, const kotor::TextureBatch& batch, PushConstants& push,
+                         bool indexed, bool pushed);
+    std::vector<kotor::EnergyKind> energyKinds_;
+    std::vector<kotor::Vec3> energyColours_;
+    bool energyLogged_ = false;
+    // The saber ribbon (VulkanSciFi.cpp drawSaberRibbons): each lit blade's world line over the last ~0.1 s of scene
+    // time, keyed by mesh uid and blade, drawn after the blended batches as a fading ribbon plus, while the blade
+    // swings, the blade itself (the retail sweep then fades out, energy.frag saber()).
+    struct SaberRibbonSample {
+        float clock = 0.0f;
+        kotor::Vec3 base;
+        kotor::Vec3 tip;
+    };
+    std::unordered_map<std::uint64_t, std::vector<SaberRibbonSample>> saberHistory_;
+    std::unordered_map<std::uint64_t, std::array<float, 12>> saberModelRows_; // this frame's model rows per blade mesh
+    VkBuffer ribbonBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory ribbonMemory_ = VK_NULL_HANDLE;
+    void* ribbonMapped_ = nullptr;
+    std::uint64_t ribbonFrame_ = 0;
+    void drawSaberRibbons(VkCommandBuffer commandBuffer, PushConstants& push);
+    void destroySaberRibbons();
+    const GpuMesh* drawingMesh_ = nullptr; // the mesh drawBatch draws from (recordMeshes), null for particles
 };
 
 } // namespace ke

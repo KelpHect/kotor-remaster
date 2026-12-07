@@ -344,10 +344,14 @@ void main()
             luma = graded;
         }
         linear = max(mix(vec3(luma), linear, atmos.grade1.w), vec3(0.0));
-        // Lift / gamma / gain (ASC CDL style): lift raises the blacks, gain scales, gamma bends the middle.
-        vec3 x = linear * atmos.grade2.rgb + atmos.grade0.rgb * (1.0 - min(linear, vec3(1.0)));
-        linear = pow(max(x, vec3(0.0)), atmos.grade1.rgb);
+        // Gain scales and gamma bends the middle, in linear light.
+        linear = pow(max(linear * atmos.grade2.rgb, vec3(0.0)), atmos.grade1.rgb);
     }
     vec3 encoded = pow(max(linear, vec3(0.0)), vec3(1.0 / kSceneGamma));
+    if (atmos.grade3.w > 0.5) {
+        // Lift raises the blacks on the display-referred value (as a grading tool's lift does): lift 0.01 puts black at
+        // 1 % of the display range. In linear light the 2.2 encoding would have raised it to 12 %.
+        encoded += atmos.grade0.rgb * (1.0 - min(encoded, vec3(1.0)));
+    }
     outColour = vec4(encoded, 1.0);
 }

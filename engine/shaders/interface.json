@@ -210,6 +210,22 @@
     "name": "relightGiDepth",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 6,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrNormalHeight",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -382,6 +398,22 @@
     "name": "relightGiDepth",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 6,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrNormalHeight",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -480,6 +512,67 @@
    }
   ],
   "push_constant_bytes": 48
+ },
+ "energy.vert": {
+  "stage": "vert",
+  "bindings": [
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "energy.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
+ },
+ "energy_overlay.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   }
+  ],
+  "push_constant_bytes": 256
  },
  "shadow.vert": {
   "stage": "vert",
@@ -769,6 +862,14 @@
     "name": "mirrorDepth",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -889,6 +990,14 @@
     "count": 1,
     "block_size": 208,
     "block": "Frame"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -920,6 +1029,14 @@
     "count": 1,
     "block_size": 208,
     "block": "Frame"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -4503,6 +4620,14 @@
     "name": "mirrorDepth",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 7,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "pbrSurface",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 256
@@ -4569,7 +4694,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -4648,7 +4773,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -4672,7 +4797,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -4738,7 +4863,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -4821,7 +4946,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -4855,7 +4980,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -4889,7 +5014,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -4940,7 +5065,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -4991,7 +5116,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2176,
+    "block_size": 2704,
     "block": "AtmosFrame"
    },
    {
@@ -5035,6 +5160,85 @@
    }
   ],
   "push_constant_bytes": 128
+ },
+ "heat_haze.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "uniform_buffer",
+    "name": "HazeFrame",
+    "count": 1,
+    "block_size": 640,
+    "block": "HazeFrame"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "vfx_particle.frag": {
+  "stage": "frag",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneTexture",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 4,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "Frame",
+    "count": 1,
+    "block_size": 208,
+    "block": "Frame"
+   },
+   {
+    "set": 5,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 5,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "VfxFrame",
+    "count": 1,
+    "block_size": 672,
+    "block": "VfxFrame"
+   },
+   {
+    "set": 5,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "keyShadow",
+    "count": 1,
+    "dim": "sampler2DArrayShadow"
+   }
+  ],
+  "push_constant_bytes": 256
  },
  "water.frag": {
   "stage": "frag",
