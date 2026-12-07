@@ -76,7 +76,7 @@ void inverse(const float* m, float* out)
 
 bool VulkanParticleVfx::wanted(const kotor::Scene* scene)
 {
-    return scene != nullptr && kotor::sceneParticleVfx(*scene) != nullptr;
+    return scene != nullptr && kotor::particleVfxForDraw(*scene) != nullptr;
 }
 
 bool VulkanParticleVfx::initialize(VkDevice device, VkPhysicalDevice physicalDevice, std::uint32_t frameSlots,
@@ -212,7 +212,7 @@ VkDescriptorSet VulkanParticleVfx::prepare(std::uint32_t slot, const kotor::Scen
                                            const SceneMotion& motion, VkExtent2D extent, VkImageView depthView,
                                            const VulkanRelight* relight)
 {
-    const kotor::ParticleVfxSettings* settings = kotor::sceneParticleVfx(scene);
+    const kotor::ParticleVfxSettings* settings = kotor::particleVfxForDraw(scene);
     if (!ready() || settings == nullptr || slot >= slotState_.size() || depthView == VK_NULL_HANDLE) {
         return VK_NULL_HANDLE;
     }

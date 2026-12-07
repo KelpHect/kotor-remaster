@@ -4,6 +4,7 @@
 // sizes in engine units, spread as a cone half angle about the node's Z axis.
 
 #include "kotor/Formats.h"
+#include "kotor/ParticleVfx.h"
 
 #include <algorithm>
 #include <bit>
@@ -2128,6 +2129,11 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
             continue;
         }
         TextureBatch batch = makeEmitterBatch(scene, emitter.header, emitter.texture);
+        // Remaster only (kotor/ParticleVfx.h): retail's bugs draw as fireflies on the remaster particle pipelines.
+        // Classic never reads vfxKind.
+        if (isRetailFireflyEmitter(emitter)) {
+            batch.vfxKind = kVfxRetailFirefly;
+        }
         batch.firstIndex = static_cast<std::uint32_t>(out.vertices.size());
         // 0048f040 fills its vertex array from the end (list[0] in the last slot), so the newest particle draws first
         // and the oldest on top; the motion-blur path 00490820 fills in list order.
