@@ -41,6 +41,7 @@ batch with nature key 0, which is the same image.
 | `grass.near` | 25 | metres of full density; past it the distance LOD keeps fewer, wider blades (below) |
 | `grass.height` | 1 | scales the blade height |
 | `grass.ground_blend`, `root_ao` | 0.5, 0.3 | the ground colour toward the root (share of the height), occlusion at the root |
+| `grass.flowers`, `flower_hue` | 0, 270 | share of blades (0 .. 0.5) whose top third carries floret spikes in that hue (270: lavender, Dantooine); the texture's own pink-purple florets take the hue too. Near blades whose texture is magnified get a smoothed cutout (`natureGrassAlpha`). |
 | `textures` | | per texture (resref): `sway` rooted, hanging or none; `flex` 0..4 (amplitude: x0.5, x1, x1.6, x2.4) |
 
 The log says what runs: `scene light: nature: wind azimuth .. strength .., grass <n> blades out to <m> m` and
