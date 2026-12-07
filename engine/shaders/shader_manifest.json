@@ -619,6 +619,48 @@
       "sink": "kRelightShadowFragSpv",
       "sha256": "9438f77e0b9139b2f969c0fefd4040ad9a7896283bcd8cde4b06dc0be3d69eb3",
       "bytes": 1272
+    },
+    {
+      "module": "water.frag",
+      "source": "water.frag",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kWaterFragSpv",
+      "sha256": "ad0a50fcfba895a02af7a4547a7dce5900eee36f25c2efc8367111a51c103e79",
+      "bytes": 64316
+    },
+    {
+      "module": "water.frag.water_depth",
+      "source": "water.frag",
+      "defines": [
+        "WATER_DEPTH"
+      ],
+      "target": "spv1.6",
+      "sink": "kWaterDepthFragSpv",
+      "sha256": "b1ff9ebc274b6e95deff114c0853f4b27aff6b674d70a1a569a6a2950b664f65",
+      "bytes": 25620
+    },
+    {
+      "module": "water.frag.water_gbuffer",
+      "source": "water.frag",
+      "defines": [
+        "WATER_GBUFFER"
+      ],
+      "target": "spv1.6",
+      "sink": "kWaterGbufferFragSpv",
+      "sha256": "722963c0ccfef2dfba8d1b458d0771ea7a7cce387219e628dcb2379195b5ca41",
+      "bytes": 26284
+    },
+    {
+      "module": "water.frag.water_mirror",
+      "source": "water.frag",
+      "defines": [
+        "WATER_MIRROR"
+      ],
+      "target": "spv1.6",
+      "sink": "kWaterMirrorFragSpv",
+      "sha256": "5efb748999e82065507ae31c9c607e4e0b953082a61429d3858d9ee71f3d467f",
+      "bytes": 26016
     }
   ]
 }

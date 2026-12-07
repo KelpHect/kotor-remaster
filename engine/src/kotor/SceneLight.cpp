@@ -836,6 +836,177 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 return true;
             });
         }
+        if (key == "water") {
+            // Lane water (kotor/Water.h, docs/remaster/water.md).
+            WaterSettings& w = light.water.emplace();
+            const auto colour = [&](const JsonValue& f, const std::string& p, Vec3& out) {
+                return s.vec3(f, p, 0.0f, 4.0f, out);
+            };
+            return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
+                if (k == "enabled") {
+                    return s.boolean(f, p, w.enabled);
+                }
+                if (k == "hide_water_class") {
+                    return s.boolean(f, p, w.hideWaterClass);
+                }
+                if (k == "hide" || k == "keep") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > 64) {
+                        return s.fail(p, "expected an array of at most 64 texture names");
+                    }
+                    std::vector<std::string>& names = k == "hide" ? w.hide : w.keep;
+                    names.clear();
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string* name = (*list)[i].string();
+                        if (name == nullptr || name->empty() || *name == "*") {
+                            return s.fail(p + "[" + std::to_string(i) + "]", "expected a texture name");
+                        }
+                        names.push_back(*name);
+                    }
+                    return true;
+                }
+                if (k == "auto_bodies") {
+                    return s.boolean(f, p, w.autoBodies);
+                }
+                if (k == "bodies") {
+                    const JsonArray* list = f.array();
+                    if (list == nullptr || list->size() > kMaxWaterBodies) {
+                        return s.fail(p, "expected an array of at most 4 bodies");
+                    }
+                    w.bodies.clear();
+                    for (std::size_t i = 0; i < list->size(); ++i) {
+                        const std::string at = p + "[" + std::to_string(i) + "]";
+                        WaterSettings::Body body;
+                        bool hasHeight = false;
+                        bool hasMin = false;
+                        bool hasMax = false;
+                        const auto corner = [&](const JsonValue& c, const std::string& cp, float& x, float& y) {
+                            const JsonArray* xy = c.array();
+                            if (xy == nullptr || xy->size() != 2) {
+                                return s.fail(cp, "expected [x, y]");
+                            }
+                            return s.number((*xy)[0], cp + "[0]", -kBig, kBig, x)
+                                && s.number((*xy)[1], cp + "[1]", -kBig, kBig, y);
+                        };
+                        const bool bodyOk = s.object((*list)[i], at,
+                                                     [&](const std::string& bk, const JsonValue& bf, const std::string& bp,
+                                                         bool& bkn) {
+                            if (bk == "height") {
+                                hasHeight = true;
+                                return s.number(bf, bp, -kBig, kBig, body.height);
+                            }
+                            if (bk == "min") {
+                                hasMin = true;
+                                return corner(bf, bp, body.minX, body.minY);
+                            }
+                            if (bk == "max") {
+                                hasMax = true;
+                                return corner(bf, bp, body.maxX, body.maxY);
+                            }
+                            if (bk == "waves") {
+                                return s.number(bf, bp, 0.0f, 1.0f, body.waves);
+                            }
+                            if (bk == "infinite") {
+                                return s.boolean(bf, bp, body.infinite);
+                            }
+                            bkn = false;
+                            return true;
+                        });
+                        if (!bodyOk) {
+                            return false;
+                        }
+                        if (!hasHeight) {
+                            return s.fail(at, "a body needs a height");
+                        }
+                        if (!body.infinite && (!hasMin || !hasMax || body.maxX <= body.minX || body.maxY <= body.minY)) {
+                            return s.fail(at, "a body needs min < max, or \"infinite\": true");
+                        }
+                        w.bodies.push_back(body);
+                    }
+                    return true;
+                }
+                if (k == "calm_area") {
+                    return s.number(f, p, 0.0f, 1.0e7f, w.calmArea);
+                }
+                if (k == "shore_jitter") {
+                    return s.number(f, p, 0.0f, 1.0f, w.shoreJitter);
+                }
+                if (k == "margin") {
+                    return s.number(f, p, 0.0f, 100.0f, w.margin);
+                }
+                if (k == "shallow_colour") {
+                    return colour(f, p, w.shallowColour);
+                }
+                if (k == "deep_colour") {
+                    return colour(f, p, w.deepColour);
+                }
+                if (k == "absorption") {
+                    return s.vec3(f, p, 0.0f, 100.0f, w.absorption);
+                }
+                if (k == "scattering") {
+                    return s.number(f, p, 0.0f, 8.0f, w.scattering);
+                }
+                if (k == "refraction") {
+                    return s.number(f, p, 0.0f, 8.0f, w.refraction);
+                }
+                if (k == "reflection") {
+                    return s.number(f, p, 0.0f, 4.0f, w.reflection);
+                }
+                if (k == "roughness") {
+                    return s.number(f, p, 0.005f, 1.0f, w.roughness);
+                }
+                if (k == "turbidity") {
+                    return s.number(f, p, 0.0f, 20.0f, w.turbidity);
+                }
+                if (k == "reflection_blur") {
+                    return s.number(f, p, 0.0f, 4.0f, w.reflectionBlur);
+                }
+                if (k == "subsurface") {
+                    return s.number(f, p, 0.0f, 8.0f, w.subsurface);
+                }
+                if (k == "wind_direction") {
+                    return s.number(f, p, -360.0f, 360.0f, w.windDirection);
+                }
+                if (k == "wind_speed") {
+                    return s.number(f, p, 0.0f, 40.0f, w.windSpeed);
+                }
+                if (k == "wave_height") {
+                    return s.number(f, p, 0.0f, 5.0f, w.waveHeight);
+                }
+                if (k == "wavelength") {
+                    return s.number(f, p, 0.5f, 200.0f, w.wavelength);
+                }
+                if (k == "choppiness") {
+                    return s.number(f, p, 0.0f, 1.0f, w.choppiness);
+                }
+                if (k == "detail") {
+                    return s.number(f, p, 0.0f, 4.0f, w.detail);
+                }
+                if (k == "detail_scale") {
+                    return s.number(f, p, 0.1f, 10.0f, w.detailScale);
+                }
+                if (k == "speed") {
+                    return s.number(f, p, 0.0f, 10.0f, w.speed);
+                }
+                if (k == "foam") {
+                    return s.number(f, p, 0.0f, 4.0f, w.foam);
+                }
+                if (k == "shore_foam_width") {
+                    return s.number(f, p, 0.0f, 20.0f, w.shoreFoamWidth);
+                }
+                if (k == "swash") {
+                    return s.number(f, p, 0.0f, 2.0f, w.swash);
+                }
+                if (k == "wet_sand") {
+                    return s.number(f, p, 0.0f, 4.0f, w.wetSand);
+                }
+                if (k == "crest_foam") {
+                    return s.number(f, p, 0.0f, 4.0f, w.crestFoam);
+                }
+                kn = false;
+                return true;
+            });
+        }
         if (key == "nature") {
             // Lane nature (kotor/Nature.h).
             NatureSettings& n = light.nature.emplace();
@@ -1162,6 +1333,15 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         line << "procedural sky: turbidity " << s.turbidity << " brightness " << s.brightness << " stars " << s.stars
              << " moon " << s.moonBrightness << " clouds " << s.cloudCoverage << " twilight haze " << s.twilightHaze
              << " (sun and moon from " << (light.timeOfDay ? "the time of day" : "the scene's sun") << ")";
+        log.push_back(line.str());
+    }
+    if (light.water && light.water->enabled) {
+        const WaterSettings& w = *light.water;
+        std::ostringstream line;
+        line.precision(3);
+        line << "water: hides " << (w.hideWaterClass ? "the Water class" : "no class") << " and " << w.hide.size()
+             << " names, " << w.bodies.size() << " bodies from the file" << (w.autoBodies ? " plus the hidden water's" : "")
+             << ", waves " << w.waveHeight << " m x " << w.wavelength << " m toward " << w.windDirection << " deg";
         log.push_back(line.str());
     }
     if (light.nature) {
