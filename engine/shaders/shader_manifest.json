@@ -54,8 +54,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight.frag.spv",
-      "sha256": "c095a5a07732945617090a0e7010405cb5ca8d8c56566aecc999fbf064829e09",
-      "bytes": 78240
+      "sha256": "2179c6f5ed1af9db04a8db82406926d967780e5ecb89e63d5a1d55c1ab45ea5c",
+      "bytes": 79088
     },
     {
       "module": "scene_nature.vert",
@@ -91,8 +91,8 @@
       ],
       "target": "spv1.6",
       "sink": "scene_relight_nature.frag.spv",
-      "sha256": "96205fd91ddfda89f53c76f86ba4aed793d2fe2c165625ee8a8b490cf8c374ff",
-      "bytes": 91208
+      "sha256": "a374e172b6d1f3ac3788afbaecec0ba45d7c409ad99dc9862315a2641d73f1cc",
+      "bytes": 92056
     },
     {
       "module": "effect.vert",
@@ -210,8 +210,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kPostGtaoFragSpv",
-      "sha256": "958b7f8f3b7adabc558c95e581334c0a3885b27ad22a34465ff619a40d57d010",
-      "bytes": 13628
+      "sha256": "52454e49688c0f71ec2a378bc6cba62c0270c224321d2adc67a0e83d6dcc29c9",
+      "bytes": 13928
     },
     {
       "module": "post_gtao_apply.frag",
@@ -344,8 +344,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflectionsCompSpv",
-      "sha256": "7589094abecfb2809347f9c07d75fa7cf387fc76eccd2e5ce86f4e3f81714e92",
-      "bytes": 72016
+      "sha256": "95c7573e69b0054dfd1c6f7075af4371a8f515cbc8cc3d976d2d2938e2ba5c79",
+      "bytes": 73412
     },
     {
       "module": "rt/rt_refl_temporal.comp",
@@ -371,8 +371,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmAoCompSpv",
-      "sha256": "1428bed58587ac7d66af20e6c8eb700f9783c527709b4762d488df5373021a5a",
-      "bytes": 25364
+      "sha256": "ad0bdae8e5479ff4033bd52ea71ec45a414112ff41ea5c61b270b6094c028b16",
+      "bytes": 25752
     },
     {
       "module": "rt/rt_gi.comp",
@@ -434,8 +434,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmCompositeFragSpv",
-      "sha256": "bf28eed1e53b8ebe8774e2b18b6c015fe48e878f7f84fe4d7bc63ea8787a44bf",
-      "bytes": 4252
+      "sha256": "6e902db31bf2d05229516d1b517592f5be9548c92b7cd100abd88f68d1666800",
+      "bytes": 4392
     },
     {
       "module": "rt/shadowmap.vert",
@@ -572,8 +572,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosMarchCompSpv",
-      "sha256": "66d1a1f0df7aacbba0331b8321503964ee920d1f6e28cf099c1dfd9c3c5473bd",
-      "bytes": 18320
+      "sha256": "46a89ec059b0f02aa9f65a3252dc494ac2f6a49264b575067de70cc35083218d",
+      "bytes": 35496
     },
     {
       "module": "atmos_temporal.comp",
@@ -581,8 +581,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosTemporalCompSpv",
-      "sha256": "5b2e229d383de36f0f99aaa42f275c1a3c12ba59dddffbb010e8339d29f558c8",
-      "bytes": 11628
+      "sha256": "f5f0dfb783ad56840ab4e7738580a6747d2938fa66550a55a910f7e8e4b35dc5",
+      "bytes": 13008
     },
     {
       "module": "atmos_skyview.comp",
@@ -590,8 +590,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosSkyviewCompSpv",
-      "sha256": "00b6b048852d356c17279d32225a250044595ba6e87588183d5f94f16d825b27",
-      "bytes": 17560
+      "sha256": "f72787c3c95c32814c4f7cd6523e90d3697e283a623845d44f98aa1b98f07505",
+      "bytes": 18940
     },
     {
       "module": "atmos_composite.frag",
@@ -599,8 +599,53 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosCompositeFragSpv",
-      "sha256": "6f9c4582a1e794d2082d5a2602c2cd5dc5209457dbcbe8c8ea6dc343a57d4893",
-      "bytes": 33896
+      "sha256": "76aa2f6e56d7d75e74bcf9918c000b4c8e83e07f0d0362cf41f5e56880cb692f",
+      "bytes": 73540
+    },
+    {
+      "module": "atmos_measure.comp",
+      "source": "atmos_measure.comp",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kAtmosMeasureCompSpv",
+      "sha256": "b17d74014cfcfd571ab2289b2aed840b2896d7214eed1879455af413116361a5",
+      "bytes": 11840
+    },
+    {
+      "module": "atmos_resolve.comp",
+      "source": "atmos_resolve.comp",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kAtmosResolveCompSpv",
+      "sha256": "5081d29dc22d0db6a2cc80c6f84f97f95cd15814b30af076c88d3db6105e6bb8",
+      "bytes": 6108
+    },
+    {
+      "module": "atmos_far.comp",
+      "source": "atmos_far.comp",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kAtmosFarCompSpv",
+      "sha256": "33f3f4c2143e13646c69d79d2fa4d0d3cb6bde907328473b199a9256e5d8d98c",
+      "bytes": 30460
+    },
+    {
+      "module": "atmos_clouds.comp",
+      "source": "atmos_clouds.comp",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kAtmosCloudsCompSpv",
+      "sha256": "fd9518c51438d3d033936d80331231025cd0aea299723a30559cd86e12010893",
+      "bytes": 36760
+    },
+    {
+      "module": "atmos_cloudshadow.comp",
+      "source": "atmos_cloudshadow.comp",
+      "defines": [],
+      "target": "spv1.6",
+      "sink": "kAtmosCloudshadowCompSpv",
+      "sha256": "b3a025ab5767144e447a570b7087da72f66251158d5fe7137a2b3b5513239b0b",
+      "bytes": 24752
     },
     {
       "module": "relight_shadow.vert",

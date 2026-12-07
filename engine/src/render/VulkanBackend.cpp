@@ -3184,12 +3184,17 @@ private:
             rayTracing_.setGiLight(giLightBlock(relightSet != VK_NULL_HANDLE));
             // Acceleration structures, shadow map, G-buffer and the AO/GI rays, before the scene pass.
             watchdog_.begin(commandBuffer, GpuWatchdog::kPrepare, true);
+            // Lane worlds: the rays leave the sky rooms out when the procedural sky is on (they miss to it).
+            rayTracing_.setHiddenRooms(scene_ != nullptr && atmosphere_.skyForRays(scene_) ? &atmosphere_.skyRoomsOf(*scene_) : nullptr);
             sceneRenderer_.prepareRayTracing(commandBuffer, camera_, render);
             watchdog_.end(commandBuffer, GpuWatchdog::kPrepare);
             // The relit surfaces take the traced GI in place of the sky hemisphere (scene_relight.frag).
             const VkImageView gi = rayTracing_.giResultView();
             if (relightSet != VK_NULL_HANDLE && gi != VK_NULL_HANDLE) {
-                relight_.attachGi(currentFrame_, gi, rayTracing_.gbufferDepthView(), 1.0f);
+                // Lane worlds: the file's relight gi_fill scales the bounce (the shadow fill under RT GI).
+                const kotor::SceneLight* lightFile = scene_ != nullptr ? scene_->sceneLight.get() : nullptr;
+                const float giFill = lightFile != nullptr && lightFile->relight ? lightFile->relight->giFill : 1.0f;
+                relight_.attachGi(currentFrame_, gi, rayTracing_.gbufferDepthView(), giFill);
             }
         }
         if (rayTracing && rayTracing_.modes().midScene()) {
@@ -3344,6 +3349,12 @@ private:
             recordDepthLayout(commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
         }
+        VulkanPostFx::Camera postCamera;
+        postCamera.fovYDegrees = camera_.fovYDegrees;
+        postCamera.aspect = render.height > 0 ? static_cast<float>(render.width) / static_cast<float>(render.height) : 1.0f;
+        postCamera.nearClip = camera_.nearClip;
+        postCamera.farClip = camera_.farClip;
+        const bool aoFirst = atmosphere && post && postFx_.active();
         if (atmosphere) {
             // Lane atmos: exposure, haze and grade in linear light, before AO, bloom, the tone map and the upscaler.
             VulkanAtmosphere::Frame atmosphereFrame;
@@ -3357,6 +3368,13 @@ private:
             atmosphereFrame.depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
             // The path tracer lights the scene light file's lights itself (they are area lights to it).
             atmosphereFrame.relightAllowed = !(rayTracing && rayTracing_.modes().midScene());
+            if (aoFirst) {
+                // Lane worlds: AO darkens the surface only, before the haze (which then softens it with depth, as
+                // everything else at that distance); after it, AO darkened the haze in front of a shadowed spot too.
+                postFx_.recordAo(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
+                                 sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                                 postCamera, frame_.reactiveImage(), frame_.reactiveView());
+            }
             if (waterOn) {
                 atmosphereFrame.hazeDepthExtra = [&](VkCommandBuffer commands) { water_.drawHazeDepth(commands); };
             }
@@ -3378,12 +3396,9 @@ private:
             heatHaze_.record(commandBuffer, currentFrame_, heatFrame);
         }
         if (post) {
-            // rm-post: AO, bloom, tone map on the HDR target, reading the scene depth read-only.
-            VulkanPostFx::Camera camera;
-            camera.fovYDegrees = camera_.fovYDegrees;
-            camera.aspect = render.height > 0 ? static_cast<float>(render.width) / static_cast<float>(render.height) : 1.0f;
-            camera.nearClip = camera_.nearClip;
-            camera.farClip = camera_.farClip;
+            // rm-post: AO (unless it ran before the atmosphere), bloom, tone map on the HDR target, reading the scene
+            // depth read-only.
+            const VulkanPostFx::Camera& camera = postCamera;
             watchdog_.begin(commandBuffer, GpuWatchdog::kPost, true);
             VulkanDof::Camera dofCamera;
             dofCamera.fovYDegrees = camera_.fovYDegrees;
@@ -3398,7 +3413,7 @@ private:
                 postFx_.record(commandBuffer, currentFrame_, colourImage, frame_.colourView(),
                                sceneRenderer_.depthSampleView(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, camera,
                                dofRun ? dofPass : std::function<void()>{}, frame_.reactiveImage(),
-                               frame_.reactiveView());
+                               frame_.reactiveView(), aoFirst);
             } else {
                 dofPass();
             }

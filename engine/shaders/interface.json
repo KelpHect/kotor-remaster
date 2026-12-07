@@ -4694,8 +4694,36 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2080,
+    "block_size": 2736,
     "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 11,
+    "kind": "storage_buffer",
+    "name": "AtmosMeasure",
+    "count": 1,
+    "block_size": 128,
+    "element_stride": 0,
+    "block": "AtmosMeasure",
+    "readonly": false
+   },
+   {
+    "set": 0,
+    "binding": 12,
+    "kind": "storage_image",
+    "name": "farTerrain",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 17,
+    "kind": "combined_image_sampler",
+    "name": "cloudShadow",
+    "count": 1,
+    "dim": "sampler2D"
    }
   ],
   "push_constant_bytes": 0
@@ -4745,7 +4773,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2080,
+    "block_size": 2736,
     "block": "AtmosFrame"
    },
    {
@@ -4769,7 +4797,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2080,
+    "block_size": 2736,
     "block": "AtmosFrame"
    },
    {
@@ -4835,7 +4863,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 2080,
+    "block_size": 2736,
     "block": "AtmosFrame"
    },
    {
@@ -4845,6 +4873,271 @@
     "name": "skyView",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 11,
+    "kind": "storage_buffer",
+    "name": "AtmosMeasure",
+    "count": 1,
+    "block_size": 128,
+    "element_stride": 0,
+    "block": "AtmosMeasure",
+    "readonly": false
+   },
+   {
+    "set": 0,
+    "binding": 12,
+    "kind": "storage_image",
+    "name": "farTerrain",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 15,
+    "kind": "combined_image_sampler",
+    "name": "clouds",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 17,
+    "kind": "combined_image_sampler",
+    "name": "cloudShadow",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 18,
+    "kind": "combined_image_sampler",
+    "name": "drawnDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_measure.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "hazeDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 6,
+    "kind": "combined_image_sampler",
+    "name": "sceneCopy",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 2736,
+    "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 11,
+    "kind": "storage_buffer",
+    "name": "AtmosMeasure",
+    "count": 1,
+    "block_size": 128,
+    "element_stride": 0,
+    "block": "AtmosMeasure",
+    "readonly": false
+   },
+   {
+    "set": 0,
+    "binding": 18,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_resolve.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 2736,
+    "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 11,
+    "kind": "storage_buffer",
+    "name": "AtmosMeasure",
+    "count": 1,
+    "block_size": 128,
+    "element_stride": 0,
+    "block": "AtmosMeasure",
+    "readonly": false
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_far.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "hazeDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 2736,
+    "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 10,
+    "kind": "combined_image_sampler",
+    "name": "skyView",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 11,
+    "kind": "storage_buffer",
+    "name": "AtmosMeasure",
+    "count": 1,
+    "block_size": 128,
+    "element_stride": 0,
+    "block": "AtmosMeasure",
+    "readonly": false
+   },
+   {
+    "set": 0,
+    "binding": 12,
+    "kind": "storage_image",
+    "name": "farOut",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 17,
+    "kind": "combined_image_sampler",
+    "name": "cloudShadow",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_clouds.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 2736,
+    "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 10,
+    "kind": "combined_image_sampler",
+    "name": "skyView",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 11,
+    "kind": "storage_buffer",
+    "name": "AtmosMeasure",
+    "count": 1,
+    "block_size": 128,
+    "element_stride": 0,
+    "block": "AtmosMeasure",
+    "readonly": false
+   },
+   {
+    "set": 0,
+    "binding": 13,
+    "kind": "storage_image",
+    "name": "cloudOut",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 14,
+    "kind": "combined_image_sampler",
+    "name": "cloudHistory",
+    "count": 1,
+    "dim": "sampler2D"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_cloudshadow.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 7,
+    "kind": "uniform_buffer",
+    "name": "AtmosFrame",
+    "count": 1,
+    "block_size": 2736,
+    "block": "AtmosFrame"
+   },
+   {
+    "set": 0,
+    "binding": 11,
+    "kind": "storage_buffer",
+    "name": "AtmosMeasure",
+    "count": 1,
+    "block_size": 128,
+    "element_stride": 0,
+    "block": "AtmosMeasure",
+    "readonly": false
+   },
+   {
+    "set": 0,
+    "binding": 16,
+    "kind": "storage_image",
+    "name": "shadowOut",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
    }
   ],
   "push_constant_bytes": 0
