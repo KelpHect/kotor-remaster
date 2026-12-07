@@ -193,6 +193,8 @@ public:
         return index < textures_.size() ? textures_[index].descriptor : VK_NULL_HANDLE;
     }
     VkPipelineLayout remasterPipelineLayout() const { return remasterLayout_; }
+    // The ray tracing G-buffer's layout: the remaster sets 0-4 and the material maps on sets 6 and 7 (lane pbr).
+    VkPipelineLayout gbufferPipelineLayout() const { return gbufferLayout_; }
     VkDescriptorSetLayout frameSetLayout() const { return frameSetLayout_; }
     static std::vector<char> shaderSpv(const char* file);
 
@@ -546,6 +548,7 @@ private:
     } remaster_;
     VkDescriptorSetLayout frameSetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout remasterLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout gbufferLayout_ = VK_NULL_HANDLE; // remasterLayout_ + an unused set 5 + the pbr sets 6 and 7
     VkDescriptorPool framePool_ = VK_NULL_HANDLE;
     VkDescriptorSet frameSet_ = VK_NULL_HANDLE;
     VkBuffer frameBuffer_ = VK_NULL_HANDLE;
