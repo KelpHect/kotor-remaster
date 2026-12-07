@@ -177,7 +177,21 @@ void main()
     }
     vec3 colour = texel.rgb * vTint.rgb;
     float alpha = texel.a * vTint.a;
-    if (kind > 4.5) {
+    if (kind > 10.5) {
+        // Retail fireflies (kas_m23aa bugs09 / bugs11, kotor::kVfxRetailFirefly): retail's white flare disc becomes
+        // a tiny warm yellow-green point, a pixel or two across whatever the sprite's size, with a faint halo and a
+        // slow blink of its own (2.5-5.5 s, from the particle's seed). Retail moves them; the soft fade keeps them
+        // off the lens.
+        float pixelsPerCorner = 1.0 / max(max(length(cX), length(cY)), 1e-4);
+        float radiusPx = length(corner) * pixelsPerCorner;
+        float sigma = clamp(pixelsPerCorner * 0.25, 0.7, 1.6);
+        float core = exp(-radiusPx * radiusPx / (sigma * sigma));
+        float halo = 0.18 * exp(-radiusPx * radiusPx / (9.0 * sigma * sigma));
+        float period = 2.5 + 3.0 * fract(seed * 7.13);
+        float blink = 0.12 + 0.88 * pow(max(sin(6.2831853 * (vfx.eyeTime.w / period + seed * 3.7)), 0.0), 2.0);
+        colour = vec3(0.80, 1.0, 0.38);
+        alpha = vTint.a * (core + halo) * blink;
+    } else if (kind > 4.5) {
         // Ambient effects (kotor/ParticleVfx.cpp appendAmbientParticles): the white texel, shaped here from the quad's
         // own corner. 5 motes, 6 streaks, 7 embers, 8 fireflies, 9 dust devils, 10 spores.
         float r2 = dot(corner, corner);

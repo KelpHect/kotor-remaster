@@ -163,6 +163,30 @@ const HeatHazeSettings* sceneHeatHaze(const Scene& scene)
     return &*scene.sceneLight->heatHaze;
 }
 
+bool isRetailFireflyEmitter(const EmitterInstance& emitter)
+{
+    const std::string name = lower(emitter.node);
+    return name.rfind("bug", 0) == 0 || name.find("firefl") != std::string::npos;
+}
+
+const ParticleVfxSettings* particleVfxForDraw(const Scene& scene)
+{
+    if (const ParticleVfxSettings* file = sceneParticleVfx(scene)) {
+        return file;
+    }
+    const bool fireflies = std::any_of(scene.emitters.begin(), scene.emitters.end(),
+                                       [](const EmitterInstance& emitter) { return isRetailFireflyEmitter(emitter); });
+    if (!fireflies) {
+        return nullptr;
+    }
+    static const ParticleVfxSettings defaults = [] {
+        ParticleVfxSettings s;
+        s.firefliesOnly = true;
+        return s;
+    }();
+    return &defaults;
+}
+
 const ParticleVfxSettings* sceneParticleVfx(const Scene& scene)
 {
     if (scene.sceneLight == nullptr || !scene.sceneLight->particles || !scene.sceneLight->particles->enabled) {

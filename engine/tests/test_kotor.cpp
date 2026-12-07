@@ -1494,6 +1494,19 @@ void testParticleVfx()
         hi = std::max(hi, x);
     }
     expect(!lit.lights.empty() && hi > 0.0f && hi - lo > 0.05f * hi, "vfx: a flickering lamp's scene light wavers");
+    // Retail bugs: tagged as fireflies; a scene with them gets firefly-only particle defaults without a file block.
+    ke::kotor::Scene bugs;
+    ke::kotor::EmitterInstance bug;
+    bug.node = "Bugs09";
+    ke::kotor::EmitterInstance smoke16;
+    smoke16.node = "smoke16";
+    expect(ke::kotor::isRetailFireflyEmitter(bug) && !ke::kotor::isRetailFireflyEmitter(smoke16),
+           "vfx: bug emitters are fireflies, others are not");
+    expect(ke::kotor::particleVfxForDraw(bugs) == nullptr, "vfx: nothing to restyle without fireflies or a block");
+    bugs.emitters = {smoke16, bug};
+    const ke::kotor::ParticleVfxSettings* defaults = ke::kotor::particleVfxForDraw(bugs);
+    expect(defaults != nullptr && defaults->firefliesOnly && ke::kotor::sceneParticleVfx(bugs) == nullptr,
+           "vfx: retail fireflies alone get firefly-only defaults");
 }
 
 // Lane holo (kotor/SciFi.h): the "scifi" block of a scene light file and which texture is which energy surface.

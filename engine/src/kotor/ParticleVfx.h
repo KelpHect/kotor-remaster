@@ -79,6 +79,9 @@ struct ParticleVfxSettings {
     // Ambient effects retail has no emitter for (kotor/ParticleVfx.cpp appendAmbientParticles), drawn by the same
     // particle pipelines: "ambient": [{"type": ...}, ...].
     std::vector<AmbientEffect> ambient;
+    // Not a file key: set on the defaults particleVfxForDraw gives a scene without a block, where only retail's
+    // fireflies take the particle pipelines and every other sprite draws as before.
+    bool firefliesOnly = false;
 };
 
 // What kind of effect an emitter is, from its texture name and blend (retail has no such flag).
@@ -146,6 +149,15 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up);
 // across the view (the path of the last `sparkBlur` seconds, head at the particle). Does nothing without a
 // "particles" block.
 void stretchSparks(Scene& scene, Vec3 eye);
+
+// Retail's bug / firefly emitters (node named bug* or firefl*, e.g. kas_m23aa bugs09, bugs11): Particles.cpp tags
+// their sprite batches TextureBatch::vfxKind = kVfxRetailFirefly (Classic never reads it); the remaster particle
+// shader draws them as tiny warm glowing points with a slow blink instead of retail's white flare discs.
+inline constexpr std::uint8_t kVfxRetailFirefly = 11;
+bool isRetailFireflyEmitter(const EmitterInstance& emitter);
+// What the remaster particle pass draws with: the scene file's "particles" block, else (a scene with retail
+// fireflies) defaults that restyle only the fireflies (firefliesOnly); null when neither.
+const ParticleVfxSettings* particleVfxForDraw(const Scene& scene);
 
 // The settings of the scene's file, or null.
 const HeatHazeSettings* sceneHeatHaze(const Scene& scene);

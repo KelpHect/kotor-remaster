@@ -44,6 +44,16 @@ unlit sprite draw never reads.
 | `particles.volumetric` | large smoke / steam emitters add density to the volumetric haze |
 | `particles.ambient[]` | `motes`, `streaks` (blowing sand / floor dust), `embers` (from fire emitters), `fireflies` (night insects, fade in from `night`), `devils` (dust devils), `spores` (see below). None is on unless listed: no scene gets fireflies or spores by default |
 
+### Retail fireflies (always, in Remaster)
+
+Retail's bug emitters (node named `bug*` or `*firefl*`; kas_m23aa `bugs09`, `bugs11`, texture `fx_flare03`) drew as
+white flare discs that read as snow. `Particles.cpp` tags their sprite batches `vfxKind = kVfxRetailFirefly` (11;
+Classic never reads it) and the remaster particle shader draws each as a tiny warm yellow-green point (about a pixel
+or two, whatever the sprite's size, from the corner derivatives) with a faint halo and a slow blink of its own
+(2.5-5.5 s from the particle's seed); retail's emitter still spawns and moves them, and the near-camera fade keeps
+them off the lens. A scene without a `"particles"` block gets this too (`particleVfxForDraw`: firefly-only
+defaults); every other sprite then draws as before.
+
 ### Spores (`"type": "spores"`)
 
 Sparse, tiny specks (spores, pollen, dust) drifting slowly on lazy loops in a box around the eye (default radius 14 m,
