@@ -1873,6 +1873,18 @@ void testWater()
     const ke::kotor::WaterLayout falls = ke::kotor::buildWaterLayout(scene, settings, materials);
     expect(falls.hiddenTextures == std::vector<std::uint8_t>{1u, 1u, 0u, 0u} && falls.bodies.size() == 1,
            "water: a standing Water-class fall stays drawn, the flat water is still replaced");
+
+    // Translucent washes: a flat alpha-blended layer showing what is behind it (unk_m41aa lun_sand02) is one; the
+    // standing fall, an opaque floor and a cutout are not.
+    for (ke::kotor::TextureBatch& batch : scene.batches) {
+        batch.blend = ke::kotor::BlendMode::Alpha;
+        batch.showsBehind = batch.texture == 0u || batch.texture == 2u || batch.texture == 3u;
+        batch.alphaRef = batch.texture == 2u ? 0.0f : -1.0f;
+    }
+    expect(ke::kotor::translucentWashTextures(scene) == std::vector<std::uint8_t>{1u, 0u, 1u, 0u},
+           "water: flat translucent layers are washes, a standing fall and an opaque layer are not");
+    scene.batches[2].alphaRef = 0.6f;
+    expect(ke::kotor::translucentWashTextures(scene)[2] == 0u, "water: a cutout layer is matter, not a wash");
 }
 
 int main()

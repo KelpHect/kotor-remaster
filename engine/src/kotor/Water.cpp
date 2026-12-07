@@ -71,6 +71,35 @@ std::vector<float> standingShare(const Scene& scene)
     return share;
 }
 
+std::vector<std::uint8_t> translucentWashTextures(const Scene& scene)
+{
+    // 0 = not seen yet, 1 = a wash so far, 2 = something else.
+    std::vector<std::uint8_t> state(scene.textures.size(), 0u);
+    const auto visit = [&](const TextureBatch& batch) {
+        if (batch.texture >= state.size()) {
+            return;
+        }
+        const bool wash = batch.blend == BlendMode::Alpha && batch.showsBehind && batch.alphaRef < 0.5f && !batch.envMask
+            && batch.depthTest;
+        std::uint8_t& s = state[batch.texture];
+        s = wash && s != 2u ? 1u : 2u;
+    };
+    for (const TextureBatch& batch : scene.batches) {
+        visit(batch);
+    }
+    for (const EntityMesh& mesh : scene.entityMeshes) {
+        for (const TextureBatch& batch : mesh.batches) {
+            visit(batch);
+        }
+    }
+    const std::vector<float> standing = standingShare(scene);
+    std::vector<std::uint8_t> wash(scene.textures.size(), 0u);
+    for (std::size_t i = 0; i < wash.size(); ++i) {
+        wash[i] = state[i] == 1u && standing[i] <= 0.2f ? 1u : 0u;
+    }
+    return wash;
+}
+
 std::vector<std::uint8_t> hiddenWaterTextures(const Scene& scene, const WaterSettings& water,
                                               const std::vector<SurfaceMaterial>& materials)
 {
