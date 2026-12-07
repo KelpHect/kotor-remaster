@@ -431,6 +431,11 @@ void main()
         float cosView = dot(normal, normalize(pc.eye.xyz - vWorld));
         specular = drawSpecular(uint(max(pc.motion.w, 0.0)), texel.rgb, texel.a, cosView, materialKnown);
     }
+#ifdef NATURE
+    if (vNature.x > 2.5) {
+        specular = vec3(0.0); // hook 3: a grass blade is matte (its ground normal at a grazing view would mirror)
+    }
+#endif
 #endif
     if (pc.params.z > 0.5) {
         vec3 r = reflect(normalize(vWorld - pc.eye.xyz), normal);
