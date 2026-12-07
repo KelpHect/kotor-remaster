@@ -6,6 +6,26 @@
 // blade; y the blade's height fraction), the frame block with NATURE_FRAME_FIELDS, pc.eye, sceneTexture; and
 // for natureRelight the relight set (relight.glsl).
 
+// A grass blade's alpha where its texture is magnified (a blade close to the eye): the mean of four bilinear taps
+// on a rotated grid about 0.4 texel out, a wider and smoother filter, so the cutout follows rounded stems instead
+// of the texel staircase of one bilinear tap. Farther (minified) blades and other surfaces keep their alpha.
+float natureGrassAlpha(float alpha, vec2 uv)
+{
+    vec2 size = vec2(textureSize(sceneTexture, 0));
+    vec2 footprint = fwidth(uv) * size; // texels per pixel (computed by every lane: derivatives stay defined)
+    float magnified = 1.0 - smoothstep(0.4, 0.9, max(footprint.x, footprint.y));
+    if (vNature.x < 2.5 || magnified <= 0.0) {
+        return alpha;
+    }
+    vec2 t = 1.0 / size;
+    const vec2 kTaps[4] = vec2[4](vec2(0.4, 0.15), vec2(-0.15, 0.4), vec2(-0.4, -0.15), vec2(0.15, -0.4));
+    float soft = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        soft += 0.25 * textureLod(sceneTexture, uv + kTaps[i] * t, 0.0).a;
+    }
+    return mix(alpha, soft, magnified);
+}
+
 // A grass blade's texel: the ground's colour toward the root (the texture's mean, a little greyer and darker: the
 // earth between the stems) and a soft occlusion at the root. Other surfaces keep their texel. Display-referred.
 vec3 natureGrassTexel(vec3 texel, vec2 uv)

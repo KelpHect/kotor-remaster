@@ -133,6 +133,9 @@ void main()
 #else
     vec4 texel = texture(sceneTexture, vTexCoord * pc.uv.xy + pc.uv.zw);
 #endif
+#ifdef NATURE
+    texel.a = natureGrassAlpha(texel.a, vTexCoord * pc.uv.xy + pc.uv.zw); // hook 0: smooth cutout of near blades
+#endif
     if (pc.params.x >= 0.0 && texel.a <= pc.params.x) {
         discard;
         return; // SPIR-V 1.6 discard demotes to a helper that would run on: end it here
