@@ -35,14 +35,19 @@ layout(set = 4, binding = 1, std430) readonly buffer SurfaceMaterials { SURFACE_
 int reflectionLayer(vec4 traced) { return int(floor(traced.a + 1e-3)); }
 float reflectionHit(vec4 traced) { return clamp(fract(traced.a + 1e-3) / 0.499, 0.0, 1.0); }
 
-vec3 drawSpecular(uint index, vec3 albedo, float texelAlpha, float cosView, out bool known)
+// Lane pbr (docs/remaster/pbr.md): the batch's material maps on set 7 (VulkanScene::drawBatch; the flat pair
+// without maps): r the roughness, 0 = the table's. A floor: a map never makes a surface glossier.
+layout(set = 7, binding = 0) uniform sampler2D pbrSurface;
+vec3 drawSpecular(uint index, vec3 albedo, float texelAlpha, float cosView, float mapRoughness, out bool known)
 {
     known = surfaceHeader.x != 0u;
     if (!known) {
         return vec3(0.0);
     }
     SurfaceMaterial m = surfaceRecords[index < surfaceHeader.x ? index : 0u];
-    return specularWeight(surfaceSpecular(m, albedo, texelAlpha), cosView);
+    SurfaceSpecular spec = surfaceSpecular(m, albedo, texelAlpha);
+    spec.roughness = max(spec.roughness, mapRoughness);
+    return specularWeight(spec, cosView);
 }
 #else
 layout(set = RT_SET, binding = 4) uniform samplerCube shadowCube;
@@ -438,7 +443,8 @@ void main()
     vec3 specular = vec3(0.0);
     if (reflections) {
         float cosView = dot(normal, normalize(pc.eye.xyz - vWorld));
-        specular = drawSpecular(uint(max(pc.motion.w, 0.0)), texel.rgb, texel.a, cosView, materialKnown);
+        float mapRoughness = texture(pbrSurface, vTexCoord * pc.uv.xy + pc.uv.zw, frame.frameParams.w).r;
+        specular = drawSpecular(uint(max(pc.motion.w, 0.0)), texel.rgb, texel.a, cosView, mapRoughness, materialKnown);
     }
 #ifdef NATURE
     if (vNature.x > 2.5) {

@@ -25,6 +25,8 @@ layout(set = 1, binding = 8, rgba32f) uniform writeonly image2D outSurface;
 const uint kTracedReceiver = 1u;   // scene_rt.frag lights it (shade mode 0): its lights can be blocked
 const uint kTracedLightmapped = 2u; // its shadows come from dynamic casters only (the lightmap holds the rest)
 const uint kTracedEnvMapped = 4u;   // environment mapped: a mirror ray
+// Above the flags (x 16): the surface's material map roughness in this many steps, 0 without a map (lane pbr).
+const float kTracedRoughnessSteps = 63.0;
 
 struct TracedSurface {
     vec3 position;
@@ -33,6 +35,7 @@ struct TracedSurface {
     uint flags;
     float offset;  // scene_rt.frag gRayOffset
     float material; // gbuffer.frag outGeometry.w: 1 + the surface material record + texel alpha / 2; 0 = none
+    float mapRoughness; // the material map's roughness (lane pbr), 0 without one: a floor on the record's
 };
 
 // The surface a layer (the G-buffer, or the mirror layer) holds at `pixel`, from its depth, shade and
@@ -45,6 +48,7 @@ bool loadLayerSurface(float depth, vec4 shade, vec4 geometry, ivec2 pixel, out T
     s.flags = 0u;
     s.offset = 0.02;
     s.material = 0.0;
+    s.mapRoughness = 0.0;
     if (depth >= 1.0 || shade.w < 7.5) {
         return false;
     }
@@ -54,7 +58,9 @@ bool loadLayerSurface(float depth, vec4 shade, vec4 geometry, ivec2 pixel, out T
     s.shade = normalize(shade.xyz);
     s.geometry = normalize(geometry.xyz);
     s.material = geometry.w;
-    s.flags = uint(shade.w - 8.0 + 0.5);
+    uint packed = uint(shade.w - 8.0 + 0.5);
+    s.flags = packed & 15u;
+    s.mapRoughness = float(packed >> 4u) / kTracedRoughnessSteps;
     s.offset = max(length(s.position - rtFrame.eye.xyz) * 0.002, 0.02);
     return rtFinite(s.position) && rtFinite(s.shade) && rtFinite(s.geometry);
 }
@@ -141,7 +147,7 @@ void shareTracedSurface(bool traced, TracedSurface s)
 
 TracedSurface noTracedSurface()
 {
-    return TracedSurface(vec3(0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, 1.0), 0u, 0.02, 0.0);
+    return TracedSurface(vec3(0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, 1.0), 0u, 0.02, 0.0, 0.0);
 }
 
 // After the barrier: the representatives that stand in for `s` (group indices, -1 unused) and their weights (summing

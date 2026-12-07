@@ -114,6 +114,8 @@ float layerReflectance(TracedSurface s, vec3 view, out float roughness, out bool
         return 0.0;
     }
     SurfaceSpecular spec = surfaceSpecular(m, vec3(1.0), texelAlpha);
+    // Lane pbr: the material map's roughness is a floor (gbuffer.frag; 0 without a map): a rough texel reflects less.
+    spec.roughness = max(spec.roughness, s.mapRoughness);
     roughness = spec.roughness;
     return maxComponent(specularWeight(spec, dot(-view, s.shade)));
 }

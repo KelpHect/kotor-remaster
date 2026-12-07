@@ -168,7 +168,8 @@ public:
 
     // `sceneFormats`: the remaster scene pass's three colour targets (VulkanFrame: HDR colour, motion,
     // reactive) and its depth/stencil format. `remasterLayout`: VulkanScene's remaster pipeline layout
-    // (four texture sets + the frame block); `remasterVertexSpv`: scene_rm.vert.spv. The G-buffer
+    // (four texture sets + the frame block; VulkanScene::gbufferPipelineLayout adds the material maps on sets 6 and
+    // 7, which gbuffer.frag reads); `remasterVertexSpv`: scene_rm.vert.spv. The G-buffer
     // prepass uses both, so it draws exactly the scene pass's (jittered) geometry.
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue, VkCommandPool commandPool,
                     const std::array<VkFormat, 3>& sceneFormats, VkFormat depthFormat, const RemasterModes& modes,
