@@ -53,24 +53,27 @@ projections but no shipped model uses them.
 All on the remaster scene targets: the HDR colour (display encoded, unclamped: past 1 is light for the bloom),
 motion (masked: the surface behind keeps its motion) and FSR's reactive mask (blend op MAX).
 
-- **Saber blade** (`energy.frag saber()`): retail's blade texture is a radial glow, white on the centre line. Its
-  lowest channel (whiteness) is the core: white-hot at 2.6 x `core`, a hint of the blade's colour at its edge. Its
-  brightest channel is the profile: the colour falls off as an HDR glow. The core flickers with the
-  blade's light (`saberFlicker`, same phase and depth), and the colour is the light's (`saberBladeColour`).
-  - **Trail**: retail draws a moving blade as its sweep (Geometry.cpp, PartLightsaber 00471860): strips 12 ms back and
-    12 ms ahead, each taking one row of the blade's texture coordinates, so shaded as the blade they are all white core
-    (a white fan). At rest the sweep is the blade (core and glow, as retail). While the blade truly swings
-    (`VulkanSciFi saberSweepMetres`: the tip's reach over the SaberTrail ring, the veil fading in from 6 to 20 cm) the
-    retail sweep fades out and `drawSaberRibbons` draws the blade and its ribbon instead: the blade's line each frame
-    (principal axis of the saber batches' vertices, hilt end toward the opaque batches, placed by the model rows its
-    own draw used), kept for 0.12 s of scene time, drawn as a Catmull-Rom ribbon from a quarter up the blade to the
-    tip, brightest toward the tip and fading fast with age (`energy.frag saberRibbon`, kind 5), plus a
-    camera-facing blade strip with core and glow. `trail` scales the ribbon.
-  - **Edges**: the glow reaches zero before the blade planes' edges, so the planes never show as a slab at night.
+- **Saber blade** (lane saber: `VulkanScene::drawSaberBlades`, `energy.frag saberVolume`, kind 1): retail's blade
+  planes (textures `w_lsabre*`, and any scifi Saber kind) are not drawn in Remaster; they were a radial dot whose dark
+  rim showed as a flat slab. The blade is a volume instead. Each frame the blade's line is read from the mesh's
+  uploaded pose (`bladeLines`: the blade batches' vertices, retail's sweep around the blade; it runs from the emitter,
+  where they come nearest the hilt's opaque batches, toward their centroid; only a double blade, whose centroid sits
+  on the hilt, is split in two along its principal axis). A box around the blade (and its trail lines), 24 cm wider,
+  is drawn additively, depth-tested; every pixel integrates along its eye ray, in closed form (erf), three Gaussian
+  tubes around the segment with a round tip: a white-hot core (1.1 cm), the coloured glow (3 cm, a deeper shade of
+  `saberBladeColour`) and a halo (7.5 cm) that reaches zero before the box. So it is the same round blade from the
+  side, at a slant and end-on (a white disc in a coloured ring). Length, colour and ignite/retract follow the mesh
+  (the powerup and powerdown clips scale it); the brightness flickers with `saberFlicker`; the glow's width hums
+  along the blade a few percent. The block's `core` and `glow` knobs scale the two.
+  - **Trail**: the blade's line is kept for `kTrailSpan` (0.05 s of scene time, a film shutter) and resampled at
+    1/3, 2/3 and 3/3 of it; between them 18 lines' glow is summed as a sheet, faint (a motion-blur veil, a touch of
+    white right behind the blade), fading with the cube of age and toward the hilt. A still blade has none. `trail`
+    scales it.
   - **Light**: the blade's points (`saberBladeLights`) light the RT passes and, with relight on, the relit scene too
     (`VulkanRelight::fillBlock`, ahead of the area lights: at night it is the key light around its bearer).
-  - **FSR**: the blade and its smear write a high reactive value (up to 0.9), so Native AA takes them from the
-    current frame and leaves no ghost.
+  - **FSR**: the blade writes a high reactive value (up to 0.9), the trail a lower one, so Native AA takes them from
+    the current frame and leaves no ghost.
+  - **Not covered**: GUI previews and reflection views keep retail's planes (the volume is drawn in the main view only).
 - **Hologram** (`hologram()`): the shipped texture and its cycle with the red and blue channels split sideways
   (chromatic flicker), scanlines at about 90 per metre of world height drifting up (they fade where they would
   alias), a fresnel rim and a climbing interference band in the texture's tint, a flicker with short glitch bursts,

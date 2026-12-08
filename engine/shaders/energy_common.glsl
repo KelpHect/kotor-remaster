@@ -5,18 +5,26 @@
 //   lightPositions[0]  rgb: the colour (saber: the blade's, brightest channel 1; hologram / force field: its
 //                      tint), w: the kind (ENERGY_*)
 //   lightPositions[1]  x: the scene clock (s), y: the flicker (saber: render/SaberLights' saberFlicker, so the
-//                      blade and its light breathe together), z: a per-mesh seed, w: the saber sweep's brightness
-//   lightPositions[2]  x: saber: how far the blade sweeps this frame (m, VulkanSciFi saberSweepMetres), y: intensity, z / w: the kind's two knobs
+//                      blade and its light breathe together), z: a per-mesh seed, w: saber: the trail knob
+//   lightPositions[2]  y: intensity, z / w: the kind's two knobs
 //                      (saber: core, glow; hologram: jitter, scanlines; force field: edge, -; screen: grid, flicker)
+//
+// ENERGY_SABER (lane saber, VulkanScene::drawSaberBlades): the blade as a volume. The vertices are a box around it in
+// world space (no model rows); the rows carry the blade's lines, base and tip, now and 1/3, 2/3 and 3/3 of the trail
+// span back:
+//   modelRows[0]          xyz the base now,           w the core's Gaussian radius (m)
+//   modelRows[1]          xyz the tip now,            w the glow's radius
+//   modelRows[2]          xyz the base 1/3 back,      w the halo's radius
+//   previousModelRows[0]  xyz the tip 1/3 back,       w the box's margin past the lines
+//   previousModelRows[1]  xyz the base 2/3 back
+//   previousModelRows[2]  xyz the tip 2/3 back
+//   uv                    xyz the base 3/3 back
+//   params                xyz the tip 3/3 back
 
 const float ENERGY_SABER = 1.0;
 const float ENERGY_HOLOGRAM = 2.0;
 const float ENERGY_FORCE_FIELD = 3.0;
 const float ENERGY_SCREEN = 4.0;
-// The saber ribbon (VulkanSciFi drawSaberRibbons): the blade's path over the last 0.12 s, and the blade itself while it
-// swings. Its vertices carry uv = (across 0 inner .. 1 tip, age 0 .. 1) on the ribbon, (side -1 .. 1, -1) on the blade,
-// uv1.x = along the blade (0 hilt, 1 tip), alpha = the vertex's weight.
-const float ENERGY_SABER_RIBBON = 5.0;
 
 float energyHash(float n)
 {
