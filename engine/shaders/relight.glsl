@@ -280,6 +280,56 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
     return result;
 }
 
+// A vehicle's windscreen (lane saber, docs/remaster/relight.md "Glass"; VulkanScene::relitGlass): retail paints its
+// texture as a pale reflection (plc_spdrwin01: grey-white streaks) over a weak env map, so lit as an albedo it read as
+// a milky slab by day and glowed white at night. Here it is glass: what lies behind it, seen through a teal tint and
+// only dimly lit (the painted streaks kept faint, as grime), under a mirror of the sky and ground at the Fresnel
+// weight (4 % face-on, all of it at grazing), detailed by the painted streaks, and a sharp glint of the key light (the
+// sun, or the moon at night) where its shadow allows. Its own reflection: the scene's specular scale (often 0 on matte worlds) is for rough surfaces.
+// `inside` is an emitter's strength: the cockpit's systems as a faint glow behind the glass. Linear light.
+vec3 relightGlass(vec3 world, vec3 n, vec3 texel, vec3 irradiance, float inside, vec2 pixel)
+{
+    const vec3 kGlassTint = vec3(0.32, 0.50, 0.48);
+    const float kGlassRoughness = 0.12;
+    vec3 v = normalize(rl.eye.xyz - world);
+    if (dot(n, v) < 0.0) {
+        n = -n;
+    }
+    float nv = clamp(dot(n, v), 1e-3, 1.0);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
+    vec3 r = reflect(-v, n);
+    // The sky: deeper toward the zenith, paler and brighter at the horizon, a haze around the key light (the sun's
+    // aureole, the moon's halo); the ground below the horizon.
+    float up = clamp(r.z, 0.0, 1.0);
+    vec3 skyMean = rl.skyRadiance.rgb;
+    vec3 horizon = mix(skyMean, vec3(dot(skyMean, vec3(0.2126, 0.7152, 0.0722))), 0.35) * 1.2;
+    vec3 sky = mix(horizon, skyMean * 0.6, sqrt(up));
+    if (rl.keyDirection.w > 0.5) {
+        float toKey = max(dot(r, rl.keyDirection.xyz), 0.0);
+        sky += rl.keyRadiance.rgb * (0.03 * pow(toKey, 8.0) + 0.12 * pow(toKey, 96.0));
+    }
+    // Retail's texture is a painted reflection (streaks of a sky and a frame): it stays as the reflection's detail.
+    float painted = dot(texel, vec3(0.2126, 0.7152, 0.0722));
+    vec3 reflected = mix(rl.groundRadiance.rgb, sky, smoothstep(-0.1, 0.12, r.z)) * fresnel * mix(0.5, 1.1, painted);
+    if (rl.keyDirection.w > 0.5) {
+        vec3 l = rl.keyDirection.xyz;
+        float nl = dot(n, l);
+        if (nl > 0.0) {
+            vec3 hv = normalize(l + v);
+            float nh = max(dot(n, hv), 0.0);
+            float a2 = kGlassRoughness * kGlassRoughness * kGlassRoughness * kGlassRoughness;
+            float q = nh * nh * (a2 - 1.0) + 1.0;
+            float distribution = a2 / (kRelightPi * q * q);
+            float fh = 0.04 + 0.96 * pow(1.0 - max(dot(hv, v), 0.0), 5.0);
+            float shadow = relightShadowAt(world, n, nl, pixel);
+            // A mirror of a small bright source: bright enough for the bloom, never a firefly the size of the sun.
+            reflected += min(rl.keyRadiance.rgb * distribution * fh / (4.0 * nv), vec3(16.0)) * shadow;
+        }
+    }
+    vec3 through = irradiance * (kGlassTint * 0.02 + pow(texel, vec3(2.2)) * 0.015) + kGlassTint * inside * 0.06;
+    return through * (1.0 - fresnel) + reflected;
+}
+
 // Debug views (KOTOR_RELIGHT_DEBUG): 1 the key light's shadow, 2 the cascades, 3 the light without the albedo.
 vec3 relightDebug(vec3 world, vec3 normal, RelightResult lit, vec2 pixel)
 {

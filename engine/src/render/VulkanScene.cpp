@@ -2381,6 +2381,9 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
             // A relit creature, door or placeable: scene.frag adds retail's object light (the ambient and the three
             // lights above) as a fill under the relight (relightObjectFill). Bit 31, above the bump fields.
             push.lightColours[3] |= 0x80000000u;
+            if (relitGlass(batch)) {
+                push.lightColours[3] |= 0x40000000u; // scene.frag kRelitGlassBit
+            }
         }
         if (phase_ == Phase::GBuffer && batch.maxDistance > 0.0f) {
             // gbuffer.frag: a grass card, which the rays do not see (not in the BLAS), takes no traced AO: its
@@ -2410,7 +2413,16 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
         push.lightPositions[6] = 0.0f;
         push.lightPositions[7] = 0.0f;
     }
-    // Lane holo: a saber blade, hologram or force field of a scene with a "scifi" block draws on its own pipeline.
+    // Lane saber: a lightsaber blade's planes in the main remaster view are replaced by its volume (drawSaberBlades,
+    // after the blended batches): keep the rows this draw would place it with, draw nothing.
+    if (motion_ != nullptr && !layer && mainView_ && drawingMesh_ != nullptr && energy_.additive != VK_NULL_HANDLE
+        && saberBlade(batch)) {
+        std::array<float, 12>& rows = saberModelRows_[drawingMesh_->uid];
+        std::memcpy(rows.data(), push.modelRows, sizeof(push.modelRows));
+        push.fogColor[3] = fogOnForFrame;
+        return;
+    }
+    // Lane holo: a hologram or force field of a scene with a "scifi" block draws on its own pipeline.
     if (motion_ != nullptr && !layer && !energyKinds_.empty() && drawEnergyBatch(commandBuffer, batch, push, indexed, false)) {
         push.fogColor[3] = fogOnForFrame;
         return;
@@ -2505,6 +2517,7 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
 std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const SceneCamera& camera, float aspect,
                                       const PreviewView* view)
 {
+    mainView_ = view == nullptr;
     Mat4 projection = perspective(camera.fovYDegrees, aspect, camera.nearClip, camera.farClip);
     // The 3D pass uses the GL Y-up convention. Vulkan's viewport is Y-down,
     // so flip the projection's Y row before the view multiply; ImGui already
@@ -2696,9 +2709,9 @@ std::size_t VulkanScene::recordMeshes(VkCommandBuffer commandBuffer, const Scene
     if (phase_ == Phase::GBuffer || phase_ == Phase::Mirror || phase_ == Phase::Blended) {
         return drawnMeshes; // the particles go with the additive surfaces, after the composite
     }
-    // Lane holo: the saber ribbons, with the additive surfaces (remaster scenes with a "scifi" block only).
-    if (motion_ != nullptr && view == nullptr && !energyKinds_.empty()) {
-        drawSaberRibbons(commandBuffer, push);
+    // Lane saber: the lit blades' volumes, with the additive surfaces (remaster main view).
+    if (motion_ != nullptr && view == nullptr) {
+        drawSaberBlades(commandBuffer, push);
     }
     // Particles: rebuilt per frame into one slice of a host-visible ring.
     if ((view == nullptr || view->drawParticles) && scene_ != nullptr && !scene_->particleMesh.vertices.empty()) {
@@ -3035,7 +3048,7 @@ void VulkanScene::shutdown()
     destroyRelight();
     destroyParticleVfx();
     destroyRemaster();
-    destroySaberRibbons();
+    destroySaberBlades();
     if (particleMapped_ != nullptr) {
         vkUnmapMemory(device_, particleMemory_);
         particleMapped_ = nullptr;
@@ -3992,6 +4005,8 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
         // Additive batches stay as they are: a lightsaber blade is its own light (relit, its self illumination fades
         // with the night's object floor and the blade went from blue to a dim pink).
         const bool night = time && time->night && time->night->objects && scene_->relight->sky.night > 0.0f;
+        // Lane saber: at night a windscreen is relit as tinted glass (relight.glsl relightGlass), not as its painted
+        // texture lit by the fill; by day retail's env maths already reads tinted and glossy.
         if (!night || batch.blend == kotor::BlendMode::Additive) {
             return keep;
         }
@@ -4051,6 +4066,19 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
     const auto slot = lampSlot_.find(&batch);
     const float emitter = slot != lampSlot_.end() ? static_cast<float>(slot->second) : 0.0f;
     return -(1.0f + r + 256.0f * m + 65536.0f * emitter);
+}
+
+// Lane saber: a vehicle's or placeable's windscreen: the material table's glass under retail's env mask (the
+// windscreen rule of kotor/SurfaceMaterial.cpp: plc_spdrwin01), drawn as a surface (not additive), on an object (a
+// room's windows keep the room's relight).
+bool VulkanScene::relitGlass(const kotor::TextureBatch& batch) const
+{
+    if (batch.room >= 0 || batch.blend == kotor::BlendMode::Additive || batch.texture >= surfaceRecords_.size()) {
+        return false;
+    }
+    const kotor::GpuSurfaceMaterial& record = surfaceRecords_[batch.texture];
+    return record.surface == static_cast<std::uint32_t>(kotor::SurfaceClass::Glass)
+        && (record.flags & kotor::kSurfaceEnvMasked) != 0u && batch.envMask;
 }
 
 void VulkanScene::updateLampGlow()

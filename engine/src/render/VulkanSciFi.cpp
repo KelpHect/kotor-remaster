@@ -1,15 +1,17 @@
 // Lane holo: the remaster's sci-fi energy surfaces (docs/remaster/scifi.md). VulkanScene's part: the energy
-// pipelines, which scene texture is which energy kind, and drawBatch's energy route. Remaster only, and only for a
-// scene whose light file has a "scifi" block: Classic never builds or binds any of this, and a remaster scene
-// without the block keeps energyKinds_ empty, so drawBatch never takes the route.
+// pipelines, which scene texture is which energy kind, and drawBatch's energy route. Remaster only: Classic never
+// builds or binds any of this.
 //
-//   saber, hologram, force field  drawn instead of the batch, on energy_.additive (energy.vert + energy.frag; retail's
-//                                 SRC_ALPHA / ONE), with the push block's light slots carrying the energy parameters
-//                                 (shaders/energy_common.glsl). A swinging blade is retail's own sweep (Geometry.cpp
-//                                 PartLightsaber): energy.frag finds it by its degenerate UV mapping
-//                                 and, when the blade truly swings (saberSweepMetres), draws it as a coloured trail.
-//   screen                        drawn as the scene draws it, then energy_.overlay (scene_rm.vert, so the same
-//                                 depth, + energy_overlay.frag) scales it: pixel grid, refresh band, flicker.
+//   saber blade                   lane saber, every remaster scene: drawBatch skips retail's blade planes in the main
+//                                 view and drawSaberBlades draws each lit blade as a volume instead (energy.vert +
+//                                 energy.frag saberVolume on energy_.additive): an analytic glow around the blade's
+//                                 line, its white-hot core, a hum shimmer and a trail from its last lines.
+//   hologram, force field         a scene with a "scifi" block: drawn instead of the batch, on energy_.additive
+//                                 (retail's SRC_ALPHA / ONE), with the push block's light slots carrying the energy
+//                                 parameters (shaders/energy_common.glsl).
+//   screen                        a scene with a "scifi" block: drawn as the scene draws it, then energy_.overlay
+//                                 (scene_rm.vert, so the same depth, + energy_overlay.frag) scales it: pixel grid,
+//                                 refresh band, flicker.
 
 #include "render/VulkanScene.h"
 
@@ -19,8 +21,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstring>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace ke {
 
@@ -29,40 +35,6 @@ namespace {
 float meshSeed(std::uint64_t uid)
 {
     return static_cast<float>(uid % 61u) * 0.73f;
-}
-
-// How far the blade sweeps this frame, in metres at the tip (0 = still): retail draws a blade as its sweep from the
-// trail ring's samples (kotor::SaberTrail, PartLightsaber 00471860), 12 ms back and as far ahead. The node's move plus
-// its turn over the ring (turn angle x a blade's reach, about a metre), both passes. A blade swaying at idle sweeps a
-// few centimetres, a swing tens of centimetres.
-float saberSweepMetres(const kotor::Scene& scene, std::uint64_t uid)
-{
-    constexpr float kBladeReach = 1.0f;
-    float sweep = 0.0f;
-    for (const kotor::EntityMesh& mesh : scene.entityMeshes) {
-        if (mesh.uid != uid) {
-            continue;
-        }
-        for (const kotor::SaberTrail& trail : mesh.saberTrails) {
-            if (trail.count < 2) {
-                continue;
-            }
-            const std::size_t ring = 20u; // Geometry.cpp kTrailRing (00740a4c)
-            const std::size_t newest = (static_cast<std::size_t>(trail.head) + ring - 1u) % ring;
-            const std::size_t oldest = static_cast<std::size_t>(trail.tail) % ring;
-            const auto& a = trail.rotation[newest];
-            const auto& b = trail.rotation[oldest];
-            const float dot = std::min(1.0f, std::fabs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]));
-            const float turn = 2.0f * std::acos(dot);
-            const float move = kotor::length(trail.position[newest] - trail.position[oldest]);
-            const float metres = 2.0f * (move + turn * kBladeReach);
-            if (std::isfinite(metres)) {
-                sweep = std::max(sweep, metres);
-            }
-        }
-        break;
-    }
-    return sweep;
 }
 
 } // namespace
@@ -130,6 +102,22 @@ void VulkanScene::classifyEnergy(const kotor::Scene& scene)
 {
     energyKinds_.clear();
     energyColours_.clear();
+    // Lane saber: the blade textures, with or without a "scifi" block. Every shipped blade is w_lsabre<colour>01
+    // (w_lghtsbr_00n, w_dblsbr_00n, w_shortsbr_00n); the block's texture rules may name more below.
+    saberTextures_.assign(scene.textures.size(), 0u);
+    std::size_t blades = 0;
+    for (std::size_t i = 0; i < scene.textures.size(); ++i) {
+        std::string name = scene.textures[i].name;
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name.starts_with("w_lsabre")) {
+            saberTextures_[i] = 1u;
+            ++blades;
+        }
+    }
+    if (blades > 0u) {
+        logInfo(concat("remaster saber: ", blades, " blade textures drawn as volumes"));
+    }
     const kotor::SceneLight* file = scene.sceneLight.get();
     if (file == nullptr || !file->scifi.enabled || energy_.additive == VK_NULL_HANDLE || energy_.overlay == VK_NULL_HANDLE) {
         return;
@@ -146,6 +134,9 @@ void VulkanScene::classifyEnergy(const kotor::Scene& scene)
         const std::size_t k = static_cast<std::size_t>(kinds[i]);
         if (k == 0u || k >= perKind.size()) {
             continue;
+        }
+        if (kinds[i] == kotor::EnergyKind::Saber && i < saberTextures_.size()) {
+            saberTextures_[i] = 1u;
         }
         ++perKind[k];
         // The colour of the texture's coloured texels (the blade's rim, a hologram's or field's tint), as the
@@ -174,7 +165,8 @@ bool VulkanScene::drawEnergyBatch(VkCommandBuffer commandBuffer, const kotor::Te
     }
     const kotor::EnergyKind kind = energyKinds_[batch.texture];
     const kotor::SciFiSettings& settings = scene_->sceneLight->scifi;
-    if (kind == kotor::EnergyKind::None || !settings.enabled) {
+    // A blade is the volume pass's (drawSaberBlades); outside the main view it keeps retail's planes.
+    if (kind == kotor::EnergyKind::None || kind == kotor::EnergyKind::Saber || !settings.enabled) {
         return false;
     }
     const bool screen = kind == kotor::EnergyKind::Screen;
@@ -201,22 +193,6 @@ bool VulkanScene::drawEnergyBatch(VkCommandBuffer commandBuffer, const kotor::Te
     e[8] = 1.0f;
     e[9] = 1.0f;
     switch (kind) {
-    case kotor::EnergyKind::Saber:
-        // The blade's light flickers with the same phase and depth (render/SaberLights saberBladeLights).
-        e[5] = saberFlicker(clock, saberPhase(uid), settings.saber.flicker);
-        e[6] = saberPhase(uid);
-        e[7] = settings.saber.trail;
-        // Only a real swing becomes a trail: a blade swaying at idle is all sweep too, and must keep its core
-        // (energy.frag saber()).
-        e[8] = drawingMesh_ != nullptr ? saberSweepMetres(*scene_, uid) : 0.0f;
-        if (drawingMesh_ != nullptr) {
-            // The ribbon places the blade's model-space line as this draw does (drawSaberRibbons).
-            std::array<float, 12>& rows = saberModelRows_[uid];
-            std::memcpy(rows.data(), push.modelRows, sizeof(push.modelRows));
-        }
-        e[10] = settings.saber.core;
-        e[11] = settings.saber.glow;
-        break;
     case kotor::EnergyKind::Hologram:
         e[9] = settings.hologram.intensity;
         e[10] = settings.hologram.jitter;
@@ -268,72 +244,67 @@ namespace ke {
 
 namespace {
 
-constexpr float kEnergySaberRibbon = 5.0f;      // energy_common.glsl ENERGY_SABER_RIBBON
-constexpr float kRibbonSpan = 0.12f;          // seconds of the blade's path the ribbon keeps
-constexpr float kRibbonInner = 0.25f;         // the ribbon starts this far up the blade (the hilt end barely moves)
-constexpr float kBladeHalfWidth = 0.05f;      // the drawn blade's glow, metres either side of its line
-constexpr int kRibbonSubdivisions = 4;        // Catmull-Rom steps between two samples, so the arc stays curved
-constexpr std::uint32_t kRibbonSlots = 4u;    // frames in flight the host ring covers
-constexpr std::uint32_t kRibbonSlotVertices = 16384u;
+// Lane saber: the volume blade (energy.frag saberVolume, energy_common.glsl ENERGY_SABER for the push layout).
+constexpr float kBladeCore = 0.011f;     // the white-hot core's Gaussian radius (m): a blade about 2.5 cm across
+constexpr float kBladeGlow = 0.030f;     // the coloured glow around it
+constexpr float kBladeHalo = 0.075f;     // the wide, faint halo the bloom carries on
+constexpr float kBladeMargin = 0.24f;    // the proxy box past the lines: past it the halo is below 1e-3
+constexpr float kBladeTipTrim = 0.01f;   // the planes run a little past the core's end
+constexpr float kTrailSpan = 0.05f;      // seconds of the blade's path the trail shows (three lines back): about a
+                                         // film camera's shutter at 24 fps, three frames at 60
+constexpr std::uint32_t kBladeSlots = 4u; // frames in flight the host ring covers
+constexpr std::uint32_t kBladeSlotVertices = 4096u;
 
-float smooth01(float edge0, float edge1, float x)
+// The lit blades as this frame draws them, in the mesh's space: base (emitter) and tip of each, at most two (a double
+// blade). The blade batches' vertices (retail's sweep runs 12 ms back and 12 ms ahead of the blade, so their cloud is
+// centred on it) lie along one axis (their principal axis); the hilt (the mesh's opaque batches) splits them into
+// the blades on either side of it. A blade the off clip folds
+// into the emitter has no length and is not returned, so ignition and retraction follow the item's own clips.
+int bladeLines(const kotor::EntityMesh& mesh, const std::vector<kotor::Vec3>& positions,
+               const std::vector<std::uint8_t>& saberTextures, std::array<kotor::Vec3, 4>& lines, kotor::Vec3& hiltCentre)
 {
-    const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
-
-kotor::Vec3 catmullRom(kotor::Vec3 p0, kotor::Vec3 p1, kotor::Vec3 p2, kotor::Vec3 p3, float t)
-{
-    const float t2 = t * t;
-    const float t3 = t2 * t;
-    return (p1 * 2.0f + (p2 - p0) * t + (p0 * 2.0f - p1 * 5.0f + p2 * 4.0f - p3) * t2 + (p1 * 3.0f - p0 - p2 * 3.0f + p3) * t3)
-        * 0.5f;
-}
-
-// The blade's line as this frame draws it, in the mesh's space: the principal axis through the saber batches'
-// vertices (retail's sweep runs 12 ms back and 12 ms ahead of the blade, so the cloud is centred on it), its ends the
-// cloud's extent along that axis; the end nearer the hilt (the mesh's opaque batches) is the base.
-bool bladeLine(const kotor::EntityMesh& mesh, const std::vector<kotor::EnergyKind>& kinds, kotor::Vec3& base,
-               kotor::Vec3& tip)
-{
-    std::vector<kotor::Vec3> blade;
+    static thread_local std::vector<kotor::Vec3> blade;
+    blade.clear();
     kotor::Vec3 hilt{};
     std::size_t hiltCount = 0;
     for (const kotor::TextureBatch& batch : mesh.batches) {
-        const bool saber = batch.texture < kinds.size() && kinds[batch.texture] == kotor::EnergyKind::Saber;
+        const bool saber = batch.texture < saberTextures.size() && saberTextures[batch.texture] != 0u;
+        if (!saber && batch.blend != kotor::BlendMode::Opaque) {
+            continue;
+        }
         const std::size_t end = std::min<std::size_t>(static_cast<std::size_t>(batch.firstIndex) + batch.indexCount,
                                                       mesh.indices.size());
         for (std::size_t i = batch.firstIndex; i < end; ++i) {
             const std::uint32_t index = mesh.indices[i];
             const std::size_t corner = (i - batch.firstIndex) % 3u;
             const std::size_t face = i - corner;
-            if (index >= mesh.vertices.size()
+            if (index >= positions.size()
                 || (face + 2u < end && mesh.indices[face] == mesh.indices[face + 1u]
                     && mesh.indices[face] == mesh.indices[face + 2u])) {
                 continue; // the blade's unused (degenerate) faces
             }
-            const kotor::Vec3 p = mesh.vertices[index].position;
+            const kotor::Vec3 p = positions[index];
             if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
                 continue;
             }
             if (saber) {
                 blade.push_back(p);
-            } else if (batch.blend == kotor::BlendMode::Opaque) {
+            } else {
                 hilt = hilt + p;
                 ++hiltCount;
             }
         }
     }
     if (blade.size() < 3u || hiltCount == 0u) {
-        return false;
+        return 0;
     }
     hilt = hilt * (1.0f / static_cast<float>(hiltCount));
+    hiltCentre = hilt;
     kotor::Vec3 centre{};
     for (const kotor::Vec3& p : blade) {
         centre = centre + p;
     }
     centre = centre * (1.0f / static_cast<float>(blade.size()));
-    // The axis: from the centre toward the farthest point, refined by power iteration on the covariance.
     float c[3][3]{};
     for (const kotor::Vec3& p : blade) {
         const float d[3] = {p.x - centre.x, p.y - centre.y, p.z - centre.z};
@@ -343,9 +314,16 @@ bool bladeLine(const kotor::EntityMesh& mesh, const std::vector<kotor::EnergyKin
             }
         }
     }
+    // Power iteration from the hilt toward the blade; a double blade's centre sits on the hilt, so start from the
+    // widest coordinate axis then.
     kotor::Vec3 axis = centre - hilt;
-    if (!(kotor::length(axis) > 1e-5f)) {
-        axis = {0.0f, 0.0f, 1.0f};
+    // One blade's points (its sweep a fan around the emitter) sit off to one side of the hilt; a double blade's centre
+    // sits on it. A fast swing's fan can be wider than long, so only a double blade is split along its axis.
+    const bool single = kotor::length(axis) > 0.05f;
+    if (!single) {
+        axis = c[0][0] >= c[1][1] && c[0][0] >= c[2][2] ? kotor::Vec3{1.0f, 0.1f, 0.1f}
+            : c[1][1] >= c[2][2]                       ? kotor::Vec3{0.1f, 1.0f, 0.1f}
+                                                       : kotor::Vec3{0.1f, 0.1f, 1.0f};
     }
     for (int iteration = 0; iteration < 16; ++iteration) {
         const kotor::Vec3 next{c[0][0] * axis.x + c[0][1] * axis.y + c[0][2] * axis.z,
@@ -357,198 +335,300 @@ bool bladeLine(const kotor::EntityMesh& mesh, const std::vector<kotor::EnergyKin
         }
         axis = next * (1.0f / len);
     }
-    float low = 0.0f;
-    float high = 0.0f;
-    for (const kotor::Vec3& p : blade) {
-        const float t = kotor::dot(p - centre, axis);
-        low = std::min(low, t);
-        high = std::max(high, t);
+    if (!(kotor::length(axis) > 0.5f)) {
+        return 0; // every vertex on the emitter: the blade is out
     }
-    base = centre + axis * low;
-    tip = centre + axis * high;
-    if (kotor::length(tip - hilt) < kotor::length(base - hilt)) {
-        std::swap(base, tip);
+    // Each side of the hilt along that axis is a blade (a double blade has two). A blade runs from its emitter, where
+    // its points come nearest the hilt (every strip of retail's sweep starts there), toward its points' centroid: the
+    // middle of the sweep, which runs as far behind the blade as ahead of it. The sweep is a fan around the emitter, so
+    // its principal axis alone can miss the hilt by a hand's width in a fast swing.
+    static thread_local std::vector<kotor::Vec3> side;
+    int count = 0;
+    for (int k = 0; k < (single ? 1 : 2); ++k) {
+        side.clear();
+        for (const kotor::Vec3& p : blade) {
+            if (single || (kotor::dot(p - hilt, axis) >= 0.0f) == (k == 0)) {
+                side.push_back(p);
+            }
+        }
+        // A side with a few stray vertices (an emitter cap straddling the hilt's centre) is no blade.
+        if (side.size() < 6u || side.size() * 8u < blade.size()) {
+            continue;
+        }
+        float nearest = 1e9f;
+        kotor::Vec3 sideCentre{};
+        for (const kotor::Vec3& p : side) {
+            nearest = std::min(nearest, kotor::length(p - hilt));
+            sideCentre = sideCentre + p;
+        }
+        sideCentre = sideCentre * (1.0f / static_cast<float>(side.size()));
+        kotor::Vec3 emitter{};
+        std::size_t emitterCount = 0;
+        for (const kotor::Vec3& p : side) {
+            if (kotor::length(p - hilt) <= nearest + 0.03f) {
+                emitter = emitter + p;
+                ++emitterCount;
+            }
+        }
+        emitter = emitter * (1.0f / static_cast<float>(std::max<std::size_t>(emitterCount, 1u)));
+        kotor::Vec3 dir = sideCentre - emitter;
+        if (!(kotor::length(dir) > 1e-3f)) {
+            continue; // folded into the emitter: the blade is out
+        }
+        dir = kotor::normalize(dir);
+        float reach = 0.0f;
+        for (const kotor::Vec3& p : side) {
+            reach = std::max(reach, kotor::dot(p - emitter, dir));
+        }
+        const float length = reach - kBladeTipTrim;
+        if (!(length > 0.01f) || !std::isfinite(length)) {
+            continue;
+        }
+        lines[static_cast<std::size_t>(count) * 2u] = emitter;
+        lines[static_cast<std::size_t>(count) * 2u + 1u] = emitter + dir * length;
+        ++count;
     }
-    return true;
+    return count;
 }
 
-kotor::SceneVertex ribbonVertex(kotor::Vec3 at, float u, float v, float along, float weight)
+kotor::SceneVertex bladeVertex(kotor::Vec3 at)
 {
     kotor::SceneVertex vertex;
     vertex.position = at;
     vertex.normal = {0.0f, 0.0f, 1.0f};
-    vertex.uv = {u, v};
-    vertex.uv1 = {along, 0.0f};
     vertex.selfIllum = {1.0f, 1.0f, 1.0f};
-    vertex.alpha = weight;
+    vertex.alpha = 1.0f;
     return vertex;
 }
 
 } // namespace
 
-void VulkanScene::destroySaberRibbons()
+bool VulkanScene::saberBlade(const kotor::TextureBatch& batch) const
+{
+    return batch.blend == kotor::BlendMode::Additive && batch.texture < saberTextures_.size()
+        && saberTextures_[batch.texture] != 0u;
+}
+
+void VulkanScene::destroySaberBlades()
 {
     saberHistory_.clear();
+    saberModelRows_.clear();
     if (device_ == VK_NULL_HANDLE) {
         return;
     }
-    if (ribbonMapped_ != nullptr) {
-        vkUnmapMemory(device_, ribbonMemory_);
-        ribbonMapped_ = nullptr;
+    if (bladeMapped_ != nullptr) {
+        vkUnmapMemory(device_, bladeMemory_);
+        bladeMapped_ = nullptr;
     }
-    if (ribbonBuffer_ != VK_NULL_HANDLE) {
-        vkDestroyBuffer(device_, ribbonBuffer_, nullptr);
-        ribbonBuffer_ = VK_NULL_HANDLE;
+    if (bladeBuffer_ != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device_, bladeBuffer_, nullptr);
+        bladeBuffer_ = VK_NULL_HANDLE;
     }
-    if (ribbonMemory_ != VK_NULL_HANDLE) {
-        vkFreeMemory(device_, ribbonMemory_, nullptr);
-        ribbonMemory_ = VK_NULL_HANDLE;
+    if (bladeMemory_ != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, bladeMemory_, nullptr);
+        bladeMemory_ = VK_NULL_HANDLE;
     }
 }
 
-// The saber ribbon: for each lit blade, its world line (bladeLine, placed by the model rows its own draw used this
-// frame) over the last kRibbonSpan seconds, drawn as one curved ribbon from a quarter up the blade to its tip,
-// bright at the tip and fading along the arc (energy.frag saberRibbon). While the blade truly swings
-// (saberSweepMetres) the blade itself is drawn here as a camera-facing strip with its core and glow, and retail's
-// sweep fades out (energy.frag saber()), so a swing is a blade and a ribbon, never a fan.
-void VulkanScene::drawSaberRibbons(VkCommandBuffer commandBuffer, PushConstants& push)
+// The lit blades as volumes (lane saber). For each blade drawBatch skipped this frame: its world line (bladeLines,
+// placed by the model rows its own draw used), its lines 1/3, 2/3 and 3/3 of kTrailSpan ago (resampled from the kept
+// history, so the trail's length does not depend on the frame rate), and a box around all four, kBladeMargin wider.
+// energy.frag saberVolume shades the box's faces facing the eye (depth tested, so walls and bodies in front hide
+// it); from inside the box, its far faces without the depth test. The blade's colour is its light's
+// (saberBladeColour), its flicker the light's (saberFlicker: same phase, so the two breathe together).
+void VulkanScene::drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& push)
 {
-    const kotor::SceneLight* file = scene_ != nullptr ? scene_->sceneLight.get() : nullptr;
-    if (file == nullptr || !file->scifi.enabled || !file->scifi.saber.on || energy_.additive == VK_NULL_HANDLE
-        || textures_.empty()) {
+    if (scene_ == nullptr || energy_.additive == VK_NULL_HANDLE || textures_.empty() || saberModelRows_.empty()) {
+        saberHistory_.clear();
+        saberModelRows_.clear();
         return;
     }
+    const kotor::SceneLight* file = scene_->sceneLight.get();
+    const bool knobs = file != nullptr && file->scifi.enabled;
+    const float coreKnob = knobs ? file->scifi.saber.core : 1.0f;
+    const float glowKnob = knobs ? file->scifi.saber.glow : 1.0f;
+    const float flickerDepth = knobs ? file->scifi.saber.flicker : 1.0f;
+    const float trailKnob = knobs ? file->scifi.saber.trail : 1.0f;
     const float clock = scene_->clock;
     const kotor::Vec3 eye{push.eye[0], push.eye[1], push.eye[2]};
-    std::unordered_map<std::uint64_t, const kotor::EntityMesh*> withTrails;
+    std::unordered_map<std::uint64_t, const kotor::EntityMesh*> byUid;
     for (const kotor::EntityMesh& mesh : scene_->entityMeshes) {
-        if (!mesh.saberTrails.empty()) {
-            withTrails.emplace(mesh.uid, &mesh);
+        if (saberModelRows_.count(mesh.uid) != 0u) {
+            byUid.emplace(mesh.uid, &mesh);
         }
     }
     struct Draw {
         std::uint32_t first = 0;
         std::uint32_t count = 0;
+        bool inside = false;
         kotor::Vec3 colour;
         float flicker = 1.0f;
+        float phase = 0.0f;
+        std::array<kotor::Vec3, 8> lines; // base, tip: now, then 1/3, 2/3, 3/3 of the span back
     };
     std::vector<Draw> draws;
     std::vector<kotor::SceneVertex> vertices;
     std::vector<std::uint64_t> seen;
+    static float lastLog = -1e9f;
     for (const GpuMesh& gpu : meshes_) {
-        const auto found = withTrails.find(gpu.uid);
-        if (found == withTrails.end() || !gpu.visible) {
+        const auto placed = saberModelRows_.find(gpu.uid);
+        const auto found = byUid.find(gpu.uid);
+        if (placed == saberModelRows_.end() || found == byUid.end()) {
             continue;
         }
-        kotor::Vec3 colour{-1.0f, 0.0f, 0.0f};
+        std::uint32_t texture = UINT32_MAX;
         for (const kotor::TextureBatch& batch : gpu.batches) {
-            if (batch.texture < energyKinds_.size() && energyKinds_[batch.texture] == kotor::EnergyKind::Saber) {
-                colour = energyColours_[batch.texture];
+            if (saberBlade(batch)) {
+                texture = batch.texture;
                 break;
             }
         }
-        if (colour.x < 0.0f) {
+        if (texture == UINT32_MAX || texture >= scene_->textures.size()) {
             continue;
-        }
-        const auto placed = saberModelRows_.find(gpu.uid);
-        if (placed == saberModelRows_.end()) {
-            continue; // not drawn this frame
         }
         const std::array<float, 12>& m = placed->second;
         const auto toWorld = [&](kotor::Vec3 p) {
             return kotor::Vec3{m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3], m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7],
                                m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]};
         };
-        const float swing = smooth01(0.06f, 0.2f, saberSweepMetres(*scene_, gpu.uid));
-        const float flicker = saberFlicker(clock, saberPhase(gpu.uid), file->scifi.saber.flicker);
-        {
-            const std::uint64_t key = gpu.uid;
-            kotor::Vec3 lineBase;
-            kotor::Vec3 lineTip;
-            const bool lit = bladeLine(*found->second, energyKinds_, lineBase, lineTip);
-            seen.push_back(key);
-            std::vector<SaberRibbonSample>& history = saberHistory_[key];
-            const kotor::Vec3 bladeBase = toWorld(lineBase);
-            const kotor::Vec3 bladeTip = toWorld(lineTip);
-            const float length = kotor::length(bladeTip - bladeBase);
-            if (!lit || !(length > 0.2f) || !std::isfinite(length)) {
-                history.clear(); // the blade is out (off clip) or never posed
+        // The positions this frame's draw uploaded (refreshEntityMeshes), so the blade sits on the hilt drawn.
+        static thread_local std::vector<kotor::Vec3> posed;
+        const kotor::EntityMesh& entityMesh = *found->second;
+        if (gpu.currentPositions.size() == entityMesh.vertices.size()) {
+            posed = gpu.currentPositions;
+        } else {
+            posed.resize(entityMesh.vertices.size());
+            for (std::size_t v = 0; v < posed.size(); ++v) {
+                posed[v] = entityMesh.vertices[v].position;
+            }
+        }
+        std::array<kotor::Vec3, 4> local{};
+        kotor::Vec3 hiltLocal{};
+        const int blades = bladeLines(entityMesh, posed, saberTextures_, local, hiltLocal);
+        const kotor::Vec3 colour = saberBladeColour(scene_->textures[texture]);
+        const float phase = saberPhase(gpu.uid);
+        const float flicker = saberFlicker(clock, phase, flickerDepth);
+        for (int k = 0; k < 2; ++k) {
+            const std::uint64_t key = gpu.uid * 4u + static_cast<std::uint64_t>(k);
+            if (k >= blades) {
+                saberHistory_.erase(key);
                 continue;
             }
-            if (!history.empty() && (clock < history.back().clock
-                                     || kotor::length(bladeBase - history.back().base) > 1.5f)) {
-                history.clear(); // a cut, a teleport or a clock reset: no ribbon across it
+            seen.push_back(key);
+            const kotor::Vec3 base = toWorld(local[static_cast<std::size_t>(k) * 2u]);
+            const kotor::Vec3 tip = toWorld(local[static_cast<std::size_t>(k) * 2u + 1u]);
+            std::vector<SaberSample>& history = saberHistory_[key];
+            if (!history.empty() && (clock < history.back().clock || kotor::length(base - history.back().base) > 1.5f)) {
+                history.clear(); // a cut, a teleport or a clock reset: no trail across it
             }
             if (history.empty() || clock > history.back().clock + 1e-4f) {
-                history.push_back({clock, bladeBase, bladeTip});
+                history.push_back({clock, base, tip});
             } else {
-                history.back().base = bladeBase;
-                history.back().tip = bladeTip;
+                history.back().base = base;
+                history.back().tip = tip;
             }
-            while (history.size() > 2u && history[1].clock < clock - kRibbonSpan) {
+            while (history.size() > 2u && history[1].clock < clock - kTrailSpan) {
                 history.erase(history.begin());
             }
-            const std::uint32_t first = static_cast<std::uint32_t>(vertices.size());
-            // The ribbon, newest row first: rows along the Catmull-Rom curve through the samples.
-            if (history.size() >= 2u) {
-                struct Row {
-                    kotor::Vec3 inner;
-                    kotor::Vec3 outer;
-                    float age;
-                };
-                std::vector<Row> rows;
-                const int n = static_cast<int>(history.size());
-                const auto at = [&](int i) { return history[static_cast<std::size_t>(std::clamp(i, 0, n - 1))]; };
-                for (int i = n - 1; i > 0; --i) {
-                    const SaberRibbonSample s0 = at(i + 1);
-                    const SaberRibbonSample s1 = at(i);
-                    const SaberRibbonSample s2 = at(i - 1);
-                    const SaberRibbonSample s3 = at(i - 2);
-                    for (int k = 0; k < kRibbonSubdivisions; ++k) {
-                        const float t = static_cast<float>(k) / static_cast<float>(kRibbonSubdivisions);
-                        const kotor::Vec3 base = catmullRom(s0.base, s1.base, s2.base, s3.base, t);
-                        const kotor::Vec3 tip = catmullRom(s0.tip, s1.tip, s2.tip, s3.tip, t);
-                        const float when = s1.clock + (s2.clock - s1.clock) * t;
-                        rows.push_back({base + (tip - base) * kRibbonInner, tip, (clock - when) / kRibbonSpan});
+            // The line `age` seconds back, between the kept samples; the oldest kept one past them.
+            const auto at = [&](float age) {
+                const float when = clock - age;
+                for (std::size_t i = history.size() - 1u; i > 0u; --i) {
+                    const SaberSample& older = history[i - 1u];
+                    const SaberSample& newer = history[i];
+                    if (older.clock <= when) {
+                        const float span = newer.clock - older.clock;
+                        const float t = span > 1e-6f ? std::clamp((when - older.clock) / span, 0.0f, 1.0f) : 1.0f;
+                        return std::make_pair(older.base + (newer.base - older.base) * t,
+                                              older.tip + (newer.tip - older.tip) * t);
                     }
                 }
-                const SaberRibbonSample last = history.back();
-                rows.push_back({last.base + (last.tip - last.base) * kRibbonInner, last.tip, 0.0f});
-                std::reverse(rows.begin(), rows.end()); // newest first
-                for (std::size_t r = 0; r + 1 < rows.size() && vertices.size() + 6u <= kRibbonSlotVertices; ++r) {
-                    const Row& a = rows[r];
-                    const Row& c = rows[r + 1];
-                    if (a.age >= 1.0f) {
-                        break;
+                return std::make_pair(history.front().base, history.front().tip);
+            };
+            Draw draw;
+            draw.colour = colour;
+            draw.flicker = flicker;
+            draw.phase = phase;
+            draw.lines[0] = base;
+            draw.lines[1] = tip;
+            for (int j = 1; j <= 3; ++j) {
+                const auto [b, t] = at(kTrailSpan * static_cast<float>(j) / 3.0f);
+                draw.lines[static_cast<std::size_t>(j) * 2u] = b;
+                draw.lines[static_cast<std::size_t>(j) * 2u + 1u] = t;
+            }
+            if (std::fabs(clock - lastLog) > 2.0f) {
+                lastLog = clock; // the blade's line now and then (capture authoring: end-on cameras)
+                logInfo(concat("remaster saber: blade base ", base.x, ",", base.y, ",", base.z, " tip ", tip.x, ",", tip.y,
+                               ",", tip.z, " colour ", colour.x, ",", colour.y, ",", colour.z, " emitter to hilt ",
+                               kotor::length(base - toWorld(hiltLocal))));
+            }
+            // The box: along the blade, across its sweep (the tips' largest move off its line), and the third way.
+            const float length = kotor::length(tip - base);
+            const kotor::Vec3 u = length > 1e-5f ? (tip - base) * (1.0f / length) : kotor::Vec3{0.0f, 0.0f, 1.0f};
+            kotor::Vec3 v{};
+            float widest = 0.0f;
+            for (std::size_t j = 2; j < draw.lines.size(); ++j) {
+                const kotor::Vec3 off = draw.lines[j] - draw.lines[j % 2u];
+                const kotor::Vec3 across = off - u * kotor::dot(off, u);
+                const float size = kotor::length(across);
+                if (size > widest) {
+                    widest = size;
+                    v = across * (1.0f / size);
+                }
+            }
+            if (widest < 1e-3f) {
+                v = kotor::cross(u, kotor::Vec3{0.0f, 0.0f, 1.0f});
+                if (kotor::length(v) < 0.1f) {
+                    v = kotor::cross(u, kotor::Vec3{1.0f, 0.0f, 0.0f});
+                }
+                v = kotor::normalize(v);
+            }
+            const kotor::Vec3 w = kotor::normalize(kotor::cross(u, v));
+            const kotor::Vec3 axes[3] = {u, v, w};
+            float low[3] = {1e9f, 1e9f, 1e9f};
+            float high[3] = {-1e9f, -1e9f, -1e9f};
+            for (const kotor::Vec3& p : draw.lines) {
+                for (int a = 0; a < 3; ++a) {
+                    const float t = kotor::dot(p - base, axes[a]);
+                    low[a] = std::min(low[a], t - kBladeMargin);
+                    high[a] = std::max(high[a], t + kBladeMargin);
+                }
+            }
+            const auto corner = [&](int i) {
+                return base + u * ((i & 1) != 0 ? high[0] : low[0]) + v * ((i & 2) != 0 ? high[1] : low[1])
+                    + w * ((i & 4) != 0 ? high[2] : low[2]);
+            };
+            // Inside the box (with the near plane's reach): its far faces, no depth test.
+            bool inside = true;
+            for (int a = 0; a < 3; ++a) {
+                const float t = kotor::dot(eye - base, axes[a]);
+                inside = inside && t > low[a] - 0.1f && t < high[a] + 0.1f;
+            }
+            draw.inside = inside;
+            draw.first = static_cast<std::uint32_t>(vertices.size());
+            // The six faces: corner bits (axis a fixed low or high), each split in two triangles; kept when it faces
+            // the eye (outside) or faces away (inside).
+            for (int a = 0; a < 3 && vertices.size() + 36u <= kBladeSlotVertices; ++a) {
+                for (int side = 0; side < 2; ++side) {
+                    const int fixed = side != 0 ? (1 << a) : 0;
+                    const int b1 = 1 << ((a + 1) % 3);
+                    const int b2 = 1 << ((a + 2) % 3);
+                    const kotor::Vec3 outward = side != 0 ? axes[a] : axes[a] * -1.0f;
+                    const kotor::Vec3 p0 = corner(fixed);
+                    const bool facing = kotor::dot(eye - p0, outward) > 0.0f;
+                    if (facing == inside) {
+                        continue;
                     }
-                    const kotor::SceneVertex ai = ribbonVertex(a.inner, 0.0f, a.age, 0.0f, 1.0f);
-                    const kotor::SceneVertex ao = ribbonVertex(a.outer, 1.0f, a.age, 0.0f, 1.0f);
-                    const kotor::SceneVertex ci = ribbonVertex(c.inner, 0.0f, std::min(c.age, 1.0f), 0.0f, 1.0f);
-                    const kotor::SceneVertex co = ribbonVertex(c.outer, 1.0f, std::min(c.age, 1.0f), 0.0f, 1.0f);
-                    vertices.insert(vertices.end(), {ai, ao, co, ai, co, ci});
+                    const kotor::Vec3 p1 = corner(fixed | b1);
+                    const kotor::Vec3 p2 = corner(fixed | b1 | b2);
+                    const kotor::Vec3 p3 = corner(fixed | b2);
+                    vertices.insert(vertices.end(), {bladeVertex(p0), bladeVertex(p1), bladeVertex(p2), bladeVertex(p0),
+                                                     bladeVertex(p2), bladeVertex(p3)});
                 }
             }
-            // The blade itself while it swings: a strip facing the camera along its line.
-            if (swing > 0.0f && vertices.size() + 6u <= kRibbonSlotVertices) {
-                const kotor::Vec3 base = bladeBase;
-                const kotor::Vec3 tip = bladeTip;
-                const kotor::Vec3 mid = (base + tip) * 0.5f;
-                kotor::Vec3 side = kotor::cross(tip - base, eye - mid);
-                const float sideLength = kotor::length(side);
-                if (sideLength > 1e-6f) {
-                    side = side * (kBladeHalfWidth / sideLength);
-                    const kotor::Vec3 axis = (tip - base) * (1.0f / length);
-                    const kotor::Vec3 end = tip + axis * (kBladeHalfWidth * 0.5f);
-                    const kotor::SceneVertex b0 = ribbonVertex(base - side, -1.0f, -1.0f, 0.0f, swing);
-                    const kotor::SceneVertex b1 = ribbonVertex(base + side, 1.0f, -1.0f, 0.0f, swing);
-                    const kotor::SceneVertex t0 = ribbonVertex(end - side, -1.0f, -1.0f, 1.0f, swing);
-                    const kotor::SceneVertex t1 = ribbonVertex(end + side, 1.0f, -1.0f, 1.0f, swing);
-                    vertices.insert(vertices.end(), {b0, b1, t1, b0, t1, t0});
-                }
-            }
-            const std::uint32_t count = static_cast<std::uint32_t>(vertices.size()) - first;
-            if (count > 0u) {
-                draws.push_back({first, count, colour, flicker});
+            draw.count = static_cast<std::uint32_t>(vertices.size()) - draw.first;
+            if (draw.count > 0u) {
+                draws.push_back(draw);
             }
         }
     }
@@ -560,60 +640,68 @@ void VulkanScene::drawSaberRibbons(VkCommandBuffer commandBuffer, PushConstants&
     if (draws.empty()) {
         return;
     }
-    if (ribbonBuffer_ == VK_NULL_HANDLE) {
+    if (bladeBuffer_ == VK_NULL_HANDLE) {
         std::string error;
-        const VkDeviceSize bytes = static_cast<VkDeviceSize>(kRibbonSlots) * kRibbonSlotVertices * sizeof(kotor::SceneVertex);
+        const VkDeviceSize bytes = static_cast<VkDeviceSize>(kBladeSlots) * kBladeSlotVertices * sizeof(kotor::SceneVertex);
         if (!createBuffer(bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, ribbonBuffer_,
-                          ribbonMemory_, error)
-            || vkMapMemory(device_, ribbonMemory_, 0, VK_WHOLE_SIZE, 0, &ribbonMapped_) != VK_SUCCESS) {
-            logWarn(concat("remaster scifi: saber ribbon buffer failed: ", error));
-            destroySaberRibbons();
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, bladeBuffer_,
+                          bladeMemory_, error)
+            || vkMapMemory(device_, bladeMemory_, 0, VK_WHOLE_SIZE, 0, &bladeMapped_) != VK_SUCCESS) {
+            logWarn(concat("remaster saber: blade buffer failed: ", error));
+            destroySaberBlades();
             return;
         }
     }
-    const VkDeviceSize sliceBytes = static_cast<VkDeviceSize>(kRibbonSlotVertices) * sizeof(kotor::SceneVertex);
-    const VkDeviceSize sliceOffset = sliceBytes * (ribbonFrame_++ % kRibbonSlots);
-    std::memcpy(static_cast<char*>(ribbonMapped_) + sliceOffset, vertices.data(), vertices.size() * sizeof(kotor::SceneVertex));
+    const VkDeviceSize sliceBytes = static_cast<VkDeviceSize>(kBladeSlotVertices) * sizeof(kotor::SceneVertex);
+    const VkDeviceSize sliceOffset = sliceBytes * (bladeFrame_++ % kBladeSlots);
+    std::memcpy(static_cast<char*>(bladeMapped_) + sliceOffset, vertices.data(), vertices.size() * sizeof(kotor::SceneVertex));
 
     const PushConstants saved = push;
-    const float identity[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
-    std::memcpy(push.modelRows, identity, sizeof(identity));
-    std::memcpy(push.viewProjection, identity, sizeof(identity));
-    push.viewProjection[12] = 1.0f; // binding 1 read as a velocity, times 0 s: no motion of its own
-    push.viewProjection[13] = 2.0f;
-    push.viewProjection[14] = 0.0f;
-    push.viewProjection[15] = 0.0f;
-    push.uv[0] = 1.0f;
-    push.uv[1] = 1.0f;
-    push.uv[2] = 0.0f;
-    push.uv[3] = 0.0f;
-    const VkBuffer buffers[2] = {ribbonBuffer_, ribbonBuffer_};
+    const VkBuffer buffers[2] = {bladeBuffer_, bladeBuffer_};
     const VkDeviceSize offsets[2] = {sliceOffset, sliceOffset};
     const VkDeviceSize strides[2] = {sizeof(kotor::SceneVertex), 3u * sizeof(float)};
     vkCmdBindVertexBuffers2(commandBuffer, 0, 2, buffers, offsets, nullptr, strides);
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, energy_.additive);
     vkCmdSetCullMode(commandBuffer, VK_CULL_MODE_NONE);
     vkCmdSetDepthWriteEnable(commandBuffer, VK_FALSE);
-    vkCmdSetDepthTestEnable(commandBuffer, VK_TRUE);
     const VkDescriptorSet white = textures_.back().descriptor;
     const VkDescriptorSet sets[4] = {white, white, white, white};
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout(), 0, 4, sets, 0, nullptr);
-    const kotor::SciFiSettings& settings = file->scifi;
     for (const Draw& draw : draws) {
+        // The push layout of ENERGY_SABER (energy_common.glsl): the four lines in the model rows, the previous model
+        // rows, uv and params; the radii in their w.
+        const auto put = [](float* to, kotor::Vec3 p, float w) {
+            to[0] = p.x;
+            to[1] = p.y;
+            to[2] = p.z;
+            to[3] = w;
+        };
+        put(push.modelRows + 0, draw.lines[0], kBladeCore);
+        put(push.modelRows + 4, draw.lines[1], kBladeGlow);
+        put(push.modelRows + 8, draw.lines[2], kBladeHalo);
+        put(push.viewProjection + 0, draw.lines[3], kBladeMargin);
+        put(push.viewProjection + 4, draw.lines[4], 0.0f);
+        put(push.viewProjection + 8, draw.lines[5], 0.0f);
+        put(push.uv, draw.lines[6], 0.0f);
+        put(push.params, draw.lines[7], 0.0f);
+        push.viewProjection[12] = 1.0f; // motion: no motion of its own (energy.vert keeps the box where it is)
+        push.viewProjection[13] = 2.0f;
+        push.viewProjection[14] = 0.0f;
+        push.viewProjection[15] = 0.0f;
         float* e = push.lightPositions;
         e[0] = draw.colour.x;
         e[1] = draw.colour.y;
         e[2] = draw.colour.z;
-        e[3] = kEnergySaberRibbon;
+        e[3] = static_cast<float>(kotor::EnergyKind::Saber);
         e[4] = clock;
         e[5] = draw.flicker;
-        e[6] = 0.0f;
-        e[7] = settings.saber.trail;
+        e[6] = draw.phase;
+        e[7] = trailKnob;
         e[8] = 0.0f;
         e[9] = 1.0f;
-        e[10] = settings.saber.core;
-        e[11] = settings.saber.glow;
+        e[10] = coreKnob;
+        e[11] = glowKnob;
+        vkCmdSetDepthTestEnable(commandBuffer, draw.inside ? VK_FALSE : VK_TRUE);
         vkCmdPushConstants(commandBuffer, activeLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(push), &push);
         vkCmdDraw(commandBuffer, draw.count, 1, draw.first, 0);

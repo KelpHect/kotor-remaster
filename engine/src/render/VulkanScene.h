@@ -681,22 +681,30 @@ private:
     std::vector<kotor::EnergyKind> energyKinds_;
     std::vector<kotor::Vec3> energyColours_;
     bool energyLogged_ = false;
-    // The saber ribbon (VulkanSciFi.cpp drawSaberRibbons): each lit blade's world line over the last ~0.1 s of scene
-    // time, keyed by mesh uid and blade, drawn after the blended batches as a fading ribbon plus, while the blade
-    // swings, the blade itself (the retail sweep then fades out, energy.frag saber()).
-    struct SaberRibbonSample {
+    // Lane saber (VulkanSciFi.cpp drawSaberBlades, docs/remaster/scifi.md "Saber blade"): in the remaster every lit
+    // lightsaber blade is drawn as a volume (energy.frag saberVolume: an analytic glow around the blade's line,
+    // white-hot core, film flicker, a motion trail from its recent lines) instead of retail's textured planes. Per
+    // scene texture: 1 when it is a blade texture (w_lsabre*, or the "scifi" block's saber kind). drawBatch keeps a
+    // blade batch's model rows (saberModelRows_) and skips its planes; drawSaberBlades draws the volumes after the
+    // blended batches. Each blade's world line is kept for the last ~0.1 s of scene time (saberHistory_, keyed by mesh
+    // uid and blade) for the trail.
+    std::vector<std::uint8_t> saberTextures_;
+    struct SaberSample {
         float clock = 0.0f;
         kotor::Vec3 base;
         kotor::Vec3 tip;
     };
-    std::unordered_map<std::uint64_t, std::vector<SaberRibbonSample>> saberHistory_;
+    std::unordered_map<std::uint64_t, std::vector<SaberSample>> saberHistory_;
     std::unordered_map<std::uint64_t, std::array<float, 12>> saberModelRows_; // this frame's model rows per blade mesh
-    VkBuffer ribbonBuffer_ = VK_NULL_HANDLE;
-    VkDeviceMemory ribbonMemory_ = VK_NULL_HANDLE;
-    void* ribbonMapped_ = nullptr;
-    std::uint64_t ribbonFrame_ = 0;
-    void drawSaberRibbons(VkCommandBuffer commandBuffer, PushConstants& push);
-    void destroySaberRibbons();
+    VkBuffer bladeBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory bladeMemory_ = VK_NULL_HANDLE;
+    void* bladeMapped_ = nullptr;
+    std::uint64_t bladeFrame_ = 0;
+    bool mainView_ = false; // recordMeshes draws the main remaster view (not a GUI preview)
+    bool saberBlade(const kotor::TextureBatch& batch) const;
+    bool relitGlass(const kotor::TextureBatch& batch) const; // VulkanScene.cpp: a relit windscreen (relightGlass)
+    void drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& push);
+    void destroySaberBlades();
     const GpuMesh* drawingMesh_ = nullptr; // the mesh drawBatch draws from (recordMeshes), null for particles
 };
 
