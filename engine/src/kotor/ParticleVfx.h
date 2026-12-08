@@ -33,6 +33,14 @@ struct HeatHazeSettings {
     float nearDistance = 6.0f; // metres: no shimmer nearer the eye than this (the player stays crisp)
     std::optional<float> baseHeight; // world z of the hot ground; default the volumetrics' base, else the entry
     bool fires = true;       // fire emitters are heat sources too (with "particles")
+    // Lane worlds: the inferior mirage: hot ground far off and seen at a grazing angle mirrors the sky above the
+    // horizon as a shimmering, watery band (0 = off .. 1).
+    float mirage = 0.0f;
+    float mirageAngle = 1.2f;   // degrees below the horizon the band reaches
+    float mirageStart = 120.0f; // metres: no mirage nearer (the characters and the near crawler stay crisp)
+    // Lane worlds: metres past which the shimmer no longer fades with the seen point's height above the hot ground
+    // (the painted backdrop's far ground lies at its own height); 0 = always fades (as before).
+    float farDistance = 0.0f;
     std::vector<HeatSource> sources;
 };
 

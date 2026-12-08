@@ -1046,7 +1046,7 @@ inline constexpr std::uint32_t kHeatHazeFragPushConstantBytes = 0u;
 inline constexpr std::uint32_t kHeatHazeFragSet0Binding0Count = 1u; // combined_image_sampler sceneCopy
 inline constexpr std::uint32_t kHeatHazeFragSet0Binding1Count = 1u; // combined_image_sampler sceneDepth
 inline constexpr std::uint32_t kHeatHazeFragSet0Binding2Count = 1u; // uniform_buffer HazeFrame
-inline constexpr std::uint32_t kHeatHazeFragSet0Binding2BlockBytes = 640u;
+inline constexpr std::uint32_t kHeatHazeFragSet0Binding2BlockBytes = 656u;
 
 // vfx_particle.frag (frag)
 inline constexpr std::uint32_t kVfxParticleFragPushConstantBytes = 256u;

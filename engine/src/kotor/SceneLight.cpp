@@ -1022,6 +1022,18 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "fires") {
                     return s.boolean(f, p, h.fires);
                 }
+                if (k == "mirage") {
+                    return s.number(f, p, 0.0f, 1.0f, h.mirage);
+                }
+                if (k == "mirage_angle") {
+                    return s.number(f, p, 0.05f, 10.0f, h.mirageAngle);
+                }
+                if (k == "mirage_start") {
+                    return s.number(f, p, 0.0f, 5000.0f, h.mirageStart);
+                }
+                if (k == "far") {
+                    return s.number(f, p, 0.0f, 10000.0f, h.farDistance);
+                }
                 if (k == "sources") {
                     const JsonArray* list = f.array();
                     if (list == nullptr || list->size() > kMaxHeatSources) {
