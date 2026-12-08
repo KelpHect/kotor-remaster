@@ -154,15 +154,50 @@ Vec3 lunarDirection(float hours, float latitudeDegrees, float northAzimuthDegree
                          northAzimuthDegrees * kRadians, elevationDegrees);
 }
 
+namespace {
+// The hour angle (degrees) a moon with drift `drift` (degrees an hour) has turned since 18:00. From 18:00 to 06:00 it
+// turns at 15 - drift; by day the same drift is balanced at 15 + drift, so a game day turns exactly 360 and the moon is in
+// the same place each day. The clock has no day count to carry the drift across midnight, so this keeps it continuous.
+float windowedHourAngle(float hours, float drift)
+{
+    float n = std::fmod(hours - 18.0f, 24.0f);
+    if (n < 0.0f) {
+        n += 24.0f;
+    }
+    return n <= 12.0f ? (15.0f - drift) * n : 15.0f * n + drift * (n - 24.0f);
+}
+} // namespace
+
+Vec3 moonDirectionAt(const MoonDisc& moon, float hours, const TimeOfDaySettings& time, float* elevationDegrees)
+{
+    // The disc's place at its own time as the solar model's hour angle and declination: the inverse of bodyDirection
+    // (east = x cos n - y sin n, northward = x sin n + y cos n, up = z, n the compass north).
+    const float az = moon.azimuth * kRadians;
+    const float el = moon.elevation * kRadians;
+    const float north = time.northAzimuth * kRadians;
+    const float x = std::sin(az) * std::cos(el);
+    const float y = std::cos(az) * std::cos(el);
+    const float up = std::sin(el);
+    const float east = x * std::cos(north) - y * std::sin(north);
+    const float northward = x * std::sin(north) + y * std::cos(north);
+    const float lat = time.latitude * kRadians;
+    const float dec = std::asin(std::clamp(std::sin(lat) * up + std::cos(lat) * northward, -1.0f, 1.0f));
+    const float hourAtRef = std::atan2(-east, std::cos(lat) * up - std::sin(lat) * northward);
+    // The sun turns 15 degrees a game hour (the game's 24 hours are one day). A moon of period P standard days on a day
+    // of D standard hours loses 15 D / (24 P) degrees an hour against the sky: that is its drift, seen at night.
+    const float drift = moon.periodDays > 0.0f ? 15.0f * time.dayHours / (24.0f * moon.periodDays) : 0.0f;
+    const float hour = hourAtRef + (windowedHourAngle(hours, drift) - windowedHourAngle(moon.atHours, drift)) * kRadians;
+    return bodyDirection(hour, dec, lat, north, elevationDegrees);
+}
+
 SkyState skyAt(const TimeOfDaySettings& time, float hours)
 {
     SkyState sky;
     sky.hours = wrapHours(hours);
     sky.sunDirection = solarDirection(sky.hours, time.latitude, time.northAzimuth, time.dayOfYear, &sky.sunElevation);
-    if (time.moonDirection) {
-        // "moon_key": "sky": the light comes from the moon the player sees (a fixed disc on the sky).
-        sky.moonDirection = normalize(*time.moonDirection);
-        sky.moonElevation = std::asin(std::clamp(sky.moonDirection.z, -1.0f, 1.0f)) / kRadians;
+    if (time.moonKeyDisc) {
+        // "moon_key": "sky": the light comes from the moon the player sees, where that moon stands at this time.
+        sky.moonDirection = moonDirectionAt(*time.moonKeyDisc, sky.hours, time, &sky.moonElevation);
     } else {
         sky.moonDirection =
             lunarDirection(sky.hours, time.latitude, time.northAzimuth, time.dayOfYear, &sky.moonElevation);
@@ -229,8 +264,7 @@ std::vector<std::string> applyRelight(const SceneLight& file, Scene& scene)
     state->settings = file.relight.value_or(RelightSettings{});
     state->timeOfDay = file.timeOfDay;
     if (state->timeOfDay && state->timeOfDay->moonKeyFromSky) {
-        // The brightest night disc of sky.moons, in the direction the atmosphere pass draws it (compass azimuth:
-        // 0 toward +y, 90 toward +x).
+        // The brightest night disc of sky.moons: the moon key follows that disc through the time of day (skyAt).
         const MoonDisc* brightest = nullptr;
         for (const MoonDisc& moon : file.sky.moons) {
             if (brightest == nullptr || moon.night > brightest->night) {
@@ -238,10 +272,7 @@ std::vector<std::string> applyRelight(const SceneLight& file, Scene& scene)
             }
         }
         if (brightest != nullptr) {
-            const float az = brightest->azimuth * kRadians;
-            const float el = brightest->elevation * kRadians;
-            state->timeOfDay->moonDirection =
-                Vec3{std::sin(az) * std::cos(el), std::cos(az) * std::cos(el), std::sin(el)};
+            state->timeOfDay->moonKeyDisc = *brightest;
         }
     }
     state->fileLightCount = std::min(file.lights.size(), scene.lights.size());
