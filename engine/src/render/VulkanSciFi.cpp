@@ -252,6 +252,9 @@ constexpr float kBladeMargin = 0.24f;    // the proxy box past the lines: past i
 constexpr float kBladeTipTrim = 0.01f;   // the planes run a little past the core's end
 constexpr float kTrailSpan = 0.05f;      // seconds of the blade's path the trail shows (three lines back): about a
                                          // film camera's shutter at 24 fps, three frames at 60
+constexpr float kTrailMaxSweep = 0.44f;  // the trail's widest turn of the blade (rad, 25 degrees): a fast swing (or an
+                                         // animation's loop snapping the pose) smears a short arc, not a fan
+constexpr float kTrailMaxSmear = 0.35f;  // and the farthest its tip's smear reaches back (m)
 constexpr std::uint32_t kBladeSlots = 4u; // frames in flight the host ring covers
 constexpr std::uint32_t kBladeSlotVertices = 4096u;
 
@@ -596,8 +599,32 @@ void VulkanScene::drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& 
             draw.phase = phase;
             draw.lines[0] = base;
             draw.lines[1] = tip;
+            // The span the trail shows: kTrailSpan, cut where the blade has turned kTrailMaxSweep or its tip moved
+            // kTrailMaxSmear (between the steps where that is crossed), so it stays a short smear behind the blade.
+            float span = kTrailSpan;
+            {
+                const float length0 = kotor::length(tip - base);
+                const kotor::Vec3 now = length0 > 1e-5f ? (tip - base) * (1.0f / length0) : kotor::Vec3{0.0f, 0.0f, 1.0f};
+                constexpr int kSteps = 16;
+                float previous = 0.0f;
+                for (int step = 1; step <= kSteps; ++step) {
+                    const float age = kTrailSpan * static_cast<float>(step) / static_cast<float>(kSteps);
+                    const auto [b, t] = at(age);
+                    const float lengthThen = kotor::length(t - b);
+                    const float turn = lengthThen > 1e-5f
+                        ? std::acos(std::clamp(kotor::dot((t - b) * (1.0f / lengthThen), now), -1.0f, 1.0f))
+                        : 0.0f;
+                    const float reach = std::max(turn / kTrailMaxSweep, kotor::length(t - tip) / kTrailMaxSmear);
+                    if (reach > 1.0f) {
+                        const float f = reach > previous ? (1.0f - previous) / (reach - previous) : 0.0f;
+                        span = kTrailSpan * (static_cast<float>(step - 1) + f) / static_cast<float>(kSteps);
+                        break;
+                    }
+                    previous = reach;
+                }
+            }
             for (int j = 1; j <= 3; ++j) {
-                const auto [b, t] = at(kTrailSpan * static_cast<float>(j) / 3.0f);
+                const auto [b, t] = at(span * static_cast<float>(j) / 3.0f);
                 draw.lines[static_cast<std::size_t>(j) * 2u] = b;
                 draw.lines[static_cast<std::size_t>(j) * 2u + 1u] = t;
             }
