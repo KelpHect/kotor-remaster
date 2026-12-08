@@ -710,6 +710,19 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         logInfo(concat("WALK stance step=", stepNo_, " ", how, " ok=", ok ? 1 : 0));
         return done(game, ok, how);
     }
+    if (verb_ == "anim") {
+        // Authoring and captures only: `anim <clip> [loop]` plays a model clip on the controlled creature (a lightsaber
+        // swing, c2a1, for the blade captures). FAIL: no-body, or the model has no such clip.
+        if (positional().empty()) {
+            return done(game, false, "reason=usage: anim <clip> [loop]");
+        }
+        const std::string clip = lowerText(positional()[0]);
+        const bool loop = positional().size() > 1u && lowerText(positional()[1]) == "loop";
+        const std::size_t body = game.bodyOfObject(game.controlledObject());
+        const bool ok = body != kNone && game.playAnimation(body, clip, loop);
+        logInfo(concat("WALK anim step=", stepNo_, " clip=", clip, " loop=", loop ? 1 : 0, " ok=", ok ? 1 : 0));
+        return done(game, ok, concat("clip=", clip));
+    }
     if (verb_ == "save" && !positional().empty()) {
         // Authoring and captures only: `save <path>` writes the player state as --save/--load use it (GameSession::save).
         const bool ok = game.save(std::filesystem::path(positional()[0]));

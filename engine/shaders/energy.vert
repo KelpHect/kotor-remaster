@@ -1,10 +1,10 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Remaster sci-fi energy surfaces (lane holo, docs/remaster/scifi.md): the vertex stage of the saber blade, the
-// hologram and the force field. scene.vert's remaster path (same inputs, push block and frame block) plus the
+// Remaster sci-fi energy surfaces (lane holo, docs/remaster/scifi.md): the vertex stage of the saber blade's volume,
+// the hologram and the force field. scene.vert's remaster path (same inputs, push block and frame block) plus the
 // hologram's vertex jitter: a small sideways shake, stronger inside the interference band and in the short glitch
-// bursts (energy_common.glsl).
+// bursts (energy_common.glsl). The blade's box comes in world space (its rows carry the blade's lines).
 // The screen overlay draws with scene_rm.vert itself (same depth as the batch under it).
 
 #include "energy_common.glsl"
@@ -46,22 +46,27 @@ layout(set = 4, binding = 0) uniform Frame {
 
 void main()
 {
+    float kind = pc.lightPositions[0].w;
+    bool volume = abs(kind - ENERGY_SABER) < 0.5;
     vec4 local = vec4(aPosition, 1.0);
-    vec3 world = vec3(dot(pc.modelRows[0], local), dot(pc.modelRows[1], local), dot(pc.modelRows[2], local));
-    vNormal = vec3(dot(pc.modelRows[0].xyz, aNormal), dot(pc.modelRows[1].xyz, aNormal), dot(pc.modelRows[2].xyz, aNormal));
+    vec3 world = volume ? aPosition
+                        : vec3(dot(pc.modelRows[0], local), dot(pc.modelRows[1], local), dot(pc.modelRows[2], local));
+    vNormal = volume ? aNormal
+                     : vec3(dot(pc.modelRows[0].xyz, aNormal), dot(pc.modelRows[1].xyz, aNormal), dot(pc.modelRows[2].xyz, aNormal));
     vTexCoord = aTexCoord;
     vTexCoord1 = aTexCoord1;
     vTint = aTint;
     vLit = vec3(1.0);
     vec3 previousWorld;
-    if (pc.motion.x > 0.5) {
+    if (volume) {
+        previousWorld = world; // the box has no motion of its own (the blade's is its trail)
+    } else if (pc.motion.x > 0.5) {
         previousWorld = world - aPrevious * pc.motion.z;
     } else {
         vec4 previousLocal = vec4(aPrevious, 1.0);
         previousWorld = vec3(dot(pc.previousModelRows[0], previousLocal), dot(pc.previousModelRows[1], previousLocal),
                              dot(pc.previousModelRows[2], previousLocal));
     }
-    float kind = pc.lightPositions[0].w;
     float clock = pc.lightPositions[1].x;
     float seed = pc.lightPositions[1].z;
     if (abs(kind - ENERGY_HOLOGRAM) < 0.5) {

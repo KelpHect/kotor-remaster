@@ -179,9 +179,10 @@ vec2 pbrParallax(vec2 uv, PbrFrame f, float depth, out bool moved)
 }
 #include "thin_card.glsl"
 // lightColours[3] bit 31: a relit object (a creature, door or placeable: VulkanScene::drawBatch, relight "creatures");
-// the bump fields stay in bits 0..27.
+// bit 30: a relit windscreen (VulkanScene::relitGlass, relight.glsl relightGlass); the bump fields stay in bits 0..27.
 const uint kRelitObjectBit = 0x80000000u;
-#define BUMP_FIELD (pc.lightColours[3] & ~kRelitObjectBit)
+const uint kRelitGlassBit = 0x40000000u;
+#define BUMP_FIELD (pc.lightColours[3] & ~(kRelitObjectBit | kRelitGlassBit))
 #else
 #define BUMP_FIELD pc.lightColours[3]
 #endif
@@ -498,6 +499,15 @@ void main()
             // Its own glow (a light, a screen, a lamp's bulb or window as the lamp switches: docs/remaster/relight.md).
             vec4 emitter = rl.emitters[emitterSlot - 1];
             radiance += albedo * (emitter.x * surfaceEmissionMask(emitter.z > 0.5 ? kSurfEmitChroma : 0u, emitter.xy, texel.rgb));
+        }
+        if ((pc.lightColours[3] & kRelitGlassBit) != 0u) {
+            // A vehicle's windscreen (lane saber): tinted, glossy glass in place of its texture lit as a pale albedo
+            // (relight.glsl relightGlass). Its own smooth face, not the lane pbr map's relief; an emitter (the cockpit's
+            // systems coming on) is a faint glow inside it.
+            vec3 face = dot(gRelightShadowNormal, gRelightShadowNormal) > 0.5 ? gRelightShadowNormal : normal;
+            float inside = emitterSlot > 0 && emitterSlot <= kRelightEmitters ? rl.emitters[emitterSlot - 1].x : 0.0;
+            radiance = relightGlass(vWorld, face, texel.rgb, lit.irradiance, inside, gl_FragCoord.xy);
+            gRelitEnvWeight = 0.0;
         }
 #ifdef NATURE
         radiance += natureRelight(vWorld, normal, albedo, gl_FragCoord.xy); // hook 2: sun through leaves, sheen
