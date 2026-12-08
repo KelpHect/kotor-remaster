@@ -430,11 +430,56 @@ void VulkanScene::destroySaberBlades()
     }
 }
 
+VkDescriptorSet VulkanScene::saberDepthSet()
+{
+    if (depthSampleView_ == VK_NULL_HANDLE || descriptorSetLayout_ == VK_NULL_HANDLE) {
+        return VK_NULL_HANDLE;
+    }
+    if (saberDepthPool_ == VK_NULL_HANDLE) {
+        VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+        VkDescriptorPoolCreateInfo poolInfo{};
+        poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        poolInfo.maxSets = 1;
+        poolInfo.poolSizeCount = 1;
+        poolInfo.pPoolSizes = &size;
+        if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &saberDepthPool_) != VK_SUCCESS) {
+            saberDepthPool_ = VK_NULL_HANDLE;
+            return VK_NULL_HANDLE;
+        }
+        VkDescriptorSetAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocate.descriptorPool = saberDepthPool_;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &descriptorSetLayout_;
+        if (vkAllocateDescriptorSets(device_, &allocate, &saberDepthSet_) != VK_SUCCESS) {
+            saberDepthSet_ = VK_NULL_HANDLE;
+            return VK_NULL_HANDLE;
+        }
+        saberDepthView_ = VK_NULL_HANDLE;
+    }
+    if (saberDepthView_ != depthSampleView_) {
+        // The depth is remade on a resize, after the device has gone idle (resize clears saberDepthView_).
+        VkDescriptorImageInfo image{sampler_, depthSampleView_, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = saberDepthSet_;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &image;
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        saberDepthView_ = depthSampleView_;
+    }
+    return saberDepthSet_;
+}
+
 // The lit blades as volumes (lane saber). For each blade drawBatch skipped this frame: its world line (bladeLines,
 // placed by the model rows its own draw used), its lines 1/3, 2/3 and 3/3 of kTrailSpan ago (resampled from the kept
 // history, so the trail's length does not depend on the frame rate), and a box around all four, kBladeMargin wider.
 // energy.frag saberVolume shades the box's faces facing the eye (depth tested, so walls and bodies in front hide
-// it); from inside the box, its far faces without the depth test. The blade's colour is its light's
+// it); from inside the box, its far faces without the depth test. The box test alone lets a blade a hand behind a body
+// shine through it (the box's near face is in front of the body), so with the depth hook the scene depth is read-only
+// around the draws and saberVolume stops each eye ray at the opaque surface (set 1, energy.frag sceneDepth). The blade's colour is its light's
 // (saberBladeColour), its flicker the light's (saberFlicker: same phase, so the two breathe together).
 void VulkanScene::drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& push)
 {
@@ -657,6 +702,11 @@ void VulkanScene::drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& 
     std::memcpy(static_cast<char*>(bladeMapped_) + sliceOffset, vertices.data(), vertices.size() * sizeof(kotor::SceneVertex));
 
     const PushConstants saved = push;
+    // The depth read-only around the volumes (the hook ends and resumes rendering, so before any binding).
+    const VkDescriptorSet depthSet = depthReadHook_ && !msaaActive_ ? saberDepthSet() : VK_NULL_HANDLE;
+    if (depthSet != VK_NULL_HANDLE) {
+        depthReadHook_(commandBuffer, true);
+    }
     const VkBuffer buffers[2] = {bladeBuffer_, bladeBuffer_};
     const VkDeviceSize offsets[2] = {sliceOffset, sliceOffset};
     const VkDeviceSize strides[2] = {sizeof(kotor::SceneVertex), 3u * sizeof(float)};
@@ -665,7 +715,7 @@ void VulkanScene::drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& 
     vkCmdSetCullMode(commandBuffer, VK_CULL_MODE_NONE);
     vkCmdSetDepthWriteEnable(commandBuffer, VK_FALSE);
     const VkDescriptorSet white = textures_.back().descriptor;
-    const VkDescriptorSet sets[4] = {white, white, white, white};
+    const VkDescriptorSet sets[4] = {white, depthSet != VK_NULL_HANDLE ? depthSet : white, white, white};
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout(), 0, 4, sets, 0, nullptr);
     for (const Draw& draw : draws) {
         // The push layout of ENERGY_SABER (energy_common.glsl): the four lines in the model rows, the previous model
@@ -697,7 +747,7 @@ void VulkanScene::drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& 
         e[5] = draw.flicker;
         e[6] = draw.phase;
         e[7] = trailKnob;
-        e[8] = 0.0f;
+        e[8] = depthSet != VK_NULL_HANDLE ? 1.0f : 0.0f; // set 1 holds the scene depth
         e[9] = 1.0f;
         e[10] = coreKnob;
         e[11] = glowKnob;
@@ -705,6 +755,9 @@ void VulkanScene::drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& 
         vkCmdPushConstants(commandBuffer, activeLayout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(push), &push);
         vkCmdDraw(commandBuffer, draw.count, 1, draw.first, 0);
+    }
+    if (depthSet != VK_NULL_HANDLE) {
+        depthReadHook_(commandBuffer, false);
     }
     push = saved;
 }

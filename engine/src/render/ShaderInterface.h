@@ -121,6 +121,7 @@ inline constexpr std::uint32_t kEnergyVertSet4Binding0BlockBytes = 208u;
 // energy.frag (frag)
 inline constexpr std::uint32_t kEnergyFragPushConstantBytes = 256u;
 inline constexpr std::uint32_t kEnergyFragSet0Binding0Count = 1u; // combined_image_sampler sceneTexture
+inline constexpr std::uint32_t kEnergyFragSet1Binding0Count = 1u; // combined_image_sampler sceneDepth
 inline constexpr std::uint32_t kEnergyFragSet4Binding0Count = 1u; // uniform_buffer Frame
 inline constexpr std::uint32_t kEnergyFragSet4Binding0BlockBytes = 208u;
 
