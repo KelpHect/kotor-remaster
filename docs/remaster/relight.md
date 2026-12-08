@@ -100,7 +100,9 @@ listed `sky.rooms`, sky-class surfaces, unlit or effect surfaces) take their lig
 | `sand` | none | lane worlds: `{"textures": [...], "retro": 0..2, "glint": 0..8, "glint_density": 0..4}`: the listed textures are wind-sorted sand. Their diffuse lobe is Oren-Nayar (sigma 0.5, a dusty rather than plastic Lambert falloff) times a back-scatter lobe `1 + retro x max(v.l, 0)^4` (brighter with the sun behind the eye), and sparse quartz-grain glints flash where a grain's random facet (within about 25 degrees of the normal) mirrors a key light into the eye: world-anchored cells never finer than the pixel's footprint (powers of two), close range only (full to 4 m, gone by 10 m: further out a lone glint read as a fleck of paint). The texture is marked by emitter slot 255 in the relit material word (`VulkanScene::kRelightSandSlot`) |
 
 `"time_of_day"`: `hours` (local solar time), `latitude`, `north_azimuth` (where north lies on the area's compass:
-0 = +Y, 90 = +X), `day_of_year` (172), `moon_colour`, `moon_intensity`. With it the file may not give
+0 = +Y, 90 = +X), `day_of_year` (172), `day_hours` (24: the planet's day in standard hours; the game's 24 hours are one
+day, so the sun turns 15° a game hour whatever the planet's day, and the drift of a moon with a
+`period_days`), `moon_colour`, `moon_intensity`. With it the file may not give
 `sun.azimuth` / `elevation`. Solar model: declination from the day, hour angle 15° an hour; the moon follows the sun's
 path half a day later. The sun's colour comes from the air mass (gold, then red, near the horizon) and fades out just
 below it; the moon (cool, dim) takes over as the key light below -2°. Lights in `lights[]` with `"on_at_night": true`
@@ -108,7 +110,8 @@ follow the dusk (`SkyState::night`).
 
 Lane worlds, both optional (a file without them keeps its day look all night):
 - `"moon_key": "sky"` takes the moon key light from the brightest (`night`) disc of `sky.moons`, the moon the player
-  sees, instead of the lunar path (`"path"`, the default).
+  sees, instead of the lunar path (`"path"`, the default). That disc turns with the time of day (`moonDirectionAt`,
+  atmosphere.md "Sky"), so the moonlight comes from wherever the visible moon stands.
 - `"night": {...}` is the look at full night, blended in by `SkyState::night`: `exposure` (stops added, 0), `saturation`
   (x the grade's, 1), `temperature` (added to the grade's, 0), `contrast` (x the grade's, 1), `fill` (x the sky / ground
   hemisphere under the moon key, 1), `sky_gain` (cap on the procedural sky's night adaptation gain, 2.5 = none),

@@ -29,12 +29,18 @@ struct SunDisc {
     float light = 0.0f;           // a second sun's share of the key light it adds to the haze and far terrain
 };
 
-// Lane worlds: one of the planet's moons on the sky ("sky": {"moons": [...]}): a disc fixed on the sky like the
-// painted dome's moons (compass azimuth, elevation), its phase lit by the key sun, pale against the day sky and
-// brighter at night. Drawn behind the clouds, over the procedural or the painted sky.
+// Lane worlds: one of the planet's moons on the sky ("sky": {"moons": [...]}): a disc at its compass azimuth and
+// elevation at local time `atHours` (its phase), its phase lit by the key sun, pale against the day sky and brighter
+// at night. With a time of day it turns about the celestial pole with the sun, less its orbital drift (Relight.h
+// moonDirectionAt). Drawn behind the clouds, over the procedural or the painted sky.
 struct MoonDisc {
     float azimuth = 0.0f;          // compass degrees (0 north, 90 east), as the scene's north_azimuth sets north
     float elevation = 30.0f;       // degrees above the horizon
+    float atHours = 22.5f;         // the local time at which azimuth and elevation hold (the moon's orbital phase)
+    // The sidereal orbit in standard days. The drift against the sky is 15 x day_hours / (24 x period_days) degrees
+    // a game hour: the moon turns at 15 less that from 18:00 to 06:00 and at 15 plus that by day, so each day ends where
+    // it began (the clock has no day count). 0 = no drift, the moon keeps pace with the sun.
+    float periodDays = 0.0f;
     float diameter = 8.0f;         // degrees across (retail paints its moons large)
     Vec3 colour{0.92f, 0.92f, 0.95f}; // albedo tint (display-referred)
     float day = 0.6f;              // the lit side by day: x the sky's own brightness behind it (a pale disc)
