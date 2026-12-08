@@ -65,6 +65,12 @@ motion (masked: the surface behind keeps its motion) and FSR's reactive mask (bl
   side, at a slant and end-on (a white disc in a coloured ring). Length, colour and ignite/retract follow the mesh
   (the powerup and powerdown clips scale it); the brightness flickers with `saberFlicker`; the glow's width hums
   along the blade a few percent. The block's `core` and `glow` knobs scale the two.
+  - **Occlusion**: the box's depth test alone let a blade a hand behind a body shine through it (the box's near face
+    lies in front of the body). The backend's depth hook (`setDepthReadHook`, the soft particles' switch) makes the
+    scene depth read-only around the volumes; `saberVolume` reads it at the pixel (set 1, `sceneDepth`), turns it into
+    a distance along the eye ray and stops every integral there (core, glow, halo, the tip's ball and the trail). The
+    body hides the core; the halo fades only where the surface cuts through it. Without the hook the volume draws as
+    before.
   - **Trail**: the blade's line is kept for `kTrailSpan` (0.05 s of scene time, a film shutter) and resampled at
     1/3, 2/3 and 3/3 of it; between them 18 lines' glow is summed as a sheet, faint (a motion-blur veil, a touch of
     white right behind the blade), fading with the cube of age and toward the hilt. A still blade has none. `trail`

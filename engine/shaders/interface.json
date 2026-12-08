@@ -540,6 +540,14 @@
     "dim": "sampler2D"
    },
    {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "sceneDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
     "set": 4,
     "binding": 0,
     "kind": "uniform_buffer",

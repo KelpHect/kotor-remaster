@@ -2227,6 +2227,7 @@ void VulkanScene::resize(VkExtent2D extent, std::string& error)
     // equal the destroyed one: the distortion set is rewritten on its next use instead of trusting the handle
     // (a stale descriptor would sample a freed image).
     distortView_ = VK_NULL_HANDLE;
+    saberDepthView_ = VK_NULL_HANDLE;
     if (rt_ != nullptr) {
         rt_->resize(extent);
     }
@@ -3128,6 +3129,12 @@ void VulkanScene::shutdown()
         distortPool_ = VK_NULL_HANDLE;
         distortSet_ = VK_NULL_HANDLE;
         distortView_ = VK_NULL_HANDLE;
+    }
+    if (saberDepthPool_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device_, saberDepthPool_, nullptr);
+        saberDepthPool_ = VK_NULL_HANDLE;
+        saberDepthSet_ = VK_NULL_HANDLE;
+        saberDepthView_ = VK_NULL_HANDLE;
     }
     if (descriptorSetLayout_ != VK_NULL_HANDLE) {
         vkDestroyDescriptorSetLayout(device_, descriptorSetLayout_, nullptr);
