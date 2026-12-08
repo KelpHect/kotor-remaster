@@ -86,6 +86,7 @@ struct AtmosFrame {
     float volumeInfo[16][4]; // albedo, extinction per metre at the centre
     float hybrid0[4];        // lane worlds hybrid sky: toward the painted sun, cos of its mask radius (0 = none)
     float hybrid1[4];        // highlight lift, sin of the horizon blend, unused, 1 = hybrid
+    float dust2[4];          // ground dust gusts: strength, the fronts' travel (m), the wind's direction (xy)
 };
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosMarchCompSet0Binding7BlockBytes);
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosCompositeFragSet0Binding7BlockBytes);
@@ -1433,6 +1434,11 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         block.dust1[2] = dust.reach;
         block.dust1[3] = 1.0f;
         set4(block.dustColour, dust.colour, 0.0f);
+        // Gust fronts sweep through the layer faster than the wisps drift (2.2 x the wind), along the same wind.
+        block.dust2[0] = dust.gusts;
+        block.dust2[1] = 2.2f * dust.windSpeed * clock;
+        block.dust2[2] = std::sin(a);
+        block.dust2[3] = std::cos(a);
     }
     if (settings.volumetrics && haze.shaftLimit > 0.0f) {
         block.shaft[0] = haze.shaftLimit;

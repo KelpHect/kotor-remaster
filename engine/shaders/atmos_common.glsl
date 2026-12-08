@@ -66,6 +66,7 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 volumeInfo[kAtmosMaxVolumes];   // rgb albedo, w extinction per metre at the centre
     vec4 hybrid0;                        // lane worlds hybrid sky: xyz toward the painted sun, w cos of its mask radius
     vec4 hybrid1;                        // x highlight lift, y sin of the horizon blend, z unused, w 1 = hybrid
+    vec4 dust2;                          // ground dust gusts: x strength (0 = none), y the fronts' travel (m), zw the wind's direction
 } atmos;
 
 // The scene target stores light gamma-encoded like Classic (docs/remaster/frame.md "HDR scene colour").

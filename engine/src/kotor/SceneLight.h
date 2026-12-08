@@ -128,6 +128,7 @@ struct SceneLight {
             float windSpeed = 3.0f;      // metres per game second
             float windDirection = 60.0f; // compass degrees the wind blows toward
             float reach = 0.0f;          // metres: thinner beyond this (0 = the haze's max distance)
+            float gusts = 0.0f;          // 0..2: gust fronts rolling through with the wind, thicker and lifted higher (0 = none)
         } groundDust;
     };
 
