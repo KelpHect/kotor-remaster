@@ -75,6 +75,9 @@ struct ParticleVfxSettings {
     // Retail's fireflies (kVfxRetailFirefly): x the emitter's own count, the extras wandering near the originals.
     // Read even with "enabled": false (fireflyDensity), so a scene can thicken its fireflies alone.
     float fireflyDensity = 1.0f;
+    // Moths flitting around the file's lamps while they are lit: this many per lamp (0 = none). Read even with
+    // "enabled": false, like firefly_density.
+    float moths = 0.0f;
     bool lights = true;      // fire and sparks light the scene (short-range lights, the RT light list)
     float lightIntensity = 1.0f;
     float lightRadius = 4.0f; // metres
@@ -168,10 +171,17 @@ bool isWaterSprayTexture(std::string_view textureName);
 const ParticleVfxSettings* particleVfxForDraw(const Scene& scene);
 // The file's "firefly_density" (its "particles" block, enabled or not), else 1.
 float fireflyDensity(const Scene& scene);
-// Remaster only, after buildParticleMesh: retail's firefly sprites grow to at least `minPixels` across at 1080 lines
-// (room for the shader's glow and halo; fovYDegrees the camera's) and gain fireflyDensity - 1 extra copies each,
-// offset a metre or two and drifting slowly, with seeds of their own (their own blink). Classic never calls it.
-void shapeRetailFireflies(Scene& scene, Vec3 eye, float fovYDegrees, float minPixels = 24.0f);
+// Remaster only, after buildParticleMesh. Retail's bug emitters are fountains that throw their flares straight out
+// at 2 m/s for 3 s (kas_m23aa bugs*: velocity 2, spread 360, lifeExp 3), which reads as fast spinning bursts. Here
+// they only anchor a swarm: their own sprites are not drawn, and each emitter gets birthrate x lifeExp x
+// fireflyDensity fireflies of ours, each on a smooth wander (about 0.2-0.5 m/s) around its own home within a few
+// metres of the emitter, flashing on its own rhythm (a 0.5-2 s glow-up and fade, then a long dark gap; some
+// cycles stay dark). Deterministic in Scene::clock. The sprites are at least `minPixels` across at 1080 lines (room
+// for the shader's core and halo; fovYDegrees the camera's). Also the file's "moths": small pale insects flitting
+// around each lit lamp, lit by it. Classic never calls it.
+void shapeRetailFireflies(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up, float fovYDegrees, float minPixels = 24.0f);
+// The file's "moths" (its "particles" block, enabled or not), else 0.
+float mothsPerLamp(const Scene& scene);
 
 // The settings of the scene's file, or null.
 const HeatHazeSettings* sceneHeatHaze(const Scene& scene);
