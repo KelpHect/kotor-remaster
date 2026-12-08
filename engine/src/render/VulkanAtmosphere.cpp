@@ -1036,7 +1036,9 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
             const bool bladeCard = batch.natureGrass && cameraView && eye != nullptr;
             if (batch.indexCount < 3u || batch.blend == kotor::BlendMode::Additive || batch.shell != 0u || batch.unlit
                 || !batch.depthTest || !batch.writeDepth || batch.envOnlyAlpha >= 0.0f || (batch.maxDistance > 0.0f && !bladeCard)
-                || skyRoom(batch.room)
+                // A sky room's flying creature (batch.referenceModel: danm14aa's brith) takes the haze of its own
+                // depth, not the sky's; it casts no sun shadow (retail draws none from it).
+                || (skyRoom(batch.room) && (shadowMap || !batch.referenceModel))
                 || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                 continue;
             }

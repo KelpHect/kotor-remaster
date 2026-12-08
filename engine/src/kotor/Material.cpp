@@ -592,6 +592,13 @@ float matterAlphaRef(const TextureBatch& batch)
     if (batch.alphaRef >= 0.0f) {
         return batch.alphaRef;
     }
+    if (batch.envMask && batch.lightmap != kNoTexture) {
+        // A lightmapped environment-masked surface (retail 0046ff70 / 830258): a floor or wall whose texel alpha only
+        // weighs the env map; the output alpha is the vertex's, so it is solid even when blended. Tested at half alpha,
+        // danm14aa's Enclave paths (lda_flr01/02 under cm_dantne, blended) lost every shiny texel from the haze depth:
+        // the composite took them for open sky and laid the sky's haze on the floor, a mirror of the dusk sky.
+        return -1.0f;
+    }
     return blended ? 0.5f : -1.0f;
 }
 

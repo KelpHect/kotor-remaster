@@ -395,6 +395,8 @@ void testMatterAlphaRef()
     expect(ke::kotor::matterAlphaRef(envMasked) == 0.0f, "environment-masked: alpha selects the map, not cover");
     envMasked.alphaRef = -1.0f;
     expect(ke::kotor::matterAlphaRef(envMasked) == 0.5f, "environment-masked blended without a reference: one half");
+    envMasked.lightmap = 3u; // danm14aa's Enclave paths (lda_flr01/02 under cm_dantne): a lightmapped floor
+    expect(ke::kotor::matterAlphaRef(envMasked) < 0.0f, "environment-masked, lightmapped, blended, no reference: solid");
 }
 
 // rm-post settings: settings.ini keys and --remaster-* options land in RemasterSettings; defaults are off.
