@@ -27,6 +27,7 @@ struct HazeFrame {
     float extent[4];
     float source[kMaxSources][4];
     float sourceShape[kMaxSources][4];
+    float mirage[4]; // lane worlds: x strength, y tan of the band's depth below the horizon, z start (m), w far (m)
 };
 static_assert(sizeof(HazeFrame) == shader_interface::kHeatHazeFragSet0Binding2BlockBytes);
 static_assert(kMaxSources == static_cast<int>(kotor::kMaxHeatSources));
@@ -451,6 +452,10 @@ void VulkanHeatHaze::record(VkCommandBuffer cmd, std::uint32_t slot, const Frame
         block.sourceShape[i][1] = source.strength;
     }
     block.params[3] = static_cast<float>(sources);
+    block.mirage[0] = settings->mirage;
+    block.mirage[1] = std::tan(settings->mirageAngle * 3.14159265f / 180.0f);
+    block.mirage[2] = settings->mirageStart;
+    block.mirage[3] = settings->farDistance;
     block.extent[0] = static_cast<float>(extent_.width);
     block.extent[1] = static_cast<float>(extent_.height);
     block.extent[2] = 1.0f / static_cast<float>(extent_.width);
