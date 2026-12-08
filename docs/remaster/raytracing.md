@@ -596,6 +596,53 @@ full RT set, FSR native AA, `--gpu-times` GPU frame averages; lane/blog b93509b 
 Noise, tar_m02aa dialogue (5 `--fixed-dt` frames), luma RMSE against an ultra render of the same frames:
 before 0.91-1.13, high 0.52-0.64.
 
+### GI ray pooling, parallel poses, frame timing (lane perf, 8 Dec)
+
+**GI ray pooling** (`rt_gi.comp`): from 4 GI rays a pixel up (high, ultra) each pixel traces a quarter of them and
+takes the mean of its 2x2 block's rays that lie on its own plane (normals within ~25 degrees, position within four ray
+offsets of the plane). The block's pixels share one sample sequence and take its consecutive samples, so the four rays
+are the stratified set one pixel traced before; with independent per-pixel sequences tar_m02aa showed low-frequency
+blotches on its ceilings. The blocks shift by a pixel each frame (four alignments; the GI dispatch has one more group
+each way), so no 2x2 pattern stays. Base and medium (1, 2 rays) are unchanged. rt-gi at high: kas_m23aa 17.3 -> ~4 ms,
+end_m01ab 8.4 -> 2.5 ms.
+
+Pooled, the estimate keeps the sample count, but against an ultra render of the same frames its error is a little
+higher where surfaces break into many small planes (tar_m02aa's ceiling panels: luma RMSE 0.73 -> 1.28; kas, end and
+korr within 0.05). So it runs only where GI dominates: `--rt-gi-pool auto` (`remaster.rt_gi_pool` -1, the default)
+measures the GI pass (two timestamps of its own, `VulkanRemaster::lastGiMs`) against the watchdog's GPU frame every 30
+frames at the full workload, pools from 42 % of the frame and stops when the unpooled pass (four times the pooled one)
+would take under 38 %. Each scene starts unpooled. `on` and `off` pin it (comparison captures). Of the blog scenes,
+at native end_m01ab, korr_m36aa, kas_m23aa and unk_m41aa pool (GI 42-54 % of the watchdog's frame), with FSR Quality
+only kas_m23aa; tar_m02aa never does. The decision follows GPU timings, so a capture that must repeat pins it.
+
+**Parallel poses** (`GameSession::updateAnimations`): the meshes to pose are collected and posed with
+`std::for_each(std::execution::par)` after both clip loops. A pose reads only its own mesh and the immutable models,
+and nothing in the loops reads a pose built that frame, so the result is the same as before. An attached item queued
+twice is posed once, with the parent's fields of this frame (before, the first pose was thrown away). CPU pose time:
+manm26ac 10.3 -> ~3 ms, danm14aa 7 -> 2.5 ms.
+
+`VulkanScene::refreshEntityMeshes` hashes, boxes and keeps the motion positions of a new pose in one pass (was three).
+
+**Recording readback** (`ensureCaptureBuffer`): the per-frame copy of the presented image (`record start`, `--hidden`,
+screenshots) is read back from a HOST_CACHED system-memory type; the first HOST_VISIBLE | HOST_COHERENT type was the
+GPU's BAR, and the CPU's 8 MB memcpy out of it took ~23 ms of every recorded 1080p frame (4x at 4K). tat_m18aa's clip
+(the blog recording's flags): recorded frames 39.5 -> 18.5 ms, the whole run 27.5 -> 17.2 s; the video is
+bit-identical. This, not the scene, is why the blog runs' `Frames: ... avg ms/frame` hardly changed from 1080p to 4K
+with two substeps (that average also counts the pre-roll, at vsync, and any cold pipeline-cache stall).
+
+**Frame timing** (`--perf-log`): input scripts take `perf start` and `perf stop <label>`. The window logs
+`perf frame ms` (wall-clock: avg, p50, p99, low1 = the mean of the slowest 1 %, frames with a script shot left out),
+`perf cpu ms` (CPU sections: `g-*` inside GameSession::update, then scene work, mesh refresh, command recording,
+fence wait, acquire, submit and present) and `perf gpu ms` (the passes, with the GPU frame's percentiles). A GPU frame
+half again over the window's average logs `perf spike` with its passes. Run with `--fixed-dt`, the stills of a run are
+reproducible to ~0.5 levels of luma RMSE, so before/after stills compare directly.
+
+Measured 8 Dec (RX 9070 XT, exclusive GPU, 1920x1080, full RT set, `--rt-full-workload` so ray quality high, 15.6 s
+camera path of each blog clip at `--fixed-dt 1/30`; GPU clocks moved timings by up to 25 % between runs): see the lane
+perf report. The camera path of every blog scene holds 30 fps at native, 1 % lows included (slowest: tar_m02aa,
+22 ms, 1 % low 24); with FSR Quality every scene averages under 16.7 ms and the 1 % lows hold 60 fps except
+korr_m36aa's (17.4 ms: relight cascades and the CPU frame).
+
 ## Numbers
 
 See "Measured" below (RX 9070 XT, 1920×1080, `--rt-stats`, averages over 60 frames).

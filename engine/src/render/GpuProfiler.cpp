@@ -3,6 +3,7 @@
 #include "core/Log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -105,8 +106,25 @@ void GpuProfiler::read(std::uint32_t slot)
         addTo(sums_, data.labels[i], ms);
     }
     const double total = static_cast<double>(values[data.marks - 1u] - values[0]) * toMs;
+    // A spike (half again the window's running average, after 30 frames): its passes, for the 1 % lows. At most 12
+    // lines a window.
+    if (frames_ >= 30u && total > 1.5 * totalMs_ / static_cast<double>(frames_) && spikesLogged_ < 12u) {
+        ++spikesLogged_;
+        std::string line = concat("perf spike ", fixed(total, 2), " ms (avg ", fixed(totalMs_ / static_cast<double>(frames_), 2), "):");
+        for (std::uint32_t i = 1; i < data.marks; ++i) {
+            const double ms = values[i] >= values[i - 1] ? static_cast<double>(values[i] - values[i - 1]) * toMs : 0.0;
+            if (ms >= 0.3) {
+                line += concat(" ", data.labels[i], " ", fixed(ms, 2));
+            }
+        }
+        for (const auto& [name, value] : slotCounters_[slot]) {
+            line += concat(" | ", name, " ", fixed(value, 0));
+        }
+        logInfo(line);
+    }
     totalMs_ += total;
     maxMs_ = std::max(maxMs_, total);
+    frameTotals_.push_back(total);
     for (const auto& [name, value] : slotCounters_[slot]) {
         addTo(counters_, name.c_str(), value);
     }
@@ -127,7 +145,7 @@ void GpuProfiler::flush()
         line += concat(" ", name, " ", fixed(sum / n, 3), " |");
         lastSummary_.emplace_back(name, sum / n);
     }
-    line += concat(" total ", fixed(totalMs_ / n, 3), " (max ", fixed(maxMs_, 2), ")");
+    line += concat(" total ", fixed(totalMs_ / n, 3), " (max ", fixed(maxMs_, 2), "; ", frameTimeStats(frameTotals_), ")");
     lastSummary_.emplace_back("total", totalMs_ / n);
     if (!counters_.empty()) {
         line += " | per frame:";
@@ -138,9 +156,92 @@ void GpuProfiler::flush()
     logInfo(line);
     sums_.clear();
     counters_.clear();
+    frameTotals_.clear();
     frames_ = 0;
     totalMs_ = 0.0;
     maxMs_ = 0.0;
+}
+
+namespace {
+std::int64_t steadyNs()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+} // namespace
+
+void GpuProfiler::cpuFrameStart()
+{
+    if (!window_) {
+        return;
+    }
+    if (cpuLastNs_ != 0) {
+        cpuMark("loop-tail");
+    }
+    cpuLastNs_ = steadyNs();
+    ++cpuFrames_;
+}
+
+void GpuProfiler::cpuMark(const char* label)
+{
+    if (!window_ || cpuLastNs_ == 0) {
+        return;
+    }
+    const std::int64_t now = steadyNs();
+    addTo(cpuSums_, label, static_cast<double>(now - cpuLastNs_) * 1.0e-6);
+    cpuLastNs_ = now;
+}
+
+void GpuProfiler::startWindow()
+{
+    window_ = true;
+    cpuLastNs_ = 0;
+    cpuFrames_ = 0;
+    cpuSums_.clear();
+    sums_.clear();
+    counters_.clear();
+    frameTotals_.clear();
+    frames_ = 0;
+    totalMs_ = 0.0;
+    maxMs_ = 0.0;
+    spikesLogged_ = 0;
+}
+
+void GpuProfiler::stopWindow(const std::string& label)
+{
+    window_ = false;
+    if (cpuFrames_ > 0) {
+        std::string line = concat("perf cpu ms '", label, "' (avg of ", cpuFrames_, " frames):");
+        for (const auto& [name, sum] : cpuSums_) {
+            line += concat(" ", name, " ", fixed(sum / static_cast<double>(cpuFrames_), 3), " |");
+        }
+        logInfo(line);
+    }
+    if (pool_ == VK_NULL_HANDLE || frames_ == 0) {
+        return;
+    }
+    logInfo(concat("perf window '", label, "':"));
+    flush();
+}
+
+std::string frameTimeStats(std::vector<double> ms)
+{
+    if (ms.empty()) {
+        return "no frames";
+    }
+    std::sort(ms.begin(), ms.end());
+    double total = 0.0;
+    for (double value : ms) {
+        total += value;
+    }
+    const std::size_t worst = std::max<std::size_t>(1u, ms.size() / 100u);
+    double worstTotal = 0.0;
+    for (std::size_t i = ms.size() - worst; i < ms.size(); ++i) {
+        worstTotal += ms[i];
+    }
+    const auto at = [&](double q) { return ms[std::min(ms.size() - 1u, static_cast<std::size_t>(q * static_cast<double>(ms.size())))]; };
+    return concat("avg ", fixed(total / static_cast<double>(ms.size()), 2), " p50 ", fixed(at(0.5), 2), " p99 ",
+                  fixed(at(0.99), 2), " low1 ", fixed(worstTotal / static_cast<double>(worst), 2), " n ", ms.size());
 }
 
 void GpuProfiler::beginFrame(VkCommandBuffer commandBuffer, std::uint32_t slot, std::uint32_t width,

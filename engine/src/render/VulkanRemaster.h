@@ -189,6 +189,12 @@ public:
     // not refit. Never with the path tracer (its bounces see the whole area).
     void setRtCulling(bool on) { rtCulling_ = on; }
     int rayQuality() const { return rayQuality_; }
+    // GI ray pooling (lane perf; RayTracingSettings::giPool, rt_gi.comp kFeatureGiPool): from 4 GI rays a pixel up,
+    // each pixel traces a quarter and shares its 2x2 block's. lastGiMs: the GI pass of the last frame read back (its
+    // own two timestamps, always on with GI), -1 before the first.
+    void setGiPooling(bool on) { giPooling_ = on; }
+    bool giPooling() const { return giPooling_; }
+    double lastGiMs() const { return lastGiMs_; }
     // The rays per pixel a level gives: GI, rough reflections, AO (with the settings' AO rays as the floor).
     struct RayCounts {
         int gi = 1;
@@ -694,6 +700,11 @@ private:
     std::array<std::uint32_t, kMaxSlots> stampMask_{};
     std::array<double, 8> timeSums_{};
     std::uint32_t timeFrames_ = 0;
+    // The GI pass's timestamps (two a slot) and the pooling switch.
+    VkQueryPool giQueryPool_ = VK_NULL_HANDLE;
+    std::array<bool, kMaxSlots> giStamped_{};
+    double lastGiMs_ = -1.0;
+    bool giPooling_ = false;
 };
 
 } // namespace ke

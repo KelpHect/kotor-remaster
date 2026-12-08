@@ -142,7 +142,7 @@ ParseResult parseArguments(int argc, char** argv)
         }
         if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
             || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
-            || arg == "--rt-denoiser" || arg == "--rt-ao-rays" || arg == "--rt-quality" || arg == "--rt-budget-ms" || arg == "--rt-shadow-rays" || arg == "--pt-bounces"
+            || arg == "--rt-denoiser" || arg == "--rt-ao-rays" || arg == "--rt-quality" || arg == "--rt-gi-pool" || arg == "--rt-budget-ms" || arg == "--rt-shadow-rays" || arg == "--pt-bounces"
             || arg == "--pt-spp" || arg == "--pt-exposure" || arg == "--rt-caustic-strength"
             || arg == "--remaster-hdr" || arg == "--remaster-hdr-peak" || arg == "--remaster-hdr-paper-white"
             || arg == "--remaster-hdr-black"
@@ -1192,6 +1192,8 @@ void printUsage()
         << "  --rt-quality <level>  Rays per pixel for GI, rough reflections and AO: base|medium|high|ultra, or auto\n"
         << "                        (default: steps up while the GPU frame fits --rt-budget-ms)\n"
         << "  --rt-budget-ms <ms>   GPU frame-time budget of --rt-quality auto (default 16.7)\n"
+        << "  --rt-gi-pool <mode>   GI rays shared over 2x2 pixels from 4 rays a pixel up: auto (while the GI pass\n"
+        << "                        takes over 42 % of the GPU frame), on, off\n"
         << "  --rt-soft-shadows     Soft ray-traced shadows from each light's fixture or sphere (with --rt-shadows)\n"
         << "  --rt-shadow-rays <n>  Shadow rays per light per pixel for soft shadows (default 2)\n"
         << "  --rt-emissive         Glowing surfaces light the scene, ReSTIR DI (needs --remaster)\n"

@@ -38,6 +38,14 @@ public:
     bool recording() const { return recording_; }
     // The most recent summary (for tests and the exit line): label -> average ms, then "total".
     const std::vector<std::pair<std::string, double>>& lastSummary() const { return lastSummary_; }
+    // A measured window (the input script's `perf start` / `perf stop <label>`): start drops what was summed so far,
+    // stop logs the window's per-pass averages and its GPU frame percentiles (p99, 1% low = mean of the slowest 1%).
+    void startWindow();
+    void stopWindow(const std::string& label);
+    // CPU sections of the frame inside a window: cpuFrameStart at the top of the main loop (the time since the last
+    // mark counts as "loop-tail"), cpuMark(label) after each section. Logged with the window.
+    void cpuFrameStart();
+    void cpuMark(const char* label);
 
 private:
     static constexpr std::uint32_t kMaxSlots = 4;
@@ -71,7 +79,16 @@ private:
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
     std::vector<std::pair<std::string, double>> lastSummary_;
+    std::vector<double> frameTotals_; // per-frame GPU totals since the last flush
+    std::uint32_t spikesLogged_ = 0;
+    bool window_ = false;
+    std::int64_t cpuLastNs_ = 0;
+    std::uint32_t cpuFrames_ = 0;
+    std::vector<std::pair<std::string, double>> cpuSums_;
 };
+
+// Frame-time percentiles of a sample: "avg A p50 B p99 C low1 D" (low1 = mean of the slowest 1 %, at least one frame).
+std::string frameTimeStats(std::vector<double> ms);
 
 // The process-wide profiler (the backend initialises it for --perf-log; the passes mark through it).
 GpuProfiler& gpuProfiler();
