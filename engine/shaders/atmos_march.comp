@@ -30,10 +30,24 @@ float dustDensity(vec3 p, float t)
         return 0.0;
     }
     float above = max(p.z - atmos.params.x, 0.0);
-    float layer = exp(-above / max(atmos.dust0.y, 0.05));
+    float height = max(atmos.dust0.y, 0.05);
+    // Gusts (dust2.x): broad fronts racing along the wind, faster than the wisps drift; inside one the dust is
+    // thicker and lifted higher, then settles as it passes. Between fronts the layer is as without gusts.
+    float gust = 0.0;
+    if (atmos.dust2.x > 0.0) {
+        vec2 wind = atmos.dust2.zw;
+        float along = dot(p.xy, wind) - atmos.dust2.y;
+        float across = dot(p.xy, vec2(-wind.y, wind.x));
+        float wavelength = 9.0 * max(atmos.dust0.z, 0.1);
+        float front = worldsFbm2(vec2(along / wavelength, across / (1.7 * wavelength)), 2);
+        gust = atmos.dust2.x * smoothstep(0.52, 0.78, front);
+        height *= 1.0 + 1.5 * gust;
+    }
+    float layer = exp(-above / height);
     if (layer < 0.01) {
         return 0.0;
     }
+    layer *= 1.0 + 2.0 * gust;
     vec3 q = (p - vec3(atmos.dust1.xy, 0.0)) / max(atmos.dust0.z, 0.1);
     q.z *= 2.5; // wisps are flatter than they are wide
     float n = worldsFbm3(q, 3);

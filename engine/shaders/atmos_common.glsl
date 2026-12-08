@@ -76,6 +76,7 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
                                                  // w glare size (radians)
     vec4 sourceStreak[kAtmosMaxSources];         // x strength, y length (share of the screen width), zw unused
     vec4 sourceInfo;                             // x count
+    vec4 dust2;                          // ground dust gusts: x strength (0 = none), y the fronts' travel (m), zw the wind's direction
 } atmos;
 
 // The scene target stores light gamma-encoded like Classic (docs/remaster/frame.md "HDR scene colour").

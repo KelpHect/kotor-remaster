@@ -238,7 +238,10 @@ void main()
             vec3 view = normalize(vWorld - vfx.eyeTime.xyz);
             float g = 0.75;
             float phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * dot(view, normalize(vfx.sunDirection.xyz)), 1e-3), 1.5);
-            colour *= (vfx.ambientColour.rgb * 0.6 + vfx.sunColour.rgb * vfx.sunDirection.w * min(phase * 0.12, 3.0));
+            // Lane korr: in a building's shadow a mote has only the ambient (one tap of the relight cascades; lit as
+            // before without them).
+            float sunlit = keyLightAt(vWorld, 1.0);
+            colour *= (vfx.ambientColour.rgb * 0.6 + vfx.sunColour.rgb * vfx.sunDirection.w * min(phase * 0.12, 3.0) * sunlit);
         } else if (kind < 5.5) {
             colour *= vfx.ambientColour.rgb + vfx.skyColour.rgb;
         } else if (kind < 6.5 || (kind > 8.5 && kind < 9.5)) {
@@ -251,6 +254,9 @@ void main()
             float g = 0.6;
             float phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * dot(view, normalize(vfx.sunDirection.xyz)), 1e-3), 1.5);
             sunLight += vfx.sunColour.rgb * vfx.sunDirection.w * min(phase * 0.1, 2.0);
+            // Lane korr: blown dust crossing a tomb's shadow goes dark with the ground under it (one tap of the relight
+            // cascades; lit as before without them), so a streak never glows in the shade.
+            sunLight *= keyLightAt(vWorld, 1.0);
             colour *= sunLight + vfx.ambientColour.rgb + vfx.skyColour.rgb * 0.5;
         }
     }
