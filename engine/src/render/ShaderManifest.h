@@ -87,7 +87,7 @@ inline constexpr Entry kEntries[] = {
     {"relight_shadow.vert", "kRelightShadowVertSpv", "4f1ac40044682818b84e220dec4476134038a0c78906e0001f13a723ba699e24", 2004u},
     {"relight_shadow.frag", "kRelightShadowFragSpv", "9438f77e0b9139b2f969c0fefd4040ad9a7896283bcd8cde4b06dc0be3d69eb3", 1272u},
     {"heat_haze.frag", "kHeatHazeFragSpv", "875886db93bdd8dd350a183d6fcccaf1be63bcb524c9443b921080b98b68f979", 16732u},
-    {"vfx_particle.frag", "kVfxParticleFragSpv", "afa2f238f95f0cb4bd44ce76712df838e54a8f08f2b40de229266ff3ff7466a3", 38420u},
+    {"vfx_particle.frag", "kVfxParticleFragSpv", "be6841d4796b98b92ff4f1647e15223f32195cbc79f1907d2f95f0560673ac26", 37756u},
     {"water.frag", "kWaterFragSpv", "ad0a50fcfba895a02af7a4547a7dce5900eee36f25c2efc8367111a51c103e79", 64316u},
     {"water.frag.water_depth", "kWaterDepthFragSpv", "b1ff9ebc274b6e95deff114c0853f4b27aff6b674d70a1a569a6a2950b664f65", 25620u},
     {"water.frag.water_gbuffer", "kWaterGbufferFragSpv", "722963c0ccfef2dfba8d1b458d0771ea7a7cce387219e628dcb2379195b5ca41", 26284u},
