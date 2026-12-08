@@ -894,6 +894,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "day_of_year") {
                     return s.number(f, p, 1.0f, 366.0f, t.dayOfYear);
                 }
+                if (k == "day_hours") {
+                    return s.number(f, p, 1.0f, 1000.0f, t.dayHours);
+                }
                 if (k == "moon_colour") {
                     return s.vec3(f, p, 0.0f, 4.0f, t.moonColour);
                 }
@@ -1632,6 +1635,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                             }
                             if (mk == "elevation") {
                                 return s.number(mf, mp, -10.0f, 90.0f, moon.elevation);
+                            }
+                            if (mk == "at_hours") {
+                                return s.number(mf, mp, 0.0f, 24.0f, moon.atHours);
+                            }
+                            if (mk == "period_days") {
+                                return s.number(mf, mp, 0.0f, 100000.0f, moon.periodDays);
                             }
                             if (mk == "diameter") {
                                 return s.number(mf, mp, 0.1f, 40.0f, moon.diameter);

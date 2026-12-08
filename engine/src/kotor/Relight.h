@@ -11,6 +11,7 @@
 // holds linear radiance scaled so that a white Lambert surface facing the light reflects `radiance` (the 1 / pi
 // is folded in), the scene target's gamma (2.2) applied after lighting.
 
+#include "kotor/AtmosSky.h"
 #include "kotor/Formats.h"
 
 #include <cstddef>
@@ -59,12 +60,16 @@ struct TimeOfDaySettings {
     float latitude = 35.0f;          // degrees north
     float northAzimuth = 0.0f;       // where true north lies on the area's compass (0 = +Y, 90 = +X)
     float dayOfYear = 172.0f;        // 1..365 (172: the June solstice)
+    // Lane worlds: the planet's day in standard hours. The game's 24 hours are one day, so the sun turns 15 degrees a
+    // game hour whatever the planet's day; the day sets the drift of a moon whose orbit is given in standard days
+    // (MoonDisc::periodDays).
+    float dayHours = 24.0f;
     Vec3 moonColour{0.62f, 0.72f, 1.0f};
     float moonIntensity = 1.0f;      // scales the moon
     // "moon_key": "sky": the moon key light comes from the brightest of the file's sky.moons discs (the moons the
-    // player sees) instead of the lunar path; set by applyRelight from the file's sky block.
+    // player sees) instead of the lunar path, and turns with the time of day (moonDirectionAt). Set by applyRelight.
     bool moonKeyFromSky = false;
-    std::optional<Vec3> moonDirection; // the resolved disc direction (toward the moon, z up)
+    std::optional<MoonDisc> moonKeyDisc;
     // "night": { ... }: the look at full night (SkyState::night 1), blended in by the night factor. A file without
     // it keeps the day look all night (the old behaviour).
     struct Night {
@@ -111,6 +116,11 @@ Vec3 solarDirection(float hours, float latitudeDegrees, float northAzimuthDegree
 // The moon: the sun's path half a day later, mirrored in declination (up by night, a game's moon).
 Vec3 lunarDirection(float hours, float latitudeDegrees, float northAzimuthDegrees, float dayOfYear,
                     float* elevationDegrees = nullptr);
+// Lane worlds: a sky.moons disc at local time `hours` (toward the moon, z up). It stands at its azimuth and elevation
+// at MoonDisc::atHours and turns about the celestial pole with the sun, at the sun's rate (15 degrees a game hour) less
+// its orbital drift (0.625 x dayHours / periodDays degrees an hour at night; the day balances it, so each day ends where it
+// began). Elevation in degrees through `elevationDegrees`.
+Vec3 moonDirectionAt(const MoonDisc& moon, float hours, const TimeOfDaySettings& time, float* elevationDegrees = nullptr);
 // The whole sky for a time of day.
 SkyState skyAt(const TimeOfDaySettings& time, float hours);
 // The sky without a time of day: the scene's own sun (direction and Scene::diffuse) and ambient.

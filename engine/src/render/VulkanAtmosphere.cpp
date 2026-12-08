@@ -1354,7 +1354,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         // Lane worlds: with "moon_key": "sky" the sky.moons discs are the moon; the procedural disc would sit on
         // top of one (a dark disc on the day sky), so only its glow is kept (brightness 0: the shader skips the disc).
         const bool discsAreTheMoon = scene.relight != nullptr && scene.relight->timeOfDay
-            && scene.relight->timeOfDay->moonDirection.has_value();
+            && scene.relight->timeOfDay->moonKeyDisc.has_value();
         set4(block.skyMoonLight, sky->moonElevation > -5.0f ? moonTop : kotor::Vec3{},
              discsAreTheMoon ? 0.0f : 0.35f * p.moonBrightness * (1.0f - 0.85f * (1.0f - sky->night)));
         set4(block.skySunDisc, sky->sunColour * (4.0f * p.brightness), 1.0f);
@@ -1501,10 +1501,17 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         const std::size_t count = std::min<std::size_t>(moons.size(), 4u);
         for (std::size_t i = 0; i < count; ++i) {
             const kotor::MoonDisc& moon = moons[i];
-            const float azimuth = moon.azimuth * kDegrees;
-            const float elevation = moon.elevation * kDegrees;
-            const kotor::Vec3 at{std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
+            // With a time of day the disc turns with the sun, less its orbital drift (kotor::moonDirectionAt); without one
+            // it stays at its azimuth and elevation.
+            kotor::Vec3 at{};
+            if (scene.relight != nullptr && scene.relight->timeOfDay) {
+                at = kotor::moonDirectionAt(moon, scene.relight->sky.hours, *scene.relight->timeOfDay);
+            } else {
+                const float azimuth = moon.azimuth * kDegrees;
+                const float elevation = moon.elevation * kDegrees;
+                at = kotor::Vec3{std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
                                  std::sin(elevation)};
+            }
             set4(block.moonDisc[i], at, 0.5f * moon.diameter * kDegrees);
             set4(block.moonColour[i], toLinear(moon.colour) * (kMoonNightRadiance * moon.night), moon.day);
             block.moonParams[i][2] = moon.texture;
