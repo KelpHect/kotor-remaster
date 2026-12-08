@@ -477,6 +477,11 @@ void main()
         if (atmos.keyLight.w > 0.5) {
             back += worldsSunDiscs(dir, 1.0) * smoothstep(-0.02, 0.01, dir.z);
         }
+        if (atmos.worldTime.w > 0.5) {
+            // Lane clouds: the clouds behind a leaf's edge too, or the canopy is ringed with clear sky.
+            vec4 cloud = textureLod(clouds, vUv, 0.0);
+            back = mix(back, back * cloud.a + cloud.rgb, smoothstep(-0.02, 0.01, dir.z));
+        }
         stored += (1.0 - clamp(copied.a, 0.0, 1.0)) * pow(max(back, vec3(0.0)), vec3(1.0 / kSceneGamma));
     }
     vec3 linear = pow(stored, vec3(kSceneGamma)) * atmos.grade0.w;
