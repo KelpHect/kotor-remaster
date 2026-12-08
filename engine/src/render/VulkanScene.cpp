@@ -3989,8 +3989,10 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
     if (batch.room < 0 && !settings.creatures) {
         // Lane worlds: a time of day's night block relights them after sunset (Relight.h Night::objects).
         const std::optional<kotor::TimeOfDaySettings>& time = scene_->relight->timeOfDay;
+        // Additive batches stay as they are: a lightsaber blade is its own light (relit, its self illumination fades
+        // with the night's object floor and the blade went from blue to a dim pink).
         const bool night = time && time->night && time->night->objects && scene_->relight->sky.night > 0.0f;
-        if (!night) {
+        if (!night || batch.blend == kotor::BlendMode::Additive) {
             return keep;
         }
     }
