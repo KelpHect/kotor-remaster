@@ -1026,7 +1026,7 @@ public:
     {
         const std::uint64_t submittedBefore = submitCount_;
         const FrameStatus status = renderFrameBody(error);
-        if (recording_ && submitCount_ == submittedBefore) {
+        if (recording_ && !recordHold_ && submitCount_ == submittedBefore) {
             // Capture tooling: a skipped frame keeps its place in the recording (the recorder repeats the last).
             RecordEntry skipped;
             skipped.ready = true;
@@ -1076,6 +1076,12 @@ public:
             captureArmed_ = true;
         }
         return true;
+    }
+
+    void holdFrameRecording(bool hold) override { recordHold_ = hold; }
+    void setRendersPerFrame(int renders) override
+    {
+        rayTracing_.setHistoryScale(static_cast<std::uint32_t>(std::max(renders, 1)));
     }
 
     void takeRecordedFrames(std::vector<CapturedFrame>& out, bool flush) override
@@ -1259,7 +1265,7 @@ public:
         }
         lastSubmittedSlot_ = currentFrame_;
         ++submitCount_;
-        if (recording_) {
+        if (recording_ && !recordHold_) {
             RecordEntry entry;
             entry.slot = captureCopies_[currentFrame_].valid ? static_cast<int>(currentFrame_) : -1;
             entry.ready = entry.slot < 0;
@@ -4015,6 +4021,7 @@ private:
         CapturedFrame frame;
     };
     bool recording_ = false;
+    bool recordHold_ = false; // holdFrameRecording: frames render but are not queued (--record-substeps)
     VulkanDof dof_;             // capture depth of field (app/Cinema.h), built on first use
     VulkanHeatHaze heatHaze_;   // lane vfx: heat haze before the upscaler, built when a scene file asks
     bool heatHazeFailed_ = false;

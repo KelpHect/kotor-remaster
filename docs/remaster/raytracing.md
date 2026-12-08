@@ -453,6 +453,33 @@ Candidates evaluated:
 - `amd`: logs that Ray Regeneration is DX12-only and uses `svgf`. A Vulkan Ray Regeneration build
   can implement the interface without other changes.
 
+### Recordings (`--record-substeps n`)
+
+A recording (`--record-fps`, `app/Recorder.h`) is offline, so each of its frames can take many renders.
+`--record-substeps n` (1 to 64, default 1) renders every recorded frame n times while `record start` runs:
+
+- The game steps once per recorded frame with dt = 1/fps, exactly as without the flag (scripts, waits, the
+  campath, animation, the scene clock and the audio are untouched); then the renderer draws that same state
+  n - 1 times unrecorded (`IRenderBackend::holdFrameRecording`) and once recorded. Each render traces new rays
+  (the R2 sample index advances per render) and takes the next FSR jitter phase, at a camera that has not moved.
+- The temporal histories count picture frames, not renders (`IRenderBackend::setRendersPerFrame`,
+  `VulkanRemaster::setHistoryScale`): the SVGF caps (AO 24, GI 32, emissive 16) and the rough-reflection cap
+  (4 to 32 by roughness) are multiplied by n. They span the same 0.8 to 1 s of the picture as at one render per
+  frame, so moving light lags no more, and the n renders lower the noise instead of only refreshing it. Without the
+  scale, 16 renders per frame made consecutive recorded frames carry independent noise (an EMA of 32 renders moves
+  16 steps between them) and the video flickered as much as before.
+- The SVGF history is RGBA16F, and the store's float-to-half conversion truncated: each store lost up to one step of
+  the format, so the history settled about `frames` x half a step below the signal. At the live caps that is about
+  1 %; with the scaled caps the picture drifted darker over the shot (end_m01ab at 32 renders a frame: mean luma 67
+  to 42 instead of 54). `dn_temporal.comp` (`stochasticHalf`) now rounds the value itself, stochastically, onto a
+  half-float value, so the store is exact and on average every frame counts in full.
+- The sky's cloud drift and star twinkle run on the scene clock (`Scene::clock`), not the wall clock, so a slower
+  recording does not move them faster.
+
+Cost: about one remaster frame per extra render. RX 9070 XT, 1920x1080, FSR native, full RT set, `--rt-full-workload`:
+end_m01ab 23 ms per recorded frame at n = 1, about 165 ms at n = 8 (tar_m02aa about 150 ms). n = 8 is the
+setting used for the blog clips.
+
 Ray-traced shadows are not denoised: one hard ray per light does not need it (soft shadows: 4-bit
 visibility per light, 15 levels). Reflections have their own denoiser (see "Reflection denoiser"). Soft shadows (area-light cones) would need the FidelityFX shadow denoiser,
 which is MIT and Vulkan. That is an open item.

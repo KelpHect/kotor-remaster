@@ -180,6 +180,10 @@ public:
     // waits for the frames still in flight. False when the backend cannot record (or the output is HDR).
     virtual bool setFrameRecording(bool on) { (void)on; return false; }
     virtual void takeRecordedFrames(std::vector<CapturedFrame>& out, bool flush) { (void)out; (void)flush; }
+    // --record-substeps: while held, frames render and present but take no place in the recording.
+    virtual void holdFrameRecording(bool hold) { (void)hold; }
+    // --record-substeps: renders per recorded frame (1 otherwise); temporal histories keep that many times the renders.
+    virtual void setRendersPerFrame(int renders) { (void)renders; }
     // Depth of field for the next frames (the remaster frame only; Classic ignores it).
     virtual void setDepthOfField(const DepthOfField& dof) { (void)dof; }
     // Stencil shadow check (--shadow-probe): the next rendered frame counts its pixels whose

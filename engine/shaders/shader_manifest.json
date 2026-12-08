@@ -353,8 +353,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflTemporalCompSpv",
-      "sha256": "1b84fdfab9eecb8b15941963be1ba2b7fde4fa6888ad8a3dd39f9f5560f5b62a",
-      "bytes": 16740
+      "sha256": "c6c3c523178a5e48069c0adf837fafb116a58198c6adfa7dc2c3987c671a43e6",
+      "bytes": 16852
     },
     {
       "module": "rt/rt_refl_atrous.comp",
@@ -362,8 +362,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmReflAtrousCompSpv",
-      "sha256": "5f83335e50477da76da424a7753c00e3b9a0db3747f3f05c8705c321f4bd6ba2",
-      "bytes": 13240
+      "sha256": "28b8cb00b7e7b67fc24d3aafbebd6c9f86c1195389fbf61ec485d0b4b1d84aba",
+      "bytes": 13252
     },
     {
       "module": "rt/rt_ao.comp",
@@ -407,8 +407,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmDenoiseTemporalCompSpv",
-      "sha256": "b102e1443e4232d543db49066194e2ec6ca2aa496fa5a604e065c825e5b88d2f",
-      "bytes": 9424
+      "sha256": "218f161f58719a59939a409ebf85edd2ed7c3126105826d70478e9f5045720df",
+      "bytes": 11528
     },
     {
       "module": "rt/dn_atrous.comp",
@@ -599,8 +599,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kAtmosCompositeFragSpv",
-      "sha256": "faafc93dc7c95e0e5cc21b049a44cd372d44c0912216a8985e5eddd2e52b1451",
-      "bytes": 73620
+      "sha256": "b223cb8a5711316c51c96e3b95e5cba56ed79120b788a462e166442764f4561b",
+      "bytes": 79960
     },
     {
       "module": "atmos_measure.comp",

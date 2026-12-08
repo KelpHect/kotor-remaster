@@ -8,8 +8,12 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 // Frames a pixel's history holds at most: a sharp-ish lobe moves with the view (a short history keeps it from
-// ghosting), a rough one is noise (a long one averages it out).
-float maxFrames(float roughness) { return mix(4.0, 32.0, smoothstep(0.1, 0.5, roughness)); }
+// ghosting), a rough one is noise (a long one averages it out). Counted in picture frames: with n renders per frame
+// (--record-substeps) the history holds n times as many renders.
+float maxFrames(float roughness)
+{
+    return mix(4.0, 32.0, smoothstep(0.1, 0.5, roughness)) * float(max(rp.historyScale, 1u));
+}
 
 void main()
 {

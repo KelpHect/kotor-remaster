@@ -55,6 +55,14 @@ depth (normal from the depth's derivatives, the surface's own colour at a fixed 
 is an approximation and can add to what an object already gets from the same light; it is off while the path
 tracer runs.
 
+With a `relight` block (relight.md) the relight pass already lights the visible surfaces with every light in the
+file, with its true albedo, falloff and cone, whatever its `relight` flag. `relight: true` then adds the
+composite's approximation on top: the light counts twice, and the fixed-reflectance albedo paints a flat,
+saturated patch on dark ground (danm14aa at night: the speeder's flood lamp, colour [1, 0.6, 0.28], made a red
+disc on the grass several times brighter than its relit pool). In a relit scene leave `relight` off for new lamps.
+The engine still applies the composite term there because the lamps already tuned with it (the door lanterns,
+korr_m36aa, manm26ac, tar_m02aa) would change.
+
 ## The haze (`--remaster-volumetrics`)
 
 All compute or plain raster; no ray queries.
@@ -123,6 +131,7 @@ that moves moves with the game clock (`Scene::clock`), so recordings repeat exac
 |---|---|
 | `sky.suns[]` | our own sun discs: `azimuth_offset`, `elevation_offset` (degrees from the key sun; the first is the key sun), `colour`, `intensity`, `diameter` (degrees), `limb_darkening` (u of `1 - u (1 - mu)`), `light` (a second sun's share of the key light in the haze, the clouds and the far terrain). Drawn over the procedural or the painted sky, behind the clouds; they replace the procedural sky's own disc. At most 4 |
 | `sky.moons[]` | up to 4 moons fixed on the sky like a painted dome's: `azimuth` (degrees, 0 toward +y, 90 toward +x, as the sun discs), `elevation`, `diameter` (degrees across), `colour`, `day` (the lit side by day, x the sky's brightness behind it: a pale disc, its dark side the sky), `night` (x a full moon's radiance), `texture` (maria contrast), `earthshine` (the dark side, x the lit side). Each is a sphere lit by the key sun (its phase follows the time of day), behind the clouds; drawn over the procedural or the painted sky. Dantooine: two pale moons low in the north-west, as retail paints them |
+| `sky.moon_day_face` | 0..1 (0): by day, the `sky.moons` discs' full face drawn over the finished sky (after the haze's glare), at the sky's own luminance there (x 1.05 at most, maria and limb: never darker than 0.79 x the sky), as retail's painted dome shows its moons whatever the sun does. Only for a moon within 45 degrees of the sun (full within 25): there the phase is new and the glare washes it out; further away the pale phase already reads and an opaque face would look pasted on. Fades out with the night (the night moons are unchanged); clouds and far terrain cover it. Dantooine: 1 (shot-1, 17:54, the moon beside the low sun) |
 | `sky.volumetric_clouds` | `type` cumulus, stratus, cirrus or haze; `coverage`, `bottom`, `thickness` (m above the ground), `density`, `scale`, `speed` (m per game second), `direction` (compass, toward), `shadows` (0..1 on the sunlit ground), `colour` (albedo tint), `seed`. Replaces the procedural sky's flat cloud layer |
 | `horizon` | `match` (0..1: the painted backdrop's ground moved onto the walkable terrain's measured edge colour), `saturation`, `keep_below` (degrees seen from the backdrop's centre: the painted ground line; with the procedural sky on, the painted backdrop is kept below it and the procedural sky drawn above it, so retail's painted suns go), `softness` (degrees), `measure_from` (m: terrain this far away near the ground is the "edge"), `visibility` (m: the aerial perspective's e-folding distance beyond the haze) |
 | `horizon.far_terrain` | procedural dunes past the module edge to the horizon: `height` (world z; default the haze's base), `amplitude`, `wavelength`, `direction` (crests across the wind), `ripples`, `start` (m), `fade_start`, `fade_end` (m, faded into the matched backdrop), `sink` (m below the height) |
