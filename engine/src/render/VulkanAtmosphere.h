@@ -93,9 +93,10 @@ private:
     void writeSets();
     // Depth only, the area's matter with alpha cutouts: the sun shadow map, or the haze depth from the eye.
     // `cameraView`: the haze depth, which also leaves out the rooms the area's VIS table hides from the camera's room
-    // (as the scene pass does; lane perf).
+    // (as the scene pass does; lane perf), and draws the lane nature grass blades the scene pass draws from `eye`.
     void renderDepth(VkCommandBuffer cmd, const VulkanScene& sceneRenderer, const float* viewProj,
-                     const Image& target, VkExtent2D extent, VkPipeline pipeline, bool cameraView = false);
+                     const Image& target, VkExtent2D extent, VkPipeline pipeline, bool cameraView = false,
+                     const kotor::Vec3* eye = nullptr);
     void readTimings(std::uint32_t slot);
     // The area's sky rooms: an LYT name ending in _sky (Taris), or a room far wider than any place one can walk
     // (danm13's m13aa_01f dome). Cached per scene; logged once.
