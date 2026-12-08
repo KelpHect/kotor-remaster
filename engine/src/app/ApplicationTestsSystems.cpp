@@ -2754,6 +2754,44 @@ int runWorldSimTest(GameSession& game)
         check(atCommand >= 0.0f && atCommand < 0.5f, "docommand_ran_after_arrival");
         check(game.actorQueueSize(npc) == 0, "queue_drained");
 
+        // ActionForceMoveToObject(waypoint, 0, 2.5, 30) is how ambient walkers (k_pdan_path_9 and the other WP_<tag>_nn
+        // spawn scripts) step along their route, and the script moves on only when GetDistanceToObject2D <= 2.5. A walk
+        // that stopped 0.02 short of its planned end left the walker outside the range (2.5168), the script re-issued the
+        // same move for ever and the NPC never reached its next waypoint: every ambient NPC stood or paced in place.
+        {
+            int tried = 0;
+            int inside = 0;
+            for (const kotor::Entity& wp : game.scene().entities) {
+                if (wp.kind != kotor::EntityKind::Waypoint || tried >= 4) {
+                    continue;
+                }
+                const kotor::Vec3 from = game.actorPosition(npc);
+                const float away = flat(from, wp.position);
+                if (away < 6.0f || away > 40.0f || !game.pathExists(from, wp.position, nullptr)) {
+                    continue;
+                }
+                std::size_t wpIndex = static_cast<std::size_t>(&wp - game.scene().entities.data());
+                const std::uint32_t wpObject = game.objectForEntityIndex(wpIndex);
+                const auto force = NcsFixture()
+                                       .constFloat(30.0f)
+                                       .constFloat(2.5f)
+                                       .constInt(0)
+                                       .constObject(wpObject)
+                                       .action(383, 4) // ActionForceMoveToObject
+                                       .bytes();
+                game.runScriptNcsForTest("wsim_force_walk", force, npc);
+                for (int step = 0; step < 1800 && game.actorQueueSize(npc) > 0; ++step) {
+                    game.update(1.0f / 30.0f, InputState{});
+                }
+                const float left = flat(game.actorPosition(npc), wp.position);
+                logInfo(concat("world sim: force walk to ", wp.tag, " from ", away, " m ends ", left, " m away"));
+                ++tried;
+                inside += game.actorQueueSize(npc) == 0 && left <= 2.5f ? 1 : 0;
+            }
+            check(tried > 0, "force_walk_fixture_waypoints");
+            check(inside == tried, "force_walk_ends_inside_its_range");
+        }
+
         // ActionWait blocks the queue, not the script.
         const auto wait = NcsFixture()
                               .constFloat(1.0f)

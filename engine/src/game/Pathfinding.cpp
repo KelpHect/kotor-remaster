@@ -2202,10 +2202,11 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
     bool replan = !route.valid || (route.doorVersion != nav_->doorVersion && route.waitLeft <= 0.0f)
         || length2D(route.target, target) > kRepathTargetMove
         || (route.shortOfTarget && std::fabs(route.range - stopDistance) > kRangeEpsilon);
-    if (!replan && route.next < route.path.points.size()) {
-        // Pushed or jumped off the route.
-        const Vec3 near = nav::closestOnSegment2D(from, route.path.points[route.next - 1],
-                                                  route.path.points[route.next]);
+    if (!replan && route.path.points.size() >= 2 && route.next >= 1) {
+        // Pushed or jumped off the route. A route walked to its last point is checked against its last leg, so a walker
+        // put back far from its end asks for a new route and does not "arrive" on the old one.
+        const std::size_t leg = std::min(route.next, route.path.points.size() - 1);
+        const Vec3 near = nav::closestOnSegment2D(from, route.path.points[leg - 1], route.path.points[leg]);
         replan = length2D(near, from) > kRouteDriftLimit;
     }
     if (replan) {
@@ -2296,8 +2297,19 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
     // the walk step, for a move that carries the range flag) ends the walk when the squared 2D distance to the path's last
     // point is <= range squared and the line to it is clear and walkable, so a walker ends up to one stride inside the
     // range (a script's GetDistanceToObject2D <= range then holds). A walk without a range follows the path to its end.
-    if (reachable && remaining <= 0.02f) {
-        return finish(ActorStep::Arrived, MoveOutcome::Arrived, kNoDoor);
+    // The path of a walk with a range ends 0.001 inside it (planned above), so a walker that reaches the end is inside.
+    // Stopping up to 0.02 short of that end would leave it just outside the range (the knight at WP_dan14_kni_02 stood
+    // 2.5168 from a waypoint it had asked to be within 2.5 of), and the script's own "GetDistanceToObject2D <= 2.5" then
+    // fails and re-issues the same move for ever. With a range the walker goes on to the end of the path.
+    constexpr float kPathEndSlack = 0.02f;
+    constexpr float kPathEndExact = 1.0e-3f;
+    if (reachable && remaining <= kPathEndSlack) {
+        const float endX = target.x - from.x;
+        const float endY = target.y - from.y;
+        const bool ranged = stopDistance > kRangeEpsilon && route.shortOfTarget;
+        if (remaining <= kPathEndExact || !ranged || endX * endX + endY * endY <= stopDistance * stopDistance) {
+            return finish(ActorStep::Arrived, MoveOutcome::Arrived, kNoDoor);
+        }
     }
     if (reachable && stopDistance > 0.0f) {
         // The range counts from the walk's goal, not from the planned point short of it.
