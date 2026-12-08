@@ -41,7 +41,8 @@ unlit sprite draw never reads.
 | `particles.lit`, `backlight`, `sun` | smoke and dust shaded by the sun (share; default 1 with a time of day or a file sun, else 0), sky, ambient and the 8 nearest lights; back light through thin edges |
 | `particles.emissive` | HDR gain on fire, sparks and glows (into the bloom) |
 | `particles.motion` | curl-noise billowing of smoke inside its flipbook cell |
-| `particles.firefly_density` | x retail's firefly count (bug emitters), extras wandering near the originals (0-4, default 1); read with `"enabled": false` too |
+| `particles.firefly_density` | x retail's firefly count (bug emitters), the swarm our fireflies form around them (0-4, default 1); read with `"enabled": false` too |
+| `particles.moths` | moths per lit file lamp (0-8, default 0), flitting around the bulb; needs the block enabled |
 | `particles.spark_blur` | seconds of shutter: camera-facing spark sprites become streaks along their motion across the view, head at the particle (default 1/30; 0 = round sprites as retail) |
 | `particles.lights`, `light_intensity`, `light_radius` | fire and spark emitters become short-range flickering lights |
 | `particles.volumetric` | large smoke / steam emitters add density to the volumetric haze |
@@ -49,21 +50,34 @@ unlit sprite draw never reads.
 
 ### Retail fireflies (always, in Remaster)
 
-Retail's bug emitters (node named `bug*` or `*firefl*`; kas_m23aa `bugs09`, `bugs11`, texture `fx_flare03`) drew as
-white flare discs that read as snow. `Particles.cpp` tags their sprite batches `vfxKind = kVfxRetailFirefly` (11;
-Classic never reads it) and the remaster particle shader draws each as a warm yellow-green point: an HDR core about two
-pixels across that reaches the bloom, and a soft halo about 4-8 px across at 1080p, whatever the sprite's size (the
-corner derivatives give pixels). `shapeRetailFireflies` (Remaster frames only, after `buildParticleMesh`) grows any
-sprite under 24 px across so the halo fits. Each blinks on its own (3-6 s from the particle's seed) and glows about
-60% of the time; far ones are a little dimmer (down to 45% past 18 m) so a deep view does not read as a star field.
-Retail's emitter still spawns and moves them, and the near-camera fade keeps them off the lens. A scene without a
-`"particles"` block gets this too (`particleVfxForDraw`: firefly-only defaults); every other sprite then draws as
-before.
+Retail's bug emitters (node named `bug*` or `*firefl*`; kas_m23aa `bugs`, `bugs01` .. `bugs11`, texture `fx_flare03`)
+are fountains: two flares a second thrown straight out in every direction at 2 m/s (+-0.5) for 3 s (`velocity` 2,
+`randvel` 0.5, `spread` 360, `lifeExp` 3; `drag` and `grav` are set but the fountain mover never reads them). Drawn
+as glowing points that reads as fast, spinning bursts, not insects. So in Remaster their sprites are not drawn
+(`Particles.cpp` still tags the batches `vfxKind = kVfxRetailFirefly`, 11, and `shapeRetailFireflies` empties them);
+each emitter only anchors a swarm of our own (`shapeRetailFireflies`, Remaster frames only, after
+`buildParticleMesh`):
 
-`particles.firefly_density` (0-4, default 1) multiplies retail's count: each bug gets `density - 1` extra copies (the
-fraction by the seed), 0.8-2.2 m away, wandering slowly around it, with seeds (blinks) of their own, in a batch after
-the rest. It is read even with `"enabled": false`, so `"particles": {"enabled": false, "firefly_density": 2.5}`
-thickens the fireflies alone (Kashyyyk: 2-3).
+- **Count**: retail's live count, `birthrate x lifeExp` (kas: 6), x `particles.firefly_density`.
+- **Where**: each firefly has a home within `velocity x lifeExp / 2` (1.5-4 m) of the emitter, sideways and a
+  little low, and wanders around it on a sum of slow sines of unrelated rates per axis (amplitude about 1.5 m
+  across, 0.6 m up and down): smooth, lazy flight at about 0.2-0.5 m/s, never an orbit.
+- **Flash**: every 2.5-6 s a glow-up over 35% of 0.5-2 s and a slower fade, dark between; about one cycle in
+  five stays dark, so some drift unlit. It rides in the vertex alpha.
+- **Look** (`vfx_particle.frag`, kind 11): a warm yellow-green HDR core about two pixels across that reaches the
+  bloom, and a soft halo 4-8 px across at 1080p (the quad is at least 24 px across, on the untextured white
+  texture); far ones a little dimmer (down to 45% past 18 m).
+- Deterministic in `Scene::clock` (recordings repeat; `--record-substeps` does not change the speed), with the
+  analytic velocity in the motion vectors.
+
+A scene without a `"particles"` block gets this too (`particleVfxForDraw`: firefly-only defaults); every other
+sprite then draws as before. `particles.firefly_density` (0-4, default 1) is read even with `"enabled": false`, so
+`"particles": {"enabled": false, "firefly_density": 2.5}` thickens the fireflies alone.
+
+`particles.moths` (0-8 per lamp, default 0; needs the block enabled, since the moths draw on the particle pipelines):
+small pale specks (6 px, HDR-bright) flitting fast and erratically within about half a metre of each lit file lamp (one that
+switches: `on_at`, `on_at_night` or `flicker`) nearer than 35 m, tinted by the lamp, brighter near the bulb,
+with a wing-beat shimmer.
 
 ### Retail water spray (always, in Remaster)
 
