@@ -35,6 +35,7 @@
 #include <vector>
 
 #pragma intrinsic(_ReturnAddress)
+#pragma intrinsic(_AddressOfReturnAddress)
 
 #ifndef GL_BGRA_EXT
 #define GL_BGRA_EXT 0x80E1
@@ -80,9 +81,17 @@ const Pin kPins[] = {
     // The input object is [[0x7a39e4]+4] (wndproc 0x402e7f `mov ecx, dword_7A39E4; call 0x5df590` -> `mov ecx,
     // [ecx+4]; jmp 0x5e12a0`). Our SetCursorPos stub sends no real move, so the flag would eat a synthetic one.
     {"mouse_swallow_set", 0x5e09a9, "c7878403000001000000"},
+    // 0x603d21 in the in-game client frame 0x602eb0: `mov ecx, [esi+274h]; push flt_78E574; call 0x40cc50`, the
+    // in-game GUI manager's render (walks its panel lists and calls each panel's render, vtable +52; then the
+    // cursor), `retn 4`. Menus and load screens render through other call sites (0x401c64, 0x4b3...), untouched.
+    {"ingame_gui_call", 0x603d21, "e82a8fe0ff"},
+    {"gui_render", 0x40cc50, "83ec1053555657"},
+    {"gui_render_ret", 0x40ce63, "c20400"},
     {"mouse_swallow_test", 0x5e12c2, "8b8684030000"},
 };
 constexpr std::uintptr_t kValidMode = 0x5f0c60;
+constexpr std::uintptr_t kInGameGuiCall = 0x603d21; // call rel32 -> kGuiRender
+constexpr std::uintptr_t kGuiRender = 0x40cc50;
 
 constexpr std::uintptr_t kMainSwapReturn = 0x4048c7;
 constexpr std::uintptr_t kLoadSwapReturn = 0x401cc8; // 0x401cc2 `call ds:SwapBuffers` in the loading screen 0x401c10
@@ -472,6 +481,7 @@ void startVirtualClock()
 // Camera
 // ---------------------------------------------------------------------------------------------------------------
 HWND g_hwnd = nullptr; // the game window (first SwapBuffers)
+volatile std::uint32_t g_hideGui = 0; // hide_gui step: skip the in-game GUI render (see redirectInGameGui)
 volatile std::uintptr_t g_perspEsi = 0;
 bool g_camOverride = false; // write the pose this frame
 int g_camRow = 0;
@@ -1025,6 +1035,10 @@ void runSteps()
         g_camOverride = true;
         g_camRow = static_cast<int>(num(1, 0));
         if (n >= static_cast<std::uint64_t>(num(0, 30))) nextStep();
+    } else if (s.op == "hide_gui") {
+        g_hideGui = arg(0) == "off" ? 0u : 1u;
+        logf("in-game GUI %s", g_hideGui ? "hidden" : "shown");
+        nextStep();
     } else if (s.op == "release_camera") {
         g_camOverride = false;
         nextStep();
@@ -1065,9 +1079,41 @@ void runSteps()
     }
 }
 
+// The game's swap call site. Called straight from the game, that is our return address; with another hook in the
+// chain (K1 Modern Driver Compatibility takes the SwapBuffers slot after us and forwards to us, its log 8 Dec:
+// "interpose swap_buffers=owned"), the game's return address sits higher up, so a bounded window of the stack is
+// searched for the two known call sites.
+std::uintptr_t gameSwapReturn(std::uintptr_t ret, const void* retSlot)
+{
+    if (ret >= 0x401000 && ret < 0x73d000) {
+        return ret;
+    }
+    const auto base = reinterpret_cast<std::uintptr_t>(retSlot);
+    static int logged = 0;
+    for (std::uintptr_t i = 1; i < 2048; ++i) {
+        std::uint32_t v = 0;
+        if (!readValue(base + 4 * i, v)) {
+            break;
+        }
+        if (v == kMainSwapReturn || v == kLoadSwapReturn) {
+            if (logged < 2) {
+                ++logged;
+                logf("swap: called via 0x%08x; the game's call site 0x%08x is %u bytes up the stack", static_cast<unsigned>(ret),
+                     v, static_cast<unsigned>(4 * i));
+            }
+            return v;
+        }
+    }
+    if (logged < 4) {
+        ++logged;
+        logf("swap: called via 0x%08x, no known game call site within 8 KB of stack", static_cast<unsigned>(ret));
+    }
+    return ret;
+}
+
 BOOL WINAPI hkSwap(HDC dc)
 {
-    const std::uintptr_t ret = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+    const std::uintptr_t ret = gameSwapReturn(reinterpret_cast<std::uintptr_t>(_ReturnAddress()), _AddressOfReturnAddress());
     if (g_enabled && g_mainThread == 0) {
         g_mainThread = GetCurrentThreadId(); // WinMain's thread presents every frame
         logf("main thread %lu", g_mainThread);
@@ -1267,6 +1313,37 @@ __declspec(naked) void validModeStub()
     }
 }
 
+// In-game GUI: the call at kInGameGuiCall goes through this stub; while g_hideGui is set the GUI is not rendered
+// (HUD, popups, floating names and feedback, cursor), otherwise the original runs. thiscall, one float arg, retn 4.
+std::uintptr_t g_guiRender = kGuiRender;
+__declspec(naked) void guiRenderStub()
+{
+    __asm {
+        cmp dword ptr [g_hideGui], 0
+        jne skip
+        jmp dword ptr [g_guiRender]
+    skip:
+        ret 4
+    }
+}
+
+bool redirectInGameGui()
+{
+    unsigned char call[5] = {0xe8};
+    const std::int32_t rel = static_cast<std::int32_t>(reinterpret_cast<std::uintptr_t>(guiRenderStub) - (kInGameGuiCall + 5));
+    std::memcpy(call + 1, &rel, 4);
+    DWORD old = 0;
+    if (!VirtualProtect(reinterpret_cast<void*>(kInGameGuiCall), 5, PAGE_EXECUTE_READWRITE, &old)) {
+        logf("ERROR ingame_gui: VirtualProtect failed");
+        return false;
+    }
+    std::memcpy(reinterpret_cast<void*>(kInGameGuiCall), call, 5);
+    VirtualProtect(reinterpret_cast<void*>(kInGameGuiCall), 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(kInGameGuiCall), 5);
+    logf("in-game GUI render call 0x%08x redirected (hide_gui step toggles it)", static_cast<unsigned>(kInGameGuiCall));
+    return true;
+}
+
 bool replaceValidator()
 {
     // jmp rel32 over the first 5 bytes; the whole function is replaced, so no trampoline is needed. Written while
@@ -1364,7 +1441,7 @@ void logThreadStack(const char* tag, HANDLE th)
 
 DWORD WINAPI watchdog(LPVOID)
 {
-    std::uint64_t last = 0;
+    std::uint64_t last = ~0ull; // the first look at a running main thread starts the clock
     DWORD since = GetTickCount();
     bool reported = false;
     for (;;) {
@@ -1447,6 +1524,7 @@ void install()
     if (g_cfg.modeW > 0) {
         ok = replaceValidator() && ok;
     }
+    ok = redirectInGameGui() && ok;
     ok = patchIat(kIatSwap, reinterpret_cast<void*>(hkSwap), reinterpret_cast<void**>(&g_realSwap)) && ok;
     ok = patchIat(kIatQpc, reinterpret_cast<void*>(hkQpc), reinterpret_cast<void**>(&g_realQpc)) && ok;
     ok = patchIat(kIatTick, reinterpret_cast<void*>(hkTick), reinterpret_cast<void**>(&g_realTick)) && ok;
