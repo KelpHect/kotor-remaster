@@ -641,8 +641,8 @@ korr within 0.05). So it runs only where GI dominates: `--rt-gi-pool auto` (`rem
 measures the GI pass (two timestamps of its own, `VulkanRemaster::lastGiMs`) against the watchdog's GPU frame every 30
 frames at the full workload, pools from 42 % of the frame and stops when the unpooled pass (four times the pooled one)
 would take under 38 %. Each scene starts unpooled. `on` and `off` pin it (comparison captures). Of the blog scenes,
-at native end_m01ab, korr_m36aa, kas_m23aa and unk_m41aa pool (GI 42-54 % of the watchdog's frame), with FSR Quality
-only kas_m23aa; tar_m02aa never does. The decision follows GPU timings, so a capture that must repeat pins it.
+at native end_m01ab, kas_m23aa and unk_m41aa pool (GI 42-54 % of the watchdog's frame; korr_m36aa sits at ~35-43 %
+and pools in some runs), with FSR Quality end_m01ab and kas_m23aa; tar_m02aa never does. The decision follows GPU timings, so a capture that must repeat pins it.
 
 **Parallel poses** (`GameSession::updateAnimations`): the meshes to pose are collected and posed with
 `std::for_each(std::execution::par)` after both clip loops. A pose reads only its own mesh and the immutable models,
@@ -653,8 +653,8 @@ manm26ac 10.3 -> ~3 ms, danm14aa 7 -> 2.5 ms.
 `VulkanScene::refreshEntityMeshes` hashes, boxes and keeps the motion positions of a new pose in one pass (was three).
 
 **Recording readback** (`ensureCaptureBuffer`): the per-frame copy of the presented image (`record start`, `--hidden`,
-screenshots) is read back from a HOST_CACHED system-memory type; the first HOST_VISIBLE | HOST_COHERENT type was the
-GPU's BAR, and the CPU's 8 MB memcpy out of it took ~23 ms of every recorded 1080p frame (4x at 4K). tat_m18aa's clip
+screenshots) is read back from a HOST_CACHED system-memory type; the first HOST_VISIBLE | HOST_COHERENT type is not
+cached for the CPU, and the 8 MB memcpy out of it took ~23 ms of every recorded 1080p frame (4x at 4K). tat_m18aa's clip
 (the blog recording's flags): recorded frames 39.5 -> 18.5 ms, the whole run 27.5 -> 17.2 s; the video is
 bit-identical. This, not the scene, is why the blog runs' `Frames: ... avg ms/frame` hardly changed from 1080p to 4K
 with two substeps (that average also counts the pre-roll, at vsync, and any cold pipeline-cache stall).
