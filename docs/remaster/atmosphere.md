@@ -33,7 +33,7 @@ keys starting with `_` are notes.
 | `sun.azimuth`, `sun.elevation` | degrees; azimuth 0 = +Y (north), 90 = +X (east). Moves the sun light objects are lit by (`Scene::sunPosition`, at retail's distance) and the haze's sun |
 | `sun.colour`, `sun.intensity` | the ARE sun diffuse (`Scene::diffuse`) = colour x intensity |
 | `ambient.colour`, `ambient.intensity` | the ARE SunAmbient = colour x intensity; the intensity also scales DynAmbient |
-| `fog.enabled`, `fog.colour`, `fog.near`, `fog.far`, `fog.density` | the area's linear fog; density > 1 divides near and far |
+| `fog.enabled`, `fog.colour`, `fog.near`, `fog.far`, `fog.density` | the area's linear fog; density > 1 divides near and far. Retail's fog is mixed over the final colour, relit or not, in its own flat colour: a retail fog tuned against a dark bake turns relit far geometry into flat silhouettes (korr_m36aa: fog 0-450 m in dark mauve 0x3A3449 over a black-baked shaded side made the 37 m statues uniform purple shapes, in Classic too). In a relit scene with the volumetric haze, prefer `"fog": {"enabled": false}` and let the lit haze be the aerial perspective |
 | `exposure` | stops, in linear light before the haze and the grade |
 | `gi_strength` | share of the ray-traced GI bounce laid on lightmapped surfaces in a frame that is not relit (default 0.35, 0..4; 0 = none). raytracing.md "GI" |
 | `grade.lift`, `gamma`, `gain` | per channel; gain and gamma in linear light, lift on the display-referred value (as a grading tool's lift): 0.01 puts black at 1 % of the display range. Before lane blacks lift was applied in linear light, where the 2.2 encoding turned 0.01 into 12 % (milky blacks) |
