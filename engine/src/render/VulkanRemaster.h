@@ -188,6 +188,11 @@ public:
     // (kRtKeepRadius) nor inside the view's side planes (with a margin) stays out of this frame's TLAS, and its BLAS is
     // not refit. Never with the path tracer (its bounces see the whole area).
     void setRtCulling(bool on) { rtCulling_ = on; }
+    // Renders per frame of the picture (--record-substeps n while recording, else 1): the temporal histories (AO, GI,
+    // emissive, rough reflections) hold n times as many renders, so they span the same picture frames as at one
+    // render per frame and the n renders lower their noise instead of only refreshing it.
+    void setHistoryScale(std::uint32_t renders) { historyScale_ = std::clamp(renders, 1u, 64u); }
+    std::uint32_t historyScale() const { return historyScale_; }
     int rayQuality() const { return rayQuality_; }
     // The rays per pixel a level gives: GI, rough reflections, AO (with the settings' AO rays as the floor).
     struct RayCounts {
@@ -677,6 +682,7 @@ private:
     int rayQuality_ = 0;
     std::uint32_t smallInstances_ = 0; // this frame's instances under the small mask (kMaskSmall)
     bool rtCulling_ = true;
+    std::uint32_t historyScale_ = 1; // setHistoryScale
     std::uint32_t rtCulled_ = 0;       // this frame's dynamic instances TLAS culling left out
     SanitizeTally sanitize_;
     // Sanitising results per BLAS entry key and vertex revision (a dynamic mesh is checked again when it moves).

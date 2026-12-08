@@ -1494,6 +1494,7 @@ int runApplication(const Options& options)
         }
         drainRecorded(true);
         state.backend->setFrameRecording(false);
+        state.backend->setRendersPerFrame(1);
         if (game) {
             game->audio().mixer().stopCapture();
         }
@@ -1529,9 +1530,11 @@ int runApplication(const Options& options)
                 logWarn(concat("record: cannot write the audio capture ", recorder.audioPrefix()));
             }
         }
+        state.backend->setRendersPerFrame(options.recordSubsteps);
         recordAudioFrames = 0;
         recordVideoFrames = 0;
-        logInfo(concat("record: start ", path, " at ", options.recordFps, " fps"));
+        logInfo(concat("record: start ", path, " at ", options.recordFps, " fps, ", options.recordSubsteps,
+                       " render(s) per recorded frame"));
     };
     const auto runCinemaLine = [&](const std::string& line) {
         std::istringstream words(line);
@@ -3255,7 +3258,20 @@ int runApplication(const Options& options)
             state.backend->setVideoEffect(effect);
         }
         error.clear();
-        const FrameStatus status = state.backend->renderFrame(error);
+        FrameStatus status = FrameStatus::Ok;
+        if (recorder.recording() && options.recordSubsteps > 1) {
+            // --record-substeps: the game stepped once (above), exactly as without the flag; the renderer draws that
+            // state n - 1 more times first, unrecorded. Each render traces new rays and a new jitter phase at a camera
+            // that has not moved, so the denoiser's history and FSR take n samples per recorded frame.
+            state.backend->holdFrameRecording(true);
+            for (int substep = 1; substep < options.recordSubsteps && status != FrameStatus::Fatal; ++substep) {
+                status = state.backend->renderFrame(error);
+            }
+            state.backend->holdFrameRecording(false);
+        }
+        if (status != FrameStatus::Fatal) {
+            status = state.backend->renderFrame(error);
+        }
         if (recorder.recording() && status != FrameStatus::Fatal) {
             drainRecorded(false); // frames whose fence has signalled; never waits on the GPU
         }
