@@ -373,6 +373,7 @@ void spawn(EmitterInstance& emitter, const Placement& place, float dt)
     // the particle flies along the turned Z.
     const float spread = p.scalar(kSpread, 0.0f);
     Vec3 directionLocal{0.0f, 0.0f, 1.0f};
+    Vec3 frameXLocal{1.0f, 0.0f, 0.0f};
     if (spread != 0.0f) {
         const int polarRange = 1 - static_cast<int>(spread * 0.5f * -100.0f);
         const int polarSteps = crtRand(emitter.random) % std::max(polarRange, 1);
@@ -380,8 +381,11 @@ void spawn(EmitterInstance& emitter, const Placement& place, float dt)
         const float azimuth = static_cast<float>(crtRand(emitter.random) % 628) * 0.01f;
         // R_z(azimuth) R_x(polar) applied to +Z.
         directionLocal = {std::sin(polar) * std::sin(azimuth), -std::sin(polar) * std::cos(azimuth), std::cos(polar)};
+        frameXLocal = {std::cos(azimuth), std::sin(azimuth), 0.0f}; // R_x leaves X alone
     }
-    particle.velocity = mulRotation(place.rotation, directionLocal) * speed;
+    particle.frameX = mulRotation(place.rotation, frameXLocal);
+    particle.frameZ = mulRotation(place.rotation, directionLocal);
+    particle.velocity = particle.frameZ * speed;
     particle.rotation = nextRandom(emitter.random) * 6.2831853f;
     particle.trail = particle.position; // 004921d0: the tail starts at the particle
     if ((emitter.header.flags & 0x80u) != 0u && emitter.previousValid) {
@@ -1630,6 +1634,21 @@ void bounceStandard(const Scene& scene, const EmitterInstance& emitter, Particle
     }
     if (speed2 < 0.5f) {
         particle.landed = true;
+        // 00492450 sets the particle's quaternion to the shortest arc from (0,0,1) onto the face
+        // normal (004ab630; a half turn about X when they are opposite).
+        const float d = n.z;
+        if (d > -0.99999f) {
+            const float s = std::sqrt(2.0f * (1.0f + d));
+            const Vec3 v = cross(Vec3{0.0f, 0.0f, 1.0f}, n) * (1.0f / s);
+            const float w = 0.5f * s;
+            const Vec3 x{1.0f, 0.0f, 0.0f};
+            const Vec3 t = cross(v, x) * 2.0f;
+            particle.frameX = x + t * w + cross(v, t);
+            particle.frameZ = n;
+        } else {
+            particle.frameX = {1.0f, 0.0f, 0.0f};
+            particle.frameZ = {0.0f, 0.0f, -1.0f};
+        }
         particle.position = particle.position + n * 0.02f;
         if (chunk) {
             particle.position = particle.position + n * sizeStart;
@@ -2192,7 +2211,15 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 // to world (0,0,+-1); the sign follows the camera's up (0044f420).
                 axisY = {0.0f, 0.0f, viewUp.z < 0.0f ? -1.0f : 1.0f};
                 axisX = normalize(cross(viewForward, axisY));
-            } else if (render == "aligned_to_particle_dir" || render == "motion_blur") {
+            } else if (render == "aligned_to_particle_dir") {
+                // 0048f040, mode 00798b88 (0049caa0 maps "Aligned_to_Particle_Dir" to it): the quad's
+                // X is column 0 and its Y column 2 of the particle's own quaternion (+0x2c), the frame
+                // it was born with (004921d0 / 0048de60), with no camera term and no spin. Unknown
+                // World's surf (m41aa_01d Wave_01..04, LUN_Waves) is born flying level, so it lies
+                // on the water; a camera-facing quad stood it up as sheets.
+                axisX = particle.frameX;
+                axisY = particle.frameZ;
+            } else if (render == "motion_blur") {
                 const Vec3 direction = normalize(particle.velocity);
                 if (length(direction) > 0.5f) {
                     axisY = direction;
@@ -2200,7 +2227,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 }
             }
             const float angle = particle.rotation + spin * particle.age;
-            if (spin != 0.0f) {
+            if (spin != 0.0f && render != "aligned_to_particle_dir") {
                 const float c = std::cos(angle);
                 const float s = std::sin(angle);
                 const Vec3 x = axisX * c + axisY * s;
