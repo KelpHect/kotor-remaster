@@ -1,8 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 
-// Diffuse GI (docs/remaster/raytracing.md "AO and GI"): cosine rays per pixel per frame (the ray quality level; from 4
-// up pooled over 2x2 pixels, see main) plus what the radiance cache holds at the ray's hit, so bounces accumulate over
+// Diffuse GI (docs/remaster/raytracing.md "AO and GI"): cosine rays per pixel per frame (the ray quality level; the
+// -DGI_POOL module pools them over 2x2 pixels from 4 up, see its main) plus what the radiance cache holds at the ray's hit, so bounces accumulate over
 // frames. Output: the light arriving (irradiance / pi),
 // noisy; the denoiser cleans it, then composite.frag (retail frame) or scene_relight.frag (relit frame) multiplies
 // it by the surface's diffuse albedo.
@@ -173,19 +173,87 @@ vec3 giRelitHit(Surface s, vec3 dir, ivec2 pixel, float dist)
     return albedo * irradiance + emission;
 }
 
-// Lane perf, ray pooling (kFeatureGiPool: VulkanBackend turns it on while the GI pass is a large share of the GPU
-// frame): from 4 rays a pixel up (the high and ultra levels) each pixel traces a quarter of them and
-// takes the mean of its 2x2 block's rays on its own plane, so a pixel's estimate keeps the level's sample count for a
-// quarter of the rays (the block's rays are the stratified samples one pixel would have taken: see sequencePixel). A
-// neighbour on another surface does not count (the pixel then has fewer samples, at a silhouette). The blocks move by
-// one pixel each frame (the four alignments in turn: groups dispatched one more each way, shifted), so no fixed 2x2
-// pattern stays. Below 4 rays every pixel traces its own, as before.
+// The mean of `traced` cosine rays from position: samples firstSample.. of sequencePixel's sequence of
+// sequenceLength (per pixel: its own, from 0).
+vec3 giGather(ivec2 pixel, ivec2 sequencePixel, uint firstSample, uint traced, uint sequenceLength, vec3 position,
+              vec3 normal)
+{
+    vec3 origin = offsetOrigin(position, normal);
+    vec3 incoming = vec3(0.0);
+    for (uint i = 0u; i < min(traced, 16u); ++i) {
+        vec3 dir = cosineDirection(normal, sample2n(sequencePixel, firstSample + i, sequenceLength));
+        Surface s = traceClosest(origin, dir, rtFrame.fogRange.z, kMaskGiAo);
+        float dist = length(position - rtFrame.eye.xyz) + s.t;
+        vec3 one;
+        if (giRelit()) {
+            // The hit's own light samples (key-light disc, light pick) decorrelated per ray: ray 0 keeps the pixel's.
+            ivec2 salt = pixel + ivec2(int(i) * 7919, int(i) * 6151);
+            one = s.hit ? giRelitHit(s, dir, salt, dist) : giSkyRadiance(dir);
+            // Fireflies: one ray that meets a bright emitter or a sunlit patch in a dark room.
+            float peak = max(one.r, max(one.g, one.b));
+            one *= peak > 16.0 ? 16.0 / peak : 1.0;
+        } else {
+            one = rtFrame.sky.rgb;
+            if (s.hit) {
+                one = shadeSurface(s, dist);
+                GeomRecord r = rtRecord(s.record);
+                if ((r.flags & (kGeomLightmap | kGeomUnlit)) == 0u) {
+                    vec4 cached = cacheLookup(s.position, s.normal, rtFrame.eye.xyz);
+                    if (cached.w > 0.0) {
+                        vec3 albedo = textureLod(textures[nonuniformEXT(rtTex(r.texture))], s.uv, hitLod(r.texture, s.t)).rgb;
+                        one += albedo * cached.rgb * 0.8;
+                    }
+                }
+            }
+        }
+        incoming += one;
+    }
+    return incoming / float(traced);
+}
+
+#ifndef GI_POOL
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
+        return;
+    }
+    vec3 position;
+    vec3 normal;
+    float kind;
+    bool surface = loadSurface(pixel, position, normal, kind);
+    if (sp.writePosition != 0u) {
+        imageStore(outPosition, pixel, vec4(position, surface ? 1.0 : 0.0));
+    }
+    // Receivers (gbuffer.frag kind): 0.5 lit without a lightmap; 1 lightmapped, in the relit frame or with gi_strength.
+    bool lightmapped = kind > 0.75;
+    bool receives = surface && kind > 0.3 && (!lightmapped || giRelit() || gl.mode.y > 0.0);
+    if (!receives) {
+        imageStore(outSignal, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    // One cosine ray per pixel on the base quality level; more when the frame-time budget has room (lane perf). Their
+    // mean is the pixel's estimate: the same light, a fraction of the variance.
+    uint rays = giRaysPerPixel();
+    vec3 incoming = giGather(pixel, pixel, 0u, rays, rays, position, normal);
+    cacheAdd(position, normal, rtFrame.eye.xyz, incoming);
+    imageStore(outSignal, pixel, vec4(incoming, 1.0));
+}
+#else
+// Lane perf, ray pooling (the -DGI_POOL module, rt/rt_gi.comp.gi_pool: VulkanBackend binds it while the GI pass is a
+// large share of the GPU frame; a separate module so the per-pixel one keeps its registers): from 4 rays a pixel up
+// (the high and ultra levels) each pixel traces a quarter of them and takes the mean of its 2x2 block's rays on its
+// own plane, so a pixel's estimate keeps the level's sample count for a quarter of the rays (the block's rays are the
+// stratified samples one pixel would have taken: see sequencePixel). A neighbour on another surface does not count
+// (the pixel then has fewer samples, at a silhouette). The blocks move by one pixel each frame (the four alignments in
+// turn: groups dispatched one more each way, shifted), so no fixed 2x2 pattern stays. Below 4 rays every pixel
+// traces its own.
 const uint kGiPoolSize = 64u; // local_size 8x8
 shared vec4 sGiIncoming[kGiPoolSize]; // rgb the pixel's own mean, w 1 when it received
 shared vec4 sGiPosition[kGiPoolSize]; // xyz
 shared vec4 sGiNormal[kGiPoolSize];   // xyz
 
-bool giPooled() { return (rtFrame.frame.x & kFeatureGiPool) != 0u && giRaysPerPixel() >= 4u; }
+bool giPooled() { return giRaysPerPixel() >= 4u; }
 
 ivec2 giPoolShift()
 {
@@ -205,12 +273,8 @@ void main()
     if (inside && sp.writePosition != 0u) {
         imageStore(outPosition, pixel, vec4(position, surface ? 1.0 : 0.0));
     }
-    // Receivers (gbuffer.frag kind): 0.5 lit without a lightmap; 1 lightmapped, in the relit frame or with gi_strength.
     bool lightmapped = kind > 0.75;
     bool receives = surface && kind > 0.3 && (!lightmapped || giRelit() || gl.mode.y > 0.0);
-    vec3 origin = offsetOrigin(position, normal);
-    // One cosine ray per pixel on the base quality level; more when the frame-time budget has room (lane perf). Their
-    // mean is the pixel's estimate: the same light, a fraction of the variance.
     uint rays = giRaysPerPixel();
     bool pooled = giPooled();
     uint traced = pooled ? max(rays / 4u, 1u) : rays;
@@ -221,38 +285,8 @@ void main()
     ivec2 sequencePixel = pooled ? pixel - ivec2(inBlock) : pixel;
     uint firstSample = pooled ? (inBlock.x + 2u * inBlock.y) * traced : 0u;
     uint sequenceLength = pooled ? traced * 4u : traced;
-    vec3 incoming = vec3(0.0);
-    if (receives) {
-        for (uint i = 0u; i < min(traced, 16u); ++i) {
-            vec3 dir = cosineDirection(normal, sample2n(sequencePixel, firstSample + i, sequenceLength));
-            Surface s = traceClosest(origin, dir, rtFrame.fogRange.z, kMaskGiAo);
-            float dist = length(position - rtFrame.eye.xyz) + s.t;
-            vec3 one;
-            if (giRelit()) {
-                // The hit's own light samples (key-light disc, light pick) decorrelated per ray: ray 0 keeps the pixel's.
-                ivec2 salt = pixel + ivec2(int(i) * 7919, int(i) * 6151);
-                one = s.hit ? giRelitHit(s, dir, salt, dist) : giSkyRadiance(dir);
-                // Fireflies: one ray that meets a bright emitter or a sunlit patch in a dark room.
-                float peak = max(one.r, max(one.g, one.b));
-                one *= peak > 16.0 ? 16.0 / peak : 1.0;
-            } else {
-                one = rtFrame.sky.rgb;
-                if (s.hit) {
-                    one = shadeSurface(s, dist);
-                    GeomRecord r = rtRecord(s.record);
-                    if ((r.flags & (kGeomLightmap | kGeomUnlit)) == 0u) {
-                        vec4 cached = cacheLookup(s.position, s.normal, rtFrame.eye.xyz);
-                        if (cached.w > 0.0) {
-                            vec3 albedo = textureLod(textures[nonuniformEXT(rtTex(r.texture))], s.uv, hitLod(r.texture, s.t)).rgb;
-                            one += albedo * cached.rgb * 0.8;
-                        }
-                    }
-                }
-            }
-            incoming += one;
-        }
-        incoming /= float(traced);
-    }
+    vec3 incoming = receives ? giGather(pixel, sequencePixel, firstSample, traced, sequenceLength, position, normal)
+                             : vec3(0.0);
     if (pooled) {
         uint local = gl_LocalInvocationIndex;
         sGiIncoming[local] = vec4(incoming, receives ? 1.0 : 0.0);
@@ -290,3 +324,4 @@ void main()
     cacheAdd(position, normal, rtFrame.eye.xyz, incoming);
     imageStore(outSignal, pixel, vec4(incoming, 1.0));
 }
+#endif

@@ -16,8 +16,6 @@ const uint kFeatureNoQuery = 256u;
 const uint kFeatureNoRays = 512u;
 // KOTOR_RT_PHASE=counter (diagnostic): a shadow ray reserves from the ray counter (the atomic), then starts no query.
 const uint kFeatureCounterOnly = 1024u;
-// Lane perf: rt_gi.comp pools its rays over 2x2 pixels (VulkanRemaster::setGiPooling).
-const uint kFeatureGiPool = 2048u;
 const int kMaxRtLights = 32;
 
 layout(set = RT_SET, binding = 1, std140) uniform RtFrame {
