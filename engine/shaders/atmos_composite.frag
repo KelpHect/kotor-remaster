@@ -282,6 +282,124 @@ vec3 hybridSky(vec3 dir, vec3 painted, vec3 ours)
     return mix(graded, ours, atmos.skyParams.z * smoothstep(-0.02, 0.03, dir.z));
 }
 
+// Lane headlights: how much of source `c` (at `distance` from the eye) the scene leaves in view, from five depth taps
+// around its pixel `suv` (a soft edge as it passes behind a hull or a stone). Off screen counts as seen.
+float sourceVisibility(vec2 suv, float sourceDistance)
+{
+    vec2 texel = 1.0 / atmos.extent.xy;
+    const vec2 taps[5] = vec2[5](vec2(0.0), vec2(1.5, 0.0), vec2(-1.5, 0.0), vec2(0.0, 1.5), vec2(0.0, -1.5));
+    float seen = 0.0;
+    for (int k = 0; k < 5; ++k) {
+        vec2 tuv = suv + taps[k] * texel;
+        if (any(lessThan(tuv, vec2(0.0))) || any(greaterThan(tuv, vec2(1.0)))) {
+            seen += 0.2;
+            continue;
+        }
+        float d = textureLod(sceneDepth, tuv, 0.0).r;
+        float sceneDistance = d >= 1.0 ? kAtmosSkyDistance : length(atmosWorldAt(tuv, d) - atmos.eye.xyz);
+        seen += sceneDistance > sourceDistance - 0.06 ? 0.2 : 0.0;
+    }
+    return seen;
+}
+
+// Lane headlights (SceneLight::Light::Source, docs/remaster/relight.md "Lamp sources"): what the lamps' own sources add
+// to this pixel, in the scene's linear light before the exposure. Each source is a lens (a rounded rectangle on the
+// plane facing its beam, or a disc facing the eye), a glare around it and an optional horizontal streak; a spot's
+// glare and streak are full looking down the beam and fade to its side level past the facing angle. The lens is
+// depth-tested against the scene (it sits a little proud of its housing), the glare and streak by its visibility.
+vec3 lampSources(vec2 uv, vec3 dir, float distanceHere)
+{
+    int count = clamp(int(atmos.sourceInfo.x), 0, kAtmosMaxSources);
+    if (count == 0) {
+        return vec3(0.0);
+    }
+    vec3 eye = atmos.eye.xyz;
+    // The angle one pixel spans here (anti-aliases the lens edge at any distance).
+    vec3 nextDir = normalize(atmosWorldAt(uv + vec2(1.0 / atmos.extent.x, 0.0), 0.5) - eye);
+    float pixelAngle = max(length(nextDir - dir), 1e-6);
+    float aspect = atmos.extent.x / atmos.extent.y;
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < count; ++i) {
+        vec3 c = atmos.sourcePosition[i].xyz;
+        vec3 axis = atmos.sourceAxis[i].xyz;
+        vec3 toEye = eye - c;
+        float sourceDistance = length(toEye);
+        if (sourceDistance < 0.05) {
+            continue;
+        }
+        vec3 v = toEye / sourceDistance;
+        bool spot = dot(axis, axis) > 0.5;
+        float onAxis = spot ? smoothstep(atmos.sourceShape[i].x, atmos.sourceShape[i].y, dot(v, axis)) : 1.0;
+        float side = atmos.sourceShape[i].z;
+        vec3 radiance = atmos.sourceColour[i].rgb;
+
+        // The lens: the view ray against its plane, in front of whatever the scene drew here.
+        vec3 n = spot ? axis : v;
+        float facingRay = dot(dir, n);
+        if (facingRay < -1e-3) {
+            float t = dot(c - eye, n) / facingRay;
+            if (t > 0.0 && t < distanceHere + 0.02) {
+                vec3 h = eye + dir * t - c;
+                vec3 right = normalize(cross(n, abs(n.z) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
+                vec3 up = cross(right, n);
+                float halfW = max(atmos.sourcePosition[i].w, 1e-3);
+                float halfH = max(atmos.sourceAxis[i].w, 1e-3);
+                vec2 q = vec2(dot(h, right) / halfW, dot(h, up) / halfH);
+                // A superellipse (a rounded rectangle), its edge one pixel soft whatever the distance.
+                vec2 q2 = q * q;
+                float e = sqrt(sqrt(q2.x * q2.x + q2.y * q2.y));
+                float soft = clamp(t * pixelAngle / (min(halfW, halfH) * max(-facingRay, 0.2)), 0.02, 2.0);
+                float lens = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, e);
+                // Hotter at the centre; a lens seen from the side shows its side level.
+                float hot = mix(1.0, 0.45, clamp(e * e, 0.0, 1.0));
+                sum += radiance * (lens * hot * mix(side, 1.0, onAxis));
+            }
+        }
+
+        // The glare and the streak, only near the source on screen (both need its visibility).
+        vec4 clip = atmos.sourceViewProj * vec4(c, 1.0);
+        if (clip.w <= 0.05) {
+            continue;
+        }
+        vec2 suv = clip.xy / clip.w * 0.5 + 0.5;
+        float angle = acos(clamp(dot(dir, -v), -1.0, 1.0));
+        float size = max(atmos.sourceShape[i].w, 1e-4);
+        vec2 offset = (uv - suv) * vec2(aspect, 1.0);
+        float rowPixels = abs(uv.y - suv.y) * atmos.extent.y;
+        float streakStrength = atmos.sourceStreak[i].x;
+        bool nearGlare = angle < size * 12.0;
+        bool nearStreak = streakStrength > 0.0 && rowPixels < 12.0 && abs(offset.x) < atmos.sourceStreak[i].y * aspect;
+        if (!nearGlare && !nearStreak) {
+            continue;
+        }
+        if (any(lessThan(suv, vec2(-0.2))) || any(greaterThan(suv, vec2(1.2)))) {
+            continue;
+        }
+        float seen = sourceVisibility(clamp(suv, vec2(0.0), vec2(1.0)), sourceDistance);
+        // The glare: a tight core and a wide soft halo, much weaker off the beam (a headlight seen from the side
+        // barely flares).
+        float beam = onAxis * onAxis;
+        float glareLevel = atmos.sourceColour[i].w * seen * mix(side * side, 1.0, beam);
+        if (nearGlare && glareLevel > 0.0) {
+            float x = angle / size;
+            // The halo eases to nothing before the cut-off (no disc edge in a dark sky).
+            float halo = 0.06 / ((1.0 + 0.1 * x * x) * (1.0 + 0.1 * x * x)) * (1.0 - smoothstep(6.0, 12.0, x));
+            float glare = 0.35 * exp(-0.69 * x * x) + halo;
+            sum += radiance * (glare * glareLevel);
+        }
+        if (nearStreak) {
+            // A thin anamorphic line, a little cooler than the lamp, tapering to nothing at its length.
+            float along = clamp(abs(offset.x) / max(atmos.sourceStreak[i].y * aspect, 1e-3), 0.0, 1.0);
+            float across = exp(-rowPixels * rowPixels / 1.2) + 0.25 * exp(-rowPixels * rowPixels / 12.0);
+            float taper = (1.0 - along) * (1.0 - along) * (1.0 - along);
+            float lum = dot(radiance, kLuma);
+            vec3 tint = mix(radiance, lum * vec3(0.55, 0.75, 1.0), 0.5);
+            sum += tint * (0.03 * streakStrength * across * taper * seen * beam);
+        }
+    }
+    return sum;
+}
+
 void main()
 {
     vec4 copied = textureLod(sceneCopy, vUv, 0.0);
@@ -411,6 +529,10 @@ void main()
             }
             linear = linear * h.a + scatter;
         }
+    }
+    if (debugView == 0) {
+        // Lane headlights: the lamps' lenses, glare and streaks, over the haze (the beam already in it starts at them).
+        linear += lampSources(vUv, normalize(world - atmos.eye.xyz), distanceHere) * atmos.grade0.w;
     }
     if (moonOpen > 0.0 && atmos.skyDaylight.x > 0.0 && debugView == 0) {
         // Lane worlds: the moons' full face by day, over the haze's glare (worldsDayMoonFace).

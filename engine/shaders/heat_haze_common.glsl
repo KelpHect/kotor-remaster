@@ -11,6 +11,7 @@ layout(set = 0, binding = 2, std140) uniform HazeFrame {
     vec4 extent;       // render width, height, 1 / width, 1 / height
     vec4 source[kHazeMaxSources];      // xyz base of the hot column, w radius (m)
     vec4 sourceShape[kHazeMaxSources]; // x height (m), y strength
+    vec4 mirage;       // lane worlds: x strength, y tan of the band's depth below the horizon, z start (m), w far (m)
 } haze;
 
 vec3 hazeWorldAt(vec2 uv, float depth)

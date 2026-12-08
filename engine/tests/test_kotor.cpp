@@ -527,10 +527,107 @@ void testRelight()
                    && !ke::kotor::parseSceneLight(R"({"sky": {"moon_day_face": 2}})", refusedFile, error),
                "sky: moon_day_face read (0 by default), out of range refused");
         ke::kotor::TimeOfDaySettings fromSky;
-        fromSky.moonDirection = ke::kotor::Vec3{-0.8f, 0.5f, 0.28f};
+        ke::kotor::MoonDisc keyDisc;
+        keyDisc.azimuth = -59.0f;
+        keyDisc.elevation = 16.0f;
+        fromSky.moonKeyDisc = keyDisc;
+        const ke::kotor::SkyState atRef = ke::kotor::skyAt(fromSky, 22.5f);
+        expect(atRef.keyIsMoon && std::fabs(atRef.moonElevation - 16.0f) < 0.01f && atRef.keyDirection.x < -0.8f,
+               "relight: the moon key stands on the sky's moon disc at its own time");
         const ke::kotor::SkyState keyed = ke::kotor::skyAt(fromSky, 23.0f);
         expect(keyed.keyIsMoon && keyed.keyDirection.x < -0.7f && keyed.moonElevation > 10.0f && keyed.moonElevation < 20.0f,
                "relight: the moon key follows the sky's moon disc");
+    }
+
+    // Lane worlds: a moon disc turns with the sun (moonDirectionAt). It stands at its azimuth and elevation at atHours,
+    // rises in the east and sets in the west, keeps pace with the sun unless its orbit drifts, and its crescent faces the sun.
+    {
+        constexpr float kPiT = 3.14159265f;
+        ke::kotor::TimeOfDaySettings equator; // on the equator at the equinox the moon's arc is the hour circle
+        equator.latitude = 0.0f;
+        equator.dayOfYear = 80.0f;
+        ke::kotor::MoonDisc rising;
+        rising.azimuth = 90.0f;
+        rising.elevation = 0.0f;
+        rising.atHours = 6.0f;
+        float moonEl = 0.0f;
+        const Vec3 atRise = ke::kotor::moonDirectionAt(rising, 6.0f, equator, &moonEl);
+        expect(std::fabs(moonEl) < 0.01f && atRise.x > 0.999f, "moon: at its own time it stands at its azimuth and elevation");
+        const Vec3 overhead = ke::kotor::moonDirectionAt(rising, 12.0f, equator, &moonEl);
+        expect(moonEl > 89.0f && overhead.z > 0.999f, "moon: six hours on from rising it is overhead");
+        const Vec3 atSet = ke::kotor::moonDirectionAt(rising, 18.0f, equator, &moonEl);
+        expect(std::fabs(moonEl) < 0.01f && atSet.x < -0.999f, "moon: it sets in the west twelve hours after it rises");
+        // No drift: the moon keeps pace with the sun, so a day on it is back where it was.
+        const Vec3 nextDay = ke::kotor::moonDirectionAt(rising, 30.0f, equator, nullptr);
+        expect(ke::kotor::length(nextDay - atRise) < 1e-3f, "moon: with no drift it is back in the same place a day on");
+        // Earth-like drift (27.3 days on a 24-hour day): 15 x 24 / (24 x 27.3) = 0.549 degrees an hour. At night (18:00 to
+        // 06:00) the moon turns 15 - 0.549 = 14.451 degrees an hour; the day balances the drift, so it is back a day on.
+        ke::kotor::MoonDisc drifting = rising;
+        drifting.periodDays = 27.3f;
+        const auto angleBetween = [kPiT](const Vec3& a, const Vec3& b) {
+            return std::acos(std::clamp(ke::kotor::dot(a, b), -1.0f, 1.0f)) * 180.0f / kPiT;
+        };
+        const float nightTurn = angleBetween(ke::kotor::moonDirectionAt(drifting, 20.0f, equator, nullptr),
+                                             ke::kotor::moonDirectionAt(drifting, 22.0f, equator, nullptr));
+        expect(std::fabs(nightTurn - 2.0f * 14.451f) < 0.05f, "moon: at night the orbit turns it 14.45 degrees an hour");
+        const Vec3 driftRise = ke::kotor::moonDirectionAt(drifting, 6.0f, equator, nullptr);
+        const Vec3 driftNext = ke::kotor::moonDirectionAt(drifting, 30.0f, equator, nullptr);
+        expect(angleBetween(driftRise, driftNext) < 0.01f,
+               "moon: the day balances the drift, so the moon is in the same place a day on");
+        const Vec3 beforeMidnight = ke::kotor::moonDirectionAt(drifting, 23.999f, equator, nullptr);
+        const Vec3 atMidnight = ke::kotor::moonDirectionAt(drifting, 0.0f, equator, nullptr);
+        expect(angleBetween(beforeMidnight, atMidnight) < 0.05f,
+               "moon: no step at midnight (the game clock wraps with no day count)");
+
+        // The crescent: the disc's lit part is the part whose surface faces the sun (worldsMoons' rule), sampled over the
+        // face. Its share is (1 - cos elongation) / 2, and its bright side faces the sun.
+        ke::kotor::TimeOfDaySettings danm; // danm14aa's time of day: latitude 35, north 0, day 200
+        danm.dayOfYear = 200.0f;
+        ke::kotor::MoonDisc moonA;
+        moonA.azimuth = -59.0f;
+        moonA.elevation = 16.0f;
+        const auto litShare = [&](const ke::kotor::MoonDisc& moon, float hours, float& alignment) {
+            const Vec3 centre = ke::kotor::moonDirectionAt(moon, hours, danm);
+            const Vec3 sun = ke::kotor::solarDirection(hours, danm.latitude, danm.northAzimuth, danm.dayOfYear);
+            const Vec3 e1 = ke::kotor::normalize(sun - centre * ke::kotor::dot(sun, centre)); // the sun's side of the disc
+            const Vec3 e2 = ke::kotor::cross(centre, e1);
+            constexpr int kRings = 400;
+            constexpr int kSpokes = 720;
+            float lit = 0.0f;
+            float area = 0.0f;
+            Vec3 litSum{};
+            for (int r = 0; r < kRings; ++r) {
+                const float x = (static_cast<float>(r) + 0.5f) / kRings; // angle / radius across the disc
+                for (int s = 0; s < kSpokes; ++s) {
+                    const float phi = (static_cast<float>(s) + 0.5f) * 2.0f * kPiT / kSpokes;
+                    const Vec3 across = e1 * std::cos(phi) + e2 * std::sin(phi);
+                    const Vec3 normal = across * x - centre * std::sqrt(1.0f - x * x);
+                    area += x;
+                    if (ke::kotor::dot(normal, sun) > 0.0f) {
+                        lit += x;
+                        litSum = litSum + across * x;
+                    }
+                }
+            }
+            alignment = ke::kotor::length(litSum) > 0.0f ? ke::kotor::dot(ke::kotor::normalize(litSum), e1) : 0.0f;
+            return lit / area;
+        };
+        float brightLimb = 0.0f;
+        const float share22 = litShare(moonA, 22.5f, brightLimb);
+        const float expected22 = (1.0f - ke::kotor::dot(ke::kotor::moonDirectionAt(moonA, 22.5f, danm),
+                                                        ke::kotor::solarDirection(22.5f, 35.0f, 0.0f, 200.0f))) * 0.5f;
+        expect(std::fabs(share22 - expected22) < 0.01f && brightLimb > 0.99f,
+               "moon: a crescent is lit on the sun's side (its share is (1 - cos elongation) / 2)");
+        float unused = 0.0f;
+        const float share20 = litShare(moonA, 20.0f, unused);
+        expect(std::fabs(share20 - share22) < 0.01f,
+               "moon: the crescent holds its phase through the evening, the moon turning with the sun");
+        ke::kotor::MoonDisc moonADrift = moonA;
+        moonADrift.periodDays = 27.3f;
+        const float driftShare20 = litShare(moonADrift, 20.0f, unused);
+        const float driftShare22 = litShare(moonADrift, 22.5f, unused);
+        expect(std::fabs(driftShare20 - driftShare22) < 0.02f,
+               "moon: with its orbital drift the phase still barely changes over the evening");
     }
 
     // Lane nature: the "nature" block, the wind fallback, the dense grass built from retail's blades.
@@ -669,6 +766,27 @@ void testRelight()
     const std::optional<ke::kotor::LampGlow> nearby = ke::kotor::lampGlowFor(nullptr, "lhr_lit01", {}, 6.0f, 0.72f, false);
     expect(nearby && nearby->lamps.empty() && ke::kotor::lampGlowStrength(*nearby, nullptr, lampDay) == 6.0f,
            "relight: a table emitter without lamps always glows");
+
+    // Lane headlights: a lamp's visible source and its beam's haze scale.
+    ke::kotor::SceneLight sourceFile;
+    expect(ke::kotor::parseSceneLight(
+               R"({"lights": [{"type": "spot", "position": [0, 0, 1], "direction": [0, -1, 0], "on_at": -2, "haze": 2.5,
+                               "source": {"size": [0.2, 0.07], "luminance": 40, "glare": 0.8, "glare_size": 0.5,
+                                          "streak": 1, "streak_length": 0.15, "facing": 60, "side": 0.2, "offset": 0.03}},
+                              {"position": [1, 0, 1], "source": {}}]})",
+               sourceFile, error)
+               && sourceFile.lights[0].source && sourceFile.lights[0].source->width == 0.2f
+               && sourceFile.lights[0].source->height == 0.07f && sourceFile.lights[0].source->luminance == 40.0f
+               && sourceFile.lights[0].source->streak == 1.0f && sourceFile.lights[0].source->facing == 60.0f
+               && sourceFile.lights[0].haze == 2.5f && sourceFile.lights[1].source
+               && sourceFile.lights[1].source->luminance == 20.0f && sourceFile.lights[1].haze == 1.0f,
+           "relight: lamp source keys parse");
+    ke::kotor::SceneLight badSource;
+    expect(!ke::kotor::parseSceneLight(R"({"lights": [{"position": [0, 0, 1], "source": {"size": [0.2]}}]})", badSource,
+                                       error)
+               && !ke::kotor::parseSceneLight(R"({"lights": [{"position": [0, 0, 1], "source": {"glow": 1}}]})",
+                                              badSource, error),
+           "relight: a bad lamp source is refused");
 }
 
 // Lane atmos: the scene light file reader, the settings keys and the data-level apply.
@@ -782,7 +900,7 @@ void testSceneLight()
                     "volumetric_clouds": {"type": "cirrus", "coverage": 0.2, "bottom": 8000, "shadows": 0.1}},
             "horizon": {"match": 0.8, "keep_below": 3, "far_terrain": {"amplitude": 9, "fade_start": 2000, "fade_end": 6000}},
             "volumetrics": {"shaft_limit": 1.5, "shaft_phase_max": 4,
-                            "ground_dust": {"density": 0.05, "height": 1.2, "wind_direction": 200}}
+                            "ground_dust": {"density": 0.05, "height": 1.2, "wind_direction": 200, "gusts": 0.8}}
         })";
         expect(ke::kotor::parseSceneLight(text, worlds, error) && !worlds.sky.enabled && worlds.needsComposite(),
                "worlds: a file with the worlds keys parses and needs the composite");
@@ -796,7 +914,7 @@ void testSceneLight()
                    && worlds.horizon.farTerrain.amplitude == 9.0f,
                "worlds: horizon and far terrain");
         expect(worlds.volumetrics.groundDust.enabled && worlds.volumetrics.groundDust.windDirection == 200.0f
-                   && worlds.volumetrics.shaftLimit == 1.5f,
+                   && worlds.volumetrics.groundDust.gusts == 0.8f && worlds.volumetrics.shaftLimit == 1.5f,
                "worlds: ground dust and shaft limit");
         expect(refused(R"({"sky": {"volumetric_clouds": {"type": "nimbus"}}})"), "worlds: unknown cloud type refused");
         expect(refused(R"({"horizon": {"far_terrain": {"fade_start": 5000, "fade_end": 4000}}})"),

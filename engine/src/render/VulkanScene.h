@@ -643,6 +643,9 @@ private:
     void destroyRelight();
     float relightMaterial(const kotor::TextureBatch& batch) const;
     bool relightSand(std::uint32_t texture) const;
+    bool relightDecal(std::uint32_t texture) const;
+    mutable std::vector<std::uint8_t> decalTextures_; // per scene texture: 1 = a painted decal (relightDecal)
+    mutable const void* decalFor_ = nullptr;
     // Lane worlds: the emitter slot that marks a relight "sand" texture (scene.frag kRelightSandSlot; above the 128 lamps).
     static constexpr std::uint32_t kRelightSandSlot = 255u;
     mutable std::vector<std::uint8_t> sandTextures_; // per scene texture: 1 = relight sand (relightSand)
