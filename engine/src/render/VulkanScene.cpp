@@ -3987,7 +3987,12 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
     }
     const kotor::RelightSettings& settings = scene_->relight->settings;
     if (batch.room < 0 && !settings.creatures) {
-        return keep;
+        // Lane worlds: a time of day's night block relights them after sunset (Relight.h Night::objects).
+        const std::optional<kotor::TimeOfDaySettings>& time = scene_->relight->timeOfDay;
+        const bool night = time && time->night && time->night->objects && scene_->relight->sky.night > 0.0f;
+        if (!night) {
+            return keep;
+        }
     }
     if (batch.room >= 0 && static_cast<std::size_t>(batch.room) < scene_->rooms.size()) {
         const std::string& name = scene_->rooms[static_cast<std::size_t>(batch.room)].room;
