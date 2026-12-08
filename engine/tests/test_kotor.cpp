@@ -669,6 +669,27 @@ void testRelight()
     const std::optional<ke::kotor::LampGlow> nearby = ke::kotor::lampGlowFor(nullptr, "lhr_lit01", {}, 6.0f, 0.72f, false);
     expect(nearby && nearby->lamps.empty() && ke::kotor::lampGlowStrength(*nearby, nullptr, lampDay) == 6.0f,
            "relight: a table emitter without lamps always glows");
+
+    // Lane headlights: a lamp's visible source and its beam's haze scale.
+    ke::kotor::SceneLight sourceFile;
+    expect(ke::kotor::parseSceneLight(
+               R"({"lights": [{"type": "spot", "position": [0, 0, 1], "direction": [0, -1, 0], "on_at": -2, "haze": 2.5,
+                               "source": {"size": [0.2, 0.07], "luminance": 40, "glare": 0.8, "glare_size": 0.5,
+                                          "streak": 1, "streak_length": 0.15, "facing": 60, "side": 0.2, "offset": 0.03}},
+                              {"position": [1, 0, 1], "source": {}}]})",
+               sourceFile, error)
+               && sourceFile.lights[0].source && sourceFile.lights[0].source->width == 0.2f
+               && sourceFile.lights[0].source->height == 0.07f && sourceFile.lights[0].source->luminance == 40.0f
+               && sourceFile.lights[0].source->streak == 1.0f && sourceFile.lights[0].source->facing == 60.0f
+               && sourceFile.lights[0].haze == 2.5f && sourceFile.lights[1].source
+               && sourceFile.lights[1].source->luminance == 20.0f && sourceFile.lights[1].haze == 1.0f,
+           "relight: lamp source keys parse");
+    ke::kotor::SceneLight badSource;
+    expect(!ke::kotor::parseSceneLight(R"({"lights": [{"position": [0, 0, 1], "source": {"size": [0.2]}}]})", badSource,
+                                       error)
+               && !ke::kotor::parseSceneLight(R"({"lights": [{"position": [0, 0, 1], "source": {"glow": 1}}]})",
+                                              badSource, error),
+           "relight: a bad lamp source is refused");
 }
 
 // Lane atmos: the scene light file reader, the settings keys and the data-level apply.
