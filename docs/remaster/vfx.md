@@ -117,7 +117,8 @@ haze adds its own share with MAX. There is still no separate transparency-and-co
 
 ## Open
 
-- Motes are not shadowed (the particle shader has no sun shadow map); they sparkle by the sun's forward phase.
+- Motes, streaks and dust devils take the sun through the relight shadow cascades (one tap, as spores), so blown dust
+  goes dark in a building's shadow; without a `relight` block (no cascades) they are lit everywhere, as before.
 - Sprites that spin (retail `particleRot`) still spin; the billow breaks up the flat rotating card.
 - The RT emissive pass (lane emissive) does not see particles; they light through the light list.
 - Ambient effects follow the walkable floor under them (a coarse grid of the walkmesh, up to four stacked floors, none above the eye); off the walkmesh or with a fixed `base_height` they use that plane.
