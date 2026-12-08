@@ -1859,6 +1859,12 @@ struct Particle {
     float speed2 = 0.0f;        // +0x18: the second velocity's speed (0048d9e0, emitter flag 0x80)
     Vec3 direction2;            // +0x1c
     bool landed = false;        // +0x6c: came to rest on a bounce (00492450)
+    // +0x2c: the particle's own frame (world), as columns X and Z of its quaternion. 004921d0 copies
+    // the emitter's world quaternion (+0x1a4), 0048de60 turns it by the spread (the particle flies
+    // along its Z), and only a bounce that lands rewrites it (00492450: Z onto the surface normal).
+    // Aligned_to_Particle_Dir quads (0048f040, mode 00798b88) span frameX and frameZ.
+    Vec3 frameX{1.0f, 0.0f, 0.0f};
+    Vec3 frameZ{0.0f, 0.0f, 1.0f};
 };
 
 // One point of a Lightning bolt (a retail particle in its list +0x1c8): its frame state as
