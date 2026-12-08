@@ -145,8 +145,8 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "energy.frag.spv",
-      "sha256": "215388fa747460f7a5421dd74be871f12a28f3cfeadc8c8fd3f9f4bd4e0ad03d",
-      "bytes": 38904
+      "sha256": "e3e3262f5630dafe7ce77c2fe199be1aa5c34704fd93487fa68cee611b1683f6",
+      "bytes": 41748
     },
     {
       "module": "energy_overlay.frag",
