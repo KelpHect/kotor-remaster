@@ -67,6 +67,8 @@ int main(int argc, char** argv)
     ke::cinema::Pose staticPose;
     std::string line;
     int lineNo = 0;
+    std::string playLine;
+    double playAtMs = -1.0;
     while (std::getline(in, line)) {
         ++lineNo;
         if (!line.empty() && line.back() == '\r') {
@@ -82,7 +84,11 @@ int main(int argc, char** argv)
         if (op == "campath" && w.size() > 1) {
             inCampath = w[1] == "begin" ? true : w[1] == "end" ? false : inCampath;
         }
-        if (cinema) {
+        if (cinema && recording && w.size() > 1 && w[1] == "play") {
+            // A shot started mid-recording: the camera holds the static pose until then.
+            playLine = line;
+            playAtMs = recordMs;
+        } else if (cinema) {
             std::string message;
             if (!director.command(line, message)) {
                 std::fprintf(stderr, "%s:%d: %s\n", argv[1], lineNo, message.c_str());
@@ -131,6 +137,16 @@ int main(int argc, char** argv)
     std::fprintf(out, "frame,eye_x,eye_y,eye_z,target_x,target_y,target_z,fovy,roll\n");
     for (int k = 0; k < frames; ++k) {
         ke::cinema::Pose pose;
+        if (!playLine.empty() && k * 1000.0 / fps >= playAtMs) {
+            std::string message;
+            if (!director.command(playLine, message)) {
+                std::fprintf(stderr, "%s: %s\n", argv[1], message.c_str());
+                std::fclose(out);
+                return 1;
+            }
+            std::printf("shot starts at frame %d (%.0f ms)\n", k, playAtMs);
+            playLine.clear();
+        }
         if (director.active()) {
             if (!director.evaluate(dt, 55.0f, resolve, pose)) {
                 std::fprintf(stderr, "frame %d: the shot cannot be evaluated (orbit/track need --player)\n", k);
