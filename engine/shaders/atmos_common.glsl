@@ -3,6 +3,7 @@
 
 const int kAtmosMaxLights = 16;
 const int kAtmosMaxVolumes = 16;
+const int kAtmosMaxSources = 16;
 const int kAtmosMaxSteps = 64;
 const float kAtmosSkyDistance = 10000.0;
 
@@ -66,6 +67,15 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 volumeInfo[kAtmosMaxVolumes];   // rgb albedo, w extinction per metre at the centre
     vec4 hybrid0;                        // lane worlds hybrid sky: xyz toward the painted sun, w cos of its mask radius
     vec4 hybrid1;                        // x highlight lift, y sin of the horizon blend, z unused, w 1 = hybrid
+    // Lane headlights: the lamps' visible sources (SceneLight::Light::Source; atmos_composite.frag lampSources).
+    mat4 sourceViewProj;                         // this frame's jittered world -> clip
+    vec4 sourcePosition[kAtmosMaxSources];       // xyz the lens centre, w half width (m)
+    vec4 sourceAxis[kAtmosMaxSources];           // xyz the facing direction (0 = a disc facing the eye), w half height (m)
+    vec4 sourceColour[kAtmosMaxSources];         // rgb lens radiance (linear, x level, before exposure), w glare strength
+    vec4 sourceShape[kAtmosMaxSources];          // x cos facing outer (glare gone), y cos inner (full), z side level,
+                                                 // w glare size (radians)
+    vec4 sourceStreak[kAtmosMaxSources];         // x strength, y length (share of the screen width), zw unused
+    vec4 sourceInfo;                             // x count
 } atmos;
 
 // The scene target stores light gamma-encoded like Classic (docs/remaster/frame.md "HDR scene colour").

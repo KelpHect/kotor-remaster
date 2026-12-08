@@ -91,6 +91,25 @@ struct SceneLight {
         float emissiveStrength = 0.0f;   // 0: the table's strength, else 4 (docs/remaster/materials.md "Emission")
         float emissiveThreshold = -1.0f; // < 0: the table's threshold, else 0.3
         bool emissiveChroma = false;     // only saturated texels glow
+        // Lane headlights (docs/remaster/relight.md "Lamp sources"): the lamp's visible source, drawn by the atmosphere
+        // composite at the lamp's switched level, so the light comes from something: an emissive lens (a rounded
+        // rectangle width x height metres on the plane facing `direction`, `offset` in front of the position; a point
+        // light's lens is a disc facing the eye), a glare around it and an optional horizontal streak. A spot's lens,
+        // glare and streak are brightest looking down the beam and fade to `side` past `facing` degrees off it.
+        struct Source {
+            float width = 0.1f;          // metres
+            float height = 0.1f;         // metres
+            float luminance = 20.0f;     // the lens's linear radiance at full on, x the light's colour
+            float glare = 1.0f;          // the glare's strength (x the lens radiance at its centre)
+            float glareSize = 1.0f;      // degrees: the glare's half width at half strength
+            float streak = 0.0f;         // the streak's strength (0 = none)
+            float streakLength = 0.2f;   // its reach either side, a share of the screen width
+            float facing = -1.0f;        // degrees off the beam where the glare is gone (-1: the cone + 25)
+            float side = 0.15f;          // the lens's level seen from the side (off the beam)
+            float offset = 0.02f;        // metres along `direction` (out of the housing)
+        };
+        std::optional<Source> source;
+        float haze = 1.0f;               // x the light's strength in the haze only (its visible beam)
     };
     struct Volumetrics {
         std::optional<bool> enabled;     // overrides --remaster-volumetrics for this scene

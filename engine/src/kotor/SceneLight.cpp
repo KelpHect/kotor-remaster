@@ -642,6 +642,48 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                     if (k == "emissive_chroma") {
                         return s.boolean(f, p, one.emissiveChroma);
                     }
+                    if (k == "haze") {
+                        return s.number(f, p, 0.0f, 16.0f, one.haze);
+                    }
+                    if (k == "source") {
+                        SceneLight::Light::Source& src = one.source.emplace();
+                        return s.object(f, p, [&](const std::string& sk, const JsonValue& sf, const std::string& sp, bool& skn) {
+                            if (sk == "size") {
+                                const JsonArray* pair = sf.array();
+                                if (pair == nullptr || pair->size() != 2) {
+                                    return s.fail(sp, "expected [width, height] in metres");
+                                }
+                                return s.number((*pair)[0], sp + "[0]", 0.005f, 4.0f, src.width)
+                                    && s.number((*pair)[1], sp + "[1]", 0.005f, 4.0f, src.height);
+                            }
+                            if (sk == "luminance") {
+                                return s.number(sf, sp, 0.0f, 1000.0f, src.luminance);
+                            }
+                            if (sk == "glare") {
+                                return s.number(sf, sp, 0.0f, 16.0f, src.glare);
+                            }
+                            if (sk == "glare_size") {
+                                return s.number(sf, sp, 0.05f, 20.0f, src.glareSize);
+                            }
+                            if (sk == "streak") {
+                                return s.number(sf, sp, 0.0f, 16.0f, src.streak);
+                            }
+                            if (sk == "streak_length") {
+                                return s.number(sf, sp, 0.0f, 1.0f, src.streakLength);
+                            }
+                            if (sk == "facing") {
+                                return s.number(sf, sp, 1.0f, 180.0f, src.facing);
+                            }
+                            if (sk == "side") {
+                                return s.number(sf, sp, 0.0f, 1.0f, src.side);
+                            }
+                            if (sk == "offset") {
+                                return s.number(sf, sp, -1.0f, 1.0f, src.offset);
+                            }
+                            skn = false;
+                            return true;
+                        });
+                    }
                     kn = false;
                     return true;
                 });
