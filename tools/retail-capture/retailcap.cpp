@@ -75,6 +75,12 @@ const Pin kPins[] = {
     // 0x5f0c60: `int __stdcall valid_mode(w, h)` (`mov eax, [esp+4]; cmp eax, 320h; jnz`), retn 8. Accepts only
     // 800x600, 1024x768, 1280x960, 1280x1024, 1600x1200; anything else in swkotor.ini becomes 800x600 (recon 16).
     {"valid_mode", 0x5f0c60, "8b4424043d20030000"},
+    // 0x5e0960 (input warp: SetCursorPos, then `mov dword ptr [edi+384h], 1`) arms "swallow the next mouse
+    // message", which 0x5e12a0 (the window's mouse queue, `mov eax, [esi+384h]`) consumes instead of the event.
+    // The input object is [[0x7a39e4]+4] (wndproc 0x402e7f `mov ecx, dword_7A39E4; call 0x5df590` -> `mov ecx,
+    // [ecx+4]; jmp 0x5e12a0`). Our SetCursorPos stub sends no real move, so the flag would eat a synthetic one.
+    {"mouse_swallow_set", 0x5e09a9, "c7878403000001000000"},
+    {"mouse_swallow_test", 0x5e12c2, "8b8684030000"},
 };
 constexpr std::uintptr_t kValidMode = 0x5f0c60;
 
@@ -85,6 +91,8 @@ constexpr std::uintptr_t kLastPopReturn = 0x45cc3b;
 constexpr std::uintptr_t kCameraVtable = 0x741b20; // ctor 0x45c353 `mov [esi], offset 0x741b20`
 constexpr std::uintptr_t kBlock = 0x7a39fc;        // global app object (WinMain `Block`): +4 client, +8 server
 constexpr std::uintptr_t kScriptVmHolder = 0x7a3a00; // `mov ecx, dword_7A3A00` before RunScript
+constexpr std::uintptr_t kAppObject = 0x7a39e4;   // [[kAppObject]+4] = input object (see kPins mouse_swallow_*)
+constexpr std::uintptr_t kInputSwallow = 0x384;
 constexpr std::uintptr_t kQuitFlag = 0x7a39b8;     // WinMain loop runs `while (dword_7A39B8 == 0)`
 constexpr std::uintptr_t kConsoleExec = 0x44c1f0;
 constexpr std::uintptr_t kRunScript = 0x5d0fc0;
@@ -104,6 +112,7 @@ const IatSlot kIatPersp = {0x73d02c, "glu32.dll", "gluPerspective"};
 const IatSlot kIatPop = {0x73d2fc, "opengl32.dll", "glPopMatrix"};
 const IatSlot kIatSetCursor = {0x73d3c8, "user32.dll", "SetCursorPos"};
 const IatSlot kIatCursorInfo = {0x73d3cc, "user32.dll", "GetCursorInfo"};
+const IatSlot kIatGammaRamp = {0x73d020, "gdi32.dll", "SetDeviceGammaRamp"};
 const IatSlot kIatDrawElements = {0x73d258, "opengl32.dll", "glDrawElements"};
 const IatSlot kIatGetString = {0x73d290, "opengl32.dll", "glGetString"};
 
@@ -111,7 +120,7 @@ const IatSlot kIatGetString = {0x73d290, "opengl32.dll", "glGetString"};
 // Log
 // ---------------------------------------------------------------------------------------------------------------
 FILE* g_log = nullptr;
-std::uint64_t g_frame = 0; // main-loop frames seen
+volatile std::uint64_t g_frame = 0; // main-loop frames seen (the watchdog reads it from its own thread)
 
 void logf(const char* fmt, ...)
 {
@@ -696,6 +705,24 @@ void writeBmp(const std::string& path, const std::vector<unsigned char>& px, int
     std::fclose(f);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Display gamma: retail's brightness is a hardware gamma ramp (0x44d990: ramp[i] = pow(i / 255, g) * 255 per channel,
+// SetDeviceGammaRamp), which would change the screen but not the framebuffer. Logged only, passed through unchanged:
+// in our windowed runs the game never sets it (no log line, runs 8 Dec), so the readback is what the screen shows.
+// ---------------------------------------------------------------------------------------------------------------
+using GammaRamp_t = BOOL(WINAPI*)(HDC, LPVOID);
+GammaRamp_t g_realGammaRamp = nullptr;
+
+BOOL WINAPI hkGammaRamp(HDC dc, LPVOID ramp)
+{
+    if (ramp && readable(ramp, 3 * 256 * 2)) {
+        const auto* r = static_cast<const WORD*>(ramp);
+        logf("WARNING gamma ramp set by the game (red 64->%u 128->%u 192->%u): the screen differs from the capture",
+             r[64] >> 8, r[128] >> 8, r[192] >> 8);
+    }
+    return g_realGammaRamp(dc, ramp);
+}
+
 void captureFrame(const char* where)
 {
     if (!g_capturing || g_capturedThisFrame) {
@@ -777,8 +804,26 @@ BOOL WINAPI hkGetCursorInfo(PCURSORINFO info)
 }
 constexpr UINT kMsgMove = WM_APP + 0x51, kMsgDown = WM_APP + 0x52, kMsgUp = WM_APP + 0x53;
 
+// Disarm the input's "swallow next mouse message" flag (set by the game's cursor warps) before a synthetic event.
+void disarmMouseSwallow()
+{
+    std::uint32_t app = 0, input = 0;
+    if (!readValue(kAppObject, app) || app == 0 || !readValue(app + 4, input) || input == 0) {
+        return;
+    }
+    auto* flag = reinterpret_cast<std::uint32_t*>(input + kInputSwallow);
+    std::uint32_t v = 0;
+    if (writable(flag, 4) && readValue(input + kInputSwallow, v) && v != 0) {
+        *flag = 0;
+        logf("mouse: disarmed the input's swallow-next-message flag");
+    }
+}
+
 LRESULT CALLBACK hkWndProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    if (m == kMsgMove || m == kMsgDown || m == kMsgUp) {
+        disarmMouseSwallow();
+    }
     switch (m) {
     case kMsgMove:
         g_synthCursor = {static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
@@ -932,12 +977,23 @@ void runSteps()
         shot(arg(0));
         nextStep();
     } else if (s.op == "click") {
-        // move, then press 4 frames later, release 4 frames after that (the GUI samples state per frame)
+        // move, press 150 ms later, release 150 ms after that: the menu runs at ~1000+ fps, and a click a few
+        // frames (~3 ms) long was missed now and then (runs manm26ac / end_m01ab 8 Dec: no load screen)
         const LPARAM at = MAKELPARAM(static_cast<int>(num(0, 0)), static_cast<int>(num(1, 0)));
-        if (n == 0) PostMessageA(g_hwnd, kMsgMove, 0, at);
-        if (n == 4) PostMessageA(g_hwnd, kMsgDown, 0, at);
-        if (n == 8) PostMessageA(g_hwnd, kMsgUp, 0, at);
-        if (n >= 12) nextStep();
+        static int phase = 0;
+        if (n == 0) {
+            phase = 0;
+            PostMessageA(g_hwnd, kMsgMove, 0, at);
+        }
+        if (phase == 0 && elapsedMs >= 150) {
+            phase = 1;
+            PostMessageA(g_hwnd, kMsgDown, 0, at);
+        }
+        if (phase == 1 && elapsedMs >= 300) {
+            phase = 2;
+            PostMessageA(g_hwnd, kMsgUp, 0, at);
+        }
+        if (phase == 2 && elapsedMs >= 450) nextStep();
     } else if (s.op == "console") {
         consoleExec(s.line.substr(s.line.find(' ') + 1));
         nextStep();
@@ -1270,6 +1326,98 @@ LONG CALLBACK crashLogger(EXCEPTION_POINTERS* e)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Watchdog: when the main thread finishes no frame for 5 s, log where it is (suspend, read context and stack, resume).
+// Read-only; once per stall. Also logs exceptions other than access violations (first 8), which crashLogger skips.
+// ---------------------------------------------------------------------------------------------------------------
+void logThreadStack(const char* tag, HANDLE th)
+{
+    if (SuspendThread(th) == static_cast<DWORD>(-1)) {
+        logf("%s: SuspendThread failed %lu", tag, GetLastError());
+        return;
+    }
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    if (GetThreadContext(th, &c)) {
+        HMODULE mod = nullptr;
+        char modName[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCSTR>(static_cast<std::uintptr_t>(c.Eip)), &mod) && mod) {
+            GetModuleFileNameA(mod, modName, MAX_PATH);
+        }
+        char line[1024];
+        int n = 0;
+        for (DWORD i = 0; i < 8192 && n < 900; ++i) {
+            std::uint32_t v = 0;
+            if (!readValue(c.Esp + 4 * i, v)) {
+                break;
+            }
+            if (v >= 0x401000 && v < 0x73d000) {
+                n += std::snprintf(line + n, sizeof line - n, " +%04lx:%08x", 4 * i, v);
+            }
+        }
+        line[sizeof line - 1] = 0;
+        logf("%s: main thread eip 0x%08lx in %s (+0x%08lx) esp %08lx; stack code addresses:%s", tag, c.Eip, modName,
+             c.Eip - static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(mod)), c.Esp, line);
+    }
+    ResumeThread(th);
+}
+
+DWORD WINAPI watchdog(LPVOID)
+{
+    std::uint64_t last = 0;
+    DWORD since = GetTickCount();
+    bool reported = false;
+    for (;;) {
+        Sleep(500);
+        const DWORD tid = g_mainThread;
+        if (tid == 0) {
+            continue;
+        }
+        const std::uint64_t f = g_frame;
+        if (f != last) {
+            if (reported) {
+                logf("watchdog: frames run again (frame %llu after %lu ms)", static_cast<unsigned long long>(f),
+                     GetTickCount() - since);
+            }
+            last = f;
+            since = GetTickCount();
+            reported = false;
+            continue;
+        }
+        if (!reported && GetTickCount() - since > 5000) {
+            reported = true;
+            HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, tid);
+            if (th) {
+                logf("watchdog: no frame for %lu ms (frame %llu, quit %s)", GetTickCount() - since,
+                     static_cast<unsigned long long>(f), g_done ? "requested" : "not requested");
+                logThreadStack("watchdog", th);
+                CloseHandle(th);
+            }
+        }
+    }
+}
+
+LONG CALLBACK exceptionLogger(EXCEPTION_POINTERS* e)
+{
+    static volatile LONG count = 0;
+    if (!e || !e->ExceptionRecord) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    const DWORD code = e->ExceptionRecord->ExceptionCode;
+    // skip AVs (crashLogger), C++ throws, debug strings, thread naming
+    if (code == EXCEPTION_ACCESS_VIOLATION || code == 0xE06D7363 || code == 0x40010006 || code == 0x4001000A ||
+        code == 0x406D1388) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if (InterlockedIncrement(&count) <= 8) {
+        logf("EXCEPTION 0x%08lx at 0x%08lx (thread %lu)", code,
+             static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(e->ExceptionRecord->ExceptionAddress)),
+             GetCurrentThreadId());
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Install
 // ---------------------------------------------------------------------------------------------------------------
 void install()
@@ -1284,6 +1432,10 @@ void install()
     logf("retailcap loaded into pid %lu", GetCurrentProcessId());
     QueryPerformanceFrequency(&g_qpcFreq);
     AddVectoredExceptionHandler(0, crashLogger);
+    AddVectoredExceptionHandler(0, exceptionLogger);
+    if (HANDLE w = CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr)) {
+        CloseHandle(w);
+    }
     if (!selfTest()) {
         return;
     }
@@ -1302,6 +1454,7 @@ void install()
     ok = patchIat(kIatPop, reinterpret_cast<void*>(hkPop), reinterpret_cast<void**>(&g_realPop)) && ok;
     ok = patchIat(kIatSetCursor, reinterpret_cast<void*>(hkSetCursorPos), reinterpret_cast<void**>(&g_realSetCursorPos)) && ok;
     ok = patchIat(kIatGetString, reinterpret_cast<void*>(hkGetString), reinterpret_cast<void**>(&g_realGetString)) && ok;
+    ok = patchIat(kIatGammaRamp, reinterpret_cast<void*>(hkGammaRamp), reinterpret_cast<void**>(&g_realGammaRamp)) && ok;
     ok = patchIat(kIatDrawElements, reinterpret_cast<void*>(hkDrawElements), reinterpret_cast<void**>(&g_realDrawElements)) && ok;
     ok = patchIat(kIatCursorInfo, reinterpret_cast<void*>(hkGetCursorInfo), reinterpret_cast<void**>(&g_realGetCursorInfo)) && ok;
     if (!ok) {
