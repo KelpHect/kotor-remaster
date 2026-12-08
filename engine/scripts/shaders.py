@@ -108,6 +108,7 @@ _RT = [
     ("kRmReflAtrousCompSpv", "rt_refl_atrous.comp", []),
     ("kRmAoCompSpv", "rt_ao.comp", []),
     ("kRmGiCompSpv", "rt_gi.comp", []),
+    ("kRmGiPoolCompSpv", "rt_gi.comp", ["GI_POOL"]),
     ("kRmEmissiveCompSpv", "rt_emissive.comp", []),
     ("kRmCacheResolveCompSpv", "rc_resolve.comp", []),
     ("kRmDenoiseTemporalCompSpv", "dn_temporal.comp", []),
@@ -578,7 +579,7 @@ def capabilities(data: bytes) -> list[str]:
 def check_capabilities(out: Path) -> int:
     cpp = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in RENDER.glob("Vulkan*.cpp"))
     bad = 0
-    for name, *_ in MODULES:
+    for name, source, *_ in MODULES:
         allowed = (CLASSIC_CAPABILITIES if name in CLASSIC
                    else RT_CAPABILITIES if name.startswith("rt/") else REMASTER_CAPABILITIES)
         for cap in capabilities((out / "spv" / module_file(name)).read_bytes()):
@@ -586,7 +587,7 @@ def check_capabilities(out: Path) -> int:
                 print(f"FAIL reflect {name}: declares capability {cap}, not allowed for this module's device path")
                 bad += 1
                 continue
-            if cap == "RayQueryKHR" and not name.endswith(".comp"):
+            if cap == "RayQueryKHR" and not source.endswith(".comp"):  # the source: a define variant's name has a suffix
                 print(f"FAIL reflect {name}: a ray query outside a compute shader (rays run only from compute: "
                       "docs/remaster/raytracing.md \"Rays from compute\")")
                 bad += 1
@@ -813,7 +814,7 @@ def cmd_format(args) -> int:
 # ---------------------------------------------------------------------------------------------------- rga
 # Passes that run every frame for every pixel: a scratch spill there is a stall (and on the scene pass, the
 # kind of thing that turns a heavy frame into a watchdog reset). VGPR budget: 128 keeps 8 waves per SIMD on RDNA.
-HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.comp", "rt/rt_ao.comp", "rt/rt_gi.comp",
+HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.comp", "rt/rt_ao.comp", "rt/rt_gi.comp", "rt/rt_gi.comp.gi_pool",
        "rt/rt_emissive.comp", "rt/dn_temporal.comp", "rt/dn_atrous.comp", "scene_rm.frag", "scene_relight.frag", "scene.frag",
        "post_gtao.frag",
        "atmos_march.comp", "atmos_temporal.comp", "atmos_composite.frag", "atmos_skyview.comp",

@@ -380,8 +380,19 @@
       "defines": [],
       "target": "spv1.6",
       "sink": "kRmGiCompSpv",
-      "sha256": "40614ccedbe697c8db5fb8b0ac127376cc971e6df199444cdb4b886aef07da2b",
-      "bytes": 70984
+      "sha256": "c57394d5aa612f28e0f9b4bdd0f729269b474cfe19d286f5efa151bb2816cb7a",
+      "bytes": 71848
+    },
+    {
+      "module": "rt/rt_gi.comp.gi_pool",
+      "source": "rt/rt_gi.comp",
+      "defines": [
+        "GI_POOL"
+      ],
+      "target": "spv1.6",
+      "sink": "kRmGiPoolCompSpv",
+      "sha256": "391e1613d48a47465dfb4e91b184c97c63abf089876666e71d5b7a664332b730",
+      "bytes": 77540
     },
     {
       "module": "rt/rt_emissive.comp",

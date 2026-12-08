@@ -1519,6 +1519,10 @@ void testPerf()
     expect(ke::applyRemasterArg("--remaster-no-culling", "", settings) && !settings.culling, "--remaster-no-culling");
     expect(ke::applyRemasterArg("--rt-quality", "high", settings) && settings.rayTracing.quality == 2, "--rt-quality high");
     expect(!ke::applyRemasterArg("--rt-quality", "max", settings), "--rt-quality refuses an unknown level");
+    expect(settings.rayTracing.giPool == -1, "GI pooling defaults to auto");
+    expect(ke::applyRemasterArg("--rt-gi-pool", "off", settings) && settings.rayTracing.giPool == 0, "--rt-gi-pool off");
+    expect(ke::applyRemasterArg("--rt-gi-pool", "on", settings) && settings.rayTracing.giPool == 1, "--rt-gi-pool on");
+    expect(!ke::applyRemasterArg("--rt-gi-pool", "maybe", settings), "--rt-gi-pool refuses an unknown mode");
     expect(ke::applyRemasterArg("--rt-budget-ms", "8.3", settings) && std::abs(settings.rayTracing.budgetMs - 8.3f) < 1e-4f,
            "--rt-budget-ms");
 }
