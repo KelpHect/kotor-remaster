@@ -46,6 +46,50 @@ vec2 shimmer(vec2 uv, float frequency, float time)
     return vec2(n1 * 0.55, n2);
 }
 
+// Lane worlds (heat_haze.mirage): the view direction through a screen point (a point on its ray: depth 0.5).
+vec3 hazeDirAt(vec2 uv)
+{
+    return normalize(hazeWorldAt(uv, 0.5) - haze.eye.xyz);
+}
+
+// The screen point that sees the mirror image of `dir` above the horizon: the elevation flipped and stretched
+// (kMirageStretch: the hot layer's bent rays fan out, so the band shows the sky a little higher up, bluer than the
+// white haze at the horizon line). One Newton step on the elevation down the screen column, exact enough for the
+// degree or two the band spans.
+const float kMirageStretch = 2.5;
+vec2 mirageMirror(vec2 uv, vec3 dir)
+{
+    float step = 0.01;
+    float dz = hazeDirAt(uv + vec2(0.0, step)).z - dir.z;
+    if (abs(dz) < 1e-6) {
+        return uv;
+    }
+    return vec2(uv.x, uv.y - (1.0 + kMirageStretch) * dir.z * step / dz);
+}
+
+// 1 on far ground just below the horizon (within the mirage band), 0 elsewhere.
+float mirageBand(vec3 dir, float surface)
+{
+    float below = -dir.z / max(length(dir.xy), 1e-4); // tan of the angle below the horizon
+    float band = 1.0 - smoothstep(0.35 * haze.mirage.y, haze.mirage.y, abs(below));
+    return band * smoothstep(haze.mirage.z, haze.mirage.z * 2.0, surface);
+}
+
+// How much of the mirage shows at a ground point: far off (past the start), seen just below the horizon (a grazing
+// ray over the hot ground), broken into wobbling watery patches that drift with the hot air.
+float mirageWeight(vec2 uv, vec3 dir, float surface, float time)
+{
+    if (haze.mirage.x <= 0.0 || dir.z >= 0.0) {
+        return 0.0;
+    }
+    float aspect = haze.extent.x / max(haze.extent.y, 1.0);
+    // Watery pools, wide and flat, drifting sideways and flickering.
+    vec2 p = vec2(uv.x * aspect * 7.0 + time * 0.35, uv.y * 30.0 - time * 0.6);
+    float n = gradientNoise(p) + 0.5 * gradientNoise(p * 2.3 + vec2(5.1, time * 0.9));
+    float pools = smoothstep(-0.25, 0.25, n);
+    return clamp(haze.mirage.x * mirageBand(dir, surface) * pools, 0.0, 1.0);
+}
+
 // The optical path through the hot layer from the near distance to `reach` along `dir`, metres.
 float layerPath(vec3 eye, vec3 dir, float reach)
 {
@@ -118,7 +162,18 @@ void main()
         amount = (1.0 - exp(-path / max(haze.shape.w, 1.0))) * smoothstep(haze.params.y, haze.params.y * 2.5 + 1.0, surface);
         // What stands up out of the hot layer (hulls, rocks, people) keeps its detail: the shimmer hugs the ground
         // line it was seen across, and fades with the seen point's height above the hot ground.
-        amount *= exp(-max(world.z - haze.params.x, 0.0) / (2.0 * max(haze.shape.y, 0.1)));
+        float lift = exp(-max(world.z - haze.params.x, 0.0) / (2.0 * max(haze.shape.y, 0.1)));
+        // Lane worlds (heat_haze.far): past `far` metres (a painted backdrop's far ground at its own height) the
+        // horizon shimmers whatever its height.
+        if (haze.mirage.w > 0.0) {
+            lift = mix(lift, 1.0, smoothstep(haze.mirage.w, haze.mirage.w * 2.0, surface));
+        }
+        amount *= lift;
+    }
+    // Lane worlds: the horizon boils hardest (the longest grazing path through the hot layer, the films' wobbling
+    // skyline): up to three times the shift on far ground in the mirage band.
+    if (haze.mirage.x > 0.0) {
+        amount *= 1.0 + 2.0 * mirageBand(dir, surface);
     }
     // Finer, faster noise far away (the same air cells, smaller on screen).
     float far = clamp(surface / max(haze.shape.w * 2.0, 1.0), 0.0, 1.0);
@@ -135,7 +190,8 @@ void main()
     // Pixels at 1080p, scaled with the render height.
     vec2 shift = offset * (haze.extent.y / 1080.0) / haze.extent.xy;
     float pixels = length(offset);
-    if (pixels < 1e-3) {
+    float mirage = mirageWeight(vUv, dir, surface, time);
+    if (pixels < 1e-3 && mirage <= 0.0) {
         return;
     }
     vec2 uv = clamp(vUv + shift, vec2(0.0), vec2(1.0));
@@ -150,4 +206,16 @@ void main()
     }
     outColour = textureLod(sceneCopy, uv, 0.0);
     outReactive = clamp(pixels * 0.18, 0.0, 0.45);
+    if (mirage > 0.0) {
+        // The sky (or what stands above the horizon there) seen mirrored in the hot air over the ground, wobbling.
+        vec2 mirrored = mirageMirror(vUv, dir) + shimmer(vUv + vec2(0.61, 0.23), 120.0, time * 1.4) * vec2(1.5, 0.8) * haze.extent.zw * (haze.extent.y / 1080.0);
+        mirrored = clamp(mirrored, vec2(0.0), vec2(1.0));
+        float md = textureLod(sceneDepth, mirrored, 0.0).r;
+        // Only what lies far off: a nearer surface (the crawler, a figure) is not mirrored onto the ground behind it.
+        if (md >= 1.0 || length(hazeWorldAt(mirrored, md) - eye) > surface * 0.8) {
+            vec3 sky = textureLod(sceneCopy, mirrored, 0.0).rgb;
+            outColour.rgb = mix(outColour.rgb, sky, mirage);
+            outReactive = max(outReactive, clamp(mirage * 0.8, 0.0, 0.5));
+        }
+    }
 }

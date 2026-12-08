@@ -3992,6 +3992,30 @@ void VulkanScene::destroyParticleVfx()
 // batch as the remaster draws it, else -(1 + roughness x 255 + 256 x metalness x 255). Roughness / metalness come
 // from the material table (lane materials) where it knows the surface; for the Default records the relight
 // defaults: rough dielectrics, a little smoother where retail gave the surface an environment map or bump specular.
+// Lane worlds: a painted decal texture by its name (blaster holes, scorch, burns, stains, painted shade or shadow), the
+// names the material maps' generator skips as decals (tools/pbr/pbr_gen.py).
+bool VulkanScene::relightDecal(std::uint32_t texture) const
+{
+    if (scene_ == nullptr || texture >= scene_->textures.size()) {
+        return false;
+    }
+    if (decalTextures_.size() != scene_->textures.size() || decalFor_ != scene_->relight.get()) {
+        decalFor_ = scene_->relight.get();
+        decalTextures_.assign(scene_->textures.size(), 0u);
+        static const char* const kDecal[] = {"blas", "blst", "scorch", "burn", "decal", "stain", "blood", "shade", "shadow"};
+        for (std::size_t i = 0; i < scene_->textures.size(); ++i) {
+            const std::string name = lowerName(scene_->textures[i].name);
+            for (const char* word : kDecal) {
+                if (name.find(word) != std::string::npos) {
+                    decalTextures_[i] = 1u;
+                    break;
+                }
+            }
+        }
+    }
+    return decalTextures_[texture] != 0u;
+}
+
 // Lane worlds: whether a texture is one of the relight block's "sand" list (cached per relight state).
 bool VulkanScene::relightSand(std::uint32_t texture) const
 {
@@ -4052,6 +4076,15 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
     if (batch.texture < surfaceRecords_.size()
         && surfaceRecords_[batch.texture].surface == static_cast<std::uint32_t>(kotor::SurfaceClass::Sky)) {
         return keep; // Lane worlds: any sky-class surface (a dome model) keeps its own light
+    }
+    // Not in a scene with a night (time_of_day.night): Classic's daytime bake would glow on a moonlit wall.
+    const bool hasNight = scene_->relight->timeOfDay && scene_->relight->timeOfDay->night;
+    if (!hasNight && batch.room >= 0 && batch.blend == kotor::BlendMode::Alpha && batch.alphaRef <= 0.0f
+        && relightDecal(batch.texture)) {
+        // Lane worlds: a painted decal blended over a room (blaster holes, scorch, painted shade): retail darkens it
+        // with its lightmap until it sinks into the wall. Relit as an albedo its pale rims lit up as cream splats on
+        // tat_m18aa's sandcrawler (lta_blas01); it keeps Classic's light.
+        return keep;
     }
     float roughness = settings.roughness;
     float metalness = settings.metalness;

@@ -34,6 +34,8 @@ unlit sprite draw never reads.
 | `heat_haze.distance` | metres of low path through the layer for full strength (strongest toward the horizon) |
 | `heat_haze.speed`, `near` | how fast the air boils; no shimmer nearer the eye than `near` m |
 | `heat_haze.base_height` | ground z; default the volumetrics' base height, else the entry point |
+| `heat_haze.far` | lane worlds: metres past which the shimmer no longer fades with the seen point's height (a painted backdrop's far ground at its own height); 0 = always fades |
+| `heat_haze.mirage`, `mirage_angle`, `mirage_start` | lane worlds: the inferior mirage (0..1): far ground (past `mirage_start` m, full from twice it) seen within `mirage_angle` degrees below the horizon mirrors the sky above the horizon (flipped and stretched x2.5) in drifting watery pools, and the shimmer there runs up to three times as strong (the wobbling skyline). A nearer surface is never mirrored onto the ground behind it |
 | `heat_haze.fires`, `sources` | fire emitters (with `particles`) and listed points distort the air above them |
 | `particles.soft` | metres of depth fade where a sprite meets geometry (0 = retail's hard edge); every sprite also fades out from 1.5 m to 0.75 m from the eye |
 | `particles.lit`, `backlight`, `sun` | smoke and dust shaded by the sun (share; default 1 with a time of day or a file sun, else 0), sky, ambient and the 8 nearest lights; back light through thin edges |
