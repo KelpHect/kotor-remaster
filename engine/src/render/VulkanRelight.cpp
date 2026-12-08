@@ -31,6 +31,7 @@ static_assert(VulkanRelight::kLights == 32 && VulkanRelight::kCascades == 3, "re
 constexpr float kNearSplit = 0.5f;      // metres: where the first cascade starts
 constexpr float kSplitBlend = 0.7f;     // practical split scheme: share of the logarithmic split
 constexpr float kCasterReach = 120.0f;  // metres toward the light beyond a cascade's sphere that still cast into it
+constexpr float kSecondSunReach = 90.0f; // metres of view the second sun's shadow map covers (lane worlds)
 constexpr float kLightSize = 0.02f;     // tan of the key light's apparent radius at softness 1 (PCSS)
 constexpr float kRetailLightSize = 0.25f; // an area light's source size, a share of its radius (soft near field)
 
@@ -60,8 +61,38 @@ void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImag
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
-    barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, VulkanRelight::kCascades};
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, VulkanRelight::kShadowLayers};
     vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+
+// A directional light's orthographic shadow transform around a bounding sphere (column major: x = side / r,
+// y = up / r, depth = (cz + R - l . p) / 2R), its centre snapped to the map's texels so the edges do not crawl as the
+// view moves. Returns the metres per unit of shadow depth.
+float lightOrtho(kotor::Vec3 l, kotor::Vec3 centre, float radius, float texel, float* m)
+{
+    const kotor::Vec3 forward = l * -1.0f;
+    const kotor::Vec3 up = std::fabs(l.z) > 0.99f ? kotor::Vec3{0.0f, 1.0f, 0.0f} : kotor::Vec3{0.0f, 0.0f, 1.0f};
+    const kotor::Vec3 side = kotor::normalize(kotor::cross(forward, up));
+    const kotor::Vec3 lightUp = kotor::cross(side, forward);
+    const float cx = std::floor(kotor::dot(side, centre) / texel) * texel;
+    const float cy = std::floor(kotor::dot(lightUp, centre) / texel) * texel;
+    const float cz = kotor::dot(l, centre);
+    const float range = radius + kCasterReach;
+    std::fill(m, m + 16, 0.0f);
+    m[0] = side.x / radius;
+    m[4] = side.y / radius;
+    m[8] = side.z / radius;
+    m[12] = -cx / radius;
+    m[1] = lightUp.x / radius;
+    m[5] = lightUp.y / radius;
+    m[9] = lightUp.z / radius;
+    m[13] = -cy / radius;
+    m[2] = -l.x / (2.0f * range);
+    m[6] = -l.y / (2.0f * range);
+    m[10] = -l.z / (2.0f * range);
+    m[14] = (cz + range) / (2.0f * range);
+    m[15] = 1.0f;
+    return 2.0f * range;
 }
 
 int debugViewFromEnvironment()
@@ -262,7 +293,7 @@ bool VulkanRelight::createShadowImage(std::string& error)
     info.imageType = VK_IMAGE_TYPE_2D;
     info.extent = {shadowSize_, shadowSize_, 1};
     info.mipLevels = 1;
-    info.arrayLayers = kCascades;
+    info.arrayLayers = kShadowLayers;
     info.format = kShadowFormat;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -289,13 +320,13 @@ bool VulkanRelight::createShadowImage(std::string& error)
     view.image = shadow_.image;
     view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     view.format = kShadowFormat;
-    view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, kCascades};
+    view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, kShadowLayers};
     if (vkCreateImageView(device_, &view, nullptr, &shadow_.arrayView) != VK_SUCCESS) {
         error = "vkCreateImageView(relight shadow) failed";
         return false;
     }
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    for (std::uint32_t layer = 0; layer < kCascades; ++layer) {
+    for (std::uint32_t layer = 0; layer < kShadowLayers; ++layer) {
         view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, layer, 1};
         if (vkCreateImageView(device_, &view, nullptr, &shadow_.layerViews[layer]) != VK_SUCCESS) {
             error = "vkCreateImageView(relight cascade) failed";
@@ -423,10 +454,6 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         const float linear = kNearSplit + (far - kNearSplit) * t;
         splits[i] = kSplitBlend * logarithmic + (1.0f - kSplitBlend) * linear;
     }
-    const kotor::Vec3 forward = l * -1.0f;
-    const kotor::Vec3 up = std::fabs(l.z) > 0.99f ? kotor::Vec3{0.0f, 1.0f, 0.0f} : kotor::Vec3{0.0f, 0.0f, 1.0f};
-    const kotor::Vec3 side = kotor::normalize(kotor::cross(forward, up));
-    const kotor::Vec3 lightUp = kotor::cross(side, forward);
     const kotor::Vec3 view = kotor::normalize(camera.forward);
     for (std::uint32_t c = 0; c < kCascades; ++c) {
         const float n = splits[c];
@@ -435,27 +462,9 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
         const float radius = std::ceil(std::sqrt(half * half + (diagonal * f) * (diagonal * f)));
         const kotor::Vec3 centre = camera.eye + view * (n + half);
         const float texel = 2.0f * radius / static_cast<float>(shadowSize_);
-        const float cx = std::floor(kotor::dot(side, centre) / texel) * texel;
-        const float cy = std::floor(kotor::dot(lightUp, centre) / texel) * texel;
-        const float cz = kotor::dot(l, centre);
-        const float range = radius + kCasterReach;
-        float* m = block.cascadeViewProj[c]; // column major: x = side / r, y = up / r, depth = (cz + R - l . p) / 2R
-        m[0] = side.x / radius;
-        m[4] = side.y / radius;
-        m[8] = side.z / radius;
-        m[12] = -cx / radius;
-        m[1] = lightUp.x / radius;
-        m[5] = lightUp.y / radius;
-        m[9] = lightUp.z / radius;
-        m[13] = -cy / radius;
-        m[2] = -l.x / (2.0f * range);
-        m[6] = -l.y / (2.0f * range);
-        m[10] = -l.z / (2.0f * range);
-        m[14] = (cz + range) / (2.0f * range);
-        m[15] = 1.0f;
         block.cascadeSplit[c] = f;
         block.cascadeTexel[c] = texel;
-        block.cascadeDepth[c] = 2.0f * range;
+        block.cascadeDepth[c] = lightOrtho(l, centre, radius, texel, block.cascadeViewProj[c]);
     }
     block.cascadeSplit[3] = splits[kCascades];
     // w (no fourth cascade): the scene file's exposure undone, for the object fill (scene.frag relightObjectFill):
@@ -467,6 +476,47 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
     set4(block.keyRadiance, sky.keyRadiance, keyLights_ ? 1.0f : 0.0f);
     set4(block.skyRadiance, sky.skyRadiance, s.lightmapAo);
     set4(block.groundRadiance, sky.groundRadiance, s.specular);
+    // Lane worlds (relight.second_sun): the second disc of the file's sky.suns as a second key light by day, placed as
+    // the atmosphere draws it (azimuth and elevation offsets from the key sun), with one shadow map of its own over
+    // the near view. Tatooine's twin suns: two shadows from every figure.
+    key2Lights_ = false;
+    const kotor::SceneLight* file = scene.sceneLight.get();
+    if (s.secondSun > 0.0f && keyLights_ && !sky.keyIsMoon && file != nullptr && file->sky.suns.size() >= 2u) {
+        constexpr float kDegrees = 3.14159265f / 180.0f;
+        const kotor::SunDisc& first = file->sky.suns[0];
+        const kotor::SunDisc& second = file->sky.suns[1];
+        const float azimuth = std::atan2(l.x, l.y) + second.azimuthOffset * kDegrees;
+        const float elevation = std::asin(std::clamp(l.z, -1.0f, 1.0f)) + second.elevationOffset * kDegrees;
+        const kotor::Vec3 l2{std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
+                             std::sin(elevation)};
+        // Risen as the discs (VulkanAtmosphere: full from half a degree up), its colour relative to the first disc's.
+        const float risen = std::clamp((elevation / kDegrees + 1.0f) / 1.5f, 0.0f, 1.0f);
+        const kotor::Vec3 c1 = toLinear(first.colour);
+        const kotor::Vec3 c2 = toLinear(second.colour);
+        const kotor::Vec3 hue{c2.x / std::max(c1.x, 1e-3f), c2.y / std::max(c1.y, 1e-3f), c2.z / std::max(c1.z, 1e-3f)};
+        const kotor::Vec3 radiance{sky.keyRadiance.x * hue.x, sky.keyRadiance.y * hue.y, sky.keyRadiance.z * hue.z};
+        const float level = s.secondSun * risen;
+        if (level > 1e-3f) {
+            key2Lights_ = true;
+            const float reach = std::min(far, kSecondSunReach);
+            const float half = (reach - kNearSplit) * 0.5f;
+            const float radius = std::ceil(std::sqrt(half * half + (diagonal * reach) * (diagonal * reach)));
+            const float texel = 2.0f * radius / static_cast<float>(shadowSize_);
+            const kotor::Vec3 centre = camera.eye + view * (kNearSplit + half);
+            const float depth = lightOrtho(l2, centre, radius, texel, block.cascadeViewProj[kCascades]);
+            set4(block.key2Direction, l2, 1.0f);
+            set4(block.key2Radiance, radiance * level, texel);
+            block.key2Shadow[0] = depth;
+            block.key2Shadow[1] = reach;
+            block.key2Shadow[2] = kLightSize * s.shadowSoftness;
+        }
+    }
+    if (s.sand && !s.sand->textures.empty()) {
+        block.sand[0] = s.sand->retro;
+        block.sand[1] = s.sand->glint;
+        block.sand[2] = s.sand->glintDensity;
+        block.sand[3] = 1.0f;
+    }
     block.gi[2] = s.lightmapTint; // lane worlds: the lightmap's chroma on the albedo (attachGi keeps it)
     // Lane worlds: Classic's object light as the relit objects' floor, faded to the night block's object_floor.
     block.gi[3] = 1.0f;
@@ -581,7 +631,9 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
 {
     const std::vector<RemasterInstance> casters = keyLights_ ? sceneRenderer.collectShadowCasters()
                                                               : std::vector<RemasterInstance>{};
-    for (std::uint32_t c = 0; c < kCascades; ++c) {
+    for (std::uint32_t c = 0; c < kShadowLayers; ++c) {
+        // Layer kCascades: the second sun's map (lane worlds), cleared and left empty while it does not light.
+        const bool drawLayer = c < kCascades || key2Lights_;
         VkRenderingAttachmentInfo depth{};
         depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         depth.imageView = shadow_.layerViews[c];
@@ -595,7 +647,7 @@ void VulkanRelight::renderCascades(VkCommandBuffer cmd, const kotor::Scene& scen
         rendering.layerCount = 1;
         rendering.pDepthAttachment = &depth;
         vkCmdBeginRendering(cmd, &rendering);
-        if (casters.empty()) {
+        if (casters.empty() || !drawLayer) {
             vkCmdEndRendering(cmd);
             continue;
         }

@@ -642,6 +642,11 @@ private:
     // Remaster relight mode (enableRelight / setRelightPass).
     void destroyRelight();
     float relightMaterial(const kotor::TextureBatch& batch) const;
+    bool relightSand(std::uint32_t texture) const;
+    // Lane worlds: the emitter slot that marks a relight "sand" texture (scene.frag kRelightSandSlot; above the 128 lamps).
+    static constexpr std::uint32_t kRelightSandSlot = 255u;
+    mutable std::vector<std::uint8_t> sandTextures_; // per scene texture: 1 = relight sand (relightSand)
+    mutable const void* sandFor_ = nullptr;
     // Lane nature: the draw's nature key (shaders/nature_wind.glsl), 0 for a still surface.
     std::uint32_t natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const;
     void writeNatureTextures(const kotor::Scene& scene);

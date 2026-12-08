@@ -96,6 +96,8 @@ listed `sky.rooms`, sky-class surfaces, unlit or effect surfaces) take their lig
 | `shadow_distance` | 80 m | the cascades' reach |
 | `shadow_softness` | 1 | scales the key light's size (penumbra width) |
 | `creatures` | true | false keeps creatures, doors and placeables as the remaster draws them (Classic light; relit ones get the "Characters" fill) |
+| `second_sun` | 0 | lane worlds: the second disc of `sky.suns` (atmosphere.md "Worlds") as a second key light on relit surfaces, this share of the key sun, its hue relative to the first disc's. It has its own shadow map (the shadow array's fourth layer, one 2048² map over the first 90 m of the view, a fixed soft PCF); past it the key light's visibility stands in. By day only (not under a moon key). Tatooine: every figure casts two shadows |
+| `sand` | none | lane worlds: `{"textures": [...], "retro": 0..2, "glint": 0..8, "glint_density": 0..4}`: the listed textures are wind-sorted sand. Their diffuse lobe is Oren-Nayar (sigma 0.5, a dusty rather than plastic Lambert falloff) times a back-scatter lobe `1 + retro x max(v.l, 0)^4` (brighter with the sun behind the eye), and sparse quartz-grain glints flash where a grain's random facet (within about 25 degrees of the normal) mirrors a key light into the eye: world-anchored cells never finer than the pixel's footprint (powers of two), close range only (full to 4 m, gone by 10 m: further out a lone glint read as a fleck of paint). The texture is marked by emitter slot 255 in the relit material word (`VulkanScene::kRelightSandSlot`) |
 
 `"time_of_day"`: `hours` (local solar time), `latitude`, `north_azimuth` (where north lies on the area's compass:
 0 = +Y, 90 = +X), `day_of_year` (172), `moon_colour`, `moon_intensity`. With it the file may not give
