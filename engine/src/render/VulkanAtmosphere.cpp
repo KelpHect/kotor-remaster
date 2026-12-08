@@ -95,6 +95,9 @@ struct AtmosFrame {
     float sourceStreak[16][4];       // strength, length (share of the screen width), unused
     float sourceInfo[4];             // count
     float dust2[4];          // ground dust gusts: strength, the fronts' travel (m), the wind's direction (xy)
+    float cloud4[4];         // lane clouds: cirrus coverage, cirrus height (m), unused, the sun's scale on the sky
+    float cloud5[4];         // erosion strength, sky light strength, unused
+    float cloudMoon[4][4];   // the light of sky.moons[i] on the clouds (rgb)
 };
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosMarchCompSet0Binding7BlockBytes);
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosCompositeFragSet0Binding7BlockBytes);
@@ -113,7 +116,7 @@ static_assert(sizeof(ShadowPush) == shader_interface::kAtmosShadowVertPushConsta
 constexpr VkDeviceSize kMeasureBytes = 16u * 4u + 4u * 16u;
 constexpr float kDiscRadiance = 40.0f;     // a sun disc's radiance on the scene target, x the file's intensity
 constexpr float kMoonNightRadiance = 0.25f; // lane worlds: a full moon's lit side at night (scene target), x "night"
-constexpr float kCloudHistoryBlend = 0.2f; // weight of this frame's clouds once history is valid
+constexpr float kCloudHistoryBlend = 0.15f; // weight of this frame's clouds once history is valid (history clamped)
 
 constexpr std::uint32_t kSteps = 32;           // raymarch steps per half-resolution pixel
 constexpr float kHistoryBlend = 0.08f;         // weight of this frame once history is valid
@@ -336,6 +339,50 @@ bool VulkanAtmosphere::createImage(Image& image, VkFormat format, VkExtent2D ext
     return true;
 }
 
+bool VulkanAtmosphere::createVolume(Image& image, VkFormat format, std::uint32_t size, std::string& error)
+{
+    destroyImage(image);
+    VkImageCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.imageType = VK_IMAGE_TYPE_3D;
+    info.extent = {size, size, size};
+    info.mipLevels = 1;
+    info.arrayLayers = 1;
+    info.format = format;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    info.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateImage(device_, &info, nullptr, &image.image) != VK_SUCCESS) {
+        error = "vkCreateImage(atmosphere cloud noise) failed";
+        return false;
+    }
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device_, image.image, &requirements);
+    VkMemoryAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate.allocationSize = requirements.size;
+    allocate.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (vkAllocateMemory(device_, &allocate, nullptr, &image.memory) != VK_SUCCESS) {
+        error = "vkAllocateMemory(atmosphere cloud noise) failed";
+        return false;
+    }
+    vkBindImageMemory(device_, image.image, image.memory, 0);
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = image.image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_3D;
+    view.format = format;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(device_, &view, nullptr, &image.view) != VK_SUCCESS) {
+        error = "vkCreateImageView(atmosphere cloud noise) failed";
+        return false;
+    }
+    cloudNoiseReady_ = false;
+    return true;
+}
+
 void VulkanAtmosphere::destroyImage(Image& image)
 {
     if (image.view != VK_NULL_HANDLE) {
@@ -407,6 +454,14 @@ bool VulkanAtmosphere::initialize(VkDevice device, VkPhysicalDevice physicalDevi
             error = "vkCreateSampler(atmosphere clouds) failed";
             return false;
         }
+        // Lane clouds: the noise volumes wrap on every axis.
+        linearInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        linearInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        linearInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        if (vkCreateSampler(device_, &linearInfo, nullptr, &linearRepeat_) != VK_SUCCESS) {
+            error = "vkCreateSampler(atmosphere cloud noise) failed";
+            return false;
+        }
     }
     // Hardware 2x2 PCF where the device filters depth compares.
     samplerInfo.magFilter = linearCompare ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -422,8 +477,9 @@ bool VulkanAtmosphere::initialize(VkDevice device, VkPhysicalDevice physicalDevi
     // composite reads), 5 distance, 6 scene copy, 7 frame block, 8 previous distance, 9 the sky-view table (written),
     // 10 the sky-view table (sampled). Lane worlds: 11 the measurements, 12 the far terrain, 13 the clouds
     // (written), 14 last frame's clouds, 15 this frame's clouds (sampled), 16 the cloud shadow map (written),
-    // 17 the cloud shadow map (sampled), 18 the scene's own depth (the sky rooms drawn).
-    constexpr std::uint32_t kBindings = 19;
+    // 17 the cloud shadow map (sampled), 18 the scene's own depth (the sky rooms drawn). Lane clouds: 19 the base
+    // noise volume, 20 the detail noise volume (sampled), 21 and 22 the same (written, once).
+    constexpr std::uint32_t kBindings = 23;
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -434,7 +490,9 @@ bool VulkanAtmosphere::initialize(VkDevice device, VkPhysicalDevice physicalDevi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
     VkDescriptorSetLayoutBinding bindings[kBindings]{};
     for (std::uint32_t i = 0; i < kBindings; ++i) {
         bindings[i].binding = i;
@@ -565,8 +623,9 @@ bool VulkanAtmosphere::createPipelines(VkDescriptorSetLayout textureSetLayout, s
     const VkShaderModule far = module(kAtmosFarCompSpv, sizeof(kAtmosFarCompSpv));
     const VkShaderModule clouds = module(kAtmosCloudsCompSpv, sizeof(kAtmosCloudsCompSpv));
     const VkShaderModule cloudShadow = module(kAtmosCloudshadowCompSpv, sizeof(kAtmosCloudshadowCompSpv));
-    const VkShaderModule all[12] = {march,   temporal, composite, fullscreen, shadowVert, shadowFrag,
-                                    skyview, measure,  resolve,   far,        clouds,     cloudShadow};
+    const VkShaderModule cloudNoise = module(kAtmosCloudnoiseCompSpv, sizeof(kAtmosCloudnoiseCompSpv));
+    const VkShaderModule all[13] = {march,   temporal, composite, fullscreen, shadowVert, shadowFrag, skyview,
+                                    measure, resolve,  far,       clouds,     cloudShadow, cloudNoise};
     bool ok = std::all_of(std::begin(all), std::end(all), [](VkShaderModule m) { return m != VK_NULL_HANDLE; });
 
     if (ok) {
@@ -582,11 +641,12 @@ bool VulkanAtmosphere::createPipelines(VkDescriptorSetLayout textureSetLayout, s
         ok = ok && vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &temporalPipeline_) == VK_SUCCESS;
         info.stage.module = skyview;
         ok = ok && vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &skyPipeline_) == VK_SUCCESS;
-        const std::pair<VkShaderModule, VkPipeline*> worlds[5] = {{measure, &measurePipeline_},
+        const std::pair<VkShaderModule, VkPipeline*> worlds[6] = {{measure, &measurePipeline_},
                                                                   {resolve, &resolvePipeline_},
                                                                   {far, &farPipeline_},
                                                                   {clouds, &cloudsPipeline_},
-                                                                  {cloudShadow, &cloudShadowPipeline_}};
+                                                                  {cloudShadow, &cloudShadowPipeline_},
+                                                                  {cloudNoise, &cloudNoisePipeline_}};
         for (const auto& [stage, pipeline] : worlds) {
             info.stage.module = stage;
             ok = ok && vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, pipeline) == VK_SUCCESS;
@@ -726,7 +786,6 @@ bool VulkanAtmosphere::resize(VkExtent2D extent, std::string& error)
     }
     extent_ = extent;
     half_ = {std::max((extent.width + 1u) / 2u, 1u), std::max((extent.height + 1u) / 2u, 1u)};
-    quarter_ = {std::max((extent.width + 3u) / 4u, 1u), std::max((extent.height + 3u) / 4u, 1u)};
     const VkImageUsageFlags storage = VK_IMAGE_USAGE_STORAGE_BIT;
     if (!createImage(sunShadow_, kShadowFormat, {kShadowSize, kShadowSize},
                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -744,10 +803,15 @@ bool VulkanAtmosphere::resize(VkExtent2D extent, std::string& error)
         || !createImage(skyLut_, kHazeFormat, {kSkyLutWidth, kSkyLutHeight}, storage | VK_IMAGE_USAGE_SAMPLED_BIT,
                         VK_IMAGE_ASPECT_COLOR_BIT, error)
         || !createImage(far_, kHazeFormat, extent, storage, VK_IMAGE_ASPECT_COLOR_BIT, error)
-        || !createImage(clouds_[0], kHazeFormat, quarter_, storage | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, error)
-        || !createImage(clouds_[1], kHazeFormat, quarter_, storage | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(clouds_[0], kHazeFormat, half_, storage | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, error)
+        || !createImage(clouds_[1], kHazeFormat, half_, storage | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, error)
         || !createImage(cloudShadow_, kHazeFormat, {kCloudShadowSize, kCloudShadowSize}, storage | VK_IMAGE_USAGE_SAMPLED_BIT,
                         VK_IMAGE_ASPECT_COLOR_BIT, error)) {
+        return false;
+    }
+    if (cloudNoise_[0].image == VK_NULL_HANDLE
+        && (!createVolume(cloudNoise_[0], kCloudNoiseFormat, kCloudBaseSize, error)
+            || !createVolume(cloudNoise_[1], kCloudNoiseFormat, kCloudDetailSize, error))) {
         return false;
     }
     if (pool_ != VK_NULL_HANDLE) {
@@ -755,8 +819,8 @@ bool VulkanAtmosphere::resize(VkExtent2D extent, std::string& error)
         pool_ = VK_NULL_HANDLE;
     }
     const std::uint32_t setCount = slots_ * 2u;
-    const VkDescriptorPoolSize sizes[4] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8u * setCount},
-                                           {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 9u * setCount},
+    const VkDescriptorPoolSize sizes[4] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 10u * setCount},
+                                           {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 11u * setCount},
                                            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, setCount},
                                            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, setCount}};
     VkDescriptorPoolCreateInfo poolInfo{};
@@ -814,20 +878,25 @@ void VulkanAtmosphere::writeSets()
             VkDescriptorImageInfo cloudNow{linearClamp_, clouds_[parity].view, VK_IMAGE_LAYOUT_GENERAL};
             VkDescriptorImageInfo shadowOut{VK_NULL_HANDLE, cloudShadow_.view, VK_IMAGE_LAYOUT_GENERAL};
             VkDescriptorImageInfo shadowIn{linearClamp_, cloudShadow_.view, VK_IMAGE_LAYOUT_GENERAL};
-            constexpr std::uint32_t kWrites = 17;
+            VkDescriptorImageInfo baseIn{linearRepeat_, cloudNoise_[0].view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo detailIn{linearRepeat_, cloudNoise_[1].view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo baseOut{VK_NULL_HANDLE, cloudNoise_[0].view, VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo detailOut{VK_NULL_HANDLE, cloudNoise_[1].view, VK_IMAGE_LAYOUT_GENERAL};
+            constexpr std::uint32_t kWrites = 21;
             VkWriteDescriptorSet writes[kWrites]{};
-            const std::uint32_t bindings[kWrites] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17};
-            const VkDescriptorImageInfo* images[kWrites] = {&shadow,   &march,    &historyIn,    &historyOut, &distance,
-                                                            &copy,     nullptr,   &previous,     &skyOut,     &skyIn,
-                                                            nullptr,   &far,      &cloudOut,     &cloudHistory, &cloudNow,
-                                                            &shadowOut, &shadowIn};
+            const std::uint32_t bindings[kWrites] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22};
+            const VkDescriptorImageInfo* images[kWrites] = {&shadow,    &march,    &historyIn,    &historyOut,   &distance,
+                                                            &copy,      nullptr,   &previous,     &skyOut,       &skyIn,
+                                                            nullptr,    &far,      &cloudOut,     &cloudHistory, &cloudNow,
+                                                            &shadowOut, &shadowIn, &baseIn,       &detailIn,     &baseOut,
+                                                            &detailOut};
             for (std::uint32_t i = 0; i < kWrites; ++i) {
                 writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[i].dstSet = set;
                 writes[i].dstBinding = bindings[i];
                 writes[i].descriptorCount = 1;
                 const std::uint32_t b = bindings[i];
-                writes[i].descriptorType = b == 1 || b == 6 || b == 10 || b == 14 || b == 15 || b == 17
+                writes[i].descriptorType = b == 1 || b == 6 || b == 10 || b == 14 || b == 15 || b == 17 || b == 19 || b == 20
                     ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
                     : b == 7  ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                     : b == 11 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
@@ -1552,6 +1621,14 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         block.far2[2] = worldsCut ? 0.0f : kCloudHistoryBlend;
         block.far2[3] = a;
         block.skyClouds[0] = 0.0f; // the volumetric clouds replace the procedural sky's flat layer
+        // Lane clouds: the cirrus sheet, the erosion and the sky's share, and the sun on the sky's scale (the
+        // shader takes the atmosphere's transmittance at the cloud's own height; without the procedural sky the
+        // key light as it is).
+        block.cloud4[0] = c.cirrus;
+        block.cloud4[1] = c.cirrusHeight;
+        block.cloud4[3] = sky != nullptr ? sky->radianceScale * sky->skyAdaptation : 0.0f;
+        block.cloud5[0] = c.erosion;
+        block.cloud5[1] = c.skyLight;
     }
     block.skyZenith[0] = 1.0f;
     block.skyZenith[1] = 1.0f;
@@ -1579,6 +1656,18 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                                  std::sin(elevation)};
             }
             set4(block.moonDisc[i], at, 0.5f * moon.diameter * kDegrees);
+            if (settings.clouds() && sky != nullptr && settings.sky != nullptr) {
+                // Lane clouds: the moon's light on the clouds by night: its tint at luminance 1, x moon_brightness, its
+                // "night" and moon_light, rising over its first 6 degrees above the horizon. The shader puts it on the
+                // night sky's own brightness (atmos_clouds.comp kCloudMoonSky).
+                const kotor::Vec3 tint = toLinear(moon.colour);
+                const float tintLuma = std::max(0.2126f * tint.x + 0.7152f * tint.y + 0.0722f * tint.z, 1e-4f);
+                const float elevation = std::asin(std::clamp(at.z, -1.0f, 1.0f)) / kDegrees;
+                const float risen = std::clamp(elevation / 6.0f, 0.0f, 1.0f);
+                const float level = settings.sky->moonBrightness * moon.night * settings.skyFile->clouds.moonLight
+                    * std::clamp(sky->night, 0.0f, 1.0f) * risen * risen * (3.0f - 2.0f * risen);
+                set4(block.cloudMoon[i], tint * (level / tintLuma), 0.0f);
+            }
             set4(block.moonColour[i], toLinear(moon.colour) * (kMoonNightRadiance * moon.night), moon.day);
             block.moonParams[i][2] = moon.texture;
             block.moonParams[i][3] = moon.earthshine;
@@ -1729,9 +1818,22 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         vkCmdDispatch(cmd, 1, 1, 1);
         memoryBarrier(cmd, kCompute, kWrite, kCompute | kFragment, kRead);
     }
+    if (settings.clouds() && !cloudNoiseReady_) {
+        // Lane clouds: the noise volumes, once (a few milliseconds on the first cloudy frame).
+        for (Image* image : {&cloudNoise_[0], &cloudNoise_[1]}) {
+            imageBarrier(cmd, image->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, kCompute, kWrite);
+        }
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computeLayout_, 0, 1, &set, 0, nullptr);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cloudNoisePipeline_);
+        vkCmdDispatch(cmd, kCloudBaseSize / 4u, kCloudBaseSize / 4u, kCloudBaseSize / 4u);
+        memoryBarrier(cmd, kCompute, kWrite, kCompute | kFragment, kRead);
+        cloudNoiseReady_ = true;
+    }
     if (settings.clouds()) {
         dispatch(cloudShadowPipeline_, kCloudShadowSize, kCloudShadowSize);
-        dispatch(cloudsPipeline_, quarter_.width, quarter_.height);
+        dispatch(cloudsPipeline_, half_.width, half_.height);
+        gpuProfiler().mark(cmd, "atmos-clouds");
         memoryBarrier(cmd, kCompute, kWrite, kCompute | kFragment, kRead);
         cloudHistoryValid_ = true;
     } else {
@@ -1822,6 +1924,10 @@ void VulkanAtmosphere::shutdown()
         destroyImage(image);
     }
     destroyImage(cloudShadow_);
+    for (Image& image : cloudNoise_) {
+        destroyImage(image);
+    }
+    cloudNoiseReady_ = false;
     if (measureBuffer_ != VK_NULL_HANDLE) {
         vkDestroyBuffer(device_, measureBuffer_, nullptr);
         measureBuffer_ = VK_NULL_HANDLE;
@@ -1853,7 +1959,7 @@ void VulkanAtmosphere::shutdown()
     }
     for (VkPipeline* pipeline : {&marchPipeline_, &temporalPipeline_, &compositePipeline_, &shadowPipeline_,
                                   &hazeDepthPipeline_, &skyPipeline_, &measurePipeline_, &resolvePipeline_,
-                                  &farPipeline_, &cloudsPipeline_, &cloudShadowPipeline_}) {
+                                  &farPipeline_, &cloudsPipeline_, &cloudShadowPipeline_, &cloudNoisePipeline_}) {
         if (*pipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(device_, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
@@ -1869,7 +1975,7 @@ void VulkanAtmosphere::shutdown()
         vkDestroyDescriptorSetLayout(device_, setLayout_, nullptr);
         setLayout_ = VK_NULL_HANDLE;
     }
-    for (VkSampler* sampler : {&nearest_, &shadowSampler_, &linear_, &linearClamp_}) {
+    for (VkSampler* sampler : {&nearest_, &shadowSampler_, &linear_, &linearClamp_, &linearRepeat_}) {
         if (*sampler != VK_NULL_HANDLE) {
             vkDestroySampler(device_, *sampler, nullptr);
             *sampler = VK_NULL_HANDLE;

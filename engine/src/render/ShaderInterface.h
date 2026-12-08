@@ -949,7 +949,7 @@ inline constexpr std::uint32_t kAtmosMarchCompSet0Binding1Count = 1u; // combine
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding2Count = 1u; // storage_image marchOut
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding5Count = 1u; // storage_image halfDistanceOut
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosMarchCompSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding11Count = 1u; // storage_buffer AtmosMeasure
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding11BlockBytes = 128u;
 inline constexpr std::uint32_t kAtmosMarchCompSet0Binding12Count = 1u; // storage_image farTerrain
@@ -962,13 +962,13 @@ inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding3Count = 1u; // stor
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding4Count = 1u; // storage_image historyOut
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding5Count = 1u; // storage_image halfDistance
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosTemporalCompSet0Binding8Count = 1u; // storage_image previousHalfDistance
 
 // atmos_skyview.comp (comp)
 inline constexpr std::uint32_t kAtmosSkyviewCompPushConstantBytes = 0u;
 inline constexpr std::uint32_t kAtmosSkyviewCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosSkyviewCompSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosSkyviewCompSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosSkyviewCompSet0Binding9Count = 1u; // storage_image skyOut
 
 // atmos_composite.frag (frag)
@@ -979,7 +979,7 @@ inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding4Count = 1u; // sto
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding5Count = 1u; // storage_image halfDistance
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding6Count = 1u; // combined_image_sampler sceneCopy
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding10Count = 1u; // combined_image_sampler skyView
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding11Count = 1u; // storage_buffer AtmosMeasure
 inline constexpr std::uint32_t kAtmosCompositeFragSet0Binding11BlockBytes = 128u;
@@ -993,7 +993,7 @@ inline constexpr std::uint32_t kAtmosMeasureCompPushConstantBytes = 0u;
 inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding0Count = 1u; // combined_image_sampler hazeDepth
 inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding6Count = 1u; // combined_image_sampler sceneCopy
 inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding11Count = 1u; // storage_buffer AtmosMeasure
 inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding11BlockBytes = 128u;
 inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding18Count = 1u; // combined_image_sampler sceneDepth
@@ -1001,7 +1001,7 @@ inline constexpr std::uint32_t kAtmosMeasureCompSet0Binding18Count = 1u; // comb
 // atmos_resolve.comp (comp)
 inline constexpr std::uint32_t kAtmosResolveCompPushConstantBytes = 0u;
 inline constexpr std::uint32_t kAtmosResolveCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosResolveCompSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosResolveCompSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosResolveCompSet0Binding11Count = 1u; // storage_buffer AtmosMeasure
 inline constexpr std::uint32_t kAtmosResolveCompSet0Binding11BlockBytes = 128u;
 
@@ -1009,7 +1009,7 @@ inline constexpr std::uint32_t kAtmosResolveCompSet0Binding11BlockBytes = 128u;
 inline constexpr std::uint32_t kAtmosFarCompPushConstantBytes = 0u;
 inline constexpr std::uint32_t kAtmosFarCompSet0Binding0Count = 1u; // combined_image_sampler hazeDepth
 inline constexpr std::uint32_t kAtmosFarCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosFarCompSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosFarCompSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosFarCompSet0Binding10Count = 1u; // combined_image_sampler skyView
 inline constexpr std::uint32_t kAtmosFarCompSet0Binding11Count = 1u; // storage_buffer AtmosMeasure
 inline constexpr std::uint32_t kAtmosFarCompSet0Binding11BlockBytes = 128u;
@@ -1019,20 +1019,29 @@ inline constexpr std::uint32_t kAtmosFarCompSet0Binding17Count = 1u; // combined
 // atmos_clouds.comp (comp)
 inline constexpr std::uint32_t kAtmosCloudsCompPushConstantBytes = 0u;
 inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding10Count = 1u; // combined_image_sampler skyView
 inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding11Count = 1u; // storage_buffer AtmosMeasure
 inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding11BlockBytes = 128u;
 inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding13Count = 1u; // storage_image cloudOut
 inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding14Count = 1u; // combined_image_sampler cloudHistory
+inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding19Count = 1u; // combined_image_sampler cloudBase
+inline constexpr std::uint32_t kAtmosCloudsCompSet0Binding20Count = 1u; // combined_image_sampler cloudDetail
 
 // atmos_cloudshadow.comp (comp)
 inline constexpr std::uint32_t kAtmosCloudshadowCompPushConstantBytes = 0u;
 inline constexpr std::uint32_t kAtmosCloudshadowCompSet0Binding7Count = 1u; // uniform_buffer AtmosFrame
-inline constexpr std::uint32_t kAtmosCloudshadowCompSet0Binding7BlockBytes = 4112u;
+inline constexpr std::uint32_t kAtmosCloudshadowCompSet0Binding7BlockBytes = 4208u;
 inline constexpr std::uint32_t kAtmosCloudshadowCompSet0Binding11Count = 1u; // storage_buffer AtmosMeasure
 inline constexpr std::uint32_t kAtmosCloudshadowCompSet0Binding11BlockBytes = 128u;
 inline constexpr std::uint32_t kAtmosCloudshadowCompSet0Binding16Count = 1u; // storage_image shadowOut
+inline constexpr std::uint32_t kAtmosCloudshadowCompSet0Binding19Count = 1u; // combined_image_sampler cloudBase
+inline constexpr std::uint32_t kAtmosCloudshadowCompSet0Binding20Count = 1u; // combined_image_sampler cloudDetail
+
+// atmos_cloudnoise.comp (comp)
+inline constexpr std::uint32_t kAtmosCloudnoiseCompPushConstantBytes = 0u;
+inline constexpr std::uint32_t kAtmosCloudnoiseCompSet0Binding21Count = 1u; // storage_image baseOut
+inline constexpr std::uint32_t kAtmosCloudnoiseCompSet0Binding22Count = 1u; // storage_image detailOut
 
 // relight_shadow.vert (vert)
 inline constexpr std::uint32_t kRelightShadowVertPushConstantBytes = 128u;
