@@ -3999,6 +3999,24 @@ void VulkanScene::destroyParticleVfx()
 // batch as the remaster draws it, else -(1 + roughness x 255 + 256 x metalness x 255). Roughness / metalness come
 // from the material table (lane materials) where it knows the surface; for the Default records the relight
 // defaults: rough dielectrics, a little smoother where retail gave the surface an environment map or bump specular.
+// Lane worlds: whether a texture is one of the relight block's "sand" list (cached per relight state).
+bool VulkanScene::relightSand(std::uint32_t texture) const
+{
+    if (scene_ == nullptr || scene_->relight == nullptr || !scene_->relight->settings.sand) {
+        return false;
+    }
+    if (sandFor_ != scene_->relight.get() || sandTextures_.size() != scene_->textures.size()) {
+        sandFor_ = scene_->relight.get();
+        const std::vector<std::string>& wanted = scene_->relight->settings.sand->textures;
+        sandTextures_.assign(scene_->textures.size(), 0u);
+        for (std::size_t i = 0; i < scene_->textures.size(); ++i) {
+            const std::string name = lowerName(scene_->textures[i].name);
+            sandTextures_[i] = std::find(wanted.begin(), wanted.end(), name) != wanted.end() ? 1u : 0u;
+        }
+    }
+    return texture < sandTextures_.size() && sandTextures_[texture] != 0u;
+}
+
 float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
 {
     const float keep = static_cast<float>(batch.texture);
@@ -4071,7 +4089,11 @@ float VulkanScene::relightMaterial(const kotor::TextureBatch& batch) const
     const float m = std::round(std::clamp(metalness, 0.0f, 1.0f) * 255.0f);
     // The emitter slot (updateLampGlow; 0 none) above: at most 128 x 65536 + 65535, exact in a float.
     const auto slot = lampSlot_.find(&batch);
-    const float emitter = slot != lampSlot_.end() ? static_cast<float>(slot->second) : 0.0f;
+    float emitter = slot != lampSlot_.end() ? static_cast<float>(slot->second) : 0.0f;
+    // Lane worlds: a relight "sand" texture takes slot kRelightSandSlot (no lamp's: relight.glsl's grain shading).
+    if (emitter == 0.0f && settings.sand && relightSand(batch.texture)) {
+        emitter = static_cast<float>(kRelightSandSlot);
+    }
     return -(1.0f + r + 256.0f * m + 65536.0f * emitter);
 }
 

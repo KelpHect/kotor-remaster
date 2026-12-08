@@ -401,6 +401,9 @@ void main()
         // irradiance, turned armour plates white (kas_m23aa at night).
         gRelitEnvWeight = (pc.lightColours[3] & kRelitObjectBit) != 0u ? 0.0 : metalness;
         int emitterSlot = int(floor(packed / 65536.0));
+        // Lane worlds (relight.sand): the sand slot marks a sand texture, not a lamp (relight.glsl grain shading).
+        gRelightSand = emitterSlot == kRelightSandSlot ? 1.0 : 0.0;
+        gRelightFootprint = max(length(dFdx(vWorld)), length(dFdy(vWorld)));
         if (pc.params.z > 0.5 && pc.params.z < 1.5) {
             // Retail's env mask (0046ff70: the env map at 1 - texel alpha) says which texels are the bare metal; the
             // rest of the texture (paint, decals, grime) is not.
@@ -481,7 +484,7 @@ void main()
         // The mesh's self illumination (only meshes without a lightmap carry one). Lane worlds: it is retail's stand-in
         // for daylight (danm14aa's tree leaves and the Enclave's hanging ivy), so it fades with Classic's object light
         // at night (rl.gi.w, Relight.h Night::objectFloor); a lamp, window or screen glows through its emitter slot.
-        float selfIllum = emitterSlot > 0 ? 1.0 : rl.gi.w;
+        float selfIllum = emitterSlot > 0 && emitterSlot <= kRelightEmitters ? 1.0 : rl.gi.w;
         vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2)) * selfIllum;
         if ((pc.lightColours[3] & kRelitObjectBit) != 0u) {
             // A relit creature, door or placeable: retail lights it per vertex from the area's ambient and its three

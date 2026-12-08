@@ -27,6 +27,9 @@ public:
     // (sky / ground radiance) when its GI replaces the hemisphere.
     static constexpr std::size_t kLights = 32;
     static constexpr std::uint32_t kCascades = 3;
+    // Lane worlds: the shadow array's layers: the key light's cascades, then one map for the second sun
+    // (relight.second_sun), covering the view out to kSecondSunReach.
+    static constexpr std::uint32_t kShadowLayers = kCascades + 1;
     struct FrameBlock {
         float cascadeViewProj[4][16];
         float cascadeSplit[4];
@@ -46,6 +49,14 @@ public:
         // The glowing batches' emission now (VulkanScene::relightEmitters, slot = motion.w's emitter - 1): strength,
         // luminance threshold, chroma (1/0), unused.
         float emitters[128][4];
+        // Lane worlds (relight.second_sun): toward the second sun (w 1 when it lights), its radiance (w metres per
+        // texel of its shadow map, layer 3, whose transform is cascadeViewProj[3]), x metres per unit of that map's
+        // depth, y the view distance its map covers, z the key light's size (PCF width), w unused.
+        float key2Direction[4];
+        float key2Radiance[4];
+        float key2Shadow[4];
+        // Lane worlds (relight.sand): x back-scatter, y glint brightness, z glint density, w 1 when any texture is sand.
+        float sand[4];
     };
 
     bool initialize(VkDevice device, VkPhysicalDevice physicalDevice, VkDescriptorSetLayout textureSetLayout,
@@ -76,7 +87,7 @@ private:
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView arrayView = VK_NULL_HANDLE;
-        std::array<VkImageView, kCascades> layerViews{};
+        std::array<VkImageView, kShadowLayers> layerViews{};
     };
     struct ShadowPush {
         float viewProj[16];
@@ -114,6 +125,7 @@ private:
     bool shadowInitialized_ = false;
     FrameBlock block_{};
     bool keyLights_ = false;
+    bool key2Lights_ = false; // lane worlds: the second sun lights this frame (its shadow layer is drawn)
     std::uint64_t frameIndex_ = 0;
     const void* loggedFor_ = nullptr;
 

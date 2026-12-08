@@ -245,6 +245,12 @@ void main()
             // Blowing sand and dust devils: sunlit grains, a little brighter than the ground they leave.
             // Lit like the ground they leave (the scene's sun, sky and ambient), so they keep its tint.
             vec3 sunLight = vfx.sunColour.rgb * vfx.sunDirection.w * max(normalize(vfx.sunDirection.xyz).z, 0.2);
+            // Lane worlds: thin blown sand scatters forward, so against a low sun it glows (a dark streak over the
+            // sunlit dunes read as a scratch on the frame, tat_m18aa).
+            vec3 view = normalize(vWorld - vfx.eyeTime.xyz);
+            float g = 0.6;
+            float phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * dot(view, normalize(vfx.sunDirection.xyz)), 1e-3), 1.5);
+            sunLight += vfx.sunColour.rgb * vfx.sunDirection.w * min(phase * 0.1, 2.0);
             colour *= sunLight + vfx.ambientColour.rgb + vfx.skyColour.rgb * 0.5;
         }
     }

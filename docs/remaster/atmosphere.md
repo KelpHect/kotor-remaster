@@ -177,7 +177,7 @@ the procedural sky on, the listed sky rooms are also out of the rays' accelerati
 miss to the procedural sky. A `horizon` block that keeps the painted ground keeps the dome drawn; otherwise the
 scene pass leaves the sky rooms out and the sky goes under what was drawn over it (the HDR alpha).
 
-**Open.** The second sun lights the haze, clouds and far terrain, not relit surfaces (one key light in relight).
+**Open.** The second sun lights the haze, clouds and far terrain; relit surfaces take it only with relight's `second_sun` (relight.md).
 Wind-blown sand off the crests is lane vfx's particle streaks; the dust layer is the volumetric side.
 
 ## Water (`"water"`)
