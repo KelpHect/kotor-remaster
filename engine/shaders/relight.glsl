@@ -9,6 +9,7 @@
 const int kRelightLights = 32;
 const int kRelightCascades = 3;
 const int kRelightEmitters = 128; // VulkanScene::kRelightEmitters
+const int kRelightSandSlot = 255; // VulkanScene::kRelightSandSlot: the emitter slot that marks a relight sand texture
 
 layout(set = 5, binding = 0, std140) uniform RelightFrame {
     mat4 cascadeViewProj[4]; // world -> shadow clip (xy -1..1, depth 0..1)
@@ -29,6 +30,14 @@ layout(set = 5, binding = 0, std140) uniform RelightFrame {
     // Glowing batches (VulkanScene::updateLampGlow; slot = the emitter in motion.w - 1): x strength now (a lamp's
     // level applied), y luminance threshold, z 1 = only saturated texels (surface_material.glsl surfaceEmissionMask).
     vec4 emitters[kRelightEmitters];
+    // Lane worlds (relight.second_sun, VulkanRelight::FrameBlock): toward the second sun (w 1 when it lights), its
+    // radiance (w metres per texel of its shadow map: layer kRelightCascades, transform cascadeViewProj[3]), x metres
+    // per unit of that map's depth, y the view distance it covers, z the light's size (PCF width).
+    vec4 key2Direction;
+    vec4 key2Radiance;
+    vec4 key2Shadow;
+    // Lane worlds (relight.sand): x back-scatter, y glint brightness, z glint density, w 1 when any texture is sand.
+    vec4 sand;
 } rl;
 layout(set = 5, binding = 1) uniform sampler2DArrayShadow relightShadow;
 layout(set = 5, binding = 2) uniform sampler2DArray relightShadowDepth;
@@ -45,6 +54,10 @@ float gRelightAo = 1.0;               // the texture's ambient occlusion: the sk
 float gRelightCavity = 1.0;           // its cavity: the specular lobes (no shine inside cracks)
 float gRelightKeyShadow = 1.0;        // the parallax self-shadow toward the key light
 vec3 gRelightShadowNormal = vec3(0.0); // the surface's own normal for the shadow lookup (0: the shading normal)
+// Lane worlds (relight.sand): 1 on a sand texture (scene.frag: emitter slot kRelightSandSlot), and the pixel's
+// footprint on the surface in metres (the grain glints' cell size never drops below it).
+float gRelightSand = 0.0;
+float gRelightFootprint = 0.01;
 const vec2 kPoisson[16] = vec2[16](vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.09418410, -0.92938870),
                                    vec2(0.34495938, 0.29387760), vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464),
                                    vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379), vec2(0.44323325, -0.97511554),
@@ -109,6 +122,108 @@ float relightShadowAt(vec3 world, vec3 normal, float nl, vec2 pixel)
     return mix(1.0, lit / 16.0, rl.params.w);
 }
 
+// Lane worlds: the second sun's visibility (relight.second_sun) from its own map (layer kRelightCascades), a fixed
+// soft PCF; past the map's reach it fades to `far` (the key light's visibility there: the suns stand close).
+float relightKey2ShadowAt(vec3 world, vec3 normal, float nl, vec2 pixel, float far)
+{
+    vec3 l = rl.key2Direction.xyz;
+    float distanceToEye = length(world - rl.eye.xyz);
+    float fade = smoothstep(0.8 * rl.key2Shadow.y, rl.key2Shadow.y, distanceToEye);
+    if (fade >= 1.0) {
+        return far;
+    }
+    float texel = rl.key2Radiance.w;
+    vec3 offset = normal * texel * (1.0 + 1.5 * (1.0 - nl)) + l * texel * 0.5;
+    vec4 s = rl.cascadeViewProj[kRelightCascades] * vec4(world + offset, 1.0);
+    vec2 uv = s.xy * 0.5 + 0.5;
+    float z = s.z;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || z >= 1.0) {
+        return far;
+    }
+    float bias = 0.5 * texel / rl.key2Shadow.x;
+    float angle = 6.2831853 * relightNoise(pixel + vec2(17.0, 5.0));
+    mat2 spin = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    // A penumbra as a 2 m tall caster's, at least a texel and a fifth.
+    float penumbraUv = clamp(rl.key2Shadow.z * 2.0 * rl.params.x / texel, 1.2 * rl.params.x, 6.0 * rl.params.x);
+    float lit = 0.0;
+    for (int i = 0; i < 16; i += 2) {
+        lit += texture(relightShadow, vec4(uv + spin * kPoisson[i] * penumbraUv, float(kRelightCascades), z - bias));
+    }
+    return mix(mix(1.0, lit / 8.0, rl.params.w), far, fade);
+}
+
+// Lane worlds (relight.sand): wind-sorted sand is a rough, porous diffuser: Oren-Nayar (sigma 0.5) flattens the
+// shading toward the light like a dusty surface rather than a plastic Lambert one, and a back-scatter (opposition)
+// lobe brightens it as the sun comes to stand behind the eye (shadow hiding between the grains). 1 off sand.
+float relightSandDiffuse(vec3 n, vec3 v, vec3 l, float nl, float nv)
+{
+    if (gRelightSand < 0.5) {
+        return 1.0;
+    }
+    const float s2 = 0.25;
+    const float a = 1.0 - 0.5 * s2 / (s2 + 0.33);
+    const float b = 0.45 * s2 / (s2 + 0.09);
+    vec3 vp = v - n * nv;
+    vec3 lp = l - n * nl;
+    float cosPhi = dot(vp, lp) * inversesqrt(max(dot(vp, vp) * dot(lp, lp), 1e-8));
+    float sinAlpha = sqrt(max(1.0 - min(nl, nv) * min(nl, nv), 0.0));
+    float tanBeta = sqrt(max(1.0 - max(nl, nv) * max(nl, nv), 0.0)) / max(max(nl, nv), 1e-3);
+    float orenNayar = a + b * max(cosPhi, 0.0) * sinAlpha * tanBeta;
+    float back = pow(max(dot(v, l), 0.0), 4.0);
+    return orenNayar * (1.0 + rl.sand.x * back);
+}
+
+float relightHash(vec2 p)
+{
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+// Lane worlds (relight.sand): sparse glints of quartz grains, each cell of the sand (never finer than the pixel's
+// footprint) holding one facet tilted at random; it flashes where its facet mirrors the light `l` into the eye.
+// World-anchored, so the glints stay on the sand and twinkle as the eye moves. Close range only (full to 4 m, gone
+// by 10 m): further out a lone grain glint read as a fleck of white paint on the dune (tat_m18aa).
+// Returns the glint's share of the light's radiance (Fresnel applied).
+float relightSandGlint(vec3 world, vec3 n, vec3 v, vec3 l)
+{
+    if (gRelightSand < 0.5 || rl.sand.y <= 0.0) {
+        return 0.0;
+    }
+    float distanceToEye = length(world - rl.eye.xyz);
+    float fade = 1.0 - smoothstep(4.0, 10.0, distanceToEye);
+    if (fade <= 0.0) {
+        return 0.0;
+    }
+    // Cells on the surface's plane (sand lies near flat: the world xy, else the tangent axes).
+    vec3 t = normalize(abs(n.z) < 0.9 ? cross(n, vec3(0.0, 0.0, 1.0)) : cross(n, vec3(1.0, 0.0, 0.0)));
+    vec3 b = cross(n, t);
+    float cell = max(0.004, gRelightFootprint * 1.2);
+    cell = exp2(ceil(log2(cell))); // power of two steps: the grid does not swim as the distance changes
+    vec2 p = vec2(dot(world, t), dot(world, b)) / cell;
+    vec2 base = floor(p - 0.5); // the 2 x 2 cells nearest the fragment (a glint may reach over its cell's edge)
+    float glint = 0.0;
+    vec3 h = normalize(v + l);
+    for (int k = 0; k < 4; ++k) {
+        vec2 c = base + vec2(float(k & 1), float(k >> 1));
+        float present = relightHash(c + 3.7);
+        if (present > 0.08 * rl.sand.z) {
+            continue;
+        }
+        // The grain's facet: within ~25 degrees of the surface normal.
+        vec2 tilt = (vec2(relightHash(c + 11.1), relightHash(c + 29.3)) * 2.0 - 1.0) * 0.45;
+        vec3 facet = normalize(n + t * tilt.x + b * tilt.y);
+        float align = dot(facet, h);
+        // Its centre inside the cell, a round footprint (no square glints).
+        vec2 centre = c + vec2(relightHash(c + 5.9), relightHash(c + 7.3)) * 0.6 + 0.2;
+        float disc = 1.0 - smoothstep(0.25, 0.6, length(p - centre));
+        glint += smoothstep(0.9985, 0.99985, align) * disc;
+    }
+    float vh = clamp(dot(v, h), 0.0, 1.0);
+    float fresnel = 0.045 + 0.955 * pow(1.0 - vh, 5.0);
+    return glint * fresnel * rl.sand.y * fade * 12.0;
+}
+
 #ifdef NATURE
 // Lane nature (nature_shade.glsl): the specular share of the surface being shaded; scene.frag sets 0 for a grass
 // blade, so it takes no highlight or sky reflection. Without NATURE the specular is as the uniform says.
@@ -147,7 +262,7 @@ vec3 relightBrdfSized(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float rough
     float vis = 0.5 / max(gv + gl, 1e-5);
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     float specularScale = mix(1.0, kRelightThinSpecular, gRelightThin);
-    return (diffuse * (1.0 - f) + kRelightPi * d * vis * f * RELIGHT_SPECULAR * specularScale * gRelightCavity) * nl;
+    return (diffuse * (1.0 - f) * relightSandDiffuse(n, v, l, nl, nv) + kRelightPi * d * vis * f * RELIGHT_SPECULAR * specularScale * gRelightCavity) * nl;
 }
 
 vec3 relightBrdf(vec3 n, vec3 v, vec3 l, vec3 diffuse, vec3 f0, float roughness)
@@ -203,6 +318,7 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
     result.irradiance = vec3(0.0);
 
     // Key light.
+    float keyShadow = 1.0; // its visibility here (the second sun's past its own map)
     if (rl.keyDirection.w > 0.5) {
         vec3 l = rl.keyDirection.xyz;
         float through;
@@ -221,6 +337,29 @@ RelightResult relightShade(vec3 world, vec3 normal, vec3 albedo, float occlusion
             }
             result.radiance += relightBrdf(side, v, l, diffuse, f0, roughness) * rl.keyRadiance.rgb * shadow;
             result.irradiance += rl.keyRadiance.rgb * nl * shadow;
+            result.radiance += relightSandGlint(world, geometric, v, l) * rl.keyRadiance.rgb * shadow;
+            keyShadow = shadow;
+        }
+    }
+
+    // Lane worlds (relight.second_sun): the second sun, as the key light with its own shadow map.
+    if (rl.key2Direction.w > 0.5) {
+        vec3 l = rl.key2Direction.xyz;
+        float through;
+        vec3 side = relightThinNormal(n, l, through);
+        float nl = dot(side, l);
+        if (nl > 0.0) {
+            vec3 geometric = dot(gRelightShadowNormal, gRelightShadowNormal) > 0.5 ? gRelightShadowNormal : side;
+            if (gRelightThin > 0.5 && dot(geometric, l) <= 0.0) {
+                geometric = -geometric;
+            }
+            float shadow = relightKey2ShadowAt(world, geometric, max(dot(geometric, l), 0.0), pixel, keyShadow) * through;
+            if (dot(gRelightShadowNormal, gRelightShadowNormal) > 0.5) {
+                shadow *= smoothstep(0.0, 0.2, dot(geometric, l));
+            }
+            result.radiance += relightBrdf(side, v, l, diffuse, f0, roughness) * rl.key2Radiance.rgb * shadow;
+            result.irradiance += rl.key2Radiance.rgb * nl * shadow;
+            result.radiance += relightSandGlint(world, geometric, v, l) * rl.key2Radiance.rgb * shadow;
         }
     }
 

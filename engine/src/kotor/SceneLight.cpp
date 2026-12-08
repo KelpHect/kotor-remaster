@@ -812,6 +812,42 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "creatures") {
                     return s.boolean(f, p, r.creatures);
                 }
+                if (k == "second_sun") {
+                    return s.number(f, p, 0.0f, 2.0f, r.secondSun);
+                }
+                if (k == "sand") {
+                    RelightSettings::Sand& sand = r.sand.emplace();
+                    return s.object(f, p, [&](const std::string& sk, const JsonValue& sf, const std::string& sp, bool& skn) {
+                        if (sk == "textures") {
+                            const JsonArray* list = sf.array();
+                            if (list == nullptr || list->size() > 32) {
+                                return s.fail(sp, "expected an array of at most 32 texture names");
+                            }
+                            for (std::size_t i = 0; i < list->size(); ++i) {
+                                const std::string* name = (*list)[i].string();
+                                if (name == nullptr || name->empty()) {
+                                    return s.fail(sp + "[" + std::to_string(i) + "]", "expected a texture name");
+                                }
+                                std::string lower = *name;
+                                std::transform(lower.begin(), lower.end(), lower.begin(),
+                                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                                sand.textures.push_back(std::move(lower));
+                            }
+                            return true;
+                        }
+                        if (sk == "retro") {
+                            return s.number(sf, sp, 0.0f, 2.0f, sand.retro);
+                        }
+                        if (sk == "glint") {
+                            return s.number(sf, sp, 0.0f, 8.0f, sand.glint);
+                        }
+                        if (sk == "glint_density") {
+                            return s.number(sf, sp, 0.0f, 4.0f, sand.glintDensity);
+                        }
+                        skn = false;
+                        return true;
+                    });
+                }
                 kn = false;
                 return true;
             });
