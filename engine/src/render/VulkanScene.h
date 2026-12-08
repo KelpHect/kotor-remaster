@@ -182,6 +182,10 @@ public:
         particleSettings_ = settings;
         particleHook_ = std::move(hook);
     }
+    // Between setRemasterPass and the scene pass (lane saber): `hook(cmd, true)` makes the scene depth read-only inside
+    // the scene pass (the backend ends and resumes rendering), `hook(cmd, false)` makes it writable again. The saber
+    // volumes read the depth through it, so a blade behind a body stays behind it. Empty: they draw without it.
+    void setDepthReadHook(std::function<void(VkCommandBuffer, bool)> hook) { depthReadHook_ = std::move(hook); }
     // Remaster: rooms the scene pass leaves out (VulkanAtmosphere's sky rooms while its procedural sky replaces
     // them), indexed by kotor::TextureBatch::room; nullptr draws every room.
     void setHiddenRooms(const std::vector<std::uint8_t>* rooms) { hiddenRooms_ = rooms; }
@@ -704,6 +708,13 @@ private:
     bool saberBlade(const kotor::TextureBatch& batch) const;
     bool relitGlass(const kotor::TextureBatch& batch) const; // VulkanScene.cpp: a relit windscreen (relightGlass)
     void drawSaberBlades(VkCommandBuffer commandBuffer, PushConstants& push);
+    // The scene depth as a set-1 texture for saberVolume (texelFetch at the pixel): its eye ray stops at the opaque
+    // surface. Rewritten when the depth view changes (resize).
+    VkDescriptorSet saberDepthSet();
+    std::function<void(VkCommandBuffer, bool)> depthReadHook_;
+    VkDescriptorPool saberDepthPool_ = VK_NULL_HANDLE;
+    VkDescriptorSet saberDepthSet_ = VK_NULL_HANDLE;
+    VkImageView saberDepthView_ = VK_NULL_HANDLE;
     void destroySaberBlades();
     const GpuMesh* drawingMesh_ = nullptr; // the mesh drawBatch draws from (recordMeshes), null for particles
 };

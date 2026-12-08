@@ -3230,6 +3230,38 @@ private:
                 resume(true, true);
             });
         }
+        // The scene depth read-only inside the scene pass (`before`) and writable again (after): the soft particles and
+        // the saber volumes read it there.
+        const auto depthReadOnly = [&](VkCommandBuffer commands, bool before) {
+            vkCmdEndRendering(commands);
+            VkImageMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.oldLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                                       : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            barrier.newLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                       : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = sceneRenderer_.depthImage();
+            barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+            const VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            barrier.srcAccessMask = before ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                           : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+            barrier.dstAccessMask = before
+                ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT
+                : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(commands, before ? tests : tests | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 before ? tests | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : tests, 0, 0, nullptr, 0,
+                                 nullptr, 1, &barrier);
+            depthAttachment.imageLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                 : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            resume(true, true);
+        };
+        // Lane saber: the blade volumes stop their eye rays at the scene depth.
+        if (drawScene && sceneRenderer_.depthSampleView() != VK_NULL_HANDLE) {
+            sceneRenderer_.setDepthReadHook(depthReadOnly);
+        }
         // Lane vfx (render/VulkanParticleVfx.h): retail's sprites drawn soft, lit and billowing, with the depth
         // read-only around them. Built the first time a scene's light file asks for "particles".
         if (drawScene && VulkanParticleVfx::wanted(scene_) && !particleVfxFailed_
@@ -3249,33 +3281,7 @@ private:
                 ? particleVfx_.prepare(currentFrame_, *scene_, camera_, motion, render, sceneRenderer_.depthSampleView(),
                                        relightSet != VK_NULL_HANDLE ? &relight_ : nullptr)
                 : VK_NULL_HANDLE;
-            sceneRenderer_.setParticleVfxPass(
-                particleSet, kotor::particleVfxForDraw(*scene_), [&](VkCommandBuffer commands, bool before) {
-                    vkCmdEndRendering(commands);
-                    VkImageMemoryBarrier barrier{};
-                    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                    barrier.oldLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-                                               : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-                    barrier.newLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                               : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-                    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                    barrier.image = sceneRenderer_.depthImage();
-                    barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
-                    const VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
-                        | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-                    barrier.srcAccessMask = before ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
-                                                   : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
-                    barrier.dstAccessMask = before
-                        ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT
-                        : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-                    vkCmdPipelineBarrier(commands, before ? tests : tests | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                         before ? tests | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : tests, 0, 0, nullptr,
-                                         0, nullptr, 1, &barrier);
-                    depthAttachment.imageLayout = before ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                                         : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-                    resume(true, true);
-                });
+            sceneRenderer_.setParticleVfxPass(particleSet, kotor::particleVfxForDraw(*scene_), depthReadOnly);
         }
         watchdog_.begin(commandBuffer, GpuWatchdog::kScene, false);
         if (rayTracing) {
@@ -3290,6 +3296,7 @@ private:
         gpuProfiler().mark(commandBuffer, "raster");
         sceneRenderer_.setMidSceneHook({});
         sceneRenderer_.setParticleVfxPass(VK_NULL_HANDLE, nullptr, {});
+        sceneRenderer_.setDepthReadHook({});
         sceneRenderer_.setWaterHooks({}, {});
         if (rayTracing) {
             rayTracing_.endScene(commandBuffer);
