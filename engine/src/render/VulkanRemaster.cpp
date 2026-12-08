@@ -1177,6 +1177,15 @@ bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice
             return false;
         }
     }
+    if (modes_.rtGi) {
+        VkQueryPoolCreateInfo query{};
+        query.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        query.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        query.queryCount = 2u * kMaxSlots;
+        if (vkCreateQueryPool(device_, &query, nullptr, &giQueryPool_) != VK_SUCCESS) {
+            giQueryPool_ = VK_NULL_HANDLE;
+        }
+    }
     if (modes_.stats) {
         VkQueryPoolCreateInfo query{};
         query.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
@@ -1321,6 +1330,8 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     }
     if ((modes_.rtAo && !createComputePipeline(kRmAoCompSpv, sizeof(kRmAoCompSpv), screenLayout_, aoPipeline_, error))
         || (modes_.rtGi && !createComputePipeline(kRmGiCompSpv, sizeof(kRmGiCompSpv), giLayout_, giPipeline_, error))
+        || (modes_.rtGi
+            && !createComputePipeline(kRmGiPoolCompSpv, sizeof(kRmGiPoolCompSpv), giLayout_, giPoolPipeline_, error))
         || (modes_.rtGi
             && !createComputePipeline(kRmCacheResolveCompSpv, sizeof(kRmCacheResolveCompSpv), giLayout_,
                                       cacheResolvePipeline_, error))) {
@@ -2363,6 +2374,17 @@ void VulkanRemaster::beginFrame(VkCommandBuffer commandBuffer, std::uint32_t slo
     slot_ = slot % slots_;
     ++frameNumber_;
     readTimestamps(slot_);
+    if (giQueryPool_ != VK_NULL_HANDLE) {
+        std::uint64_t gi[2]{};
+        if (giStamped_[slot_]
+            && vkGetQueryPoolResults(device_, giQueryPool_, slot_ * 2u, 2u, sizeof(gi), gi, sizeof(std::uint64_t),
+                                     VK_QUERY_RESULT_64_BIT)
+                == VK_SUCCESS) {
+            lastGiMs_ = static_cast<double>(gi[1] - gi[0]) * static_cast<double>(timestampPeriod_) / 1.0e6;
+        }
+        vkCmdResetQueryPool(commandBuffer, giQueryPool_, slot_ * 2u, 2u);
+        giStamped_[slot_] = false;
+    }
     collectGarbage(false);
     if (queryPool_ != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(commandBuffer, queryPool_, slot_ * kStampCount, kStampCount);
@@ -4183,11 +4205,21 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
         }
         std::memcpy(data.giLightMapped, &giLight_, sizeof(GiLightBlock));
         push.writePosition = modes_.rtAo ? 0u : 1u;
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giPipeline_);
+        // Pooled (setGiPooling): the -DGI_POOL module, its own so the per-pixel one keeps its registers.
+        const bool pooled = giPooling_ && giPoolPipeline_ != VK_NULL_HANDLE;
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pooled ? giPoolPipeline_ : giPipeline_);
         const VkDescriptorSet sets[4] = {data.rtSet, data.giSet, cache_->set(), data.giLightSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giLayout_, 0, 4, sets, 0, nullptr);
         vkCmdPushConstants(commandBuffer, giLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-        vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+        if (giQueryPool_ != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, giQueryPool_, slot_ * 2u);
+        }
+        // Pooled, one more group each way: the 2x2 blocks (and the groups) shift by a pixel a frame.
+        vkCmdDispatch(commandBuffer, groupsX + (pooled ? 1u : 0u), groupsY + (pooled ? 1u : 0u), 1);
+        if (giQueryPool_ != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, giQueryPool_, slot_ * 2u + 1u);
+            giStamped_[slot_] = true;
+        }
         gpuProfiler().mark(commandBuffer, "rt-gi");
         computeBarrier(commandBuffer);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, cacheResolvePipeline_);
@@ -4409,7 +4441,8 @@ void VulkanRemaster::shutdown()
         }
     }
     destroyImage(shadowDepth_);
-    for (VkPipeline* pipeline : {&gbufferPipeline_, &mirrorPipeline_, &aoPipeline_, &giPipeline_, &cacheResolvePipeline_,
+    for (VkPipeline* pipeline : {&gbufferPipeline_, &mirrorPipeline_, &aoPipeline_, &giPipeline_, &giPoolPipeline_,
+                                 &cacheResolvePipeline_,
                                  &compositeScale_, &compositeAdd_, &emissivePipeline_,
                                  &shadowMapPipeline_, &shadowsPipeline_, &reflectionsPipeline_, &reflectionTemporalPipeline_,
                                  &reflectionAtrousPipeline_}) {
@@ -4453,6 +4486,12 @@ void VulkanRemaster::shutdown()
         vkDestroyQueryPool(device_, queryPool_, nullptr);
         queryPool_ = VK_NULL_HANDLE;
     }
+    if (giQueryPool_ != VK_NULL_HANDLE) {
+        vkDestroyQueryPool(device_, giQueryPool_, nullptr);
+        giQueryPool_ = VK_NULL_HANDLE;
+    }
+    giStamped_ = {};
+    lastGiMs_ = -1.0;
     ready_ = false;
     device_ = VK_NULL_HANDLE;
 }

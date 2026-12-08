@@ -1153,7 +1153,9 @@ public:
         }
 
         const VkFence frameFence = inFlightFences_[currentFrame_];
+        gpuProfiler().cpuMark("render-prep");
         VkResult result = vkWaitForFences(device_, 1, &frameFence, VK_TRUE, gpuWaitTimeoutNs());
+        gpuProfiler().cpuMark("fence-wait");
         checkGpu(result, "vkWaitForFences (frame in flight)");
         if (result != VK_SUCCESS) {
             error = concat("vkWaitForFences failed: ", resultName(result));
@@ -1184,6 +1186,7 @@ public:
                                 VK_NULL_HANDLE, &imageIndex)
             : vkAcquireNextImageKHR(device_, swapchain_, gpuWaitTimeoutNs(), imageAvailable_[currentFrame_],
                                     VK_NULL_HANDLE, &imageIndex);
+        gpuProfiler().cpuMark("acquire");
         checkGpu(result, "vkAcquireNextImageKHR");
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             pendingRecreate_ = true;
@@ -1252,7 +1255,9 @@ public:
         submitInfo.signalSemaphoreCount = 1;
         submitInfo.pSignalSemaphores = &signalSemaphore;
 
+        gpuProfiler().cpuMark("record");
         result = vkQueueSubmit(graphicsQueue_, 1, &submitInfo, frameFence);
+        gpuProfiler().cpuMark("submit");
         checkGpu(result, "vkQueueSubmit (frame)");
         if (result != VK_SUCCESS) {
             error = concat("vkQueueSubmit failed: ", resultName(result));
@@ -1296,6 +1301,7 @@ public:
         } else {
             result = vkQueuePresentKHR(presentQueue_, &presentInfo);
         }
+        gpuProfiler().cpuMark("present");
         checkGpu(result, "vkQueuePresentKHR");
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
             pendingRecreate_ = true;
@@ -3075,6 +3081,7 @@ private:
             // nothing about the player's frame) takes "high"; else the measured level (updateRayQuality).
             rayTracing_.setRayQuality(remaster_.rayTracing.quality >= 0 ? remaster_.rayTracing.quality
                                       : fullWorkloadForced() ? kFullWorkloadQuality : rayQuality_);
+            rayTracing_.setGiPooling(remaster_.rayTracing.giPool >= 0 ? remaster_.rayTracing.giPool == 1 : giPooled_);
             rayTracing_.beginFrame(commandBuffer, currentFrame_);
         }
         gpuProfiler().mark(commandBuffer, "setup");
@@ -3613,8 +3620,28 @@ private:
         VkMemoryAllocateInfo allocate{};
         allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocate.allocationSize = requirements.size;
-        allocate.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits,
-                                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        // Lane perf: the CPU reads this buffer back whole (a recorded frame every frame), so a cached system-memory
+        // type: the first HOST_VISIBLE | HOST_COHERENT type can be uncached, or the device's BAR (resizable BAR),
+        // where a 1080p frame's memcpy took ~23 ms of a recorded frame (tat_m18aa, RX 9070 XT).
+        allocate.memoryTypeIndex = UINT32_MAX;
+        {
+            VkPhysicalDeviceMemoryProperties memory{};
+            vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memory);
+            const VkMemoryPropertyFlags cached = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+            for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
+                const VkMemoryPropertyFlags flags = memory.memoryTypes[i].propertyFlags;
+                if ((requirements.memoryTypeBits & (1u << i)) != 0 && (flags & cached) == cached
+                    && (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0) {
+                    allocate.memoryTypeIndex = i;
+                    break;
+                }
+            }
+        }
+        if (allocate.memoryTypeIndex == UINT32_MAX) {
+            allocate.memoryTypeIndex = findMemoryType(
+                requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
         if (allocate.memoryTypeIndex == UINT32_MAX
             || vkAllocateMemory(device_, &allocate, nullptr, &copy.memory) != VK_SUCCESS) {
             vkDestroyBuffer(device_, copy.buffer, nullptr);
@@ -4149,6 +4176,13 @@ private:
     std::uint32_t qualityReadings_ = 0;
     double qualityFrameMs_ = 0.0;
     double qualityRayMs_ = 0.0;
+    // --rt-gi-pool auto (updateGiPooling).
+    static constexpr double kGiPoolOn = 0.42;  // pool from this share of the GPU frame for the GI pass
+    static constexpr double kGiPoolOff = 0.38; // stop below it (predicted unpooled)
+    bool giPooled_ = false;
+    std::uint32_t giPoolReadings_ = 0;
+    double giPoolFrameMs_ = 0.0;
+    double giPoolGiMs_ = 0.0;
 
     void appendNotice(const std::string& text)
     {
@@ -4237,6 +4271,10 @@ private:
         qualityReadings_ = 0;
         qualityFrameMs_ = 0.0;
         qualityRayMs_ = 0.0;
+        giPooled_ = false;
+        giPoolReadings_ = 0;
+        giPoolFrameMs_ = 0.0;
+        giPoolGiMs_ = 0.0;
         canaryReadings_ = 0;
         canaryMaxMs_ = 0.0;
         canaryHoldLogged_ = false;
@@ -4329,6 +4367,7 @@ private:
             return;
         }
         updateRayQuality(reading, warmup);
+        updateGiPooling(reading, warmup);
         // The canary: only frames recorded at the current level count, after the warm-up.
         if (warmup || canaryPhase_ >= kCanaryPhases - 1 || reading.scale != canaryScale()) {
             return;
@@ -4425,6 +4464,44 @@ private:
             rayQualityCeiling_ = rayQuality_;
             logInfo(concat("ray quality: GPU frame ", frameMs, " ms, ", predicted, " ms predicted at the next level, over 90 % of the ",
                            budget, " ms budget: stays at ", describe(rayQuality_)));
+        }
+    }
+
+    // Lane perf, --rt-gi-pool auto: every kQualityReadings completed frames at the full workload, GI pooling (rt_gi.comp:
+    // each pixel traces a quarter of its rays and shares its 2x2 block's) turns on when the GI pass took over kGiPoolOn
+    // of the GPU frame, and off when, unpooled (four times the pooled pass, which overestimates), it would take under
+    // kGiPoolOff. Pooling keeps the sample count but its estimate is a little noisier on finely broken surfaces, so it
+    // runs only where GI dominates the frame (kas_m23aa's foliage: 57 % unpooled).
+    void updateGiPooling(const GpuWatchdog::Reading& reading, bool warmup)
+    {
+        const double giMs = rayTracing_.lastGiMs();
+        if (!rayTracingOn_ || remaster_.rayTracing.giPool >= 0 || warmup || reading.scale < 1.0f || giMs < 0.0
+            || (reading.written & (1u << GpuWatchdog::kFrame)) == 0) {
+            giPoolReadings_ = 0;
+            giPoolFrameMs_ = 0.0;
+            giPoolGiMs_ = 0.0;
+            return;
+        }
+        giPoolFrameMs_ += reading.ms[GpuWatchdog::kFrame];
+        giPoolGiMs_ += giMs;
+        if (++giPoolReadings_ < kQualityReadings) {
+            return;
+        }
+        const double frameMs = giPoolFrameMs_ / giPoolReadings_;
+        const double gi = giPoolGiMs_ / giPoolReadings_;
+        giPoolReadings_ = 0;
+        giPoolFrameMs_ = 0.0;
+        giPoolGiMs_ = 0.0;
+        if (frameMs <= 0.0) {
+            return;
+        }
+        if (!giPooled_ && gi / frameMs > kGiPoolOn) {
+            giPooled_ = true;
+            logInfo(concat("GI pooling on: the GI pass took ", gi, " ms of a ", frameMs, " ms GPU frame"));
+        } else if (giPooled_ && 4.0 * gi / (frameMs + 3.0 * gi) < kGiPoolOff) {
+            giPooled_ = false;
+            logInfo(concat("GI pooling off: the GI pass would take ", 4.0 * gi, " ms of a ", frameMs + 3.0 * gi,
+                           " ms GPU frame unpooled"));
         }
     }
 
