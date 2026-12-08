@@ -896,6 +896,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                         if (nk == "haze") {
                             return s.number(nf, np, 0.0f, 4.0f, n.haze);
                         }
+                        if (nk == "objects") {
+                            return s.boolean(nf, np, n.objects);
+                        }
+                        if (nk == "object_floor") {
+                            return s.number(nf, np, 0.0f, 1.0f, n.objectFloor);
+                        }
                         nkn = false;
                         return true;
                     });

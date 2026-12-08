@@ -511,6 +511,14 @@ void testRelight()
         })", nightFile, error) && nightFile.timeOfDay && nightFile.timeOfDay->moonKeyFromSky && nightFile.timeOfDay->night
                    && nightFile.timeOfDay->night->fill == 0.5f && nightFile.timeOfDay->night->skyGain == 1.2f,
                "relight: time_of_day night look and moon_key read");
+        expect(nightFile.timeOfDay->night->objects && nightFile.timeOfDay->night->objectFloor == 0.0f,
+               "relight: the night relights Classic-lit objects with no Classic floor by default");
+        ke::kotor::SceneLight objectsFile;
+        expect(ke::kotor::parseSceneLight(R"({"time_of_day": {"night": {"objects": false, "object_floor": 0.25}}})", objectsFile, error)
+                   && objectsFile.timeOfDay && !objectsFile.timeOfDay->night->objects
+                   && objectsFile.timeOfDay->night->objectFloor == 0.25f
+                   && !ke::kotor::parseSceneLight(R"({"time_of_day": {"night": {"object_floor": 2}}})", refusedFile, error),
+               "relight: night objects and object_floor read, out of range refused");
         expect(!ke::kotor::parseSceneLight(R"({"time_of_day": {"moon_key": "both"}})", refusedFile, error),
                "relight: an unknown moon_key refused");
         ke::kotor::SceneLight dayFace;

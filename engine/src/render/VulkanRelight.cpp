@@ -468,6 +468,11 @@ void VulkanRelight::fillBlock(const kotor::Scene& scene, const SceneCamera& came
     set4(block.skyRadiance, sky.skyRadiance, s.lightmapAo);
     set4(block.groundRadiance, sky.groundRadiance, s.specular);
     block.gi[2] = s.lightmapTint; // lane worlds: the lightmap's chroma on the albedo (attachGi keeps it)
+    // Lane worlds: Classic's object light as the relit objects' floor, faded to the night block's object_floor.
+    block.gi[3] = 1.0f;
+    if (state.timeOfDay && state.timeOfDay->night) {
+        block.gi[3] = 1.0f + (state.timeOfDay->night->objectFloor - 1.0f) * std::clamp(sky.night, 0.0f, 1.0f);
+    }
 
     // Lights: the file's (lamps that light at night follow the dusk), then the area's own that are local lamps
     // rather than fill lights for the bake; the nearest to the eye first.

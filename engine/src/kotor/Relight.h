@@ -63,6 +63,13 @@ struct TimeOfDaySettings {
         float fill = 1.0f;           // multiplies the sky / ground hemisphere (the fill under the moon key)
         float skyGain = 2.5f;        // cap of the procedural sky's night adaptation gain (AtmosSky::skyAdaptation)
         float haze = 1.0f;           // multiplies the haze's key light (the moon's shafts and forward glow)
+        // Creatures, doors and placeables a "creatures": false file keeps in Classic's light are relit once the sun
+        // is low (SkyState::night > 0): Classic's object light is the area's daytime level, so at night it lit
+        // danm14aa's speeders and people as by day over a moonlit meadow.
+        bool objects = true;
+        // Classic's object light as the relit objects' floor (scene.frag relightObjectFill) at full night, blended
+        // from 1 at dusk: 0, they take the moon, the fill and the lamps as the ground does.
+        float objectFloor = 0.0f;
     };
     std::optional<Night> night;
 };
