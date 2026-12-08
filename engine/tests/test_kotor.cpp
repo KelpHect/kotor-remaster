@@ -900,7 +900,7 @@ void testSceneLight()
                     "volumetric_clouds": {"type": "cirrus", "coverage": 0.2, "bottom": 8000, "shadows": 0.1}},
             "horizon": {"match": 0.8, "keep_below": 3, "far_terrain": {"amplitude": 9, "fade_start": 2000, "fade_end": 6000}},
             "volumetrics": {"shaft_limit": 1.5, "shaft_phase_max": 4,
-                            "ground_dust": {"density": 0.05, "height": 1.2, "wind_direction": 200}}
+                            "ground_dust": {"density": 0.05, "height": 1.2, "wind_direction": 200, "gusts": 0.8}}
         })";
         expect(ke::kotor::parseSceneLight(text, worlds, error) && !worlds.sky.enabled && worlds.needsComposite(),
                "worlds: a file with the worlds keys parses and needs the composite");
@@ -914,7 +914,7 @@ void testSceneLight()
                    && worlds.horizon.farTerrain.amplitude == 9.0f,
                "worlds: horizon and far terrain");
         expect(worlds.volumetrics.groundDust.enabled && worlds.volumetrics.groundDust.windDirection == 200.0f
-                   && worlds.volumetrics.shaftLimit == 1.5f,
+                   && worlds.volumetrics.groundDust.gusts == 0.8f && worlds.volumetrics.shaftLimit == 1.5f,
                "worlds: ground dust and shaft limit");
         expect(refused(R"({"sky": {"volumetric_clouds": {"type": "nimbus"}}})"), "worlds: unknown cloud type refused");
         expect(refused(R"({"horizon": {"far_terrain": {"fade_start": 5000, "fade_end": 4000}}})"),

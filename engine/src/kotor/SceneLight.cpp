@@ -787,6 +787,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                         if (dk == "reach") {
                             return s.number(df, dp, 0.0f, 1000.0f, dust.reach);
                         }
+                        if (dk == "gusts") {
+                            return s.number(df, dp, 0.0f, 2.0f, dust.gusts);
+                        }
                         dkn = false;
                         return true;
                     });
