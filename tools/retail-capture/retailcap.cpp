@@ -683,13 +683,22 @@ bool readBack(std::vector<unsigned char>& px, int& w, int& h)
         return false;
     }
     px.resize(static_cast<std::size_t>(w) * h * 4);
+    // Errors the game (or a driver patch) left pending are not ours: drain them, so the check below sees only the read.
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
+    }
     GLint packAlign = 4;
     glGetIntegerv(GL_PACK_ALIGNMENT, &packAlign);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadBuffer(GL_BACK);
     glReadPixels(vp[0], vp[1], w, h, GL_BGRA_EXT, GL_UNSIGNED_BYTE, px.data());
     glPixelStorei(GL_PACK_ALIGNMENT, packAlign);
-    return glGetError() == GL_NO_ERROR;
+    const GLenum err = glGetError();
+    if (err != GL_NO_ERROR) {
+        GLint fbo = 0;
+        glGetIntegerv(0x8CA6, &fbo); // GL_FRAMEBUFFER_BINDING
+        logf("readback: GL error 0x%04x (viewport %d,%d %dx%d, framebuffer %d)", err, vp[0], vp[1], w, h, fbo);
+    }
+    return err == GL_NO_ERROR;
 }
 
 void writeBmp(const std::string& path, const std::vector<unsigned char>& px, int w, int h)
@@ -1010,6 +1019,75 @@ void runSteps()
     } else if (s.op == "script") {
         runScript(arg(0));
         nextStep();
+    } else if (s.op == "click_until_changed") {
+        // click x y and compare a 240x140 patch around the click point (taken after 300 ms of hover, so the hover
+        // highlight is not a change) 1.5 s later; retry until it changed (the menu ignores clicks for a while after it
+        // appears, run unk_m41aa 8 Dec), up to N tries (default 20)
+        static std::vector<unsigned char> before;
+        static int tries = 0;
+        static int phase = 0;
+        static DWORD t0 = 0;
+        const LPARAM at = MAKELPARAM(static_cast<int>(num(0, 0)), static_cast<int>(num(1, 0)));
+        const int cx = static_cast<int>(num(0, 0)), cy = static_cast<int>(num(1, 0));
+        const auto patch = [cx, cy](std::vector<unsigned char>& out) {
+            GLint vp[4] = {0, 0, 0, 0};
+            glGetIntegerv(GL_VIEWPORT, vp);
+            const int w = 240, h = 140;
+            const int x = (std::max)(0, (std::min)(vp[2] - w, cx - w / 2));
+            const int y = (std::max)(0, (std::min)(vp[3] - h, (vp[3] - 1 - cy) - h / 2)); // GL rows count from the bottom
+            out.assign(static_cast<std::size_t>(w) * h * 4, 0);
+            for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
+            }
+            glReadBuffer(GL_BACK);
+            glReadPixels(x, y, w, h, GL_BGRA_EXT, GL_UNSIGNED_BYTE, out.data());
+            glGetError();
+        };
+        const DWORD now = g_realTick();
+        if (n == 0) {
+            tries = 0;
+            phase = 0;
+        }
+        if (phase == 0) {
+            PostMessageA(g_hwnd, kMsgMove, 0, at);
+            t0 = now;
+            phase = 1;
+            ++tries;
+        } else if (phase == 1 && now - t0 >= 300) {
+            patch(before);
+            PostMessageA(g_hwnd, kMsgDown, 0, at);
+            phase = 2;
+        } else if (phase == 2 && now - t0 >= 450) {
+            PostMessageA(g_hwnd, kMsgUp, 0, at);
+            phase = 3;
+        } else if (phase == 3 && now - t0 >= 1800) {
+            std::vector<unsigned char> after;
+            patch(after);
+            double diff = 0;
+            for (std::size_t i = 0; i < after.size() && i < before.size(); ++i) {
+                diff += std::abs(static_cast<int>(after[i]) - static_cast<int>(before[i]));
+            }
+            diff /= static_cast<double>(after.size() ? after.size() : 1);
+            if (diff > 20.0) {
+                logf("click %s: screen changed (mean diff %.1f) after %d tries", arg(0).c_str(), diff, tries);
+                nextStep();
+            } else if (tries >= static_cast<int>(num(2, 20))) {
+                logf("ERROR click_until_changed %s %s: no change after %d tries", arg(0).c_str(), arg(1).c_str(), tries);
+                nextStep();
+            } else {
+                phase = 0; // try again
+            }
+        }
+    } else if (s.op == "wait_menu") {
+        // the main menu is up: N consecutive frames that render a scene camera (its 3D model) and no world camera
+        g_ingameStreak = (g_cameraRenders > 0 && g_worldRenders == 0) ? g_ingameStreak + 1 : 0;
+        if (g_ingameStreak >= static_cast<int>(num(0, 60))) {
+            logf("main menu up (%d frames)", g_ingameStreak);
+            g_ingameStreak = 0;
+            nextStep();
+        } else if (elapsedMs > static_cast<DWORD>(num(1, 120000))) {
+            logf("ERROR wait_menu timed out");
+            quitGame("timeout");
+        }
     } else if (s.op == "wait_ingame") {
         // N consecutive main-loop frames with a scene camera render (a module is up, not the menu or a load screen)
         g_ingameStreak = g_worldRenders > 0 ? g_ingameStreak + 1 : 0;
