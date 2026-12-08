@@ -96,6 +96,9 @@ struct SkyParams {
     float brightness = 1.0f;       // scales the sky's radiance on the scene target
     float stars = 1.0f;            // star field brightness at full night
     float moonBrightness = 1.0f;
+    // Lane worlds: "moon_day_face": the sky.moons discs' full face by day, over the sun's glare (retail's painted
+    // dome shows its moons whatever the sun does); 0 = the phase and the glare decide (a moon near the sun vanishes).
+    float moonDayFace = 0.0f;
     float cloudCoverage = 0.0f;    // 0 clear .. 1 overcast
     float cloudSpeed = 0.01f;      // texture units per second (drift)
     float cloudDirection = 60.0f;  // compass degrees the clouds move toward

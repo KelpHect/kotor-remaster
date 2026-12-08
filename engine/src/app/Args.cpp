@@ -542,6 +542,13 @@ ParseResult parseArguments(int argc, char** argv)
             }
             continue;
         }
+        if (arg == "--record-substeps") {
+            const char* value = requireValue();
+            if (!parseInteger(value, 1, result.options.recordSubsteps) || result.options.recordSubsteps > 64) {
+                return fail(std::move(result), "--record-substeps requires renders per recorded frame (1-64)");
+            }
+            continue;
+        }
         if (arg == "--fixed-dt") {
             const char* value = requireValue();
             if (!parseDouble(value, 0.0001, result.options.fixedDt)) {
@@ -1311,6 +1318,9 @@ void printUsage()
         << "  --record <out.mp4>   Record every presented frame and the game's mix to an MP4 (ffmpeg on PATH)\n"
         << "  --record-fps <n>     Recording frame rate (30): sets --fixed-dt 1/n and --no-audio; a script may\n"
         << "                       `record start <file>` / `record stop` instead of recording the whole run\n"
+        << "  --record-substeps <n> Render each recorded frame n times (1-64, default 1): the game steps once per\n"
+        << "                       frame as before, the renderer n times at that state and only the last is\n"
+        << "                       recorded, so the ray tracing denoiser and FSR take n times the samples\n"
         << "  --hide-hud           Draw no in-game HUD layer (captures; the script's `hud on|off` toggles it)\n"
         << "  --camera-noclip       Disable third-person camera collision (debug)\n"
         << "  --start-minigame <pazaak|swoop|turret>  Open pazaak, or load a shipped race or turret module\n"

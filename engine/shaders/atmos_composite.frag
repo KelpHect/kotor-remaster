@@ -291,6 +291,7 @@ void main()
     vec3 world = atmosWorldAt(vUv, sky ? 0.999999 : depth);
     float distanceHere = sky ? kAtmosSkyDistance : length(world - atmos.eye.xyz);
     int debugView = int(atmos.shadow.w);
+    float moonOpen = 0.0; // lane worlds: how much of this sky pixel the day moon's face may show through (clouds, far terrain)
     bool worldsSky = atmos.keyLight.w > 0.5 || atmos.worldTime.w > 0.5 || atmos.far2.y > 0.5 || atmos.horizon1.w > 0.5
         || atmos.moonParams[0].x > 0.5;
     if (sky && (atmos.skySunDisc.w > 0.5 || worldsSky)) {
@@ -320,6 +321,7 @@ void main()
             back = mix(proceduralSky(dir) * (zenith * atmos.skyDaylight.w), painted, ground);
         }
         float openSky = (1.0 - ground) * smoothstep(-0.02, 0.01, dir.z);
+        moonOpen = openSky * (dome ? 1.0 : 1.0 - clamp(copied.a, 0.0, 1.0)); // under what the scene drew over the sky
         // Lane worlds: the moons behind the sun's glare and the clouds.
         back += worldsMoons(dir, back) * openSky;
         if (atmos.keyLight.w > 0.5) {
@@ -328,10 +330,12 @@ void main()
         if (atmos.worldTime.w > 0.5) {
             vec4 cloud = textureLod(clouds, vUv, 0.0);
             back = mix(back, back * cloud.a + cloud.rgb, openSky);
+            moonOpen *= mix(1.0, clamp(cloud.a, 0.0, 1.0), openSky);
         }
         if (atmos.far2.y > 0.5) {
             vec4 far = imageLoad(farTerrain, ivec2(gl_FragCoord.xy));
             back = mix(back, far.rgb, far.a);
+            moonOpen *= 1.0 - clamp(far.a, 0.0, 1.0);
         }
         vec3 backStored = pow(max(back, vec3(0.0)), vec3(1.0 / kSceneGamma));
         if (dome) {
@@ -407,6 +411,10 @@ void main()
             }
             linear = linear * h.a + scatter;
         }
+    }
+    if (moonOpen > 0.0 && atmos.skyDaylight.x > 0.0 && debugView == 0) {
+        // Lane worlds: the moons' full face by day, over the haze's glare (worldsDayMoonFace).
+        linear = worldsDayMoonFace(normalize(world - atmos.eye.xyz), linear, moonOpen);
     }
     if (debugView == 3) {
         // The sun shadow map at the surface: white lit, black shadowed, red outside its coverage.
