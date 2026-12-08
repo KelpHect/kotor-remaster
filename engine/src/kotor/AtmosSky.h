@@ -65,6 +65,12 @@ struct VolumetricClouds {
     float shadows = 0.8f;         // how much they darken the sunlit ground (0 = no cloud shadows)
     Vec3 colour{1.0f, 1.0f, 1.0f}; // albedo tint (dust-laden clouds are warmer)
     float seed = 0.0f;            // moves the weather map: another sky with the same settings
+    // Lane clouds.
+    float cirrus = 0.0f;          // 0..1: a thin sheet of cirrus streaks above the layer (0 = none)
+    float cirrusHeight = 8000.0f; // metres above the ground
+    float moonLight = 1.0f;       // x the moons' light on the clouds by night (sky.moons)
+    float erosion = 1.0f;         // x the Worley erosion of the edges (0 = smooth blobs, 2 = ragged)
+    float skyLight = 1.0f;        // x the sky's light on the clouds (their shadowed sides)
 };
 
 // Lane worlds: the horizon ("horizon": {...}). The painted backdrop (the sky rooms) is taken into the same light

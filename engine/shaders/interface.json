@@ -4849,7 +4849,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -4928,7 +4928,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -4952,7 +4952,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -5018,7 +5018,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -5101,7 +5101,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -5135,7 +5135,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -5169,7 +5169,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -5220,7 +5220,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -5258,6 +5258,22 @@
     "name": "cloudHistory",
     "count": 1,
     "dim": "sampler2D"
+   },
+   {
+    "set": 0,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "cloudBase",
+    "count": 1,
+    "dim": "sampler3D"
+   },
+   {
+    "set": 0,
+    "binding": 20,
+    "kind": "combined_image_sampler",
+    "name": "cloudDetail",
+    "count": 1,
+    "dim": "sampler3D"
    }
   ],
   "push_constant_bytes": 0
@@ -5271,7 +5287,7 @@
     "kind": "uniform_buffer",
     "name": "AtmosFrame",
     "count": 1,
-    "block_size": 4112,
+    "block_size": 4208,
     "block": "AtmosFrame"
    },
    {
@@ -5293,6 +5309,46 @@
     "count": 1,
     "dim": "image2D",
     "format": "rgba16f"
+   },
+   {
+    "set": 0,
+    "binding": 19,
+    "kind": "combined_image_sampler",
+    "name": "cloudBase",
+    "count": 1,
+    "dim": "sampler3D"
+   },
+   {
+    "set": 0,
+    "binding": 20,
+    "kind": "combined_image_sampler",
+    "name": "cloudDetail",
+    "count": 1,
+    "dim": "sampler3D"
+   }
+  ],
+  "push_constant_bytes": 0
+ },
+ "atmos_cloudnoise.comp": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 21,
+    "kind": "storage_image",
+    "name": "baseOut",
+    "count": 1,
+    "dim": "image3D",
+    "format": "rgba8"
+   },
+   {
+    "set": 0,
+    "binding": 22,
+    "kind": "storage_image",
+    "name": "detailOut",
+    "count": 1,
+    "dim": "image3D",
+    "format": "rgba8"
    }
   ],
   "push_constant_bytes": 0

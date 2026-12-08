@@ -1,0 +1,118 @@
+#version 460
+// Remaster worlds, the cloud noise volumes (render/VulkanAtmosphere.h, docs/remaster/atmosphere.md "Clouds"), built
+// once on the GPU: tileable 3D noise after Schneider 2015 (Horizon Zero Dawn) and Hillaire 2016.
+//   base   128^3: r Perlin-Worley (billowy Perlin fbm remapped by Worley fbm), gba Worley fbm at 4, 8, 16 cells.
+//   detail  32^3: rgb Worley fbm at 2, 4, 8 cells (the erosion of the edges), a unused.
+// Every noise wraps with the volume, so the clouds repeat nowhere a seam could show.
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(set = 0, binding = 21, rgba8) uniform writeonly image3D baseOut;
+layout(set = 0, binding = 22, rgba8) uniform writeonly image3D detailOut;
+
+uvec3 noisePcg(uvec3 v)
+{
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v;
+}
+
+vec3 noiseHash3(ivec3 cell, int period, uint salt)
+{
+    ivec3 wrapped = ((cell % period) + period) % period;
+    uvec3 h = noisePcg(uvec3(wrapped) + uvec3(salt, salt * 7u, salt * 13u));
+    return vec3(h & 0xffffu) / 65535.0;
+}
+
+// Worley F1 with `cells` cells across the volume, as 1 - the distance to the nearest feature point (1 at a point).
+float noiseWorley(vec3 uvw, int cells, uint salt)
+{
+    vec3 p = uvw * float(cells);
+    ivec3 id = ivec3(floor(p));
+    vec3 f = p - vec3(id);
+    float nearest = 1e9;
+    for (int z = -1; z <= 1; ++z) {
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                ivec3 o = ivec3(x, y, z);
+                vec3 d = vec3(o) + noiseHash3(id + o, cells, salt) - f;
+                nearest = min(nearest, dot(d, d));
+            }
+        }
+    }
+    return 1.0 - clamp(sqrt(nearest), 0.0, 1.0);
+}
+
+float noiseWorleyFbm(vec3 uvw, int cells, uint salt)
+{
+    return noiseWorley(uvw, cells, salt) * 0.625 + noiseWorley(uvw, cells * 2, salt + 1u) * 0.25
+        + noiseWorley(uvw, cells * 4, salt + 2u) * 0.125;
+}
+
+// Gradient (Perlin) noise with `cells` cells across the volume, about -1..1.
+float noiseGradient(vec3 uvw, int cells, uint salt)
+{
+    vec3 p = uvw * float(cells);
+    ivec3 id = ivec3(floor(p));
+    vec3 f = p - vec3(id);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float corner[8];
+    for (int i = 0; i < 8; ++i) {
+        ivec3 o = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        vec3 g = normalize(noiseHash3(id + o, cells, salt) * 2.0 - 1.0 + vec3(1e-4));
+        corner[i] = dot(g, f - vec3(o));
+    }
+    float x0 = mix(corner[0], corner[1], u.x);
+    float x1 = mix(corner[2], corner[3], u.x);
+    float x2 = mix(corner[4], corner[5], u.x);
+    float x3 = mix(corner[6], corner[7], u.x);
+    return mix(mix(x0, x1, u.y), mix(x2, x3, u.y), u.z) * 1.6;
+}
+
+float noisePerlinFbm(vec3 uvw, int cells, int octaves)
+{
+    float sum = 0.0;
+    float amplitude = 1.0;
+    float norm = 0.0;
+    for (int i = 0; i < 8 && i < octaves; ++i) {
+        sum += noiseGradient(uvw, cells, 101u + uint(i)) * amplitude;
+        norm += amplitude;
+        cells *= 2;
+        amplitude *= 0.55;
+    }
+    return sum / norm;
+}
+
+float noiseRemap(float v, float a, float b, float c, float d)
+{
+    return c + (v - a) / max(b - a, 1e-5) * (d - c);
+}
+
+void main()
+{
+    ivec3 texel = ivec3(gl_GlobalInvocationID);
+    ivec3 baseSize = imageSize(baseOut);
+    if (all(lessThan(texel, baseSize))) {
+        vec3 uvw = (vec3(texel) + 0.5) / vec3(baseSize);
+        float g = noiseWorleyFbm(uvw, 4, 11u);
+        float b = noiseWorleyFbm(uvw, 8, 23u);
+        float a = noiseWorleyFbm(uvw, 16, 37u);
+        // Billowy Perlin: |fbm| folded so the creases are dark, then lifted by the Worley cells (Hillaire 2016).
+        float perlin = clamp(mix(1.0, noisePerlinFbm(uvw, 4, 6), 0.5), 0.0, 1.0);
+        perlin = abs(perlin * 2.0 - 1.0);
+        float r = clamp(noiseRemap(perlin, 0.0, 1.0, g, 1.0), 0.0, 1.0);
+        imageStore(baseOut, texel, vec4(r, g, b, a));
+    }
+    ivec3 detailSize = imageSize(detailOut);
+    if (all(lessThan(texel, detailSize))) {
+        vec3 uvw = (vec3(texel) + 0.5) / vec3(detailSize);
+        imageStore(detailOut, texel,
+                   vec4(noiseWorleyFbm(uvw, 2, 51u), noiseWorleyFbm(uvw, 4, 67u), noiseWorleyFbm(uvw, 8, 83u), 1.0));
+    }
+}

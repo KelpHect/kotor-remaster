@@ -1785,6 +1785,21 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                         if (ck == "seed") {
                             return s.number(cf, cp, 0.0f, 1000.0f, c.seed);
                         }
+                        if (ck == "cirrus") {
+                            return s.number(cf, cp, 0.0f, 1.0f, c.cirrus);
+                        }
+                        if (ck == "cirrus_height") {
+                            return s.number(cf, cp, 1000.0f, 20000.0f, c.cirrusHeight);
+                        }
+                        if (ck == "moon_light") {
+                            return s.number(cf, cp, 0.0f, 10.0f, c.moonLight);
+                        }
+                        if (ck == "erosion") {
+                            return s.number(cf, cp, 0.0f, 2.0f, c.erosion);
+                        }
+                        if (ck == "sky_light") {
+                            return s.number(cf, cp, 0.0f, 4.0f, c.skyLight);
+                        }
                         ckn = false;
                         return true;
                     });

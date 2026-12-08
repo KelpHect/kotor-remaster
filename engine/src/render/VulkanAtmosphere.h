@@ -88,6 +88,8 @@ private:
     bool createImage(Image& image, VkFormat format, VkExtent2D extent, VkImageUsageFlags usage,
                      VkImageAspectFlags aspect, std::string& error);
     void destroyImage(Image& image);
+    // Lane clouds: a size^3 volume, storage and sampled.
+    bool createVolume(Image& image, VkFormat format, std::uint32_t size, std::string& error);
     std::uint32_t findMemoryType(std::uint32_t typeBits, VkMemoryPropertyFlags properties) const;
     bool createPipelines(VkDescriptorSetLayout textureSetLayout, std::string& error);
     void writeSets();
@@ -129,10 +131,12 @@ private:
     VkPipeline farPipeline_ = VK_NULL_HANDLE;         // atmos_far.comp: the procedural far terrain
     VkPipeline cloudsPipeline_ = VK_NULL_HANDLE;      // atmos_clouds.comp: the volumetric clouds
     VkPipeline cloudShadowPipeline_ = VK_NULL_HANDLE; // atmos_cloudshadow.comp: the cloud shadow map
+    VkPipeline cloudNoisePipeline_ = VK_NULL_HANDLE;  // atmos_cloudnoise.comp: the cloud noise volumes (once)
     VkSampler nearest_ = VK_NULL_HANDLE;
     VkSampler shadowSampler_ = VK_NULL_HANDLE;
     VkSampler linear_ = VK_NULL_HANDLE; // the sky-view table: wraps in azimuth
     VkSampler linearClamp_ = VK_NULL_HANDLE; // the clouds and the cloud shadow map
+    VkSampler linearRepeat_ = VK_NULL_HANDLE; // lane clouds: the noise volumes (wrap on every axis)
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     // [slot * 2 + parity]: parity p writes history_[p] / distance_[p] and reads the other.
     std::vector<VkDescriptorSet> sets_;
@@ -162,9 +166,11 @@ private:
     Image skyLut_; // the procedural sky's radiance per direction (kSkyLutWidth x kSkyLutHeight)
     // Lane worlds.
     Image far_;                       // the far terrain at render resolution: colour, coverage
-    std::array<Image, 2> clouds_{};   // the clouds at a quarter of the render resolution, ping-pong with the parity
+    std::array<Image, 2> clouds_{};   // the clouds at half the render resolution, ping-pong with the parity
     Image cloudShadow_;               // kCloudShadowSize^2 around the eye
-    VkExtent2D quarter_{};
+    // Lane clouds: the noise volumes (atmos_cloudnoise.comp, built once): 0 base kCloudBaseSize^3, 1 detail.
+    std::array<Image, 2> cloudNoise_{};
+    bool cloudNoiseReady_ = false;
     VkBuffer measureBuffer_ = VK_NULL_HANDLE; // atmos_worlds.glsl AtmosMeasure
     VkDeviceMemory measureMemory_ = VK_NULL_HANDLE;
     bool measureInitialized_ = false;
@@ -194,6 +200,9 @@ private:
     static constexpr std::uint32_t kSkyLutWidth = 256;
     static constexpr std::uint32_t kSkyLutHeight = 128;
     static constexpr std::uint32_t kCloudShadowSize = 256;
+    static constexpr std::uint32_t kCloudBaseSize = 128;
+    static constexpr std::uint32_t kCloudDetailSize = 32;
+    static constexpr VkFormat kCloudNoiseFormat = VK_FORMAT_R8G8B8A8_UNORM;
     static constexpr float kCloudShadowHalf = 6000.0f; // metres
     static constexpr VkFormat kShadowFormat = VK_FORMAT_D32_SFLOAT;
     static constexpr VkFormat kHazeFormat = VK_FORMAT_R16G16B16A16_SFLOAT;

@@ -919,6 +919,21 @@ void testSceneLight()
                    && worlds.volumetrics.groundDust.gusts == 0.8f && worlds.volumetrics.shaftLimit == 1.5f,
                "worlds: ground dust and shaft limit");
         expect(refused(R"({"sky": {"volumetric_clouds": {"type": "nimbus"}}})"), "worlds: unknown cloud type refused");
+        {
+            // Lane clouds: the cirrus sheet, the moons' light, the erosion and the sky's share; defaults without them.
+            SceneLight clouds;
+            expect(ke::kotor::parseSceneLight(R"({"sky": {"volumetric_clouds": {"cirrus": 0.3, "cirrus_height": 8500,
+                       "moon_light": 1.5, "erosion": 0.5, "sky_light": 1.2}}})",
+                                              clouds, error)
+                       && clouds.sky.clouds.cirrus == 0.3f && clouds.sky.clouds.cirrusHeight == 8500.0f
+                       && clouds.sky.clouds.moonLight == 1.5f && clouds.sky.clouds.erosion == 0.5f
+                       && clouds.sky.clouds.skyLight == 1.2f,
+                   "clouds: cirrus, moon light, erosion and sky light parse");
+            expect(worlds.sky.clouds.cirrus == 0.0f && worlds.sky.clouds.moonLight == 1.0f
+                       && worlds.sky.clouds.erosion == 1.0f && worlds.sky.clouds.skyLight == 1.0f,
+                   "clouds: no cirrus and unit gains by default");
+            expect(refused(R"({"sky": {"volumetric_clouds": {"cirrus": 1.5}}})"), "clouds: cirrus above 1 refused");
+        }
         expect(refused(R"({"horizon": {"far_terrain": {"fade_start": 5000, "fade_end": 4000}}})"),
                "worlds: far terrain fading out before it fades in refused");
         expect(refused(R"({"sky": {"suns": [{}, {}, {}, {}, {}]}})"), "worlds: more than four suns refused");
