@@ -2191,6 +2191,7 @@ void addSkinnedReferenceMesh(Scene& scene, Install& install, const std::shared_p
         (void)materialName;
         TextureBatch batch = makeMaterialBatch(scene, install, list.front());
         batch.room = room;
+        batch.referenceModel = true;
         batch.firstIndex = static_cast<std::uint32_t>(mesh.indices.size());
         Vec3 sum{};
         for (const MdlMeshTriangle& triangle : list) {
