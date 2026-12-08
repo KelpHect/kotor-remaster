@@ -71,10 +71,16 @@ motion (masked: the surface behind keeps its motion) and FSR's reactive mask (bl
     a distance along the eye ray and stops every integral there (core, glow, halo, the tip's ball and the trail). The
     body hides the core; the halo fades only where the surface cuts through it. Without the hook the volume draws as
     before.
-  - **Trail**: the blade's line is kept for `kTrailSpan` (0.05 s of scene time, a film shutter) and resampled at
-    1/3, 2/3 and 3/3 of it; between them 18 lines' glow is summed as a sheet, faint (a motion-blur veil, a touch of
-    white right behind the blade), fading with the cube of age and toward the hilt. A still blade has none. `trail`
-    scales it.
+  - **Trail**: the blade's line is kept for `kTrailSpan` (0.05 s of scene time, a film shutter); the span shown stops
+    where the blade has turned `kTrailMaxSweep` (25 degrees) or its tip moved `kTrailMaxSmear` (35 cm), so a fast
+    swing, or a clip's loop snapping the pose, smears a short arc and never a fan across the sky. The lines 1/3, 2/3
+    and 3/3 of that span back bound the swept surface; `saberVolume` meets the eye ray with it (three strips, each in
+    four quads of two triangles) and reads the age and the place along the blade there. The veil fades in just
+    behind the blade, out toward the oldest line (`(1 - age)^2`), the hilt and the last 12% of the tip, so no edge
+    of the swept area shows; it is the strongest hit, not a sum, so the triangles' shared edges leave no seams at a
+    grazing view, and it stops at the scene depth like the blade. At most a third of the blade's colour (never
+    brighter than its glow), plus a touch of white right behind the blade. A still blade has none. `trail` scales
+    it. (The first version summed 18 Gaussian lines over the whole span: a fast swing drew a hard-edged wedge.)
   - **Light**: the blade's points (`saberBladeLights`) light the RT passes and, with relight on, the relit scene too
     (`VulkanRelight::fillBlock`, ahead of the area lights: at night it is the key light around its bearer).
   - **FSR**: the blade writes a high reactive value (up to 0.9), the trail a lower one, so Native AA takes them from

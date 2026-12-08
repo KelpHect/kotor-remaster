@@ -100,7 +100,9 @@ listed `sky.rooms`, sky-class surfaces, unlit or effect surfaces) take their lig
 | `sand` | none | lane worlds: `{"textures": [...], "retro": 0..2, "glint": 0..8, "glint_density": 0..4}`: the listed textures are wind-sorted sand. Their diffuse lobe is Oren-Nayar (sigma 0.5, a dusty rather than plastic Lambert falloff) times a back-scatter lobe `1 + retro x max(v.l, 0)^4` (brighter with the sun behind the eye), and sparse quartz-grain glints flash where a grain's random facet (within about 25 degrees of the normal) mirrors a key light into the eye: world-anchored cells never finer than the pixel's footprint (powers of two), close range only (full to 4 m, gone by 10 m: further out a lone glint read as a fleck of paint). The texture is marked by emitter slot 255 in the relit material word (`VulkanScene::kRelightSandSlot`) |
 
 `"time_of_day"`: `hours` (local solar time), `latitude`, `north_azimuth` (where north lies on the area's compass:
-0 = +Y, 90 = +X), `day_of_year` (172), `moon_colour`, `moon_intensity`. With it the file may not give
+0 = +Y, 90 = +X), `day_of_year` (172), `day_hours` (24: the planet's day in standard hours; the game's 24 hours are one
+day, so the sun turns 15° a game hour whatever the planet's day, and the drift of a moon with a
+`period_days`), `moon_colour`, `moon_intensity`. With it the file may not give
 `sun.azimuth` / `elevation`. Solar model: declination from the day, hour angle 15° an hour; the moon follows the sun's
 path half a day later. The sun's colour comes from the air mass (gold, then red, near the horizon) and fades out just
 below it; the moon (cool, dim) takes over as the key light below -2°. Lights in `lights[]` with `"on_at_night": true`
@@ -108,7 +110,8 @@ follow the dusk (`SkyState::night`).
 
 Lane worlds, both optional (a file without them keeps its day look all night):
 - `"moon_key": "sky"` takes the moon key light from the brightest (`night`) disc of `sky.moons`, the moon the player
-  sees, instead of the lunar path (`"path"`, the default).
+  sees, instead of the lunar path (`"path"`, the default). That disc turns with the time of day (`moonDirectionAt`,
+  atmosphere.md "Sky"), so the moonlight comes from wherever the visible moon stands.
 - `"night": {...}` is the look at full night, blended in by `SkyState::night`: `exposure` (stops added, 0), `saturation`
   (x the grade's, 1), `temperature` (added to the grade's, 0), `contrast` (x the grade's, 1), `fill` (x the sky / ground
   hemisphere under the moon key, 1), `sky_gain` (cap on the procedural sky's night adaptation gain, 2.5 = none),
@@ -161,6 +164,46 @@ a room's triangles of one texture into one batch, so lamps sharing a texture in 
              "on_at": 2, "spread": 1.5, "warmup": "flicker", "emissive_textures": ["lda_lamp01"]},
             {"position": [40, 12, 6], "intensity": 0, "on_at": -1, "spread": 3,
              "emissive_textures": ["lda_window02"], "emissive_strength": 3}]}
+```
+
+### Lamp sources
+
+A lamp on a model whose texture has no lamp of its own (one hull texture for the whole vehicle) lit the ground from
+nowhere: nothing on the model glowed where it sat. `"source"` gives a light a visible source, drawn by the atmosphere
+composite (`atmos_composite.frag lampSources`, before the bloom and the tone map) at the lamp's switched level
+(`lampLevel`, the same `on_at` / warm-up / flicker), so it comes on with the lamp at dusk and is gone by day:
+
+- the lens: an HDR emitter, a rounded rectangle `size` metres on the plane facing the spot's `direction`, `offset`
+  metres in front of the position (out of its housing), depth-tested against the scene; a point light's lens is a disc
+  facing the eye. Its radiance is the light's colour x `luminance`, hotter at the centre; the bloom spreads it.
+- a glare: a tight core and a wide faint halo around it, `glare_size` degrees across, hidden as the source passes behind
+  something (five depth taps around its pixel);
+- a streak (`streak` > 0): a thin horizontal anamorphic line a little cooler than the lamp, `streak_length` of the screen
+  width either side.
+
+A spot's glare and streak are full looking down the beam and fade past `facing` degrees off it (default: the cone + 25)
+to `side` (squared for the glare: a headlight seen from the side barely flares); its lens keeps `side` of its radiance
+seen from the side. `"haze"` on any light scales its strength in the haze only, so the beam that starts at the lens
+can read in the night air without brightening the pool on the ground. The nearest 16 sources are drawn. A light with
+`intensity` 0 no longer takes one of the haze's 16 light slots.
+
+| key | default | |
+|---|---|---|
+| `source.size` | [0.1, 0.1] | lens width, height (m) |
+| `source.luminance` | 20 | the lens's linear radiance at full on, x the light's colour |
+| `source.glare` | 1 | the glare's strength (x the lens radiance at its centre) |
+| `source.glare_size` | 1 | degrees: the glare's half width at half strength |
+| `source.streak` | 0 | the streak's strength (0 = none) |
+| `source.streak_length` | 0.2 | its reach either side, a share of the screen width |
+| `source.facing` | cone + 25 | degrees off the beam where the glare is gone |
+| `source.side` | 0.15 | the level seen from the side |
+| `source.offset` | 0.02 | metres along the direction |
+| `haze` | 1 | x the light's strength in the haze only |
+
+```json
+{"type": "spot", "position": [171.227, 149.166, 2.635], "direction": [0.38, -0.917, -0.119], "cone": 20,
+ "colour": [0.88, 0.94, 1], "radius": 26, "intensity": 8, "haze": 1.6, "on_at": -2.6,
+ "source": {"size": [0.2, 0.065], "luminance": 60, "glare": 0.7, "glare_size": 0.35, "streak": 0.6, "streak_length": 0.12}}
 ```
 
 Relit frames glow through the relight block's 128 emitter slots (`motion.w` carries the slot); the remaster frame

@@ -86,10 +86,21 @@ struct AtmosFrame {
     float volumeInfo[16][4]; // albedo, extinction per metre at the centre
     float hybrid0[4];        // lane worlds hybrid sky: toward the painted sun, cos of its mask radius (0 = none)
     float hybrid1[4];        // highlight lift, sin of the horizon blend, unused, 1 = hybrid
+    // Lane headlights: the lamps' visible sources (atmos_composite.frag lampSources).
+    float sourceViewProj[16];        // this frame's jittered world -> clip
+    float sourcePosition[16][4];     // the lens centre, half width (m)
+    float sourceAxis[16][4];         // the facing direction (0 = a disc facing the eye), half height (m)
+    float sourceColour[16][4];       // lens radiance (linear, x level, before exposure), glare strength
+    float sourceShape[16][4];        // cos facing outer, cos inner, side level, glare size (radians)
+    float sourceStreak[16][4];       // strength, length (share of the screen width), unused
+    float sourceInfo[4];             // count
+    float dust2[4];          // ground dust gusts: strength, the fronts' travel (m), the wind's direction (xy)
 };
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosMarchCompSet0Binding7BlockBytes);
 static_assert(sizeof(AtmosFrame) == shader_interface::kAtmosCompositeFragSet0Binding7BlockBytes);
 constexpr std::size_t kMaxLights = 16;
+constexpr std::size_t kMaxSources = 16;
+constexpr float kDegreesToRadians = 3.14159265358979323846f / 180.0f;
 
 struct ShadowPush {
     float sunViewProj[16];
@@ -1239,10 +1250,14 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
             const bool relight = settings.relight && light.relight;
             const float reach = kotor::length(light.position - eye) - light.radius;
             const float level = relit != nullptr ? kotor::lampLevel(light, i, relit->sky) : 1.0f;
-            if ((inHaze || relight) && level > 1e-4f && reach < std::max(haze.maxDistance, 200.0f)) {
+            // Lane headlights: a light with intensity 0 (a lamp that only makes its geometry glow) takes no slot.
+            if ((inHaze || relight) && level > 1e-4f && light.intensity > 0.0f
+                && reach < std::max(haze.maxDistance, 200.0f)) {
                 const std::uint32_t flags = (inHaze ? 1u : 0u) | (relight ? 2u : 0u);
-                candidates.push_back({reach, light.position, toLinear(light.colour) * (light.intensity * level), light.radius,
-                                      flags, &light});
+                // "haze" scales a haze-only light's beam (a relit light keeps its colour for the surfaces).
+                const float beam = relight ? 1.0f : light.haze;
+                candidates.push_back({reach, light.position, toLinear(light.colour) * (light.intensity * level * beam),
+                                      light.radius, flags, &light});
             }
         }
     }
@@ -1291,6 +1306,50 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
             block.lightCone[lightCount][1] = std::cos(outer);
         }
         ++lightCount;
+    }
+    // Lane headlights: the lamps' sources (SceneLight::Light::Source), the nearest kMaxSources at their switched level.
+    std::memcpy(block.sourceViewProj, frame.motion->viewProjection, sizeof(block.sourceViewProj));
+    if (settings.lights != nullptr) {
+        struct Lit {
+            float distance;
+            std::size_t index;
+            float level;
+        };
+        std::vector<Lit> lit;
+        for (std::size_t i = 0; i < settings.lights->size(); ++i) {
+            const kotor::SceneLight::Light& light = (*settings.lights)[i];
+            if (!light.source) {
+                continue;
+            }
+            const float level = relit != nullptr ? kotor::lampLevel(light, i, relit->sky, scene.clock) : 1.0f;
+            const float distance = kotor::length(light.position - eye);
+            if (level > 1e-4f && distance < std::max(haze.maxDistance, 200.0f)) {
+                lit.push_back({distance, i, level});
+            }
+        }
+        std::sort(lit.begin(), lit.end(), [](const Lit& a, const Lit& b) { return a.distance < b.distance; });
+        std::uint32_t sources = 0;
+        for (const Lit& one : lit) {
+            if (sources >= kMaxSources) {
+                break;
+            }
+            const kotor::SceneLight::Light& light = (*settings.lights)[one.index];
+            const kotor::SceneLight::Light::Source& src = *light.source;
+            const kotor::Vec3 axis = light.spot ? light.direction : kotor::Vec3{};
+            set4(block.sourcePosition[sources], light.position + axis * src.offset, 0.5f * src.width);
+            set4(block.sourceAxis[sources], axis, 0.5f * src.height);
+            set4(block.sourceColour[sources], toLinear(light.colour) * (src.luminance * one.level), src.glare);
+            const float facing = (src.facing > 0.0f ? src.facing : light.coneDegrees + 25.0f) * kDegreesToRadians;
+            const float inner = (light.spot ? light.coneDegrees * 0.5f : 0.0f) * kDegreesToRadians;
+            block.sourceShape[sources][0] = std::cos(std::min(facing, 3.14159f));
+            block.sourceShape[sources][1] = std::cos(std::min(inner, facing * 0.9f));
+            block.sourceShape[sources][2] = std::clamp(src.side, 0.0f, 1.0f);
+            block.sourceShape[sources][3] = src.glareSize * kDegreesToRadians;
+            block.sourceStreak[sources][0] = src.streak;
+            block.sourceStreak[sources][1] = src.streakLength;
+            ++sources;
+        }
+        block.sourceInfo[0] = static_cast<float>(sources);
     }
     // Lane worlds: the lights' haze strength and the cap of their glow (linear, before the exposure).
     block.range[2] = scatter;
@@ -1354,7 +1413,7 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         // Lane worlds: with "moon_key": "sky" the sky.moons discs are the moon; the procedural disc would sit on
         // top of one (a dark disc on the day sky), so only its glow is kept (brightness 0: the shader skips the disc).
         const bool discsAreTheMoon = scene.relight != nullptr && scene.relight->timeOfDay
-            && scene.relight->timeOfDay->moonDirection.has_value();
+            && scene.relight->timeOfDay->moonKeyDisc.has_value();
         set4(block.skyMoonLight, sky->moonElevation > -5.0f ? moonTop : kotor::Vec3{},
              discsAreTheMoon ? 0.0f : 0.35f * p.moonBrightness * (1.0f - 0.85f * (1.0f - sky->night)));
         set4(block.skySunDisc, sky->sunColour * (4.0f * p.brightness), 1.0f);
@@ -1433,6 +1492,11 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         block.dust1[2] = dust.reach;
         block.dust1[3] = 1.0f;
         set4(block.dustColour, dust.colour, 0.0f);
+        // Gust fronts sweep through the layer faster than the wisps drift (2.2 x the wind), along the same wind.
+        block.dust2[0] = dust.gusts;
+        block.dust2[1] = 2.2f * dust.windSpeed * clock;
+        block.dust2[2] = std::sin(a);
+        block.dust2[3] = std::cos(a);
     }
     if (settings.volumetrics && haze.shaftLimit > 0.0f) {
         block.shaft[0] = haze.shaftLimit;
@@ -1501,10 +1565,17 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         const std::size_t count = std::min<std::size_t>(moons.size(), 4u);
         for (std::size_t i = 0; i < count; ++i) {
             const kotor::MoonDisc& moon = moons[i];
-            const float azimuth = moon.azimuth * kDegrees;
-            const float elevation = moon.elevation * kDegrees;
-            const kotor::Vec3 at{std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
+            // With a time of day the disc turns with the sun, less its orbital drift (kotor::moonDirectionAt); without one
+            // it stays at its azimuth and elevation.
+            kotor::Vec3 at{};
+            if (scene.relight != nullptr && scene.relight->timeOfDay) {
+                at = kotor::moonDirectionAt(moon, scene.relight->sky.hours, *scene.relight->timeOfDay);
+            } else {
+                const float azimuth = moon.azimuth * kDegrees;
+                const float elevation = moon.elevation * kDegrees;
+                at = kotor::Vec3{std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
                                  std::sin(elevation)};
+            }
             set4(block.moonDisc[i], at, 0.5f * moon.diameter * kDegrees);
             set4(block.moonColour[i], toLinear(moon.colour) * (kMoonNightRadiance * moon.night), moon.day);
             block.moonParams[i][2] = moon.texture;

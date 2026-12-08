@@ -642,6 +642,48 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                     if (k == "emissive_chroma") {
                         return s.boolean(f, p, one.emissiveChroma);
                     }
+                    if (k == "haze") {
+                        return s.number(f, p, 0.0f, 16.0f, one.haze);
+                    }
+                    if (k == "source") {
+                        SceneLight::Light::Source& src = one.source.emplace();
+                        return s.object(f, p, [&](const std::string& sk, const JsonValue& sf, const std::string& sp, bool& skn) {
+                            if (sk == "size") {
+                                const JsonArray* pair = sf.array();
+                                if (pair == nullptr || pair->size() != 2) {
+                                    return s.fail(sp, "expected [width, height] in metres");
+                                }
+                                return s.number((*pair)[0], sp + "[0]", 0.005f, 4.0f, src.width)
+                                    && s.number((*pair)[1], sp + "[1]", 0.005f, 4.0f, src.height);
+                            }
+                            if (sk == "luminance") {
+                                return s.number(sf, sp, 0.0f, 1000.0f, src.luminance);
+                            }
+                            if (sk == "glare") {
+                                return s.number(sf, sp, 0.0f, 16.0f, src.glare);
+                            }
+                            if (sk == "glare_size") {
+                                return s.number(sf, sp, 0.05f, 20.0f, src.glareSize);
+                            }
+                            if (sk == "streak") {
+                                return s.number(sf, sp, 0.0f, 16.0f, src.streak);
+                            }
+                            if (sk == "streak_length") {
+                                return s.number(sf, sp, 0.0f, 1.0f, src.streakLength);
+                            }
+                            if (sk == "facing") {
+                                return s.number(sf, sp, 1.0f, 180.0f, src.facing);
+                            }
+                            if (sk == "side") {
+                                return s.number(sf, sp, 0.0f, 1.0f, src.side);
+                            }
+                            if (sk == "offset") {
+                                return s.number(sf, sp, -1.0f, 1.0f, src.offset);
+                            }
+                            skn = false;
+                            return true;
+                        });
+                    }
                     kn = false;
                     return true;
                 });
@@ -744,6 +786,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                         }
                         if (dk == "reach") {
                             return s.number(df, dp, 0.0f, 1000.0f, dust.reach);
+                        }
+                        if (dk == "gusts") {
+                            return s.number(df, dp, 0.0f, 2.0f, dust.gusts);
                         }
                         dkn = false;
                         return true;
@@ -894,6 +939,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "day_of_year") {
                     return s.number(f, p, 1.0f, 366.0f, t.dayOfYear);
                 }
+                if (k == "day_hours") {
+                    return s.number(f, p, 1.0f, 1000.0f, t.dayHours);
+                }
                 if (k == "moon_colour") {
                     return s.vec3(f, p, 0.0f, 4.0f, t.moonColour);
                 }
@@ -973,6 +1021,18 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 }
                 if (k == "fires") {
                     return s.boolean(f, p, h.fires);
+                }
+                if (k == "mirage") {
+                    return s.number(f, p, 0.0f, 1.0f, h.mirage);
+                }
+                if (k == "mirage_angle") {
+                    return s.number(f, p, 0.05f, 10.0f, h.mirageAngle);
+                }
+                if (k == "mirage_start") {
+                    return s.number(f, p, 0.0f, 5000.0f, h.mirageStart);
+                }
+                if (k == "far") {
+                    return s.number(f, p, 0.0f, 10000.0f, h.farDistance);
                 }
                 if (k == "sources") {
                     const JsonArray* list = f.array();
@@ -1635,6 +1695,12 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                             }
                             if (mk == "elevation") {
                                 return s.number(mf, mp, -10.0f, 90.0f, moon.elevation);
+                            }
+                            if (mk == "at_hours") {
+                                return s.number(mf, mp, 0.0f, 24.0f, moon.atHours);
+                            }
+                            if (mk == "period_days") {
+                                return s.number(mf, mp, 0.0f, 100000.0f, moon.periodDays);
                             }
                             if (mk == "diameter") {
                                 return s.number(mf, mp, 0.1f, 40.0f, moon.diameter);

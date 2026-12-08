@@ -86,8 +86,8 @@ float facing()
 // of Gaussian tubes around the blade's line in closed form: a white-hot core, the coloured glow and a wide halo, so it
 // looks the same round blade from the side, at a slant and end-on (the ray then runs down the whole core: a white
 // disc in a coloured ring). The glow's width hums along the blade; the brightness flickers with the blade's light. A
-// swing leaves a trail: the glow of the lines between the blade now and 3/3 of the span back, fading with age, a
-// faint swept sheet (a film camera's motion blur) rather than ghost blades. Every integral stops at the opaque
+// swing leaves a trail: the surface the blade swept over a short arc, a faint veil with no edges (a film camera's
+// motion blur) rather than ghost blades. Every integral stops at the opaque
 // surface the pixel sees (the scene depth): the box's near face can be in front of a body the blade is behind, and
 // the glow must not shine through it.
 
@@ -219,43 +219,72 @@ vec4 saberVolume(out float reactive)
     vec3 light = deep * (glow * 1.5 + halo * 0.4) * pc.lightPositions[2].w
         + mix(deep, vec3(1.0), 0.4 + 0.6 * core) * core * 2.8 * pc.lightPositions[2].z;
     light *= flicker;
-    // The trail, a film camera's motion blur: between each two kept lines (now, 1/3, 2/3, 3/3 of the span back) six
-    // lines, their glow summed as a sheet (each line stands for its share of the sweep at the tip), fading with age and
-    // toward the hilt, which barely moves. The blade's light spread over the swept area is a faint veil, a touch of
-    // white right behind the blade. A still blade's lines coincide: no trail.
+    // The trail, a film camera's motion blur: the surface the blade swept over the span (VulkanScene::drawSaberBlades
+    // keeps it to a short arc), as three strips between the kept lines (now, 1/3, 2/3, 3/3 back). The eye ray meets it
+    // at an age (0 the blade, 1 the oldest line) and a place along the blade; the veil there fades in just behind the
+    // blade, out toward the oldest line, the hilt (which barely moves) and the tip, so no edge of the swept area shows.
+    // A still blade's lines coincide: no trail.
     vec3 bases[4] = vec3[4](a0, pc.modelRows[2].xyz, pc.previousModelRows[1].xyz, pc.uv.xyz);
     vec3 tips[4] = vec3[4](b0, pc.previousModelRows[0].xyz, pc.previousModelRows[2].xyz, pc.params.xyz);
     float sheet = 0.0;
     float hot = 0.0;
-    float st = glowRadius * 1.4;
-    for (int k = 0; k < 3; ++k) {
-        float spacing = length(tips[k + 1] - tips[k]) / 6.0;
-        if (spacing < 0.15 * glowRadius) {
-            continue;
-        }
-        for (int m = 0; m < 6; ++m) {
-            float j = (float(m) + 0.5) / 6.0;
-            float age = (float(k) + j) / 3.0;
-            vec3 a = mix(bases[k], bases[k + 1], j);
-            vec3 b = mix(tips[k], tips[k + 1], j);
-            // Wide enough to merge with the next line, never past the box (a third of its margin).
-            float s = clamp(max(spacing * 0.8, 0.6 * foot), st, margin / 3.0);
-            float at;
-            float near;
-            float t = bladeTube(o, d, a, b, s, reach, at, near);
-            float moved = smoothstep(glowRadius, 4.0 * glowRadius, length(b - b0));
-            float fade = (1.0 - age) * (1.0 - age) * (1.0 - age);
-            float w = fade * smoothstep(0.1, 0.55, at) * moved * t * min(spacing / (s * 1.7724539), 1.0);
-            sheet += w;
-            hot += w * fade;
+    float swept = length(tips[3] - tips[0]);
+    if (swept > 1.5 * glowRadius) {
+        float strength = smoothstep(1.5 * glowRadius, 6.0 * glowRadius, swept);
+        // Each strip in four (the swept surface twists a little between kept lines), each quad two triangles, a little
+        // oversized; the veil is the strongest hit, not their sum, so where two triangles meet (both or neither taking
+        // the pixel at a grazing view) no seam shows. A sheet folded over itself shows its brighter layer.
+        for (int k = 0; k < 3; ++k) {
+            for (int m = 0; m < 4; ++m) {
+                float s0 = float(m) * 0.25;
+                float s1 = s0 + 0.25;
+                vec3 base0 = mix(bases[k], bases[k + 1], s0);
+                vec3 base1 = mix(bases[k], bases[k + 1], s1);
+                vec3 tip0 = mix(tips[k], tips[k + 1], s0);
+                vec3 tip1 = mix(tips[k], tips[k + 1], s1);
+                float age0 = (float(k) + s0) / 3.0;
+                float age1 = (float(k) + s1) / 3.0;
+                for (int tri = 0; tri < 2; ++tri) {
+                    // (base0, tip0, tip1) and (base0, tip1, base1), with their (age, along) at the corners.
+                    vec3 p1 = tri == 0 ? tip0 : tip1;
+                    vec3 p2 = tri == 0 ? tip1 : base1;
+                    vec2 q1 = tri == 0 ? vec2(age0, 1.0) : vec2(age1, 1.0);
+                    vec2 q2 = tri == 0 ? vec2(age1, 1.0) : vec2(age1, 0.0);
+                    vec3 e1 = p1 - base0;
+                    vec3 e2 = p2 - base0;
+                    vec3 pv = cross(d, e2);
+                    float det = dot(e1, pv);
+                    if (abs(det) < 1e-12) {
+                        continue;
+                    }
+                    float inv = 1.0 / det;
+                    vec3 tv = o - base0;
+                    float bu = dot(tv, pv) * inv;
+                    vec3 qv = cross(tv, e1);
+                    float bv = dot(d, qv) * inv;
+                    float th = dot(e2, qv) * inv;
+                    const float slack = 2e-3;
+                    if (bu < -slack || bv < -slack || bu + bv > 1.0 + slack || th <= 0.0) {
+                        continue;
+                    }
+                    vec2 q = vec2(age0, 0.0) + (q1 - vec2(age0, 0.0)) * bu + (q2 - vec2(age0, 0.0)) * bv;
+                    float age = clamp(q.x, 0.0, 1.0);
+                    float at = clamp(q.y, 0.0, 1.0);
+                    float keep = clamp((reach - th) / 0.03, 0.0, 1.0) * strength; // the scene in front hides it
+                    float fade = smoothstep(0.0, 0.15, age) * (1.0 - age) * (1.0 - age);
+                    float w = fade * smoothstep(0.15, 0.6, at) * (1.0 - smoothstep(0.88, 1.0, at)) * keep;
+                    sheet = max(sheet, w);
+                    hot = max(hot, w * (1.0 - age) * (1.0 - age) * (1.0 - age));
+                }
+            }
         }
     }
-    sheet = 1.0 - exp(-1.3 * sheet);
-    hot = 1.0 - exp(-1.3 * hot);
-    vec3 trail = (deep * sheet * 0.25 + vec3(0.08) * hot) * trailKnob * flicker;
+    // At most 1 (the veil never outshines the blade's own glow).
+    vec3 trail = (deep * sheet * 0.3 + vec3(0.06) * hot) * trailKnob * flicker;
     vec3 rgb = (light + trail) * fogKeep() * pc.lightPositions[2].y;
     // Thin and fast: FSR takes the blade and its trail from this frame, not its history; only where it visibly
-    // shines (a reactive rim over the dark box would show the raw frame behind it).
+    // shines (a reactive rim over the dark box, or over the whole swept area, shows the raw frame behind it: the
+    // haze's noise).
     reactive = clamp(max(core, glow) * 1.2 + halo * 0.3 + sheet * 0.35, 0.0, 1.0) * 0.9;
     return vec4(rgb, 1.0);
 }
