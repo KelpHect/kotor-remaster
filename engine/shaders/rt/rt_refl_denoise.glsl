@@ -27,7 +27,7 @@ layout(push_constant) uniform ReflectionDenoisePush {
     uint step;  // a-trous tap spacing (before the roughness scale)
     uint final; // 1: write outFinal (the reflection target) instead of outSignal
     uint reset; // 1: no history (the first frame, a resize)
-    uint pad;
+    uint historyScale; // temporal pass: renders per picture frame (--record-substeps), the history holds that many times more
 } rp;
 
 const float kSharpRoughness = 0.1; // rt_specular.glsl kSpecularSharp
