@@ -194,7 +194,7 @@ public:
     void setHistoryScale(std::uint32_t renders) { historyScale_ = std::clamp(renders, 1u, 64u); }
     std::uint32_t historyScale() const { return historyScale_; }
     int rayQuality() const { return rayQuality_; }
-    // GI ray pooling (lane perf; RayTracingSettings::giPool, rt_gi.comp kFeatureGiPool): from 4 GI rays a pixel up,
+    // GI ray pooling (lane perf; RayTracingSettings::giPool, rt_gi.comp -DGI_POOL): from 4 GI rays a pixel up,
     // each pixel traces a quarter and shares its 2x2 block's. lastGiMs: the GI pass of the last frame read back (its
     // own two timestamps, always on with GI), -1 before the first.
     void setGiPooling(bool on) { giPooling_ = on; }
@@ -569,6 +569,7 @@ private:
     GiLightBlock giLight_{};
     VkPipeline aoPipeline_ = VK_NULL_HANDLE;
     VkPipeline giPipeline_ = VK_NULL_HANDLE;
+    VkPipeline giPoolPipeline_ = VK_NULL_HANDLE; // rt_gi.comp -DGI_POOL (setGiPooling)
     VkPipeline cacheResolvePipeline_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout reservoirSetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout emissiveLayout_ = VK_NULL_HANDLE; // rt set, screen set, reservoir set

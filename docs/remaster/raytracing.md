@@ -625,7 +625,9 @@ before 0.91-1.13, high 0.52-0.64.
 
 ### GI ray pooling, parallel poses, frame timing (lane perf, 8 Dec)
 
-**GI ray pooling** (`rt_gi.comp`): from 4 GI rays a pixel up (high, ultra) each pixel traces a quarter of them and
+**GI ray pooling** (`rt_gi.comp` built with `-DGI_POOL`, module `rt/rt_gi.comp.gi_pool`: a second pipeline, so the
+per-pixel one keeps the registers and occupancy it had; with the pooled path in the same module, unpooled GI ran
+35-45 % slower): from 4 GI rays a pixel up (high, ultra) each pixel traces a quarter of them and
 takes the mean of its 2x2 block's rays that lie on its own plane (normals within ~25 degrees, position within four ray
 offsets of the plane). The block's pixels share one sample sequence and take its consecutive samples, so the four rays
 are the stratified set one pixel traced before; with independent per-pixel sequences tar_m02aa showed low-frequency
@@ -666,9 +668,15 @@ reproducible to ~0.5 levels of luma RMSE, so before/after stills compare directl
 
 Measured 8 Dec (RX 9070 XT, exclusive GPU, 1920x1080, full RT set, `--rt-full-workload` so ray quality high, 15.6 s
 camera path of each blog clip at `--fixed-dt 1/30`; GPU clocks moved timings by up to 25 % between runs): see the lane
-perf report. The camera path of every blog scene holds 30 fps at native, 1 % lows included (slowest: tar_m02aa,
-22 ms, 1 % low 24); with FSR Quality every scene averages under 16.7 ms and the 1 % lows hold 60 fps except
-korr_m36aa's (17.4 ms: relight cascades and the CPU frame).
+perf report. The camera path of every blog scene holds 30 fps at native, 1 % lows included (slowest: korr_m36aa,
+21 ms, 1 % low 25); with FSR Quality every scene averages under 16.7 ms, and the 1 % lows of end_m01ab (17), danm14aa
+(18-19: lane/blog's relit day and night, relight cascades and 378 room batches, 16 ms GPU) and korr_m36aa (21:
+relight cascades) pass 16.7.
+
+Open (lane perf): with the parallel pose, the GPU's relight cascades and G-buffer take ~1 ms more in the GPU-bound
+native scenes (manm26ac 1.4 -> 2.6 ms, korr_m36aa 2.9 -> 3.8; sequential poses measured the same tree back to
+baseline). Not the vertex ring's memory (in device memory it was worse), nor the thread count (4 tasks: the same).
+Kept, since the CPU-bound FSR Quality frames gain 4 ms (manm26ac 16.9 -> 12.5, tat_m18aa 15.9 -> 11.8).
 
 ## Numbers
 

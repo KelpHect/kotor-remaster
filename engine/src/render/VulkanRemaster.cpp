@@ -69,8 +69,6 @@ constexpr std::uint32_t kFeatureNoQuery = 256u;
 constexpr std::uint32_t kFeatureNoRays = 512u;
 // KOTOR_RT_PHASE=counter: a shadow ray reserves from the ray counter (the atomic), then starts no query.
 constexpr std::uint32_t kFeatureCounterOnly = 1024u;
-// rt_gi.comp pools its rays over 2x2 pixels (setGiPooling).
-constexpr std::uint32_t kFeatureGiPool = 2048u;
 
 // KOTOR_RT_PHASE (diagnostic, read once): "build" builds the acceleration structures and traces no ray;
 // "trivial" traces every ray as cheaply as a ray query allows; "noquery" runs the ray tracing pipelines
@@ -1332,6 +1330,8 @@ bool VulkanRemaster::createScreenResources(std::string& error)
     }
     if ((modes_.rtAo && !createComputePipeline(kRmAoCompSpv, sizeof(kRmAoCompSpv), screenLayout_, aoPipeline_, error))
         || (modes_.rtGi && !createComputePipeline(kRmGiCompSpv, sizeof(kRmGiCompSpv), giLayout_, giPipeline_, error))
+        || (modes_.rtGi
+            && !createComputePipeline(kRmGiPoolCompSpv, sizeof(kRmGiPoolCompSpv), giLayout_, giPoolPipeline_, error))
         || (modes_.rtGi
             && !createComputePipeline(kRmCacheResolveCompSpv, sizeof(kRmCacheResolveCompSpv), giLayout_,
                                       cacheResolvePipeline_, error))) {
@@ -3774,8 +3774,7 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
         | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u)
         | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u)
         | (rtPhase() == "trivial" ? kFeatureTrivialRays : 0u) | (rtPhase() == "noquery" ? kFeatureNoQuery : 0u)
-        | (rtPhase() == "norays" ? kFeatureNoRays : 0u) | (rtPhase() == "counter" ? kFeatureCounterOnly : 0u)
-        | (giPooling_ ? kFeatureGiPool : 0u);
+        | (rtPhase() == "norays" ? kFeatureNoRays : 0u) | (rtPhase() == "counter" ? kFeatureCounterOnly : 0u);
     block.counts[0] = lightCount_;
     block.counts[1] = emissiveCount_;
     block.counts[2] = static_cast<std::uint32_t>(std::clamp(settings_.shadowRays, 1, 16));
@@ -4206,15 +4205,17 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
         }
         std::memcpy(data.giLightMapped, &giLight_, sizeof(GiLightBlock));
         push.writePosition = modes_.rtAo ? 0u : 1u;
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giPipeline_);
+        // Pooled (setGiPooling): the -DGI_POOL module, its own so the per-pixel one keeps its registers.
+        const bool pooled = giPooling_ && giPoolPipeline_ != VK_NULL_HANDLE;
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pooled ? giPoolPipeline_ : giPipeline_);
         const VkDescriptorSet sets[4] = {data.rtSet, data.giSet, cache_->set(), data.giLightSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giLayout_, 0, 4, sets, 0, nullptr);
         vkCmdPushConstants(commandBuffer, giLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
         if (giQueryPool_ != VK_NULL_HANDLE) {
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, giQueryPool_, slot_ * 2u);
         }
-        // One more group each way: rt_gi.comp's pooled rays shift the 2x2 blocks (and the groups) by a pixel a frame.
-        vkCmdDispatch(commandBuffer, groupsX + 1u, groupsY + 1u, 1);
+        // Pooled, one more group each way: the 2x2 blocks (and the groups) shift by a pixel a frame.
+        vkCmdDispatch(commandBuffer, groupsX + (pooled ? 1u : 0u), groupsY + (pooled ? 1u : 0u), 1);
         if (giQueryPool_ != VK_NULL_HANDLE) {
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, giQueryPool_, slot_ * 2u + 1u);
             giStamped_[slot_] = true;
@@ -4440,7 +4441,8 @@ void VulkanRemaster::shutdown()
         }
     }
     destroyImage(shadowDepth_);
-    for (VkPipeline* pipeline : {&gbufferPipeline_, &mirrorPipeline_, &aoPipeline_, &giPipeline_, &cacheResolvePipeline_,
+    for (VkPipeline* pipeline : {&gbufferPipeline_, &mirrorPipeline_, &aoPipeline_, &giPipeline_, &giPoolPipeline_,
+                                 &cacheResolvePipeline_,
                                  &compositeScale_, &compositeAdd_, &emissivePipeline_,
                                  &shadowMapPipeline_, &shadowsPipeline_, &reflectionsPipeline_, &reflectionTemporalPipeline_,
                                  &reflectionAtrousPipeline_}) {
