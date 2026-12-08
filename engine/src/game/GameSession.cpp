@@ -1,3 +1,4 @@
+#include "render/GpuProfiler.h"
 #include "kotor/CaseFs.h"
 #include "game/GameSession.h"
 #include "game/Ambience.h"
@@ -9,6 +10,7 @@
 #include "script/Ncs.h"
 
 #include <algorithm>
+#include <execution>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -484,6 +486,11 @@ void GameSession::updateAnimations(float dt)
     // is on (a GPU backend) and only for a room the camera can see, or for a mesh the camera's hit check tests.
     const bool pose = animationEnabled_;
     updateCreatureStances(dt);
+    // Lane perf: the poses are built after both loops, in parallel (posePending). Building one reads only its own
+    // mesh and the immutable models, and nothing below reads a pose built this frame (a clip-placed mesh's light
+    // offset takes the last frame's centre, as before), so the result is the same as building them in turn.
+    std::vector<kotor::EntityMesh*>& toPose = posePending_;
+    toPose.clear();
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
         if (!mesh.model) {
             continue;
@@ -491,7 +498,7 @@ void GameSession::updateAnimations(float dt)
         if (mesh.fx) {
             mesh.animationTime = std::fmod(mesh.animationTime + dt, 10.0f);
             if (pose) {
-                kotor::refreshEntityMesh(mesh);
+                toPose.push_back(&mesh);
                 ++animationRevision_;
             }
             continue;
@@ -566,49 +573,56 @@ void GameSession::updateAnimations(float dt)
         if (!kotor::sceneHitTested(mesh) && (!pose || culled)) {
             continue;
         }
-        kotor::refreshEntityMesh(mesh);
-        if (mesh.scriptLoop) {
-            kotor::poseRoomScriptLights(scene_, mesh);
-        }
+        toPose.push_back(&mesh);
         ++animationRevision_;
     }
-    if (!pose) {
-        return;
-    }
-    for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
-        if (!mesh.attachModel) {
-            continue;
-        }
-        const kotor::EntityMesh* parent = nullptr;
-        for (const kotor::EntityMesh& candidate : scene_.entityMeshes) {
-            if (candidate.entity == mesh.entity && !candidate.attachModel) {
-                parent = &candidate;
-                break;
+    if (pose) {
+        for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
+            if (!mesh.attachModel) {
+                continue;
             }
+            const kotor::EntityMesh* parent = nullptr;
+            for (const kotor::EntityMesh& candidate : scene_.entityMeshes) {
+                if (candidate.entity == mesh.entity && !candidate.attachModel) {
+                    parent = &candidate;
+                    break;
+                }
+            }
+            if (parent != nullptr) {
+                mesh.attachAnimation = parent->animation;
+                mesh.attachTime = parent->animationTime;
+                const bool blending = parent->blendRemaining > 0.0f && !parent->previousAnimation.empty()
+                    && parent->blendDuration > 0.0f;
+                mesh.attachPrevious = blending ? parent->previousAnimation : std::string{};
+                mesh.attachPreviousTime = parent->previousAnimationTime;
+                mesh.attachBlend = blending ? 1.0f - parent->blendRemaining / parent->blendDuration : 1.0f;
+                mesh.attachHidden = hidesEquippedItems(parent->animation);
+                mesh.attachHeadTurn = parent->headTurn; // a head item follows the head (kotor::attachHeadItem)
+            }
+            if (mesh.entity < scene_.entities.size()) {
+                // A saber's swing trail (kotor::SaberTrail) ages by the frame and keeps world places.
+                const kotor::Entity& owner = scene_.entities[mesh.entity];
+                mesh.trailPlaced = true;
+                mesh.trailPosition = owner.position;
+                mesh.trailBearing = owner.drawBearing();
+                mesh.trailDt = dt;
+                mesh.trailStep = true;
+            }
+            toPose.push_back(&mesh);
+            ++animationRevision_;
         }
-        if (parent != nullptr) {
-            mesh.attachAnimation = parent->animation;
-            mesh.attachTime = parent->animationTime;
-            const bool blending = parent->blendRemaining > 0.0f && !parent->previousAnimation.empty()
-                && parent->blendDuration > 0.0f;
-            mesh.attachPrevious = blending ? parent->previousAnimation : std::string{};
-            mesh.attachPreviousTime = parent->previousAnimationTime;
-            mesh.attachBlend = blending ? 1.0f - parent->blendRemaining / parent->blendDuration : 1.0f;
-            mesh.attachHidden = hidesEquippedItems(parent->animation);
-            mesh.attachHeadTurn = parent->headTurn; // a head item follows the head (kotor::attachHeadItem)
-        }
-        if (mesh.entity < scene_.entities.size()) {
-            // A saber's swing trail (kotor::SaberTrail) ages by the frame and keeps world places.
-            const kotor::Entity& owner = scene_.entities[mesh.entity];
-            mesh.trailPlaced = true;
-            mesh.trailPosition = owner.position;
-            mesh.trailBearing = owner.drawBearing();
-            mesh.trailDt = dt;
-            mesh.trailStep = true;
-        }
-        kotor::refreshEntityMesh(mesh);
-        ++animationRevision_;
     }
+    // An attached item may be queued twice (an fx item): once is enough, it reads only its own fields.
+    std::sort(toPose.begin(), toPose.end());
+    toPose.erase(std::unique(toPose.begin(), toPose.end()), toPose.end());
+    std::for_each(std::execution::par, toPose.begin(), toPose.end(),
+                  [](kotor::EntityMesh* mesh) { kotor::refreshEntityMesh(*mesh); });
+    for (kotor::EntityMesh* mesh : toPose) {
+        if (mesh->scriptLoop) {
+            kotor::poseRoomScriptLights(scene_, *mesh);
+        }
+    }
+    toPose.clear();
 }
 
 void GameSession::initAnimations()
@@ -2973,6 +2987,7 @@ void GameSession::update(float dt, const InputState& rawInput)
         facialRig_.setViseme(0);
     }
     updateFacialMeshes();
+    gpuProfiler().cpuMark("g-facial");
     tickHeadFollow(dt);
     // The client's frame update (00602eb0) sets the scene focus to the party leader's position (Scene::SetSceneFocus
     // 00458ba0); the room parts' lights are picked from it each frame (0046e5c0).
@@ -2985,6 +3000,7 @@ void GameSession::update(float dt, const InputState& rawInput)
     advanceMovie(dt);
     tickDialogueAdvance(dt);
     updateAnimations(dt);
+    gpuProfiler().cpuMark("g-animations");
     // Retail 004b4e80: each party member uncovers the map one cell around.
     markMapAt(position(), 1);
     for (const std::uint32_t member : scriptWorld_.party) {
@@ -3113,6 +3129,7 @@ void GameSession::update(float dt, const InputState& rawInput)
     // (0061a970, EffectDirector::fireEvent), so nothing is played here.
     footstepTimer_ = 0.0f;
     syncPlayerToScriptWorld();
+    gpuProfiler().cpuMark("g-player");
     if (quietWorldForTest_) {
         updateParty(dt);
         tickParty(dt);
@@ -3122,19 +3139,25 @@ void GameSession::update(float dt, const InputState& rawInput)
     }
     updateTriggers();
     updateCombat(dt);
+    gpuProfiler().cpuMark("g-combat");
     updateParty(dt);
     tickParty(dt);
+    gpuProfiler().cpuMark("g-party");
     if (!moviePlaying_) {
         tickMiniGame(ScriptApi{*this}, dt);
     }
     updateTimers(dt);
     tickEvents(ScriptApi{*this});
+    gpuProfiler().cpuMark("g-timers-events");
     tickActors(ScriptApi{*this}, dt);
+    gpuProfiler().cpuMark("g-actors");
     tickWorldState(ScriptApi{*this}, dt);
     tickTempDeathRecovery(ScriptApi{*this}, dt);
     updatePartyWipe(realDt);
     updateScripts(dt);
+    gpuProfiler().cpuMark("g-world-scripts");
     updateEncounters(dt);
+    gpuProfiler().cpuMark("g-encounters");
     syncPlayerToScriptWorld();
     if (audio_) {
         updateAudioListener();
@@ -3142,6 +3165,7 @@ void GameSession::update(float dt, const InputState& rawInput)
         audio_->updateObstruction();
         tickAmbience(*this, dt);
     }
+    gpuProfiler().cpuMark("g-audio");
     if (scriptLog_.size() > 8192) {
         scriptLog_.erase(scriptLog_.begin(), scriptLog_.end() - 4096);
     }

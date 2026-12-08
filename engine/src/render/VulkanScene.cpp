@@ -1330,39 +1330,45 @@ void VulkanScene::refreshEntityMeshes(const kotor::Scene& scene)
                 written = true;
             }
         }
-        if (written) {
-            if (rt_ != nullptr) {
-                // Every mesh is rewritten whenever anything animates: refit only those that moved.
-                std::uint64_t hash = 1469598103934665603ull;
-                for (const kotor::SceneVertex& vertex : entityMesh.vertices) {
+        // One pass over the new pose (lane perf: these were three): the positions' hash (ray tracing: every mesh is
+        // rewritten whenever anything animates, refit only those that moved), the view-culling box, and the remaster
+        // motion positions (the CPU re-posed this mesh: skin, animated nodes, danglymesh; the next remaster pass
+        // hands the drawn ones to the shader).
+        const bool hashPositions = written && rt_ != nullptr;
+        const bool boxPositions = written && remasterReady();
+        const bool keepPositions = remasterReady();
+        if (hashPositions || boxPositions || keepPositions) {
+            std::uint64_t hash = 1469598103934665603ull;
+            CullBox box{};
+            const std::size_t count = entityMesh.vertices.size();
+            if (keepPositions) {
+                mesh.animated = true;
+                mesh.currentPositions.resize(count);
+            }
+            for (std::size_t v = 0; v < count; ++v) {
+                const kotor::Vec3& position = entityMesh.vertices[v].position;
+                if (hashPositions) {
                     std::uint32_t bits[3];
-                    std::memcpy(bits, &vertex.position, sizeof(bits));
+                    std::memcpy(bits, &position, sizeof(bits));
                     for (const std::uint32_t word : bits) {
                         hash = (hash ^ word) * 1099511628211ull;
                     }
                 }
-                if (hash != mesh.positionHash) {
-                    mesh.positionHash = hash;
-                    ++mesh.revision;
+                if (boxPositions) {
+                    box.add(position);
+                }
+                if (keepPositions) {
+                    mesh.currentPositions[v] = position;
                 }
             }
-        }
-        if (written && remasterReady()) {
-            // View culling: the box of the new pose.
-            mesh.meshBox = {};
-            for (const kotor::SceneVertex& vertex : entityMesh.vertices) {
-                mesh.meshBox.add(vertex.position);
+            if (hashPositions && hash != mesh.positionHash) {
+                mesh.positionHash = hash;
+                ++mesh.revision;
             }
-            padCullBox(mesh.meshBox);
-            mesh.meshBox.grow(0.25f);
-        }
-        if (remasterReady()) {
-            // Remaster motion: the CPU re-posed this mesh (skin, animated nodes, danglymesh); keep the
-            // positions so the next remaster pass can hand the drawn ones to the shader.
-            mesh.animated = true;
-            mesh.currentPositions.resize(entityMesh.vertices.size());
-            for (std::size_t v = 0; v < entityMesh.vertices.size(); ++v) {
-                mesh.currentPositions[v] = entityMesh.vertices[v].position;
+            if (boxPositions) {
+                mesh.meshBox = box;
+                padCullBox(mesh.meshBox);
+                mesh.meshBox.grow(0.25f);
             }
         }
     }

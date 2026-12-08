@@ -73,6 +73,8 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.rayTracing.quality = std::clamp(static_cast<int>(value), -1, 3);
     } else if (key == "rt_budget_ms") {
         out.rayTracing.budgetMs = std::clamp(value, 4.0f, 100.0f);
+    } else if (key == "rt_gi_pool") {
+        out.rayTracing.giPool = std::clamp(static_cast<int>(value), -1, 1);
     } else if (key == "rt_ao_rays") {
         out.rayTracing.aoRays = std::clamp(static_cast<int>(value), 1, 16);
     } else if (key == "rt_gi_strength") {
@@ -253,6 +255,12 @@ bool applyRemasterArg(const std::string& name, const std::string& value, Remaste
             return false;
         }
         out.rayTracing.quality = level;
+    } else if (name == "--rt-gi-pool") {
+        const int pool = value == "auto" ? -1 : value == "off" ? 0 : value == "on" ? 1 : -2;
+        if (pool < -1) {
+            return false;
+        }
+        out.rayTracing.giPool = pool;
     } else if (name == "--rt-budget-ms") {
         return number(n) && n >= 4.0f && n <= 100.0f && applyRemasterKey("rt_budget_ms", n, out);
     } else if (name == "--rt-ao-rays") {

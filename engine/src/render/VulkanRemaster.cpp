@@ -69,6 +69,8 @@ constexpr std::uint32_t kFeatureNoQuery = 256u;
 constexpr std::uint32_t kFeatureNoRays = 512u;
 // KOTOR_RT_PHASE=counter: a shadow ray reserves from the ray counter (the atomic), then starts no query.
 constexpr std::uint32_t kFeatureCounterOnly = 1024u;
+// rt_gi.comp pools its rays over 2x2 pixels (setGiPooling).
+constexpr std::uint32_t kFeatureGiPool = 2048u;
 
 // KOTOR_RT_PHASE (diagnostic, read once): "build" builds the acceleration structures and traces no ray;
 // "trivial" traces every ray as cheaply as a ray query allows; "noquery" runs the ray tracing pipelines
@@ -1174,6 +1176,15 @@ bool VulkanRemaster::initialize(VkDevice device, VkPhysicalDevice physicalDevice
         pathTracer_ = std::make_unique<VulkanPathTracer>();
         if (!pathTracer_->create(*this, error)) {
             return false;
+        }
+    }
+    if (modes_.rtGi) {
+        VkQueryPoolCreateInfo query{};
+        query.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        query.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        query.queryCount = 2u * kMaxSlots;
+        if (vkCreateQueryPool(device_, &query, nullptr, &giQueryPool_) != VK_SUCCESS) {
+            giQueryPool_ = VK_NULL_HANDLE;
         }
     }
     if (modes_.stats) {
@@ -2362,6 +2373,17 @@ void VulkanRemaster::beginFrame(VkCommandBuffer commandBuffer, std::uint32_t slo
     slot_ = slot % slots_;
     ++frameNumber_;
     readTimestamps(slot_);
+    if (giQueryPool_ != VK_NULL_HANDLE) {
+        std::uint64_t gi[2]{};
+        if (giStamped_[slot_]
+            && vkGetQueryPoolResults(device_, giQueryPool_, slot_ * 2u, 2u, sizeof(gi), gi, sizeof(std::uint64_t),
+                                     VK_QUERY_RESULT_64_BIT)
+                == VK_SUCCESS) {
+            lastGiMs_ = static_cast<double>(gi[1] - gi[0]) * static_cast<double>(timestampPeriod_) / 1.0e6;
+        }
+        vkCmdResetQueryPool(commandBuffer, giQueryPool_, slot_ * 2u, 2u);
+        giStamped_[slot_] = false;
+    }
     collectGarbage(false);
     if (queryPool_ != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(commandBuffer, queryPool_, slot_ * kStampCount, kStampCount);
@@ -3751,7 +3773,8 @@ void VulkanRemaster::writeFrameBlock(const kotor::Scene& scene, const SceneCamer
         | (modes_.rtAo ? kFeatureAo : 0u) | (modes_.rtGi ? kFeatureGi : 0u) | (modes_.shadowMaps ? kFeatureShadowMap : 0u)
         | (modes_.rtEmissive ? kFeatureEmissive : 0u) | (modes_.softShadows ? kFeatureSoftShadows : 0u)
         | (rtPhase() == "trivial" ? kFeatureTrivialRays : 0u) | (rtPhase() == "noquery" ? kFeatureNoQuery : 0u)
-        | (rtPhase() == "norays" ? kFeatureNoRays : 0u) | (rtPhase() == "counter" ? kFeatureCounterOnly : 0u);
+        | (rtPhase() == "norays" ? kFeatureNoRays : 0u) | (rtPhase() == "counter" ? kFeatureCounterOnly : 0u)
+        | (giPooling_ ? kFeatureGiPool : 0u);
     block.counts[0] = lightCount_;
     block.counts[1] = emissiveCount_;
     block.counts[2] = static_cast<std::uint32_t>(std::clamp(settings_.shadowRays, 1, 16));
@@ -4186,7 +4209,15 @@ void VulkanRemaster::traceScreen(VkCommandBuffer commandBuffer)
         const VkDescriptorSet sets[4] = {data.rtSet, data.giSet, cache_->set(), data.giLightSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, giLayout_, 0, 4, sets, 0, nullptr);
         vkCmdPushConstants(commandBuffer, giLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-        vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
+        if (giQueryPool_ != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, giQueryPool_, slot_ * 2u);
+        }
+        // One more group each way: rt_gi.comp's pooled rays shift the 2x2 blocks (and the groups) by a pixel a frame.
+        vkCmdDispatch(commandBuffer, groupsX + 1u, groupsY + 1u, 1);
+        if (giQueryPool_ != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, giQueryPool_, slot_ * 2u + 1u);
+            giStamped_[slot_] = true;
+        }
         gpuProfiler().mark(commandBuffer, "rt-gi");
         computeBarrier(commandBuffer);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, cacheResolvePipeline_);
@@ -4452,6 +4483,12 @@ void VulkanRemaster::shutdown()
         vkDestroyQueryPool(device_, queryPool_, nullptr);
         queryPool_ = VK_NULL_HANDLE;
     }
+    if (giQueryPool_ != VK_NULL_HANDLE) {
+        vkDestroyQueryPool(device_, giQueryPool_, nullptr);
+        giQueryPool_ = VK_NULL_HANDLE;
+    }
+    giStamped_ = {};
+    lastGiMs_ = -1.0;
     ready_ = false;
     device_ = VK_NULL_HANDLE;
 }
