@@ -118,6 +118,13 @@ Lane worlds, both optional (a file without them keeps its day look all night):
   The same factor scales the mesh self illumination of relit surfaces without an emitter slot (only meshes without
   a lightmap carry one): retail's stand-in for daylight kept danm14aa's tree leaves fullbright all night. Lamps,
   windows and screens glow through `emissive_textures` (emitter slots), which this does not touch.
+  A relit object's glass (a Glass surface with an env map and its alpha as the env mask, such as the speeders'
+  windscreens `plc_spdrwin01`; `VulkanScene::relitGlass`, bit 30 of the relit word) is not shaded as its texture: that
+  is a pale painted reflection, and lit by the fill, the lamps and its emitter it read as a milky white slab. It is
+  tinted glass instead (`relight.glsl relightGlass`): a Schlick Fresnel reflection of the night sky (brighter toward
+  the horizon, the moon's aureole, the ground below), shaped by the painted streaks, a GGX glint of the key light,
+  and only a dark tint of the light through it; its emitter adds a faint glow from inside. By day retail's env maths
+  stays (it already reads tinted and glossy).
 
 ## Lamps
 
