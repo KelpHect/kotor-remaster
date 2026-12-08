@@ -110,7 +110,14 @@ Lane worlds, both optional (a file without them keeps its day look all night):
 - `"night": {...}` is the look at full night, blended in by `SkyState::night`: `exposure` (stops added, 0), `saturation`
   (x the grade's, 1), `temperature` (added to the grade's, 0), `contrast` (x the grade's, 1), `fill` (x the sky / ground
   hemisphere under the moon key, 1), `sky_gain` (cap on the procedural sky's night adaptation gain, 2.5 = none),
-  `haze` (x the haze's key light, 1: a low moon in front of the camera otherwise lays a fog band on the view).
+  `haze` (x the haze's key light, 1: a low moon in front of the camera otherwise lays a fog band on the view),
+  `objects` (true: with `"creatures": false` the creatures, doors and placeables are relit once `SkyState::night` > 0
+  instead of keeping Classic's object light, which is the area's daytime level: danm14aa's speeders and people read
+  fullbright over a moonlit meadow) and `object_floor` (Classic's object light as the relit objects' floor at full
+  night, blended from 1 at dusk, `rl.gi.w`; 0 by default, so at night they take the moon, the fill and the lamps).
+  The same factor scales the mesh self illumination of relit surfaces without an emitter slot (only meshes without
+  a lightmap carry one): retail's stand-in for daylight kept danm14aa's tree leaves fullbright all night. Lamps,
+  windows and screens glow through `emissive_textures` (emitter slots), which this does not touch.
 
 ## Lamps
 

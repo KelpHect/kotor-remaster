@@ -275,7 +275,8 @@ RelightObjectFill relightObjectFill(vec3 world, vec3 normal, vec3 retailNormal, 
         light += unpackUnorm4x8(pc.lightColours[i]).rgb * 4.0 * attenuation * max(dot(retailNormal, toLight), 0.0);
     }
     // Classic's level on screen: the scene file's exposure (applied after, to everything) is undone here.
-    vec3 retail = pow(min(light, vec3(1.0)), vec3(2.2)) * rl.cascadeTexel.w;
+    // Lane worlds: rl.gi.w fades it at night (Relight.h Night::objectFloor): Classic's area light is daytime.
+    vec3 retail = pow(min(light, vec3(1.0)), vec3(2.2)) * rl.cascadeTexel.w * rl.gi.w;
     RelightObjectFill fill;
     // Lane blacks: a floor, not an extra light. The fill tops the relight up to Classic's level where it falls short
     // and adds nothing where the relight already reaches it; adding at least 0.6 of Classic's object light on top of
@@ -476,7 +477,11 @@ void main()
         }
         RelightResult lit = relightShade(vWorld, normal, albedo, occlusion, roughness, metalness, gl_FragCoord.xy,
                                          indirect);
-        vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2));
+        // The mesh's self illumination (only meshes without a lightmap carry one). Lane worlds: it is retail's stand-in
+        // for daylight (danm14aa's tree leaves and the Enclave's hanging ivy), so it fades with Classic's object light
+        // at night (rl.gi.w, Relight.h Night::objectFloor); a lamp, window or screen glows through its emitter slot.
+        float selfIllum = emitterSlot > 0 ? 1.0 : rl.gi.w;
+        vec3 radiance = lit.radiance + albedo * pow(vTint.rgb, vec3(2.2)) * selfIllum;
         if ((pc.lightColours[3] & kRelitObjectBit) != 0u) {
             // A relit creature, door or placeable: retail lights it per vertex from the area's ambient and its three
             // nearest object lights (the Classic route), which carries the area's level and colour; the relight

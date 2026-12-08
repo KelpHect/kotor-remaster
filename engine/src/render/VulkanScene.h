@@ -292,6 +292,8 @@ public:
     static constexpr std::size_t kRelightEmitters = 128; // relight.glsl kRelightEmitters
     // Relit draws: per emitter slot (1-based in motion.w), strength now, luminance threshold, chroma (1/0), 0.
     const std::vector<std::array<float, 4>>& relightEmitters() const { return relightEmitters_; }
+    // A nature grass batch's index count this frame (also the haze depth's): 0 outside the view, else its distance LOD's prefix.
+    std::uint32_t natureGrassIndices(const kotor::TextureBatch& batch, kotor::Vec3 eye, const float* viewProjection) const;
 
 private:
     struct GpuTexture {
@@ -638,8 +640,6 @@ private:
     float relightMaterial(const kotor::TextureBatch& batch) const;
     // Lane nature: the draw's nature key (shaders/nature_wind.glsl), 0 for a still surface.
     std::uint32_t natureKey(const GpuMesh& mesh, const kotor::TextureBatch& batch) const;
-    // A nature grass batch's index count this frame: 0 outside the view, else its distance LOD's prefix.
-    std::uint32_t natureGrassIndices(const kotor::TextureBatch& batch, kotor::Vec3 eye, const float* viewProjection) const;
     void writeNatureTextures(const kotor::Scene& scene);
     bool natureCapable_ = false;
     bool viewCulling_ = true;

@@ -961,7 +961,8 @@ void VulkanAtmosphere::readTimings(std::uint32_t slot)
 }
 
 void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& sceneRenderer, const float* viewProj,
-                                   const Image& target, VkExtent2D extent, VkPipeline pipeline, bool cameraView)
+                                   const Image& target, VkExtent2D extent, VkPipeline pipeline, bool cameraView,
+                                   const kotor::Vec3* eye)
 {
     VkRenderingAttachmentInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -1017,12 +1018,26 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
         vkCmdBindVertexBuffers(cmd, 0, 1, &instance.vertexBuffer, &offset);
         vkCmdBindIndexBuffer(cmd, instance.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
         for (const kotor::TextureBatch& batch : *instance.batches) {
-            // Matter only: no glows, effects, flares, water, grass cards, or the sky dome.
+            // Matter only: no glows, effects, flares, water, retail grass cards, or the sky dome. The lane nature
+            // grass blades are solid cutouts the scene pass draws into its depth: the haze depth from the eye draws
+            // the same prefix (at rest, without the wind), or a blade against the sky reads as sky in the composite
+            // and takes the bare sky's colour (the dark ridge-grass silhouettes at night).
+            const bool bladeCard = batch.natureGrass && cameraView && eye != nullptr;
             if (batch.indexCount < 3u || batch.blend == kotor::BlendMode::Additive || batch.shell != 0u || batch.unlit
-                || !batch.depthTest || !batch.writeDepth || batch.envOnlyAlpha >= 0.0f || batch.maxDistance > 0.0f
+                || !batch.depthTest || !batch.writeDepth || batch.envOnlyAlpha >= 0.0f || (batch.maxDistance > 0.0f && !bladeCard)
                 || skyRoom(batch.room)
                 || (instance.indexCount != 0u && batch.firstIndex + batch.indexCount > instance.indexCount)) {
                 continue;
+            }
+            std::uint32_t indexCount = batch.indexCount;
+            if (bladeCard) {
+                if (kotor::length(batch.center - *eye) > batch.maxDistance) {
+                    continue;
+                }
+                indexCount = sceneRenderer.natureGrassIndices(batch, *eye, viewProj);
+                if (indexCount == 0u) {
+                    continue;
+                }
             }
             if (rooms != nullptr && batch.room >= 0
                 && static_cast<std::size_t>(batch.room) < rooms->size() && (*rooms)[static_cast<std::size_t>(batch.room)] == 0u) {
@@ -1047,7 +1062,7 @@ void VulkanAtmosphere::renderDepth(VkCommandBuffer cmd, const VulkanScene& scene
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowLayout_, 0, 1, &texture, 0, nullptr);
                 bound = texture;
             }
-            vkCmdDrawIndexed(cmd, batch.indexCount, 1, batch.firstIndex, 0, 0);
+            vkCmdDrawIndexed(cmd, indexCount, 1, batch.firstIndex, 0, 0);
         }
     }
     vkCmdEndRendering(cmd);
@@ -1566,7 +1581,8 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kCompute | kFragment, kRead,
                  VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    renderDepth(cmd, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_, true);
+    renderDepth(cmd, sceneRenderer, frame.motion->viewProjection, hazeDepth_, extent_, hazeDepthPipeline_, true,
+                &frame.camera.eye);
     if (frame.hazeDepthExtra) {
         memoryBarrier(cmd, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                       VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
