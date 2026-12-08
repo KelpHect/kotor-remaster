@@ -208,92 +208,12 @@ float fireflyDensity(const Scene& scene)
     return scene.sceneLight->particles->fireflyDensity;
 }
 
-namespace {
-
-// A value in [0, 1) from a particle's seed and a salt, the same every frame.
-float seedHash(float seed, std::uint32_t salt)
+float mothsPerLamp(const Scene& scene)
 {
-    std::uint32_t h = static_cast<std::uint32_t>(seed * 65521.0f) * 2654435761u ^ (salt * 0x9e3779b9u);
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    h *= 0x846ca68bu;
-    h ^= h >> 16;
-    return static_cast<float>(h >> 8) / 16777216.0f;
-}
-
-} // namespace
-
-void shapeRetailFireflies(Scene& scene, Vec3 eye, float fovYDegrees, float minPixels)
-{
-    ParticleMesh& mesh = scene.particleMesh;
-    const bool velocities = mesh.velocities.size() == mesh.vertices.size();
-    // Metres per pixel at one metre, on a 1080-line frame.
-    const float pixel = 2.0f * std::tan(std::clamp(fovYDegrees, 10.0f, 150.0f) * 0.5f * 0.01745329f) / 1080.0f;
-    const float density = std::clamp(fireflyDensity(scene), 0.0f, 4.0f);
-    const std::size_t batchCount = mesh.batches.size();
-    for (std::size_t b = 0; b < batchCount; ++b) {
-        if (mesh.batches[b].vfxKind != kVfxRetailFirefly) {
-            continue;
-        }
-        const std::uint32_t first = mesh.batches[b].firstIndex;
-        const std::size_t end = std::min<std::size_t>(std::size_t{first} + mesh.batches[b].indexCount,
-                                                      mesh.vertices.size());
-        // Sprites are six vertices, corners {0, 1, 2, 0, 2, 3} (Particles.cpp buildParticleMesh).
-        for (std::size_t q = first; q + 6 <= end; q += 6) {
-            SceneVertex* v = &mesh.vertices[q];
-            const Vec3 centre = (v[0].position + v[1].position + v[2].position + v[5].position) * 0.25f;
-            float radius = 0.0f;
-            for (int i = 0; i < 6; ++i) {
-                radius = std::max(radius, length(v[i].position - centre));
-            }
-            const float wanted = length(centre - eye) * pixel * minPixels * 0.5f;
-            if (radius > 1e-6f && radius < wanted) {
-                const float grow = wanted / radius;
-                for (int i = 0; i < 6; ++i) {
-                    v[i].position = centre + (v[i].position - centre) * grow;
-                }
-            }
-        }
-        if (density <= 1.0f) {
-            continue;
-        }
-        // The extra fireflies: a batch of their own after everything (the indices before stay as they are).
-        TextureBatch extra = mesh.batches[b];
-        extra.firstIndex = static_cast<std::uint32_t>(mesh.vertices.size());
-        for (std::size_t q = first; q + 6 <= end; q += 6) {
-            const float seed = mesh.vertices[q].uv1.x;
-            const float wanted = density - 1.0f;
-            const int copies = static_cast<int>(wanted) + (seedHash(seed, 7u) < wanted - std::floor(wanted) ? 1 : 0);
-            for (int k = 1; k <= copies; ++k) {
-                const auto salt = static_cast<std::uint32_t>(k) * 16u;
-                // Around the original, mostly sideways, then a slow wander of its own.
-                const float angle = 6.2831853f * seedHash(seed, salt + 1u);
-                const float reach = 0.8f + 1.4f * seedHash(seed, salt + 2u);
-                const float rise = (seedHash(seed, salt + 3u) - 0.5f) * 0.8f;
-                const float phase = 6.2831853f * seedHash(seed, salt + 4u);
-                const float rate = 0.25f + 0.3f * seedHash(seed, salt + 5u);
-                const float t = scene.clock * rate + phase;
-                const Vec3 offset{std::cos(angle) * reach + 0.35f * std::sin(t),
-                                  std::sin(angle) * reach + 0.35f * std::sin(t * 1.31f + 1.7f),
-                                  rise + 0.2f * std::sin(t * 0.77f + 0.4f)};
-                const float newSeed = seedHash(seed, salt + 6u);
-                for (int i = 0; i < 6; ++i) {
-                    SceneVertex vertex = mesh.vertices[q + static_cast<std::size_t>(i)];
-                    vertex.position = vertex.position + offset;
-                    vertex.uv1.x = newSeed;
-                    mesh.vertices.push_back(vertex);
-                    if (velocities) {
-                        mesh.velocities.push_back(mesh.velocities[q + static_cast<std::size_t>(i)]);
-                    }
-                }
-            }
-        }
-        extra.indexCount = static_cast<std::uint32_t>(mesh.vertices.size()) - extra.firstIndex;
-        if (extra.indexCount > 0) {
-            mesh.batches.push_back(extra);
-        }
+    if (scene.sceneLight == nullptr || !scene.sceneLight->particles) {
+        return 0.0f;
     }
+    return scene.sceneLight->particles->moths;
 }
 
 const ParticleVfxSettings* sceneParticleVfx(const Scene& scene)
@@ -922,6 +842,200 @@ void appendAmbientParticles(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
         }
     }
     out.velocities.resize(out.vertices.size());
+}
+
+namespace {
+
+// A smooth wander: a sum of slow sines of unrelated rates per axis (no orbit, no repeat soon), and its velocity.
+struct WanderTerm {
+    float amplitude;
+    float rate; // radians per second
+};
+void addWander(const WanderTerm* terms, int count, float t, float speed, std::uint32_t key, std::uint32_t salt,
+               float& at, float& velocity)
+{
+    for (int i = 0; i < count; ++i) {
+        const float w = terms[i].rate * speed;
+        const float phase = kTau * hashf(key, salt + static_cast<std::uint32_t>(i));
+        at += terms[i].amplitude * std::sin(w * t + phase);
+        velocity += terms[i].amplitude * w * std::cos(w * t + phase);
+    }
+}
+
+// A firefly's flash (0..1): once every `period` seconds a glow-up over the first 35% of `flash` seconds and a slower
+// fade over the rest, dark between; about one cycle in five stays dark (it drifts on unlit).
+float fireflyFlash(float t, float period, float flash, float offset, std::uint32_t key)
+{
+    const float phase = t / period + offset;
+    const float cycle = std::floor(phase);
+    const auto cycleKey = static_cast<std::uint32_t>(static_cast<std::int64_t>(cycle) & 0x7fffffff);
+    if (hashf(key ^ 0x5bd1e995u, cycleKey) < 0.2f) {
+        return 0.0f;
+    }
+    const float x = (phase - cycle) * period / flash;
+    if (x >= 1.0f) {
+        return 0.0f;
+    }
+    const auto smooth = [](float e0, float e1, float v) {
+        const float u = std::clamp((v - e0) / (e1 - e0), 0.0f, 1.0f);
+        return u * u * (3.0f - 2.0f * u);
+    };
+    return smooth(0.0f, 0.35f, x) * (1.0f - smooth(0.35f, 1.0f, x));
+}
+
+} // namespace
+
+void shapeRetailFireflies(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up, float fovYDegrees, float minPixels)
+{
+    ParticleMesh& mesh = scene.particleMesh;
+    mesh.velocities.resize(mesh.vertices.size());
+    // Metres per pixel at one metre, on a 1080-line frame.
+    const float pixel = 2.0f * std::tan(std::clamp(fovYDegrees, 10.0f, 150.0f) * 0.5f * 0.01745329f) / 1080.0f;
+    const float density = std::clamp(fireflyDensity(scene), 0.0f, 4.0f);
+    const Vec3 viewForward = normalize(forward);
+    const Vec3 viewRight = normalize(cross(viewForward, up));
+    const Vec3 viewUp = cross(viewRight, viewForward);
+    const auto white = scene.textureIndex.find("__untextured");
+    const std::uint32_t texture = white != scene.textureIndex.end() ? white->second : 0u;
+    const float t = scene.clock;
+
+    // Retail's own bug sprites are not drawn: their batches keep their place and draw nothing.
+    TextureBatch templateBatch;
+    bool any = false;
+    for (TextureBatch& batch : mesh.batches) {
+        if (batch.vfxKind == kVfxRetailFirefly) {
+            if (!any) {
+                templateBatch = batch;
+                any = true;
+            }
+            batch.indexCount = 0;
+        }
+    }
+    const bool hasBugs = std::any_of(scene.emitters.begin(), scene.emitters.end(),
+                                     [](const EmitterInstance& e) { return isRetailFireflyEmitter(e); });
+    if (hasBugs) {
+        templateBatch.vfxKind = kVfxRetailFirefly;
+        templateBatch.texture = texture;
+        templateBatch.unlit = true;
+        templateBatch.writeDepth = false;
+        templateBatch.twoSided = true;
+        templateBatch.blend = BlendMode::Additive;
+        templateBatch.noFog = true;
+        AmbientBuilder build{mesh, eye, viewRight, viewUp, viewForward, templateBatch};
+        build.batch.firstIndex = static_cast<std::uint32_t>(mesh.vertices.size());
+        constexpr WanderTerm kX[] = {{0.9f, 0.21f}, {0.45f, 0.53f}, {0.18f, 1.3f}};
+        constexpr WanderTerm kY[] = {{0.9f, 0.17f}, {0.45f, 0.61f}, {0.18f, 1.1f}};
+        constexpr WanderTerm kZ[] = {{0.35f, 0.13f}, {0.12f, 0.9f}};
+        std::uint32_t emitterIndex = 0;
+        for (const EmitterInstance& emitter : scene.emitters) {
+            ++emitterIndex;
+            // previousPosition: where stepParticles placed the emitter this frame, in the world (worldPosition is
+            // in its owner's space).
+            if (!isRetailFireflyEmitter(emitter) || emitter.hidden || !emitter.previousValid) {
+                continue;
+            }
+            const Vec3 anchor = emitter.previousPosition;
+            if (length(anchor - eye) > 70.0f) {
+                continue;
+            }
+            // Retail keeps birthrate x lifeExp alive (kas_m23aa: 2 x 3); its flares reach velocity x lifeExp out.
+            const float birth = std::max(emitter.params.scalar(88, 2.0f), 0.0f);
+            const float life = std::max(emitter.params.scalar(120, 3.0f), 0.0f);
+            const float velocity = std::max(emitter.params.scalar(168, 2.0f), 0.0f);
+            const float wanted = std::clamp(birth * life, 2.0f, 24.0f) * density;
+            const float reach = std::clamp(0.5f * velocity * life, 1.5f, 4.0f);
+            const int count = static_cast<int>(wanted)
+                + (hashf(emitterIndex, 911u) < wanted - std::floor(wanted) ? 1 : 0);
+            for (int i = 0; i < count; ++i) {
+                const std::uint32_t key = emitterIndex * 977u + static_cast<std::uint32_t>(i) * 131u;
+                // Home: within `reach` of the emitter, mostly sideways and a little below (they keep low).
+                const float angle = kTau * hashf(key, 1u);
+                const float r = reach * std::sqrt(hashf(key, 2u));
+                const Vec3 home = anchor
+                    + Vec3{std::cos(angle) * r, std::sin(angle) * r, (hashf(key, 3u) - 0.6f) * 1.6f};
+                const float speed = 0.6f + 0.5f * hashf(key, 4u);
+                Vec3 at = home;
+                Vec3 v{};
+                addWander(kX, 3, t, speed, key, 10u, at.x, v.x);
+                addWander(kY, 3, t, speed, key, 20u, at.y, v.y);
+                addWander(kZ, 2, t, speed, key, 30u, at.z, v.z);
+                const float period = 2.5f + 3.5f * hashf(key, 5u);
+                const float flash = std::min(0.5f + 1.5f * hashf(key, 6u), period * 0.6f);
+                const float glow = fireflyFlash(t, period, flash, hashf(key, 7u), key);
+                if (glow < 0.01f) {
+                    continue;
+                }
+                const float distance = length(at - eye);
+                const float width = std::max(0.03f, distance * pixel * minPixels);
+                build.quad(at, width, 0.0f, {}, {1.0f, 1.0f, 1.0f}, glow, hashf(key, 8u), glow, v);
+            }
+        }
+        build.batch.indexCount = static_cast<std::uint32_t>(mesh.vertices.size()) - build.batch.firstIndex;
+        if (build.batch.indexCount != 0) {
+            mesh.batches.push_back(build.batch);
+        }
+    }
+
+    // Moths around the file's lit lamps: small, pale, lit by the lamp, flitting fast and erratically close to it.
+    // They need the "particles" block on (their sprites draw on the particle pipelines only then).
+    const float moths = std::clamp(mothsPerLamp(scene), 0.0f, 8.0f);
+    if (moths <= 0.0f || sceneParticleVfx(scene) == nullptr || scene.sceneLight == nullptr) {
+        mesh.velocities.resize(mesh.vertices.size());
+        return;
+    }
+    TextureBatch mothBatch;
+    mothBatch.texture = texture;
+    mothBatch.unlit = true;
+    mothBatch.writeDepth = false;
+    mothBatch.twoSided = true;
+    mothBatch.blend = BlendMode::Additive;
+    mothBatch.noFog = true;
+    mothBatch.vfxKind = static_cast<std::uint8_t>(5u + static_cast<unsigned>(AmbientEffect::Type::Embers));
+    AmbientBuilder build{mesh, eye, viewRight, viewUp, viewForward, mothBatch};
+    build.batch.firstIndex = static_cast<std::uint32_t>(mesh.vertices.size());
+    constexpr WanderTerm kMX[] = {{0.28f, 1.7f}, {0.14f, 3.3f}, {0.06f, 7.1f}};
+    constexpr WanderTerm kMY[] = {{0.28f, 1.5f}, {0.14f, 3.7f}, {0.06f, 6.3f}};
+    constexpr WanderTerm kMZ[] = {{0.16f, 1.1f}, {0.08f, 4.3f}, {0.04f, 8.9f}};
+    const auto& lamps = scene.sceneLight->lights;
+    for (std::size_t l = 0; l < lamps.size(); ++l) {
+        const SceneLight::Light& lamp = lamps[l];
+        if (!lampSwitches(lamp) || length(lamp.position - eye) > 35.0f) {
+            continue;
+        }
+        const float level = scene.relight != nullptr ? lampLevel(lamp, l, scene.relight->sky, t) : 1.0f;
+        if (level < 0.2f) {
+            continue;
+        }
+        const auto lampKey = static_cast<std::uint32_t>(l) + 1u;
+        const int count = static_cast<int>(moths) + (hashf(lampKey, 71u) < moths - std::floor(moths) ? 1 : 0);
+        const Vec3 tint = lamp.colour * 0.6f + Vec3{0.4f, 0.4f, 0.4f};
+        for (int i = 0; i < count; ++i) {
+            const std::uint32_t key = lampKey * 7331u + static_cast<std::uint32_t>(i) * 59u;
+            const float angle = kTau * hashf(key, 1u);
+            const float r = 0.2f + 0.25f * hashf(key, 2u);
+            const Vec3 home = lamp.position + Vec3{std::cos(angle) * r, std::sin(angle) * r, 0.1f + 0.3f * hashf(key, 3u)};
+            const float speed = 0.8f + 0.4f * hashf(key, 4u);
+            Vec3 at = home;
+            Vec3 v{};
+            addWander(kMX, 3, t, speed, key, 10u, at.x, v.x);
+            addWander(kMY, 3, t, speed, key, 20u, at.y, v.y);
+            addWander(kMZ, 3, t, speed, key, 30u, at.z, v.z);
+            const float distance = length(at - eye);
+            // Lit by the lamp: brighter close to the bulb; a wing-beat shimmer as it turns.
+            const float near = std::clamp(1.0f - length(at - lamp.position) / 0.9f, 0.15f, 1.0f);
+            const float shimmer = 0.7f + 0.3f * std::sin(t * (31.0f + 9.0f * hashf(key, 5u)) + kTau * hashf(key, 6u));
+            // HDR-bright and at least 6 px across: a 2-pixel speck moving a metre a second is lost to the temporal
+            // upscaler's history.
+            const float alpha = std::min(level * near * shimmer, 1.0f);
+            const float width = std::max(0.025f, distance * pixel * 6.0f);
+            build.quad(at, width, 0.0f, {}, tint * 3.0f, alpha, hashf(key, 7u), 0.5f, v);
+        }
+    }
+    build.batch.indexCount = static_cast<std::uint32_t>(mesh.vertices.size()) - build.batch.firstIndex;
+    if (build.batch.indexCount != 0) {
+        mesh.batches.push_back(build.batch);
+    }
+    mesh.velocities.resize(mesh.vertices.size());
 }
 
 } // namespace ke::kotor

@@ -1106,6 +1106,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "firefly_density") {
                     return s.number(f, p, 0.0f, 4.0f, pv.fireflyDensity);
                 }
+                if (k == "moths") {
+                    return s.number(f, p, 0.0f, 8.0f, pv.moths);
+                }
                 if (k == "lights") {
                     return s.boolean(f, p, pv.lights);
                 }

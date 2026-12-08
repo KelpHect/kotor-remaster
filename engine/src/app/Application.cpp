@@ -2421,9 +2421,26 @@ int runApplication(const Options& options)
                 kotor::buildParticleMesh(worldScene, frameCamera.eye, frameCamera.forward, frameCamera.up);
                 // Remaster only (a scene light file's "particles"): sparks drawn as motion streaks.
                 kotor::stretchSparks(worldScene, frameCamera.eye);
-                // Remaster only: retail's bugs get room for their glow, and the file's firefly_density extras.
+                // Remaster only: retail's bugs become a swarm of slow, blinking fireflies around their emitters
+                // (firefly_density), and the file's moths flit around its lit lamps.
                 if (!state.backend->remasterStatus().empty()) {
-                    kotor::shapeRetailFireflies(worldScene, frameCamera.eye, frameCamera.fovYDegrees);
+                    kotor::shapeRetailFireflies(worldScene, frameCamera.eye, frameCamera.forward, frameCamera.up,
+                                                frameCamera.fovYDegrees);
+                    // Once a run, the first frame with any: how many fireflies and moths are drawn.
+                    static bool insectsLogged = false;
+                    if (!insectsLogged) {
+                        std::size_t fireflies = 0;
+                        std::size_t moths = 0;
+                        for (const kotor::TextureBatch& batch : worldScene.particleMesh.batches) {
+                            fireflies += batch.vfxKind == kotor::kVfxRetailFirefly ? batch.indexCount / 6u : 0u;
+                            moths += batch.vfxKind == 7u ? batch.indexCount / 6u : 0u;
+                        }
+                        if (fireflies + moths > 0u) {
+                            insectsLogged = true;
+                            logInfo(concat("remaster insects: ", fireflies, " fireflies lit, ", moths,
+                                           " moths/embers drawn"));
+                        }
+                    }
                 }
                 // Remaster only (a scene light file lamp's "flicker"): this moment's flame level for the haze and binder.
                 kotor::updateLampFlicker(worldScene);
