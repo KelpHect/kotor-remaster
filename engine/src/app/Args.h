@@ -100,6 +100,7 @@ struct Options {
     double fixedDt = 0.0;     // > 0: every frame advances the session by this many seconds
     std::string recordPath;   // --record: the whole run to this MP4 (app/Recorder.h)
     int recordFps = 0;        // --record-fps (30 when --record is given): fixed dt 1/fps, no audio device
+    int recordSubsteps = 1;   // --record-substeps: renders per recorded frame (the game still steps once)
     bool cameraNoClip = false;
     std::string startMinigame;
     int playerAppearance = 92;
