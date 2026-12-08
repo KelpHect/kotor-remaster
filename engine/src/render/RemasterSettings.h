@@ -69,6 +69,10 @@ struct RayTracingSettings {
     // unless a level is pinned.
     int quality = -1;
     float budgetMs = 16.7f;
+    // GI ray pooling (lane perf, docs/remaster/raytracing.md "GI ray pooling"): from 4 GI rays a pixel up, each pixel
+    // traces a quarter and shares its 2x2 block's. remaster.rt_gi_pool / --rt-gi-pool: -1 auto (the default: pooled
+    // while the GI pass takes over 42 % of the GPU frame, back once it would take under 38 %), 0 off, 1 on.
+    int giPool = -1;
     float aoRadius = 1.2f;    // world units
     float giStrength = 0.6f;  // remaster.rt_gi_strength (percent)
     float shadowStrength = 0.85f; // remaster.rt_shadow_strength (percent): a blocked light's share a lightmap loses

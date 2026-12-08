@@ -1731,6 +1731,153 @@
   ],
   "push_constant_bytes": 16
  },
+ "rt/rt_gi.comp.gi_pool": {
+  "stage": "comp",
+  "bindings": [
+   {
+    "set": 0,
+    "binding": 0,
+    "kind": "acceleration_structure",
+    "name": "tlas",
+    "count": 1
+   },
+   {
+    "set": 0,
+    "binding": 1,
+    "kind": "uniform_buffer",
+    "name": "RtFrame",
+    "count": 1,
+    "block_size": 1408,
+    "block": "RtFrame"
+   },
+   {
+    "set": 0,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "GeomRecords",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 80,
+    "block": "GeomRecords",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 3,
+    "kind": "storage_buffer",
+    "name": "RtLights",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 48,
+    "block": "RtLights",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 4,
+    "kind": "storage_buffer",
+    "name": "RtEmissives",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 96,
+    "block": "RtEmissives",
+    "readonly": true
+   },
+   {
+    "set": 0,
+    "binding": 5,
+    "kind": "combined_image_sampler",
+    "name": "textures",
+    "count": 0,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 0,
+    "kind": "combined_image_sampler",
+    "name": "gNormal",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 1,
+    "kind": "combined_image_sampler",
+    "name": "gAlbedo",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 2,
+    "kind": "combined_image_sampler",
+    "name": "gDepth",
+    "count": 1,
+    "dim": "sampler2D"
+   },
+   {
+    "set": 1,
+    "binding": 3,
+    "kind": "storage_image",
+    "name": "outSignal",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba16f"
+   },
+   {
+    "set": 1,
+    "binding": 4,
+    "kind": "storage_image",
+    "name": "outPosition",
+    "count": 1,
+    "dim": "image2D",
+    "format": "rgba32f"
+   },
+   {
+    "set": 2,
+    "binding": 0,
+    "kind": "storage_buffer",
+    "name": "CacheKeys",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 4,
+    "block": "CacheKeys",
+    "readonly": false
+   },
+   {
+    "set": 2,
+    "binding": 1,
+    "kind": "storage_buffer",
+    "name": "CacheAccum",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "CacheAccum",
+    "readonly": false
+   },
+   {
+    "set": 2,
+    "binding": 2,
+    "kind": "storage_buffer",
+    "name": "CacheValue",
+    "count": 1,
+    "block_size": 0,
+    "element_stride": 16,
+    "block": "CacheValue",
+    "readonly": false
+   },
+   {
+    "set": 3,
+    "binding": 0,
+    "kind": "uniform_buffer",
+    "name": "GiLight",
+    "count": 1,
+    "block_size": 1616,
+    "block": "GiLight"
+   }
+  ],
+  "push_constant_bytes": 16
+ },
  "rt/rt_emissive.comp": {
   "stage": "comp",
   "bindings": [

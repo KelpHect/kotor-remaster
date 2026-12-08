@@ -34,7 +34,7 @@ bool isWalkVerb(const std::string& op)
 // Cinema lines (app/Cinema.h): the application runs them; the parser only passes them through.
 bool isCinemaVerb(const std::string& op)
 {
-    return op == "campath" || op == "track" || op == "orbit" || op == "dolly" || op == "dof" || op == "record";
+    return op == "campath" || op == "track" || op == "orbit" || op == "dolly" || op == "dof" || op == "record" || op == "perf";
 }
 
 } // namespace
