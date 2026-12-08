@@ -367,6 +367,38 @@ inline constexpr std::uint32_t kRtRtGiCompSet2Binding2ElementStride = 16u;
 inline constexpr std::uint32_t kRtRtGiCompSet3Binding0Count = 1u; // uniform_buffer GiLight
 inline constexpr std::uint32_t kRtRtGiCompSet3Binding0BlockBytes = 1616u;
 
+// rt/rt_gi.comp.gi_pool (comp)
+inline constexpr std::uint32_t kRtRtGiCompGiPoolPushConstantBytes = 16u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding0Count = 1u; // acceleration_structure tlas
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding1Count = 1u; // uniform_buffer RtFrame
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding1BlockBytes = 1408u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding2Count = 1u; // storage_buffer GeomRecords
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding2BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding2ElementStride = 80u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding3Count = 1u; // storage_buffer RtLights
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding3BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding3ElementStride = 48u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding4Count = 1u; // storage_buffer RtEmissives
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding4BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding4ElementStride = 96u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet0Binding5Count = 0u; // combined_image_sampler textures
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet1Binding0Count = 1u; // combined_image_sampler gNormal
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet1Binding1Count = 1u; // combined_image_sampler gAlbedo
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet1Binding2Count = 1u; // combined_image_sampler gDepth
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet1Binding3Count = 1u; // storage_image outSignal
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet1Binding4Count = 1u; // storage_image outPosition
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding0Count = 1u; // storage_buffer CacheKeys
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding0BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding0ElementStride = 4u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding1Count = 1u; // storage_buffer CacheAccum
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding1BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding1ElementStride = 16u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding2Count = 1u; // storage_buffer CacheValue
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding2BlockBytes = 0u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet2Binding2ElementStride = 16u;
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet3Binding0Count = 1u; // uniform_buffer GiLight
+inline constexpr std::uint32_t kRtRtGiCompGiPoolSet3Binding0BlockBytes = 1616u;
+
 // rt/rt_emissive.comp (comp)
 inline constexpr std::uint32_t kRtRtEmissiveCompPushConstantBytes = 16u;
 inline constexpr std::uint32_t kRtRtEmissiveCompSet0Binding0Count = 1u; // acceleration_structure tlas

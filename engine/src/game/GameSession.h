@@ -1423,6 +1423,7 @@ private:
     bool lastForcePowerSuccess_ = false;
     bool stealthActive_ = false;
     std::uint32_t animationRevision_ = 0;
+    std::vector<kotor::EntityMesh*> posePending_; // updateAnimations: the meshes to pose this frame (lane perf)
     bool animationEnabled_ = true;
     float footstepTimer_ = 0.0f;
     std::int32_t forceJumpBonus_ = 0;

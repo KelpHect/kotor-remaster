@@ -6,6 +6,7 @@
 #include "kotor/SurfaceMaterial.h"
 #include "app/Cinema.h"
 #include "app/Recorder.h"
+#include "render/GpuProfiler.h"
 
 namespace ke {
 
@@ -1536,11 +1537,32 @@ int runApplication(const Options& options)
         logInfo(concat("record: start ", path, " at ", options.recordFps, " fps, ", options.recordSubsteps,
                        " render(s) per recorded frame"));
     };
+    // `perf start` / `perf stop <label>`: the wall-clock frame times (and, with --perf-log, the per-pass GPU times)
+    // of a stretch of the script, for timing a camera path without the load and the walk to it.
+    bool perfWindow = false;
+    std::vector<double> perfFrameMs;
+    int perfSkip = 0; // frames left out after a script shot (its readback and file write)
     const auto runCinemaLine = [&](const std::string& line) {
         std::istringstream words(line);
         std::string op;
         std::string arg;
         words >> op >> arg;
+        if (op == "perf") {
+            if (arg == "start") {
+                perfWindow = true;
+                perfFrameMs.clear();
+                gpuProfiler().startWindow();
+            } else if (arg == "stop") {
+                std::string label;
+                words >> label;
+                perfWindow = false;
+                logInfo(concat("perf frame ms '", label, "': ", frameTimeStats(perfFrameMs)));
+                gpuProfiler().stopWindow(label);
+            } else {
+                logError(concat("cinema: perf start | perf stop <label>: '", line, "'"));
+            }
+            return;
+        }
         if (op == "record") {
             std::string file;
             words >> file;
@@ -1694,6 +1716,9 @@ int runApplication(const Options& options)
             inputScriptShots = inputScript.advance(options.fixedDt > 0.0 ? static_cast<std::uint64_t>(inputScriptLogicalMs + 0.5)
                                                                      : SDL_GetTicks() - inputScriptStart,
                                                  state.window, walkCondition, walkHook);
+            if (!inputScriptShots.empty()) {
+                perfSkip = 2;
+            }
             if (const int hudStep = inputScript.takeHud(); hudStep >= 0) {
                 hudHidden = hudStep == 1;
             }
@@ -1955,10 +1980,17 @@ int runApplication(const Options& options)
         }
 
         const std::uint64_t now = SDL_GetTicksNS();
+        gpuProfiler().cpuFrameStart();
+        const double wallDeltaMs = static_cast<double>(now - previousTicks) / 1'000'000.0;
         const double deltaMs = options.fixedDt > 0.0
             ? options.fixedDt * 1000.0
             : static_cast<double>(now - previousTicks) / 1'000'000.0;
         previousTicks = now;
+        if (perfWindow && perfSkip > 0) {
+            --perfSkip;
+        } else if (perfWindow) {
+            perfFrameMs.push_back(wallDeltaMs); // the real frame time, also under --fixed-dt
+        }
         if (inputScriptStart != 0) {
             inputScriptLogicalMs += deltaMs;
         }
@@ -2054,8 +2086,10 @@ int runApplication(const Options& options)
                     SDL_SetWindowRelativeMouseMode(state.window, mouseFreed ? false : (mouseRelative || lookHeld));
                     uiPausePrev = mouseFreed;
                 }
+                gpuProfiler().cpuMark("input-script");
                 if (!miniGameFrozen && !game->scriptPauseActive() && !uiPause && !userPause) {
                     game->update(static_cast<float>(deltaMs / 1000.0), input);
+                    gpuProfiler().cpuMark("game-update");
                 } else {
                     // retail 004babb0 calls TempDeathUpdate (004b6da0) every frame, paused or not.
                     game->tickWhilePaused(static_cast<float>(deltaMs / 1000.0));
@@ -2403,7 +2437,9 @@ int runApplication(const Options& options)
             }
             if (game->animationRevision() != lastAnimationRevision) {
                 lastAnimationRevision = game->animationRevision();
+                gpuProfiler().cpuMark("scene-misc");
                 state.backend->refreshEntityMeshes(game->scene());
+                gpuProfiler().cpuMark("refresh-meshes");
             }
         }
 
@@ -3258,6 +3294,7 @@ int runApplication(const Options& options)
             state.backend->setVideoEffect(effect);
         }
         error.clear();
+        gpuProfiler().cpuMark("frame-misc");
         FrameStatus status = FrameStatus::Ok;
         if (recorder.recording() && options.recordSubsteps > 1) {
             // --record-substeps: the game stepped once (above), exactly as without the flag; the renderer draws that
@@ -3272,6 +3309,7 @@ int runApplication(const Options& options)
         if (status != FrameStatus::Fatal) {
             status = state.backend->renderFrame(error);
         }
+        gpuProfiler().cpuMark("render-other");
         if (recorder.recording() && status != FrameStatus::Fatal) {
             drainRecorded(false); // frames whose fence has signalled; never waits on the GPU
         }
