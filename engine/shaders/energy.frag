@@ -40,6 +40,10 @@ layout(push_constant) uniform PushConstants {
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D sceneTexture;
+#ifndef ENERGY_OVERLAY
+// The saber volume: the scene depth (read-only around its draws), when pc.lightPositions[2].x is 1.
+layout(set = 1, binding = 0) uniform sampler2D sceneDepth;
+#endif
 layout(set = 4, binding = 0) uniform Frame {
     mat4 viewProjection;
     mat4 unjitteredViewProjection;
@@ -83,7 +87,9 @@ float facing()
 // looks the same round blade from the side, at a slant and end-on (the ray then runs down the whole core: a white
 // disc in a coloured ring). The glow's width hums along the blade; the brightness flickers with the blade's light. A
 // swing leaves a trail: the glow of the lines between the blade now and 3/3 of the span back, fading with age, a
-// faint swept sheet (a film camera's motion blur) rather than ghost blades.
+// faint swept sheet (a film camera's motion blur) rather than ghost blades. Every integral stops at the opaque
+// surface the pixel sees (the scene depth): the box's near face can be in front of a body the blade is behind, and
+// the glow must not shine through it.
 
 // erf, |error| below 2e-4 (Winitzki).
 float bladeErf(float x)
@@ -93,11 +99,11 @@ float bladeErf(float x)
     return sign(x) * sqrt(1.0 - exp(-t));
 }
 
-// The integral along the ray o + d t (t >= 0, d unit) of exp(-r^2 / s^2), r the distance to the line a..b, inside the
+// The integral along the ray o + d t (0 <= t <= tMax, d unit) of exp(-r^2 / s^2), r the distance to the line a..b, inside the
 // segment's two end planes; over s sqrt(pi), so a ray crossing the axis at right angles reads exp(-d^2 / s^2) (1 on
 // the axis) and one running down the axis reads length / (s sqrt(pi)). `along` (0 base .. 1 tip) is where on the
 // segment the ray passes nearest, `nearest` how near.
-float bladeTube(vec3 o, vec3 d, vec3 a, vec3 b, float s, out float along, out float nearest)
+float bladeTube(vec3 o, vec3 d, vec3 a, vec3 b, float s, float tMax, out float along, out float nearest)
 {
     vec3 ab = b - a;
     float len = length(ab);
@@ -118,6 +124,7 @@ float bladeTube(vec3 o, vec3 d, vec3 a, vec3 b, float s, out float along, out fl
     } else if (wu < 0.0 || wu > len) {
         t1 = -1.0;
     }
+    t1 = min(t1, tMax);
     float wd = dot(wp, dp);
     float tc = sin2 > 1e-8 ? -wd / sin2 : 0.5 * (t0 + max(t1, t0));
     float d2 = sin2 > 1e-8 ? max(dot(wp, wp) - wd * wd / sin2, 0.0) : dot(wp, wp);
@@ -135,20 +142,45 @@ float bladeTube(vec3 o, vec3 d, vec3 a, vec3 b, float s, out float along, out fl
     return exp(-d2 / (s * s)) * (t1 - t0) * mean / (s * 1.7724539);
 }
 
-// A tube with a round tip: past the tip's end plane a Gaussian ball at the tip takes over.
-float bladeCapsule(vec3 o, vec3 d, vec3 a, vec3 b, float s, out float along, out float nearest)
+// A tube with a round tip: past the tip's end plane a Gaussian ball at the tip takes over; the share of the ball in
+// front of tMax (a surface cutting through it hides the rest).
+float bladeCapsule(vec3 o, vec3 d, vec3 a, vec3 b, float s, float tMax, out float along, out float nearest)
 {
-    float tube = bladeTube(o, d, a, b, s, along, nearest);
+    float tube = bladeTube(o, d, a, b, s, tMax, along, nearest);
     float tb = dot(b - o, d);
     vec3 off = o + d * max(tb, 0.0) - b;
-    float ball = tb > 0.0 ? exp(-dot(off, off) / (s * s)) : 0.0;
+    float ball = tb > 0.0 ? exp(-dot(off, off) / (s * s)) * clamp(0.5 + 0.5 * bladeErf((tMax - tb) / s), 0.0, 1.0)
+                          : 0.0;
     return max(tube, ball);
+}
+
+// How far along the eye ray (o + d t) the opaque surface of this pixel lies: the scene depth's t (no limit over the
+// sky, or without the depth). The depth is the jittered projection's; the jitter moves x and y only.
+float sceneReach(vec3 o, vec3 d)
+{
+    if (pc.lightPositions[2].x < 0.5) {
+        return 1e4;
+    }
+    float z = texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).r;
+    if (z >= 1.0) {
+        return 1e4;
+    }
+    vec4 eyeClip = frame.viewProjection * vec4(o, 1.0);
+    vec4 rayClip = frame.viewProjection * vec4(d, 0.0);
+    // z = (eyeClip.z + t rayClip.z) / (eyeClip.w + t rayClip.w), solved for t.
+    float denominator = z * rayClip.w - rayClip.z;
+    if (abs(denominator) < 1e-12) {
+        return 1e4;
+    }
+    float t = (eyeClip.z - z * eyeClip.w) / denominator;
+    return t > 0.0 ? t : 1e4;
 }
 
 vec4 saberVolume(out float reactive)
 {
     vec3 o = pc.eye.xyz;
     vec3 d = normalize(vWorld - o);
+    float reach = sceneReach(o, d);
     vec3 a0 = pc.modelRows[0].xyz;
     vec3 b0 = pc.modelRows[1].xyz;
     float coreRadius = pc.modelRows[0].w;
@@ -168,14 +200,14 @@ vec4 saberVolume(out float reactive)
     float along;
     float nearest;
     // The hum: the glow's width breathes along the blade, a few percent, drifting up it.
-    bladeTube(o, d, a0, b0, glowRadius, along, nearest);
+    bladeTube(o, d, a0, b0, glowRadius, 1e4, along, nearest);
     float hum = 1.0 + 0.09 * (energyNoise(vec2(along * 7.0 - clock * 21.0, seed * 3.1 + clock * 2.3)) - 0.5);
     float sc = max(coreRadius, 0.6 * foot);
     float sg = max(glowRadius * hum, 0.6 * foot);
     float sh = max(haloRadius, 0.6 * foot);
-    float c = bladeCapsule(o, d, a0, b0, sc, along, nearest) * coreRadius / sc;
-    float g = bladeCapsule(o, d, a0, b0, sg, along, nearest) * glowRadius * hum / sg;
-    float hl = bladeCapsule(o, d, a0, b0, sh, along, nearest) * haloRadius / sh;
+    float c = bladeCapsule(o, d, a0, b0, sc, reach, along, nearest) * coreRadius / sc;
+    float g = bladeCapsule(o, d, a0, b0, sg, reach, along, nearest) * glowRadius * hum / sg;
+    float hl = bladeCapsule(o, d, a0, b0, sh, reach, along, nearest) * haloRadius / sh;
     hl *= 1.0 - smoothstep(0.6 * margin, margin, nearest); // nothing reaches the box's faces
     // Saturating: down the axis the core is a white disc, not a sun.
     float core = 1.0 - exp(-1.6 * c);
@@ -210,7 +242,7 @@ vec4 saberVolume(out float reactive)
             float s = clamp(max(spacing * 0.8, 0.6 * foot), st, margin / 3.0);
             float at;
             float near;
-            float t = bladeTube(o, d, a, b, s, at, near);
+            float t = bladeTube(o, d, a, b, s, reach, at, near);
             float moved = smoothstep(glowRadius, 4.0 * glowRadius, length(b - b0));
             float fade = (1.0 - age) * (1.0 - age) * (1.0 - age);
             float w = fade * smoothstep(0.1, 0.55, at) * moved * t * min(spacing / (s * 1.7724539), 1.0);
