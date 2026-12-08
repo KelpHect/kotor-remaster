@@ -1545,6 +1545,10 @@ struct TextureBatch {
     // Part of a model retail draws as its own object after RenderShadows (a reference node's model, or
     // a room's "<model>a" parts): not drawn with the static geometry, so the shadow fan stays off it.
     bool roomObject = false;
+    // A skinned model a room's reference node carries (Entities.cpp addSkinnedReferenceMesh): danm14aa's sky room
+    // m14aa_01f flies a brith (C_Brith) on its animloop2. It keeps its room for VIS, but it is not the room's sky
+    // geometry, so the remaster's procedural sky does not take it away with the dome.
+    bool referenceModel = false;
     SampledLight baked;
 };
 

@@ -2303,9 +2303,11 @@ void VulkanScene::drawBatch(VkCommandBuffer commandBuffer, const kotor::TextureB
     if (batch.texture + 1u >= textures_.size() || batch.indexCount == 0) {
         return;
     }
-    if (motion_ != nullptr && hiddenRooms_ != nullptr && batch.room >= 0
+    if (motion_ != nullptr && hiddenRooms_ != nullptr && batch.room >= 0 && !batch.referenceModel
         && static_cast<std::size_t>(batch.room) < hiddenRooms_->size() && (*hiddenRooms_)[static_cast<std::size_t>(batch.room)] != 0u) {
-        return; // a sky room the remaster's procedural sky replaces (setHiddenRooms)
+        // A sky room the remaster's procedural sky replaces (setHiddenRooms). Not the creature its reference node flies
+        // (danm14aa m14aa_01f's brith): Classic shows it crossing the sky, so the remaster keeps it.
+        return;
     }
     // The G-buffer holds the surfaces the composite lands on: everything that writes depth except the
     // additive glows (retail blends most default-state surfaces, walls and characters included).
