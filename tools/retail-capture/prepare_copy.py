@@ -6,7 +6,7 @@
   prepare_copy.py nss   <copy dir> <name> <file.nss> --compiler <nwnnsscomp.exe> --nwscript <nwscript.nss>
 
 ini:  windowed 1920x1080 (no display-mode change), cheats on (the retail command interpreter's `warp`), sound off,
-      movies on (Disable Movies=1 crashes at boot), mouse teleport off. Graphics quality keys are left as the copy has them (see README in the report).
+      movies off, mouse teleport off. Graphics quality keys are left as the copy has them (see README in the report).
 save: copies a retail save folder into the copy's saves and patches, in place and size-preserving, the player
       creature's WORD Appearance_Type and BYTE Gender inside SAVEGAME.sav -> <LASTMODULE>.sav -> Module.ifo
       (Mod_PlayerList), so the PC matches our engine's default player (appearance.2da row 92).
@@ -35,9 +35,9 @@ def refuse_steam(path: Path) -> None:
 INI = {
     "Graphics Options": {"FullScreen": "0", "AllowWindowedMode": "1", "Width": "1920", "Height": "1080",
                          "RefreshRate": "60", "V-Sync": "0"},
-    # Disable Movies=1 crashes retail at boot (null font in the first loading screen's text layout 0x45a321, called
-    # from the load-screen GUI 0x67a710; retailcap crash log 8 Dec), so the legal/intro movies play (~30 s).
-    "Game Options": {"EnableCheats": "1", "Disable Movies": "0", "Enable Mouse Teleporting To Buttons": "0",
+    # Movies off: the menu is up in under a second (run unk_m41aa 8 Dec). The boot crash once blamed on this
+    # (0x45a321) came from an ini written with CR CR LF line ends, fixed in set_ini.
+    "Game Options": {"EnableCheats": "1", "Disable Movies": "1", "Enable Mouse Teleporting To Buttons": "0",
                      "Tutorial Popups": "0", "AutoSave": "0", "Mini Map": "1"},
     "Sound Options": {"Disable Sound": "1"},
 }
@@ -163,6 +163,37 @@ def install_save(copy: Path, source: Path, slot: str, appearance: int, gender: i
           f"Gender {done['Gender'][0][1] & 0xff} -> {gender}")
 
 
+def swap_feat(copy: Path, slot: str, old: int | None, new: int | None) -> None:
+    """List the player's feats (Module.ifo FeatList, WORD Feat), or replace one value in place (size-preserving)."""
+    target = copy / "saves" / slot
+    module = nfo_last_module(target)
+    sav = target / "SAVEGAME.sav"
+    data = bytearray(sav.read_bytes())
+    nested = [off for name, rtype, off, size in erf_entries(data) if name == module]
+    ifo = [off for name, rtype, off, size in erf_entries(data, nested[0]) if name == "module" and rtype == 2014][0]
+    (s_off, s_cnt, f_off, f_cnt, l_off, l_cnt) = struct.unpack_from("<6I", data, ifo + 8)
+    labels = [data[ifo + l_off + 16 * i: ifo + l_off + 16 * i + 16].rstrip(b"\0").decode("latin-1") for i in range(l_cnt)]
+    feats = []
+    for i in range(f_cnt):
+        at = ifo + f_off + 12 * i
+        ftype, label, value = struct.unpack_from("<III", data, at)
+        if labels[label] == "Feat" and ftype == 2:
+            feats.append((at, value & 0xFFFF))
+    print(f"{sav}: player feats {sorted(v for _, v in feats)}")
+    if old is None:
+        return
+    hits = [at for at, v in feats if v == old]
+    if new in [v for _, v in feats]:
+        print(f"feat {new} already present")
+        return
+    if not hits:
+        sys.exit(f"feat {old} not in the list")
+    for at in hits:  # the list and the level-up record each hold it
+        struct.pack_into("<I", data, at + 8, new)
+    sav.write_bytes(bytes(data))
+    print(f"feat {old} -> {new} ({len(hits)} fields)")
+
+
 # --------------------------------------------------------------------------------------------------------------- nss
 def compile_nss(copy: Path, name: str, nss: Path, compiler: Path, nwscript: Path) -> None:
     override = copy / "Override"
@@ -196,6 +227,10 @@ def main() -> None:
     a.add_argument("--slot", default="000010 - RETAILCAP")
     a.add_argument("--appearance", type=int, default=92)
     a.add_argument("--gender", type=int, default=1)
+    a = sub.add_parser("feat")
+    a.add_argument("copy", type=Path)
+    a.add_argument("--slot", default="000010 - RETAILCAP")
+    a.add_argument("--swap", help="old:new feat ids, e.g. 42:43 (heavy weapons -> lightsaber proficiency)")
     a = sub.add_parser("nss")
     a.add_argument("copy", type=Path)
     a.add_argument("name")
@@ -206,6 +241,9 @@ def main() -> None:
     refuse_steam(args.copy)
     if args.cmd == "ini":
         set_ini(args.copy)
+    elif args.cmd == "feat":
+        o, n = (map(int, args.swap.split(":")) if args.swap else (None, None))
+        swap_feat(args.copy, args.slot, o, n)
     elif args.cmd == "save":
         install_save(args.copy, args.source, args.slot, args.appearance, args.gender)
     else:
