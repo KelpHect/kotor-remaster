@@ -39,6 +39,18 @@ struct RelightSettings {
     float shadowDistance = 80.0f;    // metres covered by the sun's cascades
     float shadowSoftness = 1.0f;     // scales the sun's angular size (PCSS penumbra)
     bool creatures = true;           // creatures, doors and placeables take the same light
+    // Lane worlds: the second of the file's sky.suns discs as a second key light on relit surfaces, this share of the
+    // key sun (its colour relative to the first disc's), with its own shadow map. 0 (default): one key light.
+    float secondSun = 0.0f;
+    // Lane worlds: "sand": {...}: wind-sorted sand grains on the listed textures. Rough diffuse with a back-scatter
+    // (opposition) lobe toward the sun behind the eye, and sparse grain glints of the key lights.
+    struct Sand {
+        std::vector<std::string> textures; // resrefs, lower case
+        float retro = 0.0f;   // strength of the back-scatter lobe (0..2)
+        float glint = 0.0f;   // brightness of the grain glints (0..8)
+        float glintDensity = 1.0f; // x the default share of grains that can glint
+    };
+    std::optional<Sand> sand;
 };
 
 // The file's "time_of_day": { ... } block. With it the sun direction comes from the hours, not "sun".

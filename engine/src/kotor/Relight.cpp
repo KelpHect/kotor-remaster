@@ -266,6 +266,13 @@ std::vector<std::string> applyRelight(const SceneLight& file, Scene& scene)
              << ", retail lights x" << s.retailLights << " (radius <= " << s.retailLightRadius << " m), roughness "
              << s.roughness << ", metalness " << s.metalness << ", shadows to " << s.shadowDistance << " m"
              << (s.creatures ? "" : ", creatures kept retail");
+        if (s.secondSun > 0.0f) {
+            line << ", second sun x" << s.secondSun;
+        }
+        if (s.sand) {
+            line << ", sand on " << s.sand->textures.size() << " texture(s) (retro " << s.sand->retro << ", glint "
+                 << s.sand->glint << ")";
+        }
         log.push_back(line.str());
     }
     return log;
