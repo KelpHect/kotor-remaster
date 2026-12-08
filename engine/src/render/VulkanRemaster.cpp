@@ -627,8 +627,9 @@ public:
         } push{0u, which == RemasterSignal::Ao ? 1u : 3u,
                // The path tracer accumulates over time itself (motion vectors): the temporal pass only
                // copies, the a-trous passes filter.
-               which == RemasterSignal::Ao ? 24.0f : which == RemasterSignal::Gi ? 32.0f
-                   : which == RemasterSignal::PathTraced ? 1.0f : 16.0f,
+               (which == RemasterSignal::Ao ? 24.0f : which == RemasterSignal::Gi ? 32.0f
+                   : which == RemasterSignal::PathTraced ? 1.0f : 16.0f)
+                   * (which == RemasterSignal::PathTraced ? 1.0f : static_cast<float>(owner.historyScale())),
                signal.reset ? 1u : 0u};
         const VkExtent2D extent = owner.extent();
         const std::uint32_t groupsX = (extent.width + 7u) / 8u;
@@ -1839,7 +1840,7 @@ void VulkanRemaster::denoiseReflections(VkCommandBuffer commandBuffer)
         std::uint32_t step;
         std::uint32_t final;
         std::uint32_t reset;
-        std::uint32_t pad;
+        std::uint32_t historyScale; // temporal pass: setHistoryScale (the a-trous passes ignore it)
     };
     const std::uint32_t reset = reflectionHistoryValid_ ? 0u : 1u;
     const auto run = [&](std::size_t pass, VkPipeline pipeline, VkImageView input, VkImageView output, Push push) {
@@ -1861,7 +1862,7 @@ void VulkanRemaster::denoiseReflections(VkCommandBuffer commandBuffer)
         vkCmdDispatch(commandBuffer, groupsX, groupsY, 1);
     };
     // Temporal: the noisy target (read) into this frame's history. A-trous: history -> temp -> the target.
-    run(0, reflectionTemporalPipeline_, target, history, Push{0u, 0u, reset, 0u});
+    run(0, reflectionTemporalPipeline_, target, history, Push{0u, 0u, reset, historyScale_});
     run(1, reflectionAtrousPipeline_, history, reflectionTemp_.view, Push{1u, 0u, reset, 0u});
     run(2, reflectionAtrousPipeline_, reflectionTemp_.view, reflectionTemp_.view, Push{2u, 1u, reset, 0u});
     reflectionHistoryValid_ = true;
