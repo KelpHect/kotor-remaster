@@ -159,6 +159,47 @@ vec3 worldsMoons(vec3 dir, vec3 behind)
     return sum;
 }
 
+// Lane worlds: the moons' full face by day ("sky": {"moon_day_face": f}, skyDaylight.x), over the finished sky (after
+// the haze), as retail's painted dome shows them: a moon near the sun would otherwise be a new moon lost in the
+// glare. The face is the sky's own luminance there, x 1.05 at its brightest, with the maria and the limb: a pale
+// textured disc in any light, never darker than 0.79 x the sky. Only for a moon within 45 degrees of the sun; weighted
+// by the day (night keeps worldsMoons) and by `open` (clouds and far terrain in front).
+vec3 worldsDayMoonFace(vec3 dir, vec3 lit, float open)
+{
+    int count = clamp(int(atmos.moonParams[0].x), 0, 4);
+    float weight = clamp(atmos.skyDaylight.x, 0.0, 1.0) * (1.0 - clamp(atmos.moonParams[0].y, 0.0, 1.0)) * open;
+    if (count == 0 || weight <= 0.0) {
+        return lit;
+    }
+    float skyLuma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+    vec3 toSun = dot(atmos.skySun.xyz, atmos.skySun.xyz) > 0.25 ? normalize(atmos.skySun.xyz) : vec3(0.0, 0.0, 1.0);
+    for (int i = 0; i < 4 && i < count; ++i) {
+        vec3 centre = atmos.moonDisc[i].xyz;
+        float radius = max(atmos.moonDisc[i].w, 1e-4);
+        float angle = acos(clamp(dot(dir, centre), -1.0, 1.0));
+        // Only a moon near the sun (full within 25 degrees, none past 45): there the phase is new and the glare
+        // washes it out; further away worldsMoons' pale phase already reads (an opaque face there is a sticker).
+        float nearSun = smoothstep(0.7071, 0.9063, dot(centre, toSun));
+        if (angle > radius * 1.04 || nearSun <= 0.0) {
+            continue;
+        }
+        float x = min(angle / radius, 1.0);
+        vec3 side = dir - centre * dot(dir, centre);
+        vec3 across = dot(side, side) > 1e-12 ? normalize(side) : vec3(0.0);
+        vec3 normal = across * x - centre * sqrt(max(1.0 - x * x, 0.0));
+        vec3 local = normal * 3.0 + vec3(float(i) * 7.3, 1.7, 4.1);
+        float maria = smoothstep(0.42, 0.68, worldsNoise3(local)) * 0.7 + worldsNoise3(local * 4.0) * 0.3;
+        float albedo = 1.0 - atmos.moonParams[i].z * maria;
+        float limb = 0.75 + 0.25 * sqrt(max(1.0 - x * x, 0.0));
+        float edge = smoothstep(radius * 1.04, radius * 0.96, angle);
+        float tintLuma = dot(atmos.moonColour[i].rgb, vec3(0.2126, 0.7152, 0.0722));
+        vec3 tint = tintLuma > 1e-6 ? atmos.moonColour[i].rgb / tintLuma : vec3(1.0);
+        vec3 face = tint * (skyLuma * 1.05 * albedo * limb);
+        lit = mix(lit, face, edge * weight * nearSun);
+    }
+    return lit;
+}
+
 // ---- the painted backdrop ----
 
 // Sine of the elevation of a backdrop point seen from the backdrop's centre on the ground.

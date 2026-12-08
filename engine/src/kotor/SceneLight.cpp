@@ -1475,6 +1475,9 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
                 if (k == "moon_brightness") {
                     return s.number(f, p, 0.0f, 10.0f, sky.moonBrightness);
                 }
+                if (k == "moon_day_face") {
+                    return s.number(f, p, 0.0f, 1.0f, sky.moonDayFace);
+                }
                 if (k == "rooms") {
                     const JsonArray* list = f.array();
                     if (list == nullptr || list->size() > 64) {

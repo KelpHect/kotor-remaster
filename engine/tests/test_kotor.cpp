@@ -513,6 +513,11 @@ void testRelight()
                "relight: time_of_day night look and moon_key read");
         expect(!ke::kotor::parseSceneLight(R"({"time_of_day": {"moon_key": "both"}})", refusedFile, error),
                "relight: an unknown moon_key refused");
+        ke::kotor::SceneLight dayFace;
+        expect(ke::kotor::parseSceneLight(R"({"sky": {"moon_day_face": 0.8}})", dayFace, error)
+                   && dayFace.sky.moonDayFace == 0.8f && nightFile.sky.moonDayFace == 0.0f
+                   && !ke::kotor::parseSceneLight(R"({"sky": {"moon_day_face": 2}})", refusedFile, error),
+               "sky: moon_day_face read (0 by default), out of range refused");
         ke::kotor::TimeOfDaySettings fromSky;
         fromSky.moonDirection = ke::kotor::Vec3{-0.8f, 0.5f, 0.28f};
         const ke::kotor::SkyState keyed = ke::kotor::skyAt(fromSky, 23.0f);

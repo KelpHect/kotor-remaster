@@ -1354,7 +1354,8 @@ bool VulkanAtmosphere::record(VkCommandBuffer cmd, std::uint32_t slot, const Fra
         block.skyClouds[1] = p.cloudSpeed;
         block.skyClouds[2] = p.cloudDirection * kRadians;
         block.skyClouds[3] = sky->twilight;
-        set4(block.skyDaylight, kotor::Vec3{1.0f, 1.0f, 1.0f}, sky->skyAdaptation);
+        // x: lane worlds' moon_day_face (atmos_worlds.glsl worldsDayMoonFace); y, z unused.
+        set4(block.skyDaylight, kotor::Vec3{std::clamp(p.moonDayFace, 0.0f, 1.0f), 1.0f, 1.0f}, sky->skyAdaptation);
     }
     // ---- lane worlds ----
     constexpr float kDegrees = 3.14159265358979323846f / 180.0f;
