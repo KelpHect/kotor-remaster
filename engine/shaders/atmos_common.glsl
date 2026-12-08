@@ -77,6 +77,11 @@ layout(set = 0, binding = 7, std140) uniform AtmosFrame {
     vec4 sourceStreak[kAtmosMaxSources];         // x strength, y length (share of the screen width), zw unused
     vec4 sourceInfo;                             // x count
     vec4 dust2;                          // ground dust gusts: x strength (0 = none), y the fronts' travel (m), zw the wind's direction
+    // Lane clouds (docs/remaster/atmosphere.md "Clouds").
+    vec4 cloud4;                         // x cirrus coverage (0 = none), y cirrus height (m), z unused, w the sun's
+                                         // scale on the sky (radiance scale x adaptation; 0 = keyLight as it is)
+    vec4 cloud5;                         // x erosion strength, y sky light strength, zw unused
+    vec4 cloudMoon[4];                   // rgb the light of sky.moons[i] on the clouds (0 by day, below the horizon)
 } atmos;
 
 // The scene target stores light gamma-encoded like Classic (docs/remaster/frame.md "HDR scene colour").

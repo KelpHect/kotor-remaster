@@ -149,6 +149,8 @@ MODULES += [
     ("atmos_far.comp", "atmos_far.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosFarCompSpv")),
     ("atmos_clouds.comp", "atmos_clouds.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosCloudsCompSpv")),
     ("atmos_cloudshadow.comp", "atmos_cloudshadow.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosCloudshadowCompSpv")),
+    # Lane clouds: the tileable Perlin-Worley and Worley noise volumes the clouds sample (built once).
+    ("atmos_cloudnoise.comp", "atmos_cloudnoise.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosCloudnoiseCompSpv")),
 ]
 # Remaster relight mode (lane relight, docs/remaster/relight.md): the key light's cascaded shadow map. The lit scene
 # itself is scene_relight.frag above.
