@@ -791,8 +791,12 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
                 for (const std::int32_t power : member.stats.powers) {
                     known += std::to_string(power) + ",";
                 }
-                logInfo(concat("WALK sheet member=", member.tag, " hp=", member.hitPoints, "/", member.maxHitPoints, " fp=",
-                               member.stats.forcePoints, " powers=[", known, "]"));
+                // The PC's hit points and Force live on the session (playerHp_, the character sheet), not on its body
+                // entity (a 30/30 placeholder from spawnPlayerAvatar); report the real ones.
+                const bool pc = body == game.playerEntity();
+                logInfo(concat("WALK sheet member=", member.tag, " hp=", pc ? game.character().hp : member.hitPoints, "/",
+                               pc ? game.character().maxHp : member.maxHitPoints, " fp=",
+                               pc ? game.forcePoints() : member.stats.forcePoints, " powers=[", known, "]"));
             }
         }
         return done(game, true, "");
