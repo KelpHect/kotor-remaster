@@ -1535,6 +1535,7 @@ void GameSession::spawnPlayerAvatar()
     playerEntity_ = kotor::spawnPlayerAvatar(scene_, install_, playerAppearance_,
                                              playerName_, position_, playerBearing_, wornBodyVariant());
     refreshHeldItems(scriptWorld_.pc); // The new body holds what the PC wears.
+    mirrorPlayerHitPoints();
     if (playerEntity_ != static_cast<std::size_t>(-1)) {
         for (const auto& [label, resref] : playerScripts_) {
             scene_.entities[playerEntity_].scripts[label] = resref;
@@ -1592,6 +1593,19 @@ void GameSession::updateAudioListener()
     audio_->setListener(at, planar > 1.0e-4f ? std::atan2(eye.forward.y, eye.forward.x) : yaw_);
 }
 
+// The PC's hit points live in playerHp_/playerMaxHp_ (the session sheet); the body entity is built with a 30/30
+// placeholder (spawnPlayerAvatar). Readers that walk the entities (walk heal, death checks, HUD ratios) must see the
+// real values, so the body mirrors them every tick: one source of truth, playerHp_.
+void GameSession::mirrorPlayerHitPoints()
+{
+    if (playerEntity_ >= scene_.entities.size()) {
+        return;
+    }
+    kotor::Entity& entity = scene_.entities[playerEntity_];
+    entity.maxHitPoints = std::max(1, playerMaxHp_);
+    entity.hitPoints = std::clamp(playerHp_, 0, entity.maxHitPoints);
+}
+
 void GameSession::updatePlayerAvatar(float dt, bool moving)
 {
     (void)dt;
@@ -1602,6 +1616,7 @@ void GameSession::updatePlayerAvatar(float dt, bool moving)
     kotor::Entity& entity = scene_.entities[playerEntity_];
     entity.position = position_;
     entity.bearing = playerBearing_;
+    mirrorPlayerHitPoints();
     // The camera orbits the controlled creature (the PC's avatar, or the companion's).
     const std::size_t body = controlledEntity();
     // The chase camera's casts read the creatures' appearance spaces, and the world moves each tick.
