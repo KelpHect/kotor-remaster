@@ -25,12 +25,15 @@ layout(set = 0, binding = 14) uniform sampler2D cloudHistory;
 const int kCloudSteps = 72;
 const int kCloudLightSteps = 6;
 const int kCloudOctaves = 3;
-const float kCloudFade = 30000.0;    // metres: a far cloud's colour sinks into the horizon sky (aerial perspective)
-const float kCloudVanish = 90000.0;  // metres: and only much further does it thin out
+const float kCloudFade = 22000.0;    // metres: a far cloud's colour sinks into the horizon sky (aerial perspective)
+const float kCloudThin = 30000.0;    // metres: and its density thins out (gaussian), so the layer dissolves into the
+                                     // haze toward the horizon instead of ending in a band
+const float kCloudReach = 75000.0;   // metres: nothing is marched past this (the density is ~0.2 % there)
 // The light the octaves miss (a cloud's flank scatters about albedo / pi of its irradiance, the octaves a fifth of it).
 const float kCloudMultiScatter = 4.0;
 const float kCirrusTile = 34000.0; // metres: one repeat of the cirrus streaks
-const float kCloudMoonSky = 40.0;  // the moons' light on the clouds, x the night sky's zenith luminance
+const float kCloudMoonSky = 18.0;  // the moons' light on the clouds, x the night sky's zenith luminance
+const float kCloudMoonForward = 0.5; // the moons' forward lobe (a weak silver rim; the sun's is 0.8)
 
 shared vec4 tile[8][8];
 
@@ -58,7 +61,7 @@ float lightDepth(vec3 p, vec3 toLight)
 }
 
 // Light scattered toward the eye per unit extinction at a point, from one light of irradiance `irradiance`.
-vec3 lightScatter(float depth, float sigma, float cosTheta, vec3 irradiance)
+vec3 lightScatter(float depth, float sigma, float cosTheta, vec3 irradiance, float forward)
 {
     float sum = 0.0;
     float a = 1.0;
@@ -66,10 +69,10 @@ vec3 lightScatter(float depth, float sigma, float cosTheta, vec3 irradiance)
     float c = 1.0;
     for (int o = 0; o < kCloudOctaves; ++o) {
         // Dual lobe: a strong forward lobe (the silver lining toward the sun) and a soft back lobe.
-        float phase = mix(cloudPhase(cosTheta, 0.8 * c), cloudPhase(cosTheta, -0.25 * c), 0.3);
+        float phase = mix(cloudPhase(cosTheta, forward * c), cloudPhase(cosTheta, -0.25 * c), 0.3);
         sum += a * phase * exp(-depth * b);
-        a *= 0.5;
-        b *= 0.5;
+        a *= 0.55;
+        b *= 0.4;
         c *= 0.5;
     }
     // Beer-powder: light enters a cloud's flank and scatters out of the side facing it; the thin edge seen from the
@@ -112,11 +115,11 @@ void main()
         float night = clamp(atmos.skyParams.z, 0.0, 1.0);
         // Through twilight the bright horizon under the set sun lights the bases (the pink and lilac undersides).
         float twilight = clamp(atmos.skyClouds.w, 0.0, 1.0);
-        ambientTop = zenith * (mix(mix(0.5, 0.8, twilight), 0.95, night) * atmos.cloud5.y);
+        ambientTop = zenith * (mix(mix(0.5, 1.1, twilight), 1.5, night) * atmos.cloud5.y);
         // The moons' light on the clouds: their tint and level from the host, on the night sky's own brightness
         // (the sky the same moons light, after the eye's night adaptation), so a moonlit flank stands out silver.
         moonScale = dot(zenith, kWorldsLuma) * kCloudMoonSky;
-        ambientBottom = (0.6 * towardSun + 0.4 * away) * (mix(mix(0.15, 0.65, twilight), 0.7, night) * atmos.cloud5.y);
+        ambientBottom = (0.6 * towardSun + 0.4 * away) * (mix(mix(0.15, 0.8, twilight), 1.15, night) * atmos.cloud5.y);
     }
     if (dir.z > -0.03 && inside) {
         float bottom = kWorldsPlanet + atmos.cloud0.y;
@@ -134,8 +137,7 @@ void main()
         vec3 scattered = vec3(0.0);
         float transmittance = 1.0;
         float fade = 1.0;
-        float vanish = 1.0;
-        if (leave > enter && enter < kCloudFade * 1.5) {
+        if (leave > enter && enter < kCloudReach) {
             leave = min(leave, enter + atmos.cloud0.z * 6.0);
             float dt = (leave - enter) / float(kCloudSteps);
             vec3 mid = eye + dir * (0.5 * (enter + leave));
@@ -154,26 +156,26 @@ void main()
                 float t = enter + (float(s) + jitter) * dt;
                 vec3 p = eye + dir * t;
                 float h = worldsCloudHeight(p);
-                float sigma = cloudDensity(p, h, true);
+                float sigma = cloudDensity(p, h, true) * exp(-(t / kCloudThin) * (t / kCloudThin));
                 if (sigma <= 0.0) {
                     continue;
                 }
                 vec3 light = vec3(0.0);
                 if (sunOn) {
-                    light += lightScatter(lightDepth(p, toSun), sigma, cosSun, mix(sunBottom, sunTop, h));
+                    light += lightScatter(lightDepth(p, toSun), sigma, cosSun, mix(sunBottom, sunTop, h), 0.8);
                 }
                 if (sun2On) {
-                    light += lightScatter(lightDepth(p, toSun2), sigma, dot(dir, toSun2), sunLight2);
+                    light += lightScatter(lightDepth(p, toSun2), sigma, dot(dir, toSun2), sunLight2, 0.8);
                 }
                 if (moonOn) {
                     // The two moons stand close together: the brighter one's self-shadow serves both.
                     float depth = lightDepth(p, toMoon0);
-                    light += lightScatter(depth, sigma, dot(dir, toMoon0), moon0);
-                    light += lightScatter(depth, sigma, dot(dir, toMoon1), moon1);
+                    light += lightScatter(depth, sigma, dot(dir, toMoon0), moon0, kCloudMoonForward);
+                    light += lightScatter(depth, sigma, dot(dir, toMoon1), moon1, kCloudMoonForward);
                 }
                 // The sky: the zenith on the tops, the horizon's light under the bases; the creases deep in a big
                 // cloud see less of it (Schneider 2017's depth probability, on the local density).
-                float open = 0.45 + 0.55 * exp(-sigma * 40.0);
+                float open = 0.6 + 0.4 * exp(-sigma * 40.0);
                 light += mix(ambientBottom, ambientTop, smoothstep(0.0, 0.8, h)) * open;
                 float stepT = exp(-sigma * dt);
                 scattered += transmittance * (1.0 - stepT) * light * albedo;
@@ -183,7 +185,6 @@ void main()
                 }
             }
             fade = exp(-enter / kCloudFade);
-            vanish = exp(-(enter / kCloudVanish) * (enter / kCloudVanish));
         }
         // Cirrus: a thin sheet of streaks along the wind, behind the cumulus, lit by the sun at its height (it keeps
         // the sunset longest) and the sky.
@@ -196,31 +197,31 @@ void main()
                 float a = atmos.far2.w;
                 vec2 along = vec2(sin(a), cos(a));
                 vec2 xy = (p.xy - atmos.cloud1.zw * 2.5) / kCirrusTile;
-                vec2 st = vec2(dot(xy, along) * 0.6, dot(xy, vec2(along.y, -along.x)) * 1.8) + atmos.cloud3.w * 0.21;
+                vec2 st = vec2(dot(xy, along) * 0.8, dot(xy, vec2(along.y, -along.x)) * 1.3) + atmos.cloud3.w * 0.21;
                 vec4 n = textureLod(cloudBase, vec3(st, 0.55), 0.0);
                 vec4 m = textureLod(cloudBase, vec3(st * 2.3 + vec2(0.4, 0.1), 0.15), 0.0);
                 float field = n.g * 0.6 + m.a * 0.4;
                 float threshold = 0.6 - 0.25 * cirrus;
-                float d = smoothstep(threshold, threshold + 0.25, field) * smoothstep(0.35, 0.75, m.r);
-                float alpha = clamp(d * 0.4, 0.0, 0.45) * exp(-far / (kCloudFade * 1.5));
+                float d = smoothstep(threshold, threshold + 0.4, field) * smoothstep(0.2, 0.9, m.r);
+                float alpha = clamp(d * 0.3, 0.0, 0.3) * exp(-far / (kCloudFade * 1.5));
                 if (alpha > 0.002) {
                     vec3 sun = cloudSunAt(p, height, toSun, zenithLuma);
                     float phase = mix(cloudPhase(cosSun, 0.75), cloudPhase(cosSun, -0.2), 0.35) * 4.0 * kWorldsPi;
                     vec3 lit = sun * (0.3 * phase) + ambientTop * 1.2 + (atmos.cloudMoon[0].rgb + atmos.cloudMoon[1].rgb) * (0.3 * moonScale);
                     vec3 c = lit * albedo * alpha;
                     // Behind the cumulus (its transmittance after the fade).
-                    float cumulusT = mix(1.0, transmittance, vanish);
+                    float cumulusT = transmittance;
                     result.rgb += c * cumulusT;
                     result.a *= 1.0 - alpha;
                 }
             }
         }
-        // Far clouds take the horizon sky's colour (they stay opaque: a hazed cloud is not a ghost), and thin out
-        // only far beyond that.
+        // Far clouds take the horizon sky's colour (aerial perspective); their density has already thinned out with
+        // the distance in the march.
         vec3 horizon = procedural ? skyAt(dir) : vec3(0.0);
         float covered = 1.0 - transmittance;
-        vec3 near = mix(horizon * covered, scattered, fade) * vanish;
-        float nearT = mix(1.0, transmittance, vanish);
+        vec3 near = mix(horizon * covered, scattered, fade);
+        float nearT = transmittance;
         result.rgb = near + result.rgb;
         result.a = nearT * result.a;
     }

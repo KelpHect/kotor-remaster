@@ -9,10 +9,10 @@
 layout(set = 0, binding = 19) uniform sampler3D cloudBase;   // r Perlin-Worley, gba Worley fbm (4, 8, 16 cells)
 layout(set = 0, binding = 20) uniform sampler3D cloudDetail; // rgb Worley fbm (2, 4, 8 cells)
 
-const float kCloudBaseTile = 4200.0;    // metres: one repeat of the base volume (its Worley cells ~1 km)
-const float kCloudDetailTile = 520.0;   // metres: one repeat of the erosion volume
-const float kCloudWeatherTile = 26000.0; // metres: the weather map's large repeat (a second one 3.1 x finer)
-const float kCloudSigma = 0.1;          // extinction per metre of the densest cumulus, x "density"
+const float kCloudBaseTile = 7000.0;    // metres: one repeat of the base volume (its Worley cells ~1.75 km: big clouds)
+const float kCloudDetailTile = 900.0;   // metres: one repeat of the erosion volume
+const float kCloudWeatherTile = 48000.0; // metres: the weather map's large repeat (a second one 2 x finer): fields
+const float kCloudSigma = 0.05;         // extinction per metre of the densest cumulus, x "density" (translucent edges)
 
 float cloudRemap(float v, float a, float b, float c, float d)
 {
@@ -47,7 +47,7 @@ CloudColumn cloudWeather(vec2 xy)
     vec2 warp = textureLod(cloudBase, vec3(uv * 1.7 + 0.53, 0.91), 0.0).ba - 0.45;
     uv += warp * 0.09;
     vec4 large = textureLod(cloudBase, vec3(uv, 0.31), 0.0);
-    vec4 small = textureLod(cloudBase, vec3(uv * 3.1 + 0.27, 0.73), 0.0);
+    vec4 small = textureLod(cloudBase, vec3(uv * 2.0 + 0.27, 0.73), 0.0);
     float field = large.g * 0.55 + small.g * 0.45;
     float coverage = clamp(atmos.cloud0.x, 0.0, 1.0);
     CloudColumn column;
@@ -58,8 +58,9 @@ CloudColumn cloudWeather(vec2 xy)
         return column;
     }
     float threshold = 0.585 - 0.25 * coverage;
-    // At most 0.8: the billows still carve the inside of a full column (a full one is a smooth blob).
-    column.cover = 0.8 * smoothstep(threshold, threshold + 0.12, field);
+    // A soft ramp (connected fields with thinning edges, not cut-out puffs), at most 0.85 so the billows still carve
+    // the inside of a full column.
+    column.cover = 0.85 * smoothstep(threshold - 0.14, threshold + 0.14, field);
     // Thicker columns grow taller: small fair-weather puffs at the edges of a field, a few towers inside it.
     column.top = clamp(0.3 + 0.7 * smoothstep(threshold, threshold + 0.2, field) * (0.55 + 0.45 * large.b * 1.6), 0.0, 1.0);
     return column;
@@ -71,8 +72,9 @@ float cloudHeightGradient(float h, CloudColumn column, int type)
     if (type == 0) {
         // Cumulus: a flat base, a rounded top at the column's own height.
         // Lower toward the column's edge, so each cloud domes instead of ending in a cliff.
-        float top = max(column.top * (0.45 + 0.55 * clamp(column.cover / 0.8, 0.0, 1.0)), 0.12);
-        return smoothstep(0.0, 0.07, h) * (1.0 - smoothstep(top * 0.55, top, h));
+        float top = max(column.top * (0.45 + 0.55 * clamp(column.cover / 0.85, 0.0, 1.0)), 0.12);
+        // A soft base (no flat cut seen edge-on at the horizon) and a long rounded fall-off to the top.
+        return smoothstep(0.0, 0.2, h) * (1.0 - smoothstep(top * 0.35, top, h));
     }
     if (type == 1) {
         return smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.5, 0.9, h));
@@ -114,7 +116,7 @@ float cloudDensity(vec3 p, float h, bool detail)
         vec3 e = textureLod(cloudDetail, d, 0.0).rgb;
         float efbm = e.r * 0.625 + e.g * 0.25 + e.b * 0.125;
         float erosion = mix(efbm, 1.0 - efbm, clamp(h * 6.0, 0.0, 1.0));
-        base = clamp(cloudRemap(base, erosion * 0.6 * atmos.cloud5.x, 1.0, 0.0, 1.0), 0.0, 1.0);
+        base = clamp(cloudRemap(base, erosion * 0.55 * atmos.cloud5.x, 1.0, 0.0, 1.0), 0.0, 1.0);
     }
     float sigma = type == 0 ? kCloudSigma : type == 1 ? 0.02
         : type == 2                                   ? 0.004
