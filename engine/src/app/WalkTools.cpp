@@ -86,7 +86,7 @@ const char* kindName(kotor::EntityKind kind)
 bool isOptionKey(const std::string& key)
 {
     return key == "timeout" || key == "stop" || key == "range" || key == "kinds" || key == "nth" || key == "kills" || key == "powers" || key == "heal" || key == "below"
-        || key == "on";
+        || key == "on" || key == "maxgear";
 }
 
 bool isFlagWord(const std::string& word)
@@ -631,6 +631,15 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         timeout_ = option("timeout", 30.0);
         return 0;
     }
+    if (verb_ == "race") {
+        timeout_ = option("timeout", 900.0);
+        raceSeen_ = false;
+        raceFire_ = 0;
+        raceTicks_ = 0;
+        raceSpeed_ = 0.0f;
+        raceModule_ = game.module();
+        return 0;
+    }
     if (verb_ == "galaxy") {
         // The galaxy map screen's planet pick: `galaxy <planetary.2da row>` once the map is up (OK when the pick was
         // accepted, FAIL: not-open, planet-unavailable); `galaxy list` prints the planets the map offers.
@@ -918,6 +927,59 @@ void WalkDriver::scanFallen(GameSession& game)
     deadScanned_ = true;
 }
 
+// The swoop race as a player runs it: only the public view is read, the only inputs are the steering axis and the
+// gear shift (the fire key, one gear per press, MiniGame3D's OnFire path). The bot shifts up whenever the gear
+// global is below maxgear=<n> (default 6), keeps to the boost pads (trigger followers) and steers round obstacles.
+// OK when the minigame has ended (the shipped scripts' EndGame / module change); FAIL `no-race` when none starts.
+int WalkDriver::pollRace(GameSession& game)
+{
+    if (!game.miniGameActive()) {
+        if (raceSeen_) {
+            const auto found = game.scriptWorld().globals.find("MIN_RACE_GEAR");
+            return done(game, true, concat("ticks=", raceTicks_, " peak_speed=", fixed(raceSpeed_, 1), " gear=",
+                                           found != game.scriptWorld().globals.end() ? found->second.asInt() : 0,
+                                           " module_before=", raceModule_));
+        }
+        return sim_ - stepStart_ > timeout_ ? done(game, false, "reason=no-race") : 0;
+    }
+    raceSeen_ = true;
+    ++raceTicks_;
+    const MiniGameView view = game.miniGameView();
+    raceSpeed_ = std::max(raceSpeed_, view.speed);
+    const auto found = game.scriptWorld().globals.find("MIN_RACE_GEAR");
+    const std::int64_t gear = found != game.scriptWorld().globals.end() ? found->second.asInt() : 0;
+    const std::int64_t maxGear = static_cast<std::int64_t>(option("maxgear", 6.0));
+    MiniGameInput input;
+    if (gear >= 0 && gear < maxGear && --raceFire_ <= 0) {
+        input.fire = true;
+        raceFire_ = 8;
+    }
+    if (gear >= 1) {
+        const float x = view.playerPosition.x;
+        const float y = view.playerPosition.y;
+        float wanted = x;
+        float bestPad = 1e9f;
+        for (const MiniGameFollowerView& pad : view.enemies) {
+            const float ahead = pad.position.y - y;
+            if (pad.trigger && ahead > 10.0f && ahead < bestPad) {
+                bestPad = ahead;
+                wanted = pad.position.x;
+            }
+        }
+        float bestObstacle = 1e9f;
+        for (const MiniGameObstacleView& obstacle : view.obstacles) {
+            const float ahead = obstacle.position.y - y;
+            if (ahead > 0.0f && ahead < 150.0f && ahead < bestObstacle && std::fabs(obstacle.position.x - wanted) < 8.0f) {
+                bestObstacle = ahead;
+                wanted = obstacle.position.x + (x >= obstacle.position.x ? 9.0f : -9.0f);
+            }
+        }
+        input.axisX = std::clamp((wanted - x) * 0.25f, -1.0f, 1.0f);
+    }
+    game.miniGameSetInput(input);
+    return sim_ - stepStart_ > timeout_ ? done(game, false, "reason=timeout") : 0;
+}
+
 int WalkDriver::poll(GameSession& game)
 {
     scanFallen(game);
@@ -931,6 +993,7 @@ int WalkDriver::poll(GameSession& game)
         return sim_ >= idleUntil_ ? done(game, true, "") : 0;
     }
     if (verb_ == "partyselect") return pollPartySelect(game);
+    if (verb_ == "race") return pollRace(game);
     if (verb_ == "galaxy") {
         if (!game.galaxyMapOpen()) {
             return sim_ - stepStart_ > timeout_ ? done(game, false, "reason=map-not-open") : 0;
