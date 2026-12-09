@@ -1,0 +1,9 @@
+autodialogue first
+idle 3
+goto 65.8,47.6 timeout=100
+goto 65,49 timeout=30
+goto 64.8,50.5 timeout=30
+goto 64.81,51.96 timeout=30
+idle 20
+list kinds=creature,door,trigger range=30
+expect global DISCOVERY_STOP = 99
