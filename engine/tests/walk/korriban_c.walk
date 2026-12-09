@@ -1,0 +1,69 @@
+# Korriban C: from the save in the Academy where Uthar has declared the player worthy (korr_m35aa, "5. Korriban" save
+# 000441, journal kor35_waysith 30): Uthar takes the player to the tomb of Naga Sadow (korr_m39aa); the rockfall
+# corridor and the wraid; the rancor trap (k39_trg_terentat closes and locks doors 3 and 4: the lever k_kor_openlever
+# opens them again, k_pkor_useopen); the cold grenade (k39_plc_coldpill) freezes the acid pool (k39_plc_acidpool); the
+# Star Map; the cerulean saber; Uthar and Yuthura turn on the player and both are killed (kor35_waysith 50).
+# Every fight is combat this branch does not prove (companions do not fight): kills are asserted one by one.
+autodialogue off
+idle 2
+goto kor35_utharwynn timeout=400
+talk kor35_utharwynn timeout=100
+dialogue first timeout=300
+autodialogue first
+idle 10
+expect module korr_m39aa
+expect journal kor35_waysith = 40
+goto 52,108 timeout=300
+fight range=30 timeout=200 heal=50
+goto k39_door_trap3 timeout=300
+use k39_door_trap3 timeout=60
+goto 70.5,33 timeout=200
+idle 5
+fight range=40 timeout=300 heal=50
+expect dead kor39_rancor
+use k_kor_openlever timeout=200
+use k39_door_trap4 timeout=60
+goto 70.4,19 timeout=200
+use k39_plc_coldpill timeout=60
+loot
+expect item k39_itm_coldgren > 0
+use k39_door_trap3 timeout=100
+idle 3
+goto 78,108 timeout=400
+use kor39_dooracid timeout=60
+autodialogue hint k39_plc_acidpool:0=0
+idle 5
+goto 100,108 timeout=100
+goto 112,108 timeout=200
+use k39_door_starmap timeout=100
+goto 128,108 timeout=200
+idle 10
+autodialogue first
+use k39_plc_starmap timeout=100
+idle 10
+expect journal kor33_findstarmap = 40
+expect item k39_itm_coldgren < 1
+goto 126,110.5 timeout=40
+goto 128.5,111 timeout=40
+goto 130.9,110.4 timeout=40
+goto 134,110 timeout=40
+use k39_sabersarc timeout=100
+loot
+expect item k39_itm_cersaber > 0
+idle 5
+goto 128.5,111 timeout=60
+goto 118.6,110.2 timeout=100
+idle 5
+goto 112,108 timeout=100
+idle 20
+goto 96,108 timeout=100
+autodialogue off
+talk kor39_utharwynn timeout=100
+dialogue first timeout=400
+autodialogue first
+idle 10
+fight range=40 timeout=400 heal=50
+expect dead kor39_utharwynn
+expect dead kor39_yuthura
+expect journal kor35_waysith = 50
+idle 10

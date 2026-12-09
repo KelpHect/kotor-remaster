@@ -1,0 +1,33 @@
+# Korriban D: from save 000453 (korr_m39aa, kor35_waysith 50, both Sith dead) out of the tomb, through the Valley of the
+# Dark Lords (korr_m36aa), the Academy (korr_m35aa) and Dreshdae (korr_m33ab, korr_m33aa) to the Ebon Hawk
+# (k33_trg_ebonhawk) and the galaxy map: with the four star maps found, row 9 of planetary.2da is the one planet on offer.
+autodialogue first
+idle 3
+goto kor39_kor36 timeout=300
+use kor39_kor36 timeout=60
+module korr_m36aa timeout=60
+idle 5
+goto kor36_kor35 timeout=900
+fight range=30 timeout=300 heal=50
+goto kor36_kor35 timeout=900
+use kor36_kor35 timeout=60
+module korr_m35aa timeout=60
+idle 5
+goto kor35_kor33b timeout=900
+use kor35_kor33b timeout=60
+module korr_m33ab timeout=60
+idle 5
+goto kor33b_kor33a timeout=900
+# the door stands open from the retail save: walking 2 m through it is the player's way (updateDoorWalkThrough)
+goto 4,3.2 timeout=100 through
+module korr_m33aa timeout=60
+idle 5
+goto k33_trg_ebonhawk timeout=900 through
+module ebo_m12aa timeout=120
+idle 5
+goto GalaxyMap timeout=200
+idle 5
+use GalaxyMap timeout=60
+galaxy list timeout=30
+galaxy 9 timeout=30
+idle 10

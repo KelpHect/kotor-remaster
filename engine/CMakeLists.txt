@@ -498,6 +498,11 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_kashyyyk_f kashyyyk_f.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000312 - Game311" 1200)
         kotor_add_save_walk(kotor_walk_kashyyyk_g kashyyyk_g.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000275 - Game274" 1200)
         kotor_add_save_walk(kotor_walk_kashyyyk_i kashyyyk_i.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000318 - Game317" 1200)
+        # Korriban, save by save ("My kotor saves 1.1/5. Korriban"; tests/walk/korriban_*.walk).
+        kotor_add_save_walk(kotor_walk_korriban_a korriban_a.walk "My kotor saves 1.1/5. Korriban/000392 - Game391" 1800)
+        kotor_add_save_walk(kotor_walk_korriban_b korriban_b.walk "My kotor saves 1.1/5. Korriban/000404 - Game403" 1800)
+        kotor_add_save_walk(kotor_walk_korriban_c korriban_c.walk "My kotor saves 1.1/5. Korriban/000441 - Game440" 1800)
+        kotor_add_save_walk(kotor_walk_korriban_d korriban_d.walk "My kotor saves 1.1/5. Korriban/000453 - Game452" 1800)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding

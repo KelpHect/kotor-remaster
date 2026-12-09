@@ -772,6 +772,9 @@ RayResult NavMesh::stepAgainstWalls(Vec3 from, int fromTri, Vec3 to, float radiu
     float stop = 2.0f;
     const DoorLine* hit = nullptr;
     for (const DoorLine& wall : walls_) {
+        if (goneEntities_ != nullptr && wall.entity < goneEntities_->size() && (*goneEntities_)[wall.entity] != 0) {
+            continue; // The placeable was destroyed.
+        }
         if (from.z < wall.zMin - 0.5f || from.z > wall.zMax + 0.1f) {
             continue; // Another floor, or a face above the head.
         }
@@ -1665,6 +1668,13 @@ nav::NavMesh* GameSession::navMesh()
         nav_->doorStates.assign(nav_->mesh->doors().size(), 0);
         ++nav_->doorVersion;
     }
+    // A destroyed placeable (DestroyObject, e.g. the acid wall of k_pkor_destacid) no longer blocks a step: its pwk
+    // walls stay in the cached plan, tagged with the entity, and are skipped while the entity is gone.
+    nav_->goneEntities.assign(scene_.entities.size(), 0);
+    for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
+        nav_->goneEntities[i] = scene_.entities[i].kind == kotor::EntityKind::Placeable && scene_.entities[i].dead ? 1 : 0;
+    }
+    nav_->mesh->setGoneEntities(&nav_->goneEntities);
     const std::vector<nav::DoorLine>& doors = nav_->mesh->doors();
     for (std::size_t d = 0; d < doors.size(); ++d) {
         const std::size_t index = doors[d].entity;
