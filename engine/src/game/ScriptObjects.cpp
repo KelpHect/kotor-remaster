@@ -149,6 +149,10 @@ int factionOf(const ScriptApi& api, std::uint32_t object)
     }
     const std::size_t entity = api.entityFor(object);
     if (entity != kNone) {
+        // Party members stand in the player's faction (same rule as the combat code, ScriptCombat factionOf).
+        if (api.scene().entities[entity].partyAvatar) {
+            return 0;
+        }
         return static_cast<int>(api.scene().entities[entity].faction);
     }
     return api.session.factionOfObject(object);
@@ -343,6 +347,7 @@ struct SkillInfo {
     bool known = false;
     bool untrained = true;
     std::int32_t ability = -1; // 0..5 in Str Dex Con Int Wis Cha order
+    bool armorPenalty = false; // skills.2da armorcheckpenalty (005aa570 flag 0x4)
 };
 
 SkillInfo skillInfo(const ScriptApi& api, std::int64_t skill)
@@ -358,6 +363,9 @@ SkillInfo skillInfo(const ScriptApi& api, std::int64_t skill)
     if (untrainedColumn >= 0) {
         info.untrained = table->cell(row, static_cast<std::size_t>(untrainedColumn)) != "0";
     }
+    if (const int armorColumn = table->columnIndex("armorcheckpenalty"); armorColumn >= 0) {
+        info.armorPenalty = table->cell(row, static_cast<std::size_t>(armorColumn)) == "1";
+    }
     const int abilityColumn = table->columnIndex("keyability");
     if (abilityColumn >= 0) {
         const std::string key = lowerText(table->cell(row, static_cast<std::size_t>(abilityColumn)));
@@ -371,38 +379,48 @@ SkillInfo skillInfo(const ScriptApi& api, std::int64_t skill)
     return info;
 }
 
-// retail 005aa570: -1 for a non-creature; a skill past the table is 0; an
-// untrained skill the table does not allow is 0; otherwise the rank plus the key
-// ability modifier. The player and companions add their feat bonuses
-// (Rules::skillBonus); item, effect and armour penalties are not modelled here
-// (evidence gap).
-Cells getSkillRank(ActionCall& call)
+// retail 005aa570 GetSkillRank, the one function the scripts (GetSkillRank, 315) and the engine's own skill checks
+// (GameSession::skillRank: locks, mines, awareness) share. -1 for a non-creature; a skill past the table is 0; an
+// untrained skill the table does not allow with no ranks is 0; otherwise
+//   rank + the skill effects (004f3fe0 case 5: increases and decreases each capped at 30)
+//        + the key ability's modifier, with the ability effects in it (increase cap 20, decrease cap 30)
+//        + the armor check penalty of what is worn, for skills flagged armorcheckpenalty (the 0x4 bit of the table)
+//        + the feat bonuses (Rules::skillBonus), clamped to -127..127.
+// Item properties reach it as held effects (GameSession::syncItemEffects), so skill and ability items count here.
+// Not modelled: the -4 retail takes off a Strength or Dexterity skill while FUN_004ee210 holds (not traced), and the
+// +0x43c term of Computer Use (FUN_004ae7a0 object, not traced).
+std::int32_t skillRankOf(ScriptApi api, std::uint32_t target, std::int64_t skill)
 {
-    ScriptApi api = call.api();
-    const std::int64_t skill = call.intArg(0);
-    const std::uint32_t target = call.objectArg(1);
     const std::optional<Sheet> sheet = sheetOf(api, target);
     if (!sheet.has_value()) {
-        return ActionCall::retInt(-1);
+        return -1;
     }
     const SkillInfo info = skillInfo(api, skill);
     if (!info.known) {
-        return ActionCall::retInt(0);
+        return 0;
     }
     const std::size_t slot = static_cast<std::size_t>(skill);
     const std::int32_t rank = slot < sheet->skills.size() ? sheet->skills[slot] : 0;
     if (rank == 0 && !info.untrained) {
-        return ActionCall::retInt(0);
+        return 0;
     }
     std::int32_t total = rank;
     if (info.ability >= 0) {
-        total += abilityModifier(sheet->abilities[static_cast<std::size_t>(info.ability)]);
+        total += abilityModifier(sheet->abilities[static_cast<std::size_t>(info.ability)]
+                                 + abilityEffectDelta(api, target, info.ability));
     }
     const Rules& rules = api.session.rules();
     if (rules.loaded()) {
         const std::string name = rules.skillName(static_cast<std::int32_t>(skill));
         if (target == api.pc()) {
             total += rules.skillBonus(api.session.character(), name);
+            if (info.armorPenalty) {
+                for (const InventoryItem& item : api.session.character().inventory) {
+                    if (item.equipped) {
+                        total -= std::abs(rules.baseItemInt(item.baseItem, "armorcheckpen", 0));
+                    }
+                }
+            }
         } else if (const std::size_t index = api.entityFor(target); index != kNone) {
             if (const CompanionState* companion = companionFor(api, api.scene().entities[index]);
                 companion != nullptr) {
@@ -424,7 +442,12 @@ Cells getSkillRank(ActionCall& call)
         }
     }
     total += std::min(gain, 30) - std::min(loss, 30);
-    return ActionCall::retInt(total);
+    return std::clamp(total, -127, 127);
+}
+
+Cells getSkillRank(ActionCall& call)
+{
+    return ActionCall::retInt(skillRankOf(call.api(), call.objectArg(1), call.intArg(0)));
 }
 
 // GetHasSkill(skill, creature): true when the creature has ranks in it. No
@@ -542,8 +565,8 @@ Cells getLevelByClass(ActionCall& call)
     return ActionCall::retInt(0);
 }
 
-// GetAbilityScore(creature, ability): the base score; item and effect bonuses are
-// not added (evidence gap).
+// GetAbilityScore(creature, ability): the base score plus the held ability effects (004f3fe0 case 4,
+// increases capped at 20, decreases at 30); item bonuses are not added (fx-items).
 Cells getAbilityScore(ActionCall& call)
 {
     const std::optional<Sheet> sheet = sheetOf(call.api(), call.objectArg(0));
@@ -551,7 +574,9 @@ Cells getAbilityScore(ActionCall& call)
     if (!sheet.has_value() || ability < 0 || ability > 5) {
         return ActionCall::retInt(0);
     }
-    return ActionCall::retInt(sheet->abilities[static_cast<std::size_t>(ability)]);
+    return ActionCall::retInt(std::max<std::int32_t>(
+        0, sheet->abilities[static_cast<std::size_t>(ability)]
+               + abilityEffectDelta(call.api(), call.objectArg(0), static_cast<std::int32_t>(ability))));
 }
 
 Cells getAbilityModifier(ActionCall& call)
@@ -561,7 +586,9 @@ Cells getAbilityModifier(ActionCall& call)
     if (!sheet.has_value() || ability < 0 || ability > 5) {
         return ActionCall::retInt(0);
     }
-    return ActionCall::retInt(abilityModifier(sheet->abilities[static_cast<std::size_t>(ability)]));
+    return ActionCall::retInt(abilityModifier(
+        sheet->abilities[static_cast<std::size_t>(ability)]
+        + abilityEffectDelta(call.api(), call.objectArg(1), static_cast<std::int32_t>(ability))));
 }
 
 // retail 00539610: 0 for an invalid object; creatures report their own hit points;
@@ -729,7 +756,7 @@ Cells getIsPC(ActionCall& call)
 Cells objectToString(ActionCall& call)
 {
     char buffer[16];
-    std::snprintf(buffer, sizeof buffer, "%x", static_cast<unsigned>(call.objectArgOrInvalid(0)));
+    std::snprintf(buffer, sizeof buffer, "%x", call.objectArgOrInvalid(0));
     return ActionCall::retString(buffer);
 }
 
@@ -813,7 +840,7 @@ Cells distanceToObject(ActionCall& call)
     if (!isSpatial(api, from) || !isSpatial(api, to)) {
         return ActionCall::retFloat(-1.0);
     }
-    return ActionCall::retFloat(distance3(api.position(from), api.position(to)));
+    return ActionCall::retFloat(static_cast<double>(distance3(api.position(from), api.position(to))));
 }
 
 Cells distanceToObject2D(ActionCall& call)
@@ -824,7 +851,7 @@ Cells distanceToObject2D(ActionCall& call)
     if (!isSpatial(api, from) || !isSpatial(api, to)) {
         return ActionCall::retFloat(-1.0);
     }
-    return ActionCall::retFloat(distance2(api.position(from), api.position(to)));
+    return ActionCall::retFloat(static_cast<double>(distance2(api.position(from), api.position(to))));
 }
 
 // GetDistanceBetween: 0.0 on failure.
@@ -836,7 +863,7 @@ Cells distanceBetween(ActionCall& call)
     if (!isSpatial(api, a) || !isSpatial(api, b)) {
         return ActionCall::retFloat(0.0);
     }
-    return ActionCall::retFloat(distance3(api.position(a), api.position(b)));
+    return ActionCall::retFloat(static_cast<double>(distance3(api.position(a), api.position(b))));
 }
 
 Cells distanceBetween2D(ActionCall& call)
@@ -847,7 +874,7 @@ Cells distanceBetween2D(ActionCall& call)
     if (!isSpatial(api, a) || !isSpatial(api, b)) {
         return ActionCall::retFloat(0.0);
     }
-    return ActionCall::retFloat(distance2(api.position(a), api.position(b)));
+    return ActionCall::retFloat(static_cast<double>(distance2(api.position(a), api.position(b))));
 }
 
 // retail 00537fe0: the facing in degrees, 0..360; -1.0 for an object without one.
@@ -862,7 +889,7 @@ Cells getFacing(ActionCall& call)
     if (degrees < 0.0f) {
         degrees += 360.0f;
     }
-    return ActionCall::retFloat(degrees);
+    return ActionCall::retFloat(static_cast<double>(degrees));
 }
 
 // ---- locations (Wave 1) --------------------------------------------------------
@@ -900,7 +927,7 @@ Cells positionFromLocation(ActionCall& call)
 Cells facingFromLocation(ActionCall& call)
 {
     const LocationData* location = call.api().sim().engine.get<LocationData>(call.engineArg(0));
-    return ActionCall::retFloat(location != nullptr ? location->facing : 0.0f);
+    return ActionCall::retFloat(static_cast<double>(location != nullptr ? location->facing : 0.0f));
 }
 
 // The K1 action table has no GetAreaFromLocation (TSL added it); a location's
@@ -935,7 +962,8 @@ Cells createObject(ActionCall& call)
             api.spawnCreature(resref, location->position, location->facing / kDegrees));
     }
     script::GameObject& object = call.world.addObject(resref, 100, 0, true);
-    object.position = {location->position.x, location->position.y, location->position.z};
+    object.position = {static_cast<double>(location->position.x), static_cast<double>(location->position.y),
+                       static_cast<double>(location->position.z)};
     object.attrs["object_type"] = type;
     return ActionCall::retObject(object.id);
 }
@@ -1291,7 +1319,7 @@ std::vector<std::uint32_t> persistentMembers(const ScriptApi& api, std::uint32_t
         disc = true;
         centre = api.position(persistent);
         radius = static_cast<float>(
-            attrReal(*api.world().get(persistent), "radius", kDefaultAoeRadius));
+            attrReal(*api.world().get(persistent), "radius", static_cast<double>(kDefaultAoeRadius)));
     }
     std::vector<std::uint32_t> members;
     if (vertices == nullptr && !disc) {
@@ -1689,7 +1717,7 @@ Cells printInteger(ActionCall& call)
 Cells printObject(ActionCall& call)
 {
     char buffer[16];
-    std::snprintf(buffer, sizeof buffer, "%x", static_cast<unsigned>(call.objectArgOrInvalid(0)));
+    std::snprintf(buffer, sizeof buffer, "%x", call.objectArgOrInvalid(0));
     call.api().log(std::string("PrintObject: ") + buffer);
     return ActionCall::none();
 }
@@ -1873,6 +1901,26 @@ std::int32_t creatureTotalLevel(ScriptApi api, std::uint32_t object)
 {
     const std::optional<Sheet> sheet = sheetOf(api, object);
     return sheet.has_value() ? totalLevels(*sheet) : 0;
+}
+
+std::int32_t creatureRace(ScriptApi api, std::uint32_t object)
+{
+    const std::optional<Sheet> sheet = sheetOf(api, object);
+    return sheet.has_value() ? sheet->race : 0;
+}
+
+std::int32_t creatureBaseAbility(ScriptApi api, std::uint32_t object, std::int32_t ability)
+{
+    const std::optional<Sheet> sheet = sheetOf(api, object);
+    if (!sheet.has_value() || ability < 0 || ability > 5) {
+        return 10;
+    }
+    return sheet->abilities[static_cast<std::size_t>(ability)];
+}
+
+std::int32_t creatureSkillRank(ScriptApi api, std::uint32_t target, std::int32_t skill)
+{
+    return skillRankOf(api, target, skill);
 }
 
 void registerObjectActions(HandlerTable& table)
@@ -2480,9 +2528,9 @@ int runObjectsFamilyTest(GameSession& game)
         check(doors.size() >= 2 && objOf(227, {num(8), obj(pc), num(1)}) == doors[0].second
                   && objOf(227, {num(8), obj(pc), num(2)}) == doors[1].second,
               "nearest_object_by_type_mask");
-        const std::vector<Value> here = call(215, {{Value::makeFloat(origin.x + 7.0),
-                                                    Value::makeFloat(origin.y),
-                                                    Value::makeFloat(origin.z)},
+        const std::vector<Value> here = call(215, {{Value::makeFloat(static_cast<double>(origin.x) + 7.0),
+                                                    Value::makeFloat(static_cast<double>(origin.y)),
+                                                    Value::makeFloat(static_cast<double>(origin.z))},
                                                    real(0.0)});
         const std::int64_t location = here.empty() ? 0 : here.front().integer;
         check(objOf(228, {num(1), {Value::makeEngine(location)}, num(1)}) == clones[1],
@@ -2600,8 +2648,8 @@ int runObjectsFamilyTest(GameSession& game)
     // ---- shapes ----
     {
         const kotor::Vec3 at = game.actorPosition(clones[1]);
-        const std::vector<Value> spot = call(215, {{Value::makeFloat(at.x), Value::makeFloat(at.y),
-                                                    Value::makeFloat(at.z)},
+        const std::vector<Value> spot = call(215, {{Value::makeFloat(static_cast<double>(at.x)), Value::makeFloat(static_cast<double>(at.y)),
+                                                    Value::makeFloat(static_cast<double>(at.z))},
                                                    real(0.0)});
         const std::int64_t location = spot.empty() ? 0 : spot.front().integer;
         const auto shapeVisit = [&](std::int64_t shape, double size) {

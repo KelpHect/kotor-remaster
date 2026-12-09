@@ -31,20 +31,23 @@
 //    state changes (states 0, 1, 3 are day, 2 and 4 night).
 //  - 0068dd30: music layers with priority (override 4, battle 2, background 1) and a
 //    1000 ms fade out; 0068e1f0 is the music start itself (FadeAndStop 800 ms when the area
-//    track stops, 1000 ms on a layer switch, a failed play retries after 10 s).
+//    track stops, 1000 ms on a layer switch, a failed play retries after 10 s). A switch only
+//    fades the playing track out: the next starts 10 ms after it stops (+0xd0 = 10, counted
+//    by 0068ef80 while no music stream plays). The stream starts at full volume (005dca30 has
+//    no fade-in) and plays once (the music stream's loop flag is 0, 0068df40 -> 005d5b40).
+//  - 0068ef80: when the area or battle track ends by itself, the next play waits the area's
+//    MusicDelay (+0xcc, at least 1 ms, 0068ee80; 30000 until an area sets it, 0068df40).
 //  - PriorityGroups.2da: the area, battle and menu music play in group 2 (Streams_Music,
 //    volume 64, music volume), the stinger in group 1, the conversation AmbientTrack and the
 //    ambient loop in group 4 (Looping_AreaWide, volume 95, sound-effects volume); streams
 //    scale linearly by group/127 * source/127 (005dc930).
 //  - 0068db30: a stinger is chosen at random among the non-empty Stinger1..3 columns
 //    of the battle row and played once as its own stream.
-//  - 004f3580 / 004ed110: a creature entering combat arms a timer that starts the
-//    battle track; when the timer expires the track stops (ScriptCombat's 8 s combat
-//    state stands in for that timer: the DURATION 2DA it reads was not traced).
+//  - 004f3580 / 004ed110: a creature entering combat arms a timer of ExcitedDuration.2da's
+//    DURATION column that starts the battle track; when the timer expires the track stops.
 //  - swkotor.ini [Sound Options] "Number 3D Voices=16".
-// Inferred (no retail trace): the fade-in length, the MusicDelay replay rule (the area track plays once, then waits
-// MusicDelay ms before it plays again; 0 loops without a gap), and the hand-off of a
-// stolen voice when more than 16 positional sounds want to play.
+// Inferred (no retail trace): the hand-off of a stolen voice when more than 16 positional
+// sounds want to play.
 
 namespace ke {
 
@@ -97,6 +100,9 @@ void AreaAmbience::startArea()
     areaMusicOn_ = true;
     delayLeftMs_ = -1.0;
     musicRetryMs_ = -1.0;
+    switchingVoice_ = 0;
+    switchWaitMs_ = -1.0;
+    stingerAhead_ = false;
     excited_.clear();
     stingerVoice_ = 0;
     stingerResource_.clear();
@@ -183,16 +189,29 @@ void AreaAmbience::update(float dt)
         applyAmbientVolume();
     }
 
-    // MusicDelay: the area track plays once, then waits before it plays again.
-    if (music_.layer == MusicLayer::Area && !music_.loops
+    // A layer switch: the faded track has to stop first, then the next starts 10 ms later (0068ef80).
+    if (switchingVoice_ != 0) {
+        if (!mixer.voiceActive(switchingVoice_)) {
+            switchingVoice_ = 0;
+            switchWaitMs_ = 10.0;
+        }
+    } else if (switchWaitMs_ >= 0.0) {
+        switchWaitMs_ -= static_cast<double>(dt) * 1000.0;
+        if (switchWaitMs_ <= 0.0) {
+            switchWaitMs_ = -1.0;
+            refreshMusic(true);
+        }
+    }
+
+    // MusicDelay (0068ef80): the area or battle track plays once, then waits before it plays again.
+    if ((music_.layer == MusicLayer::Area || music_.layer == MusicLayer::Battle) && !music_.loops
         && !(music_.voice != 0 && mixer.voiceActive(music_.voice))) {
         if (delayLeftMs_ < 0.0) {
-            delayLeftMs_ = static_cast<double>(std::max(owner_.areaAudio_.musicDelay, 0));
+            delayLeftMs_ = static_cast<double>(std::max(owner_.areaAudio_.musicDelay, 1));
         } else {
             delayLeftMs_ -= static_cast<double>(dt) * 1000.0;
         }
         if (delayLeftMs_ <= 0.0) {
-            music_ = {};
             delayLeftMs_ = -1.0;
             refreshMusic(true);
         }
@@ -283,13 +302,17 @@ int AreaAmbience::startMusicVoice(const std::string& resource, MusicLayer layer,
     if (!data) {
         return 0;
     }
-    const bool loops = layer != MusicLayer::Area || owner_.areaAudio_.musicDelay <= 0;
+    // The area controller's music stream (area and battle tracks) plays once (0068df40 -> 005d5b40(0)) and starts
+    // at full volume (005dca30 has no fade-in). The menu music and the conversation track are other streams
+    // (005f9af0, 0062a8b0) that this engine plays on the same voice; they keep their loop and crossfade.
+    const bool controller = controllerLayer(layer);
+    const bool loops = !controller;
     audio::Mixer& mixer = owner_.mixer_;
     mixer.tagNextPlay({AudioSystem::kGroupMusic, 127, 1});
     const int voice = mixer.play(data, layer == MusicLayer::Conversation ? audio::Bus::Effects
                                                                          : audio::Bus::Music,
                                  volume * layerGain(layer), loops, false);
-    if (voice != 0 && fadeIn) {
+    if (voice != 0 && fadeIn && !controller) {
         mixer.setVoiceFade(voice, 0.0f);
         mixer.fadeVoice(voice, 1.0f, kMusicFade, false);
     }
@@ -300,10 +323,15 @@ int AreaAmbience::startMusicVoice(const std::string& resource, MusicLayer layer,
 void AreaAmbience::refreshMusic(bool immediate)
 {
     audio::Mixer& mixer = owner_.mixer_;
+    if (!immediate && (switchingVoice_ != 0 || switchWaitMs_ >= 0.0)
+        && (controllerLayer(desiredMusic().layer) || desiredMusic().layer == MusicLayer::None)) {
+        return; // the faded track's stop starts whatever is wanted then
+    }
+    switchingVoice_ = 0;
+    switchWaitMs_ = -1.0;
     const Desired wanted = desiredMusic();
     const bool alive = music_.voice != 0 && mixer.voiceActive(music_.voice);
-    const bool waiting = music_.layer == MusicLayer::Area && !music_.loops && !alive
-        && delayLeftMs_ >= 0.0;
+    const bool waiting = controllerLayer(music_.layer) && !music_.loops && !alive && delayLeftMs_ >= 0.0;
     if (wanted.layer == music_.layer && wanted.resource == music_.resource
         && (alive || waiting)) {
         if (alive && music_.layer == MusicLayer::Ui) {
@@ -320,6 +348,19 @@ void AreaAmbience::refreshMusic(bool immediate)
             // over 1000 ms.
             const bool stoppingArea = wanted.layer == MusicLayer::None && music_.layer == MusicLayer::Area;
             mixer.fadeVoice(music_.voice, 0.0f, stoppingArea ? 0.8f : kMusicFade, true);
+            if (controllerLayer(music_.layer) && controllerLayer(wanted.layer)) {
+                // 0068dd30: the switch only fades the track out; 0068ef80 starts the next 10 ms after it stops.
+                // The stinger goes with the request (0068db30 from 0068dd30), not with the deferred start.
+                switchingVoice_ = music_.voice;
+                music_ = {};
+                delayLeftMs_ = -1.0;
+                musicRetryMs_ = -1.0;
+                if (wanted.layer == MusicLayer::Battle && previous != MusicLayer::Battle) {
+                    playStinger();
+                    stingerAhead_ = true;
+                }
+                return;
+            }
         }
     }
     music_ = {};
@@ -339,9 +380,10 @@ void AreaAmbience::refreshMusic(bool immediate)
     music_.voice = voice;
     music_.resource = wanted.resource;
     music_.layer = wanted.layer;
-    if (wanted.layer == MusicLayer::Battle && previous != MusicLayer::Battle) {
+    if (wanted.layer == MusicLayer::Battle && previous != MusicLayer::Battle && !stingerAhead_) {
         playStinger();
     }
+    stingerAhead_ = false;
 }
 
 float AreaAmbience::layerGain(MusicLayer layer) const
@@ -751,10 +793,10 @@ bool AreaAmbience::startEmitterSound(Emitter& emitter)
         // Over the 3D voice budget: retail 005d8eb0 steals the playing 3D sound whose priority group has the
         // largest Priority number, and only when that number is greater than the new sound's.
         const float mine = distanceTo(at);
-        const auto priorityOf = [&](const kotor::SoundEmitter& def) {
-            const int group = def.looping
-                ? (def.positional ? AudioSystem::kGroupLoopPositional : AudioSystem::kGroupLoopAreaWide)
-                : (def.positional ? AudioSystem::kGroupSinglePositional : AudioSystem::kGroupSingleGlobal);
+        const auto priorityOf = [&](const kotor::SoundEmitter& sound) {
+            const int group = sound.looping
+                ? (sound.positional ? AudioSystem::kGroupLoopPositional : AudioSystem::kGroupLoopAreaWide)
+                : (sound.positional ? AudioSystem::kGroupSinglePositional : AudioSystem::kGroupSingleGlobal);
             return owner_.priorityGroup(group).priority;
         };
         const int newPriority = priorityOf(def);

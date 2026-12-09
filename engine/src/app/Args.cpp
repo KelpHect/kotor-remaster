@@ -128,6 +128,42 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.backgroundFps = std::atoi(requireValue());
             continue;
         }
+        if (arg == "--remaster" || arg == "--remaster-no-jitter" || arg == "--remaster-no-mv"
+            || arg == "--remaster-framegen" || arg == "--remaster-pillarbox" || arg == "--rt-shadows"
+            || arg == "--rt-ao" || arg == "--rt-reflections" || arg == "--rt-gi" || arg == "--shadow-maps"
+            || arg == "--rt-unsupported" || arg == "--rt-stats" || arg == "--rt-full-workload" || arg == "--rt-soft-shadows"
+            || arg == "--rt-emissive" || arg == "--pt" || arg == "--pt-reference" || arg == "--rt-caustics"
+            || arg == "--pt-no-restir" || arg == "--pt-no-sun" || arg == "--remaster-hdr-calibrate"
+            || arg == "--remaster-hdr-wide-gamut" || arg == "--remaster-options" || arg == "--remaster-ao"
+            || arg == "--remaster-bloom" || arg == "--remaster-tonemap" || arg == "--remaster-volumetrics"
+            || arg == "--remaster-debug-materials" || arg == "--remaster-no-culling") {
+            result.options.remasterArgs.emplace_back(std::string(arg), std::string());
+            continue;
+        }
+        if (arg == "--remaster-upscaler" || arg == "--remaster-quality" || arg == "--remaster-scale"
+            || arg == "--remaster-sharpness" || arg == "--remaster-fps" || arg == "--remaster-debug-view"
+            || arg == "--rt-denoiser" || arg == "--rt-ao-rays" || arg == "--rt-quality" || arg == "--rt-gi-pool" || arg == "--rt-budget-ms" || arg == "--rt-shadow-rays" || arg == "--pt-bounces"
+            || arg == "--pt-spp" || arg == "--pt-exposure" || arg == "--rt-caustic-strength"
+            || arg == "--remaster-hdr" || arg == "--remaster-hdr-peak" || arg == "--remaster-hdr-paper-white"
+            || arg == "--remaster-hdr-black"
+            || arg == "--remaster-msaa" || arg == "--remaster-anisotropy" || arg == "--remaster-ao-radius"
+            || arg == "--remaster-ao-strength" || arg == "--remaster-bloom-intensity"
+            || arg == "--remaster-bloom-knee" || arg == "--remaster-hires-textures"
+            || arg == "--remaster-post-fallback" || arg == "--remaster-fg-record"
+            || arg == "--remaster-fg-record-frames" || arg == "--remaster-scene-light"
+            || arg == "--remaster-scene-light-dir" || arg == "--remaster-materials" || arg == "--remaster-pbr-dir") {
+            const char* value = requireValue();
+            RemasterSettings probe;
+            if (value == nullptr || !applyRemasterArg(std::string(arg), value, probe)) {
+                return fail(std::move(result), std::string(arg) + " has a missing or unknown value");
+            }
+            result.options.remasterArgs.emplace_back(std::string(arg), std::string(value));
+            continue;
+        }
+        if (arg == "--remaster-reset-safe-mode") {
+            result.options.remasterResetSafeMode = true;
+            continue;
+        }
         if (arg == "--start-minimized") {
             result.options.startMinimized = true;
             continue;
@@ -459,6 +495,10 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.noMovies = true;
             continue;
         }
+        if (arg == "--hide-hud") {
+            result.options.hideHud = true;
+            continue;
+        }
         if (arg == "--startup-movies") {
             result.options.startupMovies = true;
             continue;
@@ -485,6 +525,28 @@ ParseResult parseArguments(int argc, char** argv)
                 return fail(std::move(result), "--audio-capture requires a file prefix");
             }
             result.options.audioCapture = value;
+            continue;
+        }
+        if (arg == "--record") {
+            const char* value = requireValue();
+            if (value == nullptr || *value == '\0') {
+                return fail(std::move(result), "--record requires an output file (.mp4)");
+            }
+            result.options.recordPath = value;
+            continue;
+        }
+        if (arg == "--record-fps") {
+            const char* value = requireValue();
+            if (!parseInteger(value, 1, result.options.recordFps) || result.options.recordFps > 240) {
+                return fail(std::move(result), "--record-fps requires frames per second (1-240)");
+            }
+            continue;
+        }
+        if (arg == "--record-substeps") {
+            const char* value = requireValue();
+            if (!parseInteger(value, 1, result.options.recordSubsteps) || result.options.recordSubsteps > 64) {
+                return fail(std::move(result), "--record-substeps requires renders per recorded frame (1-64)");
+            }
             continue;
         }
         if (arg == "--fixed-dt") {
@@ -778,6 +840,21 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.install = value;
             continue;
         }
+        if (arg == "--override-dir") {
+            const char* value = requireValue();
+            if (value == nullptr || *value == '\0') {
+                return fail(std::move(result), "--override-dir requires a folder");
+            }
+            result.options.overrideDirs.emplace_back(value);
+            continue;
+        }
+        if (arg == "--override-max-size") {
+            const char* value = requireValue();
+            if (!parseInteger(value, 0, result.options.overrideMaxSize)) {
+                return fail(std::move(result), "--override-max-size requires a pixel count (0 = unlimited)");
+            }
+            continue;
+        }
         if (arg == "--minigame-render-check") {
             result.options.minigameRenderCheck = true;
             continue;
@@ -984,6 +1061,51 @@ ParseResult parseArguments(int argc, char** argv)
             result.options.sizeGiven = true;
             continue;
         }
+        if (arg == "--gpu-times") {
+            result.options.gpuTimes = true;
+            continue;
+        }
+        if (arg == "--perf-log") {
+            // An optional frame count follows (default 120).
+            result.options.perfLog = 120;
+            if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
+                if (!parseInteger(argv[++i], 1, result.options.perfLog)) {
+                    return fail(std::move(result), "--perf-log takes a frame count >= 1");
+                }
+            }
+            continue;
+        }
+        if (arg == "--texture-dump") {
+            const char* value = requireValue();
+            if (value == nullptr || *value == '\0') {
+                return fail(std::move(result), "--texture-dump requires a folder");
+            }
+            result.options.textureDump = value;
+            continue;
+        }
+        if (arg == "--resize-at") {
+            const char* value = requireValue();
+            int frame = 0;
+            int width = 0;
+            int height = 0;
+            char* end = nullptr;
+            if (value != nullptr) {
+                frame = static_cast<int>(std::strtol(value, &end, 10));
+                if (*end == ':') {
+                    width = static_cast<int>(std::strtol(end + 1, &end, 10));
+                    if (*end == 'x') {
+                        height = static_cast<int>(std::strtol(end + 1, &end, 10));
+                    }
+                }
+            }
+            if (value == nullptr || end == nullptr || *end != '\0' || frame < 1 || width < 64 || height < 64) {
+                return fail(std::move(result), "--resize-at requires FRAME:WIDTHxHEIGHT");
+            }
+            result.options.resizeFrame = frame;
+            result.options.resizeWidth = width;
+            result.options.resizeHeight = height;
+            continue;
+        }
         if (arg == "--title") {
             const char* value = requireValue();
             if (value == nullptr || *value == '\0') {
@@ -998,6 +1120,15 @@ ParseResult parseArguments(int argc, char** argv)
 
     if (!flagMissingValue.empty()) {
         return fail(std::move(result), std::string(flagMissingValue) + " requires a value");
+    }
+    if (!result.options.recordPath.empty() || result.options.recordFps > 0) {
+        // Recording (app/Recorder.h): the session steps exactly one frame of the video per frame, unpaced, and the
+        // mixer is pumped by that step (no device), so the picture and the sound stay in lockstep.
+        if (result.options.recordFps <= 0) {
+            result.options.recordFps = 30;
+        }
+        result.options.fixedDt = 1.0 / static_cast<double>(result.options.recordFps);
+        result.options.noAudio = true;
     }
     return result;
 }
@@ -1040,6 +1171,73 @@ void printUsage()
         << "  --validate            Enable Vulkan validation layers if present\n"
         << "  --vsync / --no-vsync  Swap interval preference\n"
         << "\n"
+        << "Remaster (Vulkan only; every option is off by default, settings.ini keys remaster.*):\n"
+        << "  --remaster            Turn the remaster frame on (offscreen HDR scene, motion vectors)\n"
+        << "  --remaster-upscaler <fsr|off>  FSR 4 ML (default) or off (render scale, plain resample)\n"
+        << "  --remaster-options    Open the remaster options panel at start (F10 toggles it)\n"
+        << "  --remaster-reset-safe-mode  Re-enable the GPU features turned off after a GPU failure (safe mode)\n"
+        << "  --remaster-quality <native|quality|balanced|performance|ultra|custom>\n"
+        << "  --remaster-scale <f>  Render scale with the upscaler off or quality custom (0.25..1)\n"
+        << "  --remaster-sharpness <f>  RCAS sharpening 0..1\n"
+        << "  --remaster-no-jitter / --remaster-no-mv  Measurement switches\n"
+        << "  --remaster-framegen   FSR frame generation (presentation only)\n"
+        << "  --remaster-fg-record <dir>  From frame 60, write the next presented frames (rendered and\n"
+        << "                        generated) and fg_frames.csv (present timestamps) to <dir>\n"
+        << "  --remaster-fg-record-frames <n>  How many (default 24)\n"
+        << "  --remaster-fps <n>    Presentation frame cap (0 keeps the default)\n"
+        << "  --remaster-pillarbox  Keep cutscene cameras at retail's 4:3 inside side bars\n"
+        << "  --remaster-debug-view <mv|reactive|depth>  Show a frame input instead of the frame\n"
+        << "  --remaster-materials <file>  Per-texture surface material overrides (JSON, docs/remaster/materials.md)\n"
+        << "  --remaster-debug-materials  Colour the scene by surface class (metal, water, stone, ...)\n"
+        << "  --rt-shadows          Ray-traced shadows (needs --remaster; shadow maps without ray queries)\n"
+        << "  --rt-ao               Ray-traced ambient occlusion (needs --remaster)\n"
+        << "  --rt-reflections      Ray-traced reflections on environment-mapped surfaces (needs --remaster)\n"
+        << "  --rt-gi               Diffuse GI with a radiance cache (needs --remaster)\n"
+        << "  --shadow-maps         Raster shadow maps for the dynamic shadows (needs --remaster)\n"
+        << "  --rt-denoiser <auto|svgf|none|amd>  AO/GI denoiser (amd: svgf until AMD ships it for Vulkan)\n"
+        << "  --rt-ao-rays <n>      AO rays per pixel per frame (default 2)\n"
+        << "  --rt-quality <level>  Rays per pixel for GI, rough reflections and AO: base|medium|high|ultra, or auto\n"
+        << "                        (default: steps up while the GPU frame fits --rt-budget-ms)\n"
+        << "  --rt-budget-ms <ms>   GPU frame-time budget of --rt-quality auto (default 16.7)\n"
+        << "  --rt-gi-pool <mode>   GI rays shared over 2x2 pixels from 4 rays a pixel up: auto (while the GI pass\n"
+        << "                        takes over 42 % of the GPU frame), on, off\n"
+        << "  --rt-soft-shadows     Soft ray-traced shadows from each light's fixture or sphere (with --rt-shadows)\n"
+        << "  --rt-shadow-rays <n>  Shadow rays per light per pixel for soft shadows (default 2)\n"
+        << "  --rt-emissive         Glowing surfaces light the scene, ReSTIR DI (needs --remaster)\n"
+        << "  --rt-unsupported      Act as if the device had no ray queries (fallback tests)\n"
+        << "  --rt-stats            Log the ray tracing passes' GPU times every 60 frames\n"
+        << "  --rt-full-workload    No GPU canary ramp: full ray tracing workload from the first frame (captures;\n"
+        << "                        the watchdog limits still hold). Also KOTOR_RT_FULL_WORKLOAD=1\n"
+        << "  --pt                  Path tracing replaces the raster lighting of the 3D scene (needs --remaster)\n"
+        << "  --pt-reference        Path tracing reference: accumulates while the view is still (screenshots)\n"
+        << "  --pt-bounces <n>      Path tracing: indirect bounces (default 3)\n"
+        << "  --pt-spp <n>          Path tracing: indirect paths per pixel per frame (default 1)\n"
+        << "  --pt-no-restir        Path tracing without ReSTIR reuse (plain next-event estimation)\n"
+        << "  --pt-no-sun           Path tracing without the ARE sun light\n"
+        << "  --pt-exposure <x>     Path tracing: radiance scale before the display encode (default 1)\n"
+        << "  --rt-caustics         Caustics through and off water and glass (needs --remaster)\n"
+        << "  --rt-caustic-strength <x>  Caustic brightness (default 1)\n"
+        << "  --remaster-hdr <off|hdr10|scrgb>  HDR display output (Windows HDR on)\n"
+        << "  --remaster-hdr-peak <nits>  Highlight peak (default: what the monitor reports)\n"
+        << "  --remaster-hdr-paper-white <nits>  UI/HUD/movie and scene white (default 200)\n"
+        << "  --remaster-hdr-black <nits>  Black floor (default 0)\n"
+        << "  --remaster-hdr-wide-gamut  Rec.709 colours unmapped in the Rec.2020 container\n"
+        << "  --remaster-hdr-calibrate  HDR calibration pattern and panel\n"
+        << "  --remaster-msaa <n>   Multisampled world pass, Classic frame (1 = off; device maximum at most)\n"
+        << "  --remaster-anisotropy <n>  Anisotropic scene texture filtering (1 = off; 16 with --remaster)\n"
+        << "  --remaster-pbr-dir <dir>  Generated material maps (tools/pbr/pbr_gen.py): normal, parallax, roughness, AO\n"
+        << "  --remaster-hires-textures <dir>  Texture replacements from a folder outside the install\n"
+        << "  --remaster-ao         Ambient occlusion on the remaster frame (--remaster-ao-radius m,\n"
+        << "                        --remaster-ao-strength k)\n"
+        << "  --remaster-bloom      Energy-conserving bloom on the remaster frame\n"
+        << "                        (--remaster-bloom-intensity k, --remaster-bloom-knee k)\n"
+        << "  --remaster-tonemap    PBR Neutral tone map of the remaster frame for SDR output\n"
+        << "  --remaster-volumetrics  Sun shafts and height haze on the remaster frame\n"
+        << "  --remaster-no-culling   No view culling of the remaster's raster views (A/B timing)\n"
+        << "  --remaster-scene-light <file.json>  Per-scene lighting override (sun, ambient, fog, lights, grade)\n"
+        << "  --remaster-scene-light-dir <dir>    Per-module files: <dir>/<module>.json\n"
+        << "  --remaster-post-fallback <list>  Act as a device without msaa,anisotropy,ao,bloom,tonemap\n"
+        << "\n"
         << "Diagnostics:\n"
         << "  --self-test           Run the ImGui headless self-test and exit\n"
         << "  --version             Print version and exit\n"
@@ -1047,6 +1245,9 @@ void printUsage()
         << "\n"
         << "KotOR module (C++ data layer):\n"
         << "  --install <dir>       KotOR install (default: KOTOR_INSTALL or the Steam path)\n"
+        << "  --override-dir <dir>  An extra Override folder outside the install (read-only; repeatable, the last\n"
+        << "                        wins; KOTOR_OVERRIDE_DIRS holds more, ';' separated, which come first)\n"
+        << "  --override-max-size <px>  Largest side of a pack texture (default 2048; larger ones are downsampled)\n"
         << "  --module <stem>       Load one module, e.g. end_m01aa or tar_m02af\n"
         << "  --scene-stats         Parse the module, print counts, then exit\n"
         << "  --content-stats       Print one JSON content line, then exit\n"
@@ -1080,6 +1281,10 @@ void printUsage()
         << "  --minigame-test       Assert the pazaak state machine\n"
         << "  --minigame-render-check  Compare a minigame frame with and without its meshes\n"
         << "  --texture-wrap-check  Render a tiled room triangle under each wrap mode and measure it\n"
+        << "  --gpu-times           Vulkan GPU time per frame, summary at exit\n"
+        << "  --perf-log [n]        Per-pass GPU times of the remaster frame, a summary every n frames (120)\n"
+        << "  --texture-dump <dir>  Write the module's scene textures (TGA) and a list, then exit\n"
+        << "  --resize-at <frame>:<w>x<h> Resize the window at that frame (tests)\n"
         << "  --localization-test   Assert TLK language and localized paths\n"
         << "  --vfs-test            Assert five-pass VFS and 2DA merges\n"
         << "  --k2-test             Assert KotOR 2 profile, geometry and 001EBO\n"
@@ -1110,6 +1315,13 @@ void printUsage()
         << "  --no-audio            Open no audio device (the mixer still runs on the frame clock)\n"
         << "  --audio-capture <p>   Write each bus and the final mix to <p>_music|ambient|effects|voice|movie|reverb|final.wav\n"
         << "  --fixed-dt <s>       Advance the session by s seconds every frame (reproducible captures)\n"
+        << "  --record <out.mp4>   Record every presented frame and the game's mix to an MP4 (ffmpeg on PATH)\n"
+        << "  --record-fps <n>     Recording frame rate (30): sets --fixed-dt 1/n and --no-audio; a script may\n"
+        << "                       `record start <file>` / `record stop` instead of recording the whole run\n"
+        << "  --record-substeps <n> Render each recorded frame n times (1-64, default 1): the game steps once per\n"
+        << "                       frame as before, the renderer n times at that state and only the last is\n"
+        << "                       recorded, so the ray tracing denoiser and FSR take n times the samples\n"
+        << "  --hide-hud           Draw no in-game HUD layer (captures; the script's `hud on|off` toggles it)\n"
         << "  --camera-noclip       Disable third-person camera collision (debug)\n"
         << "  --start-minigame <pazaak|swoop|turret>  Open pazaak, or load a shipped race or turret module\n"
         << "  --family-test <name>  Run one Wave 2 family gate (e.g. worldstate)\n"

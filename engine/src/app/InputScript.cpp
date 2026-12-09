@@ -22,13 +22,19 @@ std::string pad(std::size_t value, int width)
 bool isWalkVerb(const std::string& op)
 {
     static const char* const verbs[] = {"goto", "use", "talk", "dialogue", "autodialogue", "fight", "module",
-                                        "expect", "idle", "partyselect", "galaxy", "note", "list", "loot", "equip", "heal", "levelup", "leader", "unlock", "opendoor"};
+                                        "expect", "idle", "partyselect", "galaxy", "note", "list", "loot", "equip", "give", "jedi", "stance", "anim", "save", "heal", "levelup", "leader", "unlock", "opendoor", "sheet", "cast", "item"};
     for (const char* verb : verbs) {
         if (op == verb) {
             return true;
         }
     }
     return false;
+}
+
+// Cinema lines (app/Cinema.h): the application runs them; the parser only passes them through.
+bool isCinemaVerb(const std::string& op)
+{
+    return op == "campath" || op == "track" || op == "orbit" || op == "dolly" || op == "dof" || op == "record" || op == "perf";
 }
 
 } // namespace
@@ -75,6 +81,7 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
     std::string line;
     int lineNumber = 0;
     int groups = 0;
+    bool inCampath = false; // between `campath begin` and `campath end`, `key` is a camera key
     while (std::getline(in, line)) {
         ++lineNumber;
         if (const std::size_t hash = line.find('#'); hash != std::string::npos) {
@@ -106,6 +113,19 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
                 return bad();
             }
             step.group = ++groups;
+        }
+        if (isCinemaVerb(op) || (inCampath && op == "key") || (op == "camera" && line.find(" here") != std::string::npos)) {
+            std::string second;
+            words >> second;
+            if (op == "campath") {
+                inCampath = second == "begin" ? true : second == "end" ? false : inCampath;
+            }
+            const std::size_t first = line.find_first_not_of(" \t\r");
+            const std::size_t last = line.find_last_not_of(" \t\r");
+            step.name = line.substr(first, last - first + 1);
+            step.kind = Step::Kind::Cinema;
+            steps_.push_back(step);
+            continue;
         }
         if (op == "section") {
             if (!(words >> section)) {
@@ -173,6 +193,14 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
             step.kind = Step::Kind::Shot;
             step.name = outDir_ + "/" + name + ".bmp";
             steps_.push_back(step);
+        } else if (op == "hud") {
+            std::string state;
+            if (!(words >> state) || (state != "on" && state != "off")) {
+                return bad();
+            }
+            step.kind = Step::Kind::Hud;
+            step.name = state;
+            steps_.push_back(step);
         } else if (op == "script") {
             if (!(words >> step.name)) {
                 return bad();
@@ -187,6 +215,10 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
             step.kind = Step::Kind::Camera;
             if (first == "off") {
                 step.camera[9] = 0.0f;
+                Step stop = step;
+                stop.kind = Step::Kind::Cinema;
+                stop.name = "campath stop";
+                steps_.push_back(stop);
             } else {
                 try {
                     step.camera[0] = std::stof(first);
@@ -199,6 +231,19 @@ bool InputScript::load(const std::string& path, const std::string& outDir)
                     }
                 }
             }
+            steps_.push_back(step);
+        } else if (op == "time" || op == "timelapse") {
+            float seconds = 0.0f;
+            if (op == "time") {
+                if (!(words >> step.y)) {
+                    return bad();
+                }
+                step.x = step.y;
+            } else if (!(words >> step.x >> step.y >> seconds) || seconds < 0.0f) {
+                return bad();
+            }
+            step.timeoutMs = static_cast<std::uint64_t>(seconds * 1000.0f + 0.5f);
+            step.kind = Step::Kind::Time;
             steps_.push_back(step);
         } else if (op == "waitfor") {
             // The rest of the line is the condition; a trailing number is the timeout.
@@ -353,6 +398,9 @@ std::vector<std::string> InputScript::advance(std::uint64_t nowMs, SDL_Window* w
         case Step::Kind::Script:
             scripts_.push_back(step.name);
             break;
+        case Step::Kind::Cinema:
+            cinema_.push_back(step.name);
+            break;
         case Step::Kind::Camera:
             camera_.on = step.camera[9] > 0.0f;
             for (int i = 0; i < 3; ++i) {
@@ -361,6 +409,12 @@ std::vector<std::string> InputScript::advance(std::uint64_t nowMs, SDL_Window* w
                 camera_.up[i] = step.camera[static_cast<std::size_t>(6 + i)];
             }
             camera_.fovy = step.camera[9];
+            break;
+        case Step::Kind::Hud:
+            hud_ = step.name == "off" ? 1 : 0;
+            break;
+        case Step::Kind::Time:
+            timeLapse_ = {true, true, step.x, step.y, nowMs, step.timeoutMs};
             break;
         case Step::Kind::WaitFor:
         case Step::Kind::Walk:
@@ -371,6 +425,25 @@ std::vector<std::string> InputScript::advance(std::uint64_t nowMs, SDL_Window* w
         }
     }
     return shots;
+}
+
+std::optional<float> InputScript::timeOfDay(std::uint64_t nowMs)
+{
+    if (!timeLapse_.on) {
+        return std::nullopt;
+    }
+    const bool fresh = timeLapse_.fresh;
+    timeLapse_.fresh = false;
+    if (timeLapse_.durationMs == 0) {
+        timeLapse_.on = false;
+        return fresh ? std::optional<float>(timeLapse_.to) : std::nullopt;
+    }
+    const std::uint64_t elapsed = nowMs > timeLapse_.startMs ? nowMs - timeLapse_.startMs : 0;
+    const float t = std::min(static_cast<float>(elapsed) / static_cast<float>(timeLapse_.durationMs), 1.0f);
+    if (t >= 1.0f) {
+        timeLapse_.on = false; // the last frame lands on the end
+    }
+    return timeLapse_.from + (timeLapse_.to - timeLapse_.from) * t;
 }
 
 const bool* InputScript::keyboardState()

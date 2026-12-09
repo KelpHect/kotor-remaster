@@ -1,4 +1,5 @@
 #include "kotor/Formats.h"
+#include "kotor/CaseFs.h"
 #include "kotor/ResourceMisses.h"
 
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <string>
 
 namespace ke::kotor {
 
@@ -34,7 +36,153 @@ std::uint32_t typeForExtension(const std::string& extension)
     return it == types.end() ? 0u : it->second;
 }
 
+std::vector<std::filesystem::path>& defaultPackDirs()
+{
+    static std::vector<std::filesystem::path> dirs;
+    return dirs;
+}
+
+int& packMaxSize()
+{
+    static int pixels = 2048;
+    return pixels;
+}
+
+const char* typeLabel(std::uint32_t type)
+{
+    switch (type) {
+    case 3: return "tga";
+    case 3007: return "tpc";
+    case 2022: return "txi";
+    case 2002: return "mdl";
+    case 3008: return "mdx";
+    case 2012: return "are";
+    case 3001: return "vis";
+    case 2017: return "2da";
+    case 2016: return "wok";
+    case 2023: return "git";
+    case 2014: return "ifo";
+    default: return "other";
+    }
+}
+
 } // namespace
+
+void Install::setDefaultOverrideDirs(std::vector<std::filesystem::path> dirs)
+{
+    defaultPackDirs() = std::move(dirs);
+}
+
+const std::vector<std::filesystem::path>& Install::defaultOverrideDirs()
+{
+    return defaultPackDirs();
+}
+
+void Install::setPackTextureMaxSize(int pixels)
+{
+    packMaxSize() = std::max(0, pixels);
+}
+
+int Install::packTextureMaxSize()
+{
+    return packMaxSize();
+}
+
+void Install::addOverrideDir(const std::filesystem::path& dir)
+{
+    packDirs_.push_back(dir);
+    rebuildLooseIndex();
+    dropResolvedCaches();
+}
+
+std::size_t Install::overrideDirFileCount(std::size_t index) const
+{
+    return index < packFileCounts_.size() ? packFileCounts_[index] : 0u;
+}
+
+bool Install::existsBelowLoose(const std::string& resref, std::uint32_t type) const
+{
+    const std::string wanted = normalizeResref(resref);
+    for (const Layer& layer : layers_) {
+        if (layer.archive.find(wanted, type) != nullptr) {
+            return true;
+        }
+    }
+    return key_.find(wanted, type) != nullptr;
+}
+
+std::vector<std::string> Install::packShadowReport() const
+{
+    std::vector<std::string> lines;
+    for (std::size_t pack = 0; pack < packDirs_.size(); ++pack) {
+        std::map<std::uint32_t, std::vector<std::string>> byType;
+        for (const auto& [resref, files] : loose_) {
+            for (const LooseFile& file : files) {
+                if (file.pack != static_cast<int>(pack) + 1) {
+                    continue;
+                }
+                bool shadows = existsBelowLoose(resref, file.type);
+                if (!shadows && (file.type == 3 || file.type == 3007)) {
+                    shadows = existsBelowLoose(resref, file.type == 3 ? 3007u : 3u);
+                }
+                if (shadows) {
+                    byType[file.type].push_back(resref);
+                }
+            }
+        }
+        std::string line = "override-dir " + packDirs_[pack].string() + " overrides:";
+        if (byType.empty()) {
+            line += " nothing in the loaded module";
+        }
+        for (auto& [type, names] : byType) {
+            std::sort(names.begin(), names.end());
+            line += std::string(" ") + typeLabel(type) + "=" + std::to_string(names.size()) + " [";
+            for (std::size_t i = 0; i < names.size() && i < 10; ++i) {
+                line += (i == 0 ? "" : " ") + names[i];
+            }
+            line += names.size() > 10 ? " ...]" : "]";
+        }
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
+std::vector<std::string> Install::packUsageFileLines() const
+{
+    std::lock_guard lock(packMutex_);
+    std::vector<std::string> lines;
+    for (const auto& [key, path] : packUsedPaths_) {
+        lines.push_back(std::string(typeLabel(key.first)) + "\t" + key.second + "\t" + path);
+    }
+    return lines;
+}
+
+std::vector<std::string> Install::packUsageReport() const
+{
+    std::lock_guard lock(packMutex_);
+    std::vector<std::string> lines;
+    if (packDirs_.empty()) {
+        return lines;
+    }
+    std::string line = "override-dir used so far:";
+    if (packUsed_.empty()) {
+        line += " nothing";
+    }
+    for (const auto& [type, names] : packUsed_) {
+        line += std::string(" ") + typeLabel(type) + "=" + std::to_string(names.size()) + " [";
+        std::size_t shown = 0;
+        for (const std::string& name : names) {
+            if (shown++ >= 10) {
+                line += " ...";
+                break;
+            }
+            line += (shown == 1 ? "" : " ") + name;
+        }
+        line += "]";
+    }
+    lines.push_back(std::move(line));
+    return lines;
+}
 
 Install::Install(std::filesystem::path gameDir, bool verifyBuild)
     : root_(std::move(gameDir))
@@ -52,7 +200,8 @@ Install::Install(std::filesystem::path gameDir, bool verifyBuild)
         throw FormatError(profile_.executable + " SHA-256 " + buildSha256_
                           + " is not a supported " + profile_.name + " build");
     }
-    key_ = KeyFile::open(root_ / "chitin.key");
+    key_ = KeyFile::open(caseResolve(root_ / "chitin.key"));
+    packDirs_ = defaultPackDirs();
     rebuildLooseIndex();
 }
 
@@ -62,21 +211,21 @@ std::filesystem::path Install::bifPath(const std::string& keyName) const
     std::replace(name.begin(), name.end(), '\\', '/');
     const std::string lowerName = lower(name);
     if (lowerName.rfind("data/", 0) == 0) {
-        return root_ / name;
+        return caseResolve(root_ / name);
     }
-    return root_ / "data" / std::filesystem::path(name).filename();
+    return caseResolve(root_ / "data" / std::filesystem::path(name).filename());
 }
 
 std::filesystem::path Install::overlayPath(const std::string& relative) const
 {
     if (overlayRoot_ != root_) {
         std::error_code error;
-        const std::filesystem::path candidate = overlayRoot_ / relative;
+        const std::filesystem::path candidate = caseResolve(overlayRoot_ / relative);
         if (std::filesystem::exists(candidate, error)) {
             return candidate;
         }
     }
-    return root_ / relative;
+    return caseResolve(root_ / relative);
 }
 
 void Install::dropResolvedCaches()
@@ -92,7 +241,7 @@ std::shared_ptr<const Tlk> Install::dialogTlk()
         return dialogTlk_;
     }
     dialogTlkRead_ = true;
-    std::ifstream file(root_ / "dialog.tlk", std::ios::binary | std::ios::ate);
+    std::ifstream file(caseResolve(root_ / "dialog.tlk"), std::ios::binary | std::ios::ate);
     if (!file) {
         return nullptr;
     }
@@ -138,9 +287,10 @@ const BifFile& Install::bif(std::uint32_t index)
     return bifs_.emplace(index, std::move(file)).first->second;
 }
 
-void Install::addLayer(int pass, int order, const std::filesystem::path& path,
+void Install::addLayer(int pass, int order, const std::filesystem::path& pathIn,
                        const std::string& name)
 {
+    const std::filesystem::path path = caseResolve(pathIn);
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {
         return;
@@ -177,11 +327,19 @@ void Install::sortLayers()
     });
 }
 
-void Install::indexLooseDirectory(const std::filesystem::path& directory)
+void Install::indexLooseDirectory(const std::filesystem::path& directoryIn, int pack)
 {
+    std::filesystem::path directory = caseResolve(directoryIn);
     std::error_code error;
     if (!std::filesystem::is_directory(directory, error)) {
         return;
+    }
+    if (pack > 0) {
+        // A pack folder is the Override folder itself; one given as the pack root works too.
+        const std::filesystem::path inner = caseResolve(directory / "Override");
+        if (std::filesystem::is_directory(inner, error)) {
+            directory = inner;
+        }
     }
     for (const std::filesystem::directory_entry& entry :
          std::filesystem::directory_iterator(directory, error)) {
@@ -197,13 +355,17 @@ void Install::indexLooseDirectory(const std::filesystem::path& directory)
             continue;
         }
         const std::string resref = lower(entry.path().stem().string());
-        loose_[resref].push_back({type, entry.path()});
+        loose_[resref].push_back({type, entry.path(), pack});
+        if (pack > 0) {
+            ++packFileCounts_[static_cast<std::size_t>(pack) - 1u];
+        }
     }
 }
 
 void Install::rebuildLooseIndex()
 {
     loose_.clear();
+    packFileCounts_.assign(packDirs_.size(), 0u);
     // Loose directories are flat, one level; the overlay directory wins when
     // the same resref exists in both the overlay and the install.
     indexLooseDirectory(root_ / "Override");
@@ -214,6 +376,10 @@ void Install::rebuildLooseIndex()
     indexLooseDirectory(overlayRoot_ / "streamwaves");
     indexLooseDirectory(root_ / "streammusic");
     indexLooseDirectory(overlayRoot_ / "streammusic");
+    // Extra Override folders come last, so they are searched first (the last one wins).
+    for (std::size_t i = 0; i < packDirs_.size(); ++i) {
+        indexLooseDirectory(packDirs_[i], static_cast<int>(i) + 1);
+    }
 }
 
 void Install::setOverlayRoot(std::filesystem::path root)
@@ -274,7 +440,8 @@ void Install::addPacks()
 
 void Install::addLips()
 {
-    const auto index = [&](const std::filesystem::path& directory) {
+    const auto index = [&](const std::filesystem::path& directoryIn) {
+        const std::filesystem::path directory = caseResolve(directoryIn);
         std::error_code error;
         if (!std::filesystem::is_directory(directory, error)) {
             return;
@@ -330,7 +497,7 @@ std::vector<std::string> Install::resourceNames(std::uint32_t type) const
 }
 
 std::optional<std::vector<std::uint8_t>> Install::find(const std::string& resref, std::uint32_t type,
-                                                       std::string* source)
+                                                       std::string* source, int* pack)
 {
     const std::string wanted = normalizeResref(resref);
     // Walk tooling: a lookup that finds nothing is counted (only while recording is on).
@@ -367,6 +534,14 @@ std::optional<std::vector<std::uint8_t>> Install::find(const std::string& resref
             }
             if (source != nullptr) {
                 *source = file->path.string() + " (loose)";
+            }
+            if (pack != nullptr) {
+                *pack = file->pack;
+            }
+            if (file->pack > 0) {
+                std::lock_guard lock(packMutex_);
+                packUsed_[type].insert(lower(wanted));
+                packUsedPaths_[{type, lower(wanted)}] = file->path.string();
             }
             missGuard.hit = true;
             return bytes;
@@ -406,8 +581,11 @@ std::optional<std::vector<std::uint8_t>> Install::find(const std::string& resref
 }
 
 std::optional<std::vector<std::uint8_t>> Install::findTexture(const std::string& resref, std::uint32_t* type,
-                                                              std::string* source)
+                                                              std::string* source, int* pack)
 {
+    if (pack != nullptr) {
+        *pack = 0;
+    }
     // The two probes are one question: a texture is missing only when neither form exists.
     struct Probe {
         Probe() { setTextureProbe(true); }
@@ -415,13 +593,29 @@ std::optional<std::vector<std::uint8_t>> Install::findTexture(const std::string&
     };
     {
         Probe probe;
-        if (auto data = find(resref, resType(ResType::Tpc), source); data.has_value()) {
+        // A loose file (pass 1) beats every archive whatever its type: a TGA in Override replaces a TPC in a
+        // texture pack or patch.erf. Within the loose files TPC is read before TGA.
+        if (const auto it = loose_.find(lower(normalizeResref(resref))); it != loose_.end()) {
+            for (const std::uint32_t kind : {resType(ResType::Tpc), resType(ResType::Tga)}) {
+                const bool present = std::any_of(it->second.begin(), it->second.end(),
+                                                 [&](const LooseFile& file) { return file.type == kind; });
+                if (present) {
+                    if (auto data = find(resref, kind, source, pack); data.has_value()) {
+                        if (type != nullptr) {
+                            *type = kind;
+                        }
+                        return data;
+                    }
+                }
+            }
+        }
+        if (auto data = find(resref, resType(ResType::Tpc), source, pack); data.has_value()) {
             if (type != nullptr) {
                 *type = resType(ResType::Tpc);
             }
             return data;
         }
-        if (auto data = find(resref, resType(ResType::Tga), source); data.has_value()) {
+        if (auto data = find(resref, resType(ResType::Tga), source, pack); data.has_value()) {
             if (type != nullptr) {
                 *type = resType(ResType::Tga);
             }

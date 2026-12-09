@@ -1,0 +1,83 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "dn_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// The history is RGBA16F (11 significant bits), and the store's float-to-half conversion may truncate (it did on
+// RDNA 4): every store lost up to a step, so the history sat below the signal by about frames x half a step (32 frames:
+// about 1 %; --record-substeps scales maxHistory up to 64 times: 37 % darker in end_m01ab at 32 renders a frame), and
+// once a frame's move (current - history) / frames fell under a step the history could only fall. The value is rounded
+// here, stochastically, onto a half-float value (the stored value is exact in any rounding mode), so on average every
+// frame counts in full.
+uint dnHash(uint x)
+{
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+vec3 stochasticHalf(vec3 value, ivec2 pixel)
+{
+    uint seed = dnHash(uint(pixel.x) * 1973u + uint(pixel.y) * 9277u + rtFrame.frame.y * 26699u);
+    vec3 u = vec3(dnHash(seed), dnHash(seed + 1u), dnHash(seed + 2u)) * (1.0 / 4294967296.0);
+    vec3 ulp = exp2(floor(log2(max(abs(value), vec3(6.2e-5)))) - 10.0);
+    return floor(value / ulp + u) * ulp;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(rtFrame.frame.zw);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    vec4 current = texelFetch(inSignal, pixel, 0);
+    vec4 position = texelFetch(inPosition, pixel, 0);
+    if (position.w <= 0.0 || dp.reset != 0u) {
+        imageStore(outSignal, pixel, vec4(current.rgb, 1.0));
+        return;
+    }
+    vec4 clip = rtFrame.prevViewProj * vec4(position.xyz, 1.0);
+    vec2 previous = (clip.xy / clip.w * 0.5 + 0.5) * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(previous));
+    vec2 f = previous - vec2(base);
+    // History is kept where the old position lies on the same surface: close to its plane (tolerance), and within
+    // the area a couple of pixels cover along it. A floor seen at a grazing angle spans metres per pixel, so the
+    // sub-pixel camera jitter alone moved its positions past a fixed distance and threw its history away every
+    // frame: the 1-4 ray GI then never accumulated there (lane perf: the low-frequency blotches on floors).
+    float eyeDistance = length(position.xyz - rtFrame.eye.xyz);
+    float tolerance = 0.02 + 0.01 * eyeDistance;
+    vec3 normal = texelFetch(inNormal, pixel, 0).xyz;
+    vec3 toEye = (rtFrame.eye.xyz - position.xyz) / max(eyeDistance, 1e-4);
+    float facing = max(abs(dot(normal, toEye)), 0.05);
+    float reach = tolerance + 2.0 * eyeDistance * rtFrame.eye.w / facing;
+    vec4 sum = vec4(0.0);
+    float weight = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 tap = base + ivec2(i & 1, i >> 1);
+        if (clip.w <= 0.0 || any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) {
+            continue;
+        }
+        vec4 old = texelFetch(inPrevPosition, tap, 0);
+        vec3 offset = old.xyz - position.xyz;
+        if (old.w <= 0.0 || abs(dot(normal, offset)) > tolerance || length(offset) > reach) {
+            continue;
+        }
+        float w = ((i & 1) != 0 ? f.x : 1.0 - f.x) * ((i >> 1) != 0 ? f.y : 1.0 - f.y);
+        sum += texelFetch(inHistory, tap, 0) * w;
+        weight += w;
+    }
+    float frames = 1.0;
+    vec3 value = current.rgb;
+    if (weight > 0.01) {
+        vec4 history = sum / weight;
+        frames = min(history.a + 1.0, dp.maxHistory);
+        value = mix(history.rgb, current.rgb, 1.0 / frames);
+        value = stochasticHalf(value, pixel);
+    }
+    imageStore(outSignal, pixel, vec4(value, frames));
+}

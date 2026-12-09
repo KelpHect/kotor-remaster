@@ -1,0 +1,248 @@
+#version 460
+// Remaster volumetrics, pass 1 of 3 (render/VulkanAtmosphere.h): at half resolution, a raymarch from the eye to
+// the nearest surface of the 2x2 block (or the max distance), jittered per pixel and per frame. Height haze
+// (exponential falloff above the base height) lit by the sun through the sun shadow map (Henyey-Greenstein
+// phase), the ambient and the scene light file's point and spot lights. Writes the light scattered toward the
+// eye (rgb) and the transmittance (a), and the block's distance for the temporal pass and the upsample.
+#include "atmos_common.glsl"
+#include "atmos_worlds.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D sceneDepth;
+layout(set = 0, binding = 1) uniform sampler2DShadow sunShadow;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D marchOut;
+layout(set = 0, binding = 5, r32f) uniform writeonly image2D halfDistanceOut;
+layout(set = 0, binding = 12, rgba16f) uniform readonly image2D farTerrain;
+layout(set = 0, binding = 17) uniform sampler2D cloudShadow;
+
+float density(float z)
+{
+    // Below the base height the haze thickens, capped so a deep pit does not turn opaque.
+    float above = z - atmos.params.x;
+    return atmos.ambientRadiance.w * min(exp(-atmos.medium.w * above), 4.0);
+}
+
+// Lane worlds: the ground dust layer, wisps of wind-advected noise thinning with height above the base.
+float dustDensity(vec3 p, float t)
+{
+    if (atmos.dust1.w < 0.5) {
+        return 0.0;
+    }
+    float above = max(p.z - atmos.params.x, 0.0);
+    float height = max(atmos.dust0.y, 0.05);
+    // Gusts (dust2.x): broad fronts racing along the wind, faster than the wisps drift; inside one the dust is
+    // thicker and lifted higher, then settles as it passes. Between fronts the layer is as without gusts.
+    float gust = 0.0;
+    if (atmos.dust2.x > 0.0) {
+        vec2 wind = atmos.dust2.zw;
+        float along = dot(p.xy, wind) - atmos.dust2.y;
+        float across = dot(p.xy, vec2(-wind.y, wind.x));
+        float wavelength = 9.0 * max(atmos.dust0.z, 0.1);
+        float front = worldsFbm2(vec2(along / wavelength, across / (1.7 * wavelength)), 2);
+        gust = atmos.dust2.x * smoothstep(0.52, 0.78, front);
+        height *= 1.0 + 1.5 * gust;
+    }
+    float layer = exp(-above / height);
+    if (layer < 0.01) {
+        return 0.0;
+    }
+    layer *= 1.0 + 2.0 * gust;
+    vec3 q = (p - vec3(atmos.dust1.xy, 0.0)) / max(atmos.dust0.z, 0.1);
+    q.z *= 2.5; // wisps are flatter than they are wide
+    float n = worldsFbm3(q, 3);
+    float contrast = atmos.dust0.w;
+    float wisps = clamp(0.5 + (n - 0.5) * (1.0 + 3.0 * contrast), 0.0, 1.0);
+    float reach = atmos.dust1.z > 0.0 ? 1.0 - smoothstep(atmos.dust1.z, 2.0 * atmos.dust1.z, t) : 1.0;
+    return atmos.dust0.x * layer * mix(1.0, 2.0 * wisps * wisps, min(contrast, 1.0)) * reach;
+}
+
+float cloudShadowAt(vec3 world)
+{
+    if (atmos.worldTime.w < 0.5 || atmos.cloud2.w <= 0.0) {
+        return 1.0;
+    }
+    vec2 uv = (world.xy - atmos.cloud3.yz) / (2.0 * atmos.cloud3.x) + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        return 1.0;
+    }
+    return mix(1.0, textureLod(cloudShadow, uv, 0.0).r, atmos.cloud2.w);
+}
+
+float sunVisibility(vec3 world)
+{
+    if (atmos.sunDirection.w < 0.5) {
+        return 1.0;
+    }
+    vec4 clip = atmos.sunViewProj * vec4(world, 1.0);
+    vec2 uv = clip.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || clip.z <= 0.0 || clip.z >= 1.0) {
+        return 1.0;
+    }
+    return texture(sunShadow, vec3(uv, clip.z - atmos.shadow.y));
+}
+
+// Lane worlds: light `i`'s mean radiance along the ray between t0 and t1 (its haze strength in atmos.range.z). The
+// windowed inverse square 1 / (1 + d^2) integrates in closed form along a line (atan); the window, the spot cone and
+// the phase are taken at the segment's point nearest the light.
+vec3 lightOverStep(int i, vec3 eye, vec3 dir, float t0, float t1, float g)
+{
+    vec3 l = atmos.lightPosition[i].xyz;
+    float r = atmos.lightPosition[i].w;
+    float tc = dot(l - eye, dir);
+    vec3 closest = eye + dir * tc;
+    float h2 = dot(l - closest, l - closest);
+    if (h2 >= r * r) {
+        return vec3(0.0);
+    }
+    // Only the part of the step inside the light's sphere.
+    float half_ = sqrt(r * r - h2);
+    float a = max(t0, tc - half_);
+    float b = min(t1, tc + half_);
+    if (b <= a) {
+        return vec3(0.0);
+    }
+    float k = sqrt(1.0 + h2);
+    float integral = (atan((b - tc) / k) - atan((a - tc) / k)) / k;
+    vec3 p = eye + dir * clamp(tc, a, b);
+    vec3 toLight = l - p;
+    float d2 = dot(toLight, toLight);
+    float ratio = d2 / max(r * r, 1e-4);
+    float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+    float cone = 1.0;
+    if (atmos.lightSpot[i].w > 0.5) {
+        cone = smoothstep(atmos.lightCone[i].y, atmos.lightCone[i].x, dot(-normalize(toLight), atmos.lightSpot[i].xyz));
+    }
+    float phase = atmosPhase(dot(dir, normalize(toLight + vec3(0.0, 0.0, 1e-4))), g);
+    return atmos.lightColour[i].rgb * (window * window * cone * phase * integral / max(t1 - t0, 1e-4)) * atmos.range.z;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 halfSize = ivec2(atmos.extent.zw);
+    if (pixel.x >= halfSize.x || pixel.y >= halfSize.y) {
+        return;
+    }
+    ivec2 fullSize = ivec2(atmos.extent.xy);
+    // The nearest surface of the 2x2 block: a character's edge keeps its own haze, the background takes a
+    // neighbour's in the upsample.
+    ivec2 base = pixel * 2;
+    float depth = 1.0;
+    ivec2 chosen = base;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 p = min(base + ivec2(i & 1, i >> 1), fullSize - 1);
+        float d = texelFetch(sceneDepth, p, 0).r;
+        if (d < depth) {
+            depth = d;
+            chosen = p;
+        }
+    }
+    vec2 uv = (vec2(chosen) + 0.5) / atmos.extent.xy;
+    vec3 eye = atmos.eye.xyz;
+    bool sky = depth >= 1.0;
+    // Lane worlds: the far terrain is ground, not sky: the haze in front of it is the full haze.
+    bool farGround = sky && atmos.far2.y > 0.5 && imageLoad(farTerrain, min(chosen, fullSize - 1)).a > 0.5;
+    vec3 far = atmosWorldAt(uv, sky ? 0.999999 : depth);
+    vec3 ray = far - eye;
+    float surface = sky ? kAtmosSkyDistance : length(ray);
+    vec3 dir = ray / max(length(ray), 1e-6);
+    imageStore(halfDistanceOut, pixel, vec4(surface, 0.0, 0.0, 0.0));
+
+    float reach = min(surface, atmos.eye.w);
+    int steps = clamp(int(atmos.params.y), 1, kAtmosMaxSteps);
+    float dt = reach / float(steps);
+    float jitter = atmosNoise(vec2(pixel), atmos.params.z);
+    float g = atmos.sunRadiance.w;
+    float sunPhase = atmosPhase(dot(dir, atmos.sunDirection.xyz), g);
+    if (atmos.shaft.y > 0.0) {
+        // Lane worlds: the forward peak capped, so a low sun in view glows instead of whiting out the haze.
+        sunPhase = min(sunPhase, atmos.shaft.y);
+    }
+    vec3 secondSun = vec3(0.0);
+    if (atmos.sun2Direction.w > 0.0) {
+        secondSun = atmos.sunRadiance.rgb * atmos.sun2Direction.w * atmosPhase(dot(dir, atmos.sun2Direction.xyz), g);
+        if (atmos.shaft.y > 0.0) {
+            secondSun = min(secondSun, atmos.sunRadiance.rgb * atmos.sun2Direction.w * atmos.shaft.y);
+        }
+    }
+    vec3 sunLight = atmos.sunRadiance.rgb * sunPhase;
+    bool sunOn = dot(sunLight, sunLight) > 0.0;
+    // Lane worlds (forward_distance): the forward peak above isotropic fades in with distance, so the sun's glow sits
+    // on far terrain and the sky, not as a veil over a backlit player a few metres away.
+    float forward = atmos.shaft.z;
+    vec3 sunIso = atmos.sunRadiance.rgb * min(sunPhase, 1.0);
+    vec3 sunForward = sunLight - sunIso;
+    int lightCount = clamp(int(atmos.params.w), 0, kAtmosMaxLights);
+    int volumeCount = clamp(int(atmos.vfx.x), 0, kAtmosMaxVolumes);
+
+    // Clear near the eye, full density from twice the clear distance; a thinner veil in front of the sky.
+    float clear = atmos.range.x;
+    float veil = sky && !farGround ? atmos.range.y : 1.0;
+    vec3 scattered = vec3(0.0);
+    vec3 lampScattered = vec3(0.0);
+    float transmittance = 1.0;
+    for (int s = 0; s < kAtmosMaxSteps && s < steps; ++s) {
+        float t = (float(s) + jitter) * dt;
+        vec3 p = eye + dir * t;
+        float sigma = density(p.z) * veil;
+        // Lane worlds: a lantern's halo is not cleared near the eye (the clear distance keeps the foreground's own
+        // haze off, not the glow around a light at arm's length).
+        float lampSigma = sigma;
+        if (clear > 0.0) {
+            sigma *= smoothstep(clear, 2.0 * clear, t);
+        }
+        // Lane worlds: the ground dust has its own albedo; it is not cleared near the eye (it is at the feet).
+        float dust = dustDensity(p, t);
+        vec3 albedo = atmos.medium.rgb * sigma + atmos.dustColour.rgb * dust;
+        sigma += dust;
+        // Lane vfx: smoke and steam emitters add their own soft balls of density (not cleared near the eye).
+        for (int v = 0; v < kAtmosMaxVolumes && v < volumeCount; ++v) {
+            vec3 d = p - atmos.volume[v].xyz;
+            float r = max(atmos.volume[v].w, 0.1);
+            float q = dot(d, d) / (r * r);
+            if (q < 1.0) {
+                float add = atmos.volumeInfo[v].w * (1.0 - q) * (1.0 - q);
+                sigma += add;
+                albedo += atmos.volumeInfo[v].rgb * add;
+            }
+        }
+        if (sigma <= 0.0 && lampSigma <= 0.0) {
+            continue;
+        }
+        albedo = sigma > 0.0 ? albedo / sigma : atmos.medium.rgb;
+        vec3 light = atmos.ambientRadiance.rgb;
+        if (sunOn) {
+            float visible = sunVisibility(p) * cloudShadowAt(p);
+            vec3 sunHere = sunLight;
+            if (forward > 0.0) {
+                sunHere = sunIso + sunForward * smoothstep(0.25 * forward, forward, t);
+            }
+            light += (sunHere + secondSun) * visible;
+        }
+        // Lane worlds: the point and spot lights, integrated over the step in closed form (a lamp a few metres across
+        // falls between 32 samples of a 200 m march): the light's mean over [t0, t1] along the ray.
+        vec3 lamps = vec3(0.0);
+        float t0 = float(s) * dt;
+        float t1 = t0 + dt;
+        for (int i = 0; i < kAtmosMaxLights && i < lightCount; ++i) {
+            if ((int(atmos.lightColour[i].w) & 1) == 0) {
+                continue;
+            }
+            lamps += lightOverStep(i, eye, dir, t0, t1, g);
+        }
+        float stepTransmittance = exp(-sigma * dt);
+        // Energy-conserving step: the light scattered over the step, attenuated by what lies before it.
+        scattered += transmittance * (1.0 - stepTransmittance) * light * albedo;
+        lampScattered += transmittance * (1.0 - exp(-lampSigma * dt)) * lamps * atmos.medium.rgb;
+        transmittance *= stepTransmittance;
+    }
+    // Lane worlds: the lights' glow soft-limited (light_glow_limit x the brightest light), so a halo never blows out.
+    float cap = atmos.range.w;
+    float lampLum = dot(lampScattered, vec3(0.2126, 0.7152, 0.0722));
+    if (cap > 0.0 && lampLum > 1e-6) {
+        lampScattered *= cap * (1.0 - exp(-lampLum / cap)) / lampLum;
+    }
+    scattered += lampScattered;
+    imageStore(marchOut, pixel, vec4(scattered, transmittance));
+}

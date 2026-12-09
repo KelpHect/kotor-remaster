@@ -1,0 +1,122 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Path tracing, pass 1 (docs/remaster/pathtracing.md): the primary surface of every pixel and the ReSTIR
+// DI candidates with their temporal reuse.
+//
+// The rasterised depth (the scene pass's solid surfaces, the remaster frame's jittered view) says where
+// each pixel's surface is; a ray from the eye towards it confirms which geometry record that is. Where
+// the ray meets something else first or nothing (grass, effects, sky: not in the acceleration structure)
+// the pixel keeps its raster colour (w = 0).
+
+#include "pt_common.glsl"
+#include "pt_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int kDiCandidates = 8;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = screenSize();
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    rngInit(uvec2(pixel), 11u);
+    uint index = pixelIndex(pixel);
+    float depth = texelFetch(sceneDepth, pixel, 0).r;
+    bool traced = false;
+    Surface s;
+    s.hit = false;
+    float distance = 0.0;
+    if (depth < 1.0) {
+        vec2 ndc = (vec2(pixel) + 0.5) / vec2(size) * 2.0 - 1.0;
+        vec4 world = rtFrame.invViewProj * vec4(ndc, depth, 1.0);
+        vec3 target = world.xyz / world.w;
+        vec3 eye = rtFrame.eye.xyz;
+        distance = length(target - eye);
+        vec3 dir = (target - eye) / max(distance, 1e-6);
+        s = ptTrace(eye, dir, distance * 1.02 + 0.1, kRayPrimary);
+        traced = s.hit && abs(s.t - distance) < 0.02 * distance + 0.05;
+    }
+    if (!traced) {
+        imageStore(gPosition, pixel, vec4(0.0));
+        imageStore(gNormal, pixel, vec4(0.0, 0.0, 1.0, uintBitsToFloat(kNone)));
+        imageStore(gAlbedo, pixel, vec4(0.0));
+        imageStore(gEmission, pixel, vec4(0.0));
+        if (ptHas(kFlagPathTracing)) {
+            AT(diRes, pixelCount() + index) = diPack(diEmpty()); // (caustics alone have no reservoirs)
+        }
+        return;
+    }
+    Shade sh = ptShade(s, s.t);
+    imageStore(gPosition, pixel, vec4(s.position, s.t));
+    imageStore(gNormal, pixel, vec4(s.normal, uintBitsToFloat(s.record)));
+    imageStore(gAlbedo, pixel, vec4(sh.albedo, sh.mirror));
+    // gEmission.w 1: lightmapped (pt_common ptShade), its direct light is the lightmap, written here for
+    // pt_di to keep; no reservoirs (pt_di, pt_indirect, pt_gi leave such a pixel alone).
+    imageStore(gEmission, pixel, vec4(sh.emission, sh.baked ? 1.0 : 0.0));
+    if (!ptHas(kFlagPathTracing)) {
+        return;
+    }
+    if (sh.baked) {
+        imageStore(outDirect, pixel, vec4(sh.light * ptCreatureShadow(s.position, s.normal), 1.0));
+        AT(diRes, pixelCount() + index) = diPack(diEmpty());
+        return;
+    }
+    if (maxOf(sh.albedo) <= 0.0 || lightTotal() == 0u) {
+        AT(diRes, pixelCount() + index) = diPack(diEmpty());
+        return;
+    }
+
+    // Candidates: lights picked by their weight (VulkanPathTracer::prepare), resampled by their unshadowed
+    // light here (RIS).
+    DiReservoir r = diEmpty();
+    for (int i = 0; i < kDiCandidates; ++i) {
+        float pdf;
+        uint id = pickLight(rnd(), pdf);
+        vec2 u = vec2(rnd(), rnd());
+        if (id == kNone || pdf <= 0.0) {
+            continue;
+        }
+        vec3 dir;
+        float dist;
+        float target = lum(lightSample(id, u, s.position, s.normal, dir, dist));
+        diUpdate(r, id, u, target, target / pdf, 1.0);
+    }
+    diFinish(r);
+    // One shadow ray for the chosen sample, so occluded lights do not spread through the reuse.
+    if (r.light != kNone && r.W > 0.0) {
+        vec3 dir;
+        float dist;
+        lightSample(r.light, r.u, s.position, s.normal, dir, dist);
+        if (lightVisibility(r.light, s.position, s.normal, dir, dist) <= 0.0) {
+            r.W = 0.0;
+        }
+    }
+
+    // Temporal reuse: the last frame's final reservoir of the same surface (motion vectors).
+    if (ptHas(kFlagRestir) && !ptHas(kFlagReference)) {
+        ivec2 q = reprojected(pixel, s.position, s.normal);
+        if (q.x >= 0) {
+            DiReservoir previous = diUnpack(AT(diRes, pixelIndex(q)));
+            if (previous.light != kNone && previous.light < lightTotal() && previous.M > 0.0) {
+                DiReservoir merged = diEmpty();
+                merged.light = r.light;
+                merged.u = r.u;
+                merged.target = r.target;
+                merged.wSum = r.target * r.W * r.M;
+                merged.M = r.M;
+                previous.M = min(previous.M, 20.0 * float(kDiCandidates));
+                vec3 dir;
+                float dist;
+                float target = lum(lightSample(previous.light, previous.u, s.position, s.normal, dir, dist));
+                diUpdate(merged, previous.light, previous.u, target, target * previous.W * previous.M, previous.M);
+                diFinish(merged);
+                r = merged;
+            }
+        }
+    }
+    AT(diRes, pixelCount() + index) = diPack(r);
+}

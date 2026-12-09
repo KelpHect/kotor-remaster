@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSVC /analyze rule set for the strict analysis preset (cmake/Strict.cmake, KOTOR_MSVC_ANALYZE).
+     The native recommended rules (C6xxx: null dereference, buffer overrun, uninitialised memory, leaks, format
+     strings) plus the C++ Core Check rules that find bugs rather than style: arithmetic overflow, use after move,
+     dangling pointers, use after move, empty optional unwrapped, uninitialised members, slicing, unannotated
+     fallthrough. Left out: the bounds/type/gsl style families (gsl::at, no pointer arithmetic, no C casts flag
+     every binary-format reader), the enum-class style rule C26812, and the experimental lifetime nullness rules
+     (C26822-C26849 "possibly null"), which gave about 2,300 findings on plain pointer code and no real one. -->
+<RuleSet Name="KotOR analyze" Description="Native recommended rules plus bug-finding C++ Core Check rules" ToolsVersion="17.0">
+  <Include Path="NativeRecommendedRules.ruleset" Action="Default" />
+  <Include Path="CppCoreCheckArithmeticRules.ruleset" Action="Default" />
+  <Include Path="CppCoreCheckConcurrencyRules.ruleset" Action="Default" />
+  <Rules AnalyzerId="Microsoft.Analyzers.NativeCodeAnalysis" RuleNamespace="Microsoft.Rules.Native">
+    <Rule Id="C26437" Action="Warning" />
+    <Rule Id="C26478" Action="Warning" />
+    <Rule Id="C26495" Action="Warning" />
+    <Rule Id="C26498" Action="None" />
+    <Rule Id="C26800" Action="Warning" />
+    <Rule Id="C26810" Action="Warning" />
+    <Rule Id="C26811" Action="Warning" />
+    <Rule Id="C26829" Action="Warning" />
+    <Rule Id="C26859" Action="Warning" />
+    <Rule Id="C26819" Action="Warning" />
+    <Rule Id="C26815" Action="Warning" />
+    <Rule Id="C26816" Action="Warning" />
+  </Rules>
+</RuleSet>

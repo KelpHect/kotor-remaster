@@ -1,0 +1,257 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Ray-traced reflections (--rt-reflections), per pixel, by the surface's material (docs/remaster/raytracing.md
+// "Reflections"; rt_specular.glsl). Two candidates per pixel:
+//   the mirror layer's surface (the nearest environment-mapped one, VulkanRemaster::beginMirror): what retail
+//     reflected (layer 1), which scene_rt.frag lays in place of the environment map's sample;
+//   the G-buffer's surface, when it has no environment map but its material reflects at this view angle
+//     (water, glass, a polished floor, metal, a matte surface's grazing sheen) and lies in front of the mirror
+//     layer's (layer 2), which scene_rt.frag adds by Fresnel.
+// The layer, the surface and its roughness go to outSurface; the ray's light (a = 1 hit, 0 miss) to outReflection.
+// A surface whose reflectance is negligible at this angle traces no ray. Below roughness kSpecularSharp the ray is
+// the mirror direction; above it a GGX sample (visible normals), jittered per pixel and frame, which the reflection
+// denoiser (rt_refl_temporal.comp, rt_refl_atrous.comp) accumulates and filters. The hit is shaded Classic-style with fog (rt_common.glsl shadeSurface). Rays run only from
+// compute (rt_traced.glsl).
+
+#define RT_SET 0
+#include "rt_common.glsl"
+#include "rt_traced.glsl"
+#define SURFACE_TABLE_REFERENCE
+#include "surface_material.glsl"
+#include "rt_specular.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// The surface material record a layer pixel holds (gbuffer.frag outGeometry.w), and the texel's alpha; false
+// without the table (the record address in GeomRecord pad0 / pad1 is 0) or without a record at the pixel.
+bool tracedMaterial(float tag, out SurfaceMaterial m, out float texelAlpha)
+{
+    m = SurfaceMaterial(kSurfUnknown, 0u, 1.0, 0.0, 0.0, 0.0, 0u, 0u);
+    texelAlpha = 1.0;
+    if (tag < 1.0 || rtRecordCount() == 0u) {
+        return false;
+    }
+    GeomRecord r = rtRecord(0u);
+    uvec2 address = uvec2(r.pad0, r.pad1);
+    if (address == uvec2(0u)) {
+        return false;
+    }
+    SurfaceTable table = SurfaceTable(address);
+    uint count = table.surfaceHeader.x;
+    if (count == 0u) {
+        return false;
+    }
+    uint index = uint(floor(tag)) - 1u;
+    m = table.surfaceRecords[index < count ? index : 0u];
+    texelAlpha = clamp(fract(tag) / 0.499, 0.0, 1.0);
+    return true;
+}
+
+// Lane worlds: the hit's surface class is the sky (a dome: MDL no fog, or a listed sky room's texture).
+bool hitIsSkyDome(Surface s)
+{
+    GeomRecord r = rtRecord(s.record);
+    uvec2 address = uvec2(r.pad0, r.pad1);
+    if (address == uvec2(0u)) {
+        return false;
+    }
+    SurfaceTable table = SurfaceTable(address);
+    uint count = table.surfaceHeader.x;
+    return count != 0u && r.texture < count && table.surfaceRecords[r.texture].kind == kSurfSky;
+}
+
+uint pcgHash(uint v)
+{
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+// The per-pixel start of the sample sequence (lane perf): interleaved gradient noise (Jimenez 2014), spatially
+// stratified, so neighbouring pixels take well-spread samples and the noise left is fine-grained, which the a-trous
+// filter removes, instead of white noise, whose low frequencies it smears into blotches.
+float interleavedGradient(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+vec2 pixelJitter(ivec2 pixel)
+{
+    return vec2(interleavedGradient(vec2(pixel)), interleavedGradient(vec2(pixel.yx) + vec2(113.0, 61.0)));
+}
+
+// Two numbers in [0, 1) for this pixel, frame and sample (`perFrame` samples a frame): R2 over the frames and
+// samples, scrambled per pixel. Sample 0 of one a frame is the sequence of before.
+vec2 sample2(ivec2 pixel, uint index, uint perFrame)
+{
+    vec2 jitter = pixelJitter(pixel);
+    return fract(jitter + float(rtFrame.frame.y * perFrame + index) * vec2(0.7548776662, 0.5698402910));
+}
+
+// GGX samples per pixel on a rough surface (rtFrame.shadowParams.w, the ray quality level; lane perf). A sharp one
+// traces its single mirror ray: more would only repeat it.
+uint roughRaysPerPixel() { return uint(clamp(rtFrame.shadowParams.w, 1.0, 16.0)); }
+
+// The reflection direction about `normal` for a view direction `view` (from the eye) and perceptual roughness:
+// the mirror direction when sharp, else a GGX visible-normal sample (Dupuy and Benyoub 2023, spherical caps).
+vec3 reflectionDirection(vec3 view, vec3 normal, float roughness, ivec2 pixel, uint index, uint perFrame)
+{
+    vec3 mirror = reflect(view, normal);
+    if (roughness < kSpecularSharp) {
+        return mirror;
+    }
+    float alpha = min(roughness, kSpecularSampleRoughness);
+    alpha *= alpha;
+    vec3 tangent = normalize(cross(normal, abs(normal.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 bitangent = cross(normal, tangent);
+    vec3 wo = -view;
+    vec3 local = vec3(dot(wo, tangent), dot(wo, bitangent), dot(wo, normal));
+    vec3 stretched = normalize(vec3(local.xy * alpha, local.z));
+    vec2 u = sample2(pixel, index, perFrame);
+    float phi = 6.2831853 * u.x;
+    float z = (1.0 - u.y) * (1.0 + stretched.z) - stretched.z;
+    float sinTheta = sqrt(clamp(1.0 - z * z, 0.0, 1.0));
+    vec3 h = vec3(sinTheta * cos(phi), sinTheta * sin(phi), z) + stretched;
+    vec3 m = normalize(vec3(h.xy * alpha, max(h.z, 1e-6)));
+    vec3 micro = normalize(tangent * m.x + bitangent * m.y + normal * m.z);
+    vec3 r = reflect(view, micro);
+    // A sample below the surface: the mirror direction instead.
+    return dot(r, normal) > 0.0 ? r : mirror;
+}
+
+// How much the surface reflects at this view, as the largest channel (metal's albedo is not known here: 1).
+float layerReflectance(TracedSurface s, vec3 view, out float roughness, out bool known)
+{
+    SurfaceMaterial m;
+    float texelAlpha;
+    known = tracedMaterial(s.material, m, texelAlpha);
+    roughness = 0.0;
+    if (!known) {
+        return 0.0;
+    }
+    SurfaceSpecular spec = surfaceSpecular(m, vec3(1.0), texelAlpha);
+    // Lane pbr: the material map's roughness is a floor (gbuffer.frag; 0 without a map): a rough texel reflects less.
+    spec.roughness = max(spec.roughness, s.mapRoughness);
+    roughness = spec.roughness;
+    return maxComponent(specularWeight(spec, dot(-view, s.shade)));
+}
+
+// The reflection a pixel's chosen surface sees: result (outReflection) and traced (outSurface); false when no ray
+// left the frame's budget.
+bool reflectionAt(TracedSurface s, bool base, float roughness, ivec2 pixel, out vec4 result, out vec4 traced)
+{
+    result = vec4(0.0);
+    traced = vec4(0.0);
+    if (!reserveRay() || tracedCounterOnly()) {
+        return false;
+    }
+    vec3 view = normalize(s.position - rtFrame.eye.xyz);
+    // From the surface pushed off along the triangle's normal; past the longest traced ray nothing (the map
+    // stays on a mirror-layer surface). A rough surface averages its GGX samples (a = the share that hit, as the
+    // denoiser's accumulation of single samples would give).
+    uint rays = roughness < kSpecularSharp ? 1u : roughRaysPerPixel();
+    uint done = 0u;
+    for (uint i = 0u; i < min(rays, 16u); ++i) {
+        if (i > 0u && !reserveRay()) {
+            break;
+        }
+        vec3 r = reflectionDirection(view, s.shade, roughness, pixel, i, rays);
+        Surface hit = traceClosest(s.position + s.geometry * s.offset, r, rtFrame.fogRange.z, kMaskAll);
+        if (hit.hit && hitIsSkyDome(hit)) {
+            // Lane worlds: a painted sky dome is the sky, not a mirror image of its clouds: the ray left the area (a
+            // miss: the environment map stays on a mirror-layer surface). Covers scenes whose dome stays in the TLAS.
+            hit.hit = false;
+        }
+        if (hit.hit) {
+            float travelled = length(s.position - rtFrame.eye.xyz) + hit.t;
+            result += vec4(applyFog(shadeSurface(hit, travelled), hit.t), 1.0);
+        }
+        ++done;
+    }
+    result /= float(max(done, 1u));
+    traced = vec4(s.position, (base ? 2.0 : 1.0) + clamp(roughness, 0.0, 1.0) * 0.49);
+    return true;
+}
+
+// A reduced workload's representatives' results (rt_traced.glsl tracedStride): the reflection, and outSurface.w.
+shared vec4 sTracedReflection[kTracedGroupPixels];
+shared float sTracedLayer[kTracedGroupPixels];
+
+void main()
+{
+    // No early return: every invocation of the group reaches the barrier below.
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    bool inside = all(lessThan(uvec2(pixel), rtFrame.frame.zw));
+    vec4 result = vec4(0.0); // a = 0: no hit, the environment map (or nothing) stays
+    vec4 traced = vec4(0.0); // outSurface: layer 0, no ray
+    bool wanted = inside && (rtFrame.frame.x & kFeatureReflections) != 0u && !tracedRaysOff();
+    TracedSurface mirrorSurface = noTracedSurface();
+    TracedSurface baseSurface = noTracedSurface();
+    bool mirror = wanted && loadMirrorSurface(pixel, mirrorSurface) && (mirrorSurface.flags & kTracedEnvMapped) != 0u;
+    bool base = wanted && loadTracedSurface(pixel, baseSurface) && (baseSurface.flags & kTracedEnvMapped) == 0u;
+    float mirrorRoughness = 0.0;
+    float baseRoughness = 0.0;
+    bool mirrorKnown = false;
+    bool baseKnown = false;
+    if (mirror) {
+        vec3 view = normalize(mirrorSurface.position - rtFrame.eye.xyz);
+        // Without a material record the mirror ray of before: retail's environment map says the surface reflects.
+        mirror = layerReflectance(mirrorSurface, view, mirrorRoughness, mirrorKnown) >= kSpecularNegligible || !mirrorKnown;
+    }
+    if (base) {
+        vec3 view = normalize(baseSurface.position - rtFrame.eye.xyz);
+        base = layerReflectance(baseSurface, view, baseRoughness, baseKnown) >= kSpecularNegligible;
+        // The mirror layer's surface keeps the pixel unless this one lies in front of it.
+        if (base && mirror) {
+            float near = distance(baseSurface.position, rtFrame.eye.xyz);
+            float far = distance(mirrorSurface.position, rtFrame.eye.xyz);
+            base = near < far - baseSurface.offset * 2.0;
+        }
+    }
+    bool reflects = mirror || base;
+    TracedSurface s = base ? baseSurface : mirrorSurface;
+    float roughness = base ? baseRoughness : mirrorRoughness;
+    uint stride = tracedStride();
+    if (stride == 1u) {
+        if (reflects) {
+            reflectionAt(s, base, roughness, pixel, result, traced);
+        }
+    } else {
+        bool representative = tracedRepresentative(stride);
+        bool rayed = representative && reflects && reflectionAt(s, base, roughness, pixel, result, traced);
+        shareTracedSurface(rayed, s);
+        sTracedReflection[tracedLocalIndex()] = result;
+        sTracedLayer[tracedLocalIndex()] = traced.w;
+        barrier();
+        ivec4 index;
+        vec4 weight;
+        if (!representative && reflects) {
+            if (tracedStandIns(s, stride, index, weight)) {
+                // The stand-ins' reflection at this pixel's own surface (the denoiser reprojects by it); the layer
+                // and roughness of the heaviest.
+                result = vec4(0.0);
+                result += index.x >= 0 ? sTracedReflection[index.x] * weight.x : vec4(0.0);
+                result += index.y >= 0 ? sTracedReflection[index.y] * weight.y : vec4(0.0);
+                result += index.z >= 0 ? sTracedReflection[index.z] * weight.z : vec4(0.0);
+                result += index.w >= 0 ? sTracedReflection[index.w] * weight.w : vec4(0.0);
+                int heaviest = index.x;
+                float most = weight.x;
+                if (weight.y > most) {
+                    heaviest = index.y;
+                    most = weight.y;
+                }
+                if (weight.z > most) {
+                    heaviest = index.z;
+                    most = weight.z;
+                }
+                if (weight.w > most) {
+                    heaviest = index.w;
+                }
+                traced = vec4(s.position, sTracedLayer[clamp(heaviest, 0, int(kTracedGroupPixels) - 1)]);
+            } else {
+                reflectionAt(s, base, roughness, pixel, result, traced);
+            }
+        }
+    }
+    if (inside) {
+        imageStore(outReflection, pixel, result);
+        imageStore(outSurface, pixel, traced);
+    }
+}

@@ -1,0 +1,86 @@
+#version 460
+// Remaster volumetrics, pass 2 of 3 (render/VulkanAtmosphere.h): at half resolution, a depth-aware 3x3 mean
+// of this frame's march (the spatial half of the denoise) blended with last frame's result, reprojected through
+// the last view-projection. The history is clamped to this frame's neighbourhood and dropped where the
+// reprojected distance does not match (disocclusion) or after a cut.
+#include "atmos_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 2, rgba16f) uniform readonly image2D marchIn;
+layout(set = 0, binding = 3, rgba16f) uniform readonly image2D historyIn;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D historyOut;
+layout(set = 0, binding = 5, r32f) uniform readonly image2D halfDistance;
+layout(set = 0, binding = 8, r32f) uniform readonly image2D previousHalfDistance;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 halfSize = ivec2(atmos.extent.zw);
+    if (pixel.x >= halfSize.x || pixel.y >= halfSize.y) {
+        return;
+    }
+    float distanceHere = imageLoad(halfDistance, pixel).r;
+    vec4 centre = imageLoad(marchIn, pixel);
+    vec4 sum = vec4(0.0);
+    float weights = 0.0;
+    vec4 lo = centre;
+    vec4 hi = centre;
+    for (int i = 0; i < 9; ++i) {
+        ivec2 q = clamp(pixel + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), halfSize - 1);
+        vec4 v = imageLoad(marchIn, q);
+        float d = imageLoad(halfDistance, q).r;
+        // Same surface within 5 %: a neighbour across a depth edge does not bleed haze over it.
+        float w = abs(d - distanceHere) <= 0.05 * distanceHere + 0.05 ? 1.0 : 0.0;
+        sum += v * w;
+        weights += w;
+        if (w > 0.0) {
+            lo = min(lo, v);
+            hi = max(hi, v);
+        }
+    }
+    vec4 current = weights > 0.0 ? sum / weights : centre;
+
+    float blend = atmos.previousEye.w;
+    vec4 result = current;
+    if (blend > 0.0) {
+        // Where this half pixel's surface was last frame.
+        vec2 uv = (vec2(pixel) + 0.5) / atmos.extent.zw;
+        vec3 eye = atmos.eye.xyz;
+        vec3 far = atmosWorldAt(uv, 0.5);
+        vec3 dir = normalize(far - eye);
+        vec3 world = eye + dir * min(distanceHere, kAtmosSkyDistance);
+        vec4 clip = atmos.previousViewProj * vec4(world, 1.0);
+        if (clip.w > 1e-4) {
+            vec2 previousUv = clip.xy / clip.w * 0.5 + 0.5;
+            vec2 at = previousUv * atmos.extent.zw - 0.5;
+            ivec2 origin = ivec2(floor(at));
+            vec2 f = at - vec2(origin);
+            float expected = distanceHere >= kAtmosSkyDistance ? kAtmosSkyDistance : length(world - atmos.previousEye.xyz);
+            vec4 history = vec4(0.0);
+            float total = 0.0;
+            for (int i = 0; i < 4; ++i) {
+                ivec2 o = ivec2(i & 1, i >> 1);
+                ivec2 q = origin + o;
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, halfSize))) {
+                    continue;
+                }
+                float before = imageLoad(previousHalfDistance, q).r;
+                if (abs(before - expected) > 0.08 * expected + 0.1) {
+                    continue;
+                }
+                float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+                history += imageLoad(historyIn, q) * w;
+                total += w;
+            }
+            if (total > 0.05) {
+                history /= total;
+                // A small margin around the neighbourhood keeps the accumulation from flickering at its edge.
+                vec4 margin = (hi - lo) * 0.25 + vec4(0.002);
+                history = clamp(history, lo - margin, hi + margin);
+                result = mix(history, current, blend);
+            }
+        }
+    }
+    imageStore(historyOut, pixel, result);
+}

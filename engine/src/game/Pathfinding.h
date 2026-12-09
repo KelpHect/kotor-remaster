@@ -65,6 +65,9 @@ struct PathResult {
     std::vector<int> doorsCrossed; // Door lines the path goes through (open at query time).
     int blockingDoor = -1;       // Door line index when DoorBlocked.
     float length = 0.0f;
+    // planRoute moved the start, where the body could not stand, to a safe spot (004c2200 at 004c22b8): the creature is
+    // put there (004cd1a0) before it walks.
+    bool startMoved = false;
 };
 
 struct RayResult {
@@ -159,10 +162,14 @@ struct RouteTest {
     const std::vector<char>& doorStates; // By door line: 0 closed, 1 or 2 the side it opened to, 3 gone.
     float space = 0.6f;                  // Path data +0x8, appearance CREPERSPACE.
     std::vector<RouteBody> bodies = {};  // Empty where retail turns the creature test off (+0x210).
+    // The scene's entities: a placeable that is gone (DestroyObject) has left the area's object list 00506650 walks.
+    const std::vector<kotor::Entity>* entities = nullptr;
 
     LineHit line(kotor::Vec3 from, kotor::Vec3 to, int fromTri = -1, int* endTri = nullptr) const;
     bool clear(kotor::Vec3 from, kotor::Vec3 to) const { return line(from, to) == LineHit::Clear; }
     LineHit objects(kotor::Vec3 from, kotor::Vec3 to) const;
+    // 00506650 between two heights: what a walking step meets (00512fd0).
+    LineHit objects(kotor::Vec3 from, kotor::Vec3 to, float zLo, float zHi, std::size_t* hitEntity = nullptr) const;
     // The first body the line meets, or null.
     const RouteBody* body(kotor::Vec3 from, kotor::Vec3 to) const;
     bool edgeOpen(int a, int b) const;
@@ -200,8 +207,9 @@ Hexagon makeHexagon(kotor::Vec3 centre, float walkerFacing, float apothem);
 class NavMesh {
 public:
     // `walls` are the non-walkable faces of the placeable walkmeshes (retail 00506650 NoNonWalkPolysDetailed,
-    // 00585350 CSWSPlaceable::NoNonWalkPolys). They do not touch the mesh: a step is tested against them
-    // (stepAgainstWalls), as retail tests each step of a creature.
+    // 00585350 CSWSPlaceable::NoNonWalkPolys). They do not touch the mesh: the keyboard-driven step slides along them
+    // (stepAgainstWalls). A creature walking a route tests its strides against the faces the route was planned with
+    // (RouteTest::objects, 00512fd0).
     NavMesh(const kotor::Scene& scene, std::vector<DoorLine> doors, std::vector<DoorLine> walls = {});
 
     bool empty() const { return tris_.empty(); }
@@ -230,6 +238,8 @@ public:
     // Replaces the points of a found path by the way a body walks it (RoutePlanner.cpp). `grid`: the creature fights
     // (0051f4f0) and plans on the local grid.
     RouteKind planRoute(PathResult& path, const RouteTest& test, bool grid) const;
+    // 004be860 (ComputeSafeLocation) on the plan's tests: `point` itself, else the rings around it out to `reach`.
+    bool safeSpot(const RouteTest& test, kotor::Vec3 point, float reach, bool lineTest, kotor::Vec3& out) const;
     // ray() for a body of `radius`: the step also stops where the body would touch a placeable's non-walk
     // face (00506650 tests the step segment with the creature's radius against those faces). A body
     // already closer than its radius may move parallel to the face or away, not closer. With `slide`
@@ -273,6 +283,9 @@ struct ActorPath {
     // Time left on the pathfinding wait a walker stands out at a door that is not open yet.
     float waitLeft = 0.0f;
     bool valid = false;
+    // The route ends short of `target` by the walk's range (004c3260); the range is measured from `target`.
+    bool shortOfTarget = false;
+    float range = 0.0f; // The walk's range the route was planned for (the goal sits that far short of `target`).
     // Retail CSWSCreature path data: +0x268 bump counter, +0x254 and +0x258 the creature and spot of the last bump,
     // +0x244 which way round a blocker the next detour goes first (005d0840).
     int bumps = 0;

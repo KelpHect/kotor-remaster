@@ -322,8 +322,8 @@ double dotAt(const std::vector<float>& a, const std::vector<float>& b, long lag,
         if (i >= a.size() || j < 0 || j >= static_cast<long>(b.size())) {
             continue;
         }
-        const double x = a[i];
-        const double y = b[static_cast<std::size_t>(j)];
+        const double x = static_cast<double>(a[i]);
+        const double y = static_cast<double>(b[static_cast<std::size_t>(j)]);
         dot += x * y;
         energyA += x * x;
         energyB += y * y;
@@ -348,7 +348,7 @@ Correlation correlate(const std::vector<float>& a, const std::vector<float>& b, 
     for (std::size_t start = 0; start + window <= a.size(); start += window / 4) {
         double energy = 0.0;
         for (std::size_t i = start; i < start + window; ++i) {
-            energy += static_cast<double>(a[i]) * a[i];
+            energy += static_cast<double>(a[i]) * static_cast<double>(a[i]);
         }
         if (energy > bestEnergy) {
             bestEnergy = energy;

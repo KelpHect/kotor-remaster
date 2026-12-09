@@ -21,15 +21,36 @@ Steps run in order; each holds the script until it reports done. A failed step e
 | `leader <player\|n>`, `unlock <tag>` (Security, up to 25 tries), `loot [<resref>...]` (Take All on the open container; fails when a named item is not in it), `equip all|<resref>` | Party and inventory helpers. |
 | `dialogue <policy> [timeout=<s>]` | Run the conversation that is up, or starts next, to its end with the policy; OK when it has ended. FAIL: `stalled` (30 s without progress), `timeout`. |
 | `autodialogue <policy>` / `autodialogue off` | Answer every conversation that starts while any later step runs (scripted cutscenes, arrival conversations). |
-| `fight [range=<m>] [kills=<n>] [optional] [timeout=<s>]` | Combat with the real rules: while an enemy is within range (default 20 m) the controlled creature attacks the nearest (`attackEntity`, the attack command a click on it sends, so a hostile beyond the 20 m of the nearest-target key is walked to as well) and the party fights on its own AI. OK after 1.5 s with no enemy in range and at least `kills` (default 1) enemies fallen; `optional` allows none. FAIL: `no-enemy` (nothing fell), `party-wiped`, `timeout` (lists remaining enemies and distance). |
+| `fight [range=<m>] [kills=<n>] [heal=<pct>] [powers=<a,b,..>] [optional] [timeout=<s>]` | Combat with the real rules: while an enemy is within range (default 20 m) the controlled creature attacks the nearest (`attackEntity`, the attack command a click on it sends, so a hostile beyond the 20 m of the nearest-target key is walked to as well) and the party fights on its own AI. OK after 1.5 s with no enemy in range and at least `kills` (default 1) enemies fallen; `optional` allows none. FAIL: `no-enemy` (nothing fell), `party-wiped`, `timeout` (lists remaining enemies and distance). `heal=<pct>`: every 1.5 s a medpac goes to a party member at or below that percent (as `heal`). `powers=a,b,..`: while Force points last the controlled creature casts these known powers (id, or part of the power label such as `lightning`, `choke`, `drain_life`) in turn on the nearest hostile through `cast`'s path, a second apart, and attacks when none is castable; the line `WALK fight cast power=<id> on=<tag> fp=<n>` reports each. |
+| `cast <power id or name> [on=<tag>]` | A known Force power as the radial menu casts it (`useForcePower`, the cast action 00514af0 and the power's impact script); the target defaults to the caster. FAIL: `unknown-power`, `unknown-target`, `refused` (not known or not enough Force points). |
+| `item <resref> [on=<tag>]` | An inventory item used as the inventory screen's Use does (`useItem`, the item's own spell, 004f8c70); the target defaults to the controlled creature. FAIL: `no-item`, `unknown-target`, `refused`. |
+| `give <resref> [equip]` | Authoring and captures only: makes the item in the controlled character's inventory as CreateItemOnObject does (ACT_31), then wears it through the normal equip rules when `equip` is given. FAIL when the item cannot be made, or worn (`equip`: the class and feat rules refuse it). |
+| `jedi [guardian\|consular\|sentinel]` | Authoring and captures only: the player becomes a Jedi of that class (default guardian) through the script action AddMultiClass (ACT_389, retail 0052ddc0), as Dantooine's `k_pdan_makejedi` does. The class's level-1 feats come with it (feat.2da `<class>_list` 3, `_granted` 1: Weapon Proficiency Lightsaber 43, Jedi Defense 55, Force Sensitive 116, ...), so a lightsaber then equips through the normal rules. Logs `WALK jedi class=<id> held=<0/1> saber_feat=<0/1>`. FAIL when the class is not held. |
+| `stance draw\|sheathe` | Authoring and captures only: `draw` brings the controlled creature's weapons out with no enemy present, as entering combat does (retail SetCombatState 004f2610 reaching CSWCItem::PowerItem 00647130): the combat stance, and a held lightsaber hums, plays its power-up sound and runs its `powerup` clip into `powered`. Held until `stance sheathe` (004f2610 state 0: power-down sound, blade out). |
+| `sheet` | Route authoring: prints the controlled character's class, level, Force points, known powers, feats, inventory and each party member's hit points and powers (`WALK sheet ...`); changes nothing. |
 | `module <name> [timeout=<s>]` | Wait until the game is in this module. |
 | `expect module <name>` | The state assertions: `expect global <NAME> <op> <n>`, `expect journal <TAG> <op> <n>`, `expect alive\|dead <tag>`, `expect near <tag> <m>`, `expect party <NPC tag>`, `expect credits`, `expect item <resref> <op> <n>` (inventory stack count). Ops: `= != < > <= >=`. |
 | `idle <seconds>` | Let the game run (services conversations from `autodialogue`). |
 | `partyselect [<NPC tag> ...]` | Wait for the party-selection screen a script opened, optionally choose the named companions (unticks the others, ticks the named, as the screen's clicks do; FAIL `unknown-companion`, `cannot-tick`), and press Accept (the exit script runs). |
-| `heal` | The player's medpac use: for each party member below 60 percent of its hit points, uses a `g_i_medeqpmnt*` item from the inventory on it through `GameSession::useItem` (the inventory screen's Use, the item's own spell and effect). It never sets hit points; with no medpacs it does nothing and is OK with `medpacs=0`. Safe in committed walks (unlike `--walk-godmode`). |
+| `heal [below=<pct>]` | The player's medpac use (default 50 percent): for each party member below 60 percent of its hit points, uses a `g_i_medeqpmnt*` item from the inventory on it through `GameSession::useItem` (the inventory screen's Use, the item's own spell and effect). It never sets hit points; with no medpacs it does nothing and is OK with `medpacs=0`. Safe in committed walks (unlike `--walk-godmode`). |
 | `list [kinds=door,creature,...] [range=<m>]` | Print the objects around the leader (route authoring; changes nothing). |
 | `galaxy list\|<row>` | The galaxy map screen: `list` prints the planets on offer, a planetary.2da row number picks one (the map's own script then runs). FAIL: `map-not-open`, `planet-unavailable`. |
 | `note <text>` | A line in the report. |
+
+### Lightsabers for `give`
+
+The item's ModelVariation picks the model (`w_lghtsbr_00<n>`, `w_dblsbr_00<n>`, `w_shortsbr_00<n>`), and the model names the blade texture (`w_lsabre<colour>01`). From the shipped UTIs and models:
+
+| resref | saber | blade |
+|---|---|---|
+| `g_w_lghtsbr01` .. `05` | lightsaber (baseitem 8) | blue, red, green, yellow, violet |
+| `g_w_lghtsbr06` | lightsaber (variation 6) | red |
+| `g_w_dblsbr001` .. `005` | double-bladed (baseitem 9) | blue, red, green, yellow, violet |
+| `g_w_dblsbr006` | double-bladed (variation 4) | yellow |
+| `g_w_shortsbr01` .. `05` | short lightsaber (baseitem 10) | blue, red, green, yellow, violet |
+| `g_w_drkjdisbr001` / `002` | Dark Jedi lightsaber / double-bladed | red |
+
+All three need feat 43 (Weapon Proficiency Lightsaber, baseitems `reqfeat0`): use `jedi` first. The `g_w_sbrcrstl*` items are crystals (baseitem 11), not sabers.
 
 ### Dialogue policies
 
@@ -43,6 +64,16 @@ Steps run in order; each holds the script until it reports done. A failed step e
 `dialogue ... optional` passes when no conversation starts within its timeout.
 
 Add `noskip` to let spoken lines finish instead of clicking through them.
+
+## Boxes and screens the walk closes
+
+Every frame, the walk does what the player does on a box or screen that holds the world, whatever the step:
+
+| box or screen | the walk's action |
+|---|---|
+| tutorial window | OK (`WALK note step=<n> tutorial <id> dismissed`) |
+| status summary | OK |
+| upgrade screen (ShowUpgradeScreen, e.g. Zhar's lightsaber on danm13) | Back: closes it and leaves the item as it is (`WALK note step=<n> upgrade screen closed (Back)`) |
 
 ## Output (stable, one line each)
 

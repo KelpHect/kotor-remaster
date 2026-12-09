@@ -1,0 +1,199 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Emissive lighting with ReSTIR DI (docs/remaster/raytracing.md "Emissive lighting"): the light that
+// glowing triangles (emissive[]: screens, lamps, lightsaber blades, force powers) give the surfaces
+// around them, sampled with resampled importance sampling and shared between pixels and frames.
+//   pass 0: candidates (uniform over the emissive triangles, a uniform point on each), weighted by
+//           their unshadowed contribution; the pick's shadow ray; then the last frame's reservoir at
+//           the reprojected pixel (capped at 20x the candidate count). Written for the next frame.
+//   pass 1: up to four neighbours' reservoirs, the final shadow ray, the light arriving.
+// Output: the light arriving / pi (rgb), noisy; composite multiplies it by the albedo, after the denoiser.
+// Area lights stay with the Classic lighting (they are in the lightmaps and the object lights); the
+// path tracer (rm-pt) samples them from the same lists.
+
+#define RT_SET 0
+#include "rt_common.glsl"
+#include "rt_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct Reservoir {
+    vec4 position; // xyz the sample on the light, w = W (the unbiased contribution weight)
+    vec4 normal;   // xyz the light's normal there, w = M (candidates seen)
+    vec4 radiance; // rgb what leaves the light towards the receiver, w = 1 when two-sided
+};
+
+layout(set = 2, binding = 0, std430) readonly buffer Previous { Reservoir previous[]; };
+layout(set = 2, binding = 1, std430) buffer Current { Reservoir current[]; };
+layout(set = 2, binding = 2) uniform sampler2D previousPosition; // last frame's world positions (w: 1 surface)
+
+const uint kCandidates = 8u;
+
+float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+// What the sample would give the receiver, unshadowed (the resampling target).
+vec3 contribution(Reservoir r, vec3 position, vec3 normal)
+{
+    vec3 toLight = r.position.xyz - position;
+    float d2 = max(dot(toLight, toLight), 1e-4);
+    vec3 dir = toLight * inversesqrt(d2);
+    float cosReceiver = max(dot(normal, dir), 0.0);
+    float cosLight = dot(r.normal.xyz, -dir);
+    cosLight = r.radiance.w > 0.5 ? abs(cosLight) : max(cosLight, 0.0);
+    return r.radiance.rgb * cosReceiver * cosLight / d2;
+}
+
+float target(Reservoir r, vec3 position, vec3 normal)
+{
+    return luminance(contribution(r, position, normal));
+}
+
+bool visible(Reservoir r, vec3 position, vec3 normal)
+{
+    vec3 origin = offsetOrigin(position, normal);
+    vec3 toLight = r.position.xyz - origin;
+    float reach = length(toLight);
+    if (reach < 1e-3) {
+        return true;
+    }
+    // Stop short of the light: the glowing triangle may itself be solid geometry (a screen).
+    return traceVisibility(origin, toLight / reach, max(reach - 0.02, 0.0), kMaskAll) > 0.5;
+}
+
+Reservoir emptyReservoir()
+{
+    Reservoir r;
+    r.position = vec4(0.0);
+    r.normal = vec4(0.0, 0.0, 1.0, 0.0);
+    r.radiance = vec4(0.0);
+    return r;
+}
+
+// Streams `candidate` (its weight already computed) into `chosen`.
+void stream(inout Reservoir chosen, inout float weightSum, Reservoir candidate, float weight, inout uint seed)
+{
+    weightSum += weight;
+    if (weight > 0.0 && rtRandom(seed) * weightSum <= weight) {
+        chosen.position.xyz = candidate.position.xyz;
+        chosen.normal.xyz = candidate.normal.xyz;
+        chosen.radiance = candidate.radiance;
+    }
+}
+
+void finish(inout Reservoir r, float weightSum, float m, vec3 position, vec3 normal)
+{
+    float t = target(r, position, normal);
+    r.position.w = t > 0.0 ? weightSum / (m * t) : 0.0;
+    r.normal.w = m;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
+        return;
+    }
+    uint index = uint(pixel.y) * rtFrame.frame.z + uint(pixel.x);
+    vec3 position;
+    vec3 normal;
+    float kind;
+    bool surface = loadSurface(pixel, position, normal, kind);
+    uint count = rtEmissiveCount();
+    if (sp.writePosition != 0u) {
+        imageStore(outPosition, pixel, vec4(position, surface ? 1.0 : 0.0));
+    }
+    if (!surface || kind < 0.3 || count == 0u) {
+        if (sp.pad0 == 0u) {
+            AT(current, index) = emptyReservoir();
+        } else {
+            imageStore(outSignal, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        }
+        return;
+    }
+    uint seed = rtSeed(uvec2(pixel), sp.pad0 + 1u);
+
+    if (sp.pad0 == 0u) {
+        // ---- pass 0: candidates, visibility, temporal reuse --------------------------------------
+        Reservoir r = emptyReservoir();
+        float weightSum = 0.0;
+        for (uint i = 0u; i < kCandidates; ++i) {
+            uint tri = min(uint(rtRandom(seed) * float(count)), count - 1u);
+            RtEmissive e = AT(emissive, tri);
+            vec2 bary;
+            Reservoir c;
+            c.position = vec4(emissivePoint(e, vec2(rtRandom(seed), rtRandom(seed)), bary), 0.0);
+            c.normal = vec4(emissiveNormal(e), 0.0);
+            vec3 dir = normalize(position - c.position.xyz);
+            float cosLight = dot(c.normal.xyz, dir);
+            bool twoSided = (floatBitsToUint(e.p2.w) & kEmissiveTwoSided) != 0u;
+            c.radiance = vec4(emissiveRadiance(e, bary, twoSided ? abs(cosLight) : cosLight), twoSided ? 1.0 : 0.0);
+            float sourcePdf = 1.0 / (float(count) * max(e.p0.w, 1e-6));
+            stream(r, weightSum, c, target(c, position, normal) / sourcePdf, seed);
+        }
+        finish(r, weightSum, float(kCandidates), position, normal);
+        if (r.position.w > 0.0 && !visible(r, position, normal)) {
+            r.position.w = 0.0;
+        }
+        // The last frame's reservoir where this surface was.
+        if (rtFrame.tuning2.z < 0.5) {
+            vec4 clip = rtFrame.prevViewProj * vec4(position, 1.0);
+            if (clip.w > 0.0) {
+                vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+                ivec2 back = ivec2(uv * vec2(rtFrame.frame.zw));
+                if (all(greaterThanEqual(back, ivec2(0))) && all(lessThan(back, ivec2(rtFrame.frame.zw)))) {
+                    vec4 was = texelFetch(previousPosition, back, 0);
+                    float tolerance = max(length(position - rtFrame.eye.xyz) * 0.01, 0.05);
+                    if (was.w > 0.5 && distance(was.xyz, position) < tolerance) {
+                        Reservoir q = AT(previous, uint(back.y) * rtFrame.frame.z + uint(back.x));
+                        float m = min(q.normal.w, 20.0 * float(kCandidates));
+                        float combined = r.position.w * target(r, position, normal) * r.normal.w;
+                        float total = r.normal.w;
+                        Reservoir merged = r;
+                        float sum = combined;
+                        stream(merged, sum, q, target(q, position, normal) * q.position.w * m, seed);
+                        total += m;
+                        finish(merged, sum, total, position, normal);
+                        r = merged;
+                    }
+                }
+            }
+        }
+        AT(current, index) = r;
+        return;
+    }
+
+    // ---- pass 1: spatial reuse, shading ----------------------------------------------------------
+    Reservoir r = AT(previous, index); // pass 1 reads pass 0's output through binding 0
+    float sum = r.position.w * target(r, position, normal) * r.normal.w;
+    float total = r.normal.w;
+    for (uint k = 0u; k < 4u; ++k) {
+        float angle = 6.2831853 * rtRandom(seed);
+        float radius = 4.0 + 16.0 * rtRandom(seed);
+        ivec2 other = pixel + ivec2(vec2(cos(angle), sin(angle)) * radius);
+        if (any(lessThan(other, ivec2(0))) || any(greaterThanEqual(other, ivec2(rtFrame.frame.zw)))) {
+            continue;
+        }
+        vec3 otherPosition;
+        vec3 otherNormal;
+        float otherKind;
+        if (!loadSurface(other, otherPosition, otherNormal, otherKind) || dot(otherNormal, normal) < 0.9
+            || abs(dot(otherPosition - position, normal)) > 0.1 * max(length(position - rtFrame.eye.xyz) * 0.05, 1.0)) {
+            continue;
+        }
+        Reservoir q = AT(previous, uint(other.y) * rtFrame.frame.z + uint(other.x));
+        stream(r, sum, q, target(q, position, normal) * q.position.w * q.normal.w, seed);
+        total += q.normal.w;
+    }
+    finish(r, sum, total, position, normal);
+    vec3 light = vec3(0.0);
+    if (r.position.w > 0.0 && visible(r, position, normal)) {
+        light = contribution(r, position, normal) * r.position.w;
+    }
+    // Fireflies from tiny bright triangles: cap what one pixel takes before the denoiser.
+    float l = luminance(light);
+    if (l > 8.0) {
+        light *= 8.0 / l;
+    }
+    imageStore(outSignal, pixel, vec4(light * rtFrame.tuning2.x / 3.14159265, 1.0));
+}

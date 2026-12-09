@@ -126,7 +126,7 @@ void measureFontInk(const std::vector<std::uint8_t>& data, std::uint32_t type, c
     } catch (const kotor::FormatError&) {
         return;
     }
-    if (image.width <= 0 || image.height <= 0 || image.rgba.size() < static_cast<std::size_t>(image.width) * image.height * 4) {
+    if (image.width <= 0 || image.height <= 0 || image.rgba.size() < static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4) {
         return;
     }
     const bool bottomUp = type == static_cast<std::uint32_t>(kotor::ResType::Tpc);
@@ -136,14 +136,14 @@ void measureFontInk(const std::vector<std::uint8_t>& data, std::uint32_t type, c
     }
     const auto lit = [&](int x, int y) {
         const int row = bottomUp ? image.height - 1 - y : y;
-        const std::uint8_t* p = &image.rgba[(static_cast<std::size_t>(row) * image.width + x) * 4];
+        const std::uint8_t* p = &image.rgba[(static_cast<std::size_t>(row) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4];
         return (hasAlpha ? p[3] : std::max(p[0], std::max(p[1], p[2]))) > 64;
     };
     for (GuiFont::Glyph& glyph : font.glyphs) {
-        const int x0 = std::clamp(static_cast<int>(std::lround(glyph.u0 * image.width)), 0, image.width - 1);
-        const int x1 = std::clamp(static_cast<int>(std::lround(glyph.u1 * image.width)), x0 + 1, image.width);
-        const int y0 = std::clamp(static_cast<int>(std::lround(glyph.v0 * image.height)), 0, image.height - 1);
-        const int y1 = std::clamp(static_cast<int>(std::lround(glyph.v1 * image.height)), y0 + 1, image.height);
+        const int x0 = std::clamp(static_cast<int>(std::lround(glyph.u0 * static_cast<float>(image.width))), 0, image.width - 1);
+        const int x1 = std::clamp(static_cast<int>(std::lround(glyph.u1 * static_cast<float>(image.width))), x0 + 1, image.width);
+        const int y0 = std::clamp(static_cast<int>(std::lround(glyph.v0 * static_cast<float>(image.height))), 0, image.height - 1);
+        const int y1 = std::clamp(static_cast<int>(std::lround(glyph.v1 * static_cast<float>(image.height))), y0 + 1, image.height);
         int top = -1;
         int bottom = -1;
         for (int y = y0; y < y1; ++y) {
@@ -174,18 +174,18 @@ float GuiFont::advance(unsigned char c) const
 
 int GuiFont::wrapAdvance(unsigned char c, bool lineStart) const
 {
-    const double glyph = c < glyphs.size() ? static_cast<double>(glyphs[c].width) * measureScale : 0.0;
+    const double glyph = c < glyphs.size() ? static_cast<double>(glyphs[c].width) * static_cast<double>(measureScale) : 0.0;
     if (lineStart) {
         return static_cast<int>(glyph);
     }
-    return static_cast<int>(glyph + static_cast<double>(spacingR) * measureScale + 0.25);
+    return static_cast<int>(glyph + static_cast<double>(spacingR) * static_cast<double>(measureScale) + 0.25);
 }
 
 float GuiFont::textWidth(const std::string& text) const
 {
     float width = 0.0f;
-    for (const unsigned char c : text) {
-        width += advance(c);
+    for (const char raw : text) {
+        width += advance(static_cast<unsigned char>(raw));
     }
     return width;
 }
@@ -322,10 +322,10 @@ const GuiTexture* GuiPainter::texture(const std::string& resref)
                 // sampled top-down, as PortraitImages does.
                 const std::size_t row = static_cast<std::size_t>(image.width) * 4u;
                 for (int y = 0; y < image.height / 2; ++y) {
-                    std::swap_ranges(image.rgba.begin() + static_cast<std::ptrdiff_t>(y * row),
-                                     image.rgba.begin() + static_cast<std::ptrdiff_t>((y + 1) * row),
+                    std::swap_ranges(image.rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y) * row),
+                                     image.rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y + 1) * row),
                                      image.rgba.begin()
-                                         + static_cast<std::ptrdiff_t>((image.height - 1 - y) * row));
+                                         + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(image.height - 1 - y) * row));
                 }
             }
             // `blending additive` in the art's TXI: retail draws it with glBlendFunc(SRC_ALPHA, ONE)
@@ -731,7 +731,8 @@ void GuiPainter::drawText(ImDrawList* draw, const GuiFont& font, const std::stri
         } else {
             x = x0 + 0.5f * (x1 - x0 - width);
         }
-        for (const unsigned char c : line) {
+        for (const char raw : line) {
+            const unsigned char c = static_cast<unsigned char>(raw);
             if (c < font.glyphs.size() && c != ' ') { // a space only advances
                 const GuiFont::Glyph& glyph = font.glyphs[c];
                 if (glyph.width > 0.0f && glyph.height > 0.0f) {
@@ -1417,7 +1418,7 @@ void GuiPainter::paintListBox(Painting& p, const kotor::GuiControl& control, con
             paintBorder(p, child.border, child, cx0, trackTop, cx1, trackBottom, 1.0f);
             const float trackInset = innerInset(child.border);
             const int innerW = child.extent.width - 2 * static_cast<int>(trackInset);
-            const int innerH = static_cast<int>(child.extent.height - 2.0f * arrowUnits) - 2 * static_cast<int>(trackInset);
+            const int innerH = static_cast<int>(static_cast<float>(child.extent.height) - 2.0f * arrowUnits) - 2 * static_cast<int>(trackInset);
             if (innerW <= 0 || innerH <= 0 || child.thumb.image.empty()) {
                 continue;
             }

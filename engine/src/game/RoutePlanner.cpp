@@ -11,6 +11,9 @@
 //   4. The joined polyline is shortened and its corners are cut (004c13e0, 004bfe20) with the same line test.
 // A placeable keeps a route off it through that line test (00506650 tests the body's width against its non-walk faces
 // at any height), a waypoint edge through it is not used, and the grid planner goes round it.
+#include "core/Env.h"
+#include <cstdio>
+#include <cstdlib>
 #include "game/Pathfinding.h"
 
 #include <algorithm>
@@ -705,9 +708,18 @@ float RouteTest::edgeCost(int a, int b) const
 LineHit RouteTest::objects(Vec3 from, Vec3 to) const
 {
     constexpr float kAnyHeight = 1.0e6f;
-    const Sweep sweep(from, to, radius, -kAnyHeight, kAnyHeight);
+    return objects(from, to, -kAnyHeight, kAnyHeight);
+}
+
+LineHit RouteTest::objects(Vec3 from, Vec3 to, float zLo, float zHi, std::size_t* hitEntity) const
+{
+    const Sweep sweep(from, to, radius, zLo, zHi);
     for (const SolidObject& object : mesh.solids()) {
-        if (sweep.misses(object.min, object.max)) {
+        if (sweep.misses(object.min, object.max) || object.min.z > zHi || object.max.z < zLo) {
+            continue;
+        }
+        if (object.door < 0 && entities != nullptr && object.entity < entities->size()
+            && (*entities)[object.entity].dead) {
             continue;
         }
         if (object.door >= 0) {
@@ -719,6 +731,9 @@ LineHit RouteTest::objects(Vec3 from, Vec3 to) const
         }
         for (const SolidFace& face : object.faces) {
             if (sweep.meets(face)) {
+                if (hitEntity != nullptr) {
+                    *hitEntity = object.entity;
+                }
                 return object.door >= 0 ? LineHit::Door : LineHit::Placeable;
             }
         }
@@ -750,6 +765,12 @@ bool RouteTest::stands(Vec3 point) const
     const Vec3 from{point.x - 0.01f, point.y - 0.01f, point.z};
     const Vec3 to{point.x + 0.01f, point.y + 0.01f, point.z};
     const LineHit hit = line(from, to);
+    // Retail 004be5e0 ends with 004bc590(.., a8 = 0), for which 004bba40 counts every creature within both creature
+    // spaces and a centimetre of the point (all but the walker +0x2c, its target +0x30, the dead): such a point is
+    // unsafe. Not ported yet: the walking line test here (GameSession::routeTest bodies) still leaves out creatures
+    // near the start and the goal, which 004bba40 does not, so creatures crowd into each other, and counting them
+    // here then moves walkers by up to 2 m at every plan (kotor_walk_tatooine_hunt_departure loses its party to the
+    // Dark Jedi). Both go in together.
     return hit == LineHit::Clear || hit == LineHit::Creature;
 }
 
@@ -819,6 +840,36 @@ int NavMesh::nearestWaypoint(const RouteTest& test, Vec3 point) const
     return found;
 }
 
+namespace {
+// Diagnostic only (KOTOR_PATHTRACE): the stages of a waypoint route.
+bool stageTraceOn()
+{
+    static const bool on = [] {
+        const bool set = ke::envValue("KOTOR_PATHTRACE").has_value();
+        return set;
+    }();
+    return on;
+}
+
+void traceStage(const char* name, const RouteTest& test, const std::vector<Vec3>& points)
+{
+    if (!stageTraceOn()) {
+        return;
+    }
+    std::fprintf(stdout, "[INFO] PATHSTAGE %s", name);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        std::fprintf(stdout, " (%.3f,%.3f)", static_cast<double>(points[i].x), static_cast<double>(points[i].y));
+        if (i > 0) {
+            const LineHit hit = test.line(points[i - 1], points[i]);
+            if (hit != LineHit::Clear) {
+                std::fprintf(stdout, "!%d", static_cast<int>(hit));
+            }
+        }
+    }
+    std::fprintf(stdout, "\n");
+}
+} // namespace
+
 // 004c2200. False when no route was found; `out` runs from start to goal.
 bool NavMesh::waypointRoute(const RouteTest& test, Vec3 start, Vec3 goal, std::vector<Vec3>& out) const
 {
@@ -868,13 +919,71 @@ bool NavMesh::waypointRoute(const RouteTest& test, Vec3 start, Vec3 goal, std::v
         out.push_back(pointOf(node));
     }
     out.insert(out.end(), tailLeg.begin() + 1, tailLeg.end());
+    traceStage("head", test, headLeg);
+    traceStage("joined", test, out);
     RouteTest wide = test;
     wide.radius += 0.001f;
     out = shorten(wide, out, true, false, 5.0f);
     out = shorten(wide, out, true, true, 1.1f);
+    traceStage("shortened", test, out);
     out = shorten(wide, out, false, true, 1.1f);
     out = cutCorners(test, out);
+    traceStage("cut", test, out);
     return true;
+}
+
+// 004be860. The point itself when the body stands there (004be5e0); else square rings of half-width r from 1 m, growing
+// by the body's radius (+0x4) while r < reach: first the ring's bottom row from x - r, then its left column from y - r +
+// step, each while below the far side (the loops step the rows by 2r and stop at the top row and the right column). A
+// spot must stand and, when the point itself is on the walkmesh (00506400) and `lineTest` is set, see the point: the
+// planner's line from the spot (004bcb70) is clear or meets only a creature on the row, and is anything but off the mesh
+// on the column. 0050ca10, which both also ask, is not ported.
+bool NavMesh::safeSpot(const RouteTest& test, Vec3 point, float reach, bool lineTest, Vec3& out) const
+{
+    out = point;
+    if (test.stands(point)) {
+        return true;
+    }
+    const bool sees = lineTest && locate(point) >= 0;
+    const float step = test.radius;
+    if (step <= 0.0f) {
+        return false;
+    }
+    const auto accept = [&](float x, float y, bool row) {
+        const int tri = locate({x, y, point.z});
+        if (tri < 0) {
+            return false;
+        }
+        const Vec3 spot{x, y, height(tri, x, y)};
+        if (!test.stands(spot)) {
+            return false;
+        }
+        if (sees) {
+            const LineHit hit = test.line(spot, point, tri);
+            if (row ? (hit != LineHit::Clear && hit != LineHit::Creature) : hit == LineHit::OffMesh) {
+                return false;
+            }
+        }
+        out = spot;
+        return true;
+    };
+    for (float r = 1.0f; r < reach; r += step) {
+        const float x0 = point.x - r;
+        const float x1 = point.x + r;
+        const float y0 = point.y - r;
+        const float y1 = point.y + r;
+        for (float x = x0; x < x1; x += step) {
+            if (accept(x, y0, true)) {
+                return true;
+            }
+        }
+        for (float y = y0 + step; y < y1 - step; y += step) {
+            if (accept(x0, y, false)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid) const
@@ -890,10 +999,10 @@ RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid)
         path.length = gap3D(start, end);
         return RouteKind::Straight;
     }
-    // Retail walks to a use point of a door or placeable, or moves a goal nobody can stand on to a safe spot (004be860).
-    // The callers here pass the object's own position, so the plan runs to the last spot of the search's way where the
-    // body can stand, and the walk keeps that way's end. At the start 004be860 moves the creature; here the search's
-    // way leads it out.
+    // The waypoint plan moves a start or goal nobody can stand on to a safe spot (004c2200, below). The local grid plan
+    // (004c1a00) was not traced for it: there the plan runs between the first and last spots of the search's way where
+    // the body can stand, with the parts cut off before and after (the walking step tests the placeables as the plan
+    // does, 00512fd0, so a stride into one ends the walk).
     std::vector<Vec3> head;
     std::vector<Vec3> tail;
     const auto trim = [&](std::vector<Vec3>& way, std::vector<Vec3>& cut) {
@@ -922,22 +1031,50 @@ RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid)
         return way.size() >= 2;
     };
     std::vector<Vec3> way = path.points;
-    if (!trim(way, tail)) {
-        return RouteKind::Kept;
+    const bool waypointPlan = !grid && !waypoints_.empty();
+    if (waypointPlan) {
+        // 004c2200: a start or goal nobody can stand on moves to the safe spot 004be860 finds within 2 m (0x40000000,
+        // line test on): the goal at 004c2347, the start at 004c22b8, where the creature is put on it (004cd1a0). With
+        // no safe spot the point stays as it is.
+        constexpr float kSafeReach = 2.0f;
+        Vec3 safe;
+        if (!test.stands(way.back()) && safeSpot(test, way.back(), kSafeReach, true, safe)) {
+            if (stageTraceOn()) {
+                const Vec3 p = way.back();
+                const Vec3 a{p.x - 0.01f, p.y - 0.01f, p.z};
+                const Vec3 b{p.x + 0.01f, p.y + 0.01f, p.z};
+                std::size_t entity = static_cast<std::size_t>(-1);
+                test.objects(a, b, -1.0e6f, 1.0e6f, &entity);
+                std::fprintf(stdout, "[INFO] PATHSTAGE goal (%.3f,%.3f,%.3f) stands=0 hit=%d entity=%d radius=%.3f -> (%.3f,%.3f)\n",
+                             static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z),
+                             static_cast<int>(test.line(a, b)), static_cast<int>(entity), static_cast<double>(test.radius),
+                             static_cast<double>(safe.x), static_cast<double>(safe.y));
+                std::fflush(stdout);
+            }
+            way.back() = safe;
+        }
+        if (!test.stands(way.front()) && safeSpot(test, way.front(), kSafeReach, true, safe)) {
+            way.front() = safe;
+            path.startMoved = true;
+        }
+    } else {
+        if (!trim(way, tail)) {
+            return RouteKind::Kept;
+        }
+        std::reverse(way.begin(), way.end());
+        if (!trim(way, head)) {
+            return RouteKind::Kept;
+        }
+        std::reverse(way.begin(), way.end());
     }
-    std::reverse(way.begin(), way.end());
-    if (!trim(way, head)) {
-        return RouteKind::Kept;
-    }
-    std::reverse(way.begin(), way.end());
     const Vec3 from = way.front();
     const Vec3 to = way.back();
-    if (!tail.empty() && gap2D(from, to) <= test.radius) {
-        return RouteKind::Kept; // At the object already: nothing to plan.
-    }
     std::vector<Vec3> route;
     RouteKind kind = RouteKind::Kept;
-    if (test.clear(from, to)) {
+    if (!tail.empty() && gap2D(from, to) <= test.radius) {
+        route = {from, to}; // At the object already.
+        kind = RouteKind::Straight;
+    } else if (test.clear(from, to)) {
         route = {from, to};
         kind = RouteKind::Straight;
     } else if (grid || waypoints_.empty()) {
@@ -970,7 +1107,6 @@ RouteKind NavMesh::planRoute(PathResult& path, const RouteTest& test, bool grid)
     }
     std::vector<Vec3> points(head.begin(), head.end());
     points.insert(points.end(), route.begin(), route.end());
-    points.insert(points.end(), tail.rbegin(), tail.rend());
     path.points.clear();
     path.length = 0.0f;
     for (const Vec3& point : points) {

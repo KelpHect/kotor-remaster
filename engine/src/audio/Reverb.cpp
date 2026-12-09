@@ -308,7 +308,7 @@ std::size_t Reverb::denormalCount() const
     };
     for (const Line& line : lines_) {
         scan(line.buffer);
-        count += std::fpclassify(line.damping.z) == FP_SUBNORMAL ? 1 : 0;
+        count += std::fpclassify(line.damping.z) == FP_SUBNORMAL ? 1u : 0u;
     }
     scan(early_);
     scan(predelay_);

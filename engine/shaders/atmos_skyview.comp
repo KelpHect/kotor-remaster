@@ -1,0 +1,35 @@
+#version 460
+// Remaster procedural sky (render/VulkanAtmosphere.h, kotor/SkyState.h): the sky-view table, the sky's radiance
+// in every direction for this frame's sun and moon (atmos_sky.glsl), already scaled to the scene target. The
+// composite reads it for the sky pixels; recomputed every frame (the time of day may run).
+#include "atmos_common.glsl"
+#include "atmos_sky.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 9, rgba16f) uniform writeonly image2D skyOut;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(skyOut);
+    if (pixel.x >= size.x || pixel.y >= size.y) {
+        return;
+    }
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    vec3 dir = skyDirectionAt(uv);
+    // Below the horizon the view keeps the horizon's colour (the ground covers it, the haze sees it).
+    dir.z = max(dir.z, 0.0);
+    dir = normalize(dir);
+    vec3 radiance = skyRadiance(dir, atmos.skySun.xyz, vec3(1.0), atmos.skyMoon.xyz, atmos.skyMoonLight.rgb,
+                                atmos.skySun.w);
+    vec3 airglow = vec3(0.010, 0.014, 0.030) * atmos.skyParams.z;
+    // Twilight: the single-scattering march misses most of the glow along the horizon under the set sun (it is
+    // light scattered more than once); an orange band toward the sun stands in for it.
+    vec3 sunDir = atmos.skySun.xyz;
+    vec2 sunFlat = normalize(sunDir.xy + vec2(1e-5));
+    float toward = max(dot(normalize(dir.xy + vec2(1e-5)), sunFlat), 0.0);
+    float below = smoothstep(0.07, -0.02, sunDir.z) * atmos.skyClouds.w;
+    vec3 glow = vec3(1.0, 0.42, 0.14) * (below * (0.25 * toward * toward + 0.05) * exp(-dir.z / 0.12));
+    imageStore(skyOut, pixel, vec4(radiance * atmos.skyParams.x + airglow + glow, 1.0));
+}
