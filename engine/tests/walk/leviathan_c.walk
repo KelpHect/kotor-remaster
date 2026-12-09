@@ -1,0 +1,14 @@
+# Leviathan C: discovery
+autodialogue first
+idle 3
+fight kills=3 heal=50 timeout=200
+goto 54,154 timeout=60
+fight kills=1 heal=50 timeout=200
+idle 2
+goto 118.4,152.6 timeout=200
+fight kills=1 heal=50 timeout=200 optional
+idle 2
+goto 141,155 timeout=100
+list range=45
+goto 125,171 timeout=100
+list range=45
