@@ -217,6 +217,7 @@ struct Config {
     std::string capturePoint = "world"; // world | swap
     std::vector<Step> steps;
     std::vector<CamRow> camera;
+    int prerollMs = -1; // camera csv "#preroll_ms,N": module time of the clip's first frame (-1: not given)
     std::string shotDir;
     bool blockUserInput = true;
     int modeW = 0, modeH = 0; // an extra display mode retail should accept (window size, e.g. 1920x1080)
@@ -256,6 +257,11 @@ bool loadCamera(const std::string& path)
     }
     char line[512];
     while (std::fgets(line, sizeof line, f)) {
+        int preroll = 0;
+        if (std::sscanf(line, "#preroll_ms,%d", &preroll) == 1 && preroll >= 0) {
+            g_cfg.prerollMs = preroll;
+            continue;
+        }
         if (line[0] == '#' || line[0] == 'f') { // comment or header "frame,..."
             continue;
         }
@@ -272,7 +278,8 @@ bool loadCamera(const std::string& path)
         }
     }
     std::fclose(f);
-    logf("camera csv %s: %zu frames", path.c_str(), g_cfg.camera.size());
+    logf("camera csv %s: %zu frames, pre-roll %d ms%s", path.c_str(), g_cfg.camera.size(), g_cfg.prerollMs,
+         g_cfg.prerollMs < 0 ? " (none: the capture starts whenever the capture step runs)" : "");
     return !g_cfg.camera.empty();
 }
 
@@ -614,6 +621,8 @@ std::vector<unsigned char> g_pixels;
 int g_capW = 0, g_capH = 0;
 int g_captured = 0;
 bool g_capturing = false;
+int g_prerollLeft = 0;          // virtual-clock frames still to step before capture frame 0
+std::int64_t g_moduleStartQpc = 0; // real QPC of the first world render of the wait_module module
 bool g_captureFailed = false;
 
 bool startFfmpeg(int w, int h)
@@ -1101,7 +1110,18 @@ void runSteps()
     } else if (s.op == "wait_module") {
         g_ingameStreak = g_worldRenders > 0 ? g_ingameStreak + 1 : 0;
         const std::string m = g_ingameStreak > 0 ? currentModule() : std::string();
-        if (g_ingameStreak >= static_cast<int>(num(1, 30)) && _stricmp(m.c_str(), arg(0).c_str()) == 0) {
+        const bool isModule = _stricmp(m.c_str(), arg(0).c_str()) == 0;
+        if (!isModule) {
+            g_moduleStartQpc = 0;
+        } else if (g_moduleStartQpc == 0) {
+            // The module's clock origin for the pre-roll: its first world frame (our engine's input script starts
+            // at module time 0 and steps 1/fps from there, so `record start` after `wait N` is module time N ms).
+            LARGE_INTEGER now{};
+            g_realQpc(&now);
+            g_moduleStartQpc = now.QuadPart;
+            logf("module '%s': first world frame", m.c_str());
+        }
+        if (g_ingameStreak >= static_cast<int>(num(1, 30)) && isModule) {
             logf("module '%s' up", m.c_str());
             nextStep();
         } else if (elapsedMs > static_cast<DWORD>(num(2, 240000))) {
@@ -1123,12 +1143,49 @@ void runSteps()
     } else if (s.op == "capture") {
         // frame n of the capture: the game has stepped n times by 1/fps; row n of the camera csv
         if (n == 0) {
-            // From the next frame on: capture frame 0 at the clock's base, camera row 0.
-            g_capturing = true;
+            // From the next frame on: the game steps 1/fps per frame from the clock's base, camera row 0. With a
+            // pre-roll, capture frame 0 waits until the module's clock reaches it: the time since the module's first
+            // world frame ran on the real clock, the rest is stepped on the virtual clock without capturing, so the
+            // clip starts at the same module time as ours (animations timed from the module load line up).
             g_camOverride = true;
             g_captured = 0;
             g_camRow = 0;
+            g_prerollLeft = 0;
+            if (g_cfg.prerollMs >= 0) {
+                if (g_moduleStartQpc == 0) {
+                    logf("ERROR capture: the camera csv has a pre-roll but no wait_module step saw the module start");
+                    g_captureFailed = true;
+                } else {
+                    LARGE_INTEGER now{};
+                    g_realQpc(&now);
+                    const double elapsedMs = static_cast<double>(now.QuadPart - g_moduleStartQpc) * 1000.0 /
+                                             static_cast<double>(g_qpcFreq.QuadPart);
+                    const double leftMs = g_cfg.prerollMs - elapsedMs;
+                    if (leftMs < 0.0) {
+                        logf("ERROR capture: %.0f ms since the module started, later than the clip's pre-roll %d ms "
+                             "(shorten the waits before the capture step)", elapsedMs, g_cfg.prerollMs);
+                        g_captureFailed = true;
+                    } else {
+                        g_prerollLeft = static_cast<int>(std::lround(leftMs * g_cfg.fps / 1000.0));
+                        logf("capture: pre-roll %d ms, %.0f ms since the module started, %d virtual frames before "
+                             "frame 0 (module time %.1f ms)", g_cfg.prerollMs, elapsedMs, g_prerollLeft,
+                             elapsedMs + g_prerollLeft * 1000.0 / g_cfg.fps);
+                    }
+                }
+                if (g_captureFailed) {
+                    stopFfmpeg();
+                    nextStep();
+                    return;
+                }
+            }
+            g_capturing = g_prerollLeft == 0;
             startVirtualClock();
+            return;
+        }
+        if (g_prerollLeft > 0) {
+            ++g_vFrames; // next frame's game time
+            g_qpcCallsThisFrame = 0;
+            g_capturing = --g_prerollLeft == 0; // the next frame is capture frame 0
             return;
         }
         if (g_cfg.capturePoint == "swap") {

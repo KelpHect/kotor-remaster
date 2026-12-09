@@ -2,7 +2,7 @@
 // retail. It runs the clip's cinema lines through the engine's own ke::cinema::Director (engine/src/app/Cinema.cpp,
 // compiled in), so the path is evaluated by the same code that recorded the Remaster clip.
 //
-//   campath_export.exe <clip.txt> <out.csv> [--player x,y,z] [--fps 30]
+//   campath_export.exe <clip.txt> <out.csv> [--player x,y,z] [--fps 30] [--waitfor-ms N]
 //
 // Timing, as Application.cpp records with --record-fps 30 (Args.cpp: fixedDt = 1 / recordFps): `record start` and
 // the shot line after it run on the same frame; recorded frame k shows Director::evaluate at shot time k * dt (dt
@@ -10,6 +10,12 @@
 // waits between `record start` and `record stop` (15600 ms -> 468 frames at 30 fps, as the clips' run.log says).
 // With no shot after `record start`, the last static `camera ex ey ez fx fy fz ux uy uz fovy` line holds.
 // `orbit player ...` / `track player` need the player's feet position: --player.
+//
+// Pre-roll: the engine runs the input script from module time 0 at a fixed 1/fps step, so `record start` happens at
+// module time = the script's waits before it. The CSV's first line `#preroll_ms,N` carries that time; retailcap
+// starts capture frame 0 at the same module time, so whatever is timed from the module load (emitter loops, the
+// birds of danm14aa) is at the same moment in both clips. A `waitfor` before `record start` lasts as long as the
+// run needs; it counts as --waitfor-ms (default 0; the run.log says "input script: waitfor ... met after N ms").
 //
 // CSV: frame,eye_x,eye_y,eye_z,target_x,target_y,target_z,fovy,roll (KotOR world metres, z up, degrees).
 
@@ -39,16 +45,19 @@ std::vector<std::string> words(const std::string& line)
 int main(int argc, char** argv)
 {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: campath_export <clip.txt> <out.csv> [--player x,y,z] [--fps 30]\n");
+        std::fprintf(stderr, "usage: campath_export <clip.txt> <out.csv> [--player x,y,z] [--fps 30] [--waitfor-ms N]\n");
         return 2;
     }
     int fps = 30;
+    double waitforMs = 0.0;
     bool havePlayer = false;
     ke::cinema::V3 player;
     for (int i = 3; i + 1 < argc; i += 2) {
         const std::string k = argv[i];
         if (k == "--fps") {
             fps = std::atoi(argv[i + 1]);
+        } else if (k == "--waitfor-ms") {
+            waitforMs = std::atof(argv[i + 1]);
         } else if (k == "--player") {
             havePlayer = std::sscanf(argv[i + 1], "%f,%f,%f", &player.x, &player.y, &player.z) == 3;
         }
@@ -63,6 +72,8 @@ int main(int argc, char** argv)
     bool recording = false;
     bool recorded = false;
     double recordMs = 0.0;
+    double prerollMs = 0.0; // module time of `record start`
+    int waitfors = 0;
     bool haveStatic = false;
     ke::cinema::Pose staticPose;
     std::string line;
@@ -114,6 +125,11 @@ int main(int argc, char** argv)
             recorded = true;
         } else if (op == "wait" && w.size() > 1 && recording) {
             recordMs += std::atof(w[1].c_str());
+        } else if (op == "wait" && w.size() > 1 && !recorded) {
+            prerollMs += std::atof(w[1].c_str());
+        } else if (op == "waitfor" && !recording && !recorded) {
+            prerollMs += waitforMs;
+            ++waitfors;
         }
     }
     if (!recorded || recordMs <= 0.0) {
@@ -134,6 +150,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "cannot write %s\n", argv[2]);
         return 2;
     }
+    std::fprintf(out, "#preroll_ms,%.0f\n", prerollMs);
     std::fprintf(out, "frame,eye_x,eye_y,eye_z,target_x,target_y,target_z,fovy,roll\n");
     for (int k = 0; k < frames; ++k) {
         ke::cinema::Pose pose;
@@ -164,6 +181,11 @@ int main(int argc, char** argv)
                      pose.target.x, pose.target.y, pose.target.z, pose.fovy, pose.roll);
     }
     std::fclose(out);
-    std::printf("%s: %d frames at %d fps (%s)\n", argv[2], frames, fps, director.active() ? "cinema shot" : "static camera");
+    std::printf("%s: %d frames at %d fps (%s), pre-roll %.0f ms", argv[2], frames, fps,
+                director.active() ? "cinema shot" : "static camera", prerollMs);
+    if (waitfors > 0) {
+        std::printf(" (%d waitfor counted as %.0f ms each, --waitfor-ms)", waitfors, waitforMs);
+    }
+    std::printf("\n");
     return 0;
 }
