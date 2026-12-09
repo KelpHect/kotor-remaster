@@ -1,0 +1,16 @@
+# Kashyyyk B: from the retail save "3. ..." 000277 (kas_m22ab, the walkway above the hunters' kinrath fight): along the
+# walkway to its south-east end, Gorwook's conversation, and the lift down to the Lower Shadowlands (kas_m24aa).
+autodialogue first
+idle 2
+fight range=40 timeout=200 heal=50
+goto 296,98 timeout=300
+fight range=40 timeout=300 heal=50
+goto 299,96 timeout=60
+goto 300,99 timeout=60
+goto 303,98 timeout=60
+goto 304,101 timeout=60
+autodialogue off
+talk kas22_gorwook_01 timeout=100
+dialogue first timeout=200
+module kas_m24aa timeout=60
+idle 5
