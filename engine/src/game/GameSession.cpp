@@ -4099,6 +4099,33 @@ bool GameSession::performDefaultAction(std::size_t index)
         return true;
     }
     const kotor::Entity& entity = scene_.entities[index];
+    // Retail AIActionDialogObject (0057a470): a conversation starts at once when the 3D distance squared to the
+    // target is within the float at 00747450 (10.0 m, squared); only beyond it is a move issued (004ee440).
+    // No walkable-path test applies, so a creature behind a desk is talked to from the normal side.
+    if (entity.kind == kotor::EntityKind::Creature) {
+        const kotor::Vec3 at = controlledPosition();
+        const float dx = entity.position.x - at.x;
+        const float dy = entity.position.y - at.y;
+        const float dz = entity.position.z - at.z;
+        if (dx * dx + dy * dy + dz * dz <= 100.0f) {
+            return finishUse(index);
+        }
+        pendingUse_ = static_cast<std::uint32_t>(index);
+        return moveTo(entity.position, 9.0f);
+    }
+    if (entity.kind == kotor::EntityKind::Placeable) {
+        kotor::Vec3 goal;
+        if (placeableUsePoint(index, goal)) {
+            // 004ee440 case 9: the goal is the use point itself (stop range 0.1 on a walkable point), no
+            // reach-through-the-wall test: a button beside a closed gate is used from either side.
+            const float d = distance2D(controlledPosition(), goal);
+            if (d <= 0.6f) {
+                return finishUse(index);
+            }
+            pendingUse_ = static_cast<std::uint32_t>(index);
+            return moveTo(goal, 0.3f);
+        }
+    }
     const float reach = entity.kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
     if (inReach(index, reach)) {
         return finishUse(index);
@@ -4141,6 +4168,30 @@ void GameSession::tickPendingUse()
     if (index >= scene_.entities.size() || controlLocked() || controlledDead() || dialogueView_.active) {
         pendingUse_ = UINT32_MAX;
         return;
+    }
+    if (scene_.entities[index].kind == kotor::EntityKind::Creature) {
+        const kotor::Vec3 at = controlledPosition();
+        const kotor::Vec3 to = scene_.entities[index].position;
+        const float dx = to.x - at.x, dy = to.y - at.y, dz = to.z - at.z;
+        if (dx * dx + dy * dy + dz * dz <= 100.0f) { // 0057a470 range test, see performDefaultAction
+            pendingUse_ = UINT32_MAX;
+            finishUse(index);
+        } else if (!movePending()) {
+            pendingUse_ = UINT32_MAX;
+        }
+        return;
+    }
+    if (scene_.entities[index].kind == kotor::EntityKind::Placeable) {
+        kotor::Vec3 goal;
+        if (placeableUsePoint(index, goal)) {
+            if (distance2D(controlledPosition(), goal) <= 0.6f) {
+                pendingUse_ = UINT32_MAX;
+                finishUse(index);
+            } else if (!movePending()) {
+                pendingUse_ = UINT32_MAX; // the walk ended short of the use point
+            }
+            return;
+        }
     }
     const float reach = scene_.entities[index].kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
     // A walk to open a door ends when a stride meets that door (00512fd0 sends the door it bumps event 0x1f): the
@@ -4286,6 +4337,58 @@ float GameSession::pathDistanceTo(std::size_t entityIndex) const
         }
     }
     return -1.0f;
+}
+
+bool GameSession::placeableUsePoint(std::size_t entityIndex, kotor::Vec3& out)
+{
+    if (entityIndex >= scene_.entities.size()) {
+        return false;
+    }
+    const kotor::Entity& placeable = scene_.entities[entityIndex];
+    if (placeable.kind != kotor::EntityKind::Placeable || placeable.model.empty()) {
+        return false;
+    }
+    std::string model = placeable.model;
+    for (char& ch : model) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    auto found = useHooks_.find(model);
+    if (found == useHooks_.end()) {
+        std::array<kotor::Vec3, 2> hooks{};
+        if (auto data = install_.find(model, 2053); data.has_value()) {
+            try {
+                const kotor::Wok pwk = kotor::parseWok(std::move(*data), model + ".pwk");
+                hooks = {pwk.use[0], pwk.use[1]};
+            } catch (const kotor::FormatError&) {
+            }
+        }
+        found = useHooks_.emplace(model, hooks).first;
+    }
+    const auto isZero = [](const kotor::Vec3& v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; };
+    const auto& hooks = found->second;
+    if (isZero(hooks[0])) {
+        return false; // 00584c20 would answer the placeable's own position: keep the old rule
+    }
+    const float c = std::cos(placeable.bearing);
+    const float s = std::sin(placeable.bearing);
+    const auto world = [&](const kotor::Vec3& v) {
+        return kotor::Vec3{placeable.position.x + c * v.x - s * v.y, placeable.position.y + s * v.x + c * v.y,
+                           placeable.position.z + v.z};
+    };
+    const kotor::Vec3 first = world(hooks[0]);
+    const kotor::Vec3 from = controlledPosition();
+    out = first;
+    if (!isZero(hooks[1])) {
+        const kotor::Vec3 second = world(hooks[1]);
+        const auto d2 = [&](const kotor::Vec3& p) {
+            const float dx = from.x - p.x, dy = from.y - p.y, dz = from.z - p.z;
+            return dx * dx + dy * dy + dz * dz;
+        };
+        if (!(d2(first) < d2(second))) {
+            out = second;
+        }
+    }
+    return true;
 }
 
 bool GameSession::inReach(std::size_t entityIndex, float range) const

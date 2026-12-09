@@ -1,0 +1,41 @@
+autodialogue first
+idle 3
+goto 336,203 timeout=200
+use man26ad_to26ac timeout=100
+module manm26ac timeout=30
+idle 2
+goto -44,150 timeout=100
+goto -44,131 timeout=100
+idle 7
+goto -40,100 timeout=100
+idle 7
+goto -44.5,92.5 timeout=100
+idle 7
+use man26ac_door01 timeout=30
+idle 3
+goto -44.5,77.5 timeout=60
+use man26ac_door01 timeout=30
+idle 3
+goto -42,66 timeout=60
+autodialogue off
+goto -37.5,66 timeout=60
+idle 3
+talk man26_selport timeout=60
+dialogue first timeout=200
+idle 2
+expect global MAN_PORTF_DONE >= 1
+use man26ac_door02 timeout=30
+idle 3
+goto -45,52 timeout=60
+goto -40,10 timeout=100
+goto -12,-2 timeout=100
+use man26ac_to26ae timeout=60
+module manm26ae timeout=30
+idle 3
+goto 59.7,-4.8 timeout=120
+goto 71.2,63.8 timeout=200
+talk man26_repdip timeout=100
+dialogue first timeout=200
+idle 3
+expect global MAN_PLANET_PLOT >= 2
+expect journal man_planet >= 10
