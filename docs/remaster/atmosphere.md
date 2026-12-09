@@ -166,20 +166,21 @@ The haze march treats it as ground (full haze in front, not the sky veil).
 **Clouds** (lane clouds; Schneider 2015 and 2017, Horizon Zero Dawn / Nubis). `atmos_cloudnoise.comp` builds two
 tileable noise volumes once, on the first cloudy frame: 128^3 RGBA8 (r Perlin-Worley, gba Worley fbm at 4, 8, 16
 cells) and 32^3 (Worley fbm at 2, 4, 8 cells), 8.5 MB together. `atmos_cloud.glsl` is the cloud model the march and
-the shadow map share: a weather map (two slices of the base volume's Worley cells, 26 km and 8.4 km, moved by the wind;
-the coverage threshold is calibrated on the volume so `coverage` is about the share of the sky under cloud) gives each
-column its cover and its height; a height gradient per type (cumulus: flat base, rounded top at the column's height);
-the Perlin-Worley billows (4.2 km repeat, rising slowly) cut by the cover (Schneider's remap); the Worley erosion
-(0.52 km, sheared by the wind) wispy at the base and billowy at the top.
+the shadow map share: a weather map (two slices of the base volume's Worley cells, 48 km and 24 km, domain-warped, moved by the wind;
+the coverage threshold is calibrated on the volume so `coverage` is about the share of the sky under cloud, with a soft ramp so the cover
+thins out at the edges of large connected fields) gives each
+column its cover and its height; a height gradient per type (cumulus: soft base, long rounded fall-off to the column's height);
+the Perlin-Worley billows (7 km repeat, rising slowly) cut by the cover (Schneider's remap); the Worley erosion
+(0.9 km, sheared by the wind) wispy at the base and billowy at the top.
 `atmos_clouds.comp` marches it at half the render resolution (72 steps through the layer on the curved planet,
 jittered by interleaved gradient noise each frame). Light: the sun at the cloud's own height (the atmosphere's
 transmittance from there, on the sky's scale, so the tops keep a red sun after it has set for the eye and the planet's
 shadow climbs the layer, softened by the disc and refraction); the `sky.moons` by night (their tint x `moon_brightness` x their `night` x
-`moon_light`, on 40 x the night sky's zenith luminance, rising over their first 6 degrees; 0 by day); a second sun. Per light a march toward it (six
+`moon_light`, on 18 x the night sky's zenith luminance, with a weaker forward lobe than the sun's so night clouds get no bright silver rim, rising over their first 6 degrees; 0 by day); a second sun. Per light a march toward it (six
 growing steps and one far step), Beer's law with a powder term (gone toward the light) and three octaves of multiple
 scattering, a dual-lobe Henyey-Greenstein phase (0.8 forward, -0.25 back: the silver lining). The sky from the
 sky-view table: its zenith on the tops, its horizon (warm toward the sun) under the bases. Optional cirrus: one textured
-sheet above the layer, lit the same way, behind the cumulus. Far clouds take the horizon sky's colour (30 km e-folding) but stay opaque, thinning out only past ~90 km. Temporal: last
+sheet above the layer, lit the same way, behind the cumulus. Far clouds take the horizon sky's colour (22 km e-folding) and their density thins out with the distance (gaussian, 30 km), so the layer dissolves into the haze toward the horizon instead of ending in a band; nothing is marched past 75 km. Temporal: last
 frame's result for the same direction (15 % new), clamped to this frame's 3x3 neighbourhood (variance box), so a
 time-lapse or a cut does not drag. The composite puts the sky, stars, moons and sun discs under the clouds (they dim
 and tint them as they pass) only where nothing was drawn (terrain and buildings occlude them), leaf edges included.
