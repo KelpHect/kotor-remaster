@@ -93,7 +93,6 @@ def build_tlk(path: str, language: int = 0, count: int = 1) -> None:
 def build_erf(path: str, count: int = 1) -> None:
     off_key = 32
     off_res = off_key + count * 24
-    size = off_res + count * 8
     head = b"ERF V1.0" + b"\x00" * 8 + struct.pack("<I", count) + struct.pack("<I", off_key)
     head += b"\x00" * 4 + struct.pack("<I", off_res) + b"\x00" * (32 - len(head))
     keys = (b"mini".ljust(16, b"\x00") + struct.pack("<IHH", 0, 2017, 0)) * count

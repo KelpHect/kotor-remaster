@@ -323,22 +323,43 @@ def gather():
     degrees = [len(adj[i]) for i in range(len(pts))]
 
     return {
-        "ifo": ifo, "git": git, "pth": pth,
-        "entry": entry, "entry_dir": edir,
-        "rooms": rooms, "woks": woks, "mdls": mdls,
-        "hooks": hooks, "hook_mdl": hook_mdl,
-        "creatures": creatures, "doors": doors,
-        "waypoints": waypoints, "placeables": placeables,
-        "door_items": door_items, "used_hooks": used_hooks,
+        "ifo": ifo,
+        "git": git,
+        "entry": entry,
+        "entry_dir": edir,
+        "rooms": rooms,
+        "woks": woks,
+        "mdls": mdls,
+        "hooks": hooks,
+        "hook_mdl": hook_mdl,
+        "creatures": creatures,
+        "doors": doors,
+        "waypoints": waypoints,
+        "placeables": placeables,
+        "door_items": door_items,
+        "used_hooks": used_hooks,
         "floors": floors,
-        "shared": shared, "shared_pairs": pairs,
-        "winding": {"positive": pos, "negative": neg, "zero": zero,
-                    "min_dot": min_dot, "nz_min": nz_min, "nz_max": nz_max},
+        "shared": shared,
+        "shared_pairs": pairs,
+        "winding": {
+            "positive": pos,
+            "negative": neg,
+            "zero": zero,
+            "min_dot": min_dot,
+            "nz_min": nz_min,
+            "nz_max": nz_max,
+        },
         "pth": {
-            "points": pts, "connections": cons, "edges": edges,
-            "undirected": eset, "nonrecip": nonrecip,
-            "components": comps, "z": zs, "multi": pth_multi,
-            "missing": pth_missing, "lens": pth_lens,
+            "points": pts,
+            "connections": cons,
+            "edges": edges,
+            "undirected": eset,
+            "nonrecip": nonrecip,
+            "components": comps,
+            "z": zs,
+            "multi": pth_multi,
+            "missing": pth_missing,
+            "lens": pth_lens,
             "degrees": degrees,
         },
     }
@@ -378,7 +399,6 @@ def build_stats(d):
                if z is not None]
     origins = [(room["origin"][0], room["origin"][1]) for room in rooms]
     wb = bounds(wok_all)
-    eb = bounds(entity_pts)
     render = [wb[0] - WORLD_PAD, wb[1] - WORLD_PAD,
               wb[3] + WORLD_PAD, wb[4] + WORLD_PAD]
     outside = [room["name"] for room in rooms

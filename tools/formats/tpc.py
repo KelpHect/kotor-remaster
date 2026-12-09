@@ -100,7 +100,6 @@ def parse_tpc(data: bytes, name: str = "<memory>", txi_parser=None) -> Tpc:
         raise TpcError(f"{name}: implausible dimensions {width}x{height}")
     if not 1 <= mips <= MAX_MIPS:
         raise TpcError(f"{name}: implausible mip count {mips}")
-    compressed = data_size > 0
     comp_chain = chain_size(width, height, enc, mips, True)
     raw_chain = chain_size(width, height, enc, mips, False)
     # Pixel-region size: the shipped corpus uses data_size (mip0 or whole

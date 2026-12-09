@@ -191,7 +191,6 @@ class TestPng(unittest.TestCase):
         img = Image(4, 3, 3, fill=(10, 20, 30))
         data = encode_png(img)
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
-        ln = struct.unpack(">I", data[8:12])[0]
         self.assertEqual(data[12:16], b"IHDR")
         w, h, bd, ct = struct.unpack(">IIBB", data[16:26])
         self.assertEqual((w, h, bd, ct), (4, 3, 8, 2))
@@ -255,8 +254,9 @@ class TestRaster(unittest.TestCase):
         tex.set(1, 1, (255, 0, 0), 0)
         img = Image(8, 8, 3, fill=(7, 7, 7))
         z = raster.new_zbuf(8, 8)
-        n = raster.tri_tex(img, z, [(0, 0, 1.0), (7, 0, 1.0), (0, 7, 1.0)],
-                           [(0, 0), (1, 0), (0, 1)], tex)
+        raster.tri_tex(
+            img, z, [(0, 0, 1.0), (7, 0, 1.0), (0, 7, 1.0)], [(0, 0), (1, 0), (0, 1)], tex
+        )
         self.assertEqual(img.get(2, 2), (7, 7, 7))
 
     def test_blit_stretch(self):

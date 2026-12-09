@@ -66,7 +66,6 @@ def parse_vis(data: bytes, name: str = "<memory>") -> Vis:
     sections: list[VisSection] = []
     warnings: list[str] = []
     heads: set[str] = set()
-    i = 0
     cur: VisSection | None = None
     cur_entries: list[str] = []
     lineno_of = []

@@ -118,7 +118,6 @@ def _winner_info(v: Vfs, key) -> dict:
 
 def _class(sources: list[dict]) -> tuple[str, str]:
     passes = sorted({s["pass"] for s in sources})
-    tables = sorted({s["table"] for s in sources})
     if any(s["table"].startswith("SAVEGAME.sav") for s in sources):
         return "save", "save-vs-module"
     if passes == [1] or (1 in passes and len(sources) > 1):
