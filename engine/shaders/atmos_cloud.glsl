@@ -10,9 +10,9 @@ layout(set = 0, binding = 19) uniform sampler3D cloudBase;   // r Perlin-Worley,
 layout(set = 0, binding = 20) uniform sampler3D cloudDetail; // rgb Worley fbm (2, 4, 8 cells)
 
 const float kCloudBaseTile = 7000.0;    // metres: one repeat of the base volume (its Worley cells ~1.75 km: big clouds)
-const float kCloudDetailTile = 900.0;   // metres: one repeat of the erosion volume
+const float kCloudDetailTile = 620.0;   // metres: one repeat of the erosion volume
 const float kCloudWeatherTile = 48000.0; // metres: the weather map's large repeat (a second one 2 x finer): fields
-const float kCloudSigma = 0.05;         // extinction per metre of the densest cumulus, x "density" (translucent edges)
+const float kCloudSigma = 0.035;        // extinction per metre of the densest cumulus, x "density" (translucent edges)
 
 float cloudRemap(float v, float a, float b, float c, float d)
 {
@@ -116,7 +116,7 @@ float cloudDensity(vec3 p, float h, bool detail)
         vec3 e = textureLod(cloudDetail, d, 0.0).rgb;
         float efbm = e.r * 0.625 + e.g * 0.25 + e.b * 0.125;
         float erosion = mix(efbm, 1.0 - efbm, clamp(h * 6.0, 0.0, 1.0));
-        base = clamp(cloudRemap(base, erosion * 0.55 * atmos.cloud5.x, 1.0, 0.0, 1.0), 0.0, 1.0);
+        base = clamp(cloudRemap(base, erosion * 0.7 * atmos.cloud5.x, 1.0, 0.0, 1.0), 0.0, 1.0);
     }
     float sigma = type == 0 ? kCloudSigma : type == 1 ? 0.02
         : type == 2                                   ? 0.004

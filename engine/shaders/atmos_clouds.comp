@@ -34,6 +34,8 @@ const float kCloudMultiScatter = 4.0;
 const float kCirrusTile = 34000.0; // metres: one repeat of the cirrus streaks
 const float kCloudMoonSky = 18.0;  // the moons' light on the clouds, x the night sky's zenith luminance
 const float kCloudMoonForward = 0.5; // the moons' forward lobe (a weak silver rim; the sun's is 0.8)
+const float kCloudGlow = 1.8;        // after sunset: the bright horizon under the set sun as a grazing light, x its sky
+const float kCloudOcclusion = 0.12;  // how much the cloud above (below) a point hides the zenith (horizon) sky from it
 
 shared vec4 tile[8][8];
 
@@ -47,7 +49,7 @@ float cloudPhase(float c, float g)
 float lightDepth(vec3 p, vec3 toLight)
 {
     float depth = 0.0;
-    float reach = atmos.cloud0.z * 0.5;
+    float reach = atmos.cloud0.z * 0.8;
     float travelled = 0.0;
     for (int i = 0; i < kCloudLightSteps; ++i) {
         float step_ = reach * (float(i) + 1.0) / float(kCloudLightSteps * (kCloudLightSteps + 1) / 2);
@@ -71,8 +73,8 @@ vec3 lightScatter(float depth, float sigma, float cosTheta, vec3 irradiance, flo
         // Dual lobe: a strong forward lobe (the silver lining toward the sun) and a soft back lobe.
         float phase = mix(cloudPhase(cosTheta, forward * c), cloudPhase(cosTheta, -0.25 * c), 0.3);
         sum += a * phase * exp(-depth * b);
-        a *= 0.55;
-        b *= 0.4;
+        a *= 0.5;
+        b *= 0.5;
         c *= 0.5;
     }
     // Beer-powder: light enters a cloud's flank and scatters out of the side facing it; the thin edge seen from the
@@ -105,8 +107,9 @@ void main()
     vec3 ambientTop = atmos.skyAmbient.rgb;
     float moonScale = dot(atmos.skyAmbient.rgb, kWorldsLuma) * kCloudMoonSky;
     vec3 ambientBottom = atmos.skyAmbient.rgb * 0.5;
+    vec3 glow = vec3(0.0);
+    vec2 sunFlat = normalize(toSun.xy + vec2(1e-5));
     if (procedural) {
-        vec2 sunFlat = normalize(toSun.xy + vec2(1e-5));
         vec3 zenith = 0.5 * (skyAt(vec3(sunFlat * 0.5, 0.866)) + skyAt(vec3(-sunFlat * 0.5, 0.866)));
         vec3 towardSun = skyAt(vec3(sunFlat, 0.05));
         vec3 away = skyAt(vec3(-sunFlat, 0.05));
@@ -115,11 +118,12 @@ void main()
         float night = clamp(atmos.skyParams.z, 0.0, 1.0);
         // Through twilight the bright horizon under the set sun lights the bases (the pink and lilac undersides).
         float twilight = clamp(atmos.skyClouds.w, 0.0, 1.0);
-        ambientTop = zenith * (mix(mix(0.5, 1.1, twilight), 1.5, night) * atmos.cloud5.y);
+        ambientTop = zenith * (mix(mix(0.5, 0.7, twilight), 1.5, night) * atmos.cloud5.y);
         // The moons' light on the clouds: their tint and level from the host, on the night sky's own brightness
         // (the sky the same moons light, after the eye's night adaptation), so a moonlit flank stands out silver.
         moonScale = dot(zenith, kWorldsLuma) * kCloudMoonSky;
-        ambientBottom = (0.6 * towardSun + 0.4 * away) * (mix(mix(0.15, 0.8, twilight), 1.15, night) * atmos.cloud5.y);
+        ambientBottom = (0.3 * towardSun + 0.7 * away) * (mix(mix(0.15, 0.5, twilight), 1.15, night) * atmos.cloud5.y);
+        glow = towardSun * (kCloudGlow * twilight * (1.0 - night) * atmos.cloud5.y);
     }
     if (dir.z > -0.03 && inside) {
         float bottom = kWorldsPlanet + atmos.cloud0.y;
@@ -152,6 +156,11 @@ void main()
             bool moonOn = max(max(moon0.r, moon0.g), moon0.b) + max(max(moon1.r, moon1.g), moon1.b) > 1e-6;
             vec3 toMoon0 = atmos.moonDisc[0].xyz;
             vec3 toMoon1 = atmos.moonDisc[1].xyz;
+            // Through twilight the horizon glow under the low or set sun is a grazing light from below: it warms the
+            // undersides facing it and leaves the tops to the blue zenith once the layer is in the planet's shadow.
+            vec3 toGlow = normalize(vec3(sunFlat, 0.06));
+            bool glowOn = max(max(glow.r, glow.g), glow.b) > 1e-6;
+            float thick = atmos.cloud0.z;
             for (int s = 0; s < kCloudSteps; ++s) {
                 float t = enter + (float(s) + jitter) * dt;
                 vec3 p = eye + dir * t;
@@ -164,6 +173,9 @@ void main()
                 if (sunOn) {
                     light += lightScatter(lightDepth(p, toSun), sigma, cosSun, mix(sunBottom, sunTop, h), 0.8);
                 }
+                if (glowOn) {
+                    light += lightScatter(lightDepth(p, toGlow), sigma, dot(dir, toGlow), glow, 0.6);
+                }
                 if (sun2On) {
                     light += lightScatter(lightDepth(p, toSun2), sigma, dot(dir, toSun2), sunLight2, 0.8);
                 }
@@ -175,8 +187,16 @@ void main()
                 }
                 // The sky: the zenith on the tops, the horizon's light under the bases; the creases deep in a big
                 // cloud see less of it (Schneider 2017's depth probability, on the local density).
-                float open = 0.6 + 0.4 * exp(-sigma * 40.0);
-                light += mix(ambientBottom, ambientTop, smoothstep(0.0, 0.8, h)) * open;
+                vec3 above0 = p + vec3(0.0, 0.0, thick * 0.15);
+                vec3 above1 = p + vec3(0.0, 0.0, thick * 0.4);
+                vec3 below = p - vec3(0.0, 0.0, thick * 0.15);
+                float depthUp = cloudDensity(above0, worldsCloudHeight(above0), false) * thick * 0.25
+                    + cloudDensity(above1, worldsCloudHeight(above1), false) * thick * 0.3;
+                float depthDown = cloudDensity(below, worldsCloudHeight(below), false) * thick * 0.2;
+                float open = 0.5 + 0.5 * exp(-sigma * 40.0);
+                light += (ambientTop * exp(-depthUp * kCloudOcclusion) * smoothstep(-0.2, 0.8, h)
+                          + ambientBottom * exp(-depthDown * kCloudOcclusion) * (1.0 - 0.7 * smoothstep(0.0, 0.8, h)))
+                    * open;
                 float stepT = exp(-sigma * dt);
                 scattered += transmittance * (1.0 - stepT) * light * albedo;
                 transmittance *= stepT;
