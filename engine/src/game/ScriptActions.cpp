@@ -204,6 +204,9 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
             doorHook(api, index, "OnOpen", "lastOpenedBy", self);
         } else if (taken.kind == ActorActionKind::CloseDoor) {
             door.open = false;
+            // The close handler 0058c47f calls the door state setter 00589600 with 0 (OpenDoor 00589c70 calls it
+            // with 1 or 2): a closed door is clickable again.
+            door.openState = 0;
             api.playAnimation(index, "closing1", false);
             doorHook(api, index, "OnClosed", "lastClosedBy", self);
         } else if (taken.kind == ActorActionKind::LockObject) {

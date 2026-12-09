@@ -1,0 +1,52 @@
+# Korriban A: from the landing save (korr_m33aa, "5. Korriban" save 000392) through Dreshdae: the Port Authority and
+# Shaardan scenes, the Academy gate guard (medallion talk), the Sith thugs and the murderer (the medallion), Yuthura Ban
+# in the cantina. The fights (thugs, murderer) are combat the lane does not prove yet (companions do not fight on this
+# branch): each is asserted with `expect dead`.
+autodialogue first
+idle 3
+goto 127.7,163 timeout=100
+idle 10
+# the Port Authority desk and a terminal stand in the straight line to the gate door: walk round by the west
+goto 126,159 timeout=20
+goto 129.3,158.8 timeout=20
+goto 134,157 timeout=20
+goto 145,152 timeout=60
+idle 5
+goto kor33a_kor33b timeout=400
+use kor33a_kor33b timeout=60
+module korr_m33ab timeout=60
+idle 3
+goto 66,5 timeout=200
+idle 15
+goto 75,-3 timeout=100
+autodialogue off
+talk k33_academyguard timeout=100
+dialogue hint k33_academyguard:0=2 timeout=200
+autodialogue first
+idle 3
+expect journal kor33_enteracademy = 25
+goto kor33b_kor33a timeout=300
+use kor33b_kor33a timeout=60
+module korr_m33aa timeout=60
+idle 5
+goto 197,187 timeout=300
+idle 30
+fight range=30 timeout=150 heal=50
+idle 3
+expect dead k33b_sththuglead
+goto 170,204 timeout=300
+idle 20
+fight range=30 timeout=150 heal=50
+expect dead kor33b_murderer
+goto 201.5,186 timeout=100
+use BodyBag timeout=60
+loot
+expect item k33_itm_sithmdln > 0
+goto kor33_yuthura timeout=300
+autodialogue off
+talk kor33_yuthura timeout=100
+dialogue hint kor33_yuthura:67=0,kor33_yuthura:70=3,kor33_yuthura:7=3,kor33_yuthura:32=2,kor33_yuthura:17=0 timeout=300
+autodialogue first
+module korr_m35aa timeout=120
+idle 5
+expect journal kor33_enteracademy = 50

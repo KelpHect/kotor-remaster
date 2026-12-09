@@ -217,6 +217,7 @@ public:
     const std::vector<Link>& links() const { return links_; }
     const std::vector<DoorLine>& doors() const { return doors_; }
     const std::vector<DoorLine>& walls() const { return walls_; }
+    void setGoneEntities(const std::vector<char>* gone) { goneEntities_ = gone; }
     float walkableArea() const;
 
     // The triangle under (x, y) closest in height to z, or -1.
@@ -264,6 +265,7 @@ private:
     std::vector<Link> links_;
     std::vector<DoorLine> doors_;
     std::vector<DoorLine> walls_;
+    const std::vector<char>* goneEntities_ = nullptr; // Owned by the runtime; entity index -> destroyed.
     std::vector<SolidObject> solids_;
     std::vector<Waypoint> waypoints_;
     std::vector<RoomFaces> roomFaces_; // Non-walk faces by room.
@@ -306,6 +308,7 @@ struct Runtime {
     std::vector<char> doorStates; // RouteTest::doorStates.
     std::uint64_t doorVersion = 1;
     bool playerStepped = false;
+    std::vector<char> goneEntities; // 1 for a placeable DestroyObject removed (its pwk walls are skipped).
 
     bool tablesLoaded = false;
     std::vector<float> walkRates; // By creaturespeed.2da row.
