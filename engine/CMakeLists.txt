@@ -450,6 +450,12 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 1200)
         kotor_add_save_walk(kotor_walk_taris_5 taris_5.walk "K1_TarisSaves_1of2/000095 - Game94" 1200)
         kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_2of2/000112 - Game111" 1200)
+        # Manaan, save by save (My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin): each walk ends where the next save starts.
+        kotor_add_save_walk(kotor_walk_manaan_a manaan_a.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000235 - Game234" 1200)
+        # Gap: saves 256-320 are Tatooine and Kashyyyk (other lanes). Save 321 is the return to Ahto City.
+        kotor_add_save_walk(kotor_walk_manaan_b manaan_b.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000321 - Game320" 1200)
+        # Gap: save 321 to 325 enters the Sith base with no w_sithkey (retail needs it; the saves jump).
+        kotor_add_save_walk(kotor_walk_manaan_c manaan_c.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000325 - Game324" 1200)
         # The same walk under null and under Vulkan (a hidden window) must leave equal state traces.
         find_package(Python3 COMPONENTS Interpreter QUIET)
         # A key=value in a walk step that the driver does not parse as an option used to be dropped silently

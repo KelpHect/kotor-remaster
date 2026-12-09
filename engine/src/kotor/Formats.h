@@ -340,6 +340,9 @@ struct WokFace {
 struct Wok {
     std::vector<Vec3> vertices;
     std::vector<WokFace> faces;
+    // Header triples at 0x0C and 0x18: the two use points of a placeable, relative to its origin
+    // (a zero triple means none). Retail 00584c20 picks the nearer one as the goal of a use action.
+    Vec3 use[2];
 };
 
 struct LytRoom {

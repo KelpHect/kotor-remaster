@@ -1,0 +1,11 @@
+autodialogue first
+idle 3
+goto 149.6,92.4 timeout=400
+idle 2
+goto 166.5,109.1 timeout=400
+idle 5
+goto 149.2,19.7 timeout=400
+idle 2
+goto 141.8,-27.7 timeout=400
+expect module manm27aa
+expect global MAN_PLANET_PLOT >= 2
