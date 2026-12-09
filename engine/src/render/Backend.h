@@ -16,6 +16,10 @@
 struct ImDrawList;
 struct ImDrawCmd;
 
+namespace ke::kotor {
+class TextureCache;
+}
+
 namespace ke {
 
 // Same signature as ImGui's ImDrawCallback.
@@ -56,6 +60,17 @@ struct CapturedFrame {
     int width = 0;
     int height = 0;
     std::vector<std::uint8_t> rgba;
+    bool bgra = false; // takeRecordedFrames only: the swapchain's byte order, left as it is (no swizzle)
+};
+
+// Capture tooling (app/Cinema.h `dof`): depth of field on the remaster frame's scene target. Thin-lens
+// circle of confusion from the scene depth; the focal length follows the camera's vertical field of view on
+// a sensor of `sensorHeight` metres (full frame by default).
+struct DepthOfField {
+    bool on = false;
+    float focusDistance = 5.0f; // metres
+    float fNumber = 2.8f;
+    float sensorHeight = 0.024f;
 };
 
 constexpr int kMaxPreviewViews = 8;
@@ -115,6 +130,9 @@ public:
         (void)count;
     }
     virtual bool screenshot(const std::filesystem::path& path) { (void)path; return false; }
+    // Remaster S16-01: high-resolution texture replacements, taken by the uploads that follow (Vulkan
+    // only; other backends keep the shipped textures). Null restores Classic.
+    virtual void setTextureCache(std::shared_ptr<kotor::TextureCache> cache) { (void)cache; }
 
     // ---- 3D GUI previews (character generation model controls) ----------------
     // The preview scene is separate from the world scene: it is uploaded once with
@@ -156,11 +174,34 @@ public:
     // The frame on screen right now, never a cached one (a save's Screen.tga is taken as the pause
     // menu opens, long after any capture armed earlier).
     virtual bool captureLatest(CapturedFrame& frame) { return captureFrame(frame); }
+    // Capture tooling (--record): while on, every presented frame is copied to a ring of host-visible buffers
+    // before its present and handed back by takeRecordedFrames once its fence has signalled, in present order,
+    // without waiting on the GPU. A frame the backend skipped comes back empty (repeat the previous one). flush
+    // waits for the frames still in flight. False when the backend cannot record (or the output is HDR).
+    virtual bool setFrameRecording(bool on) { (void)on; return false; }
+    virtual void takeRecordedFrames(std::vector<CapturedFrame>& out, bool flush) { (void)out; (void)flush; }
+    // --record-substeps: while held, frames render and present but take no place in the recording.
+    virtual void holdFrameRecording(bool hold) { (void)hold; }
+    // --record-substeps: renders per recorded frame (1 otherwise); temporal histories keep that many times the renders.
+    virtual void setRendersPerFrame(int renders) { (void)renders; }
+    // Depth of field for the next frames (the remaster frame only; Classic ignores it).
+    virtual void setDepthOfField(const DepthOfField& dof) { (void)dof; }
     // Stencil shadow check (--shadow-probe): the next rendered frame counts its pixels whose
     // stencil reached 2^(bits-1) after the volumes, where 00450730's fan darkens. shadowProbe
     // gives the count once that frame is done; false while pending or when unsupported.
     virtual void requestShadowProbe() {}
     virtual bool shadowProbe(std::size_t& covered, std::size_t& total) { (void)covered; (void)total; return false; }
+
+    // Remaster options (render/RemasterSettings.h). Backends without a remaster path keep Classic.
+    // A Vulkan backend started with the remaster off keeps Classic until restarted (device features).
+    virtual void setRemaster(const RemasterSettings& settings) { (void)settings; }
+    // One line on what the remaster frame runs now ("" when Classic).
+    virtual std::string remasterStatus() const { return {}; }
+    // The active remaster upscaler as the user sees it: "FSR 4 (ML)", "FSR 3.1.6 (fallback: <reason>)",
+    // "off", or "off (FSR unavailable: <reason>)". Empty when the remaster frame is not running.
+    virtual std::string remasterUpscaler() const { return {}; }
+    // A one-time on-screen notice (an upscaler fallback engaged); empty when there is none. Taking it clears it.
+    virtual std::string takeRemasterNotice() { return {}; }
 
     virtual const BackendInfo& info() const = 0;
 };

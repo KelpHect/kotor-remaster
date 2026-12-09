@@ -1,0 +1,327 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Diffuse GI (docs/remaster/raytracing.md "AO and GI"): cosine rays per pixel per frame (the ray quality level; the
+// -DGI_POOL module pools them over 2x2 pixels from 4 up, see its main) plus what the radiance cache holds at the ray's hit, so bounces accumulate over
+// frames. Output: the light arriving (irradiance / pi),
+// noisy; the denoiser cleans it, then composite.frag (retail frame) or scene_relight.frag (relit frame) multiplies
+// it by the surface's diffuse albedo.
+//
+// Two frames (GiLight.mode.x):
+//  - Retail: lightmaps hold the light. A hit is lit the Classic way (lightmap, or ambient plus lights). Receivers:
+//    the dynamically lit surfaces, and the lightmapped ones when the scene file's gi_strength is above 0 (the
+//    composite scales their bounce by it, so the baked light is not counted twice).
+//  - Relit (lane relight): the world is lit live, so the bounce is of the live light: a hit's albedo (linear) x
+//    the light falling on it (the key light and one of the relight lights, each through a shadow ray, its own
+//    cached bounce or the sky), plus what it emits. Every relit surface receives it, lightmapped or not, and it
+//    replaces relight's unoccluded sky hemisphere: a ray that leaves the area sees the sky.
+
+#define RT_SET 0
+#define SURFACE_TABLE_REFERENCE
+#include "rt_common.glsl"
+#include "rt_screen.glsl"
+#include "rt_cache.glsl"
+#include "surface_material.glsl"
+
+// VulkanRemaster::GiLightBlock (std140): the relight frame's light, copied from VulkanRelight's frame block.
+const int kGiLights = 32;
+layout(set = 3, binding = 0, std140) uniform GiLight {
+    vec4 key;         // xyz toward the key light (sun or moon), w: 1 when it lights
+    vec4 keyRadiance; // rgb, w: the key light's angular radius (tan), for soft shadow rays
+    vec4 sky;         // rgb sky radiance from above, w: relight's lightmap_ao
+    vec4 ground;      // rgb from below, w: unused
+    vec4 mode;        // x 1 relit, y retail gi_strength for lightmapped receivers (0: they get none), z light count,
+                      // w: radiance of a white texel on an emissive-class surface (relit)
+    vec4 lightPosition[kGiLights]; // xyz, w: radius (metres)
+    vec4 lightColour[kGiLights];   // rgb linear, w: 0 point, 2 + cos(inner cone) spot
+    vec4 lightSpot[kGiLights];     // xyz where a spot points, w: cos(outer cone)
+} gl;
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+bool giRelit() { return gl.mode.x > 0.5; }
+
+// The material table's record of a hit (an unknown record without a table).
+SurfaceMaterial giSurface(GeomRecord r)
+{
+    SurfaceMaterial none = SurfaceMaterial(kSurfUnknown, 0u, 1.0, 0.0, 0.04, 0.0, 0u, 0u);
+    uvec2 address = uvec2(r.pad0, r.pad1);
+    if (all(equal(address, uvec2(0u)))) {
+        return none;
+    }
+    SurfaceTable table = SurfaceTable(address);
+    uint count = table.surfaceHeader.x;
+    return count == 0u ? none : table.surfaceRecords[r.texture < count ? r.texture : 0u];
+}
+
+// The sky seen along a direction (relit): relight's sky from above, its ground bounce from below.
+vec3 giSkyRadiance(vec3 dir)
+{
+    return mix(gl.ground.rgb, gl.sky.rgb, smoothstep(-0.15, 0.15, dir.z));
+}
+
+// The light one relight light brings to a point with normal n (relight.glsl's window and cone), no shadow.
+vec3 giLightAt(int i, vec3 p, vec3 n, out vec3 toLight)
+{
+    toLight = gl.lightPosition[i].xyz - p;
+    float radius = gl.lightPosition[i].w;
+    float d2 = dot(toLight, toLight);
+    if (d2 >= radius * radius || d2 < 1e-6) {
+        return vec3(0.0);
+    }
+    vec3 l = toLight * inversesqrt(d2);
+    float nl = dot(n, l);
+    if (nl <= 0.0) {
+        return vec3(0.0);
+    }
+    float x = d2 / (radius * radius);
+    float falloff = (1.0 - x) * (1.0 - x) / (1.0 + 4.0 * x);
+    if (gl.lightColour[i].w > 0.5) {
+        falloff *= smoothstep(gl.lightSpot[i].w, gl.lightColour[i].w - 2.0, dot(-l, gl.lightSpot[i].xyz));
+    } else {
+        falloff *= d2 / (d2 + gl.lightSpot[i].w * gl.lightSpot[i].w); // a point light's source size (relight.glsl)
+    }
+    return gl.lightColour[i].rgb * falloff * nl;
+}
+
+const float kGiRelitCacheBounce = 0.5;
+
+// Radiance leaving a hit in the relit frame, toward the ray (diffuse; linear light, relight's units).
+vec3 giRelitHit(Surface s, vec3 dir, ivec2 pixel, float dist)
+{
+    GeomRecord r = rtRecord(s.record);
+    float lod = hitLod(r.texture, dist);
+    vec4 texel = rtTexel(r.texture, s.uv, lod);
+    vec3 albedo = pow(texel.rgb, vec3(2.2));
+    SurfaceMaterial surface = giSurface(r);
+    uint kind = surface.kind;
+    if (kind == kSurfSky) {
+        return giSkyRadiance(dir); // a sky dome stands for the sky
+    }
+    if ((r.flags & kGeomUnlit) != 0u) {
+        return albedo; // drawn full bright: the texel is what it sends
+    }
+    // What it glows with. The ReSTIR emissive pass (rt_emissive.comp) samples the self-illuminated triangles and
+    // the material table's emitters (lights, signs, screens: writeLights) directly, so while it runs a GI ray does
+    // not count them again; without it their emission (surface_material.glsl) glows here. Emissive-class surfaces
+    // that are neither keep the stand-in glow.
+    vec3 emission = vec3(0.0);
+    bool emitter = unpackHalf2x16(surface.pad).x > 0.0;
+    if ((rtFrame.frame.x & kFeatureEmissive) == 0u) {
+        emission += albedo * pow(clamp(s.selfIllum, vec3(0.0), vec3(1.0)), vec3(2.2));
+        emission += surfaceEmission(surface, texel.rgb);
+    }
+    if (kind == kSurfEmissive && !emitter && dot(s.selfIllum, s.selfIllum) < 0.25) {
+        emission += albedo * gl.mode.w;
+    }
+
+    vec3 n = s.normal;
+    vec3 origin = offsetOrigin(s.position, n);
+    vec3 irradiance = vec3(0.0);
+    // The key light, through a shadow ray toward a point on its disc.
+    if (gl.key.w > 0.5) {
+        float nl = dot(n, gl.key.xyz);
+        if (nl > 0.0) {
+            vec2 u = sample2(pixel, 1u);
+            vec3 l = normalize(gl.key.xyz + cosineDirection(gl.key.xyz, u) * gl.keyRadiance.w);
+            irradiance += gl.keyRadiance.rgb * nl * traceVisibility(origin, l, rtFrame.fogRange.z, kMaskGiAo);
+        }
+    }
+    // The relight lights: one picked by what it brings (luminance), its shadow ray, weighted by the pick.
+    int count = clamp(int(gl.mode.z), 0, kGiLights);
+    float total = 0.0;
+    for (int i = 0; i < count; ++i) {
+        vec3 toLight;
+        total += dot(giLightAt(i, s.position, n, toLight), vec3(0.2126, 0.7152, 0.0722));
+    }
+    if (total > 1e-5) {
+        float pick = sample2(pixel, 2u).x * total;
+        for (int i = 0; i < count; ++i) {
+            vec3 toLight;
+            vec3 c = giLightAt(i, s.position, n, toLight);
+            float weight = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            if (weight <= 0.0) {
+                continue;
+            }
+            pick -= weight;
+            if (pick <= 0.0 || i == count - 1) {
+                float d = length(toLight);
+                // The last tenth of the ray (0.25..1 m) is not traced: the lamp's own housing does not block it.
+                float reach = d - clamp(d * 0.1, 0.25, 1.0);
+                float visible = reach > 0.0 ? traceVisibility(origin, toLight / d, reach, kMaskGiAo) : 1.0;
+                irradiance += c * (total / weight) * visible;
+                break;
+            }
+        }
+    }
+    // Light that bounced onto it before (the cache: more bounces each frame), else the sky dimmed by its lightmap. The
+    // later bounces keep kGiRelitCacheBounce of it: KotOR's texels carry baked light, so a white corridor's albedo
+    // (0.6 to 0.8) would make the bounces sum to 3 to 5 times the first and light every corner alike.
+    vec4 cached = cacheLookup(s.position, n, rtFrame.eye.xyz);
+    if (cached.w > 0.0) {
+        irradiance += cached.rgb * kGiRelitCacheBounce;
+    } else {
+        float occlusion = 1.0;
+        if ((r.flags & kGeomLightmap) != 0u && rtTextureValid(r.lightmap)) {
+            float baked = dot(rtTexel(r.lightmap, s.uv1, max(lod - 1.0, 0.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+            occlusion = mix(1.0, clamp(baked * 1.4, 0.0, 1.0), gl.sky.w);
+        }
+        irradiance += mix(gl.ground.rgb, gl.sky.rgb, n.z * 0.5 + 0.5) * occlusion;
+    }
+    // What it sends back: the albedo, whether a dielectric's diffuse lobe or a rough metal's specular one (F0 = albedo)
+    // carries it; a ray's bounce is too coarse to tell them apart.
+    return albedo * irradiance + emission;
+}
+
+// The mean of `traced` cosine rays from position: samples firstSample.. of sequencePixel's sequence of
+// sequenceLength (per pixel: its own, from 0).
+vec3 giGather(ivec2 pixel, ivec2 sequencePixel, uint firstSample, uint traced, uint sequenceLength, vec3 position,
+              vec3 normal)
+{
+    vec3 origin = offsetOrigin(position, normal);
+    vec3 incoming = vec3(0.0);
+    for (uint i = 0u; i < min(traced, 16u); ++i) {
+        vec3 dir = cosineDirection(normal, sample2n(sequencePixel, firstSample + i, sequenceLength));
+        Surface s = traceClosest(origin, dir, rtFrame.fogRange.z, kMaskGiAo);
+        float dist = length(position - rtFrame.eye.xyz) + s.t;
+        vec3 one;
+        if (giRelit()) {
+            // The hit's own light samples (key-light disc, light pick) decorrelated per ray: ray 0 keeps the pixel's.
+            ivec2 salt = pixel + ivec2(int(i) * 7919, int(i) * 6151);
+            one = s.hit ? giRelitHit(s, dir, salt, dist) : giSkyRadiance(dir);
+            // Fireflies: one ray that meets a bright emitter or a sunlit patch in a dark room.
+            float peak = max(one.r, max(one.g, one.b));
+            one *= peak > 16.0 ? 16.0 / peak : 1.0;
+        } else {
+            one = rtFrame.sky.rgb;
+            if (s.hit) {
+                one = shadeSurface(s, dist);
+                GeomRecord r = rtRecord(s.record);
+                if ((r.flags & (kGeomLightmap | kGeomUnlit)) == 0u) {
+                    vec4 cached = cacheLookup(s.position, s.normal, rtFrame.eye.xyz);
+                    if (cached.w > 0.0) {
+                        vec3 albedo = textureLod(textures[nonuniformEXT(rtTex(r.texture))], s.uv, hitLod(r.texture, s.t)).rgb;
+                        one += albedo * cached.rgb * 0.8;
+                    }
+                }
+            }
+        }
+        incoming += one;
+    }
+    return incoming / float(traced);
+}
+
+#ifndef GI_POOL
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
+        return;
+    }
+    vec3 position;
+    vec3 normal;
+    float kind;
+    bool surface = loadSurface(pixel, position, normal, kind);
+    if (sp.writePosition != 0u) {
+        imageStore(outPosition, pixel, vec4(position, surface ? 1.0 : 0.0));
+    }
+    // Receivers (gbuffer.frag kind): 0.5 lit without a lightmap; 1 lightmapped, in the relit frame or with gi_strength.
+    bool lightmapped = kind > 0.75;
+    bool receives = surface && kind > 0.3 && (!lightmapped || giRelit() || gl.mode.y > 0.0);
+    if (!receives) {
+        imageStore(outSignal, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    // One cosine ray per pixel on the base quality level; more when the frame-time budget has room (lane perf). Their
+    // mean is the pixel's estimate: the same light, a fraction of the variance.
+    uint rays = giRaysPerPixel();
+    vec3 incoming = giGather(pixel, pixel, 0u, rays, rays, position, normal);
+    cacheAdd(position, normal, rtFrame.eye.xyz, incoming);
+    imageStore(outSignal, pixel, vec4(incoming, 1.0));
+}
+#else
+// Lane perf, ray pooling (the -DGI_POOL module, rt/rt_gi.comp.gi_pool: VulkanBackend binds it while the GI pass is a
+// large share of the GPU frame; a separate module so the per-pixel one keeps its registers): from 4 rays a pixel up
+// (the high and ultra levels) each pixel traces a quarter of them and takes the mean of its 2x2 block's rays on its
+// own plane, so a pixel's estimate keeps the level's sample count for a quarter of the rays (the block's rays are the
+// stratified samples one pixel would have taken: see sequencePixel). A neighbour on another surface does not count
+// (the pixel then has fewer samples, at a silhouette). The blocks move by one pixel each frame (the four alignments in
+// turn: groups dispatched one more each way, shifted), so no fixed 2x2 pattern stays. Below 4 rays every pixel
+// traces its own.
+const uint kGiPoolSize = 64u; // local_size 8x8
+shared vec4 sGiIncoming[kGiPoolSize]; // rgb the pixel's own mean, w 1 when it received
+shared vec4 sGiPosition[kGiPoolSize]; // xyz
+shared vec4 sGiNormal[kGiPoolSize];   // xyz
+
+bool giPooled() { return giRaysPerPixel() >= 4u; }
+
+ivec2 giPoolShift()
+{
+    uint k = rtFrame.frame.y & 3u;
+    return giPooled() ? ivec2(int(k & 1u), int(k >> 1u)) : ivec2(0);
+}
+
+void main()
+{
+    // No early return: with pooling every invocation of the group reaches the barrier (giPooled is uniform).
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) - giPoolShift();
+    bool inside = all(greaterThanEqual(pixel, ivec2(0))) && all(lessThan(pixel, ivec2(rtFrame.frame.zw)));
+    vec3 position = vec3(0.0);
+    vec3 normal = vec3(0.0, 0.0, 1.0);
+    float kind = 0.0;
+    bool surface = inside && loadSurface(pixel, position, normal, kind);
+    if (inside && sp.writePosition != 0u) {
+        imageStore(outPosition, pixel, vec4(position, surface ? 1.0 : 0.0));
+    }
+    bool lightmapped = kind > 0.75;
+    bool receives = surface && kind > 0.3 && (!lightmapped || giRelit() || gl.mode.y > 0.0);
+    uint rays = giRaysPerPixel();
+    bool pooled = giPooled();
+    uint traced = pooled ? max(rays / 4u, 1u) : rays;
+    // Pooled, the block's pixels share the block's sample sequence and take its consecutive samples (pixel k of the
+    // block: k * traced + i), so the block's rays are the stratified set one pixel would have traced on its own;
+    // independent per-pixel sequences spread worse and left low-frequency blotches the denoiser could not remove.
+    uvec2 inBlock = gl_LocalInvocationID.xy & uvec2(1u);
+    ivec2 sequencePixel = pooled ? pixel - ivec2(inBlock) : pixel;
+    uint firstSample = pooled ? (inBlock.x + 2u * inBlock.y) * traced : 0u;
+    uint sequenceLength = pooled ? traced * 4u : traced;
+    vec3 incoming = receives ? giGather(pixel, sequencePixel, firstSample, traced, sequenceLength, position, normal)
+                             : vec3(0.0);
+    if (pooled) {
+        uint local = gl_LocalInvocationIndex;
+        sGiIncoming[local] = vec4(incoming, receives ? 1.0 : 0.0);
+        sGiPosition[local] = vec4(position, 0.0);
+        sGiNormal[local] = vec4(normal, 0.0);
+        barrier();
+        if (receives) {
+            // The block: local x and y rounded down to even (8x8 groups hold whole blocks). On this pixel's plane:
+            // normals within ~25 degrees, and the neighbour's position within a few ray offsets of the plane.
+            uvec2 base = gl_LocalInvocationID.xy & uvec2(~1u);
+            float tolerance = max(length(position - rtFrame.eye.xyz) * 0.0015, 0.01) * 4.0;
+            vec3 sum = vec3(0.0);
+            float count = 0.0;
+            for (uint k = 0u; k < 4u; ++k) {
+                uint other = (base.y + (k >> 1u)) * 8u + base.x + (k & 1u);
+                vec4 theirs = sGiIncoming[other];
+                bool same = other == local
+                    || (theirs.w > 0.5 && dot(sGiNormal[other].xyz, normal) > 0.9
+                        && abs(dot(sGiPosition[other].xyz - position, normal)) < tolerance);
+                if (same) {
+                    sum += theirs.rgb;
+                    count += 1.0;
+                }
+            }
+            incoming = sum / max(count, 1.0);
+        }
+    }
+    if (!inside) {
+        return;
+    }
+    if (!receives) {
+        imageStore(outSignal, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    cacheAdd(position, normal, rtFrame.eye.xyz, incoming);
+    imageStore(outSignal, pixel, vec4(incoming, 1.0));
+}
+#endif

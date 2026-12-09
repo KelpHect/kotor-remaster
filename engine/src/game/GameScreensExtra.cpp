@@ -837,7 +837,7 @@ std::vector<GameScreens::IconGroup> GameScreens::iconAudit()
                 try {
                     kotor::Gff uti = kotor::Gff::parse(std::move(*data), resref + ".uti");
                     if (const kotor::GffField* field = uti.field(uti.rootIndex(), "BaseItem")) {
-                        baseItem = static_cast<int>(uti.integer(*field));
+                        baseItem = uti.integer(*field);
                     }
                 } catch (const kotor::FormatError&) {
                 }

@@ -25,22 +25,6 @@ int abilityModifier(std::int32_t score)
     return static_cast<int>(std::floor((static_cast<double>(score) - 10.0) / 2.0));
 }
 
-std::uint32_t nextRandom(std::uint32_t& state)
-{
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    return state;
-}
-
-int rollDie(std::uint32_t& state, int sides)
-{
-    if (sides <= 1) {
-        return 1;
-    }
-    return 1 + static_cast<int>(nextRandom(state) % static_cast<std::uint32_t>(sides));
-}
-
 } // namespace
 
 Rules::Rules(kotor::Install& install)
@@ -144,7 +128,7 @@ CharacterSheet Rules::createCharacter(std::int32_t classId, std::int32_t level,
     sheet.maxHp = maxHitPoints(sheet.classId, sheet.level, sheet.con);
     sheet.hp = sheet.maxHp;
     sheet.alignment = 50;
-    sheet.maxFp = maxForcePoints(sheet.classId, sheet.level, sheet.wis, sheet.cha);
+    sheet.maxFp = maxForcePoints(sheet.classId, sheet.level, sheet.wis, sheet.cha, sheet.feats.contains(116));
     sheet.fp = sheet.maxFp;
     if (skills_) {
         for (std::size_t row = 0; row < skills_->rowCount(); ++row) {
@@ -222,7 +206,12 @@ std::int32_t Rules::savingThrow(std::int32_t classId, std::int32_t level, int wh
 
 std::int32_t Rules::savingThrow(const CharacterSheet& sheet, int which) const
 {
+    // Retail 005aa1b0 / 005aa2f0 (fort / will; reflex alike) add the table value of every class the creature holds, one
+    // per class entry at its own level (005bcd10: level 1..60, else 0).
     std::int32_t bonus = savingThrow(sheet.classId, sheet.level, which);
+    if (sheet.secondClassId >= 0 && sheet.secondClassLevel > 0) {
+        bonus += savingThrow(sheet.secondClassId, sheet.secondClassLevel, which);
+    }
     if (hasFeatLabel(sheet, "MASTER_CONDITIONING")) {
         bonus += 3;
     } else if (hasFeatLabel(sheet, "IMPROVED_CONDITIONING")) {
@@ -237,7 +226,7 @@ std::int32_t Rules::maxHitPoints(std::int32_t classId, std::int32_t level,
                                  std::int32_t constitution) const
 {
     const std::int32_t hitDie = classHitDie(classId);
-    const std::int32_t modifier = static_cast<std::int32_t>(abilityModifier(constitution));
+    const std::int32_t modifier = abilityModifier(constitution);
     return std::max<std::int32_t>(1, level * std::max<std::int32_t>(1, hitDie + modifier));
 }
 
@@ -351,7 +340,7 @@ bool Rules::canTakeFeat(const CharacterSheet& sheet, std::int32_t featId) const
     }
     for (const char* column : {"prereqfeat1", "prereqfeat2"}) {
         const std::int32_t required = cellInt(*feat_, row, column, -1);
-        if (required >= 0 && !sheet.feats.contains(required)) {
+        if (required >= 0 && !sheet.hasFeat(required)) {
             return false;
         }
     }
@@ -630,6 +619,15 @@ std::int32_t Rules::adjustedForceCost(std::int32_t powerId, std::int32_t goodEvi
     return static_cast<std::int32_t>(static_cast<float>(base) * multiplier);
 }
 
+std::int32_t Rules::spellUserType(std::int32_t powerId) const
+{
+    if (!spells_ || powerId < 0) {
+        return 0;
+    }
+    const std::string row = std::to_string(powerId);
+    return spells_->rowIndex(row) < 0 ? 0 : cellInt(*spells_, row, "usertype", 0);
+}
+
 Rules::SpellTimes Rules::spellTimes(std::int32_t powerId) const
 {
     SpellTimes times;
@@ -647,8 +645,12 @@ Rules::SpellTimes Rules::spellTimes(std::int32_t powerId) const
 }
 
 std::int32_t Rules::maxForcePoints(std::int32_t classId, std::int32_t level,
-                                   std::int32_t wisdom, std::int32_t charisma) const
+                                   std::int32_t wisdom, std::int32_t charisma, bool forceSensitive) const
 {
+    // Retail 004fd490, the branch of a creature with level records (the player, chargen): the sum over
+    // the levels of max(1, the level's Force die + WIS modifier + CHA modifier), a level of a class with
+    // no Force die adding nothing, plus 40 with Force Sensitive (feat 116). Reproduces the stored
+    // MaxForcePoints of a player with LvlStatForce 4 per Guardian level (WIS 12, CHA 12: 100).
     // classes.2da ForceDie per level plus the WIS and CHA modifiers per level, at
     // least 1 per level; ForceDie 0 classes have no Force points. The die is applied
     // flat (not rolled), the same way hit points are awarded here.
@@ -658,7 +660,7 @@ std::int32_t Rules::maxForcePoints(std::int32_t classId, std::int32_t level,
     }
     const std::int32_t perLevel = std::max<std::int32_t>(
         1, die + abilityModifier(wisdom) + abilityModifier(charisma));
-    return std::max<std::int32_t>(1, level) * perLevel;
+    return std::max<std::int32_t>(1, level) * perLevel + (forceSensitive ? 40 : 0);
 }
 
 std::int32_t Rules::forcePowerSaveDC(const CharacterSheet& sheet) const
@@ -675,8 +677,8 @@ std::int32_t Rules::forcePowerSaveDC(const CharacterSheet& sheet) const
     // GetLevel(1), minus level loss) + WIS modifier (stats +0xf2) + CHA modifier
     // (stats +0xf4) + 5, then Force Focus feats 0x5a/0x59/0x58 add 4/2/1.
     const std::int32_t levels = sheet.level + (sheet.secondClassId >= 0 ? sheet.secondClassLevel : 0);
-    return levels + static_cast<std::int32_t>(abilityModifier(sheet.wis))
-        + static_cast<std::int32_t>(abilityModifier(sheet.cha)) + 5 + focus;
+    return levels + abilityModifier(sheet.wis)
+        + abilityModifier(sheet.cha) + 5 + focus;
 }
 
 bool Rules::hasFeatLabel(const CharacterSheet& sheet, const std::string& needle) const
@@ -687,25 +689,6 @@ bool Rules::hasFeatLabel(const CharacterSheet& sheet, const std::string& needle)
         }
     }
     return false;
-}
-
-std::int32_t Rules::featAttackBonus(const CharacterSheet& sheet) const
-{
-    bool weaponFocus = false;
-    std::int32_t dueling = 0;
-    for (const std::int32_t feat : sheet.feats) {
-        const std::string label = featName(feat);
-        if (label.find("WEAPON_FOCUS") != std::string::npos) {
-            weaponFocus = true;
-        } else if (label == "DUELING") {
-            dueling = std::max<std::int32_t>(dueling, 1);
-        } else if (label == "ADVANCED_DUELING") {
-            dueling = std::max<std::int32_t>(dueling, 2);
-        } else if (label == "MASTER_DUELING") {
-            dueling = std::max<std::int32_t>(dueling, 3);
-        }
-    }
-    return (weaponFocus ? 1 : 0) + dueling;
 }
 
 std::int32_t Rules::featDamageBonus(const CharacterSheet& sheet) const
@@ -725,7 +708,7 @@ std::int32_t Rules::toughnessBonus(const CharacterSheet& sheet) const
 
 std::int32_t Rules::maxHitPointsFromDice(const CharacterSheet& sheet) const
 {
-    const std::int32_t perLevel = static_cast<std::int32_t>(abilityModifier(sheet.con)) + toughnessPerLevel(sheet);
+    const std::int32_t perLevel = abilityModifier(sheet.con) + toughnessPerLevel(sheet);
     std::int32_t sum = 0;
     for (const std::int32_t die : sheet.hitDice) {
         sum += std::max<std::int32_t>(1, die + perLevel);
@@ -956,7 +939,8 @@ InventoryItem Rules::makeItem(const std::string& resref, std::int32_t baseItem) 
     return item;
 }
 
-bool Rules::canEquip(const CharacterSheet& sheet, const InventoryItem& item) const
+bool Rules::canEquip(const CharacterSheet& sheet, const InventoryItem& item, std::int32_t race,
+                     std::int32_t subRace) const
 {
     if (item.slot < 0 && equipSlotFor(item.baseItem) < 0) {
         return false;
@@ -970,9 +954,91 @@ bool Rules::canEquip(const CharacterSheet& sheet, const InventoryItem& item) con
     }
     for (const char* column : {"reqfeat0", "reqfeat1", "reqfeat2", "reqfeat3", "reqfeat4"}) {
         const std::int32_t required = cellInt(*baseitems_, row, column, -1);
-        if (required >= 0 && !sheet.feats.contains(required)) {
+        if (required >= 0 && !sheet.hasFeat(required)) {
             return false;
         }
+    }
+    return useLimitationsMet(sheet, item, race, subRace);
+}
+
+bool Rules::useLimitationsMet(const CharacterSheet& sheet, const InventoryItem& item, std::int32_t race,
+                              std::int32_t subRace) const
+{
+    const kotor::ItemTemplate* templ = itemTemplate(item.resref);
+    if (templ == nullptr || !baseitems_) {
+        return true;
+    }
+    // Proficiency All (feat 93) lifts the alignment, class and feat limits (005145a0, 00518210, 00514650 test 005a6630(93)).
+    const bool proficient = sheet.hasFeat(93);
+    const auto active = [&](const kotor::ItemTemplate::Property& property) {
+        return property.upgradeType == 255
+            || (property.upgradeType < 32 && ((item.upgrades >> property.upgradeType) & 1u) != 0);
+    };
+    const auto has = [&](std::int32_t name) {
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == name && active(property)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!proficient) {
+        // 005145a0 (43 UseLimitationAlignmentGroup): the wearer's group, 005a5110: alignment above 40 is neutral (1) or,
+        // from 60, light (2); at or below 40 dark (3). Any limit naming another group refuses.
+        const std::int32_t group = sheet.alignment > 40 ? (sheet.alignment >= 60 ? 2 : 1) : 3;
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == 43 && active(property) && property.subtype != group) {
+                return false;
+            }
+        }
+        // 00518210 (44 UseLimitationClass): some limit must name one of the wearer's classes.
+        if (has(44)) {
+            bool match = false;
+            for (const kotor::ItemTemplate::Property& property : templ->properties) {
+                if (property.name == 44 && active(property)
+                    && (property.subtype == sheet.classId
+                        || (sheet.secondClassId >= 0 && property.subtype == sheet.secondClassId))) {
+                    match = true;
+                }
+            }
+            if (!match) {
+                return false;
+            }
+        }
+        // 00514650 (57 Use_Limitation_Feat): the wearer must have each named feat.
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == 57 && active(property) && !sheet.hasFeat(property.subtype)) {
+                return false;
+            }
+        }
+    }
+    if (race < 0) {
+        return true;
+    }
+    // 005182f0: baseitems droidorhuman (1 human only, 2 droid only; any other value refuses) is waived by a CastSpell
+    // property (10) of spell 129; a denied subrace bit refuses; a racial limit (45) must name the wearer's race.
+    const std::string row = std::to_string(item.baseItem);
+    bool waived = false;
+    for (const kotor::ItemTemplate::Property& property : templ->properties) {
+        if (property.name == 10 && property.subtype == 129 && active(property)) {
+            waived = true;
+        }
+    }
+    const std::int32_t droidOrHuman = cellInt(*baseitems_, row, "droidorhuman", 0);
+    if (droidOrHuman != 0 && !waived && droidOrHuman != (race == 5 ? 2 : race == 6 ? 1 : -1)) {
+        return false;
+    }
+    const std::int32_t deny = cellInt(*baseitems_, row, "denysubrace", 0);
+    if (subRace >= 0 && subRace < 32 && ((deny >> subRace) & 1) != 0) {
+        return false;
+    }
+    if (has(45)) {
+        for (const kotor::ItemTemplate::Property& property : templ->properties) {
+            if (property.name == 45 && active(property) && property.subtype == race) {
+                return true;
+            }
+        }
+        return false;
     }
     return true;
 }
@@ -989,7 +1055,7 @@ std::int32_t Rules::armorClass(const CharacterSheet& sheet) const
     if (sheet.secondClassId >= 0 && sheet.secondClassLevel > 0) {
         ac += classArmorBonus(sheet.secondClassId, sheet.secondClassLevel);
     }
-    std::int32_t dex = static_cast<std::int32_t>(abilityModifier(sheet.dex));
+    std::int32_t dex = abilityModifier(sheet.dex);
     const InventoryItem* right = nullptr;
     const InventoryItem* left = nullptr;
     for (const InventoryItem& item : sheet.inventory) {
@@ -1004,7 +1070,7 @@ std::int32_t Rules::armorClass(const CharacterSheet& sheet) const
         if (item.slot == 1 && baseAc > 0) {
             const std::string cap = baseitems_->cell(row, "dexbonus");
             if (!cap.empty() && cap != "****") {
-                dex = std::min(dex, static_cast<std::int32_t>(std::atoi(cap.c_str())));
+                dex = std::min(dex, std::atoi(cap.c_str()));
             }
         }
     }
@@ -1012,7 +1078,7 @@ std::int32_t Rules::armorClass(const CharacterSheet& sheet) const
     if (right != nullptr && left == nullptr) {
         const std::int32_t wield = baseItemInt(right->baseItem, "weaponwield", 0);
         if (wield == 2 || wield == 4) {
-            ac += sheet.feats.contains(115) ? 3 : sheet.feats.contains(114) ? 2 : sheet.feats.contains(113) ? 1 : 0;
+            ac += sheet.hasFeat(115) ? 3 : sheet.hasFeat(114) ? 2 : sheet.hasFeat(113) ? 1 : 0;
         }
     }
     return ac;
@@ -1032,8 +1098,8 @@ std::int32_t Rules::handAttackBonus(const CharacterSheet& sheet, bool offhand, b
     // weapon is its own off-hand end.
     const InventoryItem* other = doubleWeapon ? right : left;
     const bool ranged = weapon != nullptr && baseItemInt(weapon->baseItem, "rangedweapon", 0) != 0;
-    const std::int32_t str = static_cast<std::int32_t>(abilityModifier(sheet.str));
-    const std::int32_t dex = static_cast<std::int32_t>(abilityModifier(sheet.dex));
+    const std::int32_t str = abilityModifier(sheet.str);
+    const std::int32_t dex = abilityModifier(sheet.dex);
     // 005a60d0: the attack bonus table of each class at its level.
     std::int32_t total = baseAttackBonus(sheet.classId, sheet.level);
     if (sheet.secondClassId >= 0 && sheet.secondClassLevel > 0) {
@@ -1050,7 +1116,7 @@ std::int32_t Rules::handAttackBonus(const CharacterSheet& sheet, bool offhand, b
     // Weapon Focus: the weapon's own focfeat (+0xb2); bare hands have none.
     if (weapon != nullptr) {
         const std::int32_t focus = baseItemInt(weapon->baseItem, "focfeat", 0);
-        if (focus != 0 && sheet.feats.contains(focus)) {
+        if (focus != 0 && sheet.hasFeat(focus)) {
             total += 1;
         }
     }
@@ -1069,19 +1135,19 @@ std::int32_t Rules::handAttackBonus(const CharacterSheet& sheet, bool offhand, b
     // Double-Bladed Sword reads -2 left and 0 right with Two-Weapon Fighting only).
     if (offhand) {
         if (weapon != nullptr) {
-            total += sheet.feats.contains(85) ? -2 : sheet.feats.contains(9) ? -4 : sheet.feats.contains(3) ? -6 : -10;
+            total += sheet.hasFeat(85) ? -2 : sheet.hasFeat(9) ? -4 : sheet.hasFeat(3) ? -6 : -10;
         }
     } else if (other != nullptr && baseItemInt(other->baseItem, "weapontype", 0) != 0) {
         const std::int32_t relative = baseItemInt(other->baseItem, "weaponsize", 0) - 3;
         const bool light = relative < 0 || relative > 1;
         std::int32_t penalty = light || baseItemInt(other->baseItem, "weaponwield", 0) == 3 ? -4 : -6;
-        penalty += sheet.feats.contains(85) ? 4 : sheet.feats.contains(9) ? 2 : 0;
+        penalty += sheet.hasFeat(85) ? 4 : sheet.hasFeat(9) ? 2 : 0;
         total += penalty;
     }
     if (right != nullptr && left == nullptr) {
         const std::int32_t wield = baseItemInt(right->baseItem, "weaponwield", 0);
         if (wield == 2 || wield == 4) {
-            total += sheet.feats.contains(115) ? 3 : sheet.feats.contains(114) ? 2 : sheet.feats.contains(113) ? 1 : 0;
+            total += sheet.hasFeat(115) ? 3 : sheet.hasFeat(114) ? 2 : sheet.hasFeat(113) ? 1 : 0;
         }
     }
     return total;
@@ -1094,7 +1160,7 @@ void Rules::handDamageRange(const CharacterSheet& sheet, bool offhand, std::int3
     for (const InventoryItem& item : sheet.inventory) {
         weapon = item.equipped && item.slot == (offhand && !doubleWeapon ? 5 : 4) ? &item : weapon;
     }
-    const std::int32_t str = static_cast<std::int32_t>(abilityModifier(sheet.str));
+    const std::int32_t str = abilityModifier(sheet.str);
     if (weapon == nullptr) {
         // 005a9e10 bare hands: 1 to 1 for a medium creature (1 to 2 when small), plus Strength.
         low = 1 + str;
@@ -1110,7 +1176,7 @@ void Rules::handDamageRange(const CharacterSheet& sheet, bool offhand, std::int3
         }
         // Weapon Specialization: the weapon's specfeat (+0xb0, 005a67d0) adds 2.
         const std::int32_t spec = baseItemInt(weapon->baseItem, "specfeat", 0);
-        if (spec != 0 && sheet.feats.contains(spec)) {
+        if (spec != 0 && sheet.hasFeat(spec)) {
             low += 2;
             high += 2;
         }
@@ -1125,36 +1191,6 @@ void Rules::handDamageRange(const CharacterSheet& sheet, bool offhand, std::int3
     high = std::max<std::int32_t>(1, high);
 }
 
-std::int32_t Rules::twoWeaponPenalty(const CharacterSheet& sheet) const
-{
-    if (!baseitems_) {
-        return 0;
-    }
-    int weapons = 0;
-    for (const InventoryItem& item : sheet.inventory) {
-        if (!item.equipped) {
-            continue;
-        }
-        const std::string row = std::to_string(item.baseItem);
-        if (cellInt(*baseitems_, row, "weapontype", 0) != 0) {
-            ++weapons;
-        }
-    }
-    if (weapons < 2) {
-        return 0;
-    }
-    if (hasFeatLabel(sheet, "TWO_WEAPON_MASTERY")) {
-        return 0;
-    }
-    if (hasFeatLabel(sheet, "TWO_WEAPON_ADVANCED")) {
-        return -2;
-    }
-    if (hasFeatLabel(sheet, "TWO_WEAPON_FIGHTING")) {
-        return -4;
-    }
-    return -6;
-}
-
 std::int32_t Rules::attackBonus(const CharacterSheet& sheet) const
 {
     return handAttackBonus(sheet, false);
@@ -1162,40 +1198,8 @@ std::int32_t Rules::attackBonus(const CharacterSheet& sheet) const
 
 std::int32_t Rules::damageBonus(const CharacterSheet& sheet) const
 {
-    return static_cast<std::int32_t>(abilityModifier(sheet.str))
+    return abilityModifier(sheet.str)
         + featDamageBonus(sheet);
-}
-
-std::int32_t Rules::initiativeBonus(const CharacterSheet& sheet) const
-{
-    return static_cast<std::int32_t>(abilityModifier(sheet.dex));
-}
-
-AttackResult Rules::resolveAttack(const CharacterSheet& attacker, std::int32_t targetAc,
-                                  std::uint32_t& rng, std::int32_t damageDice,
-                                  std::int32_t damageDie, std::int32_t damageBonus,
-                                  std::int32_t criticalThreat, std::int32_t attackModifier) const
-{
-    AttackResult result;
-    result.roll = rollDie(rng, 20);
-    result.total = result.roll + attackBonus(attacker) + attackModifier;
-    if (result.roll == 1) {
-        return result;
-    }
-    result.hit = result.roll == 20 || result.total >= targetAc;
-    if (!result.hit) {
-        return result;
-    }
-    if (result.roll >= std::max<std::int32_t>(2, std::min<std::int32_t>(20, criticalThreat))) {
-        const int confirm = rollDie(rng, 20) + attackBonus(attacker) + attackModifier;
-        result.critical = confirm >= targetAc;
-    }
-    std::int32_t damage = damageBonus;
-    for (std::int32_t die = 0; die < std::max<std::int32_t>(1, damageDice); ++die) {
-        damage += rollDie(rng, std::max<std::int32_t>(1, damageDie));
-    }
-    result.damage = std::max<std::int32_t>(1, result.critical ? damage * 2 : damage);
-    return result;
 }
 
 void Rules::weaponDamage(const CharacterSheet& sheet, std::int32_t& dice, std::int32_t& die,
@@ -1259,15 +1263,102 @@ const kotor::TwoDa* Rules::propertyCostTable(const kotor::ItemTemplate::Property
     return slot->second.has_value() ? &*slot->second : nullptr;
 }
 
+// A 2DA by name (iprp_onhit and the like), cached like the property cost tables.
+const kotor::TwoDa* Rules::namedTable(const std::string& name) const
+{
+    if (install_ == nullptr) {
+        return nullptr;
+    }
+    auto [slot, added] = propertyTables_.try_emplace(name);
+    if (added) {
+        if (auto data = install_->find(name, 2017); data.has_value()) {
+            try {
+                slot->second = kotor::TwoDa::parse(std::move(*data), name);
+            } catch (const kotor::FormatError&) {
+                slot->second.reset();
+            }
+        }
+    }
+    return slot->second.has_value() ? &*slot->second : nullptr;
+}
+
+void Rules::weaponOnHit(const InventoryItem& item, std::vector<kotor::CreatureStats::Weapon::OnHit>& out) const
+{
+    out.clear();
+    const kotor::ItemTemplate* templ = itemTemplate(item.resref);
+    if (templ == nullptr) {
+        return;
+    }
+    for (const kotor::ItemTemplate::Property& property : templ->properties) {
+        if (property.name == 32
+            && (property.upgradeType == 255
+                || (property.upgradeType < 32 && ((item.upgrades >> property.upgradeType) & 1u) != 0))) {
+            out.push_back({property.subtype, property.costValue, property.param1Value});
+        }
+    }
+}
+
+bool Rules::onHitUsesDurationTable(std::int32_t subtype) const
+{
+    const kotor::TwoDa* table = namedTable("iprp_onhit");
+    if (table == nullptr || subtype < 0 || static_cast<std::size_t>(subtype) >= table->rowCount()) {
+        return false;
+    }
+    const int column = table->columnIndex("param1resref");
+    return column >= 0 && table->cell(static_cast<std::size_t>(subtype), static_cast<std::size_t>(column)) == "1";
+}
+
+bool Rules::onHitDuration(std::int32_t row, std::int32_t& chance, std::int32_t& rounds) const
+{
+    const kotor::TwoDa* table = namedTable("iprp_onhitdur");
+    if (table == nullptr || row < 0 || static_cast<std::size_t>(row) >= table->rowCount()) {
+        return false;
+    }
+    const auto number = [&](const char* column) {
+        const int index = table->columnIndex(column);
+        return index < 0 ? 0 : std::atoi(table->cell(static_cast<std::size_t>(row), static_cast<std::size_t>(index)).c_str());
+    };
+    chance = number("effectchance");
+    rounds = number("durationrounds");
+    return true;
+}
+
+std::int32_t Rules::onHitDc(std::int32_t costValue) const
+{
+    const kotor::TwoDa* table = namedTable("iprp_onhitdc");
+    if (table == nullptr || costValue < 0 || static_cast<std::size_t>(costValue) >= table->rowCount()) {
+        return 20;
+    }
+    const int index = table->columnIndex("value");
+    return index < 0 ? 20
+                     : std::atoi(table->cell(static_cast<std::size_t>(costValue), static_cast<std::size_t>(index)).c_str());
+}
+
 std::int32_t Rules::propertyCostValue(const kotor::ItemTemplate::Property& property) const
 {
     const kotor::TwoDa* table = propertyCostTable(property);
-    if (table == nullptr) {
+    if (table == nullptr || property.costValue < 0
+        || static_cast<std::size_t>(property.costValue) >= table->rowCount()) {
         return 0;
     }
-    const std::string row = std::to_string(property.costValue);
-    const std::int32_t value = cellInt(*table, row, "value", INT32_MIN);
-    return value != INT32_MIN ? value : cellInt(*table, row, "label", 0);
+    // CostValue is the row's position (retail reads the table by index); iprp_resistcost labels its rows 0,0,1,2..,
+    // so a label lookup would be one row off. iprp_resistcost and iprp_soakcost name the number `amount`.
+    const std::size_t row = static_cast<std::size_t>(property.costValue);
+    for (const char* column : {"value", "amount", "label"}) {
+        const int index = table->columnIndex(column);
+        if (index < 0) {
+            continue;
+        }
+        const std::string text = table->cell(row, static_cast<std::size_t>(index));
+        if (text.empty() || text == "****") {
+            continue;
+        }
+        try {
+            return static_cast<std::int32_t>(std::stol(text));
+        } catch (const std::exception&) {
+        }
+    }
+    return 0;
 }
 
 // What an equipped weapon's item properties add to its own to-hit and damage (the effects
@@ -1324,6 +1415,222 @@ void Rules::weaponPropertyBonus(const InventoryItem& item, std::int32_t& attack,
     }
 }
 
+
+const kotor::ItemTemplate* Rules::itemTemplate(const std::string& resref) const
+{
+    if (install_ == nullptr || resref.empty()) {
+        return nullptr;
+    }
+    auto [cached, added] = itemTemplates_.try_emplace(resref);
+    if (added) {
+        cached->second = kotor::loadItemTemplate(*install_, resref);
+    }
+    return cached->second.has_value() ? &*cached->second : nullptr;
+}
+
+bool Rules::itemHasProperty(const InventoryItem& item, std::int32_t name) const
+{
+    const kotor::ItemTemplate* templ = itemTemplate(item.resref);
+    if (templ == nullptr) {
+        return false;
+    }
+    for (const kotor::ItemTemplate::Property& property : templ->properties) {
+        if (property.name == name
+            && (property.upgradeType == 255
+                || (property.upgradeType < 32 && ((item.upgrades >> property.upgradeType) & 1u) != 0))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::int32_t Rules::baseItemDamageFlags(std::int32_t baseItem) const
+{
+    if (!baseitems_ || baseItem < 0) {
+        return 8;
+    }
+    const std::int32_t flags = cellInt(*baseitems_, std::to_string(baseItem), "damageflags", 0);
+    return flags != 0 ? flags : 8; // 00554050: no flags reads as universal
+}
+
+void Rules::weaponMassiveCritical(const InventoryItem& item, std::int32_t& dice, std::int32_t& die,
+                                  std::int32_t& flat) const
+{
+    dice = 0;
+    die = 0;
+    flat = 0;
+    const kotor::ItemTemplate* templ = itemTemplate(item.resref);
+    if (templ == nullptr) {
+        return;
+    }
+    for (const kotor::ItemTemplate::Property& property : templ->properties) {
+        if (property.name != 49
+            || (property.upgradeType != 255
+                && (property.upgradeType >= 32 || ((item.upgrades >> property.upgradeType) & 1u) == 0))) {
+            continue;
+        }
+        massiveCriticalOf(property, dice, die, flat);
+        return;
+    }
+}
+
+// 005a9050 (critical branch): the property's CostValue (+6) indexes its cost table; NumDice and Die are read from
+// that row and, when NumDice is set, the bonus is NumDice d Die rolled once (not multiplied by the critical); when it
+// is not, the bonus is the CostValue itself.
+void Rules::massiveCriticalOf(const kotor::ItemTemplate::Property& property, std::int32_t& dice, std::int32_t& die,
+                              std::int32_t& flat) const
+{
+    dice = 0;
+    die = 0;
+    flat = 0;
+    if (property.costValue == 0) {
+        return;
+    }
+    if (const kotor::TwoDa* table = propertyCostTable(property); table != nullptr) {
+        const std::string row = std::to_string(property.costValue);
+        dice = cellInt(*table, row, "numdice", 0);
+        die = cellInt(*table, row, "die", 0);
+    }
+    if (dice <= 0 || die <= 0) {
+        dice = 0;
+        die = 0;
+        flat = property.costValue;
+    }
+}
+
+namespace {
+
+// iprp_damagetype row -> DAMAGE_TYPE_* bit (the same bits baseitems.2da damageflags uses).
+std::int32_t damageTypeBit(std::int32_t row)
+{
+    static constexpr std::int32_t kBits[] = {0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000};
+    return row >= 0 && row < 13 ? kBits[row] : 0;
+}
+
+// iprp_immunity row -> IMMUNITY_TYPE_*.
+std::int32_t immunityTypeFor(std::int32_t row)
+{
+    switch (row) {
+    case 0: return 30; // Backstab -> sneak attack
+    case 1: return 19; // level/ability drain -> ability decrease
+    case 2: return 1;  // mind spells
+    case 3: return 2;  // poison
+    case 4: return 3;  // disease
+    case 5: return 4;  // fear
+    case 6: return 28; // knockdown
+    case 7: return 6;  // paralysis
+    case 8: return 31; // critical hits
+    case 9: return 32; // death magic
+    default: return -1;
+    }
+}
+
+} // namespace
+
+void Rules::itemPropertyEffects(const kotor::ItemTemplate::Property& property, bool playerSheet,
+                                std::vector<ItemEffectSpec>& out, std::int32_t& bonusFeat) const
+{
+    // The cost value of a property's own table; the amount rows carry it in `value` (or `label`).
+    const std::int32_t value = propertyCostValue(property);
+    const auto add = [&](std::int32_t type, std::vector<std::int32_t> args, float interval = 0.0f) {
+        ItemEffectSpec spec;
+        spec.type = type;
+        spec.args = std::move(args);
+        spec.interval = interval;
+        out.push_back(std::move(spec));
+    };
+    switch (property.name) {
+    case 0:  // Ability bonus: EffectAbilityIncrease(ability, amount)
+        if (value > 0) {
+            add(38, {property.subtype, value});
+        }
+        break;
+    case 19: // DecreaseAbilityScore
+        add(39, {property.subtype, std::abs(value)});
+        break;
+    case 1:  // Armor: AC_ARMOUR_ENCHANTMENT_BONUS (2)
+        if (playerSheet && value != 0) {
+            add(46, {value, 2});
+        }
+        break;
+    case 20: // DecreaseAC, subtype = iprp_acmodtype (the AC_* bonus type)
+        if (playerSheet && value != 0) {
+            add(47, {std::abs(value), property.subtype});
+        }
+        break;
+    case 9:  // BonusFeats: subtype is the feat row
+        bonusFeat = property.subtype;
+        break;
+    case 14: // DamageImmunity: EffectDamageImmunityIncrease(type, percent)
+        if (const std::int32_t bit = damageTypeBit(property.subtype); bit != 0) {
+            add(44, {bit, value});
+        }
+        break;
+    case 18: // Damage_Vulnerability: EffectDamageImmunityDecrease(type, percent)
+        if (const std::int32_t bit = damageTypeBit(property.subtype); bit != 0) {
+            add(45, {bit, value});
+        }
+        break;
+    case 17: // DamageResist: EffectDamageResistance(type, amount, limit 0)
+        if (const std::int32_t bit = damageTypeBit(property.subtype); bit != 0) {
+            add(1, {bit, value, 0});
+        }
+        break;
+    case 16: // DamageReduced: EffectDamageReduction(amount, power = iprp_protection row + 1, limit 0)
+        add(7, {value, property.subtype + 1, 0});
+        break;
+    case 24: // Immunity: EffectImmunity(IMMUNITY_TYPE_*)
+        if (const std::int32_t type = immunityTypeFor(property.subtype); type >= 0) {
+            add(15, {type});
+            if (property.subtype == 1) {
+                add(15, {29}); // level drain: negative level
+            }
+        }
+        break;
+    case 25: // ImprovedMagicResist: EffectForceResistanceIncrease(amount)
+        add(52, {value});
+        break;
+    case 27: // ImprovedSavingThrowsSpecific: EffectSavingThrowIncrease(save, amount), save 0 all, 1 fort, 2 reflex, 3 will
+        add(50, {property.subtype, value});
+        break;
+    case 34: // ReducedSpecificSavingThrow
+        add(51, {property.subtype, std::abs(value)});
+        break;
+    case 26: // ImprovedSavingThrows / ReducedSavingThrows by element: iprp_saveelement rows are the SAVING_THROW_TYPE_*
+    case 33: // values themselves (nwscript.nss), so EffectSavingThrowIncrease(all saves, amount, element)
+        add(property.name == 26 ? 50 : 51, {0, std::abs(value), property.subtype});
+        break;
+    case 35: // Regeneration: EffectRegenerate(amount, interval)
+        add(3, {value, 0}, 6.0f);
+        break;
+    case 54: // Regeneration_Force_Points
+        add(kItemForceRegen, {value}, 6.0f);
+        break;
+    case 36: // Skill: EffectSkillIncrease(skill, amount)
+        if (value != 0) {
+            add(54, {property.subtype, value});
+        }
+        break;
+    case 21: // DecreasedSkill
+        add(55, {property.subtype, std::abs(value)});
+        break;
+    case 47: // True_Seeing
+        add(64, {});
+        break;
+    case 55: // Blaster_Bolt_Deflect_Increase
+        add(219, {value}); // effect::kDeflectionIncrease
+        break;
+    case 56: // Blaster_Bolt_Defect_Decrease
+        add(220, {std::abs(value)}); // effect::kDeflectionDecrease
+        break;
+    case 59: // Disguise: EffectDisguise(appearance)
+        add(62, {property.subtype});
+        break;
+    default:
+        break;
+    }
+}
+
 void Rules::deriveCreatureCombat(kotor::Entity& entity) const
 {
     kotor::CreatureStats& stats = entity.stats;
@@ -1368,6 +1675,7 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
         weapon.die = cellInt(*baseitems_, row, "dietoroll", 0);
         weapon.critThreat = cellInt(*baseitems_, row, "critthreat", 1);
         weapon.critMult = cellInt(*baseitems_, row, "crithitmult", 2);
+        weapon.damageFlags = baseItemDamageFlags(item.baseItem);
         weapon.ranged = cellInt(*baseitems_, row, "rangedweapon", 0) != 0
             || cellInt(*baseitems_, row, "weapontype", 0) == 4;
         for (const kotor::ItemTemplate::Property& property : item.properties) {
@@ -1409,6 +1717,12 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
                 break;
             case 28: // Keen
                 weapon.keen = true;
+                break;
+            case 32: // OnHit: retail 005bafa0 reads these off the swinging weapon
+                weapon.onHit.push_back({property.subtype, property.costValue, property.param1Value});
+                break;
+            case 49: // Massive_Criticals: retail 005a9050 adds its dice on a critical hit
+                massiveCriticalOf(property, weapon.massiveDice, weapon.massiveDie, weapon.massiveFlat);
                 break;
             case 31: // DamageNone: retail 005a9050 zeroes the base dice roll when the weapon has property 0x1f
                 weapon.noDamage = true;
@@ -1562,9 +1876,13 @@ void Rules::deriveCreatureCombat(kotor::Entity& entity) const
     entity.defense = 10 + classAc + stats.naturalAC + armorAc + std::min(dexMod, dexCap);
     // Class table plus ability; the UTC value on top. The base helpers 005ab810,
     // 005ab880 and 005ab8f0 were not read to the end, so this split is an assumption.
-    entity.fortSave += fort + conMod;
-    entity.refSave += reflex + dexMod;
-    entity.willSave += will + wisMod;
+    // 005ab810 / 005ab880 / 005ab8f0 total UTC bonus byte + class tables (005aa1b0 / 005aa2f0 / 005aa430) +
+    // the ability modifier; each class total also takes the Conditioning feats (22 +3, 21 +2, 13 +1, the
+    // highest only), for the Fortitude, Reflex and Will totals alike.
+    const std::int32_t conditioning = hasFeat(22) ? 3 : hasFeat(21) ? 2 : hasFeat(13) ? 1 : 0;
+    entity.fortSave += fort + conMod + conditioning;
+    entity.refSave += reflex + dexMod + conditioning;
+    entity.willSave += will + wisMod + conditioning;
 }
 
 std::int32_t Rules::killXp(std::int32_t leaderLevel, float challengeRating,
@@ -1612,7 +1930,7 @@ std::vector<std::int32_t> Rules::levelGrantedFeats(const CharacterSheet& sheet) 
     for (std::size_t row = 0; listColumn >= 0 && levelColumn >= 0 && row < feat_->rowCount(); ++row) {
         const auto id = static_cast<std::int32_t>(row);
         if (feat_->cell(row, static_cast<std::size_t>(listColumn)) == "3"
-            && feat_->cell(row, static_cast<std::size_t>(levelColumn)) == level && !sheet.feats.contains(id)) {
+            && feat_->cell(row, static_cast<std::size_t>(levelColumn)) == level && !sheet.hasFeat(id)) {
             granted.push_back(id);
         }
     }

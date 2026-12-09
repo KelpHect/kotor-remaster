@@ -141,14 +141,35 @@ void applyCreatureStats(Entity& entity, const Gff& utc, std::uint32_t root)
             }
         }
     }
+    stats.specialAbilities.clear();
+    if (const GffField* list = utc.field(root, "SpecAbilityList"); list != nullptr) {
+        for (const std::uint32_t entry : utc.list(*list)) {
+            stats.specialAbilities.push_back({intField(utc, entry, "Spell", -1),
+                                              intField(utc, entry, "SpellFlags", 1),
+                                              intField(utc, entry, "SpellCasterLevel", 0)});
+        }
+    }
     stats.feats.clear();
     if (const GffField* list = utc.field(root, "FeatList"); list != nullptr) {
         for (const std::uint32_t entry : utc.list(*list)) {
             stats.feats.push_back(intField(utc, entry, "Feat", -1));
         }
     }
-    stats.maxForcePoints = intField(utc, root, "ForcePoints");
-    stats.forcePoints = intField(utc, root, "CurrentForce", stats.maxForcePoints);
+    {
+        // 004fd490: the UTC "ForcePoints" is the base; the maximum adds the ability modifiers per level.
+        const std::int32_t base = intField(utc, root, "ForcePoints");
+        std::int32_t levels = 0;
+        bool jedi = false;
+        for (const auto& [classId, classLevel] : stats.classes) {
+            levels += classLevel;
+            jedi = jedi || classId == 3 || classId == 4 || classId == 5;
+        }
+        const bool forceSensitive = std::find(stats.feats.begin(), stats.feats.end(), 116) != stats.feats.end();
+        stats.maxForcePoints = base > 0 || jedi
+            ? retailMaxForcePoints(base, levels, stats.abilities[4], stats.abilities[5], forceSensitive, jedi)
+            : 0;
+        stats.forcePoints = intField(utc, root, "CurrentForce", base);
+    }
     stats.combatDerived = false;
     stats.skills.clear();
     if (const GffField* list = utc.field(root, "SkillList"); list != nullptr) {
@@ -411,7 +432,7 @@ void applyBodyTexture(Install& install, const Entity& entity, std::string& textu
         }
         return;
     }
-    char suffix[8];
+    char suffix[12]; // "%02d" of any int fits
     std::snprintf(suffix, sizeof(suffix), "%02d", std::max(1, static_cast<int>(entity.bodyVariant.texture)));
     std::string wanted = entity.texture + suffix;
     if (!shipped(wanted)) {
@@ -682,7 +703,19 @@ void refreshEntityMeshImpl(EntityMesh& mesh)
     } else if (mesh.roomAnimated) {
         posedTriangles = mesh.model->loopMeshTriangles(mesh.animation, mesh.animationTime, mesh.origin);
     } else {
-        posedTriangles = mesh.model->posedTrianglesFor(bodyPoseRequest(mesh));
+        MdlPoseRequest body = bodyPoseRequest(mesh);
+        DanglyFeed danglyFeed;
+        if (mesh.danglyPlaced) {
+            danglyFeed.state = &mesh.danglyState;
+            danglyFeed.origin = mesh.danglyPosition;
+            danglyFeed.bearing = mesh.danglyBearing;
+            danglyFeed.dt = mesh.danglyDt;
+            danglyFeed.step = mesh.danglyStep;
+            danglyFeed.wind = mesh.danglyWind;
+            mesh.danglyStep = false;
+            body.dangly = &danglyFeed;
+        }
+        posedTriangles = mesh.model->posedTrianglesFor(body);
     }
     mesh.shadowParts.clear();
     if (!mesh.referenceHolder && !mesh.scriptLoop && !mesh.roomAnimated) {
@@ -742,7 +775,7 @@ void readCreatureItems(Entity& entity, const Gff& utc, std::uint32_t root)
                 resref = lower(textField(utc, item, "Tag"));
             }
             if (!resref.empty()) {
-                entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, -1});
+                entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, -1, false, 0u, {}});
             }
         }
     }
@@ -763,7 +796,7 @@ void readCreatureItems(Entity& entity, const Gff& utc, std::uint32_t root)
                     break;
                 }
             }
-            entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, slot});
+            entity.creatureItems.push_back({resref, intField(utc, item, "Dropable", 1) != 0, slot, false, 0u, {}});
         }
     }
 }
@@ -1037,6 +1070,17 @@ void addEncounterGeometry(Scene& scene, Install& install, const Gff& git)
             encounter.currentSpawns = intField(ute, uteRoot, "CurrentSpawns", 0);
             encounter.lastSpawnDay = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastSpawnDay", 0));
             encounter.lastSpawnTime = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastSpawnTime", 0));
+            encounter.exhausted = intField(ute, uteRoot, "Exhausted", 0) != 0;
+            encounter.lastEntered = static_cast<std::uint32_t>(intField(ute, uteRoot, "LastEntered", 0));
+            // SaveEncounter 00591350 writes the creatures still waiting to spawn as SpawnList (SpawnResRef, SpawnCR).
+            if (const GffField* list = ute.field(uteRoot, "SpawnList"); list != nullptr) {
+                for (const std::uint32_t entry : ute.list(*list)) {
+                    std::string resref = textField(ute, entry, "SpawnResRef");
+                    if (!resref.empty()) {
+                        encounter.spawnList.push_back(std::move(resref));
+                    }
+                }
+            }
             if (const GffField* list = ute.field(uteRoot, "AreaList"); list != nullptr) {
                 for (const std::uint32_t entry : ute.list(*list)) {
                     encounter.areaObjects.push_back(static_cast<std::uint32_t>(intField(ute, entry, "AreaObject", 0)));
@@ -1432,6 +1476,64 @@ std::size_t spawnCreature(Scene& scene, Install& install, const std::string& utc
     }
 }
 
+bool changeCreatureAppearance(Scene& scene, Install& install, std::size_t index, std::uint32_t appearance)
+{
+    if (index >= scene.entities.size()) {
+        return false;
+    }
+    const std::shared_ptr<const TwoDa> appearances = install.table("appearance");
+    if (appearances == nullptr) {
+        return false;
+    }
+    for (auto it = scene.entityMeshes.begin(); it != scene.entityMeshes.end();) {
+        if (it->entity == index) {
+            it = scene.entityMeshes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    ++scene.meshRevision; // the renderers re-upload on a changed revision
+    Entity& entity = scene.entities[index];
+    entity.appearance = appearance;
+    std::string texture;
+    entity.bodyVariant = wornBodyVariant(install, entity);
+    entity.model = creatureModel(*appearances, appearance, texture, entity.bodyVariant);
+    entity.texture = texture;
+    if (entity.model.empty()) {
+        return true;
+    }
+    std::string error;
+    const std::shared_ptr<Mdl> model = loadModel(install, entity.model, error);
+    if (!model) {
+        scene.warnings.push_back(entity.model + ": " + error);
+        return true;
+    }
+    std::shared_ptr<Mdl> head;
+    const std::string headName = creatureHeadModel(install, *appearances, appearance);
+    if (!headName.empty()) {
+        std::string headError;
+        head = loadModel(install, headName, headError);
+        if (!head && !headError.empty()) {
+            scene.warnings.push_back(headName + ": " + headError);
+        }
+    }
+    buildMesh(scene, install, static_cast<std::uint32_t>(index), model, nullptr, {}, head, head ? "headhook" : "");
+    const Entity& rebuilt = scene.entities[index];
+    for (int hand = 0; hand < 2; ++hand) {
+        const std::string& name = hand == 0 ? rebuilt.weaponModel : rebuilt.offhandModel;
+        const std::string& attach = hand == 0 ? rebuilt.weaponAttach : rebuilt.offhandAttach;
+        if (name.empty()) {
+            continue;
+        }
+        std::string weaponError;
+        if (const std::shared_ptr<Mdl> weapon = loadModel(install, name, weaponError)) {
+            buildMesh(scene, install, static_cast<std::uint32_t>(index), weapon, model, attach);
+        }
+    }
+    attachHeadItem(scene, install, static_cast<std::uint32_t>(index), model, head);
+    return true;
+}
+
 BodyVariant armorBodyVariant(Install& install, const std::string& itemResref)
 {
     BodyVariant variant;
@@ -1760,6 +1862,8 @@ void loadEntityAssets(Scene& scene, Install& install, const Gff& git)
                     entity.scriptOnExit = textField(utt, srcRoot, "ScriptOnExit");
                     applyGameplayFields(entity, utt, srcRoot);
                     entity.triggerType = intField(utt, srcRoot, "Type", 0);
+                    // The trigger loader 0058da80 reads Faction into +0x2b8 (the trap's faction).
+                    entity.faction = static_cast<std::uint32_t>(intField(utt, srcRoot, "Faction", 0));
                 } catch (const FormatError&) {
                 }
             }
@@ -2087,6 +2191,7 @@ void addSkinnedReferenceMesh(Scene& scene, Install& install, const std::shared_p
         (void)materialName;
         TextureBatch batch = makeMaterialBatch(scene, install, list.front());
         batch.room = room;
+        batch.referenceModel = true;
         batch.firstIndex = static_cast<std::uint32_t>(mesh.indices.size());
         Vec3 sum{};
         for (const MdlMeshTriangle& triangle : list) {
@@ -2168,6 +2273,90 @@ void rebuildEntityWeapons(Scene& scene, Install& install, std::size_t entityInde
         freeSlots.pop_back();
     }
     ++scene.meshRevision;
+}
+
+bool rebuildCreatureBody(Scene& scene, Install& install, std::size_t entityIndex, BodyVariant body)
+{
+    if (entityIndex >= scene.entities.size()) {
+        return false;
+    }
+    const std::shared_ptr<const TwoDa> appearances = install.table("appearance");
+    if (appearances == nullptr) {
+        return false;
+    }
+    const std::uint32_t owner = static_cast<std::uint32_t>(entityIndex);
+    // The body mesh's slot: the entity's first mesh that hangs on nothing (rebuildEntityWeapons reads the same).
+    std::size_t slot = scene.entityMeshes.size();
+    for (std::size_t i = 0; i < scene.entityMeshes.size(); ++i) {
+        if (scene.entityMeshes[i].entity == owner && !scene.entityMeshes[i].attachModel) {
+            slot = i;
+            break;
+        }
+    }
+    // Retail 00697610: the Body slot item's BodyVariation picks the appearance row's model letter and
+    // its TextureVar the map number (creatureModel, entityBodyTexture), as at spawn.
+    Entity& entity = scene.entities[entityIndex];
+    std::string texture;
+    entity.bodyVariant = body;
+    entity.model = creatureModel(*appearances, entity.appearance, texture, body);
+    entity.texture = texture;
+    std::string error;
+    const std::shared_ptr<Mdl> model = entity.model.empty() ? nullptr : loadModel(install, entity.model, error);
+    if (!model) {
+        if (!entity.model.empty()) {
+            scene.warnings.push_back(entity.model + ": " + error);
+        }
+        return false;
+    }
+    std::shared_ptr<Mdl> head;
+    const std::string headName = creatureHeadModel(install, *appearances, entity.appearance);
+    if (!headName.empty()) {
+        std::string headError;
+        head = loadModel(install, headName, headError);
+        if (!head && !headError.empty()) {
+            scene.warnings.push_back(headName + ": " + headError);
+        }
+    }
+    const std::size_t before = scene.entityMeshes.size();
+    buildMesh(scene, install, owner, model, nullptr, {}, head, head ? "headhook" : "");
+    if (scene.entityMeshes.size() == before) {
+        return false;
+    }
+    if (slot < before) {
+        // Mesh slots stay where they are: other systems keep indices into this list. The new mesh keeps its
+        // own uid, so the renderers upload it (and the ray tracer builds its BLAS) instead of reusing the old
+        // body's buffers; the clip, its blend and the stance carry over so the body does not snap to rest.
+        EntityMesh& fresh = scene.entityMeshes.back();
+        const EntityMesh& old = scene.entityMeshes[slot];
+        fresh.animation = old.animation;
+        fresh.animationTime = old.animationTime;
+        fresh.animationRate = old.animationRate;
+        fresh.animationLoop = old.animationLoop;
+        fresh.previousAnimation = old.previousAnimation;
+        fresh.previousAnimationTime = old.previousAnimationTime;
+        fresh.previousAnimationLoop = old.previousAnimationLoop;
+        fresh.blendDuration = old.blendDuration;
+        fresh.blendRemaining = old.blendRemaining;
+        fresh.face = old.face;
+        fresh.headYaw = old.headYaw;
+        fresh.headPitch = old.headPitch;
+        fresh.headTurn = old.headTurn;
+        fresh.stanceClip = old.stanceClip;
+        fresh.stancePosition = old.stancePosition;
+        fresh.stancePlaced = old.stancePlaced;
+        fresh.stanceStill = old.stanceStill;
+        fresh.stanceRunning = old.stanceRunning;
+        fresh.stanceSpeed = old.stanceSpeed;
+        fresh.stanceStride = old.stanceStride;
+        fresh.stanceAttack = old.stanceAttack;
+        fresh.visible = old.visible;
+        scene.entityMeshes[slot] = std::move(fresh);
+        scene.entityMeshes.pop_back();
+        refreshEntityMesh(scene.entityMeshes[slot]);
+    }
+    // The hand and head items hang on the new body's nodes (this bumps meshRevision).
+    rebuildEntityWeapons(scene, install, entityIndex);
+    return true;
 }
 
 } // namespace ke::kotor

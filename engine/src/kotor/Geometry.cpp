@@ -222,7 +222,7 @@ std::array<float, 4> quatSlerp(std::array<float, 4> a, std::array<float, 4> b, f
     }
     if (dot > 0.9995f) {
         std::array<float, 4> result{};
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             result[i] = a[i] + (b[i] - a[i]) * t;
         }
         return quatNormalize(result);
@@ -232,7 +232,7 @@ std::array<float, 4> quatSlerp(std::array<float, 4> a, std::array<float, 4> b, f
     const float s0 = std::sin((1.0f - t) * theta) / sinTheta;
     const float s1 = std::sin(t * theta) / sinTheta;
     std::array<float, 4> result{};
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         result[i] = a[i] * s0 + b[i] * s1;
     }
     return quatNormalize(result);
@@ -500,6 +500,19 @@ Mdl Mdl::parse(std::vector<std::uint8_t> mdl, std::vector<std::uint8_t> mdx, std
                 for (std::uint32_t i = 0; i < constraintCount; ++i) {
                     dangly.constraints.push_back(readF32(
                         b.data(), b.size(), 12u + constraintOffset + i * 4u, "MDL dangly constraint"));
+                }
+                // +24: the node's vertex positions (retail node +0x1b4), the anchors of 00484290's springs.
+                const std::uint32_t restOffset = readU32(b.data(), b.size(), dh + 24u, "MDL dangly data");
+                if (restOffset != 0u && restOffset != 0xFFFFFFFFu
+                    && 12u + static_cast<std::size_t>(restOffset)
+                               + static_cast<std::size_t>(node.vertexCount) * 12u <= b.size()) {
+                    dangly.rest.reserve(node.vertexCount);
+                    for (std::uint32_t i = 0; i < node.vertexCount; ++i) {
+                        const std::size_t at = 12u + restOffset + i * 12u;
+                        dangly.rest.push_back({readF32(b.data(), b.size(), at, "MDL dangly x"),
+                                               readF32(b.data(), b.size(), at + 4u, "MDL dangly y"),
+                                               readF32(b.data(), b.size(), at + 8u, "MDL dangly z")});
+                    }
                 }
                 node.dangly = std::move(dangly);
             } else if (node.type & 0x40u) {
@@ -800,9 +813,9 @@ std::vector<Mdl::Controller> Mdl::parseControllers(std::uint32_t nodeHeader) con
                 key.time = readF32(bytes, mdl_.size(), keyBase + row * 4u, "MDL key time");
                 const std::uint32_t packed = readU32(bytes, mdl_.size(), valueBase + row * 4u,
                                                      "MDL packed quaternion");
-                const float x = ((packed & 0x7FFu) / 1023.0f) - 1.0f;
-                const float y = (((packed >> 11) & 0x7FFu) / 1023.0f) - 1.0f;
-                const float z = ((packed >> 22) / 511.0f) - 1.0f;
+                const float x = (static_cast<float>(packed & 0x7FFu) / 1023.0f) - 1.0f;
+                const float y = (static_cast<float>((packed >> 11) & 0x7FFu) / 1023.0f) - 1.0f;
+                const float z = (static_cast<float>(packed >> 22) / 511.0f) - 1.0f;
                 const float w = std::sqrt(std::max(0.0f, 1.0f - (x * x + y * y + z * z)));
                 key.data = {w, x, y, z};
                 controller.keys.push_back(std::move(key));
@@ -1542,7 +1555,7 @@ std::vector<MdlMeshTriangle> Mdl::posedTrianglesFor(const MdlPoseRequest& reques
     const Animation* tint = clip >= 0 ? animationData_[static_cast<std::size_t>(clip)].get() : nullptr;
     return trianglesFromPose(worldFor(request), request.danglyTime,
                              [](const Node& node) { return node.render; }, tint, request.time,
-                             request.saberTrail);
+                             request.saberTrail, nullptr, request.dangly);
 }
 
 std::vector<Mdl::ShadowPart> Mdl::shadowPartsFor(const MdlPoseRequest& request) const
@@ -1694,8 +1707,8 @@ SaberQuat saberMultiply(const SaberQuat& a, const SaberQuat& b)
 // 004a9e00: shortest-way slerp, unnormalised; a is taken by value.
 SaberQuat saberSlerp(SaberQuat a, const SaberQuat& b, float t)
 {
-    double d = static_cast<double>(a[3]) * b[3] + static_cast<double>(a[2]) * b[2]
-        + static_cast<double>(a[1]) * b[1] + static_cast<double>(a[0]) * b[0];
+    double d = static_cast<double>(a[3]) * static_cast<double>(b[3]) + static_cast<double>(a[2]) * static_cast<double>(b[2])
+        + static_cast<double>(a[1]) * static_cast<double>(b[1]) + static_cast<double>(a[0]) * static_cast<double>(b[0]);
     if (d < 0.0) {
         for (float& c : a) {
             c = -c;
@@ -1710,10 +1723,10 @@ SaberQuat saberSlerp(SaberQuat a, const SaberQuat& b, float t)
     if (theta == 0.0f) {
         return a;
     }
-    const double sinTheta = static_cast<float>(std::sin(static_cast<double>(theta)));
-    const float part = static_cast<float>(static_cast<double>(theta) * t);
+    const double sinTheta = static_cast<double>(static_cast<float>(std::sin(static_cast<double>(theta))));
+    const float part = static_cast<float>(static_cast<double>(theta) * static_cast<double>(t));
     const float sb = static_cast<float>(std::sin(static_cast<double>(part)) / sinTheta);
-    const float sa = static_cast<float>(std::sin(static_cast<double>(theta) - part) / sinTheta);
+    const float sa = static_cast<float>(std::sin(static_cast<double>(theta) - static_cast<double>(part)) / sinTheta);
     return {a[0] * sa + b[0] * sb, a[1] * sa + b[1] * sb, a[2] * sa + b[2] * sb, a[3] * sa + b[3] * sb};
 }
 
@@ -1721,7 +1734,7 @@ SaberQuat saberSlerp(SaberQuat a, const SaberQuat& b, float t)
 Vec3 saberUnit(Vec3 v)
 {
     const float n = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    if (!(n >= 1e-9)) {
+    if (!(static_cast<double>(n) >= 1e-9)) {
         return {1.0f, 0.0f, 0.0f};
     }
     const float inv = 1.0f / n;
@@ -1780,9 +1793,9 @@ void saberTrailUpdate(SaberTrail& trail, float dt, Vec3 position, const SaberQua
     std::int16_t index = trail.tail;
     std::int16_t removed = 0;
     for (std::int16_t i = 0; i < trail.count; ++i) {
-        const double aged = static_cast<double>(dt) + trail.age[static_cast<std::size_t>(index)];
+        const double aged = static_cast<double>(dt) + static_cast<double>(trail.age[static_cast<std::size_t>(index)]);
         trail.age[static_cast<std::size_t>(index)] = static_cast<float>(aged);
-        if (aged > kTrailMaxAge && trail.count - removed > 1) {
+        if (aged > static_cast<double>(kTrailMaxAge) && trail.count - removed > 1) {
             ++removed;
             if (++trail.tail == kTrailRing) {
                 trail.tail = 0;
@@ -1841,9 +1854,9 @@ std::vector<std::vector<std::pair<TrailPoint, TrailPoint>>> saberTrailStrips(
     };
     const auto lerp = [](Vec3 from, Vec3 to, float t) {
         const double u = 1.0 - static_cast<double>(t);
-        return Vec3{static_cast<float>(t * static_cast<double>(to.x) + u * from.x),
-                    static_cast<float>(t * static_cast<double>(to.y) + u * from.y),
-                    static_cast<float>(t * static_cast<double>(to.z) + u * from.z)};
+        return Vec3{static_cast<float>(static_cast<double>(t) * static_cast<double>(to.x) + u * static_cast<double>(from.x)),
+                    static_cast<float>(static_cast<double>(t) * static_cast<double>(to.y) + u * static_cast<double>(from.y)),
+                    static_cast<float>(static_cast<double>(t) * static_cast<double>(to.z) + u * static_cast<double>(from.z))};
     };
     const Vec3 width = sp[4] - sp[0];
     const float bladeWidth = std::sqrt(width.x * width.x + width.y * width.y + width.z * width.z);
@@ -1875,13 +1888,13 @@ std::vector<std::vector<std::pair<TrailPoint, TrailPoint>>> saberTrailStrips(
         }
         float t = static_cast<float>(next);
         for (;;) {
-            const double sum = static_cast<double>(kTrailStep) + total;
+            const double sum = static_cast<double>(kTrailStep) + static_cast<double>(total);
             total = static_cast<float>(sum);
-            if (sum > kTrailMaxAge) {
+            if (sum > static_cast<double>(kTrailMaxAge)) {
                 return;
             }
             strip(t);
-            next = static_cast<double>(kTrailStep) / span + t;
+            next = static_cast<double>(kTrailStep) / span + static_cast<double>(t);
             t = static_cast<float>(next);
             if (!(next < 1.0)) {
                 return;
@@ -1942,9 +1955,9 @@ std::vector<std::vector<std::pair<TrailPoint, TrailPoint>>> saberTrailStrips(
         SaberQuat q = nQ;
         const std::uint16_t tip = kSaberRow - 1;
         for (std::int16_t k = 1; k < trail.count; ++k) {
-            const Vec3 ahead{static_cast<float>(-static_cast<double>(oAt.x) + 2.0 * nAt.x),
-                             static_cast<float>(-static_cast<double>(oAt.y) + 2.0 * nAt.y),
-                             static_cast<float>(-static_cast<double>(oAt.z) + 2.0 * nAt.z)};
+            const Vec3 ahead{static_cast<float>(-static_cast<double>(oAt.x) + 2.0 * static_cast<double>(nAt.x)),
+                             static_cast<float>(-static_cast<double>(oAt.y) + 2.0 * static_cast<double>(nAt.y)),
+                             static_cast<float>(-static_cast<double>(oAt.z) + 2.0 * static_cast<double>(nAt.z))};
             const Vec3 oldDir = local(oAt, oQ, sp[tip]) - local(oAt, oQ, sp[0]);
             const Vec3 newDir = local(nAt, nQ, sp[tip]) - local(nAt, nQ, sp[0]);
             const SaberQuat aheadQ = saberMultiply(nQ, saberArc(oldDir, newDir));
@@ -1978,6 +1991,87 @@ std::vector<std::vector<std::pair<TrailPoint, TrailPoint>>> saberTrailStrips(
     return strips;
 }
 
+// PartDanglyMesh update 00484290, once a frame with the frame time clamped to [0.0125, 0.035]. `place` and `turn` are
+// the part's world position and orientation. Moved more than 5 m since the last frame, every vertex goes back to rest.
+// Otherwise each vertex with a constraint c (0 pins it) carries its position and velocity, both in the part's frame,
+// over the part's turn and move since the last frame (the inverse of the new orientation times the old one, 004a9b50
+// / 004a9ac0 / 004a9bb0; the move is taken in the old frame), then: a spring toward rest of 0.5 x tightness x dt x c, a damping of 1.5 x period x dt on
+// the velocity, a step of velocity x dt, a push of 20 x the scene wind (scene vtable +0xd0, scaled by dt) x the
+// displacement x (1 - c / 255), and each axis kept within displacement x (1 - c / 255) of rest (a step past 1e10
+// returns it to rest). A part whose recorded orientation has no turn (a zero quaternion x, y, z) takes the new place
+// and orientation as the last ones first, so it feels no move that frame.
+// Dangly is Mdl's own (private) node record; the template takes it by deduction.
+template <typename Dangly>
+void stepDanglyNode(const Dangly& dangly, DanglyState::Node& state, Vec3 place, const Mat3& turn, float dt,
+                    const GrassField* wind)
+{
+    dt = std::clamp(dt, 0.0125f, 0.035f);
+    const std::size_t count = std::min(state.position.size(), dangly.rest.size());
+    const auto transposed = [](const Mat3& r) {
+        Mat3 t;
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                t.m[i][j] = r.m[j][i];
+            }
+        }
+        return t;
+    };
+    if (length(place - state.previousPosition) > 5.0f) {
+        for (std::size_t i = 0; i < count; ++i) {
+            state.position[i] = dangly.rest[i];
+        }
+    } else {
+        if (state.previousUnset) {
+            state.previousRotation = turn;
+            state.previousPosition = place;
+        }
+        const Mat3 inverse = transposed(turn);
+        const Vec3 windLocal = wind != nullptr ? transform(inverse, sceneWind(*wind, place, dt)) * 20.0f : Vec3{};
+        const Mat3 carry = multiply(inverse, state.previousRotation);
+        const Vec3 moved = transform(transposed(state.previousRotation), state.previousPosition - place);
+        const float spring = 0.5f * dangly.tightness * dt;
+        const float damping = 1.5f * dangly.period * dt;
+        for (std::size_t i = 0; i < count && i < dangly.constraints.size(); ++i) {
+            const float c = dangly.constraints[i];
+            if (c == 0.0f) {
+                continue;
+            }
+            const Vec3 rest = dangly.rest[i];
+            const Vec3 at = transform(carry, state.position[i] + moved);
+            Vec3 velocity = transform(carry, state.velocity[i]);
+            const Vec3 force = (rest - at) * (spring * c) - velocity * damping;
+            velocity = velocity + force;
+            state.velocity[i] = velocity;
+            const float reach = (1.0f - c * 0.003921569f) * dangly.displacement;
+            Vec3 next = velocity * dt + at;
+            if (wind != nullptr) {
+                next = next + windLocal * reach;
+            }
+            const Vec3 off = next - rest;
+            const auto wild = [](float v) { return v < -1.0e10f || v > 1.0e10f; };
+            if (wild(off.x) || wild(off.y) || wild(off.z)) {
+                state.position[i] = rest;
+                continue;
+            }
+            const auto keep = [&](float offset, float anchor, float value) {
+                if (offset > reach) {
+                    return anchor + reach;
+                }
+                if (-reach > offset) {
+                    return anchor - reach;
+                }
+                return value;
+            };
+            state.position[i] = {keep(off.x, rest.x, next.x), keep(off.y, rest.y, next.y), keep(off.z, rest.z, next.z)};
+        }
+    }
+    state.previousPosition = place;
+    state.previousRotation = turn;
+    state.previousUnset = turn.m[0][1] == 0.0f && turn.m[0][2] == 0.0f && turn.m[1][0] == 0.0f && turn.m[1][2] == 0.0f
+        && turn.m[2][0] == 0.0f && turn.m[2][1] == 0.0f && turn.m[0][0] > 0.0f && turn.m[1][1] > 0.0f
+        && turn.m[2][2] > 0.0f;
+}
+
 } // namespace
 
 std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& world,
@@ -1985,8 +2079,10 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
                                                     const std::function<bool(const Node&)>& filter,
                                                     const Animation* tintClip, float tintTime,
                                                     SaberTrailFeed* saberTrail,
-                                                    const std::vector<std::pair<const Animation*, float>>* tintLayers) const
+                                                    const std::vector<std::pair<const Animation*, float>>* tintLayers,
+                                                    DanglyFeed* danglyFeed) const
 {
+    (void)danglyTime; // the old time-based droop; the simulation runs from danglyFeed
     std::size_t saberOrdinal = 0;
     std::vector<MdlMeshTriangle> out;
     std::size_t faceTotal = 0;
@@ -2030,6 +2126,27 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
         positions.reserve(node.vertexCount);
         normals.reserve(node.vertexCount);
         uvs.reserve(node.vertexCount);
+        // The danglymesh simulation (00484290): its vertex positions stand in for the node's own.
+        DanglyState::Node* dangling = nullptr;
+        if (danglyFeed != nullptr && danglyFeed->state != nullptr && node.dangly.has_value()
+            && node.dangly->rest.size() >= node.vertexCount && !node.skin.has_value()) {
+            DanglyState& state = *danglyFeed->state;
+            if (state.nodes.size() != nodes_.size()) {
+                state.nodes.assign(nodes_.size(), DanglyState::Node{});
+            }
+            dangling = &state.nodes[nodeIndex];
+            if (dangling->position.size() != node.vertexCount) {
+                dangling->position.assign(node.dangly->rest.begin(), node.dangly->rest.begin() + node.vertexCount);
+                dangling->velocity.assign(node.vertexCount, Vec3{});
+            }
+            if (danglyFeed->step) {
+                const float c = std::cos(danglyFeed->bearing);
+                const float s = std::sin(danglyFeed->bearing);
+                const Mat3 bearing{{{c, -s, 0.0f}, {s, c, 0.0f}, {0.0f, 0.0f, 1.0f}}};
+                stepDanglyNode(*node.dangly, *dangling, danglyFeed->origin + transform(bearing, nodePose.translation),
+                               multiply(bearing, nodePose.rotation), danglyFeed->dt, danglyFeed->wind);
+            }
+        }
         const bool skinned = node.skin.has_value();
         if (skinned) {
             const Skin& skin = *node.skin;
@@ -2081,6 +2198,10 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
                 if (node.uv1Offset != 0xFFFFFFFFu && node.uv1Offset + 8u <= node.stride) {
                     uv1 = {mdxFloat(o + node.uv1Offset, "MDX u1"),
                            mdxFloat(o + node.uv1Offset + 4u, "MDX v1")};
+                }
+                if (dangling != nullptr) {
+                    // 00484290 copies the simulated positions into the vertex buffer's position slot.
+                    local = dangling->position[i];
                 }
             }
             if (skinned) {
@@ -2139,17 +2260,6 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
                                      nodePose.translation.y + transformed.y,
                                      nodePose.translation.z + transformed.z});
                 normals.push_back(normalize(transform(nodePose.rotation, normal)));
-            }
-            if (danglyTime >= 0.0f && node.dangly.has_value()
-                && i < node.dangly->constraints.size()) {
-                const float constraint = std::clamp(node.dangly->constraints[i], 0.0f, 1.0f);
-                const float stiffness = std::max(node.dangly->tightness, 0.1f);
-                const float frequency = std::max(node.dangly->period, 0.1f);
-                const float settle = 1.0f
-                    - std::exp(-stiffness * danglyTime) * std::cos(frequency * danglyTime);
-                const float droop = node.dangly->displacement * constraint
-                    * std::clamp(settle, 0.0f, 1.0f);
-                positions.back().z -= droop;
             }
             uvs.push_back(uv);
             uvs1.push_back(uv1);
@@ -2252,11 +2362,11 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
             }
             if (laidOut && !drewTrail) {
                 const auto row = [](std::uint16_t first) {
-                    std::vector<std::uint16_t> out;
+                    std::vector<std::uint16_t> indices;
                     for (std::uint16_t k = 0; k < kSaberRow; ++k) {
-                        out.push_back(static_cast<std::uint16_t>(first + k));
+                        indices.push_back(static_cast<std::uint16_t>(first + k));
                     }
-                    return out;
+                    return indices;
                 };
                 stripFaces(row(0), row(kSaberRow));
                 stripFaces(row(kSaberSecond + kSaberRow), row(kSaberSecond));

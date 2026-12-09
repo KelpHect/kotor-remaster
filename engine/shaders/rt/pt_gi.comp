@@ -1,0 +1,95 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Path tracing, pass 4: ReSTIR GI spatial reuse (neighbours' samples reconnected to this pixel, with the
+// solid-angle Jacobian and a visibility ray) and the indirect D.
+
+#include "pt_common.glsl"
+#include "pt_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int kNeighbours = 3;
+const float kRadius = 24.0;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = screenSize();
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    rngInit(uvec2(pixel), 53u);
+    uint index = pixelIndex(pixel);
+    vec3 position;
+    vec3 normal;
+    uint record;
+    if (!ptHas(kFlagPathTracing) || !loadPrimary(pixel, position, normal, record)) {
+        giStore(index, giEmpty());
+        imageStore(outIndirect, pixel, vec4(0.0));
+        return;
+    }
+    if (imageLoad(gEmission, pixel).w > 0.5) {
+        giStore(index, giEmpty()); // lightmapped: its indirect light is in the lightmap (pt_primary)
+        imageStore(outIndirect, pixel, vec4(0.0));
+        return;
+    }
+    GiReservoir own = giLoad(pixelCount() + index);
+    GiReservoir r = giEmpty();
+    float target = giTarget(own, position, normal);
+    giUpdate(r, own, target, target * own.W * own.M, own.M);
+    bool reused = false;
+    if (ptHas(kFlagRestir) && !ptHas(kFlagReference)) {
+        float distance = length(position - rtFrame.eye.xyz);
+        for (int i = 0; i < kNeighbours; ++i) {
+            float angle = rnd() * 2.0 * kPi;
+            float radius = sqrt(rnd()) * kRadius;
+            ivec2 q = pixel + ivec2(round(vec2(cos(angle), sin(angle)) * radius));
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size)) || q == pixel) {
+                continue;
+            }
+            vec3 qPosition;
+            vec3 qNormal;
+            uint qRecord;
+            if (!loadPrimary(q, qPosition, qNormal, qRecord) || dot(qNormal, normal) < 0.9
+                || abs(dot(qPosition - position, normal)) > 0.05 + 0.01 * distance) {
+                continue;
+            }
+            GiReservoir other = giLoad(pixelCount() + pixelIndex(q));
+            if (other.M <= 0.0 || other.W <= 0.0) {
+                continue;
+            }
+            // Jacobian of moving the sample's start from q to this pixel (Ouyang et al. 2021, eq. 11).
+            vec3 toQ = qPosition - other.position;
+            vec3 toP = position - other.position;
+            float cosQ = abs(dot(other.normal, normalize(toQ)));
+            float cosP = abs(dot(other.normal, normalize(toP)));
+            float jacobian = cosQ > 1e-4 ? (cosP / cosQ) * dot(toQ, toQ) / max(dot(toP, toP), 1e-6) : 0.0;
+            if (!(jacobian > 0.0) || jacobian > 10.0) {
+                continue;
+            }
+            float t = giTarget(other, position, normal);
+            if (giUpdate(r, other, t, t * other.W * other.M * jacobian, other.M)) {
+                reused = true;
+            }
+        }
+    }
+    giFinish(r);
+    vec3 indirect = vec3(0.0);
+    if (r.W > 0.0) {
+        vec3 to = r.position - position;
+        float d = length(to);
+        vec3 dir = to / max(d, 1e-6);
+        float visible = 1.0;
+        if (reused) {
+            visible = ptVisibility(ptOffset(position, normal), dir, max(d - 0.02, 0.0)) > 0.0 ? 1.0 : 0.0;
+        }
+        indirect = r.radiance * max(dot(normal, dir), 0.0) / kPi * r.W * visible;
+        if (visible <= 0.0) {
+            r.W = 0.0;
+        }
+    }
+    r.M = min(r.M, 30.0);
+    giStore(index, r);
+    imageStore(outIndirect, pixel, vec4(indirect, 1.0));
+}

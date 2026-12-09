@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -27,6 +28,9 @@ namespace ke::kotor {
 struct FormatError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+
+struct SceneLight; // kotor/SceneLight.h: a remaster per-scene lighting override
+struct SceneRelight; // kotor/Relight.h: remaster relight mode and time of day
 
 struct Vec2 {
     float x = 0.0f;
@@ -47,6 +51,16 @@ inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}
 inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 inline Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
 inline float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+// float -> int32 truncation with the result x86 gives (cvttss2si, what both MSVC and GCC/Clang emit): a value
+// outside the int32 range, or NaN, becomes INT32_MIN. A plain static_cast is undefined behaviour there.
+inline std::int32_t truncateToInt32(float value)
+{
+    if (!(value >= -2147483648.0f && value < 2147483648.0f)) {
+        return INT32_MIN;
+    }
+    return static_cast<std::int32_t>(value);
+}
 inline Vec3 cross(Vec3 a, Vec3 b)
 {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
@@ -531,6 +545,32 @@ struct SaberTrailFeed {
     bool step = true; // run Update (00481ae0) on this pose; retail runs it once a frame (0046be00)
 };
 
+struct GrassField;
+
+// A danglymesh part's running state (the part's +0x98 previous world position, +0xa4 previous orientation, +0xb4
+// vertex positions, and the velocities its model keeps at +0x1c), one entry per model node.
+struct DanglyState {
+    struct Node {
+        std::vector<Vec3> position;
+        std::vector<Vec3> velocity;
+        Vec3 previousPosition{};
+        Mat3 previousRotation{};    // all zero until the first frame, as retail's zeroed quaternion
+        bool previousUnset = true;  // the previous quaternion's x, y, z are all 0 (no turn recorded)
+    };
+    std::vector<Node> nodes;
+};
+
+// What posing needs to run the danglymesh simulation (00484290) this frame: the model's place in the world (a point
+// p of the model is at origin + Rz(bearing) * p), the frame time and the scene's wind.
+struct DanglyFeed {
+    DanglyState* state = nullptr;
+    Vec3 origin;
+    float bearing = 0.0f;
+    float dt = 0.0f;
+    bool step = false; // run the simulation on this pose (once a frame)
+    const GrassField* wind = nullptr;
+};
+
 struct MdlPoseRequest {
     std::string animation;
     float time = 0.0f;
@@ -542,6 +582,8 @@ struct MdlPoseRequest {
     bool headRootOnly = false;
     // A lit saber's swing trail (00471860 / 00481ae0); null draws the still blade.
     SaberTrailFeed* saberTrail = nullptr;
+    // The danglymesh simulation (00484290); null draws the danglymeshes at rest.
+    DanglyFeed* dangly = nullptr;
     // Head follow (retail 00487190): turns the model's hturn_g by this rotation in model space.
     // Children follow.
     const Mat3* headTurn = nullptr;
@@ -718,10 +760,11 @@ private:
     };
 
     struct Dangly {
-        std::vector<float> constraints;
+        std::vector<float> constraints; // 0 pins a vertex; 255 lets it hang free of the spring
         float displacement = 0.0f;
         float tightness = 0.0f;
         float period = 0.0f;
+        std::vector<Vec3> rest;         // the node's own vertex positions (+0x1b4), the springs' anchors
     };
 
     struct Saber {
@@ -796,7 +839,8 @@ private:
                                                    // Several clips, lowest priority first; each
                                                    // replaces the tint channels it animates.
                                                    const std::vector<std::pair<const Animation*, float>>* tintLayers
-                                                   = nullptr) const;
+                                                   = nullptr,
+                                                   DanglyFeed* dangly = nullptr) const;
 
     std::string name_;
     std::string supermodel_;
@@ -1139,6 +1183,9 @@ struct EncounterTemplate {
     std::int32_t currentSpawns = 0;      // CurrentSpawns (+0x2c8): respawns already used
     std::uint32_t lastSpawnDay = 0;      // LastSpawnDay / LastSpawnTime (+0x270 / +0x274)
     std::uint32_t lastSpawnTime = 0;
+    bool exhausted = false;              // Exhausted (+0x27c): stored and saved back, read by no spawn rule
+    std::uint32_t lastEntered = 0;       // LastEntered (+0x2e0): the object whose entry spawned the wave
+    std::vector<std::string> spawnList;  // SpawnList.SpawnResRef (+0x258): creatures picked but not yet spawned
     std::vector<std::uint32_t> areaObjects; // AreaList.AreaObject: object ids of the creatures it spawned
     std::vector<EncounterCreature> creatures;
 };
@@ -1217,6 +1264,25 @@ struct ActiveEffect {
 // UTC sheet fields that script queries read (GetRacialType, GetGender,
 // GetAbilityScore, GetLevelByPosition, GetSkillRank, ...). `parsed` is false for
 // entities that did not come from a UTC.
+// Retail 004fd490 CSWSCreature::GetMaxForcePoints, the branch for a creature without level-up records (a UTC
+// template or a stored companion): base Force points (the UTC / save "ForcePoints", stats +0x122) +
+// (WIS modifier + CHA modifier) x total class levels + 40 with Force Sensitive (feat 116), at least the level;
+// 0 when none of its classes is a Jedi class (ids 3, 4, 5, 005a6060). Checked against the stored
+// MaxForcePoints of Jedi companions in saves (base 60, level 10, WIS 13, CHA 16 -> 100). The player's
+// sheet, which keeps level records, takes the other branch (Rules::maxForcePoints).
+inline std::int32_t retailMaxForcePoints(std::int32_t base, std::int32_t level, std::int32_t wisScore,
+                                         std::int32_t chaScore, bool forceSensitive, bool jediClass)
+{
+    if (!jediClass) {
+        return 0;
+    }
+    const auto modifier = [](std::int32_t score) {
+        return static_cast<std::int32_t>(std::floor((static_cast<double>(score) - 10.0) / 2.0));
+    };
+    const std::int32_t total = base + (modifier(wisScore) + modifier(chaScore)) * level + (forceSensitive ? 40 : 0);
+    return total >= level ? total : level;
+}
+
 struct CreatureStats {
     bool parsed = false;
     std::int32_t race = 0;
@@ -1231,6 +1297,15 @@ struct CreatureStats {
     std::vector<std::int32_t> skills;                              // SkillList ranks, row order
     std::vector<std::int32_t> feats;                               // FeatList
     std::vector<std::int32_t> powers;                              // ClassList[].KnownList0
+    // SpecAbilityList: the creature's special abilities (spells.2da rows 51-63 and the monster rows). Retail
+    // keeps 12-byte entries (spell, ready flag, caster level) at creature +0x128; casting one sets the flag to 0
+    // (005a6880), and the talent search takes only ready entries (005ab9e0).
+    struct SpecialAbility {
+        std::int32_t spell = -1;
+        std::int32_t flags = 0; // SpellFlags, 1 ready
+        std::int32_t level = 0; // SpellCasterLevel
+    };
+    std::vector<SpecialAbility> specialAbilities;
     std::int32_t forcePoints = 0;                                  // CurrentForce
     std::int32_t maxForcePoints = 0;                               // ForcePoints
     bool fromSavedCreature = false; // the fields above were replaced by a saved AVAILNPC<n> creature
@@ -1250,6 +1325,17 @@ struct CreatureStats {
         bool ranged = false;
         bool keen = false;
         bool noDamage = false; // item property 31 (DamageNone): the base dice do not roll (retail 005a9050)
+        std::int32_t damageFlags = 8; // baseitems damageflags, DAMAGE_TYPE_* bits (retail 004ed5e0 / 00554050)
+        std::int32_t massiveDice = 0; // item property 49 (Massive Criticals), retail 005a9050: dice added on a critical
+        std::int32_t massiveDie = 0;
+        std::int32_t massiveFlat = 0; // the bonus when the cost row has no dice
+        // Item property 32 (OnHit), retail 005bafa0: what each one needs; the table reads are Rules::onHit*.
+        struct OnHit {
+            std::int32_t subtype = 0;
+            std::int32_t costValue = 0;
+            std::int32_t param1Value = 0;
+        };
+        std::vector<OnHit> onHit;
     };
     Weapon mainHand;
     Weapon offHand;
@@ -1373,6 +1459,7 @@ struct Entity {
     bool trapDetected = false;
     bool trapDisarmed = false;
     bool trapSprung = false;
+    bool trapFlagged = false; // retail trigger +0x2c8, set by the Flag Mine action (0050e400)
     // Merchant template data for Store entities.
     std::int32_t storeMarkUp = 100;
     std::int32_t storeMarkDown = 40;
@@ -1433,8 +1520,12 @@ struct TextureBatch {
     float envOnlyAlpha = -1.0f; // >= 0: only the environment map, at this alpha (water)
     bool showsBehind = false;   // Its pixels can let what is behind them show (texture alpha, water).
     std::uint32_t shell = 0;    // A force shell's pass over its creature (EffectDirector), or 0.
+    std::uint8_t vfxKind = 0;   // Remaster ambient effect (kotor/ParticleVfx.h appendAmbientParticles), or 0.
     Vec3 materialDiffuse{1.0f, 1.0f, 1.0f}; // GL material for the lit path (retail 00473b55).
     Vec3 materialAmbient{1.0f, 1.0f, 1.0f};
+    // The trimesh's self-illumination colour as authored (MDL controller 100). The vertices carry it only
+    // without a lightmap (meshEmission, retail 00473af6): kept here as evidence for the remaster's materials.
+    Vec3 selfIllumColour{};
     float transparencyHint = 0.0f;
     // UV animation: a scroll from the trimesh header, or a TXI cycle over an atlas.
     float scrollU = 0.0f;
@@ -1447,11 +1538,17 @@ struct TextureBatch {
     std::int32_t room = -1;
     Vec3 center;            // back-to-front sort, grass chunk range
     float maxDistance = 0.0f; // > 0: not drawn when the camera is farther than this (grass)
+    bool natureGrass = false; // lane nature (kotor/Nature.h): the remaster's dense grass, never in Classic
+    float natureRadius = 0.0f; // lane nature: a sphere about `center` holding every blade (with its widest LOD)
     // A room batch without a lightmap has no per-entity light to read: filled at load.
     bool bakedLight = false;
     // Part of a model retail draws as its own object after RenderShadows (a reference node's model, or
     // a room's "<model>a" parts): not drawn with the static geometry, so the shadow fan stays off it.
     bool roomObject = false;
+    // A skinned model a room's reference node carries (Entities.cpp addSkinnedReferenceMesh): danm14aa's sky room
+    // m14aa_01f flies a brith (C_Brith) on its animloop2. It keeps its room for VIS, but it is not the room's sky
+    // geometry, so the remaster's procedural sky does not take it away with the dome.
+    bool referenceModel = false;
     SampledLight baked;
 };
 
@@ -1567,6 +1664,15 @@ struct EntityMesh {
     float trailBearing = 0.0f;
     float trailDt = 0.0f;
     bool trailStep = false; // set once a frame by the game loop; other refreshes only draw
+    // The danglymesh simulation (00484290): the game loop sets danglyPlaced with the entity's place, the frame time
+    // and the scene's wind before it refreshes the mesh; without it the danglymeshes draw at rest.
+    DanglyState danglyState;
+    bool danglyPlaced = false;
+    Vec3 danglyPosition;
+    float danglyBearing = 0.0f;
+    float danglyDt = 0.0f;
+    bool danglyStep = false;
+    const GrassField* danglyWind = nullptr;
     // The stencil shadow casters of this mesh in its model space, set with each pose. Their meshes
     // belong to `model` or `headModel`, which this mesh keeps alive.
     std::vector<Mdl::ShadowPart> shadowParts;
@@ -1598,10 +1704,31 @@ public:
     void addRim(const std::string& stem);
     void setOverlayRoot(std::filesystem::path root);
     const std::filesystem::path& overlayRoot() const { return overlayRoot_; }
+    // `pack` (optional) receives 0, or the 1-based number of the extra override folder the bytes came from.
     std::optional<std::vector<std::uint8_t>> find(const std::string& resref, std::uint32_t type,
-                                                  std::string* source = nullptr);
+                                                  std::string* source = nullptr, int* pack = nullptr);
+    // Texture lookup: a loose file (the Override folders; TPC before TGA) beats every archive, as a directory
+    // beats ERF, RIM and BIF in the resource manager; below that, TPC before TGA.
     std::optional<std::vector<std::uint8_t>> findTexture(const std::string& resref, std::uint32_t* type,
-                                                         std::string* source = nullptr);
+                                                         std::string* source = nullptr, int* pack = nullptr);
+
+    // Extra Override folders outside the install (community packs, read-only). Each acts as the game's Override
+    // folder and a later one beats an earlier one. Folders given to setDefaultOverrideDirs() are added to every
+    // Install made afterwards.
+    static void setDefaultOverrideDirs(std::vector<std::filesystem::path> dirs);
+    static const std::vector<std::filesystem::path>& defaultOverrideDirs();
+    // Largest texture side a pack texture keeps (larger ones are box-filtered down at load); 0 = unlimited.
+    static void setPackTextureMaxSize(int pixels);
+    static int packTextureMaxSize();
+    void addOverrideDir(const std::filesystem::path& dir);
+    const std::vector<std::filesystem::path>& overrideDirs() const { return packDirs_; }
+    std::size_t overrideDirFileCount(std::size_t index) const;
+    // Lines for the log: what the folders shadow in the bound module's resources (count by type and the first
+    // names), and what the run has read from them so far.
+    std::vector<std::string> packShadowReport() const;
+    std::vector<std::string> packUsageReport() const;
+    // One line per resource read from an extra override folder, once per run: type, resref, file (tab separated).
+    std::vector<std::string> packUsageFileLines() const;
     std::vector<std::string> resourceNames(std::uint32_t type) const;
 
     // dialog.tlk of this install, read once. Null when missing or malformed.
@@ -1628,6 +1755,7 @@ private:
     struct LooseFile {
         std::uint32_t type = 0;
         std::filesystem::path path;
+        int pack = 0; // 0: the install or overlay; n: extra override folder n
     };
 
     const BifFile& bif(std::uint32_t index);
@@ -1636,7 +1764,8 @@ private:
     void addLayer(int pass, int order, const std::filesystem::path& path,
                   const std::string& name);
     void sortLayers();
-    void indexLooseDirectory(const std::filesystem::path& directory);
+    void indexLooseDirectory(const std::filesystem::path& directory, int pack = 0);
+    bool existsBelowLoose(const std::string& resref, std::uint32_t type) const;
     void rebuildLooseIndex();
 
     std::filesystem::path root_;
@@ -1649,6 +1778,11 @@ private:
     std::unordered_map<std::string, std::vector<LooseFile>> loose_;
     int nextSequence_ = 0;
     void dropResolvedCaches();
+    std::vector<std::filesystem::path> packDirs_;
+    std::vector<std::size_t> packFileCounts_;
+    mutable std::map<std::uint32_t, std::set<std::string>> packUsed_;
+    mutable std::map<std::pair<std::uint32_t, std::string>, std::string> packUsedPaths_;
+    mutable std::mutex packMutex_;
 
     std::shared_ptr<const Tlk> dialogTlk_;
     bool dialogTlkRead_ = false;
@@ -1729,6 +1863,12 @@ struct Particle {
     float speed2 = 0.0f;        // +0x18: the second velocity's speed (0048d9e0, emitter flag 0x80)
     Vec3 direction2;            // +0x1c
     bool landed = false;        // +0x6c: came to rest on a bounce (00492450)
+    // +0x2c: the particle's own frame (world), as columns X and Z of its quaternion. 004921d0 copies
+    // the emitter's world quaternion (+0x1a4), 0048de60 turns it by the spread (the particle flies
+    // along its Z), and only a bounce that lands rewrites it (00492450: Z onto the surface normal).
+    // Aligned_to_Particle_Dir quads (0048f040, mode 00798b88) span frameX and frameZ.
+    Vec3 frameX{1.0f, 0.0f, 0.0f};
+    Vec3 frameZ{0.0f, 0.0f, 1.0f};
 };
 
 // One point of a Lightning bolt (a retail particle in its list +0x1c8): its frame state as
@@ -1809,6 +1949,7 @@ struct EmitterInstance {
     std::vector<Vec3> bolt;
     bool boltTargetSet = false;
     Vec3 boltTarget;
+    Vec3 boltTargetZ{0.0f, 0.0f, 1.0f}; // the Z axis of the target node the beam ends on
     bool lightningReady = false;    // +0x1f7: the first frame with a target set the bolt up
     LightningBolt lightning;
     std::vector<LightningBolt> branches; // +0x258
@@ -1855,6 +1996,9 @@ int particleFrame(int first, int last, float fps, float age, bool random, std::u
 struct ParticleMesh {
     std::vector<SceneVertex> vertices;
     std::vector<TextureBatch> batches; // firstIndex/indexCount count vertices here
+    // One per vertex: the world velocity (units per second) of the particle the vertex belongs to; zero for
+    // strips and flares. Only the remaster frame reads it (its motion vectors); Classic draws ignore it.
+    std::vector<Vec3> velocities;
 };
 
 // Area grass after retail's CAurTriangleBin (004a9630 builds, 004a68b0 sways) and the scene's
@@ -1992,6 +2136,15 @@ struct Scene {
     float fogNear = 40.0f;
     float fogFar = 160.0f;
     bool fogOn = false;
+    // Retail's sun: the shipped model gidy_sun at 4000, 4500, 7000 (00608edd). Only a remaster scene light
+    // file (kotor/SceneLight.h) moves it; Classic never does.
+    Vec3 sunPosition{4000.0f, 4500.0f, 7000.0f};
+    // The remaster scene light file applied to this scene (kotor/SceneLight.h), or null (Classic, and the
+    // remaster without a file). The renderer reads its look (exposure, grade, volumetrics, extra lights).
+    std::shared_ptr<const SceneLight> sceneLight;
+    // Remaster relight mode and time of day (kotor/Relight.h), from the scene light file; null otherwise.
+    // Mutable: the time of day moves at run time (setTimeOfDay).
+    std::shared_ptr<SceneRelight> relight;
     float alphaTest = 0.2f;        // ARE AlphaTest. Retail stores it (00508c50) and its alpha func does not read it.
     std::string defaultEnvMap;     // ARE DefaultEnvMap
     std::uint32_t sourceBytes = 0;
@@ -2043,6 +2196,9 @@ struct Scene {
     std::vector<std::uint8_t> visibleRooms;
     std::unordered_map<std::string, std::uint32_t> textureIndex; // lower-case name to index
     std::map<std::string, std::uint32_t> missingTextures;        // failed lookups, with uses
+    // Bytes (with the mip chain) of the textures read from extra override folders, against kPackTextureBudget.
+    std::uint64_t packTextureBytes = 0;
+    std::uint32_t packTexturesShrunk = 0;
     float clock = 0.0f;            // seconds, drives UV animation and procedures
     std::vector<ProceduralTexture> procedurals;
     std::size_t proceduralsScanned = 0; // textures looked at for a procedure
@@ -2107,8 +2263,15 @@ struct ShadowFrame {
     bool active() const { return !runs.empty(); }
 };
 ShadowFrame buildShadowFrame(const Scene& scene, const ShadowView& view);
+// The shadow slot's light for this frame, as buildShadowFrame picks it (00451a50 / 004a3f70), its fade
+// advanced once per light frame: an index into scene.lights, or SIZE_MAX. For the remaster shadows,
+// which replace the stencil volumes and still follow the same light.
+std::size_t pickShadowLight(const Scene& scene, Vec3 focus, float& intensity);
 // Light of a room mesh without a lightmap: the nearby lights but not the ARE's DynAmbientColor.
-SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended = false);
+SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended = false, const Vec3* focus = nullptr);
+// Re-picks the room parts' lights from the scene focus (scene +0xa8, Scene::SetSceneFocus 00458ba0), as retail
+// does once per frame.
+void relightRoomParts(Scene& scene, Vec3 focus);
 // The light a batch's material lets through (both backends draw with this).
 SampledLight materialLight(const TextureBatch& batch, const SampledLight& light);
 // The environment step of scene.frag and GlScene.cpp, for the checks. `lighting` is the vertex lighting the
@@ -2146,6 +2309,12 @@ Vec3 batchFogColour(const TextureBatch& batch, Vec3 sceneFog);
 float batchShadeMode(const TextureBatch& batch);
 // The alpha reference a batch draws with from `eye`: grass fades out by distance (retail 004a6d30).
 float batchAlphaRef(const TextureBatch& batch, Vec3 eye);
+// Remaster: the alpha test that makes a batch matter to rays, shadow maps and the haze depth (docs/remaster/
+// raytracing.md "What goes into a BLAS"); below 0 no test. A punch-through cutout keeps its reference. A blended
+// batch (retail's default state: leaf cards, panes) draws every texel above 0 but shows what lies behind a mostly
+// clear one, so it is matter from half alpha up. An environment-masked one keeps its reference (its alpha selects
+// the map, not cover).
+float matterAlphaRef(const TextureBatch& batch);
 // The self illumination a mesh draws with: none when it has a lightmap.
 Vec3 meshEmission(const MdlMeshTriangle& triangle);
 // Unpacks a TPC cube map (TXI `cube 1`, six faces stacked) into a latitude-longitude image the
@@ -2187,6 +2356,9 @@ std::size_t addGrass(Scene& scene, Install& install, const GrassParams& params,
 void addPointSourceWind(Scene& scene, Vec3 position, float radius, float life, float strength);
 // The point sources' push at `point` (004a6440 -> 004a5c80).
 Vec3 grassPointWind(const GrassField& field, Vec3 point);
+// The scene's wind at `point` (Scene vtable +0xd0 0044f780 -> WindManager 004a6050): the global wind times the noise
+// under the point and `scale`, plus the point sources, turned by the two deviation angles.
+Vec3 sceneWind(const GrassField& field, Vec3 point, float scale);
 // One frame of retail's grass wind (WindManager 004a5e30, then 004a68b0 for each bin closer than
 // 15 m): moves the blade tops in Scene::vertices. Returns the [first, end) vertex range it changed.
 std::pair<std::size_t, std::size_t> stepGrassWind(Scene& scene, float frameSeconds, Vec3 eye);
@@ -2202,8 +2374,10 @@ struct SceneHitFaces {
 SceneHitFaces gatherSceneHitFaces(const Scene& scene, Vec3 boxMin, Vec3 boxMax);
 // Whether sceneHitCheck tests this mesh (Scene::ObjectHitCheck 0044fe00 skips by visibility and classification).
 bool sceneHitTested(const EntityMesh& mesh);
+// `normal`, when given, gets the nearest crossed face's unit normal (the side the segment came from), which retail
+// copies to CHitInfo +0x40 (00441496).
 int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEntity, Vec3& hit,
-                  const SceneHitFaces* area = nullptr);
+                  const SceneHitFaces* area = nullptr, Vec3* normal = nullptr);
 
 // `savedGit`: the GIT of a retail save's module, used in place of the area's own GIT (retail 0050dd80 reads
 // the saved GIT when a game is loaded; a save writes every object whole, with no UseTemplates).
@@ -2242,6 +2416,10 @@ std::int32_t wieldClass(std::int32_t rightWield, std::int32_t leftWield, bool ha
 std::size_t spawnCreature(Scene& scene, Install& install, const std::string& utcResref,
                           Vec3 position, float bearing);
 
+// Rebuild an existing creature's body, head and held weapons for another appearance row (EffectDisguise,
+// retail 004ee010 / 004ee150). The entity keeps its place, tag and scripts; false when it cannot.
+bool changeCreatureAppearance(Scene& scene, Install& install, std::size_t index, std::uint32_t appearance);
+
 // The clip a door or placeable rests in, from its open and animation state. Empty when the model
 // has none, and the model's idle applies.
 struct ObjectClip {
@@ -2272,6 +2450,9 @@ void addSkinnedReferenceMesh(Scene& scene, Install& install, const std::shared_p
                              const std::string& holderClip, Vec3 origin, int room);
 // Replaces the hand meshes of a creature with its current weaponModel and offhandModel.
 void rebuildEntityWeapons(Scene& scene, Install& install, std::size_t entityIndex);
+// Rebuilds a creature's body mesh for a new Body slot variant (00697610) in the body's mesh slot, then its hand
+// and head items on the new body. False when the body model does not load.
+bool rebuildCreatureBody(Scene& scene, Install& install, std::size_t entityIndex, BodyVariant body);
 
 // Create the player's rendered avatar (body + head) without a UTC template.
 // The avatar is a normal scene creature tagged `PC`, so scripts and the

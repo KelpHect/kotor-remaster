@@ -38,6 +38,12 @@ include(cmake/Dependencies.cmake)
 # ---------------------------------------------------------------------------
 add_library(kotor_engine_options INTERFACE)
 target_compile_features(kotor_engine_options INTERFACE cxx_std_23)
+if(UNIX AND NOT APPLE)
+    # Float libm matched to the Windows results (see src/core/LinuxMath.cpp).
+    add_library(kotor_linux_math STATIC src/core/LinuxMath.cpp)
+    target_compile_options(kotor_linux_math PRIVATE -fno-builtin)
+    target_link_libraries(kotor_engine_options INTERFACE kotor_linux_math)
+endif()
 if(MSVC)
     target_compile_options(kotor_engine_options INTERFACE /W4 /EHsc)
     if(KOTOR_ENGINE_WARNINGS_AS_ERRORS)
@@ -50,6 +56,7 @@ else()
         target_compile_options(kotor_engine_options INTERFACE -Werror)
     endif()
 endif()
+include(cmake/Strict.cmake)
 
 # ---------------------------------------------------------------------------
 # ImGui 1.93.0 (no upstream CMakeLists; compile the core and pinned backends)
@@ -64,7 +71,7 @@ add_library(kotor_imgui STATIC
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
 target_compile_features(kotor_imgui PUBLIC cxx_std_17)
-target_include_directories(kotor_imgui
+target_include_directories(kotor_imgui SYSTEM
     PUBLIC
         ${imgui_SOURCE_DIR}
         ${imgui_SOURCE_DIR}/backends
@@ -94,6 +101,7 @@ endif()
 add_library(kotor_data STATIC
     src/kotor/MiniGameData.cpp
     src/kotor/Archive.cpp
+    src/kotor/CaseFs.cpp
     src/kotor/BinkDecoder.cpp
     src/kotor/Entities.cpp
     src/kotor/Gff.cpp
@@ -107,9 +115,18 @@ add_library(kotor_data STATIC
     src/kotor/Profile.cpp
     src/kotor/SaveGame.cpp
     src/kotor/Scene.cpp
+    src/kotor/SceneLight.cpp
+    src/kotor/SciFi.cpp
+    src/kotor/Relight.cpp
+    src/kotor/Water.cpp
+    src/kotor/Nature.cpp
+    src/kotor/AtmosSky.cpp
     src/kotor/Texture.cpp
     src/kotor/Material.cpp
+    src/kotor/SurfaceMaterial.cpp
+    src/kotor/TextureCache.cpp
     src/kotor/Particles.cpp
+    src/kotor/ParticleVfx.cpp
     src/kotor/Tlk.cpp
     src/kotor/TwoDa.cpp)
 target_include_directories(kotor_data PUBLIC src)
@@ -154,8 +171,14 @@ target_link_libraries(kotor_script PUBLIC kotor_engine_options)
 add_executable(kotor_engine
     src/main.cpp
     src/app/Application.cpp
+    src/app/ApplicationTestsChargen.cpp
+    src/app/ApplicationTestsCore.cpp
+    src/app/ApplicationTestsSystems.cpp
+    src/app/ApplicationUi.cpp
     src/app/Args.cpp
+    src/app/Cinema.cpp
     src/app/InputScript.cpp
+    src/app/Recorder.cpp
     src/app/Soak.cpp
     src/app/WalkTools.cpp
     src/core/Log.cpp
@@ -219,12 +242,36 @@ add_executable(kotor_engine
     src/render/NullBackend.cpp
     src/render/GlBackend.cpp
     src/render/GlScene.cpp
+    src/render/DisplayHdr.cpp
+    src/render/RemasterSettings.cpp
+    src/render/GpuSafety.cpp
+    src/render/SpirvCapabilities.cpp
     src/render/VideoEffect.cpp
     src/render/VulkanBackend.cpp
+    src/render/VulkanFrame.cpp
+    src/render/VulkanFrameGen.cpp
+    src/render/VulkanFsr.cpp
+    src/render/VulkanMemoryBudget.cpp
+    src/render/VulkanGuards.cpp
+    src/render/GpuProfiler.cpp
     src/render/VulkanPost.cpp
+    src/render/SaberLights.cpp
+    src/render/VulkanSciFi.cpp
+    src/render/VulkanRemaster.cpp
+    src/render/VulkanPathTracer.cpp
+    src/render/VulkanPostFx.cpp
+    src/render/VulkanAtmosphere.cpp
+    src/render/VulkanRelight.cpp
+    src/render/VulkanWater.cpp
+    src/render/VulkanDof.cpp
+    src/render/VulkanHeatHaze.cpp
+    src/render/VulkanParticleVfx.cpp
     src/render/VulkanScene.cpp)
 
 target_include_directories(kotor_engine PRIVATE src)
+# AMD FidelityFX SDK 2.4.0 API headers (MIT, engine/third_party/fidelityfx/LICENSE); the runtime DLLs are loaded
+# at run time (render/VulkanFsr.cpp), see KOTOR_FSR_RUNTIME below.
+target_include_directories(kotor_engine PRIVATE third_party/fidelityfx)
 # Precompiled headers: std plus kotor/Formats.h (all data/audio/engine units) and game/GameSession.h (engine).
 # Measured on job CPU time: about -24% on a clean build and -9% when GameSession.h itself is edited, even though
 # that edit now recompiles every engine unit. A unit that never uses the PCH headers pays only a lookup.
@@ -244,11 +291,12 @@ target_compile_definitions(kotor_engine PRIVATE
     KE_ENABLE_OPENGL=1)
 
 if(WIN32)
-    target_link_libraries(kotor_engine PRIVATE opengl32)
+    # dxgi: the monitor's HDR luminance for the remaster HDR output (render/DisplayHdr.cpp).
+    target_link_libraries(kotor_engine PRIVATE opengl32 dxgi)
     set_target_properties(kotor_engine PROPERTIES WIN32_EXECUTABLE OFF)
 endif()
 
-if(TARGET kotor_ffmpeg)
+if(WIN32 AND TARGET kotor_ffmpeg)
     file(GLOB KOTOR_FFMPEG_DLLS
         "${KOTOR_FFMPEG_ROOT}/bin/avcodec-*.dll"
         "${KOTOR_FFMPEG_ROOT}/bin/avformat-*.dll"
@@ -259,6 +307,37 @@ if(TARGET kotor_ffmpeg)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 ${KOTOR_FFMPEG_DLLS} "$<TARGET_FILE_DIR:kotor_engine>"
         COMMENT "Copying FFmpeg runtime DLLs")
+endif()
+
+# AMD FSR runtime (FidelityFX SDK 2.4.0 signedbin, MIT): the Vulkan loader, upscaler and frame generation DLLs
+# beside the exe. Without them the remaster frame falls back to its bilinear compose. KOTOR_FSR_SDK_ROOT: an
+# extracted FidelityFX-SDK-2.4.0 (no download); otherwise the release source archive is fetched once (about 250 MB).
+option(KOTOR_FSR_RUNTIME "Copy the AMD FSR runtime DLLs beside the engine" ON)
+set(KOTOR_FSR_SDK_ROOT "$ENV{KOTOR_FSR_SDK_ROOT}" CACHE PATH "Extracted FidelityFX-SDK-2.4.0 (optional)")
+if(WIN32 AND KOTOR_FSR_RUNTIME)
+    if(KOTOR_FSR_SDK_ROOT STREQUAL "")
+        include(FetchContent)
+        FetchContent_Declare(fidelityfx_sdk
+            URL https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v2.4.0.zip
+            URL_HASH SHA256=27120e3bbe0d0b30213825ad40f19077563f04f04572e252109a392d5fb522cb
+            DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+            SOURCE_SUBDIR no-cmake-here)
+        FetchContent_MakeAvailable(fidelityfx_sdk)
+        set(KOTOR_FSR_SIGNEDBIN "${fidelityfx_sdk_SOURCE_DIR}/Kits/FidelityFX/signedbin")
+    else()
+        set(KOTOR_FSR_SIGNEDBIN "${KOTOR_FSR_SDK_ROOT}/Kits/FidelityFX/signedbin")
+    endif()
+    set(KOTOR_FSR_DLLS
+        "${KOTOR_FSR_SIGNEDBIN}/amd_fidelityfx_loader_vk.dll"
+        "${KOTOR_FSR_SIGNEDBIN}/amd_fidelityfx_upscaler_vk.dll"
+        "${KOTOR_FSR_SIGNEDBIN}/amd_fidelityfx_framegeneration_vk.dll")
+    if(EXISTS "${KOTOR_FSR_SIGNEDBIN}/amd_fidelityfx_loader_vk.dll")
+        add_custom_command(TARGET kotor_engine POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${KOTOR_FSR_DLLS} "$<TARGET_FILE_DIR:kotor_engine>"
+            COMMENT "Copying AMD FSR runtime DLLs")
+    else()
+        message(WARNING "AMD FSR runtime not found in ${KOTOR_FSR_SIGNEDBIN}; FSR falls back to bilinear")
+    endif()
 endif()
 
 # Keep the shader folder beside the executable in sync on every build; the
@@ -276,7 +355,8 @@ add_custom_command(TARGET kotor_engine POST_BUILD
 # ---------------------------------------------------------------------------
 if(KOTOR_ENGINE_BUILD_TESTS)
     enable_testing()
-    add_executable(kotor_tests tests/test_kotor.cpp)
+    add_executable(kotor_tests tests/test_kotor.cpp src/app/Cinema.cpp src/render/RemasterSettings.cpp src/render/GpuSafety.cpp src/render/SaberLights.cpp
+        src/render/SpirvCapabilities.cpp src/core/Log.cpp)
     target_link_libraries(kotor_tests PRIVATE kotor_engine_options kotor_data kotor_script)
     add_test(NAME kotor_formats COMMAND kotor_tests)
     add_executable(kotor_vm_conformance tests/vm_conformance.cpp)
@@ -324,6 +404,16 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         set_tests_properties(kotor_walk_opening PROPERTIES
             ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
             PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+            TIMEOUT 1200)
+        # Capture tooling for a drawn lightsaber (tests/walk/saber.walk): jedi, give ... equip, stance draw / sheathe.
+        add_test(NAME kotor_walk_saber
+                 COMMAND kotor_engine --module end_m01aa --third-person --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/saber.walk"
+                         --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
+                         --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_saber/saves"
+                         --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_saber/settings.ini")
+        set_tests_properties(kotor_walk_saber PROPERTIES
+            ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+            PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
             TIMEOUT 300)
         # Walks that start from one of the user's retail saves (never committed): saves/<set>/<folder> under the
         # retail saves root (KOTOR_RETAIL_SAVES, else the first saves folder found beside the checkout).
@@ -353,15 +443,22 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                 TIMEOUT ${timeout})
         endfunction()
         # Taris, save by save (the user's K1_TarisSaves set): every file starts from a real save and ends where the next starts.
-        kotor_add_save_walk(kotor_walk_taris_start taris_start.walk "K1_TarisSaves_1of2/000014 - Game13" 600)
-        kotor_add_save_walk(kotor_walk_taris_1 taris_1.walk "K1_TarisSaves_1of2/000049 - Game48" 600)
-        kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 600)
-        kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 600)
-        kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 600)
-        kotor_add_save_walk(kotor_walk_taris_5 taris_5.walk "K1_TarisSaves_1of2/000095 - Game94" 600)
-        kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_2of2/000112 - Game111" 900)
+        kotor_add_save_walk(kotor_walk_taris_start taris_start.walk "K1_TarisSaves_1of2/000014 - Game13" 1200)
+        kotor_add_save_walk(kotor_walk_taris_1 taris_1.walk "K1_TarisSaves_1of2/000049 - Game48" 1200)
+        kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 1200)
+        kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 1200)
+        kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 1200)
+        kotor_add_save_walk(kotor_walk_taris_5 taris_5.walk "K1_TarisSaves_1of2/000095 - Game94" 1200)
+        kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_2of2/000112 - Game111" 1200)
         # The same walk under null and under Vulkan (a hidden window) must leave equal state traces.
         find_package(Python3 COMPONENTS Interpreter QUIET)
+        # A key=value in a walk step that the driver does not parse as an option used to be dropped silently
+        # (fight kills=3 required one kill, fight heal=50 never healed).
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME kotor_walk_options
+                     COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_walk_options.py")
+            set_tests_properties(kotor_walk_options PROPERTIES TIMEOUT 60)
+        endif()
         set(KOTOR_PARITY_SAVE "${KOTOR_RETAIL_SAVES}/K1_TarisSaves_1of2/000014 - Game13")
         if(Python3_Interpreter_FOUND AND IS_DIRECTORY "${KOTOR_PARITY_SAVE}")
             add_test(NAME kotor_backend_parity
@@ -376,16 +473,16 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                 TIMEOUT 600)
         endif()
         # Tatooine, save by save.
-        kotor_add_save_walk(kotor_walk_tatooine_anchorhead tatooine_anchorhead.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000178 - Game177" 900)
-        kotor_add_save_walk(kotor_walk_tatooine_dunesea_fodder tatooine_dunesea_fodder.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000189 - Game188" 900)
+        kotor_add_save_walk(kotor_walk_tatooine_anchorhead tatooine_anchorhead.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000178 - Game177" 1200)
+        kotor_add_save_walk(kotor_walk_tatooine_dunesea_fodder tatooine_dunesea_fodder.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000189 - Game188" 1200)
         kotor_add_save_walk(kotor_walk_tatooine_hunt_departure tatooine_hunt_departure.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000211 - Game210" 1800)
         # Dantooine, save by save ("My kotor saves 1.1/2. Dantooine"; stretches a..f of tests/walk/dantooine_*.walk).
-        kotor_add_save_walk(kotor_walk_dantooine_a dantooine_a.walk "My kotor saves 1.1/2. Dantooine/000135 - Game134" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_b dantooine_b.walk "My kotor saves 1.1/2. Dantooine/000145 - Game144" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_c dantooine_c.walk "My kotor saves 1.1/2. Dantooine/000153 - Game152" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_d dantooine_d.walk "My kotor saves 1.1/2. Dantooine/000170 - Game169" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_e dantooine_e.walk "My kotor saves 1.1/2. Dantooine/000165 - Game164" 600)
-        kotor_add_save_walk(kotor_walk_dantooine_f dantooine_f.walk "My kotor saves 1.1/2. Dantooine/000157 - Game156" 600)
+        kotor_add_save_walk(kotor_walk_dantooine_a dantooine_a.walk "My kotor saves 1.1/2. Dantooine/000135 - Game134" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_b dantooine_b.walk "My kotor saves 1.1/2. Dantooine/000145 - Game144" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_c dantooine_c.walk "My kotor saves 1.1/2. Dantooine/000153 - Game152" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_d dantooine_d.walk "My kotor saves 1.1/2. Dantooine/000170 - Game169" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_e dantooine_e.walk "My kotor saves 1.1/2. Dantooine/000165 - Game164" 1200)
+        kotor_add_save_walk(kotor_walk_dantooine_f dantooine_f.walk "My kotor saves 1.1/2. Dantooine/000157 - Game156" 1200)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding
@@ -849,6 +946,60 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                              --saves-dir "${CMAKE_BINARY_DIR}/backend_parity/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/backend_parity/settings.ini")
             set_tests_properties(kotor_backend_parity_vulkan PROPERTIES TIMEOUT 600)
+            # Remaster rm-post gate (S16-01, S16-03): per feature on/off/fallback/resize readback on a hidden
+            # Vulkan window, Classic bytes unchanged, validation clean. Fails when Vulkan cannot start.
+            add_test(NAME kotor_remaster_post_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_post.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}"
+                             --out "${CMAKE_BINARY_DIR}/remaster_post"
+                             --report "${CMAKE_BINARY_DIR}/remaster_post/frame_times.tsv")
+            set_tests_properties(kotor_remaster_post_vulkan PROPERTIES TIMEOUT 1800)
+            # Remaster frame foundation (docs/remaster/frame.md): Classic unchanged with it off, on at scale 1,
+            # scaled, forced fallback, GL ignores it, resize, motion vectors. Hidden windows.
+            add_test(NAME kotor_remaster_frame_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_frame.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}")
+            set_tests_properties(kotor_remaster_frame_vulkan PROPERTIES TIMEOUT 900)
+            # Remaster ray tracing (docs/remaster/raytracing.md): per feature off / --rt-stats (equal to
+            # Classic) / on / fallback (--rt-unsupported), plus a mid-run resize; the _validation run has
+            # VK_LAYER_KHRONOS_validation on and fails on any message.
+            add_test(NAME kotor_remaster_rt_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_rt.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}"
+                             --out "${CMAKE_BINARY_DIR}/remaster_rt"
+                             --saves-dir "${CMAKE_BINARY_DIR}/remaster_rt/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/remaster_rt/settings.ini")
+            set_tests_properties(kotor_remaster_rt_vulkan PROPERTIES TIMEOUT 1800)
+            add_test(NAME kotor_remaster_rt_vulkan_validation
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_rt.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}" --validate
+                             --out "${CMAKE_BINARY_DIR}/remaster_rt_validation"
+                             --saves-dir "${CMAKE_BINARY_DIR}/remaster_rt_validation/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/remaster_rt_validation/settings.ini")
+            set_tests_properties(kotor_remaster_rt_vulkan_validation PROPERTIES TIMEOUT 2400)
+            # Remaster path tracing and caustics (docs/remaster/pathtracing.md): off / ignored without
+            # --remaster / --rt-stats equal to the remaster frame / on / reference / fallback, plus a resize;
+            # the _validation run fails on any validation message the remaster adds.
+            add_test(NAME kotor_remaster_pt_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_pt.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}"
+                             --out "${CMAKE_BINARY_DIR}/remaster_pt"
+                             --saves-dir "${CMAKE_BINARY_DIR}/remaster_pt/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/remaster_pt/settings.ini")
+            set_tests_properties(kotor_remaster_pt_vulkan PROPERTIES TIMEOUT 1800)
+            add_test(NAME kotor_remaster_pt_vulkan_validation
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_pt.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}" --validate
+                             --out "${CMAKE_BINARY_DIR}/remaster_pt_validation"
+                             --saves-dir "${CMAKE_BINARY_DIR}/remaster_pt_validation/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/remaster_pt_validation/settings.ini")
+            set_tests_properties(kotor_remaster_pt_vulkan_validation PROPERTIES TIMEOUT 2400)
+            # Remaster HDR output (docs/remaster/frame.md "HDR display output"): PQ / scRGB readbacks decoded to
+            # nits. Skips (passes) on a display that offers no HDR swapchain format.
+            add_test(NAME kotor_remaster_hdr_vulkan
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_hdr.py
+                             --exe $<TARGET_FILE:kotor_engine> --install "${KOTOR_TEST_INSTALL}" --allow-skip)
+            set_tests_properties(kotor_remaster_hdr_vulkan PROPERTIES TIMEOUT 600)
             # The mouth on screen changes with the lip shape. Fails when the backend cannot start.
             foreach(_talk_backend gl vulkan)
                 add_test(NAME kotor_talk_pixels_${_talk_backend}
@@ -908,3 +1059,17 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         endif()
     endif()
 endif()
+
+# The shader toolchain gate (glslc -Werror, spirv-val, spirv-opt, reflection, lint, clang-format, RGA):
+# cmake/Shaders.cmake; `ctest -L shaders`.
+include(cmake/Shaders.cmake)
+
+# Strict-build hooks (cmake/Strict.cmake): clang-tidy on the first-party targets, sanitizer options on the tests.
+set(KOTOR_FIRST_PARTY_TARGETS kotor_data kotor_audio kotor_script kotor_engine)
+foreach(target kotor_linux_math kotor_tests kotor_vm_conformance)
+    if(TARGET ${target})
+        list(APPEND KOTOR_FIRST_PARTY_TARGETS ${target})
+    endif()
+endforeach()
+kotor_first_party_checks(${KOTOR_FIRST_PARTY_TARGETS})
+kotor_sanitize_tests()

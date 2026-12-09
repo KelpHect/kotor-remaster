@@ -34,6 +34,8 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
 #endif
 
 namespace ke {
@@ -88,6 +90,11 @@ inline std::size_t peakMemoryMb()
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
         return counters.PeakWorkingSetSize / (1024 * 1024);
     }
+#elif defined(__linux__)
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) == 0) {
+        return static_cast<std::size_t>(usage.ru_maxrss) / 1024; // kilobytes on Linux
+    }
 #endif
     return 0;
 }
@@ -111,6 +118,9 @@ struct QuestTraceOps {
     GameSession& g;
     const Graph& graph;
     const quest::ModuleInfo* module = nullptr;
+
+    // A constructor, not aggregate initialisation: every other member starts value-initialised.
+    QuestTraceOps(GameSession& game, const Graph& built) : g(game), graph(built) {}
 
     // ---- the pristine module ------------------------------------------------------------
 
@@ -421,6 +431,9 @@ struct QuestTraceOps {
             }
         }
         for (const std::uint16_t id : ids) {
+            if (id >= originals.size()) {
+                continue; // action-table ids are 0..771; keeps the store in bounds for any other id
+            }
             originals[id] = g.sim_->handlers.get(id);
             g.sim_->handlers.add(id, &QuestTraceOps::answeringAction);
             installed.push_back(id);
@@ -1036,7 +1049,7 @@ struct QuestTraceOps {
         if (entry == category->entries.end()) {
             return 0;
         }
-        return g.plotXp(category->plotIndex, entry->second.xpPercentage);
+        return g.plotXp(category->plotIndex, static_cast<double>(entry->second.xpPercentage));
     }
 
     bool canHoldItems(std::uint32_t object)
@@ -1951,7 +1964,7 @@ struct QuestTraceOps {
             std::size_t callers = 0;
             std::size_t caller = 0;
             for (std::size_t i = 0; i < code.size() && entry != 0; ++i) {
-                if (code[i].op == script::Op::JSR && code[i].offset + code[i].operand0 == code[entry].offset) {
+                if (code[i].op == script::Op::JSR && code[i].offset + static_cast<std::uint32_t>(code[i].operand0) == code[entry].offset) {
                     ++callers;
                     caller = i;
                 }

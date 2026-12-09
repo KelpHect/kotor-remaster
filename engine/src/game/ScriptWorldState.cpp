@@ -112,33 +112,19 @@ bool GameSession::playerHasKey(const std::string& keyTag)
 
 std::int32_t GameSession::skillRank(const char* skill) const
 {
+    // The controlled creature does the work (end_trask01 tells the player to put Trask in the lead to slice a door),
+    // through the one GetSkillRank (005aa570): ranks, key ability with its effects, skill effects, armor penalty, feats.
+    static constexpr const char* kSkillOrder[] = {"computeruse", "demolitions", "stealth", "awareness",
+                                                  "persuade", "repair", "security", "treatinjury"};
     const std::string wanted = lowerText(skill);
-    // The controlled creature does the work: end_trask01 tells the player to put Trask in
-    // the lead to slice a door. Its ranks are the UTC SkillList, in SKILL_* order; ability
-    // bonuses are not added for a companion here.
-    if (const std::size_t led = entityOfObject(controlledObject());
-        controlledObject() != scriptWorld_.pc && led < scene_.entities.size()) {
-        static constexpr const char* kSkillOrder[] = {"computeruse", "demolitions", "stealth", "awareness",
-                                                      "persuade", "repair", "security", "treatinjury"};
-        const std::vector<std::int32_t>& ranks = scene_.entities[led].stats.skills;
-        for (std::size_t i = 0; i < ranks.size() && i < std::size(kSkillOrder); ++i) {
-            if (wanted == kSkillOrder[i]) {
-                return ranks[i];
-            }
-        }
-        return 0;
-    }
-    std::int32_t rank = 0;
-    for (const auto& [name, value] : character_.skills) {
-        if (lowerText(name) == wanted) {
-            rank = value;
-            break;
+    for (std::size_t i = 0; i < std::size(kSkillOrder); ++i) {
+        if (wanted == kSkillOrder[i]) {
+            const std::int32_t rank = creatureSkillRank(ScriptApi{const_cast<GameSession&>(*this)},
+                                                        controlledObject(), static_cast<std::int32_t>(i));
+            return rank; // retail returns -1 for a non-creature and a negative total as is
         }
     }
-    if (rank > 0 && rules_.loaded()) {
-        rank += rules_.skillBonus(character_, wanted);
-    }
-    return rank;
+    return 0;
 }
 
 // Roll plus rank against the DC. An untrained skill (rank 0) cannot be used: skills.2da
@@ -549,6 +535,90 @@ bool GameSession::disarmTrap(std::size_t index)
     return true;
 }
 
+// The roll the mine actions share (0050e400, 00518c40, 0050e900): Demolitions rank (005aa570 skill 1) +
+// d20, a flat 20 while the creature is not in combat (creature +0x138).
+std::int32_t GameSession::mineRoll(std::int32_t rank)
+{
+    const bool fighting = ScriptApi{*this}.actor(controlledObject()).combat.inCombat;
+    return rank + (fighting ? 1 + static_cast<std::int32_t>(random() % 20u) : 20);
+}
+
+bool GameSession::flagTrap(std::size_t index)
+{
+    if (index >= scene_.entities.size()) {
+        return false;
+    }
+    kotor::Entity& entity = scene_.entities[index];
+    if (!entity.trapFlag || !entity.trapDetected || entity.trapDisarmed) {
+        return false;
+    }
+    const std::int32_t total = mineRoll(skillRank("demolitions"));
+    const std::int32_t dc = std::max(1, entity.trapDisarmDC - 5); // 0050e400: the DC less 5, at least 1
+    const bool ok = total >= dc;
+    logEvent(std::string("flag trap: ") + std::to_string(total) + (ok ? " >= " : " < ") + std::to_string(dc));
+    if (ok) {
+        entity.trapFlagged = true;
+    }
+    return ok;
+}
+
+bool GameSession::examineTrap(std::size_t index)
+{
+    if (index >= scene_.entities.size()) {
+        return false;
+    }
+    const kotor::Entity& entity = scene_.entities[index];
+    if (!entity.trapFlag || !entity.trapDetected || entity.trapDisarmed) {
+        return false;
+    }
+    const std::int32_t total = mineRoll(skillRank("demolitions"));
+    const std::int32_t dc = std::max(1, entity.trapDisarmDC - 7); // 0050e900: the DC less 7, at least 1
+    const bool ok = total >= dc;
+    logEvent(std::string("examine trap: ") + std::to_string(total) + (ok ? " >= " : " < ") + std::to_string(dc));
+    return ok;
+}
+
+bool GameSession::recoverTrap(std::size_t index)
+{
+    if (index >= scene_.entities.size()) {
+        return false;
+    }
+    kotor::Entity& entity = scene_.entities[index];
+    if (!entity.trapFlag || !entity.trapDisarmable || !entity.trapDetected || entity.trapDisarmed) {
+        return false;
+    }
+    // 00518c40 (type 26): the disarm roll against the DC plus 10 (at least 1, no 35 limit). Success takes the
+    // mine out of the area and gives the traps.2da "resref" item of its trap type to the creature; missing by
+    // more than 5 springs it.
+    const std::int32_t total = mineRoll(skillRank("demolitions"));
+    const std::int32_t dc = std::max(1, entity.trapDisarmDC + 10);
+    const bool ok = total >= dc;
+    logEvent(std::string("recover trap: ") + std::to_string(total) + (ok ? " >= " : " < ") + std::to_string(dc));
+    if (!ok) {
+        if (total < dc - 5) {
+            springTrap(index, controlledObject());
+        }
+        return false;
+    }
+    if (auto data = install_.find("traps", 2017); data.has_value()) {
+        try {
+            const kotor::TwoDa traps = kotor::TwoDa::parse(std::move(*data), "traps.2da");
+            const std::string row = std::to_string(entity.trapType);
+            if (traps.rowIndex(row) >= 0) {
+                const std::string item = traps.cell(row, "resref");
+                if (!item.empty() && item != "****") {
+                    giveItem(item, controlledObject(), 1, script::kObjectInvalid);
+                }
+            }
+        } catch (const kotor::FormatError&) {
+        }
+    }
+    entity.trapDisarmed = true;
+    ScriptContext extra{{"lastDisarmed", controlledObject()}};
+    runHook("OnDisarm", index, controlledObject(), &extra);
+    return true;
+}
+
 // ---- GameSession: click handling -------------------------------------------
 
 UseOutcome GameSession::useObject(std::size_t index)
@@ -675,6 +745,7 @@ extern "C" __declspec(dllimport) int __stdcall GetKeyNameTextW(long lParam, wcha
 
 namespace {
 
+#if defined(_WIN32)
 // Retail key id (keymap.2da language0, swkotor.ini [Keymapping]) to DirectInput scancode, as the
 // key table builder 005e1880 stores them (param_1[id + 0x59] = DIK, read back by 005e0230).
 constexpr std::array<std::pair<int, int>, 104> kKeyIdToDik{{
@@ -691,6 +762,7 @@ constexpr std::array<std::pair<int, int>, 104> kKeyIdToDik{{
     {96, 0x0E}, {97, 0x1A}, {98, 0x1B}, {99, 0x27}, {100, 0x28}, {101, 0x29}, {102, 0x2B}, {103, 0x33},
     {104, 0x34}, {105, 0x35}, {106, 0x37}, {107, 0xB3}, {108, 0xB5}, {110, 0x00},
 }};
+#endif
 
 // Retail names a key with DirectInput's own object name (005e3d10 calls the keyboard device's
 // GetObjectInfo), which is the system's key name for the scancode. Off Windows the shipped
@@ -1067,9 +1139,9 @@ std::int32_t utcTotalLevel(kotor::Install& install, const std::string& resref)
         if (const kotor::GffField* list = utc.field(utc.rootIndex(), "ClassList"); list != nullptr) {
             for (const std::uint32_t item : utc.list(*list)) {
                 if (const kotor::GffField* f = utc.field(item, "ClassLevel"); f != nullptr) {
-                    level += static_cast<std::int32_t>(utc.integer(*f));
+                    level += utc.integer(*f);
                 } else if (const kotor::GffField* g = utc.field(item, "Level"); g != nullptr) {
-                    level += static_cast<std::int32_t>(utc.integer(*g));
+                    level += utc.integer(*g);
                 }
             }
         }
@@ -1086,12 +1158,9 @@ std::int32_t utcTotalLevel(kotor::Install& install, const std::string& resref)
 // 00591af0: every creature hostile to the encounter's faction, 1.5^level, a creature that is not in
 // the party counts at half its level), turns it into an encounter level (CalculateSpawnPool, 005931d0)
 // and a point budget, and picks list creatures to spend it (BuildSpawnList, 005935d0; see
-// EncounterPlanner.cpp). All of them appear at the spawn point farthest from the entrant, each at the
-// nearest safe spot within 20 m of it (SpawnCreatureFromSpawnList 00591ca0, ComputeSafeLocation
-// 004be860: the point itself, then square rings from 1 m growing by a body width).
-// Not ported: retail spawns one creature per AI update (here they appear on one frame); the
-// ComputeNonVisibleLocation fallback when no spawn point has a safe spot (004bee30) is a ring search
-// without its line-of-sight test.
+// EncounterPlanner.cpp). The picks become the spawn list (SpawnIfAppropriate 00593be0 sets Started);
+// AIUpdate 00593fb0 then spawns one of them per update (spawnNextEncounterCreature). Returns the
+// number of creatures picked.
 std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
 {
     if (encounterIndex >= scene_.encounters.size() || encounterIndex >= encounterStates_.size()) {
@@ -1106,10 +1175,13 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
 
     // The entrant: the controlled character, or a party member inside the volume when it is not.
     kotor::Vec3 entrant = controlledPosition();
+    std::size_t entrantEntity = kNone;
     if (!pointInEncounter(volume, entrant)) {
-        for (const kotor::Entity& entity : scene_.entities) {
+        for (std::size_t e = 0; e < scene_.entities.size(); ++e) {
+            const kotor::Entity& entity = scene_.entities[e];
             if (entity.partyAvatar && !entity.dead && pointInEncounter(volume, entity.position)) {
                 entrant = entity.position;
+                entrantEntity = e;
                 break;
             }
         }
@@ -1131,7 +1203,7 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
             const int column = table.columnIndex("min");
             for (std::size_t row = 0; row < 4 && row < table.rowCount() && column >= 0; ++row) {
                 fractionalMin[row] = static_cast<float>(
-                    number(table.cell(row, static_cast<std::size_t>(column)), fractionalMin[row]));
+                    number(table.cell(row, static_cast<std::size_t>(column)), static_cast<double>(fractionalMin[row])));
             }
         }
         // ReadEncounterFromGff 00592430: with encdifficulty.2da loaded the level offset is its VALUE
@@ -1210,9 +1282,40 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
     const std::vector<EncounterPick> picks = planner.build();
     logEvent("encounter " + encounter.resref + " level " + std::to_string(level) + " pool "
              + std::to_string(planner.pool) + " picks " + std::to_string(picks.size()));
+    state.entrant = entrantEntity;
+    for (const EncounterPick& pickEntry : picks) {
+        state.pending.push_back(pickEntry.resref);
+    }
+    state.resetTimer = 0.0f;
+    return static_cast<std::int32_t>(picks.size());
+}
+
+// SpawnCreatureFromSpawnList 00591ca0, once per encounter AI update while the spawn list is not empty: its first
+// creature appears at the spawn point farthest from the entrant (LastEntered +0x2e0, where it stands now) at the
+// nearest safe spot within 20 m of it (ComputeSafeLocation 004be860: the point itself, then square rings from
+// 1 m growing by a body width). With no safe spot there, or no spawn points, ComputeNonVisibleLocation 004bee30
+// looks within 40 m (0x42200000) of the encounter object's own position (+0x90); here a ring search without its
+// line-of-sight test. A creature with no place stays first on the list and is tried again on the next update: the
+// list's head is removed (006857a0) only after a creature is placed.
+bool GameSession::spawnNextEncounterCreature(std::size_t encounterIndex)
+{
+    if (encounterIndex >= scene_.encounters.size() || encounterIndex >= encounterStates_.size()) {
+        return false;
+    }
+    const kotor::EncounterVolume volume = scene_.encounters[encounterIndex];
+    const kotor::EncounterTemplate& encounter = volume.templateData;
+    EncounterState& state = encounterStates_[encounterIndex];
+    if (state.pending.empty()) {
+        return false;
+    }
+    const std::string resref = state.pending.front();
+    const kotor::Vec3 entrant = state.entrant < scene_.entities.size() ? scene_.entities[state.entrant].position
+                                                                        : controlledPosition();
 
     // The spawn point farthest from the entrant (00591ca0).
-    const kotor::Vec3 centre = volume.vertices.empty() ? entrant : volume.vertices.front();
+    const kotor::Vec3 centre = volume.entity < scene_.entities.size() ? scene_.entities[volume.entity].position
+                             : volume.vertices.empty()                ? entrant
+                                                                      : volume.vertices.front();
     kotor::Vec3 origin = centre;
     float bearing = 0.0f;
     if (!volume.spawnPoints.empty()) {
@@ -1286,12 +1389,12 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
 
     ScriptApi api{*this};
     std::int32_t spawnedCount = 0;
-    for (const EncounterPick& pickEntry : picks) {
+    {
         kotor::Vec3 position = origin;
         if (!safeLocation(origin, position)) {
-            // 004bee30: a safe spot within 30 m of the encounter.
+            // 004bee30: a safe spot within 40 m of the encounter.
             bool found = false;
-            for (float r = 1.0f; r < 30.0f && !found; r += kBody) {
+            for (float r = 1.0f; r < 40.0f && !found; r += kBody) {
                 for (float angle = 0.0f; angle < 6.2831853f && !found; angle += kBody / r) {
                     kotor::Vec3 candidate{centre.x + r * std::cos(angle), centre.y + r * std::sin(angle), centre.z};
                     if (safeAt(candidate)) {
@@ -1301,13 +1404,17 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
                 }
             }
             if (!found) {
-                continue;
+                return false;
             }
         }
-        const std::uint32_t object = spawnScriptCreature(pickEntry.resref, position, bearing);
+        const std::uint32_t object = spawnScriptCreature(resref, position, bearing);
         const std::size_t entityIndex = api.entityFor(object);
         if (entityIndex == kNone) {
-            continue;
+            return false;
+        }
+        // 006857a0(0): placed, so off the list (the spawn's scripts may have reset the encounter meanwhile).
+        if (!state.pending.empty() && state.pending.front() == resref) {
+            state.pending.erase(state.pending.begin());
         }
         if (encounter.faction > 0) {
             scene_.entities[entityIndex].faction = static_cast<std::uint32_t>(encounter.faction);
@@ -1316,19 +1423,16 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
         if (script::GameObject* entry = scriptWorld_.get(object); entry != nullptr) {
             entry->attrs["faction"] = static_cast<std::int64_t>(scene_.entities[entityIndex].faction);
             entry->attrs["encounter_creature"] = static_cast<std::int64_t>(1);
-            applyCreatureTemplate(*entry, install_, pickEntry.resref, scene_.entities[entityIndex]);
+            applyCreatureTemplate(*entry, install_, resref, scene_.entities[entityIndex]);
         }
         state.entities.push_back(entityIndex);
         ++spawnedCount;
     }
+    // 00591ca0 counts NumberSpawned (+0x264) per creature.
     state.spawnedCount += spawnedCount;
     state.spawned = state.spawnedCount > 0;
-    state.resetTimer = 0.0f;
-    if (spawnedCount > 0) {
-        state.exhausted = false;
-        refreshHostility();
-    }
-    return spawnedCount;
+    refreshHostility();
+    return true;
 }
 
 // Encounters spawn when the player (or, for !PlayerOnly, a party member) walks
@@ -1358,7 +1462,8 @@ void GameSession::updateEncounterVolumes(float dt)
         state.inside = inside;
         const kotor::EncounterTemplate& data = scene_.encounters[i].templateData;
         const auto enter = [&]() {
-            if (!data.active || state.exhausted) {
+            // SpawnIfAppropriate 00593be0 asks only Active (+0x238) and Started (+0x278); Exhausted is not read.
+            if (!data.active) {
                 return;
             }
             if (state.triggered) {
@@ -1369,14 +1474,14 @@ void GameSession::updateEncounterVolumes(float dt)
             const std::int32_t spawned = spawnEncounterWave(i);
             if (spawned > 0) {
                 state.triggered = true;
-                logEvent("encounter " + resref + " spawned " + std::to_string(spawned));
+                logEvent("encounter " + resref + " picked " + std::to_string(spawned));
                 runHook("OnEntered", entityIndex, controlledObject());
             }
         };
         if (entered) {
             enter();
         }
-        if (state.triggered && allDead(scene_, state)) {
+        if (state.triggered && state.pending.empty() && allDead(scene_, state)) {
             scene_.encounters[i].templateData.active = false;
             state.triggered = false;
             state.wiped = true;
@@ -1412,6 +1517,10 @@ int factionOf(const ScriptApi& api, std::uint32_t object)
     }
     const std::size_t index = api.entityFor(object);
     if (index != kNone) {
+        // Party members stand in the player's faction (same rule as the combat code, ScriptCombat factionOf).
+        if (api.scene().entities[index].partyAvatar) {
+            return 0;
+        }
         return static_cast<int>(api.scene().entities[index].faction);
     }
     return api.session.factionOfObject(object);
@@ -1557,7 +1666,12 @@ int standing(ActionCall& call)
     ScriptApi api = call.api();
     const std::uint32_t target = call.objectArg(0);
     const std::uint32_t source = call.hasArg(1) ? call.objectArg(1) : call.self();
-    return call.session.factions().reputation(factionOf(api, source), factionOf(api, target));
+    const int from = factionOf(api, source);
+    const int to = factionOf(api, target);
+    if (from == to) {
+        return 100; // retail 0057cb80: the same faction stands at 100 (the combat code's reputation() does the same).
+    }
+    return call.session.factions().reputation(from, to);
 }
 
 Cells getIsEnemy(ActionCall& call)
@@ -2323,7 +2437,7 @@ Cells soundObjectGetPitchVariance(ActionCall& call)
     const PresentationState& shown = call.api().sim().presentation;
     const std::size_t entity = soundEntity(call, 0);
     const auto found = shown.soundFixedVariance.find(static_cast<std::uint32_t>(entity));
-    return ActionCall::retFloat(found != shown.soundFixedVariance.end() ? found->second : 0.0);
+    return ActionCall::retFloat(found != shown.soundFixedVariance.end() ? static_cast<double>(found->second) : 0.0);
 }
 
 // ACT_771 YavinHackCloseDoor(oDoor) 00548310.
@@ -2410,15 +2524,36 @@ bool GameSession::partyWiped() const
 // is down: panels hidden, a modal warning box (the message box here), the death camera, a global
 // fade to black after 12 s over 1 s; 005f7330 then sets EndGame's pending flag (+0x1a8), which
 // 00602eb0 turns into the return to the start screen. OK ends it at once, as EndGame does.
-// Not modelled: the death camera orbit and the game-speed ramp 005f7330 applies meanwhile.
+// The death camera is startDeathCamera / tickDeathCamera; the game-speed ramp is below.
 void GameSession::updatePartyWipe(float dt)
 {
     if (sim_->ending.pending) {
         return;
     }
     if (gameOverShown_) {
+        // UpdateDeathSequence 005f7330, each frame of the sequence: the real milliseconds since the last frame
+        // (005e9260 / 1000, x 0.001 at 0073d708) add to +0x2cc. The first frame sets the scale +0x2d0 to
+        // ln(t x 0.25) x -1.25 (0073edf0, 0074ea18); the game speed (005f2f60, all world and client timers) is then
+        // -ln(t x 0.25) / scale + 0.2 up to t = 4 s (0073f404) and 0.2 after: 1.0 on the first frame, easing to
+        // a fifth by 4 s. +0x2cc is zeroed only when the app is built (005fbfe0), so a later death in the same
+        // session starts past 4 s and goes straight to 0.2; this session keeps it the same way.
+        deathRampSeconds_ += dt;
+        const float t = deathRampSeconds_;
+        if (deathRampFirst_) {
+            deathRampFirst_ = false;
+            deathRampScale_ = std::log(t * 0.25f) * -1.25f;
+        }
+        deathGameSpeed_ = 0.2f;
+        if (t <= 4.0f && deathRampScale_ != 0.0f) {
+            deathGameSpeed_ = -std::log(t * 0.25f) / deathRampScale_ + 0.2f;
+        }
+        if (!std::isfinite(deathGameSpeed_) || deathGameSpeed_ <= 0.0f) {
+            deathGameSpeed_ = 0.2f;
+        }
+        tickDeathCamera(dt * deathGameSpeed_);
         // retail 005f7330 UpdateDeathSequence: the 12 s global fade (StartGlobalFade delay
-        // 12.0, length 1.0 in 005f7200) ends the game by itself.
+        // 12.0, length 1.0 in 005f7200) ends the game by itself. The fade runs on the GUI clock
+        // (004adc70 at 006244e0), not the slowed world timers, so the 13 s are real seconds.
         partyWipeTimer_ += dt;
         if (partyWipeTimer_ >= kDeathSequenceSeconds) {
             acknowledgeGameOver();
@@ -2436,8 +2571,100 @@ void GameSession::updatePartyWipe(float dt)
     if (partyWipeTimer_ >= kPartyWipeSeconds) {
         gameOverShown_ = true;
         partyWipeTimer_ = 0.0f;
+        // RunDeathSequence 005f7200: +0x2c0 (sequence on) and +0x2c4 (first frame) set, the death camera made.
+        deathRampFirst_ = true;
+        deathGameSpeed_ = 1.0f;
+        startDeathCamera();
         logEvent("game over");
     }
+}
+
+// RunDeathSequence 005f7200 puts a CSWCameraDeath (ctor 0063bbd0) on the scene's camera, aimed at the player
+// creature (+0x2d4). The ctor sets the turn rate +0x1c 30, the pitch angle +0x20 90, the distance +0x24 3.0, the
+// yaw blend +0x28 0.5, the pitch blend +0x2c 0.01, the distance blend +0x30 0.5, the lift +0x34 0.75 easing to
+// +0x38 0 by +0x3c 0.01. SetTarget 0063a770 starts the yaw target at the heading from the camera to the creature
+// (004aa0f0: atan2(-x, y)). The camera keeps the position and orientation the view had.
+void GameSession::startDeathCamera()
+{
+    DeathCamera& death = deathCamera_;
+    death = DeathCamera{};
+    // The player creature; a session whose party leader has no scene entity follows the controlled position.
+    const std::size_t target = controlledEntity();
+    const kotor::Vec3 body = target < scene_.entities.size() ? scene_.entities[target].position : controlledPosition();
+    const SceneCamera view = camera();
+    death.eye = view.eye;
+    death.fov = view.fovYDegrees > 0.0f ? view.fovYDegrees : 55.0f;
+    // The quaternion's yaw and pitch as 004a9f40 / 004aa020 read them, from the camera's up axis (its Y column):
+    // yaw atan2(-up.x, up.y), pitch atan2(up.z, |up.xy|), so pitch 0 looks straight down and 90 is level.
+    death.yaw = std::atan2(-view.up.x, view.up.y) * kDegrees;
+    death.pitch = std::atan2(view.up.z, std::hypot(view.up.x, view.up.y)) * kDegrees;
+    const kotor::Vec3 to = body - view.eye;
+    death.yawTarget = (std::fabs(to.x) < 1.0e-6f && std::fabs(to.y) < 1.0e-6f) ? 0.0f
+                                                                               : std::atan2(-to.x, to.y) * kDegrees;
+    death.lift = 0.75f;
+    death.target = target;
+    death.active = true;
+}
+
+// CSWCameraDeath::Update 0063a810, once per frame with the frame time (slowed by the sequence's game speed):
+// - the lift eases toward 0 by 1% a frame; the yaw target turns 30 degrees a second, kept in [0, 360);
+// - the camera's yaw is raised by whole turns until a turn more would pass the target, then moves half way to it;
+//   its pitch (raised by turns below the target 90 - 90 = 0) moves 1% of the way to straight down;
+// - the distance is the camera's distance to the creature moved half way to 3.0;
+// - the look point is the creature's position lifted by the lift, the eye that distance behind it along the new
+//   orientation's +Z (0043e250: the back axis, the quaternion being yaw about Z times pitch about X, 004acac0);
+// - a scene cast (Scene vtable +0x38, CHitInfo(0, 0xbfffffff, 0) ignoring the creature) from the look point to
+//   0.25 past the eye: on a hit the eye is the crossing plus 0.25 x the face normal (CHitInfo +0x40).
+void GameSession::tickDeathCamera(float dt)
+{
+    DeathCamera& death = deathCamera_;
+    if (!death.active) {
+        return;
+    }
+    constexpr float kRadians = 3.14159265358979f / 180.0f;
+    death.lift += (0.0f - death.lift) * 0.01f;
+    float yawTarget = dt * 30.0f + death.yawTarget;
+    if (yawTarget < 0.0f) {
+        yawTarget += 360.0f;
+    } else if (yawTarget >= 360.0f) {
+        yawTarget -= 360.0f;
+    }
+    death.yawTarget = yawTarget;
+    float yaw = death.yaw;
+    for (float next = yaw + 360.0f; next < yawTarget; next += 360.0f) {
+        yaw = next;
+    }
+    float pitchTarget = 90.0f - 90.0f;
+    if (pitchTarget < 0.0f) {
+        pitchTarget += 360.0f;
+    }
+    float pitch = death.pitch;
+    while (pitch < pitchTarget) {
+        pitch += 360.0f;
+    }
+    const float newYaw = (yawTarget - yaw) * 0.5f + yaw;
+    const float newPitch = (pitchTarget - pitch) * 0.01f + pitch;
+    const kotor::Vec3 feet = death.target < scene_.entities.size() ? scene_.entities[death.target].position
+                                                                   : controlledPosition();
+    const float distanceNow = kotor::length(feet - death.eye);
+    const float distance = (3.0f - distanceNow) * 0.5f + distanceNow;
+    const kotor::Vec3 look{feet.x, feet.y, feet.z + death.lift};
+    const float sy = std::sin(newYaw * kRadians);
+    const float cy = std::cos(newYaw * kRadians);
+    const float sp = std::sin(newPitch * kRadians);
+    const float cp = std::cos(newPitch * kRadians);
+    const kotor::Vec3 back{sp * sy, -sp * cy, cp};
+    kotor::Vec3 eye = look + back * distance;
+    const kotor::Vec3 away = kotor::normalize(eye - look);
+    kotor::Vec3 hit{};
+    kotor::Vec3 normal{};
+    if (kotor::sceneHitCheck(scene_, look, eye + away * 0.25f, static_cast<std::uint32_t>(death.target), hit, nullptr,
+                             &normal) != 0) {
+        eye = hit + normal * 0.25f;
+    }
+    death.eye = eye;
+    death.yaw = newYaw;
+    death.pitch = newPitch;
 }
 
 void GameSession::acknowledgeGameOver()
@@ -2446,6 +2673,9 @@ void GameSession::acknowledgeGameOver()
         return;
     }
     gameOverShown_ = false;
+    // 005f7330 at the end: game speed back to 1.0, +0x2c0 cleared and +0x2c4 set again.
+    deathGameSpeed_ = 1.0f;
+    deathRampFirst_ = true;
     partyWipeTimer_ = -1.0f; // latched until the party is alive again
     GameEndingState& ending = sim_->ending;
     ending.pending = true;
@@ -2496,7 +2726,18 @@ void GameSession::addPlayerClass(std::int32_t classId)
     }
     character_.secondClassId = classId;
     character_.secondClassLevel = 1;
-    logEvent("second class " + std::to_string(classId));
+    // Retail 0052ddc0 adds the class at level 0 (005a5d10) and gives the party the experience to the next level
+    // (005653a0); the level-up the player then takes in the new class grants its level-1 feats (feat.2da
+    // <class>_list 3, <class>_granted 1: the Jedi classes' lightsaber proficiency, Jedi Defense, Force
+    // Sensitive...). The class here starts at level 1 at once, so it gets those feats at once.
+    std::size_t granted = 0;
+    for (const std::int32_t feat : rules_.grantedFeats(classId, 1)) {
+        granted += character_.feats.insert(feat).second ? 1u : 0u;
+    }
+    if (granted > 0) {
+        syncPlayerToScriptWorld();
+    }
+    logEvent("second class " + std::to_string(classId) + " feats " + std::to_string(granted));
 }
 
 std::optional<std::vector<script::Value>> GameSession::actionAsForTest(
@@ -3180,15 +3421,15 @@ int runWorldStateFamilyTest(GameSession& game)
     {
         const std::array<float, 4> fraction{0.40f, 0.30f, 0.20f, 0.15f};
         const auto approx = [](double a, double b) { return std::fabs(a - b) <= 1e-4 * std::max(1.0, std::fabs(b)); };
-        check(approx(encounterPoints(3.0f, fraction), 3.375), "cr_points_table");
-        check(approx(encounterPoints(3.9f, fraction), 3.375), "cr_points_truncates");
-        check(approx(encounterPoints(0.0f, fraction), 1.0), "cr_points_zero");
-        check(approx(encounterPoints(0.5f, fraction), 1.0) && approx(encounterPoints(0.35f, fraction), 1.0 / 1.5)
-                  && approx(encounterPoints(0.25f, fraction), 1.0 / 2.25) && approx(encounterPoints(0.17f, fraction), 1.0 / 3.375)
-                  && approx(encounterPoints(0.05f, fraction), 1.0 / 5.0625),
+        check(approx(static_cast<double>(encounterPoints(3.0f, fraction)), 3.375), "cr_points_table");
+        check(approx(static_cast<double>(encounterPoints(3.9f, fraction)), 3.375), "cr_points_truncates");
+        check(approx(static_cast<double>(encounterPoints(0.0f, fraction)), 1.0), "cr_points_zero");
+        check(approx(static_cast<double>(encounterPoints(0.5f, fraction)), 1.0) && approx(static_cast<double>(encounterPoints(0.35f, fraction)), 1.0 / 1.5)
+                  && approx(static_cast<double>(encounterPoints(0.25f, fraction)), 1.0 / 2.25) && approx(static_cast<double>(encounterPoints(0.17f, fraction)), 1.0 / 3.375)
+                  && approx(static_cast<double>(encounterPoints(0.05f, fraction)), 1.0 / 5.0625),
               "cr_points_fractions");
-        check(approx(encounterPoints(60.0f, fraction), std::pow(1.5, 60.0))
-                  && approx(encounterPoints(-2.0f, fraction), 1.0 / 2.25),
+        check(approx(static_cast<double>(encounterPoints(60.0f, fraction)), std::pow(1.5, 60.0))
+                  && approx(static_cast<double>(encounterPoints(-2.0f, fraction)), 1.0 / 2.25),
               "cr_points_outside_table");
         check(encounterLevel(1.5f, 2) == 1, "encounter_level_one_hero_normal");
         check(encounterLevel(100.0f, 0) == 8, "encounter_level_pool_100");
@@ -3499,6 +3740,37 @@ int runEndgameFamilyTest(GameSession& game)
         check(panel.gameEnded() && !panel.gameOverPanelVisible(), "panel_then_ended");
     }
 
+    // ---- the party wipe's death sequence: the orbit camera and the game-speed ramp (005f7200, 005f7330, 0063a810) ----
+    {
+        settle(game);
+        game.update(0.05f, InputState{});
+        game.killPartyForTest();
+        game.update(0.05f, InputState{}); // the first update with everyone down starts the sequence
+        check(game.gameOverMessage() && game.deathCameraActive(), "death_sequence_starts_the_death_camera");
+        game.update(0.05f, InputState{}); // the sequence's first frame
+        const float first = game.deathGameSpeed();
+        game.update(0.05f, InputState{});
+        const float second = game.deathGameSpeed();
+        // t = 0.05 then 0.1: scale ln(0.0125) x -1.25 = 5.477; speed 1.0, then -ln(0.025) / 5.477 + 0.2 = 0.8735.
+        logInfo(concat("endgame: death speed ", first, " ", second));
+        check(std::fabs(first - 1.0f) < 0.001f && std::fabs(second - 0.8735f) < 0.002f,
+              "death_game_speed_eases_from_one");
+        const std::size_t led = game.controlledEntity();
+        const kotor::Vec3 feet = led < game.scene().entities.size() ? game.scene().entities[led].position
+                                                                    : game.controlledPosition();
+        const SceneCamera before = game.camera();
+        tickFor(game, 5.0f);
+        check(std::fabs(game.deathGameSpeed() - 0.2f) < 0.001f, "death_game_speed_a_fifth_after_four_seconds");
+        const SceneCamera after = game.camera();
+        // Distance halves its gap to 3.0 each frame (less where a wall pulls it in); the pitch eases toward straight down.
+        const float distance = kotor::length(after.eye - feet);
+        logInfo(concat("endgame: death camera distance ", distance, " forward z ", before.forward.z, " -> ",
+                       after.forward.z));
+        // The gap closes on the body's distance while the eye hangs off the lifted look point, so it settles near
+        // 3 + 2 x lift (the lift still easing from 0.75), not at 3.
+        check(distance <= 4.0f && after.forward.z < before.forward.z, "death_camera_orbits_down_toward_the_body");
+    }
+
     logInfo(ok ? "endgame family: PASS" : "endgame family: FAIL");
     return ok ? 0 : 20;
 }
@@ -3560,9 +3832,54 @@ int runRemainingActionsFamilyTest(GameSession& game)
     // ActionMoveAwayFromObject (23): opens the distance to at least the asked range.
     {
         const kotor::Vec3 me = api.position(pc);
-        as(trask, 23, {obj(pc), num(0), real(gapTo(me) + 3.0)});
+        as(trask, 23, {obj(pc), num(0), real(static_cast<double>(gapTo(me)) + 3.0)});
         tickFor(game, 8.0f);
         check(gapTo(me) > 2.0f, "move_away_gained_distance");
+    }
+
+    // ActionMoveAwayFromLocation (360): the same, from a point.
+    {
+        const kotor::Vec3 me = api.position(pc);
+        const std::int64_t spot = callAction(game, 213, {obj(pc)});
+        const float before = gapTo(me);
+        const std::vector<script::Value> from{script::Value::makeEngine(spot)};
+        as(trask, 360, {from, num(0), real(static_cast<double>(before) + 3.0)});
+        tickFor(game, 8.0f);
+        check(gapTo(me) > before + 1.0f, "move_away_from_location_gained_distance");
+    }
+
+    // A planted mine: detect, flag (0050e400), examine (0050e900), recover into the inventory (00518c40).
+    {
+        const std::size_t mine = api.entityFor(trask);
+        check(mine != static_cast<std::size_t>(-1), "mine_host_found");
+        if (mine != static_cast<std::size_t>(-1)) {
+            kotor::Entity& host = api.scene().entities[mine];
+            const kotor::Entity saved = host;
+            host.trapFlag = true;
+            host.trapDetectable = true;
+            host.trapDisarmable = true;
+            host.trapDetected = false;
+            host.trapDisarmed = false;
+            host.trapFlagged = false;
+            host.trapDetectDC = 1;
+            host.trapDisarmDC = 1;
+            host.trapType = 1;
+            const auto stacks = [&]() {
+                std::int32_t total = 0;
+                for (const InventoryItem& item : game.inventory()) {
+                    total += item.stack;
+                }
+                return total;
+            };
+            check(!game.flagTrap(mine) && !game.recoverTrap(mine), "undetected_mine_cannot_be_worked");
+            check(game.detectTrap(mine) && host.trapDetected, "mine_detected");
+            check(game.examineTrap(mine), "mine_examined");
+            check(game.flagTrap(mine) && host.trapFlagged, "mine_flagged_0050e400");
+            const std::int32_t before = stacks();
+            check(game.recoverTrap(mine) && host.trapDisarmed, "mine_recovered_00518c40");
+            check(stacks() == before + 1, "recovered_mine_enters_the_inventory");
+            host = saved;
+        }
     }
 
     // ActionForceFollowObject (167): closes it again and keeps the queue until cleared.
@@ -3582,6 +3899,8 @@ int runRemainingActionsFamilyTest(GameSession& game)
         check(!api.actor(trask).queue.empty()
                   && api.actor(trask).queue.front().kind == ActorActionKind::FollowObject,
               "follow_leader_queued");
+        // 0057a2b0 maps internal action 0x3d (ActionFollowLeader) to ACTION_FOLLOWLEADER 38; 0x37 stays 35.
+        check(callAction(game, 522, {obj(trask)}) == 38, "follow_leader_reports_action_followleader_0057a2b0");
         as(trask, 9, {});
     }
 

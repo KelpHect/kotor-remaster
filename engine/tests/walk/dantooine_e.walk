@@ -6,14 +6,14 @@ autodialogue off
 talk dan15_ancientdrd timeout=100
 dialogue first timeout=200
 goto 125,135 timeout=100
-fight range=40 timeout=200 heal=50
+fight range=40 kills=1 timeout=200 heal=50
 heal
 use dan15_compb timeout=100
 dialogue hint dan15_compb:13=2,dan15_compb:17=0,dan15_compb:18=4,dan15_compb:21=0,dan15_compb:22=2,dan15_compb:25=0,dan15_compb:26=0,dan15_compb:27=0,dan15_compb:1=0,dan15_compb:9=0,dan15_compb:11=2 timeout=200
 idle 3
 expect global DAN_LIFE_DONE = 1
 goto 170,135 timeout=100
-fight range=40 timeout=300 heal=50
+fight range=40 kills=1 timeout=300 heal=50
 heal
 use dan15_compw timeout=100
 dialogue hint dan15_compw:13=2,dan15_compw:17=0,dan15_compw:18=4,dan15_compw:21=0,dan15_compw:22=2,dan15_compw:25=0,dan15_compw:26=0,dan15_compw:27=0,dan15_compw:1=2,dan15_compw:9=2,dan15_compw:11=3 timeout=200

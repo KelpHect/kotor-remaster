@@ -1,6 +1,7 @@
 #include "render/VulkanPost.h"
 
 #include "core/Log.h"
+#include "render/GpuFatal.h"
 
 #include <SDL3/SDL.h>
 
@@ -205,7 +206,7 @@ bool VulkanPost::uploadNoise(std::string& error)
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &command;
         ok = vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
-        vkQueueWaitIdle(queue_);
+        gpuQueueIdle(device_, queue_, "vkQueueWaitIdle (video effect uploadNoise)");
         vkFreeCommandBuffers(device_, commandPool_, 1, &command);
     }
     vkDestroyBuffer(device_, staging, nullptr);
@@ -218,8 +219,9 @@ bool VulkanPost::uploadNoise(std::string& error)
 
 bool VulkanPost::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
                             VkCommandPool commandPool, VkQueue queue, VkFormat colorFormat,
-                            std::string& error)
+                            std::string& error, bool keepAlpha)
 {
+    keepAlpha_ = keepAlpha;
     device_ = device;
     physicalDevice_ = physicalDevice;
     commandPool_ = commandPool;
@@ -344,7 +346,7 @@ bool VulkanPost::initialize(VkDevice device, VkPhysicalDevice physicalDevice,
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
-        | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        | VK_COLOR_COMPONENT_B_BIT | (keepAlpha_ ? 0u : VK_COLOR_COMPONENT_A_BIT);
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blend.attachmentCount = 1;
@@ -438,7 +440,7 @@ bool VulkanPost::prepareAccum(std::string& error)
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &command;
     const bool ok = vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
-    vkQueueWaitIdle(queue_);
+    gpuQueueIdle(device_, queue_, "vkQueueWaitIdle (video effect prepareAccum)");
     vkFreeCommandBuffers(device_, commandPool_, 1, &command);
     if (!ok) {
         error = "speed blur image transition failed";
@@ -451,7 +453,7 @@ bool VulkanPost::resize(VkExtent2D extent, std::string& error)
     if (device_ == VK_NULL_HANDLE || pipeline_ == VK_NULL_HANDLE) {
         return true; // effect pass unavailable; frames stay single-pass
     }
-    vkDeviceWaitIdle(device_);
+    gpuIdle(device_, "vkDeviceWaitIdle (video effect resize)");
     destroyImage(copy_);
     destroyImage(accum_);
     blurPrimed_ = false;
@@ -600,7 +602,7 @@ void VulkanPost::shutdown()
     if (device_ == VK_NULL_HANDLE) {
         return;
     }
-    vkDeviceWaitIdle(device_);
+    gpuIdle(device_, "vkDeviceWaitIdle (video effect shutdown)");
     destroyImage(copy_);
     destroyImage(accum_);
     destroyImage(noise_);

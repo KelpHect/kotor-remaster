@@ -1,7 +1,10 @@
 #pragma once
 
+#include "render/RemasterSettings.h"
+
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ke {
@@ -19,6 +22,13 @@ struct Options {
     int maxFps = -1;          // --max-fps N: -1 takes the engine's default, 0 is no cap
     int backgroundFps = 15;   // --background-fps N: minimized or unfocused; 0 keeps the foreground rate
     bool startMinimized = false; // --start-minimized
+    // Remaster options (render/RemasterSettings.h). The application fills `remaster` from settings.ini and
+    // then applies `remasterArgs` (--remaster*, in command-line order) before the backend starts.
+    RemasterSettings remaster;
+    std::vector<std::pair<std::string, std::string>> remasterArgs;
+    // --remaster-reset-safe-mode: re-enables the GPU features that safe mode or the GPU watchdog turned off
+    // (render/GpuSafety.h).
+    bool remasterResetSafeMode = false;
     std::string soak;         // --soak idle|modules|ui: leak gate inside the main loop
     std::string soakModules;  // --soak-modules a,b,c: the varied set of the modules scenario
     std::string soakOut = "."; // --soak-out dir: samples and a scratch save
@@ -81,12 +91,16 @@ struct Options {
     bool avatarTest = false;
     bool thirdPerson = false;
     bool noMovies = false;
+    bool hideHud = false; // capture only: the in-game HUD layer is not drawn (the input script's `hud on|off` toggles it)
     bool startupMovies = false; // retail BeginIntro: leclogo, biologo, legal before the first screen
     std::string playDialogue;   // start this DLG with the controlled creature as owner (captures)
     bool noAutoAdvance = false; // dialogue entries wait for a click instead of following their voice
     bool noAudio = false;     // no device: the mixer is pumped by the frame clock instead
     std::string audioCapture; // write every bus and the final mix to <prefix>_<bus>.wav (diagnostic)
     double fixedDt = 0.0;     // > 0: every frame advances the session by this many seconds
+    std::string recordPath;   // --record: the whole run to this MP4 (app/Recorder.h)
+    int recordFps = 0;        // --record-fps (30 when --record is given): fixed dt 1/fps, no audio device
+    int recordSubsteps = 1;   // --record-substeps: renders per recorded frame (the game still steps once)
     bool cameraNoClip = false;
     std::string startMinigame;
     int playerAppearance = 92;
@@ -138,6 +152,10 @@ struct Options {
     double seconds = 0.0;    // 0 = unlimited
     std::string title = "KotOR Remaster - Engine Scaffold";
     std::string install;
+    // --override-dir (repeatable; KOTOR_OVERRIDE_DIRS entries come first): folders that act as extra Override
+    // folders, outside the install. --override-max-size: largest texture side a pack texture keeps.
+    std::vector<std::string> overrideDirs;
+    int overrideMaxSize = 2048;
     std::string module;
     std::string screenshot;
     // Gallery shots: entry | creature[:n] | placeable[:n] | door[:n] | x,y,z,lx,ly,lz[,fov].
@@ -183,6 +201,14 @@ struct Options {
     bool vmJsonSummary = false;
     int vmLimit = 0;
     int vmBudget = 0x1FFFF; // Retail's instruction limit (005d2bd0).
+    // rm-post test tools (the rm-post settings themselves live in `remaster`).
+    bool gpuTimes = false;   // --gpu-times: Vulkan timestamps around each frame, summary at exit
+    int perfLog = 0;         // --perf-log [frames]: per-pass GPU times of the remaster frame, a summary every n frames
+    std::string textureDump; // --texture-dump DIR: write the module's scene textures and exit (tests)
+    // --resize-at FRAME:WxH: the window takes this size at that frame (resize tests).
+    int resizeFrame = 0;
+    int resizeWidth = 0;
+    int resizeHeight = 0;
 };
 
 enum class ParseAction { Run, Help, Version, Error };

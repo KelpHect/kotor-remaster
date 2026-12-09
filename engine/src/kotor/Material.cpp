@@ -2,6 +2,7 @@
 // texture, the light a dynamic object reads, and VIS room culling.
 
 #include "kotor/Formats.h"
+#include "kotor/TextureCache.h"
 
 #include <vector>
 #include <cstdlib>
@@ -35,16 +36,31 @@ bool imageHasAlpha(const Image& image)
 }
 
 // Loads one shipped texture with its TXI. Returns false when absent or undecodable.
-bool loadTexture(Install& install, const std::string& name, Texture& out)
+// VRAM the textures read from extra override folders may take together in one scene (RGBA8 plus mips). The
+// shared-GPU cap is 3000 MB for the whole run; the rest is geometry, the remaster targets and ray tracing.
+constexpr std::uint64_t kPackTextureBudget = 1200ull * 1024u * 1024u;
+
+std::uint64_t textureBytes(int width, int height)
+{
+    return static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4u * 4u / 3u;
+}
+
+bool loadTexture(Install& install, const std::string& name, Texture& out, Scene* scene = nullptr)
 {
     std::uint32_t type = 0;
-    auto data = install.findTexture(name, &type);
+    int texturePack = 0;
+    auto data = install.findTexture(name, &type, nullptr, &texturePack);
     if (!data.has_value()) {
         return false;
     }
     try {
-        const auto separate = install.find(name, 2022);
+        int txiPack = 0;
+        const auto separate = install.find(name, 2022, nullptr, &txiPack);
         std::string txiText = type == resType(ResType::Tpc) ? tpcEmbeddedTxi(*data) : std::string{};
+        // A TXI in an override folder replaces the one embedded in a shipped TPC; a pack TPC keeps its own.
+        if (separate.has_value() && txiPack > 0 && texturePack == 0) {
+            txiText.clear();
+        }
         if (txiText.empty() && separate.has_value()) {
             txiText.assign(separate->begin(), separate->end());
         }
@@ -64,10 +80,33 @@ bool loadTexture(Install& install, const std::string& name, Texture& out)
                 && out.image.width > 0 && out.image.height > 1) {
                 const std::size_t row = static_cast<std::size_t>(out.image.width) * 4u;
                 for (int y = 0; y < out.image.height / 2; ++y) {
-                    std::swap_ranges(out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * y),
-                                     out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * (y + 1)),
-                                     out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * (out.image.height - 1 - y)));
+                    std::swap_ranges(out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * static_cast<std::size_t>(y)),
+                                     out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * static_cast<std::size_t>(y + 1)),
+                                     out.image.rgba.begin() + static_cast<std::ptrdiff_t>(row * static_cast<std::size_t>(out.image.height - 1 - y)));
                 }
+            }
+        }
+        if (texturePack > 0 && out.image.width > 0 && out.image.height > 0) {
+            // Community packs ship up to 4K textures: box-filter down to --override-max-size, and further while
+            // the scene's pack textures together exceed the VRAM budget.
+            const int cap = Install::packTextureMaxSize();
+            const int original = std::max(out.image.width, out.image.height);
+            const auto fits = [&](const Image& image) {
+                const int side = std::max(image.width, image.height);
+                if (cap > 0 && side > cap) {
+                    return false;
+                }
+                return scene == nullptr || side <= 256
+                    || scene->packTextureBytes + textureBytes(image.width, image.height) <= kPackTextureBudget;
+            };
+            while (!fits(out.image) && out.image.width >= 2 && out.image.height >= 2) {
+                out.image = downsampleImage(out.image, out.image.width / 2, out.image.height / 2);
+            }
+            if (std::max(out.image.width, out.image.height) < original && scene != nullptr) {
+                ++scene->packTexturesShrunk;
+            }
+            if (scene != nullptr) {
+                scene->packTextureBytes += textureBytes(out.image.width, out.image.height);
             }
         }
         out.hasAlpha = imageHasAlpha(out.image);
@@ -170,7 +209,7 @@ std::uint32_t ensureOptionalTexture(Scene& scene, Install& install, const std::s
         return it->second;
     }
     Texture texture;
-    if (!loadTexture(install, name, texture)) {
+    if (!loadTexture(install, name, texture, &scene)) {
         scene.textureIndex[name] = kNoTexture;
         return kNoTexture;
     }
@@ -250,6 +289,7 @@ TextureBatch makeMaterialBatch(Scene& scene, Install& install, const MdlMeshTria
     TextureBatch batch;
     batch.blend = triangle.blend;
     batch.texture = ensureSceneTexture(scene, install, triangle.texture);
+    batch.selfIllumColour = triangle.selfIllum;
     // A scene not built by loadModule (chargen, menu) has no default texture at index 0.
     const bool hasTexture = batch.texture < scene.textures.size();
     const TxiInfo txi = hasTexture ? scene.textures[batch.texture].txi : TxiInfo{};
@@ -476,7 +516,7 @@ void heightToNormal(Image& image, float scale, int cellsX, int cellsY)
     }
     const std::vector<std::uint8_t> source = image.rgba;
     const auto height = [&](int x, int y) {
-        return static_cast<float>(source[(static_cast<std::size_t>(y) * image.width + x) * 4u]) / 255.0f;
+        return static_cast<float>(source[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4u]) / 255.0f;
     };
     for (int y = 0; y < image.height; ++y) {
         for (int x = 0; x < image.width; ++x) {
@@ -492,7 +532,7 @@ void heightToNormal(Image& image, float scale, int cellsX, int cellsY)
             const float dy = (here - height(x, top + (inY + 1) % cellH)) * scale;
             const float inv = 1.0f / std::sqrt(dx * dx + dy * dy + 1.0f);
             const auto encode = [](float v) { return static_cast<std::uint8_t>(static_cast<int>(v * 127.0f + 128.0f)); };
-            std::uint8_t* out = &image.rgba[(static_cast<std::size_t>(y) * image.width + x) * 4u];
+            std::uint8_t* out = &image.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4u];
             out[0] = encode(dy * inv);
             out[1] = encode(-dx * inv);
             out[2] = encode(inv);
@@ -523,7 +563,7 @@ BumpCell bumpCellAt(const TextureBatch& batch, float clock)
 
 float batchAlphaRef(const TextureBatch& batch, Vec3 eye)
 {
-    if (batch.maxDistance <= 0.0f) {
+    if (batch.maxDistance <= 0.0f || batch.natureGrass) { // lane nature fades its blades in the vertex shader
         return batch.alphaRef;
     }
     // Retail 004a6d30: a chunk's alpha is 1 - (d2 - 225) / (900 - 225), so it fades over 15 to 30 m
@@ -541,6 +581,25 @@ float batchAlphaRef(const TextureBatch& batch, Vec3 eye)
     }
     const float fade = std::max(1.0f - (squared - 225.0f) / (900.0f - 225.0f), 0.001f);
     return batch.alphaRef / fade;
+}
+
+float matterAlphaRef(const TextureBatch& batch)
+{
+    const bool blended = batch.blend == BlendMode::Alpha;
+    if (blended && !batch.envMask) {
+        return std::max(batch.alphaRef, 0.5f);
+    }
+    if (batch.alphaRef >= 0.0f) {
+        return batch.alphaRef;
+    }
+    if (batch.envMask && batch.lightmap != kNoTexture) {
+        // A lightmapped environment-masked surface (retail 0046ff70 / 830258): a floor or wall whose texel alpha only
+        // weighs the env map; the output alpha is the vertex's, so it is solid even when blended. Tested at half alpha,
+        // danm14aa's Enclave paths (lda_flr01/02 under cm_dantne, blended) lost every shiny texel from the haze depth:
+        // the composite took them for open sky and laid the sky's haze on the floor, a mirror of the dusk sky.
+        return -1.0f;
+    }
+    return blended ? 0.5f : -1.0f;
 }
 
 Vec3 batchFogColour(const TextureBatch& batch, Vec3 sceneFog)
@@ -594,20 +653,22 @@ constexpr std::size_t kSunAmbientLight = static_cast<std::size_t>(-2);
 constexpr std::size_t kSunDiffuseLight = static_cast<std::size_t>(-3);
 
 SampledLight sampleLights(const Scene& scene, Vec3 position, bool useMultiplier, bool roomPass = false,
-                          std::vector<std::pair<std::size_t, Scene::WorldLight>>* chosen = nullptr)
+                          std::vector<std::pair<std::size_t, Scene::WorldLight>>* chosen = nullptr,
+                          const Vec3* sortFrom = nullptr)
 {
+    const Vec3 sortPoint = sortFrom != nullptr ? *sortFrom : position;
     SampledLight out;
     // Retail 00607610 hands the ARE's DynAmbientColor to scene +0x88 (0044fcd0), and 00451674 makes
     // that GL_LIGHT_MODEL_AMBIENT. It reaches everything that is lit, whichever lights are picked.
     out.ambient = scene.dynamicAmbient;
     // Retail's sun is the shipped model gidy_sun, placed at 4000, 4500, 7000 (00608edd to 00608f13),
     // with the ARE's colours set on its two lights (00606490, 006058c0). Its lights compete for the
-    // three slots like any other: priority 1, type 1, radius 100000, one of them ambient only.
-    constexpr Vec3 kSunPosition{4000.0f, 4500.0f, 7000.0f};
+    // three slots like any other: priority 1, type 1, radius 100000, one of them ambient only. The position
+    // is retail's unless a remaster scene light file moved it (Scene::sunPosition).
     constexpr float kSunRadius = 100000.0f;
     std::array<Scene::WorldLight, 2> sun{};
     for (Scene::WorldLight& light : sun) {
-        light.position = kSunPosition;
+        light.position = scene.sunPosition;
         light.radius = kSunRadius;
         light.priority = 1;
         light.dynamicType = 1;
@@ -634,16 +695,17 @@ SampledLight sampleLights(const Scene& scene, Vec3 position, bool useMultiplier,
     std::array<Pick, 3> picks{};
     std::size_t picked = 0;
     const auto consider = [&](const Scene::WorldLight& light) {
-        if (light.radius <= 0.0f
-            || (light.colour.x <= 0.0f && light.colour.y <= 0.0f && light.colour.z <= 0.0f)) {
+        // 004a3cf0 leaves out a light whose colour is exactly black or whose radius is exactly 0; a negative colour
+        // (a darkening light) stays. 004a2f30 gives a negative radius the reach 100000.
+        if (light.radius == 0.0f || (light.colour.x == 0.0f && light.colour.y == 0.0f && light.colour.z == 0.0f)) {
             return;
         }
         if (roomPass && light.dynamicType != 1) {
             return; // 004a4480 keeps only type 1 for room parts (004a44d6)
         }
-        const float dx = light.position.x - position.x;
-        const float dy = light.position.y - position.y;
-        const float reach = std::sqrt(dx * dx + dy * dy) / light.radius;
+        const float dx = light.position.x - sortPoint.x;
+        const float dy = light.position.y - sortPoint.y;
+        const float reach = light.radius < 0.0f ? 100000.0f : std::sqrt(dx * dx + dy * dy) / light.radius;
         if (reach > 1.0f && !roomPass) { // 0046e5c0 picks for rooms with 1: no reach cut (004a3cf0)
             return;
         }
@@ -776,15 +838,17 @@ SampledLight objectSceneLight(const Scene& scene, std::uint32_t entity, Vec3 pos
     return out;
 }
 
-SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended)
+SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended, const Vec3* focus)
 {
     // Room parts are drawn by 00455710 under the lights 00450c30 binds through light-manager slot 2
     // (004a4480): from the list 004a3cf0 sorted (called with 1 from 0046e5c0, so no reach cut), only
     // lights with dynamic type 1 (+0x70 == 1, test at 004a44d6), at most three, bound by 004a4580 with
     // colour x fade x multiplier (+0x8c, 004a4a3d) into GL_LIGHT1..3; GL_LIGHT0 stays off (004a4549 ->
     // 0044da80, only 00401c43 / 0040468f turn it on, from 007a3c50, which nothing writes). The sun's
-    // two gidy_sun lights are type 1. Inferred: the sort point is the part's (retail measures from
-    // scene +0xa8, not decoded). Paired frames: texel x self illumination alone on end_m01ab and
+    // two gidy_sun lights are type 1. The sort point is the scene focus (scene +0xa8, passed by 00451340 to
+    // 0046e5c0 and on to the light manager's 004a2f30), which the client's frame update 00602eb0 sets through
+    // Scene::SetSceneFocus 00458ba0 to the party leader's position (party slot 0, +0x24), or to 5 m ahead of
+    // the camera (0062ed30) while its +0xb4 mode is on; with no focus given, the part's own point. Paired frames: texel x self illumination alone on end_m01ab and
     // sw_m01aa_10_E lhr_wall01 (retail 72,73,73 from 214 x 0.31) and sw_m01aa_08a_E lhr_wall07 (47,39,39
     // from 93,79,79 x 0.47), whose nearby lights are type 2.
     // RETAIL row 41 (palm_order_m41aa / m01aa): every frame runs 004a4580 once, then 00455710 draws every
@@ -792,7 +856,7 @@ SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended)
     // m41aa 004a4580 finds only type 2 lights and disables GL_LIGHT1..3, so all 52 room parts draw under
     // the model ambient alone; the palms are objects (OR_SmallPalm01/02, drawn after their own
     // ShadowAurora bind), not room parts.
-    SampledLight light = sampleLights(scene, position, true, true);
+    SampledLight light = sampleLights(scene, position, true, true, nullptr, focus);
     // Inferred from pairs: retail switches the model ambient between black (00451635) and DynAmbient
     // (00451674). Blended meshes without a lightmap measure as drawn under black (lta_flr01a in
     // tat_m18aa: a difference of 8.5 without DynAmbient, 28.2 with it; sta_m45aa and end_m01ab agree),
@@ -801,6 +865,16 @@ SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended)
         light.ambient = light.ambient - scene.dynamicAmbient;
     }
     return light;
+}
+
+void relightRoomParts(Scene& scene, Vec3 focus)
+{
+    // Every room part draws under the lights picked once per frame from the scene focus (see roomMeshLight).
+    for (TextureBatch& batch : scene.batches) {
+        if (batch.bakedLight && !batch.roomObject) {
+            batch.baked = roomMeshLight(scene, batch.center, batch.blend != BlendMode::Opaque, &focus);
+        }
+    }
 }
 
 namespace {
@@ -861,13 +935,11 @@ void fillGrassNoise(std::array<float, 256>& field, std::uint32_t& random)
     random = rand.state;
 }
 
-// WindManager::GetGlobalWindNoPoint 004a5950 at `point`, scale 1: the global wind times the
-// noise under the point, turned by two angles of up to the maximum deviations.
-Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
+// The noise under `point` and the turn by the two deviation angles (WindManager 004a5950 and 004a6050 alike):
+// `base(noise)` is the vector turned.
+template <typename Base>
+Vec3 windTurned(const GrassField& field, Vec3 point, Base base)
 {
-    if (field.wind.x == 0.0f && field.wind.y == 0.0f && field.wind.z == 0.0f) {
-        return field.wind;
-    }
     // ftol (truncate), times 4, absolute, modulo 16.
     const int cellX = std::abs(static_cast<int>(point.x) * 4) & 15;
     const int cellY = std::abs(static_cast<int>(point.y) * 4) & 15;
@@ -876,7 +948,7 @@ Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
              + (1.0f - field.blend) * field.noise[static_cast<std::size_t>(index)];
     };
     const float noise = noiseAt(cellX * 16 + cellY);
-    const Vec3 wind = field.wind * noise;
+    const Vec3 wind = base(noise);
     float first = 0.0f;
     float second = 0.0f;
     if (field.deviation != 0.0f) {
@@ -890,7 +962,7 @@ Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
     // 004aadf0 / 004aae30: 32-step cosine and sine tables (00743fe8, 00744070), index
     // round(angle * 32 / 2pi) & 31.
     const auto step = [](float angle) {
-        const int index = static_cast<int>(std::nearbyint(static_cast<double>(angle) * 5.0929580f)) & 31;
+        const int index = static_cast<int>(std::nearbyint(static_cast<double>(angle) * static_cast<double>(5.0929580f))) & 31;
         return static_cast<double>(index) * (6.283185307179586 / 32.0);
     };
     const float cosFirst = static_cast<float>(std::cos(step(first)));
@@ -905,7 +977,28 @@ Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
     return grassRotate(turn, wind);
 }
 
+// WindManager::GetGlobalWindNoPoint 004a5950 at `point`, scale 1: the global wind times the
+// noise under the point, turned by two angles of up to the maximum deviations.
+Vec3 grassGlobalWind(const GrassField& field, Vec3 point)
+{
+    if (field.wind.x == 0.0f && field.wind.y == 0.0f && field.wind.z == 0.0f) {
+        return field.wind;
+    }
+    return windTurned(field, point, [&](float noise) { return field.wind * noise; });
+}
+
 } // namespace
+
+Vec3 sceneWind(const GrassField& field, Vec3 point, float scale)
+{
+    // 004a6050: no global wind and no point source push here gives the (zero) global wind back.
+    const Vec3 push = grassPointWind(field, point);
+    if (field.wind.x == 0.0f && field.wind.y == 0.0f && field.wind.z == 0.0f && push.x == 0.0f && push.y == 0.0f
+        && push.z == 0.0f) {
+        return field.wind;
+    }
+    return windTurned(field, point, [&](float noise) { return field.wind * (noise * scale) + push; });
+}
 
 std::size_t addGrass(Scene& scene, Install& install, const GrassParams& params,
                      const std::map<std::uint32_t, std::vector<MdlMeshTriangle>>& walkmesh,
@@ -959,7 +1052,7 @@ std::size_t addGrass(Scene& scene, Install& install, const GrassParams& params,
         Vec3 low{}, high{};
     };
     std::map<std::tuple<std::uint32_t, int, int>, BinFaces> bins;
-    const auto roundMilli = [](float value) { return static_cast<float>(std::floor(value / 0.001 + 0.5) * 0.001); };
+    const auto roundMilli = [](float value) { return static_cast<float>(std::floor(static_cast<double>(value) / 0.001 + 0.5) * 0.001); };
     for (const auto& [room, triangles] : walkmesh) {
         if (triangles.empty()) {
             continue;
@@ -986,7 +1079,7 @@ std::size_t addGrass(Scene& scene, Install& install, const GrassParams& params,
             const Vec3& c1 = triangle.v[1].position;
             const Vec3& c2 = triangle.v[2].position;
             const double area = 0.5 * static_cast<double>(length(cross(c1 - c0, c2 - c1)));
-            const int blades = static_cast<int>(std::nearbyint(area * params.density));
+            const int blades = static_cast<int>(std::nearbyint(area * static_cast<double>(params.density)));
             if (blades <= 0) {
                 continue;
             }
@@ -1381,7 +1474,7 @@ bool captureCameraPose(const Scene& scene, const std::string& fullSpec, Vec3& ey
         const std::size_t split = spec.find(':', 8u);
         const std::string part = spec.substr(8u, split == std::string::npos ? std::string::npos : split - 8u);
         const std::size_t index = split == std::string::npos
-            ? 0u : static_cast<std::size_t>(std::strtoul(spec.c_str() + split + 1u, nullptr, 10));
+            ? 0u : std::size_t{std::strtoul(spec.c_str() + split + 1u, nullptr, 10)};
         std::vector<std::pair<float, Vec3>> found;
         for (const EmitterInstance& emitter : scene.emitters) {
             if (emitter.entity != UINT32_MAX || emitter.textureMissing || !emitter.poseValid) {
@@ -1468,7 +1561,7 @@ bool captureCameraPose(const Scene& scene, const std::string& fullSpec, Vec3& ey
             return length(a->position - scene.entry) < length(b->position - scene.entry);
         });
         const std::size_t index = colon == std::string::npos
-            ? 0u : static_cast<std::size_t>(std::strtoul(spec.c_str() + colon + 1u, nullptr, 10));
+            ? 0u : std::size_t{std::strtoul(spec.c_str() + colon + 1u, nullptr, 10)};
         if (index >= found.size()) {
             return false;
         }
@@ -1627,7 +1720,7 @@ float gridSample(const std::vector<float>& grid, float u, float v, int width, in
     const float fv = v - static_cast<float>(v0);
     const int u1 = (u0 + 1) % width;
     const int v1 = (v0 + 1) % height;
-    const auto at = [&](int x, int y) { return grid[static_cast<std::size_t>(y) * width + x]; };
+    const auto at = [&](int x, int y) { return grid[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)]; };
     return ((1.0f - fu) * at(u0, v0) + fu * at(u1, v0)) * (1.0f - fv)
         + ((1.0f - fu) * at(u0, v1) + fu * at(u1, v1)) * fv;
 }
@@ -1644,9 +1737,9 @@ ProceduralTexture makeProceduralTexture(std::size_t index, const Texture& textur
     const int fallback = water ? 31 : 15;
     state.gridWidth = texture.txi.gridWidth > 0 ? texture.txi.gridWidth : fallback;
     state.gridHeight = texture.txi.gridHeight > 0 ? texture.txi.gridHeight : fallback;
-    const std::size_t cells = static_cast<std::size_t>(state.gridWidth) * state.gridHeight;
+    const std::size_t cells = static_cast<std::size_t>(state.gridWidth) * static_cast<std::size_t>(state.gridHeight);
     state.original = texture.image.rgba;
-    state.heights.assign(static_cast<std::size_t>(texture.image.width) * texture.image.height, 127u);
+    state.heights.assign(static_cast<std::size_t>(texture.image.width) * static_cast<std::size_t>(texture.image.height), 127u);
     state.next.assign(cells, 0.0f);
     state.current.assign(cells, 0.0f);
     state.previous.assign(cells, 0.0f);
@@ -1660,7 +1753,7 @@ ProceduralTexture makeProceduralTexture(std::size_t index, const Texture& textur
         const float v = static_cast<float>(y) / static_cast<float>(state.gridHeight) * 2.0f - 1.0f;
         for (int x = 0; x < state.gridWidth; ++x) {
             const float u = static_cast<float>(x) / static_cast<float>(state.gridWidth) * 2.0f - 1.0f;
-            state.current[static_cast<std::size_t>(y) * state.gridWidth + x] =
+            state.current[static_cast<std::size_t>(y) * static_cast<std::size_t>(state.gridWidth) + static_cast<std::size_t>(x)] =
                 std::sin((1.0f - std::sqrt(u * u + v * v)) * 3.14159265358979f) * 127.0f;
         }
     }
@@ -1682,8 +1775,8 @@ void proceduralArturoWave(ProceduralTexture& state, bool poke)
         for (int x = 0; x < width; ++x) {
             const int left = (x + width - 1) % width;
             const int right = (x + 1) % width;
-            const auto at = [&](int cx, int cy) { return state.current[static_cast<std::size_t>(cy) * width + cx]; };
-            const std::size_t cell = static_cast<std::size_t>(y) * width + x;
+            const auto at = [&](int cx, int cy) { return state.current[static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(cx)]; };
+            const std::size_t cell = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
             float value = (at(left, y) + at(right, y) + at(x, up) + at(x, down)) * 0.5f - state.previous[cell];
             if (poke && x == pokeX && y == pokeY) {
                 value += static_cast<float>((proceduralRandom(state) & 0xff) - 128);
@@ -1719,7 +1812,7 @@ void proceduralWaterWave(ProceduralTexture& state, float step, bool poke)
     const int size = state.gridWidth;
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
-            const std::size_t cell = static_cast<std::size_t>(y) * size + x;
+            const std::size_t cell = static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x);
             const float centre = state.next[cell] - 127.0f;
             float force = 0.0f;
             for (int i = 0; i < 3; ++i) {
@@ -1729,7 +1822,7 @@ void proceduralWaterWave(ProceduralTexture& state, float step, bool poke)
                         continue; // its weight is zero
                     }
                     const int column = (x + j + size - 1) % size;
-                    const float other = state.next[static_cast<std::size_t>(row) * size + column] - 127.0f;
+                    const float other = state.next[static_cast<std::size_t>(row) * static_cast<std::size_t>(size) + static_cast<std::size_t>(column)] - 127.0f;
                     force += (other - centre) * stiffness[i][j];
                 }
             }
@@ -1742,12 +1835,12 @@ void proceduralWaterWave(ProceduralTexture& state, float step, bool poke)
     if (poke) {
         const int pokeX = proceduralRandom(state) % size;
         const int pokeY = proceduralRandom(state) % size;
-        state.previous[static_cast<std::size_t>(pokeX) * size + pokeY] +=
+        state.previous[static_cast<std::size_t>(pokeX) * static_cast<std::size_t>(size) + static_cast<std::size_t>(pokeY)] +=
             static_cast<float>(proceduralRandom(state) % 127);
     }
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
-            const std::size_t cell = static_cast<std::size_t>(y) * size + x;
+            const std::size_t cell = static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x);
             float value = state.current[cell] + 127.0f;
             if (value < 40.0f) {
                 value = 40.0f;
@@ -1774,9 +1867,9 @@ void proceduralSmoothHeights(std::vector<std::uint8_t>& heights, int width, int 
             const int left = (x + width - 1) % width;
             const int right = (x + 1) % width;
             const auto at = [&](int cx, int cy) {
-                return static_cast<unsigned>(heights[static_cast<std::size_t>(cy) * width + cx]);
+                return static_cast<unsigned>(heights[static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(cx)]);
             };
-            out[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(
+            out[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(
                 (at(x, up) >> 3u) + (at(left, y) >> 3u) + (at(x, y) >> 1u) + (at(right, y) >> 3u) + (at(x, down) >> 3u));
         }
     }
@@ -1789,7 +1882,7 @@ void proceduralDistort(const std::vector<std::uint8_t>& heights, const std::vect
 {
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            const float value = static_cast<float>(heights[static_cast<std::size_t>(y) * width + x]);
+            const float value = static_cast<float>(heights[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)]);
             int dx = 0;
             int dy = 0;
             if (byAngle) {
@@ -1802,7 +1895,7 @@ void proceduralDistort(const std::vector<std::uint8_t>& heights, const std::vect
             }
             const std::size_t from =
                 static_cast<std::size_t>(((y + dy + height) & (height - 1)) * width + ((x + dx + width) & (width - 1)));
-            const std::size_t to = static_cast<std::size_t>(y) * width + x;
+            const std::size_t to = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
             for (std::size_t channel = 0; channel < 4u; ++channel) {
                 out[to * 4u + channel] = original[from * 4u + channel];
             }
@@ -1830,7 +1923,7 @@ bool stepProceduralTexture(ProceduralTexture& state, Texture& texture, float dt)
         const float stepV = static_cast<float>(state.gridHeight) / static_cast<float>(height);
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
-                state.heights[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(static_cast<int>(
+                state.heights[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(static_cast<int>(
                     gridSample(state.next, static_cast<float>(x) * stepU, static_cast<float>(y) * stepV,
                                state.gridWidth, state.gridHeight)));
             }
@@ -1858,7 +1951,7 @@ bool stepProceduralTexture(ProceduralTexture& state, Texture& texture, float dt)
                     const float v = static_cast<float>(y) * stepV;
                     const float older = gridSample(state.previous, u, v, state.gridWidth, state.gridHeight);
                     const float newer = gridSample(state.current, u, v, state.gridWidth, state.gridHeight);
-                    state.heights[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(
+                    state.heights[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(
                         std::lrintf((1.0f - state.blend) * older + state.blend * newer + 127.0f) & 0xff);
                 }
             }

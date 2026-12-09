@@ -1,0 +1,23 @@
+{
+  "_comment": "Deterministic capture points for Classic vs remaster side-by-sides (docs/remaster/pathtracing.md 'Capture points'). Every run: hidden Vulkan window, fixed size, --fixed-dt, a fixed frame count, a module and a capture camera; no save is loaded. Option sets are applied to every point.",
+  "size": [2560, 1440],
+  "fixed_dt": 0.0166667,
+  "frames": 240,
+  "reference_frames": 600,
+  "points": [
+    {"name": "endar_spire_bridge", "module": "end_m01aa", "camera": "creature:0"},
+    {"name": "leviathan_floors", "module": "lev_m40aa", "camera": "entry"},
+    {"name": "manaan_docks", "module": "manm26ad", "camera": "entry"},
+    {"name": "manaan_ahto_west", "module": "manm26aa", "camera": "entry"},
+    {"name": "taris_upper_city", "module": "tar_m02aa", "camera": "entry"},
+    {"name": "star_forge", "module": "sta_m45aa", "camera": "entry"}
+  ],
+  "option_sets": {
+    "classic": [],
+    "remaster": ["--remaster"],
+    "hybrid_rt": ["--remaster", "--rt-shadows", "--rt-reflections", "--rt-ao", "--rt-gi"],
+    "hybrid_rt_caustics": ["--remaster", "--rt-shadows", "--rt-reflections", "--rt-ao", "--rt-gi", "--rt-caustics"],
+    "pt": ["--remaster", "--pt", "--rt-caustics"],
+    "pt_reference": ["--remaster", "--pt-reference", "--rt-caustics"]
+  }
+}

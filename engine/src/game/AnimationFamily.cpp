@@ -721,6 +721,50 @@ int runAnimationFamilyTest(GameSession& game)
         game.endDialogue();
     }
 
+    // ---- head follow blend: the LookAtAnimation clip's orientation keys slerp (00481dc0 / 00486140) ----------
+    if (trask != kNone && bodyMesh(scene, trask) != nullptr) {
+        std::size_t other = kNone;
+        for (std::size_t i = 0; i < scene.entities.size() && other == kNone; ++i) {
+            if (i != trask && scene.entities[i].kind == kotor::EntityKind::Creature) {
+                other = i;
+            }
+        }
+        if (other != kNone) {
+            kotor::EntityMesh& mesh = *bodyMesh(scene, trask);
+            const kotor::Vec3 kept = scene.entities[other].position;
+            const kotor::Entity& self = scene.entities[trask];
+            const float at = self.bearing + 0.5f;
+            scene.entities[other].position = {self.position.x + 3.0f * std::cos(at), self.position.y + 3.0f * std::sin(at),
+                                              self.position.z + 1.2f};
+            game.headFollow_.clear();
+            game.headFollow_.push_back({trask, other, 1.2f, 0.8f});
+            const auto rest = [&] {
+                mesh.headYaw = 0.0f;
+                mesh.headPitch = 0.0f;
+            };
+            rest();
+            game.tickHeadFollow(0.25f);
+            const kotor::Mat3 full = mesh.headTurn;
+            rest();
+            game.tickHeadFollow(0.125f);
+            const kotor::Mat3 half = mesh.headTurn;
+            float worst = 0.0f;
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    const float twice = half.m[i][0] * half.m[0][j] + half.m[i][1] * half.m[1][j] + half.m[i][2] * half.m[2][j];
+                    worst = std::max(worst, std::fabs(twice - full.m[i][j]));
+                }
+            }
+            note(concat("head follow half step squared vs full step: worst ", worst, " yaw ", mesh.headYaw, " pitch ",
+                        mesh.headPitch));
+            check(mesh.headYaw != 0.0f && mesh.headPitch != 0.0f && worst < 1e-3f, "head_follow_blend_is_a_slerp");
+            game.headFollow_.clear();
+            scene.entities[other].position = kept;
+            rest();
+            mesh.headTurn = kotor::Mat3{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
+        }
+    }
+
     // ---- the head follows its own clips and the body's blend ----------------------------------
     if (trask != kNone) {
         kotor::EntityMesh* mesh = bodyMesh(scene, trask);
@@ -791,7 +835,10 @@ int runAnimationFamilyTest(GameSession& game)
             game.updateAnimations(kTick);
         }
     };
-    const auto clipOf = [&](std::size_t entity) { return lowerOf(bodyMesh(scene, entity)->animation); };
+    const auto clipOf = [&](std::size_t entity) {
+        const kotor::EntityMesh* mesh = bodyMesh(scene, entity);
+        return mesh != nullptr ? lowerOf(mesh->animation) : std::string{};
+    };
     const auto equipCase = [&](std::size_t entity, const WieldCase& c) {
         const std::uint32_t object = game.objectOfBody(entity);
         grantWeaponFeats(game, object); // Whether the sheet may hold it is the items gate's matter.
@@ -991,12 +1038,16 @@ int runAnimationFamilyTest(GameSession& game)
 
             // An attack plays its class's clip and returns to the stance.
             game.playAttackClip(entity);
-            bodyMesh(scene, entity)->stanceAttack = 0;
+            if (kotor::EntityMesh* attacker = bodyMesh(scene, entity)) {
+                attacker->stanceAttack = 0;
+            }
             const std::string attack = clipOf(entity);
             // The first attack this mesh has played may not be index 0 by now; compare the family.
             const std::string family(c.attack, 2);
             check(attack.rfind(family, 0) == 0, tag + "_attack_clip");
-            const float attackLength = bodyMesh(scene, entity)->model->animationDuration(bodyMesh(scene, entity)->animation);
+            const kotor::EntityMesh* attackMesh = bodyMesh(scene, entity);
+            const float attackLength = attackMesh != nullptr && attackMesh->model != nullptr
+                ? attackMesh->model->animationDuration(attackMesh->animation) : 0.0f;
             check(attackLength > 0.0f, tag + "_attack_length");
             pump(entity, 0.0f, 3);
             check(clipOf(entity) == attack, tag + "_attack_plays_out");
@@ -1041,8 +1092,8 @@ int runAnimationFamilyTest(GameSession& game)
             const kotor::Entity& entity = scene.entities[i];
             if (entity.kind == kotor::EntityKind::Creature && !entity.weaponModel.empty()) {
                 ++armed;
-                onHook += handMesh(scene, i, "rhand") != nullptr ? 1 : 0;
-                classed += entity.rightWield > 0 ? 1 : 0;
+                onHook += handMesh(scene, i, "rhand") != nullptr ? 1u : 0u;
+                classed += entity.rightWield > 0 ? 1u : 0u;
             }
         }
         std::map<std::string, int> heldModels;

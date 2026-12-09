@@ -1,0 +1,51 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "dn_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float kKernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(rtFrame.frame.zw);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    vec4 center = texelFetch(inSignal, pixel, 0);
+    vec4 position = texelFetch(inPosition, pixel, 0);
+    if (position.w <= 0.0) {
+        imageStore(outSignal, pixel, center);
+        return;
+    }
+    vec3 normal = texelFetch(inNormal, pixel, 0).xyz;
+    float frames = max(center.a, 1.0);
+    // A young history is noisy: let its luminance differ more before an edge stops the filter.
+    float sigmaLum = (dp.channels == 1u ? 0.6 : 2.0) * inversesqrt(frames) + 0.05;
+    float plane = 0.04 * float(dp.step) * (1.0 + 0.02 * length(position.xyz - rtFrame.eye.xyz));
+    float centerLum = signalLum(center);
+    vec3 sum = vec3(0.0);
+    float weight = 0.0;
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            ivec2 tap = pixel + ivec2(x, y) * int(dp.step);
+            if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) {
+                continue;
+            }
+            vec4 q = texelFetch(inPosition, tap, 0);
+            if (q.w <= 0.0) {
+                continue;
+            }
+            vec4 value = texelFetch(inSignal, tap, 0);
+            vec3 n = texelFetch(inNormal, tap, 0).xyz;
+            float w = kKernel[abs(x)] * kKernel[abs(y)];
+            w *= pow(max(dot(normal, n), 0.0), 32.0);
+            w *= exp(-abs(dot(normal, q.xyz - position.xyz)) / plane);
+            w *= exp(-abs(signalLum(value) - centerLum) / sigmaLum);
+            sum += value.rgb * w;
+            weight += w;
+        }
+    }
+    imageStore(outSignal, pixel, vec4(weight > 1e-6 ? sum / weight : center.rgb, center.a));
+}

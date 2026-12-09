@@ -76,7 +76,7 @@ Image checkerboard()
     for (int y = 0; y < 64; ++y) {
         for (int x = 0; x < 64; ++x) {
             const bool a = ((x / 8) + (y / 8)) % 2 == 0;
-            const std::size_t o = (static_cast<std::size_t>(y) * 64u + x) * 4u;
+            const std::size_t o = (static_cast<std::size_t>(y) * 64u + static_cast<std::size_t>(x)) * 4u;
             image.rgba[o] = static_cast<std::uint8_t>(a ? 190 : 80);
             image.rgba[o + 1] = static_cast<std::uint8_t>(a ? 190 : 80);
             image.rgba[o + 2] = static_cast<std::uint8_t>(a ? 200 : 90);
@@ -359,7 +359,7 @@ std::int32_t readLoadScreenId(Install& install, const std::string& moduleStem)
         }
         Gff are = Gff::parse(std::move(*areData), area + ".are");
         const GffField* field = are.field(are.rootIndex(), "LoadScreenID");
-        return field != nullptr ? static_cast<std::int32_t>(are.integer(*field)) : 0;
+        return field != nullptr ? are.integer(*field) : 0;
     } catch (const FormatError&) {
         return -1;
     }
@@ -637,7 +637,7 @@ Scene loadModule(Install& install, const std::string& moduleStem, const std::vec
     }
     scene.sourceBytes = sourceBytes;
 
-    scene.textures.push_back({"__default", checkerboard()});
+    scene.textures.push_back({"__default", checkerboard(), {}});
     scene.textures.back().clamp = 0;
     scene.textureIndex["__default"] = 0;
 
@@ -806,8 +806,9 @@ std::size_t shadowCandidate(const Scene& scene, Vec3 focus)
     const auto typeRank = [](int type) { return type == 1 ? 0 : (type == 2 ? 1 : 2); };
     for (std::size_t i = 0; i < scene.lights.size(); ++i) {
         const Scene::WorldLight& light = scene.lights[i];
+        // 004a3cf0: only an exactly black light is left out; a radius at or below 0 never reaches (004a2f30).
         if (!light.shadow || light.radius <= 0.0f
-            || (light.colour.x <= 0.0f && light.colour.y <= 0.0f && light.colour.z <= 0.0f)) {
+            || (light.colour.x == 0.0f && light.colour.y == 0.0f && light.colour.z == 0.0f)) {
             continue;
         }
         const float dx = light.position.x - focus.x;
@@ -866,6 +867,11 @@ std::size_t shadowLight(const Scene& scene, Vec3 focus, float& intensity)
 }
 
 } // namespace
+
+std::size_t pickShadowLight(const Scene& scene, Vec3 focus, float& intensity)
+{
+    return shadowLight(scene, focus, intensity);
+}
 
 ShadowFrame buildShadowFrame(const Scene& scene, const ShadowView& view)
 {

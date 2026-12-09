@@ -5,6 +5,7 @@
 // branch it cannot decide and records, at every interesting action, the constant
 // arguments and the conditions that led there. Nothing is executed and no world exists.
 // An argument it cannot resolve is reported, never guessed.
+#include "kotor/CaseFs.h"
 #include "game/QuestGraph.h"
 
 #include "script/ActionTable.h"
@@ -1835,7 +1836,7 @@ struct Walk {
         ModuleInfo module;
         module.name = stem;
         module.planet = planetOf(stem);
-        const std::filesystem::path root = install.root() / "modules";
+        const std::filesystem::path root = ke::kotor::caseResolve(install.root() / "modules");
         std::map<std::string, ObjectInfo> templates; // "type|resref"
         std::vector<kotor::Gff> gits;
         const auto scan = [&](const std::filesystem::path& path) {
@@ -2470,7 +2471,7 @@ public:
             if (cached == narrowedFacts_.end()) {
                 cached = narrowedFacts_.emplace(key, reachForRunVar(*facts->bytes, *runVar)).first;
                 ++graph_.runVarWalks;
-                graph_.runVarWalksCut += cached->second.complete ? 0 : 1;
+                graph_.runVarWalksCut += cached->second.complete ? 0u : 1u;
                 if (SDL_getenv("KOTOR_QUEST_DIAG") != nullptr) {
                     std::printf("quest graph: run variable walk %s %lld complete=%d reached=%zu %s\n", script.c_str(),
                                 static_cast<long long>(*runVar), cached->second.complete ? 1 : 0,
@@ -3223,7 +3224,8 @@ void computeChain(Graph& graph)
 std::string json(const std::string& text)
 {
     std::string out = "\"";
-    for (const unsigned char ch : text) {
+    for (const char raw : text) {
+        const unsigned char ch = static_cast<unsigned char>(raw);
         switch (ch) {
         case '"': out += "\\\""; break;
         case '\\': out += "\\\\"; break;
@@ -3989,7 +3991,7 @@ Graph buildGraph(kotor::Install& install)
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     };
     Graph graph;
-    Walk walk{install, graph, {}};
+    Walk walk{install, graph, {}, {}};
     walk.readJournal();
 
     if (auto data = install.find("globalcat", 2017); data.has_value()) {
@@ -4021,7 +4023,7 @@ Graph buildGraph(kotor::Install& install)
     // The 117 module stems: every <stem>.rim beside a <stem>_s.rim.
     std::vector<std::string> stems;
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(install.root() / "modules", error)) {
+    for (const auto& entry : std::filesystem::directory_iterator(ke::kotor::caseResolve(install.root() / "modules"), error)) {
         const std::filesystem::path& path = entry.path();
         if (lowered(path.extension().string()) != ".rim") {
             continue;
@@ -4063,7 +4065,7 @@ Graph buildGraph(kotor::Install& install)
         }
     }
     {
-        std::ifstream exe(install.root() / "swkotor.exe", std::ios::binary);
+        std::ifstream exe(ke::kotor::caseResolve(install.root() / "swkotor.exe"), std::ios::binary);
         walk.addRawNames(std::vector<std::uint8_t>(std::istreambuf_iterator<char>(exe), {}));
     }
     // Creatures the game brings in by template are plot too: their conversations and hooks had no host

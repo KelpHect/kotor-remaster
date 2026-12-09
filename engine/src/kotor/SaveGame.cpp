@@ -183,7 +183,7 @@ std::int32_t numberInt(const Gff& gff, std::uint32_t structure, const char* labe
                        std::int32_t fallback = 0)
 {
     const GffField* value = field(gff, structure, label);
-    return value != nullptr ? static_cast<std::int32_t>(gff.number(*value)) : fallback;
+    return value != nullptr ? truncateToInt32(gff.number(*value)) : fallback;
 }
 
 float numberFloat(const Gff& gff, std::uint32_t structure, const char* label, float fallback = 0.0f)
@@ -400,6 +400,7 @@ void readPlayer(const Gff& gff, std::uint32_t structure, OriginalSave& save)
     save.min1Hp = numberInt(gff, structure, "Min1HP", 0) != 0;
     save.plot = numberInt(gff, structure, "Plot", 0) != 0;
     save.xp = numberInt(gff, structure, "Experience", 0);
+    save.skillPoints = numberInt(gff, structure, "SkillPoints", 0);
     save.alignment = std::clamp(numberInt(gff, structure, "GoodEvil", 50), 0, 100);
     save.gender = std::clamp(numberInt(gff, structure, "Gender", 0), 0, 1);
     save.portraitId = numberInt(gff, structure, "PortraitId", -1);
@@ -743,7 +744,7 @@ SavedScriptEvent readScriptSituation(const Gff& gff, std::uint32_t body)
             out.type = static_cast<std::uint8_t>(dword(cell, "Type"));
             if (const GffField* value = field(gff, cell, "Value"); value != nullptr) {
                 switch (out.type) {
-                case 4: out.real = gff.number(*value); break;
+                case 4: out.real = static_cast<double>(gff.number(*value)); break;
                 case 5: out.text = gff.text(*value); break;
                 default:
                     if (value->type != GffType::Struct) {
@@ -902,6 +903,14 @@ void readEventQueue(const Gff& ifo, OriginalSave& save)
     for (const std::uint32_t player : list(ifo, root, "Mod_PlayerList")) {
         save.playerObjectId = dword(player, "ObjectId");
         save.playerSpawnScript = text(ifo, player, "ScriptSpawn");
+        for (const char* label : {"ScriptHeartbeat", "ScriptOnNotice", "ScriptSpellAt", "ScriptAttacked",
+                                  "ScriptDamaged", "ScriptDisturbed", "ScriptEndRound", "ScriptEndDialogu",
+                                  "ScriptDialogue", "ScriptDeath", "ScriptUserDefine", "ScriptOnBlocked"}) {
+            std::string resref = text(ifo, player, label);
+            if (!resref.empty()) {
+                save.playerScripts[label] = std::move(resref);
+            }
+        }
         break;
     }
     for (const std::uint32_t entry : list(ifo, root, "EventQueue")) {
@@ -1160,12 +1169,12 @@ GffNodePtr buildPlayerNode(const OriginalSave& save)
         levels.push_back(std::move(entry));
     }
     node->addList("LvlStatList", std::move(levels));
-    node->addUInt16("SkillPoints", 0);
+    node->addUInt16("SkillPoints", static_cast<std::uint16_t>(std::clamp(save.skillPoints, 0, 65535)));
     std::vector<GffNodePtr> skills;
     for (int i = 0; i < 8; ++i) {
         auto skill = std::make_shared<GffNode>(0);
         skill->addUInt8("Rank", static_cast<std::uint32_t>(
-            i < static_cast<int>(save.skills.size()) ? std::max(0, save.skills[i]) : 0));
+            i < static_cast<int>(save.skills.size()) ? std::max(0, save.skills[static_cast<std::size_t>(i)]) : 0));
         skills.push_back(std::move(skill));
     }
     node->addList("SkillList", std::move(skills));
@@ -1946,7 +1955,7 @@ std::vector<std::uint8_t> encodeSaveScreenshot(const std::uint8_t* rgba, int wid
             unsigned count = 0;
             for (int sy = sy0; sy < sy1 && sy < height; ++sy) {
                 for (int sx = sx0; sx < sx1 && sx < width; ++sx) {
-                    const std::uint8_t* px = rgba + (static_cast<std::size_t>(sy) * width + sx) * 4u;
+                    const std::uint8_t* px = rgba + (static_cast<std::size_t>(sy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(sx)) * 4u;
                     sum[0] += px[0];
                     sum[1] += px[1];
                     sum[2] += px[2];

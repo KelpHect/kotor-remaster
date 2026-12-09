@@ -7,4 +7,6 @@ module danm14ae timeout=20
 idle 2
 goto 90,190 timeout=120
 goto 100,190 timeout=60
-fight range=30 timeout=240 heal=50
+# The cave kinrath walk their waypoint routes (WP_<tag>_nn), so the pack arrives in waves: 40 m keeps a lull between
+# waves from ending the fight.
+fight range=40 kills=8 timeout=240 heal=50

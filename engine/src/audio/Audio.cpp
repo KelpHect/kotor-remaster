@@ -18,7 +18,6 @@ namespace ke::audio {
 namespace {
 
 constexpr int kMixRate = 48000;
-constexpr int kChannels = 2;
 
 std::uint16_t readU16(const std::uint8_t* data, std::size_t size, std::size_t offset)
 {
@@ -382,7 +381,9 @@ bool resample(SoundData& data, int sampleRate, int channels)
     std::vector<float> output(outFrames * static_cast<std::size_t>(channels));
     for (std::size_t frame = 0; frame < outFrames; ++frame) {
         const double source = static_cast<double>(frame) / ratio;
-        const std::size_t lo = static_cast<std::size_t>(std::floor(source));
+        // frame < inFrames * ratio, but frame / ratio can round up to exactly inFrames on the last output frame:
+        // clamp, or the read runs one frame past the samples.
+        const std::size_t lo = std::min(static_cast<std::size_t>(std::floor(source)), inFrames - 1);
         const std::size_t hi = std::min(lo + 1, inFrames - 1);
         const float t = static_cast<float>(source - static_cast<double>(lo));
         for (int channel = 0; channel < channels; ++channel) {
@@ -1253,8 +1254,8 @@ void Mixer::mix(float* interleavedStereo, int frames)
             const float busRight = buffer[static_cast<std::size_t>(frame) * 2u + 1u] * volume;
             left += busLeft;
             right += busRight;
-            busSquares[bus] += static_cast<double>(busLeft) * busLeft
-                + static_cast<double>(busRight) * busRight;
+            busSquares[bus] += static_cast<double>(busLeft) * static_cast<double>(busLeft)
+                + static_cast<double>(busRight) * static_cast<double>(busRight);
             busPeaks[bus] = std::max({busPeaks[bus], std::fabs(busLeft), std::fabs(busRight)});
             if (capture != nullptr) {
                 capture->block[bus][static_cast<std::size_t>(frame) * 2u] = pcm16(busLeft);
@@ -1275,8 +1276,8 @@ void Mixer::mix(float* interleavedStereo, int frames)
         }
         interleavedStereo[static_cast<std::size_t>(frame) * 2u] = left;
         interleavedStereo[static_cast<std::size_t>(frame) * 2u + 1u] = right;
-        sumSquares += static_cast<double>(left) * left
-            + static_cast<double>(right) * right;
+        sumSquares += static_cast<double>(left) * static_cast<double>(left)
+            + static_cast<double>(right) * static_cast<double>(right);
     }
     if (capture != nullptr) {
         for (int stream = 0; stream < 7; ++stream) {

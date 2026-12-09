@@ -4,6 +4,7 @@
 // sizes in engine units, spread as a cone half angle about the node's Z axis.
 
 #include "kotor/Formats.h"
+#include "kotor/ParticleVfx.h"
 
 #include <algorithm>
 #include <bit>
@@ -372,6 +373,7 @@ void spawn(EmitterInstance& emitter, const Placement& place, float dt)
     // the particle flies along the turned Z.
     const float spread = p.scalar(kSpread, 0.0f);
     Vec3 directionLocal{0.0f, 0.0f, 1.0f};
+    Vec3 frameXLocal{1.0f, 0.0f, 0.0f};
     if (spread != 0.0f) {
         const int polarRange = 1 - static_cast<int>(spread * 0.5f * -100.0f);
         const int polarSteps = crtRand(emitter.random) % std::max(polarRange, 1);
@@ -379,8 +381,11 @@ void spawn(EmitterInstance& emitter, const Placement& place, float dt)
         const float azimuth = static_cast<float>(crtRand(emitter.random) % 628) * 0.01f;
         // R_z(azimuth) R_x(polar) applied to +Z.
         directionLocal = {std::sin(polar) * std::sin(azimuth), -std::sin(polar) * std::cos(azimuth), std::cos(polar)};
+        frameXLocal = {std::cos(azimuth), std::sin(azimuth), 0.0f}; // R_x leaves X alone
     }
-    particle.velocity = mulRotation(place.rotation, directionLocal) * speed;
+    particle.frameX = mulRotation(place.rotation, frameXLocal);
+    particle.frameZ = mulRotation(place.rotation, directionLocal);
+    particle.velocity = particle.frameZ * speed;
     particle.rotation = nextRandom(emitter.random) * 6.2831853f;
     particle.trail = particle.position; // 004921d0: the tail starts at the particle
     if ((emitter.header.flags & 0x80u) != 0u && emitter.previousValid) {
@@ -715,8 +720,9 @@ void initLightning(EmitterInstance& emitter, const BoltParams& bp, const BoltAxe
         const float t = std::min(static_cast<float>(i) / static_cast<float>(n + 1), 1.0f);
         const Vec3 p1 = from + axes.local * len;
         const Vec3 p2 = to + axes.target * len;
-        b.base[i] = b.newPoints[i] = bezier(from, p1, p2, to, t);
-        b.baseTangents[i] = b.newTangents[i] = unitOr(bezierSlope(from, p1, p2, to, t)) * len;
+        const std::size_t slot = static_cast<std::size_t>(i);
+        b.base[slot] = b.newPoints[slot] = bezier(from, p1, p2, to, t);
+        b.baseTangents[slot] = b.newTangents[slot] = unitOr(bezierSlope(from, p1, p2, to, t)) * len;
     }
     const Vec3 u = unitOr(to - from);
     b.axis = {-u.y, u.z, -u.x};
@@ -918,9 +924,11 @@ void resolveTarget(const Scene& scene, EmitterInstance& emitter)
     emitter.targetValid = false;
     emitter.targetZ = {0.0f, 0.0f, 1.0f};
     if (emitter.boltTargetSet) {
-        // Inferred: the beam's target object orientation is not tracked; its Z is taken as world up.
+        // 006a0d30 hands the beam a node of the target's model (its vtable +0x98 lookup by name), so the
+        // bolt ends on that node, along its Z axis, as with a reference child.
         emitter.targetValid = true;
         emitter.targetPosition = emitter.boltTarget;
+        emitter.targetZ = emitter.boltTargetZ;
         return;
     }
     if (emitter.header.targetNode.empty()) {
@@ -1105,8 +1113,9 @@ bool sceneHitTested(const EntityMesh& mesh)
 }
 
 int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEntity, Vec3& hit,
-                  const SceneHitFaces* area)
+                  const SceneHitFaces* area, Vec3* normal)
 {
+    Vec3 faceNormal{0.0f, 0.0f, 1.0f};
     // Every hit moves the segment's end to the crossing (00456b60 passes its `to` as the out point of each
     // room and object test), so later faces are tested against the shortened segment and the result is the
     // nearest crossing.
@@ -1126,6 +1135,7 @@ int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEn
         if (faceHitOneSidedAt(from, end, a, b, c, along)) {
             end = from + (end - from) * along;
             kind = what;
+            faceNormal = normalize(cross(b - a, c - a));
         }
     };
     // Rooms (0046b4c0 on each room whose bounds the segment meets; the AABB part keeps faces in the mask).
@@ -1188,6 +1198,7 @@ int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEn
         const Vec3 localFrom = toLocal(from);
         Vec3 localEnd = toLocal(end);
         bool met = false;
+        Vec3 localNormal{0.0f, 0.0f, 1.0f};
         for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
             const Vec3& a = mesh.vertices[mesh.indices[i]].position;
             const Vec3& b = mesh.vertices[mesh.indices[i + 1]].position;
@@ -1199,16 +1210,21 @@ int sceneHitCheck(const Scene& scene, Vec3 from, Vec3 to, std::uint32_t ignoreEn
             if (faceHitOneSidedAt(localFrom, localEnd, a, b, d, along)) {
                 localEnd = localFrom + (localEnd - localFrom) * along;
                 met = true;
+                localNormal = normalize(cross(b - a, d - a));
             }
         }
         if (met) {
             end = {entity.position.x + c * localEnd.x - s * localEnd.y, entity.position.y + s * localEnd.x + c * localEnd.y,
                    entity.position.z + localEnd.z};
             kind = 2;
+            faceNormal = {c * localNormal.x - s * localNormal.y, s * localNormal.x + c * localNormal.y, localNormal.z};
         }
     }
     if (kind != 0) {
         hit = end;
+        if (normal != nullptr) {
+            *normal = faceNormal;
+        }
     }
     return kind;
 }
@@ -1618,6 +1634,21 @@ void bounceStandard(const Scene& scene, const EmitterInstance& emitter, Particle
     }
     if (speed2 < 0.5f) {
         particle.landed = true;
+        // 00492450 sets the particle's quaternion to the shortest arc from (0,0,1) onto the face
+        // normal (004ab630; a half turn about X when they are opposite).
+        const float d = n.z;
+        if (d > -0.99999f) {
+            const float s = std::sqrt(2.0f * (1.0f + d));
+            const Vec3 v = cross(Vec3{0.0f, 0.0f, 1.0f}, n) * (1.0f / s);
+            const float w = 0.5f * s;
+            const Vec3 x{1.0f, 0.0f, 0.0f};
+            const Vec3 t = cross(v, x) * 2.0f;
+            particle.frameX = x + t * w + cross(v, t);
+            particle.frameZ = n;
+        } else {
+            particle.frameX = {1.0f, 0.0f, 0.0f};
+            particle.frameZ = {0.0f, 0.0f, -1.0f};
+        }
         particle.position = particle.position + n * 0.02f;
         if (chunk) {
             particle.position = particle.position + n * sizeStart;
@@ -1852,6 +1883,11 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
     ParticleMesh& out = scene.particleMesh;
     out.vertices.clear();
     out.batches.clear();
+    out.velocities.clear();
+    // The remaster frame's per-vertex velocity: pad what came before (strips, flares) with zero, then give
+    // a particle's vertices its own velocity.
+    const auto padVelocities = [&out]() { out.velocities.resize(out.vertices.size()); };
+    const auto tagVelocity = [&out](Vec3 velocity) { out.velocities.resize(out.vertices.size(), velocity); };
     const Vec3 viewForward = normalize(forward);
     const Vec3 viewRight = normalize(cross(viewForward, up));
     const Vec3 viewUp = cross(viewRight, viewForward);
@@ -1883,8 +1919,8 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 const Vec3 from = worldPlacement(scene, emitter).position;
                 const Vec3 axis = column(worldPlacement(scene, emitter).rotation, 2);
                 std::fprintf(stderr, "emitter trace %s: particles %zu first %.3f,%.3f,%.3f emitter %.3f,%.3f,%.3f z %.4f,%.4f,%.4f\n",
-                             emitter.node.c_str(), emitter.particles.size(), at.x, at.y, at.z, from.x, from.y, from.z,
-                             axis.x, axis.y, axis.z);
+                             emitter.node.c_str(), emitter.particles.size(), static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z), static_cast<double>(from.x), static_cast<double>(from.y), static_cast<double>(from.z),
+                             static_cast<double>(axis.x), static_cast<double>(axis.y), static_cast<double>(axis.z));
                 // Every live particle, in the fields RETAIL row 35 logs (age +0x70, place, velocity).
                 std::vector<const Particle*> oldest;
                 for (const Particle& particle : emitter.particles) {
@@ -1894,8 +1930,8 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 for (std::size_t i = 0; i < oldest.size(); ++i) {
                     const Particle& o = *oldest[i];
                     std::fprintf(stderr, "emitter trace %s: age %.3f life %.3f at %.3f,%.3f,%.3f v %.3f,%.3f,%.3f landed %d\n",
-                                 emitter.node.c_str(), o.age, o.life, o.position.x, o.position.y, o.position.z,
-                                 o.velocity.x, o.velocity.y, o.velocity.z, o.landed ? 1 : 0);
+                                 emitter.node.c_str(), static_cast<double>(o.age), static_cast<double>(o.life), static_cast<double>(o.position.x), static_cast<double>(o.position.y), static_cast<double>(o.position.z),
+                                 static_cast<double>(o.velocity.x), static_cast<double>(o.velocity.y), static_cast<double>(o.velocity.z), o.landed ? 1 : 0);
                 }
             }
         }
@@ -1951,6 +1987,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                     const auto turned = [&](Vec3 v) {
                         return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c));
                     };
+                    padVelocities();
                     for (const MdlMeshTriangle& triangle : part.triangles) {
                         for (const MdlMeshVertex& corner : triangle.v) {
                             SceneVertex vertex;
@@ -1962,6 +1999,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                             out.vertices.push_back(vertex);
                         }
                     }
+                    tagVelocity(particle.velocity);
                 }
                 solid.indexCount = static_cast<std::uint32_t>(out.vertices.size()) - solid.firstIndex;
                 if (solid.indexCount != 0) {
@@ -2110,6 +2148,13 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
             continue;
         }
         TextureBatch batch = makeEmitterBatch(scene, emitter.header, emitter.texture);
+        // Remaster only (kotor/ParticleVfx.h): retail's bugs draw as fireflies on the remaster particle pipelines.
+        // Classic never reads vfxKind.
+        if (isRetailFireflyEmitter(emitter)) {
+            batch.vfxKind = kVfxRetailFirefly;
+        } else if (emitter.texture < scene.textures.size() && isWaterSprayTexture(scene.textures[emitter.texture].name)) {
+            batch.vfxKind = kVfxRetailSpray;
+        }
         batch.firstIndex = static_cast<std::uint32_t>(out.vertices.size());
         // 0048f040 fills its vertex array from the end (list[0] in the last slot), so the newest particle draws first
         // and the oldest on top; the motion-blur path 00490820 fills in list order.
@@ -2166,7 +2211,15 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 // to world (0,0,+-1); the sign follows the camera's up (0044f420).
                 axisY = {0.0f, 0.0f, viewUp.z < 0.0f ? -1.0f : 1.0f};
                 axisX = normalize(cross(viewForward, axisY));
-            } else if (render == "aligned_to_particle_dir" || render == "motion_blur") {
+            } else if (render == "aligned_to_particle_dir") {
+                // 0048f040, mode 00798b88 (0049caa0 maps "Aligned_to_Particle_Dir" to it): the quad's
+                // X is column 0 and its Y column 2 of the particle's own quaternion (+0x2c), the frame
+                // it was born with (004921d0 / 0048de60), with no camera term and no spin. Unknown
+                // World's surf (m41aa_01d Wave_01..04, LUN_Waves) is born flying level, so it lies
+                // on the water; a camera-facing quad stood it up as sheets.
+                axisX = particle.frameX;
+                axisY = particle.frameZ;
+            } else if (render == "motion_blur") {
                 const Vec3 direction = normalize(particle.velocity);
                 if (length(direction) > 0.5f) {
                     axisY = direction;
@@ -2174,7 +2227,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 }
             }
             const float angle = particle.rotation + spin * particle.age;
-            if (spin != 0.0f) {
+            if (spin != 0.0f && render != "aligned_to_particle_dir") {
                 const float c = std::cos(angle);
                 const float s = std::sin(angle);
                 const Vec3 x = axisX * c + axisY * s;
@@ -2188,16 +2241,25 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
             const Vec3 positions[4] = {particle.position - hx - hy, particle.position + hx - hy,
                                        particle.position + hx + hy, particle.position - hx + hy};
             const Vec2 uvs[4] = {{u0, v0 + dv}, {u0 + du, v0 + dv}, {u0 + du, v0}, {u0, v0}};
+            // Remaster only (shaders/vfx_particle.frag; Classic's unlit sprites read neither): normal.xy holds the
+            // corner on the camera's right and up (a soft ball's normal, the billow's frame), uv1 the particle's seed
+            // and its life fraction.
+            const float cornerScale = 1.0f / std::max(std::max(size, sizeY) * 0.5f, 1e-6f);
+            const Vec2 life{static_cast<float>(particle.seed % 65521u) / 65521.0f, t};
             for (int i = 0; i < 4; ++i) {
                 corners[i].position = positions[i];
-                corners[i].normal = {0.0f, 0.0f, 1.0f};
+                const Vec3 offset = positions[i] - particle.position;
+                corners[i].normal = {dot(offset, viewRight) * cornerScale, dot(offset, viewUp) * cornerScale, 1.0f};
                 corners[i].uv = uvs[i];
+                corners[i].uv1 = life;
                 corners[i].selfIllum = colour;
                 corners[i].alpha = alpha;
             }
+            padVelocities();
             for (const int index : {0, 1, 2, 0, 2, 3}) {
                 out.vertices.push_back(corners[index]);
             }
+            tagVelocity(particle.velocity);
         }
         batch.indexCount = static_cast<std::uint32_t>(out.vertices.size()) - batch.firstIndex;
         if (batch.indexCount != 0) {
@@ -2258,6 +2320,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
             out.batches.push_back(batch);
         }
     }
+    padVelocities();
 }
 
 } // namespace ke::kotor

@@ -1,0 +1,46 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Ray-traced ambient occlusion: a few cosine rays per pixel, any hit within the AO radius occludes.
+// Noisy by design; the denoiser (dn_temporal, dn_atrous) turns it into the signal composite reads.
+
+#define RT_SET 0
+#include "rt_common.glsl"
+#include "rt_screen.glsl"
+#include "rt_kind.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(pixel), rtFrame.frame.zw))) {
+        return;
+    }
+    vec3 position;
+    vec3 normal;
+    float kind;
+    bool surface = loadSurface(pixel, position, normal, kind);
+    if (sp.writePosition != 0u) {
+        imageStore(outPosition, pixel, vec4(position, surface ? 1.0 : 0.0));
+    }
+    if (!surface || !kindTakesAo(kind)) {
+        imageStore(outSignal, pixel, vec4(1.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    // At most 16 (the settings' cap), and at most what the frame's ray budget leaves per pixel (budget.w).
+    int rays = clamp(int(rtFrame.tuning.w), 1, clamp(int(rtFrame.budget.w), 1, 16));
+    float radius = rtFrame.tuning.y;
+    vec3 origin = offsetOrigin(position, normal);
+    // Lane worlds: each ray skips its first few centimetres (more with distance). Where two terrain meshes meet with
+    // one lying a hair above the other (unk_m41aa's beach), a ray from the lower one started under the upper one and
+    // every ray was blocked: a black line along the seam. A real occluder that close is a crease the radius barely
+    // sees anyway.
+    float skip = max(0.06, length(position - rtFrame.eye.xyz) * 0.004);
+    float open = 0.0;
+    for (int i = 0; i < rays; ++i) {
+        vec3 dir = cosineDirection(normal, sample2n(pixel, uint(i), uint(rays)));
+        open += traceVisibility(origin + dir * skip, dir, max(radius - skip, kRayTMin * 2.0), kMaskGiAo);
+    }
+    imageStore(outSignal, pixel, vec4(open / float(rays), 0.0, 0.0, 1.0));
+}

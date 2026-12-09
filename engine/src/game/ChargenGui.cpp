@@ -558,7 +558,8 @@ void chargenNameInput(ChargenGuiState& state, const char* utf8)
     if (!chargenNameEditing(state) || utf8 == nullptr) {
         return;
     }
-    for (const unsigned char c : std::string(utf8)) {
+    for (const char raw : std::string(utf8)) {
+        const unsigned char c = static_cast<unsigned char>(raw);
         // Retail 004184f0: only control codes, '_', '/' and '\\' are refused; digits and all other
         // punctuation go in. ENGINE CHOICE: bytes past ASCII stay out, since the font has no glyphs.
         const bool allowed = c >= 0x20 && c < 0x7f && c != '_' && c != '/' && c != '\\';
@@ -1127,10 +1128,10 @@ const kotor::Image* PortraitImages::image(const std::string& resref)
                     const std::size_t row = static_cast<std::size_t>(decoded->width) * 4u;
                     for (int y = 0; y < decoded->height / 2; ++y) {
                         std::swap_ranges(
-                            decoded->rgba.begin() + static_cast<std::ptrdiff_t>(y * row),
-                            decoded->rgba.begin() + static_cast<std::ptrdiff_t>((y + 1) * row),
+                            decoded->rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y) * row),
+                            decoded->rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y + 1) * row),
                             decoded->rgba.begin()
-                                + static_cast<std::ptrdiff_t>((decoded->height - 1 - y) * row));
+                                + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(decoded->height - 1 - y) * row));
                     }
                 }
             } catch (const kotor::FormatError&) {

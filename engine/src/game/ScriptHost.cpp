@@ -223,7 +223,7 @@ void ScriptApi::setPosition(std::uint32_t object, kotor::Vec3 position) const
         return;
     }
     if (script::GameObject* found = session.scriptWorld_.get(object); found != nullptr) {
-        found->position = {position.x, position.y, position.z};
+        found->position = {static_cast<double>(position.x), static_cast<double>(position.y), static_cast<double>(position.z)};
     }
 }
 
@@ -352,6 +352,25 @@ bool ScriptApi::dispatchHook(std::uint32_t target, const std::string& hook,
             ? (target == state.moduleObject ? "Mod_OnUsrDefined" : "OnUserDefined")
             : hook;
         return session.runSceneHook(label, session.controlledObject(), &context);
+    }
+    if (target == session.scriptWorld_.pc) {
+        // The PC is built from IFO Mod_PlayerList and carries its own event scripts (k_hen_attacked01,
+        // k_hen_combend01, ...): the leader's "I was attacked" shouts reach the companions through them
+        // (k_ai_master 2003/2005 -> GEN_I_WAS_ATTACKED -> GN_RespondToShout, 2004).
+        for (const std::string& label : labelsFor(hook)) {
+            const auto found = session.playerScripts_.find(label);
+            if (found != session.playerScripts_.end() && !found->second.empty()) {
+                session.scriptLog_.push_back("hook " + label + " PC -> " + found->second);
+                ScriptContext merged = session.hookContext(label, session.controlledObject());
+                for (const auto& [name, value] : context) {
+                    merged[name] = value;
+                }
+                const std::string resref = found->second;
+                session.runScriptWith(resref, target, merged);
+                return true;
+            }
+        }
+        return false;
     }
     const std::size_t index = entityFor(target);
     if (index == static_cast<std::size_t>(-1)) {

@@ -1,0 +1,207 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Caustics, pass 1 (docs/remaster/pathtracing.md "Caustics"): photons from the lights through and off
+// the area's water and translucent panes, splatted where they land on screen.
+//
+// Each photon picks a light (its weight onto the targets), a point on the transmissive surfaces (by
+// area), and checks the light reaches it. It carries D x area / (photons x light pdf): the light the
+// point receives, as flux. At the surface it reflects with the surface's alpha and passes 1 - alpha:
+// refracted by water (index 1.33) through a normal the water's own animated texture bends, straight
+// through a pane. Where it lands on a surface the camera sees (the G-buffer has that point), its flux
+// over the pixel's area goes into a fixed-point screen buffer.
+
+#include "pt_common.glsl"
+#include "pt_screen.glsl"
+
+layout(local_size_x = 64) in;
+
+struct Target {
+    vec4 p0;   // w: area
+    vec4 p1;   // w: area CDF
+    vec4 p2;   // w: target batch (bits)
+    vec4 uv01;
+    vec4 uv2;
+};
+struct TargetBatch {
+    vec4 uv;    // animated transform
+    uvec4 info; // x texture, y kind, z bump map, w alpha (bits)
+};
+layout(set = 1, binding = 28, std430) readonly buffer Targets { Target targets[]; };
+layout(set = 1, binding = 29, std430) readonly buffer TargetBatches { TargetBatch targetBatches[]; };
+layout(set = 1, binding = 30, std430) readonly buffer CausticLights { vec4 causticLights[]; }; // x id (bits), y CDF
+
+const float kWaterIndex = 1.33;
+// Engine choice: the water texture's luminance read as a height field of this many units per unit of
+// luminance, so its ripples tilt the normal.
+const float kWaveHeight = 0.04;
+
+uint pickTarget(float u)
+{
+    uint lo = 0u;
+    uint hi = min(pt.counts.z, uint(targets.length())) - 1u;
+    for (uint step = 0u; step < 32u && lo < hi; ++step) { // binary search: 32 halvings cover a uint
+        uint mid = (lo + hi) >> 1u;
+        if (AT(targets, mid).p1.w < u) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+float heightAt(uint texture, vec2 uv)
+{
+    return lum(textureLod(textures[nonuniformEXT(rtTex(texture))], uv, 0.0).rgb);
+}
+
+void splat(vec3 z, vec3 flux)
+{
+    vec4 clip = rtFrame.viewProj * vec4(z, 1.0);
+    if (clip.w <= 1e-4) {
+        return;
+    }
+    vec2 ndc = clip.xy / clip.w;
+    if (any(greaterThan(abs(ndc), vec2(1.0)))) {
+        return;
+    }
+    ivec2 size = screenSize();
+    vec2 f = (ndc * 0.5 + 0.5) * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(f));
+    vec2 w = f - vec2(base);
+    float eyeDistance = length(z - rtFrame.eye.xyz);
+    float tolerance = 0.03 + 0.01 * eyeDistance;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 p = base + ivec2(i & 1, i >> 1);
+        if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, size))) {
+            continue;
+        }
+        vec4 g = imageLoad(gPosition, p);
+        if (g.w <= 0.0 || distance(g.xyz, z) > tolerance) {
+            continue;
+        }
+        vec3 n = imageLoad(gNormal, p).xyz;
+        float facing = max(abs(dot(n, normalize(rtFrame.eye.xyz - g.xyz))), 0.15);
+        float footprint = g.w * rtFrame.eye.w;
+        float area = footprint * footprint / facing;
+        float weight = ((i & 1) != 0 ? w.x : 1.0 - w.x) * ((i >> 1) != 0 ? w.y : 1.0 - w.y);
+        vec3 value = flux * weight / max(area, 1e-8) * pt.caustic.y;
+        uint at = pixelIndex(p) * 3u;
+        atomicAdd(AT(causticAccum, at), uint(min(value.r, 1.0e6)));
+        atomicAdd(AT(causticAccum, at + 1u), uint(min(value.g, 1.0e6)));
+        atomicAdd(AT(causticAccum, at + 2u), uint(min(value.b, 1.0e6)));
+    }
+}
+
+void main()
+{
+    uint id = gl_GlobalInvocationID.x;
+    uint lightsIn = min(pt.counts.w, uint(causticLights.length()));
+    if (id >= min(uint(pt.tuning.w), kMaxPhotons) || min(pt.counts.z, uint(targets.length())) == 0u || lightsIn == 0u) {
+        return;
+    }
+    rngInit(uvec2(id, id >> 16u), 71u);
+
+    // The light.
+    float u = rnd();
+    uint pick = 0u;
+    while (pick + 1u < lightsIn && AT(causticLights, pick).y < u) {
+        ++pick;
+    }
+    float lightPick = AT(causticLights, pick).y - (pick > 0u ? AT(causticLights, pick - 1u).y : 0.0);
+    uint light = floatBitsToUint(AT(causticLights, pick).x);
+    if (lightPick <= 0.0) {
+        return;
+    }
+
+    // The point on the water / panes.
+    Target t = AT(targets, pickTarget(rnd()));
+    float su = sqrt(rnd());
+    float v = rnd();
+    vec3 b = vec3(1.0 - su, su * (1.0 - v), su * v);
+    vec3 y = t.p0.xyz * b.x + t.p1.xyz * b.y + t.p2.xyz * b.z;
+    TargetBatch batch = targetBatches[min(floatBitsToUint(t.p2.w), uint(targetBatches.length()) - 1u)];
+    vec2 rawUv = t.uv01.xy * b.x + t.uv01.zw * b.y + t.uv2.xy * b.z;
+    vec2 uv = rawUv * batch.uv.xy + batch.uv.zw;
+    vec3 geometric = normalize(cross(t.p1.xyz - t.p0.xyz, t.p2.xyz - t.p0.xyz));
+
+    vec3 toLight;
+    float lightDistance;
+    vec3 d = lightSample(light, vec2(0.5), y, geometric, toLight, lightDistance);
+    if (dot(geometric, toLight) < 0.0) {
+        geometric = -geometric; // lit from below: the side the light is on
+        d = lightSample(light, vec2(0.5), y, geometric, toLight, lightDistance);
+    }
+    if (maxOf(d) <= 0.0) {
+        return;
+    }
+    float reach = light == 0u ? lightDistance
+                              : lightDistance - clamp(lightDistance * 0.1, 0.25, 1.0);
+    // The light's way to the point: solid geometry blocks it (other panes on the way pass 1 - alpha).
+    float visible = ptVisibility(y + geometric * 0.01, toLight, max(reach, 0.0));
+    if (visible <= 0.0) {
+        return;
+    }
+    vec3 flux = d * visible * pt.caustic.x / (pt.tuning.w * lightPick);
+
+    // The surface: water bends its normal by its texture's slope; reflect alpha, pass the rest.
+    bool water = (batch.info.y & kMatWater) != 0u;
+    float alpha = water ? clamp(uintBitsToFloat(batch.info.w), 0.0, 1.0)
+                        : textureLod(textures[nonuniformEXT(rtTex(batch.info.x))], uv, 0.0).a;
+    vec3 n = geometric;
+    if (water) {
+        vec3 e1 = t.p1.xyz - t.p0.xyz;
+        vec3 e2 = t.p2.xyz - t.p0.xyz;
+        vec2 d1 = (t.uv01.zw - t.uv01.xy) * batch.uv.xy;
+        vec2 d2 = (t.uv2.xy - t.uv01.xy) * batch.uv.xy;
+        float det = d1.x * d2.y - d2.x * d1.y;
+        uint heightMap = batch.info.z != kNone ? batch.info.z : batch.info.x;
+        ivec2 texSize = textureSize(textures[nonuniformEXT(rtTex(heightMap))], 0);
+        vec2 texel = 1.0 / vec2(max(texSize, ivec2(1)));
+        if (abs(det) > 1e-10) {
+            vec3 dpdu = (e1 * d2.y - e2 * d1.y) / det;
+            vec3 dpdv = (e2 * d1.x - e1 * d2.x) / det;
+            float h = heightAt(heightMap, uv);
+            float dhdu = (heightAt(heightMap, uv + vec2(texel.x, 0.0)) - h) / texel.x;
+            float dhdv = (heightAt(heightMap, uv + vec2(0.0, texel.y)) - h) / texel.y;
+            vec3 gradient = dpdu * (dhdu / max(dot(dpdu, dpdu), 1e-8)) + dpdv * (dhdv / max(dot(dpdv, dpdv), 1e-8));
+            n = normalize(geometric - kWaveHeight * (gradient - geometric * dot(gradient, geometric)));
+        }
+    }
+    vec3 incoming = -toLight;
+    vec3 dir;
+    if (rnd() < alpha) {
+        dir = reflect(incoming, n);
+    } else if (water) {
+        dir = refract(incoming, n, 1.0 / kWaterIndex);
+        if (dot(dir, dir) < 1e-6) {
+            dir = reflect(incoming, n);
+        }
+    } else {
+        dir = incoming; // a thin pane: straight on
+    }
+    vec3 origin = y + dir * 0.01;
+
+    // To the surface it lands on (another pane on the way passes 1 - alpha).
+    for (int crossing = 0; crossing < 3; ++crossing) {
+        Surface s = ptTrace(origin, dir, rtFrame.fogRange.z, kRayPath);
+        if (!s.hit) {
+            return;
+        }
+        PtMaterial m = ptMaterial(s.record);
+        if ((m.kind & kMatTransmissive) != 0u) {
+            float a = (m.kind & kMatWater) != 0u ? clamp(m.alpha, 0.0, 1.0)
+                                                 : textureLod(textures[nonuniformEXT(rtTex(rtRecord(s.record).texture))], s.uv * m.uv.xy + m.uv.zw, 0.0).a;
+            flux *= 1.0 - a;
+            origin = s.position + dir * 0.01;
+            continue;
+        }
+        // Flux is kept along the beam: the receiver's light is the flux over the area it lands on (splat).
+        if (dot(s.normal, -dir) <= 0.0) {
+            return;
+        }
+        splat(s.position, flux);
+        return;
+    }
+}
