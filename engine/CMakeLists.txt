@@ -504,6 +504,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_korriban_c korriban_c.walk "My kotor saves 1.1/5. Korriban/000441 - Game440" 1800)
         kotor_add_save_walk(kotor_walk_korriban_d korriban_d.walk "My kotor saves 1.1/5. Korriban/000453 - Game452" 1800)
         kotor_add_save_walk(kotor_walk_kas_chuundar_a kas_chuundar_a.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000312 - Game311" 1200)
+        kotor_add_save_walk(kotor_walk_unk_a unk_a.walk "My kotor saves 1.1/6. Unknown world + star forge/000464 - Game463" 1800)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding
