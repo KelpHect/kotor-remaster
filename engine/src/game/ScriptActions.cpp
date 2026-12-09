@@ -860,13 +860,15 @@ Cells plainAction(ActionCall& call)
     return ActionCall::none();
 }
 
-// ActionPauseConversation 0052d330: not queued. While the owner is alive and in a conversation the command sets the
-// pause flag at once (obj+0x50 = 1, creature +0xa00 |= 4), with no timer and no test of the owner's queue.
+// ActionPauseConversation 0052d330: not queued. It returns at once unless the script's object is a creature (its first
+// test is the object type word == 1; end_room5's dialog owner "Cutscene Object 2" is not one, so k_pend_cut2_1 and
+// k_pend_cut2_2, which pause with no resume, never hold it). While the owner is alive and in a conversation the command
+// sets the pause flag at once (obj+0x50 = 1, creature +0xa00 |= 4), with no timer and no test of the owner's queue.
 // ActionResumeConversation 0052d520 queues action 0x20 on the owner; its handler 0057b320 clears both flags, so the
 // resume takes effect after the actions queued before it. No queue-empty release was found in retail.
 Cells actionPauseConversation(ActionCall& call)
 {
-    if (call.api().session.dialogue().active && call.api().isAlive(call.self())) {
+    if (call.api().isCreature(call.self()) && call.api().session.dialogue().active && call.api().isAlive(call.self())) {
         call.api().setObjectPaused(call.self(), true);
     }
     return ActionCall::none();
