@@ -11,3 +11,5 @@ tools/hydralysis/
 tools/hydra-root/
 # Private working files (own private repo, see workspace/README.md); never part of this repo
 /workspace/
+# Brand artwork generator, kept local (a copy is in workspace/brand/)
+/docs/brand/draw_artwork.py
