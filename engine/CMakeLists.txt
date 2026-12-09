@@ -489,6 +489,15 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_dantooine_d dantooine_d.walk "My kotor saves 1.1/2. Dantooine/000170 - Game169" 1200)
         kotor_add_save_walk(kotor_walk_dantooine_e dantooine_e.walk "My kotor saves 1.1/2. Dantooine/000165 - Game164" 1200)
         kotor_add_save_walk(kotor_walk_dantooine_f dantooine_f.walk "My kotor saves 1.1/2. Dantooine/000157 - Game156" 1200)
+        # Kashyyyk, save by save (tests/walk/kashyyyk_*.walk).
+        kotor_add_save_walk(kotor_walk_kashyyyk_a kashyyyk_a.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000267 - Game266" 1200)
+        kotor_add_save_walk(kotor_walk_kashyyyk_b kashyyyk_b.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000277 - Game276" 1200)
+        kotor_add_save_walk(kotor_walk_kashyyyk_c kashyyyk_c.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000289 - Game288" 1200)
+        kotor_add_save_walk(kotor_walk_kashyyyk_d kashyyyk_d.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000294 - Game293" 1200)
+        kotor_add_save_walk(kotor_walk_kashyyyk_e kashyyyk_e.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000310 - Game309" 1200)
+        kotor_add_save_walk(kotor_walk_kashyyyk_f kashyyyk_f.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000312 - Game311" 1200)
+        kotor_add_save_walk(kotor_walk_kashyyyk_g kashyyyk_g.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000275 - Game274" 1200)
+        kotor_add_save_walk(kotor_walk_kashyyyk_i kashyyyk_i.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000318 - Game317" 1200)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding

@@ -1178,6 +1178,7 @@ private:
     bool pointInTrigger(const kotor::TriggerVolume& trigger, float x, float y) const;
 
     void initScriptWorld();
+    void applyModuleEntryState();
     void syncScriptWorld();
     void refreshHostility();
     void initMerchants();
@@ -1530,6 +1531,7 @@ private:
     std::vector<std::uint8_t> originalRepute_;
     std::vector<kotor::SavedResource> originalOuterExtras_;
     std::vector<kotor::SavedResource> originalPreservedModules_;
+    std::optional<kotor::OriginalSave> moduleEntryState_; // a retail save's kept state of the module being entered
     const std::vector<std::uint8_t>* savedGit_ = nullptr; // loadOriginalSave: the save's GIT for the module being loaded
     std::int32_t gold_ = 0;
     std::vector<MerchantState> merchants_;

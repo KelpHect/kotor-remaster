@@ -1,0 +1,13 @@
+# Kashyyyk I: the landing (kas_m22aa, save 000318) to the Ebon Hawk (the EbonHawk trigger), the galaxy map and the
+# departure to the next planet.
+autodialogue first
+idle 3
+goto 50.2,53.3 timeout=300 through
+module ebo_m12aa timeout=60
+idle 5
+goto GalaxyMap timeout=200
+idle 5
+use GalaxyMap timeout=60
+galaxy list timeout=30
+galaxy 3 timeout=30
+module STUNT_14 timeout=60
