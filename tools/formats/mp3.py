@@ -111,7 +111,7 @@ def parse_mp3_stream(data: bytes, start: int = 0, end: int | None = None,
             if strict_end:
                 raise Mp3Error(f"{name}: trailing {end - pos} bytes at {pos} (no frame header)")
             break
-        b0, b1, b2, b3 = data[pos], data[pos + 1], data[pos + 2], data[pos + 3]
+        b0, b1, b2, _b3 = data[pos], data[pos + 1], data[pos + 2], data[pos + 3]
         if b0 != 0xFF or (b1 & 0xE0) != 0xE0:
             if strict_end:
                 raise Mp3Error(f"{name}: lost sync at {pos} (0x{b0:02x} 0x{b1:02x})")

@@ -60,7 +60,7 @@ def parse_key(path: str) -> dict:
 
         files = []
         table = read_exact(f, off_files, bif_count * 12)
-        names_blob = read_exact(f, off_files, min(head_size_guess := 64 * 1024, os.path.getsize(path) - off_files))
+        names_blob = read_exact(f, off_files, min(64 * 1024, os.path.getsize(path) - off_files))
         for i in range(bif_count):
             size, name_off, name_len, drives = struct.unpack_from("<IIHH", table, i * 12)
             # Name offsets are relative to the file table start in known KEY files;

@@ -23,7 +23,7 @@ try:
     from PIL import Image, ImageChops, ImageStat
 except ImportError:
     print("Pillow is required for the parity check (pip install pillow)", file=sys.stderr)
-    raise SystemExit(2)
+    raise SystemExit(2) from None
 
 ENGINE = Path(__file__).resolve().parents[1]
 DEFAULT_EXE = ENGINE / "build" / "msvc-release" / "kotor_engine.exe"

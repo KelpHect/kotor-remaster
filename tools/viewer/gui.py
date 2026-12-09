@@ -41,7 +41,6 @@ def _walk_resrefs(g, sindex: int, out: list, depth: int = 0):
 
 def parse_gui(data: bytes, name: str = "gui") -> dict:
     g = gffx.gff_from_bytes(data, name + ".gui")
-    root = g.as_dict(0)
     controls = []
     for f in g.fields_of(0):
         if f.type == 15 and f.label == "CONTROLS":

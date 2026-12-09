@@ -103,7 +103,7 @@ def collect(game_dir: str) -> dict:
         bif_index = bif_names.index("data/2da.bif")
     except ValueError:
         if len(key["bifs"]) != 1:
-            raise RuntimeError("cannot locate data/2da.bif in KEY")
+            raise RuntimeError("cannot locate data/2da.bif in KEY") from None
         bif_index = 0
 
     bif_path = os.path.join(game_dir, "data", "2da.bif")

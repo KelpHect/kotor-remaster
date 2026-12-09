@@ -137,7 +137,6 @@ def main(argv=None) -> int:
     parser.add_argument("--keep-jsonl", default=None)
     args = parser.parse_args(argv)
 
-    root = Path(args.workdir) if args.workdir else Path.cwd()
     engine = Path(args.engine)
     corpus = Path(args.corpus)
     out = Path(args.out)
