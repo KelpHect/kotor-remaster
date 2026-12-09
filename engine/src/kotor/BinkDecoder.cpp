@@ -2,6 +2,7 @@
 
 #include "kotor/Formats.h"
 
+#include <utility>
 #include <algorithm>
 #include <cmath>
 #include <fstream>

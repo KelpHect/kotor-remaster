@@ -8,6 +8,9 @@
 #include <SDL3/SDL.h>
 
 // The FSR API headers include <vulkan/vulkan.h>; volk.h (VK_NO_PROTOTYPES) came first.
+#if !defined(_WIN32) && !defined(__declspec)
+#define __declspec(x)
+#endif
 #include "api/include/ffx_api.h"
 #include "api/include/vk/ffx_api_vk.h"
 #include "framegeneration/include/ffx_framegeneration.h"
