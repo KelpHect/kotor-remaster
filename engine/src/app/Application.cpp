@@ -36,6 +36,12 @@ int runApplication(const Options& options)
     if (options.selfTest) {
         return runImGuiSelfTest();
     }
+    if (!options.uiFont.empty()) {
+        // The launcher's native-font option. Interface text is still drawn with the original bitmap font; the
+        // native glyph path is not wired into GuiPainter yet, so say so rather than pretend.
+        logWarn(concat("--ui-font ", options.uiFont, ": native interface font rendering is not implemented yet; "
+                       "using the classic font"));
+    }
 
     // Extra Override folders (community packs outside the install, read-only): KOTOR_OVERRIDE_DIRS entries
     // first, then every --override-dir; a later folder beats an earlier one.
