@@ -124,6 +124,20 @@ const char* retailHudFile(int width, int height)
 
 } // namespace
 
+std::string Hud::tooltipFile(int width, int height)
+{
+    if (width == 1600) {
+        return "tooltip16x12";
+    }
+    if (width == 1280) {
+        return height == 960 ? "tooltip12x9" : height == 1024 ? "tooltip12x10" : std::string{};
+    }
+    if (width == 1024) {
+        return "tooltip10x8";
+    }
+    return width == 800 ? "tooltip8x6" : "tooltip6x4";
+}
+
 std::string Hud::layoutFor(float windowWidth, float windowHeight, float& designWidth, float& designHeight)
 {
     const int width = static_cast<int>(windowWidth);
@@ -375,6 +389,29 @@ void Hud::rebuildOptions()
                 unlock.icon = lowered(cell(skills_, 6, "icon"));
                 targetOptions_[1].push_back(std::move(unlock));
             }
+        }
+    }
+    // A detected mine as the target (CSWCTrigger actions 00691f00, built into the list at 00620620): with Demolitions
+    // trained, page 0 Disable Mine (string 0x172, i_disablemine; offered only for a mine the server lets be disarmed)
+    // and page 1 Recover Mine (string 0x5fb, i_recovermine).
+    if (optionsTarget_ < game_.scene().entities.size()) {
+        const kotor::Entity& mine = game_.scene().entities[optionsTarget_];
+        if (mine.trapFlag && mine.trapDetected && !mine.trapDisarmed && game_.canUseDemolitions()) {
+            for (std::vector<Option>& list : targetOptions_) {
+                list.clear();
+            }
+            if (mine.trapDisarmable) {
+                Option disable;
+                disable.kind = Option::Kind::DisableMine;
+                disable.name = tlk(std::to_string(370));
+                disable.icon = "i_disablemine";
+                targetOptions_[0].push_back(std::move(disable));
+            }
+            Option recover;
+            recover.kind = Option::Kind::RecoverMine;
+            recover.name = tlk(std::to_string(1531));
+            recover.icon = "i_recovermine";
+            targetOptions_[1].push_back(std::move(recover));
         }
     }
     for (std::size_t slot = 0; slot < targetOptions_.size(); ++slot) {
@@ -1127,13 +1164,20 @@ Hud::Request Hud::activate(const std::string& tag)
         }
         case Option::Kind::Item: game_.useItem(option->item, 0); break;
         case Option::Kind::Bash:
-        case Option::Kind::Unlock: break;
+        case Option::Kind::Unlock:
+        case Option::Kind::DisableMine:
+        case Option::Kind::RecoverMine: break;
         }
         lastRebuild_ = -1.0e9; // the use changed charges, stacks and Force points
     } else if (const int target = std::max(slotOf(tag, "BTN_TARGET"), slotOf(tag, "LBL_TARGET")); target >= 0 && target < 3) {
         // The target's slots act on the target (00619c20's lists); key 1 with no target attacks
         // the nearest enemy.
         const Option* option = currentTarget(target);
+        if (option != nullptr && (option->kind == Option::Kind::DisableMine || option->kind == Option::Kind::RecoverMine)) {
+            game_.useMineAction(optionsTarget_, option->kind == Option::Kind::RecoverMine);
+            lastRebuild_ = -1.0e9;
+            return Request::None;
+        }
         if (option != nullptr && (option->kind == Option::Kind::Bash || option->kind == Option::Kind::Unlock)) {
             // A door or a container as the target (00684410 / 006837d0 page 0 and 1).
             const std::uint32_t shown = game_.hudTarget();

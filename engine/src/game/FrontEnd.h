@@ -97,6 +97,16 @@ public:
     void setSaveMode(bool saving) { saveMode_ = saving; }
     void applyAudio();
     std::string screen() const { return bound_; }
+    // The save-name panel (savename.gui, ctor 006cae70, opened by 006cb820 from the save list at 006cb8dc): a
+    // new slot asks for a name first (an empty box, 006cb820 sets the box text to the empty string for it).
+    // The box holds up to 16 characters (the word the constructor sets to 0x10).
+    bool nameEditing() const { return naming_; }
+    const std::filesystem::path& saveRoot() const { return saveRoot_; }
+    void nameInput(const char* utf8);
+    void nameBackspace();
+    void nameConfirm() { action("BTN_OK"); }
+    void nameCancel() { action("BTN_CANCEL"); }
+    const std::string& nameText() const { return nameText_; }
 
 private:
     void bind(const std::string& screen);
@@ -131,6 +141,10 @@ private:
     std::vector<std::pair<std::string, std::string>> helpStack_;
     std::vector<SaveSlot> slots_;
     bool saveMode_ = false;
+    bool naming_ = false;
+    std::string nameText_;
+    int namingId_ = 0;
+    void bindSaveName();
     int shownSlot_ = -2;
     std::string thumbKey_;
     std::string confirmText_;
