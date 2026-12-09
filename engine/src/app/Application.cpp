@@ -5,6 +5,7 @@
 #include "kotor/ParticleVfx.h"
 #include "kotor/SurfaceMaterial.h"
 #include "app/Cinema.h"
+#include "app/DisplayGamma.h"
 #include "app/Recorder.h"
 #include "render/GpuProfiler.h"
 
@@ -1413,6 +1414,12 @@ int runApplication(const Options& options)
     bool running = true;
     bool mouseRelative = false; // F1: look stays captured; the right button captures it while held
     bool lookHeld = false;
+    // Options: "Mouse Look" (CB_INVERTCAM, bit 1 of the options word at +8: "Mouse movement always controls the camera
+    // and the cursor is not visible. Holding down CTRL or Right-Click will make the mouse cursor appear."), Mouse
+    // Sensitivity (+0x50, SLI_MOUSESEN) and Reverse Mouse Buttons (+0x54, CB_REVBUTTONS).
+    bool mouseLookOption = false;
+    bool mouseReverseButtons = false;
+    float mouseSensitivity = 1.0f;
     bool userPause = false; // Space / the pause toggle: the world waits, the HUD stays live
     bool dialogueEnterConsumed = false; // Enter cancelled a live feed this frame: the terminal behind it must not also take it
     bool pauseMenuOpen = false; // optionsingame is up: the world update waits
@@ -1755,8 +1762,23 @@ int runApplication(const Options& options)
                 runCinemaLine(line);
             }
         }
+        if (userSettings) {
+            mouseLookOption = userSettings->get("gameplay.invertcamera") != 0.0f;
+            mouseReverseButtons = userSettings->get("mouse.reversebuttons") != 0.0f;
+            // ENGINE CHOICE: retail's raw device scale was not recovered, so the slider (0..100, 50 by default)
+            // scales the pointer's own units linearly about its centre.
+            mouseSensitivity = std::max(userSettings->get("mouse.sensitivity"), 5.0f) / 50.0f;
+        }
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            if (mouseReverseButtons
+                && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)) {
+                if (event.button.button == SDL_BUTTON_LEFT) {
+                    event.button.button = SDL_BUTTON_RIGHT;
+                } else if (event.button.button == SDL_BUTTON_RIGHT) {
+                    event.button.button = SDL_BUTTON_LEFT;
+                }
+            }
             if (state.imguiReady) {
                 ImGui_ImplSDL3_ProcessEvent(&event);
             }
@@ -1765,16 +1787,32 @@ int runApplication(const Options& options)
                 running = false;
                 exitReason = "window closed";
             } else if (event.type == SDL_EVENT_MOUSE_MOTION && game && (mouseRelative || lookHeld) && !uiPausePrev) {
-                mouseDx += event.motion.xrel;
-                mouseDy += event.motion.yrel;
+                mouseDx += event.motion.xrel * mouseSensitivity;
+                mouseDy += event.motion.yrel * mouseSensitivity;
             } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT && game
-                       && !uiPausePrev && !(state.guiSystem && state.guiSystem->active())
+                       && !mouseLookOption && !uiPausePrev && !(state.guiSystem && state.guiSystem->active())
                        && !(state.imguiReady && ImGui::GetIO().WantCaptureMouse)) {
                 lookHeld = true;
                 SDL_SetWindowRelativeMouseMode(state.window, true);
             } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT && lookHeld) {
                 lookHeld = false;
                 SDL_SetWindowRelativeMouseMode(state.window, mouseRelative && !uiPausePrev);
+            } else if (frontEnd && frontEnd->nameEditing()
+                       && (event.type == SDL_EVENT_TEXT_INPUT
+                           || (event.type == SDL_EVENT_KEY_DOWN
+                               && (event.key.key == SDLK_BACKSPACE || event.key.key == SDLK_RETURN
+                                   || event.key.key == SDLK_KP_ENTER || event.key.key == SDLK_ESCAPE)))) {
+                // The save-name panel's edit box (savename.gui EDITBOX): typed characters, Backspace, Enter for OK
+                // and Escape for Cancel.
+                if (event.type == SDL_EVENT_TEXT_INPUT) {
+                    frontEnd->nameInput(event.text.text);
+                } else if (event.key.key == SDLK_BACKSPACE) {
+                    frontEnd->nameBackspace();
+                } else if (event.key.key == SDLK_ESCAPE) {
+                    frontEnd->nameCancel();
+                } else {
+                    frontEnd->nameConfirm();
+                }
             } else if (chargenGui && chargenNameEditing(*chargenGui)
                        && (event.type == SDL_EVENT_TEXT_INPUT
                            || (event.type == SDL_EVENT_KEY_DOWN
@@ -1951,13 +1989,35 @@ int runApplication(const Options& options)
                     feedback |= userSettings->get(row.key) != 0.0f ? row.bit : 0u;
                 }
                 game->setFeedbackOptions(feedback);
+                {
+                    // CClientOptions: difficulty byte +4, Auto Level Up NPCs and AutoSave bits of +8 (writer 0061b780).
+                    GameSession::GameOptions gameOptions;
+                    gameOptions.difficulty = static_cast<std::int32_t>(userSettings->get("gameplay.difficulty"));
+                    gameOptions.autoLevelUp = userSettings->get("gameplay.autolevelup") != 0.0f;
+                    gameOptions.autosave = userSettings->get("gameplay.autosave") != 0.0f;
+                    game->setGameOptions(gameOptions);
+                }
+                if (game->takeAutosaveRequest() && !offlineRun && frontEnd) {
+                    // 000001 is the autosave slot ("%06d - %s" with AUTOSAVE, 0 is the quick save).
+                    const std::filesystem::path folder = frontEnd->saveRoot() / "000001 - AUTOSAVE";
+                    if (game->saveOriginalSave(folder, "AUTOSAVE")) {
+                        game->noteAutosaveWritten();
+                        logInfo(concat("autosave written: ", folder.string()));
+                    } else {
+                        logWarn(concat("autosave failed: ", folder.string()));
+                    }
+                }
                 // Autopause (004e0ac0 reason 9 with option bit 0x4000, the Party Killed box; 005fa5a0
                 // reason 1 with bit 0x1000, Enemy Sighted).
                 if (const int reason = game->takeAutoPauseRequest(); reason != 0) {
                     // ENGINE CHOICE: a walk (--input-script with walk steps) plays as a player who presses on through
                     // every autopause, so no backend stops on one.
+                    // Option bits of the +0x14 word (writer 0061b780, panel 006e7280): End Of Combat Round 0x800, Enemy
+                    // Sighted 0x1000, Mine Sighted 0x2000, Party Killed 0x4000, Action Menu 0x8000, New Target Selected
+                    // 0x10000 (CB_TRIGGERS). Reason 0xb is raised under 0x2000 (005fa5a0), 8 under 0x10000 (006218c4).
                     const bool wanted = !walkActive && ((reason == 9 && userSettings->get("autopause.partykilled") != 0.0f)
                         || (reason == 11 && !offlineRun && userSettings->get("autopause.minesighted") != 0.0f)
+                        || (reason == 8 && userSettings->get("autopause.triggers") != 0.0f)
                         || (reason == 1 && userSettings->get("autopause.enemysighted") != 0.0f
                             // ENGINE CHOICE: scripted runs (gate, soak, fixed frames) would stop at every
                             // enemy; they pause for it only when a check asks for it.
@@ -1983,6 +2043,16 @@ int runApplication(const Options& options)
 
         if (!running) {
             break;
+        }
+
+        if (mouseLookOption && game && !uiPausePrev && !userPause && state.window != nullptr && !offlineRun) {
+            // Mouse look is the default state; Ctrl or the right button releases the cursor.
+            const bool released = (SDL_GetModState() & SDL_KMOD_CTRL) != 0
+                || (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) != 0;
+            if (mouseRelative == released) {
+                mouseRelative = !released;
+                SDL_SetWindowRelativeMouseMode(state.window, mouseRelative);
+            }
         }
 
         const std::uint64_t now = SDL_GetTicksNS();
@@ -2077,6 +2147,11 @@ int runApplication(const Options& options)
                         miniInput.fire = fireKey; // The bank's Rate_Of_Fire paces a held trigger.
                     }
                     miniGameFireHeld = fireKey;
+                    if (userSettings && userSettings->get("gameplay.reversecamera") != 0.0f) {
+                        // "Reverse Minigame YAxis" (CB_REVERSE, bit 3 of the options word at +8).
+                        miniInput.axisY = -miniInput.axisY;
+                        miniInput.mouseY = -miniInput.mouseY;
+                    }
                     if (!walkActive) {
                         game->miniGameSetInput(miniInput); // a walk's race step steers through the same call
                     }
@@ -2575,6 +2650,14 @@ int runApplication(const Options& options)
                             traceHudLayout = wantedLayout;
                             if (hudGui->screenName() != wantedLayout) {
                                 hudGui->open(wantedLayout);
+                            }
+                            if (tooltipGui) {
+                                // 006277c0: the tooltip file follows the window size.
+                                const std::string wantedTip = Hud::tooltipFile(static_cast<int>(hudIo.DisplaySize.x),
+                                                                               static_cast<int>(hudIo.DisplaySize.y));
+                                if (!wantedTip.empty() && tooltipGui->screenName() != wantedTip) {
+                                    tooltipGui->open(wantedTip);
+                                }
                             }
                             hud->setView(hudIo.DisplaySize.x, hudIo.DisplaySize.y,
                                          Hud::layoutScale(hudIo.DisplaySize.x, hudIo.DisplaySize.y), true);
@@ -3122,6 +3205,16 @@ int runApplication(const Options& options)
                     }
                 }
             }
+            if (frontEnd && state.window != nullptr && !(chargenGui && chargenNameEditing(*chargenGui))) {
+                const bool typing = frontEnd->nameEditing();
+                if (typing != SDL_TextInputActive(state.window)) {
+                    if (typing) {
+                        SDL_StartTextInput(state.window);
+                    } else {
+                        SDL_StopTextInput(state.window);
+                    }
+                }
+            }
             if (frontEnd && game && state.guiSystem) {
                 FrontEndOutcome outcome = frontEnd->takeOutcome();
                 if (outcome.newGame) {
@@ -3317,6 +3410,16 @@ int runApplication(const Options& options)
             const kotor::Vec3 focus = game->controlledPosition();
             effect.shadowFocus = {focus.x, focus.y, focus.z};
             state.backend->setVideoEffect(effect);
+        }
+        if (userSettings) {
+            kotor::setGrassEnabled(userSettings->get("graphics.grass") != 0.0f);
+        }
+        if (state.backend && userSettings) {
+            // CB_VSYNC (swkotor.ini V-Sync); --no-vsync still wins.
+            state.backend->setVsync(options.vsync && userSettings->get("graphics.vsync") != 0.0f);
+            if (!offlineRun && !options.headless && !options.hidden) {
+                applyDisplayGamma(state.window, userSettings->get("graphics.gamma"));
+            }
         }
         error.clear();
         gpuProfiler().cpuMark("frame-misc");

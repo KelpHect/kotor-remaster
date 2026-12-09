@@ -778,7 +778,7 @@ void GameScreens::refreshMap()
 {
     gui_.setText("LBL_Area", game_.areaDisplayName());
     // Retail 006929b0: "Map Note" (strref 349), ": " and the selected pin's note, empty without one.
-    // ENGINE CHOICE: a refusal shows on this line too; retail raises a message box with the same text.
+    // A refusal is a message box (00692bc0, openPazaakPopup(5) in the BTN_PRTYSLCT handler), not text on this line.
     std::string note;
     const std::vector<std::size_t> pins = game_.mapPins();
     if (!pins.empty()) { // paired frame map_refused: the pin's note stays under the refusal box

@@ -406,7 +406,8 @@ void registerEventActions(HandlerTable& table);
 // ACT_508/510 video effects; only fills slots no other family has claimed.
 void registerVideoEffectActions(HandlerTable& table);
 void registerMiniGameActions(HandlerTable& table);
-
+// Script actions with an on-screen effect (ScriptUi.cpp).
+void registerUiActions(HandlerTable& table);
 // Everything a handler sees: typed argument access, return helpers and the
 // session. A handler returns std::nullopt to fall through to the legacy switch
 // and then to ActionRuntime.
@@ -735,6 +736,15 @@ struct PresentationState {
     bool upgradeScreen = false;
     bool levelUpScreen = false;
     std::int32_t autosaves = 0;
+    // PopUpGUIPanel / PopUpDeathGUIPanel (00541320), SetAreaTransitionBMP (00542410), AddJournalWorldEntry (00548640).
+    std::int32_t popupPanel = -1;
+    bool deathRespawn = true;
+    bool deathWaitForHelp = true;
+    std::int32_t deathHelpStrref = 0;
+    std::string deathHelpText;
+    std::int32_t areaTransitionId = 0;
+    std::string areaTransitionBmp;
+    std::map<std::int32_t, std::pair<std::string, std::string>> worldJournal; // index -> title, text
     struct AreaVisual { std::int32_t effect = 0; kotor::Vec3 position; };
     std::vector<AreaVisual> areaVisuals;
     struct SoundFade { std::uint32_t entity = 0; float start = 1.0f; float length = 0.0f; float left = 0.0f; };
@@ -748,6 +758,8 @@ void tickEnding(ScriptApi api, float dt);
 int runEndgameFamilyTest(GameSession& game);
 // The gate for the last shipped-script actions, behind --family-test actions.
 int runRemainingActionsFamilyTest(GameSession& game);
+// The UI-facing options and script actions (ScriptUi.cpp): --family-test ui.
+int runUiFamilyTest(GameSession& game);
 // Movies, the queue and skip rules, the held world and cutscenes: --family-test cinema.
 int runCinemaFamilyTest(GameSession& game);
 // Decoders against FFmpeg, mixer output against the source, final-mix noise measures

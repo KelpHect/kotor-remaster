@@ -2479,6 +2479,9 @@ int runFamilyTest(const std::string& name, GameSession& game)
     if (name == "actions") {
         return runRemainingActionsFamilyTest(game);
     }
+    if (name == "ui") {
+        return runUiFamilyTest(game);
+    }
     if (name == "cinema") {
         return runCinemaFamilyTest(game);
     }

@@ -176,6 +176,7 @@ add_executable(kotor_engine
     src/app/ApplicationTestsCore.cpp
     src/app/ApplicationTestsSystems.cpp
     src/app/ApplicationUi.cpp
+    src/app/DisplayGamma.cpp
     src/app/Args.cpp
     src/app/Cinema.cpp
     src/app/InputScript.cpp
@@ -234,6 +235,7 @@ add_executable(kotor_engine
     src/game/PartyControl.cpp
     src/game/ScriptAmbience.cpp
     src/game/ScriptVideoEffect.cpp
+    src/game/ScriptUi.cpp
     src/game/ScriptWorldState.cpp
     src/game/EncounterPlanner.cpp
     src/game/VideoEffectController.cpp
@@ -595,6 +597,9 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                           --module end_m01aa --family-test videoeffect
                          --video-effect-fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
                          --null --headless)
+        add_test(NAME kotor_family_ui
+                 COMMAND kotor_engine --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_family_ui/saves" --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_family_ui/settings.ini"
+                          --module end_m01aa --family-test ui --null --headless)
         add_test(NAME kotor_family_endgame
                  COMMAND kotor_engine --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_family_endgame/saves" --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_family_endgame/settings.ini"
                           --module end_m01aa --family-test endgame --no-movies --null --headless)

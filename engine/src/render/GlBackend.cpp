@@ -92,6 +92,7 @@ public:
         int stencilBits = 0;
         SDL_GL_GetAttribute(SDL_GL_STENCIL_SIZE, &stencilBits);
         logInfo(concat("GL stencil buffer bits: ", stencilBits));
+        vsyncOn_ = options.vsync;
         if (!SDL_GL_SetSwapInterval(options.vsync ? 1 : 0)) {
             logWarn(concat("SDL_GL_SetSwapInterval failed (continuing): ", SDL_GetError()));
         }
@@ -207,6 +208,16 @@ public:
     void setVideoEffect(const VideoEffectState& effect) override
     {
         sceneRenderer_.setVideoEffect(effect);
+    }
+
+    void setVsync(bool on) override
+    {
+        if (on != vsyncOn_ && context_ != nullptr) {
+            vsyncOn_ = on;
+            if (!SDL_GL_SetSwapInterval(on ? 1 : 0)) {
+                logWarn(concat("SDL_GL_SetSwapInterval failed (continuing): ", SDL_GetError()));
+            }
+        }
     }
 
     void refreshSceneVertices(const kotor::Scene& scene, std::size_t first, std::size_t count) override
@@ -460,6 +471,7 @@ public:
 private:
     SDL_Window* window_ = nullptr;
     SDL_GLContext context_ = nullptr;
+    bool vsyncOn_ = true;
     BackendInfo info_;
     bool initialized_ = false;
     bool platformInitialized_ = false;

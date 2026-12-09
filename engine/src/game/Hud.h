@@ -27,7 +27,7 @@ public:
 
     // One entry of an action slot: what BTN_ACTIONn would do and how it is drawn.
     struct Option {
-        enum class Kind { Attack, Mode, Power, Item, Bash, Unlock };
+        enum class Kind { Attack, Mode, Power, Item, Bash, Unlock, DisableMine, RecoverMine };
         Kind kind = Kind::Attack;
         std::int32_t id = 0;        // feat id or spells.2da row
         std::uint32_t item = 0;     // script object of the item
@@ -42,6 +42,10 @@ public:
     // The shipped layout for a window (always the 800x600 file, see the definition); `designWidth`
     // and `designHeight` return its size.
     static std::string layoutFor(float windowWidth, float windowHeight, float& designWidth, float& designHeight);
+    // The tooltip file retail's panel constructor 006277c0 picks by the window: width 1600 tooltip16X12, 1280 wide
+    // tooltip12X9 (960 high) or tooltip12x10 (1024 high, nothing at other heights: empty here), 1024 tooltip10X8,
+    // 800 tooltip8X6, anything else tooltip6X4.
+    static std::string tooltipFile(int width, int height);
     // The HUD's scale at a window size: one at retail's own sizes, else max(1, height / 720).
     static float layoutScale(float windowWidth, float windowHeight);
 

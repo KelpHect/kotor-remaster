@@ -1276,6 +1276,20 @@ Vec3 grassPointWind(const GrassField& field, Vec3 point)
     return sum;
 }
 
+namespace {
+bool grassOptionOn = true;
+} // namespace
+
+void setGrassEnabled(bool enabled)
+{
+    grassOptionOn = enabled;
+}
+
+bool grassEnabled()
+{
+    return grassOptionOn;
+}
+
 std::pair<std::size_t, std::size_t> stepGrassWind(Scene& scene, float frameSeconds, Vec3 eye)
 {
     GrassField& field = scene.grassField;
