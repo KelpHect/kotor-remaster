@@ -1,0 +1,9 @@
+# Unknown World A: from the retail save "6. Unknown world + star forge/000464" (Ebon Hawk crash, ebo_m41aa).
+autodialogue first
+idle 3
+levelup optional
+goto newtransition001 timeout=60 through
+module unk_m41aa timeout=60
+idle 5
+levelup optional
+list kinds=door,creature,trigger,placeable,waypoint range=80
