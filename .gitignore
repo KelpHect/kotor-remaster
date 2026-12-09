@@ -9,3 +9,5 @@ tools/downloads/
 engine/build/
 tools/hydralysis/
 tools/hydra-root/
+# Private working files (own private repo, see workspace/README.md); never part of this repo
+/workspace/
