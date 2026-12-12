@@ -78,10 +78,8 @@ from two_da import parse_2da, TwoDAError  # noqa: E402
 
 BUILD_SHA256 = "0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6"
 
-# ---------------------------------------------------------------------------
 # type -> parser bucket.  Gate G1: every id in kotor_types.TYPE_INFO must be
 # present here (see unhandled_type_ids()).
-# ---------------------------------------------------------------------------
 
 GFF_TYPE_IDS = {
     2012, 2014, 2015, 2023, 2024, 2025, 2026, 2027, 2029, 2030, 2032, 2035,
@@ -155,10 +153,8 @@ LOOSE_DIRS = ("Override", "streamwaves", "streamsounds", "streammusic", "movies"
 ARCHIVE_EXT = {".mod", ".erf", ".sav"}
 
 
-# ---------------------------------------------------------------------------
 # header validators (stdlib only).  Each returns (status, detail) with
 # status in {"ok", "failed", "open"}.
-# ---------------------------------------------------------------------------
 
 
 def _u16(d, o):
@@ -676,9 +672,7 @@ def classify(payload: bytes, rtype: int, tmp: _TmpFile) -> tuple[str, str, str]:
     return bucket, status, detail
 
 
-# ---------------------------------------------------------------------------
 # enumeration (read-only against the game dir)
-# ---------------------------------------------------------------------------
 
 
 def normalize_game_dir(game_dir: str) -> str:
@@ -853,9 +847,7 @@ def enumerate_loose(game_dir, resources, containers, tmp, log):
     return counts
 
 
-# ---------------------------------------------------------------------------
 # summary / cross-checks
-# ---------------------------------------------------------------------------
 
 
 def build_summary(resources, containers, exe_info, loose_counts, started,

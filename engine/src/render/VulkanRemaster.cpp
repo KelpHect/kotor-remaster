@@ -308,9 +308,7 @@ VkImageMemoryBarrier toGeneral(VkImage image, VkImageAspectFlags aspect, std::ui
 
 } // namespace
 
-// ---------------------------------------------------------------------------------------------
 // Device capabilities and modes
-// ---------------------------------------------------------------------------------------------
 
 RemasterCaps queryRemasterCaps(VkPhysicalDevice device)
 {
@@ -485,9 +483,7 @@ RemasterModes resolveRemasterModes(const RayTracingSettings& settings, const Rem
     return modes;
 }
 
-// ---------------------------------------------------------------------------------------------
 // Denoisers and the radiance cache
-// ---------------------------------------------------------------------------------------------
 
 namespace {
 
@@ -770,9 +766,7 @@ std::unique_ptr<RemasterDenoiser> createRemasterDenoiser(const std::string& name
     return std::make_unique<PassThroughDenoiser>();
 }
 
-// ---------------------------------------------------------------------------------------------
 // VulkanRemaster: setup
-// ---------------------------------------------------------------------------------------------
 
 VulkanRemaster::VulkanRemaster() = default;
 
@@ -2188,9 +2182,7 @@ void VulkanRemaster::resize(VkExtent2D extent)
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Scene
-// ---------------------------------------------------------------------------------------------
 
 void VulkanRemaster::destroyBlas(Blas& blas)
 {
@@ -2317,9 +2309,7 @@ void VulkanRemaster::setTextures(const std::vector<VkImageView>& views, const st
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Frame
-// ---------------------------------------------------------------------------------------------
 
 void VulkanRemaster::stamp(VkCommandBuffer commandBuffer, std::uint32_t marker)
 {

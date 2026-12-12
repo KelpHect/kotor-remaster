@@ -4,7 +4,7 @@ Status: **complete - gate S7 met (2026-11-03)**. The engine now loads the shippe
 encounter templates, prices and trades real stock, spawns deterministic encounter creatures with
 meshes and scripts, gives companions real sheets and the 80% XP share, and exposes
 character/inventory/party/journal/merchant panels with real captures. All numbers below are from
-the final run; evidence is in [docs/evidence/s7](../evidence/s7/).
+the final run; evidence is in [docs/evidence/s7](evidence/s7/).
 
 ## Environment
 
@@ -200,7 +200,7 @@ following are the remaining future systems.
 
 ## Evidence index
 
-Committed under [docs/evidence/s7](../evidence/s7/):
+Committed under [docs/evidence/s7](evidence/s7/):
 
 - `ctest.log` - 21/21 final CTest run
 - `merchant.log`, `encounter.log`, `party.log`, `ui.log`, `systems.log`

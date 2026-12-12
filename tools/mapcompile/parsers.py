@@ -63,9 +63,7 @@ def gff_from_bytes(data: bytes, name: str = "<memory>"):
             pass
 
 
-# --------------------------------------------------------------------------
 # BWM / WOK
-# --------------------------------------------------------------------------
 
 class Wok:
     """Parsed BWM V1.0 walkmesh.  verts/faces are world-space."""
@@ -127,9 +125,7 @@ def face_cross_dot(wok: Wok, fi: int):
     return None, math.sqrt(sum(x * x for x in cr))
 
 
-# --------------------------------------------------------------------------
 # LYT / VIS (text)
-# --------------------------------------------------------------------------
 
 def parse_lyt(text: str):
     """Return (rooms, hooks): rooms=[{room,x,y,z}], hooks=[{room,node,x,y,z,quat}]."""
@@ -176,9 +172,7 @@ def parse_vis(text: str):
     return out
 
 
-# --------------------------------------------------------------------------
 # MDL / MDX
-# --------------------------------------------------------------------------
 
 MESH_TYPES = {0x21: "trimesh", 0x61: "skin", 0xA1: "animmesh",
               0x121: "dangly", 0x221: "walkmesh", 0x821: "saber"}
@@ -277,9 +271,7 @@ def mdx_uv1(mdl: Mdl, mdx: bytes):
             yield nd["name"], i, ub, vb, u, v
 
 
-# --------------------------------------------------------------------------
 # small vector/geometry helpers (RH Z-up, metres)
-# --------------------------------------------------------------------------
 
 def qmat(q):
     w, x, y, z = q

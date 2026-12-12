@@ -67,9 +67,7 @@ def quiet(func, *args, **kwargs):
         return func(*args, **kwargs), out.getvalue()
 
 
-# ---------------------------------------------------------------------------
 # synthetic builders
-# ---------------------------------------------------------------------------
 
 def tlk_bytes(entries, language=0):
     """entries: list of (text, sound_resref, flags)."""
@@ -133,9 +131,7 @@ def synthetic_install(root: Path) -> str:
     return hashlib.sha256(exe).hexdigest()
 
 
-# ---------------------------------------------------------------------------
 # formats/tlk.py
-# ---------------------------------------------------------------------------
 
 class TlkReaderTests(TempDirCase):
     def write(self, data: bytes) -> str:
@@ -184,9 +180,7 @@ class TlkReaderTests(TempDirCase):
             self.assertEqual(rc, expected)
 
 
-# ---------------------------------------------------------------------------
 # inventory/pe_summary.py and kotor_types.py
-# ---------------------------------------------------------------------------
 
 class PeSummaryTests(TempDirCase):
     def test_sections_and_imports(self):
@@ -240,9 +234,7 @@ class ResourceTypeTableTests(unittest.TestCase):
             self.assertTrue(name and role, rtype)
 
 
-# ---------------------------------------------------------------------------
 # mod/kotor_windowed_1280.py
-# ---------------------------------------------------------------------------
 
 class Windowed1280PatchTests(TempDirCase):
     def setUp(self):
@@ -338,9 +330,7 @@ class Windowed1280PatchTests(TempDirCase):
             pe.rva_to_off(0x7FFFFFF0)
 
 
-# ---------------------------------------------------------------------------
 # evidence/ledger.py
-# ---------------------------------------------------------------------------
 
 class EvidenceLedgerTests(TempDirCase):
     def setUp(self):
@@ -402,9 +392,7 @@ class EvidenceLedgerTests(TempDirCase):
                          [("a synthetic claim",)])
         self.run_cli("status")
 
-# ---------------------------------------------------------------------------
 # mapcompile/compile.py and the viewer area pipeline over a synthetic install
-# ---------------------------------------------------------------------------
 
 class MapCompileCliTests(TempDirCase):
     def setUp(self):

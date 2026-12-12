@@ -29,9 +29,7 @@ from viewer.pngwrite import Image, encode_png, write_png  # noqa: E402
 import kotor_gff_write as gw  # noqa: E402
 
 
-# --------------------------------------------------------------------------
 # synthetic payload builders
-# --------------------------------------------------------------------------
 
 def build_tpc(w: int, h: int, enc: int, mips: int, payload: bytes,
               data_size: int | None = None, alpha: float = 1.0) -> bytes:
@@ -182,9 +180,7 @@ def build_gui_gff() -> bytes:
     return gw.gff_bytes(b"GUI ", root)
 
 
-# --------------------------------------------------------------------------
 # tests
-# --------------------------------------------------------------------------
 
 class TestPng(unittest.TestCase):
     def test_encode_signature_and_ihdr(self):

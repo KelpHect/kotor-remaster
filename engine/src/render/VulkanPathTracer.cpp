@@ -166,9 +166,7 @@ std::uint32_t VulkanPathTracer::parity() const
     return owner_ != nullptr ? static_cast<std::uint32_t>(owner_->frameNumber() & 1u) : 0u;
 }
 
-// ---------------------------------------------------------------------------------------------
 // Setup
-// ---------------------------------------------------------------------------------------------
 
 bool VulkanPathTracer::create(VulkanRemaster& owner, std::string& error)
 {
@@ -650,9 +648,7 @@ VkImageView VulkanPathTracer::positionView(bool previous) const
 
 VkImageView VulkanPathTracer::normalView() const { return normal_[parity()].view; }
 
-// ---------------------------------------------------------------------------------------------
 // Scene
-// ---------------------------------------------------------------------------------------------
 
 void VulkanPathTracer::sceneChanged()
 {
@@ -806,9 +802,7 @@ void VulkanPathTracer::buildTargets(const kotor::Scene& scene)
                    " batches, ", static_cast<int>(targetArea_), " square units"));
 }
 
-// ---------------------------------------------------------------------------------------------
 // Frame
-// ---------------------------------------------------------------------------------------------
 
 void VulkanPathTracer::stamp(VkCommandBuffer commandBuffer, std::uint32_t marker)
 {

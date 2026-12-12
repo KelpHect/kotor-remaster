@@ -71,9 +71,7 @@ ERF_HEADER_SIZE = 160
 GFF_HEADER_SIZE = 56
 
 
-# ---------------------------------------------------------------------------
 # hashing / install sentinel (read-only)
-# ---------------------------------------------------------------------------
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -94,9 +92,7 @@ def verify_install(game_dir: str | os.PathLike) -> dict:
     return out
 
 
-# ---------------------------------------------------------------------------
 # diff classification
-# ---------------------------------------------------------------------------
 
 
 def diff_report(orig: bytes, new: bytes, name: str = "<mem>") -> dict:
@@ -120,9 +116,7 @@ def diff_report(orig: bytes, new: bytes, name: str = "<mem>") -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
 # ERF/MOD/SAV layout + parity writers
-# ---------------------------------------------------------------------------
 
 
 def erf_layout(data: bytes, name: str = "<mem>") -> dict:
@@ -322,9 +316,7 @@ def analyze_erf_bytes(data: bytes, name: str) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
 # GFF layout + parity writer
-# ---------------------------------------------------------------------------
 
 GFF_SECTION_NAMES = ("struct", "field", "label", "field_data", "field_index",
                      "list_index")
@@ -830,9 +822,7 @@ def _mkstemp_bytes(data: bytes) -> tuple[int, str]:
     return fd, path
 
 
-# ---------------------------------------------------------------------------
 # save-slot analysis / parity rewrite
-# ---------------------------------------------------------------------------
 
 
 def _is_gff(data: bytes) -> bool:
@@ -1065,9 +1055,7 @@ def _repack_with_entries(data: bytes, archive: ka.Archive,
     return out + bytes(payload)
 
 
-# ---------------------------------------------------------------------------
 # CLI
-# ---------------------------------------------------------------------------
 
 
 def _guard_out(path: Path) -> None:

@@ -9,21 +9,21 @@ Nothing here redistributes game assets or decompiled code. Generated data goes u
 | Tool | Purpose | Usage |
 |---|---|---|
 | `inventory/kotor_inventory.py` | KEY/BIFF/RIM inventory, per-BIF reconciliation, manifest hashes | see below |
-| `inventory/resource_probe.py` | Reads payload magic per resource type; produces the verified type table | `python resource_probe.py --game-dir <install>` |
-| `inventory/pe_summary.py` | PE32 headers, sections, imports, hashes for provenance | `python pe_summary.py <exe>` |
+| `inventory/resource_probe.py` | Reads payload magic per resource type; produces the verified type table | `python tools/inventory/resource_probe.py --game-dir <install>` |
+| `inventory/pe_summary.py` | PE32 headers, sections, imports, hashes for provenance | `python tools/inventory/pe_summary.py <exe>` |
 | `inventory/kotor_types.py` | Observed resource type table with confidence and evidence | imported by the inventory tool |
 | `ghidra/ExportFunctionInventory.java` | Exports every Ghidra function to JSONL (optionally pseudocode) | see Ghidra section |
 | `analysis/extract_actions.py` | Extracts `nwscript.nss`, parses hex + decimal table writes, writes the complete 772/772 action map and dispatcher metadata | `python tools/analysis/extract_actions.py --game-dir <install>` |
 | `formats/tlk.py` | TLK V3.0 reader/validator (49,265 entries verified) | `python tools/formats/tlk.py <dialog.tlk> --check` |
 | `formats/gff.py` | Read-only GFF V3.2 probe: structs/fields/lists, single-field struct rule, structural checks; validates IFO/GIT/ARE | `python tools/formats/gff.py <file.git> --check --root --entries` |
 | `formats/two_da.py` | 2DA V2.b/V2.0 parser; validates all 209 shipped tables | `python tools/formats/validate_two_da.py --game-dir <install>` |
-| `formats/test_gff_types.py` | 30 synthetic GFF tests (all types, malformed inputs, slot ordering) | `python -m unittest -v test_gff_types` |
+| `formats/test_gff_types.py` | Synthetic GFF tests (all types, malformed inputs, slot ordering) | `python -m unittest discover -s tools/formats -p test_gff_types.py -v` |
 | `resources/kotor_archive.py` | ERF/MOD/SAV, RIM, BIFF and KEY readers; deterministic fixture writers | imported by save/VFS tools |
 | `resources/kotor_gff_write.py` | GFF V3.2 writer and semantic re-serializer | `python tools/resources/kotor_gff_write.py roundtrip IN.gff OUT.gff` |
 | `resources/kotor_save.py` | Save-folder parser/validator and structural writer; refuses writes inside an install | `python tools/resources/kotor_save.py validate "<slot>"` |
 | `resources/kotor_vfs.py` | Five-pass VFS resolver with traces and shadowed hits | `python tools/resources/kotor_vfs.py resolve <install> <resref> <type>` |
 | `resources/build_dynamic_probes.py`, `resources/vfs_measure.py` | Build expected-lookup manifests and compare Frida hook logs | see `docs/recon/08_VFS_DYNAMIC.md` |
-| `tests/run_all.py` | 110 archive/save/GFF-writer/VFS/harness/viewer tests (1 real-save test skipped when absent) | `KOTOR_GAME_DIR=<install> python tools/tests/run_all.py` |
+| `tests/run_all.py` | Runs the tools/tests and tools/vm/tests suites and writes a JSON report | `KOTOR_GAME_DIR=<install> python tools/tests/run_all.py` |
 | `mod/kotor_windowed_1280.py` | Clean-room 1280×720 windowed patch for a user-owned 1.0.3.0 `swkotor.exe`: resolution validation, tooltip and HUD 720 branches; apply/revert/check with hash guard | `python tools/mod/kotor_windowed_1280.py --exe <swkotor.exe> --check` |
 | `geometry/probe.py` | Parse m01aa LYT/WOK/MDL/PTH/IFO/GIT and print check values | `KOTOR_AREA_DIR=<flat-area-dir> python tools/geometry/probe.py` |
 | `geometry/preview.py` | Top-down SVG/JSON/Markdown preview with 45 self-checks | `KOTOR_AREA_DIR=<dir> KOTOR_PREVIEW_OUT=<out> python tools/geometry/preview.py` |

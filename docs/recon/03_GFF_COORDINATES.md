@@ -1,6 +1,6 @@
 # Recon 03 — GFF wire and coordinate findings (m12ab)
 
-Read-only probe: [`tools/formats/gff.py`](../tools/formats/gff.py). Local inputs were
+Read-only probe: [`tools/formats/gff.py`](../../tools/formats/gff.py). Local inputs were
 `m12ab.git` (2,142 B) and `m12ab.are` (11,181 B), extracted from the user's install; they are not
 committed. No game run, no Ghidra, no project edits. This document records wire semantics and
 coordinate observations, not a finished conversion contract.

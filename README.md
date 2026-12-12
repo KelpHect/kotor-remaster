@@ -31,25 +31,6 @@ systems so the original content runs on a new runtime.
 
 The goal is faithful KotOR gameplay, with an optional modern presentation path.
 
-## Status
-
-Sprint 14 (P6 correctness) is complete — gate S14 met. The K1 playability closeout on
-top of it adds character generation, a third-person player avatar, animated companions,
-in-scene dialogue faces, spendable level-up points, and interactive Pazaak, swoop and
-turret panels. See [`docs/K1_PLAYABILITY.md`](docs/K1_PLAYABILITY.md) for what's
-playable and the remaining bounded gaps.
-
-What that looks like in numbers:
-
-- **117 / 117** modules load
-- **8,666 / 8,666** scripts run (303,616 ACTION calls, 0 VM faults)
-- **772 / 772** script actions mapped
-- **86 / 86** GUI screens render interactively · **61** Bink movies play
-- **55 / 55** CTest targets pass · original saves load and round-trip
-
-Roadmap: Sprint 15 release candidate → 16 remaster stage 1 → 17 remaster stages 2–4 +
-modding → 18 KotOR 2 gameplay parity (the K2 profile already loads three areas).
-
 ## Getting started
 
 You need a legally acquired **KotOR 1.0.3.0** install (Steam or GOG). Build the engine,
@@ -94,15 +75,6 @@ Full build, test and flag reference: [`engine/docs/BUILD.md`](engine/docs/BUILD.
 - [`docs/MODDING_API.md`](docs/MODDING_API.md) — mod package layout, load order and loader API
 - [`tools/README.md`](tools/README.md) — the reverse-engineering tooling
 - [`docs/adr/`](docs/adr/) — architecture decisions (runtime, coordinates, distribution)
-
-## Repository layout
-
-```
-engine/      C++23 runtime: SDL3, Vulkan 1.4 / OpenGL 4.5, ImGui
-docs/        master plan, evidence, recon notes, sprint plans/reports, ADRs
-tools/       read-only inventory/parsers, Ghidra exporters, action-table and evidence tooling
-artifacts/   local only (gitignored): Ghidra projects, exports, caches, captured evidence
-```
 
 ## Legal and scope
 

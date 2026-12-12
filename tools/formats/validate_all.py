@@ -143,9 +143,7 @@ def two_da_roundtrip(payload: bytes, label: str, rt: dict) -> None:
             rt["failures"].append(f"{label}: {type(exc).__name__}: {exc}")
 
 
-# ---------------------------------------------------------------------------
 # archive re-encoders (byte-identical round-trip)
-# ---------------------------------------------------------------------------
 
 def erf_reencode_check(path: str) -> dict:
     """Re-encode an ERF/MOD/SAV from parsed header+keys+resources and
@@ -313,9 +311,7 @@ def key_reencode_check(path: str) -> dict:
             "detail": "byte-identical" if ok else "DIFF"}
 
 
-# ---------------------------------------------------------------------------
 # corpus walking
-# ---------------------------------------------------------------------------
 
 def _lsdir(path: str, suffix: str | None = None) -> list[str]:
     if not os.path.isdir(path):
@@ -401,9 +397,7 @@ def main(argv=None) -> int:
           f"module rims: {len(corpus.module_rims)}, global rims: {len(corpus.global_rims)}, "
           f"erfs: {len(corpus.erfs)}, lip mods: {len(corpus.lip_mods)}")
 
-    # ------------------------------------------------------------------
     # 1. base BIF payloads: per-type validation
-    # ------------------------------------------------------------------
     type_counts: Counter = Counter()
     gff_seen = 0
     gff_rt = {"count": 0, "byte_identical": 0, "semantic_only": 0, "fail": 0,
@@ -468,9 +462,7 @@ def main(argv=None) -> int:
     print(f"base payloads: {sum(type_counts.values())} resources, "
           f"gff-magic {gff_seen}; elapsed {time.time() - t0:.1f}s")
 
-    # ------------------------------------------------------------------
     # 2. module + global RIMs
-    # ------------------------------------------------------------------
     rims_to_scan = corpus.module_rims + corpus.global_rims
     if args.rim_limit:
         rims_to_scan = rims_to_scan[:args.rim_limit]
@@ -522,9 +514,7 @@ def main(argv=None) -> int:
                 rep.run("mdl", label, mdl.parse_mdl, payload, label)
     print(f"rims scanned: {len(rims_to_scan)}; elapsed {time.time() - t0:.1f}s")
 
-    # ------------------------------------------------------------------
     # 3. ERFs (patch + texture packs): archive re-encode + payload validation
-    # ------------------------------------------------------------------
     erf_rt = {"count": 0, "byte_identical": 0, "fail": 0, "per_file": {}, "failures": []}
     for path in corpus.erfs:
         name = os.path.relpath(path, gd)
@@ -570,9 +560,7 @@ def main(argv=None) -> int:
                 rep.run("mdl", label, mdl.parse_mdl, payload, label)
     print(f"erfs: {len(corpus.erfs)}; elapsed {time.time() - t0:.1f}s")
 
-    # ------------------------------------------------------------------
     # 4. BIF + KEY re-encode
-    # ------------------------------------------------------------------
     bif_rt = {"count": 0, "byte_identical": 0, "fail": 0, "per_file": {}}
     for i, b in enumerate(corpus.key.bifs):
         path = ka.bif_path_for(gd, b["name"])
@@ -589,9 +577,7 @@ def main(argv=None) -> int:
     rep.run("key-archive", "chitin.key", ka.read_key, os.path.join(gd, "chitin.key"))
     print(f"bif+key re-encode done; elapsed {time.time() - t0:.1f}s")
 
-    # ------------------------------------------------------------------
     # 5. dialog.tlk round-trip
-    # ------------------------------------------------------------------
     tlk_path = os.path.join(gd, "dialog.tlk")
     with open(tlk_path, "rb") as f:
         tlk_data = f.read()
@@ -615,9 +601,7 @@ def main(argv=None) -> int:
         tlk_rt["fail"] = 1
         tlk_rt["failures"].append(f"dialog.tlk: {type(exc).__name__}: {exc}")
 
-    # ------------------------------------------------------------------
     # 6. lips/*.mod -> LIP payloads
-    # ------------------------------------------------------------------
     for path in corpus.lip_mods:
         name = os.path.relpath(path, gd)
         rep.run("erf-archive", name, ka.read_erf, path)
@@ -626,9 +610,7 @@ def main(argv=None) -> int:
                 rep.run("lip", f"{name}/{e.resref}", lip.parse_lip, payload,
                         f"{name}/{e.resref}")
 
-    # ------------------------------------------------------------------
     # 7. loose media: movies (BIK), streams (WAV/MP3), DDS scan
-    # ------------------------------------------------------------------
     movies = os.path.join(gd, "movies")
     for p in _lsdir(movies, ".bik"):
         fn = os.path.basename(p)
@@ -695,9 +677,7 @@ def main(argv=None) -> int:
                     os.path.relpath(p, gd), mp3_check)
         print(f"{sub}: {len(files)} wav files validated; elapsed {time.time() - t0:.1f}s")
 
-    # ------------------------------------------------------------------
     # 8. assemble + write JSON
-    # ------------------------------------------------------------------
     all_fail = sum(c["fail"] for c in rep.classes.values())
     rt_summary = {
         "gff_reencode": gff_rt,

@@ -50,7 +50,6 @@ from viewer import mdl as vmdl  # noqa: E402
 DEFAULT_INSTALL = "E:/SteamLibrary/steamapps/common/swkotor"
 DEFAULT_OUT = "C:/dev-overflow/kotor-lanes/pbr-cache"
 
-# --------------------------------------------------------------------------------------------------------------
 # Classes: the engine's SurfaceClass names, plus finer generator profiles picked from the texture name.
 # normal: gradient strength; pom: parallax depth in metres (0 = none); ao: occlusion strength; base: roughness
 # when the engine's table gives none; smooth: the finest detail kept (pixels of blur on the height).
@@ -121,7 +120,7 @@ def profile_for(name: str, engine_class: str | None) -> tuple[str, dict] | None:
     if chosen is None:
         chosen = "unknown"
     if chosen == "grass":
-        return None  # grass ground: the nature lane's grass covers it; no relief of ours (coordinator, 7 Dec)
+        return None  # Procedural grass covers this ground, so it needs no relief map.
     prof = dict(PROFILES[chosen])
     if CHARACTER.match(name):
         prof["pom"] = 0.0
@@ -129,7 +128,6 @@ def profile_for(name: str, engine_class: str | None) -> tuple[str, dict] | None:
     return chosen, prof
 
 
-# --------------------------------------------------------------------------------------------------------------
 # Texture decoding (TPC: DXT1 / DXT5 / raw; TGA via PIL in file row order, as the engine addresses it).
 
 def _rgb565(c: np.ndarray) -> np.ndarray:
@@ -237,7 +235,6 @@ def load_image_file(path: Path) -> np.ndarray:
     return np.array(Image.open(path).convert("RGBA"))
 
 
-# --------------------------------------------------------------------------------------------------------------
 # The maps.
 
 def gauss(x: np.ndarray, sigma: float) -> np.ndarray:
@@ -307,7 +304,6 @@ def to_u8(x: np.ndarray) -> np.ndarray:
     return np.clip(np.round(x * 255.0), 0, 255).astype(np.uint8)
 
 
-# --------------------------------------------------------------------------------------------------------------
 # Inputs.
 
 def parse_txi(text: str) -> dict:
@@ -428,7 +424,6 @@ def find_override(override_dir: Path | None, stem: str) -> Path | None:
     return None
 
 
-# --------------------------------------------------------------------------------------------------------------
 
 def generate(install: Install, resref: str, engine_class: str | None, out: Path, override_dir: Path | None,
              force: bool, preview: Path | None) -> str | None:

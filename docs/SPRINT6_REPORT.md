@@ -4,7 +4,7 @@ Status: **complete - gate S6 met (2026-11-03)**. The engine now runs the shipped
 its own C++ VM, executes the module's real script hooks, selects dialogue entries from their
 `StartingList.Active` conditions, and owns a 2DA-driven character sheet with d20 combat rounds,
 party, inventory, journal and XP state. All numbers below are from the final run; the evidence
-folder is [docs/evidence/s6](../evidence/s6/).
+folder is [docs/evidence/s6](evidence/s6/).
 
 ## Environment
 
@@ -247,7 +247,7 @@ removed and changed nothing. Evidence: `docs/evidence/s6/install-sentinel.log`,
 
 ## Evidence index
 
-Committed copies are under [docs/evidence/s6](../evidence/s6/):
+Committed copies are under [docs/evidence/s6](evidence/s6/):
 
 - `ctest.log` - 17/17 final CTest run
 - `vm-corpus.log` - default and functional parity summary

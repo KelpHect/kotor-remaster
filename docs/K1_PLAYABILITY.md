@@ -77,8 +77,7 @@ not a claim that a full quest-completion playthrough has already been played.
   `Chargen`.
 - `--chargen-gui-test` exercises the same tag sequence headlessly and asserts
   class, portrait, attribute, skill, feat, name and final applied sheet.
-- The 3D model preview and portrait textures are not rendered yet; the
-  functional controls and layout are shipped-screen based.
+- The class selector shows six body previews and the portrait selector shows a head preview.
 
 ### Campaign continuity gate
 
@@ -109,8 +108,6 @@ not a claim that a full quest-completion playthrough has already been played.
 
 ## Remaining boundaries
 
-- The minigame panels are playable, but the shipped `SWMG_*` script bridge still
-  stores scalar cells; story-triggered swoop/turret modules are not auto-wired.
 - Companion tags/save ids still use the legacy table for some names; the visual
   party path is implemented, but full retail `PT_MEMBER_ID` parity needs the
   save-id experiment.
@@ -131,5 +128,3 @@ not a claim that a full quest-completion playthrough has already been played.
   LF decay, room rolloff, DecayHFRatio > 1, the AmbientScale volume ramp; ids >= 24
   map to GENERIC (inferred) and the retail level source beyond the constructor
   was not fully traced.
-- The shipped chargen screens are functional, but `3D_MODEL*`/`MODEL_LBL` and
-  portrait textures are still placeholders.

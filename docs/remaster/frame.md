@@ -1,9 +1,5 @@
 # Remaster frame foundation (rm-frame)
 
-Status: foundation landed on `lane/rm-frame`; FSR, HDR display output and S16-02 follow on the same lane.
-Owner of the shared pieces below: rm-frame. rm-rt and rm-post merge `lane/rm-frame` instead of writing
-their own copy.
-
 ## The rule
 
 Classic is the oracle. With the remaster off (the default) the Vulkan frame is recorded by the same code

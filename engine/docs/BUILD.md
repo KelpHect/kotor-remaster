@@ -6,7 +6,7 @@
 - Visual Studio 2026 Build Tools (or VS 2022+ with the MSVC C++ workload). The
   `msvc-*` presets use the VS-bundled CMake 4.3 and Ninja 1.13 through
   `scripts/vs-env.bat` (which calls `vcvars64.bat`); no system PATH changes.
-- Network access on first configure: CMake fetches the four pinned archives and
+- Network access on first configure: CMake fetches the pinned archives and
   verifies their SHA-256 hashes. Subsequent builds use `build/<preset>/_deps`.
 
 If your VS installation is elsewhere, set `KOTOR_VS_PATH` before running the scripts.
@@ -15,6 +15,7 @@ If your VS installation is elsewhere, set `KOTOR_VS_PATH` before running the scr
 
 ```bat
 cd engine
+call scripts\vs-env.bat
 scripts\configure.bat msvc-release
 scripts\build.bat msvc-release
 ctest --preset msvc-release
@@ -73,7 +74,7 @@ cmake --build --preset linux-gcc-release
 KOTOR_INSTALL=/path/to/swkotor ctest --preset linux-gcc-release -j 4
 ```
 
-The Linux presets do not turn warnings into errors (`KOTOR_ENGINE_WARNINGS_AS_ERRORS=OFF`); the MSVC presets still do.
+The non-strict Linux presets do not turn warnings into errors (`KOTOR_ENGINE_WARNINGS_AS_ERRORS=OFF`); the MSVC presets still do.
 
 ### Game files
 
@@ -155,7 +156,7 @@ powershell -ExecutionPolicy Bypass -File scripts\smoke.ps1 -SkipGpu   # CI witho
 surface failure under the dummy driver, and 120-frame Vulkan/OpenGL runs. It uses
 per-case timeouts and kills any process that overruns; every run self-terminates.
 
-The CTest suite also includes the Sprint 6 script/rules gates, which need the
+The CTest suite also includes script and rules tests, which need the
 user's read-only install:
 
 ```bat
@@ -252,19 +253,3 @@ To reconfigure from scratch, delete `build/<preset>`; the next configure downloa
 and re-verifies the archives. If you need a fully offline build, pre-populate
 `build/<preset>/_deps` or point `FETCHCONTENT_SOURCE_DIR_<NAME>` at trusted local
 copies; the hashes only protect the download path.
-
-## Layout
-
-```
-CMakeLists.txt              first-party target, warnings, tests
-CMakePresets.json           Ninja/MSVC and VS 2026 presets
-cmake/Dependencies.cmake    pinned FetchContent inputs
-src/app/                    argument parsing, application loop, UI
-src/game/                   player session, 2DA rules, d20 rounds, save state
-src/kotor/                  archives, GFF, geometry, textures, scene, templates
-src/script/                 NCS decoder/VM, action table/runtime, world, corpus runner
-src/render/                 backend interface + Vulkan/GL/null implementations
-src/core/Log.*              logging helper
-scripts/                    VS env, configure, build, smoke, VM/install checkers
-docs/                       versions, build log, summary
-```

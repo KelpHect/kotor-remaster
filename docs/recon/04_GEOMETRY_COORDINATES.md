@@ -2,7 +2,7 @@
 
 Read-only probe of `end_m01aa`/`m01aa`. Extracted resources and local analysis scripts stay under
 `artifacts/` (gitignored); no game run and no Ghidra edits. The public parser is
-[`tools/formats/gff.py`](../tools/formats/gff.py); the derived fixture descriptions are summarized
+[`tools/formats/gff.py`](../../tools/formats/gff.py); the derived fixture descriptions are summarized
 below. Verified = checked directly against shipped bytes; inferred = follows from verified data plus
 a stated assumption; open = discriminating evidence still missing.
 

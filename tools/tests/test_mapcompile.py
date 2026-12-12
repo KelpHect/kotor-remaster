@@ -38,9 +38,7 @@ WALKABLE = frozenset({1, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 18, 30})
 LM_TEX = frozenset({"t01a_lm0"})
 
 
-# ---------------------------------------------------------------------------
 # synthetic binary builders
-# ---------------------------------------------------------------------------
 
 def wok_bytes(verts, faces, surfaces, wtype=1, normals=None):
     """Build BWM V1.0 bytes.  verts=[(x,y,z)], faces=[(a,b,c)], surfaces=[id].
@@ -148,9 +146,7 @@ def mdl_bytes(mesh):
     return bytes(buf)
 
 
-# ---------------------------------------------------------------------------
 # synthetic GFF builders
-# ---------------------------------------------------------------------------
 
 def gff_of(file_type, root):
     return gff_from_bytes(gff_bytes(file_type, root), f"synthetic.{file_type}")
@@ -239,9 +235,7 @@ def make_pth(points, edges):
     return gff_of("PTH ", root)
 
 
-# ---------------------------------------------------------------------------
 # synthetic mini-area
-# ---------------------------------------------------------------------------
 
 ROOM = "t01a"
 
@@ -408,9 +402,7 @@ class ValidatorFixtureTests(unittest.TestCase):
                       {e["code"] for e in rep["entries"]})
 
 
-# ---------------------------------------------------------------------------
 # loader test over a synthetic game tree (lane-05 fixture writers)
-# ---------------------------------------------------------------------------
 
 def two_da_v2b(columns, rows):
     """Minimal V2.b 2DA: columns=[name], rows=[[cell,...]] (all strings)."""

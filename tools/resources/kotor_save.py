@@ -90,9 +90,7 @@ class SaveWriteError(ValueError):
     pass
 
 
-# ---------------------------------------------------------------------------
 # small helpers
-# ---------------------------------------------------------------------------
 
 
 def type_label(res_type: int) -> str:
@@ -291,9 +289,7 @@ def tga_info(data: bytes) -> dict:
     return info
 
 
-# ---------------------------------------------------------------------------
 # field models
-# ---------------------------------------------------------------------------
 
 
 def ifo_fields(g: "gff.Gff", redact: bool = False) -> dict:
@@ -524,9 +520,7 @@ def pc_fields(g: "gff.Gff", redact: bool = False) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
 # save model
-# ---------------------------------------------------------------------------
 
 
 class SaveFolder:
@@ -856,9 +850,7 @@ class SaveFolder:
         self._last_model = model
         return model
 
-    # ------------------------------------------------------------------
     # writer skeleton
-    # ------------------------------------------------------------------
 
     def rewrite_to(self, dst: str | os.PathLike, overwrite: bool = False) -> dict:
         """Semantically re-serialize GFF/ERF content into a new save folder.
@@ -914,9 +906,7 @@ class SaveFolder:
         return SaveFolder(target).parse()
 
 
-# ---------------------------------------------------------------------------
 # validation
-# ---------------------------------------------------------------------------
 
 
 def validate_model(model: dict) -> dict:
@@ -1061,9 +1051,7 @@ def validate_model(model: dict) -> dict:
     return {"errors": errors, "warnings": warnings, "infos": infos}
 
 
-# ---------------------------------------------------------------------------
 # writer skeleton
-# ---------------------------------------------------------------------------
 
 
 def ensure_writable_target(path: str | os.PathLike,
@@ -1141,9 +1129,7 @@ class SaveWriter:
         return str(target)
 
 
-# ---------------------------------------------------------------------------
 # CLI
-# ---------------------------------------------------------------------------
 
 
 def _load_json_arg(path: str | None):

@@ -123,9 +123,7 @@ def roundtrip_v2b(data: bytes, name: str | None = None) -> bytes:
     return write_2da_v2b(two_da.parse_2da(data, name))
 
 
-# ---------------------------------------------------------------------------
 # NUL-separated V2.b variant found in rims/*.rim (26 shipped tables)
-# ---------------------------------------------------------------------------
 
 def parse_2da_nul_variant(data: bytes, name: str | None = None) -> "two_da.TwoDA":
     """Parse the NUL-separated V2.b layout used by 2DA resources inside

@@ -171,9 +171,7 @@ class AreaGeom:
         return None
 
 
-# --------------------------------------------------------------------------
 # rules
-# --------------------------------------------------------------------------
 
 def rule_winding(md, geom, entries, stats):
     inverted = []
@@ -558,7 +556,6 @@ def rule_anchors(md, geom, entries, stats, profile="strict"):
                                           ["Door List", str(tag)]))
 
 
-# --------------------------------------------------------------------------
 
 def validate_module(md, profile: str = "strict") -> dict:
     """Validate one module.

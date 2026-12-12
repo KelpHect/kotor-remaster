@@ -1,7 +1,6 @@
 # Remaster image quality (rm-post): textures, MSAA, anisotropy, AO, bloom, tone map
 
-Status: on `lane/rm-post` (S16-01, S16-03, S16-04). It is built on the rm-frame foundation
-([frame.md](frame.md)). Evidence: [docs/evidence/s16/](../evidence/s16/README.md).
+See [frame setup](frame.md) and [validation evidence](../evidence/s16/README.md).
 
 ## The rule
 

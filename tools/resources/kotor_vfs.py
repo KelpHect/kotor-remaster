@@ -604,9 +604,7 @@ class Vfs:
         table.notes.append("saved module state; shadows only stored resources")
         return table
 
-    # ------------------------------------------------------------------
     # lookup
-    # ------------------------------------------------------------------
 
     def _pass1_order(self, res_type: int) -> list[Table]:
         # Measured (docs/recon/08): pass-1 tables are searched last-added-first.
@@ -673,9 +671,7 @@ class Vfs:
         }
 
 
-# ---------------------------------------------------------------------------
 # CLI
-# ---------------------------------------------------------------------------
 
 
 def _parse_query(resref: str, type_arg: str | None) -> tuple[str, int | None]:

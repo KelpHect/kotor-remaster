@@ -37,11 +37,10 @@ and the same engine command line (`src/config.rs`).
   `--saves-dir`, `--engine`, `--install`) plus `--view home|settings`, `--no-system-scan`, `--steam-root`,
   `--probe-file`, `--probe-exit`.
 
-To remove once the Rust launcher is accepted: `engine/src/launcher/` (`main.cpp`, `InstallDetect.*`,
-`LauncherConfig.*`), the `kotor_launcher_core`, `kotor_launcher` and `kotor_launcher_tests` targets and the
-`kotor_launcher` / `kotor_launcher_cli` CTest entries in `engine/CMakeLists.txt` (and `kotor_imgui` if nothing
-else links it), `engine/tests/test_launcher.cpp` (its checks are ported to `launcher/src/*` tests). Keep
-`engine/src/game/UserSettings.*`: the engine itself reads the settings file.
+Once the Rust launcher is accepted, retire `engine/src/launcher/`,
+`engine/tests/test_launcher.cpp` and the `kotor_launcher*` targets and tests in
+`engine/CMakeLists.txt`. Keep `kotor_imgui` and `engine/src/game/UserSettings.*`
+because the engine uses both.
 
 ## ImGui launcher (`engine/src/launcher/`)
 

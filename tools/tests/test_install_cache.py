@@ -36,9 +36,7 @@ import install_validate  # noqa: E402
 REAL_DIR = os.environ.get("KOTOR_GAME_DIR") or os.environ.get("KOTOR_INSTALL")
 
 
-# --------------------------------------------------------------------------
 # Synthetic fixture builders
-# --------------------------------------------------------------------------
 def build_key(path: str, bifs: list[tuple[str, int]], entries: list[tuple[str, int, int]]) -> None:
     """bifs: (name, declared_size); entries: (resref, type, resid)."""
     off_files = 64
@@ -133,9 +131,7 @@ class TempCase(unittest.TestCase):
         os.makedirs(self.install, exist_ok=True)
 
 
-# --------------------------------------------------------------------------
 # Tests
-# --------------------------------------------------------------------------
 class DetectTests(TempCase):
     def test_detect_from_install_root_and_subdirectory(self) -> None:
         make_install(self.install)

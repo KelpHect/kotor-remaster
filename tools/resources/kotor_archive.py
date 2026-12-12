@@ -184,9 +184,7 @@ def _read_exact(f, offset: int, size: int) -> bytes:
     return data
 
 
-# ---------------------------------------------------------------------------
 # readers
-# ---------------------------------------------------------------------------
 
 
 def _parse_erf(source, file_size: int, path: str, buffer: bytes | None = None) -> Archive:
@@ -424,9 +422,7 @@ def sha256_file(path: str | os.PathLike) -> str:
     return h.hexdigest()
 
 
-# ---------------------------------------------------------------------------
 # deterministic fixture writers
-# ---------------------------------------------------------------------------
 
 
 def _align4(value: int) -> int:

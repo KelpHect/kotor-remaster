@@ -34,9 +34,7 @@ from kotor_types import TYPE_INFO  # noqa: E402
 import resource_coverage as rc  # noqa: E402
 
 
-# ---------------------------------------------------------------------------
 # payload builders (synthetic; formats per docs/recon/02_TECHNICAL_NOTES.md)
-# ---------------------------------------------------------------------------
 
 
 def gff_payload(file_type: str, fields: list) -> bytes:
@@ -200,9 +198,7 @@ def ltr_payload() -> bytes:
     return b"LTR V1.0" + struct.pack("<I", 3) + b"\x00" * 12
 
 
-# ---------------------------------------------------------------------------
 # fixture game tree
-# ---------------------------------------------------------------------------
 
 
 def build_fixture_tree(root: Path) -> dict:
