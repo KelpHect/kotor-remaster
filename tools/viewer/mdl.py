@@ -79,8 +79,9 @@ class Mdl:
     def _name(self, idx: int) -> str:
         if not self.name_offsets or idx >= len(self.name_offsets):
             return ""
-        o = 12 + self.name_offsets[idx]
-        return self.buf[o:].split(b"\0")[0].decode("latin-1")
+        start = 12 + self.name_offsets[idx]
+        end = self.buf.find(b"\0", start)
+        return self.buf[start:end if end >= 0 else None].decode("latin-1")
 
     def _walk(self, off: int, depth: int):
         b = self.buf

@@ -344,6 +344,15 @@ class TestLytWok(unittest.TestCase):
 
 
 class TestMdl(unittest.TestCase):
+    def test_root_name_boundaries(self):
+        data, mdx = build_mdl_mdx()
+        for suffix, expected in ((b"caf\xe9\0next", "caf\xe9"), (b"\0next", ""), (b"tail", "tail"), (b"", "")):
+            with self.subTest(suffix=suffix):
+                buf = bytearray(data)
+                struct.pack_into("<I", buf, 12 + 700, len(buf) - 12)
+                model = mdl.Mdl(bytes(buf) + suffix, mdx)
+                self.assertEqual(model.nodes[200]["name"], expected)
+
     def test_mdl_mdx_parse_and_transform(self):
         data, mdx = build_mdl_mdx()
         m = mdl.Mdl(data, mdx, "t.mdl")
