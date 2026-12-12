@@ -392,7 +392,13 @@ def read_materials_log(path: Path) -> dict[str, str]:
             # on (kas_m23aa lka_wall01: "txi env cm_kashyyyk, walkmesh wood 100%", the shining walkway planks): the
             # walkmesh's class, so the maps' roughness floor is the wood's and not the polish's.
             walked = re.search(r"walkmesh (\w+) (\d+)%", m.group(4))
-            if cls in ("polished", "metal") and "txi env" in m.group(4) and walked and int(walked.group(2)) >= 50                     and walked.group(1).lower() in PROFILES:
+            if (
+                cls in ("polished", "metal")
+                and "txi env" in m.group(4)
+                and walked
+                and int(walked.group(2)) >= 50
+                and walked.group(1).lower() in PROFILES
+            ):
                 cls = walked.group(1).lower()
             out[m.group(1).lower()] = cls
     return out
