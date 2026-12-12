@@ -7,6 +7,19 @@ import kotor_archive as ka
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_typed_lookup_preserves_first_matching_entry(self):
+        rows = [("Café", 1), ("CAFÉ\0extra", 2), ("café", 2)]
+        archive = ka.Archive("test", "ERF", "ERF ", "V1.0", [
+            ka.ArchiveEntry(name, kind, i, 0, 0, i) for i, (name, kind) in enumerate(rows)
+        ], 0)
+        key = ka.KeyFile("test", [], [
+            ka.KeyEntry(name, kind, i, 0, i, i) for i, (name, kind) in enumerate(rows)
+        ], 0, 0)
+        for source in (archive, key):
+            self.assertIs(source.lookup("café"), source.entries[0])
+            self.assertIs(source.lookup("café", 2), source.entries[1])
+            self.assertIsNone(source.lookup("café", 3))
+
     def test_erf_roundtrip_duplicates_and_case(self):
         tmp = support.clean_tmp("archives")
         path = tmp / "test.erf"

@@ -92,7 +92,7 @@ class Archive:
     def lookup(self, resref: str, res_type: int | None = None) -> ArchiveEntry | None:
         want = normalize_resref(resref)
         for e in self.entries:
-            if e.key[0] == want and (res_type is None or e.res_type == res_type):
+            if (res_type is None or e.res_type == res_type) and e.key[0] == want:
                 return e
         return None
 
@@ -129,7 +129,7 @@ class KeyFile:
     def lookup(self, resref: str, res_type: int | None = None) -> KeyEntry | None:
         want = normalize_resref(resref)
         for e in self.entries:
-            if e.key[0] == want and (res_type is None or e.res_type == res_type):
+            if (res_type is None or e.res_type == res_type) and e.key[0] == want:
                 return e
         return None
 
