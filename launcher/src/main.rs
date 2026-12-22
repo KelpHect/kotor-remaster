@@ -136,7 +136,6 @@ fn run_window(args: Args, started: Instant) {
     Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
         let _ =
             cx.text_system().add_fonts(assets::FONTS.iter().map(|font| std::borrow::Cow::Borrowed(*font)).collect());
-        // The mockup's window, 1536x850 logical pixels.
         let bounds = Bounds::centered(None, size(px(1536.0), px(850.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

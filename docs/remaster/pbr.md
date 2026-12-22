@@ -55,8 +55,8 @@ parallax. Roughness maps only make a surface rougher than the engine's table (ma
 `dir` replaces the flag's folder, `enabled: false` turns the maps off for the scene, the scales multiply the normal's
 tilt, the parallax depth and the AO. VulkanScene::loadPbrMaps packs each texture's maps into two RGBA8 images
 (normal + height; roughness, AO, cavity, parallax depth) bound as sets 6 and 7 of the relit pass
-(scene_relight.frag); a texture without maps binds a flat pair that changes nothing. Entities (creatures, doors,
-placeables) bind a view of the second image whose parallax reads 0.
+(`engine/shaders/scene.frag` compiled with `RELIGHT`). A texture without maps binds a flat pair that changes nothing.
+Entities (creatures, doors, placeables) bind a view of the second image whose parallax reads 0.
 
 Shading (shaders/scene.frag RELIGHT, relight.glsl):
 - The tangent frame comes from the screen derivatives of the world position and the uv (no vertex tangents), with

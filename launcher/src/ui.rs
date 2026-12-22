@@ -223,7 +223,6 @@ enum BrowseTarget {
     Engine,
 }
 
-// ---- small building blocks ------------------------------------------------------------------------------------------
 
 fn icon(name: &'static str, size_px: f32, color: impl Into<gpui::Hsla>) -> impl IntoElement {
     svg().path(SharedString::new_static(name)).size(px(size_px)).flex_none().text_color(color.into())
@@ -420,7 +419,6 @@ const SPLIT_TOP: f32 = 0.525;
 const SPLIT_BOTTOM: f32 = 0.486;
 const RADIUS: f32 = 8.0;
 
-// ---- render ----------------------------------------------------------------------------------------------------------
 
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1512,7 +1510,6 @@ impl LauncherView {
             .child(panel)
     }
 
-    // ---- settings view -----------------------------------------------------------------------------------------------
 
     fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut content = div()
@@ -2025,7 +2022,6 @@ impl LauncherView {
     }
 }
 
-// ---- settings widgets -----------------------------------------------------------------------------------------------
 
 fn section_box(title: &str, note: Option<&str>) -> gpui::Div {
     div()

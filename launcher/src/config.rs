@@ -350,7 +350,6 @@ pub fn system_font_folders() -> Vec<PathBuf> {
     folders
 }
 
-// ---- options screen model -------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionKind {

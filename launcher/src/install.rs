@@ -520,7 +520,6 @@ pub fn format_report(report: &ValidationReport) -> String {
     out
 }
 
-// ---- detection ----------------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PathSource {

@@ -80,7 +80,6 @@ Command line: `--list`, `--check <folder>`, `--print-command`, `--config-file`, 
   font; the `GuiPainter` hook is a separate change (it touches the interface renderer other lanes edit).
 - **External content-addressed cache with progress and cancel.** `tools/install/cache_profile.py` still builds
   the profile; the launcher does not run it yet.
-- Hash-level version/language identification beyond the single recorded KotOR 1 data set, and GOG/other
-  language data sets (no samples to record).
+- Record hashes for GOG releases and additional languages.
 - The GOG product ids and the original-installer registry keys in the catalog are from memory and were not
   checked on a machine that has those installs.

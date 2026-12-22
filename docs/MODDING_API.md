@@ -153,12 +153,11 @@ afterwards (same files, same sizes).
 
 ## To check on a PC with the game installed
 
-The headless test cannot cover these; they need a real install (and the last two a GPU):
+The mods test uses a stand-in install. Run the VFS test and the manual checks with the original game data.
 
-1. Build with MSVC (`scripts\build.bat msvc-release`) and run `ctest --preset msvc-release -R
-   kotor_mods`. The test was only built with GCC on Linux.
-2. `kotor_engine --install <dir> --vfs-test` still passes: the loose-file index and
-   `Install::table` were touched.
+1. From `engine`, run `scripts\build.bat msvc-release` and `ctest --preset msvc-release -R "^kotor_mods$"`.
+2. Set `KOTOR_INSTALL` to the game directory and run `ctest --preset msvc-release -R "^kotor_vfs$"`
+   to check the loose-file index and `Install::table` with the VFS fixtures.
 3. With a real install: a mod `override/appearance.2da` wins over the BIF copy, and a mod
    `override/` file wins over the same name in `patch.erf` and in a module `_s.rim` (the stand-in
    install has no archives, so only mod-over-`Override` is tested headless).
