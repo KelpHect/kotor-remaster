@@ -2313,8 +2313,12 @@ int runCombatForceTest(GameSession& game, const std::string& scriptPath)
     check(restored.forceArmorBonus() > 0, "effect_bonus_engine_roundtrip");
 
     const std::filesystem::path originalSlot = temp / "000012 - ENGINE";
+    auto& pcCombat = ScriptApi{game}.actor(game.scriptWorld().pc).combat;
+    pcCombat.min1Hp = true;
+    pcCombat.plot = false;
     check(game.saveOriginalSave(originalSlot, "S11 COMBAT"), "original_save");
     const kotor::OriginalSave written = kotor::readOriginalSave(originalSlot);
+    check(written.min1Hp && !written.plot, "pc_flags_original_roundtrip");
     check(written.alignment == 25, "alignment_original_roundtrip");
     check(written.forcePoints == game.forcePoints(), "force_original_roundtrip");
     check(!written.effects.empty(), "effect_original_roundtrip");
@@ -2329,6 +2333,14 @@ int runCombatForceTest(GameSession& game, const std::string& scriptPath)
     check(reloaded.character().feats.contains(28), "feats_original_load");
     check(reloaded.hasEffect("FORCE_ARMOR"), "effect_original_load");
     check(reloaded.forceArmorBonus() > 0, "effect_bonus_original_load");
+    auto& loadedCombat = ScriptApi{reloaded}.actor(reloaded.scriptWorld().pc).combat;
+    check(loadedCombat.min1Hp && !loadedCombat.plot, "pc_flags_original_load");
+    loadedCombat.min1Hp = false;
+    loadedCombat.plot = true;
+    const std::filesystem::path secondSlot = temp / "000013 - ENGINE";
+    check(reloaded.saveOriginalSave(secondSlot, "S11 COMBAT FLAGS"), "original_resave");
+    const kotor::OriginalSave resaved = kotor::readOriginalSave(secondSlot);
+    check(!resaved.min1Hp && resaved.plot, "pc_flags_original_resave");
 
     logInfo(ok ? "combat force test: PASS" : "combat force test: FAIL");
     return ok ? 0 : 42;

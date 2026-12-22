@@ -972,7 +972,22 @@ void GameSession::grantMemberXp(CompanionState& companion, int npc, std::int32_t
     }
     const std::int32_t level = rules_.levelForXp(companion.sheet.xp);
     if (level > companion.sheet.level) {
+        // Account for damage since the last party tick before granting the level's refill.
+        syncCompanionSheet(npc);
+        PartyNpc& slot = party_.npcs[static_cast<std::size_t>(npc)];
+        const bool down = slot.downed || companion.sheet.hp <= 0;
         autoLevelCompanion(companion.sheet, level);
+        if (down) {
+            companion.sheet.hp = 0;
+        }
+        if (const std::size_t index = entityOfObject(slot.object); index != kNone) {
+            kotor::Entity& body = scene_.entities[index];
+            body.maxHitPoints = companion.sheet.maxHp;
+            body.hitPoints = companion.sheet.hp;
+            slot.lastEntityHp = body.hitPoints;
+            slot.lastSheetHp = companion.sheet.hp;
+            syncEntityToScriptWorld(index);
+        }
     }
 }
 
@@ -2609,6 +2624,38 @@ int runPartyFamilyTest(GameSession& game)
                   && reloaded.partySheet(kNpcCarth) != nullptr
                   && reloaded.partySheet(kNpcCarth)->hp == 7,
               "original_roundtrip");
+
+        // A live level gain refills a wounded member without reviving a fallen one.
+        ScriptApi loadedApi{reloaded};
+        const auto bodyIndex = [&](int npc) {
+            return loadedApi.entityFor(reloaded.partyTable().npcs[npc].object);
+        };
+        const auto wounded = bodyIndex(kNpcJolee);
+        const auto fallen = bodyIndex(kNpcBastila);
+        check(wounded != kNone && fallen != kNone, "level_up_bodies_present");
+        if (wounded != kNone && fallen != kNone) {
+            const auto priorMax = reloaded.partySheet(kNpcJolee)->maxHp;
+            const auto fallenMax = reloaded.partySheet(kNpcBastila)->maxHp;
+            reloaded.scene().entities[wounded].hitPoints = 2;
+            reloaded.scene().entities[fallen].hitPoints = 0;
+            reloaded.awardPartyXp(50000);
+            const auto matches = [&](int npc, std::int32_t before, bool down) {
+                const auto index = bodyIndex(npc);
+                const auto* sheet = reloaded.partySheet(npc);
+                if (index == kNone || sheet == nullptr) {
+                    return false;
+                }
+                const auto& body = reloaded.scene().entities[index];
+                return sheet->maxHp > before && body.maxHitPoints == sheet->maxHp
+                    && body.hitPoints == sheet->hp && sheet->hp == (down ? 0 : sheet->maxHp)
+                    && reloaded.partyMemberDown(npc) == down;
+            };
+            check(matches(kNpcJolee, priorMax, false) && matches(kNpcBastila, fallenMax, true),
+                  "level_up_syncs_live_hp");
+            reloaded.update(0.05f, InputState{});
+            check(matches(kNpcJolee, priorMax, false) && matches(kNpcBastila, fallenMax, true),
+                  "level_up_hp_survives_tick");
+        }
     }
     {
         // A retail-shaped PARTYTABLE: NPC-id members, no PC entry, availability and

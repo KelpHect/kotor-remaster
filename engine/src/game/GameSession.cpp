@@ -8978,6 +8978,9 @@ bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
     save.skillPoints = character_.skillPoints; // the creature's SkillPoints (005afce0 reads it back)
     save.hp = playerHp_;
     save.maxHp = std::max(playerHp_, playerMaxHp_);
+    const ActorCombat& pcCombat = ScriptApi{*this}.actor(scriptWorld_.pc).combat;
+    save.min1Hp = pcCombat.min1Hp;
+    save.plot = pcCombat.plot;
     save.hitDice = character_.hitDice;
     save.level = character_.level;
     save.classId = character_.classId;

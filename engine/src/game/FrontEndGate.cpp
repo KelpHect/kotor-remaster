@@ -3458,6 +3458,17 @@ void FrontEndGate::build()
     ops_.push_back(expect("character_no_level_buttons_without_points", [](Context& context) {
         return !context.gui->state("BTN_LEVELUP").visible && !context.gui->state("BTN_AUTO").visible;
     }));
+    ops_.push_back(expect("character_power_only_pending", [](Context& context) {
+        context.game->character().powerPoints = 1;
+        return context.game->canLevelUp();
+    }));
+    ops_.push_back(wait(3));
+    ops_.push_back(expect("character_power_only_level_buttons", [](Context& context) {
+        const bool shown = context.gui->state("BTN_LEVELUP").visible && context.gui->state("BTN_AUTO").visible;
+        context.game->character().powerPoints = 0;
+        return shown;
+    }));
+    ops_.push_back(wait(3));
     ops_.push_back(hover("LBL_EXPERIENCE_STAT"));
     ops_.push_back(wait(300)); // the backdrop is emitters, which fill in from nothing
     ops_.push_back(capture("character_nothing_to_spend", 6));

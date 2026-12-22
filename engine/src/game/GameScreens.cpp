@@ -831,7 +831,7 @@ void GameScreens::refreshCharacter()
         gui_.setEnabled("SLD_ALIGN", false); // the alignment is shown, not set, here
     }
     const bool levelUp = sheet.attributePoints > 0 || sheet.skillPoints > 0 || sheet.featPoints > 0
-        || game_.levelUpPending(); // 005a6810: the XP has passed the next threshold
+        || sheet.powerPoints > 0 || game_.levelUpPending();
     gui_.setVisible("BTN_LEVELUP", levelUp);
     gui_.setVisible("BTN_AUTO", levelUp); // paired frame ui_character: neither shows with nothing to spend
     // LBL_3DCHAR is painted by ChargenPreview::showSheet.

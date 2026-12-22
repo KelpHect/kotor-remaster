@@ -1115,9 +1115,9 @@ GffNodePtr buildPlayerNode(const OriginalSave& save)
     node->addUInt8("Cha", static_cast<std::uint32_t>(save.cha));
     node->addUInt8("NaturalAC", 0);
     node->addUInt16("SoundSetFile", 0);
-    node->addUInt8("Plot", 0);
+    node->addUInt8("Plot", save.plot ? 1u : 0u);
     node->addUInt8("Disarmable", 1);
-    node->addUInt8("Min1HP", 0);
+    node->addUInt8("Min1HP", save.min1Hp ? 1u : 0u);
     node->addUInt8("PartyInteract", 0);
     node->addUInt8("NotReorienting", 0);
     node->addUInt8("BodyBag", 0);
