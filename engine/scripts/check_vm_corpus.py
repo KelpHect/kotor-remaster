@@ -51,6 +51,21 @@ def run_engine(engine: Path, corpus: Path, out: Path, functional: bool, limit: i
     }
 
 
+def compare_presence(rows: list[dict], want: dict, failures: list[dict]) -> int:
+    seen = set()
+    for row in rows:
+        name = row["file"]
+        if name in seen:
+            failures.append({"file": name, "field": "presence", "got": "duplicate", "want": "unique"})
+        elif name not in want:
+            failures.append({"file": name, "field": "presence", "got": "extra", "want": None})
+        seen.add(name)
+    missing = sorted(want.keys() - seen)
+    for name in missing:
+        failures.append({"file": name, "field": "presence", "got": None, "want": "present"})
+    return len(missing)
+
+
 def compare_default(rows: list[dict], oracle: dict) -> tuple[list[dict], dict]:
     want = {f["file"]: f for f in oracle["files"]}
     failures: list[dict] = []
@@ -69,18 +84,14 @@ def compare_default(rows: list[dict], oracle: dict) -> tuple[list[dict], dict]:
     for row in rows:
         base = want.get(row["file"])
         if base is None:
-            failures.append({"file": row["file"], "field": "presence", "got": "extra", "want": None})
             continue
         for field in fields:
             compare_scalar(failures, row["file"], field, row.get(field), base.get(field))
-    got_files = {r["file"] for r in rows}
-    missing = sorted(set(want) - got_files)
-    for name in missing:
-        failures.append({"file": name, "field": "presence", "got": None, "want": "present"})
+    missing = compare_presence(rows, want, failures)
     return failures, {
         "oracle_files": len(want),
         "engine_files": len(rows),
-        "missing": len(missing),
+        "missing": missing,
     }
 
 
@@ -121,7 +132,8 @@ def compare_functional(rows: list[dict], oracle: dict) -> tuple[list[dict], dict
                        runtime.get("queued_actions"), expected.get("queued_actions"))
         compare_scalar(failures, row["file"], "runtime.world", runtime.get("world"),
                        expected.get("world"))
-    return failures, {"oracle_files": len(want), "engine_files": len(rows)}
+    missing = compare_presence(rows, want, failures)
+    return failures, {"oracle_files": len(want), "engine_files": len(rows), "missing": missing}
 
 
 def main(argv=None) -> int:

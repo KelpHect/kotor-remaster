@@ -1,0 +1,14 @@
+# Hand the serum to Zelka. Gurney's follow-up reaches a missing condition at R24.
+expect module tar_m02ac
+expect global Tar_RakSerum = 0
+idle 1
+talk zelka021 timeout=90
+expect dialogue tar02_zelka021
+dialogue first timeout=120
+idle 4
+expect global Tar_RakSerum = 1
+talk gurney021 timeout=60
+expect dialogue tar02_gurney021
+dialogue first timeout=60
+expect global Tar_RakSerum = 1
+goto 178,65 stop=2 timeout=60

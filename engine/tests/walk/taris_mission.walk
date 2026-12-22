@@ -1,0 +1,8 @@
+expect module tar_m03ae
+idle 1
+talk mission031 timeout=90
+expect dialogue tar03_mission031
+dialogue first timeout=120
+autodialogue first
+idle 4
+goto 114,101 stop=2 timeout=60

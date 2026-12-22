@@ -1,0 +1,12 @@
+# Save 95 starts with Mission in control, outside the lower sewers.
+autodialogue first
+goto 239.4,260.1 through timeout=200
+module tar_m05aa timeout=60
+idle 2
+expect party Mission
+sheet
+goto 294,170 stop=0.6 timeout=60
+idle 3
+use G_T_TRAP004
+expect disarmed G_T_TRAP004
+save disarmed.txt

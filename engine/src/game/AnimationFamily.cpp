@@ -527,6 +527,35 @@ int runAnimationFamilyTest(GameSession& game)
     game.setAnimationEnabled(true);
     kotor::Scene& scene = game.scene_;
 
+    // The finale switches actors to authored stunt meshes. A dialogue can
+    // finish and trigger credits even when those actors never appear.
+    const auto checkCast = [&](const char* module, const char* dialogue, std::size_t expected) {
+        GameSession shot(game.installPath(), module);
+        shot.setAnimationEnabled(true);
+        shot.setThirdPerson(true); // Create the PLAYER avatar before the DLG binds its cast.
+        shot.clearDialogueForTest();
+        const std::string label = std::string(dialogue) + "_";
+        check(shot.startConversation(shot.scriptWorld().pc, dialogue), label + "started");
+        const auto cast = shot.dialogueStunts_;
+        check(cast.size() == expected, label + "cast");
+        for (const auto& actor : cast) {
+            const auto* original = bodyMesh(shot.scene_, actor.participant);
+            const auto* stand = bodyMesh(shot.scene_, actor.stand);
+            check(original && !original->visible && stand && stand->visible && stand->clipPlaced,
+                  label + "staged_" + std::to_string(actor.participant));
+        }
+        shot.clearDialogueForTest();
+        check(shot.dialogueStuntCount() == 0, label + "cleared");
+        for (const auto& actor : cast) {
+            const auto* original = bodyMesh(shot.scene_, actor.participant);
+            const auto* stand = bodyMesh(shot.scene_, actor.stand);
+            check(original && original->visible && stand && !stand->visible,
+                  label + "restored_" + std::to_string(actor.participant));
+        }
+    };
+    checkCast("STUNT_54a", "m01aa_c04", 5);
+    checkCast("STUNT_55a", "end_55a", 2);
+
     // ---- lip sync: a shipped line through the real conversation path -------------------------
     const std::size_t trask = game.findEntity("end_trask");
     check(trask != kNone, "lip_fixture");

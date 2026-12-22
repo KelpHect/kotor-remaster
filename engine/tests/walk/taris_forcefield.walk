@@ -1,0 +1,10 @@
+expect module tar_m05aa
+expect party Mission
+idle 2
+use tar05_ffcontrol timeout=100
+expect dialogue tar05_ff_dlg
+dialogue first timeout=100
+autodialogue first
+idle 5
+goto 286,128.5 through timeout=100
+module tar_m05ab timeout=60

@@ -17,7 +17,7 @@ if not match:
     print("check_walk_options: isOptionKey not found")
     sys.exit(2)
 keys = set(re.findall(r'key == "(\w+)"', match.group(1)))
-if not {"timeout", "range", "kills", "heal", "below"} <= keys:
+if not {"timeout", "range", "kills", "heal", "below", "count", "targets"} <= keys:
     print("check_walk_options: isOptionKey lost a key:", sorted(keys))
     sys.exit(1)
 
@@ -28,9 +28,12 @@ for path in sorted((root / "tests" / "walk").glob("*.walk")):
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.split("#", 1)[0].strip()
         words = line.split()
-        if not words or words[0] in skip_verbs:
+        # The creature assertions use the same option parser as fight. An
+        # unrecognized count= used to silently allow a missing guard.
+        creature_check = words[:2] in (["expect", "dead"], ["expect", "alive"])
+        if not words or (words[0] in skip_verbs and not creature_check):
             continue
-        for word in words[1:]:
+        for word in words[3 if creature_check else 1:]:
             if "=" in word:
                 key = word.split("=", 1)[0]
                 if key not in keys:

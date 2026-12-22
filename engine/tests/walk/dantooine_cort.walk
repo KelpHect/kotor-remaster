@@ -1,0 +1,12 @@
+# The automatic Cort sequence finishes during use. Verify that training can continue.
+expect module danm13
+expect global DAN_JEDI_PLOT = 2
+idle 1
+use dan13_cort
+idle 3
+goto 86,40,5 timeout=90
+talk dan13_zhar
+expect dialogue dan13_zhar
+dialogue hint dan13_zhar:49=5,dan13_zhar:53=2,dan13_zhar:54=1,dan13_zhar:55=5,dan13_zhar:56=3 timeout=300
+expect global DAN_JEDI_PLOT = 3
+expect global DAN_DORAK_DONE = 1

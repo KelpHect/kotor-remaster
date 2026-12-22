@@ -1,0 +1,9 @@
+expect module kas_m23ac
+expect global kas_JaarakDead = 0
+idle 1
+talk kas23_worrroz_01 timeout=90
+expect dialogue kas23_worrroz_01
+dialogue first timeout=120
+idle 4
+expect global kas_JaarakDead = 1
+expect global kas_JaarakBolts = 1

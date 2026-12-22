@@ -1,0 +1,8 @@
+# E26 has a literal 0 condition on the first reply.
+expect module danm14aa
+expect global DAN_NEMOF_DONE = 0
+idle 1
+talk dan14_nemo timeout=90
+expect dialogue dan14_nemo
+dialogue first timeout=120
+expect global DAN_NEMOF_DONE = 1

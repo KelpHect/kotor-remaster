@@ -1,0 +1,23 @@
+# My kotor saves 1.1/6. Unknown world + star forge/000545 - Game544
+# The bridge triggers the opening conversation. Attack with the default action.
+expect module sta_m45ad
+expect alive sta_45darthmalak
+autodialogue first
+goto 202,252 timeout=35
+idle 2
+expect near sta_45darthmalak 5
+expect global STA_MALAK_DRAIN = 0
+expect global STA_MALAK_JEDI = 0
+autodialogue off
+key r
+idle 5
+# Malak must enter the drain trigger himself. The player stays on the bridge.
+expect dialogue sta_firstjedi_co timeout=25
+expect global STA_MALAK_DRAIN = 1
+autodialogue first
+idle 15
+expect global STA_MALAK_TALK = 2
+# The first retreat leaves him alive. Verify the captive sequence completed.
+fight range=75 heal=65 timeout=100 optional
+expect global STA_MALAK_JEDI = 1
+expect alive sta_45darthmalak

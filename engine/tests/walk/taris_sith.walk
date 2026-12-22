@@ -1,0 +1,25 @@
+# K1_TarisSaves_2of2/000142 - Game141, at the Sith base elevator.
+# Opening the office door triggers the governor after a short delay.
+expect item ptar_shieldcodes = 0
+expect kind tar09_sw09aa06 waypoint
+expect kind tar09_mnarmory waypoint
+use ptar_elevdoor
+module tar_m09ab timeout=60
+idle 2
+use tar09_stddoor
+idle 2
+expect dialogue tar09_darkjedi91
+dialogue first timeout=100
+fight heal=65 timeout=300
+expect dead darkjediap091
+idle 4
+use BodyBag ptar_shieldcodes
+loot ptar_shieldcodes
+expect item ptar_shieldcodes = 1
+use tar09_elevdoor
+module tar_m09aa timeout=60
+expect kind tar09_sw09aa06 waypoint
+expect kind tar09_mnarmory waypoint
+goto 36.6,10
+goto 1,16 timeout=130
+expect item ptar_shieldcodes = 1

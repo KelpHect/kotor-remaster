@@ -1,0 +1,46 @@
+# K1_TarisSaves_1of2/000014 - Game13. From the hideout to the Lower City.
+# Turn on the interrogation squad and use the commander's armor at the lift.
+autodialogue first
+idle 12
+goto tar02_aptdoor stop=1.5 timeout=60
+autodialogue off
+use tar02_aptdoor
+expect module tar_m02af
+expect dialogue tar02_doordlg timeout=10
+dialogue first timeout=30
+partyselect Carth timeout=30
+autodialogue first
+module tar_m02aa timeout=60
+expect party Carth
+dialogue first timeout=120 optional
+idle 20
+fight range=25 kills=3 timeout=120
+idle 10
+goto ptar_stnddr stop=1.5 timeout=120
+use ptar_stnddr
+module tar_m02ac timeout=60
+goto UpperNorth stop=3 timeout=240
+use UpperNorth timeout=60
+module tar_m02ab timeout=60
+goto tar02_door02ad stop=1.5 timeout=240
+use tar02_door02ad timeout=60
+module tar_m02ad timeout=60
+idle 5
+goto tar02_sithcommander stop=2.5 timeout=240
+expect module tar_m02ad
+fight range=12 kills=3 heal=55 timeout=60
+expect dead tar02_sithcommander
+idle 4
+use BodyBag ptar_sitharmor timeout=45
+loot ptar_sitharmor
+expect item ptar_sitharmor = 1
+equip ptar_sitharmor
+goto 112.5,79.5 through timeout=120
+module tar_m02ab timeout=60
+goto sithguard stop=4 timeout=240
+dialogue first timeout=5 optional
+idle 5
+use tar02_lowdoor timeout=60
+goto 134,131 through timeout=60
+module tar_m03aa timeout=60
+expect module tar_m03aa

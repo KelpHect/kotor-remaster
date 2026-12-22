@@ -1,0 +1,7 @@
+expect module tar_m11aa
+idle 1
+talk gadonthek112
+dialogue first
+autodialogue first
+module tar_m03af timeout=22
+idle 3

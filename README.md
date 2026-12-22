@@ -61,7 +61,7 @@ Full build, test and flag reference: [`engine/docs/BUILD.md`](engine/docs/BUILD.
   a 48 kHz four-bus audio mixer.
 - **A Classic path and a Remaster path.** 1:1 original behavior (including seven
   documented classic-vs-fixed bug-parity quirks) or an optional modern presentation.
-- **Loads your saves.** Original `SAVEGAME.sav` slots read and write byte-identically;
+- **Loads your saves.** Reads and writes original K1 save slots, with staged writes and recovery on interrupted replacement.
   KotOR 2 areas load behind a profile gate.
 - **Clean-room verified.** 10,849 functions decompiled, the full script corpus decoded,
   and a semantic differential run against recorded retail traces.
@@ -69,7 +69,7 @@ Full build, test and flag reference: [`engine/docs/BUILD.md`](engine/docs/BUILD.
 ## Documentation
 
 - [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md) — program lanes, phases, gates, verification
-- [`docs/K1_PLAYABILITY.md`](docs/K1_PLAYABILITY.md) — current playable surface and remaining gaps
+- [`docs/K1_PLAYABILITY.md`](docs/K1_PLAYABILITY.md) — current playable surface, stability checks and remaining gaps
 - [`docs/EVIDENCE.md`](docs/EVIDENCE.md) — the full verified-progress log and sprint reports
 - [`engine/docs/BUILD.md`](engine/docs/BUILD.md) — build, run and test
 - [`docs/MODDING_API.md`](docs/MODDING_API.md) — mod package layout, load order and loader API

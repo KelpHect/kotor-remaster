@@ -1,5 +1,5 @@
 # kotor_walk_opening: the part of the opening route that plays through today.
-# New game -> Endar Spire opening conversation -> locker -> loot -> equip.
+# New game -> locker -> equip -> recruit -> switch leaders -> cross the first bulkhead.
 # Grow it as each stop in the route is fixed (see opening_full.walk).
 autodialogue first
 expect module end_m01aa
@@ -9,4 +9,15 @@ use end_locker01
 loot
 equip all
 idle 10
+partyselect timeout=60
+dialogue first timeout=30
+idle 5
+# The recruited follower's ActionFollowLeader must release control when promoted.
+leader 0
+goto end_door01 stop=1.0 timeout=30
+opendoor end_door01
+dialogue first timeout=120
+leader player
+idle 3
+goto 38.6,20.7,-1.275 stop=0.8 timeout=60
 end

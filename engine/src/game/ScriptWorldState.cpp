@@ -684,7 +684,30 @@ UseOutcome GameSession::useObjectImpl(std::size_t index, bool checkReach)
         }
         // Area +0x2ac stops no door: retail reads it only in 005367b0 (GetAreaUnescapable) and two
         // GUI panels, 0062dd20 and 00693650.
+        // A prior failed click can leave OnFailToOpen dialogue queued
+        // (dan14ad_door02). Only new OnOpen requests own this click.
+        const auto doorObject = objectForEntity(index);
+        const bool hasDoorDialogue = !scene_.entities[index].conversation.empty();
+        const auto queuedConversations = [&]() {
+            const auto& queue = ScriptApi{*this}.actor(doorObject).queue;
+            return std::count_if(queue.begin(), queue.end(), [](const ActorAction& action) {
+                return action.kind == ActorActionKind::StartConversation;
+            });
+        };
+        const auto beforeOpen = hasDoorDialogue ? queuedConversations() : 0;
         runHook("OnOpen", index, pc);
+        // A party picker with an exit script owns this transition. In the
+        // hideout k_ptar_extapt opens the picker and its module-local
+        // k_ptar_exitapt calls StartNewModule after selection.
+        if (partySelection().active && !partySelection().exitScript.empty()) {
+            return UseOutcome::Used;
+        }
+        // On the first visit k_ptar_extapt queues the door's conversation
+        // instead. Its reply opens the picker. A module load here would
+        // discard both the action queue and the local dialogue resource.
+        if (hasDoorDialogue && queuedConversations() > beforeOpen) {
+            return UseOutcome::Used;
+        }
         return loadModule(linkedModule, nullptr, linkedTo) ? UseOutcome::Transition
                                                            : UseOutcome::Refused;
     }
@@ -3420,6 +3443,14 @@ int runWorldStateFamilyTest(GameSession& game)
             other.setPositionForTest(triggerCentre(other, trapA));
             tickFor(other, 0.3f);
             check(!other.scene().entities[trapA].trapSprung, "disarmed_trap_stays_quiet");
+            const auto originalFaction = other.scene().entities[trapB].faction;
+            other.scene().entities[trapB].faction = 0;
+            other.setPositionForTest(triggerCentre(other, trapB));
+            tickFor(other, 0.3f);
+            check(!other.scene().entities[trapB].trapSprung, "allied_mine_stays_armed_0058d4a0");
+            other.setPositionForTest(triggerCentre(other, trapA));
+            tickFor(other, 0.3f);
+            other.scene().entities[trapB].faction = originalFaction;
             other.setPositionForTest(triggerCentre(other, trapB));
             tickFor(other, 0.3f);
             check(other.scene().entities[trapB].trapSprung, "armed_trap_springs");

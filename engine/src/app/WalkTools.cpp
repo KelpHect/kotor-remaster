@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "game/Chargen.h"
 #include "game/GameSession.h"
+#include "game/MiniGame3D.h"
 #include "game/ScriptHost.h"
 #include "kotor/ResourceMisses.h"
 
@@ -86,7 +87,7 @@ const char* kindName(kotor::EntityKind kind)
 bool isOptionKey(const std::string& key)
 {
     return key == "timeout" || key == "stop" || key == "range" || key == "kinds" || key == "nth" || key == "kills" || key == "powers" || key == "heal" || key == "below"
-        || key == "on" || key == "maxgear";
+        || key == "on" || key == "maxgear" || key == "targets" || key == "count";
 }
 
 bool isFlagWord(const std::string& word)
@@ -456,6 +457,25 @@ void WalkDriver::serviceDialogue(GameSession& game, Policy& policy)
             seen_.stalledLogged = true;
             logWarn(concat("WALK dialogue-stalled step=", stepNo_, " dlg=", resref, " entry=", view.entry,
                            " options=", optionCount, " paused=", game.dialoguePaused() ? 1 : 0));
+            ScriptApi api{game};
+            for (const auto id : api.sim().pausedObjects) {
+                const auto& state = api.actor(id);
+                const auto* actor = api.world().get(id);
+                std::string pending;
+                for (const auto& action : state.queue) {
+                    if (pending.size() >= 96) break;
+                    if (action.kind == ActorActionKind::StartConversation) {
+                        pending += concat("start(", action.object, ",", action.text, "),");
+                    } else if (action.kind == ActorActionKind::ResumeConversation) {
+                        pending += "resume,";
+                    } else {
+                        pending += std::to_string(static_cast<int>(action.kind)) + ",";
+                    }
+                }
+                logWarn(concat("WALK paused-object id=", id, " tag=", actor ? actor->tag : "?",
+                               " alive=", api.isAlive(id), " commandable=", state.commandable,
+                               " queue=", pending, " timers=", api.world().timers.size()));
+            }
         }
     }
     if (game.dialoguePaused()) {
@@ -600,6 +620,7 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         return done(game, true, "policy=" + background_.text);
     }
     if (verb_ == "fight") {
+        gotoModule_ = game.module();
         timeout_ = option("timeout", 180.0);
         calm_ = 0.0;
         lastAttack_ = -10.0;
@@ -607,8 +628,20 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         doorClicks_ = 0;
         fightSeen_.clear();
         fightEver_.clear();
-        fightKilled_ = carriedKills_;
-        carriedKills_ = 0;
+        fightTargets_.clear();
+        const auto focus = opts_.find("targets");
+        if (focus != opts_.end()) {
+            std::istringstream tags(lowerText(focus->second));
+            for (std::string tag; std::getline(tags, tag, ',');) {
+                if (!tag.empty()) fightTargets_.insert(tag);
+            }
+            if (fightTargets_.empty()) return done(game, false, "reason=empty-targets");
+        }
+        fightKilled_ = 0;
+        for (const auto& tag : carriedKills_) {
+            if (fightTargets_.empty() || fightTargets_.count(tag)) ++fightKilled_;
+        }
+        carriedKills_.clear();
         return 0;
     }
     if (verb_ == "module") {
@@ -631,6 +664,13 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
         timeout_ = option("timeout", 30.0);
         return 0;
     }
+    if (verb_ == "turret") {
+        timeout_ = option("timeout", 180.0);
+        turretPilot_ = TurretPilot{};
+        turretShots_ = turretHits_ = 0;
+        turretSeen_ = false;
+        return 0;
+    }
     if (verb_ == "race") {
         timeout_ = option("timeout", 900.0);
         raceSeen_ = false;
@@ -651,6 +691,36 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
     }
     if (verb_ == "list") {
         return doList(game);
+    }
+    if (verb_ == "solo") {
+        const auto args = positional();
+        if (args.size() != 1 || (args[0] != "on" && args[0] != "off")) {
+            return done(game, false, "reason=usage: solo on|off");
+        }
+        const bool before = game.soloMode();
+        game.setSoloMode(args[0] == "on");
+        return done(game, game.soloMode() == (args[0] == "on"),
+                    concat("before=", before, " after=", game.soloMode()));
+    }
+    if (verb_ == "deposit") {
+        const auto args = positional();
+        if (args.size() != 1 || game.activePanel() != UiPanel::Loot) {
+            return done(game, false, "reason=expected-one-item-and-open-container");
+        }
+        for (std::size_t i = 0; i < game.inventory().size(); ++i) {
+            if (lowerText(game.inventory()[i].resref) == lowerText(args[0]) && game.canPlaceLootItem(i)) {
+                return done(game, game.placeLootItem(i), "item=" + args[0]);
+            }
+        }
+        return done(game, false, "reason=no-transferable-item item=" + args[0]);
+    }
+    if (verb_ == "closeloot") {
+        if (game.activePanel() != UiPanel::Loot) {
+            return done(game, false, "reason=no-container-open");
+        }
+        game.closeLoot();
+        game.setUiPanel(UiPanel::None);
+        return done(game, true, "");
     }
     if (verb_ == "loot") {
         timeout_ = option("timeout", 5.0);
@@ -895,6 +965,16 @@ int WalkDriver::begin(GameSession& game, const std::string& line)
             return done(game, false, "reason=out-of-reach tag=" + args[0]);
         }
         const UseOutcome outcome = game.openDoor(index);
+        if (args.size() == 3 && args[1] == "locked") {
+            if (index >= game.scene().entities.size()) {
+                return done(game, false, "reason=door-gone");
+            }
+            const auto& door = game.scene().entities[index];
+            const bool refused = outcome == UseOutcome::Locked && door.locked && !door.open
+                && lowerText(door.keyName) == lowerText(args[2]);
+            return done(game, refused, concat("tag=", args[0], " outcome=", useOutcomeName(static_cast<int>(outcome)),
+                                              " key=", door.keyName));
+        }
         const bool must = args.size() > 1 && args[1] == "must"; // `must`: only an opened door counts
         return done(game, outcome == UseOutcome::Opened || (outcome == UseOutcome::Locked && !must),
                     concat("tag=", args[0], " outcome=", outcome == UseOutcome::Opened ? "opened" : "locked-hook"));
@@ -940,7 +1020,7 @@ void WalkDriver::scanFallen(GameSession& game)
         const std::uint32_t object = game.objectForEntityIndex(i);
         if (deadScanned_ && verb_ != "fight" && object != script::kObjectInvalid && isEnemy(api, self, object)
             && dist2D(at, entity.position) <= 40.0f) {
-            ++carriedKills_;
+            carriedKills_.push_back(lowerText(entity.tag));
         }
     }
     deadScanned_ = true;
@@ -999,6 +1079,27 @@ int WalkDriver::pollRace(GameSession& game)
     return sim_ - stepStart_ > timeout_ ? done(game, false, "reason=timeout") : 0;
 }
 
+int WalkDriver::pollTurret(GameSession& game)
+{
+    const auto stats = concat("shots=", turretShots_, " hits=", turretHits_);
+    if (sim_ - stepStart_ > timeout_) {
+        return done(game, false, concat(turretSeen_ ? "reason=timeout " : "reason=no-turret ", stats));
+    }
+    if (!game.miniGameActive()) {
+        if (!turretSeen_) return 0;
+        if (game.gameEnded() || !turretHits_) return done(game, false, "reason=turret-failed " + stats);
+        return done(game, true, stats);
+    }
+    const MiniGameView view = game.miniGameView();
+    if (view.type != 2) return done(game, false, "reason=wrong-minigame");
+    turretSeen_ = true;
+    turretShots_ = view.playerBulletsFired;
+    turretHits_ = view.playerBulletHits;
+    const float dt = fixedDt_ > 0.0 ? static_cast<float>(fixedDt_) : 1.0f / 60.0f;
+    game.miniGameSetInput(turretPilot_.aim(view, *game.miniGame(), dt));
+    return 0;
+}
+
 int WalkDriver::poll(GameSession& game)
 {
     scanFallen(game);
@@ -1013,6 +1114,7 @@ int WalkDriver::poll(GameSession& game)
     }
     if (verb_ == "partyselect") return pollPartySelect(game);
     if (verb_ == "race") return pollRace(game);
+    if (verb_ == "turret") return pollTurret(game);
     if (verb_ == "galaxy") {
         if (!game.galaxyMapOpen()) {
             return sim_ - stepStart_ > timeout_ ? done(game, false, "reason=map-not-open") : 0;
@@ -1140,7 +1242,20 @@ int WalkDriver::beginGoto(GameSession& game)
         switch (entity.kind) {
         case kotor::EntityKind::Waypoint: defaultStop = 0.4f; break;
         case kotor::EntityKind::Trigger: defaultStop = 0.3f; break;
-        case kotor::EntityKind::Door: defaultStop = 1.8f; break;
+        case kotor::EntityKind::Door:
+            defaultStop = 1.8f;
+            if (flag("through") && entity.open && !entity.linkedModule.empty()
+                && (entity.linkedFlags == 1 || entity.linkedFlags == 2)) {
+                // Aim beyond the crossing plane, on the opposite side from the player.
+                const float nx = -std::sin(entity.bearing);
+                const float ny = std::cos(entity.bearing);
+                const float side = (from.x - targetX_) * nx + (from.y - targetY_) * ny;
+                const float offset = side > 0.0f ? -2.0f : 2.0f;
+                targetX_ += nx * offset;
+                targetY_ += ny * offset;
+                defaultStop = 0.1f;
+            }
+            break;
         default: defaultStop = 1.5f; break;
         }
         targetText_ += concat("(", kindName(entity.kind), ")");
@@ -1294,11 +1409,13 @@ int WalkDriver::beginUse(GameSession& game, bool talk)
         if (lowerText(entity.tag) != wanted || entity.dead) {
             continue;
         }
+        const bool mine = entity.kind == kotor::EntityKind::Trigger && entity.trapFlag
+            && entity.trapDetected && !entity.trapDisarmed;
         const bool kindOk = talk ? entity.kind == kotor::EntityKind::Creature
                                  : (entity.kind == kotor::EntityKind::Door || entity.kind == kotor::EntityKind::Placeable
-                                    || entity.kind == kotor::EntityKind::Store);
+                                    || entity.kind == kotor::EntityKind::Store || mine);
         // The mouse selects only what can be used: a static prop that shares a tag with a container is not a target.
-        const bool selectable = talk || entity.kind == kotor::EntityKind::Door || entity.useable;
+        const bool selectable = talk || mine || entity.kind == kotor::EntityKind::Door || entity.useable;
         const float distance = dist2D(from, entity.position) + (selectable ? 0.0f : 1.0e6f);
         if (kindOk && distance < bestDistance) {
             bestDistance = distance;
@@ -1336,7 +1453,7 @@ int WalkDriver::beginUse(GameSession& game, bool talk)
         useIndex_ = candidates[std::min(nth, candidates.size() - 1)].second;
     }
     if (useIndex_ == kNone) {
-        return done(game, false, "reason=unknown-target tag=" + useTag_ + " (alive " + (talk ? "creature" : "door/placeable") + ")");
+        return done(game, false, "reason=unknown-target tag=" + useTag_ + " (alive " + (talk ? "creature" : "door/placeable/store/detected mine") + ")");
     }
     return 0;
 }
@@ -1348,6 +1465,13 @@ int WalkDriver::pollUse(GameSession& game)
                                         lastBlock_.empty() ? "-" : lastBlock_, " tag=", useTag_));
     }
     if (useIndex_ >= game.scene().entities.size()) {
+        // A linked door can replace the scene before this poll (lev40_hangar).
+        // Only accept a completed transition from an issued use, never a
+        // disappearing target on its own. The module step checks the destination.
+        if (!talk_ && phase_ == 1
+            && game.takeLastUseOutcome() == static_cast<int>(UseOutcome::Transition)) {
+            return done(game, true, concat("tag=", useTag_, " outcome=transition"));
+        }
         return done(game, false, "reason=target-gone tag=" + useTag_);
     }
     const kotor::Entity& entity = game.scene().entities[useIndex_];
@@ -1376,11 +1500,19 @@ int WalkDriver::pollUse(GameSession& game)
         return 0;
     }
     const kotor::Vec3 at = game.controlledPosition();
+    // A proximity script can start the requested conversation before the
+    // queued click resolves (the sewer cell door). Let the dialogue driver
+    // take over only for this object's own authored conversation.
+    if (!talk_ && game.dialogue().active && !entity.conversation.empty() && !entity.tag.empty()
+        && lowerText(game.dialogue().npcTag) == lowerText(entity.tag)
+        && lowerText(game.dialogueResref()) == lowerText(entity.conversation)) {
+        return done(game, true, concat("tag=", useTag_, " outcome=dialogue dlg=", game.dialogueResref()));
+    }
     if (!talk_ && !blockReason(game).empty()) {
         takeoverSeen_ = true; // a scene took the control mid-walk: the player would click the object again
     }
-    // An open container holds the world, so the rest of the walk to it stays pending: the use is done.
-    const bool opened = !talk_ && game.activePanel() != UiPanel::None;
+    // Both containers and the galaxy map pause the remaining approach while open.
+    const bool opened = !talk_ && (game.activePanel() != UiPanel::None || game.galaxyMapOpen());
     if (!opened && (game.usePending() || game.movePending())) {
         if (dist2D(at, {lastProgressX_, lastProgressY_, 0.0f}) > 0.3f) {
             lastProgressX_ = at.x;
@@ -1390,6 +1522,9 @@ int WalkDriver::pollUse(GameSession& game)
             return done(game, false, concat("reason=stuck tag=", useTag_, " distance=", fixed(static_cast<double>(dist2D(at, entity.position)))));
         }
         return 0;
+    }
+    if (!talk_ && entity.kind == kotor::EntityKind::Trigger) {
+        return done(game, entity.trapDisarmed, concat("tag=", useTag_, " disarmed=", entity.trapDisarmed ? 1 : 0));
     }
     if (talk_) {
         if (game.dialogue().active) {
@@ -1505,6 +1640,12 @@ int WalkDriver::pollDialogue(GameSession& game)
 
 int WalkDriver::pollFight(GameSession& game)
 {
+    // A scripted boss can retreat, turn neutral and return repeatedly. With
+    // "through", the encounter ends on travel after contact with an enemy.
+    // Check the destination on the next step, before processing another tick.
+    if (flag("through") && game.module() != gotoModule_) {
+        return done(game, !fightEver_.empty(), concat("left=", gotoModule_, " met=", fightEver_.size()));
+    }
     if (game.partyAllDown() || game.gameOverMessage()) {
         // The last combat log lines say what landed (player hp lines carry the hit sizes).
         const std::vector<std::string>& combatLog = game.combatLog();
@@ -1531,6 +1672,10 @@ int WalkDriver::pollFight(GameSession& game)
     for (std::size_t i = 0; i < game.scene().entities.size(); ++i) {
         const kotor::Entity& entity = game.scene().entities[i];
         if (entity.kind != kotor::EntityKind::Creature || entity.partyAvatar) {
+            continue;
+        }
+        // Restrict the player's clicks only. Other enemies and party AI still act normally.
+        if (!fightTargets_.empty() && !fightTargets_.count(lowerText(entity.tag))) {
             continue;
         }
         const std::uint32_t object = game.objectForEntityIndex(i);
@@ -1603,7 +1748,7 @@ int WalkDriver::pollFight(GameSession& game)
         if (!block.empty()) {
             calm_ = 0.0; // a conversation or scene is still playing: the encounter has not begun or ended
         }
-        if (block.empty() && sim_ - stepStart_ >= 1.0 && calm_ >= 1.5 && game.controlledQueueSize() == 0) {
+        if (!flag("through") && block.empty() && sim_ - stepStart_ >= 1.0 && calm_ >= 1.5 && game.controlledQueueSize() == 0) {
             if (flag("log")) {
                 const std::vector<std::string>& combatLog = game.combatLog();
                 for (std::size_t i = 0; i < combatLog.size(); ++i) {
@@ -1709,12 +1854,20 @@ int WalkDriver::doExpect(GameSession& game)
     };
     const std::vector<std::string> args = positional();
     if (args.empty()) {
-        return done(game, false, "reason=usage: expect module|global|journal|item|alive|dead|near|credits|party ...");
+        return done(game, false, "reason=usage: expect module|dialogue|global|journal|item|alive|dead|near|credits|party ...");
     }
     const std::string& what = args[0];
     if (what == "module" && args.size() >= 2) {
         const bool ok = lowerText(game.module()) == lowerText(args[1]);
         return verdict(ok, ok ? "" : "reason=module-is-" + game.module());
+    }
+    if (what == "dialogue" && args.size() == 2) {
+        // An unrelated trigger can interrupt the walk to the requested NPC.
+        if (!game.dialogue().active) {
+            return verdict(false, "reason=no-active-dialogue");
+        }
+        const auto actual = game.dialogueResref();
+        return verdict(lowerText(actual) == lowerText(args[1]), concat("dlg=", actual));
     }
     if (what == "global" && args.size() >= 4) {
         const std::int64_t value = game.scriptWorld().getGlobal(args[1]).asInt();
@@ -1726,18 +1879,49 @@ int WalkDriver::doExpect(GameSession& game)
         const bool ok = compare(value, args[2], std::atof(args[3].c_str()));
         return verdict(ok, concat("state=", value));
     }
+    if (what == "disarmed" && args.size() == 2) {
+        const auto wanted = lowerText(args[1]);
+        const auto range = option("range", 4.0);
+        int found = 0;
+        int disarmed = 0;
+        for (const auto& entity : game.scene().entities) {
+            if (entity.kind == kotor::EntityKind::Trigger && entity.trapFlag && lowerText(entity.tag) == wanted
+                && dist2D(game.controlledPosition(), entity.position) <= range) {
+                ++found;
+                if (entity.trapDisarmed && !entity.trapSprung) ++disarmed;
+            }
+        }
+        return verdict(found == 1 && disarmed == 1, concat("found=", found, " disarmed=", disarmed));
+    }
     if ((what == "alive" || what == "dead") && args.size() >= 2) {
         const std::string wanted = lowerText(args[1]);
+        const double range = option("range", -1.0);
+        const int required = static_cast<int>(option("count", -1.0));
         int found = 0;
         int dead = 0;
         for (const kotor::Entity& entity : game.scene().entities) {
-            if (entity.kind == kotor::EntityKind::Creature && lowerText(entity.tag) == wanted) {
+            if (entity.kind == kotor::EntityKind::Creature && lowerText(entity.tag) == wanted
+                && (range < 0.0 || dist2D(game.controlledPosition(), entity.position) <= range)) {
                 ++found;
                 dead += entity.dead ? 1 : 0;
             }
         }
-        const bool ok = found > 0 && (what == "dead" ? dead == found : dead < found);
+        const bool ok = found > 0 && (required < 0 || found == required)
+            && (what == "dead" ? dead == found : dead < found);
         return verdict(ok, concat("found=", found, " dead=", dead));
+    }
+    if (what == "kind" && args.size() == 3) {
+        const auto tag = lowerText(args[1]);
+        const auto kind = lowerText(args[2]);
+        std::size_t count = 0;
+        for (const auto& entity : game.scene().entities) {
+            if (lowerText(entity.tag) != tag) continue;
+            if (kind != kindName(entity.kind)) {
+                return verdict(false, concat("tag=", tag, " actual=", kindName(entity.kind)));
+            }
+            ++count;
+        }
+        return verdict(count != 0, concat("tag=", tag, " count=", count));
     }
     if (what == "near" && args.size() >= 3) {
         const std::size_t index = game.findEntity(args[1]);
@@ -1758,7 +1942,7 @@ int WalkDriver::doExpect(GameSession& game)
         return verdict(compare(static_cast<double>(count), args[2], std::atof(args[3].c_str())), concat("count=", count));
     }
     if (what == "credits") {
-        return verdict(game.creditsActive() || game.gameEnded(), "");
+        return verdict(game.creditsActive(), concat("active=", game.creditsActive(), " ended=", game.gameEnded()));
     }
     if (what == "party" && args.size() >= 2) {
         bool found = false;

@@ -2544,6 +2544,42 @@ int runWorldSimTest(GameSession& game)
     const std::string startModule = game.module();
     script::Vm dummy({});
 
+    // Exercise the same argument order that the shipped alignment scripts use.
+    {
+        using script::Value;
+        const auto original = game.alignment();
+        const auto subject = Value::makeObject(pc);
+        const auto set = [&](int value) {
+            game.action(750, {{subject}, {Value::makeInt(value)}}, game.scriptWorld(), dummy);
+        };
+        const auto shift = [&](int direction, int points) {
+            game.action(201, {{subject}, {Value::makeInt(direction)}, {Value::makeInt(points)}},
+                        game.scriptWorld(), dummy);
+        };
+        const auto side = [&]() {
+            const auto result = game.action(127, {{subject}}, game.scriptWorld(), dummy);
+            return result && !result->empty() ? result->front().asInt() : -1;
+        };
+        set(52);
+        shift(3, 12);
+        check(game.alignment() == 40 && side() == 3, "alignment_dark_shift");
+        shift(2, 1);
+        check(side() == 1, "alignment_neutral_low");
+        shift(1, 25);
+        check(game.alignment() == 50, "alignment_neutral_from_dark");
+        shift(2, 9);
+        check(side() == 1, "alignment_neutral_high");
+        shift(2, 1);
+        check(game.alignment() == 60 && side() == 2, "alignment_light_shift");
+        shift(1, 25);
+        check(game.alignment() == 50, "alignment_neutral_from_light");
+        shift(3, 80);
+        check(game.alignment() == 0, "alignment_floor");
+        shift(2, 120);
+        check(game.alignment() == 100, "alignment_cap");
+        set(original);
+    }
+
     // ---- EngineStore: the proving family, called the way the VM calls it.
     {
         std::vector<std::vector<script::Value>> args = {
@@ -3082,14 +3118,47 @@ int runWorldSimTest(GameSession& game)
         game.addScriptForTest("wsim_save_timer", timer);
         game.runScript("wsim_save_timer", npc);
         check(!game.scriptWorld().timers.empty(), "timer_pending_at_save");
+        // A queued ActionDoCommand waits behind ActionWait. Unlike DelayCommand
+        // it has no timer in the world, so test both owners independently.
+        const auto queue = NcsFixture()
+                               .constFloat(1.5f).action(202, 1)
+                               .closure([](NcsFixture& body) { body.setFlag(27); }).action(294, 1)
+                               .constFloat(1.0f).action(202, 1)
+                               .closure([](NcsFixture& body) { body.setFlag(28); }).action(294, 1)
+                               .bytes();
+        game.addScriptForTest("wsim_save_queue", queue);
+        for (const auto owner : {pc, npc}) {
+            ScriptApi{game}.clearQueue(owner);
+            game.scriptWorld().setLocalBoolean(owner, 27, false);
+            game.scriptWorld().setLocalBoolean(owner, 28, false);
+            game.runScript("wsim_save_queue", owner);
+            check(ScriptApi{game}.actor(owner).queue.size() == 4, "queue_pending_at_save");
+        }
+        tick(0.5f);
         const double worldTime = game.scriptWorld().time;
         const std::filesystem::path path =
             std::filesystem::temp_directory_path() / "kotor_engine_world_sim.save";
+        const auto savedDice = game.character().hitDice;
+        const auto savedMaximum = game.playerMaxHp();
+        const auto savedHealth = game.playerHp();
         check(game.save(path), "saved");
+        // A missing closure makes the replacement unusable. The old checkpoint
+        // must still restore both original queues from disk.
+        ActorAction invalidCommand;
+        invalidCommand.kind = ActorActionKind::DoCommand;
+        ScriptApi{game}.actor(pc).queue.push_back(invalidCommand);
+        check(!game.save(path), "refuses_unbound_command");
+        ScriptApi{game}.clearQueue(pc);
+        ScriptApi{game}.clearQueue(npc);
         // Change the world so a load has something to undo.
         game.scriptWorld().setLocalNumber(npc, 3, 1);
         game.scriptWorld().setLocalBoolean(pc, 21, false);
+        game.character().hitDice = {1, 1, 1};
+        game.character().maxHp = 3;
         check(game.load(path), "loaded");
+        check(game.character().hitDice == savedDice && game.playerMaxHp() == savedMaximum
+                  && game.character().maxHp == savedMaximum && game.character().hp == savedHealth,
+              "checkpoint_restores_player_hp_and_hit_dice");
         check(game.module() == startModule, "save_module");
         check(game.scene().entities[hostile].dead, "save_keeps_dead");
         check(game.objectForEntityIndex(hostile) == hostileObject, "save_keeps_object_id");
@@ -3098,7 +3167,18 @@ int runWorldSimTest(GameSession& game)
         check(std::fabs(game.scriptWorld().time - worldTime) < 0.01, "save_keeps_world_time");
         check(game.moduleSnapshot(nextModule) != nullptr, "save_keeps_other_module");
         check(local(npc, 26) == 0, "saved_timer_has_not_fired");
-        tick(2.5f);
+        for (const auto owner : {pc, npc}) {
+            const auto& pending = ScriptApi{game}.actor(owner).queue;
+            check(pending.size() == 4 && pending.front().kind == ActorActionKind::Wait
+                      && std::fabs(pending.front().remaining - 1.0f) < 0.1f, "saved_queue_retains_wait");
+        }
+        tick(0.5f);
+        check(!local(pc, 27) && !local(npc, 27), "saved_commands_still_waiting");
+        tick(0.75f);
+        check(local(pc, 27) && local(npc, 27) && !local(pc, 28) && !local(npc, 28),
+              "saved_commands_run_in_order");
+        tick(1.25f);
+        check(local(pc, 28) && local(npc, 28), "saved_commands_finish");
         check(local(npc, 26) == 1, "saved_timer_fires_after_load");
         std::filesystem::remove(path);
 
@@ -3301,6 +3381,21 @@ int runOriginalSaveGate(const Options& options)
             return 11;
         }
         if (options.originalSaveRoundtrip.empty()) {
+            if (!options.savePath.empty()) {
+                // Exercise the engine checkpoint format independently of the retail writer.
+                // A reordered GIT can otherwise corrupt entity indices on a later revisit.
+                if (!game.save(options.savePath) || !game.load(options.savePath)) {
+                    logError("original save checkpoint: save or reload failed");
+                    return 12;
+                }
+                const auto* snapshot = game.moduleSnapshot(source.module);
+                if (game.module() != source.module || snapshot == nullptr || !snapshot->baseGit
+                    || *snapshot->baseGit != source.gitBytes) {
+                    logError("original save checkpoint: lost module object list");
+                    return 12;
+                }
+                logInfo("original save checkpoint: module object list preserved");
+            }
             return 0;
         }
 

@@ -1,6 +1,7 @@
 #include "kotor/SaveGame.h"
 
 #include "kotor/GffWrite.h"
+#include "kotor/SaveTransaction.h"
 
 #include <algorithm>
 #include <array>
@@ -81,6 +82,7 @@ void writeFile(const std::filesystem::path& path, const std::vector<std::uint8_t
         file.write(reinterpret_cast<const char*>(bytes.data()),
                    static_cast<std::streamsize>(bytes.size()));
     }
+    file.close();
     if (!file) {
         throw FormatError("short write " + path.string());
     }
@@ -874,7 +876,13 @@ void readObjects(const Gff& gff, OriginalSave& save)
                         resref = lower(text(gff, item, "Tag")); // a retail save writes the item whole; Tag is its resref
                     }
                     if (!resref.empty()) {
-                        object.loot.push_back(resref);
+                        // Scene loot uses one resref per unit. Retail container saves
+                        // can instead store a single full item with a StackSize.
+                        const int count = std::clamp(numberInt(gff, item, "StackSize", 1), 1, 65535);
+                        if (object.loot.size() + count > 65535) {
+                            throw std::runtime_error("Container item count exceeds the supported limit");
+                        }
+                        object.loot.insert(object.loot.end(), count, resref);
                     }
                 }
             }
@@ -1864,7 +1872,7 @@ OriginalSave readOriginalSave(const std::filesystem::path& folder,
 bool writeOriginalSave(const std::filesystem::path& folder, const OriginalSave& save,
                        Install& install, bool overwrite)
 {
-    if (folder.empty()) {
+    if (folder.empty() || !install.profile().supportsOriginalSaves()) {
         return false;
     }
     if (std::filesystem::exists(folder) && !overwrite) {
@@ -1919,11 +1927,18 @@ bool writeOriginalSave(const std::filesystem::path& folder, const OriginalSave& 
     }
     const std::vector<std::uint8_t> outerBytes = writeErf(outer, "MOD ", "V1.0");
 
-    writeFile(folder / "SAVEGAME.sav", outerBytes);
-    writeFile(folder / "PARTYTABLE.res", writeGff("PT  ", *buildPartyTable(save)));
-    writeFile(folder / "GLOBALVARS.res", writeGff("GVT ", *buildGlobalVars(save)));
-    writeFile(folder / "savenfo.res", writeGff("NFO ", *buildNfo(save)));
-    writeFile(folder / "Screen.tga", save.screenTga.empty() ? makeSaveThumbnail() : save.screenTga);
+    saveSlot::replace(folder, [&](const std::filesystem::path& stage) {
+        writeFile(stage / "SAVEGAME.sav", outerBytes);
+        writeFile(stage / "PARTYTABLE.res", writeGff("PT  ", *buildPartyTable(save)));
+        writeFile(stage / "GLOBALVARS.res", writeGff("GVT ", *buildGlobalVars(save)));
+        writeFile(stage / "savenfo.res", writeGff("NFO ", *buildNfo(save)));
+        writeFile(stage / "Screen.tga", save.screenTga.empty() ? makeSaveThumbnail() : save.screenTga);
+        const OriginalSave written = readOriginalSave(stage);
+        if (written.module.empty() || lower(written.module) != lower(save.module)
+            || lower(written.area) != lower(save.area) || written.gold != save.gold) {
+            throw FormatError("staged save failed readback");
+        }
+    });
     return true;
 }
 

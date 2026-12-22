@@ -1,0 +1,48 @@
+# Save 120 starts in the Vulkar base before the garage elevator.
+expect module tar_m10aa
+autodialogue first
+use tar10_elev02 timeout=40
+module tar_m10ac timeout=60
+idle 2
+expect party Zaalbar
+expect party Mission
+# Reach the garage head's desk and take the workshop key.
+fight timeout=180 heal=65
+expect dead tar10_garagehead
+goto 42,106 stop=2 timeout=90
+use ptar_secdoor timeout=30
+idle 2
+use tar10_headdesk timeout=60
+loot tar10_garagekey
+expect item tar10_garagekey = 1
+goto 65,83 stop=3 timeout=90
+fight optional timeout=180 heal=65
+goto 106,42 timeout=120
+fight optional timeout=180 heal=65
+autodialogue off
+heal below=80
+# The patrol can draw the party back toward the side entrance.
+goto 106,42 stop=2 timeout=90
+expect module tar_m10ac
+expect item tar10_accelerato = 0
+# Reject Kandon's offer to betray the Beks.
+use ptar_lockdoor timeout=30
+dialogue hint tar10_kandon01:3=1,tar10_kandon01:7=3 timeout=60
+idle 2
+expect module tar_m10ac
+# Focus on the workshop group. A separate patrol is behind the locked dock door.
+fight targets=KandonArk101,KandonArk102,KandonGuard02 kills=4 timeout=180 heal=70
+expect dead KandonArk101
+expect dead KandonArk102
+expect dead KandonGuard02 count=2
+use tar10_accelerator timeout=60
+idle 2
+expect global Tar_SwoopEng = 1
+expect item tar10_accelerato = 1
+expect journal tar_bastsearch = 40
+goto 106,42 timeout=90
+goto 65,90 timeout=120
+# Cross the already open elevator door to return to the base.
+goto 65.5,99.3 through timeout=60
+module tar_m10aa timeout=60
+expect item tar10_accelerato = 1

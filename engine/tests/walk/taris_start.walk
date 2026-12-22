@@ -8,8 +8,15 @@
 autodialogue first
 idle 12
 goto tar02_aptdoor stop=1.5 timeout=60
+autodialogue off
 use tar02_aptdoor
+expect module tar_m02af
+expect dialogue tar02_doordlg timeout=10
+dialogue first timeout=30
+partyselect Carth timeout=30
+autodialogue first
 module tar_m02aa timeout=60
+expect party Carth
 dialogue first timeout=120 optional
 idle 20
 fight range=25 kills=3 timeout=120

@@ -220,14 +220,32 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
     }
     case ActorActionKind::StartConversation: {
         if (!action.started) {
-            // Wait out any running conversation; retail's dialog action also
-            // holds the queue until the conversation is over.
             if (api.dialogueActive()) {
+                // Two damage callbacks can ask the same owner to start its
+                // default dialogue twice. If the second request is blocking
+                // that dialogue's own resume, the first already fulfilled it.
+                // Leave unrelated conversations and timed resumes in order.
+                const auto& queue = api.actor(self).queue;
+                const auto owner = api.entityFor(self);
+                const auto& entities = api.session.scene().entities;
+                if (api.sim().dialoguePaused && api.sim().pausedObjects.contains(self)
+                    && api.inConversation(self)
+                    && action.object == self && action.text.empty() && owner < entities.size()
+                    && entities[owner].kind == kotor::EntityKind::Placeable
+                    && entities[owner].conversation == api.session.dialogueResref()
+                    && std::any_of(queue.begin(), queue.end(), [](const ActorAction& pending) {
+                        return pending.kind == ActorActionKind::ResumeConversation;
+                    })) {
+                    logInfo(concat("dialogue: duplicate default start on ", entities[owner].tag,
+                                   " target=", action.object, " while waiting to resume ", api.session.dialogueResref()));
+                    pop();
+                    return true;
+                }
                 return false;
             }
             // A trigger can't walk or own a line. k_ptar_sithtalk runs this on one, naming a
             // placeable: retail runs tar_m02aa's opening with that placeable as owner (node
-            // scripts logged on it at 005d45d0). Inferred rule: only a creature speaks for itself.
+            // scripts logged on it at 005d45d0).
             const std::size_t selfEntity = api.entityFor(self);
             const bool selfIsTrigger = selfEntity != static_cast<std::size_t>(-1)
                 && api.session.scene().entities[selfEntity].kind == kotor::EntityKind::Trigger;
@@ -239,7 +257,15 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
             }
             const std::string resref = action.text;
             const std::uint32_t target = action.object;
-            const std::uint32_t owner = (self == api.pc() || selfIsTrigger) ? target : self;
+            // 0057a470 posts the dialogue event to the target. With no explicit
+            // resref, a placeable can supply its own conversation even when a
+            // creature initiated it (k_ptar_postrace uses the race announcer).
+            const auto targetEntity = api.entityFor(target);
+            const auto& entities = api.session.scene().entities;
+            const bool targetDialogue = resref.empty() && targetEntity < entities.size()
+                && entities[targetEntity].kind == kotor::EntityKind::Placeable
+                && !entities[targetEntity].conversation.empty();
+            const std::uint32_t owner = (self == api.pc() || selfIsTrigger || targetDialogue) ? target : self;
             // Retail CSWSObject::AIActionDialogObject (0057a470) returns 2 (complete, 00745dc0) once
             // it has posted the start: the actions queued behind it (k_pend_traskdl40's pause, walk
             // and resume on end_trask01's first node) run while the conversation is up. Popped
@@ -331,11 +357,16 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
     }
     case ActorActionKind::FollowObject: {
         // ActionForceFollowObject (0052c960) names the creature; ActionFollowLeader
-        // (0052cbe0) leaves it invalid and tracks whoever leads. Neither finishes by
-        // itself: the queue holds until the target goes or ClearAllActions runs.
+        // (0052cbe0) leaves it invalid and tracks whoever leads. The new leader
+        // cannot follow itself. Retire only that implicit order so the next
+        // queued script can run and player input can take over.
         const std::uint32_t target = action.object != script::kObjectInvalid
             ? action.object : api.session.controlledObject();
         if (target == self) {
+            if (action.object == script::kObjectInvalid) {
+                pop();
+                return true;
+            }
             return false;
         }
         if (api.world().get(target) == nullptr) {
@@ -458,19 +489,34 @@ void tickOneActor(ScriptApi api, std::uint32_t self, float dt)
         api.clearQueue(self);
         return;
     }
+    const auto& queue = api.actor(self).queue;
+    std::size_t queued = queue.size();
     if (isDebilitated(api, self)) {
         // A disabled creature's queue waits (retail 005b4880), except a confused or frightened one, whose
         // state script (k_sup_static, k_sup_fear; 004eb6e0) queues its own movement.
         const std::int32_t state = heldCreatureState(api, self);
         if (state != 1 && state != 2) {
-            return;
+            // k_ptar_calofade applies permanent horror during its own scripted
+            // pause. A leading Wait ... ResumeConversation controls dialogue
+            // timing even while the speaker cannot move or fight. Never skip
+            // past a blocked action or execute anything after the resume.
+            if (!api.sim().dialoguePaused || !api.sim().pausedObjects.contains(self)) {
+                return;
+            }
+            queued = 0;
+            while (queued < queue.size() && queue[queued].kind == ActorActionKind::Wait) {
+                ++queued;
+            }
+            if (queued == queue.size() || queue[queued].kind != ActorActionKind::ResumeConversation) {
+                return;
+            }
+            ++queued;
         }
     }
     // Only actions queued before this tick run in it, so a script that re-queues itself
     // from an instant action (seen on dan13_jedif2 in danm13) waits for the next tick
     // rather than rebuilding a VM many times per frame. An engine bound: no retail
     // limit was recovered.
-    const std::size_t queued = api.actor(self).queue.size();
     const std::size_t limit = std::min<std::size_t>(queued, kInstantActionsPerTick);
     for (std::size_t ran = 0; ran < limit; ++ran) {
         if (api.actor(self).queue.empty() || !runFrontAction(api, self, dt)) {

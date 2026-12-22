@@ -1,0 +1,7 @@
+expect module tar_m04aa
+expect global TAR_OUT_DISEASE = 0
+idle 1
+talk infectedoutcastm timeout=90
+expect dialogue tar04_infect041
+dialogue first timeout=120
+expect global TAR_OUT_DISEASE = 99

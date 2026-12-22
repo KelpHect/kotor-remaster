@@ -3261,8 +3261,11 @@ int runApplication(const Options& options)
                     }
                 }
                 if (userSettings && userSettings->dirty) {
-                    userSettings->save(settingsPath);
-                    userSettings->dirty = false;
+                    if (userSettings->save(settingsPath)) {
+                        userSettings->dirty = false;
+                    } else {
+                        logWarn(concat("Could not save settings to ", settingsPath.string()));
+                    }
                 }
             }
             if (state.requestChargen && game) {

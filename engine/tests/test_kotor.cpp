@@ -4,6 +4,7 @@
 #include "kotor/Formats.h"
 #include "kotor/ParticleVfx.h"
 #include "kotor/SceneLight.h"
+#include "kotor/SaveTransaction.h"
 #include "kotor/SciFi.h"
 #include "kotor/SurfaceMaterial.h"
 #include "kotor/TextureCache.h"
@@ -20,6 +21,7 @@
 #include "script/World.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -44,6 +46,63 @@ void expect(bool condition, const char* what)
     } else {
         std::cout << "ok: " << what << '\n';
     }
+}
+
+void testSaveTransaction()
+{
+    namespace fs = std::filesystem;
+    namespace slot = ke::kotor::saveSlot;
+    const auto root = fs::temp_directory_path()
+        / ("kotor-slot-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(root)) {
+        throw std::runtime_error("could not reserve save test directory");
+    }
+    const auto write = [](const fs::path& dir, char value) {
+        for (const char* name : slot::files) {
+            std::ofstream(dir / name) << value;
+        }
+    };
+    const auto complete = [&](char value) {
+        return std::all_of(slot::files.begin(), slot::files.end(), [&](const char* name) {
+            return std::ifstream(root / name).get() == value;
+        });
+    };
+    std::ofstream(root / "notes.txt") << 'x';
+    slot::replace(root, [&](const fs::path& stage) { write(stage, 'a'); });
+    bool failed = false;
+    try {
+        slot::replace(root, [&](const fs::path& stage) {
+            write(stage, 'b');
+            throw std::runtime_error("simulated validation failure");
+        });
+    } catch (const std::runtime_error&) {
+        failed = true;
+    }
+    expect(failed && complete('a'), "failed validation preserves live slot");
+    slot::replace(root, [&](const fs::path& stage) { write(stage, 'c'); });
+    expect(complete('c'), "successful replacement publishes all files");
+    bool recovered = true;
+    for (std::size_t moves = 0; moves <= 2 * slot::files.size(); ++moves) {
+        const auto pending = root / ".kotor-save-pending";
+        fs::create_directories(pending / "slot-v1");
+        fs::create_directory(pending / "previous");
+        fs::create_directory(pending / "next");
+        write(pending / "next", 'd');
+        for (std::size_t i = 0; i < moves; ++i) {
+            const char* name = slot::files[i / 2];
+            if (i % 2 == 0) {
+                fs::rename(root / name, pending / "previous" / name);
+            } else {
+                fs::rename(pending / "next" / name, root / name);
+            }
+        }
+        slot::recover(root);
+        slot::recover(root);
+        recovered = recovered && complete('c') && !fs::exists(pending);
+    }
+    expect(recovered, "all interrupted promotion steps roll back to the previous slot");
+    expect(std::ifstream(root / "notes.txt").get() == 'x', "save replacement preserves unrelated files");
+    fs::remove_all(root);
 }
 
 // Retail, logged at 005a13d0 and 006bd260 on end_trask01: index 9, step 1, forward; lines get
@@ -2103,6 +2162,7 @@ int main()
     testSha();
     testResref();
     testDialogueShots();
+    testSaveTransaction();
     testCreatureDrawBearing();
     testTagLookupIgnoresCase();
     testLyt();

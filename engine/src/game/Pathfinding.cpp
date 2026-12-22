@@ -2023,6 +2023,9 @@ void GameSession::locomotionOf(std::uint32_t object, std::uint32_t appearance, f
             walking != nav_->walkFactor.end() && elapsed_ - walking->second.lastStep < 0.25f
             && walking->second.scale > 0.05f) {
             nominal = speed / walking->second.scale;
+            // Only the displacement of this step was ramped. Later animation ticks may
+            // see scripted movement without another navigation step.
+            walking->second.scale = 1.0f;
         }
         const float walkRate = creatureMoveRate(object, false);
         const float runRate = creatureMoveRate(object, true);
@@ -2128,6 +2131,16 @@ float GameSession::creatureApproachRange(std::uint32_t self, std::uint32_t targe
         }
     }
     return std::max(range, floorRange);
+}
+
+kotor::Vec3 ScriptApi::pushDestination(kotor::Vec3 from, kotor::Vec3 target) const
+{
+    nav::NavMesh* mesh = session.navMesh();
+    if (mesh->empty()) {
+        return target;
+    }
+    const int tri = mesh->locate(from);
+    return tri < 0 ? from : mesh->ray(from, tri, target, session.nav_->closed).end;
 }
 
 ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target, float speed,
@@ -2484,7 +2497,7 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
         return who < scene_.entities.size() ? scene_.entities[who].tag : std::string("PC");
     };
     const auto abortWalk = [&](const char* why, const Blocker& by, bool announce) {
-        if (announce && route.abortLogLeft <= 0.0f) {
+        if ((announce && route.abortLogLeft <= 0.0f) || (pathTraceOn() && object == controlledObject())) {
             route.abortLogLeft = 2.0f;
             std::string blocker;
             if (by.hit && by.object != 0) {
@@ -2778,7 +2791,11 @@ void GameSession::followLeader(std::uint32_t self, kotor::Vec3 anchor, kotor::Ve
     const float squared = apart * apart;
     const float scale = squared < 1.0f ? 0.9f : (squared < 225.0f ? 1.2f : 1.5f);
     const bool run = apart > 3.0f;
-    stepActorToward(self, slot, creatureMoveRate(self, run) * scale, dt, kFormationArrive, false);
+    // At a distance follow the leader's walkable position. A formation slot can
+    // swing across a doorway or behind a corner every time the leader turns.
+    // Spread out again on arrival. Both legs still use ordinary collision and doors.
+    const Vec3 destination = apart > 5.0f ? anchor : slot;
+    stepActorToward(self, destination, creatureMoveRate(self, run) * scale, dt, kFormationArrive, false);
 }
 
 void GameSession::placePartyAtEntry()
@@ -3566,6 +3583,22 @@ int runPathfindingFamilyTest(GameSession& game)
                       static_cast<double>(adjusted.length));
         info(line);
         check(!game.pathExists(game.position_, offMesh), tag + ".offmesh_is_not_a_path");
+        // Put a body on the first otherwise valid replacement. The planner
+        // must find another free spot or report that none fits within reach.
+        if (tag == "end_m01aa") {
+            const Vec3 point = adjusted.points.back();
+            auto probe = game.routeTest(*mesh, game.scriptWorld_.pc, point);
+            probe.bodies.clear();
+            Vec3 first;
+            const bool found = !probe.stands(point) && mesh->safeSpot(probe, point, 2.0f, true, first);
+            check(found, tag + ".offmesh_replacement_exists_without_crowd");
+            if (found) {
+                probe.bodies.push_back({first, 0.35f, 0.35f});
+                Vec3 other;
+                check(!mesh->safeSpot(probe, point, 2.0f, true, other) || probe.body(other, other) == nullptr,
+                      tag + ".offmesh_replacement_avoids_occupied_spot");
+            }
+        }
         // The adjusted end, or the safe spot that replaces it when nobody can stand there (004c2347).
         const Vec3 offMeshEnd = safeGoal(*mesh, game.scriptWorld_.pc, adjusted.points.back());
         const Walk toEdge = walkPc(offMesh, 0.2f, true, adjusted.length / run * 1.5f + 5.0f);

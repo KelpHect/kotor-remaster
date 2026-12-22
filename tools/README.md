@@ -132,8 +132,14 @@ Upgrade target: Ghidra 12.2 once verified (CVE-2026-100503 affects ≤12.1.4).
 
 ## Hydralysis + Hydra Engine (shared warm analysis engine)
 
-Updated 2026-11-02 to the latest releases (`docs/recon/40_HYDRA_UPGRADE.md` records the
-before/after and the Sprint 0–3 impact check):
+Since 2026-12-17 the agents (Claude Code, Devin, Vibe) use **Hydralysis 0.10.0**, one executable at
+`C:/dev-overflow/hydra/bin/hydralysis.exe` (**22 tools**, catalog epoch **8**), with Hydra Engine 12.3-hydra.8 from
+`C:/dev-overflow/hydra/backends`. Their MCP entries set `HYDRALYSIS_ROOT` to `tools/hydra-root` and
+`HYDRALYSIS_CONFIG` to `tools/hydra-root/hydralysis.local.json`, which names that engine. Verify with those two
+variables set: `hydralysis.exe backend inspect` reports `ready: true`.
+
+The 0.8.0 Python install below stays because `tools/harness/s4_trace_*.py` import its `hydralysis` package. It was
+updated 2026-11-02 (`docs/recon/40_HYDRA_UPGRADE.md` records the before/after and the Sprint 0–3 impact check):
 
 - **Hydralysis v0.8.0** (`github.com/RusticStack/Hydralysis`, tag `v0.8.0`, commit `838c9bf`,
   MIT): checkout at `tools/hydralysis/` (gitignored), editable-installed into `tools/.venv/`
@@ -149,7 +155,7 @@ before/after and the Sprint 0–3 impact check):
 - Data root (engines, daemon state, jobs, evidence): `tools/hydra-root/` (gitignored), pinned in
   `%LOCALAPPDATA%\Hydralysis\hydralysis.local.json` via `python -m hydralysis.environment init`,
   so every harness launch resolves the same root; also set as `HYDRALYSIS_ROOT` in the MCP env.
-- Registered as Vibe MCP server `hydralysis` (stdio `hydralysis.exe mcp`, tools
+- Vibe MCP server `hydralysis` (now the 0.10.0 executable, stdio `hydralysis.exe mcp`, tools
   `mcp__hydralysis__*`) in `~/.vibe/config.toml`; skill `hydralysis` installed at
   `~/.vibe/skills/hydralysis/SKILL.md` from the checkout.
 

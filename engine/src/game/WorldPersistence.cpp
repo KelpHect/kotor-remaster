@@ -7,8 +7,11 @@
 #include "script/Ncs.h"
 
 #include <algorithm>
+#include <array>
 #include <ostream>
+#include <set>
 #include <sstream>
+#include <stdexcept>
 
 namespace ke {
 
@@ -163,9 +166,89 @@ void writeObject(std::ostream& file, const std::string& module, const script::Ga
     }
 }
 
+// Keep action names in the save independent of the enum's underlying numbers.
+constexpr std::array actionNames{
+    "command", "wait", "move_object", "move_point", "jump_object", "jump_point",
+    "open", "close", "lock", "unlock", "conversation", "pause", "resume", "animation",
+    "attack", "cast", "wander", "follow", "away_object", "away_location", "bark",
+    "equip", "cutscene_attack", "skill"};
+static_assert(actionNames.size() == static_cast<std::size_t>(ActorActionKind::UseSkill) + 1);
+
+void writeAction(std::ostream& file, const std::string& module, std::uint32_t owner, const ActorAction& a)
+{
+    file << "saction=" << module << '|' << owner << '|' << actionNames.at(static_cast<std::size_t>(a.kind))
+         << '|' << a.object << ' ' << a.point.x << ' ' << a.point.y << ' ' << a.point.z
+         << ' ' << a.centre.x << ' ' << a.centre.y << ' ' << a.centre.z
+         << ' ' << a.facingDegrees.has_value() << ' ' << a.facingDegrees.value_or(0.0f)
+         << ' ' << a.run << ' ' << a.force << ' ' << a.ignoreRange << ' ' << a.started << ' ' << a.userIssued
+         << ' ' << a.range << ' ' << a.timeout << ' ' << a.remaining << ' ' << a.speed << ' ' << a.stuck
+         << ' ' << a.functor << ' ' << a.animation << ' ' << a.spell << ' ' << a.fake << ' ' << a.impacted
+         << ' ' << a.location << ' ' << a.result << ' ' << a.amount << ' ' << a.kit << '|' << esc(a.text) << '\n';
+}
+
+ActorAction readAction(const std::vector<std::string>& parts)
+{
+    const auto kind = std::find(actionNames.begin(), actionNames.end(), parts.at(2));
+    if (kind == actionNames.end() || parts.size() != 5) {
+        throw std::invalid_argument("invalid saved actor action");
+    }
+    ActorAction a;
+    a.kind = static_cast<ActorActionKind>(kind - actionNames.begin());
+    bool hasFacing = false;
+    float facing = 0.0f;
+    std::istringstream in(parts[3]);
+    if (!(in >> a.object >> a.point.x >> a.point.y >> a.point.z >> a.centre.x >> a.centre.y >> a.centre.z
+          >> hasFacing >> facing >> a.run >> a.force >> a.ignoreRange >> a.started >> a.userIssued
+          >> a.range >> a.timeout >> a.remaining >> a.speed >> a.stuck >> a.functor >> a.animation
+          >> a.spell >> a.fake >> a.impacted >> a.location >> a.result >> a.amount >> a.kit) || !in.eof()) {
+        throw std::invalid_argument("invalid saved actor action fields");
+    }
+    if (hasFacing) {
+        a.facingDegrees = facing;
+    }
+    a.text = unesc(parts[4]);
+    return a;
+}
+
+void writeClosure(std::ostream& file, const script::Functor& functor)
+{
+    file << esc(functor.script) << "|" << esc(functor.source) << "|" << functor.ip << "|"
+         << functor.bp << "|" << writeContext(functor.context) << "|";
+    for (std::size_t i = 0; i < functor.stack.size(); ++i) {
+        file << (i == 0 ? "" : ",") << writeValue(functor.stack[i]);
+    }
+    file << "\n";
+}
+
+std::shared_ptr<script::Functor> readClosure(const std::vector<std::string>& p, std::size_t start)
+{
+    auto functor = std::make_shared<script::Functor>();
+    functor->id = std::stoll(p.at(start - 1));
+    functor->script = unesc(p.at(start));
+    functor->source = unesc(p.at(start + 1));
+    functor->ip = static_cast<std::size_t>(std::stoull(p.at(start + 2)));
+    functor->bp = std::stoll(p.at(start + 3));
+    functor->context = readContext(p.at(start + 4));
+    for (const std::string& cell : list(p.at(start + 5))) {
+        functor->stack.push_back(readValue(cell));
+    }
+    return functor;
+}
+
 void writeSnapshot(std::ostream& file, const std::string& module, const ModuleSnapshot& snapshot)
 {
     const std::string m = esc(module);
+    if (snapshot.baseGit) {
+        // Optional in version 4. Hex keeps binary GFF data out of the line delimiters.
+        constexpr char hex[] = "0123456789abcdef";
+        std::string encoded;
+        encoded.reserve(snapshot.baseGit->size() * 2);
+        for (const std::uint8_t byte : *snapshot.baseGit) {
+            encoded.push_back(hex[byte >> 4]);
+            encoded.push_back(hex[byte & 15]);
+        }
+        file << "snapshot_git=" << m << "|" << encoded << "\n";
+    }
     file << "snapshot=" << m << "|" << snapshot.areaObject << "|" << snapshot.moduleObject << "|" << (snapshot.areaUnescapable ? 1 : 0) << "\n";
     for (const auto& [id, object] : snapshot.objects) {
         writeObject(file, module, object);
@@ -181,6 +264,11 @@ void writeSnapshot(std::ostream& file, const std::string& module, const ModuleSn
              << entity.faction << "|" << esc(entity.conversation) << "|";
         for (std::size_t i = 0; i < entity.lootItems.size(); ++i) {
             file << (i == 0 ? "" : ",") << esc(entity.lootItems[i]);
+        }
+        if (entity.trap) {
+            const auto& trap = *entity.trap;
+            file << "|" << (trap.detected ? 1 : 0) << "|" << (trap.disarmed ? 1 : 0)
+                 << "|" << (trap.sprung ? 1 : 0) << "|" << (trap.flagged ? 1 : 0);
         }
         file << "\n";
     }
@@ -218,24 +306,51 @@ void writeSnapshot(std::ostream& file, const std::string& module, const ModuleSn
         file << (snapshot.triggerInside[i] ? '1' : '0');
     }
     file << "\n";
+    std::set<std::int64_t> written;
+    std::vector<std::int64_t> needed;
+    const auto dependencies = [&](const script::Functor& functor) {
+        for (const auto& cell : functor.stack) {
+            if (cell.type == script::ValueType::Functor) {
+                needed.push_back(cell.integer);
+            }
+        }
+    };
     for (const TimerSnapshot& timer : snapshot.timers) {
         if (timer.functor == nullptr || timer.functor->script.empty()) {
             continue; // Cannot be rebuilt without the script it came from.
         }
-        const script::Functor& functor = *timer.functor;
         file << "stimer=" << m << "|" << timer.remaining << "|" << timer.target << "|"
-             << esc(timer.source) << "|" << timer.functorId << "|" << esc(functor.script) << "|"
-             << esc(functor.source) << "|" << functor.ip << "|" << functor.bp << "|"
-             << writeContext(functor.context) << "|";
-        for (std::size_t i = 0; i < functor.stack.size(); ++i) {
-            file << (i == 0 ? "" : ",") << writeValue(functor.stack[i]);
-        }
-        file << "\n";
+             << esc(timer.source) << "|" << timer.functorId << "|";
+        writeClosure(file, *timer.functor);
+        written.insert(timer.functorId);
+        dependencies(*timer.functor);
     }
     for (const auto& [id, actor] : snapshot.actors) {
         if (!actor.commandable) {
             file << "sactor=" << m << "|" << id << "|0\n";
         }
+        for (const ActorAction& action : actor.queue) {
+            writeAction(file, m, id, action);
+            if (action.kind == ActorActionKind::DoCommand) {
+                needed.push_back(action.functor);
+            }
+        }
+    }
+    // Only closures reachable from a pending command or timer belong in this save.
+    while (!needed.empty()) {
+        const auto id = needed.back();
+        needed.pop_back();
+        if (!written.insert(id).second) {
+            continue;
+        }
+        const auto found = snapshot.functors.find(id);
+        if (found == snapshot.functors.end() || !found->second || found->second->script.empty()) {
+            file.setstate(std::ios::failbit);
+            return;
+        }
+        file << "sfunctor=" << m << "|" << id << "|";
+        writeClosure(file, *found->second);
+        dependencies(*found->second);
     }
 }
 
@@ -330,6 +445,22 @@ bool parseWorldStateLine(const std::string& key, const std::string& value, Loade
             event.context = readContext(p[3]);
             out.engine.emplace_back(std::stoll(p[0]), std::move(event));
         }
+    } else if (key == "snapshot_git") {
+        const auto bar = value.find('|');
+        if (bar == std::string::npos || (value.size() - bar - 1) % 2 != 0) {
+            throw std::runtime_error("invalid snapshot GIT length");
+        }
+        const auto digit = [](char c) {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            throw std::runtime_error("invalid snapshot GIT byte");
+        };
+        auto bytes = std::make_shared<std::vector<std::uint8_t>>();
+        bytes->reserve((value.size() - bar - 1) / 2);
+        for (std::size_t i = bar + 1; i < value.size(); i += 2) {
+            bytes->push_back(static_cast<std::uint8_t>((digit(value[i]) << 4) | digit(value[i + 1])));
+        }
+        out.snapshots[unesc(value.substr(0, bar))].baseGit = std::move(bytes);
     } else if (key == "snapshot") {
         const std::vector<std::string> p = fields(value, '|');
         if (p.size() >= 3) {
@@ -396,6 +527,10 @@ bool parseWorldStateLine(const std::string& key, const std::string& value, Loade
             entity.maxHitPoints = std::stoi(p[17]);
             entity.faction = static_cast<std::uint32_t>(std::stoul(p[18]));
             entity.conversation = unesc(p[19]);
+            // Legacy records stop after the loot list. Keep the module defaults for those.
+            if (p.size() >= 25) {
+                entity.trap = EntitySnapshot::TrapState{p[21] == "1", p[22] == "1", p[23] == "1", p[24] == "1"};
+            }
             for (const std::string& item : list(p[20])) {
                 entity.lootItems.push_back(unesc(item));
             }
@@ -465,20 +600,19 @@ bool parseWorldStateLine(const std::string& key, const std::string& value, Loade
             timer.target = static_cast<std::uint32_t>(std::stoul(p[2]));
             timer.source = unesc(p[3]);
             timer.functorId = std::stoll(p[4]);
-            auto functor = std::make_shared<script::Functor>();
-            functor->script = unesc(p[5]);
-            functor->source = unesc(p[6]);
-            functor->ip = static_cast<std::size_t>(std::stoull(p[7]));
-            functor->bp = std::stoll(p[8]);
-            functor->context = readContext(p[9]);
-            for (const std::string& cell : list(p[10])) {
-                functor->stack.push_back(readValue(cell));
-            }
-            timer.functor = std::move(functor);
+            timer.functor = readClosure(p, 5);
             ModuleSnapshot& snapshot = out.snapshots[unesc(p[0])];
             snapshot.functors[timer.functorId] = timer.functor;
             snapshot.timers.push_back(std::move(timer));
         }
+    } else if (key == "sfunctor") {
+        const auto p = fields(value, '|');
+        auto functor = readClosure(p, 2);
+        out.snapshots[unesc(p[0])].functors[functor->id] = functor;
+    } else if (key == "saction") {
+        const auto p = fields(value, '|');
+        const auto owner = static_cast<std::uint32_t>(std::stoul(p.at(1)));
+        out.snapshots[unesc(p[0])].actors[owner].queue.push_back(readAction(p));
     } else if (key == "sactor") {
         const std::vector<std::string> p = fields(value, '|');
         if (p.size() >= 3) {
@@ -583,6 +717,7 @@ void GameSession::leaveModule()
 ModuleSnapshot GameSession::captureModuleSnapshot(bool leaving) const
 {
     ModuleSnapshot snapshot;
+    snapshot.baseGit = sim_->baseGit;
     snapshot.areaObject = sim_->areaObject;
     snapshot.areaUnescapable = sim_->areaUnescapable;
     snapshot.moduleObject = sim_->moduleObject;
@@ -617,6 +752,10 @@ ModuleSnapshot GameSession::captureModuleSnapshot(bool leaving) const
         record.faction = entity.faction;
         record.conversation = entity.conversation;
         record.lootItems = entity.lootItems;
+        if (entity.trapFlag) {
+            record.trap = EntitySnapshot::TrapState{
+                entity.trapDetected, entity.trapDisarmed, entity.trapSprung, entity.trapFlagged};
+        }
         snapshot.entities.push_back(std::move(record));
     }
     snapshot.merchants = merchants_;
@@ -641,7 +780,9 @@ ModuleSnapshot GameSession::captureModuleSnapshot(bool leaving) const
         }
     }
     for (const auto& [id, actor] : sim_->actors) {
-        if (!carried.contains(id)) {
+        // The carried party leaves its area-specific orders behind on travel.
+        // A save resumes the same area and must retain those orders.
+        if (!leaving || !carried.contains(id)) {
             snapshot.actors[id] = actor;
         }
     }
@@ -686,8 +827,18 @@ void GameSession::applyModuleSnapshot(const ModuleSnapshot& snapshot)
         entity.hitPoints = record.hitPoints;
         entity.maxHitPoints = record.maxHitPoints;
         entity.faction = record.faction;
-        entity.conversation = record.conversation;
+        // Earlier engine saves wrote an empty conversation for every door.
+        // Keep the installed door's dialogue when restoring those records.
+        if (entity.kind != kotor::EntityKind::Door || !record.conversation.empty()) {
+            entity.conversation = record.conversation;
+        }
         entity.lootItems = record.lootItems;
+        if (record.trap) {
+            entity.trapDetected = record.trap->detected;
+            entity.trapDisarmed = record.trap->disarmed;
+            entity.trapSprung = record.trap->sprung;
+            entity.trapFlagged = record.trap->flagged;
+        }
         entityObjects_[index] = record.object;
     }
     merchants_ = snapshot.merchants;
@@ -706,21 +857,23 @@ void GameSession::applyModuleSnapshot(const ModuleSnapshot& snapshot)
     triggerInside_ = snapshot.triggerInside;
     triggerInside_.resize(scene_.triggers.size(), false);
     for (const auto& [id, functor] : snapshot.functors) {
+        // Rebind after the module's script archive has been mounted. A command
+        // queued behind a wait has no corresponding timer.
+        if (!functor) {
+            continue;
+        }
+        if (!functor->program || functor->program->code.empty()) {
+            functor->program = decodedScript(functor->script);
+        }
+        if (!functor->program || functor->ip >= functor->program->code.size()) {
+            scriptLog_.push_back("snapshot: dropped invalid closure from " + functor->script);
+            continue;
+        }
         scriptWorld_.functors[id] = functor;
     }
     for (const TimerSnapshot& saved : snapshot.timers) {
-        // A timer read from a save has no code yet; its script is reachable now
-        // that this module is bound.
-        if (saved.functor == nullptr) {
+        if (!scriptWorld_.functors.contains(saved.functorId)) {
             continue;
-        }
-        if (saved.functor->program == nullptr || saved.functor->program->code.empty()) {
-            const auto decoded = decodedScript(saved.functor->script);
-            if (decoded == nullptr) {
-                scriptLog_.push_back("snapshot: dropped timer from " + saved.functor->script);
-                continue;
-            }
-            saved.functor->program = decoded;
         }
         script::Timer timer;
         timer.due = scriptWorld_.time + saved.remaining;
@@ -731,6 +884,9 @@ void GameSession::applyModuleSnapshot(const ModuleSnapshot& snapshot)
     }
     for (const auto& [id, actor] : snapshot.actors) {
         sim_->actors[id] = actor;
+        std::erase_if(sim_->actors[id].queue, [&](const ActorAction& action) {
+            return action.kind == ActorActionKind::DoCommand && !scriptWorld_.functors.contains(action.functor);
+        });
     }
 }
 

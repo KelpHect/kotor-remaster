@@ -1,0 +1,8 @@
+# Save 120 starts in the Vulkar base before the garage elevator.
+expect module tar_m10aa
+autodialogue first
+use tar10_elev02 timeout=40
+module tar_m10ac timeout=60
+idle 2
+expect party Zaalbar
+expect party Mission

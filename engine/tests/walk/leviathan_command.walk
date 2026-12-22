@@ -1,0 +1,12 @@
+expect module lev_m40aa
+expect global Lev_Rescue = 1
+expect global LEV_LEVEL = 1
+idle 1
+use lev_stddoor timeout=60
+use plev_elevctrl timeout=60
+expect dialogue plev_elev_dlg
+dialogue first timeout=60
+autodialogue first
+module lev_m40ab timeout=60
+expect global LEV_LEVEL = 2
+expect global Lev_Rescue = 1

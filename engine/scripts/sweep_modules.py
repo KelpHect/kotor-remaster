@@ -19,7 +19,6 @@ import argparse
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 
@@ -47,14 +46,20 @@ def run_one(exe: Path, install: Path, module: str) -> dict:
                 "warnings", "script hooks", "encounter volumes"):
         match = re.search(rf"{re.escape(key)}: (\d+)", output)
         counts[key] = int(match.group(1)) if match else None
-    header = re.search(rf"KotOR module {re.escape(module)} area (\S+)", output)
+    header = re.search(rf"KotOR module {re.escape(module)} area (\S+)", output, re.IGNORECASE)
     error = re.search(r"\[ERROR\] (.+)", output)
+    missing = [key for key, value in counts.items() if value is None]
+    problem = error.group(1) if error else None
+    if not problem and not header:
+        problem = f"missing scene header for {module}"
+    if not problem and missing:
+        problem = f"missing scene counts: {', '.join(missing)}"
     return {
         "module": module,
         "rc": result.returncode,
         "area": header.group(1) if header else None,
         **counts,
-        "error": error.group(1) if error else None,
+        "error": problem,
         "tail": output.strip().splitlines()[-1] if output.strip() else "",
     }
 

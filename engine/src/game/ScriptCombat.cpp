@@ -3,6 +3,7 @@
 // included, fights through the same action and round code. Addresses are retail;
 // docs/recon/63_WORLD_SIM.md is the layer's contract.
 #include "game/ScriptHost.h"
+#include "game/ScriptCombat.h"
 
 #include "core/Log.h"
 #include "game/GameSession.h"
@@ -1463,7 +1464,7 @@ struct CombatOps {
         // even when no companion record names it (a save loaded into a module).
         for (std::size_t i = 0; i < s.scene_.entities.size(); ++i) {
             const std::uint32_t object = a.objectFor(i);
-            if (s.scene_.entities[i].partyAvatar && object != kInvalid
+            if (s.scene_.entities[i].partyAvatar && object != kInvalid && a.world().valid(object)
                 && std::find(members.begin(), members.end(), object) == members.end()) {
                 members.push_back(object);
             }
@@ -2237,6 +2238,13 @@ int reputationBetween(ScriptApi api, std::uint32_t source, std::uint32_t target)
 bool isEnemy(ScriptApi api, std::uint32_t source, std::uint32_t target)
 {
     return api.isCreature(target) && reputationBetween(api, source, target) <= 10;
+}
+
+bool canTriggerMine(ScriptApi api, std::uint32_t mine, std::uint32_t entrant)
+{
+    // 0058d4a0, ordinary crossing without a live creator. Use the mine's
+    // faction against the entrant and respect IMMUNITY_TYPE_TRAP (5).
+    return isEnemy(api, mine, entrant) && !holdsImmunity(api, entrant, 5);
 }
 
 bool creatureHasPerceived(ScriptApi api, std::uint32_t observer, std::uint32_t target,

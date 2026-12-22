@@ -1,0 +1,59 @@
+# Board at Davik's hangar. Let the use finish before answering the ramp prompt.
+expect global Tar_Destroyed = 0
+expect global k_vis_Dantooine = 0
+expect global K_CURRENT_PLANET = 10
+expect global K_TURRET_SKYBOX = 0
+expect global M12AB_START_SYNC = 0
+expect global DAN_CARTH_AT_JEDI = 0
+expect global DAN_BASTILA_AT_JEDI = 0
+idle 1
+use ramp timeout=60
+autodialogue first
+module STUNT_06 timeout=60
+module STUNT_07 timeout=60
+module m12ab timeout=60
+turret timeout=180
+module ebo_m12aa timeout=60
+expect global ebo_turret_done = 1
+expect dialogue ebo_bast_vision timeout=30
+module danm13 timeout=120
+idle 3
+expect global K_TURRET_SKYBOX = -1
+expect global M12AB_START_SYNC = 2
+expect global Tar_Destroyed = 1
+expect global k_vis_Dantooine = 1
+expect global K_CURRENT_PLANET = 15
+expect global DAN_CARTH_AT_JEDI = 1
+expect global DAN_BASTILA_AT_JEDI = 1
+# Continue from this arrival through the same training choices as dantooine_a.
+expect global DAN_JEDI_CODE = 0
+goto 86,40,5 timeout=200
+talk dan13_vandar timeout=100
+dialogue first timeout=300
+idle 3
+goto 86,40,5 timeout=200
+talk dan13_vandar timeout=100
+dialogue first timeout=300
+idle 3
+autodialogue off
+goto 86,40,5 timeout=200
+talk dan13_zhar timeout=100
+dialogue hint dan13_zhar:49=5,dan13_zhar:53=2,dan13_zhar:54=1,dan13_zhar:55=5,dan13_zhar:56=3 timeout=300
+idle 3
+talk dan13_dorak timeout=100
+dialogue first timeout=300
+idle 3
+goto 86,40,5 timeout=200
+talk dan13_zhar timeout=100
+dialogue first timeout=300
+idle 3
+talk dan13_zhar timeout=100
+dialogue first timeout=300
+idle 3
+talk dan13_jdroid timeout=200
+dialogue first timeout=60
+idle 3
+goto 82.1,129.4 through stop=0.1 timeout=200
+module danm14aa timeout=60
+expect global DAN_JEDI_CODE = 1
+expect global DAN_JEDI_PLOT = 3

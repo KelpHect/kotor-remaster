@@ -1,0 +1,15 @@
+# Save 122 starts outside Kandon's workshop with the garage key.
+expect module tar_m10ac
+expect item tar10_accelerato = 0
+# Reject Kandon's offer to betray the Beks.
+use ptar_lockdoor timeout=30
+dialogue hint tar10_kandon01:3=1,tar10_kandon01:7=3 timeout=60
+idle 2
+expect module tar_m10ac
+fight kills=4 timeout=180 heal=70
+expect dead KandonArk101
+use tar10_accelerator timeout=60
+idle 2
+expect global Tar_SwoopEng = 1
+expect item tar10_accelerato = 1
+expect journal tar_bastsearch = 40

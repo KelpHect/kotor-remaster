@@ -1,5 +1,6 @@
 # Dantooine A: Ebon Hawk landing (danm13, retail save "2. Dantooine/000135") through the Council, Zhar's code test,
 # Dorak's crystal, the lightsaber, up to the Enclave gate that opens on the courtyard (danm14aa).
+expect global DAN_JEDI_CODE = 0
 autodialogue first
 idle 3
 goto 86,40,5 timeout=200
@@ -30,3 +31,5 @@ dialogue first timeout=60
 idle 3
 goto 82.1,129.4 through stop=0.1 timeout=200
 module danm14aa timeout=60
+expect global DAN_JEDI_CODE = 1
+expect global DAN_JEDI_PLOT = 3

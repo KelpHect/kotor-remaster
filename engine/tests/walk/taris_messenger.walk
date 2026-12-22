@@ -1,0 +1,36 @@
+expect module tar_m02af
+idle 2
+autodialogue first
+use tar02_aptdoor
+expect module tar_m02af
+partyselect Bastila Carth timeout=20
+module tar_m02aa timeout=40
+idle 5
+goto 112.5,79.5 through timeout=120
+module tar_m02ac timeout=40
+use tar02_cantdoor timeout=120
+goto 90,23 through timeout=15
+module tar_m02ae timeout=40
+goto 121,107 timeout=60
+idle 6
+goto 144,110 through timeout=50
+module tar_m02ac timeout=30
+goto 187.5,120 through timeout=120
+module tar_m02ab timeout=30
+goto 103,63 stop=2 timeout=130
+idle 3
+autodialogue off
+talk janice021 timeout=90
+expect dialogue tar02_janice021
+dialogue first
+partyselect T3M4 timeout=15
+leader 7
+expect party T3M4
+autodialogue first
+goto 112.5,216 stop=1 timeout=120
+leader 7
+goto 112.5,227 stop=0.5 timeout=120
+idle 4
+goto 112.5,230 through timeout=20
+module tar_m09aa timeout=15
+idle 2

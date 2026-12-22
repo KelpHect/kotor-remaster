@@ -1,0 +1,6 @@
+expect module lev_m40ac
+idle 2
+autodialogue first
+use lev40_hangar timeout=90
+module ebo_m40ad timeout=60
+expect module ebo_m40ad

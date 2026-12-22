@@ -19,6 +19,8 @@
 //
 // Every step prints one line, `WALK step <n> OK|FAIL <line> ...`; the run ends with `WALK RESULT PASS|FAIL`.
 
+#include "game/TurretPilot.h"
+
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -78,6 +80,7 @@ private:
     int doList(GameSession& game);
     int pollPartySelect(GameSession& game);
     int pollRace(GameSession& game);
+    int pollTurret(GameSession& game);
 
     std::string blockReason(GameSession& game) const;
     bool parsePolicy(const std::vector<std::string>& words, std::size_t from, Policy& out, std::string& error) const;
@@ -147,7 +150,8 @@ private:
     std::set<std::string> fightSeen_;
     std::set<std::string> deadSeen_;   // hostiles already known dead (their fall is counted once)
     bool deadScanned_ = false;
-    int carriedKills_ = 0;             // hostiles that fell near the leader since the last fight step began
+    std::vector<std::string> carriedKills_; // tags of nearby enemies killed between fights, including duplicates
+    std::set<std::string> fightTargets_;   // empty means every hostile
     std::set<std::string> fightEver_; // every hostile this fight step has met (the audit count)
     int fightKilled_ = 0;
     // race
@@ -156,6 +160,10 @@ private:
     int raceTicks_ = 0;
     float raceSpeed_ = 0.0f;
     std::string raceModule_;
+    TurretPilot turretPilot_;
+    std::size_t turretShots_ = 0;
+    std::size_t turretHits_ = 0;
+    bool turretSeen_ = false;
     // idle / partyselect
     double idleUntil_ = 0.0;
 

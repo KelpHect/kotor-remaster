@@ -1,0 +1,9 @@
+expect module tar_m02ab
+expect global Tar_JaniceDro = 0
+idle 1
+talk janice021 timeout=90
+expect dialogue tar02_janice021
+dialogue first timeout=120
+idle 4
+expect global Tar_JaniceDro = 30
+expect global Tar_T3_Mention = 1

@@ -1,0 +1,56 @@
+module	dialogue	script	other_archive	source	field	target	source_reachability	target_reachability	on_lookup_failure
+danm13	dan13_cort	k_pdan_cort01	-	E1	Script		possible		no_action
+danm13	dan13_cort	k_pdan_cort02	-	E2	Script		possible		no_action
+danm13	dan13_cort	k_pdan_cort08	-	E3	Script		possible		no_action
+danm13	dan13_cort	k_pdan_cort09	-	R11	Script		possible		no_action
+danm13	dan13_tareelok	k_pdan_taree01	-	start	StartingList[5].Active	E0	possible	blocked	false
+danm13	dan13_tareelok	k_pdan_taree02	-	start	StartingList[4].Active	E1	possible	blocked	false
+danm13	dan13_tareelok	k_pdan_taree03	-	start	StartingList[2].Active	E22	possible	blocked	false
+danm13	dan13_tareelok	k_pdan_taree04	-	start	StartingList[1].Active	E24	possible	blocked	false
+danm13	dan13_tareelok	k_pdan_taree05	-	E0	RepliesList[0].Active	R21	behind_missing_condition	blocked	false
+danm13	dan13_tareelok	k_pdan_taree05	-	E13	RepliesList[0].Active	R21	possible	blocked	false
+danm13	dan13_tareelok	k_pdan_taree05	-	E2	RepliesList[0].Active	R21	possible	blocked	false
+danm14aa	dan14_nemo	0	-	E26	RepliesList[0].Active	R40	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ckash01	ebo_m12aa	E3	RepliesList[0].Active	R22	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ckash02	ebo_m12aa	E3	RepliesList[1].Active	R20	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ckash03	ebo_m12aa	E3	RepliesList[2].Active	R18	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ckash04	ebo_m12aa	E3	RepliesList[3].Active	R16	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ctat01	ebo_m12aa	E0	RepliesList[0].Active	R6	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ctat02	ebo_m12aa	E0	RepliesList[1].Active	R5	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ctat03	ebo_m12aa	E0	RepliesList[2].Active	R4	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ctat04	ebo_m12aa	E0	RepliesList[3].Active	R3	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ctat05	ebo_m12aa	E0	RepliesList[4].Active	R2	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ctat06	ebo_m12aa	E0	RepliesList[5].Active	R1	possible	blocked	false
+ebo_m40ad	pebn_swoopdrd	k_ebn12_ctat07	ebo_m12aa	E0	RepliesList[6].Active	R0	possible	blocked	false
+end_m01aa	end_comp01	k_pend_comp09	end_m01ab	E4	Script		possible		no_action
+end_m01aa	end_comp01	k_pend_comp10	end_m01ab	start	StartingList[0].Active	E6	possible	blocked	false
+end_m01aa	end_comp01	k_pend_comp13	-	R1	Script		possible		no_action
+end_m01aa	end_comp01	k_pend_repair07	-	E5	Script		possible		no_action
+end_m01aa	end_trask01	k_pend_carth11	end_m01ab	R45	Script		possible		no_action
+kas_m22ab	kas22_wookcut_01	k_pkas_wookcut_b	-	E1	Script		possible		no_action
+kas_m22ab	kas22_wookcut_01	k_pkas_wookcut_c	-	E2	Script		possible		no_action
+kas_m22ab	kas22_wookfht_01	k_pkas_drandom09	kas_m22aa	start	StartingList[1].Active	E8	possible	blocked	false
+kas_m22ab	kas22_wookfht_01	k_pkas_drandom10	kas_m22aa	start	StartingList[0].Active	E9	possible	blocked	false
+kas_m23ac	kas23_worrroz_01	0	-	R69	EntriesList[0].Active	E72	possible	blocked	false
+lev_m40aa	lev40_aacompdlg	0	-	E9	RepliesList[0].Active	R44	possible	blocked	false
+lev_m40aa	lev40_aacompdlg	0	-	E9	RepliesList[2].Active	R31	possible	blocked	false
+lev_m40ab	plev_elev_dlg	0	-	R4	EntriesList[2].Active	E3	possible	blocked	false
+manm26aa	man26_gonto	0	-	start	StartingList[2].Active	E41	possible	blocked	false
+manm26aa	man26_gonto	0	-	start	StartingList[3].Active	E38	possible	blocked	false
+manm26aa	man26_gonto	0	-	start	StartingList[4].Active	E37	possible	blocked	false
+manm26aa	man26_trial	0	-	R12	EntriesList[1].Active	E13	possible	blocked	false
+manm28ac	throw	test003	manm28ab	R2	Script		possible		no_action
+tar_m02ab	tar02_janice021	0	-	R33	EntriesList[1].Active	E34	possible	blocked	false
+tar_m02ac	tar02_gurney021	k_ptar_gurneytal	-	R24	EntriesList[0].Active	E24	possible	blocked	false
+tar_m02ac	tar02_kebla021	talktest	-	R26	Script		possible		no_action
+tar_m02ac	tar02_kebla021	talktest	-	R7	Script		possible		no_action
+tar_m02ac	tar02_zelka021	0	-	R40	EntriesList[0].Active	E34	possible	blocked	false
+tar_m02ad	tar02_sarna021	k_act_1000cred	-	E36	Script		possible		no_action
+tar_m02ad	tar02_yungenda21	k_act_1000cred	-	E36	Script		possible		no_action
+tar_m02ae	tar02_sarna021	k_act_1000cred	-	E40	Script		possible		no_action
+tar_m02ae	tar02_yungenda21	k_act_1000cred	-	E40	Script		possible		no_action
+tar_m03ae	tar03_mission031	talktoincrement	-	E29	Script		possible		no_action
+tar_m04aa	tar04_gendar041	gendtalkcheck	-	E4	RepliesList[5].Active	R3	possible	blocked	false
+tar_m04aa	tar04_infect041	hasserum	-	E17	RepliesList[0].Active	R14	possible	alternate_path	false
+tar_m04aa	tar04_infectf041	hasserum	-	E17	RepliesList[0].Active	R14	possible	alternate_path	false
+tar_m10aa	tar10_bartender	talktimesreset	-	E0	Script		possible		no_action

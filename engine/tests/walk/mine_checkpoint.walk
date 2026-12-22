@@ -1,0 +1,6 @@
+# A safe crossing requires the disarm to survive loading the engine checkpoint.
+expect module tar_m05aa
+# The PC may still be at the sewer entrance in solo mode.
+expect disarmed G_T_TRAP004 range=25
+goto 294,160 stop=0.5 timeout=30
+expect disarmed G_T_TRAP004

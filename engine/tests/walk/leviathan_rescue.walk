@@ -1,0 +1,11 @@
+expect module lev_m40aa
+expect global Lev_Rescue = 0
+expect global LEV_ELEVATOR = 0
+idle 1
+use brigcomputer timeout=60
+expect dialogue lev40_detcompdlg
+dialogue first timeout=60
+autodialogue first
+idle 6
+expect global Lev_Rescue = 1
+expect global LEV_ELEVATOR = 1

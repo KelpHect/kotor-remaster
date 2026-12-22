@@ -1,0 +1,11 @@
+expect module tar_m03af
+idle 1
+fight timeout=180 heal=60 kills=4
+idle 5
+expect dead brejik031
+talk bastilla03
+expect dialogue tar03_bastila
+dialogue first
+autodialogue first
+module tar_m02af timeout=22
+idle 3

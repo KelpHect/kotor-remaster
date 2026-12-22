@@ -444,6 +444,18 @@ void testSettings(const fs::path& work)
     again.load(file);
     check(again.get("sound.music") == 10.0f, "second save is what loads");
 
+    writeText(file, "remaster.scene_light_dir=C:/Scenes A\next=123=abc\ngraphics.width=1280\n");
+    UserSettings shared;
+    check(shared.load(file), "load shared settings");
+    shared.set("sound.music", 42.0f);
+    shared.set("graphics.width", 1920.0f);
+    check(shared.save(file), "save shared settings");
+    std::ifstream saved(file);
+    const std::string text((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+    check(text.find("remaster.scene_light_dir=C:/Scenes A\n") != std::string::npos
+              && text.find("ext=123=abc\n") != std::string::npos && text.find("graphics.width=1920\n") != std::string::npos,
+          "unrelated edits preserve paths and extension values");
+
     // The options screen only offers keys the engine knows.
     const std::set<std::string> displayOnly = {"graphics.fullscreen", "graphics.width", "graphics.height"};
     std::set<std::string> seen;

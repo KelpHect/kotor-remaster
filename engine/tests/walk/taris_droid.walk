@@ -1,0 +1,14 @@
+expect module tar_m02ab
+idle 1
+talk janice021 timeout=90
+expect dialogue tar02_janice021
+dialogue first timeout=120
+partyselect T3M4 Bastila timeout=10
+leader 7
+expect party T3M4
+autodialogue first
+goto 112.5,227 stop=0.5 timeout=120
+idle 4
+goto 112.5,230 through timeout=20
+module tar_m09aa timeout=15
+idle 2

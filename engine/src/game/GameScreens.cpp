@@ -281,6 +281,12 @@ std::string GameScreens::stateKey() const
         + std::to_string(game_.inventory().size()) + "|" + std::to_string(game_.loot().size())
         + "|" + std::to_string(game_.journalSize()) + "|" + std::to_string(game_.activeMerchant())
         + "|" + std::to_string(inventoryMode_) + std::to_string(sellMode_) + std::to_string(completedJournal_);
+    if (bound_ == "container") {
+        key += placingLoot_ ? "|place" : "|take";
+        for (const auto& item : placingLoot_ ? game_.inventory() : game_.loot()) {
+            key += "|" + std::to_string(item.object) + ":" + std::to_string(item.stack);
+        }
+    }
     int equipped = 0;
     for (const InventoryItem& item : game_.inventory()) {
         equipped += item.equipped ? 1 : 0;
@@ -335,6 +341,7 @@ void GameScreens::bind(const std::string& screen)
     clickedRow_ = SIZE_MAX;
     inventoryMode_ = 0;
     sellMode_ = false;
+    placingLoot_ = false;
     completedJournal_ = false;
     hoverNpc_ = -1;
     // The focused slot stays across closing and reopening the panel: 006bb530 OnPanelAdded calls
@@ -834,8 +841,12 @@ void GameScreens::refreshContainer()
 {
     rows_.clear();
     std::vector<GuiListItem> rows;
-    for (std::size_t i = 0; i < game_.loot().size(); ++i) {
-        const InventoryItem& item = game_.loot()[i];
+    const auto& items = placingLoot_ ? game_.inventory() : game_.loot();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (placingLoot_ && !game_.canPlaceLootItem(i)) {
+            continue;
+        }
+        const InventoryItem& item = items[i];
         const ItemInfo& info = itemInfo(item);
         GuiListItem row;
         row.text = info.name; // the stack size is on the icon frame (006b6710)
@@ -851,10 +862,10 @@ void GameScreens::refreshContainer()
     gui_.setItems("LB_ITEMS", std::move(rows));
     gui_.setListSelection("LB_ITEMS", selection);
     shownRow_ = selection;
-    // LBL_MESSAGE carries strref 392 ("Items Available to Place in Container"), the caption of the
-    // give-items list, which is not modelled; it stays hidden with BTN_GIVEITEMS.
-    gui_.setVisible("LBL_MESSAGE", false);
-    gui_.setVisible("BTN_GIVEITEMS", false); // putting items in a container is not modelled
+    gui_.setVisible("LBL_MESSAGE", placingLoot_);
+    gui_.setVisible("BTN_GIVEITEMS", true);
+    gui_.setText("BTN_GIVEITEMS", tlk(placingLoot_ ? 38542 : 38543));
+    gui_.setText("BTN_OK", tlk(placingLoot_ ? 38543 : 38542));
 }
 
 void GameScreens::refreshStore()
@@ -1183,7 +1194,20 @@ bool GameScreens::action(const std::string& tag)
         return tag == "LB_ITEMS";
     }
     if (bound_ == "container") {
+        if (tag == "BTN_GIVEITEMS") {
+            placingLoot_ = !placingLoot_;
+            clickedRow_ = SIZE_MAX;
+            gui_.setListSelection("LB_ITEMS", 0);
+            return true;
+        }
         if (tag == "BTN_OK") {
+            if (placingLoot_) {
+                if (hasRow) {
+                    game_.placeLootItem(rows_[selected]);
+                    clickedRow_ = SIZE_MAX;
+                }
+                return true;
+            }
             game_.takeAllLoot();
             if (game_.loot().empty()) {
                 closeScreen();
@@ -1192,7 +1216,13 @@ bool GameScreens::action(const std::string& tag)
         }
         if (tag == "LB_ITEMS") {
             if (doubleClicked("LB_ITEMS") && static_cast<std::size_t>(gui_.lastItem()) < rows_.size()) {
-                game_.takeLootItem(rows_[static_cast<std::size_t>(gui_.lastItem())]);
+                const auto index = rows_[static_cast<std::size_t>(gui_.lastItem())];
+                if (placingLoot_) {
+                    game_.placeLootItem(index);
+                } else {
+                    game_.takeLootItem(index);
+                }
+                clickedRow_ = SIZE_MAX;
             }
             return true;
         }

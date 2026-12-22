@@ -707,6 +707,9 @@ public:
     bool openLoot(std::size_t entityIndex);
     const std::vector<InventoryItem>& loot() const { return lootItems_; }
     bool takeLootItem(std::size_t index);
+    // Transfer one unequipped item from the party to the open container.
+    bool canPlaceLootItem(std::size_t inventoryIndex);
+    bool placeLootItem(std::size_t inventoryIndex);
     void takeAllLoot();
     // Closing a container fires its OnClosed script; remaining loot stays in it.
     void closeLoot();
@@ -1145,6 +1148,7 @@ private:
     std::size_t dialogueStuntFor(std::size_t participant) const;
     void tickDialogueAdvance(float dt);
     bool startConversation(std::uint32_t owner, const std::string& resref);
+    bool selectDialogueStart();
     void finishDialogue(bool aborted);
     void clearDialogueState();
     void completeArrival();

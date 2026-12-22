@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cmath>
-#include <optional>
 #include <map>
 #include <optional>
 
@@ -473,6 +472,11 @@ void applyEffect(ScriptApi api, std::int32_t durationType, std::int64_t id, std:
                 ActorState& state = api.actor(target);
                 state.push.active = true;
                 state.push.dest = {at.x + away.x * kPushDistance, at.y + away.y * kPushDistance, at.z};
+                const bool ignoreLine = data.type == effect::kForcePushTargeted && data.args.size() > 1
+                    && data.args[1].asInt() != 0;
+                if (!ignoreLine) {
+                    state.push.dest = api.pushDestination(at, state.push.dest);
+                }
                 api.setPosition(target, at, std::atan2(-away.y, -away.x), false);
             }
         }
@@ -1159,15 +1163,20 @@ void reconcileCreatureDisguise(ScriptApi api, const std::vector<std::uint32_t>& 
 
 void tickScriptEffects(ScriptApi api, float dt)
 {
-    // Pushed creatures slide to their destination at 25 m/s (retail 0051c0d0); a blocked step ends the slide,
-    // as the walkmesh trace of 004e3800 stops it at the wall.
+    // The line was clipped on application. Forced movement must not plan a detour or turn the actor.
     for (auto& [object, actor] : api.sim().actors) {
         if (!actor.push.active) {
             continue;
         }
-        const ActorStep moved = api.step(object, actor.push.dest, 25.0f, dt, 0.0f);
-        if (moved != ActorStep::Moving) {
+        const kotor::Vec3 from = api.position(object);
+        const kotor::Vec3 delta = actor.push.dest - from;
+        const float distance = std::hypot(delta.x, delta.y);
+        const float stride = 25.0f * std::max(dt, 0.0f);
+        if (distance <= stride || distance < 1.0e-5f) {
+            api.setPosition(object, actor.push.dest);
             actor.push.active = false;
+        } else if (stride > 0.0f) {
+            api.setPosition(object, from + delta * (stride / distance));
         }
     }
     std::vector<std::uint32_t> objects;

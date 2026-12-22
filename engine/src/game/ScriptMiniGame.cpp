@@ -5,6 +5,7 @@
 #include "core/Log.h"
 #include "game/GameSession.h"
 #include "game/ScriptHost.h"
+#include "game/TurretPilot.h"
 #include "script/Vm.h"
 
 #include <SDL3/SDL_stdinc.h>
@@ -13,11 +14,72 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
-#include <map>
 #include <string>
 #include <vector>
 
 namespace ke {
+
+MiniGameInput TurretPilot::aim(const MiniGameView& view, const MiniGameWorld& world, float dt)
+{
+    const float radiansToDegrees = 57.29578f;
+    const float rate = world.movementPerSec * dt;
+    const kotor::Vec3 origin = world.origin;
+    MiniGameInput input;
+    // The lowest angular error among reachable fighters wins.
+    bestScore = 1e9f;
+    headingError = 0.0f;
+    pitchError = 0.0f;
+    std::uint32_t bestObject = 0;
+    for (const MiniGameFollowerView& enemy : view.enemies) {
+        const auto known = smoothed.find(enemy.object);
+        kotor::Vec3& average = smoothed.try_emplace(enemy.object, enemy.velocity).first->second;
+        if (known != smoothed.end()) {
+            average = average * 0.9f + enemy.velocity * 0.1f;
+        }
+        const kotor::Vec3 to = enemy.position - view.aimOrigin;
+        // The intercept converges in a few rounds at the fighters' speeds.
+        kotor::Vec3 intercept = to;
+        for (int round = 0; round < 3; ++round) {
+            const float flight = kotor::length(intercept) / std::max(view.bulletSpeed, 1.0f);
+            intercept = to + average * flight;
+        }
+        const kotor::Vec3 lead = kotor::normalize(intercept);
+        const float wantHeading = std::atan2(lead.x, lead.y) * radiansToDegrees;
+        const float wantPitch = std::asin(std::clamp(lead.z, -1.0f, 1.0f)) * radiansToDegrees;
+        const float haveHeading = std::atan2(view.aimDirection.x, view.aimDirection.y) * radiansToDegrees;
+        const float havePitch = std::asin(std::clamp(view.aimDirection.z, -1.0f, 1.0f)) * radiansToDegrees;
+        const float dh = std::remainder(wantHeading - haveHeading, 360.0f);
+        const float distance = kotor::length(to);
+        // The aim can pitch as far as the clamp around the origin allows (0066cb40).
+        const float lowest = havePitch - (view.playerOffset.x - (origin.x + view.tunnelNegative.x));
+        const float highest = havePitch + (origin.x + view.tunnelPositive.x - view.playerOffset.x);
+        // A fighter just outside the pitch range is still hit by a bullet held at the limit: its hit
+        // box is several degrees tall at these distances.
+        const float aimPitch = std::clamp(wantPitch, lowest, highest);
+        const float dp = aimPitch - havePitch;
+        const bool reachable = std::fabs(wantPitch - aimPitch) < 4.0f
+            && distance < view.bulletSpeed * 3.0f;
+        const float score = std::fabs(dh) + std::fabs(dp) + (reachable ? 0.0f : 1000.0f)
+            - (haveChosen && enemy.object == chosen ? 60.0f : 0.0f) + static_cast<float>(enemy.hitPoints) * 0.5f;
+        if (score < bestScore) {
+            bestScore = score;
+            bestObject = enemy.object;
+            headingError = dh;
+            pitchError = dp;
+        }
+    }
+    chosen = bestObject;
+    haveChosen = bestScore < 500.0f;
+    if (rate > 0.0f && bestScore < 500.0f) {
+        // Retail 00671020 does not clamp a mouse delta. The limit is this bot's own: a
+        // hand's flick of six times MovementPerSec, not a rule of the game.
+        const float flick = 6.0f;
+        input.mouseX = std::clamp(headingError / rate, -flick, flick);
+        input.mouseY = std::clamp(-pitchError / rate, -flick, flick);
+        input.fire = true;
+    }
+    return input;
+}
 
 namespace {
 
@@ -869,78 +931,20 @@ TurretResult playTurret(GameSession& game, int tickLimit)
 {
     TurretResult result;
     const std::string startModule = game.module();
-    const float radiansToDegrees = 57.29578f;
     std::size_t initial = game.miniGameView().enemies.size();
-    std::uint32_t chosen = 0; // The fighter being chased: switching mid-turn throws the aim away.
-    bool haveChosen = false;
-    std::map<std::uint32_t, kotor::Vec3> smoothed; // The per-tick velocity is noisy on a curved path.
+    TurretPilot pilot;
     for (int tick = 0; tick < tickLimit; ++tick) {
         if (game.module() != startModule || !game.miniGameActive()) {
             result.endModule = game.module();
             break;
         }
         const MiniGameView view = game.miniGameView();
-        const float rate = game.miniGame()->movementPerSec * kTick;
-        const kotor::Vec3 origin = game.miniGame()->origin;
-        MiniGameInput input;
-        // The lowest angular error among reachable fighters wins.
-        float bestScore = 1e9f;
-        float headingError = 0.0f;
-        float pitchError = 0.0f;
-        std::uint32_t bestObject = 0;
         for (const MiniGameFollowerView& enemy : view.enemies) {
-            const auto known = smoothed.find(enemy.object);
-            kotor::Vec3& average = smoothed.try_emplace(enemy.object, enemy.velocity).first->second;
-            if (known != smoothed.end()) {
-                average = average * 0.9f + enemy.velocity * 0.1f;
-            }
-            const kotor::Vec3 to = enemy.position - view.aimOrigin;
-            // The intercept converges in a few rounds at the fighters' speeds.
-            kotor::Vec3 intercept = to;
-            for (int round = 0; round < 3; ++round) {
-                const float flight = kotor::length(intercept) / std::max(view.bulletSpeed, 1.0f);
-                intercept = to + average * flight;
-            }
-            const kotor::Vec3 lead = kotor::normalize(intercept);
-            const float wantHeading = std::atan2(lead.x, lead.y) * radiansToDegrees;
-            const float wantPitch = std::asin(std::clamp(lead.z, -1.0f, 1.0f)) * radiansToDegrees;
-            const float haveHeading = std::atan2(view.aimDirection.x, view.aimDirection.y) * radiansToDegrees;
-            const float havePitch = std::asin(std::clamp(view.aimDirection.z, -1.0f, 1.0f)) * radiansToDegrees;
-            const float dh = std::remainder(wantHeading - haveHeading, 360.0f);
-            const float distance = kotor::length(to);
-            // The aim can pitch as far as the clamp around the origin allows (0066cb40).
-            const float lowest = havePitch - (view.playerOffset.x - (origin.x + view.tunnelNegative.x));
-            const float highest = havePitch + (origin.x + view.tunnelPositive.x - view.playerOffset.x);
-            // A fighter just outside the pitch range is still hit by a bullet held at the limit: its hit
-            // box is several degrees tall at these distances.
-            const float aimPitch = std::clamp(wantPitch, lowest, highest);
-            const float dp = aimPitch - havePitch;
-            const bool reachable = std::fabs(wantPitch - aimPitch) < 4.0f
-                && distance < view.bulletSpeed * 3.0f;
-            const float score = std::fabs(dh) + std::fabs(dp) + (reachable ? 0.0f : 1000.0f)
-                - (haveChosen && enemy.object == chosen ? 60.0f : 0.0f) + static_cast<float>(enemy.hitPoints) * 0.5f;
-            if (score < bestScore) {
-                bestScore = score;
-                bestObject = enemy.object;
-                headingError = dh;
-                pitchError = dp;
-            }
             if ((enemy.maxHitPoints - enemy.hitPoints) % 30 != 0) {
                 result.damageMultiples = false;
             }
         }
-        chosen = bestObject;
-        haveChosen = bestScore < 500.0f;
-        if (rate > 0.0f && bestScore < 500.0f) {
-            // Retail 00671020 does not clamp a mouse delta. The limit is this bot's own: a
-            // hand's flick of six times MovementPerSec, not a rule of the game.
-            const float flick = 6.0f;
-            input.mouseX = std::clamp(headingError / rate, -flick, flick);
-            input.mouseY = std::clamp(-pitchError / rate, -flick, flick);
-            input.fire = true;
-        }
-        step(game, input);
-        result.ticks = tick + 1;
+        step(game, pilot.aim(view, *game.miniGame(), kTick));
         result.ticks = tick + 1;
         if (game.gameEnded()) {
             break;
@@ -955,8 +959,8 @@ TurretResult playTurret(GameSession& game, int tickLimit)
             if (tick % 300 == 0) {
                 logInfo(concat("minigame3d: turret t=", tick, " hp=", after.hitPoints, " enemies=",
                                after.enemies.size(), " shots=", after.playerBulletsFired, " onEnemy=",
-                               after.playerBulletHits, " score=", bestScore, " dh=", headingError, " dp=",
-                               pitchError));
+                               after.playerBulletHits, " score=", pilot.bestScore, " dh=", pilot.headingError,
+                               " dp=", pilot.pitchError));
             }
             result.hash = game.miniGame()->traceHash();
         }

@@ -1,8 +1,10 @@
 #include "render/GpuProfiler.h"
 #include "kotor/CaseFs.h"
 #include "game/GameSession.h"
+#include "kotor/SaveTransaction.h"
 #include "game/Ambience.h"
 #include "game/Pathfinding.h"
+#include "game/ScriptCombat.h"
 #include "game/StateTrace.h"
 
 #include "core/Log.h"
@@ -10,6 +12,7 @@
 #include "script/Ncs.h"
 
 #include <algorithm>
+#include <chrono>
 #include <execution>
 #include <cmath>
 #include <cstdint>
@@ -866,7 +869,16 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
     if (moduleEntryState_ && !moduleEntryState_->gitBytes.empty()) {
         gitForLoad = &moduleEntryState_->gitBytes;
     }
-    kotor::Scene loaded = kotor::loadModule(install_, module, gitForLoad);
+    // Rebuild the same base list before applying indexed snapshot overrides.
+    // Mixing a save's GIT with the stock list can turn waypoints into enemies.
+    std::shared_ptr<const std::vector<std::uint8_t>> baseGit;
+    if (gitForLoad != nullptr) {
+        baseGit = std::make_shared<const std::vector<std::uint8_t>>(*gitForLoad);
+    } else if (const auto it = sim_->snapshots.find(module); it != sim_->snapshots.end()) {
+        baseGit = it->second.baseGit;
+    }
+    kotor::Scene loaded = kotor::loadModule(install_, module, baseGit.get());
+    sim_->baseGit = std::move(baseGit);
     module_ = module;
     scene_ = std::move(loaded);
     if (sceneHook_) {
@@ -1000,6 +1012,12 @@ std::size_t GameSession::findEntity(const std::string& tag) const
     const std::string wanted = lower(tag);
     for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
         if (lower(scene_.entities[i].tag) == wanted) {
+            // DestroyObject keeps its scene slot. A replacement with the same
+            // tag (Trask after party selection) owns subsequent lookups.
+            const auto* object = scriptWorld_.get(objectForEntity(i));
+            if (object != nullptr && object->attrs.contains("destroyed")) {
+                continue;
+            }
             return i;
         }
     }
@@ -1350,7 +1368,29 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
     vm.shareCounters(&sim_->vmCounters);
     vm.setScriptName(resref);
     vm.setLiveObjectConstants(actualSelf);
+    const auto firstNewFunctor = scriptWorld_.nextFunctor;
     const script::VmResult result = vm.run();
+    // A placeable can own a timed cutscene (tar02_preraid, docs/recon/50_ANIMATION_SKINNING.md).
+    // Honor its pause only with a matching delayed resume. An unpaired pause on a cutscene
+    // object, as in end_room5, must still pass straight through.
+    if (result.actions.contains(205) && activeDialogue_ && activeDialogue_->npcObject == actualSelf
+        && !ScriptApi{*this}.isCreature(actualSelf)) {
+        for (const auto& timer : scriptWorld_.timers) {
+            if (timer.functor < firstNewFunctor) {
+                continue;
+            }
+            const auto closure = scriptWorld_.functor(timer.functor);
+            if (!closure || closure->program != instructions || !closure->context.contains("self")
+                || closure->context.at("self") != actualSelf || closure->ip >= instructions->code.size()) {
+                continue;
+            }
+            const auto& first = instructions->code[closure->ip];
+            if (first.op == script::Op::ACTION && first.actionId == 206) {
+                ScriptApi{*this}.setObjectPaused(actualSelf, true);
+                break;
+            }
+        }
+    }
     if (nested) {
         --sim_->retailRuns;
     } else {
@@ -4230,6 +4270,19 @@ bool GameSession::clickWorld(float ndcX, float ndcY, float aspect)
     return true;
 }
 
+// 00587170 reads PreciseUse into +0x33c. 004ee52e..004ee590 only requests
+// the close approach for a precise interaction point the actor can stand on.
+static float placeableStop(kotor::Install& install, const kotor::Entity& entity,
+                           const nav::RouteTest& test, kotor::Vec3 goal)
+{
+    const auto table = install.table("placeables");
+    const bool precise = table && table->cell(std::to_string(entity.appearance), "preciseuse") == "1";
+    return precise && test.stands(goal) ? 0.1f : test.radius + 0.75f;
+}
+
+// 004f608a adds this to the caller's allowance before the XY comparison at 004f61a5.
+static constexpr float kUseTolerance = 0.1f;
+
 // 00620620 GetDefaultActions: a hostile creature offers Attack, a friendly one Talk, a closed door Open, a useable
 // placeable Use. The object is walked to first when it is out of reach.
 bool GameSession::performDefaultAction(std::size_t index)
@@ -4261,14 +4314,35 @@ bool GameSession::performDefaultAction(std::size_t index)
     if (entity.kind == kotor::EntityKind::Placeable) {
         kotor::Vec3 goal;
         if (placeableUsePoint(index, goal)) {
-            // 004ee440 case 9: the goal is the use point itself (stop range 0.1 on a walkable point), no
-            // reach-through-the-wall test: a button beside a closed gate is used from either side.
-            const float d = distance2D(controlledPosition(), goal);
-            if (d <= 0.6f) {
+            nav::NavMesh* mesh = navMesh();
+            const nav::RouteTest test = routeTest(*mesh, controlledObject(), goal);
+            float stop = placeableStop(install_, entity, test, goal);
+            const kotor::Vec3 at = controlledPosition();
+            const float gap = distance2D(at, goal);
+            // 004f6176 tests sight to the hook, which may be off the walkable floor.
+            if (gap <= std::max(0.6f, stop + kUseTolerance) && lineOfSight(at, goal, true, 1.5f, 1.5f)) {
                 return finishUse(index);
             }
+            if (gap == 0.0f) {
+                return false;
+            }
+            if (stop > 0.1f) {
+                // If even the offset point is inside the model, let the local planner find
+                // a safe spot around the hook. Applying both offsets can put the player
+                // beyond arm's reach (e.g. the Dantooine Star Map).
+                const float factor = std::min(stop / gap, 1.0f);
+                const kotor::Vec3 approach{goal.x + (at.x - goal.x) * factor,
+                                           goal.y + (at.y - goal.y) * factor, goal.z};
+                if (!test.stands(approach)) {
+                    stop = 0.1f;
+                }
+            }
+            if (!moveTo(goal, stop)) {
+                pendingUse_ = UINT32_MAX;
+                return false;
+            }
             pendingUse_ = static_cast<std::uint32_t>(index);
-            return moveTo(goal, 0.3f);
+            return true;
         }
     }
     const float reach = entity.kind == kotor::EntityKind::Placeable ? 2.5f : 3.0f;
@@ -4329,7 +4403,20 @@ void GameSession::tickPendingUse()
     if (scene_.entities[index].kind == kotor::EntityKind::Placeable) {
         kotor::Vec3 goal;
         if (placeableUsePoint(index, goal)) {
-            if (distance2D(controlledPosition(), goal) <= 0.6f) {
+            const kotor::Vec3 at = controlledPosition();
+            const float gap = distance2D(at, goal);
+            // The local planner can replace an obstructed endpoint with a safe standing
+            // spot. Only accept that correction on arrival, on the same side of walls
+            // and closed doors. finishUse still checks reach to the object itself.
+            bool arrived = gap <= 0.6f;
+            if (gap > 0.6f && gap <= 2.0f && !movePending() && moveOutcome_ == MoveOutcome::Arrived) {
+                nav::NavMesh* mesh = navMesh();
+                const nav::RouteTest test = routeTest(*mesh, controlledObject(), goal);
+                const float stop = placeableStop(install_, scene_.entities[index], test, goal);
+                arrived = gap <= stop + kUseTolerance
+                    || (!test.stands(goal) && mesh->ray(at, mesh->locate(at), goal, test.closed).clear);
+            }
+            if (arrived && lineOfSight(at, goal, true, 1.5f, 1.5f)) {
                 pendingUse_ = UINT32_MAX;
                 finishUse(index);
             } else if (!movePending()) {
@@ -4717,6 +4804,12 @@ bool GameSession::startConversation(std::uint32_t owner, const std::string& resr
     dialogueCameraClip_.clear();
     dialogueCameraTime_ = 0.0f;
     dialogueCameraDuration_ = 0.0f;
+    return selectDialogueStart();
+}
+
+bool GameSession::selectDialogueStart()
+{
+    const std::uint32_t owner = activeDialogue_->npcObject;
     const std::uint32_t generation = dialogueGeneration_;
     const std::vector<std::uint32_t> starting = activeDialogue_->dlg.starting;
     const std::vector<std::string> startingActive = activeDialogue_->dlg.startingActive;
@@ -4793,7 +4886,11 @@ void GameSession::setDialogueForTest(kotor::Dlg dlg, std::string resref,
     sim_->dialoguePaused = false;
     sim_->pausedObjects.clear();
     ++dialogueGeneration_;
-    showDialogueEntry(0);
+    if (activeDialogue_->dlg.starting.empty()) {
+        showDialogueEntry(0);
+    } else {
+        selectDialogueStart();
+    }
 }
 
 ScriptContext GameSession::dialogueContext() const
@@ -6528,6 +6625,15 @@ void GameSession::updateTriggers()
         triggerInside_.assign(scene_.triggers.size(), false);
     }
     updateDoorWalkThrough();
+    const auto enterMine = [&](std::size_t index, std::uint32_t entrant) {
+        const auto& mine = scene_.entities[index];
+        if (mine.trapDisarmed || !canTriggerMine(ScriptApi{*this}, objectForEntity(index), entrant)) {
+            return;
+        }
+        // 0058d570 dispatches the trap first, then the entry script.
+        springTrap(index, entrant);
+        runHook("ScriptOnEnter", index, entrant);
+    };
     for (std::size_t i = 0; i < scene_.triggers.size(); ++i) {
         const kotor::TriggerVolume& trigger = scene_.triggers[i];
         if (trigger.entity >= scene_.entities.size()) {
@@ -6536,9 +6642,7 @@ void GameSession::updateTriggers()
         if (scene_.entities[trigger.entity].dead) {
             continue;
         }
-        // The creature the player steers is the one that enters and leaves (the PC,
-        // or a companion once switched to). Whether retail also fires a trigger for
-        // a party member that is not steered was not recovered.
+        // Only the steered creature can request a transition here.
         const kotor::Vec3 steeredAt = controlledPosition();
         const bool inside = pointInTrigger(trigger, steeredAt.x, steeredAt.y);
         if (inside == triggerInside_[i]) {
@@ -6548,6 +6652,10 @@ void GameSession::updateTriggers()
         // Hooks can spawn entities, so nothing keeps a reference across them.
         const std::size_t index = trigger.entity;
         if (inside) {
+            if (scene_.entities[index].triggerType == 2) {
+                enterMine(index, controlledObject());
+                continue;
+            }
             runHook("ScriptOnEnter", index, controlledObject());
             const kotor::Entity& entity = scene_.entities[index];
             logEvent("trigger " + entity.tag + ": enter " + entity.scriptOnEnter);
@@ -6577,18 +6685,16 @@ void GameSession::updateTriggers()
             logEvent("trigger " + entity.tag + ": exit " + entity.scriptOnExit);
         }
     }
-    // The party members that are not steered enter and leave a trigger too: the trigger's event handler FUN_0058f140
-    // (event 0xc, the entering object id carried by the event) runs ScriptOnEnter for whichever creature enters, and the
-    // shipped scripts rely on it (k_ptar_closegate in tar_m04aa acts only when the LAST party member enters). Only the
-    // enter and exit scripts run for them: a transition or a trap needs the steered creature.
+    // Retail 0058f140 events 12/13 carry the entering/exiting object. Ordinary
+    // volumes can depend on an NPC (sta_malak_drain) or the last party member
+    // (k_ptar_closegate). Keep each creature's edges separate.
+    if (scene_.triggers.empty()) {
+        return;
+    }
     const std::uint32_t steered = controlledObject();
-    for (const std::uint32_t member : partyObjects()) {
-        if (member == steered) {
-            continue;
-        }
-        const std::size_t memberEntity = entityOfObject(member);
-        if (memberEntity >= scene_.entities.size()) {
-            continue;
+    const auto visit = [&](std::uint32_t member, std::size_t memberEntity, bool party) {
+        if (member == steered || memberEntity >= scene_.entities.size()) {
+            return;
         }
         const kotor::Vec3 at = scene_.entities[memberEntity].position;
         std::vector<bool>& inside = followerInside_[member];
@@ -6601,15 +6707,41 @@ void GameSession::updateTriggers()
             if (trigger.entity >= scene_.entities.size() || scene_.entities[trigger.entity].dead) {
                 continue;
             }
+            const auto& volume = scene_.entities[trigger.entity];
+            if (!party && volume.triggerType != 2
+                && (volume.triggerType == 1 || volume.trapFlag || !volume.linkedModule.empty()
+                    || (volume.scriptOnEnter.empty() && volume.scriptOnExit.empty()))) {
+                continue;
+            }
             const bool now = pointInTrigger(trigger, at.x, at.y);
             if (now == inside[i]) {
                 continue;
             }
             inside[i] = now;
             if (fresh) {
-                continue; // first sight of this member: where it stands on arrival is not an entry
+                continue; // Standing in a volume at spawn is not a crossing.
             }
-            runHook(now ? "ScriptOnEnter" : "ScriptOnExit", trigger.entity, member);
+            if (now && volume.triggerType == 2) {
+                enterMine(trigger.entity, member);
+            } else {
+                runHook(now ? "ScriptOnEnter" : "ScriptOnExit", trigger.entity, member);
+            }
+        }
+    };
+    const auto party = partyObjects();
+    for (const auto member : party) {
+        visit(member, entityOfObject(member), true);
+    }
+    // Hooks may append creatures. They get their first observation next tick.
+    const auto count = scene_.entities.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& creature = scene_.entities[i];
+        if (creature.kind != kotor::EntityKind::Creature || creature.dead || creature.partyAvatar) {
+            continue;
+        }
+        const auto id = objectForEntity(i);
+        if (id != 0 && scriptWorld_.valid(id) && std::find(party.begin(), party.end(), id) == party.end()) {
+            visit(id, i, false);
         }
     }
 }
@@ -7582,14 +7714,64 @@ std::optional<std::vector<script::Value>> GameSession::action(
     case 56: // GetMaxForcePoints
         return intCells(character_.maxFp);
     case 125: // GetGoodEvilValue
-        return intCells(character_.alignment);
     case 127: // GetAlignmentGoodEvil
-        return intCells(character_.alignment > 50 ? 1
-                        : character_.alignment < 50 ? 2 : 0);
     case 201: // AdjustAlignment
-        adjustAlignment(static_cast<std::int32_t>(intArg(1)));
-        statusFeedback(4, static_cast<std::int32_t>(intArg(1))); // ACT_201
+    case 750: { // SetGoodEvilValue
+        const auto subject = objectArg(0);
+        const bool pc = subject == world.pc;
+        const auto index = entityForObject(subject);
+        auto* entity = index < scene_.entities.size() ? &scene_.entities[index] : nullptr;
+        auto* object = world.get(subject);
+        if (!pc && (!object || !object->valid || !entity || entity->kind != kotor::EntityKind::Creature)) {
+            if (actionId == 125 || actionId == 127) {
+                return intCells(-1);
+            }
+            return std::vector<script::Value>{};
+        }
+        const int npc = pc ? -1 : npcForObject(subject);
+        auto* companion = npc >= 0 ? companionFor(npc) : nullptr;
+        const int score = pc ? character_.alignment
+                             : companion ? companion->sheet.alignment : entity->stats.goodEvil;
+        if (actionId == 125) {
+            return intCells(score);
+        }
+        if (actionId == 127) { // 005364f0 delegates to 005a5110.
+            return intCells(score <= 40 ? 3 : score >= 60 ? 2 : 1);
+        }
+        // 0052dfe0: direction and magnitude are separate arguments. A
+        // neutral shift stops at 50. 00547be0 supplies an absolute score.
+        std::int64_t delta = intArg(1) - score;
+        if (actionId == 201) {
+            const auto shift = intArg(2);
+            switch (intArg(1)) {
+            case 1:
+                delta = score <= 50 ? std::min<std::int64_t>(shift, 50 - score)
+                                    : std::max<std::int64_t>(-shift, 50 - score);
+                break;
+            case 2: delta = shift; break;
+            case 3: delta = -shift; break;
+            default: return std::vector<script::Value>{};
+            }
+        }
+        const auto change = static_cast<std::int16_t>(delta);
+        const auto updated = std::clamp(score + change, 0, 100); // 005ae610
+        if (pc) {
+            setAlignment(updated);
+            if (actionId == 201 && change != 0) {
+                statusFeedback(4, change);
+            }
+        } else if (companion) {
+            companion->sheet.alignment = updated;
+            party_.npcs[static_cast<std::size_t>(npc)].sheet.alignment = updated;
+        }
+        if (entity) {
+            entity->stats.goodEvil = updated;
+        }
+        if (object) {
+            object->attrs["good_evil"] = static_cast<std::int64_t>(updated);
+        }
         return std::vector<script::Value>{};
+    }
     case 285: // GetHasFeat
         return intCells(character_.hasFeat(static_cast<std::int32_t>(intArg(0))) ? 1 : 0);
     case 287: // ActionUseFeat
@@ -7625,9 +7807,6 @@ std::optional<std::vector<script::Value>> GameSession::action(
         return intCells(lastForcePower_);
     case 726: // GetWasForcePowerSuccessful
         return intCells(lastForcePowerSuccess_ ? 1 : 0);
-    case 750: // SetGoodEvilValue
-        setAlignment(static_cast<std::int32_t>(intArg(1)));
-        return std::vector<script::Value>{};
     default:
         break;
     }
@@ -7636,11 +7815,24 @@ std::optional<std::vector<script::Value>> GameSession::action(
 
 bool GameSession::save(const std::filesystem::path& path) const
 {
+    std::error_code error;
     if (path.has_parent_path()) {
-        std::filesystem::create_directories(path.parent_path());
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error) {
+            return false;
+        }
     }
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    // A late serialization failure (such as an unbound queued command) must
+    // leave the previous checkpoint intact. Reserve a private staging directory.
+    auto stage = path;
+    stage += ".writing-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    if (!std::filesystem::create_directory(stage, error)) {
+        return false;
+    }
+    const auto pending = stage / "checkpoint";
+    std::ofstream file(pending, std::ios::binary | std::ios::trunc);
     if (!file) {
+        std::filesystem::remove(stage, error);
         return false;
     }
     // Enough digits that a saved position reads back the position it was.
@@ -7650,6 +7842,10 @@ bool GameSession::save(const std::filesystem::path& path) const
     file << "x=" << position_.x << "\ny=" << position_.y << "\nz=" << position_.z << "\n";
     file << "yaw=" << yaw_ << "\npitch=" << pitch_ << "\n";
     file << "hp=" << playerHp_ << "\n";
+    file << "max_hp=" << playerMaxHp_ << "\n";
+    for (const auto die : character_.hitDice) {
+        file << "hit_die=" << die << "\n";
+    }
     file << "name=" << character_.name << "\n";
     file << "class=" << character_.classId << "\n";
     file << "class2=" << character_.secondClassId << "\nclass2level=" << character_.secondClassLevel << "\n";
@@ -7731,7 +7927,16 @@ bool GameSession::save(const std::filesystem::path& path) const
         }
     }
     writeWorldState(file);
-    return static_cast<bool>(file);
+    file.close();
+    if (file) {
+        std::filesystem::rename(pending, path, error);
+    }
+    const bool committed = file && !error;
+    if (!committed) {
+        std::filesystem::remove(pending, error);
+    }
+    std::filesystem::remove(stage, error);
+    return committed;
 }
 
 bool GameSession::load(const std::filesystem::path& path)
@@ -7747,6 +7952,10 @@ bool GameSession::load(const std::filesystem::path& path)
     float pitch = pitch_;
     std::int32_t hp = playerHp_;
     CharacterSheet sheet = character_;
+    // The session used to load a checkpoint can be a different class and
+    // level. Never carry its starting health or level dice into the save.
+    sheet.hitDice.clear();
+    std::int32_t savedMaxHp = 0;
     std::int32_t gold = gold_;
     long savedAppearance = -1;
     std::map<std::string, std::int32_t> journal;
@@ -7808,6 +8017,10 @@ bool GameSession::load(const std::filesystem::path& path)
                 pitch = std::stof(value);
             } else if (key == "hp") {
                 hp = std::stoi(value);
+            } else if (key == "max_hp") {
+                savedMaxHp = std::stoi(value);
+            } else if (key == "hit_die") {
+                sheet.hitDice.push_back(std::stoi(value));
             } else if (key == "name") {
                 sheet.name = value;
             } else if (key == "class") {
@@ -8014,13 +8227,25 @@ bool GameSession::load(const std::filesystem::path& path)
     playerDead_ = false;
     if (schema2) {
         character_ = std::move(sheet);
-        playerMaxHp_ = std::max<std::int32_t>(1, character_.maxHp);
-        if (character_.maxHp <= 1 && rules_.loaded()) {
-            character_.maxHp = rules_.maxHitPoints(character_.classId, character_.level,
-                                                   character_.con);
-            playerMaxHp_ = character_.maxHp;
+        if (savedMaxHp <= 0 && rules_.loaded()) {
+            // Older engine checkpoints did not record the level dice. K1
+            // awards a fixed die from classes.2da for each class level.
+            if (character_.hitDice.empty()) {
+                const auto addLevels = [&](int id, int levels) {
+                    if (id >= 0 && levels > 0 && levels <= 255) {
+                        character_.hitDice.insert(character_.hitDice.end(), static_cast<std::size_t>(levels),
+                                                  rules_.classHitDieOf(id));
+                    }
+                };
+                addLevels(character_.classId, character_.level);
+                addLevels(character_.secondClassId, character_.secondClassLevel);
+            }
+            savedMaxHp = std::max(playerHp_, rules_.maxHitPointsFromDice(character_));
         }
+        playerMaxHp_ = savedMaxHp > 0 ? savedMaxHp : playerHp_;
+        character_.maxHp = playerMaxHp_;
         playerHp_ = std::min(playerHp_, playerMaxHp_);
+        character_.hp = playerHp_;
         if (savedAppearance >= 0
             && static_cast<std::uint32_t>(savedAppearance) != playerAppearance_) {
             setPlayerAppearance(static_cast<std::uint32_t>(savedAppearance));
@@ -8119,8 +8344,13 @@ bool GameSession::load(const std::filesystem::path& path)
 
 bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asPlayer)
 {
+    if (!gameProfile().supportsOriginalSaves()) {
+        logEvent("original save load unavailable for this game profile");
+        return false;
+    }
     kotor::OriginalSave saved;
     try {
+        kotor::saveSlot::recover(folder);
         saved = kotor::readOriginalSave(folder, rsvRoot_);
     } catch (const std::exception& exception) {
         logEvent(std::string("original save read failed: ") + exception.what());
@@ -8704,6 +8934,10 @@ std::string GameSession::areaDisplayName()
 bool GameSession::saveOriginalSave(const std::filesystem::path& folder,
                                    const std::string& saveName)
 {
+    if (!gameProfile().supportsOriginalSaves()) {
+        logEvent("original save write unavailable for this game profile");
+        return false;
+    }
     kotor::OriginalSave save;
     save.folder = folder;
     save.module = module_;

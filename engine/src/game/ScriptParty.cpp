@@ -301,10 +301,11 @@ bool GameSession::loadNpcSheet(int npc)
         sheet.portraitRow = gffInt(utc, root, "PortraitId", -1);
         // A UTC carries no experience; the level's threshold is the floor.
         sheet.xp = rules_.loaded() ? rules_.xpForLevel(level) : 0;
-        sheet.maxHp = std::max(1, gffInt(utc, root, "MaxHitPoints", 1));
-        sheet.hp = std::clamp(gffInt(utc, root, "CurrentHitPoints",
-                                     gffInt(utc, root, "HitPoints", sheet.maxHp)),
-                              1, sheet.maxHp);
+        // UTC health is stored before Constitution and feat bonuses. Use
+        // the same conversion as a world creature, including existing wounds.
+        const auto hp = kotor::creatureHitPointsFromGff(utc, root);
+        sheet.maxHp = std::max(1, hp.max);
+        sheet.hp = std::clamp(hp.current, 1, sheet.maxHp);
         // 004fd490: the UTC "ForcePoints" is the base; the maximum is computed after the feats are read.
         const std::int32_t baseFp = std::max(0, gffInt(utc, root, "ForcePoints", 0));
         const std::int32_t currentFp = std::max(0, gffInt(utc, root, "CurrentForce", baseFp));
@@ -392,8 +393,8 @@ bool GameSession::loadNpcSheet(int npc)
 // ---- entities -------------------------------------------------------------------
 
 // Finds or creates the live creature of an NPC and binds it to the NPC's script
-// object. A creature the module already has under the NPC's tag is adopted; a
-// stale party avatar of the same tag is retired so tag lookups stay unambiguous.
+// object. An explicit object binding takes priority over matching a scene actor.
+// A stale party avatar of the same tag is retired when a new one is spawned.
 std::size_t GameSession::ensureNpcEntity(int npc, const kotor::Vec3* position, float facing,
                                          bool* created)
 {
@@ -417,6 +418,14 @@ std::size_t GameSession::ensureNpcEntity(int npc, const kotor::Vec3* position, f
             const kotor::Entity& candidate = scene_.entities[i];
             if (i != playerEntity_ && candidate.kind == kotor::EntityKind::Creature
                 && !candidate.dead && lowerStr(candidate.tag) == wanted) {
+                // A first SpawnNPC by template can run before the cutscene
+                // actor with the same tag is destroyed (tar04_mission).
+                // Keep that actor's script lifetime separate from p_mission.
+                if (position != nullptr && slot.object == script::kObjectInvalid
+                    && !slot.templateResref.empty() && !candidate.templateResref.empty()
+                    && lowerStr(candidate.templateResref) != lowerStr(slot.templateResref)) {
+                    continue;
+                }
                 index = i;
                 break;
             }
@@ -560,8 +569,19 @@ std::size_t GameSession::ensureNpcEntity(int npc, const kotor::Vec3* position, f
         }
     }
     entityObjects_[index] = id;
+    // DestroyObject removes the old body from the tag index. When SpawnNPC
+    // reuses its party id, later scripts and dialogue speakers must find the
+    // new body. Leave an existing binding in place to preserve tag order.
+    const std::string& tag = entity.tag.empty() ? slot.tag : entity.tag;
+    const auto indexed = scriptWorld_.tags.find(tag);
+    if (object->tag != tag || indexed == scriptWorld_.tags.end()
+        || std::find(indexed->second.begin(), indexed->second.end(), id) == indexed->second.end()) {
+        script::GameObject rebound = *object;
+        rebound.tag = tag;
+        object = &scriptWorld_.restoreObject(std::move(rebound));
+    }
+    object->attrs.erase("destroyed");
     object->valid = true;
-    object->tag = entity.tag.empty() ? slot.tag : entity.tag;
     object->position = {static_cast<double>(entity.position.x), static_cast<double>(entity.position.y),
                         static_cast<double>(entity.position.z)};
     object->hp = entity.hitPoints;
@@ -1072,7 +1092,13 @@ void GameSession::syncCompanionSheet(int npc)
         return;
     }
     kotor::Entity& entity = scene_.entities[index];
+    // DestroyObject retires a body. Only a combat death should zero
+    // the travelling sheet before the replacement body is spawned.
     if (entity.dead) {
+        const auto* object = scriptWorld_.get(slot.object);
+        if (object && object->attrs.contains("destroyed")) {
+            return;
+        }
         sheet->hp = 0;
     } else if (entity.hitPoints != slot.lastEntityHp) {
         sheet->hp = std::clamp(entity.hitPoints, 0, std::max(1, sheet->maxHp));
@@ -2270,6 +2296,7 @@ int runPartyFamilyTest(GameSession& game)
         check(carth.hasSheet && carth.sheet.classId == carthUtc.classId
                   && carth.sheet.level == carthUtc.level && carth.sheet.name == carthUtc.name,
               "stored_sheet_from_template");
+        check(carth.sheet.hp == 44 && carth.sheet.maxHp == 44, "carth_template_constitution_applied");
     }
 
     // ---- SpawnAvailableNPC: a creature with the template's class and name ------------------
@@ -2703,6 +2730,22 @@ int runPartyFamilyTest(GameSession& game)
             check(again != invalid && first(act(574, {I(nw("NPC_CARTH")), O(again)})) == 1
                       && xpOf(fresh, kNpcCarth) == xpBefore,
                   "xmod_rejoin_in_new_module");
+            // A ship arrival can retire a travelling body and spawn its NPC at a waypoint.
+            const std::string tag = fresh.partyTable().npcs[kNpcCarth].tag;
+            const auto* member = fresh.partySheet(kNpcCarth);
+            const int hpBefore = member != nullptr ? member->hp : 0;
+            act(241, {O(again)});
+            check(fresh.scriptWorld().byTag(tag) == invalid, "destroyed_member_not_indexed");
+            fresh.update(0.05f, InputState{});
+            member = fresh.partySheet(kNpcCarth);
+            check(hpBefore > 0 && member != nullptr && member->hp == hpBefore && !fresh.partyMemberDown(kNpcCarth),
+                  "destroyed_body_keeps_member_health");
+            const auto respawned = static_cast<std::uint32_t>(
+                first(act(698, {I(nw("NPC_CARTH")), {freshHere()}})));
+            check(respawned == again && respawned != invalid && fresh.scriptWorld().byTag(tag) == respawned
+                      && fresh.scriptWorld().byTag(tag, 1) == invalid
+                      && !fresh.scriptWorld().get(respawned)->attrs.contains("destroyed"),
+                  "respawned_member_tag_resolves_once");
         }
     }
 

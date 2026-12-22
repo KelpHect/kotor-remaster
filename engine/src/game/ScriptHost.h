@@ -330,6 +330,13 @@ struct EntitySnapshot {
     std::uint32_t faction = 0;
     std::string conversation;
     std::vector<std::string> lootItems;
+    struct TrapState {
+        bool detected;
+        bool disarmed;
+        bool sprung;
+        bool flagged;
+    };
+    std::optional<TrapState> trap;
 };
 
 struct TimerSnapshot {
@@ -341,6 +348,9 @@ struct TimerSnapshot {
 };
 
 struct ModuleSnapshot {
+    // Entity indices refer to the exact GIT used on entry. A retail save can
+    // reorder, remove and add instances relative to the installed module.
+    std::shared_ptr<const std::vector<std::uint8_t>> baseGit;
     bool areaUnescapable = false; // Belongs to the area: retail 005424e0 writes area +0x2ac.
     std::vector<EntitySnapshot> entities;
     std::map<std::uint32_t, script::GameObject> objects;
@@ -486,6 +496,7 @@ struct ScriptApi {
     kotor::Vec3 position(std::uint32_t object) const;
     float facing(std::uint32_t object) const;
     void setPosition(std::uint32_t object, kotor::Vec3 position) const;
+    kotor::Vec3 pushDestination(kotor::Vec3 from, kotor::Vec3 target) const;
     void setPosition(std::uint32_t object, kotor::Vec3 position, float facing,
                      bool turnCamera = true) const;
 
@@ -806,6 +817,7 @@ struct WorldSim {
     std::uint32_t areaObject = script::kObjectInvalid;
     std::uint32_t moduleObject = script::kObjectInvalid;
     std::size_t baseEntityCount = 0;
+    std::shared_ptr<const std::vector<std::uint8_t>> baseGit;
     std::vector<double> heartbeatDue;
 
     int scriptDepth = 0;

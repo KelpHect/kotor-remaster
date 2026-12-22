@@ -1,24 +1,67 @@
-# Taris 5: Undercity Mission (tar_m04aa) through the Zaalbar cell and the forcefield to the rancor level (tar_m05ab).
-# Start state: the retail save K1_TarisSaves_1of2/000095 (tar_m04aa, Mission joined). The cell fight is cleared before the
-# cell talker is used; Zaalbar is chosen on the party screen; the PC drinks medpacs (heal: the item use path) before the
-# forcefield control, whose use opens the forcefield door; the walk passes through the door into tar_m05ab.
 autodialogue first
 goto 239.4,260.1 through timeout=200
 module tar_m05aa timeout=60
 idle 2
+# Save 95 starts in solo mode with Mission leading. Regroup before entering the cell block.
+solo off
+leader player
 goto 244,188 timeout=300
 heal below=70
-fight timeout=200 heal=50
+fight timeout=200 heal=60
+expect dead tar04_gamraidleader range=30 count=1
+expect near Mission 8
+expect near Carth 8
 idle 3
+autodialogue off
 use tar05_celltalker timeout=100
+expect dialogue missdoor_dlg
 dialogue first timeout=200
 idle 3
 partyselect Zaalbar Mission
 expect party Zaalbar
+expect party Mission
 heal
+# Line up with the door before crossing back to the main corridor.
+goto 241.2,181 timeout=90
+goto 241,174 timeout=120
 goto 276,134 timeout=400
 use tar05_ffcontrol timeout=100
+expect dialogue tar05_ff_dlg
 dialogue first timeout=100
+autodialogue first
 idle 5
 goto 286,128.5 through timeout=100
 module tar_m05ab timeout=60
+
+# Continue from the rescue without loading save 112. Clear the enemies behind
+# the party before approaching the pile so combat cannot pull us back outside.
+autodialogue first
+idle 3
+goto 82,368 timeout=100
+fight kills=3 timeout=200
+goto 215.4,334.3 timeout=400
+use tar05_severedarm timeout=80
+loot tar05_synthodor tar05_bekplan
+expect item tar05_synthodor = 3
+fight timeout=300 heal=60
+goto 227,306 timeout=300
+heal below=80
+expect global TAR_RANCOREATING = 0
+expect alive tar05_stampy
+use tar05_corpsepile timeout=100
+loot g_w_fraggren01
+use tar05_corpsepile timeout=30
+deposit g_w_fraggren01
+deposit tar05_synthodor
+closeloot
+idle 20
+expect global TAR_RANCOREATING = 1
+expect item tar05_synthodor = 2
+expect dead tar05_stampy timeout=60
+goto 285.4,310.6 timeout=300
+fight kills=2 timeout=300 heal=60
+expect dead tar05_vulkar range=30 count=2
+idle 5
+use tar05_elevator timeout=100
+module tar_m10aa timeout=60
+idle 2

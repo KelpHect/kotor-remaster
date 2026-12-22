@@ -1,0 +1,12 @@
+# Inspect the security menu at E9, then log out without triggering a fight.
+expect module lev_m40aa
+expect global Lev_Rescue = 0
+idle 1
+use brigcomputer timeout=90
+expect dialogue lev40_aacompdlg
+dialogue index 0 0 5 2 1 timeout=120
+expect global Lev_Rescue = 0
+autodialogue index 1
+idle 2
+# Walk back toward the open door on this side of the console.
+goto 106,68 stop=1 timeout=60

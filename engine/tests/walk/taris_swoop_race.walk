@@ -1,0 +1,25 @@
+expect module tar_m03af
+idle 1
+talk raceannoun031
+dialogue first
+race timeout=90
+expect global MIN_RACE_GEAR = 6
+module tar_m03af timeout=30
+expect dialogue tar03_mechanic timeout=15
+dialogue first timeout=30
+expect global Tar_SwoopRace = 1
+expect alive brejik031
+# The announcer must open the target's dialogue, not register another run.
+expect dialogue tar03_brejik031 timeout=15
+dialogue first timeout=60
+expect module tar_m03af
+idle 1
+fight timeout=180 heal=60 kills=4
+idle 5
+expect dead brejik031
+talk bastilla03
+expect dialogue tar03_bastila
+dialogue first
+autodialogue first
+module tar_m02af timeout=22
+idle 3

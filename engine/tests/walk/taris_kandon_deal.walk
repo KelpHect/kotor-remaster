@@ -1,0 +1,17 @@
+# Level-four Scoundrel's pre-conversation save in the Vulkar workshop.
+# This branch accepts Kandon's offer. Run on a separate checkpoint copy.
+expect module tar_m10ac
+expect item tar10_garagekey = 1
+expect item tar10_accelerato = 0
+expect global Tar_KandonMission = 0
+autodialogue off
+use ptar_lockdoor timeout=30
+expect dialogue tar10_kandon01 timeout=20
+dialogue hint tar10_kandon01:3=1,tar10_kandon01:7=1,tar10_kandon01:9=0 timeout=60
+autodialogue first
+module tar_m03aa timeout=60
+idle 2
+expect global Tar_KandonMission = 1
+expect journal tar_bastsearch = 45
+expect journal tar_vulkarbase = 99
+expect item tar10_accelerato = 0

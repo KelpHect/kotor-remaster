@@ -1,16 +1,16 @@
 # The whole opening, played as a player would: new game -> Endar Spire (end_m01aa, end_m01ab) -> escape pod ->
-# Taris apartment. Not a registered test until it passes end to end; opening.walk is the part that passes today.
+# Taris apartment -> Lower City -> Gadon's exchange. The short opening.walk covers the tutorial separately.
 # Doors and stops follow the retail recording of the same route (tags only).
 # Character: the retail recording's player is the male Scoundrel (appearance 148 is portraits.2da appearance_s, the
 # class-2 column), so the run starts on the class screen's first button (--new-game-slot 0). The quick build gives it
 # Security ranks, which the locked doors the route meets need.
-# Status: new game -> end_m01aa -> end_m01ab (corridor soldiers, end_door01), loots the footlocker next to the damaged
+# Route: new game -> end_m01aa -> end_m01ab (corridor soldiers, end_door01), loots the footlocker next to the damaged
 # droid (footlker003: 7 repair parts, 5 computer spikes), reactivates the droid
 # and sets patrol mode (3 repair parts; its dialogue entry runs k_pend_droid10, which unlocks end_door05), the droid
 # opens end_door05 and kills the five Sith behind it, then end_door04, Carth, the escape pod and StartNewModule STUNT_00.
 # Retail evidence (user save Espire-SithGroup played to the pod): door05 stays closed and locked for the player; the
 # Sith behind it never open it; the droid in patrol mode does.
-# Run:  kotor_engine --new-game --new-game-slot 0 --null --headless --fixed-dt 0.0166667 --walk-godmode --walk-continue
+# Run:  kotor_engine --new-game --new-game-slot 0 --null --headless --fixed-dt 0.05 --no-audio --no-movies
 #         --input-script opening_full.walk
 autodialogue first
 expect module end_m01aa
@@ -23,6 +23,7 @@ idle 10
 partyselect timeout=60
 dialogue first timeout=30
 idle 5
+expect near end_trask 3
 leader 0
 goto end_door01 stop=1.0 timeout=30
 opendoor end_door01
@@ -37,61 +38,68 @@ opendoor end_door02
 dialogue first timeout=60
 idle 6
 leader player
-goto end_door02 stop=1.5 timeout=30
+goto end_door02 stop=2.7 timeout=30
 unlock end_door02
 opendoor end_door02 must
 dialogue first timeout=60
 idle 6
-fight range=25 timeout=120
+fight range=25 timeout=120 heal=65
 goto 46.5,47.8,-1.275 stop=0.8 timeout=60
 use end_door05
-fight range=25 timeout=120
+fight range=25 timeout=120 heal=65
 goto 47.5,58,-1.275 stop=0.8 timeout=60
 use footlker
 loot
+equip g_w_lngswrd01
 use metalbox
 loot
 goto 44.2,65,-1.275 stop=0.6 timeout=60
 use end_door10_cut2
-dialogue first timeout=60 optional
-fight range=25 timeout=120
-goto end_door06 stop=1.5 timeout=60
-fight range=25 timeout=120
-goto end_door16 stop=1.5 timeout=60
+dialogue first timeout=20 optional
+fight range=25 timeout=120 heal=65 optional
+goto end_door06 stop=2.5 timeout=60
+fight range=25 timeout=180 heal=65
+expect near end_trask 7 timeout=15
+goto end_door16 stop=2.5 timeout=60
 unlock end_door16
 use end_door16
-dialogue first timeout=60 optional
-fight range=22 timeout=180
-dialogue first timeout=60 optional
-fight range=22 timeout=180
+dialogue first timeout=20 optional
+fight range=22 timeout=180 heal=65 optional
+dialogue first timeout=20 optional
+fight range=22 timeout=180 heal=65 optional
 # end_door08 is locked and keyed (its lock cannot be picked); the soldiers behind it cannot be shot through the closed
 # door (retail 005bbbf0 casts 0050c330, which hits closed doors). Each try runs its OnFailToOpen script (k_pend_door20:
 # the bridge-seal sequence, which ends in SetLocked(door, FALSE) + ActionOpenDoor), which unlocks
 # the door after a delay (retail recording: tries, then it opens).
-goto end_door08 stop=1.5 timeout=90
+expect near end_trask 7 timeout=15
+goto end_door08 stop=2.5 timeout=90
 opendoor end_door08
-dialogue first timeout=90 optional
+dialogue first timeout=7 optional
 idle 20
 opendoor end_door08
-dialogue first timeout=90 optional
+dialogue first timeout=7 optional
 idle 20
 opendoor end_door08
-dialogue first timeout=90 optional
-fight range=25 timeout=180
-dialogue first timeout=90 optional
+dialogue first timeout=14 optional
+fight range=25 timeout=180 heal=65 optional
+dialogue first timeout=7 optional
 opendoor end_door08 must
-goto end_door15 stop=1.5 timeout=90
+expect global END_ROOM7_DEAD >= 2
+levelup
+goto 28.1,137.5 stop=0.4 timeout=45
+goto 38.3,137.8 stop=0.4 timeout=60
 opendoor end_door15
-dialogue first timeout=60 optional
-fight range=22 timeout=180
-goto end_door10 stop=1.5 timeout=90
+dialogue first timeout=20 optional
+fight range=22 timeout=180 heal=65 optional
+opendoor end_door15 must
+goto end_door10 stop=2.5 timeout=90
 use end_door10
 module end_m01ab timeout=60
-dialogue first timeout=60 optional
+dialogue first timeout=20 optional
 idle 3
-goto end_door01 stop=1.5 timeout=90
+goto end_door01 stop=2.5 timeout=90
 use end_door01
-fight range=14 timeout=90
+fight range=14 timeout=90 heal=65
 idle 2
 autodialogue off
 use footlker
@@ -100,10 +108,82 @@ talk end_assaultdroid timeout=60
 dialogue index 1 1 1 timeout=90
 autodialogue first
 idle 30
-goto end_door04 stop=1.5 timeout=120
+goto end_door04 stop=2.5 timeout=120
 use end_door04
-dialogue first timeout=60 optional
+dialogue first timeout=20 optional
 use end_pod
 dialogue first timeout=120
 module STUNT_00 timeout=60
+module tar_m02af timeout=90
+idle 25
+expect module tar_m02af
+# Continue the new character's route through the first Taris objectives.
+idle 40
+expect module tar_m02af
+autodialogue first
+idle 12
+goto tar02_aptdoor stop=1.5 timeout=60
+# Wait for the door dialogue and its delayed party picker before leaving.
+autodialogue off
+use tar02_aptdoor
+expect module tar_m02af
+expect dialogue tar02_doordlg timeout=10
+dialogue first timeout=30
+partyselect Carth timeout=30
+autodialogue first
+module tar_m02aa timeout=60
+expect party Carth
+dialogue first timeout=120 optional
+idle 20
+fight range=25 kills=3 timeout=120 heal=60
+idle 10
+goto ptar_stnddr stop=1.5 timeout=120
+use ptar_stnddr
+module tar_m02ac timeout=60
+goto UpperNorth stop=3 timeout=240
+use UpperNorth timeout=60
+module tar_m02ab timeout=60
+goto tar02_door02ad stop=1.5 timeout=240
+use tar02_door02ad timeout=60
+module tar_m02ad timeout=60
+equip g_a_class4001
+idle 5
+goto tar02_sithcommander stop=2.5 timeout=240
+expect module tar_m02ad
+fight range=12 kills=3 heal=80 timeout=140
+expect dead tar02_sithcommander
+idle 4
+use BodyBag ptar_sitharmor timeout=45
+loot ptar_sitharmor
+expect item ptar_sitharmor = 1
+equip ptar_sitharmor
+goto 112.5,79.5 through timeout=120
+module tar_m02ab timeout=60
+goto sithguard stop=4 timeout=240
+dialogue first timeout=5 optional
+idle 5
+use tar02_lowdoor timeout=60
+goto 134,131 through timeout=60
+module tar_m03aa timeout=60
+expect module tar_m03aa
+
+autodialogue first
+idle 3
+# The Bek guard will turn the player away in Sith armor.
+equip g_a_clothes01
+goto tar03_hiddenbek stop=3 timeout=400
+idle 10
+talk tar03_hiddenbek timeout=60
+dialogue index 1 1 timeout=120
+idle 3
+use tar03_bekdoor timeout=60
+goto 362,197.6 through timeout=60
+module tar_m11aa timeout=30
+goto GadonThek112 stop=3 timeout=300
+talk GadonThek112 timeout=60
+dialogue first timeout=200
+idle 3
+expect item ptar_sithpapers >= 1
+expect item ptar_sitharmor = 0
+expect journal tar_bastsearch >= 30
 end

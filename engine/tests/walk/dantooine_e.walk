@@ -5,7 +5,9 @@ idle 2
 autodialogue off
 talk dan15_ancientdrd timeout=100
 dialogue first timeout=200
+autodialogue first
 goto 125,135 timeout=100
+autodialogue off
 fight range=40 kills=1 timeout=200 heal=50
 heal
 use dan15_compb timeout=100
@@ -27,11 +29,11 @@ autodialogue first
 goto 147.5,180 timeout=150
 idle 5
 idle 20
-goto 147.5,186 timeout=60
-goto 147.5,188.5 timeout=60
 use dan15_starmap timeout=100
 idle 10
 expect global DAN_STARMAP_DONE = 1
+# Walk back through the central chamber before selecting the exterior door.
+goto 147.5,118 timeout=200
 use man15_door02 timeout=300
 module danm14aa timeout=30
 idle 3

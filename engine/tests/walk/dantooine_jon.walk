@@ -1,0 +1,9 @@
+expect module danm14aa
+expect global DAN_JON_STATE = 0
+expect global DAN_MAND_STATE = 0
+idle 1
+talk dan14_jon timeout=90
+expect dialogue dan14_jon
+dialogue first timeout=120
+expect global DAN_JON_STATE = 1
+expect global DAN_MAND_STATE = 1

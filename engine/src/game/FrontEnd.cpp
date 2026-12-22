@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "kotor/Formats.h"
+#include "kotor/SaveTransaction.h"
 
 #include <algorithm>
 #include <cctype>
@@ -228,6 +229,12 @@ std::vector<FrontEnd::SaveSlot> FrontEnd::listSaves(const std::filesystem::path&
     }
     for (const auto& entry : std::filesystem::directory_iterator(root, error)) {
         if (!entry.is_directory()) {
+            continue;
+        }
+        try {
+            kotor::saveSlot::recover(entry.path());
+        } catch (const std::exception& failure) {
+            logWarn(concat("Cannot recover save slot ", entry.path().string(), ": ", failure.what()));
             continue;
         }
         const std::filesystem::path info = entry.path() / "savenfo.res";

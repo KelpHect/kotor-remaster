@@ -1,0 +1,16 @@
+# My kotor saves 1.1/6. Unknown world + star forge/000548 - Game547
+# Attack with the default action and follow the dark-side ending through both scenes.
+expect module sta_m45ad
+expect alive sta_45darthmalak
+expect global STA_MALAK_DEAD = 0
+expect global CREDITPLAY = 0
+expect global G_FinalChoice = 1
+key r
+idle 5
+expect dialogue sta_firstjedi_co timeout=25
+autodialogue first
+module STUNT_54a timeout=60
+expect global STA_MALAK_DEAD = 1
+module STUNT_55a timeout=60
+expect global CREDITPLAY = 1 timeout=90
+expect credits timeout=90

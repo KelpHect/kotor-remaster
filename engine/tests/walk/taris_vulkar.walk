@@ -1,0 +1,10 @@
+# Start after the rancor encounter and fight to the base elevator.
+expect module tar_m05ab
+autodialogue first
+idle 2
+goto 285.4,310.6 timeout=300
+fight timeout=300 heal=60
+idle 5
+use tar05_elevator timeout=100
+module tar_m10aa timeout=60
+idle 2

@@ -39,6 +39,7 @@ void UserSettings::set(const std::string& key, float value)
 {
     float& slot = values_[key];
     if (slot != value) {
+        original_.erase(key);
         slot = value;
         dirty = true;
     }
@@ -71,6 +72,9 @@ bool UserSettings::load(const std::filesystem::path& path)
             seenMovies.insert(value);
         } else {
             values_[key] = std::strtof(value.c_str(), nullptr);
+            if (!defaults().contains(key)) {
+                original_[key] = value;
+            }
         }
     }
     dirty = false;
@@ -91,14 +95,19 @@ bool UserSettings::save(const std::filesystem::path& path) const
             return false;
         }
         for (const auto& [key, value] : values_) {
-            file << key << '=' << value << '\n';
+            file << key << '=';
+            if (const auto raw = original_.find(key); raw != original_.end()) {
+                file << raw->second;
+            } else {
+                file << value;
+            }
+            file << '\n';
         }
         for (const std::string& movie : seenMovies) {
             file << "movie=" << movie << '\n';
         }
-        file.flush();
+        file.close();
         if (!file) {
-            file.close();
             std::filesystem::remove(temporary, ignored);
             return false;
         }

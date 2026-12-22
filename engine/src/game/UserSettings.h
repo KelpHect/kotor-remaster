@@ -26,6 +26,8 @@ public:
 
 private:
     std::map<std::string, float> values_;
+    // Preserve values owned by other readers (paths, extensions) until explicitly edited.
+    std::map<std::string, std::string> original_;
 };
 
 } // namespace ke

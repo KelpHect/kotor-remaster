@@ -1,16 +1,34 @@
-# Taris 6: rancor level (tar_m05ab) from the arrival to the elevator into the Vulkar base (tar_m10aa).
-# Start state: the retail save K1_TarisSaves_1of2/000112 (tar_m05ab, Mission and Zaalbar in the party). Each hostile
-# group is fought where the party meets it (the fight step waits for the party to win), the rancor included.
+# Save 112 starts in the upper sewers with Mission and Zaalbar.
 autodialogue first
 idle 3
 goto 82,368 timeout=100
 fight kills=3 timeout=200
 goto 215.4,334.3 timeout=400
+use tar05_severedarm timeout=80
+loot tar05_synthodor tar05_bekplan
+expect item tar05_synthodor = 3
 goto 227,306 timeout=300
 fight timeout=300 heal=60
 heal below=80
+expect global TAR_RANCOREATING = 0
+expect alive tar05_stampy
+use tar05_corpsepile timeout=100
+expect item g_w_fraggren01 = 9
+loot g_w_fraggren01
+expect item g_w_fraggren01 = 11
+# Reopen the emptied pile and put back one grenade with a single odor vial.
+use tar05_corpsepile timeout=30
+deposit g_w_fraggren01
+expect item g_w_fraggren01 = 10
+deposit tar05_synthodor
+closeloot
+idle 20
+expect global TAR_RANCOREATING = 1
+expect item tar05_synthodor = 2
+expect dead tar05_stampy timeout=60
 goto 285.4,310.6 timeout=300
-fight timeout=300 heal=60
+fight kills=2 timeout=300 heal=60
+expect dead tar05_vulkar range=30 count=2
 idle 5
 use tar05_elevator timeout=100
 module tar_m10aa timeout=60

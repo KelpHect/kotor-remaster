@@ -1,0 +1,7 @@
+expect module tar_m04aa
+expect global TAR_GENDAR_TALK = 0
+idle 1
+talk gendar041 timeout=60
+expect dialogue tar04_gendar041
+dialogue first timeout=120
+expect global TAR_GENDAR_TALK = 1

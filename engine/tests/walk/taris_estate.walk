@@ -1,0 +1,64 @@
+# Javyar's cantina after acquiring the launch codes. R44 commits to the estate.
+idle 1
+expect item ptar_shieldcodes = 1
+talk canderous031 timeout=50
+expect dialogue tar03_cand031
+autodialogue hint tar03_cand031:11=1,tar03_cand031:36=1
+partyselect Cand Carth timeout=35
+module stunt_03a timeout=60
+module tar_m08aa timeout=60
+expect dialogue tar08_davik081 timeout=30
+idle 14
+expect party Cand
+expect party Carth
+expect near tar08_rooma 1
+expect near Carth 5
+expect near Cand 5
+expect global Tar_HawkSec = 0
+autodialogue first
+idle 2
+# The bounty hunter carries the computer pass. Loot it before leaving the room.
+goto 69.5,121 timeout=80
+fight range=20 timeout=180 kills=6 heal=60
+goto 55,132 timeout=90
+fight range=20 timeout=180 kills=3 heal=60
+use BodyBag tar08_comppass timeout=60
+loot tar08_comppass
+expect item tar08_comppass = 1
+goto 46,146 timeout=80
+idle 2
+autodialogue off
+# Release Hudrow, then use his authorization at the estate computer.
+idle 1
+expect global Tar_HudrowFree = 0
+expect global Tar_HawkSec = 0
+use tar08_cagerelease timeout=45
+autodialogue first
+idle 9
+expect item tar08_comppass = 1
+expect global Tar_HudrowFree = 1 timeout=20
+expect global Tar_HawkSec = 1 timeout=15
+goto 46,146 timeout=20
+goto 34.8,107 stop=2 timeout=150
+fight range=12 optional heal=65 timeout=180
+autodialogue off
+use tar08_terminala timeout=60
+expect dialogue tar08_aacompdlg
+dialogue index 0 1 1 3 2 2 timeout=25
+# Verify the hangar opens and board after the fight.
+goto 34.99,69.53 timeout=80
+use tar08_hangardoor timeout=15
+expect dialogue tar08_davik082 timeout=20
+autodialogue first
+idle 6
+fight range=45 timeout=180 heal=65
+expect global TAR_ESTATEEXPLOSIONS = 1 timeout=30
+autodialogue off
+use BodyBag tar08_davikmask timeout=90
+loot tar08_davikmask
+expect item tar08_davikmask = 1
+use ramp timeout=60
+expect dialogue tar08_ramp
+autodialogue first
+module STUNT_06 timeout=60
+expect global Tar_Destroyed = 1

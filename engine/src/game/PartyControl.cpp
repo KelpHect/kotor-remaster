@@ -317,9 +317,9 @@ void GameSession::passControlIfDown()
 }
 
 // Engine rule: retail's party AI also runs on the PC when another creature is
-// steered, and the engine has no AI script for the PC. An idle PC that has been
-// hit, or that is in combat, attacks whoever last struck it (else the creature the
-// steered body is fighting); otherwise it follows.
+// steered, and the engine has no AI script for the PC. An idle PC defends itself
+// first, then assists a party leader against a visible enemy. A companion can
+// enter combat before the PC has been hit or acquired a target of its own.
 void GameSession::controlPcDefence()
 {
     if (!companionControlled() || playerDead_) {
@@ -327,19 +327,30 @@ void GameSession::controlPcDefence()
     }
     ScriptApi api{*this};
     ActorState& pc = api.actor(scriptWorld_.pc);
-    if (!pc.queue.empty() || !pc.combat.inCombat || dialogueView_.active) {
+    if (!pc.queue.empty() || dialogueView_.active || controlLocked() || isDebilitated(api, scriptWorld_.pc)) {
         return;
     }
+    const auto enemy = [&](std::uint32_t id) {
+        if (id == script::kObjectInvalid || id == 0 || id == scriptWorld_.pc || !api.isAlive(id)) {
+            return false;
+        }
+        const auto i = api.entityFor(id);
+        return i < scene_.entities.size() && scene_.entities[i].kind == kotor::EntityKind::Creature
+            && !scene_.entities[i].partyAvatar && isEnemy(api, scriptWorld_.pc, id);
+    };
     std::uint32_t target = pc.combat.lastHostileActor;
-    if (target == script::kObjectInvalid || target == 0 || !api.isAlive(target)
-        || target == scriptWorld_.pc || api.entityFor(target) == kNone) {
-        const std::uint32_t lead = controlledObject();
-        const ActorState& leader = api.actor(lead);
-        target = leader.combat.attackTarget;
-    }
-    if (target == script::kObjectInvalid || target == 0 || !api.isAlive(target)
-        || api.entityFor(target) == kNone) {
-        return;
+    if (!pc.combat.inCombat || !enemy(target)) {
+        if (party_.solo) {
+            return;
+        }
+        const auto& combat = api.actor(controlledObject()).combat;
+        if (!combat.inCombat) {
+            return;
+        }
+        target = enemy(combat.attackTarget) ? combat.attackTarget : combat.lastHostileActor;
+        if (!enemy(target) || !creatureHasPerceived(api, scriptWorld_.pc, target, 1)) {
+            return;
+        }
     }
     ActorAction attack;
     attack.kind = ActorActionKind::Attack;
@@ -580,7 +591,19 @@ int runCompanionFamilyTest(GameSession& game)
 
     // ---- switching: the input, the PC's own state, the camera ------------------------------------
     const std::int32_t pcHpBefore = game.playerHp();
+    api.clearQueue(carth);
+    game.actionAsForTest(carth, 730, {});
+    ActorAction afterFollow;
+    afterFollow.kind = ActorActionKind::Wait;
+    afterFollow.remaining = 0.5f;
+    api.enqueue(carth, afterFollow);
+    check(api.actor(carth).queue.size() == 2, "follower_has_orders_before_switch");
     check(game.selectLeaderNpc(kNpcCarth), "select_carth");
+    tickActors(api, 0.05f);
+    check(api.actor(carth).queue.size() == 1 && api.actor(carth).queue.front().kind == ActorActionKind::Wait,
+          "leader_stops_following_self_and_preserves_next_order");
+    tickActors(api, 0.6f);
+    check(!game.controlledRunsScriptActions(), "leader_can_receive_input_after_wait");
     check(game.companionControlled() && game.controlledObject() == carth
               && game.partyTable().controlled == kNpcCarth && game.partyTable().leader == kNpcCarth,
           "carth_controlled");
@@ -913,6 +936,29 @@ int runCompanionFamilyTest(GameSession& game)
         }
         check(hostile != kNoEntity, "hostile_fixture");
         if (hostile != kNoEntity) {
+            // Carth leads. The idle PC can see the same enemy, but has not been hit.
+            const auto foe = api.objectFor(hostile);
+            const ActorState savedPc = api.actor(pc);
+            const auto savedCombat = api.actor(carth).combat;
+            api.actor(pc).queue.clear();
+            api.actor(pc).combat.inCombat = false;
+            api.actor(carth).combat.inCombat = true;
+            api.actor(carth).combat.attackTarget = foe;
+            api.actor(pc).perceived[foe] = 2;
+            game.controlPcDefence();
+            check(api.actor(pc).queue.empty(), "pc_does_not_assist_on_sound_alone");
+            api.actor(pc).perceived[foe] = 1;
+            game.setSoloMode(true);
+            game.controlPcDefence();
+            check(api.actor(pc).queue.empty(), "pc_respects_solo_during_leader_combat");
+            game.setSoloMode(false);
+            game.controlPcDefence();
+            const auto& orders = api.actor(pc).queue;
+            check(orders.size() == 1 && orders.front().kind == ActorActionKind::Attack
+                      && orders.front().object == foe && !orders.front().userIssued,
+                  "idle_pc_assists_companion_against_seen_enemy");
+            api.actor(pc) = savedPc;
+            api.actor(carth).combat = savedCombat;
             kotor::Entity& target = game.scene().entities[hostile];
             // A target that outlasts the check, so the exchange of blows can be seen.
             target.hitPoints = 400;

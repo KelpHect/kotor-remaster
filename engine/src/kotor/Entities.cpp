@@ -1764,6 +1764,7 @@ void loadEntityAssets(Scene& scene, Install& install, const Gff& git)
                     const Gff& utd = *source;
                     collectScriptHooks(utd, srcRoot, entity.scripts);
                     entity.tag = textField(utd, srcRoot, "Tag");
+                    entity.conversation = textField(utd, srcRoot, "Conversation");
                     entity.name = locField(utd, srcRoot, "LocName", tlk ? &*tlk : nullptr); // the target block's name
                     entity.faction = static_cast<std::uint32_t>(intField(utd, srcRoot, "Faction", 0));
                     applyGameplayFields(entity, utd, srcRoot);
@@ -1862,6 +1863,22 @@ void loadEntityAssets(Scene& scene, Install& install, const Gff& git)
                     entity.scriptOnExit = textField(utt, srcRoot, "ScriptOnExit");
                     applyGameplayFields(entity, utt, srcRoot);
                     entity.triggerType = intField(utt, srcRoot, "Type", 0);
+                    // 0058da80 marks type 2 as a trap even when a saved
+                    // placed mine has no separate TrapFlag field.
+                    entity.trapFlag = entity.trapFlag || entity.triggerType == 2;
+                    if (entity.triggerType == 2) {
+                        // The saved GIT can omit both DCs. The same loader
+                        // reads them from traps.2da by TrapType.
+                        if (const auto traps = install.table("traps")) {
+                            const std::string row = std::to_string(entity.trapType);
+                            if (!utt.field(srcRoot, "TrapDetectDC")) {
+                                entity.trapDetectDC = std::atoi(traps->cell(row, "detectdcmod").c_str());
+                            }
+                            if (!utt.field(srcRoot, "DisarmDC")) {
+                                entity.trapDisarmDC = std::atoi(traps->cell(row, "disarmdcmod").c_str());
+                            }
+                        }
+                    }
                     // The trigger loader 0058da80 reads Faction into +0x2b8 (the trap's faction).
                     entity.faction = static_cast<std::uint32_t>(intField(utt, srcRoot, "Faction", 0));
                 } catch (const FormatError&) {

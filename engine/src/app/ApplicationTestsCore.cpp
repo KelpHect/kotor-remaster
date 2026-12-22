@@ -335,7 +335,8 @@ int runPlaythrough(GameSession& game)
     int spokenLines = 0;
     // Click through whatever is being said, first reply each time.
     const auto talk = [&]() {
-        for (int guard = 0; game.dialogue().active && guard < 64; ++guard) {
+        for (int guard = 0; game.dialogue().active && !game.dialoguePaused()
+             && !game.dialogue().options.empty() && guard < 64; ++guard) {
             logInfo(concat("  dialogue: ", game.dialogue().speaker, ": ", game.dialogue().text));
             game.chooseDialogueOption(0);
             ++spokenLines;
@@ -443,8 +444,13 @@ int runPlaythrough(GameSession& game)
 
         const auto bulkheadOpen = [&] { return game.scene().entities[bulkhead].open; };
         if (game.useObject(bulkhead) == UseOutcome::OutOfRange) {
-            walkOrFail(game.scene().entities[bulkhead].position, 20.0f);
-            game.useObject(bulkhead);
+            // A closed door's centre is inside its collision mesh. Walk to the
+            // interaction range and require the actual click and opening below.
+            if (game.moveTo(game.scene().entities[bulkhead].position, 1.5f)) {
+                play(20.0f, [&] { return game.inReach(bulkhead, 3.0f) || !game.movePending(); });
+            }
+            const auto click = game.useObject(bulkhead);
+            ok = ok && click != UseOutcome::OutOfRange && click != UseOutcome::Refused;
         }
         const bool opened = play(30.0f, [&] { return bulkheadOpen() && !game.dialogue().active; });
         logInfo(concat("playthrough: end_door01 opened=", opened ? 1 : 0, " stage=", trainingStage()));
@@ -489,7 +495,8 @@ int runPlaythrough(GameSession& game)
             for (std::size_t i = 0; i < game.scene().entities.size(); ++i) {
                 const kotor::Entity& entity = game.scene().entities[i];
                 const float gap = std::hypot(entity.position.x - at.x, entity.position.y - at.y);
-                if (entity.hostile && !entity.dead && gap < nearestGap && !gaveUpOn.contains(i)) {
+                if (entity.kind == kotor::EntityKind::Creature && entity.hostile && !entity.dead
+                    && gap < nearestGap && !gaveUpOn.contains(i) && game.pathExists(at, entity.position)) {
                     nearest = i;
                     nearestGap = gap;
                 }
@@ -497,7 +504,9 @@ int runPlaythrough(GameSession& game)
             if (nearest == static_cast<std::size_t>(-1) || game.playerDead()) {
                 return;
             }
-            game.attackNearestHostile();
+            logInfo(concat("playthrough: targeting ", nearest, " ", game.scene().entities[nearest].tag,
+                           " at ", game.scene().entities[nearest].position.x, ", ", game.scene().entities[nearest].position.y));
+            game.attackEntity(nearest);
             int steps = 0;
             while (steps < 1800 && !game.playerDead() && !game.scene().entities[nearest].dead) {
                 talk();
@@ -514,17 +523,27 @@ int runPlaythrough(GameSession& game)
             }
         }
     };
+    const std::size_t exitDoor = game.findEntity("end_door10");
     const auto advanceTo = [&](kotor::Vec3 target) {
         for (int attempt = 0; attempt < 60; ++attempt) {
             talk();
             fightNearby();
-            if (game.walkTo(target, 30.0f)) {
+            // The route may end at the edge of the solid door. Require a
+            // reachable click and a real transition below, including its hooks.
+            if ((game.walkTo(target, 30.0f) || game.moveOutcome() == GameSession::MoveOutcome::Arrived)
+                && game.inReach(exitDoor, 3.0f) && !game.dialogue().active && !game.controlLocked()) {
                 return true;
             }
             const std::size_t door = game.moveOutcome() == GameSession::MoveOutcome::DoorBlocked
                 ? game.moveBlockingDoor() : static_cast<std::size_t>(-1);
             if (door < game.scene().entities.size() && game.scene().entities[door].locked
                 && !game.dialogue().active && !game.controlLocked()) {
+                // The bridge seal runs a delayed sequence on failed interaction.
+                // Wait for that script as in opening_full.walk before retrying.
+                if (game.scene().entities[door].tag == "end_door08") {
+                    play(20.0f, [&] { return !game.scene().entities[door].locked; });
+                    continue;
+                }
                 // end_trask01: put Trask in the lead and use his security skill.
                 const bool trasked = game.selectLeaderNpc(0);
                 const bool picked = game.unlockDoor(door);
@@ -574,7 +593,6 @@ int runPlaythrough(GameSession& game)
         return false;
     };
 
-    const std::size_t exitDoor = game.findEntity("end_door10");
     if (exitDoor == kNoEntityIndex) {
         logError("playthrough: end_door10 missing");
         ok = false;
@@ -582,15 +600,14 @@ int runPlaythrough(GameSession& game)
         const bool atExit = advanceTo(game.scene().entities[exitDoor].position);
         logInfo(concat("playthrough: reached exit door=", atExit ? 1 : 0, " pos=", game.position().x, ", ",
                        game.position().y, " kills=", kills, " playerDead=", game.playerDead() ? 1 : 0));
-        ok = ok && atExit;
+        const std::string from = game.module();
+        const auto click = atExit ? game.useObject(exitDoor) : UseOutcome::OutOfRange;
+        const bool transitioned = click == UseOutcome::Transition && game.module() == "end_m01ab";
+        logInfo(concat("playthrough: transition ", from, " -> ", game.module(), " click=",
+                       static_cast<int>(click), " ok=", transitioned ? 1 : 0));
+        ok = ok && atExit && transitioned;
     }
     ok = ok && kills > 0;
-
-    std::string from;
-    std::string to;
-    const bool transitioned = game.testTransition(from, to);
-    logInfo(concat("playthrough: transition ", from, " -> ", to, " ok=", transitioned ? 1 : 0));
-    ok = ok && transitioned;
 
     const std::filesystem::path savePath =
         std::filesystem::temp_directory_path() / "kotor_engine_playthrough.save";
@@ -2224,6 +2241,8 @@ int runDialogueCorpusTest(GameSession& game)
         }
     }
     std::error_code error;
+    std::map<std::string, std::set<std::string>> moduleDialogues;
+    std::map<std::string, std::set<std::string>> scriptModules;
     const std::filesystem::path modules =
         ke::kotor::caseResolve(std::filesystem::path(game.installPath()) / "modules");
     if (std::filesystem::is_directory(modules, error)) {
@@ -2232,21 +2251,170 @@ int runDialogueCorpusTest(GameSession& game)
             if (error || !item.is_regular_file()) {
                 continue;
             }
-            const std::string extension = item.path().extension().string();
+            const std::string extension = lowerKey(item.path().extension().string());
             if (extension != ".rim" && extension != ".mod") {
                 continue;
+            }
+            std::string stem = lowerKey(item.path().stem().string());
+            if (extension == ".rim" && stem.ends_with("_s")) {
+                stem.resize(stem.size() - 2);
             }
             try {
                 const kotor::Archive archive = kotor::Archive::open(item.path());
                 for (const kotor::ArchiveEntry& entry : archive.entries()) {
                     if (entry.type == 2029) {
+                        moduleDialogues[stem].insert(lowerKey(entry.resref));
                         parseOne(entry.resref, archive.read(entry));
+                    } else if (entry.type == 2010) {
+                        scriptModules[lowerKey(entry.resref)].insert(stem);
                     }
                 }
-            } catch (const kotor::FormatError&) {
+            } catch (const kotor::FormatError& exception) {
+                ++parseFailures;
+                logWarn(concat("dialogue corpus: ", item.path().filename().string(), ": ", exception.what()));
             }
         }
     }
+    // A valid node index does not establish that the node's scripts resolve.
+    // Inspect the mounted DLG in each module separately, including overrides.
+    // A sibling module's NCS is diagnostic evidence only. Never execute it here.
+    std::size_t lookups = 0;
+    std::size_t elsewhere = 0;
+    std::size_t absent = 0;
+    std::size_t missingConditions = 0;
+    std::size_t missingActions = 0;
+    std::size_t passedSites = 0;
+    enum class Site { Start, ReplyLink, EntryLink, SoleEntryLink, EntryAction, ReplyAction, End, Abort };
+    // Exercise the real resref in its own module. Isolate the field so a quest,
+    // speaker or earlier link cannot prevent the lookup or run unrelated scripts.
+    const auto probeSite = [](GameSession& probe, const std::string& ref, Site site) {
+        kotor::Dlg fixture;
+        fixture.entries.resize(3);
+        fixture.replies.resize(2);
+        for (auto& entry : fixture.entries) {
+            entry.text = "Test line";
+        }
+        fixture.starting = {0};
+        fixture.entries[0].replies = {0};
+        fixture.replies[0].text = "Continue";
+        fixture.replies[0].entries = {2};
+        fixture.replies[1].text = "Blocked";
+        switch (site) {
+        case Site::Start:
+            fixture.starting = {1, 0};
+            fixture.startingActive = {ref, ""};
+            break;
+        case Site::ReplyLink:
+            fixture.entries[0].replies = {1, 0};
+            fixture.entries[0].repliesActive = {ref, ""};
+            break;
+        case Site::EntryLink:
+            fixture.replies[0].entries = {1, 2};
+            fixture.replies[0].entriesActive = {ref, ""};
+            break;
+        case Site::SoleEntryLink:
+            // tar02_gurney021 R24 has no fallback. A failed condition ends the conversation.
+            fixture.replies[0].entriesActive = {ref};
+            break;
+        case Site::EntryAction: fixture.entries[0].script = ref; break;
+        case Site::ReplyAction: fixture.replies[0].script = ref; break;
+        case Site::End: fixture.endConversation = ref; break;
+        case Site::Abort: fixture.endConversationAbort = ref; break;
+        }
+        probe.setDialogueForTest(std::move(fixture), "lookup_fixture", "Tester");
+        const auto& view = probe.dialogue();
+        bool passed = view.active && view.entry == 0 && view.options.size() == 1
+            && view.options.front().reply == 0;
+        if (passed) {
+            probe.chooseDialogueOption(0);
+            passed = site == Site::SoleEntryLink ? !view.active : (view.active && view.entry == 2);
+        }
+        if (site == Site::End) {
+            probe.chooseDialogueOption(0);
+        } else if (site == Site::Abort) {
+            probe.endDialogue();
+        } else {
+            probe.clearDialogueForTest();
+        }
+        const auto& log = probe.scriptLog();
+        return passed && !view.active
+            && std::find(log.begin(), log.end(), "missing script " + ref) != log.end();
+    };
+    for (const auto& [module, names] : moduleDialogues) {
+        try {
+            install.bindModule(module);
+            std::unique_ptr<GameSession> probe;
+            for (const auto& name : names) {
+                auto data = install.find(name, 2029);
+                if (!data) {
+                    continue; // An active MOD can replace the entire script RIM.
+                }
+                const auto dlg = kotor::Dlg::parse(kotor::Gff::parse(std::move(*data), name + ".dlg"), nullptr, name);
+                std::map<std::string, std::vector<Site>> references;
+                const auto add = [&](const std::string& resref, Site site) {
+                    if (!resref.empty()) {
+                        references[lowerKey(resref)].push_back(site);
+                    }
+                };
+                add(dlg.endConversation, Site::End);
+                add(dlg.endConversationAbort, Site::Abort);
+                for (const auto& condition : dlg.startingActive) {
+                    add(condition, Site::Start);
+                }
+                for (const auto& entry : dlg.entries) {
+                    add(entry.script, Site::EntryAction);
+                    for (const auto& condition : entry.repliesActive) {
+                        add(condition, Site::ReplyLink);
+                    }
+                }
+                for (const auto& reply : dlg.replies) {
+                    add(reply.script, Site::ReplyAction);
+                    for (const auto& condition : reply.entriesActive) {
+                        add(condition, reply.entries.size() == 1 ? Site::SoleEntryLink : Site::EntryLink);
+                    }
+                }
+                for (const auto& [ref, sites] : references) {
+                    ++lookups;
+                    if (install.find(ref, 2010)) {
+                        continue;
+                    }
+                    const auto owners = scriptModules.find(ref);
+                    if (owners == scriptModules.end()) {
+                        ++absent;
+                    } else {
+                        ++elsewhere;
+                    }
+                    logWarn(concat("dialogue lookup: module=", module, " dlg=", name, " missing=", ref,
+                                   " archive=", owners == scriptModules.end() ? "-" : *owners->second.begin()));
+                    if (!probe) {
+                        probe = std::make_unique<GameSession>(game.installPath(), module);
+                    }
+                    for (const Site site : sites) {
+                        if (site == Site::Start || site == Site::ReplyLink
+                            || site == Site::EntryLink || site == Site::SoleEntryLink) {
+                            ++missingConditions;
+                        } else {
+                            ++missingActions;
+                        }
+                        if (probeSite(*probe, ref, site)) {
+                            ++passedSites;
+                        } else {
+                            logWarn(concat("dialogue fallback failed: ", module, "/", name, " ", ref));
+                        }
+                    }
+                }
+            }
+        } catch (const kotor::FormatError& exception) {
+            ++parseFailures;
+            logWarn(concat("dialogue lookup: ", module, ": ", exception.what()));
+        }
+    }
+    logInfo(concat("dialogue lookup: module_groups=", moduleDialogues.size(), " distinct_references=", lookups,
+                   " unresolved_in_archives=", elsewhere, " unresolved_without_archive=", absent));
+    check(lookups > 0, "module_script_lookups");
+    logInfo(concat("dialogue fallback: conditions=", missingConditions, " actions=", missingActions,
+                   " passed=", passedSites));
+    check(passedSites == missingConditions + missingActions, "missing_script_behavior");
     check(parseFailures == 0, "parse");
     check(dlgs > 1000, "dlgs");
     check(entries > 0, "entries");

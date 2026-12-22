@@ -1,0 +1,19 @@
+# Taris slot 157 at the unlocked hangar door, before the final fight.
+expect global TAR_ESTATEEXPLOSIONS = 0
+expect global Tar_HawkSec = 1
+expect item ptar_shieldcodes = 1
+idle 1
+autodialogue first
+use tar08_hangardoor timeout=90
+idle 6
+fight range=45 timeout=180 heal=65
+expect global TAR_ESTATEEXPLOSIONS = 1 timeout=30
+autodialogue off
+use BodyBag tar08_davikmask timeout=90
+loot tar08_davikmask
+expect item tar08_davikmask = 1
+use ramp timeout=60
+expect dialogue tar08_ramp
+autodialogue first
+module STUNT_06 timeout=60
+expect global Tar_Destroyed = 1

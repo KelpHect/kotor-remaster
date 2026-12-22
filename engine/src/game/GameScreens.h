@@ -199,6 +199,7 @@ private:
     std::size_t clickedRow_ = SIZE_MAX;
     int inventoryMode_ = 0;           // inventory: which of the six lists (retail party byte +0xbc1)
     bool sellMode_ = false;           // store: the player's list
+    bool placingLoot_ = false;       // container: the party's list
     bool completedJournal_ = false;
     std::set<std::uint32_t> seenNewItems_; // retail +0x1dcc: new items whose description showed
     std::vector<std::size_t> rows_;   // list row -> session index

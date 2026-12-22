@@ -60,6 +60,7 @@ pub fn default_of(key: &str) -> Option<f32> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UserSettings {
     values: BTreeMap<String, f32>,
+    original: BTreeMap<String, String>,
     pub seen_movies: BTreeSet<String>,
     pub dirty: bool,
 }
@@ -68,6 +69,7 @@ impl Default for UserSettings {
     fn default() -> Self {
         Self {
             values: DEFAULTS.iter().map(|(key, value)| ((*key).to_owned(), *value)).collect(),
+            original: BTreeMap::new(),
             seen_movies: BTreeSet::new(),
             dirty: false,
         }
@@ -83,6 +85,7 @@ impl UserSettings {
     pub fn set(&mut self, key: &str, value: f32) {
         let slot = self.values.entry(key.to_owned()).or_insert(0.0);
         if *slot != value {
+            self.original.remove(key);
             *slot = value;
             self.dirty = true;
         }
@@ -109,7 +112,10 @@ impl UserSettings {
             if key == "movie" {
                 self.seen_movies.insert(value);
             } else {
-                self.values.insert(key, strtof(&value));
+                self.values.insert(key.clone(), strtof(&value));
+                if default_of(&key).is_none() {
+                    self.original.insert(key, value);
+                }
             }
         }
         self.dirty = false;
@@ -121,7 +127,11 @@ impl UserSettings {
         for (key, value) in &self.values {
             out.push_str(key);
             out.push('=');
-            out.push_str(&format_g(*value));
+            if let Some(raw) = self.original.get(key) {
+                out.push_str(raw);
+            } else {
+                out.push_str(&format_g(*value));
+            }
             out.push_str(LINE_END);
         }
         for movie in &self.seen_movies {
@@ -292,6 +302,18 @@ mod tests {
         assert_eq!(settings.get("graphics.width"), 1920.0);
         assert!(settings.seen_movies.contains("biologo"));
         assert_eq!(settings.to_bytes(), CPP_CUSTOM);
+    }
+
+    #[test]
+    fn unrelated_edits_preserve_paths_and_extension_values() {
+        let mut settings = UserSettings::default();
+        settings.load_bytes(b"remaster.scene_light_dir=C:/Scenes A\r\next=123=abc\ngraphics.width=1280\n");
+        settings.set("sound.music", 42.0);
+        settings.set("graphics.width", 1920.0);
+        let text = String::from_utf8(settings.to_bytes()).unwrap();
+        for line in ["remaster.scene_light_dir=C:/Scenes A", "ext=123=abc", "graphics.width=1920"] {
+            assert!(text.lines().any(|entry| entry == line));
+        }
     }
 
     #[test]

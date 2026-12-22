@@ -1,0 +1,8 @@
+expect module tar_m02ac
+expect global Tar_KeblaInv = 0
+idle 1
+use keblashop timeout=50
+talk kebla021 timeout=90
+expect dialogue tar02_kebla021
+dialogue first timeout=120
+expect global Tar_KeblaInv = 1

@@ -1,0 +1,7 @@
+expect module tar_m02ae
+expect global Tar_Sarna = 0
+idle 1
+talk sarna021 timeout=90
+expect dialogue tar02_sarna021
+dialogue first timeout=120
+expect global Tar_Sarna = 50

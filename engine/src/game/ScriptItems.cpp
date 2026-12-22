@@ -250,6 +250,20 @@ struct ItemOps {
         return item.id;
     }
 
+    bool isCurrency(std::int32_t base) const
+    {
+        return s.rules_.baseItemInt(base, "itemtype", 0) == 23;
+    }
+
+    // A placed credit pickup gets its denomination from the UTI. A scripted
+    // CreateItemOnObject instead supplies its own stack (0052f570).
+    std::uint32_t makeLoot(const std::string& resref) const
+    {
+        const auto* templ = templateFor(resref);
+        const int stack = templ && isCurrency(templ->baseItem) ? templ->stackSize : 1;
+        return makeItem(resref, stack, true);
+    }
+
     void setCostScale(std::int32_t baseItem, float scale) const { s.itemCostScale_[baseItem] = scale; }
 
     InventoryItem toInventory(const script::GameObject& item) const
@@ -390,7 +404,7 @@ struct ItemOps {
         const kotor::Entity& entity = s.scene_.entities[index];
         if (kind == Kind::Placeable) {
             for (const std::string& resref : entity.lootItems) {
-                const std::uint32_t made = makeItem(resref, 1, true);
+                const std::uint32_t made = makeLoot(resref);
                 if (made != script::kObjectInvalid) {
                     setInt(*object(made), "item_owner", id);
                     holder->inventory.push_back(made);
@@ -399,7 +413,7 @@ struct ItemOps {
             return;
         }
         for (const kotor::CreatureItem& entry : entity.creatureItems) {
-            const std::uint32_t made = makeItem(entry.resref, 1, true);
+            const std::uint32_t made = makeLoot(entry.resref);
             if (made == script::kObjectInvalid) {
                 continue;
             }
@@ -615,7 +629,8 @@ struct ItemOps {
         for (const std::uint32_t id : holder->inventory) {
             const script::GameObject* item = object(id);
             if (item != nullptr && item->valid && attrInt(*item, "item_slot", -1) < 0) {
-                list.push_back(attrStr(*item, "item_resref"));
+                const auto units = std::clamp<std::int64_t>(attrInt(*item, "item_stack", 1), 1, 65535);
+                list.insert(list.end(), static_cast<std::size_t>(units), attrStr(*item, "item_resref"));
             }
         }
     }
@@ -668,6 +683,16 @@ struct ItemOps {
         const Kind kind = kindOf(holderArg);
         if (held == nullptr || !held->valid || !hasItemShape(*held) || kind == Kind::None) {
             return script::kObjectInvalid;
+        }
+        // 0055d330 hands itemtype 23's stack (+0x28c) to 004f3db0, then
+        // consumes the object. Price is not the denomination (credits001 costs zero).
+        if (kind == Kind::Party && isCurrency(static_cast<std::int32_t>(held->baseItem))) {
+            const auto amount = static_cast<std::int32_t>(attrInt(*held, "item_gold", attrInt(*held, "item_stack", 1)));
+            detach(item);
+            held->valid = false;
+            setInt(*held, "destroyed", 1);
+            s.addCreatureGold(world().pc, amount);
+            return item;
         }
         // CItemRepository::AddItem 0055d330: a Pazaak card never enters the party's inventory; it becomes
         // a PARTYTABLE count and the item is deleted, with no acquire event.
@@ -744,9 +769,11 @@ struct ItemOps {
                     stock.remaining = 1;
                     s.merchants_[merchant].stock.push_back(std::move(stock));
                 }
-            } else if (kind == Kind::Placeable) {
-                syncLootList(holder);
             }
+        }
+        // A complete merge changes the stack even though no new row was appended.
+        if (kind == Kind::Placeable) {
+            syncLootList(holder);
         }
         if (!wasParty && nowParty) {
             fireAcquired(result, from);
@@ -754,6 +781,19 @@ struct ItemOps {
             fireLost(item, previous == 0 ? pc() : previous);
         }
         return result;
+    }
+
+    void spendUnit(std::uint32_t item) const
+    {
+        if (!isItem(item)) {
+            return;
+        }
+        const auto count = static_cast<std::int32_t>(attrInt(*object(item), "item_stack", 1));
+        if (count > 1) {
+            setStack(item, count - 1);
+        } else {
+            destroy(item);
+        }
     }
 
     void setStack(std::uint32_t item, std::int32_t count) const
@@ -1067,6 +1107,35 @@ struct ItemOps {
         const auto known = s.itemEffectState_.find(creature);
         if (known != s.itemEffectState_.end() && known->second.hash == hash && known->second.count == present) {
             return;
+        }
+        // NPCs attack with their derived weapon profiles. A scripted weapon
+        // change used to update only the model and effects, leaving the
+        // original UTC attack in place (e.g. the swoop platform rescue).
+        if (kind == Kind::Creature && entityIndex < s.scene_.entities.size()) {
+            auto& npc = s.scene_.entities[entityIndex];
+            const auto* holder = object(creature);
+            if (npc.stats.combatDerived && holder && attrInt(*holder, "inv_loaded") != 0) {
+                // Derive on a scratch entity so class and ability save bonuses
+                // are not added again. Keep the original inventory for loading.
+                kotor::Entity profile;
+                profile.tag = npc.tag;
+                profile.stats = npc.stats;
+                profile.stats.combatDerived = false;
+                for (const Worn& one : worn) {
+                    if (one.slot == 4 || one.slot == 5 || (one.slot >= 14 && one.slot <= 16)) {
+                        profile.creatureItems.push_back(
+                            {one.resref, false, one.slot, true, one.upgrades, *one.properties});
+                    }
+                }
+                s.rules_.deriveCreatureCombat(profile);
+                npc.stats.mainHand = profile.stats.mainHand;
+                npc.stats.offHand = profile.stats.offHand;
+                npc.attackBonus = profile.attackBonus;
+                npc.damageMin = profile.damageMin;
+                npc.damageMax = profile.damageMax;
+                npc.ranged = profile.ranged;
+                npc.attackRange = profile.attackRange;
+            }
         }
         std::erase_if(held, [](const AppliedEffect& e) { return e.itemProperty; });
         std::set<std::int32_t> feats;
@@ -1449,7 +1518,8 @@ void GameSession::addCreatureGold(std::uint32_t creature, std::int32_t amount)
     ItemOps ops(*this);
     switch (ops.kindOf(creature)) {
     case ItemOps::Kind::Party:
-        gold_ = std::max<std::int32_t>(0, gold_ + amount);
+        // 004f3db0 caps the party balance. Widen before addition to avoid overflow.
+        gold_ = static_cast<std::int32_t>(std::clamp<std::int64_t>(static_cast<std::int64_t>(gold_) + amount, 0, 999999999));
         statusFeedback(1, amount); // ACT_322, ACT_444
         if (amount != 0 && localization_) {
             // 42437 "Credits Received: <CUSTOM0>" / 42627 "Credits Lost: <CUSTOM0>".
@@ -1579,7 +1649,10 @@ bool GameSession::openLoot(std::size_t entityIndex)
     ItemOps ops(*this);
     const std::uint32_t container = objectForEntity(entityIndex);
     const std::vector<std::uint32_t> items = ops.carried(container);
-    if (items.empty()) {
+    // A scripted receptacle can still accept an item after the player took everything.
+    const auto& hooks = scene_.entities[entityIndex].scripts;
+    const auto disturbed = hooks.find("OnInvDisturbed");
+    if (items.empty() && (disturbed == hooks.end() || disturbed->second.empty())) {
         return false;
     }
     lootItems_.clear();
@@ -1592,6 +1665,69 @@ bool GameSession::openLoot(std::size_t entityIndex)
     setUiPanel(UiPanel::Loot);
     ops.api().raiseHook(container, "OnOpen", {{"lastOpenedBy", scriptWorld_.pc}});
     logEvent("loot " + scene_.entities[entityIndex].tag + " x" + std::to_string(lootItems_.size()));
+    return true;
+}
+
+bool GameSession::canPlaceLootItem(std::size_t index)
+{
+    if (activePanel() != UiPanel::Loot || lootEntity_ < 0
+        || static_cast<std::size_t>(lootEntity_) >= scene_.entities.size()
+        || index >= inventory().size()) {
+        return false;
+    }
+    const auto& container = scene_.entities[static_cast<std::size_t>(lootEntity_)];
+    const InventoryItem& row = inventory()[index];
+    ItemOps ops(*this);
+    return container.hasInventory && container.open && !container.dead && !container.locked
+        && row.stack > 0 && !row.equipped && ops.isItem(row.object)
+        && ops.ownerOf(row.object) == scriptWorld_.pc && ops.slotOf(row.object) < 0
+        && attrInt(*ops.object(row.object), "item_plot") == 0;
+}
+
+bool GameSession::placeLootItem(std::size_t index)
+{
+    if (!canPlaceLootItem(index)) {
+        return false;
+    }
+    ItemOps ops(*this);
+    const int opened = lootEntity_;
+    const auto container = objectForEntity(static_cast<std::size_t>(opened));
+    const InventoryItem source = inventory()[index];
+    std::uint32_t id = source.object;
+    if (source.stack > 1) {
+        // Split a single unit, preserving identification, charges and item properties.
+        // The remainder stays in the party's repository with its original identity.
+        const script::GameObject original = *ops.object(id);
+        auto& unit = scriptWorld_.addObject(original.tag, original.area, original.baseItem, true);
+        unit.attrs = original.attrs;
+        unit.locals = original.locals;
+        setInt(unit, "item_owner", 0);
+        setInt(unit, "item_stack", 1);
+        id = unit.id;
+        ops.setStack(source.object, source.stack - 1);
+    }
+    const auto moved = ops.addTo(id, container, scriptWorld_.pc);
+    if (moved == script::kObjectInvalid) {
+        if (id != source.object) {
+            ops.setStack(source.object, source.stack);
+            ops.destroy(id);
+        }
+        return false;
+    }
+    // addTo sends the lost event for owned items. The split unit was unowned.
+    if (id != source.object) {
+        ops.fireLost(moved, scriptWorld_.pc);
+    }
+    ops.disturb(container, kDisturbAdded, moved, scriptWorld_.pc);
+    // The script may consume items, close the panel or change the scene.
+    if (lootEntity_ == opened && activePanel() == UiPanel::Loot
+        && static_cast<std::size_t>(opened) < scene_.entities.size()
+        && objectForEntity(static_cast<std::size_t>(opened)) == container) {
+        lootItems_.clear();
+        for (const auto held : ops.carried(container)) {
+            lootItems_.push_back(ops.toInventory(*ops.object(held)));
+        }
+    }
     return true;
 }
 
@@ -1609,12 +1745,11 @@ bool GameSession::takeLootItem(std::size_t index)
         return false;
     }
     const std::string resref = lootItems_[index].resref;
-    if (const script::GameObject* item = ops.object(id); item != nullptr && attrInt(*item, "item_gold") > 0) {
-        // A body bag's credits (00588690) are taken as party gold. ENGINE READING: the retail take
-        // path for the credits item was not traced.
-        const std::int32_t amount = static_cast<std::int32_t>(attrInt(*item, "item_gold"));
-        ops.destroy(id);
-        addCreatureGold(scriptWorld_.pc, amount);
+    if (const script::GameObject* item = ops.object(id); item != nullptr && ops.isCurrency(lootItems_[index].baseItem)) {
+        const auto amount = attrInt(*item, "item_gold", attrInt(*item, "item_stack", 1));
+        if (ops.addTo(id, scriptWorld_.pc, container) == script::kObjectInvalid) {
+            return false;
+        }
         lootItems_.erase(lootItems_.begin() + static_cast<std::ptrdiff_t>(index));
         logEvent("take " + resref + " " + std::to_string(amount) + " credits");
         if (lootItems_.empty()) {
@@ -1920,16 +2055,7 @@ std::int32_t GameSession::securityKitBonus(std::uint32_t item)
 
 void GameSession::spendSecurityKit(std::uint32_t item)
 {
-    ItemOps ops(*this);
-    if (!ops.isItem(item)) {
-        return;
-    }
-    const std::int32_t stack = static_cast<std::int32_t>(attrInt(*ops.object(item), "item_stack", 1));
-    if (stack > 1) {
-        ops.setStack(item, stack - 1);
-    } else {
-        ops.destroy(item);
-    }
+    ItemOps(*this).spendUnit(item);
 }
 
 bool GameSession::useItem(std::uint32_t item, std::uint32_t user, std::uint32_t target, std::int32_t powerSpell)
@@ -1955,14 +2081,11 @@ bool GameSession::useItem(std::uint32_t item, std::uint32_t user, std::uint32_t 
     }
     const kotor::TwoDa* spells = tableFor(install_, "spells");
     bool usable = false;
+    bool singleUse = false;
     std::vector<std::string> scripts;
     std::vector<std::int32_t> spellIds;
     for (const kotor::ItemTemplate::Property& property : templ->properties) {
         if (property.name != kItemPropertyActivateItem || !property.useable) {
-            continue;
-        }
-        usable = true;
-        if (spells == nullptr) {
             continue;
         }
         // 004f8c70 (AddItemCastSpellActions) takes the spell id from the ActivateItem property's subtype (+2, via
@@ -1970,6 +2093,13 @@ bool GameSession::useItem(std::uint32_t item, std::uint32_t user, std::uint32_t 
         // spells.2da row for the player's use and the AI's alike; retail never reads iprp_spells. powerSpell only
         // picks which property an AI talent means.
         if (powerSpell >= 0 && property.subtype != powerSpell) {
+            continue;
+        }
+        usable = true;
+        // iprp_costtable row 3 selects iprp_chargecost. Its Single_Use
+        // row consumes a unit even when the UTI has no charges.
+        singleUse |= property.costTable == 3 && property.costValue == 1;
+        if (spells == nullptr) {
             continue;
         }
         const std::int32_t spell = property.subtype;
@@ -2019,18 +2149,19 @@ bool GameSession::useItem(std::uint32_t item, std::uint32_t user, std::uint32_t 
         context["itemTarget"] = spellTarget;
         api.runScript(script, user, context);
     }
-    // Spend a charge; when none are left the use consumes one of the stack. An
-    // item with no charges (equipment with an activation) is not consumed.
-    const std::int64_t charges = attrInt(gear, "item_charges");
-    if (charges > 0) {
+    // A module or impact script can destroy the activated item itself.
+    if (!ops.isItem(item)) {
+        return true;
+    }
+    const std::int64_t charges = attrInt(*ops.object(item), "item_charges");
+    if (singleUse) {
+        ops.spendUnit(item);
+    } else if (charges > 0) {
         setInt(*ops.object(item), "item_charges", charges - 1);
         if (charges - 1 == 0) {
-            const std::int32_t stack = static_cast<std::int32_t>(attrInt(gear, "item_stack", 1));
-            if (stack > 1) {
-                ops.setStack(item, stack - 1);
+            ops.spendUnit(item);
+            if (ops.isItem(item)) {
                 setInt(*ops.object(item), "item_charges", templ->charges);
-            } else {
-                ops.destroy(item);
             }
         }
     }
@@ -2632,7 +2763,9 @@ int runItemsFamilyTest(GameSession& game)
     const auto countIn = [&](const std::string& item) {
         std::size_t count = 0;
         for (const InventoryItem& row : game.inventory()) {
-            count += lowerStr(row.resref) == lowerStr(item) ? 1u : 0u;
+            if (lowerStr(row.resref) == lowerStr(item)) {
+                count += static_cast<std::size_t>(std::max(0, row.stack));
+            }
         }
         return count;
     };
@@ -2650,6 +2783,22 @@ int runItemsFamilyTest(GameSession& game)
         return 40;
     }
     const std::uint32_t npc = game.objectForEntityIndex(npcIndex);
+    {
+        ItemOps ops(game);
+        const auto initial = game.gold();
+        const auto pickup = ops.makeLoot("g_i_credits001");
+        check(pickup != script::kObjectInvalid && ops.addTo(pickup, pc, script::kObjectInvalid) != script::kObjectInvalid
+                  && game.gold() == initial + 5 && !ops.isItem(pickup) && countIn("g_i_credits001") == 0,
+              "credit_pickup_uses_uti_stack_not_price");
+        check(ops.addTo(pickup, pc, script::kObjectInvalid) == script::kObjectInvalid && game.gold() == initial + 5,
+              "credit_pickup_consumed_once");
+        game.giveItem("g_i_credits003", pc, 7);
+        check(game.gold() == initial + 12 && countIn("g_i_credits003") == 0, "scripted_credit_stack");
+        game.setGoldForTest(999999998);
+        game.addCreatureGold(pc, 50);
+        check(game.gold() == 999999999, "credit_cap_004f3db0");
+        game.setGoldForTest(initial);
+    }
     std::string resref = "g_i_medeqpmnt01";
     {
         ItemOps ops(game);
@@ -2734,7 +2883,7 @@ int runItemsFamilyTest(GameSession& game)
         game.runScriptNcsForTest("items_take_pc", take.bytes(), pc);
         game.flushScriptEvents();
     }
-    check(countIn(resref) == pcCountBefore + 1, "pc_inventory_gained_row");
+    check(countIn(resref) == pcCountBefore + 1, "pc_inventory_gained_item");
     check(game.itemPossessedBy(pc, tag) != script::kObjectInvalid
               && game.itemPossessedBy(npc, tag) == script::kObjectInvalid,
           "possession_moved_to_pc");
@@ -2767,6 +2916,23 @@ int runItemsFamilyTest(GameSession& game)
         game.setPositionForTest(game.scene().entities[locker].position);
         check(game.openLoot(locker), "container_opened");
         check(game.itemsOf(lockerObject).size() == lootBefore, "container_holds_item_objects");
+        // Put a single unit in the locker and take it back. Keep the fixture's
+        // original contents intact for the persistence check below.
+        const std::string grenade = "g_w_fraggren01";
+        const auto initial = countIn(grenade);
+        const auto pair = game.giveItem(grenade, pc, 2);
+        const auto row = std::find_if(game.inventory().begin(), game.inventory().end(),
+                                      [&](const InventoryItem& item) { return item.object == pair; });
+        const auto index = static_cast<std::size_t>(row - game.inventory().begin());
+        const bool deposited = row != game.inventory().end() && game.placeLootItem(index);
+        check(deposited && countIn(grenade) == initial + 1, "container_deposit_one_from_stack");
+        if (deposited) {
+            const auto placed = std::find_if(game.loot().begin(), game.loot().end(),
+                                             [&](const InventoryItem& item) { return item.resref == grenade; });
+            check(placed != game.loot().end()
+                      && game.takeLootItem(static_cast<std::size_t>(placed - game.loot().begin()))
+                      && countIn(grenade) == initial + 2, "container_deposit_can_be_recovered");
+        }
         const std::string takenResref =
             game.loot().empty() ? std::string() : game.loot().front().resref;
         const std::size_t takenBefore = countIn(takenResref);
@@ -2777,6 +2943,7 @@ int runItemsFamilyTest(GameSession& game)
                   && game.itemsOf(lockerObject).size() == lootBefore - 1,
               "container_lost_the_item");
         game.closeLoot();
+        check(!game.placeLootItem(index), "closed_container_refuses_deposit");
     }
     const auto travel = [&](const std::string& module) {
         game.runScriptNcsForTest("items_travel",
@@ -2909,6 +3076,22 @@ int runItemsFamilyTest(GameSession& game)
         game.flushScriptEvents();
         logInfo(concat("items family: medpac hp ", before, " -> ", game.playerHp()));
         check(game.playerHp() > before, "medpac_heals");
+    }
+
+    {
+        const auto pcNow = game.scriptWorld().pc;
+        const auto pack = game.giveItem("g_i_medeqpmnt02", pcNow, 2, script::kObjectInvalid);
+        ItemOps ops(game);
+        const auto units = [&]() {
+            return ops.isItem(pack) ? attrInt(*ops.object(pack), "item_stack", 1) : 0;
+        };
+        const auto initial = units();
+        check(initial >= 2 && !game.useItem(pack, pcNow, pcNow, 9999) && units() == initial,
+              "unknown_item_power_preserves_stack");
+        check(game.useItem(pack, pcNow, pcNow) && units() == initial - 1, "single_use_spends_one");
+        ops.setStack(pack, 1);
+        check(game.useItem(pack, pcNow, pcNow) && !ops.isItem(pack)
+                  && !game.useItem(pack, pcNow, pcNow), "last_medpac_cannot_be_reused");
     }
 
     // ---- retail: the medpac heals its user whoever it was aimed at (005b6210 case 10, 004cdf50 event 8).

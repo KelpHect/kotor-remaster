@@ -928,6 +928,32 @@ bool NavMesh::waypointRoute(const RouteTest& test, Vec3 start, Vec3 goal, std::v
     traceStage("shortened", test, out);
     out = shorten(wide, out, false, true, 1.1f);
     out = cutCorners(test, out);
+    // A PTH edge can run through the swung leaf of an open door. The room ray
+    // accepts that edge, but the body sweep aborts it on every retry. Keep the
+    // waypoint route on either side and walk around the leaf on the local grid.
+    for (std::size_t i = 1; i < out.size(); ++i) {
+        std::size_t hit = static_cast<std::size_t>(-1);
+        if (bare.entities == nullptr
+            || bare.objects(out[i - 1], out[i], -1.0e6f, 1.0e6f, &hit) != LineHit::Door
+            || hit >= bare.entities->size() || !(*bare.entities)[hit].open) {
+            continue;
+        }
+        std::size_t end = i;
+        while (end < out.size() && !bare.stands(out[end])) {
+            ++end;
+        }
+        std::vector<Vec3> detour;
+        if (end == out.size() || !GridPlanner(bare, out[i - 1], out[end]).run(detour) || detour.size() < 2) {
+            continue;
+        }
+        detour.back() = out[end];
+        if (!bare.clear(detour[detour.size() - 2], detour.back())) {
+            continue;
+        }
+        out.erase(out.begin() + i, out.begin() + end + 1);
+        out.insert(out.begin() + i, detour.begin() + 1, detour.end());
+        i += detour.size() - 2;
+    }
     traceStage("cut", test, out);
     return true;
 }
@@ -955,7 +981,9 @@ bool NavMesh::safeSpot(const RouteTest& test, Vec3 point, float reach, bool line
             return false;
         }
         const Vec3 spot{x, y, height(tri, x, y)};
-        if (!test.stands(spot)) {
+        // A replacement for a physically blocked point must leave room for
+        // the walker. stands() alone also accepts occupied points.
+        if (!test.stands(spot) || test.body(spot, spot) != nullptr) {
             return false;
         }
         if (sees) {

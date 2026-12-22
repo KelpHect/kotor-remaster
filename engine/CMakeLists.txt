@@ -455,9 +455,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                  COMMAND kotor_engine --module tar_m02af --door-test --null --headless)
         add_test(NAME kotor_walk_collision
                  COMMAND kotor_engine --module end_m01aa --walk-test --null --headless)
-        # Walk tooling (app/WalkTools.h, tests/walk/STEPS.md): a script plays the opening through the player's own
-        # paths. The script holds the part of the route that passes today; it only grows. The full route to the
-        # next stop is tests/walk/opening_full.walk (not a test until it passes).
+        # Keep the short Soldier tutorial and the Scoundrel route through the escape pod separate.
         add_test(NAME kotor_walk_opening
                  COMMAND kotor_engine --new-game --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/opening.walk"
                          --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
@@ -467,6 +465,16 @@ if(KOTOR_ENGINE_BUILD_TESTS)
             ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
             PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
             TIMEOUT 1200)
+        add_test(NAME kotor_walk_opening_full
+                 COMMAND kotor_engine --new-game --new-game-slot 0
+                         --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/opening_full.walk"
+                         --null --headless --fixed-dt 0.05 --no-audio --no-movies
+                         --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_opening_full/saves"
+                         --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_opening_full/settings.ini")
+        set_tests_properties(kotor_walk_opening_full PROPERTIES
+            ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+            PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+            TIMEOUT 1800)
         # Capture tooling for a drawn lightsaber (tests/walk/saber.walk): jedi, give ... equip, stance draw / sheathe.
         add_test(NAME kotor_walk_saber
                  COMMAND kotor_engine --module end_m01aa --third-person --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/saber.walk"
@@ -493,10 +501,14 @@ if(KOTOR_ENGINE_BUILD_TESTS)
             if(NOT IS_DIRECTORY "${KOTOR_RETAIL_SAVES}/${saveFolder}")
                 return()
             endif()
+            set(walk_dt 0.0166667)
+            if(ARGC GREATER 4)
+                set(walk_dt "${ARGV4}")
+            endif()
             add_test(NAME ${name}
                      COMMAND kotor_engine --module end_m01aa --state-trace-load "${KOTOR_RETAIL_SAVES}/${saveFolder}"
                              --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/${walk}"
-                             --null --headless --fixed-dt 0.0166667 --no-audio --no-movies
+                             --null --headless --fixed-dt "${walk_dt}" --no-audio --no-movies
                              --saves-dir "${CMAKE_BINARY_DIR}/test_profile/${name}/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/test_profile/${name}/settings.ini")
             set_tests_properties(${name} PROPERTIES
@@ -504,14 +516,55 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                 PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
                 TIMEOUT ${timeout})
         endfunction()
-        # Taris, save by save (the user's K1_TarisSaves set): every file starts from a real save and ends where the next starts.
+        # Taris checkpoints. Each walk loads one original save. Some segments overlap or skip areas.
         kotor_add_save_walk(kotor_walk_taris_start taris_start.walk "K1_TarisSaves_1of2/000014 - Game13" 1200)
+        kotor_add_save_walk(kotor_walk_taris_disguise taris_disguise.walk "K1_TarisSaves_1of2/000014 - Game13" 1200)
         kotor_add_save_walk(kotor_walk_taris_1 taris_1.walk "K1_TarisSaves_1of2/000049 - Game48" 1200)
         kotor_add_save_walk(kotor_walk_taris_2 taris_2.walk "K1_TarisSaves_1of2/000057 - Game56" 1200)
         kotor_add_save_walk(kotor_walk_taris_3 taris_3.walk "K1_TarisSaves_1of2/000087 - Game86" 1200)
         kotor_add_save_walk(kotor_walk_taris_4 taris_4.walk "K1_TarisSaves_1of2/000092 - Game91" 1200)
         kotor_add_save_walk(kotor_walk_taris_5 taris_5.walk "K1_TarisSaves_1of2/000095 - Game94" 1200)
+        if(TEST kotor_walk_taris_5)
+            set(KOTOR_MINE_CHECKPOINT "${CMAKE_BINARY_DIR}/test_profile/kotor_mine_checkpoint")
+            file(MAKE_DIRECTORY "${KOTOR_MINE_CHECKPOINT}")
+            kotor_add_save_walk(kotor_mine_checkpoint_prepare mine_checkpoint_prepare.walk "K1_TarisSaves_1of2/000095 - Game94" 600)
+            set_tests_properties(kotor_mine_checkpoint_prepare PROPERTIES
+                WORKING_DIRECTORY "${KOTOR_MINE_CHECKPOINT}" FIXTURES_SETUP disarmed_mine)
+            add_test(NAME kotor_mine_checkpoint
+                     COMMAND kotor_engine --module tar_m05aa --load --save "${KOTOR_MINE_CHECKPOINT}/disarmed.txt"
+                         --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/mine_checkpoint.walk"
+                         --saves-dir "${KOTOR_MINE_CHECKPOINT}/saves"
+                         --settings-file "${KOTOR_MINE_CHECKPOINT}/settings.ini"
+                         --null --headless --fixed-dt 0.0166667 --no-audio --no-movies)
+            set_tests_properties(kotor_mine_checkpoint PROPERTIES
+                ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}" FIXTURES_REQUIRED disarmed_mine
+                PASS_REGULAR_EXPRESSION "WALK RESULT PASS" TIMEOUT 300)
+        endif()
         kotor_add_save_walk(kotor_walk_taris_6 taris_6.walk "K1_TarisSaves_2of2/000112 - Game111" 1200)
+        kotor_add_save_walk(kotor_walk_taris_garage_lift taris_garage_lift.walk "K1_TarisSaves_2of2/000120 - Game119" 1200)
+        kotor_add_save_walk(kotor_walk_taris_workshop taris_workshop.walk "K1_TarisSaves_2of2/000120 - Game119" 1200)
+        kotor_add_save_walk(kotor_walk_taris_garage taris_garage.walk "K1_TarisSaves_2of2/000122 - Game121" 1200)
+        kotor_add_save_walk(kotor_walk_taris_swoop_handoff taris_swoop_handoff.walk "K1_TarisSaves_2of2/000126 - Game125" 1200)
+        kotor_add_save_walk(kotor_walk_taris_races taris_races.walk "K1_TarisSaves_2of2/000126 - Game125" 1200)
+        kotor_add_save_walk(kotor_walk_taris_swoop_race taris_swoop_race.walk "K1_TarisSaves_2of2/000129 - Game128" 1200)
+        kotor_add_save_walk(kotor_walk_taris_swoop_rescue taris_swoop_rescue.walk "K1_TarisSaves_2of2/000130 - Game129" 1200)
+        kotor_add_save_walk(kotor_walk_taris_messenger taris_messenger.walk "K1_TarisSaves_2of2/000132 - Game131" 1200)
+        kotor_add_save_walk(kotor_walk_taris_droid taris_droid.walk "K1_TarisSaves_2of2/000137 - Game136" 1200)
+        kotor_add_save_walk(kotor_walk_taris_sith taris_sith.walk "K1_TarisSaves_2of2/000142 - Game141" 1200)
+        if(TEST kotor_walk_taris_sith)
+            set(KOTOR_SITH_CHECKPOINT "${CMAKE_BINARY_DIR}/test_profile/kotor_sith_checkpoint")
+            add_test(NAME kotor_sith_checkpoint
+                     COMMAND kotor_engine --saves-dir "${KOTOR_SITH_CHECKPOINT}/saves"
+                         --settings-file "${KOTOR_SITH_CHECKPOINT}/settings.ini"
+                         --original-save-load "${KOTOR_RETAIL_SAVES}/K1_TarisSaves_2of2/000142 - Game141"
+                         --save "${KOTOR_SITH_CHECKPOINT}/checkpoint.txt" --null --headless)
+            set_tests_properties(kotor_sith_checkpoint PROPERTIES ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}"
+                                 PASS_REGULAR_EXPRESSION "original save checkpoint: module object list preserved" TIMEOUT 300)
+        endif()
+        kotor_add_save_walk(kotor_walk_taris_estate taris_estate.walk "K1_TarisSaves_2of2/000147 - Game146" 1200)
+        kotor_add_save_walk(kotor_walk_taris_hudrow taris_hudrow.walk "K1_TarisSaves_2of2/000156 - Game155" 1200)
+        kotor_add_save_walk(kotor_walk_taris_hangar taris_hangar.walk "K1_TarisSaves_2of2/000157 - Game156" 1200)
+        kotor_add_save_walk(kotor_walk_taris_escape taris_escape.walk "K1_TarisSaves_2of2/000158 - Game157" 1200)
         # Manaan, save by save (My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin): each walk ends where the next save starts.
         kotor_add_save_walk(kotor_walk_manaan_a manaan_a.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000235 - Game234" 1200)
         # Gap: saves 256-320 are Tatooine and Kashyyyk (other lanes). Save 321 is the return to Ahto City.
@@ -567,7 +620,31 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_korriban_d korriban_d.walk "My kotor saves 1.1/5. Korriban/000453 - Game452" 1800)
         kotor_add_save_walk(kotor_walk_kas_chuundar_a kas_chuundar_a.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000312 - Game311" 1200)
         kotor_add_save_walk(kotor_walk_unk_a unk_a.walk "My kotor saves 1.1/6. Unknown world + star forge/000464 - Game463" 1800)
+        kotor_add_save_walk(kotor_walk_finale_approach finale_approach.walk "My kotor saves 1.1/6. Unknown world + star forge/000545 - Game544" 1200)
+        kotor_add_save_walk(kotor_walk_finale_duel finale_duel.walk "My kotor saves 1.1/6. Unknown world + star forge/000545 - Game544" 1800 0.05)
+        kotor_add_save_walk(kotor_walk_finale_malak finale_malak.walk "My kotor saves 1.1/6. Unknown world + star forge/000548 - Game547" 1200)
         kotor_add_save_walk(kotor_walk_leviathan_a leviathan_a.walk "My kotor saves 1.1/4. Leviathan/000365 - Game364" 1800)
+        # Quest checkpoints start independently from the named original saves.
+        # Keep the longer routes above to catch failures between checkpoints.
+        kotor_add_save_walk(kotor_walk_dantooine_cort dantooine_cort.walk "My kotor saves 1.1/2. Dantooine/000140 - Game139" 300)
+        kotor_add_save_walk(kotor_walk_dantooine_jon_reward dantooine_jon_reward.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000175 - Game174" 300)
+        kotor_add_save_walk(kotor_walk_dantooine_jon dantooine_jon.walk "My kotor saves 1.1/2. Dantooine/000145 - Game144" 300)
+        kotor_add_save_walk(kotor_walk_dantooine_nemo dantooine_nemo.walk "My kotor saves 1.1/2. Dantooine/000146 - Game145" 300)
+        kotor_add_save_walk(kotor_walk_kashyyyk_jaarak kashyyyk_jaarak.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000317 - Game316" 300)
+        kotor_add_save_walk(kotor_walk_leviathan_command leviathan_command.walk "My kotor saves 1.1/4. Leviathan/000373 - Game372" 300)
+        kotor_add_save_walk(kotor_walk_leviathan_escape leviathan_escape.walk "My kotor saves 1.1/4. Leviathan/000390 - Game389" 300)
+        kotor_add_save_walk(kotor_walk_leviathan_hangar leviathan_hangar.walk "My kotor saves 1.1/4. Leviathan/000383 - Game382" 300)
+        kotor_add_save_walk(kotor_walk_leviathan_rescue leviathan_rescue.walk "My kotor saves 1.1/4. Leviathan/000371 - Game370" 300)
+        kotor_add_save_walk(kotor_walk_leviathan_security leviathan_security.walk "My kotor saves 1.1/4. Leviathan/000369 - Game368" 300)
+        kotor_add_save_walk(kotor_walk_taris_forcefield taris_forcefield.walk "K1_TarisSaves_2of2/000110 - Game109" 300)
+        kotor_add_save_walk(kotor_walk_taris_gendar taris_gendar.walk "K1_TarisSaves_1of2/000089 - Game88" 300)
+        kotor_add_save_walk(kotor_walk_taris_janice taris_janice.walk "My kotor saves 1.1/1. Taris and endar spire/000109 - Game108" 300)
+        kotor_add_save_walk(kotor_walk_taris_kebla taris_kebla.walk "K1_TarisSaves_1of2/000020 - Game19" 300)
+        kotor_add_save_walk(kotor_walk_taris_mission taris_mission.walk "K1_TarisSaves_1of2/000072 - Game71" 300)
+        kotor_add_save_walk(kotor_walk_taris_outcasts taris_outcasts.walk "K1_TarisSaves_2of2/000104 - Game103" 300)
+        kotor_add_save_walk(kotor_walk_taris_sarna taris_sarna.walk "My kotor saves 1.1/1. Taris and endar spire/000024 - Game23" 300)
+        kotor_add_save_walk(kotor_walk_taris_serum taris_serum.walk "K1_TarisSaves_2of2/000105 - Game104" 300)
+        kotor_add_save_walk(kotor_walk_taris_vulkar taris_vulkar.walk "K1_TarisSaves_2of2/000115 - Game114" 300)
         add_test(NAME kotor_dialogue
                  COMMAND kotor_engine --module end_m01aa --dialogue-test --null --headless)
         add_test(NAME kotor_family_pathfinding
