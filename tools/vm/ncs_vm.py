@@ -175,11 +175,6 @@ class VM:
             raise VMError("stack or type check failed")
         return self.stack.pop().value
 
-    def _peek(self, n: int = 1) -> list[Value]:
-        if len(self.stack) < n:
-            raise VMError(f"stack underflow: need {n}, have {len(self.stack)}")
-        return self.stack[-n:]
-
     def _push_default(self, typ: str) -> None:
         self.stack.extend(default_cells(typ))
 

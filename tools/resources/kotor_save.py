@@ -1132,13 +1132,6 @@ class SaveWriter:
 # CLI
 
 
-def _load_json_arg(path: str | None):
-    if not path:
-        return None
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
 def _write_json(path: str, obj) -> None:
     ensure_writable_target(path)
     p = Path(path)

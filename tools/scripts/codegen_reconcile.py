@@ -71,13 +71,6 @@ def _clone(ins: ncs.Instruction, offset: int, ops=None) -> ncs.Instruction:
     return out
 
 
-def _new(shape: str, name: str, qualifier, ops, size: int,
-         offset: int = -1) -> ncs.Instruction:
-    opcode = next(op for op, ent in ncs.SHAPES.items() if ent[0] == name)
-    return ncs.Instruction(offset=offset, opcode=opcode, name=name, shape=shape,
-                           qualifier=qualifier, ops=list(ops), raw=b"", size=size)
-
-
 # ---------------------------------------------------------------- struct slices
 def _group_templates(orig: list[ncs.Instruction]):
     """Return {(base, size, field): (CPTOPBP template, DESTRUCT template)}."""
