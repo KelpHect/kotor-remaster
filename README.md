@@ -68,6 +68,7 @@ Full build, test and flag reference: [`engine/docs/BUILD.md`](engine/docs/BUILD.
 
 ## Documentation
 
+- [Campaign plan](plan.md) and [open work](todo.md) — playability criteria and remaining routes
 - [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md) — program lanes, phases, gates, verification
 - [`docs/K1_PLAYABILITY.md`](docs/K1_PLAYABILITY.md) — current playable surface, stability checks and remaining gaps
 - [`docs/EVIDENCE.md`](docs/EVIDENCE.md) — the full verified-progress log and sprint reports
