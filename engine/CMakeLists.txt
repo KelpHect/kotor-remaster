@@ -1045,6 +1045,16 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                              --saves-dir "${CMAKE_BINARY_DIR}/world_k2/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/world_k2/settings.ini")
             set_tests_properties(kotor_world_k2 PROPERTIES TIMEOUT 300)
+            add_test(NAME kotor_walk_k2_intro
+                     COMMAND kotor_engine --install "${KOTOR2_TEST_INSTALL}" --module 001EBO
+                             --input-script "${CMAKE_CURRENT_SOURCE_DIR}/tests/walk/k2_intro.walk"
+                             --null --headless --fixed-dt 0.05 --no-audio --no-movies
+                             --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_k2_intro/saves"
+                             --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_walk_k2_intro/settings.ini")
+            set_tests_properties(kotor_walk_k2_intro PROPERTIES
+                PASS_REGULAR_EXPRESSION "WALK RESULT PASS"
+                FAIL_REGULAR_EXPRESSION "WALK script-fail step=|WALK RESULT FAIL"
+                TIMEOUT 300)
         endif()
         set_tests_properties(kotor_scene_stats kotor_scene_assert kotor_door_transition
                              kotor_taris_transition kotor_walk_collision kotor_dialogue kotor_world_sim

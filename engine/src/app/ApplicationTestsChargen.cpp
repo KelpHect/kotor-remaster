@@ -1306,6 +1306,19 @@ int runK2Test(GameSession& game)
     const auto dialog = install.find("3cfd", 2029, &source);
     check(dialog.has_value(), "dlg_resource");
     check(source.find("001EBO_dlg.erf") != std::string::npos, "dlg_erf_layer");
+    const auto intro = install.find("intro", 2029);
+    check(intro.has_value(), "intro_dlg_resource");
+    if (intro) {
+        const auto dlg = kotor::Dlg::parse(kotor::Gff::parse(*intro, "intro.dlg"), nullptr, "intro");
+        check(!dlg.starting.empty() && dlg.starting.front() == 3 && !dlg.startingActive.empty()
+                  && dlg.startingActive.front() == "c_local_set" && !dlg.startingParams.empty()
+                  && dlg.startingParams.front().negate && dlg.startingParams.front().first.integers[0] == 40
+                  && dlg.startingParams.front().first.text == "tr_journal", "intro_start_parameters");
+        check(dlg.entries.size() > 3 && dlg.entries[3].script == "a_video_effect"
+                  && dlg.entries[3].scriptParams.integers[0] == 1 && dlg.entries[3].script2 == "a_local_set"
+                  && dlg.entries[3].scriptParams2.integers[0] == 40
+                  && dlg.entries[3].scriptParams2.text == "tr_journal", "intro_action_parameters");
+    }
 
     // Scene built through GameSession.
     const kotor::Scene& scene = game.scene();

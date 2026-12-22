@@ -1854,7 +1854,7 @@ int WalkDriver::doExpect(GameSession& game)
     };
     const std::vector<std::string> args = positional();
     if (args.empty()) {
-        return done(game, false, "reason=usage: expect module|dialogue|global|journal|item|alive|dead|near|credits|party ...");
+        return done(game, false, "reason=usage: expect module|dialogue|scriptfailures|localbool|global|journal|item|alive|dead|near|credits|party ...");
     }
     const std::string& what = args[0];
     if (what == "module" && args.size() >= 2) {
@@ -1868,6 +1868,31 @@ int WalkDriver::doExpect(GameSession& game)
         }
         const auto actual = game.dialogueResref();
         return verdict(lowerText(actual) == lowerText(args[1]), concat("dlg=", actual));
+    }
+    if (what == "scriptfailures" && args.size() == 3) {
+        std::istringstream input(args[2]);
+        int expected = 0;
+        if (!(input >> expected) || !input.eof() || expected < 0) {
+            return done(game, false, "reason=invalid-script-failure-count");
+        }
+        scanScripts(game);
+        return verdict(compare(scriptFailTotal_, args[1], expected), concat("count=", scriptFailTotal_));
+    }
+    if (what == "localbool" && args.size() == 5) {
+        std::istringstream input(args[2]);
+        int index = 0;
+        if (!(input >> index) || !input.eof() || index < 0 || index > 95 || args[3] != "="
+            || (args[4] != "0" && args[4] != "1")) {
+            return done(game, false, "reason=usage: expect localbool <tag> <index> = 0|1");
+        }
+        const auto& world = game.scriptWorld();
+        const auto object = world.byTag(args[1]);
+        if (object == script::kObjectInvalid) {
+            return verdict(false, "reason=missing-object-" + args[1]);
+        }
+        // The script API returns the bit mask, so bit 40 reads as 256 when set.
+        const bool actual = world.localBoolean(object, index) != 0;
+        return verdict(actual == (args[4] == "1"), concat("value=", actual));
     }
     if (what == "global" && args.size() >= 4) {
         const std::int64_t value = game.scriptWorld().getGlobal(args[1]).asInt();

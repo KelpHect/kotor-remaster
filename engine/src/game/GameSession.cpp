@@ -732,6 +732,7 @@ GameSession::GameSession(std::string installPath, std::string module, int langua
         throw kotor::FormatError("cannot load module " + module);
     }
     runtime_ = std::make_unique<script::ActionRuntime>(&scriptWorld_, this);
+    runtime_->setKotOR2(install_.profile().kind == kotor::GameKind::KotOR2);
     runtime_->setSelfAware(true);
     runtime_->setContinuations(true);
     runtime_->setTraceEvents(traceActions_);
@@ -1319,7 +1320,8 @@ std::optional<script::Value> GameSession::runScript(const std::string& resref,
 
 std::optional<script::Value> GameSession::runScriptWith(const std::string& resref,
                                                         std::uint32_t self,
-                                                        const ScriptContext& context)
+                                                        const ScriptContext& context,
+                                                        kotor::DlgScriptParams params)
 {
     // Retail runs events from a queue, so the only script inside a script is ExecuteScript,
     // and it refuses a ninth nested run (005d2260). This engine also runs hooks and dialogue
@@ -1369,7 +1371,9 @@ std::optional<script::Value> GameSession::runScriptWith(const std::string& resre
     vm.setScriptName(resref);
     vm.setLiveObjectConstants(actualSelf);
     const auto firstNewFunctor = scriptWorld_.nextFunctor;
+    const auto* outerParams = std::exchange(scriptParams_, &params);
     const script::VmResult result = vm.run();
+    scriptParams_ = outerParams;
     // A placeable can own a timed cutscene (tar02_preraid, docs/recon/50_ANIMATION_SKINNING.md).
     // Honor its pause only with a matching delayed resume. An unpaired pause on a cutscene
     // object, as in end_room5, must still pass straight through.
@@ -4809,10 +4813,10 @@ bool GameSession::startConversation(std::uint32_t owner, const std::string& resr
 
 bool GameSession::selectDialogueStart()
 {
-    const std::uint32_t owner = activeDialogue_->npcObject;
     const std::uint32_t generation = dialogueGeneration_;
     const std::vector<std::uint32_t> starting = activeDialogue_->dlg.starting;
     const std::vector<std::string> startingActive = activeDialogue_->dlg.startingActive;
+    const auto startingParams = activeDialogue_->dlg.startingParams;
     const std::size_t entryCount = activeDialogue_->dlg.entries.size();
     std::uint32_t entry = UINT32_MAX;
     // StartingList.Active: first truthy link wins, an empty Active is
@@ -4830,8 +4834,9 @@ bool GameSession::selectDialogueStart()
         const std::string activeScript =
             i < startingActive.size() ? startingActive[i] : std::string{};
         bool condition = true;
-        if (!activeScript.empty()) {
-            condition = scriptValueTruthy(runScriptWith(activeScript, owner, dialogueContext()));
+        const auto params = i < startingParams.size() ? startingParams[i] : kotor::DlgLinkParams{};
+        if (!activeScript.empty() || !params.active2.empty()) {
+            condition = dialogueLinkPasses(activeScript, {}, params);
             scriptLog_.push_back("dialogue condition " + activeScript + " entry="
                                  + std::to_string(candidate) + " = "
                                  + (condition ? "1" : "0"));
@@ -4927,11 +4932,24 @@ bool GameSession::dialogueSpeakerResolves(const std::string& speaker)
 
 // A link condition lives on the link (RepliesList/EntriesList .Active). Shipped
 // nodes carry no node-level Active; a hand-built one has to pass as well.
-bool GameSession::dialogueLinkPasses(const std::string& linkActive, const std::string& nodeActive)
+bool GameSession::dialogueLinkPasses(const std::string& linkActive, const std::string& nodeActive,
+                                     const kotor::DlgLinkParams& params)
 {
     const std::uint32_t owner = activeDialogue_->npcObject;
-    if (!linkActive.empty()
-        && !scriptValueTruthy(runScriptWith(linkActive, owner, dialogueContext()))) {
+    const auto generation = dialogueGeneration_;
+    const bool k2 = install_.profile().kind == kotor::GameKind::KotOR2;
+    const auto evaluate = [&](const std::string& name, const kotor::DlgScriptParams& args, bool negate) {
+        const auto value = runScriptWith(name, owner, dialogueContext(), args);
+        return value.has_value() && (scriptValueTruthy(value) != negate);
+    };
+    bool passes = linkActive.empty() || evaluate(linkActive, params.first, k2 && params.negate);
+    if (!activeDialogue_ || dialogueGeneration_ != generation) {
+        return false;
+    }
+    if (k2 && !params.active2.empty() && (linkActive.empty() || passes != params.useOr)) {
+        passes = evaluate(params.active2, params.second, params.negate2);
+    }
+    if (!passes || !activeDialogue_ || dialogueGeneration_ != generation) {
         return false;
     }
     return nodeActive.empty()
@@ -4951,7 +4969,8 @@ std::vector<std::uint32_t> GameSession::passingReplies(const kotor::DlgEntry& en
         const std::string link = i < entry.repliesActive.size() ? entry.repliesActive[i]
                                                                 : std::string{};
         const std::string node = activeDialogue_->dlg.replies[reply].active;
-        if (dialogueLinkPasses(link, node)) {
+        const auto params = i < entry.repliesParams.size() ? entry.repliesParams[i] : kotor::DlgLinkParams{};
+        if (dialogueLinkPasses(link, node, params)) {
             passing.push_back(reply);
         }
     }
@@ -4976,7 +4995,8 @@ std::uint32_t GameSession::firstPassingEntry(const kotor::DlgReply& reply)
         const std::string link = i < reply.entriesActive.size() ? reply.entriesActive[i]
                                                                 : std::string{};
         const std::string node = activeDialogue_->dlg.entries[entry].active;
-        if (dialogueLinkPasses(link, node)) {
+        const auto params = i < reply.entriesParams.size() ? reply.entriesParams[i] : kotor::DlgLinkParams{};
+        if (dialogueLinkPasses(link, node, params)) {
             return entry;
         }
     }
@@ -4991,12 +5011,16 @@ std::uint32_t GameSession::firstPassingEntry(const kotor::DlgReply& reply)
 template <typename Node>
 bool GameSession::applyDialogueNode(const Node& node, std::uint32_t generation)
 {
-    if (!node.script.empty()) {
-        runScriptWith(node.script, activeDialogue_->npcObject, dialogueContext());
-        logEvent("dialog script " + node.script);
-        if (!activeDialogue_.has_value() || dialogueGeneration_ != generation) {
-            return false;
+    const auto runNodeScript = [&](std::string name, const kotor::DlgScriptParams& params) {
+        if (!name.empty()) {
+            runScriptWith(name, activeDialogue_->npcObject, dialogueContext(), params);
+            logEvent("dialog script " + name);
         }
+        return activeDialogue_.has_value() && dialogueGeneration_ == generation;
+    };
+    if (!runNodeScript(node.script, node.scriptParams)
+        || (install_.profile().kind == kotor::GameKind::KotOR2 && !runNodeScript(node.script2, node.scriptParams2))) {
+        return false;
     }
     if (!node.quest.empty()) {
         logEvent("dialog quest " + node.quest);
@@ -7613,8 +7637,22 @@ std::optional<std::vector<script::Value>> GameSession::action(
         return std::vector<script::Value>{};
     case 365: // GetLastPazaakResult
         return intCells(lastPazaakResult_ < 0 ? 0 : lastPazaakResult_);
-    case 768: // IsMoviePlaying
+    case 768: // K2 GetScriptParameter uses one-based indices. K1 IsMoviePlaying has no arguments.
+        if (install_.profile().kind == kotor::GameKind::KotOR2) {
+            const auto index = intArg(0);
+            return intCells(scriptParams_ && index >= 1 && index <= 5
+                ? scriptParams_->integers[static_cast<std::size_t>(index - 1)] : 0);
+        }
         return intCells(moviePlaying_ ? 1 : 0);
+    case 831: // K2 GetScriptStringParameter
+        if (install_.profile().kind == kotor::GameKind::KotOR2) {
+            return std::vector<script::Value>{script::Value::makeString(scriptParams_ ? scriptParams_->text : "")};
+        }
+        return std::nullopt;
+    case 845: // K2 GetPartyLeader
+        return install_.profile().kind == kotor::GameKind::KotOR2 ? std::optional{objectCells(controlledObject())} : std::nullopt;
+    case 851: // K2 GetIsXBox
+        return install_.profile().kind == kotor::GameKind::KotOR2 ? std::optional{intCells(0)} : std::nullopt;
     case 769: // QueueMovie(movie, bSkippable): queues only
         queueMovie(stringArg(0), intArg(1) != 0);
         return std::vector<script::Value>{};

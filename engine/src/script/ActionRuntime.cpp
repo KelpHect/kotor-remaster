@@ -289,10 +289,36 @@ std::vector<Value> ActionRuntime::argVector(const Args& args, std::size_t index)
     return {Value::makeFloat(0.0), Value::makeFloat(0.0), Value::makeFloat(0.0)};
 }
 
+const ActionSpec& ActionRuntime::specForAction(std::uint16_t id) const
+{
+    if (kotOR2_) {
+        // K2 nwscript.nss reassigns K1's IsMoviePlaying and adds actions beyond the K1 table.
+        static constexpr ActionSpec createItem{31, "CreateItemOnObject", ReturnKind::Object, 4,
+            {ParamKind::String, ParamKind::Object, ParamKind::Int, ParamKind::Int}};
+        static constexpr ActionSpec conversation{204, "ActionStartConversation", ReturnKind::Void, 15,
+            {ParamKind::Object, ParamKind::String, ParamKind::Int, ParamKind::Int, ParamKind::Int,
+             ParamKind::String, ParamKind::String, ParamKind::String, ParamKind::String, ParamKind::String,
+             ParamKind::String, ParamKind::Int, ParamKind::Int, ParamKind::Int, ParamKind::Int}};
+        static constexpr ActionSpec parameter{768, "GetScriptParameter", ReturnKind::Int, 1, {ParamKind::Int}};
+        static constexpr ActionSpec text{831, "GetScriptStringParameter", ReturnKind::String, 0, {}};
+        static constexpr ActionSpec leader{845, "GetPartyLeader", ReturnKind::Object, 0, {}};
+        static constexpr ActionSpec xbox{851, "GetIsXBox", ReturnKind::Int, 0, {}};
+        switch (id) {
+        case 31: return createItem;
+        case 204: return conversation;
+        case 768: return parameter;
+        case 831: return text;
+        case 845: return leader;
+        case 851: return xbox;
+        }
+    }
+    return actionSpec(id);
+}
+
 std::vector<Value> ActionRuntime::ret(std::uint16_t actionId) const
 {
     std::vector<Value> out;
-    appendDefault(out, actionSpec(actionId).returnKind);
+    appendDefault(out, specForAction(actionId).returnKind);
     return out;
 }
 
@@ -303,7 +329,7 @@ std::string ActionRuntime::localKey(const Args& args, std::size_t index) const
 
 std::uint32_t ActionRuntime::firstObjectArg(const Args& args, std::uint16_t actionId) const
 {
-    const ActionSpec& spec = actionSpec(actionId);
+    const ActionSpec& spec = specForAction(actionId);
     for (std::size_t i = 0; i < spec.paramCount; ++i) {
         if (spec.params[i] == ParamKind::Object) {
             return argObject(args, i);
@@ -361,7 +387,7 @@ std::vector<Value> ActionRuntime::call(std::uint16_t actionId, const Args& args,
 {
     auto result = callInner(actionId, args, vm);
     if (aiTraceEnabled() && (aiTraceAll() || vm.scriptName() == "k_ai_master" || vm.scriptName() == "k_sp1_generic")) {
-        std::string line = "AICALL self=o" + std::to_string(contextObject("self")) + " " + actionSpec(actionId).name + "(";
+        std::string line = "AICALL self=o" + std::to_string(contextObject("self")) + " " + specForAction(actionId).name + "(";
         for (const auto& a : args) { for (const Value& v : a) { line += aiTraceCell(v); } line += ","; }
         line += ") ->";
         for (const Value& r : result) { line += " " + aiTraceCell(r); }
@@ -372,7 +398,7 @@ std::vector<Value> ActionRuntime::call(std::uint16_t actionId, const Args& args,
 
 std::vector<Value> ActionRuntime::callInner(std::uint16_t actionId, const Args& args, Vm& vm)
 {
-    const ActionSpec& spec = actionSpec(actionId);
+    const ActionSpec& spec = specForAction(actionId);
     const std::string name = spec.name;
     if (traceEvents_ && world_ != nullptr) {
         world_->events.push_back(WorldEvent{world_->time, actionId, name, "unknown"});
@@ -407,7 +433,7 @@ std::vector<Value> ActionRuntime::callInner(std::uint16_t actionId, const Args& 
 
 std::string ActionRuntime::fallbackKind(std::uint16_t actionId, Vm& vm)
 {
-    const std::string name = actionSpec(actionId).name;
+    const std::string name = specForAction(actionId).name;
     const Args none;
     const std::uint64_t queuedBefore = actionsQueued_;
     if (specific(name, none, vm, actionId).has_value()) {
@@ -622,9 +648,9 @@ std::vector<Value> ActionRuntime::swmg(const std::string& name, const Args& args
     }
     if (startsWith(name, "SWMG_Adjust")) {
         const std::string key = name.substr(11);
-        const std::size_t index = actionSpec(actionId).paramCount == 0
+        const std::size_t index = specForAction(actionId).paramCount == 0
             ? 0
-            : static_cast<std::size_t>(actionSpec(actionId).paramCount - 1);
+            : static_cast<std::size_t>(specForAction(actionId).paramCount - 1);
         store[key] = Value::makeInt(store[key].asInt() + argInt(args, index));
         generic_.insert(name);
         return ret(actionId);

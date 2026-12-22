@@ -984,6 +984,19 @@ struct DlgNodePresentation {
     float camFieldOfView = -1.0f;
 };
 
+struct DlgScriptParams {
+    std::array<std::int32_t, 5> integers{};
+    std::string text;
+};
+
+struct DlgLinkParams {
+    DlgScriptParams first, second;
+    std::string active2;
+    bool negate = false;
+    bool negate2 = false;
+    bool useOr = false;
+};
+
 struct DlgEntry : DlgNodePresentation {
     std::string speaker;
     std::string listener;
@@ -1010,6 +1023,9 @@ struct DlgEntry : DlgNodePresentation {
     // RepliesList[i].Active, parallel to `replies`. The condition lives on the
     // link, not the node; a shorter vector means unconditional.
     std::vector<std::string> repliesActive;
+    std::vector<DlgLinkParams> repliesParams;
+    std::string script2;
+    DlgScriptParams scriptParams, scriptParams2;
 };
 
 struct DlgReply : DlgNodePresentation {
@@ -1037,6 +1053,9 @@ struct DlgReply : DlgNodePresentation {
     std::vector<std::uint32_t> entries;
     // EntriesList[i].Active, parallel to `entries`.
     std::vector<std::string> entriesActive;
+    std::vector<DlgLinkParams> entriesParams;
+    std::string script2;
+    DlgScriptParams scriptParams, scriptParams2;
 };
 
 struct Dlg {
@@ -1059,6 +1078,7 @@ struct Dlg {
     std::string endConversation;
     std::string endConversationAbort;
     bool skippable = true;
+    std::vector<DlgLinkParams> startingParams;
 
     // entryGender/replyGender pick the feminine TLK text (when attached) for NPC
     // lines (the speaker's gender) and player lines (the player's gender).

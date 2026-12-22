@@ -44,6 +44,8 @@ class Vm;
 class ActionSink {
 public:
     virtual ~ActionSink() = default;
+    // The VM must pop arguments using the same signature the sink dispatches.
+    virtual const ActionSpec& specForAction(std::uint16_t id) const;
     virtual std::vector<Value> call(std::uint16_t actionId,
                                     const std::vector<std::vector<Value>>& args, Vm& vm) = 0;
     // Register a captured action closure. The default sink (typed-default VM)

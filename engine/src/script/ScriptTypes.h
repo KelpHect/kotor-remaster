@@ -126,7 +126,7 @@ struct Value {
 enum class ParamKind : std::uint8_t { None, Int, Float, String, Object, Vector, Engine, Action };
 enum class ReturnKind : std::uint8_t { Void, Int, Float, String, Object, Vector, Engine };
 
-constexpr int kMaxActionParams = 12;
+constexpr int kMaxActionParams = 15; // K2 ActionStartConversation adds three trailing integers.
 
 struct ActionSpec {
     std::uint16_t id = 0;

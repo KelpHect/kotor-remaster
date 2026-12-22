@@ -234,9 +234,14 @@ bool Vm::valuesEqual(const Value& a, const Value& b) const
     throw VmError("cell of no comparable type"); // retail -0x6d
 }
 
+const ActionSpec& ActionSink::specForAction(std::uint16_t id) const
+{
+    return actionSpec(id);
+}
+
 void Vm::doAction(const Instruction& ins)
 {
-    const ActionSpec& spec = actionSpec(ins.actionId);
+    const ActionSpec& spec = sink_ != nullptr ? sink_->specForAction(ins.actionId) : actionSpec(ins.actionId);
     std::vector<std::vector<Value>> args;
     args.reserve(ins.actionArgc);
     // Handlers pop what they declare, so a cell a stale script pushed beyond that stays on

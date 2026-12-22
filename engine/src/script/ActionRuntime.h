@@ -66,6 +66,8 @@ public:
     World& world() { return *world_; }
     const World& world() const { return *world_; }
     void setHost(ActionHost* host) { host_ = host; }
+    void setKotOR2(bool enabled) { kotOR2_ = enabled; }
+    const ActionSpec& specForAction(std::uint16_t id) const override;
     ActionHost* host() const { return host_; }
     void setTraceEvents(bool enabled) { traceEvents_ = enabled; }
     const std::vector<WorldEvent>& traceHistory() const { return traceHistory_; }
@@ -241,6 +243,7 @@ private:
     std::uint64_t actionsQueued_ = 0;
     std::map<std::string, std::uint32_t> context_;
     bool selfAware_ = false;
+    bool kotOR2_ = false;
     bool continuations_ = false;
 };
 

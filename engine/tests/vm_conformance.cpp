@@ -815,6 +815,34 @@ void runSpecial(Report& report)
                      out + " left " + std::to_string(world.timers.size()), "6 7 left 1");
     }
 
+    // The same runtime can switch games. Only K2 consumes the index above the sentinel.
+    {
+        ActionRuntime runtime;
+        const auto run = [&](Code code) {
+            Vm vm(decodeNcs(code.retn().file()), &runtime);
+            const VmResult result = vm.run();
+            return outcomeText(result, vm.stack());
+        };
+        const auto k1 = [&] {
+            const auto& movie = runtime.specForAction(768);
+            return std::string(movie.name) == "IsMoviePlaying" && movie.paramCount == 0
+                && movie.returnKind == ReturnKind::Int && runtime.specForAction(31).paramCount == 3
+                && runtime.specForAction(204).paramCount == 12
+                && run(Code{}.ci(42).action(768, 0)) == ok("i:42 i:0");
+        };
+        const bool initial = k1();
+        runtime.setKotOR2(true);
+        const auto& param = runtime.specForAction(768);
+        const bool signatures = std::string(param.name) == "GetScriptParameter" && param.paramCount == 1
+            && param.params[0] == ParamKind::Int && param.returnKind == ReturnKind::Int
+            && runtime.specForAction(31).paramCount == 4 && runtime.specForAction(204).paramCount == 15;
+        const auto result = run(Code{}.ci(42).ci(3).action(768, 1).action(831, 0).action(845, 0).action(851, 0));
+        runtime.setKotOR2(false);
+        report.check("runtime switches K1 to K2 and back", "K1 and K2 nwscript.nss",
+                     !initial ? "bad initial K1" : !signatures ? "bad K2 signatures" : !k1() ? "bad restored K1" : result,
+                     ok("i:42 i:0 s: o:7f000000 i:0"));
+    }
+
     // Conversions read as the shipped CRT does.
     const auto actionOn = [](Code code) {
         World world;

@@ -254,9 +254,30 @@ Dlg Dlg::parse(const Gff& gff, const Tlk* tlk, std::string name, int entryGender
         return replaceStrref(gff.locString(field));
     };
     const auto action = [&](const GffField& field, std::int32_t* out) {
-        if (field.type == GffType::Int32 || field.type == GffType::UInt32 || field.type == GffType::Int16
-            || field.type == GffType::UInt16 || field.type == GffType::Int8 || field.type == GffType::UInt8) {
+        if (field.type == GffType::Int32 || field.type == GffType::UInt32) {
+            // Gff::integer converts through float, which can lose bits of a script argument.
+            *out = static_cast<std::int32_t>(field.data);
+        } else if (field.type == GffType::Int16 || field.type == GffType::UInt16
+                   || field.type == GffType::Int8 || field.type == GffType::UInt8) {
             *out = gff.integer(field);
+        }
+    };
+    const auto readParams = [&](std::uint32_t s, const std::string& prefix,
+                                DlgScriptParams& first, DlgScriptParams& second) {
+        for (std::size_t i = 0; i < first.integers.size(); ++i) {
+            const std::string label = prefix + std::to_string(i + 1);
+            if (const GffField* v = gff.field(s, label)) {
+                action(*v, &first.integers[i]);
+            }
+            if (const GffField* v = gff.field(s, label + "b")) {
+                action(*v, &second.integers[i]);
+            }
+        }
+        if (const GffField* v = gff.field(s, prefix + "StrA")) {
+            first.text = gff.text(*v);
+        }
+        if (const GffField* v = gff.field(s, prefix + "StrB")) {
+            second.text = gff.text(*v);
         }
     };
     const auto camera = [&](std::uint32_t structure, std::int32_t& cameraId,
@@ -285,6 +306,11 @@ Dlg Dlg::parse(const Gff& gff, const Tlk* tlk, std::string name, int entryGender
     // QuestEntry, PlotIndex, PlotXPPercentage, Delay, WaitFlags, Listener and
     // Speaker are per-node fields; replies carry the same set in shipped data.
     const auto nodeFields = [&](std::uint32_t s, auto& node) {
+        if (const GffField* v = gff.field(s, "Script2")) {
+            node.script2 = gff.text(*v);
+        }
+        readParams(s, "ActionParam", node.scriptParams, node.scriptParams2);
+        std::copy_n(node.scriptParams.integers.begin(), 4, node.action);
         if (const GffField* v = gff.field(s, "CamFieldOfView"); v != nullptr && gff.number(*v) > 0.0f) {
             node.camFieldOfView = gff.number(*v);
         }
@@ -350,6 +376,21 @@ Dlg Dlg::parse(const Gff& gff, const Tlk* tlk, std::string name, int entryGender
         const GffField* active = gff.field(link, "Active");
         return active != nullptr ? gff.text(*active) : std::string{};
     };
+    const auto linkParams = [&](std::uint32_t link) {
+        DlgLinkParams params;
+        readParams(link, "Param", params.first, params.second);
+        if (const GffField* v = gff.field(link, "Active2")) {
+            params.active2 = gff.text(*v);
+        }
+        const auto flag = [&](const char* label) {
+            const GffField* v = gff.field(link, label);
+            return v != nullptr && gff.integer(*v) != 0;
+        };
+        params.negate = flag("Not");
+        params.negate2 = flag("Not2");
+        params.useOr = flag("Logic");
+        return params;
+    };
     if (const GffField* f = gff.field(root, "EntryList"); f != nullptr) {
         for (const std::uint32_t s : gff.list(*f)) {
             DlgEntry entry;
@@ -366,12 +407,6 @@ Dlg Dlg::parse(const Gff& gff, const Tlk* tlk, std::string name, int entryGender
             if (const GffField* v = gff.field(s, "Quest"); v != nullptr) {
                 entry.quest = gff.text(*v);
             }
-            for (int i = 0; i < 4; ++i) {
-                const std::string label = "ActionParam" + std::to_string(i + 1);
-                if (const GffField* v = gff.field(s, label); v != nullptr) {
-                    action(*v, &entry.action[i]);
-                }
-            }
             camera(s, entry.cameraId, entry.cameraAnimation, entry.cameraAngle,
                    entry.camVidEffect, entry.camHeightOffset, entry.tarHeightOffset);
             if (const GffField* v = gff.field(s, "Comment"); v != nullptr) {
@@ -385,6 +420,7 @@ Dlg Dlg::parse(const Gff& gff, const Tlk* tlk, std::string name, int entryGender
                     if (const GffField* idx = gff.field(link, "Index"); idx != nullptr) {
                         entry.replies.push_back(static_cast<std::uint32_t>(gff.integer(*idx)));
                         entry.repliesActive.push_back(linkActive(link));
+                        entry.repliesParams.push_back(linkParams(link));
                     }
                 }
             }
@@ -408,12 +444,6 @@ Dlg Dlg::parse(const Gff& gff, const Tlk* tlk, std::string name, int entryGender
             if (const GffField* v = gff.field(s, "Quest"); v != nullptr) {
                 reply.quest = gff.text(*v);
             }
-            for (int i = 0; i < 4; ++i) {
-                const std::string label = "ActionParam" + std::to_string(i + 1);
-                if (const GffField* v = gff.field(s, label); v != nullptr) {
-                    action(*v, &reply.action[i]);
-                }
-            }
             camera(s, reply.cameraId, reply.cameraAnimation, reply.cameraAngle,
                    reply.camVidEffect, reply.camHeightOffset, reply.tarHeightOffset);
             if (const GffField* v = gff.field(s, "Comment"); v != nullptr) {
@@ -427,6 +457,7 @@ Dlg Dlg::parse(const Gff& gff, const Tlk* tlk, std::string name, int entryGender
                     if (const GffField* idx = gff.field(link, "Index"); idx != nullptr) {
                         reply.entries.push_back(static_cast<std::uint32_t>(gff.integer(*idx)));
                         reply.entriesActive.push_back(linkActive(link));
+                        reply.entriesParams.push_back(linkParams(link));
                     }
                 }
             }
@@ -458,11 +489,8 @@ Dlg Dlg::parse(const Gff& gff, const Tlk* tlk, std::string name, int entryGender
         for (const std::uint32_t s : gff.list(*f)) {
             if (const GffField* idx = gff.field(s, "Index"); idx != nullptr) {
                 dlg.starting.push_back(static_cast<std::uint32_t>(gff.integer(*idx)));
-                std::string active;
-                if (const GffField* a = gff.field(s, "Active"); a != nullptr) {
-                    active = gff.text(*a);
-                }
-                dlg.startingActive.push_back(std::move(active));
+                dlg.startingActive.push_back(linkActive(s));
+                dlg.startingParams.push_back(linkParams(s));
             }
         }
     }

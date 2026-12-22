@@ -947,7 +947,8 @@ public:
     // Run a script with an explicit event context. Saves and restores the outer
     // context, so nested runs cannot corrupt the calling script.
     std::optional<script::Value> runScriptWith(const std::string& resref, std::uint32_t self,
-                                               const ScriptContext& context);
+                                               const ScriptContext& context,
+                                               kotor::DlgScriptParams params = {});
     // Test fixtures: a compiled script served by resref ahead of the install.
     void addScriptForTest(const std::string& resref, std::vector<std::uint8_t> bytes);
     // Retail drops a global globalcat.2da does not declare, so a gate's read-out must say it is one.
@@ -1153,7 +1154,8 @@ private:
     void clearDialogueState();
     void completeArrival();
     ScriptContext dialogueContext() const;
-    bool dialogueLinkPasses(const std::string& linkActive, const std::string& nodeActive);
+    bool dialogueLinkPasses(const std::string& linkActive, const std::string& nodeActive,
+                            const kotor::DlgLinkParams& params = {});
     template <typename Node>
     bool applyDialogueNode(const Node& node, std::uint32_t generation);
     std::vector<std::uint32_t> passingReplies(const kotor::DlgEntry& entry);
@@ -1585,6 +1587,7 @@ private:
 
     script::World scriptWorld_;
     std::unique_ptr<script::ActionRuntime> runtime_;
+    const kotor::DlgScriptParams* scriptParams_ = nullptr;
     std::unique_ptr<WorldSim> sim_;
     std::unique_ptr<nav::Runtime> nav_;
     MoveOutcome moveOutcome_ = MoveOutcome::None;

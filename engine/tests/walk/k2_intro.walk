@@ -1,0 +1,8 @@
+expect module 001ebo
+idle 5
+expect dialogue intro
+expect localbool tr_journal 40 = 1
+dialogue first timeout=100
+idle 3
+expect scriptfailures = 0
+end
