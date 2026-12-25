@@ -18,6 +18,7 @@ pub use animation::{Animation, AnimationNode, Clip, ClipList, Event};
 pub use effect::{Blend, Emitter, EmitterFlags, EmitterUpdate, Flare, Light, ParticleShape};
 pub use join::{Joined, Joints};
 pub use mesh::{Dangly, Dirt, Face, FaceBox, FaceBoxContent, Mesh, MeshKind, Skin, SkinBone, TangentFrame, UvScroll};
+pub use read::place_at_rest;
 pub use sample::Value;
 pub use track::{Keys, Property, Track, TrackSpan, Tracks};
 

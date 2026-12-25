@@ -121,7 +121,7 @@ struct Ending {
 }
 
 /// The seconds of a step.
-const STEP: f32 = 1.0 / Clock::STEPS_PER_SECOND as f32;
+pub(crate) const STEP: f32 = 1.0 / Clock::STEPS_PER_SECOND as f32;
 
 /// Lets a colour come or go, unless a script of K2 holds the one that is there (K1 0x0062abf0, K2 0x007cbb40).
 pub(crate) fn fade(world: &mut World, fade: Fade) {

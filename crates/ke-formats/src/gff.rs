@@ -115,6 +115,33 @@ impl Gff {
     ///
     /// Fails when it isn't GFF V3.2 or is damaged.
     pub fn read(bytes: &[u8]) -> Result<Self> {
+        let (kind, tables, mut sections) = Self::open(bytes)?;
+        let root = sections.read_struct(&tables, 0, 0)?;
+        Ok(Self { kind, root, tables })
+    }
+
+    /// Reads only the fields of the outermost struct with these labels, and everything in them. For a large file of which
+    /// somebody needs next to nothing this is much faster.
+    ///
+    /// # Errors
+    ///
+    /// Fails when it isn't GFF V3.2, or is damaged in a place that this reads.
+    pub fn read_fields(bytes: &[u8], labels: &[&str]) -> Result<Struct> {
+        let (_, tables, mut sections) = Self::open(bytes)?;
+        let rows = tables.fields_of(0).ok_or_else(|| sections.structs.error("the fields are outside their section"))?;
+        let mut root = Struct::new(tables.structs.first().map_or(u32::MAX, |[id, ..]| *id));
+        for row in rows {
+            let [_, label, _] = *tables.fields.get(*row as usize).unwrap_or(&[0, u32::MAX, 0]);
+            let label = item(&sections.labels, label, 16)?.array()?;
+            if labels.iter().any(|wanted| Label::new(wanted).0 == label) {
+                root.fields.push(sections.read_field(&tables, *row, 0)?);
+            }
+        }
+        Ok(root)
+    }
+
+    /// The kind, the tables and the sections of a file.
+    fn open(bytes: &[u8]) -> Result<([u8; 4], Tables, Sections<'_>)> {
         let mut header = Reader::new(FORMAT, bytes);
         let kind = header.array()?;
         let version = header.clone();
@@ -138,8 +165,7 @@ impl Gff {
             field_indices: words(&section(1)?)?,
             list_indices: words(&section(1)?)?,
         };
-        let mut sections = Sections {
-            tables: &tables,
+        let sections = Sections {
             structs,
             fields,
             labels,
@@ -148,8 +174,7 @@ impl Gff {
             unread_fields: vec![true; tables.fields.len()],
             data_read: 0,
         };
-        let root = sections.read_struct(0, 0)?;
-        Ok(Self { kind, root, tables })
+        Ok((kind, tables, sections))
     }
 
     /// Writes the file. While only values have changed, everything stays in its place, so that a file comes out as it was
@@ -204,7 +229,6 @@ fn words(section: &Reader) -> Result<Vec<u32>> {
 /// The sections of a file while it is read. Every struct, field and byte of data can be used once: that is so in all files
 /// of the games, and it keeps a small damaged file from growing into an endless or huge tree.
 struct Sections<'a> {
-    tables: &'a Tables,
     structs: Reader<'a>,
     fields: Reader<'a>,
     labels: Reader<'a>,
@@ -220,7 +244,7 @@ fn item<'a>(section: &Reader<'a>, index: u32, size: usize) -> Result<Reader<'a>>
 }
 
 impl Sections<'_> {
-    fn read_struct(&mut self, index: u32, depth: usize) -> Result<Struct> {
+    fn read_struct(&mut self, tables: &Tables, index: u32, depth: usize) -> Result<Struct> {
         let row = item(&self.structs, index, 12)?;
         match self.unread_structs.get_mut(index as usize) {
             Some(unread @ true) if depth < MAX_DEPTH => *unread = false,
@@ -228,19 +252,19 @@ impl Sections<'_> {
             Some(false) => return Err(row.error("the struct is used twice")),
             None => return Err(row.error("the struct is outside its section")),
         }
-        let rows = self.tables.fields_of(index).ok_or_else(|| row.error("the fields are outside their section"))?;
-        let fields = rows.iter().map(|row| self.read_field(*row, depth)).collect::<Result<_>>()?;
-        Ok(Struct { id: self.tables.structs[index as usize][0], fields })
+        let rows = tables.fields_of(index).ok_or_else(|| row.error("the fields are outside their section"))?;
+        let fields = rows.iter().map(|row| self.read_field(tables, *row, depth)).collect::<Result<_>>()?;
+        Ok(Struct { id: tables.structs[index as usize][0], fields })
     }
 
-    fn read_field(&mut self, index: u32, depth: usize) -> Result<Field> {
+    fn read_field(&mut self, tables: &Tables, index: u32, depth: usize) -> Result<Field> {
         let row = item(&self.fields, index, 12)?;
         match self.unread_fields.get_mut(index as usize) {
             Some(unread @ true) => *unread = false,
             Some(false) => return Err(row.error("the field is used twice")),
             None => return Err(row.error("the field is outside its section")),
         }
-        let [kind, label, value] = self.tables.fields[index as usize];
+        let [kind, label, value] = tables.fields[index as usize];
         let label = Label(item(&self.labels, label, 16)?.array()?);
         let value = match kind {
             0 => Value::U8(value as u8),
@@ -250,10 +274,11 @@ impl Sections<'_> {
             4 => Value::U32(value),
             5 => Value::I32(value as i32),
             8 => Value::F32(f32::from_bits(value)),
-            STRUCT => Value::Struct(self.read_struct(value, depth + 1)?),
+            STRUCT => Value::Struct(self.read_struct(tables, value, depth + 1)?),
             LIST => {
-                let list = self.tables.list(value).ok_or_else(|| row.error("the list is outside its section"))?;
-                Value::List(list.iter().map(|index| self.read_struct(*index, depth + 1)).collect::<Result<_>>()?)
+                let list = tables.list(value).ok_or_else(|| row.error("the list is outside its section"))?;
+                let list = list.iter().map(|index| self.read_struct(tables, *index, depth + 1));
+                Value::List(list.collect::<Result<_>>()?)
             }
             18 => Value::StrRef(value),
             _ => {
@@ -773,6 +798,17 @@ mod tests {
         let gff = Gff::read(&bytes)?;
         assert_eq!((gff.kind, &gff.root), (*b"UTC ", &every_type()));
         assert_eq!(gff.write(), bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn some_fields_can_be_read_alone() -> Result<()> {
+        let bytes = Gff::new(*b"UTC ", every_type()).write();
+        let part = Gff::read_fields(&bytes, &["List", "ResRef", "Nothing"])?;
+        let whole = every_type();
+        assert_eq!((part.id, part.fields.len()), (whole.id, 2));
+        assert_eq!((part.get("ResRef"), part.list("List")), (whole.get("ResRef"), whole.list("List")));
+        damage(&bytes, |bytes| Gff::read_fields(bytes, &["List", "Name"]).ok().map(|part| part.fields.len() * 1000));
         Ok(())
     }
 

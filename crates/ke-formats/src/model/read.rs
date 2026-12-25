@@ -1,4 +1,4 @@
-use ke_math::{Quat, Vec2, Vec3};
+use ke_math::{Affine3, Quat, Vec2, Vec3};
 
 use super::track::{KeyBytes, floats};
 use super::{
@@ -40,6 +40,35 @@ impl ClipList {
         let clips = clips.map(|pointer| source.clip(pointer).map(|(_, clip)| clip)).collect::<Result<_>>()?;
         Ok(Self { supermodel: header.name(136, 32)?, clips })
     }
+}
+
+/// Where the first node with this name is at rest, in the space of the model, without regard to case. It reads the names and
+/// the tree of an MDL file, and passes over everything else.
+///
+/// # Errors
+///
+/// Fails when the file is cut off or damaged in a place that this reads.
+pub fn place_at_rest(mdl: &[u8], name: &str) -> Result<Option<Vec3>> {
+    let mut source = Source::open(mdl, &[])?;
+    let header = source.header(0, MODEL_HEADER)?;
+    let mut number = None;
+    for (index, pointer) in source.pointers(header.u32(184), header.u32(188))?.into_iter().enumerate() {
+        if number.is_none() && until_zero(source.string(pointer, 64)?).eq_ignore_ascii_case(name.as_bytes()) {
+            number = u16::try_from(index).ok();
+        }
+    }
+    let Some(number) = number else { return Ok(None) };
+    let mut open = vec![(header.u32(40), Affine3::IDENTITY)];
+    while let Some((pointer, parent)) = open.pop() {
+        let node = source.header(pointer, NODE_HEADER)?;
+        let place = parent * Affine3::from_rotation_translation(node.quat(28), node.vec3(16));
+        if node.u16(4) == number {
+            return Ok(Some(place.translation));
+        }
+        let children = source.pointers(node.u32(44), node.u32(48))?;
+        open.extend(children.into_iter().rev().map(|child| (child, place)));
+    }
+    Ok(None)
 }
 
 struct Source<'a> {

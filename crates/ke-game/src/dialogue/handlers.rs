@@ -2,7 +2,8 @@ use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_script::{Action, Event, Text};
 
-use super::{Order, Start, Volume, call, speech, talk, words};
+use super::{Order, Start, Volume, call, camera, speech, talk, words};
+use crate::animation;
 use crate::combat;
 use crate::object::Object;
 use crate::script::{Ctx, Table};
@@ -32,6 +33,18 @@ pub(crate) fn register(table: &mut Table) {
     // K1 gives the creature that the player made, K2 the one that the player controls (K1 0x0053c9c0, K2 0x0069b7c0).
     table.k1(Action::GetPCSpeaker, |ctx: &mut Ctx<'_>| ctx.world.party.player);
     table.k2(Action::GetPCSpeaker, |ctx: &mut Ctx<'_>| ctx.world.party.leader());
+    table.add(Action::SetDialogPlaceableCamera, |ctx: &mut Ctx<'_>, number: i32| {
+        camera::switch(ctx.world, ctx.content, number);
+    });
+    table.add(Action::SetLockOrientationInDialog, |ctx: &mut Ctx<'_>, object: ObjectId, locks: bool| {
+        set_member(&mut ctx.world.dialogue.still, object, locks);
+    });
+    table.add(Action::SetLockHeadFollowInDialog, |ctx: &mut Ctx<'_>, object: ObjectId, locks: bool| {
+        set_member(&mut ctx.world.dialogue.stiff, object, locks);
+        if locks {
+            animation::look_at(ctx.world, object, None, 0.0);
+        }
+    });
     table.add(Action::SetCustomToken, set_custom_token);
     table.add(Action::NoClicksFor, |ctx: &mut Ctx<'_>, seconds: f32| {
         if seconds > 0.0 {
@@ -59,6 +72,14 @@ pub(crate) fn register(table: &mut Table) {
 
 /// The number of a call among the kinds of events (K1 0x005358c0).
 const CONVERSATION: u16 = 7;
+
+/// Puts an object into a list or takes it out.
+fn set_member(list: &mut Vec<ObjectId>, object: ObjectId, is_member: bool) {
+    list.retain(|other| *other != object);
+    if is_member && object.is_valid() {
+        list.push(object);
+    }
+}
 
 /// Gives an order to the object that runs the script, when it takes tasks.
 fn order(ctx: &mut Ctx<'_>, order: Order) {

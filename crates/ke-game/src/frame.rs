@@ -43,6 +43,7 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
         focus: world.objects.get(world.party.leader()).map_or(world.module.entry, Object::position),
         effects: world.effects.pictures().cloned().collect(),
         room: world.area.scenery.seen_from(),
+        camera: crate::dialogue::camera(world, content),
         ..Snapshot::default()
     }
 }
@@ -92,6 +93,7 @@ fn menu(world: &World, content: &Content) -> MenuView {
         quests: world.journal.open.view(content),
         ended_quests: world.journal.ended.view(content),
         items: item::view::pack(world, content),
+        talk: world.dialogue.said(content),
         notices: world.messages.view(),
         companions: party::choice::companions(world, content),
         choice: party::choice::view(&world.party),
@@ -151,17 +153,11 @@ fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) ->
         motions: weapon.plays.iter().map(motion).collect(),
         ..Attachment::default()
     }));
-    let place = if object.animation.now().is_out_of_place() {
-        Place::default()
-    } else {
-        let facing = object.creature().and_then(|creature| creature.manner.stand.facing());
-        Place { position: object.position(), turn: turn(facing.unwrap_or(object.orientation)) }
-    };
     Some(Instance {
         object: object.id(),
         model,
         texture,
-        place,
+        place: place(object),
         environment,
         motions: object.animation.plays().iter().map(motion).collect(),
         attachments,
@@ -176,6 +172,15 @@ fn look(object: &Object, world: &World, content: &Content) -> Option<Look> {
     let [sideways, upwards] = content.looks().creature(creature.appearance)?.arcs?;
     let is_near = world.objects.get(at)?.position().distance(object.position()) <= reach;
     is_near.then_some(Look { at, sideways, upwards })
+}
+
+/// Where the model of an object stands. A clip that moves it through the whole area does so from its origin.
+pub(crate) fn place(object: &Object) -> Place {
+    if object.animation.now().is_out_of_place() {
+        return Place::default();
+    }
+    let facing = object.creature().and_then(|creature| creature.manner.stand.facing());
+    Place { position: object.position(), turn: turn(facing.unwrap_or(object.orientation)) }
 }
 
 /// The turn of a model that looks this way. Models are made to look along +Y.

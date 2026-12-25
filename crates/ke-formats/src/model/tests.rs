@@ -3,7 +3,7 @@ use ke_math::{Quat, Vec2, Vec3};
 use super::made_up::{self, ModelFiles};
 use super::{
     Blend, Clip, ClipList, Dirt, EmitterFlags, EmitterUpdate, Event, FaceBoxContent, Keys, Mesh, MeshKind, Model,
-    ModelClass, NodeKind, ParticleShape, Property, Track,
+    ModelClass, NodeKind, ParticleShape, Property, Track, place_at_rest,
 };
 use crate::damage::damage;
 use crate::{Game, ResRef};
@@ -180,6 +180,18 @@ fn says_where_the_nodes_are_in_a_clip() {
     let bent = root + half_way + model.nodes[knee].position + Vec3::new(0.0, 1.0, 2.0);
     assert_eq!(walk.place(knee, 0.75).translation, bent);
     assert_eq!(walk.place(wall, 0.75).translation, root + model.nodes[wall].position, "it stands as it was made");
+}
+
+#[test]
+fn finds_a_node_at_rest_without_reading_the_model() {
+    for game in [Game::K1, Game::K2] {
+        let files = made_up::model(game);
+        let model = Model::read(&files.mdl, &files.mdx).expect("a whole model");
+        let [root, hip, knee] = [0, 1, 2].map(|node| model.nodes[node].position);
+        assert_eq!(place_at_rest(&files.mdl, "KNEE_G").expect("a whole model"), Some(root + hip + knee));
+        assert_eq!(place_at_rest(&files.mdl, "toe_g").expect("a whole model"), None);
+        damage(&files.mdl, |bytes| place_at_rest(bytes, "Knee_g").ok().map(|_| size_of::<Vec3>()));
+    }
 }
 
 #[test]

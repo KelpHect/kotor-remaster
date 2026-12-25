@@ -6,17 +6,19 @@
 //! `BeginConversation`.
 
 mod call;
+mod camera;
 mod handlers;
 mod line;
 mod speech;
+mod stage;
 mod talk;
 mod words;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use ke_formats::dlg::Dlg;
 use ke_formats::{ResId, ResRef, ResType};
-use ke_frame::ObjectId;
+use ke_frame::{ObjectId, TalkView};
 use ke_reflect::Reflect;
 use ke_script::Text;
 
@@ -25,6 +27,7 @@ pub use speech::{Bark, Volume};
 pub use talk::Talk;
 
 pub(crate) use call::{click, dropped, hear, work};
+pub(crate) use camera::camera;
 pub(crate) use handlers::register;
 pub(crate) use speech::view as bark_view;
 pub(crate) use talk::{answer, skip, update, view};
@@ -55,6 +58,11 @@ pub struct Dialogue {
     dispensable: Vec<Text>,
     /// Whoever leads the party speaks for it, and not the player's character.
     leader_speaks: bool,
+    /// Those whom scripts forbid to turn to others, and those who may not follow them with their heads.
+    still: Vec<ObjectId>,
+    stiff: Vec<ObjectId>,
+    /// What was said last, for the menu.
+    said: VecDeque<Said>,
     /// The line in a bubble.
     bark: Option<Bark>,
     /// Where on the screen a script of K2 wants the next bubbles.
@@ -63,6 +71,14 @@ pub struct Dialogue {
     opens: Time,
     /// The player's clicks don't count before: `NoClicksFor`.
     clicks_from: Time,
+}
+
+/// A line of a conversation, as the menu shows it.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+#[reflect(name = "DialogueSaid")]
+struct Said {
+    speaker: Text,
+    line: Text,
 }
 
 /// What an object brings into conversations.
@@ -93,6 +109,33 @@ impl Dialogue {
         self.talk.as_ref().is_some_and(|talk| talk.has_part(id))
     }
 
+    /// The model whose clips somebody plays in a cutscene, before its own.
+    pub fn stunt(&self, id: ObjectId) -> Option<ResRef> {
+        self.talk.as_ref()?.stage.stunt(id)
+    }
+
+    /// Whether somebody has put its weapons away for the conversation (K1 0x005a0ba0).
+    pub fn hides_weapons(&self, id: ObjectId) -> bool {
+        self.talk.as_ref().is_some_and(|talk| talk.stage.is_unarmed(id))
+    }
+
+    /// Whether somebody has taken off what it wears on its head (K1 0x005a0d10).
+    pub fn hides_headgear(&self, id: ObjectId) -> bool {
+        self.talk.as_ref().is_some_and(|talk| talk.stage.is_bareheaded(id))
+    }
+
+    /// Who speaks, the name of the recording that is heard at a moment, which is also that of the file for the mouth, and the
+    /// step in which it started.
+    pub fn speech(&self, now: Time) -> Option<(ObjectId, ResRef, u64)> {
+        self.talk.as_ref()?.speech(now)
+    }
+
+    /// What was said last, the newest at the end.
+    pub(crate) fn said(&self, content: &Content) -> Vec<TalkView> {
+        let line = |said: &Said| TalkView { speaker: content.decode(&said.speaker), line: content.decode(&said.line) };
+        self.said.iter().map(line).collect()
+    }
+
     /// Whether the player may click at a moment (K1 0x0062f9a0).
     pub fn takes_clicks(&self, now: Time) -> bool {
         !self.active && now >= self.clicks_from
@@ -103,6 +146,17 @@ impl Dialogue {
 fn set_idle(world: &mut World) {
     (world.dialogue.active, world.dialogue.from_afar) = (false, false);
     cinema::give_back_picture(world);
+}
+
+/// Notes what somebody says for the menu, which shows the last 64 lines (K1 0x00630560, 0x0062b680).
+fn note(world: &mut World, content: &Content, speaker: ObjectId, line: &Text) {
+    const MOST: usize = 64;
+    let Some(object) = world.objects.get(speaker).filter(|_| !line.is_empty()) else { return };
+    let said = Said { speaker: object.full_name(content, words::gender(world)), line: line.clone() };
+    if world.dialogue.said.len() == MOST {
+        world.dialogue.said.pop_front();
+    }
+    world.dialogue.said.push_back(said);
 }
 
 /// The world has jumped ahead without the voice that is heard.
@@ -117,9 +171,10 @@ pub(crate) fn arrive(world: &mut World) {
     world.dialogue.opens = world.clock.now() + 1001;
 }
 
-/// The party leaves a module. What was said and set there is forgotten, also the words for texts (K1 0x004b9240).
+/// The party leaves a module. What was set there is forgotten, also the words for texts (K1 0x004b9240).
 pub(crate) fn forget(world: &mut World) {
-    world.dialogue = Dialogue::default();
+    let said = std::mem::take(&mut world.dialogue.said);
+    world.dialogue = Dialogue { said, ..Dialogue::default() };
 }
 
 /// The file of a conversation.

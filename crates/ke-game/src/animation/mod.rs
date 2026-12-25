@@ -86,7 +86,7 @@ fn is_down(world: &World, id: ObjectId) -> bool {
 }
 
 /// Whether a creature moves as if it was in pain (K1 0x004eff30).
-fn is_wounded(object: &Object, content: &Content) -> bool {
+pub(crate) fn is_wounded(object: &Object, content: &Content) -> bool {
     let Some(creature) = object.creature() else { return false };
     let hides_it = content.looks().creature(creature.appearance).is_some_and(|look| look.hides_wounds);
     !hides_it && object.max_hit_points > 0 && object.hit_points as f32 / (object.max_hit_points as f32) < 0.2

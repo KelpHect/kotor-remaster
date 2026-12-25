@@ -1,5 +1,7 @@
 //! The words of a line: what stands for tokens such as `<FullName>`, and how long it takes to read them.
 
+use std::collections::VecDeque;
+
 use ke_formats::gff::Gender;
 use ke_rules::AlignmentGroup;
 use ke_script::Text;
@@ -52,6 +54,26 @@ pub(crate) fn fill(world: &World, content: &Content, text: &Text) -> Text {
     }
     filled.extend_from_slice(rest);
     Text::new(&filled)
+}
+
+/// The pieces of a text that several lines share. `##` divides them, with a letter before and one behind that nobody reads.
+/// None when there is no such mark, when one stands at the beginning, or when there are more than eight pieces
+/// (K1 0x0062add0).
+pub(super) fn pieces(text: &Text) -> VecDeque<Text> {
+    const MOST: usize = 8;
+    let mut rest = text.as_bytes();
+    let mut pieces = VecDeque::new();
+    while let Some(mark) = rest.windows(2).position(|letters| letters == b"##") {
+        if mark == 0 || pieces.len() == MOST {
+            return VecDeque::new();
+        }
+        pieces.push_back(Text::new(&rest[..mark - 1]));
+        rest = rest.get(mark + 3..).unwrap_or_default();
+    }
+    if !pieces.is_empty() && pieces.len() < MOST && !rest.is_empty() {
+        pieces.push_back(Text::new(rest));
+    }
+    pieces
 }
 
 /// What stands for a token.

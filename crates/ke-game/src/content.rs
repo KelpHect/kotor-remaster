@@ -7,13 +7,14 @@ use ke_formats::area::{Are, Git};
 use ke_formats::dlg::Dlg;
 use ke_formats::gff::{Gender, Gff, LocString};
 use ke_formats::ifo::Ifo;
-use ke_formats::model::ClipList;
+use ke_formats::model::{ClipList, Model, place_at_rest};
 use ke_formats::objects::{Source, Utc, Utd, Ute, Uti, Utm, Utp, Uts, Utt};
 use ke_formats::{
     CodePage, FormatError, Game, Jrl, Lyt, Pth, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa,
     Walkmesh,
 };
 use ke_frame::Words;
+use ke_math::Vec3;
 use ke_rules::{Bodies, Rules};
 use ke_script::{Program, Text};
 
@@ -41,6 +42,10 @@ pub struct Content {
     looks: OnceLock<Looks>,
     animations: OnceLock<Rows>,
     models: Models,
+    /// The models that move the cameras of cutscenes.
+    cameras: BTreeMap<ResRef, Arc<Model>>,
+    /// Where a camera looks that shows a model. No clip moves this place.
+    camera_hooks: BTreeMap<ResRef, Vec3>,
     shapes: OnceLock<Shapes>,
     /// The names of all textures.
     textures: BTreeSet<ResRef>,
@@ -164,6 +169,8 @@ impl Content {
             looks: OnceLock::new(),
             animations: OnceLock::new(),
             models: Models::default(),
+            cameras: BTreeMap::new(),
+            camera_hooks: BTreeMap::new(),
             shapes: OnceLock::new(),
             textures: BTreeSet::new(),
         }
@@ -189,27 +196,57 @@ impl Content {
         Ok(content)
     }
 
-    /// Reads what the models say about their clips that creatures, doors, placeables and lightsabers can have. A script can
-    /// make any of them, or change the looks of somebody.
+    /// Reads what the models say about their clips that creatures, doors, placeables and lightsabers can have, and those
+    /// that lend clips to the actors of conversations. A script can make any of them, or change the looks of somebody.
     fn read_models(&mut self, resources: &Resources) -> Result<(), ReadError> {
         self.textures = [ResType::TPC, ResType::TGA].into_iter().flat_map(|kind| resources.names(kind)).collect();
         let is_there = |model| resources.find(ResId::new(model, ResType::MDL)).is_some();
         let weapons = self.rules().map(|rules| hands::models(rules, is_there)).unwrap_or_default();
-        let mut open: Vec<ResRef> = self.looks().models().chain(weapons).collect();
+        let stunts = self.read_cameras(resources)?;
+        let mut open: Vec<ResRef> = self.looks().models().chain(weapons).chain(stunts).collect();
         while let Some(model) = open.pop() {
             let id = ResId::new(model, ResType::MDL);
             if self.models.contains(model) || resources.find(id).is_none() {
                 continue;
             }
-            match ClipList::read(&resources.read(id)?) {
-                Ok(clips) => {
+            let file = resources.read(id)?;
+            match ClipList::read(&file).and_then(|clips| Ok((clips, place_at_rest(&file, "camerahook")?))) {
+                Ok((clips, hook)) => {
                     open.extend(clips.supermodel);
                     self.models.insert(model, clips);
+                    self.camera_hooks.extend(hook.map(|hook| (model, hook)));
                 }
                 Err(error) => ke_log::error!("{id}: {error}"),
             }
         }
         Ok(())
+    }
+
+    /// Reads the models with the cameras of all conversations. Gives back the models that lend clips to their actors.
+    fn read_cameras(&mut self, resources: &Resources) -> Result<Vec<ResRef>, ReadError> {
+        let mut stunts = Vec::new();
+        for (id, entry) in self.entries.iter().filter(|(id, _)| id.kind == ResType::DLG) {
+            // The whole file takes ten times as long, and K2 has 14 MB of them.
+            let fields = match Gff::read_fields(&entry.bytes, &["CameraModel", "StuntList"]) {
+                Ok(fields) => fields,
+                Err(error) => {
+                    ke_log::error!("{id}: {error}");
+                    continue;
+                }
+            };
+            stunts.extend(fields.list("StuntList").iter().filter_map(|stunt| stunt.resref("StuntModel")));
+            let camera = fields.resref("CameraModel").filter(|camera| !self.cameras.contains_key(camera));
+            let files = |camera: ResRef| [ResType::MDL, ResType::MDX].map(|kind| ResId::new(camera, kind));
+            let camera = camera.map(|camera| (camera, files(camera)));
+            let Some((camera, [mdl, mdx])) = camera.filter(|(_, [mdl, _])| resources.find(*mdl).is_some()) else {
+                continue;
+            };
+            match Model::read(&resources.read(mdl)?, &resources.read(mdx)?) {
+                Ok(model) => drop(self.cameras.insert(camera, Arc::new(model))),
+                Err(error) => ke_log::error!("{mdl}: {error}"),
+            }
+        }
+        Ok(stunts)
     }
 
     /// Reads the path points and the layout of the module's area, and the walkmeshes of its rooms. The game has thousands of
@@ -346,6 +383,34 @@ impl Content {
     /// The clips of the models.
     pub(crate) fn models(&self) -> &Models {
         &self.models
+    }
+
+    /// A model that moves the camera of a cutscene.
+    pub(crate) fn camera_model(&self, name: ResRef) -> Option<&Arc<Model>> {
+        self.cameras.get(&name)
+    }
+
+    /// Where a camera looks that shows a model: at its node `camerahook`, in the space of the model.
+    pub(crate) fn camera_hook(&self, model: ResRef) -> Option<Vec3> {
+        self.camera_hooks.get(&model).copied()
+    }
+
+    /// Takes in a model that moves the camera of a cutscene.
+    pub fn insert_camera(&mut self, name: ResRef, model: Model) {
+        self.cameras.insert(name, Arc::new(model));
+    }
+
+    /// Takes in where a camera looks that shows a model.
+    pub fn insert_camera_hook(&mut self, model: ResRef, place: Vec3) {
+        self.camera_hooks.insert(model, place);
+    }
+
+    /// Decodes all conversations. In K2 that takes a third of a second, and the largest alone longer than a step, so somebody
+    /// should do it in the background as soon as the game runs. Nothing else depends on it.
+    pub fn decode_conversations(&self) {
+        for id in self.entries.keys().filter(|id| id.kind == ResType::DLG) {
+            self.get::<Dlg>(*id);
+        }
     }
 
     /// Whether the game has a texture with this name.

@@ -3,7 +3,7 @@
 //! Within a step it goes on as far as nothing holds it up (K1 0x004cd580). A line runs its scripts at once and then stays
 //! for its time. A reply without words is taken by itself; otherwise the player chooses.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use ke_formats::dlg::{Dlg, DlgAction, DlgCondition, DlgLink, DlgNode};
 use ke_formats::{Game, ResRef};
@@ -12,12 +12,16 @@ use ke_reflect::Reflect;
 use ke_rules::Skill;
 use ke_script::Text;
 
+use super::camera::{self, Framing};
 use super::line::{self, Pace, TAKES, Voice, Walk, waits};
+use super::stage::{self, Stage};
 use super::{file, named, speech, words};
-use crate::cinema;
+use crate::cinema::{self, Fade};
 use crate::clock::Time;
 use crate::content::Content;
 use crate::faction::{self, reputation};
+use crate::growth;
+use crate::journal;
 use crate::object::{Hook, ObjectType, by_rules};
 use crate::script::Ctx;
 use crate::task;
@@ -37,14 +41,18 @@ pub struct Talk {
     speakers: Vec<(Text, ObjectId)>,
     /// The line that is spoken, or was last: its place among the entries.
     entry: u32,
-    /// Who speaks it. Nobody before the first line.
-    speaker: ObjectId,
-    /// Whom it is said to.
-    listener: ObjectId,
     /// Its words.
     line: Text,
-    /// The recording that is heard, and when it ends. A line without one lets that of the line before go on.
-    voice: Option<(ResRef, Time)>,
+    /// What the next lines say instead of their own words, because this one was cut into pieces.
+    pieces: VecDeque<Text>,
+    /// The recording that is heard. A line without one lets that of the line before go on.
+    voice: Option<Recording>,
+    /// Who speaks to whom, and what everybody does meanwhile.
+    pub(super) stage: Stage,
+    /// What the picture shows.
+    pub(super) framing: Framing,
+    /// The colour that comes over the picture or leaves it, but doesn't hide the words.
+    fade: Option<Fade>,
     /// What comes when nothing holds it up any more.
     next: Option<Next>,
     /// Nothing comes before this moment.
@@ -74,6 +82,17 @@ pub struct Talk {
     is_answered: bool,
     /// It is over, and the next step takes it away.
     is_over: bool,
+}
+
+/// A recording that is heard.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(name = "DialogueRecording")]
+struct Recording {
+    name: ResRef,
+    /// The step in which it started.
+    since: u64,
+    /// When it is over.
+    end: Time,
 }
 
 /// What a conversation does next.
@@ -123,17 +142,19 @@ enum Spoken {
 const LIMIT: usize = 1000;
 
 impl Talk {
-    fn new(file: ResRef, owner: ObjectId, partner: ObjectId, game: Game) -> Self {
+    fn new(file: ResRef, owner: ObjectId, partner: ObjectId, stage: Stage, game: Game) -> Self {
         Self {
             file,
             owner,
             partner,
             speakers: Vec::new(),
             entry: 0,
-            speaker: ObjectId::INVALID,
-            listener: ObjectId::INVALID,
             line: Text::default(),
+            pieces: VecDeque::new(),
             voice: None,
+            stage,
+            framing: Framing::new(game, file),
+            fade: None,
             next: None,
             until: Time::default(),
             waits: 0,
@@ -161,6 +182,11 @@ impl Talk {
         self.owner
     }
 
+    /// Who speaks for the player.
+    pub fn partner(&self) -> ObjectId {
+        self.partner
+    }
+
     /// The line that is spoken, or was last: its place among the entries of the file.
     pub fn entry(&self) -> u32 {
         self.entry
@@ -183,14 +209,20 @@ impl Talk {
     }
 
     pub(super) fn prolong_voice(&mut self, millis: u32) {
-        if let Some((_, end)) = &mut self.voice {
-            *end = *end + u64::from(millis);
+        if let Some(voice) = &mut self.voice {
+            voice.end = voice.end + u64::from(millis);
         }
+    }
+
+    /// Who speaks, the name of the recording that is heard, and the step in which it started.
+    pub(super) fn speech(&self, now: Time) -> Option<(ObjectId, ResRef, u64)> {
+        let voice = self.voice.filter(|voice| now < voice.end)?;
+        Some((self.stage.speaker, voice.name, voice.since))
     }
 
     /// Whether the voice of the line is heard, as far as the original knows.
     fn hears_voice(&mut self, now: Time) -> bool {
-        std::mem::take(&mut self.is_fresh) || self.voice.is_some_and(|(_, end)| now < end)
+        std::mem::take(&mut self.is_fresh) || self.voice.is_some_and(|voice| now < voice.end)
     }
 }
 
@@ -219,7 +251,8 @@ pub(super) fn begin(ctx: &mut Ctx<'_>, owner: ObjectId, partner: ObjectId, name:
     for id in [partner, owner] {
         join(ctx.world, id);
     }
-    ctx.world.dialogue.talk = Some(Talk::new(name, owner, partner, ctx.content.game()));
+    let stage = Stage::new(ctx.world, ctx.content, owner, partner, file);
+    ctx.world.dialogue.talk = Some(Talk::new(name, owner, partner, stage, ctx.content.game()));
     let entry = first_entry(ctx, file);
     match (entry, talk(ctx)) {
         (Some(entry), Some(talk)) => {
@@ -233,7 +266,7 @@ pub(super) fn begin(ctx: &mut Ctx<'_>, owner: ObjectId, partner: ObjectId, name:
         _ => finish(ctx, file),
     }
     // Nobody could say the first line.
-    let fails = talk(ctx).is_none_or(|talk| talk.is_over && !talk.speaker.is_valid());
+    let fails = talk(ctx).is_none_or(|talk| talk.is_over && !talk.stage.speaker.is_valid());
     if fails {
         super::set_idle(ctx.world);
     }
@@ -250,7 +283,12 @@ fn join(world: &mut World, id: ObjectId) {
 /// Brings the conversation forward by a step (K1 0x004cd580, 0x00602eb0).
 pub(crate) fn update(ctx: &mut Ctx<'_>) {
     speech::update(ctx.world);
-    let Some(name) = talk(ctx).map(|talk| talk.file) else { return };
+    let Some(name) = talk(ctx).map(|talk| {
+        talk.fade.iter_mut().for_each(|fade| fade.advance(cinema::STEP));
+        talk.file
+    }) else {
+        return;
+    };
     let Some(file) = file(ctx.content, name) else { return };
     calm_enemies(ctx);
     if talk(ctx).is_some_and(|talk| talk.is_over) {
@@ -304,14 +342,23 @@ fn go_on(ctx: &mut Ctx<'_>, file: &Dlg) {
 
 /// Whether what comes next has to wait (K1 0x004cd2d0, K2 0x00545520).
 fn is_held(ctx: &mut Ctx<'_>, file: &Dlg) -> bool {
-    let now = ctx.world.clock.now();
-    let opens = ctx.world.dialogue.opens;
-    let is_k2 = ctx.content.game() == Game::K2;
+    let (now, step) = (ctx.world.clock.now(), ctx.world.clock.step());
+    let (opens, content) = (ctx.world.dialogue.opens, ctx.content);
+    let is_k2 = content.game() == Game::K2;
+    let acts = ctx
+        .world
+        .dialogue
+        .talk
+        .as_ref()
+        .is_some_and(|talk| talk.waits & waits::ACTORS != 0 && talk.stage.is_acting(ctx.world, content));
     let Some(talk) = talk(ctx) else { return false };
     if talk.is_paused || now < opens {
         return true;
     }
-    let is_busy = talk.waits & waits::VOICE != 0 && talk.hears_voice(now);
+    let is_busy = talk.waits & waits::VOICE != 0 && talk.hears_voice(now)
+        || acts
+        || talk.waits & waits::CAMERA != 0 && talk.framing.is_flying(content, step)
+        || talk.waits & waits::FADE != 0 && talk.fade.is_some_and(|fade| !fade.is_over());
     let entry = file.entries.get(talk.entry as usize);
     if talk.is_skipped && can_skip(file, entry, is_k2) {
         talk.until = now;
@@ -372,13 +419,23 @@ fn speak(ctx: &mut Ctx<'_>, file: &Dlg, number: u32) -> Spoken {
     cinema::give_back_picture(ctx.world);
     let raw = ctx.content.words(&entry.text, words::gender(ctx.world));
     let line = words::fill(ctx.world, ctx.content, &raw);
-    let now = ctx.world.clock.now();
+    let (now, step) = (ctx.world.clock.now(), ctx.world.clock.step());
     let content = ctx.content;
     let Some(talk) = talk(ctx) else { return Spoken::Never };
     let owner = talk.owner;
-    // Without a listener it is said to whoever spoke last, or to the player (K1 0x00631d80).
-    let last = if talk.speaker.is_valid() && talk.speaker != speaker { talk.speaker } else { talk.partner };
-    (talk.speaker, talk.listener) = (speaker, listener.unwrap_or(last));
+    let listener = listener.unwrap_or_else(|| talk.stage.usual_listener(speaker, talk.partner));
+    let line = talk.pieces.pop_front().unwrap_or_else(|| {
+        talk.pieces = words::pieces(&line);
+        talk.pieces.pop_front().unwrap_or(line)
+    });
+    tell_story(ctx.world, content, entry);
+    super::note(ctx.world, content, speaker, &line);
+    stage::play(ctx.world, content, file, entry, [speaker, listener]);
+    let Some(talk) = self::talk(ctx) else { return Spoken::Never };
+    talk.fade = fade(entry);
+    let view = talk.framing.view_of_entry(number, entry.camera.angle);
+    show(ctx, file, entry, view, Moment::Line);
+    let Some(talk) = self::talk(ctx) else { return Spoken::Never };
     let take = TAKES[talk.takes.0.next()];
     let take = *talk.takes.1.entry(number).or_insert(take);
     let name = line::voice_of(content, file, entry, take);
@@ -392,9 +449,8 @@ fn speak(ctx: &mut Ctx<'_>, file: &Dlg, number: u32) -> Spoken {
     (talk.entry, talk.line, talk.waits, talk.until) = (number, line, waits, now + millis);
     talk.offers.clear();
     talk.missed = None;
-    talk.is_fresh |= changes_picture(file, entry);
     if let Some(name) = name {
-        talk.voice = length.map(|length| (name, now + u64::from(length)));
+        talk.voice = length.map(|length| Recording { name, since: step, end: now + u64::from(length) });
         ctx.output.sounds.push(SoundEvent::Line(Some(name)));
     }
     run_scripts(ctx, owner, entry);
@@ -404,11 +460,61 @@ fn speak(ctx: &mut Ctx<'_>, file: &Dlg, number: u32) -> Spoken {
     Spoken::Yes
 }
 
-/// Whether a line is shown by a camera that the game places itself. Screens of computers have none, and the camera of a
-/// cutscene only plays its clip (K1 0x0062bf70, 0x006306e0).
-fn changes_picture(file: &Dlg, line: &DlgNode) -> bool {
-    let plays_clip = !file.camera_model.is_empty() && (1000..=1727).contains(&line.camera.animation);
-    file.kind != 1 && !plays_clip
+/// The quest and the plot that a line brings forward (K1 0x0059ef00, 0x0059f3c0).
+fn tell_story(world: &mut World, content: &Content, line: &DlgNode) {
+    journal::advance(world, content, &content.encode(&line.quest), line.quest_state as i32);
+    if let Ok(plot) = usize::try_from(line.plot)
+        && line.plot_experience > 0.0
+    {
+        growth::give_plot_experience(world, content, plot, (f64::from(line.plot_experience) * 100.0).ceil() as i32);
+    }
+}
+
+/// The colour that a line lets come or go (K1 0x00631d80).
+fn fade(line: &DlgNode) -> Option<Fade> {
+    let fade = line.fade?;
+    let make = if matches!(fade.kind, 1 | 4) { Fade::to } else { Fade::from };
+    Some(make(fade.color, fade.delay, fade.length))
+}
+
+/// When a picture is chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Moment {
+    /// Somebody begins to speak.
+    Line,
+    /// The player is asked.
+    Question,
+}
+
+/// Changes the picture for a line, or for the replies by the first of them (K1 0x00631d80, 0x006340e0). A computer covers it,
+/// unless its line wants to show the picture of a camera.
+fn show(ctx: &mut Ctx<'_>, file: &Dlg, line: &DlgNode, view: u32, moment: Moment) {
+    const COMPUTER: i32 = 1;
+    /// The picture stays, and is still about the same two.
+    const LAST: u32 = 5;
+    const PLACE: u32 = 6;
+    let (world, content, wanted) = (&mut *ctx.world, ctx.content, &line.camera);
+    if file.kind == COMPUTER {
+        if view == PLACE && moment == Moment::Line {
+            camera::show_place(world, content, wanted.id);
+        }
+        return;
+    }
+    if moment == Moment::Line && camera::fly(world, content, file, wanted) {
+        return;
+    }
+    stage::look_away(world, view == LAST);
+    if !file.is_animated_cutscene {
+        stage::face(world, content);
+    }
+    match view {
+        LAST => {}
+        PLACE => camera::show_place(world, content, wanted.id),
+        view => camera::show_people(world, content, file, view, wanted),
+    }
+    if let Some(talk) = talk(ctx) {
+        talk.is_fresh = true;
+    }
 }
 
 /// Whether a line has to wait because somebody who acts in it isn't there. It waits for a second and a half at most
@@ -453,6 +559,9 @@ fn offer(ctx: &mut Ctx<'_>, file: &Dlg) {
     let Some(talk) = talk(ctx) else { return };
     talk.is_complete |= ends;
     open.extend(shut.into_iter().rev());
+    let first = open.first().map(|offer| &file.replies[offer.reply as usize]);
+    let views = open.iter().map(|offer| (offer.reply, file.replies[offer.reply as usize].camera.angle));
+    let view = if open.is_empty() { None } else { talk.framing.view_of_replies(views).first().copied() };
     match open.as_slice() {
         [] => finish(ctx, file),
         [only] if only.text.is_empty() => {
@@ -463,7 +572,11 @@ fn offer(ctx: &mut Ctx<'_>, file: &Dlg) {
         offers if offers.iter().any(|offer| offer.text.is_empty()) => finish(ctx, file),
         _ => {
             talk.offers = open;
-            talk.is_fresh |= file.kind != 1;
+            talk.fade = None;
+            stage::ask(ctx.world);
+            if let (Some(first), Some(view)) = (first, view) {
+                show(ctx, file, first, view, Moment::Question);
+            }
         }
     }
 }
@@ -478,8 +591,9 @@ pub(crate) fn answer(world: &mut World, index: u8) {
 fn choose(ctx: &mut Ctx<'_>, file: &Dlg, choice: u8) {
     let Some(talk) = talk(ctx) else { return };
     let Some(offer) = talk.offers.get(usize::from(choice)).filter(|offer| offer.is_open) else { return };
-    let link = offer.link;
+    let (link, words, partner) = (offer.link, offer.text.clone(), talk.partner);
     talk.offers.clear();
+    super::note(ctx.world, ctx.content, partner, &words);
     take(ctx, file, link, Taken::ByPlayer);
     go_on(ctx, file);
 }
@@ -502,11 +616,19 @@ fn take(ctx: &mut Ctx<'_>, file: &Dlg, link: u32, taken: Taken) {
     else {
         return finish(ctx, file);
     };
-    // What the player chose isn't spoken, so the next line comes at once.
-    if taken == Taken::ByItself {
-        let voice = line::voice_of(content, file, reply, 1).map_or(Voice::None, |_| Voice::Recorded);
-        let Pace { waits, millis } = line::pace_of_reply(file, reply, voice);
-        (talk.waits, talk.until) = (waits, now + millis);
+    tell_story(ctx.world, content, reply);
+    let Some(talk) = self::talk(ctx) else { return };
+    match taken {
+        Taken::ByItself => {
+            let voice = line::voice_of(content, file, reply, 1).map_or(Voice::None, |_| Voice::Recorded);
+            let Pace { waits, millis } = line::pace_of_reply(file, reply, voice);
+            (talk.waits, talk.until) = (waits, now + millis);
+            talk.fade = fade(reply).or(talk.fade);
+            stage::pass(ctx.world, content, reply);
+        }
+        // What the player chose isn't spoken, so the next line comes at once.
+        Taken::ByPlayer if !file.is_animated_cutscene => stage::reply(ctx.world, content, reply),
+        Taken::ByPlayer => {}
     }
     run_scripts(ctx, owner, reply);
     if self::talk(ctx).is_none_or(|talk| talk.owner != owner || talk.is_over) {
@@ -681,9 +803,10 @@ pub(super) fn dismiss(ctx: &mut Ctx<'_>) {
     if talk.voice.is_some() {
         ctx.output.sounds.push(SoundEvent::Line(None));
     }
-    if talk.speaker.is_valid() {
+    if talk.stage.speaker.is_valid() {
         ctx.output.sounds.push(SoundEvent::Music(MusicChange::Conversation(None)));
         ctx.output.sounds.push(SoundEvent::Conversation(false));
+        stage::clear(ctx.world, ctx.content, &talk.stage);
     }
     super::set_idle(ctx.world);
 }
@@ -708,7 +831,7 @@ fn computer(world: &World, content: &Content, look: u8) -> ComputerView {
 
 /// What the screen of the conversation shows. Nothing before the first line.
 pub(crate) fn view(world: &World, content: &Content) -> Option<ConversationView> {
-    let talk = world.dialogue.talk.as_ref().filter(|talk| !talk.is_over && talk.speaker.is_valid())?;
+    let talk = world.dialogue.talk.as_ref().filter(|talk| !talk.is_over && talk.stage.speaker.is_valid())?;
     let file = file(content, talk.file)?;
     let entry = file.entries.get(talk.entry as usize)?;
     let replies = talk.offers.iter().map(|offer| ReplyView {
@@ -719,8 +842,8 @@ pub(crate) fn view(world: &World, content: &Content) -> Option<ConversationView>
     Some(ConversationView {
         file: talk.file,
         entry: talk.entry,
-        speaker: talk.speaker,
-        listener: talk.listener,
+        speaker: talk.stage.speaker,
+        listener: talk.stage.listener,
         line: content.decode(&talk.line),
         is_voiced: talk.voice.is_some(),
         is_spoken: talk.offers.is_empty(),
@@ -731,6 +854,6 @@ pub(crate) fn view(world: &World, content: &Content) -> Option<ConversationView>
             shows_camera: talk.offers.is_empty() && entry.camera.angle == 6,
             ..computer(world, content, file.computer)
         }),
-        fade: None,
+        fade: talk.fade.and_then(|fade| fade.view(None)),
     })
 }

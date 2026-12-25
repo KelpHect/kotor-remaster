@@ -10,8 +10,14 @@ use crate::content::Content;
 
 /// What a line waits for before the next one comes: bits of `WaitFlags` (K1 0x004cd2d0).
 pub(super) mod waits {
+    /// A camera that a clip moves.
+    pub const CAMERA: u32 = 1;
     /// The voice.
     pub const VOICE: u32 = 2;
+    /// What the actors do.
+    pub const ACTORS: u32 = 4;
+    /// The colour that comes over the picture or leaves it.
+    pub const FADE: u32 = 8;
     /// The time that the line names itself.
     pub const TIME: u32 = 0x10;
 }

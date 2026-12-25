@@ -66,7 +66,7 @@ view! {
         plot_experience: f32 = field("PlotXPPercentage"),
         /// The voice.
         voice: ResRef = field("VO_ResRef"),
-        /// The sound that is played instead when there is no voice.
+        /// K1 plays this in place of the voice when there is something here (K1 0x0059f5f0). K2 never does.
         sound: ResRef = field("Sound"),
         /// Whether the files for `voice` and `sound` exist, as bits. 128 when nobody has looked.
         sound_exists: u8 = field_or("SoundExists", 0x80),
@@ -163,7 +163,8 @@ pub struct DlgCondition {
 /// How the screen turns to a colour or back.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fade {
-    /// 1 and 2 at once (K1 0x0059f5f0). Judging by the games' files, 3 from the colour and 4 to the colour.
+    /// 1 and 4 cover the picture with the colour, 2 and 3 take it away. The first two do it at once (K1 0x0059f5f0,
+    /// 0x00631d80).
     pub kind: u8,
     /// Red, green and blue, from 0 to 1.
     pub color: Vec3,

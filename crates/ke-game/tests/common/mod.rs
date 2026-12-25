@@ -5,6 +5,7 @@
 pub mod goods;
 pub mod place;
 pub mod saved;
+pub mod talks;
 
 use std::path::PathBuf;
 use std::sync::Arc;
