@@ -70,45 +70,27 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 - [ ] G5: the interface crate `ke-ui` with the front end, all screens and the heads-up display, minigames, movies, audio. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF, environment reverb and screen reader support belong here.
 - [ ] G6: both campaigns from start to finish, with all quests and minigames.
 
-The gameplay items below are fixed in the C++ engine as they are found, because it is what the port is tested against. Use Hydralysis on the user's own executables for questions the recon notes don't answer.
-
-## Failing tests of the C++ engine
-
-Most fail at the same step on the build from before the December clean-up; the two slow ones were not re-run there. The port must not copy these faults, so settle each against the original first. The tests that open an OpenGL or Vulkan window were not part of this run.
-
-- [ ] Walking stops 1 to 4 m short of the goal with nothing in the way. Probably one fault behind all of these: `kotor_family_pathfinding` (the long walk through `end_m01aa` covers 94 of 217 m), `kotor_walk_tatooine_anchorhead` (`tat_m17aa`), `kotor_walk_kashyyyk_a` and `_d` (`kas_m22ab`, `kas_m25aa`), `kotor_walk_korriban_a`, `_b` and `_c` (`korr_m33aa`, `korr_m35aa`, `korr_m39aa` at the Star Map door), `kotor_walk_unk_a` (`ebo_m41aa` at `newtransition001`).
-- [ ] `kotor_walk_kashyyyk_b` and `_c` expect a fight right after loading in `kas_m22ab` and `kas_m24aa`, but find no enemy.
-- [ ] `kotor_walk_taris_5` and `kotor_walk_taris_hangar`: the party is wiped out in Kandon's fight and in the hangar fight.
-- [ ] `kotor_chargen_gui`: a new Jedi has 40 Force points more than the test's rule says, from the feat Force Sensitive (K1 0x004fd490). The engine is right, the test is wrong.
-- [ ] `kotor_p6_content`: `manm28aa`, `tar_m09aa` and `unk_m44aa` load one or two more meshes and textures than the recorded counts. Find out which are extra, then fix the load or the record.
-- [ ] `kotor_quest_trace` and `kotor_conversation_flow` don't finish within 15 to 20 minutes on a busy PC. The quest trace has no failing check in what it reached (22 of 117 modules). Split both into parts that run side by side.
-- [ ] `kotor_retail_differential`: every recording of the original matches except the four of the Endar Spire opening. No script action is missing there; the engine makes 44 dialogue choices where the record from November says 54. Find out which is right. Not compared with the older build.
-- [ ] `kotor_soak_ui` measures process memory and goes over its limit now and then under load. The engine's own heap grows the same small amount in every run, 18 KB per cycle.
+The C++ engine gets no more fixes. It is known to be wrong in many places and stays only as a help for comparing until the Rust engine replaces it. What the original does is read from its executables with Hydralysis; docs/recon has what was learned.
 
 ## KOTOR I
 
-- [ ] Reproduce the opening through the Vulkar workshop without relying on temporary checkpoint files. Verify a fresh save and reload at each handoff.
-- [ ] Resolve the low-health party's Kandon fight on the branch that keeps faith with Gadon. On the other branch, continue from the Lower City after accepting Kandon's offer. Verify access, race outcome, Bastila recruitment and party state.
-- [ ] Check when the original game fires player death callbacks. The engine dispatches both on knockdown. Seventeen Taris module headers name hooks missing from the checked installation. Test recovery with one surviving companion, a full wipe, reload and a module change.
-- [ ] Carry the same party through the Sith base, estate, hangar, turret battle and Jedi training. Check map access and the first departure from Dantooine.
-- [ ] Complete Kashyyyk, Manaan, Tatooine and Korriban. Check Star Map counts, alternative orders and the Leviathan interruption. Verify the rescue party, inventory and travel state after escape.
-- [ ] Reach the Unknown World and the Star Forge from that run. Verify both endings, credits and return to menu. Record rendered checks alongside script results.
-- [x] `k_plev_corpse1` passes an object where the text's number belongs: the original shows no bark there, and neither does the engine now.
-- [ ] Compare Force powers with the original by eye and ear. Only the rules have been checked.
-- [x] When a creature counts as an enemy: a standing of 10 or less, a friend from 90, in both games (K1 0x00537ce0). The C++ engine's 50 was wrong.
-- [ ] `SetLightsaberPowered` stores a state nothing draws.
-- [x] Mount order of module archives: settled from the executable (K1 0x004c4150), the notes and the Python tool are corrected. The C++ engine still differs: it searches the area RIM too late and beside a `.mod`, skips `global.rim`, and chooses between TGA and TPC differently. The Rust engine follows the original.
+The routes of `engine/tests/walk` run on the Rust engine without hands; the lane for routes writes a page that says how far each one gets and what every module lacks.
+
+- [ ] The Endar Spire, then Taris to the escape, on both branches (Gadon and Kandon), with normal damage and without developer commands.
+- [ ] Carry the same party through the Jedi training on Dantooine and the first departure. Verify a fresh save and reload at each handoff.
+- [ ] Kashyyyk, Manaan, Tatooine and Korriban. Check Star Map counts, alternative orders and the Leviathan interruption. Verify the rescue party, inventory and travel state after escape.
+- [ ] The Unknown World and the Star Forge from that run. Verify both endings, credits and return to menu.
+- [ ] A new game with character creation for every class, and play with one surviving companion, after a full wipe, a reload and a module change.
+- [ ] Compare Force powers, fights and conversations with the original by eye and ear.
+- [x] Settled from the original: when a creature is an enemy (a standing of 10 or less; a friend from 90; K1 0x00537ce0), the mount order of module archives (0x004c4150), death scripts (`Mod_OnPlrDeath` for each member that goes down, `Mod_OnPlrDying` never), a new Jedi's 40 extra Force points (0x004fd490), how creatures find their way (docs/recon/73).
 
 ## KOTOR II
 
-- [x] Verify Steam build 817494 and the executable hash against the K2 profile. Load 001EBO, 002EBO and 007EBO in an isolated test.
-- [ ] Check the 001EBO intro from module entry, including journal state, the two scripts on entry 3, T3 control and the sensor droid container heartbeat. Require zero script failures before advancing.
-- [ ] Load every K2 module without a script failure, and list the script actions only K2 has.
-- [ ] Give K2 its own save root and refuse a K2 campaign start until its rules are in.
-- [ ] Implement and test original K2 save loading and writing separately. The current profile supports original saves only for K1.
-- [ ] Rules: classes and prestige classes, feats, powers, skills, character creation and level-up.
-- [ ] Companion influence, crafting and the upgrade workbench.
-- [ ] Run the prologue and Peragus from a new character. Test party changes, dialogue, script actions and save round trips, then extend through Telos and the rest of the campaign.
+- [ ] Every module without a script failure. The script actions that only K2 has are listed in docs/recon/70, its changed systems in 71.
+- [ ] The prologue on the Ebon Hawk with T3, then Peragus from a new character: party changes, dialogue, script actions and saves. Then Telos and the rest of the campaign.
+- [ ] Influence, crafting, second weapon sets, forms, prestige classes and swoop racing as in the original.
+- [ ] Load and write K2's original saves. The format was read from the executable alone: a save made by the original is needed to check it.
+- [ ] The screens that only K2 has, with its own texts, colours and wide layouts.
 
 ## After gameplay verification
 

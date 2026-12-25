@@ -9,9 +9,10 @@ stands, above all: one simulation, two looks (Classic and Remaster), and no GPU 
 1. **The engine is rewritten in Rust.** C and C++ remain only as thin interop for libraries that have no equal in Rust:
    DirectStorage and AMD's FSR SDK. Direct3D 12 itself is called from Rust through our fork of the
    `windows` crate ([ADR 0007](0007-dependencies.md)).
-2. **The C++ engine in `engine/` is the reference the Rust engine is tested against.** It takes gameplay fixes, because
-   they define what the port must do, and no new features. It is deleted when the Rust engine passes the same campaign
-   routes and draws every scene at least as well.
+2. **The original is what the Rust engine is tested against:** its executables, recordings of it, and its files. The C++
+   engine in `engine/` is a help for comparing, not a judge, because it is known to be wrong in many places. It takes no
+   more fixes (since 25 December 2026) and is deleted when the Rust engine passes the same campaign routes and draws every
+   scene at least as well.
 3. **Direct3D 12 is the only graphics API**, on Windows 10 22H2 and Windows 11, written against directly with no portability
    layer.
 4. **Feature level 12_2 is required** (GeForce RTX 20, Radeon RX 6000, Intel Arc and later). It guarantees mesh shaders,
@@ -137,7 +138,7 @@ finished when its proof passes; the next one in its track doesn't start on an un
 
 **Game**
 
-| Stage | Contents | Proof against the C++ engine |
+| Stage | Contents | Proof against the original, with the C++ engine as a help |
 |---|---|---|
 | G1 | formats and resource search order, both games | every resource of both installs decodes to the same dump |
 | G2 | script virtual machine and action tables | the full script corpus gives the same instruction traces |
@@ -153,8 +154,8 @@ goes.
 
 - Players need a DirectX 12 Ultimate card. The original game remains the answer for older ones.
 - Linux and Steam Deck are not targets; Proton's Direct3D 12 translation may run the engine but is not tested.
-- For a while there are two engines. The port moves behaviour, not structure: the C++ tests and routes say what the
-  behaviour is, and a bug found on the way is fixed in the reference first so that both agree.
+- For a while there are two engines. The port moves behaviour, not structure. The C++ tests and routes say where to look;
+  the original says what is right.
 - Algorithms that proved themselves in the Vulkan remaster (sky, clouds, water, grass, saber volumes, surface
   classification) are ported to HLSL; their code structure is not.
 - FSR is the only upscaler: FSR 4 on Radeon cards, FSR 3.1 on the others. DLSS and XeSS wait until there is hardware to test
