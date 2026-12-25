@@ -18,3 +18,5 @@ tools/hydra-root/
 /.gemini/
 /.mcp.json
 /opencode.json
+# Rust build output and downloaded SDKs
+/target

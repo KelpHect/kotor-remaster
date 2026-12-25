@@ -1,0 +1,10 @@
+[package]
+name = "ke-hlsl"
+description = "Build-time HLSL compiler: turns a crate's hlsl folder into signed DXIL and a Rust module that embeds it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
