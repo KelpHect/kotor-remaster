@@ -8,7 +8,11 @@
 mod error;
 mod reader;
 mod resource;
+mod sha256;
+mod text;
 
 pub use error::{FormatError, Result};
 pub use reader::Reader;
 pub use resource::{Game, ResId, ResRef, ResType};
+pub use sha256::Sha256;
+pub use text::{CodePage, Language};
