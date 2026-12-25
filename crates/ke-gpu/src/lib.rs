@@ -18,6 +18,7 @@ mod dump;
 mod error;
 mod flags;
 mod format;
+mod heap;
 mod memory;
 mod pipeline;
 mod pipeline_cache;
@@ -25,9 +26,14 @@ mod present;
 mod queue;
 mod removal;
 mod resource;
+mod rest;
 mod shader;
+mod shader_data;
 mod suballoc;
+mod timestamps;
+mod transition;
 mod upload;
+mod view_slots;
 
 pub use barrier::{Barrier, Stages, Use};
 pub use command::{Attachment, CommandList, DepthAttachment, LoadOp, PUSH_BYTES, RecordedList};
@@ -36,13 +42,21 @@ pub use device::{AdapterChoice, Caps, Device, DeviceDesc, Message, Validation};
 pub use dump::DumpFiles;
 pub use error::GpuError;
 pub use format::Format;
+pub use heap::{Heap, MemoryNeed};
 pub use pipeline::{BlendMode, ComputeDesc, DepthTest, MeshDesc, Pipeline, PipelineKind};
 pub use present::{OutputMode, Pacing, SwapChain};
 pub use queue::{Queue, QueueKind, SyncPoint};
 pub use removal::{Command, PageFault, Removal, UnfinishedList};
 pub use resource::{Buffer, BufferDesc, MemoryKind, Texture, TextureDesc, TextureUsage};
+pub use rest::Rest;
 pub use shader::{Shader, ShaderStage};
+pub use shader_data::ShaderData;
+#[doc(hidden)]
+pub use shader_data::place;
+pub use timestamps::Timestamps;
+pub use transition::{Layout, Reach, Resource, Transition, Uses};
 pub use upload::{UploadRing, UploadSlice};
+pub use view_slots::{View, ViewSlots};
 
 /// Shorthand for results of this crate.
 pub type Result<T> = std::result::Result<T, GpuError>;

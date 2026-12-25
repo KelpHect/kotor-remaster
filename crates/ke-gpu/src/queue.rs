@@ -42,8 +42,10 @@ impl QueueKind {
 /// A moment in a queue's work: reached when the GPU has finished what was submitted before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyncPoint {
-    pub(crate) queue: QueueKind,
-    pub(crate) value: u64,
+    /// The queue.
+    pub queue: QueueKind,
+    /// The number of the submission, counted from 1.
+    pub value: u64,
 }
 
 /// A GPU queue with the timeline that numbers its submissions.

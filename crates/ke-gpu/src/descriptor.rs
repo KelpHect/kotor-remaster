@@ -162,6 +162,10 @@ impl Descriptors {
         Ok(ViewIndex(index))
     }
 
+    pub(crate) fn view_handle(&self, index: ViewIndex) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+        self.views.cpu(index.0)
+    }
+
     pub(crate) fn target(&self, write: impl FnOnce(D3D12_CPU_DESCRIPTOR_HANDLE)) -> Result<u32> {
         let index = self.targets.acquire("render target views")?;
         write(self.targets.cpu(index));

@@ -104,13 +104,7 @@ impl Pipeline {
 
 impl Drop for PipelineInner {
     fn drop(&mut self) {
-        self.device.discard(Dropped {
-            object: self.raw.cast().expect("pipelines are pageable objects"),
-            allocation: None,
-            views: Vec::new(),
-            targets: Vec::new(),
-            depths: Vec::new(),
-        });
+        self.device.discard(Dropped { object: self.raw.cast().ok(), ..Default::default() });
     }
 }
 

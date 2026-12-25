@@ -61,6 +61,7 @@ version = "0.1.0"
 dependencies = [
  "ke-hlsl",
  "ke-log",
+ "ke-math",
  "ke-platform",
  "windows",
 ]

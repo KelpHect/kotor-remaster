@@ -70,7 +70,9 @@ pub fn compile_folder(folder: &Path, includes: &[&Path], shader_type: &str) {
         let constant = format!("{name}_{stage}").to_uppercase();
         write!(
             module,
-            "/// `{name}.{stage}.hlsl`\npub static {constant}: {shader_type} = {shader_type} {{\n    \
+            "/// `{name}.{stage}.hlsl`\n\
+             #[allow(dead_code, reason = \"a program doesn't use every shader of the folder\")]\n\
+             pub static {constant}: {shader_type} = {shader_type} {{\n    \
              name: \"{name}.{stage}\",\n    stage: {shader_type}Stage::{rust_stage},\n    \
              dxil: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.{stage}.dxil\")),\n}};\n",
         )

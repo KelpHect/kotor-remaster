@@ -126,8 +126,9 @@ struct Trash {
 }
 
 /// One dropped GPU object with everything it occupied.
+#[derive(Default)]
 pub(crate) struct Dropped {
-    pub(crate) object: ID3D12Pageable,
+    pub(crate) object: Option<ID3D12Pageable>,
     pub(crate) allocation: Option<Allocation>,
     pub(crate) views: Vec<u32>,
     pub(crate) targets: Vec<u32>,
@@ -236,8 +237,7 @@ impl Device {
     /// Resources dropped during the frame are freed once the GPU has passed this point, so a resource may be dropped as
     /// soon as the commands that use it are recorded, as long as they are submitted before the next call.
     pub fn end_frame(&self) {
-        let submitted = std::array::from_fn(|i| self.0.queues[i].submitted());
-        let completed: [u64; 3] = std::array::from_fn(|i| self.0.queues[i].completed());
+        let (submitted, completed) = (self.submitted(), self.completed());
         let done: Vec<Dropped> = {
             let mut trash = self.0.trash.lock().expect("trash lock is never poisoned");
             if !trash.fresh.is_empty() {
@@ -277,6 +277,16 @@ impl Device {
         // SAFETY: a query without arguments.
         unsafe { self.0.raw.GetDeviceRemovedReason() }
             .map_err(|reason| GpuError::DeviceRemoved { during: "waiting for the GPU", reason })
+    }
+
+    /// The number of the last submission to each queue.
+    pub(crate) fn submitted(&self) -> [u64; 3] {
+        std::array::from_fn(|i| self.0.queues[i].submitted())
+    }
+
+    /// The number of the last submission of each queue that the GPU has finished.
+    pub(crate) fn completed(&self) -> [u64; 3] {
+        std::array::from_fn(|i| self.0.queues[i].completed())
     }
 
     pub(crate) fn discard(&self, dropped: Dropped) {

@@ -8,6 +8,14 @@ macro_rules! flags {
         impl $name {
             $($(#[$flag_doc])* pub const $flag: Self = Self($value);)*
 
+            /// No flag.
+            pub const NONE: Self = Self(0);
+
+            /// Whether no flag is set.
+            pub const fn is_empty(self) -> bool {
+                self.0 == 0
+            }
+
             /// Whether all flags of `other` are set.
             pub const fn contains(self, other: Self) -> bool {
                 self.0 & other.0 == other.0
@@ -27,12 +35,26 @@ macro_rules! flags {
             }
         }
 
+        impl std::ops::BitOrAssign for $name {
+            fn bitor_assign(&mut self, other: Self) {
+                self.0 |= other.0;
+            }
+        }
+
+        impl std::ops::BitAnd for $name {
+            type Output = Self;
+
+            fn bitand(self, other: Self) -> Self {
+                Self(self.0 & other.0)
+            }
+        }
+
         /// Shows the names, as in `SAMPLED | STORAGE`.
         impl std::fmt::Debug for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 let names = [$((Self::$flag, stringify!($flag))),*];
                 let set: Vec<&str> = names.iter().filter(|(flag, _)| self.contains(*flag)).map(|(_, name)| *name).collect();
-                f.write_str(&set.join(" | "))
+                if set.is_empty() { f.write_str("NONE") } else { f.write_str(&set.join(" | ")) }
             }
         }
     };
@@ -62,5 +84,8 @@ mod tests {
         assert!(warm.intersects(Colours::GREEN | Colours::BLUE));
         assert!(!warm.intersects(Colours::BLUE));
         assert_eq!(format!("{warm:?}"), "RED | GREEN");
+        assert_eq!(warm & (Colours::GREEN | Colours::BLUE), Colours::GREEN);
+        assert!((warm & Colours::BLUE).is_empty());
+        assert_eq!(format!("{:?}", Colours::NONE), "NONE");
     }
 }

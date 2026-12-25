@@ -169,7 +169,7 @@ fn a_mesh_shader_draws_a_sampled_texture() {
     list.copy_from_texture(&target, 0, 0, &readback, 0, 256);
     let queue = device.queue(QueueKind::Direct);
     let point = queue.submit(&device, vec![list.finish().expect("valid commands")]).expect("submit");
-    ring.end_frame(point);
+    ring.end_frame();
     device.end_frame();
     device.wait(point).expect("the GPU finishes");
 

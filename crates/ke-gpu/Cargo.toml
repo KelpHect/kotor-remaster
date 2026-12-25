@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 ke-log.workspace = true
+ke-math.workspace = true
 ke-platform.workspace = true
 windows.workspace = true
 

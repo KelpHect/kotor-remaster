@@ -109,10 +109,21 @@ windows_core::zeroed!(D3D12_BARRIER_GROUP_0);
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_BARRIER_LAYOUT(pub i32);
 pub const D3D12_BARRIER_LAYOUT_COMMON: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(0);
+pub const D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_DEST: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(29);
+pub const D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_SOURCE: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(28);
+pub const D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(25);
+pub const D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_SHADER_RESOURCE: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(27);
+pub const D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(26);
 pub const D3D12_BARRIER_LAYOUT_COPY_DEST: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(8);
 pub const D3D12_BARRIER_LAYOUT_COPY_SOURCE: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(7);
 pub const D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(5);
 pub const D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(4);
+pub const D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_DEST: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(23);
+pub const D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_SOURCE: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(22);
+pub const D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(19);
+pub const D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(21);
+pub const D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(20);
+pub const D3D12_BARRIER_LAYOUT_GENERIC_READ: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(1);
 pub const D3D12_BARRIER_LAYOUT_RENDER_TARGET: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(2);
 pub const D3D12_BARRIER_LAYOUT_SHADER_RESOURCE: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(6);
 pub const D3D12_BARRIER_LAYOUT_SHADING_RATE_SOURCE: D3D12_BARRIER_LAYOUT = D3D12_BARRIER_LAYOUT(11);
@@ -634,6 +645,21 @@ pub struct D3D12_PROTECTED_RESOURCE_SESSION_DESC {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_PROTECTED_RESOURCE_SESSION_FLAGS(pub i32);
 windows_core::flags!(D3D12_PROTECTED_RESOURCE_SESSION_FLAGS);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_QUERY_HEAP_DESC {
+    pub Type: D3D12_QUERY_HEAP_TYPE,
+    pub Count: u32,
+    pub NodeMask: u32,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_QUERY_HEAP_TYPE(pub i32);
+pub const D3D12_QUERY_HEAP_TYPE_TIMESTAMP: D3D12_QUERY_HEAP_TYPE = D3D12_QUERY_HEAP_TYPE(1);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_QUERY_TYPE(pub i32);
+pub const D3D12_QUERY_TYPE_TIMESTAMP: D3D12_QUERY_TYPE = D3D12_QUERY_TYPE(2);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_RANGE {
@@ -1167,6 +1193,14 @@ impl ID3D12CommandQueue {
         unsafe { (windows_core::Interface::vtable(self).ExecuteCommandLists)(windows_core::Interface::as_raw(self), windows_core::count(ppcommandlists.len()), ppcommandlists.as_ptr().cast()) }
     }
     #[inline]
+    pub unsafe fn BeginEvent(&self, metadata: u32, pdata: Option<*const core::ffi::c_void>, size: u32) {
+        unsafe { (windows_core::Interface::vtable(self).BeginEvent)(windows_core::Interface::as_raw(self), metadata, pdata.unwrap_or_default(), size) }
+    }
+    #[inline]
+    pub unsafe fn EndEvent(&self) {
+        unsafe { (windows_core::Interface::vtable(self).EndEvent)(windows_core::Interface::as_raw(self)) }
+    }
+    #[inline]
     pub unsafe fn Signal<P0>(&self, pfence: P0, value: u64) -> windows_core::Result<()>
     where
         P0: windows_core::Param<ID3D12Fence>,
@@ -1179,6 +1213,11 @@ impl ID3D12CommandQueue {
         P0: windows_core::Param<ID3D12Fence>,
     {
         unsafe { (windows_core::Interface::vtable(self).Wait)(windows_core::Interface::as_raw(self), pfence.abi(), value) }.ok()
+    }
+    #[inline]
+    pub unsafe fn GetTimestampFrequency(&self) -> windows_core::Result<u64> {
+        let mut result__ = Default::default();
+        unsafe { (windows_core::Interface::vtable(self).GetTimestampFrequency)(windows_core::Interface::as_raw(self), &mut result__) }.map(|| result__)
     }
     #[inline]
     pub unsafe fn GetDesc(&self) -> D3D12_COMMAND_QUEUE_DESC {
@@ -1195,11 +1234,11 @@ pub struct ID3D12CommandQueue_Vtbl {
     pub CopyTileMappings: usize,
     pub ExecuteCommandLists: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *const *mut core::ffi::c_void),
     pub SetMarker: usize,
-    pub BeginEvent: usize,
-    pub EndEvent: usize,
+    pub BeginEvent: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *const core::ffi::c_void, u32),
+    pub EndEvent: unsafe extern "system" fn(*mut core::ffi::c_void),
     pub Signal: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void, u64) -> windows_core::HRESULT,
     pub Wait: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void, u64) -> windows_core::HRESULT,
-    pub GetTimestampFrequency: usize,
+    pub GetTimestampFrequency: unsafe extern "system" fn(*mut core::ffi::c_void, *mut u64) -> windows_core::HRESULT,
     pub GetClockCalibration: usize,
     pub GetDesc: unsafe extern "system" fn(*mut core::ffi::c_void, *mut D3D12_COMMAND_QUEUE_DESC),
 }
@@ -1342,6 +1381,13 @@ impl ID3D12Device {
     pub unsafe fn GetDeviceRemovedReason(&self) -> windows_core::Result<()> {
         unsafe { (windows_core::Interface::vtable(self).GetDeviceRemovedReason)(windows_core::Interface::as_raw(self)) }.ok()
     }
+    #[inline]
+    pub unsafe fn CreateQueryHeap<T>(&self, pdesc: *const D3D12_QUERY_HEAP_DESC, result__: *mut Option<T>) -> windows_core::Result<()>
+    where
+        T: windows_core::Interface,
+    {
+        unsafe { (windows_core::Interface::vtable(self).CreateQueryHeap)(windows_core::Interface::as_raw(self), pdesc, &T::IID, result__.cast()) }.ok()
+    }
 }
 #[repr(C)]
 #[doc(hidden)]
@@ -1379,7 +1425,7 @@ pub struct ID3D12Device_Vtbl {
     pub CreateFence: unsafe extern "system" fn(*mut core::ffi::c_void, u64, D3D12_FENCE_FLAGS, *const windows_core::GUID, *mut *mut core::ffi::c_void) -> windows_core::HRESULT,
     pub GetDeviceRemovedReason: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
     pub GetCopyableFootprints: usize,
-    pub CreateQueryHeap: usize,
+    pub CreateQueryHeap: unsafe extern "system" fn(*mut core::ffi::c_void, *const D3D12_QUERY_HEAP_DESC, *const windows_core::GUID, *mut *mut core::ffi::c_void) -> windows_core::HRESULT,
     pub SetStablePowerState: usize,
     pub CreateCommandSignature: usize,
     pub GetResourceTiling: usize,
@@ -1805,6 +1851,29 @@ impl ID3D12GraphicsCommandList {
     pub unsafe fn ClearRenderTargetView(&self, rendertargetview: D3D12_CPU_DESCRIPTOR_HANDLE, colorrgba: &[f32; 4], prects: Option<&[super::super::Foundation::RECT]>) {
         unsafe { (windows_core::Interface::vtable(self).ClearRenderTargetView)(windows_core::Interface::as_raw(self), rendertargetview, colorrgba.as_ptr(), windows_core::count(prects.as_deref().map_or(0, <[_]>::len)), prects.map_or(core::ptr::null(), |slice| slice.as_ptr())) }
     }
+    #[inline]
+    pub unsafe fn EndQuery<P0>(&self, pqueryheap: P0, r#type: D3D12_QUERY_TYPE, index: u32)
+    where
+        P0: windows_core::Param<ID3D12QueryHeap>,
+    {
+        unsafe { (windows_core::Interface::vtable(self).EndQuery)(windows_core::Interface::as_raw(self), pqueryheap.abi(), r#type, index) }
+    }
+    #[inline]
+    pub unsafe fn ResolveQueryData<P0, P4>(&self, pqueryheap: P0, r#type: D3D12_QUERY_TYPE, startindex: u32, numqueries: u32, pdestinationbuffer: P4, aligneddestinationbufferoffset: u64)
+    where
+        P0: windows_core::Param<ID3D12QueryHeap>,
+        P4: windows_core::Param<ID3D12Resource>,
+    {
+        unsafe { (windows_core::Interface::vtable(self).ResolveQueryData)(windows_core::Interface::as_raw(self), pqueryheap.abi(), r#type, startindex, numqueries, pdestinationbuffer.abi(), aligneddestinationbufferoffset) }
+    }
+    #[inline]
+    pub unsafe fn BeginEvent(&self, metadata: u32, pdata: Option<*const core::ffi::c_void>, size: u32) {
+        unsafe { (windows_core::Interface::vtable(self).BeginEvent)(windows_core::Interface::as_raw(self), metadata, pdata.unwrap_or_default(), size) }
+    }
+    #[inline]
+    pub unsafe fn EndEvent(&self) {
+        unsafe { (windows_core::Interface::vtable(self).EndEvent)(windows_core::Interface::as_raw(self)) }
+    }
 }
 #[repr(C)]
 #[doc(hidden)]
@@ -1854,12 +1923,12 @@ pub struct ID3D12GraphicsCommandList_Vtbl {
     pub ClearUnorderedAccessViewFloat: usize,
     pub DiscardResource: usize,
     pub BeginQuery: usize,
-    pub EndQuery: usize,
-    pub ResolveQueryData: usize,
+    pub EndQuery: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void, D3D12_QUERY_TYPE, u32),
+    pub ResolveQueryData: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void, D3D12_QUERY_TYPE, u32, u32, *mut core::ffi::c_void, u64),
     pub SetPredication: usize,
     pub SetMarker: usize,
-    pub BeginEvent: usize,
-    pub EndEvent: usize,
+    pub BeginEvent: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *const core::ffi::c_void, u32),
+    pub EndEvent: unsafe extern "system" fn(*mut core::ffi::c_void),
     pub ExecuteIndirect: usize,
 }
 windows_core::interface!(ID3D12GraphicsCommandList1, ID3D12GraphicsCommandList1_Vtbl, 0x553103fb_1fe7_4557_bb38_946d7d0e7ca7, ID3D12Object, ID3D12DeviceChild, ID3D12CommandList, ID3D12GraphicsCommandList);
@@ -2129,6 +2198,13 @@ pub struct ID3D12ProtectedSession_Vtbl {
     pub base__: ID3D12DeviceChild_Vtbl,
     pub GetStatusFence: usize,
     pub GetSessionStatus: usize,
+}
+windows_core::interface!(ID3D12QueryHeap, ID3D12QueryHeap_Vtbl, 0x0d9658ae_ed45_469e_a61d_970ec583cab4, ID3D12Object, ID3D12DeviceChild, ID3D12Pageable);
+windows_core::free_threaded!(ID3D12QueryHeap);
+#[repr(C)]
+#[doc(hidden)]
+pub struct ID3D12QueryHeap_Vtbl {
+    pub base__: ID3D12Pageable_Vtbl,
 }
 windows_core::interface!(ID3D12Resource, ID3D12Resource_Vtbl, 0x696442be_a72e_4059_bc79_5b5c98040fad, ID3D12Object, ID3D12DeviceChild, ID3D12Pageable);
 windows_core::free_threaded!(ID3D12Resource);

@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
+use std::ops::Range;
 use std::sync::Mutex;
 
 use windows::Win32::Foundation::RECT;
@@ -12,7 +13,8 @@ use crate::device::set_name;
 use crate::error::Context;
 use crate::pipeline::PipelineKind;
 use crate::queue::QueueKind;
-use crate::{Barrier, Buffer, Device, Pipeline, Result, Texture, UploadSlice};
+use crate::transition::NativeTransitions;
+use crate::{Barrier, Buffer, Device, Pipeline, Result, Texture, Timestamps, Transition, UploadSlice};
 
 /// Root signature slots, in the order of `hlsl/root.hlsli`.
 const ROOT_PUSH: u32 = 0;
@@ -89,6 +91,8 @@ pub struct CommandList {
     raw: ID3D12GraphicsCommandList7,
     allocator: ID3D12CommandAllocator,
     kind: QueueKind,
+    /// Kept between calls for its memory.
+    transitions: NativeTransitions,
 }
 
 /// Commands ready for [`Queue::submit`](crate::Queue::submit).
@@ -136,7 +140,7 @@ impl CommandList {
                 }
             }
         }
-        Ok(Self { device: device.clone(), raw, allocator, kind })
+        Ok(Self { device: device.clone(), raw, allocator, kind, transitions: NativeTransitions::default() })
     }
 
     /// Ends recording.
@@ -155,6 +159,48 @@ impl CommandList {
         // SAFETY: the groups point into `NativeBarriers`, which lives until the call returns, and the resources are
         // borrowed from the caller.
         NativeBarriers::new(barriers).with_groups(|groups| unsafe { self.raw.Barrier(groups) });
+    }
+
+    /// Orders uses of resources by barriers that are spelled out, and takes effect in the order given.
+    pub fn transitions<'a>(&mut self, transitions: impl IntoIterator<Item = Transition<'a>>) {
+        self.transitions.record(&self.raw, transitions);
+    }
+
+    /// Notes when the GPU gets here as moment number `moment`.
+    pub fn timestamp(&mut self, stamps: &Timestamps, moment: u32) {
+        // SAFETY: the heap lives until the GPU is done with this list; the runtime checks the number.
+        unsafe { self.raw.EndQuery(stamps.raw(), D3D12_QUERY_TYPE_TIMESTAMP, moment) };
+    }
+
+    /// Hands noted moments to the CPU, for [`Timestamps::read`].
+    pub fn collect_timestamps(&mut self, stamps: &Timestamps, moments: Range<u32>) {
+        if moments.is_empty() {
+            return;
+        }
+        let (start, count) = (moments.start, moments.len() as u32);
+        let to = stamps.results().raw();
+        // SAFETY: as above, and the results have 8 bytes for every moment of the heap.
+        unsafe {
+            self.raw.ResolveQueryData(stamps.raw(), D3D12_QUERY_TYPE_TIMESTAMP, start, count, to, u64::from(start) * 8);
+        }
+    }
+
+    /// Starts a named part, for capture tools and the record of a crash. Parts can lie inside each other.
+    pub fn begin_event(&mut self, name: &str) {
+        /// Says that the data is text of single bytes with a zero at the end.
+        const TEXT: u32 = 1;
+        const LONGEST: usize = 63;
+        let mut text = [0_u8; LONGEST + 1];
+        let length = name.len().min(LONGEST);
+        text[..length].copy_from_slice(&name.as_bytes()[..length]);
+        // SAFETY: the pointer covers as many bytes as it says, and the call copies them.
+        unsafe { self.raw.BeginEvent(TEXT, Some(text.as_ptr().cast()), length as u32 + 1) };
+    }
+
+    /// Ends the part that was started last.
+    pub fn end_event(&mut self) {
+        // SAFETY: no arguments.
+        unsafe { self.raw.EndEvent() };
     }
 
     /// Copies bytes between buffers.
