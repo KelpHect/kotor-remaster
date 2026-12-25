@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::base_game::BaseGame;
 use crate::folder::Folder;
-use crate::{Archive, Game, ReadError, ResId, ResRef, ResType};
+use crate::{Archive, Game, ReadError, ResId, ResRef, ResType, Stream};
 
 /// Everything that is mounted, in the order the game searches it.
 ///
@@ -18,6 +18,8 @@ use crate::{Archive, Game, ReadError, ResId, ResRef, ResType};
 pub struct Resources {
     root: Arc<Path>,
     game: Game,
+    /// Where names start: the folder of the install, and over it that of the language, such as `localized/french/`.
+    folders: Arc<[String]>,
     groups: [Vec<Mounted>; 5],
 }
 
@@ -67,18 +69,34 @@ pub enum TextureQuality {
 }
 
 impl Resources {
-    /// What the game mounts when it starts (K1 0x005f8550).
-    pub(crate) fn at_start(root: &Path, game: Game) -> Result<Self, ReadError> {
-        let mut this = Self { root: root.into(), game, groups: Default::default() };
-        for folder in ["TempClient", "Override", "ErrorTex", "rims", "ServerVault", "Portraits"] {
-            this.mount_folder(folder)?;
-        }
+    /// What the game mounts when it starts. `language` is the folder of a language in the install.
+    pub(crate) fn at_start(root: &Path, game: Game, language: Option<String>) -> Result<Self, ReadError> {
+        let folders = [String::new()].into_iter().chain(language.map(|folder| folder + "/")).collect();
+        let mut this = Self { root: root.into(), game, folders, groups: Default::default() };
         this.mount(Group::Base, Owner::Game, "chitin.key", Content::Base(BaseGame::open(root)?));
-        this.mount_archive(Group::Patches, Owner::Game, "Override/textures.erf")?;
-        this.mount_archive(Group::Patches, Owner::Game, "patch.erf")?;
-        for folder in ["movies", "streamwaves", "streammusic"] {
-            this.mount_folder(folder)?;
+        match game {
+            // K1 0x005f8550
+            Game::K1 => {
+                for folder in ["TempClient", "Override", "ErrorTex", "rims", "ServerVault", "Portraits"] {
+                    this.mount_folder(folder, Folder::open)?;
+                }
+                for folder in ["movies", "streamwaves", "streammusic"] {
+                    this.mount_folder(folder, Folder::open)?;
+                }
+                this.mount_archive(Group::Patches, Owner::Game, "Override/textures.erf")?;
+            }
+            // K2 0x00788d90. Only there the folders in Override count as well (K2 0x00723220).
+            Game::K2 => {
+                this.mount_folder("TempClient", Folder::open)?;
+                this.mount_folder("Override", Folder::open_with_inner)?;
+                for folder in &this.folders.clone()[1..] {
+                    this.mount_folder(&format!("{folder}override"), Folder::open)?;
+                }
+                this.mount_folder("rims", Folder::open)?;
+                this.mount_folder("movies", Folder::open)?;
+            }
         }
+        this.mount_archive(Group::Patches, Owner::Game, "patch.erf")?;
         this.mount_archive(Group::Rims, Owner::Game, "rims/global.rim")?;
         this.set_texture_quality(TextureQuality::default())?;
         Ok(this)
@@ -103,6 +121,20 @@ impl Resources {
         self.find(id).ok_or(ReadError::Missing(id))?.read()
     }
 
+    /// Finds a streamed sound. The games open these by path and never look for them in archives.
+    pub fn find_stream(&self, stream: Stream, name: ResRef) -> Option<Resource> {
+        let sounds = stream.folder(self.game, name);
+        self.folders.iter().rev().find_map(|folder| {
+            let place = format!("{folder}{sounds}");
+            // MP3 comes first (K1 0x005a4010).
+            [ResType::MP3, ResType::WAV].into_iter().find_map(|kind| {
+                let id = ResId::new(name, kind);
+                let file = Folder::one_file(&self.root.join(&place), id, id.to_string())?;
+                Some(Resource { table: Arc::new(Table::new(place.clone(), Content::Folder(file))), entry: 0 })
+            })
+        })
+    }
+
     /// The names of all resources of a type, in alphabetical order.
     pub fn names(&self, kind: ResType) -> Vec<ResRef> {
         let ids = self.tables().flat_map(Resource::all).map(|resource| resource.id());
@@ -122,19 +154,33 @@ impl Resources {
     pub fn mount_module(&mut self, module: ResRef, saved: Option<Archive>) -> Result<(), ReadError> {
         let mut next = self.clone();
         next.unmount(Owner::Module);
-        // K1 0x004c4150 mounts the first three, 0x004094a0 the others.
-        next.mount_archive(Group::Erfs, Owner::Module, "players.erf")?;
-        next.mount_archive(Group::Erfs, Owner::Module, &format!("lips/{module}_loc.mod"))?;
-        next.mount_archive(Group::Erfs, Owner::Module, "lips/localization.mod")?;
-        next.mount_archive(Group::Rims, Owner::Module, &format!("rims/{module}_a.rim"))?;
-        next.mount_archive(Group::Rims, Owner::Module, &format!("rims/{module}_adx.rim"))?;
-        if self.game == Game::K2 {
-            next.mount_archive(Group::Erfs, Owner::Module, &format!("modules/{module}_dlg.erf"))?;
+        let mut mount = |group, name: String| next.mount_archive(group, Owner::Module, &name);
+        // K1 0x004c4150 and 0x004094a0, K2 0x0055fa90 and 0x00715c00.
+        if self.game == Game::K1 {
+            mount(Group::Erfs, "players.erf".into())?;
         }
-        // A .mod file holds the whole module and replaces both RIM files.
-        let whole = next.mount_archive(Group::Erfs, Owner::Module, &format!("modules/{module}.mod"))?;
+        for folder in &*self.folders {
+            mount(Group::Erfs, format!("{folder}lips/{module}_loc.mod"))?;
+            mount(Group::Erfs, format!("{folder}lips/localization.mod"))?;
+        }
+        mount(Group::Rims, format!("rims/{module}_a.rim"))?;
+        mount(Group::Rims, format!("rims/{module}_adx.rim"))?;
+        // A .mod file holds the whole module and replaces the files below.
+        let mut whole = false;
+        for folder in &*self.folders {
+            whole |= mount(Group::Erfs, format!("{folder}modules/{module}.mod"))?;
+        }
         if !whole {
-            next.mount_archive(Group::Rims, Owner::Module, &format!("modules/{module}_s.rim"))?;
+            for folder in self.folders.iter().rev() {
+                if mount(Group::Rims, format!("{folder}modules/{module}_s.rim"))? {
+                    break;
+                }
+            }
+            if self.game == Game::K2 {
+                for folder in &*self.folders {
+                    mount(Group::Erfs, format!("{folder}modules/{module}_dlg.erf"))?;
+                }
+            }
         }
         if let Some(saved) = saved {
             let name = saved.path().display().to_string();
@@ -209,8 +255,12 @@ impl Resources {
         }
     }
 
-    fn mount_folder(&mut self, name: &str) -> Result<(), ReadError> {
-        if let Some(folder) = Folder::open(&self.root.join(name))? {
+    fn mount_folder(
+        &mut self,
+        name: &str,
+        open: fn(&Path) -> Result<Option<Folder>, ReadError>,
+    ) -> Result<(), ReadError> {
+        if let Some(folder) = open(&self.root.join(name))? {
             self.mount(Group::Folders, Owner::Game, name, Content::Folder(folder));
         }
         Ok(())

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use ke_formats::{
     Archive, ArchiveKind, ArchiveWriter, ErfStamp, Game, Install, ReadError, ResId, ResRef, ResType, Resources,
-    RimLayout, Screen, StoredName, TextureQuality,
+    RimLayout, Screen, StoredName, Stream, TextureQuality,
 };
 
 /// A folder that is deleted at the end of the test.
@@ -226,6 +226,118 @@ fn the_next_module_takes_the_place_of_the_last() {
     resources.mount_module(resref("m01aa"), None).expect("undamaged");
     resources.mount_module(resref("m02aa"), None).expect("undamaged");
     assert_eq!(places(&resources, "x.tga"), ["modules/m02aa.rim", "lips/localization.mod", "data/base.bif"]);
+}
+
+#[test]
+fn folders_in_override_count_only_in_k2() {
+    let files: &[(&str, &[&str])] = &[
+        ("Override/x.tga", &[]),
+        ("Override/a/x.tga", &[]),
+        ("Override/a/y.tga", &[]),
+        ("Override/a/deep/z.tga", &[]),
+        ("Override/b/y.tga", &[]),
+    ];
+    let k1 = TestInstall::new("inner-k1", &["w.tga"], files);
+    let k1 = k1.open().resources().clone();
+    assert_eq!(places(&k1, "x.tga"), ["Override/x.tga"]);
+    assert_eq!(places(&k1, "y.tga"), [""; 0]);
+
+    let k2 = TestInstall::new("inner-k2", &["w.tga"], &[files, &[("swkotor2.exe", &[])]].concat());
+    let k2 = k2.open();
+    assert_eq!(k2.game(), Game::K2);
+    assert_eq!(places(k2.resources(), "x.tga"), ["Override/x.tga"], "the folder itself comes first");
+    assert_eq!(places(k2.resources(), "y.tga"), ["Override/a/y.tga"], "then the first folder in it");
+    assert_eq!(places(k2.resources(), "z.tga"), [""; 0], "folders below these don't count");
+}
+
+#[test]
+fn k2_adds_conversations_and_the_folder_of_a_language() {
+    let files: &[(&str, &[&str])] = &[
+        ("swkotor2.exe", &[]),
+        ("Override/x.tga", &[]),
+        ("localized/french/override/x.tga", &[]),
+        ("movies/x.tga", &[]),
+        ("streammusic/x.tga", &[]),
+        ("modules/001ebo.rim", X),
+        ("modules/001ebo_s.rim", X),
+        ("modules/001ebo_dlg.erf", X),
+        ("lips/001ebo_loc.mod", X),
+        ("lips/localization.mod", X),
+        ("localized/french/modules/001ebo_s.rim", X),
+        ("localized/french/modules/001ebo_dlg.erf", X),
+        ("localized/french/lips/001ebo_loc.mod", X),
+        ("TexturePacks/swpc_tex_tpa.erf", X),
+        ("players.erf", X),
+    ];
+    let install = TestInstall::new("k2", X, files);
+    let mut resources = install.open().resources().clone();
+    resources.mount_module(resref("001EBO"), None).expect("undamaged");
+    assert_eq!(
+        places(&resources, "x.tga"),
+        [
+            "movies/x.tga",
+            "localized/french/override/x.tga",
+            "Override/x.tga",
+            "modules/001ebo.rim",
+            "localized/french/modules/001ebo_s.rim",
+            "localized/french/modules/001ebo_dlg.erf",
+            "modules/001ebo_dlg.erf",
+            "localized/french/lips/001ebo_loc.mod",
+            "lips/localization.mod",
+            "lips/001ebo_loc.mod",
+            "TexturePacks/swpc_tex_tpa.erf",
+            "data/base.bif",
+        ]
+    );
+
+    install.write("modules/001ebo.mod", &archive("modules/001ebo.mod", X));
+    resources.mount_module(resref("001EBO"), None).expect("undamaged");
+    let modules: Vec<_> = places(&resources, "x.tga").into_iter().filter(|place| place.contains("modules")).collect();
+    assert_eq!(modules, ["modules/001ebo.mod"], "a .mod file replaces the conversations too");
+}
+
+#[test]
+fn streamed_sounds_come_from_their_own_folders() {
+    let sound = |install: &Install, stream, name| {
+        install.find_stream(stream, resref(name)).map(|sound| {
+            assert_eq!(String::from_utf8(sound.read().expect("readable")).expect("a path"), sound.place());
+            sound.place().into_owned()
+        })
+    };
+    let k1 = TestInstall::new(
+        "streams-k1",
+        X,
+        &[
+            ("streamwaves/m01aa/tras02/nm01aatras02000_.wav", &[]),
+            ("streamwaves/n_carth_hit.wav", &[]),
+            ("streammusic/mus_theme.wav", &[]),
+            ("streammusic/mus_theme.mp3", &[]),
+            ("streamsounds/al_wind.wav", &[]),
+        ],
+    );
+    let k1 = k1.open();
+    let voice = sound(&k1, Stream::Voice, "nm01aatras02000_");
+    assert_eq!(voice.as_deref(), Some("streamwaves/m01aa/tras02/nm01aatras02000_.wav"));
+    assert_eq!(sound(&k1, Stream::Voice, "n_carth_hit").as_deref(), Some("streamwaves/n_carth_hit.wav"));
+    assert_eq!(sound(&k1, Stream::Music, "mus_theme").as_deref(), Some("streammusic/mus_theme.mp3"));
+    assert_eq!(sound(&k1, Stream::Effect, "al_wind").as_deref(), Some("streamsounds/al_wind.wav"));
+    assert_eq!(sound(&k1, Stream::Voice, "al_wind"), None);
+
+    let k2 = TestInstall::new(
+        "streams-k2",
+        X,
+        &[
+            ("swkotor2.exe", &[]),
+            ("streamvoice/001/intro/001intro002.wav", &[]),
+            ("streamvoice/001/intro/001intro003.wav", &[]),
+            ("localized/german/streamvoice/001/intro/001intro002.wav", &[]),
+        ],
+    );
+    let k2 = k2.open();
+    let voice = sound(&k2, Stream::Voice, "001intro002");
+    assert_eq!(voice.as_deref(), Some("localized/german/streamvoice/001/intro/001intro002.wav"));
+    let voice = sound(&k2, Stream::Voice, "001intro003");
+    assert_eq!(voice.as_deref(), Some("streamvoice/001/intro/001intro003.wav"));
 }
 
 #[test]

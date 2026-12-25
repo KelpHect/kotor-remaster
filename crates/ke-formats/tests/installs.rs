@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::{env, fs};
 
-use ke_formats::{Archive, ArchiveKind, ArchiveWriter, Game, Install, ResId, ResRef, ResType, RimLayout};
+use ke_formats::{Archive, ArchiveKind, ArchiveWriter, Game, Install, ResId, ResRef, ResType, RimLayout, Stream};
 
 fn install(variable: &str) -> Install {
     Install::open(env::var(variable).expect("the variable names the folder of the game")).expect("the install is whole")
@@ -108,4 +108,35 @@ fn k1_uses_the_same_archive_as_the_original() {
     assert_eq!(place(&resources, "m02af", ResType::LYT), "data/layouts.bif");
     assert_eq!(place(&resources, "gui_click", ResType::WAV), "rims/global.rim");
     assert_eq!(place(&resources, "dr_lts02_open", ResType::WAV), "data/sounds.bif");
+}
+
+/// How many voices, sounds and songs are not found by their name. A file whose name is longer than 16 letters or has two
+/// extensions can't be played by the games either.
+fn unreachable_streams(install: &Install, folders: &[(&str, Stream)]) -> usize {
+    let mut unreachable = 0;
+    for resource in install.every_resource().expect("no archive is damaged") {
+        let place = resource.place().to_lowercase();
+        let Some((_, stream)) = folders.iter().find(|(folder, _)| place.starts_with(folder)) else { continue };
+        let found = install.find_stream(*stream, resource.id().name);
+        if found.is_none_or(|found| found.place().to_lowercase() != place) {
+            let (_, file) = place.rsplit_once('/').expect("a path");
+            assert_ne!(file, resource.id().to_string(), "{place} isn't found");
+            unreachable += 1;
+        }
+    }
+    unreachable
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn k1_streams_are_found_by_name() {
+    let folders = [("streamwaves/", Stream::Voice), ("streammusic/", Stream::Music), ("streamsounds/", Stream::Effect)];
+    assert_eq!(unreachable_streams(&install("KOTOR_INSTALL"), &folders), 1);
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn k2_streams_are_found_by_name() {
+    let folders = [("streamvoice/", Stream::Voice), ("streammusic/", Stream::Music), ("streamsounds/", Stream::Effect)];
+    assert_eq!(unreachable_streams(&install("KOTOR2_INSTALL"), &folders), 4);
 }

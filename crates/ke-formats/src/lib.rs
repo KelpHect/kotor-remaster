@@ -17,6 +17,7 @@ mod resource;
 mod resources;
 mod sha256;
 mod storage;
+mod stream;
 mod text;
 mod two_da;
 
@@ -28,5 +29,6 @@ pub use reader::Reader;
 pub use resource::{Game, ResId, ResRef, ResType, StoredName};
 pub use resources::{Resource, Resources, Screen, TextureQuality};
 pub use sha256::Sha256;
+pub use stream::Stream;
 pub use text::{CodePage, Language};
 pub use two_da::{Column, TwoDa};

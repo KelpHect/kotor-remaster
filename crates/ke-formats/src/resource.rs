@@ -156,8 +156,8 @@ resource_types! {
     WAV = 4, "wav";
     /// Settings text.
     INI = 7, "ini";
-    /// MP3 with a prefix.
-    BMU = 8, "bmu";
+    /// Compressed sound.
+    MP3 = 8, "mp3";
     /// Text.
     TXT = 10, "txt";
     /// Model.

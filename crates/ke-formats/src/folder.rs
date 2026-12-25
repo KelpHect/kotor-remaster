@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::archive::first_of_each;
 use crate::{ReadError, ResId, ResRef, ResType};
 
-/// The loose files of one folder. Files in folders below it don't count.
+/// The loose files of one folder.
 #[derive(Debug)]
 pub(crate) struct Folder {
     path: PathBuf,
@@ -17,6 +17,7 @@ pub(crate) struct Folder {
 #[derive(Debug)]
 pub(crate) struct LooseFile {
     pub(crate) id: ResId,
+    /// Its path in the folder.
     pub(crate) name: String,
     pub(crate) size: u64,
 }
@@ -24,25 +25,29 @@ pub(crate) struct LooseFile {
 impl Folder {
     /// Lists the files that are resources. `None` when there is no such folder.
     pub(crate) fn open(path: &Path) -> Result<Option<Self>, ReadError> {
-        let failed = |cause| ReadError::File { path: path.into(), cause };
-        let list = match fs::read_dir(path) {
-            Ok(list) => list,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(failed(error)),
-        };
-        let mut files = Vec::new();
-        for file in list {
-            let file = file.map_err(failed)?;
-            let details = file.metadata().map_err(failed)?;
-            let Ok(name) = file.file_name().into_string() else { continue };
-            if let Some(id) = resource_of(&name)
-                && !details.is_dir()
-            {
-                files.push(LooseFile { id, name, size: details.len() });
-            }
+        Ok(contents(path)?.map(|contents| Self::new(path, contents.files)))
+    }
+
+    /// Lists the files in the folder and, behind them, those in the folders right below it.
+    pub(crate) fn open_with_inner(path: &Path) -> Result<Option<Self>, ReadError> {
+        let Some(mut outer) = contents(path)? else { return Ok(None) };
+        for folder in outer.folders {
+            let inner = contents(&path.join(&folder))?.unwrap_or_default();
+            let files = inner.files.into_iter();
+            outer.files.extend(files.map(|file| LooseFile { name: format!("{folder}/{}", file.name), ..file }));
         }
+        Ok(Some(Self::new(path, outer.files)))
+    }
+
+    /// The file `name` alone. `None` when there is no such file.
+    pub(crate) fn one_file(path: &Path, id: ResId, name: String) -> Option<Self> {
+        let details = fs::metadata(path.join(&name)).ok().filter(|details| details.is_file())?;
+        Some(Self::new(path, vec![LooseFile { id, name, size: details.len() }]))
+    }
+
+    fn new(path: &Path, files: Vec<LooseFile>) -> Self {
         let index = first_of_each(files.iter().map(|file| file.id));
-        Ok(Some(Self { path: path.into(), files, index }))
+        Self { path: path.into(), files, index }
     }
 
     pub(crate) fn position(&self, id: ResId) -> Option<u32> {
@@ -53,6 +58,34 @@ impl Folder {
         let path = self.path.join(&file.name);
         fs::read(&path).map_err(|cause| ReadError::File { path, cause })
     }
+}
+
+#[derive(Default)]
+struct Contents {
+    files: Vec<LooseFile>,
+    folders: Vec<String>,
+}
+
+/// What lies in a folder, in the order Windows lists it. `None` when there is no such folder.
+fn contents(path: &Path) -> Result<Option<Contents>, ReadError> {
+    let failed = |cause| ReadError::File { path: path.into(), cause };
+    let list = match fs::read_dir(path) {
+        Ok(list) => list,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failed(error)),
+    };
+    let mut contents = Contents::default();
+    for file in list {
+        let file = file.map_err(failed)?;
+        let details = file.metadata().map_err(failed)?;
+        let Ok(name) = file.file_name().into_string() else { continue };
+        if details.is_dir() {
+            contents.folders.push(name);
+        } else if let Some(id) = resource_of(&name) {
+            contents.files.push(LooseFile { id, name, size: details.len() });
+        }
+    }
+    Ok(Some(contents))
 }
 
 /// Which resource a loose file is.

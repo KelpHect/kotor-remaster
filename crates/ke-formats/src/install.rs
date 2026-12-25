@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::base_game::BaseGame;
 use crate::folder::Folder;
 use crate::resources::{Content, Table};
-use crate::{Archive, Game, ReadError, ResId, Resource, Resources};
+use crate::{Archive, Game, ReadError, ResId, ResRef, Resource, Resources, Stream};
 
 /// The folder of an installed game. It is only ever read.
 #[derive(Clone, Debug)]
@@ -29,7 +29,8 @@ impl Install {
         } else {
             Game::K1
         };
-        Ok(Self { resources: Resources::at_start(&root, game)?, game, root })
+        let language = if game == Game::K2 { language_folder(&root)? } else { None };
+        Ok(Self { resources: Resources::at_start(&root, game, language)?, game, root })
     }
 
     /// The folder.
@@ -50,6 +51,11 @@ impl Install {
     /// Finds a resource that is there without a module.
     pub fn find(&self, id: ResId) -> Option<Resource> {
         self.resources.find(id)
+    }
+
+    /// Finds a streamed sound.
+    pub fn find_stream(&self, stream: Stream, name: ResRef) -> Option<Resource> {
+        self.resources.find_stream(stream, name)
     }
 
     /// Reads a resource that is there without a module.
@@ -96,6 +102,15 @@ impl Install {
         }
         Ok(())
     }
+}
+
+/// The folder with the files of another language than English in K2, such as `localized/french`.
+///
+/// The game asks Steam for the language (K2 0x00407260). Steam installs the folder of that language only, so it is the
+/// one that is there.
+fn language_folder(root: &Path) -> Result<Option<String>, ReadError> {
+    let folder = list(&root.join("localized"))?.into_iter().find(|path| path.is_dir());
+    Ok(folder.map(|path| format!("localized/{}", path.file_name().unwrap_or_default().to_string_lossy())))
 }
 
 fn join(folder: &str, name: &str) -> String {
