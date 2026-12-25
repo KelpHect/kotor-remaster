@@ -13,7 +13,7 @@ use ke_formats::{Game, ResId, ResRef, ResType, Resources};
 use ke_frame::{Attachment, Command, FigureView, Instance, Motion, ObjectId, Place, SoundEvent, Speech, StepInput};
 use ke_game::animation;
 use ke_game::appearance::{Clothes, Face, Guise, figure};
-use ke_game::{Content, Output, item, snapshot, step};
+use ke_game::{Content, Output, item, snapshot, step, view};
 use ke_rules::{Alignment, BaseItemId};
 use ke_script::Action;
 
@@ -102,6 +102,19 @@ fn some_have_another_head_and_something_before_it() {
     let head = &figure.expect("a body").attachments[0];
     let mask = Attachment { model: resref("i_mask_001"), node: "gogglehook", ..Attachment::default() };
     assert_eq!((head.node, head.follows, &head.attachments[..]), ("headhook", true, &[mask][..]));
+}
+
+/// K1 0x006afda0.
+#[test]
+fn the_character_sheet_shows_faces_without_masks() {
+    let mut play = world(Game::K1);
+    let hero = play.hero();
+    let mask = item::Look { base: BaseItemId(6), model: 1, texture: 0 };
+    play.object(hero).creature_mut().expect("a creature").goods.mask = Some(mask);
+    let head = |attachments: Vec<Attachment>| attachments.into_iter().next().expect("a head");
+    assert_eq!(head(play.picture(hero).attachments).attachments.len(), 1);
+    let person = view(&play.world, &play.content, &play.output).menu.people[0].clone();
+    assert_eq!(head(person.figure.expect("a figure").attachments).attachments, []);
 }
 
 /// K1 0x00698150, K2 0x0085d430.

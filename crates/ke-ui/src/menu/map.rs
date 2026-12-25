@@ -85,7 +85,8 @@ impl Map {
             ui.draw("lbl_mapcircle", Spot { color: color::WARNING, ..on_map(around(companion, COMPANION)) });
         }
         if let Some(leader) = leader {
-            ui.draw("mm_barrow", Spot { turn: map.heading, ..on_map(around(leader, LEADER)) });
+            // The picture points up.
+            ui.draw("mm_barrow", Spot { turn: map.heading - 90.0, ..on_map(around(leader, LEADER)) });
         }
     }
 

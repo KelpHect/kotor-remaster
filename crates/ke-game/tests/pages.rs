@@ -52,6 +52,15 @@ fn an_item_says_what_is_known_about_it() {
 }
 
 #[test]
+fn clothes_have_the_icon_of_their_texture() {
+    let mut play = Play::with_rules(Game::K1);
+    play.uti("robe", ARMOR, &[("ModelVariation", Value::U8(1)), ("TextureVar", Value::U8(3))]);
+    let hero = play.hero();
+    play.give(hero, "robe", 1);
+    assert_eq!(pack(&play)[0].icon, "ia_armor_003");
+}
+
+#[test]
 fn medicine_is_for_the_wounded() {
     let mut play = Play::with_rules(Game::K1);
     let heals = |power: u16| ("PropertiesList", Value::List(vec![property(10, power, 3, 1)]));

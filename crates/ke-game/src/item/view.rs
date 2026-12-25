@@ -56,11 +56,13 @@ pub(super) fn look(content: &Content, object: &Object) -> Option<ItemView> {
     let part = object.item()?;
     let base = base(content, part)?;
     let words = if part.identified { &part.words.identified } else { &part.words.unidentified };
+    // Clothes are told apart by their textures (K1 0x005556b0).
+    let icon = base.icon(if base.is_body { part.texture } else { part.model });
     Some(ItemView {
         object: ObjectId::INVALID,
         name: content.phrase(&object.name, Gender::Male),
         description: content.phrase(words, Gender::Male),
-        icon: base.icon(part.model).map(|icon| icon.to_string()).unwrap_or_default(),
+        icon: icon.map(|icon| icon.to_string()).unwrap_or_default(),
         base: part.base.0,
         count: part.count.max(0) as u32,
         charges: part.charges,

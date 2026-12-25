@@ -583,6 +583,23 @@ fn the_notes_of_the_map_are_read_one_by_one() {
 
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
+fn the_arrow_on_the_map_points_where_the_leader_looks() {
+    let mut player = open(Map::default());
+    // Nearly to the right. Whole quarters are turned inside the same corners.
+    player.game.map.as_mut().expect("a map").heading = 1.0;
+    let arrow = player.picture("mm_barrow");
+    let quad = player.drawing().items.into_iter().find_map(|item| match item {
+        DrawItem::Quad(quad) if quad.image == arrow => Some(quad),
+        _ => None,
+    });
+    let [top_left, _, bottom_right, top_right] = quad.expect("an arrow").corners;
+    // The tip is at the top of the picture.
+    let tip = (top_left + top_right) / 2.0 - (top_left + bottom_right) / 2.0;
+    assert!(tip.x > 10.0 && tip.y.abs() < 1.0, "{tip:?}");
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
 fn the_map_leads_to_the_party_and_home() {
     let mut player = open(Map::default());
     player.press("BTN_PRTYSLCT");

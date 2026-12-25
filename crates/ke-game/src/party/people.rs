@@ -37,6 +37,8 @@ fn person(world: &World, content: &Content, id: ObjectId) -> Option<PersonView> 
     let creature = object.creature()?;
     let sheet = &creature.sheet;
     let (right_hand, left_hand) = item::view::hands(world, content, id).unwrap_or_default();
+    // Nobody hides behind a mask here.
+    let guise = Guise::of(object, content).map(|guise| Guise { mask: None, ..guise });
     let mut person = PersonView {
         object: id,
         companion: world.party.companion_of(id),
@@ -53,7 +55,7 @@ fn person(world: &World, content: &Content, id: ObjectId) -> Option<PersonView> 
         right_hand,
         left_hand,
         style: creature.membership.style,
-        figure: Guise::of(object, content).and_then(|guise| appearance::figure(content, &guise)),
+        figure: guise.and_then(|guise| appearance::figure(content, &guise)),
         ..PersonView::default()
     };
     let force = NumberView { value: creature.all_force_points(), change: creature.condition.lent_force_points };
