@@ -74,17 +74,9 @@ pub(super) fn show(ctx: &mut Ctx<'_>, target: ObjectId, effect: &Effect) -> Fate
 
 /// Shows a picture at a place once. Which way the place faces doesn't matter (K1 0x00507e20).
 pub(super) fn show_at(world: &mut World, row: i32, position: Vec3) {
-    let Ok(row) = u16::try_from(row) else { return };
-    let picture = VisualEffect {
-        id: 0,
-        look: EffectLook::Row(row),
-        on: EffectTarget::Place(Place { position, ..Place::default() }),
-        source: None,
-        source_node: 0,
-        since: 0,
-        lasts: false,
-    };
-    world.show(picture, 0);
+    if let Ok(row) = u16::try_from(row) {
+        flash(world, EffectLook::Row(row), EffectTarget::Place(Place { position, ..Place::default() }));
+    }
 }
 
 impl World {

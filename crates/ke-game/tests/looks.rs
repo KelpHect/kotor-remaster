@@ -2,14 +2,16 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use common::goods::{ARMOR, PISTOL, ROBE, SWORD};
-use common::{Code, Play, resref};
+use common::{Code, Play, begin, install, load, resref};
 use ke_formats::model::{Clip, ClipList};
-use ke_formats::{Game, ResRef};
-use ke_frame::{Attachment, Command, FigureView, Instance, ObjectId, SoundEvent};
+use ke_formats::{Game, ResId, ResRef, ResType, Resources};
+use ke_frame::{Attachment, Command, FigureView, Instance, Motion, ObjectId, SoundEvent, StepInput};
 use ke_game::animation;
 use ke_game::appearance::{Clothes, Face, Guise, figure};
-use ke_game::{Content, snapshot};
+use ke_game::{Content, Output, snapshot, step};
 use ke_rules::Alignment;
 use ke_script::Action;
 
@@ -300,4 +302,101 @@ fn the_player_whirls_blades_and_nothing_else() {
     };
     assert_eq!(whirl_with("pistol"), "pause1");
     assert_eq!(whirl_with("sword"), "whirl");
+}
+
+/// Looks up in the files of a game what its pictures name.
+struct Files<'a> {
+    resources: &'a Resources,
+    models: BTreeMap<ResRef, Option<ClipList>>,
+}
+
+impl Files<'_> {
+    /// Whether a model has a clip or can do without: when neither it nor a model that it builds on has the clip, the last of
+    /// them shows its `default`.
+    fn has_clip(&mut self, model: ResRef, clip: ResRef) -> bool {
+        let mut next = Some(model);
+        // Some models build on themselves.
+        for _ in 0..8 {
+            let Some(name) = next else { break };
+            let list = self.models.entry(name).or_insert_with(|| {
+                let id = ResId::new(name, ResType::MDL);
+                let resource = self.resources.find(id)?;
+                Some(ClipList::read(&resource.read().expect("a file")).expect("a model"))
+            });
+            let Some(list) = list else { break };
+            let has = |name: &str| list.clips.iter().any(|one| one.name.eq_ignore_ascii_case(name));
+            if has(clip.as_str()) || list.supermodel.is_none() && has("default") {
+                return true;
+            }
+            next = list.supermodel;
+        }
+        false
+    }
+
+    /// What a part of the picture names although it isn't there.
+    fn missing(&mut self, model: ResRef, textures: &[Option<ResRef>], motions: &[Motion]) -> Vec<String> {
+        if self.resources.find(ResId::new(model, ResType::MDL)).is_none() {
+            return vec![format!("model {model}")];
+        }
+        let textures = textures.iter().flatten().filter(|texture| self.resources.find_texture(**texture).is_none());
+        let mut missing: Vec<String> = textures.map(|texture| format!("texture {texture} of {model}")).collect();
+        let clips = motions.iter().map(|motion| motion.clip).filter(|clip| !self.has_clip(model, *clip));
+        missing.extend(clips.map(|clip| format!("clip {clip} of {model}")));
+        missing
+    }
+
+    fn missing_in(&mut self, attachments: &[Attachment]) -> Vec<String> {
+        let mut missing = Vec::new();
+        for part in attachments {
+            missing.extend(self.missing(part.model, &[part.texture, part.environment], &part.motions));
+            missing.extend(self.missing_in(&part.attachments));
+        }
+        missing
+    }
+}
+
+/// Lets every module live for some seconds. The game has everything that the pictures name, and everybody moves except for
+/// these models, which have no clip for standing about.
+fn look_everywhere(variable: &str, still: &[&str]) {
+    let install = install(variable);
+    let mut without_motion = BTreeSet::new();
+    for name in install.modules().expect("the modules") {
+        let content = load(&install, name.as_str());
+        let mut world = begin(&content, name.as_str());
+        let mut resources = install.resources().clone();
+        resources.mount_module(name, None).expect("the module");
+        let mut files = Files { resources: &resources, models: BTreeMap::new() };
+        let mut missing = BTreeSet::new();
+        let mut output = Output::default();
+        for number in 0..600 {
+            step(&mut world, &content, &StepInput::default(), &mut output);
+            if number % 20 != 5 {
+                continue;
+            }
+            for instance in snapshot(&world, &content).instances {
+                let textures = [instance.texture, instance.environment];
+                missing.extend(files.missing(instance.model, &textures, &instance.motions));
+                missing.extend(files.missing_in(&instance.attachments));
+                let is_creature = world.objects.get(instance.object).is_some_and(|object| object.creature().is_some());
+                if instance.motions.is_empty() && (is_creature || files.has_clip(instance.model, resref("default"))) {
+                    without_motion.insert(instance.model.to_string());
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{name}: {missing:?}");
+    }
+    assert_eq!(without_motion.iter().map(String::as_str).collect::<Vec<_>>(), still);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_first_game_has_everything_that_its_pictures_name() {
+    look_everywhere("KOTOR_INSTALL", &["c_turret01", "c_turret02"]);
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_second_game_has_everything_that_its_pictures_name() {
+    let turrets = ["c_turret01", "c_turret01b", "c_turret02", "c_turret03"];
+    look_everywhere("KOTOR2_INSTALL", &[&["c_condrdboss", "c_tankdroid"], &turrets[..], &["stuntsaberr"]].concat());
 }
