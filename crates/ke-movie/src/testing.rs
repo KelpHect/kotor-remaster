@@ -1,4 +1,4 @@
-//! Made-up movies for the tests of this crate.
+//! Made-up movies for tests.
 
 use crate::{FrameRate, Info};
 
@@ -255,13 +255,37 @@ pub(crate) fn picture(planes: [&[u8]; 3]) -> Vec<u8> {
 
 /// A plane of blocks that are all `colour`.
 pub(crate) fn plain_plane(columns: u32, rows: u32, colour: u8) -> Vec<u8> {
-    let count = (columns * rows) as usize;
-    PlaneStream { types: vec![6; count], colours: vec![colour; count], ..PlaneStream::default() }.finish(columns)
+    plane_of(columns, &vec![colour; (columns * rows) as usize])
+}
+
+/// A plane of blocks that each have one colour.
+fn plane_of(columns: u32, colours: &[u8]) -> Vec<u8> {
+    PlaneStream { types: vec![6; colours.len()], colours: colours.to_vec(), ..PlaneStream::default() }.finish(columns)
+}
+
+/// A silent movie of one frame, made of blocks that each have one colour. `y` has the brightness of the blocks of 8 x 8
+/// pixels, `columns` of them in a row, and `cb` and `cr` the colours of those of 16 x 16 pixels.
+///
+/// # Panics
+///
+/// Panics when the blocks don't make up a whole picture.
+pub fn still(columns: u32, y: &[u8], [cb, cr]: [&[u8]; 2]) -> Vec<u8> {
+    let count = columns.div_ceil(2) as usize * y.len().div_ceil(2 * columns as usize);
+    assert!(y.len().is_multiple_of(columns as usize) && [cb, cr].iter().all(|plane| plane.len() == count));
+    let planes = [plane_of(columns, y), plane_of(columns.div_ceil(2), cr), plane_of(columns.div_ceil(2), cb)];
+    FileStream {
+        width: 8 * columns,
+        height: 8 * (y.len() as u32 / columns),
+        rate: (25, 1),
+        tracks: Vec::new(),
+        frames: vec![(Vec::new(), picture([&planes[0], &planes[1], &planes[2]]))],
+    }
+    .finish()
 }
 
 /// A movie of 32 x 16 pixels with 25 frames a second. Every frame has another brightness, and a block of 480 samples whose
 /// level is another one too.
-pub(crate) fn movie(frames: u32) -> Vec<u8> {
+pub fn movie(frames: u32) -> Vec<u8> {
     let frame = |number: u32| {
         let mut sound = BitWriter::default();
         // The first coefficient is the level. Its exponent makes a quarter of the full volume out of the highest level.

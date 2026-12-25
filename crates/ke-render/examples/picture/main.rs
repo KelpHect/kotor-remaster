@@ -11,7 +11,7 @@ use ke_assets::{Assets, Layers};
 use ke_formats::gff::Gff;
 use ke_formats::ifo::Ifo;
 use ke_formats::{CodePage, Install, ResRef, ResType};
-use ke_frame::{Camera, DrawList, StepInput};
+use ke_frame::{Camera, StepInput};
 use ke_game::area::Destination;
 use ke_game::object::{Creature, Kind, Object};
 use ke_game::{Content, Output, World, module};
@@ -132,7 +132,6 @@ fn run() -> Result<(), Box<dyn Error>> {
         after: &snapshot,
         fraction: 1.0,
         camera: camera(&options, &assets)?,
-        interface: &DrawList::default(),
         seconds: options.steps as f32 / 60.0,
     };
     // The first frames ask for what they need. The picture is that of the first one with everything in it, and one more to

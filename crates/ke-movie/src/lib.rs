@@ -24,8 +24,9 @@ mod error;
 mod picture;
 mod player;
 mod tables;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "test-util"))]
+#[cfg_attr(not(test), allow(dead_code, reason = "other crates only need whole files"))]
+pub mod testing;
 mod transform;
 mod tree;
 mod video;

@@ -4,14 +4,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ke_assets::{Assets, Layers};
+use ke_assets::{Assets, Hold, Layers, Priority};
 use ke_formats::{Install, ResId, ResRef, ResType, StoredName};
 use ke_frame::{Camera, DrawList, Snapshot};
 use ke_gpu::{AdapterChoice, Device, DeviceDesc, Format, Texture, TextureDesc, TextureUsage, Validation};
-use ke_graph::{Extent, Graph, Picture};
+use ke_graph::{Contents, Extent, Frame, Graph, Picture, TextureId};
 use ke_jobs::{Background, Workers};
 use ke_math::Vec3;
-use ke_render::{Renderer, Shot};
+use ke_render::{RenderError, Renderer, Shot};
 
 pub mod model;
 
@@ -69,8 +69,7 @@ impl Studio {
 
     /// The picture of a moment, once everything in it is loaded.
     pub fn picture(&mut self, before: &Snapshot, after: &Snapshot, fraction: f32, camera: Camera) -> Picture {
-        let interface = &DrawList::default();
-        let shot = Shot { before, after, fraction, camera, interface, seconds: 0.0 };
+        let shot = Shot { before, after, fraction, camera, seconds: 0.0 };
         // The first frame asks for the models.
         self.frame(&shot);
         assert!(self.assets.wait(Duration::from_secs(30)), "still loading: {:?}", self.assets);
@@ -81,9 +80,29 @@ impl Studio {
     }
 
     fn frame(&mut self, shot: &Shot<'_>) -> Picture {
+        self.draw(|renderer, frame, output| renderer.draw(frame, shot, output))
+    }
+
+    /// What the screens draw over nothing. `pictures` are the textures for the numbers in the list.
+    pub fn interface(&mut self, list: &DrawList, pictures: &[&str]) -> Picture {
+        let hold = |name: &&str| self.assets.hold(self.assets.handle(name), Priority::Now);
+        let holds: Vec<Hold<ke_assets::Texture>> = pictures.iter().map(hold).collect();
+        assert!(self.assets.wait(Duration::from_secs(30)), "still loading: {:?}", self.assets);
+        assert_eq!(self.assets.problems(), []);
+        let pictures: Vec<_> = holds.iter().map(Hold::handle).collect();
+        self.draw(|renderer, frame, output| {
+            renderer.draw_interface(frame, list, &pictures, output, Contents::Clear([0.0; 4]))
+        })
+    }
+
+    /// The picture that some passes make.
+    pub fn draw(
+        &mut self,
+        passes: impl for<'f> FnOnce(&mut Renderer, &mut Frame<'f>, TextureId<'f>) -> Result<(), RenderError>,
+    ) -> Picture {
         let mut frame = self.graph.begin(Extent::new(SIZE, SIZE)).expect("a frame starts");
         let output = frame.output(&self.target);
-        self.renderer.draw(&mut frame, shot, output).expect("the passes fit together");
+        passes(&mut self.renderer, &mut frame, output).expect("the passes fit together");
         let capture = frame.capture(output).expect("memory for the picture");
         frame.run(&self.workers).expect("the frame runs");
         capture.wait().expect("the picture comes")

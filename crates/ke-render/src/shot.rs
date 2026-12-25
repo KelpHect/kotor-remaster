@@ -1,4 +1,4 @@
-use ke_frame::{Camera, DrawList, Snapshot};
+use ke_frame::{Camera, Snapshot};
 
 /// What a frame shows: a moment between two steps of the game, and who looks at it.
 #[derive(Clone, Copy, Debug)]
@@ -11,8 +11,6 @@ pub struct Shot<'a> {
     pub fraction: f32,
     /// Where the player looks from. A camera in the snapshots goes first.
     pub camera: Camera,
-    /// What the interface puts over the picture.
-    pub interface: &'a DrawList,
     /// The seconds that effects have been running. They follow the game's speed, but not its steps.
     pub seconds: f32,
 }

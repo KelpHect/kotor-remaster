@@ -1,6 +1,7 @@
 //! Pictures of made-up rooms and objects in the Classic look, on the software adapter with every check of Direct3D. A test
 //! fails on any validation message.
 
+#[expect(dead_code, reason = "not every test uses everything")]
 mod common;
 
 use common::model::{Sheet, model};

@@ -1,8 +1,11 @@
-use ke_assets::Assets;
+use ke_assets::{Assets, Handle, Texture};
+use ke_frame::DrawList;
 use ke_gpu::{Device, Format};
-use ke_graph::{Frame, TextureId};
+use ke_graph::{Contents, Frame, TextureId};
+use ke_movie::Picture;
 
 use crate::classic::Classic;
+use crate::interface::Interface;
 use crate::scene::Scene;
 use crate::{RenderError, Shot};
 
@@ -11,6 +14,7 @@ use crate::{RenderError, Shot};
 pub struct Renderer {
     scene: Scene,
     classic: Classic,
+    interface: Interface,
 }
 
 impl Renderer {
@@ -24,7 +28,11 @@ impl Renderer {
     ///
     /// Fails when the driver rejects a shader, or memory runs out.
     pub fn new(device: &Device, assets: Assets, output: Format) -> Result<Self, RenderError> {
-        Ok(Self { scene: Scene::new(device, assets)?, classic: Classic::new(device, output)? })
+        Ok(Self {
+            scene: Scene::new(device, assets)?,
+            classic: Classic::new(device, output)?,
+            interface: Interface::new(device, output)?,
+        })
     }
 
     /// Adds the passes that draw `shot` into `output`.
@@ -43,6 +51,39 @@ impl Renderer {
         self.scene.update(shot)?;
         let tables = self.scene.send(frame, shot.seconds)?;
         self.classic.add(frame, &self.scene, tables, shot, output)
+    }
+
+    /// Adds the pass that draws what the screens want over `output`, or over one colour when there is nothing else.
+    ///
+    /// A picture in the list is a place in `pictures`. One that isn't loaded yet is left out.
+    ///
+    /// # Errors
+    ///
+    /// Fails when memory runs out or the device was removed.
+    pub fn draw_interface<'f>(
+        &mut self,
+        frame: &mut Frame<'f>,
+        list: &DrawList,
+        pictures: &[Handle<Texture>],
+        output: TextureId<'f>,
+        contents: Contents<[f32; 4]>,
+    ) -> Result<(), RenderError> {
+        self.scene.take_in_assets()?;
+        self.interface.add(frame, self.scene.textures(), list, pictures, output, contents)
+    }
+
+    /// Adds the passes that fill `output` with a picture of a movie, as large as it fits, and black around it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when memory runs out or the device was removed.
+    pub fn draw_movie<'f>(
+        &self,
+        frame: &mut Frame<'f>,
+        picture: &Picture,
+        output: TextureId<'f>,
+    ) -> Result<(), RenderError> {
+        self.interface.add_movie(frame, picture, output)
     }
 
     /// Whether everything that the last frame should have shown is loaded, or known to be missing.

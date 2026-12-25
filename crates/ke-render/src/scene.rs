@@ -27,11 +27,11 @@ use area::Area;
 use loader::Loader;
 use models::Models;
 use rigs::Rigs;
-use textures::Textures;
 
 pub(crate) use figure::{Figure, PartRow};
 pub(crate) use lights::LightsRow;
 pub(crate) use materials::Materials;
+pub(crate) use textures::Textures;
 pub(crate) use view::View;
 
 /// Everything that is drawn.
@@ -176,7 +176,8 @@ impl Scene {
         }
     }
 
-    fn take_in_assets(&mut self) -> Result<(), RenderError> {
+    /// Brings to the graphics card what was loaded since the last time.
+    pub(crate) fn take_in_assets(&mut self) -> Result<(), RenderError> {
         let Self { assets, textures, models, rigs, materials, loader, device, .. } = self;
         for change in assets.changes(&mut self.seen) {
             match change {
@@ -190,6 +191,11 @@ impl Scene {
             }
         }
         Ok(loader.send()?)
+    }
+
+    /// The textures that are loaded.
+    pub(crate) fn textures(&self) -> &Textures {
+        &self.textures
     }
 
     /// The rooms of the area.
