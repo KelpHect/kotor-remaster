@@ -45,6 +45,7 @@ use body::Body;
 use hands::{Scene, Switching};
 use state::Moment;
 
+use crate::ambience;
 use crate::content::Content;
 use crate::object::{Creature, Object};
 use crate::random::Random;
@@ -186,8 +187,10 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
         }
         go_on(object, is_down, now, ctx.content, &mut random.motions);
     }
-    if let Some(leader) = ctx.world.objects.get(ctx.world.party.leader()) {
-        ctx.world.area.scenery.see_from(leader.position(), ctx.world.area.name, ctx.content);
+    if let Some(leader) = ctx.world.objects.get(ctx.world.party.leader())
+        && ctx.world.area.scenery.see_from(leader.position(), ctx.world.area.name, ctx.content)
+    {
+        ambience::enter_room(ctx);
     }
     let World { ghosts, random, .. } = &mut *ctx.world;
     ghosts.objects_mut().for_each(|object| go_on(object, true, now, ctx.content, &mut random.motions));

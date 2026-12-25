@@ -45,6 +45,8 @@ pub struct AreaSettings {
     pub sun_ambient: Vec3,
     /// The fog, where there is any.
     pub fog: Option<Fog>,
+    /// What falls from the sky where the leader is.
+    pub weather: Option<Weather>,
     /// What shiny surfaces reflect when their texture asks for the surroundings of the area.
     pub surroundings: ResRef,
 }
@@ -58,6 +60,26 @@ pub struct Fog {
     pub near: f32,
     /// Where nothing else is left to see.
     pub far: f32,
+}
+
+/// What falls from the sky.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Weather {
+    /// Rain or snow.
+    pub kind: Precipitation,
+    /// How thick it falls, from 0 to 1.
+    pub strength: f32,
+    /// Whether there is lightning as well.
+    pub has_lightning: bool,
+}
+
+/// Something that falls from the sky.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+pub enum Precipitation {
+    /// Rain.
+    Rain,
+    /// Snow.
+    Snow,
 }
 
 /// A camera.

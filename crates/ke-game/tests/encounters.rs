@@ -263,7 +263,9 @@ fn k2_spreads_its_creatures_over_all_places_and_misses_those_that_scripts_take_a
     let mut ambush = Ambush::new(Game::K2, &[("one", 1.0)], 6, 6);
     ambush.enter();
     ambush.steps(20);
-    let places = |ambush: &Ambush| ambush.arrived().iter().map(|it| it.position().x as i32).collect::<Vec<_>>();
+    // Those who find their place taken stand beside it.
+    let nearest = |x: f32| [20, 30, -5].into_iter().find(|place| (*place as f32 - x).abs() < 3.0).expect("a place");
+    let places = |ambush: &Ambush| ambush.arrived().iter().map(|it| nearest(it.position().x)).collect::<Vec<_>>();
     assert_eq!(places(&ambush), [20, 20, 30, 30, -5, -5]);
     let guests: Vec<ObjectId> = ambush.arrived().iter().map(|guest| guest.id()).collect();
     for guest in guests {

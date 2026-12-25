@@ -62,6 +62,7 @@ pub(crate) use sounds::Noise;
 pub use store::{Objects, Origin};
 pub use touch::Touch;
 
+use crate::ambience::Emitter;
 use crate::animation;
 use crate::clock::Time;
 use crate::combat::Harm;
@@ -131,6 +132,8 @@ pub struct Object {
     pub heartbeat: Option<Time>,
     /// What it does with its body.
     pub animation: animation::State,
+    /// K2: whether a script keeps it out of the picture.
+    pub hidden: bool,
 }
 
 impl Object {
@@ -162,6 +165,7 @@ impl Object {
             last: Last::default(),
             heartbeat: None,
             animation: animation::State::default(),
+            hidden: false,
         }
     }
 
@@ -303,7 +307,7 @@ kinds! {
     /// A piece of ground that brings in creatures.
     Encounter(Encounter, encounter, encounter_mut) = 256;
     /// A sound.
-    Sound = 512;
+    Sound(Emitter, sound, sound_mut) = 512;
 }
 
 /// What an object listens for. Creatures call each other to help with words that only scripts hear.

@@ -1,5 +1,6 @@
 use ke_formats::ResRef;
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 
 use crate::ObjectId;
 
@@ -229,7 +230,7 @@ pub struct AreaSound {
 }
 
 /// The music of an area. Tracks are rows of `ambientmusic.2da`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct AreaMusic {
     /// The track by day.
     pub day: u32,
@@ -246,7 +247,7 @@ pub struct AreaMusic {
 }
 
 /// The background sound of an area. Tracks are rows of `ambientsound.2da`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct AreaAmbience {
     /// The sound by day.
     pub day: u32,

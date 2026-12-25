@@ -3,6 +3,7 @@
 #![allow(dead_code, reason = "each test program uses a part of it")]
 
 pub mod goods;
+pub mod place;
 
 use std::path::PathBuf;
 use std::sync::Arc;

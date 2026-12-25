@@ -5,6 +5,7 @@ use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 
 use crate::ai;
+use crate::ambience;
 use crate::clock::Time;
 use crate::effect;
 use crate::encounter;
@@ -156,13 +157,13 @@ pub(crate) enum First {
     Skipped,
 }
 
-/// Runs the heartbeat script of an object that isn't a creature, every six seconds.
-pub(crate) fn beat(ctx: &mut Ctx<'_>, id: ObjectId, first: First) {
+/// Runs the heartbeat script of an object that isn't a creature, every six seconds. Gives back whether it was time for it.
+pub(crate) fn beat(ctx: &mut Ctx<'_>, id: ObjectId, first: First) -> bool {
     const INTERVAL: u64 = 6000;
     let now = ctx.world.clock.now();
-    let Some(object) = ctx.world.objects.get_mut(id) else { return };
+    let Some(object) = ctx.world.objects.get_mut(id) else { return false };
     if now.since(object.heartbeat.unwrap_or(Time::default())) < INTERVAL {
-        return;
+        return false;
     }
     let before = object.heartbeat.replace(now);
     if (before.is_some() || first == First::Kept) && !ctx.world.is_dead(id) {
@@ -171,11 +172,19 @@ pub(crate) fn beat(ctx: &mut Ctx<'_>, id: ObjectId, first: First) {
         }
         ctx.run_hook(id, Hook::Heartbeat);
     }
+    true
 }
 
 /// Gives the module and the area their turns, one in every other step each (K1 0x004c6dc0).
 pub(crate) fn run_module(ctx: &mut Ctx<'_>) {
     let (module, area) = (ctx.world.module.object, ctx.world.area.object);
-    let is_modules = ctx.world.clock.step().is_multiple_of(2);
-    beat(ctx, if is_modules { module } else { area }, First::Skipped);
+    if ctx.world.clock.step().is_multiple_of(2) {
+        // It doesn't look at the clock when its script has run (K1 0x004c6c90).
+        if !beat(ctx, module, First::Skipped) {
+            ambience::pass_time(ctx);
+        }
+    } else {
+        ambience::fall(ctx);
+        beat(ctx, area, First::Skipped);
+    }
 }

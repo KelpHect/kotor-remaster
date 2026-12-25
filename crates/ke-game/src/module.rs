@@ -6,17 +6,18 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use ke_formats::area::{Are, EncounterPlace, Git, Placed};
+use ke_formats::area::{Are, AreaProperties, EncounterPlace, Git, Placed};
 use ke_formats::gff::Gender;
 use ke_formats::ifo::{Ifo, ModuleScripts};
 use ke_formats::objects::{Link, Source};
 use ke_formats::{Game, ResId, ResRef, ResType, Walkmesh};
-use ke_frame::{ObjectId, Words};
+use ke_frame::{ObjectId, SoundEvent, Words};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::Text;
 
 use crate::ai::{self, Routine};
+use crate::ambience::{self, Daytime};
 use crate::animation::Scenery;
 use crate::area::{self, Area, Arrival, Destination, Module};
 use crate::clock::Clock;
@@ -29,6 +30,7 @@ use crate::globals::{Global, Globals};
 use crate::item::{Furnish, News};
 use crate::minigame::pazaak;
 use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, template};
+use crate::output::Output;
 use crate::party;
 use crate::random::Random;
 use crate::save::Numbers;
@@ -204,7 +206,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
             let module = world.objects.add(module);
             // It hears of the items in the area while they are made.
             world.module.object = module;
-            make_area(world, content, area_name, header, None);
+            make_area(world, content, area_name, header, &objects.properties, None);
             add_objects(world, content, objects, None);
             module
         }
@@ -219,9 +221,11 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
         entry_direction: information.entry_direction.extend(0.0),
         dawn: information.dawn_hour,
         dusk: information.dusk_hour,
+        daytime: Daytime::default(),
         stage: Stage::Opening,
         news: News::default(),
     };
+    world.module.daytime = Daytime::now(&world.clock, &world.module);
     // Only waypoints count, not doors with the same tag (K1 0x004b3d10).
     let same_tag = world.objects.by_tag(destination.waypoint.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
     let mut waypoints = same_tag.filter(|object| object.object_type() == ObjectType::Waypoint);
@@ -250,14 +254,22 @@ impl Saved {
         world.module.object = module.id();
         world.objects.put_back(module);
         world.clock.set_minutes_per_hour(self.information.minutes_per_hour);
-        make_area(world, content, area.name, &self.header, Some(numbers.find(ObjectId::new(area.object))));
+        let number = numbers.find(ObjectId::new(area.object));
+        make_area(world, content, area.name, &self.header, &self.objects.properties, Some(number));
         add_objects(world, content, &self.objects, Some(numbers));
         Ok(())
     }
 }
 
 /// Makes the area itself. In a saved game it has a number already.
-fn make_area(world: &mut World, content: &Content, name: ResRef, header: &Are, number: Option<ObjectId>) {
+fn make_area(
+    world: &mut World,
+    content: &Content,
+    name: ResRef,
+    header: &Are,
+    properties: &AreaProperties,
+    number: Option<ObjectId>,
+) {
     let mut area = Object::new(Kind::Area, content.encode(&header.tag));
     area.hooks = template::hooks([
         (Hook::Enter, header.scripts.on_enter),
@@ -272,7 +284,8 @@ fn make_area(world: &mut World, content: &Content, name: ResRef, header: &Are, n
         }
         None => world.objects.add(area),
     };
-    world.area = Area { name, object, unescapable: header.unescapable, ..Area::default() };
+    let (music, background) = ambience::tracks(properties);
+    world.area = Area { name, object, unescapable: header.unescapable, music, background, ..Area::default() };
 }
 
 fn module_hooks(scripts: &ModuleScripts) -> Hooks {
@@ -464,7 +477,11 @@ fn leave_behind(world: &mut World, content: &Content, next: ResRef) {
             creature.routine.senses.forget(|_| true);
         }
     }
-    let visited = pack(world);
+    let mut visited = pack(world);
+    // Like the companions, the player's character is another creature when it comes again (K1 0x004d80e0).
+    for creature in visited.objects.iter_mut().filter_map(Object::creature_mut) {
+        creature.routine.senses.forget(|other| other == player);
+    }
     let name = world.module.name;
     if !name.is_empty() && is_kept(content, name) {
         world.visits.modules.insert(name, Arc::new(visited));
@@ -532,6 +549,7 @@ fn come_back(world: &mut World, visited: Visited) -> ObjectId {
     let Visited { mut area, objects, placed, events } = visited;
     let mut regions = std::mem::take(&mut area.regions);
     area.occupied = false;
+    ambience::forget_plays(&mut area);
     (world.area, world.events) = (area, events);
     let module = objects.first().map(Object::id).unwrap_or_default();
     for mut object in objects {
@@ -566,7 +584,7 @@ pub(crate) fn start_anew(object: &mut Object, random: &mut Random) {
 ///
 /// The original goes on with the area while the player's side still loads, usually for some seconds, and which
 /// creatures come to life before the player arrives depends on the speed of the computer. Here it is always all.
-pub(crate) fn finish_opening(world: &mut World, content: &Content) {
+pub(crate) fn finish_opening(world: &mut World, content: &Content, output: &mut Output) {
     let all_live = world.objects.of_type(ObjectType::Creature).all(|object| {
         !world.objects.placed().contains(&object.id())
             || object.creature().is_some_and(|creature| creature.routine.spawned)
@@ -595,6 +613,7 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content) {
     if !world.campaign.is_loaded {
         party::gather(world, entry, direction);
     }
+    ambience::begin(world, output);
 }
 
 /// How long the picture takes to turn dark before the party leaves, in milliseconds.
@@ -623,6 +642,7 @@ pub(crate) fn cross(ctx: &mut Ctx<'_>, place: ObjectId, creature: ObjectId) {
     // Nothing has the number 0 (K1 0x00506ac0).
     let number = world.area.last_crossing.checked_add(1).unwrap_or(1);
     (world.area.last_crossing, world.area.crossing) = (number, Some(number));
+    world.clock.set_paused(false);
     let due = world.clock.now() + FADE;
     let what = What::Signal(Signal::Cross(creature, number));
     world.events.post(Event { due, caller: place, target: place, what });
@@ -669,6 +689,7 @@ pub(crate) fn leave(ctx: &mut Ctx<'_>) {
         area.last.exiting = player;
     }
     ctx.run_hook(area, Hook::Exit);
+    ctx.output.sounds.push(SoundEvent::LeaveArea);
 }
 
 /// The scripts of every character that the player makes, in both games (K1 0x006123e0).

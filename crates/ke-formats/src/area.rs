@@ -373,14 +373,14 @@ view! {
         transition_next: Option<u8> = optional("TransPendNextID"),
         transition_current: Option<u8> = optional("TransPendCurrID"),
         /// Rows of `ambientmusic.2da`.
-        music_day: i32 = field("MusicDay"),
-        music_night: i32 = field("MusicNight"),
-        music_battle: i32 = field("MusicBattle"),
+        music_day: i32 = field_or("MusicDay", 2),
+        music_night: i32 = field_or("MusicNight", 3),
+        music_battle: i32 = field_or("MusicBattle", 1),
         /// The pause between two pieces, in milliseconds.
-        music_delay: i32 = field("MusicDelay"),
+        music_delay: i32 = field_or("MusicDelay", 5000),
         /// Rows of `ambientsound.2da`, and their volumes from 0 to 127.
-        ambient_day: i32 = field("AmbientSndDay"),
-        ambient_night: i32 = field("AmbientSndNight"),
+        ambient_day: i32 = field_or("AmbientSndDay", 1),
+        ambient_night: i32 = field_or("AmbientSndNight", 2),
         ambient_day_volume: i32 = field("AmbientSndDayVol"),
         ambient_night_volume: i32 = field("AmbientSndNitVol"),
     }

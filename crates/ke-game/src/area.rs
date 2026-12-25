@@ -1,11 +1,12 @@
 //! The module and its area, and how objects come into the world and leave it.
 
 use ke_formats::ResRef;
-use ke_frame::ObjectId;
+use ke_frame::{AreaAmbience, AreaMusic, ObjectId};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::{Action, Text};
 
+use crate::ambience::{Daytime, Sky};
 use crate::animation::{self, Scenery};
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
@@ -34,6 +35,8 @@ pub struct Module {
     pub dawn: u8,
     /// The hour in which it begins.
     pub dusk: u8,
+    /// The time of day when it last looked at the clock.
+    pub daytime: Daytime,
     /// How far the visit of the party is.
     pub stage: Stage,
     /// What it has heard of items.
@@ -81,6 +84,12 @@ pub struct Area {
     pub cursor: u32,
     /// What its rooms do.
     pub scenery: Scenery,
+    /// Its music, as scripts have left it.
+    pub music: AreaMusic,
+    /// Its background sound.
+    pub background: AreaAmbience,
+    /// Its fog and weather.
+    pub sky: Sky,
 }
 
 /// How an object comes into the area.
@@ -180,6 +189,12 @@ pub(crate) fn register(table: &mut Table) {
     });
     table.add(Action::SetAreaUnescapable, |ctx: &mut Ctx<'_>, unescapable: bool| {
         ctx.world.area.unescapable = unescapable;
+    });
+    // What it holds and wears goes with it (K2 0x00698190).
+    table.k2(Action::EnableRendering, |ctx: &mut Ctx<'_>, id: ObjectId, shown: bool| {
+        if let Some(object) = ctx.world.objects.get_mut(id) {
+            object.hidden = !shown;
+        }
     });
     table.add(Action::GetAreaUnescapable, |ctx: &mut Ctx<'_>| ctx.world.area.unescapable);
     table.add(Action::GetTransitionTarget, get_transition_target);

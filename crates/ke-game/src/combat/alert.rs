@@ -1,9 +1,10 @@
-use ke_frame::{MusicChange, ObjectId, SoundEvent};
+use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::FeatId;
 
 use super::harm::{NEUTRAL, side};
 use super::{Order, State, Targets, attack, blame, close_round, is_out, note_deed, state, state_mut, voice};
+use crate::ambience;
 use crate::animation;
 use crate::faction::{self, ENEMY, reputation};
 use crate::object::{Hook, Object, ObjectType};
@@ -130,7 +131,7 @@ fn excite(ctx: &mut Ctx<'_>, id: ObjectId) {
     let Some(state) = state_mut(&mut ctx.world.objects, id).filter(|state| state.excited < duration) else { return };
     state.excited = duration;
     if ctx.world.party.leader() == id && nearest_enemy(ctx, id, NEAR).is_some() {
-        ctx.output.sounds.push(SoundEvent::Music(MusicChange::Fight(true)));
+        ambience::fight(ctx, true);
     }
 }
 
@@ -139,7 +140,7 @@ pub(super) fn soothe(ctx: &mut Ctx<'_>, id: ObjectId, elapsed: i32) {
     let Some(state) = state_mut(&mut ctx.world.objects, id).filter(|state| state.excited > 0) else { return };
     state.excited = (state.excited - elapsed).max(0);
     if state.excited == 0 && ctx.world.party.leader() == id {
-        ctx.output.sounds.push(SoundEvent::Music(MusicChange::Fight(false)));
+        ambience::fight(ctx, false);
     }
 }
 

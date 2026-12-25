@@ -12,6 +12,7 @@ use ke_rules::{Alignment, Equipment, Sheet};
 
 use super::{Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
+use crate::ambience::Emitter;
 use crate::animation::{self, Manner};
 use crate::appearance::Face;
 use crate::combat;
@@ -334,7 +335,7 @@ pub(crate) fn waypoint(from: &Utw, content: &Content) -> Object {
 
 /// A sound.
 pub(crate) fn sound(from: &Uts, content: &Content) -> Object {
-    Object::new(Kind::Sound, content.encode(&from.tag))
+    Object::new(Kind::Sound(Box::new(Emitter::read(from))), content.encode(&from.tag))
 }
 
 /// A shop.

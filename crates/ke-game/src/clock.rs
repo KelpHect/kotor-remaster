@@ -101,6 +101,28 @@ impl Clock {
         self.now = Time::from_millis((days * 24 + hour as u64) * new + self.now.millis() % old);
     }
 
+    /// How much of the hour is over, from 0 to 1.
+    pub fn hour_share(&self) -> f32 {
+        let hour = u64::from(self.minutes_per_hour) * 60_000;
+        (self.now.millis() % hour) as f32 / hour as f32
+    }
+
+    /// Jumps forward to a time of day: today's, or tomorrow's when that is over. Negative numbers change nothing
+    /// (K1 0x004ae260).
+    pub(crate) fn advance_to(&mut self, hour: i32, minute: i32, second: i32, millisecond: i32) {
+        let parts = [hour, minute, second, millisecond].map(|part| u64::try_from(part).ok());
+        let [Some(hour), Some(minute), Some(second), Some(millisecond)] = parts else { return };
+        // Here 60 minutes make an hour, although the clock goes on to the next one much earlier.
+        let second = second + millisecond / 1000;
+        let minute = minute + second / 60;
+        let hour = hour + minute / 60;
+        let per_hour = u64::from(self.minutes_per_hour);
+        let (days, day) = (hour / 24, 24 * per_hour * 60_000);
+        let time = (((hour % 24) * per_hour + minute % 60) * 60 + second % 60) * 1000 + millisecond % 1000;
+        let then = Time::from_millis((self.now.millis() / day + days) * day + time);
+        self.now = if days == 0 && self.now > then { then + day } else { then };
+    }
+
     /// The time of the step that runs.
     pub fn now(&self) -> Time {
         self.now
@@ -221,6 +243,20 @@ mod tests {
         }
         assert_eq!(clock.time_of_day(), TimeOfDay { hour: 0, minute: 0, second: 1, millisecond: 0 });
         assert_eq!(Clock::starting_at(1, 0).now(), Time::from_millis(5 * 60_000));
+    }
+
+    #[test]
+    fn the_clock_can_only_be_put_forward() {
+        let mut clock = Clock::starting_at(13, 2);
+        let mut at = |hour, minute, second, millisecond| {
+            clock.advance_to(hour, minute, second, millisecond);
+            (clock.now().millis() / 2_880_000, clock.time_of_day().hour, clock.time_of_day().minute, clock.hour_share())
+        };
+        assert_eq!(at(13, 1, 0, 0), (0, 13, 1, 0.5));
+        assert_eq!(at(13, 0, 30, 0), (1, 13, 0, 0.25), "today it is over");
+        assert_eq!(at(20, -1, 0, 0), (1, 13, 0, 0.25));
+        assert_eq!(at(20, 0, 59, 1000), (1, 20, 1, 0.5));
+        assert_eq!(at(47, 60, 0, 0), (3, 0, 0, 0.0), "two days later");
     }
 
     #[test]

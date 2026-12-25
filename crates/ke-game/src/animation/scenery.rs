@@ -29,12 +29,14 @@ impl Scenery {
         self.seen_from
     }
 
-    pub(super) fn see_from(&mut self, place: Vec3, area: ResRef, content: &Content) {
+    /// Looks where the leader is now, and says whether that is another room.
+    pub(super) fn see_from(&mut self, place: Vec3, area: ResRef, content: &Content) -> bool {
         let floor = content.ground().and_then(|ground| ground.floor(place.truncate()));
         let layout = content.get::<Lyt>(ResId::new(area, ResType::LYT));
-        if let Some(room) = floor.zip(layout).and_then(|(floor, layout)| layout.rooms.get(floor.room)) {
-            self.seen_from = room.model;
-        }
+        let room = floor.zip(layout).and_then(|(floor, layout)| layout.rooms.get(floor.room));
+        let before = self.seen_from;
+        self.seen_from = room.map_or(before, |room| room.model);
+        self.seen_from != before
     }
 
     /// The loops of a room, by its model. It doesn't have to have all of these clips.

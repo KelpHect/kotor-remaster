@@ -5,16 +5,16 @@
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
-use ke_formats::area::Are;
 use ke_formats::gff::Gender;
-use ke_formats::{Lyt, ResId, ResRef, ResType, Rgb};
+use ke_formats::{Lyt, ResId, ResRef, ResType};
 use ke_frame::{
-    AreaSettings, Attachment, FigureView, Fog, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion,
-    ObjectId, PersonView, Place, Room, Snapshot, Words,
+    Attachment, FigureView, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, ObjectId,
+    PersonView, Place, Room, Snapshot, Words,
 };
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};
 
+use crate::ambience;
 use crate::animation::Play;
 use crate::appearance::{self, Guise};
 use crate::content::Content;
@@ -27,10 +27,10 @@ use crate::{combat, effect};
 
 /// The picture of the world after the last step.
 pub fn snapshot(world: &World, content: &Content) -> Snapshot {
-    let placed = world.objects.placed().iter().filter_map(|id| world.objects.get(*id));
+    let placed = world.objects.placed().iter().filter_map(|id| world.objects.get(*id)).filter(|object| !object.hidden);
     let ghosts = world.ghosts.visible(world.clock.now());
     let all = placed.map(|object| (object, 1.0)).chain(ghosts);
-    let area = area(world.area.name, content);
+    let area = ambience::settings(world, content);
     let surroundings = Some(area.surroundings).filter(|name| !name.is_empty());
     let instances = all.filter_map(|(object, opacity)| {
         let look = look(object, world, content);
@@ -121,22 +121,6 @@ fn mark(object: &Object, world: &World, content: &Content) -> MemberMark {
         MemberMark::Debilitated
     } else {
         effect::mark(object, content)
-    }
-}
-
-/// The light and fog of an area. It has two sets of them, and is either by day or by night (K1 0x00508c50).
-fn area(name: ResRef, content: &Content) -> AreaSettings {
-    let Some(area) = content.get::<Are>(ResId::new(name, ResType::ARE)) else { return AreaSettings::default() };
-    let color = |Rgb([red, green, blue]): Rgb| Vec3::new(red.into(), green.into(), blue.into()) / 255.0;
-    let sky = if area.light.is_night { area.light.moon } else { area.light.sun };
-    let [near, far] = sky.fog_range;
-    AreaSettings {
-        layout: name,
-        ambient: color(area.light.dynamic_ambient),
-        sun: color(sky.diffuse),
-        sun_ambient: color(sky.ambient),
-        fog: sky.fog.then(|| Fog { color: color(sky.fog_color), near, far }),
-        surroundings: area.environment_map,
     }
 }
 

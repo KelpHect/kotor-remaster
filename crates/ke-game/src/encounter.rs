@@ -16,6 +16,8 @@ use crate::clock::Time;
 use crate::content::Content;
 use crate::event::Signal;
 use crate::faction::{ENEMY, reputation};
+use crate::item::Furnish;
+use crate::movement::{self, Line};
 use crate::object::{Object, direction, template};
 use crate::script::{Ctx, Table};
 use crate::task;
@@ -159,8 +161,11 @@ pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     }
 }
 
-/// Lets the next creature appear (K1 0x00591ca0, K2 0x00627fa0). One whose template is missing holds up all others.
+/// Lets the next creature appear (K1 0x00591ca0, K2 0x00627fa0). One whose template is missing, or for which there is no
+/// room, holds up all others.
 fn bring_in(ctx: &mut Ctx<'_>, id: ObjectId) {
+    /// How far from its place it may appear, in metres.
+    const NEAR: f32 = 20.0;
     let (world, content) = (&mut *ctx.world, ctx.content);
     let Some(object) = world.objects.get(id) else { return };
     let (own_position, entered) = (object.position(), object.last.entering);
@@ -171,9 +176,8 @@ fn bring_in(ctx: &mut Ctx<'_>, id: ObjectId) {
         Game::K1 => entered.and_then(|from| part.farthest_spot(from)),
         Game::K2 => part.next_spot().filter(|_| entered.is_some()),
     };
-    let from: Option<&Utc> = content.get(ResId::new(name, ResType::UTC));
-    let creature = from.and_then(|from| template::creature(from, content, &mut world.random.turns));
-    let Some(mut creature) = creature else { return };
+    let Some(from) = content.get::<Utc>(ResId::new(name, ResType::UTC)) else { return };
+    let Some(mut creature) = template::creature(from, content, &mut world.random.turns) else { return };
     creature.template = name;
     if let Some(spot) = spot {
         creature.orientation = spot.orientation;
@@ -181,7 +185,19 @@ fn bring_in(ctx: &mut Ctx<'_>, id: ObjectId) {
     if let Some(creature) = creature.creature_mut() {
         creature.encounter = id;
     }
-    let creature = world.add(creature.at(spot.map_or(own_position, |spot| spot.position)));
+    let creature = world.add(creature);
+    let place = spot.and_then(|spot| movement::safe_place(world, content, creature, spot.position, NEAR, Line::Any));
+    // Then a place in line with the middle of the encounter will do. The original would like one that the player can't
+    // see, but asks whether he sees the middle (K1 0x004bee30).
+    let place = place.or_else(|| movement::safe_place(world, content, creature, own_position, NEAR, Line::Free));
+    let Some(place) = place else {
+        // It is made anew in the next step.
+        world.objects.remove(creature);
+        world.turns.remove(creature);
+        return;
+    };
+    world.objects.set_position(creature, place);
+    from.furnish(world, content, creature);
     area::enter(world, creature, Arrival::New);
     if let Some(part) = part_mut(world, id) {
         part.waiting.remove(0);
@@ -224,7 +240,7 @@ pub(crate) fn start(ctx: &mut Ctx<'_>, id: ObjectId, entrant: ObjectId) {
     }
     let rules = content.rules().map(ke_rules::Rules::encounters);
     let enemies = rules.map_or(0.0, |rules| enemies(world, rules, id));
-    let mut dice = world.random.encounters.clone();
+    let mut dice = world.random.places.clone();
     let Some(part) = part_mut(world, id) else { return };
     let candidates: Vec<Candidate> = part.guests.iter().map(|guest| guest.candidate).collect();
     let crowd = Crowd { least: part.least, most: part.most, alive: part.alive };
@@ -244,7 +260,7 @@ pub(crate) fn start(ctx: &mut Ctx<'_>, id: ObjectId, entrant: ObjectId) {
     if !part.spots.is_empty() {
         part.queue.share = (part.waiting.len() / part.spots.len()) as u16;
     }
-    world.random.encounters = dice;
+    world.random.places = dice;
 }
 
 /// Whether an enemy is in it whom it minds (K1 0x00590da0).
