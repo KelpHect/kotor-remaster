@@ -6,8 +6,10 @@ idle 3
 goto tat18_11komad_01 stop=2.5 timeout=200
 talk tat18_11komad_01 timeout=60
 idle 3
-goto tat18_banthspeak stop=2.5 timeout=400
-use tat18_banthspeak timeout=60
+# The edge of the Dune Sea lies between the camp and the banthas, and nobody comes across it: around it to the west.
+goto 232,214 stop=4 timeout=100
+# The banthas smell the fodder and follow whoever talks to one of them.
+talk tat18_bantha1 timeout=300
 idle 3
 fight range=40 timeout=400
 talk tat18_bantha1 timeout=60

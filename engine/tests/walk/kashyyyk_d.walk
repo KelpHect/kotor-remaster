@@ -1,6 +1,6 @@
 # Kashyyyk D: Upper Shadowlands (kas_m25aa) from the first arrival save: the kinrath, the Star Map computer (two
-# conversations with the defense droids between), to the ritual site. The ritual (the kinrath body item on the vine)
-# and the Freyyr fight are not walked.
+# conversations with the defense droids between), and the ritual with the kinrath's body on the vine. The fight with Freyyr
+# is not walked.
 autodialogue first
 idle 2
 goto 136,197 timeout=200
@@ -10,9 +10,14 @@ goto 108,167 timeout=100
 goto 99,154 timeout=200
 goto 90,151 timeout=200
 goto 74,99 timeout=200
-fight range=20 timeout=200 heal=50
+fight range=20 timeout=200 heal=50 optional
+# The body of a viper kinrath is what the ritual needs. Three of them live to the east of here.
+goto 98,89 stop=6 timeout=100
+fight range=25 timeout=200 heal=50
+use BodyBag kas25_kinrathbod timeout=60
+loot kas25_kinrathbod
 goto 64,60 timeout=200
-fight range=20 timeout=200 heal=50
+fight range=20 timeout=200 heal=50 optional
 goto 78,26 timeout=300
 autodialogue off
 talk kas24_computer timeout=100
@@ -28,13 +33,7 @@ expect journal kas22_starmap > 55
 expect global K_STAR_MAP_KASHYYYK = 1
 autodialogue first
 goto 188,52 timeout=400
-idle 10
-fight range=16 timeout=100 heal=50
-idle 3
 heal
-goto 185.7,51.5 timeout=30
-use BodyBag timeout=40
-loot
 autodialogue off
 use kas25_ritualvine timeout=100
 dialogue first timeout=120

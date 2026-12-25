@@ -9,7 +9,8 @@ fight range=40 timeout=200 heal=50 optional
 goto 335,166 timeout=300
 fight range=40 timeout=200 heal=50 optional
 autodialogue off
-use kas24_fieldspeak timeout=100
+# The field itself is what a click uses. kas24_fieldspeak only has the voice for it.
+use kas24_forcefield timeout=100
 dialogue first timeout=200
 module kas_m25aa timeout=60
 idle 5

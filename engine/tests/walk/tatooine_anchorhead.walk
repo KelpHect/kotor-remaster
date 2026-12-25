@@ -17,7 +17,10 @@ idle 3
 goto 134.1,108,3.75 stop=1 timeout=240
 use tatooinetransition timeout=90
 module tat_m17ag timeout=60
+# Two others speak as soon as the party comes in.
+dialogue first timeout=60 optional
 talk tat17_10czerk_01 timeout=60
+expect dialogue tat17_10czerk_01
 idle 3
 use tatooinedoor1 timeout=90
 module tat_m17aa timeout=60
