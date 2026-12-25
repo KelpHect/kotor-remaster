@@ -52,6 +52,11 @@ impl Play {
         self.content.insert(ResId::new(name, ResType::NCS), Program::new(name, &code.0));
     }
 
+    /// Adds a table from its columns, and a label and the cells of each row. `****` is an empty cell.
+    pub fn rows(&mut self, name: &str, text: &str) {
+        self.content.insert(ResId::new(resref(name), ResType::TWO_DA), testing::table(text));
+    }
+
     /// Gives an object a script for an occasion.
     pub fn hook(&mut self, id: ObjectId, hook: Hook, script: &str) {
         self.world.objects.get_mut(id).expect("it is there").hooks.set(hook, resref(script));

@@ -14,6 +14,7 @@ mod clock;
 pub mod combat;
 mod content;
 pub mod door;
+pub mod effect;
 pub mod encounter;
 pub mod event;
 pub mod faction;
@@ -63,6 +64,7 @@ fn register(table: &mut script::Table) {
     faction::register(table);
     ai::handlers::register(table);
     event::register(table);
+    effect::register(table);
     globals::register(table);
     minigame::register(table);
     item::register(table);

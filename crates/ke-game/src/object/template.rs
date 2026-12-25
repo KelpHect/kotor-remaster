@@ -16,6 +16,7 @@ use crate::animation::{self, Manner};
 use crate::combat;
 use crate::content::Content;
 use crate::door::{Door, Leaf};
+use crate::effect::Condition;
 use crate::encounter::Encounter;
 use crate::item::{Contents, Goods, Item, Store};
 use crate::module::Passage;
@@ -57,6 +58,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         sound_set: from.sound_set,
         sheet,
         force_points: points.force,
+        condition: Condition::default(),
         encounter: ObjectId::INVALID,
         routine,
         combat: combat::State::default(),

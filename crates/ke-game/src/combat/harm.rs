@@ -8,6 +8,7 @@ use crate::animation::{self, Ambient};
 use crate::area;
 use crate::clock::Time;
 use crate::content::Content;
+use crate::effect::{self, Faculties};
 use crate::encounter;
 use crate::event::{Event, Signal, What};
 use crate::faction::{ENEMY, PLAYER, reputation};
@@ -69,11 +70,12 @@ pub fn damage(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, hurt: &Hurt) {
     if damage.total <= 0 && !is_plot {
         return;
     }
+    let kind = object.object_type();
     if let Cause::Other(types) = hurt.cause {
-        let total = protected(world, ctx.content, id, damage.total, types);
+        let total = protected(ctx, id, damage.total, types);
         damage = damage.cut_to(total);
     }
-    match object.object_type() {
+    match kind {
         ObjectType::Creature => wound(ctx, id, by, damage),
         ObjectType::Door | ObjectType::Placeable => batter(ctx, id, by, damage),
         _ => {}
@@ -81,13 +83,15 @@ pub fn damage(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, hurt: &Hurt) {
 }
 
 /// What is left of damage that isn't from an attack: first immunity, then resistance, and of physical damage what a
-/// reduction leaves.
-fn protected(world: &World, content: &Content, id: ObjectId, amount: i32, types: DamageTypes) -> i32 {
-    let protection = by_rules(world, content, id, |it| it.protection());
+/// reduction leaves. Protection wears out thereby.
+fn protected(ctx: &mut Ctx<'_>, id: ObjectId, amount: i32, types: DamageTypes) -> i32 {
+    let protection = by_rules(ctx.world, ctx.content, id, |it| it.protection());
     let mut protection = protection.unwrap_or_default();
     let amount = protection.immune(amount, types);
     let amount = protection.resist(amount, types);
-    if types.intersects(DamageTypes::PHYSICAL) { protection.reduce(amount, 0) } else { amount }
+    let left = if types.intersects(DamageTypes::PHYSICAL) { protection.reduce(amount, 0) } else { amount };
+    effect::wear(ctx, id, protection.wear());
+    left
 }
 
 fn wound(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage: Damage) {
@@ -98,7 +102,10 @@ fn wound(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage: Damage) {
     (object.harm.damager, object.harm.damage) = (by, damage);
     if damage.total > 0 {
         let lost = take_damage(damage.total, factor, &mut []);
-        set_hit_points(object, object.hit_points - lost);
+        let lost = effect::absorb(ctx, id, lost);
+        if let Some(object) = ctx.world.objects.get_mut(id) {
+            set_hit_points(object, object.hit_points - lost);
+        }
     }
     if !is_leader && !ctx.world.is_dead(id) && !is_down(ctx.world, id) {
         ctx.run_hook(id, Hook::Damaged);
@@ -146,7 +153,7 @@ pub fn heal(world: &mut World, id: ObjectId, amount: i32) -> i32 {
 
 /// Whether a member of the party lies on the ground. It gets up again when the fight is over (K1 0x004ef890).
 pub fn is_down(world: &World, id: ObjectId) -> bool {
-    world.party.contains(id) && world.objects.get(id).is_some_and(|object| object.hit_points < 1)
+    world.party.contains(id) && world.objects.get(id).is_some_and(|object| object.all_hit_points() < 1)
 }
 
 /// An object dies, whatever hit points it has left (K1 0x004e0ac0).
@@ -185,6 +192,11 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
         state.faces = ObjectId::INVALID;
     }
     ctx.run_hook(id, Hook::Death);
+    let Some(object) = ctx.world.objects.get_mut(id) else { return };
+    if let Some(creature) = object.creature_mut() {
+        creature.condition.faculties = Faculties::NONE;
+    }
+    effect::end_at_death(ctx, id);
     lie_down(ctx, id);
     let world = &mut *ctx.world;
     let Some(object) = world.objects.get_mut(id) else { return };
@@ -234,6 +246,7 @@ pub fn resurrect(world: &mut World, id: ObjectId, percent: i32) {
     object.commandable = true;
     object.remains.is_lying = false;
     if let Some(creature) = object.creature_mut() {
+        creature.condition.faculties = Faculties::ALL;
         creature.combat.rises = true;
     }
 }

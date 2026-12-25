@@ -109,8 +109,17 @@ impl Clock {
     /// The moment so many days after the beginning of the calendar, and so many milliseconds after that day began
     /// (K1 0x004ade40).
     pub(crate) fn moment(&self, [day, millis]: [u32; 2]) -> Time {
-        let day_length = 24 * 60_000 * u64::from(self.minutes_per_hour);
-        Time::from_millis(u64::from(day) * day_length + u64::from(millis))
+        Time::from_millis(u64::from(day) * self.day_length() + u64::from(millis))
+    }
+
+    /// The other way round: the day and the millisecond of that day, as effects keep times.
+    pub(crate) fn day_and_time(&self, moment: Time) -> [u32; 2] {
+        let day = self.day_length();
+        [(moment.millis() / day) as u32, (moment.millis() % day) as u32]
+    }
+
+    fn day_length(&self) -> u64 {
+        24 * 60_000 * u64::from(self.minutes_per_hour)
     }
 
     /// Goes to another moment, as only loading a game does: year, month and day, then hour, minute, second and

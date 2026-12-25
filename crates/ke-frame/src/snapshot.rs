@@ -1,5 +1,6 @@
 use ke_formats::ResRef;
 use ke_math::{Quat, Vec3};
+use ke_reflect::Reflect;
 
 use crate::ObjectId;
 
@@ -27,6 +28,8 @@ pub struct Snapshot {
     /// The model of the room from which the player sees the area. The layout of the area says which rooms can be seen from
     /// there. Empty as long as nobody knows.
     pub room: ResRef,
+    /// Visual effects on objects and at places: beams, shields, the light of a power.
+    pub effects: Vec<VisualEffect>,
 }
 
 /// How an area looks as a whole.
@@ -89,7 +92,7 @@ pub struct Room {
 }
 
 /// Where something stands and how it is turned.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
 pub struct Place {
     /// Where.
     pub position: Vec3,
@@ -216,4 +219,40 @@ pub struct Emitter {
     pub place: Place,
     /// The step in which it started.
     pub since: u64,
+}
+
+/// A visual effect. What it looks like in detail, its models, clips, lights and sounds, is the renderer's business.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct VisualEffect {
+    /// Its number. No other one ever has the same.
+    pub id: u32,
+    /// What it looks like.
+    pub look: EffectLook,
+    /// Where it runs.
+    pub on: EffectTarget,
+    /// Whom it comes from. A beam starts there.
+    pub source: Option<ObjectId>,
+    /// At which part of the body a beam starts: `BODY_NODE_*` of scripts.
+    pub source_node: u8,
+    /// The step in which it started.
+    pub since: u64,
+    /// Whether it goes on until it is no longer listed. One that doesn't plays once and stays listed for a second, so that
+    /// nobody misses it who doesn't look at every step.
+    pub lasts: bool,
+}
+
+/// What a visual effect looks like.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub enum EffectLook {
+    /// The row of `visualeffects.2da` with this label.
+    Row(u16),
+}
+
+/// Where a visual effect runs.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+pub enum EffectTarget {
+    /// On an object, wherever it goes.
+    Object(ObjectId),
+    /// At a place.
+    Place(Place),
 }

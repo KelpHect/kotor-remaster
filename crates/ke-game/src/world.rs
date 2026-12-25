@@ -6,6 +6,7 @@ use crate::area::{Area, Destination, Module};
 use crate::campaign::Campaign;
 use crate::clock::Clock;
 use crate::combat;
+use crate::effect;
 use crate::event::Events;
 use crate::faction::Factions;
 use crate::globals::Globals;
@@ -58,6 +59,8 @@ pub struct World {
     pub combat: combat::Field,
     /// Pazaak, races and turrets.
     pub minigame: minigame::State,
+    /// What effects need beside the objects that they are on.
+    pub effects: effect::Field,
     /// The variables of the campaign.
     pub globals: Globals,
     /// What belongs to the whole campaign and to no family.
@@ -89,6 +92,7 @@ impl World {
             factions: Factions::default(),
             combat: combat::Field::default(),
             minigame: minigame::State::default(),
+            effects: effect::Field::default(),
             globals: Globals::default(),
             campaign: Campaign::default(),
             run_script_variable: -1,
@@ -139,13 +143,15 @@ impl World {
         }
     }
 
-    /// Whether an object has no life left (K1 0x004cb810). The player's character is only dead at -10 hit points.
+    /// Whether an object has no life left (K1 0x004cb810). Members of the party never die, they only lie on the ground
+    /// (0x004ef820), and things that the story protects don't break (0x00588ab0).
     pub fn is_dead(&self, id: ObjectId) -> bool {
         let Some(object) = self.objects.get(id) else { return false };
         match object.object_type() {
             ObjectType::Module | ObjectType::Area => false,
-            _ if self.party.player == id => object.hit_points < -9,
-            _ => object.hit_points < 1,
+            ObjectType::Creature if self.party.contains(id) => false,
+            ObjectType::Door | ObjectType::Placeable if object.plot => false,
+            _ => object.all_hit_points() < 1,
         }
     }
 }

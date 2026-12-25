@@ -32,7 +32,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon; nobody uses items yet, and there are no benches |
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; what blows do besides damage, jumps to a target and the combat log are missing |
-| effects, Force powers | `effects/` | nothing yet |
+| effects, Force powers | `effect/` | how effects come, last and end; states such as sleep; poison, shields, icons, what the renderer shows. Not yet: powers, talents, areas of effect, pushing, jumping, dispelling, disguises |
 | dialogue | `dialogue/` | nothing yet, apart from the parameters for scripts of K2 |
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, loading the saves of the original, when the game saves itself |
 | minigames | `minigames/` | nothing yet |
@@ -43,6 +43,12 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 ## How to
 
 **Change two objects.** Look at both, decide, then write. `object/mod.rs` has an example that compiles.
+
+**Put an effect on something.** `effect::make` makes one from its kind and its numbers, `lasting` and `for_seconds` say how
+long it lasts. `effect::apply` puts it on an object at once, `apply_later` after some milliseconds, and `remove` ends it by
+its name. What a kind does when it comes and when it goes is a line in `begin` and `end` of `effect/mod.rs`; `numbers.rs`
+says in which place each kind keeps which number. Whatever changes the abilities of a creature otherwise, such as an item,
+does it inside `effect::moving_points`, so that its hit points move along.
 
 **Ask the rules about a creature.** `object::by_rules(world, content, id, |creature| creature.skill(…))`. What it is by itself
 is its `sheet`; the effects on it and what it wears join in that one function.
@@ -131,8 +137,6 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 
 ## Known gaps
 
-- After its heartbeat a horrified, frightened or confused creature runs the script in row 1, 2 or 3 of `statescripts.2da`
-  (K1 `0x004eb6e0`).
 - Closed doors and placeables don't block the view (K1 `0x005890f0`), and nobody hides.
 - Companions arrive on the player's spot, not around it (K1 `0x00565b00`), and nobody looks for a safe place first. Neither
   do the creatures of encounters (K1 `0x00591ca0`).

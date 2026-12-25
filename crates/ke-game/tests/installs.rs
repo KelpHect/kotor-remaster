@@ -144,7 +144,8 @@ fn the_ebon_hawk_of_the_second_game_comes_to_life() {
     assert_eq!(content.game(), Game::K2);
     let course = play(&content, "001ebo", 600);
     assert_eq!(course.count(&TYPES), [3, 11, 17, 0, 24, 78, 43, 0]);
-    let first = course.steps[0].iter().map(|(script, tag)| (script.as_str(), tag.as_str()));
+    let steps = course.steps[..2].iter().flatten();
+    let first = steps.map(|(script, tag)| (script.as_str(), tag.as_str()));
     // The module hears of every item that a creature has, and twice of those that join others in a container.
     let (items, first): (Vec<_>, Vec<_>) = first.partition(|(script, _)| *script == "k_getitem");
     assert_eq!(items.len(), 22);
@@ -158,6 +159,8 @@ fn the_ebon_hawk_of_the_second_game_comes_to_life() {
         ("k_3cfd_spawn01", "3cfd"),
         ("k_hen_heartbt01", "3cfd"),
         ("k_ai_master", "3cfd"),
+        // It sends itself an event, which ends the round of its level.
+        ("k_3cfd_user", "3cfd"),
         ("k_hen_spawn01", "hk50"),
         ("k_hen_heartbt01", "hk50"),
         ("k_ai_master", "hk50"),

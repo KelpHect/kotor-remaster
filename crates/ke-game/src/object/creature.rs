@@ -9,6 +9,7 @@ use crate::ai::Routine;
 use crate::animation::Manner;
 use crate::combat;
 use crate::content::Content;
+use crate::effect::{self, Condition};
 use crate::item::{Goods, wear};
 use crate::movement;
 use crate::party::Membership;
@@ -34,6 +35,8 @@ pub struct Creature {
     pub sheet: Sheet,
     /// Its Force points now.
     pub force_points: i32,
+    /// What effects have made of it.
+    pub condition: Condition,
     /// The encounter that brought it in.
     pub encounter: ObjectId,
     /// When it thinks and looks around, and whom it notices.
@@ -63,6 +66,7 @@ impl Default for Creature {
             sound_set: None,
             sheet: Sheet::default(),
             force_points: 0,
+            condition: Condition::default(),
             encounter: ObjectId::INVALID,
             routine: Routine::default(),
             combat: combat::State::default(),
@@ -79,6 +83,11 @@ impl Creature {
     /// Whether texts about it use the words for a woman.
     pub fn is_female(&self) -> bool {
         self.gender == 1
+    }
+
+    /// Its Force points with those that effects lend it (K1 0x005396f0).
+    pub fn all_force_points(&self) -> i32 {
+        self.force_points + self.condition.lent_force_points
     }
 }
 
@@ -101,10 +110,17 @@ pub fn by_rules_wearing<T>(
     equipment: &Equipment,
     ask: impl FnOnce(&ke_rules::Creature<'_>) -> T,
 ) -> Option<T> {
-    let (rules, sheet) = (content.rules()?, &world.objects.get(id)?.creature()?.sheet);
-    let effects = wear::effects(rules, equipment);
-    let mut creature = ke_rules::Creature::new(rules, sheet, equipment, &effects);
-    creature.is_in_party = world.party.contains(id);
+    let object = world.objects.get(id)?;
+    let (rules, sheet) = (content.rules()?, &object.creature()?.sheet);
+    // `effect::wear` counts on this order.
+    let mut effects = wear::effects(rules, equipment);
+    effects.extend(object.effects.for_rules(&world.objects, rules));
+    let creature = ke_rules::Creature {
+        is_in_party: world.party.contains(id),
+        is_helpless: effect::is_debilitated(world, id),
+        is_blind: object.effects.has(effect::Kind::Blindness),
+        ..ke_rules::Creature::new(rules, sheet, equipment, &effects)
+    };
     Some(ask(&creature))
 }
 
@@ -169,5 +185,5 @@ fn get_has_spell(ctx: &mut Ctx<'_>, power: i32, id: ObjectId) -> bool {
         return false;
     };
     let cost = |power| by_rules(ctx.world, ctx.content, id, |it| it.power_cost(power));
-    rules.power(power).and_then(cost).is_some_and(|cost| cost <= creature.force_points)
+    rules.power(power).and_then(cost).is_some_and(|cost| cost <= creature.all_force_points())
 }

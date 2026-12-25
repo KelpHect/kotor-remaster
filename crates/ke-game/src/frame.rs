@@ -9,19 +9,19 @@ use ke_formats::area::Are;
 use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType, Rgb};
 use ke_frame::{
-    AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, MenuView, Motion, ObjectId, PersonView, Place,
-    Room, Snapshot, Words,
+    AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberMark, MemberView, MenuView, Motion, ObjectId,
+    PersonView, Place, Room, Snapshot, Words,
 };
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};
 
 use crate::animation::Play;
-use crate::appearance;
 use crate::content::Content;
 use crate::item;
-use crate::object::Object;
+use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
 use crate::world::World;
+use crate::{appearance, combat, effect};
 
 /// The picture of the world after the last step.
 pub fn snapshot(world: &World, content: &Content) -> Snapshot {
@@ -35,6 +35,7 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
         rooms: rooms(world, content),
         instances: instances.collect(),
         focus: world.objects.get(world.party.leader()).map_or(world.module.entry, Object::position),
+        effects: world.effects.pictures().cloned().collect(),
         ..Snapshot::default()
     }
 }
@@ -49,13 +50,7 @@ fn rooms(world: &World, content: &Content) -> Vec<Room> {
 /// The values that the screens show after the last step.
 pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView {
     let members = world.party.members().iter().filter_map(|id| world.objects.get(*id));
-    let party = members.map(|member| MemberView {
-        object: member.id(),
-        name: Words::Own(content.code_page().decode(member.full_name(content, Gender::Male).as_bytes())),
-        hit_points: member.hit_points,
-        max_hit_points: member.max_hit_points,
-        ..MemberView::default()
-    });
+    let party = members.map(|object| member(object, world, content));
     InterfaceView {
         pazaak: crate::minigame::pazaak::view(world, content),
         paused: world.clock.is_paused(),
@@ -84,6 +79,36 @@ fn menu(world: &World, content: &Content) -> MenuView {
         credits: world.supplies.purse.credits,
         items: item::view::pack(world, content),
         ..MenuView::default()
+    }
+}
+
+/// What the portrait of a member of the party shows (K1 0x00687860).
+fn member(object: &Object, world: &World, content: &Content) -> MemberView {
+    let max_force_points = by_rules(world, content, object.id(), |it| it.max_force_points());
+    MemberView {
+        object: object.id(),
+        name: Words::Own(content.code_page().decode(object.full_name(content, Gender::Male).as_bytes())),
+        hit_points: object.all_hit_points(),
+        max_hit_points: object.max_hit_points,
+        force_points: object.creature().map_or(0, Creature::all_force_points),
+        max_force_points: max_force_points.unwrap_or(0),
+        is_poisoned: effect::is_poisoned(object),
+        mark: mark(object, world, content),
+        ..MemberView::default()
+    }
+}
+
+fn mark(object: &Object, world: &World, content: &Content) -> MemberMark {
+    let id = object.id();
+    let sheet = object.creature().map(|creature| &creature.sheet);
+    if world.is_dead(id) || combat::is_down(world, id) {
+        MemberMark::Fallen
+    } else if content.rules().zip(sheet).is_some_and(|(rules, sheet)| rules.can_level_up(sheet)) {
+        MemberMark::LevelUp
+    } else if effect::is_debilitated(world, id) {
+        MemberMark::Debilitated
+    } else {
+        effect::mark(object, content)
     }
 }
 

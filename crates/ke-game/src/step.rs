@@ -7,6 +7,7 @@ use crate::area::Destination;
 use crate::combat;
 use crate::content::Content;
 use crate::door;
+use crate::effect;
 use crate::globals::Global;
 use crate::item;
 use crate::minigame::pazaak;
@@ -29,6 +30,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     output.clear();
     world.clock.advance();
     world.campaign.count_step();
+    effect::fade(world);
     let mut machine = Machine::new(content.game());
     let mut ctx = Ctx::new(world, content, output, &mut machine);
     for command in &input.commands {

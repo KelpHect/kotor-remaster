@@ -12,6 +12,7 @@ use crate::ai;
 use crate::clock::Time;
 use crate::combat;
 use crate::door;
+use crate::effect;
 use crate::encounter;
 use crate::item;
 use crate::module;
@@ -48,6 +49,8 @@ pub enum What {
     Run(Continuation),
     /// It hears of something and runs its script for that.
     Signal(Signal),
+    /// An effect comes to it or ends.
+    Effect(effect::Change),
     /// It is dead or broken long enough, and is taken out of the world.
     Destroy,
     /// A script takes it out of the world.
@@ -191,6 +194,7 @@ fn deliver(ctx: &mut Ctx<'_>, event: Event) {
     match what {
         What::Run(piece) => ctx.resume(piece, target),
         What::Signal(signal) => hear(ctx, caller, target, signal),
+        What::Effect(change) => effect::carry_out(ctx, target, change),
         What::Destroy => remains::destroy(ctx, target, End::Death),
         What::Vanish => remains::destroy(ctx, target, End::Script),
         What::Open => door::open(ctx, target, caller),

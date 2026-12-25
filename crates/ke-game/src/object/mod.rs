@@ -64,6 +64,7 @@ use crate::animation;
 use crate::clock::Time;
 use crate::combat::Harm;
 use crate::content::Content;
+use crate::effect::Effects;
 use crate::encounter::Encounter;
 use crate::event::Last;
 use crate::item::{Item, Store};
@@ -116,6 +117,8 @@ pub struct Object {
     pub ears: Ears,
     /// Whether scripts and players may give it actions or take them away.
     pub commandable: bool,
+    /// What works on it for a time or for good.
+    pub effects: Effects,
     /// What it does next.
     pub tasks: Tasks,
     /// What the last events told it.
@@ -149,6 +152,7 @@ impl Object {
             remains: Remains::default(),
             ears: Ears::default(),
             commandable: true,
+            effects: Effects::default(),
             tasks: Tasks::default(),
             last: Last::default(),
             heartbeat: None,
@@ -190,6 +194,11 @@ impl Object {
     /// Where it is.
     pub fn position(&self) -> Vec3 {
         self.position
+    }
+
+    /// Its hit points with those that effects lend it.
+    pub fn all_hit_points(&self) -> i32 {
+        self.hit_points + self.creature().map_or(0, |creature| creature.condition.lent_hit_points)
     }
 
     /// Its type.

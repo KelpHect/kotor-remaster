@@ -54,7 +54,10 @@ pub use settings::{
     AutoPauseSettings, FeedbackSettings, GameplaySettings, GraphicsSettings, KeySetting, MouseSettings, Settings,
     SoundSettings,
 };
-pub use snapshot::{AreaSettings, Attachment, Camera, Emitter, Fog, Instance, Light, Motion, Place, Room, Snapshot};
+pub use snapshot::{
+    AreaSettings, Attachment, Camera, EffectLook, EffectTarget, Emitter, Fog, Instance, Light, Motion, Place, Room,
+    Snapshot, VisualEffect,
+};
 pub use sound::{
     AmbienceChange, AreaAmbience, AreaMusic, AreaSound, Bark, Footstep, Listener, Maker, MusicChange, Reach, Role,
     RoomSound, Sound, SoundChange, SoundEvent, SoundGroup, SoundId, SoundMode, SoundObject, SoundObjectChange,

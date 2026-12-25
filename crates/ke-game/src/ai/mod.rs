@@ -12,6 +12,7 @@ pub use senses::{Noticed, Senses};
 use crate::clock::Time;
 use crate::combat;
 use crate::content::Content;
+use crate::effect;
 use crate::object::{Hook, Objects};
 use crate::random::Random;
 use crate::script::Ctx;
@@ -46,6 +47,11 @@ impl Routine {
         let interval = next_interval(random);
         Self { interval, turns: random.below(100), turns_since_look: random.below(100), ..Self::default() }
     }
+
+    /// Lets the next heartbeat come at once, because something has changed what the creature does (K1 0x004da330).
+    pub(crate) fn think_soon(&mut self) {
+        self.beat = Some(Time::from_millis(1));
+    }
 }
 
 /// Runs the heartbeat script of a creature now. The next one is due as long after that as it would have been after the
@@ -77,8 +83,7 @@ enum Occasion {
 /// A creature's turn: it thinks and works on its tasks.
 ///
 /// The original goes through this list (K1 0x004fe210, K2 0x00569320), and what isn't here yet belongs in the same place:
-/// its level; spawn, heartbeat and looks; the timers of its combat round and of its excitement; its effects (0x004d1730);
-/// its tasks (0x0057f4a0); its height above the ground; its state of mind; mines nearby; the timers that end a fight; what
+/// its level; spawn, heartbeat and looks; the timers of its combat round and of its excitement; its effects; its tasks; its height above the ground; its state of mind; mines nearby; the timers that end a fight; what
 /// a member of the party regains; its level again, when a fight began or ended.
 pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     if ctx.world.party.contains(id) {
@@ -86,6 +91,7 @@ pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     }
     think(ctx, id, Occasion::Turn);
     let elapsed = combat::tick(ctx, id);
+    effect::update(ctx, id);
     task::work(ctx, id);
     combat::calm_down(ctx, id, elapsed);
 }
@@ -136,6 +142,7 @@ fn think(ctx: &mut Ctx<'_>, id: ObjectId, occasion: Occasion) {
             routine.beat = Some(now);
             if beats && !ctx.world.is_dead(id) {
                 ctx.run_hook(id, Hook::Heartbeat);
+                effect::run_state_script(ctx, id);
             }
             let interval = next_interval(&mut ctx.world.random.turns);
             let Some(routine) = routine_of(&mut ctx.world.objects, id) else { return };
