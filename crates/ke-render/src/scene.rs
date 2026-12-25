@@ -20,7 +20,7 @@ mod tasks;
 mod textures;
 mod view;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ke_anim::{Moment, Speech};
@@ -68,6 +68,8 @@ pub(crate) struct Scene {
     objects: BTreeMap<ObjectId, Object>,
     /// What visual effects bring.
     guests: Guests,
+    /// Those who can't be seen, but bend the picture.
+    bent: BTreeSet<ObjectId>,
     stages: Vec<Stage>,
     /// Whether the world has been brought up to this frame, and not yet the stages.
     has_world: bool,
@@ -197,6 +199,7 @@ impl Scene {
             area: Area::default(),
             objects: BTreeMap::new(),
             guests: Guests::default(),
+            bent: BTreeSet::new(),
             stages: Vec::new(),
             has_world: false,
             shine: Shine::default(),
@@ -219,6 +222,7 @@ impl Scene {
         self.enter(shot.after);
         self.cast(shot.after);
         self.guests.cast(extras, shot.after, &mut self.stock);
+        self.bent.clone_from(&extras.bent);
         self.refresh(figures)?;
         let Stock { materials, assets, textures, step, .. } = &mut self.stock;
         materials.animate(*step, assets, textures);
@@ -432,7 +436,17 @@ impl Scene {
         pieces.collect::<Vec<_>>().into_iter()
     }
 
-    /// Everything that isn't a room, and isn't in a hidden one.
+    /// The parts of those who bend the picture behind them.
+    pub(crate) fn bent_pieces(&self) -> Vec<Piece> {
+        let mut figures = Vec::new();
+        for object in self.bent.iter().filter_map(|id| self.objects.get(id)) {
+            object.figure.each(&mut |figure| figures.push(figure));
+        }
+        let visible = figures.into_iter().filter(|figure| self.is_visible(figure));
+        visible.flat_map(|figure| figure.moving_pieces(&self.stock)).collect()
+    }
+
+    /// Everything that isn't a room, isn't in a hidden one, and doesn't hide.
     fn visible_figures(&self) -> Vec<&Figure> {
         let mut figures = Vec::new();
         let mut add = |figure| {
@@ -441,7 +455,8 @@ impl Scene {
             }
         };
         self.area.rooms().for_each(|room| room.each_child(&mut add));
-        self.objects.values().for_each(|object| object.figure.each(&mut add));
+        let shown = self.objects.iter().filter(|(id, _)| !self.bent.contains(id));
+        shown.for_each(|(_, object)| object.figure.each(&mut add));
         self.guests.figures().for_each(|guest| guest.each(&mut add));
         figures
     }

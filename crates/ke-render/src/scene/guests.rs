@@ -143,6 +143,7 @@ impl Guests {
         let wanted: BTreeMap<ObjectId, (Dress, &Instance)> = snapshot
             .instances
             .iter()
+            .filter(|instance| !extras.bent.contains(&instance.object))
             .filter_map(|instance| {
                 let texture = Some(*extras.shells.get(&instance.object)?);
                 let Instance { model, clips_of, .. } = *instance;

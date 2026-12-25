@@ -69,6 +69,10 @@ impl Classic {
         }
         self.surfaces.add(frame, "objects", &canvas, &draw(scene, scene.moving_pieces(view.camera.eye)), None)?;
         effects.add(frame, &canvas, scene.textures())?;
+        let bent = scene.bent_pieces();
+        if !bent.is_empty() {
+            self.surfaces.bend(frame, &canvas, &draw(scene, bent.into_iter()))?;
+        }
         self.show.add(frame, color, output);
         Ok(())
     }

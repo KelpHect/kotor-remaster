@@ -187,6 +187,65 @@ fn visual_effects_bring_models_and_shields() {
 }
 
 #[test]
+fn the_picture_bends_behind_who_hides() {
+    let name = |name| ResRef::new(name).expect("short");
+    let shining = |texture, position| Sheet { glow: Vec3::ONE, ..Sheet::floor(texture, position) };
+    let [room, room_mdx] = model_with(&[shining("white", Vec3::X)], &[], &[]);
+    let [body, body_mdx] = model_with(&[shining("red", Vec3::Z)], &[], &[]);
+    let mut studio = Studio::new(
+        "bent",
+        &[
+            ("area.lyt", b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec()),
+            ("room.mdl", room),
+            ("room.mdx", room_mdx),
+            ("body.mdl", body),
+            ("body.mdx", body_mdx),
+            ("white.tga", plain([255; 4])),
+            ("red.tga", plain([255, 0, 0, 255])),
+            ("visualeffects.2da", b"2DA V2.0\n\nProgFX_Duration\n8000 1800\n".to_vec()),
+        ],
+    );
+    let somebody = ObjectId::new(5);
+    let world = |step: u64, hides: bool| {
+        let there = Instance { object: somebody, model: name("body"), ..Instance::default() };
+        let veil = VisualEffect {
+            id: 1,
+            look: EffectLook::Row(8000),
+            on: EffectTarget::Object(somebody),
+            source: None,
+            source_node: 0,
+            since: 1,
+            lasts: true,
+        };
+        let effects = if hides { vec![veil] } else { Vec::new() };
+        Snapshot { instances: vec![there], effects, ..after(step) }
+    };
+    let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    let mut around_edge = |step, hides, seconds| {
+        studio.seconds = seconds;
+        let picture = studio.picture(&world(step, hides), &world(step, hides), 1.0, above);
+        [-2, -1, 0, 1].map(|x| color(&picture, MIDDLE.wrapping_add_signed(x), MIDDLE))
+    };
+    assert_eq!(around_edge(1, false, 0.0), [[255, 0, 0]; 4]);
+    // The rings are 60 / 2π to the width of the picture and move everything by up to 0.006 of it. They go inwards.
+    let way = |seconds: f32| {
+        let from_middle = std::f32::consts::FRAC_1_SQRT_2 / SIZE as f32;
+        0.006 * (25.0 * seconds + 60.0 * from_middle).cos() * SIZE as f32
+    };
+    for seconds in [0.0, 0.1] {
+        let [far, left, right, white] = around_edge(2, true, seconds);
+        let (moved, grey) = (way(seconds), |share: f32| [(share * 255.0).round() as i32; 3]);
+        let expected = [grey(moved.max(0.0)), grey(1.0 + moved.min(0.0))];
+        for (found, expected) in [left, right].into_iter().zip(expected) {
+            assert!((i32::from(found[0]) - expected[0]).abs() <= 2 && found[0] == found[1], "{found:?} {expected:?}");
+        }
+        assert_eq!([far, white], [[0; 3], [255; 3]], "nothing of the body");
+    }
+    assert_eq!(around_edge(3, false, 0.0), [[255, 0, 0]; 4], "it is over at once");
+    studio.assert_clean();
+}
+
+#[test]
 fn waves_push_the_pixels_of_a_texture_about() {
     let floor = Sheet { glow: Vec3::ONE, ..Sheet::floor("beam", Vec3::ZERO) };
     let halves = tga(16, 16, |x, _| if x < 8 { [200, 0, 0, 255] } else { [0, 0, 200, 255] });
