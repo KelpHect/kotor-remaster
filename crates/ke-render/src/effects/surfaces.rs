@@ -1,3 +1,5 @@
+use std::sync::{Arc, OnceLock};
+
 use ke_math::Vec3;
 
 /// The faces of an area's rooms, for what bounces off them and for what they hide.
@@ -6,7 +8,28 @@ use ke_math::Vec3;
 /// Particles don't bounce off creatures and other objects (K1 0x0049b380 makes the test for rooms alone).
 #[derive(Clone, Debug, Default)]
 pub struct Surfaces {
-    /// A tree of boxes. The first contains all others; the children of a box follow it.
+    rooms: Vec<Room>,
+}
+
+/// The faces of one room.
+#[derive(Clone, Debug)]
+struct Room {
+    bounds: Bounds,
+    parts: Arc<[Part]>,
+}
+
+/// Faces that belong together. Few parts of an area ever get to be tested, so each is sorted when it first has to be.
+#[derive(Debug)]
+struct Part {
+    bounds: Bounds,
+    faces: Vec<[Vec3; 3]>,
+    tree: OnceLock<Tree>,
+}
+
+/// Faces that were sorted into boxes.
+#[derive(Debug, Default)]
+struct Tree {
+    /// The first box contains all others; the children of a box follow it.
     boxes: Vec<FaceBox>,
     faces: Vec<Face>,
 }
@@ -21,17 +44,23 @@ pub struct Hit {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct FaceBox {
+struct Bounds {
     min: Vec3,
     max: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FaceBox {
+    bounds: Bounds,
     /// The first face when there are any in the box itself, or else the second child. The first child comes right after
     /// the box.
     next: u32,
     faces: u32,
 }
 
+/// A triangle that is hit from the front.
 #[derive(Clone, Copy, Debug)]
-struct Face {
+pub(super) struct Face {
     corners: [Vec3; 3],
     normal: Vec3,
 }
@@ -43,17 +72,15 @@ const FEW: usize = 4;
 const EDGE: f32 = 1e-5;
 
 impl Surfaces {
-    /// Prepares faces, whose corners go against the clock when seen from the front. Those without an area are left out.
-    pub fn new(faces: impl IntoIterator<Item = [Vec3; 3]>) -> Self {
-        let face = |corners: [Vec3; 3]| {
-            let [a, b, c] = corners;
-            Some(Face { corners, normal: (b - a).cross(c - a).try_normalize()? })
+    /// Adds a room. Each of its parts has faces whose corners go against the clock when seen from the front.
+    pub fn add_room(&mut self, parts: impl IntoIterator<Item = Vec<[Vec3; 3]>>) {
+        let part = |faces: Vec<[Vec3; 3]>| {
+            let bounds = Bounds::around(faces.as_flattened().iter().copied());
+            Part { bounds, faces, tree: OnceLock::new() }
         };
-        let mut surfaces = Self { boxes: Vec::new(), faces: faces.into_iter().filter_map(face).collect() };
-        if !surfaces.faces.is_empty() {
-            surfaces.divide(0, surfaces.faces.len());
-        }
-        surfaces
+        let parts: Arc<[Part]> = parts.into_iter().map(part).collect();
+        let bounds = Bounds::around(parts.iter().flat_map(|part| [part.bounds.min, part.bounds.max]));
+        self.rooms.push(Room { bounds, parts });
     }
 
     /// The first face on the way from one point to another.
@@ -82,9 +109,40 @@ impl Surfaces {
     /// Calls `found` with every face on the way and the share of the way to it. It returns the share up to which the
     /// search goes on, or `None` to end it.
     fn visit(&self, from: Vec3, to: Vec3, mut found: impl FnMut(&Face, f32) -> Option<f32>) {
-        let way = to - from;
-        let inverse = Vec3::ONE / way;
-        let mut end = 1.0;
+        let inverse = Vec3::ONE / (to - from);
+        let mut end = Some(1.0);
+        for room in &self.rooms {
+            for part in room.parts.iter() {
+                let Some(rest) = end else { return };
+                if !room.bounds.is_met(from, inverse, rest) {
+                    break;
+                }
+                if part.bounds.is_met(from, inverse, rest) {
+                    end = part.tree.get_or_init(|| Tree::new(&part.faces)).visit([from, to], inverse, rest, &mut found);
+                }
+            }
+        }
+    }
+}
+
+impl Tree {
+    /// Sorts faces. Those without an area are left out.
+    fn new(faces: &[[Vec3; 3]]) -> Self {
+        let mut tree = Self { boxes: Vec::new(), faces: faces.iter().copied().filter_map(Face::new).collect() };
+        if !tree.faces.is_empty() {
+            tree.divide(0, tree.faces.len());
+        }
+        tree
+    }
+
+    /// Does the work of [`Surfaces::visit`] up to the share `end`, and returns what is left of it.
+    fn visit(
+        &self,
+        [from, to]: [Vec3; 2],
+        inverse: Vec3,
+        mut end: f32,
+        found: &mut impl FnMut(&Face, f32) -> Option<f32>,
+    ) -> Option<f32> {
         // Each division halves the faces, so 32 levels hold more than there can be.
         let mut open = [0; 32];
         let mut count = usize::from(!self.boxes.is_empty());
@@ -92,7 +150,7 @@ impl Surfaces {
             count -= 1;
             let index = open[count] as usize;
             let around = &self.boxes[index];
-            if !around.is_met(from, inverse, end) {
+            if !around.bounds.is_met(from, inverse, end) {
                 continue;
             }
             if around.faces == 0 {
@@ -103,28 +161,23 @@ impl Surfaces {
             }
             for face in &self.faces[around.next as usize..][..around.faces as usize] {
                 if let Some(share) = face.crossing(from, to) {
-                    match found(face, share) {
-                        Some(rest) => end = rest,
-                        None => return,
-                    }
+                    end = found(face, share)?;
                 }
             }
         }
+        Some(end)
     }
 
     /// Adds the box around some of the faces and those below it.
     fn divide(&mut self, first: usize, count: usize) {
         let faces = &mut self.faces[first..][..count];
-        let corners = faces.iter().flat_map(|face| face.corners);
-        let (min, max) = corners.fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(min, max), corner| {
-            (min.min(corner), max.max(corner))
-        });
+        let bounds = Bounds::around(faces.iter().flat_map(|face| face.corners));
         let index = self.boxes.len();
-        self.boxes.push(FaceBox { min, max, next: first as u32, faces: count as u32 });
+        self.boxes.push(FaceBox { bounds, next: first as u32, faces: count as u32 });
         if count <= FEW {
             return;
         }
-        let size = max - min;
+        let size = bounds.max - bounds.min;
         let axis = (0..3).fold(0, |longest, axis| if size[axis] > size[longest] { axis } else { longest });
         let middle = |face: &Face| face.corners.iter().map(|corner| corner[axis]).sum::<f32>();
         faces.select_nth_unstable_by(count / 2, |a, b| middle(a).total_cmp(&middle(b)));
@@ -135,7 +188,14 @@ impl Surfaces {
     }
 }
 
-impl FaceBox {
+impl Bounds {
+    /// Without any points it is a box that nothing meets.
+    fn around(points: impl Iterator<Item = Vec3>) -> Self {
+        let nothing = Self { min: Vec3::splat(f32::MAX), max: Vec3::splat(f32::MIN) };
+        points.fold(nothing, |all, point| Self { min: all.min.min(point), max: all.max.max(point) })
+    }
+
+    /// Whether the way from a point goes through it before the share `end`. `inverse` is 1 divided by the way.
     fn is_met(&self, from: Vec3, inverse: Vec3, end: f32) -> bool {
         // Along an axis that the segment doesn't move on, the quotients are infinite, or not numbers on the very border.
         // `min` and `max` pass over those that aren't.
@@ -147,8 +207,14 @@ impl FaceBox {
 }
 
 impl Face {
+    /// Nothing when it has no area.
+    pub(super) fn new(corners: [Vec3; 3]) -> Option<Self> {
+        let [a, b, c] = corners;
+        Some(Self { corners, normal: (b - a).cross(c - a).try_normalize()? })
+    }
+
     /// The share of the way at which a segment goes through the face from its front.
-    fn crossing(&self, from: Vec3, to: Vec3) -> Option<f32> {
+    pub(super) fn crossing(&self, from: Vec3, to: Vec3) -> Option<f32> {
         let [a, ..] = self.corners;
         let (before, behind) = (self.normal.dot(from - a), self.normal.dot(to - a));
         if !(before >= 0.0 && behind <= 0.0 && before != behind) {
@@ -177,7 +243,9 @@ mod tests {
         };
         let (low, high) = (Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 40.0, 5.0));
         let wall = [[low, Vec3::new(10.0, 0.0, 5.0), high], [low, high, Vec3::new(10.0, 40.0, 0.0)]];
-        Surfaces::new((0..1600).flat_map(tile).chain(wall))
+        let mut room = Surfaces::default();
+        room.add_room([(0..1600).flat_map(tile).collect(), wall.to_vec()]);
+        room
     }
 
     #[test]
@@ -218,11 +286,14 @@ mod tests {
                 [corner, corner + point(2.0), corner + point(2.0)]
             })
             .collect();
-        let surfaces = Surfaces::new(faces);
+        let mut surfaces = Surfaces::default();
+        surfaces.add_room([faces[..100].to_vec(), Vec::new(), faces[100..250].to_vec()]);
+        surfaces.add_room([faces[250..].to_vec()]);
+        let all = Tree::new(&faces);
         let mut hits = 0;
         for _ in 0..2000 {
             let (from, to) = (point(12.0), point(12.0));
-            let crossings = surfaces.faces.iter().filter_map(|face| face.crossing(from, to));
+            let crossings = all.faces.iter().filter_map(|face| face.crossing(from, to));
             let nearest = crossings.min_by(f32::total_cmp);
             let hit = surfaces.first_hit(from, to);
             assert_eq!(hit.map(|hit| hit.position), nearest.map(|share| from + (to - from) * share));

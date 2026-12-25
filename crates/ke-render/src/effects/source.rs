@@ -1,4 +1,4 @@
-use ke_anim::{Moment, Play, Pose, Skeleton};
+use ke_anim::{Pose, Skeleton};
 use ke_formats::model::{Blend, NodeKind};
 use ke_math::{Affine3, Vec3};
 
@@ -25,16 +25,16 @@ struct Part {
 /// What a [`Source`] has to know about its model in a step.
 #[derive(Clone, Copy, Debug)]
 pub struct SourceInput<'a> {
-    /// The skeleton of the model.
-    pub skeleton: &'a Skeleton,
-    /// What plays on it.
-    pub plays: &'a [Play],
-    /// The step of the game.
-    pub step: u64,
+    /// The numbers of its nodes.
+    pub pose: &'a Pose<'a>,
+    /// Where its nodes are in the world.
+    pub nodes: &'a [Affine3],
     /// Where the model stands.
     pub place: Affine3,
-    /// How large it is drawn. The place has this size too.
+    /// How large it is drawn. The places have this size too.
     pub scale: f32,
+    /// Whether one of its clips reached an event `detonate`.
+    pub detonates: bool,
     /// Where the beams of this model end, when they were aimed at something.
     pub target: Option<Placement>,
 }
@@ -85,14 +85,9 @@ impl Source {
 
     /// Lets a step go by. The gusts of its explosions go to `gusts`.
     pub fn step(&mut self, input: &SourceInput<'_>, around: &Surroundings<'_>, gusts: &mut Vec<Gust>) {
-        let SourceInput { skeleton, plays, step, .. } = *input;
-        let pose = Pose::new(skeleton, plays, None, Moment { step, fraction: 0.0 });
-        let mut places = vec![Affine3::IDENTITY; skeleton.model().nodes.len()];
-        pose.places(&mut places);
+        let SourceInput { pose, nodes, detonates, .. } = *input;
         let owner = Placement::from(input.place);
-        let in_world = |node: usize| Placement::from(input.place * places[node]);
-        let mut events = plays.iter().flat_map(|play| skeleton.events(play, step));
-        let detonates = events.any(|event| event.name.eq_ignore_ascii_case("detonate"));
+        let in_world = |node: usize| Placement::from(nodes[node]);
         for part in &mut self.parts {
             let node = part.node;
             part.values = EmitterValues::read(
@@ -199,6 +194,8 @@ mod tests {
     use ke_formats::ResRef;
     use ke_formats::model::{self, EmitterFlags, EmitterUpdate, ParticleShape, Property, Reference};
 
+    use ke_anim::{Moment, Play};
+
     use super::*;
     use crate::effects::emitter::tests::node;
     use crate::effects::made_up::{MadeUp, skeleton};
@@ -224,8 +221,15 @@ mod tests {
         let (wind, surfaces) = (Wind::new(0, 1), Surfaces::default());
         let around = Surroundings { eye: Vec3::ZERO, wind: &wind, surfaces: &surfaces };
         let place = Affine3::from_translation(Vec3::new(0.0, 5.0, 0.0));
+        let pose = Pose::new(skeleton, plays, None, Moment { step, fraction: 0.0 });
+        let mut nodes = vec![Affine3::IDENTITY; skeleton.model().nodes.len()];
+        pose.places(&mut nodes);
+        nodes.iter_mut().for_each(|node| *node = place * *node);
+        let detonates =
+            plays.iter().flat_map(|play| skeleton.events(play, step)).any(|event| &*event.name == "detonate");
+        let input = SourceInput { pose: &pose, nodes: &nodes, place, scale: 1.0, detonates, target: None };
         let mut gusts = Vec::new();
-        source.step(&SourceInput { skeleton, plays, step, place, scale: 1.0, target: None }, &around, &mut gusts);
+        source.step(&input, &around, &mut gusts);
         gusts
     }
 
@@ -242,7 +246,7 @@ mod tests {
         let kind = NodeKind::Emitter(Box::new(burst));
         let numbers = vec![(Property::EMITTER_BIRTH_RATE, 3.0), (Property::EMITTER_LIFE_EXPECTANCY, 9.0)];
         let burst = MadeUp { numbers, ..MadeUp::node("burst", 0, Vec3::X, kind) };
-        let events = [(0.05, "Detonate"), (0.1, "snd_footstep")];
+        let events = [(0.05, "detonate"), (0.1, "snd_footstep")];
         let clip =
             ("impact", 1.0, &events[..], Some((1, Property::EMITTER_BIRTH_RATE, &[(0.0, 8.0), (0.06, 8.0)][..])));
         let skeleton = skeleton(vec![burst], &[clip]);

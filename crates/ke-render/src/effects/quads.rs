@@ -42,6 +42,8 @@ const ADDS: u32 = 1;
 const REPLACES: u32 = 2;
 /// Fog hides it.
 const HAS_FOG: u32 = 4;
+/// The colour is added whatever its alpha, and nothing hides it.
+const FLARE: u32 = 8;
 
 /// How many quads a mesh shader group makes: `GROUP_QUADS` in `quads.hlsli`.
 const GROUP_QUADS: u32 = 64;
@@ -96,6 +98,7 @@ impl Quads {
                 Mixing::Over => 0,
                 Mixing::Add => ADDS,
                 Mixing::Replace => REPLACES,
+                Mixing::Flare => FLARE,
             };
             Some(Push {
                 corners: corners.buffer().read_view(),
@@ -104,7 +107,12 @@ impl Quads {
                 texture,
                 sampler,
                 flags: mixing | if run.style.has_fog { HAS_FOG } else { 0 },
-                alpha_limit: if mixing == REPLACES && has_holes { PUNCH_THROUGH_LIMIT } else { 0.0 },
+                alpha_limit: match mixing {
+                    REPLACES if has_holes => PUNCH_THROUGH_LIMIT,
+                    // Under any alpha.
+                    FLARE => -1.0,
+                    _ => 0.0,
+                },
             })
         };
         let pushes: Vec<Push> = list.runs().iter().filter_map(push).collect();

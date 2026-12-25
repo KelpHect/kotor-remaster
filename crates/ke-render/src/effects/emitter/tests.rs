@@ -73,7 +73,9 @@ fn run(emitter: &mut Emitter, steps: usize, mut input: impl FnMut(usize) -> (Emi
 fn floor() -> Surfaces {
     let corner = |x: f32, y: f32| Vec3::new(x * 50.0, y * 50.0, 0.0);
     let [a, b, c, d] = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
-    Surfaces::new([[a, b, c], [a, c, d]])
+    let mut floor = Surfaces::default();
+    floor.add_room([vec![[a, b, c], [a, c, d]]]);
+    floor
 }
 
 /// The same input for every step.

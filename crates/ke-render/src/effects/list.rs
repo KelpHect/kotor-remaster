@@ -41,6 +41,8 @@ pub enum Mixing {
     Add,
     /// In place of what is there, where its alpha is over the limit of the texture.
     Replace,
+    /// Added as it is, whatever its alpha, and nothing hides it.
+    Flare,
 }
 
 impl QuadList {

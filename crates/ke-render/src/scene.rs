@@ -295,6 +295,12 @@ impl Scene {
         figures
     }
 
+    /// Everything that stands in the area by itself, the rooms first, and whether it is a room.
+    pub(crate) fn models(&self) -> impl Iterator<Item = (&Figure, bool)> {
+        let objects = self.objects.values().map(|object| (&object.figure, false));
+        self.area.rooms().map(|room| (room, true)).chain(objects)
+    }
+
     /// The solid parts of the rooms, in the order in which they are drawn.
     pub(crate) fn solid_pieces(&self) -> &[Piece] {
         self.area.solid_pieces()

@@ -11,9 +11,11 @@
 
 mod bolt;
 mod emitter;
+mod flares;
 mod list;
 #[cfg(test)]
 mod made_up;
+mod obstacle;
 mod place;
 mod quad;
 mod quads;
@@ -27,6 +29,7 @@ mod world;
 pub use emitter::{
     Emitter, EmitterInput, EmitterShow, EmitterValues, Lightning, Particle, ParticleState, Phases, Piece,
 };
+pub use flares::Flares;
 pub use list::{Mixing, QuadList, QuadRun, QuadStyle};
 pub use place::Placement;
 pub use quad::{Corner, Quad};
@@ -35,6 +38,7 @@ pub use surfaces::{Hit, Surfaces};
 pub use view::View;
 pub use wind::{Gust, Wind};
 
+pub(crate) use obstacle::Obstacle;
 pub(crate) use quads::Quads;
 pub(crate) use world::Effects;
 

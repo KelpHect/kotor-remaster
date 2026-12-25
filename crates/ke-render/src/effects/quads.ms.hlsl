@@ -26,7 +26,12 @@ void main(
     for (uint i = 0; i < 4; ++i) {
         const Corner corner = corners.Load<Corner>(first + i * sizeof(Corner));
         const uint vertex = thread * 4 + i;
-        vertices[vertex].position = mul(view.clip_from_world, float4(corner.position, 1));
+        float4 position = mul(view.clip_from_world, float4(corner.position, 1));
+        if ((push.flags & FLARE) != 0) {
+            // As near as anything can be, because depth is reversed.
+            position.z = position.w;
+        }
+        vertices[vertex].position = position;
         vertices[vertex].color = float4(uint4(corner.color, corner.color >> 8, corner.color >> 16, corner.color >> 24) & 0xff) / 255;
         vertices[vertex].uv = corner.uv;
         vertices[vertex].distance = dot(corner.position - view.eye, view.forward);

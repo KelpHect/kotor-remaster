@@ -21,6 +21,8 @@ static const uint ADDS = 1;
 static const uint REPLACES = 2;
 // Fog hides it.
 static const uint HAS_FOG = 4;
+// The colour is added whatever its alpha, and nothing hides it.
+static const uint FLARE = 8;
 
 struct Vertex {
     float4 position : SV_Position;

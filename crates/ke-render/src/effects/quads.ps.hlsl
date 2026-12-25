@@ -19,5 +19,8 @@ float4 main(Vertex vertex) : SV_Target
     if ((push.flags & REPLACES) != 0) {
         return float4(color.rgb, 1);
     }
+    if ((push.flags & FLARE) != 0) {
+        return float4(color.rgb, 0);
+    }
     return float4(color.rgb * color.a, (push.flags & ADDS) != 0 ? 0 : color.a);
 }

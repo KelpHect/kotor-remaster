@@ -1,4 +1,4 @@
-//! Made-up models of flat sheets and emitters, written byte by byte as the game has them.
+//! Made-up models of flat sheets, emitters and lights, written byte by byte as the game has them.
 
 use ke_math::Vec3;
 
@@ -52,6 +52,19 @@ pub struct Source {
     pub position: Vec3,
     /// The numbers and colours that aren't 0, by the numbers of their properties.
     pub numbers: &'static [(u32, &'static [f32])],
+}
+
+/// A light with one lens flare.
+#[derive(Clone, Copy, Debug)]
+pub struct Lamp {
+    pub texture: &'static str,
+    pub position: Vec3,
+    pub color: Vec3,
+    /// How far away the flare can be seen.
+    pub radius: f32,
+    /// How large it is, and where on the line from the light through the middle of the picture.
+    pub size: f32,
+    pub along: f32,
 }
 
 struct Writer {
@@ -143,6 +156,19 @@ impl Writer {
         self.list(node, 68, data.len(), &floats(data));
     }
 
+    fn lamp(&mut self, lamp: &Lamp, number: u16, parent: u32) -> u32 {
+        let node = self.node(3, number, lamp.position, parent, 92);
+        let light = node + 80;
+        self.set(light, 0, &floats([lamp.radius]));
+        self.list(light, 16, 1, &floats([lamp.size]));
+        self.list(light, 28, 1, &floats([lamp.along]));
+        self.list(light, 40, 1, &floats([0.0; 3]));
+        let texture = self.add(&text(lamp.texture));
+        self.list(light, 52, 1, &bytes![texture]);
+        self.constants(node, &[(76, &lamp.color.to_array())]);
+        node
+    }
+
     fn source(&mut self, source: &Source, number: u16, parent: u32) -> u32 {
         let node = self.node(5, number, source.position, parent, 224);
         let emitter = node + 80;
@@ -157,11 +183,11 @@ impl Writer {
 
 /// The two files of a model with these sheets.
 pub fn model(sheets: &[Sheet]) -> [Vec<u8>; 2] {
-    model_with_sources(sheets, &[])
+    model_with(sheets, &[], &[])
 }
 
-/// The two files of a model with these sheets and emitters.
-pub fn model_with_sources(sheets: &[Sheet], sources: &[Source]) -> [Vec<u8>; 2] {
+/// The two files of a model with these sheets, emitters and lights.
+pub fn model_with(sheets: &[Sheet], sources: &[Source], lamps: &[Lamp]) -> [Vec<u8>; 2] {
     let mut w = Writer { mdl: vec![0; 12], mdx: Vec::new() };
     let header = w.add(&[0; 196]);
     w.set(header, 0, &bytes![0x0041_3670_u32]);
@@ -173,6 +199,8 @@ pub fn model_with_sources(sheets: &[Sheet], sources: &[Source]) -> [Vec<u8>; 2] 
     let mut children: Vec<u32> = sheets.iter().zip(1..).map(|(sheet, number)| w.sheet(sheet, number, root)).collect();
     let first = children.len() as u16 + 1;
     children.extend(sources.iter().zip(first..).map(|(source, number)| w.source(source, number, root)));
+    let first = children.len() as u16 + 1;
+    children.extend(lamps.iter().zip(first..).map(|(lamp, number)| w.lamp(lamp, number, root)));
     let pointers: Vec<u8> = children.iter().flat_map(|child| child.to_le_bytes()).collect();
     w.list(root, 44, children.len(), &pointers);
     w.set(header, 40, &bytes![root]);

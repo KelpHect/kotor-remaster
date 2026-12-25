@@ -3,7 +3,7 @@
 #[expect(dead_code, reason = "not every test uses everything")]
 mod common;
 
-use common::model::{Sheet, Source, model_with_sources};
+use common::model::{Lamp, Sheet, Source, model_with};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_frame::{AreaSettings, Fog, Snapshot};
@@ -22,7 +22,11 @@ fn still(texture: &'static str, blend: &'static str, position: Vec3) -> Source {
 }
 
 fn studio(test: &str, sheets: &[Sheet], sources: &[Source], pictures: &[(&str, Vec<u8>)]) -> Studio {
-    let [mdl, mdx] = model_with_sources(sheets, sources);
+    studio_of(test, model_with(sheets, sources, &[]), pictures)
+}
+
+/// A world with one room, after everything is loaded and before the first step.
+fn studio_of(test: &str, [mdl, mdx]: [Vec<u8>; 2], pictures: &[(&str, Vec<u8>)]) -> Studio {
     let layout = b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec();
     let mut files = vec![("area.lyt", layout), ("room.mdl", mdl), ("room.mdx", mdx)];
     files.extend(pictures.iter().cloned());
@@ -117,5 +121,46 @@ fn a_fountain_goes_on_with_the_steps_of_the_game() {
     let expected =
         [0.0, 0.5, 0.9, 1.0, 1.0, 1.6].map(|height: f32| Some(MIDDLE - ((height + 0.05) * 16.0).round() as u32));
     assert_eq!(heights, expected);
+    studio.assert_clean();
+}
+
+#[test]
+fn a_flare_shines_through_the_picture_until_something_hides_its_light() {
+    let lamp = Lamp {
+        texture: "flare",
+        position: Vec3::new(0.0, 0.0, -8.0),
+        color: Vec3::new(1.0, 0.5, 0.0),
+        radius: 20.0,
+        size: 10.0,
+        along: 1.0,
+    };
+    // A wall that lets the light through on the left half of the picture.
+    let wall = Sheet { glow: Vec3::ONE, ..Sheet::floor("gray", Vec3::new(1.1, 0.0, 1.0)) };
+    let files = model_with(&[wall], &[], &[lamp]);
+    // Its alpha doesn't matter.
+    let pictures = [("gray.tga", plain([100, 100, 100, 255])), ("flare.tga", plain([200, 200, 200, 0]))];
+    let mut studio = studio_of("flare", files, &pictures);
+    let above = camera(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO);
+    let mut step = 0;
+    let mut after_steps = |studio: &mut Studio, count, eye: Vec3| {
+        let view = ke_frame::Camera { eye, ..above };
+        (0..count).fold(None, |_, _| {
+            step += 1;
+            Some(studio.picture(&after(step - 1), &after(step), 1.0, view))
+        })
+    };
+    // The light is ten metres away, half as far as its flare can be seen, so that has half the light and side: 1 m from
+    // two metres away, a quarter of the picture.
+    let picture = after_steps(&mut studio, 21, Vec3::new(0.0, 0.0, 2.0)).expect("a picture");
+    assert_eq!(color(&picture, MIDDLE - 4, MIDDLE), [100, 50, 0]);
+    assert_eq!(color(&picture, MIDDLE + 14, MIDDLE), [200, 150, 100], "on top of the wall, which is nearer");
+    assert_eq!(color(&picture, MIDDLE - 18, MIDDLE), [0; 3]);
+    // From here the wall is in the way, and also behind the flare, which goes in a third of a second.
+    let beside = Vec3::new(0.6, 0.0, 2.0);
+    let picture = after_steps(&mut studio, 10, beside).expect("a picture");
+    let fading = color(&picture, MIDDLE - 8, MIDDLE)[0];
+    assert!((140..160).contains(&fading), "half of the flare on the wall and not {fading}");
+    let picture = after_steps(&mut studio, 11, beside).expect("a picture");
+    assert_eq!(color(&picture, MIDDLE - 8, MIDDLE), [100; 3], "only the wall is left");
     studio.assert_clean();
 }
