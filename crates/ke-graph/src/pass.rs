@@ -18,7 +18,7 @@ use crate::{Commands, Frame, GraphError, Name, ResourceId, TextureId};
 #[derive(Debug)]
 #[must_use = "a pass without work is a mistake"]
 pub struct Pass<'a, 'f> {
-    frame: &'a mut Frame<'f>,
+    pub(crate) frame: &'a mut Frame<'f>,
     has_work: bool,
 }
 
@@ -189,6 +189,7 @@ impl<'a, 'f> Pass<'a, 'f> {
                 self.frame.fail(GraphError::Stage { pass, resource });
             }
         }
+        self.scramble();
     }
 
     fn uses(&mut self, resource: usize, uses: Uses, needs_old: bool) {

@@ -1,3 +1,5 @@
+use ke_gpu::Layout;
+
 use crate::GraphError;
 use crate::declare::{Declared, Origin};
 
@@ -9,9 +11,13 @@ pub(super) fn check(frame: &Declared) -> Result<(), GraphError> {
         writer: Option<usize>,
         used: bool,
     }
-    let arrives = |origin: &Origin| matches!(origin, Origin::Lasting { rest, .. } if rest.filled);
-    let mut contents: Vec<Content> =
-        frame.resources.iter().map(|r| Content { filled: arrives(&r.origin), ..Default::default() }).collect();
+    let mut contents: Vec<Content> = Vec::with_capacity(frame.resources.len());
+    contents.extend(frame.resources.iter().map(|resource| {
+        // A texture without a layout has lost its contents, whatever else is said about it.
+        let filled = matches!(resource.origin, Origin::Lasting { rest, .. }
+            if rest.filled && (rest.layout != Layout::Undefined || !resource.is_texture));
+        Content { filled, ..Default::default() }
+    }));
     for (index, pass) in frame.passes.iter().enumerate() {
         for used in frame.uses_of(index) {
             let content = &mut contents[used.resource];

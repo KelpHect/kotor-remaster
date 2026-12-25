@@ -9,6 +9,19 @@ pub struct Name {
     number: Option<u32>,
 }
 
+impl Name {
+    /// Whether it reads like `text`, as in `shadow cascade 2`.
+    pub(crate) fn is(&self, text: &str) -> bool {
+        match self.number {
+            None => self.text == text,
+            Some(number) => {
+                let rest = text.strip_prefix(self.text).and_then(|rest| rest.strip_prefix(' '));
+                rest.is_some_and(|rest| rest.parse() == Ok(number))
+            }
+        }
+    }
+}
+
 impl From<&'static str> for Name {
     fn from(text: &'static str) -> Self {
         Self { text, number: None }

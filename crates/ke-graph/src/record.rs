@@ -22,8 +22,8 @@ pub(crate) struct Recording<'a> {
     /// The real resources, in the order of the declared ones. `None` for those that no pass uses.
     pub(crate) bound: &'a [Option<Bound>],
     pub(crate) constants: Option<&'a UploadSlice>,
-    /// Two moments for each pass, in the order of the plan.
-    pub(crate) stamps: &'a Timestamps,
+    /// For the direct and the compute queue: two moments for each pass, in the order of the plan.
+    pub(crate) stamps: &'a [Timestamps],
 }
 
 /// Passes that go into one command list.
@@ -85,6 +85,7 @@ pub(crate) fn record(
 fn record_batch(recording: &Recording<'_>, batch: &mut Batch<'_, '_>) -> Result<RecordedList, GraphError> {
     let Recording { device, declared, plan, constants, stamps, .. } = recording;
     let segment = &plan.segments[batch.segment];
+    let stamps = &stamps[segment.queue as usize];
     let mut list = device.command_list(segment.queue)?;
     if let Some(constants) = constants {
         list.set_frame_constants(constants);

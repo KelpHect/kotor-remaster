@@ -170,6 +170,16 @@ fn mistakes_name_the_pass_and_the_resource() {
 }
 
 #[test]
+fn a_lasting_texture_without_a_layout_holds_nothing() {
+    let mut frame = Sketch::default();
+    let rest = Rest { filled: true, ..Rest::default() };
+    let history = frame.resource("history", true, Origin::Lasting { rest, leave: Leave::ForShaders });
+    let screen = frame.screen();
+    frame.pass("show", &[read(history, Uses::PIXEL_READ), write(screen, Uses::RENDER_TARGET)]);
+    assert!(matches!(frame.error(), GraphError::Unwritten { .. }), "the first barrier would throw it away");
+}
+
+#[test]
 fn a_drawn_texture_becomes_readable_and_the_screen_presentable() {
     let mut frame = Sketch::default();
     let (scene, screen) = (frame.texture("scene"), frame.screen());

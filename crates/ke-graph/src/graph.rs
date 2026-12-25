@@ -2,8 +2,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use ke_gpu::{
-    Device, QueueKind, RecordedList, Rest, SyncPoint, TextureUsage, Timestamps, UploadRing, Uses, View, ViewIndex,
-    ViewSlots,
+    Device, Format, Pipeline, QueueKind, RecordedList, Rest, SyncPoint, TextureUsage, Timestamps, UploadRing, Uses,
+    View, ViewIndex, ViewSlots,
 };
 use ke_jobs::Workers;
 
@@ -12,7 +12,7 @@ use crate::frame::{PassWork, Source};
 use crate::plan::{Conditions, OlderUse, Planner};
 use crate::pool::{Bound, Object, Pool, TransientDesc};
 use crate::record::{Recording, record};
-use crate::{Frame, FrameSize, GraphError, Name};
+use crate::{Frame, FrameSize, GraphError, Name, Shape};
 
 /// Draws frames: takes the passes of each one, works out in what order and with which barriers they run, and sends them to
 /// the GPU.
@@ -45,6 +45,11 @@ pub struct Graph {
     older_memory: Vec<OlderUse>,
     times: Vec<PassTime>,
     overhead: Overhead,
+    resources: Vec<ResourceInfo>,
+    /// Fills with nonsense what passes write anew, if a test wants that.
+    pub(crate) scramble: Option<Pipeline>,
+    /// The pipelines that show a texture, by the format of the target.
+    pub(crate) show_pipelines: Vec<(Format, Pipeline)>,
 }
 
 /// Frames that may be on their way at the same time, the one being recorded among them.
@@ -56,8 +61,9 @@ pub(crate) struct Slot {
     pub(crate) views: ViewSlots,
     /// The resource and view that each place shows. Frames mostly look the same, so most of them stay.
     shown: Vec<Option<(u64, ViewKind)>>,
-    stamps: Option<Timestamps>,
-    /// Room for this many moments in `stamps`.
+    /// The moments of the direct and of the compute queue. Two queues must not write one buffer at the same time.
+    stamps: Vec<Timestamps>,
+    /// Room for this many moments of each queue.
     moments: usize,
     /// The passes that `stamps` belong to, two moments each.
     timed: Vec<(Name, QueueKind, Duration)>,
@@ -84,6 +90,18 @@ pub struct Overhead {
     pub record: Duration,
     /// Handing them to the queues.
     pub submit: Duration,
+}
+
+/// A resource of a frame, for tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceInfo {
+    /// Its name.
+    pub name: Name,
+    /// Whether it is a texture, and its format and shape.
+    pub texture: Option<(Format, Shape)>,
+    /// Where it lies in the memory that the frame's resources share, in bytes. `None` for one that lives longer than the
+    /// frame, and for one that no pass used.
+    pub memory: Option<(u64, u64)>,
 }
 
 /// How long a pass took.
@@ -127,6 +145,9 @@ impl Graph {
             older_memory: Vec::new(),
             times: Vec::new(),
             overhead: Overhead::default(),
+            resources: Vec::new(),
+            scramble: None,
+            show_pipelines: Vec::new(),
         })
     }
 
@@ -164,6 +185,11 @@ impl Graph {
     /// The times of the last frame that the GPU has finished, pass by pass.
     pub fn times(&self) -> &[PassTime] {
         &self.times
+    }
+
+    /// The resources of the last frame that was drawn, in the order they were declared.
+    pub fn resources(&self) -> &[ResourceInfo] {
+        &self.resources
     }
 
     /// What the graph itself cost in the last frame that was drawn.
@@ -229,6 +255,17 @@ impl Graph {
         let plan = self.planner.plan(&self.declared, &conditions)?;
         let planned = Instant::now();
         self.pool.start_frame(plan.memory)?;
+        self.resources.clear();
+        self.resources.extend(self.declared.resources.iter().zip(&self.sources).zip(&plan.offsets).map(
+            |((declared, source), offset)| {
+                let size = if let Origin::Transient(need) = declared.origin { need.size } else { 0 };
+                ResourceInfo {
+                    name: declared.name,
+                    texture: declared.is_texture.then(|| (source.format(), source.shape())),
+                    memory: offset.map(|offset| (offset, size)),
+                }
+            },
+        ));
         self.bound.clear();
         for (resource, source) in self.sources.iter().enumerate() {
             self.bound.push(match (source, plan.offsets[resource]) {
@@ -243,7 +280,6 @@ impl Graph {
         let slot = &mut self.slots[self.frame % FRAMES];
         slot.show(&self.requests, &self.bound);
         slot.make_room(&self.device, plan.order.len())?;
-        let Some(stamps) = &slot.stamps else { unreachable!("there is room for the moments of every pass") };
 
         let bound = Instant::now();
         let recording = Recording {
@@ -252,7 +288,7 @@ impl Graph {
             plan,
             bound: &self.bound,
             constants: constants.as_ref(),
-            stamps,
+            stamps: &slot.stamps,
         };
         slot.timed.clear();
         let lists = record(&recording, passes, workers, &mut slot.timed)?;
@@ -374,7 +410,7 @@ impl Slot {
         Self {
             views: ViewSlots::new(device),
             shown: Vec::new(),
-            stamps: None,
+            stamps: Vec::new(),
             moments: 0,
             timed: Vec::new(),
             done: Vec::new(),
@@ -404,28 +440,34 @@ impl Slot {
     }
 
     fn make_room(&mut self, device: &Device, passes: usize) -> Result<(), GraphError> {
-        if self.stamps.is_none() || self.moments < 2 * passes {
+        if self.stamps.is_empty() || self.moments < 2 * passes {
             self.moments = (2 * passes).next_multiple_of(256).max(256);
-            self.stamps = Some(device.create_timestamps(self.moments as u32)?);
+            let count = self.moments as u32;
+            self.stamps = vec![device.create_timestamps(count)?, device.create_timestamps(count)?];
         }
         Ok(())
     }
 
     /// Reads how long the passes of the frame took that had this slot before.
     fn read_times(&mut self, device: &Device, times: &mut Vec<PassTime>) -> Result<(), GraphError> {
-        let Some(stamps) = self.stamps.as_ref().filter(|_| !self.timed.is_empty()) else { return Ok(()) };
-        let moments = stamps.read(0..2 * self.timed.len() as u32);
-        let ticks = [QueueKind::Direct, QueueKind::Compute].map(|queue| device.queue(queue).ticks_per_second());
-        let [direct, compute] = ticks;
-        let ticks = [direct?, compute?];
-        let start = moments.iter().copied().min().unwrap_or(0);
+        if self.timed.is_empty() {
+            return Ok(());
+        }
+        let count = 2 * self.timed.len() as u32;
+        let moments: Vec<Vec<u64>> = self.stamps.iter().map(|stamps| stamps.read(0..count)).collect();
+        let ticks =
+            [device.queue(QueueKind::Direct).ticks_per_second()?, device.queue(QueueKind::Compute).ticks_per_second()?];
+        let of_pass = |(position, &(name, queue, cpu)): (usize, &(Name, QueueKind, Duration))| {
+            let moments = &moments[queue as usize][2 * position..];
+            (name, queue, cpu, moments[0], moments[1])
+        };
+        let start = self.timed.iter().enumerate().map(of_pass).map(|(.., from, _)| from).min().unwrap_or(0);
         times.clear();
-        for (&(name, queue, cpu), moments) in self.timed.iter().zip(moments.as_chunks::<2>().0) {
+        times.extend(self.timed.iter().enumerate().map(of_pass).map(|(name, queue, cpu, from, to)| {
             let length =
                 |ticks_passed: u64| Duration::from_secs_f64(ticks_passed as f64 / ticks[queue as usize] as f64);
-            let (from, to) = (moments[0] - start, moments[1].saturating_sub(moments[0]));
-            times.push(PassTime { name, queue, cpu, start: length(from), gpu: length(to) });
-        }
+            PassTime { name, queue, cpu, start: length(from - start), gpu: length(to.saturating_sub(from)) }
+        }));
         Ok(())
     }
 }

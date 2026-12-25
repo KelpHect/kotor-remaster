@@ -7,7 +7,7 @@ use ke_gpu::{
     BlendMode, DepthTest, Device, Format, MemoryKind, MeshDesc, OutputMode, Pacing, Pipeline, QueueKind, SwapChain,
     Texture, TextureDesc, TextureUsage,
 };
-use ke_graph::{Contents, Extent, Frame, FrameSize, Graph, GraphError, Picture, TextureId, fullscreen_pipeline};
+use ke_graph::{Contents, Extent, Frame, FrameSize, Graph, GraphError, Picture, Shape, TextureId, fullscreen_pipeline};
 use ke_jobs::Workers;
 use ke_platform::{Window, WindowDesc};
 
@@ -162,10 +162,12 @@ fn draw_frames(
     draw: &DrawPipelines,
     workers: &Workers,
     async_compute: bool,
+    scramble: bool,
 ) -> (Picture, Vec<QueueKind>) {
     let history = history(device, SIZE);
     let mut graph = graph(device);
     graph.set_async_compute(async_compute);
+    graph.scramble_leftovers(scramble).expect("a pipeline");
     let mut last = None;
     for turn in 0..5 {
         let mut frame = graph.begin(SIZE).expect("a frame starts");
@@ -197,17 +199,49 @@ fn the_picture_is_the_same_with_any_number_of_threads_and_queues() {
     let device = open();
     let pipelines = Pipelines::new(&device, Format::Rgba8Unorm);
     let draw = DrawPipelines::new(&device);
-    let draw_with = |threads, async_compute| draw_frames(&device, &pipelines, &draw, &workers(threads), async_compute);
-    let (expected, queues) = draw_with(0, false);
+    let draw_with = |threads, async_compute, scramble| {
+        draw_frames(&device, &pipelines, &draw, &workers(threads), async_compute, scramble)
+    };
+    let (expected, queues) = draw_with(0, false, false);
     assert!(!queues.is_empty() && queues.iter().all(|queue| *queue == QueueKind::Direct));
     let values = floats(&expected.texels);
     assert!(values.iter().all(|value| value.is_finite()) && values.iter().any(|value| *value != values[0]));
-    for (threads, async_compute) in [(0, true), (1, false), (4, true), (7, false), (7, true)] {
-        let (picture, queues) = draw_with(threads, async_compute);
+    let ways = [(0, true, false), (1, false, true), (4, true, true), (7, false, false), (7, true, true)];
+    for (threads, async_compute, scramble) in ways {
+        let (picture, queues) = draw_with(threads, async_compute, scramble);
         let found = difference(&expected, &picture);
-        assert_eq!(found, None, "{threads} threads, async compute {async_compute}");
+        assert_eq!(found, None, "{threads} threads, async compute {async_compute}, scrambled leftovers {scramble}");
         assert_eq!(queues.contains(&QueueKind::Compute), async_compute);
     }
+    assert_clean(&device);
+}
+
+/// The mistake that made the picture differ on another machine: a pass says that it writes a texture anew, and its shader
+/// reads what is in there.
+#[test]
+fn scrambled_leftovers_show_a_pass_that_relies_on_them() {
+    let device = open();
+    let pipelines = Pipelines::new(&device, Format::Rgba8Unorm);
+    let mut graph = graph(&device);
+    graph.scramble_leftovers(true).expect("a pipeline");
+    let mut result = |share: f32| {
+        let mut frame = graph.begin(SIZE).expect("a frame starts");
+        let source = pattern(&mut frame, &pipelines, "source", SIZE, 4);
+        let mixed = frame.texture("mixed", Format::Rgba32Float, SIZE);
+        let mut pass = frame.pass("mix");
+        let push = Blend { source: pass.read(source), target: pass.write(mixed), size: SIZE, share };
+        pass.dispatch(&pipelines.blend, &push, SIZE.groups(8));
+        // A target that the pass promises to cover, and does.
+        let shown = frame.texture("shown", Format::Rgba8Unorm, SIZE);
+        tone_map(&mut frame, &pipelines, source, shown);
+        let (mixed, shown) = (frame.capture(mixed).expect("memory"), frame.capture(shown).expect("memory"));
+        frame.run(&workers(0)).expect("the frame runs");
+        assert_eq!(shown.wait().expect("the picture arrives").texel(0, 0)[2], 128, "4 at a quarter of the exposure");
+        floats(&mixed.wait().expect("the picture arrives").texels)
+    };
+    let honest = result(1.0);
+    assert_eq!(honest[4 * 40 * 3 + 4 * 5..][..4], expected_pattern(5, 3, 4), "a pass that starts anew");
+    assert!(result(0.5).iter().all(|value| value.is_nan()), "one that mixes with leftovers");
     assert_clean(&device);
 }
 
@@ -273,6 +307,79 @@ fn buffers_and_depth_can_be_captured_too() {
     assert!(floats(&depth.texels).iter().all(|value| *value == 0.0), "cleared to the far plane");
     let near = near.wait().expect("the picture arrives");
     assert_eq!(floats(&[near.texel(3, 7), near.texel(30, 7)].concat()), [0.75, 0.0], "a quad on the left half");
+    assert_clean(&device);
+}
+
+#[test]
+fn any_texture_can_be_found_and_shown() {
+    let device = open();
+    let layers = compute(&device, &shaders::TEST_LAYERS_CS);
+    let draw = DrawPipelines::new(&device);
+    let mut graph = graph(&device);
+    let size = Extent::new(16, 16);
+    let clears = [
+        (("clear", 0), Format::Rgba8Unorm, [0.2, 0.4, 0.6, 1.0]),
+        (("clear", 1), Format::R16Float, [0.6, 0.0, 0.0, 0.0]),
+        (("clear", 2), Format::Rg16Float, [-1.0, 1.0, 0.0, 0.0]),
+        (("clear", 3), Format::R32Uint, [0.0; 4]),
+    ];
+    let arrays = [("array", 4, false), ("cube", 6, true)];
+    // Every texture is shown in a frame of its own, chosen by its name as a tool would do it.
+    let mut look = |name: &str| {
+        let mut frame = graph.begin(SIZE).expect("a frame starts");
+        for (name, format, value) in clears {
+            let texture = frame.texture(name, format, size);
+            let mut pass = frame.pass("clear");
+            pass.color(texture, Contents::Clear(value));
+            pass.record(|_| ());
+        }
+        for (name, count, cube) in arrays {
+            let texture = frame.texture(name, Format::Rgba8Unorm, Shape { layers: count, cube, ..size.into() });
+            let mut pass = frame.pass("fill");
+            let push = Layers { target: pass.write(texture), size };
+            let [x, y, _] = size.groups(8);
+            pass.dispatch(&layers, &push, [x, y, count.into()]);
+        }
+        let depth = frame.texture("depth", Format::D32Float, size);
+        let mut pass = frame.pass("depth");
+        pass.depth(depth, Contents::Clear(()));
+        pass.record(|commands| {
+            commands.pipeline(&draw.depth);
+            commands.push(&Quad { from: [-1.0, -1.0], to: [0.0, 1.0], depth: 1.0 / 256.0 });
+            commands.dispatch_mesh([1, 1, 1]);
+        });
+
+        assert!(frame.find_texture("nothing like it").is_none() && frame.find_buffer(name).is_none());
+        let texture = frame.find_texture(name).expect("it was declared");
+        let target = frame.texture("target", Format::Rgba8Unorm, SIZE);
+        frame.show(texture, target).expect("a pipeline");
+        let picture = frame.capture(target).expect("memory for the picture");
+        frame.run(&workers(0)).expect("the frame runs");
+        let picture = picture.wait().expect("the picture arrives");
+        let shown = |x: f32| -> [u8; 3] {
+            let texel = picture.texel((x * SIZE.width as f32) as u32, SIZE.height / 2);
+            [texel[0], texel[1], texel[2]]
+        };
+        [0.03, 0.2, 0.45, 0.53, 0.7, 0.97].map(shown)
+    };
+    assert_eq!(look("clear 0"), [[51, 102, 153]; 6], "colours as they are");
+    assert_eq!(look("clear 1"), [[153; 3]; 6], "one number is grey");
+    assert_eq!(look("clear 2"), [[0, 255, 128]; 6], "two numbers can be negative");
+    assert_eq!(look("clear 3"), [[0; 3]; 6], "no number is black");
+    let (near, far) = ([128; 3], [0; 3]);
+    assert_eq!(look("depth"), [near, near, near, far, far, far], "a factor of 256 is half of the scale");
+    let grey = |layer: u8| [layer * 32; 3];
+    // Each quarter is one layer, and the left half of every layer is black.
+    assert_eq!(look("array"), [[0; 3], grey(1), grey(2), [0; 3], grey(3), grey(4)]);
+    // Around the horizon lie four of the six faces.
+    let cube = look("cube");
+    let faces = [1, 3, 2, 4].map(|face| cube.contains(&grey(face)));
+    assert!(faces.iter().filter(|seen| **seen).count() >= 2, "{cube:?}");
+    let names: Vec<String> = graph.resources().iter().map(|resource| resource.name.to_string()).collect();
+    assert_eq!(names[..2], ["clear 0", "clear 1"]);
+    let target = graph.resources().last().expect("the last frame had resources");
+    assert_eq!(target.texture, Some((Format::Rgba8Unorm, SIZE.into())));
+    assert!(target.memory.is_some_and(|(_, bytes)| bytes >= 40 * 24 * 4));
     assert_clean(&device);
 }
 

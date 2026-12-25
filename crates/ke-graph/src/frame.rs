@@ -27,6 +27,33 @@ pub(crate) enum Source {
     Imported(Object),
 }
 
+/// Handles say whether they are of a texture or a buffer, so the functions for one are never asked about the other.
+impl Source {
+    pub(crate) fn shape(&self) -> Shape {
+        match self {
+            Self::Texture { shape, .. } => *shape,
+            Self::Imported(Object::Texture(texture)) => texture.into(),
+            Self::Buffer { .. } | Self::Imported(Object::Buffer(_)) => Extent::new(0, 0).into(),
+        }
+    }
+
+    pub(crate) fn format(&self) -> Format {
+        match self {
+            Self::Texture { format, .. } => *format,
+            Self::Imported(Object::Texture(texture)) => texture.format(),
+            Self::Buffer { .. } | Self::Imported(Object::Buffer(_)) => Format::R8Unorm,
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        match self {
+            Self::Buffer { size } => *size,
+            Self::Imported(Object::Buffer(buffer)) => buffer.size(),
+            Self::Texture { .. } | Self::Imported(Object::Texture(_)) => 0,
+        }
+    }
+}
+
 /// What a pass does, apart from what the plan needs to know.
 #[derive(Debug, Default)]
 pub(crate) struct PassWork<'f> {
@@ -130,29 +157,22 @@ impl<'f> Frame<'f> {
 
     /// The size of a texture's largest mip level.
     pub fn size_of(&self, texture: TextureId<'f>) -> Extent {
-        match &self.graph.sources[texture.index()] {
-            Source::Texture { shape, .. } => shape.size,
-            Source::Imported(Object::Texture(texture)) => Extent::new(texture.width(), texture.height()),
-            Source::Buffer { .. } | Source::Imported(Object::Buffer(_)) => Extent::new(0, 0),
-        }
+        self.shape_of(texture).size
+    }
+
+    /// The size, mip levels and layers of a texture.
+    pub fn shape_of(&self, texture: TextureId<'f>) -> Shape {
+        self.graph.sources[texture.index()].shape()
     }
 
     /// How a texture's texels are stored.
     pub fn format_of(&self, texture: TextureId<'f>) -> Format {
-        match &self.graph.sources[texture.index()] {
-            Source::Texture { format, .. } => *format,
-            Source::Imported(Object::Texture(texture)) => texture.format(),
-            Source::Buffer { .. } | Source::Imported(Object::Buffer(_)) => Format::R8Unorm,
-        }
+        self.graph.sources[texture.index()].format()
     }
 
     /// The size of a buffer in bytes.
     pub fn buffer_size(&self, buffer: BufferId<'f>) -> u64 {
-        match &self.graph.sources[buffer.index()] {
-            Source::Buffer { size } => *size,
-            Source::Imported(Object::Buffer(buffer)) => buffer.size(),
-            Source::Texture { .. } | Source::Imported(Object::Texture(_)) => 0,
-        }
+        self.graph.sources[buffer.index()].bytes()
     }
 
     /// Sets the constants that the shaders of every pass find in `b1`.

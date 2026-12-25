@@ -644,6 +644,11 @@ impl Texture {
         self.0.desc.mips
     }
 
+    /// Whether shaders read it as a cube map.
+    pub fn is_cube(&self) -> bool {
+        self.0.desc.cube
+    }
+
     /// What it may be used for.
     pub fn usage(&self) -> TextureUsage {
         self.0.desc.usage

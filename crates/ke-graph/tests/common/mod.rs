@@ -2,7 +2,7 @@
 
 #![allow(dead_code, reason = "every test program uses another part of it")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ke_gpu::{
     AdapterChoice, BlendMode, ComputeDesc, Device, DeviceDesc, Format, Pipeline, Shader, Validation, ViewIndex,
@@ -18,15 +18,19 @@ pub mod shaders {
 /// Opens the software adapter with every check that Direct3D has.
 pub fn open() -> Device {
     let sdk = PathBuf::from(env!("KE_DIRECTX_SDK"));
-    Device::new(&DeviceDesc {
+    Device::new(&software(&sdk)).expect("the software adapter meets the requirements")
+}
+
+/// The software adapter from the folder of the DirectX packages, with every check.
+pub fn software(sdk: &Path) -> DeviceDesc {
+    DeviceDesc {
         adapter: AdapterChoice::Software(Some(sdk.join("microsoft.direct3d.warp/build/native/bin/x64/d3d10warp.dll"))),
         validation: Validation::CallsAndShaders,
         pipeline_cache: None,
         dump_folder: None,
         video_budget: None,
         agility: Some(sdk.join("microsoft.direct3d.d3d12/build/native/bin/x64")),
-    })
-    .expect("the software adapter meets the requirements")
+    }
 }
 
 pub fn assert_clean(device: &Device) {
@@ -64,6 +68,11 @@ shader_data! {
         pub target: ViewIndex,
         pub size: Extent,
         pub share: f32,
+    }
+
+    pub struct Layers {
+        pub target: ViewIndex,
+        pub size: Extent,
     }
 
     pub struct Rows {

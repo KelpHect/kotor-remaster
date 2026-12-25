@@ -1,4 +1,4 @@
-use ke_gpu::ShaderData;
+use ke_gpu::{ShaderData, Texture};
 
 /// Width and height of a picture in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -63,6 +63,17 @@ impl From<Extent> for FrameSize {
 impl From<Extent> for Shape {
     fn from(size: Extent) -> Self {
         Self { size, mips: 1, layers: 1, cube: false }
+    }
+}
+
+impl From<&Texture> for Shape {
+    fn from(texture: &Texture) -> Self {
+        Self {
+            size: Extent::new(texture.width(), texture.height()),
+            mips: texture.mips(),
+            layers: texture.layers(),
+            cube: texture.is_cube(),
+        }
     }
 }
 

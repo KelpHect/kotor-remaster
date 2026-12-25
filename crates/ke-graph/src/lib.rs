@@ -55,6 +55,8 @@ mod pass;
 mod plan;
 mod pool;
 mod record;
+mod scramble;
+mod show;
 mod size;
 
 mod shaders {
@@ -66,7 +68,7 @@ pub use commands::Commands;
 pub use error::GraphError;
 pub use frame::Frame;
 pub use fullscreen::fullscreen_pipeline;
-pub use graph::{Graph, Overhead, PassTime};
+pub use graph::{Graph, Overhead, PassTime, ResourceInfo};
 pub use handle::{BufferId, ResourceId, TextureId};
 pub use name::Name;
 pub use pass::{Contents, Pass};
