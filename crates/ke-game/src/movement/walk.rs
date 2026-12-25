@@ -407,7 +407,7 @@ fn go_on<'a>(ctx: &mut Ctx<'a>, terrain: &mut Terrain<'a>, id: ObjectId, mut rou
         return Some(route);
     }
     let speed = follow::speed_of_return(world, content, id, speed);
-    if has_arrived(world, terrain, &walker, &route, from) {
+    if has_arrived(world, content, terrain, &walker, &route, from) {
         return None;
     }
     let before = world.objects.get(id)?.creature()?.movement.pace;
@@ -469,7 +469,14 @@ fn go_on<'a>(ctx: &mut Ctx<'a>, terrain: &mut Terrain<'a>, id: ObjectId, mut rou
 }
 
 /// Whether a creature has come near enough to the object of its walk (K1 0x00516630).
-fn has_arrived(world: &World, terrain: &Terrain<'_>, walker: &Walker, route: &Route, from: Vec3) -> bool {
+fn has_arrived(
+    world: &World,
+    content: &Content,
+    terrain: &Terrain<'_>,
+    walker: &Walker,
+    route: &Route,
+    from: Vec3,
+) -> bool {
     let object = world.objects.get(route.walk.object);
     let near = match object.map(Object::object_type) {
         Some(ObjectType::Creature) => {
@@ -481,7 +488,11 @@ fn has_arrived(world: &World, terrain: &Terrain<'_>, walker: &Walker, route: &Ro
                 (other.position, near + 0.3)
             })
         }
-        Some(ObjectType::Door | ObjectType::Placeable) => Some((route.goal, route.range)),
+        // The way can end beside the place from which one uses the thing, but the walk only ends near that place.
+        Some(ObjectType::Door | ObjectType::Placeable) => {
+            let reach = Reach::of(world, content, walker.id, route.walk.object);
+            reach.map(|Reach { place, range }| (place, range))
+        }
         _ => None,
     };
     if near.is_some_and(|(place, range)| from.distance(place) <= range) {

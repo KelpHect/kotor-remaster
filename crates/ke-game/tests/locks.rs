@@ -4,15 +4,16 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{Code, Play, nothing, ran, resref};
-use ke_formats::{Game, ResId, ResRef, ResType, Walkmesh};
+use common::place::add_module;
+use common::{Code, Play, nothing, ran, resref, wall};
+use ke_formats::{Game, PathPoint, Pth, ResId, ResRef, ResType, Walkmesh};
 use ke_frame::{Command, ObjectId, PlayerAction, SoundEvent};
 use ke_game::door::Leaf;
 use ke_game::item::{Item, Screen};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::placeable::{Placeable, Pose};
 use ke_game::task::Task;
-use ke_math::Vec3;
+use ke_math::{Vec2, Vec3};
 use ke_rules::{SkillRanks, testing};
 use ke_script::Action;
 
@@ -150,6 +151,38 @@ fn a_box_is_used_from_the_nearer_of_its_two_places() {
         let left = 8.0 - play.world.objects.get(player).expect("it is there").position().x;
         assert!((left - away).abs() < 0.1, "{left} m are left with {is_precise}");
     }
+}
+
+/// The box itself stands where it is used from, so the way ends beside that place. The leader still comes near the place, and
+/// not only near the end of the way.
+#[test]
+fn a_box_is_used_from_beside_a_place_where_nobody_can_stand() {
+    let (mut play, player) = play(Game::K1);
+    let columns = "moverate perspace creperspace hitradius height driveaccl drivemaxspeed driveanimwalk";
+    play.table("appearance", &format!("2DA V2.0\n\n{columns}\n0 PLAYER 0.5 0.5 0.25 1.8 50 5 1.5\n"));
+    play.table("placeables", "2DA V2.0\n\nmodelname\n0 plc\n1 wall\n");
+    let mut small = Arc::unwrap_or_clone(wall());
+    small.vertices.iter_mut().for_each(|corner| corner.y *= 0.1);
+    play.content.insert(ResId::new(resref("plc"), ResType::PWK), Arc::new(small));
+    play.content.insert(ResId::new(resref("wall"), ResType::PWK), wall());
+    // The path points lead around a wall that is in the way.
+    let barrier = Placeable { appearance: 1, ..Placeable::default() };
+    play.place(Kind::Placeable(Box::new(barrier)), "wall", 5.0);
+    add_module(&mut play);
+    let point = |x: f32, y: f32, next: usize| PathPoint { position: Vec2::new(x, y), leads_to: vec![next] };
+    let paths = Pth { points: vec![point(5.0, -3.0, 1), point(8.0, -0.5, 0)] };
+    play.content.insert(ResId::new(resref("area"), ResType::PTH), paths);
+
+    let id = chest(&mut play, 10.0);
+    tell(&mut play, player, Action::ActionInteractObject, id);
+    let place = (0..600).find_map(|_| {
+        play.step();
+        let leader = play.object(player);
+        matches!(leader.tasks.waiting().next(), Some(Task::Wait(_))).then(|| leader.position())
+    });
+    let left = place.expect("the walk ends").distance(Vec3::new(10.0, 0.0, 0.0));
+    assert!((1.0..1.25).contains(&left), "{left} m are left");
+    assert_eq!(wait(&mut play, 1000), [ran("open", id), ran("used", id)]);
 }
 
 #[test]
