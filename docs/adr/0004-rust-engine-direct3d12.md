@@ -7,7 +7,7 @@ stands, above all: one simulation, two looks (Classic and Remaster), and no GPU 
 ## Decision
 
 1. **The engine is rewritten in Rust.** C and C++ remain only as thin interop for libraries that have no equal in Rust:
-   DirectStorage, the upscaler SDKs and FFmpeg's Bink decoder. Direct3D 12 itself is called from Rust through the
+   DirectStorage, AMD's FSR SDK and FFmpeg's Bink decoder. Direct3D 12 itself is called from Rust through the
    `windows` crate.
 2. **The C++ engine in `engine/` is the reference the Rust engine is tested against.** It takes gameplay fixes, because
    they define what the port must do, and no new features. It is deleted when the Rust engine passes the same campaign
@@ -86,8 +86,7 @@ about Direct3D's clip space, with reversed depth.
 5. Clustered lighting: metallic-roughness materials, image-based light, skin and cloth models, rim light.
 6. Sky, clouds, froxel fog and weather.
 7. Transparent surfaces, water with its planar view, particles, sabers.
-8. Temporal anti-aliasing or an upscaler (FSR, DLSS, XeSS behind one interface), motion blur, depth of field, bloom,
-   exposure, ACES tone mapping, HDR or SDR output.
+8. Temporal anti-aliasing or FSR upscaling, motion blur, depth of field, bloom, exposure, tone mapping, HDR or SDR output.
 9. Interface at display resolution.
 
 ## The Classic frame
@@ -109,8 +108,8 @@ next one in its track doesn't start on an unproven stage.
 | F2 | job system, render graph, parallel recording, async compute, GPU timings | graph unit tests; identical pictures with 1 and N recording threads |
 | F3 | GPU scene, meshlets, GPU skinning, interface drawing, Classic frame | picture comparison with the OpenGL renderer and the original in every module |
 | F4 | two-phase occlusion culling, variable rate shading, DirectStorage cache, sampler feedback | same picture with culling on and off; measured frame and load times |
-| R1 | materials, image-based light, shadows, GTAO, contact shadows, fog, bloom, ACES, TAA | never worse than the Vulkan remaster in the showcase scenes |
-| R2 | SSGI, SSR, planar water, sky, clouds, weather, decals, skin, motion blur, depth of field, upscalers | same, every module |
+| R1 | materials, image-based light, shadows, GTAO, contact shadows, fog, bloom, tone mapping, TAA | never worse than the Vulkan remaster in the showcase scenes |
+| R2 | SSGI, SSR, planar water, sky, clouds, weather, decals, skin, motion blur, depth of field, FSR | same, every module |
 | R3 | GPU particles, sabers, cloth, blend spaces, additive layers, foot and hand IK, morph targets, visemes | animation and effects checks, both looks |
 
 **Game**
@@ -135,5 +134,6 @@ goes.
   behaviour is, and a bug found on the way is fixed in the reference first so that both agree.
 - Algorithms that proved themselves in the Vulkan remaster (sky, clouds, water, grass, saber volumes, surface
   classification) are ported to HLSL; their code structure is not.
-- Upscaler SDKs are optional at build time and their binaries are not committed. Each one's licence is checked before a
-  build that contains it is distributed.
+- FSR is the only upscaler: FSR 4 on Radeon cards, FSR 3.1 on the others. DLSS and XeSS wait until there is hardware to test
+  them on; the renderer hands over the same inputs all three need. The FSR libraries are optional at build time and not
+  committed, and their licence is checked before a build that contains them is distributed.

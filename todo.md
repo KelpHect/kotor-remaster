@@ -6,7 +6,7 @@ Use the [campaign plan](plan.md) for acceptance criteria. Record the starting ch
 
 The engine is being rewritten in Rust on Direct3D 12, for the graphics card only and without ray tracing. [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) has the decisions, the crate layout, and the proof each stage needs. There are two tracks, renderer (F, R) and game (G). In each, a stage starts when the one before it is proven.
 
-To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspace` runs what exists. C or C++ only where Rust has no equal: DirectStorage, the upscaler SDKs, FFmpeg's Bink decoder.
+To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspace` runs what exists. C or C++ only where Rust has no equal: DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder.
 
 **Foundation**
 
@@ -21,13 +21,13 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
   - metallic-roughness materials: albedo, normal, roughness, metallic, occlusion, height; procedural noise detail
   - image-based light with irradiance and prefiltered specular cubemaps
   - soft cascaded sun shadows, screen-space contact shadows, point and spot shadows
-  - GTAO, volumetric fog, emissive bloom, Fresnel rim light, ACES tone mapping, TAA
+  - GTAO, volumetric fog, emissive bloom, Fresnel rim light, TAA
 - [ ] R2, the full frame. Then the Vulkan renderer goes.
   - screen-space global illumination and reflections, planar reflections for water
   - advanced water: refraction, waves, foam, the existing caustics
   - subsurface scattering, decals, motion blur for camera and objects, depth of field
   - dynamic weather: sandstorms, rain, changing fog density; sky and clouds
-  - upscalers behind one interface: FSR, DLSS, XeSS
+  - FSR 4 upscaling, with FSR 3.1 where the card can't run it. DLSS and XeSS stay on the backlog: this PC can't test them properly
 - [ ] R3, effects and animation:
   - GPU particles: blaster bolts, Force powers, sparks, dust, smoke, saber trails and clashes
   - cloth and wind for robes and banners
