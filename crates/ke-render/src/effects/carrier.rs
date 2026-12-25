@@ -240,12 +240,13 @@ impl Carrier {
         shape.parts.iter().filter_map(part).collect()
     }
 
-    /// Lets a step go by. The model is at `place` at its end.
+    /// Lets a step go by. The model is at `place` at its end, and its beams go to `aim` if they were aimed at something.
     pub(super) fn step(
         &mut self,
         plays: &[Play],
         step: u64,
         place: Affine3,
+        aim: Option<Placement>,
         around: &Surroundings<'_>,
         gusts: &mut Vec<Gust>,
     ) {
@@ -278,7 +279,7 @@ impl Carrier {
                 scale: self.scale,
                 detonates,
                 is_effect: self.skeleton.model().class == ModelClass::Effect,
-                target: None,
+                target: aim,
             };
             source.step(&input, around, gusts);
         }

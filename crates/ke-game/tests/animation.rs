@@ -826,7 +826,7 @@ fn the_picture_bends_behind_somebody_who_hides() {
             play.steps(100);
             (seen, effects(&play))
         };
-        let on = |number| (EffectLook::Program(number), EffectTarget::Object(player));
+        let on = |number| (EffectLook::Row(number), EffectTarget::Object(player));
         assert_eq!(hide(true), (vec![on(8000)], vec![on(8000)]));
         assert_eq!(hide(false), (vec![on(8001)], vec![]));
     }

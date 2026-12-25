@@ -7,7 +7,7 @@ use common::model::{Lamp, Sheet, Source, model_with};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_formats::gff::{Gff, Struct, Value};
-use ke_frame::{AreaSettings, Fog, Snapshot};
+use ke_frame::{AreaSettings, EffectLook, EffectTarget, Fog, Instance, ObjectId, Place, Snapshot, VisualEffect};
 use ke_math::{Vec2, Vec3};
 
 const MIDDLE: u32 = SIZE / 2;
@@ -132,6 +132,57 @@ fn a_fountain_goes_on_with_the_steps_of_the_game() {
     let expected =
         [0.0, 0.5, 0.9, 1.0, 1.0, 1.6].map(|height: f32| Some(MIDDLE - ((height + 0.05) * 16.0).round() as u32));
     assert_eq!(heights, expected);
+    studio.assert_clean();
+}
+
+#[test]
+fn visual_effects_bring_models_and_shields() {
+    let name = |name| ResRef::new(name).expect("short");
+    let [room, room_mdx] = model_with(&[], &[], &[]);
+    let [body, body_mdx] = model_with(&[Sheet::floor("black", Vec3::ZERO)], &[], &[]);
+    let [star, star_mdx] = model_with(&[], &[still("", "Normal", Vec3::ZERO)], &[]);
+    let mut studio = Studio::new(
+        "visual_effects",
+        &[
+            ("area.lyt", b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec()),
+            ("room.mdl", room),
+            ("room.mdx", room_mdx),
+            ("body.mdl", body),
+            ("body.mdx", body_mdx),
+            ("star.mdl", star),
+            ("star.mdx", star_mdx),
+            ("black.tga", plain([0, 0, 0, 255])),
+            ("visualeffects.2da", b"2DA V2.0\n\nImp_HeadCon_Node ProgFX_Duration\n1 star 1413\n".to_vec()),
+            ("fx_tex_14.tga", plain([200, 0, 0, 255])),
+            ("fx_tex_14.txi", b"blending additive".to_vec()),
+        ],
+    );
+    let somebody = ObjectId::new(5);
+    let effect = |id, look, on, lasts| VisualEffect { id, look, on, source: None, source_node: 0, since: 1, lasts };
+    let at = |x: f32| Place { position: Vec3::new(x, 0.0, 0.0), ..Place::default() };
+    let world = |step: u64| {
+        let there = Instance { object: somebody, model: name("body"), place: at(1.5), ..Instance::default() };
+        let shield = effect(1, EffectLook::Row(1), EffectTarget::Object(somebody), true);
+        let flash = effect(2, EffectLook::Model(name("star")), EffectTarget::Place(at(-1.5)), false);
+        let effects = if step < 100 { vec![shield, flash] } else { Vec::new() };
+        Snapshot { instances: vec![there], effects, ..after(step) }
+    };
+    let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    // A metre is an eighth of the picture.
+    let mut colors = |step| {
+        let picture = studio.picture(&world(step), &world(step), 1.0, above);
+        [-1.5, 1.5, 0.7].map(|x: f32| color(&picture, (MIDDLE as f32 + x * SIZE as f32 / 8.0) as u32, MIDDLE))
+    };
+    assert_eq!(colors(0), [[0; 3]; 3], "they begin with the next step");
+    let begun = colors(1);
+    assert_eq!(
+        begun,
+        [[255; 3], [255; 3], [200, 0, 0]],
+        "a star at a place, one on the body, and the shield around it"
+    );
+    assert_eq!(colors(100), [[255; 3], [0; 3], [0; 3]], "what lasts ends when it isn't listed any more");
+    assert_eq!(colors(240), [[255; 3], [0; 3], [0; 3]], "a second, and three for the last particles");
+    assert_eq!(colors(241), [[0; 3]; 3]);
     studio.assert_clean();
 }
 

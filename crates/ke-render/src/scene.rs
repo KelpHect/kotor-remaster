@@ -5,6 +5,7 @@
 
 mod area;
 mod figure;
+mod guests;
 mod lamps;
 mod loader;
 mod materials;
@@ -37,6 +38,7 @@ use crate::surfaces::{SurfaceBook, SurfaceKind};
 use crate::{RenderError, Shot};
 use area::Area;
 use figure::{Dress, Gaze, Shade, Stance};
+use guests::Guests;
 use lamps::{LampId, LightsRow, ShadowLamp, Shine, Target};
 use loader::Loader;
 use materials::Materials;
@@ -46,6 +48,7 @@ use rigs::Rigs;
 use stage::Stage;
 
 pub(crate) use figure::{Figure, FigureId, MeshKey, PartRow, Piece};
+pub(crate) use guests::{Extra, Extras, Hook, Seat, turn_towards};
 pub(crate) use lamps::Lamp;
 pub(crate) use materials::{Cover, MaterialRow};
 pub(crate) use shadows::{CasterRow, Shadows};
@@ -63,6 +66,8 @@ pub(crate) struct Scene {
     stock: Stock,
     area: Area,
     objects: BTreeMap<ObjectId, Object>,
+    /// What visual effects bring.
+    guests: Guests,
     stages: Vec<Stage>,
     /// Whether the world has been brought up to this frame, and not yet the stages.
     has_world: bool,
@@ -191,6 +196,7 @@ impl Scene {
             },
             area: Area::default(),
             objects: BTreeMap::new(),
+            guests: Guests::default(),
             stages: Vec::new(),
             has_world: false,
             shine: Shine::default(),
@@ -205,19 +211,20 @@ impl Scene {
         self.stock.assets.usage().waiting == 0
     }
 
-    /// Takes in what a frame shows.
-    pub(crate) fn update(&mut self, shot: &Shot<'_>) -> Result<(), RenderError> {
+    /// Takes in what a frame shows, and what visual effects add to it.
+    pub(crate) fn update(&mut self, shot: &Shot<'_>, extras: &Extras) -> Result<(), RenderError> {
         self.stock.step = shot.before.step;
         self.stock.textures.go_on(shot.before.step, &mut self.loader)?;
         let figures = self.stock.figures;
         self.enter(shot.after);
         self.cast(shot.after);
+        self.guests.cast(extras, shot.after, &mut self.stock);
         self.refresh(figures)?;
         let Stock { materials, assets, textures, step, .. } = &mut self.stock;
         materials.animate(*step, assets, textures);
         self.stock.moved.begin(&self.device)?;
         self.has_world = true;
-        self.pose(shot);
+        self.pose(shot, extras);
         self.light(shot);
         Ok(())
     }
@@ -248,6 +255,7 @@ impl Scene {
         if self.take_in_assets()? || self.stock.figures != figures {
             self.area.update(&mut self.stock);
             self.objects.values_mut().for_each(|object| object.figure.update(&mut self.stock));
+            self.guests.update(&mut self.stock);
             self.stages.iter_mut().for_each(|stage| stage.update(&mut self.stock));
         }
         Ok(())
@@ -276,6 +284,7 @@ impl Scene {
             texture: instance.texture,
             environment: instance.environment,
             clips_of: instance.clips_of,
+            is_shell: false,
         };
         let wanted: BTreeMap<ObjectId, Dress> =
             snapshot.instances.iter().map(|instance| (instance.object, dress(instance))).collect();
@@ -300,8 +309,8 @@ impl Scene {
     }
 
     /// Brings everything to the moment of the frame.
-    fn pose(&mut self, shot: &Shot<'_>) {
-        let Self { area, objects, stock, .. } = self;
+    fn pose(&mut self, shot: &Shot<'_>, extras: &Extras) {
+        let Self { area, objects, guests, stock, .. } = self;
         let fraction = if shot.before.step == shot.after.step { 0.0 } else { shot.fraction };
         let moment = Moment { step: shot.before.step, fraction };
         stock.lamps.clear();
@@ -335,12 +344,14 @@ impl Scene {
             let ahead = object.places[1];
             let stance = Stance { ahead, shade, motions, speech, gaze, ..Stance::at(place, moment) };
             object.figure.pose(&stance, stock);
+            guests.pose_shell(instance.object, &stance, stock);
         }
+        guests.pose(extras, objects, moment, stock);
     }
 
     /// Chooses the lamps for everything.
     fn light(&mut self, shot: &Shot<'_>) {
-        let Self { area, objects, stock, shine, shadow, focus, .. } = self;
+        let Self { area, objects, guests, stock, shine, shadow, focus, .. } = self;
         let seconds = (shot.seconds - self.seconds).max(0.0);
         self.seconds = shot.seconds;
         let settings = &shot.after.area;
@@ -351,7 +362,7 @@ impl Scene {
         shadow.follow(*focus, &lamps, seconds);
         let room_lights = shine.on_rooms(*focus, &lamps, seconds);
         stock.lights.set(Stock::ROOM_LIGHTS, room_lights);
-        let things = objects.values_mut().map(|object| &mut object.figure);
+        let things = objects.values_mut().map(|object| &mut object.figure).chain(guests.all_figures());
         area.rooms_mut().chain(things).for_each(|figure| {
             figure.light(&lamps, settings.ambient, seconds, stock);
         });
@@ -392,7 +403,13 @@ impl Scene {
         for object in self.objects.values() {
             object.figure.each_in(step, object.places[usize::from(step > self.stock.step)], &mut add);
         }
+        self.guests.each_in(step, step > self.stock.step, &mut add);
         figures
+    }
+
+    /// Where the beams of models end that visual effects have aimed at somebody, in the same step.
+    pub(crate) fn aims_in(&self, step: u64) -> BTreeMap<FigureId, Affine3> {
+        self.guests.aims(step > self.stock.step).collect()
     }
 
     /// Everything that stands in the area by itself, the rooms first, and whether it is a room.
@@ -408,7 +425,9 @@ impl Scene {
 
     /// Everything else, in the order in which the original draws it.
     pub(crate) fn moving_pieces(&self, eye: Vec3) -> impl Iterator<Item = Piece> {
-        let figures = self.area.rooms().chain(self.visible_figures()).collect();
+        let shells = self.guests.shells().filter(|shell| self.is_visible(shell));
+        let mut figures: Vec<&Figure> = self.area.rooms().chain(self.visible_figures()).collect();
+        shells.for_each(|shell| shell.each(&mut |figure| figures.push(figure)));
         let pieces = in_order(figures, eye).into_iter().flat_map(|figure| figure.moving_pieces(&self.stock));
         pieces.collect::<Vec<_>>().into_iter()
     }
@@ -423,6 +442,7 @@ impl Scene {
         };
         self.area.rooms().for_each(|room| room.each_child(&mut add));
         self.objects.values().for_each(|object| object.figure.each(&mut add));
+        self.guests.figures().for_each(|guest| guest.each(&mut add));
         figures
     }
 

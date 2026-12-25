@@ -44,6 +44,8 @@ static const uint PART_NO_FOG = 1;
 static const uint PART_PLAIN = 2;
 // Its moved vertices of the last frame are still there.
 static const uint PART_HAS_PAST = 4;
+// It is a shield: its surface lies a little outside of where the model has it.
+static const uint PART_SHELL = 8;
 
 // The triangles. `MeshRow` in models.rs; ke-assets describes the data.
 struct Mesh {

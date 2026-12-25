@@ -59,6 +59,12 @@ PartVertex load_vertex(Part part, Mesh mesh, uint index)
         here = moved.Load<MovedVertex>(place);
         before = (part.flags & PART_HAS_PAST) != 0 ? moved_before.Load<float3>(place) : here.position;
     }
+    if ((part.flags & PART_SHELL) != 0) {
+        // In metres (K1 0x006a1220).
+        const float3 out_there = unpack_direction(here.normal) * 0.02;
+        here.position += out_there;
+        before += out_there;
+    }
     PartVertex vertex;
     vertex.world = transform_point(part.world, here.position);
     vertex.world_before = transform_point(part.world_before, before);

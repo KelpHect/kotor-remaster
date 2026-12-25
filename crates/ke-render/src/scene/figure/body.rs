@@ -114,6 +114,8 @@ impl PartRow {
     const PLAIN: u32 = 2;
     /// Its moved vertices of the last frame are still there.
     const HAS_PAST: u32 = 4;
+    /// It is a shield: its surface lies a little outside of where the model has it.
+    const SHELL: u32 = 8;
     /// In `moved`: they stay with their node.
     const NOT_MOVED: u32 = u32::MAX;
 
@@ -156,6 +158,7 @@ impl Body {
             })
             .collect();
         let no_fog = if skeleton.model().fog { 0 } else { PartRow::NO_FOG };
+        let shell = if plan.paint.is_shell { PartRow::SHELL } else { 0 };
         let row = |(index, mesh): (usize, &ke_assets::Mesh)| {
             let is_solid = !moving.contains(&(mesh.node as usize));
             let look = &mesh.material;
@@ -168,7 +171,7 @@ impl Body {
                 glow: look.self_illumination,
                 alpha: look.alpha,
                 tint: Vec3::ONE,
-                flags: no_fog | if is_plain { PartRow::PLAIN } else { 0 },
+                flags: no_fog | if is_plain { PartRow::PLAIN } else { 0 } | shell,
                 mesh: model.first_mesh + index as u32,
                 material: first_material + index as u32,
                 lights: if is_solid { Stock::ROOM_LIGHTS } else { plan.lights },

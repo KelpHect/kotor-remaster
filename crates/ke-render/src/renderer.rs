@@ -102,7 +102,8 @@ impl Renderer {
         shot: &Shot<'_>,
         output: TextureId<'f>,
     ) -> Result<(), RenderError> {
-        self.scene.update(shot)?;
+        let extras = self.effects.see(&self.scene, shot);
+        self.scene.update(shot, &extras)?;
         let size = frame.drawing();
         self.effects.update(&self.scene, shot, size.width as f32 / size.height as f32);
         let tables = self.scene.send(frame, shot.seconds, Some(self.effects.wind()))?;

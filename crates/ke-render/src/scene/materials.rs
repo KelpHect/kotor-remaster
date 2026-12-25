@@ -33,6 +33,8 @@ pub(crate) struct Paint {
     pub(crate) texture: Option<Handle<Texture>>,
     /// What all of them reflect.
     pub(crate) environment: Option<Handle<Texture>>,
+    /// Whether nothing of them is seen but that texture, in its full colours.
+    pub(crate) is_shell: bool,
 }
 
 /// What a material is made from.
@@ -48,6 +50,8 @@ struct Surface {
     is_blade: bool,
     /// Whether the mesh has the directions that a bump map refers to.
     has_tangents: bool,
+    /// Whether it shines at its full colour and reflects nothing, whatever its texture says.
+    is_shell: bool,
 }
 
 rows! {
@@ -152,14 +156,15 @@ impl Materials {
             .iter()
             .map(|mesh| Surface {
                 texture: paint.texture.or_else(|| texture(mesh.material.texture)),
-                lightmap: texture(mesh.material.lightmap),
+                lightmap: texture(mesh.material.lightmap).filter(|_| !paint.is_shell),
                 environment: paint.environment,
                 diffuse: mesh.material.diffuse,
                 ambient: mesh.material.ambient,
                 // Once for every drawn frame (K1 0x00483630), which is taken for a sixtieth of a second.
                 scroll: mesh.material.scroll.map_or(Vec2::ZERO, |scroll| scroll.direction * 60.0),
                 is_blade: matches!(mesh.kind, MeshKind::LightsaberBlade(_)),
-                has_tangents: mesh.geometry.tangents.is_some(),
+                has_tangents: mesh.geometry.tangents.is_some() && !paint.is_shell,
+                is_shell: paint.is_shell,
             })
             .collect();
         let rows: Vec<MaterialRow> = surfaces.iter().map(|surface| self.look(surface, assets, textures)).collect();
@@ -261,7 +266,7 @@ impl Materials {
         let no_settings = Txi::default();
         let settings = texture.map_or(&no_settings, |texture| &texture.asset.settings);
         let lightmap = find(surface.lightmap);
-        let own_environment = find(self.environment(settings, assets));
+        let own_environment = find(self.environment(settings, assets)).filter(|_| !surface.is_shell);
         // How the original draws a surface depends on what it has (K1 0x00470d30). A bump map bends the reflection of a cube;
         // it shapes the light when there is neither a lightmap nor a reflection of the material's own.
         let bump = settings.bump_map.filter(|_| surface.has_tangents);
@@ -282,7 +287,7 @@ impl Materials {
             Blending::Additive => MaterialRow::ADDS,
             Blending::PunchThrough => MaterialRow::SOLID,
         };
-        if settings.decal {
+        if settings.decal || surface.is_shell {
             flags |= MaterialRow::DECAL;
         }
         // Everything else in a model is culled (K1 0x00401bb0); only this turns it off (0x00471860).

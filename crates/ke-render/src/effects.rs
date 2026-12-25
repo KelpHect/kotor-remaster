@@ -24,6 +24,7 @@ mod place;
 mod quad;
 mod quads;
 mod random;
+mod sights;
 mod source;
 mod surfaces;
 mod view;

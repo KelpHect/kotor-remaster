@@ -10,9 +10,9 @@ use crate::object::Object;
 use crate::script::Ctx;
 
 /// Bends the picture behind somebody who hides.
-const VEIL: EffectLook = EffectLook::Program(8000);
+const VEIL: EffectLook = EffectLook::Row(8000);
 /// Shows for a moment how that ends.
-const LIFTED: EffectLook = EffectLook::Program(8001);
+const LIFTED: EffectLook = EffectLook::Row(8001);
 
 /// Whether the picture of an object doesn't hide yet although the object does, or the other way round.
 pub(super) fn is_outdated(object: &Object) -> bool {

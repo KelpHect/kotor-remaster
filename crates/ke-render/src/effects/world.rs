@@ -10,8 +10,11 @@ use ke_graph::Frame;
 use ke_math::{Affine3, Vec3, Vec4};
 
 use super::carrier::{Carrier, Carriers, Solid};
-use super::{Grass, GrassPass, GrassShow, Gust, Obstacle, QuadList, Quads, Surfaces, Surroundings, View, Wind};
-use crate::scene::{self, Canvas, Figure, FigureId, Scene, Textures};
+use super::sights::Sights;
+use super::{
+    Grass, GrassPass, GrassShow, Gust, Obstacle, Placement, QuadList, Quads, Surfaces, Surroundings, View, Wind,
+};
+use crate::scene::{self, Canvas, Extras, Figure, FigureId, Scene, Textures};
 use crate::{RenderError, Shot};
 
 /// Everything that moves on its own, in a world and on the stages of the interface.
@@ -19,6 +22,7 @@ use crate::{RenderError, Shot};
 pub(crate) struct Effects {
     device: Device,
     assets: Assets,
+    sights: Sights,
     layout: ResRef,
     wind: Wind,
     surfaces: Surfaces,
@@ -39,6 +43,7 @@ impl Effects {
     pub(crate) fn new(device: &Device, assets: Assets) -> Result<Self, RenderError> {
         Ok(Self {
             device: device.clone(),
+            sights: Sights::new(assets.clone()),
             assets,
             layout: ResRef::default(),
             wind: Wind::new(0, 1),
@@ -59,6 +64,11 @@ impl Effects {
         &self.wind
     }
 
+    /// What the visual effects of the game add to the world in this frame. The scene is still that of the last one.
+    pub(crate) fn see(&mut self, scene: &Scene, shot: &Shot<'_>) -> Extras {
+        self.sights.update(shot.after, |object, name| scene.node(object, name))
+    }
+
     /// Lets the steps go by that the game has made since the last frame.
     ///
     /// `aspect` is the width of the picture divided by its height.
@@ -77,7 +87,7 @@ impl Effects {
         let camera = shot.moment_camera();
         let sight = scene::View { camera, aspect, fog: None }.sides();
         for step in self.carriers.go_to(now, share) {
-            self.make_step(step, camera.eye, &sight, &scene.figures_in(step));
+            self.make_step(step, camera.eye, &sight, scene);
         }
     }
 
@@ -98,7 +108,7 @@ impl Effects {
             for step in stage.go_to(now, moment.fraction) {
                 for (figure, place) in shown.figures_in(step) {
                     let Some(carrier) = stage.all.get_mut(&figure.id()) else { continue };
-                    carrier.step(figure.plays(), step, place, &around, &mut Vec::new());
+                    carrier.step(figure.plays(), step, place, None, &around, &mut Vec::new());
                     carrier.lamps.iter_mut().for_each(|lamp| lamp.step(camera.eye, |_| false));
                 }
             }
@@ -163,7 +173,8 @@ impl Effects {
         self.has_rooms = missing == 0;
     }
 
-    fn make_step(&mut self, step: u64, eye: Vec3, sight: &[Vec4], figures: &[(&Figure, Affine3)]) {
+    fn make_step(&mut self, step: u64, eye: Vec3, sight: &[Vec4], scene: &Scene) {
+        let (figures, aims) = (&scene.figures_in(step)[..], scene.aims_in(step));
         self.wind.step();
         if let Some(grass) = &mut self.grass {
             grass.step(eye, &self.wind);
@@ -172,7 +183,8 @@ impl Effects {
         let mut gusts: Vec<Gust> = Vec::new();
         for (figure, place) in figures {
             if let Some(carrier) = self.carriers.all.get_mut(&figure.id()) {
-                carrier.step(figure.plays(), step, *place, &around, &mut gusts);
+                let aim = aims.get(&figure.id()).map(|place| Placement::from(*place));
+                carrier.step(figure.plays(), step, *place, aim, &around, &mut gusts);
             }
         }
         for gust in gusts {

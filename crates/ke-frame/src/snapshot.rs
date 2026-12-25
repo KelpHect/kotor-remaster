@@ -175,8 +175,6 @@ pub struct Instance {
     pub glow: Vec3,
     /// What all of its surface reflects, whatever its texture says.
     pub environment: Option<ResRef>,
-    /// The texture of a shield that is drawn around it, a little outside of its surface.
-    pub shell: Option<ResRef>,
     /// The clips that move it, in this order: first those that move the whole body, then those that play on top, each from
     /// old to new. One that has ended is here for as long as something of it can still be seen. Without any the model is in
     /// its resting pose.
@@ -273,7 +271,6 @@ impl Default for Instance {
             tint: Vec3::ONE,
             glow: Vec3::ZERO,
             environment: None,
-            shell: None,
             motions: Vec::new(),
             clips_of: None,
             speech: None,
@@ -322,8 +319,6 @@ pub enum EffectLook {
     Row(u16),
     /// An effect model by its name.
     Model(ResRef),
-    /// One of the original's programs for the picture that have no row.
-    Program(u16),
 }
 
 /// Where a visual effect runs.

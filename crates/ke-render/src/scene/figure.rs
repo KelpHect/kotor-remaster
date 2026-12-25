@@ -11,6 +11,7 @@ use ke_frame::{Attachment, Motion};
 use ke_math::{Affine3, Vec3};
 
 use super::Stock;
+use super::guests::Hook;
 use super::lamps::{Lamp, LightsRow, Shine};
 use super::materials::Paint;
 use super::models::Loaded;
@@ -57,6 +58,9 @@ pub(crate) struct Dress {
     pub(crate) environment: Option<ResRef>,
     /// The model whose clips are searched before its own.
     pub(crate) clips_of: Option<ResRef>,
+    /// Whether it is a shield around a body that looks like this: its surface lies a little outside, and only its texture
+    /// is seen.
+    pub(crate) is_shell: bool,
 }
 
 /// How a figure is at the moment of a frame.
@@ -173,7 +177,11 @@ impl Figure {
         let assets = &stock.assets;
         let model = dress.model.as_str();
         let texture = |name: Option<ResRef>| name.map(|name| assets.handle(name.as_str()));
-        let paint = Paint { texture: texture(dress.texture), environment: texture(dress.environment) };
+        let paint = Paint {
+            texture: texture(dress.texture),
+            environment: texture(dress.environment),
+            is_shell: dress.is_shell,
+        };
         Self {
             id: FigureId(stock.figures),
             dress,
@@ -209,7 +217,8 @@ impl Figure {
             let place = self.children.iter().position(|child| child.is(attachment)).unwrap_or_else(|| {
                 let Attachment { model, texture, environment, .. } = *attachment;
                 let node = self.body.as_ref().and_then(|body| body.skeleton().find_node(attachment.node));
-                let figure = Self::new(Dress { model, texture, environment, clips_of: None }, stock);
+                let is_shell = self.dress.is_shell;
+                let figure = Self::new(Dress { model, texture, environment, clips_of: None, is_shell }, stock);
                 self.children.push(Child { from: Origin::Game(attachment.clone()), node, figure });
                 self.children.len() - 1
             });
@@ -246,6 +255,9 @@ impl Figure {
                 child.node = body.skeleton().find_node(attachment.node);
             }
         }
+        if self.dress.is_shell {
+            return;
+        }
         let skeleton = body.skeleton().clone();
         for (node, model) in skeleton.model().nodes.iter().enumerate().filter_map(|(node, it)| match &it.kind {
             NodeKind::Reference(reference) => Some((node, reference.model?)),
@@ -281,7 +293,9 @@ impl Figure {
         let has_head = |child: &Child| child.follows() && child.figure.body.as_ref().is_some_and(Body::has_neck);
         let gaze = stance.gaze.filter(|_| !self.children.iter().any(has_head));
         body.pose(&Stance { gaze, ..*stance }, swings, stock);
-        body.add_lamps(self.id, self.moving == Moving::BelowRoomNode, stance.moment, stance.place, stock);
+        if !self.dress.is_shell {
+            body.add_lamps(self.id, self.moving == Moving::BelowRoomNode, stance.moment, stance.place, stock);
+        }
         for child in &mut self.children {
             // Without its node it isn't in the world.
             let Some(node) = child.node else { continue };
@@ -388,6 +402,35 @@ impl Figure {
     /// The same by the place of the node in the model.
     pub(crate) fn node(&self, node: usize) -> Option<Affine3> {
         self.body.as_ref()?.nodes().get(node).map(|node| self.place * *node)
+    }
+
+    /// Where a part of the body is at the moment of the frame. What doesn't have it has it at its own place.
+    pub(super) fn hook(&self, hook: Hook) -> Affine3 {
+        self.find_hook(hook, self.place, |body, node| body.nodes()[node])
+    }
+
+    /// The same in a whole step of the game, in which the figure is at `place`.
+    pub(super) fn hook_in(&self, hook: Hook, step: u64, place: Affine3) -> Affine3 {
+        self.find_hook(hook, place, |body, node| {
+            let mut nodes = vec![Affine3::IDENTITY; body.nodes().len()];
+            Pose::new(body.skeleton(), body.plays(), None, Moment { step, fraction: 0.0 }).places(&mut nodes);
+            nodes[node]
+        })
+    }
+
+    /// `node_of` knows where the nodes of a body are.
+    fn find_hook(&self, hook: Hook, place: Affine3, node_of: impl Fn(&Body, usize) -> Affine3) -> Affine3 {
+        let Some(body) = &self.body else { return place };
+        let on_body = || Some(place * node_of(body, hook.find(body.skeleton())?));
+        let on_head = || {
+            self.children.iter().filter(|child| child.follows()).find_map(|child| {
+                let (neck, head) = (child.node?, child.figure.body.as_ref()?);
+                let node = hook.find(head.skeleton())?;
+                Some(attach(&(place * node_of(body, neck))) * node_of(head, node))
+            })
+        };
+        let found = if hook.is_in_head() { on_head().or_else(on_body) } else { on_body().or_else(on_head) };
+        attach(&found.unwrap_or(place))
     }
 
     /// How much larger it is than made.
