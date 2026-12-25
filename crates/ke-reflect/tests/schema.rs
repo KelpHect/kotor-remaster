@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ke_reflect::json::{Json, document_schema, schema};
+use ke_reflect::json::{Json, document_schema, schema, schema_alone};
 use ke_reflect::{Kind, Reflect, Type};
 
 /// A place with its lights.
@@ -221,6 +221,9 @@ fn a_type_that_contains_itself_refers_to_the_whole() {
     let schema = schema(Light::describe());
     assert!(schema.contains(r##""children": {"type": "array", "items": {"$ref": "#"}}"##), "{schema}");
     assert!(!schema.contains(r#""Light": {"#), "{schema}");
+    assert!(schema.contains("$defs") && schema.starts_with(schema_alone(Light::describe()).trim_end_matches('}')));
+    let names: Vec<&str> = Scene::describe().definitions().iter().map(|ty| ty.name).collect();
+    assert_eq!(names, ["Scene", "Light", "Id", "Shape", "Side"]);
 }
 
 #[test]

@@ -13,6 +13,16 @@ pub fn schema(ty: &'static Type) -> String {
     writer.finish()
 }
 
+/// The same without the definitions of the types inside, for a look at one type of many.
+pub fn schema_alone(ty: &'static Type) -> String {
+    let mut writer = JsonWriter::one_line();
+    writer.object();
+    writer.title(ty, "");
+    writer.body(ty, ty, Place::default());
+    writer.end();
+    writer.finish()
+}
+
 /// The JSON Schema of a document that holds the type, for editors that check a file while it is written.
 ///
 /// # Panics
@@ -178,6 +188,9 @@ impl JsonWriter {
                 self.end();
             }
             Kind::Enum(variants) => {
+                if variants.iter().all(|variant| !variant.fields.stored.is_empty()) {
+                    self.kind("object");
+                }
                 self.name("oneOf");
                 self.list();
                 variants.iter().for_each(|variant| self.variant(root, variant));

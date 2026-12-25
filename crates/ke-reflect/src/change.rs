@@ -1,11 +1,12 @@
 use std::fmt;
 
 use crate::json::{Json, JsonError, JsonWriter, Problem};
-use crate::path::{Part, Place, WrongPath, find};
+use crate::path::{Part, Place, Step, WrongPath, find};
 use crate::versions::Versions;
+use crate::walk::parts;
 use crate::{DecodeError, Decoder, Edit, Encoder, Reflect, Type};
 
-/// A value of any described type. It prints as JSON on one line.
+/// A value of any described type. It prints as JSON on one line, and with `{:#}` in lines.
 #[derive(Clone)]
 pub struct Value {
     ty: &'static Type,
@@ -27,6 +28,26 @@ impl Value {
         self.ty
     }
 
+    /// The binary form.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The parts that a path can go on to, each with its own path. `path` is that of this value.
+    ///
+    /// A number, a text and an empty list have none.
+    pub fn parts(&self, path: &str) -> Vec<(String, Self)> {
+        let parts = parts(self.ty, &mut Decoder::new(&self.bytes)).unwrap_or_else(|error| {
+            panic!("the description of a type in `{}` doesn't fit what it stores: {error}", self.ty.name)
+        });
+        let join = |steps: &[Step]| match (path, Step::join(steps)) {
+            ("", rest) => rest,
+            (path, rest) if rest.starts_with('[') => format!("{path}{rest}"),
+            (path, rest) => format!("{path}.{rest}"),
+        };
+        parts.into_iter().map(|(steps, ty, bytes)| (join(&steps), Self::new(ty, bytes.to_vec()))).collect()
+    }
+
     /// Adds the value to a JSON text.
     pub fn write(&self, writer: &mut JsonWriter) {
         writer.encoded(self.ty, &mut Decoder::new(&self.bytes));
@@ -44,7 +65,7 @@ impl Eq for Value {}
 
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut writer = JsonWriter::one_line();
+        let mut writer = if f.alternate() { JsonWriter::in_lines() } else { JsonWriter::one_line() };
         self.write(&mut writer);
         f.write_str(&writer.finish())
     }

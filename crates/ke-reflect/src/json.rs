@@ -16,6 +16,7 @@
 //!
 //! `$versions` lists the type of the document and every type inside it that is past its first version.
 
+mod any;
 mod parse;
 mod read;
 mod schema;
@@ -23,9 +24,10 @@ mod write;
 
 use std::fmt;
 
+pub use any::AnyJson;
 pub use parse::{Json, JsonValue};
 pub(crate) use read::{encode, encode_key};
-pub use schema::{document_schema, schema};
+pub use schema::{document_schema, schema, schema_alone};
 pub use write::JsonWriter;
 pub(crate) use write::key_name;
 

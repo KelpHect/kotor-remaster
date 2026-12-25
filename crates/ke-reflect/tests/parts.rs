@@ -81,6 +81,26 @@ fn a_path_leads_to_a_part() {
 }
 
 #[test]
+fn a_value_lists_its_parts() {
+    let parts = |path: &str| {
+        let part = read_part(&world(), path).expect(path);
+        part.parts(path).into_iter().map(|(path, value)| format!("{path} {value}")).collect::<Vec<_>>()
+    };
+    let names: Vec<String> = Value::of(&world()).parts("").into_iter().map(|(path, _)| path).collect();
+    assert_eq!(names, ["objects", "names", "links", "party"]);
+    assert_eq!(parts("names"), ["names[\"a.b [c]\"] 1", "names[plain] 2"]);
+    assert_eq!(parts("objects[300].kind"), ["objects[300].kind.Door.hardness 7", "objects[300].kind.Door.key null"]);
+    assert_eq!(parts("objects[17].kind")[0].split_once(' ').expect("a value").0, "objects[17].kind.Creature");
+    let first = "objects[17].kind.Creature.effects[0]";
+    assert_eq!(parts(first), [format!("{first}[0] 1"), format!("{first}[1] 0.5")]);
+    assert_eq!(parts("party"), ["party[1] 1", "party[17] 17"]);
+    assert_eq!(parts("links"), ["links[\"[1, 2]\"] true"]);
+    for path in ["objects[4].leader", "objects[4].kind", "objects[17].kind.Creature.hit_points"] {
+        assert_eq!(parts(path), [""; 0], "{path}");
+    }
+}
+
+#[test]
 fn a_wrong_path_says_what_there_is() {
     let refused = |path: &str| read_part(&world(), path).expect_err(path).to_string();
     assert_eq!(refused("object"), "there is no `object`; there are objects, names, links, party");
@@ -244,6 +264,7 @@ fn a_comparison_gives_the_changes_from_one_value_to_the_other() {
     after.objects.remove(&Id(4));
     after.names = BTreeMap::from([("a.b [c]".to_owned(), 3), ("x".to_owned(), 4)]);
     after.party = BTreeSet::from([Id(2), Id(17)]);
+    after.links.insert((1, 2), false);
     let changes = compare(&before, &after);
     let expected = r#"
 objects[4]: removed {"place": [1.0, 2.0, 3.0], "leader": null, "kind": "Waypoint"}
@@ -255,6 +276,7 @@ objects[300].kind: {"Door": {"hardness": 7, "key": null}} -> "Waypoint"
 names["a.b [c]"]: 1 -> 3
 names[plain]: removed 2
 names[x]: added 4
+links["[1, 2]"]: true -> false
 party[1]: removed 1
 party[2]: added 2"#;
     assert_eq!(changes.iter().map(|change| format!("\n{change}")).collect::<String>(), expected);

@@ -129,6 +129,9 @@ dependencies = [
 [[package]]
 name = "ke-tools"
 version = "0.1.0"
+dependencies = [
+ "ke-reflect",
+]
 
 [[package]]
 name = "ke-ui"

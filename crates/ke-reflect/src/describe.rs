@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::Encoder;
+use crate::versions::{Reach, definitions};
 
 /// Gives the description of a type. It is a function and not a reference, so that a type can contain itself.
 pub type Describe = fn() -> &'static Type;
@@ -125,6 +126,15 @@ impl Type {
     /// The description of a type that files don't name.
     pub const fn unnamed(kind: Kind) -> Self {
         Self { name: "", docs: "", version: 1, previous: None, kind }
+    }
+
+    /// The structs and enums that the type consists of, each once, itself first.
+    ///
+    /// # Panics
+    ///
+    /// Panics when two of them share a name, because files couldn't tell them apart.
+    pub fn definitions(&'static self) -> Vec<&'static Self> {
+        definitions(self, Reach::Current)
     }
 }
 

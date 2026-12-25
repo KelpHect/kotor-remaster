@@ -10,14 +10,26 @@ use crate::{Change, DecodeError, Decoder, Fields, Kind, Reflect, Type, Value};
 /// They go down to single numbers and texts. Lists are compared position by position, maps and sets key by key. Values are
 /// equal when their stored form is, as for [`hash`](crate::hash()), so `0.0` and `-0.0` differ.
 pub fn compare<T: Reflect>(before: &T, after: &T) -> Vec<Change> {
-    let (left, right) = (crate::binary::to_bytes(before), crate::binary::to_bytes(after));
-    let mut comparison = Comparison { path: Vec::new(), found: Vec::new() };
-    if left != right
-        && let Err(error) = comparison.value(T::describe(), &mut Decoder::new(&left), &mut Decoder::new(&right))
-    {
-        panic!("the description of a type in `{}` doesn't fit what it stores: {error}", T::describe().name);
+    Value::of(before).changes_to(&Value::of(after))
+}
+
+impl Value {
+    /// The changes that turn this value into another one of the same type. See [`compare`].
+    ///
+    /// # Panics
+    ///
+    /// Panics when the other value has another type.
+    pub fn changes_to(&self, after: &Self) -> Vec<Change> {
+        if self == after {
+            return Vec::new();
+        }
+        let mut comparison = Comparison { path: Vec::new(), found: Vec::new() };
+        let (mut left, mut right) = (Decoder::new(self.bytes()), Decoder::new(after.bytes()));
+        if let Err(error) = comparison.value(self.ty(), &mut left, &mut right) {
+            panic!("a `{}` can't be compared: {error}", self.ty().name);
+        }
+        comparison.found
     }
-    comparison.found
 }
 
 struct Comparison {

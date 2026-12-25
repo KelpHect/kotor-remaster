@@ -51,6 +51,11 @@ impl<'a> Json<'a> {
         members.iter().find(|(member, _)| member == name).map(|(_, value)| value)
     }
 
+    /// The items of a list. Anything else has none.
+    pub fn items(&self) -> &[Self] {
+        if let JsonValue::List(items) = &self.value { items } else { &[] }
+    }
+
     /// The text, when it is one.
     pub fn as_text(&self) -> Option<&str> {
         if let JsonValue::Text(text) = &self.value { Some(text) } else { None }

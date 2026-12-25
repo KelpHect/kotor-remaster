@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ke_math::Vec3;
 use ke_reflect::Reflect;
-use ke_reflect::json::{self, Json};
+use ke_reflect::json::{self, AnyJson, Json};
 
 /// A place with its lights.
 #[derive(Clone, Debug, PartialEq, Reflect)]
@@ -197,6 +197,15 @@ line 15: links[0]: a pair `[key, value]` expected, a list found";
 fn what_only_the_type_can_check_is_named_with_its_place_too() {
     let text = TEXT.replace(r#"["x"]"#, r#"["x", "y", "x"]"#);
     assert_eq!(problems::<Scene>(&text), "line 43: tags: the same value is in the set twice");
+}
+
+#[test]
+fn any_json_stays_as_it_is() {
+    let text = r#"{"value": [1, {"a": null}, "ç\n", 1.50, true]}"#;
+    let value: BTreeMap<String, AnyJson> = json::from_text(text).expect("any JSON");
+    assert_eq!(value["value"].as_str(), r#"[1, {"a": null}, "ç\n", 1.50, true]"#);
+    assert_eq!(json::to_line(&value), text);
+    assert!(AnyJson::new("[1").is_err());
 }
 
 #[test]
