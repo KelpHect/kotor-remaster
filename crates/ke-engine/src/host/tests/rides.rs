@@ -93,7 +93,7 @@ fn play(game: Game, module: &str, story: &[(&str, i32)], scripts: &[&str], route
 
 /// The same with these parts in the swoop, which are rows of `swoopupgrade.2da`.
 fn play_with(swoop: [i32; 3], game: Game, module: &str, story: &[(&str, i32)], scripts: &[&str], route: &str) -> Host {
-    let folder = Folder::new(&format!("ride {module}"));
+    let folder = Folder::new(&format!("ride {} {swoop:?}", scripts.join(" ")));
     let mut host = start(&folder, vec![installed(game)], |wanted| wanted.skips_intro = true);
     after(&mut host, 6);
     host.enter(name(module), String::new(), soon()).expect("the module is there");
