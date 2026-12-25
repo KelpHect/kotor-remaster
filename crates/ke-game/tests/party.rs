@@ -2,11 +2,11 @@
 
 mod common;
 
-use common::goods::{MEDPAC, SWORD};
+use common::goods::{MEDPAC, SWORD, VEIL};
 use common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{ChoiceOfParty, Command, Gains, ObjectId, PartyCommand, PlanetCommand, StepInput, VisitView};
+use ke_frame::{ChoiceOfParty, Command, Gains, Lesson, ObjectId, PartyCommand, PlanetCommand, StepInput, VisitView};
 use ke_game::ai::Senses;
 use ke_game::module::Stage;
 use ke_game::object::{Hook, Object};
@@ -14,6 +14,7 @@ use ke_game::party::summary::{self, News};
 use ke_game::party::{lead_next_living, stealth};
 use ke_game::{Happening, Level, party, step, view};
 use ke_math::Vec3;
+use ke_rules::Skill;
 use ke_script::Action;
 
 /// A template with this tag and these hit points.
@@ -493,4 +494,76 @@ fn a_puppet_comes_and_goes_with_its_companion() {
     assert_eq!(join(&mut play, 1, back), 1);
     let remote = play.world.party.puppets[0].object;
     assert_eq!(object(&play, remote).hit_points, 3, "it is as it was");
+}
+
+#[test]
+fn the_leader_hides_only_while_the_others_stay_behind() {
+    const BELT: i32 = 10;
+    let mut play = Play::with_rules(Game::K1);
+    let hero = play.hero();
+    play.object(hero).creature_mut().expect("a creature").sheet.skills.set(Skill::Stealth, 1);
+    play.uti("veil", VEIL, &[]);
+    let veil = play.give(hero, "veil", 1);
+    play.put_on(hero, veil, BELT);
+    let friend = play.creature("friend", 3.0);
+    play.world.party.join(friend);
+    let hide = |play: &mut Play| {
+        play.step_with(vec![Command::SetHiding(true)]);
+        view(&play.world, &play.content, &play.output).playing.is_hiding
+    };
+    assert_eq!(hide(&mut play), Some(false));
+    play.step_with(vec![Command::SetSolo { solo: true }]);
+    assert_eq!(hide(&mut play), Some(true));
+    assert!(!stealth::is_hidden(&play.world, friend));
+    tell(&mut play, Action::SetPlayerRestrictMode, &[1]);
+    assert!(!stealth::is_hidden(&play.world, hero), "nobody hides where the player can't do as he wants");
+}
+
+#[test]
+fn a_lesson_is_had_once() {
+    let mut play = Play::new(Game::K1);
+    play.player(0.0);
+    play.step_with([3, 40, 3].map(|lesson| Command::EndLesson(Lesson(lesson))).to_vec());
+    assert_eq!(play.world.party.lessons, [Lesson(3), Lesson(40)]);
+    assert_eq!(view(&play.world, &play.content, &play.output).playing.lessons, 1 << 3 | 1 << 40);
+}
+
+#[test]
+fn the_map_offers_the_way_home_as_scripts_say() {
+    let (mut play, friends) = play_with(Game::K1, &[1]);
+    let seen = |play: &Play| {
+        let view = view(&play.world, &play.content, &play.output);
+        let map = view.map.expect("the map");
+        ([map.way_home, map.way_home_question], [map.choice_refusal, view.menu.choice_refusal])
+    };
+    assert_eq!(seen(&play), ([None; 2], [None; 2]));
+    tell(&mut play, Action::SetReturnStrref, &[0, 500, 501]);
+    assert_eq!(seen(&play), ([Some(500), None], [None; 2]), "it is closed");
+    tell(&mut play, Action::SetReturnStrref, &[1, 500, 501]);
+    assert_eq!(seen(&play).0, [Some(500), Some(501)]);
+    play.world.objects.set_position(friends[0], Vec3::X * 31.0);
+    assert_eq!(seen(&play), ([Some(500), None], [Some(38452); 2]), "somebody is too far away");
+    tell(&mut play, Action::SetAreaUnescapable, &[1]);
+    assert_eq!(seen(&play).1, [Some(38451); 2]);
+    play.step_with(vec![Command::Party(PartyCommand::Choose(Vec::new()))]);
+    assert!(play.world.party.contains(friends[0]), "nobody can be sent away now");
+}
+
+#[test]
+fn the_second_game_bars_the_way_home_and_the_choice_for_reasons_of_their_own() {
+    let (mut play, friends) = play_with(Game::K2, &[1]);
+    let refusals = |play: &Play| {
+        let view = view(&play.world, &play.content, &play.output);
+        [view.map.expect("the map").choice_refusal, view.menu.choice_refusal]
+    };
+    play.world.objects.set_position(friends[0], Vec3::X * 31.0);
+    assert_eq!(refusals(&play), [None; 2]);
+    tell(&mut play, Action::SetDisableTransit, &[1]);
+    assert_eq!(refusals(&play), [Some(38451), None]);
+    tell(&mut play, Action::SetDisableTransit, &[0]);
+    tell(&mut play, Action::SetAreaUnescapable, &[1]);
+    assert_eq!(refusals(&play), [None, Some(108426)]);
+    tell(&mut play, Action::SetAreaUnescapable, &[0]);
+    play.object(friends[0]).hit_points = 0;
+    assert_eq!(refusals(&play), [Some(38452), Some(126693)]);
 }

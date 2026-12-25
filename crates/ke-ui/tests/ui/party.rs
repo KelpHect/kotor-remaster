@@ -239,6 +239,7 @@ pub fn menu() -> MenuView {
         notices: notices.map(|(text, is_warning)| NoticeView { text: text.into(), is_warning }).to_vec(),
         companions: companions(),
         choice: None,
+        choice_refusal: None,
     }
 }
 
@@ -253,6 +254,6 @@ pub fn wear(menu: &mut MenuView, slot: u8, item: Option<ObjectId>) {
 /// What the running game shows of all this.
 pub fn game(menu: MenuView) -> InterfaceView {
     // The player has had all lessons.
-    let playing = PlayingView { lessons: u64::MAX, ..PlayingView::default() };
+    let playing = PlayingView { lessons: u128::MAX, ..PlayingView::default() };
     InterfaceView { menu: Arc::new(menu), map: Some(map()), playing, ..InterfaceView::default() }
 }

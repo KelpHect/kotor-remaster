@@ -60,7 +60,7 @@ impl Messages {
     }
 
     /// Adds a line to the list. An empty one is left out.
-    fn add(&mut self, text: String) {
+    pub(crate) fn add(&mut self, text: String) {
         if text.is_empty() {
             return;
         }

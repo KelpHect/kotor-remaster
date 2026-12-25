@@ -9,6 +9,7 @@ use super::known;
 use super::summary::{self, News};
 use crate::content::Content;
 use crate::globals::Global;
+use crate::messages;
 use crate::object::{Creature, Object, by_rules};
 use crate::script::{Ctx, Table};
 use crate::world::World;
@@ -61,9 +62,29 @@ fn adjust_alignment(ctx: &mut Ctx<'_>, id: ObjectId, side: i32, amount: i32, alo
         }
         Game::K2 => shift_k2(ctx.world, ctx.content, id, shift, is_alone),
     }
-    if shift != 0 && in_party && !is_alone {
+    if is_alone {
+        return;
+    }
+    // On the way to the middle the line names the side that it goes to.
+    let (towards, steps) =
+        if side == 1 { (if to_middle >= 0 { 2 } else { 3 }, amount.wrapping_abs()) } else { (side, amount) };
+    tell(ctx, id, towards, steps);
+    if shift != 0 && in_party {
         summary::note(ctx.world, News::Alignment(shift));
     }
+}
+
+/// Tells the player how far somebody goes to a side (K1 0x005fcd10).
+fn tell(ctx: &mut Ctx<'_>, id: ObjectId, side: i32, steps: i32) {
+    const LINE: u32 = 1471;
+    let steps = match steps {
+        10.. => 41_921,
+        5..=9 => 41_922,
+        _ => 41_923,
+    };
+    let side = if side == 2 { 41_924 } else { 41_925 };
+    let [steps, side] = [steps, side].map(|number| messages::words(ctx.world, ctx.content, number));
+    messages::tell(ctx.world, ctx.content, id, LINE, &[&steps, &side]);
 }
 
 fn change(world: &mut World, id: ObjectId, change: impl FnOnce(&mut Creature)) {

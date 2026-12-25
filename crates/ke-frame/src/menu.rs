@@ -35,6 +35,8 @@ pub struct MenuView {
     pub companions: Vec<Option<CompanionView>>,
     /// The choice of companions that a script asks for.
     pub choice: Option<ChoiceOfParty>,
+    /// Why the player can't choose for himself now, as the number of a text (K1 0x00693650, K2 0x0089e000).
+    pub choice_refusal: Option<u32>,
 }
 
 /// Somebody whose pages the menu has.
@@ -337,7 +339,8 @@ pub struct MapView {
     pub turn: u16,
     /// K2: something jams it. The page shows only noise, and there is no small map (K2 0x00894320, 0x00750790).
     pub is_jammed: bool,
-    /// Why the party can't be chosen here, as the number of a text (K1 0x00693650).
+    /// Why the party can't be chosen and nobody can go home from here, as the number of a text (K1 0x00693650). The map of K2
+    /// has no button for the party, and this only bars the way home (0x00894320).
     pub choice_refusal: Option<u32>,
     /// What the button for the way home says, as the number of a text. Scripts set it.
     pub way_home: Option<u32>,

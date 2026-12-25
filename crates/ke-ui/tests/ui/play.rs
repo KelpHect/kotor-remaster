@@ -164,7 +164,7 @@ const SPACE: u8 = 0x39;
 /// Somebody in the middle of [`fight`], who has had every lesson.
 fn fighter() -> Player {
     let mut game = fight();
-    game.playing.lessons = u64::MAX;
+    game.playing.lessons = u128::MAX;
     Player::with(Shipped::k1(), Playing::default(), SIZE, game, field())
 }
 

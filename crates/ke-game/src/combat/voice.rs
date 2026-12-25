@@ -12,6 +12,8 @@ pub(crate) enum Call {
     Death = 15,
     /// It has hit somebody badly (K1 0x005bb440).
     CriticalHit = 16,
+    /// It hides (K1 0x00613930).
+    Hides = 21,
     /// It begins to pick a lock (K1 0x0057d9d0).
     Unlocks = 22,
     /// The lock was too hard.

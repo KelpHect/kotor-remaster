@@ -26,7 +26,7 @@ pub struct PlayingView {
     /// The door or trigger to another module that the leader stands at (K1 0x0062b020).
     pub way_out: Option<WayOutView>,
     /// The lessons that the player has had, one bit for each [`Lesson`].
-    pub lessons: u64,
+    pub lessons: u128,
 }
 
 /// Something the leader can do now, or could if nothing hindered it.

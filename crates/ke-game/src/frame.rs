@@ -20,7 +20,7 @@ use crate::appearance::{self, Guise};
 use crate::content::Content;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
-use crate::party::{self, stealth};
+use crate::party;
 use crate::world::World;
 use crate::{combat, effect, item, map, messages, trigger};
 
@@ -77,8 +77,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         playing: PlayingView {
             fight: combat::fight(world, content),
             way_out: trigger::way_out(world, content),
-            is_hiding: stealth::leader(world, content),
-            ..PlayingView::default()
+            ..party::playing(world, content)
         },
         ..InterfaceView::default()
     }
@@ -97,6 +96,7 @@ fn menu(world: &World, content: &Content) -> MenuView {
         notices: world.messages.view(),
         companions: party::choice::companions(world, content),
         choice: party::choice::view(&world.party),
+        choice_refusal: party::choice::why_not(world, content.game()),
         ..MenuView::default()
     }
 }

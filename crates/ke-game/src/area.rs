@@ -16,6 +16,7 @@ use crate::item;
 use crate::map::Explored;
 use crate::module::Stage;
 use crate::object::{Object, ObjectType, remains};
+use crate::party::stealth;
 use crate::script::{Ctx, Table};
 use crate::trigger::Region;
 use crate::turn::Level;
@@ -77,6 +78,8 @@ pub struct Area {
     pub restricted: bool,
     /// Whether the player can't go back to the ship or change the party on the map.
     pub unescapable: bool,
+    /// K2: whether the player can't go home over the map: `SetDisableTransit`.
+    pub is_transit_off: bool,
     /// The ground that notices who is on it, in the order in which it came.
     pub regions: Vec<Region>,
     /// The number of the crossing to another module that has begun, while the picture turns dark.
@@ -191,7 +194,11 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::StartNewModule, start_new_module);
     table.add(Action::GetArea, get_area);
     table.add(Action::DestroyObject, remains::destroy_object);
+    // Nobody can hide any more then (K1 0x00506b90).
     table.add(Action::SetPlayerRestrictMode, |ctx: &mut Ctx<'_>, restricted: bool| {
+        if restricted && !ctx.world.area.restricted {
+            stealth::end_all(ctx.world);
+        }
         ctx.world.area.restricted = restricted;
     });
     table.add(Action::SetAreaUnescapable, |ctx: &mut Ctx<'_>, unescapable: bool| {

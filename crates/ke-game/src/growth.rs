@@ -10,15 +10,25 @@ use crate::content::Content;
 use crate::event::Signal;
 use crate::faction::{ENEMY, PLAYER};
 use crate::globals::Global;
+use crate::messages;
 use crate::object::{Object, by_rules};
 use crate::party;
 use crate::party::summary::{self, News};
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
-/// Gives experience to everybody who travels with the player: first to the companions, in the order in which they joined,
-/// then to the player's character (K1 0x005653a0, K2 0x005fe0c0).
+/// Gives experience to everybody who travels with the player, and tells him.
 pub fn distribute(world: &mut World, content: &Content, amount: i32) {
+    const GAINED: u32 = 42_438;
+    share_out(world, content, amount);
+    if amount > 0 {
+        messages::tell(world, content, world.party.player, GAINED, &[&amount.to_string()]);
+    }
+}
+
+/// Gives the companions their shares first, in the order in which they joined, and then the player's character
+/// (K1 0x005653a0, K2 0x005fe0c0).
+fn share_out(world: &mut World, content: &Content, amount: i32) {
     let Some(amount) = u32::try_from(amount).ok().filter(|amount| *amount > 0) else { return };
     let party = &mut world.party;
     party.experience = party.experience.wrapping_add(amount);
@@ -97,14 +107,18 @@ fn possible_level(world: &World, content: &Content, id: ObjectId) -> u8 {
 
 /// Gives a creature so much experience. It never loses any (K1 0x005af480).
 fn set_experience(world: &mut World, content: &Content, id: ObjectId, experience: u32) {
+    const READY_FOR_LEVEL: u32 = 1438;
     let could = can_level_up(world, content, id);
     let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
     if experience < creature.sheet.experience {
         return;
     }
     creature.sheet.experience = experience;
-    if !could && world.party.contains(id) && can_level_up(world, content, id) {
-        summary::note_after_step(world, News::LevelUp);
+    if !could && can_level_up(world, content, id) {
+        messages::tell(world, content, id, READY_FOR_LEVEL, &[]);
+        if world.party.contains(id) {
+            summary::note_after_step(world, News::LevelUp);
+        }
     }
 }
 
@@ -171,7 +185,7 @@ pub(crate) fn reward_kill(world: &mut World, content: &Content, victim: ObjectId
     }
     let companions = world.party.joined().len() as u8;
     let experience = rules.kill_experience(player.sheet.experience, rating, companions) as i32;
-    distribute(world, content, experience);
+    share_out(world, content, experience);
     Some(experience)
 }
 

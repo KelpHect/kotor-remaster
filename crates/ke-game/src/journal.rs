@@ -11,6 +11,7 @@ use ke_script::{Action, Text};
 use crate::clock::Time;
 use crate::content::Content;
 use crate::growth;
+use crate::messages;
 use crate::party::summary::{self, News};
 use crate::script::{Ctx, Table};
 use crate::world::World;
@@ -113,6 +114,10 @@ fn set(world: &mut World, content: &Content, tag: &Text, state: i32) -> i32 {
         page.order = QuestOrder::Received;
         page.sort(content);
     }
+    const WRITTEN: u32 = 32_296;
+    let name = content.code_page().decode(content.words(&words.name, Gender::Male).as_bytes());
+    let written = messages::words(world, content, WRITTEN);
+    world.messages.add(format!("{written} {name}"));
     summary::note_after_step(world, News::Journal);
     summary::note_after_step(world, if is_over { News::QuestDone } else { News::QuestChanged });
     entry.map_or(0, |entry| reward(content, words.plot, entry.experience_share))

@@ -55,13 +55,16 @@ pub(crate) fn toggle(ctx: &mut Ctx<'_>, id: ObjectId) {
         && let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut)
     {
         creature.manner.sneaks = true;
+        combat::call(ctx, id, combat::Call::Hides);
     }
 }
 
-/// The player lets the leader hide or show itself.
+/// The player lets the leader hide or show itself. The others have to stay behind for that (K1 0x0060f4b0).
 pub(crate) fn order(ctx: &mut Ctx<'_>, hides: bool) {
-    let leader = ctx.world.party.leader();
-    if is_hidden(ctx.world, leader) != hides && (!hides || can_hide(ctx.world, ctx.content, leader)) {
+    let party = &ctx.world.party;
+    let (leader, is_alone) = (party.leader(), party.solo || party.members().len() == 1);
+    let can_now = !hides || is_alone && can_hide(ctx.world, ctx.content, leader);
+    if can_now && is_hidden(ctx.world, leader) != hides {
         toggle(ctx, leader);
     }
 }

@@ -8,7 +8,9 @@ use ke_script::{Action, Location, Text};
 
 use super::{MOST, Party, known, lead_own, roster};
 use crate::ai::Noticed;
+use crate::combat;
 use crate::content::Content;
+use crate::module;
 use crate::object::Object;
 use crate::script::{Ctx, Table};
 use crate::world::World;
@@ -23,6 +25,56 @@ pub struct Choice {
     can_keep: bool,
     /// What runs when the player has chosen.
     script: ResRef,
+}
+
+/// Texts that say why the party has to stay as it is, or where it is.
+mod refusal {
+    /// The story doesn't allow it here.
+    pub const NOT_HERE: u32 = 38_451;
+    /// Somebody is too far away, or has fallen in K2.
+    pub const INCOMPLETE: u32 = 38_452;
+    /// Enemies see it.
+    pub const WATCHED: u32 = 38_462;
+    /// The page of K2 has texts of its own: not here, not in a fight, and not while somebody has fallen.
+    pub const NOT_HERE_K2: u32 = 108_426;
+    pub const FIGHTS_K2: u32 = 126_692;
+    pub const FALLEN_K2: u32 = 126_693;
+}
+
+/// Why nobody can go home over the map of the area, as the number of a text (K1 0x00693650, K2 0x00894320).
+pub(crate) fn why_not_home(world: &World, game: Game) -> Option<u32> {
+    let (is_allowed, is_complete) = match game {
+        Game::K1 => (!world.area.unescapable, module::is_together(world)),
+        Game::K2 => (!world.area.is_transit_off, all_stand(world)),
+    };
+    match () {
+        () if !is_allowed => Some(refusal::NOT_HERE),
+        () if !is_complete => Some(refusal::INCOMPLETE),
+        () => combat::is_watched(world, world.party.members()).then_some(refusal::WATCHED),
+    }
+}
+
+/// Why the player can't change the party for himself now (K1 0x00693650, 0x0062dd20, K2 0x0089e000).
+pub(crate) fn why_not(world: &World, game: Game) -> Option<u32> {
+    let is_other = world.party.played.is_some();
+    let fights = |id: &ObjectId| {
+        let state = combat::state(&world.objects, *id);
+        state.and_then(|state| state.alert).is_some_and(|alert| alert.is_involved)
+    };
+    match game {
+        // The original says nothing then, and doesn't open the page.
+        Game::K1 if is_other => Some(refusal::NOT_HERE),
+        Game::K1 => why_not_home(world, game),
+        Game::K2 if is_other || world.area.unescapable => Some(refusal::NOT_HERE_K2),
+        Game::K2 if !all_stand(world) => Some(refusal::FALLEN_K2),
+        Game::K2 => world.party.members().iter().any(fights).then_some(refusal::FIGHTS_K2),
+    }
+}
+
+/// Whether the player's character and everybody with it has hit points left (K2 0x007eb360).
+fn all_stand(world: &World) -> bool {
+    let party = [world.party.player].into_iter().chain(world.party.members().iter().copied());
+    party.filter_map(|id| world.objects.get(id)).all(|member| member.all_hit_points() > 0)
 }
 
 /// Lets the player choose. Nothing happens while a companion is played (K1 0x0062dd20, K2 0x007cb920).
@@ -47,6 +99,9 @@ fn ask(ctx: &mut Ctx<'_>, script: &Text, required: [i32; 2], can_keep: bool) {
 /// they are now for the next time, like everybody else who can come along and is around.
 pub(super) fn choose(ctx: &mut Ctx<'_>, wanted: &[u8]) {
     let choice = ctx.world.party.choice.take();
+    if choice.is_none() && why_not(ctx.world, ctx.content.game()).is_some() {
+        return;
+    }
     let required = choice.as_ref().map(|choice| choice.required.as_slice()).unwrap_or_default();
     let chosen = allowed(&ctx.world.party, required, wanted);
     let joined = &ctx.world.party.joined;
@@ -83,7 +138,7 @@ pub(super) fn keep(ctx: &mut Ctx<'_>) {
             go_on(ctx, &choice, false);
         }
         // He has looked at it, see [`choose`].
-        None if ctx.content.game() == Game::K1 => lead_own(ctx),
+        None if ctx.content.game() == Game::K1 && why_not(ctx.world, Game::K1).is_none() => lead_own(ctx),
         _ => {}
     }
 }

@@ -16,7 +16,7 @@ mod switch;
 mod travel;
 
 use ke_formats::Game;
-use ke_frame::ObjectId;
+use ke_frame::{Lesson, ObjectId, PlayingView};
 use ke_reflect::Reflect;
 use ke_rules::Alignment;
 use ke_script::Action;
@@ -34,7 +34,9 @@ pub(crate) use lead::{order_solo, release};
 pub(crate) use orders::obey;
 pub(crate) use travel::{enter_module, gather, leave_module};
 
+use crate::content::Content;
 use crate::script::{Ctx, Table};
+use crate::world::World;
 
 /// How many companions can travel along, and how many puppets.
 const MOST: usize = 2;
@@ -69,12 +71,27 @@ pub struct Party {
     pub auto_level_up: bool,
     /// The galaxy map.
     pub galaxy: Galaxy,
+    /// The way home that the map of the area offers.
+    pub way_home: WayHome,
+    /// What the game has explained. It doesn't come again.
+    pub lessons: Vec<Lesson>,
     /// K2: whether the map of the area shows nothing but noise: `DisableMap`.
     pub is_map_jammed: bool,
     /// What the player has to hear of next.
     pub summary: Summary,
     /// Which of the companions `GetNextPC` of K2 gives next.
     cursor: u8,
+}
+
+/// The way home that the map offers. Scripts say what it is like: `SetReturnStrref`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub struct WayHome {
+    /// Whether the player can take it.
+    pub is_open: bool,
+    /// What the button says, as the number of a text.
+    pub label: i32,
+    /// What the player is asked before he goes.
+    pub question: i32,
 }
 
 /// What a creature has to do with the party.
@@ -139,6 +156,18 @@ impl Party {
     }
 }
 
+/// What the display says about the party while the player walks around.
+pub(crate) fn playing(world: &World, content: &Content) -> PlayingView {
+    let party = &world.party;
+    let lessons = party.lessons.iter().filter_map(|lesson| 1_u128.checked_shl(lesson.0.into()));
+    PlayingView {
+        is_solo: (!party.joined.is_empty()).then_some(party.solo),
+        is_hiding: stealth::leader(world, content),
+        lessons: lessons.fold(0, |all, one| all | one),
+        ..PlayingView::default()
+    }
+}
+
 /// How many companions there are to meet.
 fn count(game: Game) -> usize {
     match game {
@@ -180,6 +209,11 @@ pub(crate) fn register(table: &mut Table) {
             creature.membership.style = style as u16;
         }
     });
+    // K1 0x00563ab0.
+    table.add(Action::SetReturnStrref, |ctx: &mut Ctx<'_>, is_open: bool, label: i32, question: i32| {
+        ctx.world.party.way_home = WayHome { is_open, label, question };
+    });
+    table.k2(Action::SetDisableTransit, |ctx: &mut Ctx<'_>, is_off: bool| ctx.world.area.is_transit_off = is_off);
     // Parties of several players, and their characters in files (K1 0x0052df40, 0x00541ba0, 0x00535c70). With one player none
     // of it does anything.
     table.add(Action::AddToParty, |_: &mut Ctx<'_>, _: ObjectId, _: ObjectId| ());

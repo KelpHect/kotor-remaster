@@ -10,10 +10,9 @@ use ke_reflect::Reflect;
 use ke_script::Action;
 
 use crate::ambience::header;
-use crate::combat;
 use crate::content::Content;
-use crate::module;
 use crate::object::Object;
+use crate::party;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -196,10 +195,13 @@ pub(crate) fn explore(world: &mut World, content: &Content) {
 pub(crate) fn view(world: &World, content: &Content) -> MapView {
     let explored = &world.area.explored;
     let chart = Chart::of(world, content).filter(|_| !explored.corners.is_empty());
+    let (way_home, refusal) = (world.party.way_home, party::choice::why_not_home(world, content.game()));
     let mut view = MapView {
         area: header(world, content).map(|area| content.phrase(&area.name, Gender::Male)).unwrap_or_default(),
         is_jammed: world.party.is_map_jammed,
-        choice_refusal: refusal(world),
+        choice_refusal: refusal,
+        way_home: u32::try_from(way_home.label).ok().filter(|label| *label != 0),
+        way_home_question: u32::try_from(way_home.question).ok().filter(|_| way_home.is_open && refusal.is_none()),
         ..MapView::default()
     };
     let Some(chart) = chart else { return view };
@@ -223,20 +225,6 @@ pub(crate) fn view(world: &World, content: &Content) -> MapView {
     let heading = atan2(ahead.y.into(), ahead.x.into()).to_degrees() as f32;
     view.heading = (heading + f32::from(view.turn)).rem_euclid(360.0);
     view
-}
-
-/// Why nobody can join or leave the party now, as the number of a text (K1 0x00693650).
-fn refusal(world: &World) -> Option<u32> {
-    const NOT_HERE: u32 = 38_451;
-    const TOO_FAR_APART: u32 = 38_452;
-    const SEEN_BY_ENEMIES: u32 = 38_462;
-    if world.area.unescapable {
-        Some(NOT_HERE)
-    } else if !module::is_together(world) {
-        Some(TOO_FAR_APART)
-    } else {
-        combat::is_watched(world, world.party.members()).then_some(SEEN_BY_ENEMIES)
-    }
 }
 
 pub(crate) fn register(table: &mut Table) {

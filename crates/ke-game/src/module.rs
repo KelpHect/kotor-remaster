@@ -301,8 +301,10 @@ fn make_area(
         None => world.objects.add(area),
     };
     let (music, background) = ambience::tracks(&objects.properties);
-    let (unescapable, reward) = (header.unescapable, Reward::read(header, &objects.properties));
-    world.area = Area { name, object, unescapable, music, background, reward, ..Area::default() };
+    let (restricted, unescapable) = (header.restrict_mode, header.unescapable);
+    let (is_transit_off, reward) = (header.disable_transit, Reward::read(header, &objects.properties));
+    let area = Area { name, object, music, background, reward, ..Area::default() };
+    world.area = Area { restricted, unescapable, is_transit_off, ..area };
     world.area.explored = Explored::new(world, content, objects.explored.as_ref());
 }
 

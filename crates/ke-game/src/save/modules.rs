@@ -103,6 +103,7 @@ impl SavedModule {
         };
         world.area.restricted = setting("RestrictMode").unwrap_or(saved.header.restrict_mode);
         world.area.unescapable = setting("Unescapable").unwrap_or(saved.header.unescapable);
+        world.area.is_transit_off = setting("DisableTransit").unwrap_or(saved.header.disable_transit);
         for event in state::read_events(&self.information, content, &world.clock, numbers) {
             world.events.post(event);
         }

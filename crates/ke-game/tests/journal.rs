@@ -185,3 +185,13 @@ fn the_player_hears_of_a_quest() {
     play.act(|ctx| journal::advance(ctx.world, ctx.content, &"search".into(), 10));
     assert_eq!(gains(&mut play).experience, 63, "conversations tell of it");
 }
+
+#[test]
+fn the_player_reads_which_quest_goes_on() {
+    let mut play = play_with_quests(Game::K1);
+    play.texts(&[(32_296, "written:")]);
+    add(&mut play, "race", 10, false);
+    add(&mut play, "nobody_knows", 10, false);
+    let notices = view(&play.world, &play.content, &play.output).menu.notices.clone();
+    assert_eq!(notices.iter().map(|notice| notice.text.as_str()).collect::<Vec<_>>(), ["written: Swoop Race"]);
+}

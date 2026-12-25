@@ -75,6 +75,11 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::Lead { member } => party::lead(ctx, *member),
         Command::NextLeader => party::lead_next_living(ctx),
         Command::SetSolo { solo } => party::order_solo(ctx, *solo),
+        Command::EndLesson(lesson) => {
+            if !ctx.world.party.lessons.contains(lesson) {
+                ctx.world.party.lessons.push(*lesson);
+            }
+        }
         Command::ChooseReply { index } => crate::dialogue::answer(ctx.world, *index),
         Command::SkipLine => crate::dialogue::skip(ctx.world),
         Command::SkipMovie => crate::cinema::skip(ctx),
@@ -98,8 +103,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         | Command::Creation(_)
         | Command::SetTarget(_)
         | Command::NextTarget { .. }
-        | Command::ShowPage(_)
-        | Command::EndLesson(_) => ke_log::debug!("nobody obeys {command:?} yet"),
+        | Command::ShowPage(_) => ke_log::debug!("nobody obeys {command:?} yet"),
     }
 }
 

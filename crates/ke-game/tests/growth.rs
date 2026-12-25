@@ -269,3 +269,27 @@ fn scripts_ask_about_a_sheet_and_change_it() {
     assert_eq!([skill(&mut play, hero, 6), skill(&mut play, hero, 9), skill(&mut play, stranger, 6)], [5, 0, -1]);
     assert_eq!(ask(&mut play, hero, two(6), Action::GetHasSkill), 1);
 }
+
+#[test]
+fn the_player_reads_of_experience_levels_and_alignment() {
+    let (mut play, hero) = play_with_hero(Game::K1);
+    play.texts(&[
+        (1438, "ready"),
+        (1471, "<CUSTOM0> to <CUSTOM1>"),
+        (41_921, "far"),
+        (41_922, "on"),
+        (41_923, "a bit"),
+        (41_924, "the light"),
+        (41_925, "the dark"),
+        (42_438, "got <CUSTOM0>"),
+    ]);
+    give_experience(&mut play, 100);
+    give_experience(&mut play, 6000);
+    for (side, amount) in [(2, 12), (3, 5), (1, 3)] {
+        play.printed(hero, Code::new().int(amount).int(side).object(0).call(Action::AdjustAlignment));
+    }
+    let menu = view(&play.world, &play.content, &play.output).menu;
+    let lines: Vec<&str> = menu.notices.iter().map(|notice| notice.text.as_str()).collect();
+    let expected = ["got 100", "ready", "got 6000", "far to the light", "on to the dark", "a bit to the dark"];
+    assert_eq!(lines, expected, "the middle lies towards the dark here");
+}

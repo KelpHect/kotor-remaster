@@ -88,6 +88,7 @@ impl Scene<'_> {
         let mut properties = Draft::new(game, &[layout::AREA_PROPERTIES], Base::Template(&known));
         properties.int("RestrictMode", world.area.restricted);
         properties.int("Unescapable", world.area.unescapable);
+        properties.int("DisableTransit", world.area.is_transit_off);
         let reward = world.area.reward;
         properties.int("StealthXPEnabled", reward.is_open);
         for (label, amount) in
