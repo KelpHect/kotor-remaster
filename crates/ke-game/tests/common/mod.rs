@@ -2,7 +2,10 @@
 
 #![allow(dead_code, reason = "each test program uses a part of it")]
 
+pub mod course;
+pub mod figure;
 pub mod goods;
+pub mod pilot;
 pub mod place;
 pub mod saved;
 pub mod talks;

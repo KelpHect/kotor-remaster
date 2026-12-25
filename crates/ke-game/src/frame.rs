@@ -35,7 +35,7 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
         let look = look(object, world, content);
         Some(Instance { opacity, look, ..instance(object, content, surroundings)? })
     });
-    Snapshot {
+    let mut snapshot = Snapshot {
         step: world.clock.step(),
         area,
         rooms: rooms(world, content),
@@ -45,7 +45,9 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
         room: world.area.scenery.seen_from(),
         camera: crate::dialogue::camera(world, content),
         ..Snapshot::default()
-    }
+    };
+    crate::minigame::show(world, content, &mut snapshot);
+    snapshot
 }
 
 fn rooms(world: &World, content: &Content) -> Vec<Room> {
@@ -61,6 +63,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
     let party = members.map(|object| member(object, world, content));
     InterfaceView {
         pazaak: crate::minigame::pazaak::view(world, content),
+        minigame: world.minigame.ride.as_ref().and_then(|ride| ride.view(content)),
         paused: world.clock.is_paused(),
         party: party.collect(),
         summary: world.party.summary.view(),
@@ -188,7 +191,7 @@ fn turn(direction: Vec3) -> Quat {
     Quat::from_rotation_z(atan2(direction.y.into(), direction.x.into()) as f32 - FRAC_PI_2)
 }
 
-fn motion(play: &Play) -> Motion {
+pub(crate) fn motion(play: &Play) -> Motion {
     let Play { clip, since, from, speed, looping, overlay, blend, weight, fade, cut, .. } = *play;
     Motion { clip, since, from, speed, looping, overlay, blend, weight, fade, cut }
 }

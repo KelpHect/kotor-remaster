@@ -15,6 +15,8 @@ pub struct Snapshot {
     pub area: AreaSettings,
     /// The camera the game asks for: in conversations, cutscenes and minigames. The free camera belongs to the renderer.
     pub camera: Option<Camera>,
+    /// How much of each picture is left in the next one, from 0 to 1, while something makes everything blur with speed.
+    pub blur: Option<f32>,
     /// The rooms, in the order of the layout.
     pub rooms: Vec<Room>,
     /// Everything that is drawn besides the rooms.

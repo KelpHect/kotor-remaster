@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ke_formats::ResRef;
 use ke_reflect::Reflect;
 
-use crate::{CreationView, MapView, MenuView, ObjectId, PazaakView, PlayingView, VisitView, Words};
+use crate::{CreationView, MapView, MenuView, MinigameView, ObjectId, PazaakView, PlayingView, VisitView, Words};
 
 /// The values the screens show, copied by the game after a step.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,6 +38,8 @@ pub struct InterfaceView {
     pub visit: Option<Arc<VisitView>>,
     /// The new character or the new level that the player is working on.
     pub creation: Option<Arc<CreationView>>,
+    /// The race or the turret that goes on.
+    pub minigame: Option<MinigameView>,
     /// The game of Pazaak that goes on.
     pub pazaak: Option<PazaakView>,
 }

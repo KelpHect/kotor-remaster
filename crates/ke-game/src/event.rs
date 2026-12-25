@@ -206,7 +206,14 @@ pub(crate) fn deliver_due(ctx: &mut Ctx<'_>) {
 
 fn deliver(ctx: &mut Ctx<'_>, event: Event) {
     let Event { caller, target, what, .. } = event;
-    let Some(object) = ctx.world.objects.get(target) else { return };
+    let Some(object) = ctx.world.objects.get(target) else {
+        if let What::Run(piece) = what
+            && ctx.world.minigame.has_number(target)
+        {
+            ctx.resume(piece, target);
+        }
+        return;
+    };
     // A creature that is new to the world comes to itself before anything else happens to it (K1 0x004fece0).
     if object.creature().is_some_and(|creature| !creature.routine.spawned) {
         ai::spawn(ctx, target);
@@ -316,7 +323,7 @@ fn last(ctx: &Ctx<'_>) -> Last {
 /// K1 0x0052fe30. Without an object that runs the script, or when it is gone, the piece is dropped.
 fn delay_command(ctx: &mut Ctx<'_>, seconds: f32, piece: Continuation) {
     let caller = ctx.caller();
-    if ctx.world.objects.contains(caller) {
+    if ctx.world.objects.contains(caller) || ctx.world.minigame.has_number(caller) {
         // The original makes a whole number of 64 bits of it and hands on the lower half, so a negative delay lies
         // weeks in the future.
         let millis = (f64::from(seconds) * 1000.0) as i64 as u32;
@@ -327,7 +334,7 @@ fn delay_command(ctx: &mut Ctx<'_>, seconds: f32, piece: Continuation) {
 
 /// K1 0x0052e720. The piece runs after this script, but before the next object has its turn.
 fn assign_command(ctx: &mut Ctx<'_>, target: ObjectId, piece: Continuation) {
-    if ctx.world.objects.contains(target) {
+    if ctx.world.objects.contains(target) || ctx.world.minigame.has_number(target) {
         let (due, caller) = (ctx.world.clock.now(), ctx.caller());
         ctx.world.events.post(Event { due, caller, target, what: What::Run(piece) });
     }

@@ -44,7 +44,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     }
     movement::before_turns(&mut ctx, input);
     crate::dialogue::update(&mut ctx);
-    pazaak::step(&mut ctx);
+    crate::minigame::step(&mut ctx, input);
     combat::recover(&mut ctx);
     map::explore(ctx.world, content);
     turn::run(&mut ctx);
@@ -86,6 +86,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::RunScript { script, object } => {
             ctx.run(*script, *object);
         }
+        Command::Minigame(button) => crate::minigame::ride::press(ctx, *button),
         Command::Pazaak(play) => pazaak::obey(ctx, *play),
         Command::SetPaused(paused) => clock::pause(ctx.world, *paused),
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,

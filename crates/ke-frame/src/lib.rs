@@ -13,6 +13,7 @@ mod draw;
 mod input;
 mod item;
 mod menu;
+mod minigame;
 mod object;
 mod party;
 mod pazaak;
@@ -45,6 +46,7 @@ pub use menu::{
     MapView, MenuView, NoticeView, NumberView, PersonView, PlaceView, PowerView, PropertyView, QuestList, QuestOrder,
     QuestView, SkillView, TalkView,
 };
+pub use minigame::{MinigameButton, MinigameGun, MinigameKind, MinigameObstacle, MinigameRider, MinigameView};
 pub use object::ObjectId;
 pub use party::PartyCommand;
 pub use pazaak::{

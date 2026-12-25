@@ -120,12 +120,12 @@ fn a_piece_that_asks_for_itself_again_runs_once_in_a_turn() {
 fn a_missing_handler_ends_the_script_and_names_the_action() {
     let mut play = Play::new(Game::K1);
     let print = Code::new().int(1).call(Action::PrintInteger);
-    play.script("unwritten", print.clone().call(Action::SWMG_GetLastBulletHitDamage).with_call(print).end());
+    play.script("unwritten", print.clone().call(Action::GetCheatCode).with_call(print).end());
     let creature = play.creature("creature", 0.0);
     run(&mut play, "unwritten", creature);
     assert_eq!(play.output.printed, ["1"]);
     let [error] = play.output.failed.as_slice() else { panic!("{:?}", play.output.failed) };
-    assert_eq!(error.action, Some(Action::SWMG_GetLastBulletHitDamage));
+    assert_eq!(error.action, Some(Action::GetCheatCode));
     assert_eq!(error.script, resref("unwritten"));
 }
 

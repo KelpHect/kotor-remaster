@@ -222,7 +222,7 @@ impl Program {
         for command in std::mem::take(&mut self.asked).into_iter().chain(program) {
             self.obey(command);
         }
-        self.go_on(StepInput { movement, heading, commands }, drawn)?;
+        self.go_on(StepInput { movement, heading, commands, ..StepInput::default() }, drawn)?;
         self.sounds.extend(sounds.iter().map(|sound| SoundEvent::Interface(sound.0)));
         self.set_mode(is_away, is_covered);
         if let Some(speakers) = &self.speakers {

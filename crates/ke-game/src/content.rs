@@ -21,6 +21,7 @@ use ke_script::{Program, Text};
 use crate::animation::{Models, Rows, hands};
 use crate::appearance::Looks;
 use crate::lengths::Lengths;
+use crate::minigame::ride;
 use crate::module;
 use crate::movement::{Ground, Shapes, Surfaces};
 use crate::object::Meshes;
@@ -32,6 +33,7 @@ use crate::object::Meshes;
 /// disk, so the speed of a disk never changes a result.
 pub struct Content {
     game: Game,
+    ride: ride::Files,
     entries: BTreeMap<ResId, Entry>,
     texts: Option<Arc<TalkTable>>,
     lengths: Arc<Lengths>,
@@ -159,6 +161,7 @@ impl Content {
     pub fn new(game: Game) -> Self {
         Self {
             game,
+            ride: ride::Files::default(),
             entries: BTreeMap::new(),
             texts: None,
             lengths: Arc::default(),
@@ -193,6 +196,7 @@ impl Content {
         }
         content.read_ground(resources)?;
         content.read_models(resources)?;
+        content.ride = ride::Files::read(&content, resources)?;
         Ok(content)
     }
 
@@ -426,6 +430,16 @@ impl Content {
     /// Takes in what a model says about its clips.
     pub fn insert_clips(&mut self, model: ResRef, clips: ClipList) {
         self.models.insert(model, clips);
+    }
+
+    /// Takes in a model of a race or a turret, with all that is in it.
+    pub fn insert_model(&mut self, name: ResRef, model: Arc<Model>) {
+        self.ride.insert(name, model);
+    }
+
+    /// The race or the turret of the module's area, when it has one.
+    pub(crate) fn course(&self) -> Option<&ride::Course> {
+        self.ride.course(self)
     }
 
     /// The same meshes, in the form in which bodies run into them.

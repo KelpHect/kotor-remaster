@@ -35,12 +35,19 @@ impl Default for Objects {
 impl Objects {
     /// Takes in a new object and gives it a number that no object had before.
     pub fn add(&mut self, mut object: Object) -> ObjectId {
-        let id = ObjectId::new(self.next);
-        self.next += 1;
+        let id = self.reserve(1);
         object.id = id;
         self.list(&object);
         self.all.insert(id, object);
         id
+    }
+
+    /// Sets some numbers in a row aside, for things that scripts can name although they aren't here, such as the swoops of a
+    /// race. The first of them.
+    pub(crate) fn reserve(&mut self, count: u32) -> ObjectId {
+        let first = ObjectId::new(self.next);
+        self.next += count;
+        first
     }
 
     /// Gives new objects numbers from this one on, unless they are higher already.
