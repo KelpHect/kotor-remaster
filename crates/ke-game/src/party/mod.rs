@@ -6,6 +6,7 @@ pub(crate) mod choice;
 pub(crate) mod galaxy;
 mod lead;
 mod orders;
+pub(crate) mod people;
 pub(crate) mod puppets;
 mod roster;
 mod sheet;

@@ -617,7 +617,7 @@ fn two_companions_come_along() {
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn a_script_wants_an_answer_about_the_party() {
-    let choice = Some(ChoiceOfParty { required: vec![2] });
+    let choice = Some(ChoiceOfParty { required: vec![2], can_keep: false });
     let mut player = open_with(PartySelection::default(), MenuView { choice, ..party::menu() });
     player.key(ESCAPE);
     assert_eq!(told(&mut player), player.string(42405));

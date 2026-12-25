@@ -128,6 +128,17 @@ impl Creature<'_> {
         worn & power.forbidden_items == 0 && worn & power.required_items == power.required_items
     }
 
+    /// How much more than its cost the screens say that `power` takes, or how much less. K1 rounds that, unlike what the power
+    /// really takes. K1 0x006acce0, K2 0x008a49d0.
+    pub fn shown_surcharge(&self, power: &Power) -> i32 {
+        let shown = if self.rules.profile.costs_have_extras {
+            Self { is_in_party: true, ..*self }.power_cost(power)
+        } else {
+            (f64::from(power.cost) * f64::from(self.alignment_factor(power)) + 0.5) as i32
+        };
+        shown - i32::from(power.cost)
+    }
+
     fn alignment_factor(&self, power: &Power) -> f32 {
         let costs = &self.rules.force_costs;
         let row = (self.sheet.alignment.value() / 10) as usize;
@@ -289,6 +300,18 @@ mod tests {
         assert_eq!(heal(60), 8, "nine tenths of 10 come out below 9");
         assert_eq!(cost(&rules, PUSH, 0, 10, |_| {}), 15, "a power of no side");
         assert_eq!(cost(&rules, HEAL, 0, 10, |jedi| jedi.is_in_party = false), 10);
+    }
+
+    #[test]
+    fn the_screens_of_the_first_game_round_what_a_power_costs() {
+        let shown = |rules: &Rules, alignment| {
+            let sheet = Sheet { alignment: Alignment::new(alignment), ..sheet(3, 1) };
+            let equipment = Equipment::default();
+            let heal = rules.power(PowerId(HEAL)).expect("a made-up power");
+            creature(rules, &sheet, &equipment, &[]).shown_surcharge(heal)
+        };
+        assert_eq!([0, 50, 60, 100].map(|alignment| shown(&rules(), alignment)), [8, 0, -1, -5]);
+        assert_eq!([0, 50, 60, 100].map(|alignment| shown(&k2_rules(), alignment)), [7, 0, -2, -5]);
     }
 
     #[test]

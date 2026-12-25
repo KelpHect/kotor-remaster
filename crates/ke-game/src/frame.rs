@@ -8,8 +8,8 @@ use std::sync::Arc;
 use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType};
 use ke_frame::{
-    Attachment, FigureView, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, ObjectId,
-    PersonView, Place, PlayingView, Room, Snapshot, Words,
+    Attachment, FigureView, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, Place,
+    PlayingView, Room, Snapshot, Words,
 };
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};
@@ -86,22 +86,14 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
 }
 
 fn menu(world: &World, content: &Content) -> MenuView {
-    let person = |id: &ObjectId| {
-        let (right_hand, left_hand) = item::view::hands(world, content, *id).unwrap_or_default();
-        PersonView {
-            object: *id,
-            places: item::view::places(world, content, *id),
-            right_hand,
-            left_hand,
-            ..PersonView::default()
-        }
-    };
     MenuView {
-        people: world.party.members().iter().map(person).collect(),
+        people: party::people::view(world, content),
+        is_home: party::people::is_home(world, content),
         credits: world.supplies.purse.credits,
         quests: world.journal.open.view(content),
         ended_quests: world.journal.ended.view(content),
         items: item::view::pack(world, content),
+        notices: world.messages.view(),
         companions: party::choice::companions(world, content),
         choice: party::choice::view(&world.party),
         ..MenuView::default()
