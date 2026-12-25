@@ -719,3 +719,115 @@ fn an_answer_of_the_wrong_type_never_reaches_the_script() {
     let code = Code::new().int(1).action(0, 1).end();
     assert_eq!(stack_after(&mut Confused, &code), Err(Fault::WrongAnswer));
 }
+
+#[test]
+fn a_script_cannot_use_up_the_memory() {
+    // Doubles a string for ever, copies the largest block for ever, and keeps it for later for ever.
+    let double = Code::new().string(b"ab").copy(COPY_TOP, -4, 4).op(ADD, STRINGS).with(JUMP, 0, -10);
+    fails(double, Fault::MemoryLimit);
+    let copy = Code::new().int(1).copy(COPY_TOP, -4, 0x7FFC).with(JUMP, 0, -8);
+    fails(copy, Fault::MemoryLimit);
+    let many = (0..6).fold(Code::new().int(1), |code, _| code.copy(COPY_TOP, -4, 0x7FFC));
+    let keep = many.store(16, 0, 0).with(JUMP, 0, 6).float(1.0).action(7, 2).with(JUMP, 0, -27);
+    fails(keep, Fault::MemoryLimit);
+}
+
+/// Numbers that look random and are the same in every run.
+fn scramble(state: &mut u32) -> usize {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state as usize
+}
+
+/// A program that uses every instruction once.
+fn everything() -> Code {
+    let calculate = Code::new()
+        .raw(&on_ints(MULTIPLY, 6, 7).0)
+        .raw(&on_floats(DIVIDE, 1.0, 3.0).0)
+        .raw(&on_strings(ADD, "ab", "cd").0)
+        .vector(1.0, 2.0, 3.0)
+        .float(2.0)
+        .op(DIVIDE, VECTOR_FLOAT)
+        .op(RESERVE, 0x10)
+        .op(RESERVE, 0x10)
+        .op(EQUAL, EFFECTS)
+        .raw(&on_ints(SHIFT_RIGHT, -9, 1).0)
+        .op(NOT, 3)
+        .op(COMPLEMENT, 3)
+        .op(NEGATE, 3);
+    Code::new()
+        .int(1)
+        .op(SAVE_BASE, 0)
+        .with(CALL, 0, 8)
+        .end()
+        .raw(&calculate.0)
+        .copy(COPY_TOP_BASE, -4, 4)
+        .with(INCREASE_BASE, 3, -4)
+        .copy(COPY_DOWN_BASE, -4, 4)
+        .destruct(12, 4, 4)
+        .with(DECREASE, 3, -4)
+        .with(JUMP_NOT_ZERO, 0, 6)
+        .raw(&delaying(4, 4).0[14..51])
+        .raw(&execute_script().0)
+        .with(DROP, 0, -24)
+        .op(RESTORE_BASE, 0)
+        .end()
+}
+
+/// Answers with nothing special, starts the same script again and runs its pieces at once.
+struct Repeat;
+
+impl Host for Repeat {
+    fn action(&mut self, machine: &mut Machine, action: Action, args: &Args) -> Result<Answer, Fault> {
+        let program = Arc::clone(&machine.scripts.last().expect("a script calls").program);
+        match action {
+            Action::ExecuteScript => _ = machine.run(self, &program, args.object(1)?),
+            Action::DelayCommand => _ = machine.resume(self, args.command(1)?.clone(), ObjectId::INVALID),
+            _ => {}
+        }
+        Ok(Answer::Unset)
+    }
+}
+
+#[test]
+fn damaged_code_always_ends() {
+    let whole = everything();
+    let mut machine = Machine::new(Game::K1);
+    let mut ends = |code: &Code| {
+        let program = code.program();
+        let outcome = machine.run(&mut Repeat, &program, ObjectId::INVALID);
+        assert!(outcome.steps <= INSTRUCTION_LIMIT);
+        assert!(machine.stack.is_empty() && machine.returns.is_empty() && machine.scripts.is_empty());
+        outcome.result
+    };
+    assert_eq!(ends(&whole), Ok(Some(1)));
+    for length in 0..whole.0.len() {
+        ends(&Code(whole.0[..length].to_vec())).expect_err("the end is missing");
+    }
+    let mut state = 1;
+    for _ in 0..4_000 {
+        let mut code = whole.clone();
+        for _ in 0..=scramble(&mut state) % 4 {
+            let place = scramble(&mut state) % code.0.len();
+            code.0[place] = scramble(&mut state) as u8;
+        }
+        let _ = ends(&code);
+    }
+}
+
+#[test]
+fn a_file_that_is_no_script_is_refused() {
+    let name = ResRef::new("test").expect("short");
+    let file = [b"NCS V1.0B\0\0\0\x0f".as_slice(), &[RETURN, 0]].concat();
+    assert!(Program::read(name, &file).is_ok());
+    for length in 0..13 {
+        assert!(Program::read(name, &file[..length]).is_err(), "{length} bytes");
+    }
+    // The version and the byte behind it are checked, the size isn't (K1 0x005d2260).
+    for (place, accepted) in [(0, false), (5, false), (8, false), (12, true)] {
+        let mut file = file.clone();
+        file[place] ^= 0x55;
+        assert_eq!(Program::read(name, &file).is_ok(), accepted, "byte {place}");
+    }
+}

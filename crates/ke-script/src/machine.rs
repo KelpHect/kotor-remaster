@@ -18,6 +18,11 @@ const CALL_LIMIT: usize = 128;
 const END: u32 = u32::MAX;
 /// How many cells of each part of the stack a piece of a script keeps (K1 0x005d28f0).
 const KEPT_LIMIT: i32 = 0x1_0000;
+/// How many cells the stack may have when a block is copied. The original has no limit and runs out of memory.
+const STACK_LIMIT: usize = 0x1_0000;
+/// How many bytes of new strings and kept cells a script may make, together with those it starts. Also a limit that only
+/// a damaged script reaches: the games' own make 67 MB at most, in an endless wait for an answer.
+const MEMORY_LIMIT: usize = 256 << 20;
 
 /// The game, as scripts see it.
 pub trait Host {
@@ -75,6 +80,7 @@ pub struct Machine {
     returns: Vec<u32>,
     scripts: Vec<Running>,
     steps: u32,
+    memory: usize,
     saved: Option<SavedState>,
     /// Empty between calls. Kept for its memory.
     args: Args,
@@ -107,6 +113,7 @@ impl Machine {
             returns: Vec::with_capacity(CALL_LIMIT),
             scripts: Vec::with_capacity(SCRIPT_LIMIT),
             steps: 0,
+            memory: 0,
             saved: None,
             args: Args::default(),
         }
@@ -159,6 +166,7 @@ impl Machine {
     ) -> Outcome {
         if self.scripts.is_empty() {
             self.steps = 0;
+            self.memory = 0;
             self.saved = None;
         }
         let (steps, base, returns) = (self.steps, self.base, self.returns.len());
@@ -209,6 +217,8 @@ impl Machine {
                 return Err((at, Fault::InstructionLimit));
             }
             self.steps += 1;
+            #[cfg(test)]
+            corpus::observe(program.position(at), self.stack.len());
             next = self.step(host, program, at, *op).map_err(|fault| (at, fault))?;
         }
     }
@@ -219,6 +229,9 @@ impl Machine {
         match op {
             Op::CopyTop { origin, down, count } => {
                 let first = self.cell(origin, down)?;
+                if self.stack.len() > STACK_LIMIT {
+                    return Err(Fault::MemoryLimit);
+                }
                 for index in first..first + usize::from(count) {
                     let value = self.stack.get(index).ok_or(Fault::Stack)?.clone();
                     self.stack.push(value);
@@ -381,6 +394,7 @@ impl Machine {
                 let end = self.pop_string()?;
                 let start = self.pop_string()?;
                 if operator == Operator::Add {
+                    self.spend(start.len() + end.len())?;
                     self.stack.push(Value::String(start.join(&end)));
                 }
             }
@@ -446,7 +460,11 @@ impl Machine {
             self.collect(signature, passed, &mut args).and_then(|()| host.action(self, signature.action, &args));
         args.list.clear();
         self.args = args;
-        match (answer?, signature.result) {
+        let answer = answer?;
+        if let Answer::Value(Value::String(text)) = &answer {
+            self.spend(text.len())?;
+        }
+        match (answer, signature.result) {
             (Answer::Nothing | Answer::Unset, None) => {}
             (Answer::Unset, Some(kind)) => match Value::unset(kind) {
                 Some(value) => self.stack.push(value),
@@ -478,9 +496,9 @@ impl Machine {
 
     /// The piece of the running script that the last `STORESTATE` noted, with the stack as it is now
     /// (K1 0x005d4380, 0x005d28f0).
-    fn piece(&self) -> Result<Continuation, Fault> {
+    fn piece(&mut self) -> Result<Continuation, Fault> {
         let saved = self.saved.ok_or(Fault::Arguments)?;
-        let program = &self.scripts.last().ok_or(Fault::Arguments)?.program;
+        let program = Arc::clone(&self.scripts.last().ok_or(Fault::Arguments)?.program);
         let length = self.stack.len();
         let base = self.base.min(length);
         let cells = |bytes: i32| (bytes >> 2).clamp(0, KEPT_LIMIT) as usize;
@@ -489,10 +507,17 @@ impl Machine {
             (0, 0) => (base.min(KEPT_LIMIT as usize), (length - base).min(KEPT_LIMIT as usize)),
             _ => (cells(saved.base).min(base), cells(saved.top).min(length)),
         };
+        self.spend((globals + locals) * size_of::<Value>())?;
         let mut stack = Vec::with_capacity(globals + locals);
         stack.extend_from_slice(&self.stack[base - globals..base]);
         stack.extend_from_slice(&self.stack[length - locals..]);
-        Ok(Continuation { program: Arc::clone(program), position: saved.resume, stack, base: globals as u32 })
+        Ok(Continuation { program, position: saved.resume, stack, base: globals as u32 })
+    }
+
+    /// Counts memory that a script has the machine make.
+    fn spend(&mut self, bytes: usize) -> Result<(), Fault> {
+        self.memory += bytes;
+        if self.memory > MEMORY_LIMIT { Err(Fault::MemoryLimit) } else { Ok(()) }
     }
 }
 
@@ -560,5 +585,7 @@ fn same(left: &Value, right: &Value) -> bool {
     }
 }
 
+#[cfg(test)]
+mod corpus;
 #[cfg(test)]
 mod tests;

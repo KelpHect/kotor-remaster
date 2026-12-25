@@ -21,6 +21,8 @@ pub enum Fault {
     InstructionLimit,
     /// More than eight scripts inside each other.
     ScriptLimit,
+    /// More memory than any script of the games comes close to. The original has no such limit.
+    MemoryLimit,
     /// Division by zero.
     DivisionByZero,
     /// The smallest whole number divided by -1. The original crashes here.
@@ -46,6 +48,7 @@ impl fmt::Display for Fault {
             Self::CallLimit => "too many calls inside each other",
             Self::InstructionLimit => "too many instructions",
             Self::ScriptLimit => "too many scripts inside each other",
+            Self::MemoryLimit => "too much memory",
             Self::DivisionByZero => "division by zero",
             Self::DivisionOverflow => "the result of a division is too large",
             Self::EndOfCode => "the code ends here",
