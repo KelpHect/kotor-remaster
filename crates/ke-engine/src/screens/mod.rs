@@ -271,8 +271,10 @@ impl Open {
                 Activity::Playing => self.interface.open(Playing::default()),
             }
         }
-        // It closes itself when nothing is loaded any more.
         if view.loading.is_some() && !self.is_loading {
+            // The menu from which another game was loaded doesn't stay open over that.
+            self.interface.close_all_but(Playing::default().look().layout);
+            // It closes itself when nothing is loaded any more.
             self.interface.open(front::Loading);
         }
         self.is_loading = view.loading.is_some();

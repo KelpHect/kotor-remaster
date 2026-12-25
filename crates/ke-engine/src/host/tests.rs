@@ -373,6 +373,23 @@ fn a_new_game_of_k2_can_be_played() {
     play_from_the_main_menu(Game::K2, "001ebo", "101per");
 }
 
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn another_game_is_loaded_from_the_menu_of_a_running_one() {
+    let folder = Folder::new("menu");
+    let mut host = start(&folder, vec![installed(Game::K1)], |wanted| wanted.skips_intro = true);
+    after(&mut host, 6);
+    host.press("BTN_NEWGAME".into(), None, soon()).expect("the menu has the button");
+    after(&mut host, 120);
+    host.save_game("Here".into(), None, soon()).expect("it is saved");
+    click_through(&mut host);
+    for button in ["BTN_OPT", "BTN_LOADGAME", "BTN_SAVELOAD", "BTN_OK"] {
+        host.press(button.into(), None, soon()).unwrap_or_else(|error| panic!("{error}"));
+    }
+    // The movie of the first module is on.
+    assert_eq!(after(&mut host, 120).0, ["mipc2", "loadscreen"]);
+}
+
 /// The places in which the world stands still for a screen. Scripts of the game open them: a shop in a conversation, the
 /// workbench and the galaxy map on the ship, and Pazaak in a cantina. The leader opens a locker by itself.
 #[test]

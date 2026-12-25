@@ -160,6 +160,11 @@ impl Interface {
         self.layers.clear();
     }
 
+    /// Closes all screens but those with this layout.
+    pub fn close_all_but(&mut self, layout: &str) {
+        self.layers.retain(|layer| layer.look.layout == layout);
+    }
+
     /// Opens a screen with so many others below it.
     fn push(&mut self, screen: Box<dyn Screen>, place: usize) {
         let Some(panel) = load(&mut self.library, &self.fit, &*screen) else { return };
