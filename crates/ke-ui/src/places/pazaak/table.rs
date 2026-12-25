@@ -1,3 +1,5 @@
+use std::mem;
+
 use ke_frame::{
     Command, HandCard, PazaakCard, PazaakMove, PazaakSide, PazaakStage, PazaakTable, PazaakTurn, ShownCard,
 };
@@ -14,12 +16,14 @@ pub(super) struct Table {
     /// The buttons that end a turn and stop drawing cards flash when somebody uses them: in which color and for how many
     /// more seconds.
     flashes: [Option<(Color, f32)>; 2],
-    /// Whether the opponent had ended its turn and stood when the screen looked last.
-    seen: [bool; 2],
+    /// How the opponent had ended its turn when the screen looked last, and whether the player stood.
+    seen: (Option<PazaakMove>, bool),
     beside: Beside,
 }
 
-const BUTTONS: [&str; 2] = ["BTN_XTEXT", "BTN_YTEXT"];
+/// Both buttons, what they do, and the buttons of a controller for them.
+const BUTTONS: [(&str, PazaakMove, PadButton); 2] =
+    [("BTN_XTEXT", PazaakMove::EndTurn, PadButton::X), ("BTN_YTEXT", PazaakMove::Stand, PadButton::Y)];
 
 /// For how long a button flashes, and how quickly (K1 0x0067cb70).
 const FLASH: f32 = 0.8;
@@ -42,7 +46,7 @@ impl Screen for Table {
     }
 
     fn adjust(&self, layout: &mut Adjust) {
-        let mut tags = BUTTONS.map(str::to_owned).to_vec();
+        let mut tags = BUTTONS.map(|(button, ..)| button.to_owned()).to_vec();
         for number in 0..HAND {
             let [card, label] = card_tags("PLRSIDE", number);
             layout.lay_on(&label, &card);
@@ -88,23 +92,26 @@ impl Table {
     /// Lets the player end his turn or stand, and flashes the buttons that he and the opponent use (K1 0x0067ec20,
     /// 0x0067ed00, 0x00680030).
     fn end_turn(&mut self, ui: &mut Ui, table: &PazaakTable) {
-        let now = [table.opponent_ended, table.opponent.stands];
-        if ui.is_first {
-            self.seen = now;
-        }
-        let keys = [PadButton::X, PadButton::Y];
-        let moves = [PazaakMove::EndTurn, PazaakMove::Stand];
-        for (number, button) in BUTTONS.into_iter().enumerate() {
-            let flash = &mut self.flashes[number];
-            if now[number] && !self.seen[number] {
+        let now = (table.opponent_ended, table.player.stands);
+        let seen = mem::replace(&mut self.seen, now);
+        let before = if ui.is_first { now } else { seen };
+        // The last card can bring him 20 points, or there is no place for another one.
+        let has_drawn = matches!(table.player.laid.last(), Some(ShownCard { card: PazaakCard::Main(_), .. }));
+        for ((button, step, key), flash) in BUTTONS.into_iter().zip(&mut self.flashes) {
+            if now.0 != before.0 && now.0 == Some(step) {
                 *flash = Some((color::REFUSED, FLASH));
             }
-            if ui.pad_pressed(keys[number]) {
-                ui.play(Sound::CLICK);
-            }
-            if table.may_end && (ui.pressed(button) || ui.pad_pressed(keys[number])) {
+            if step == PazaakMove::Stand && now.1 && !before.1 && has_drawn {
                 *flash = Some((OWN_FLASH, FLASH));
-                ui.command(Command::Pazaak(moves[number]));
+            }
+            if !table.may_end {
+                ui.disable(button);
+            } else if ui.pressed(button) || ui.pad_pressed(key) {
+                if ui.pad_pressed(key) {
+                    ui.play(Sound::CLICK);
+                }
+                *flash = Some((OWN_FLASH, FLASH));
+                ui.command(Command::Pazaak(step));
             }
             if let Some((bright, rest)) = flash {
                 let part = 0.5 + 0.5 * (*rest * FLASH_SPEED).sin();
@@ -114,7 +121,6 @@ impl Table {
             }
             *flash = flash.filter(|(_, rest)| *rest > 0.0);
         }
-        self.seen = now;
     }
 }
 

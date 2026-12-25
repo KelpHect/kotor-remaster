@@ -133,7 +133,9 @@ fn show_kinds(ui: &mut Ui, deck: &PazaakSideDeck) {
         ui.text(&count, left.to_string());
         ui.name(&button, kind(*card));
         if left == 0 {
+            // K1 0x0067fb10.
             ui.frame(&button, DARK);
+            ui.disable(&button);
             continue;
         }
         let place = ui.dropped(&button).and_then(|over| number_of(&over, "CHOSEN"));
@@ -151,6 +153,8 @@ fn show_places(ui: &mut Ui, deck: &PazaakSideDeck) {
     for (number, card) in deck.chosen.iter().enumerate() {
         let [button, label] = places(number);
         let Some(card) = *card else {
+            // K1 0x0067cd30.
+            ui.picture(&button, "");
             let nothing = ui.string(NOTHING);
             ui.name(&button, nothing);
             continue;

@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use ke_frame::{
-    Command, HandCard, InterfaceView, MenuView, ObjectId, PazaakCard, PazaakHelp, PazaakMove, PazaakSide,
-    PazaakSideDeck, PazaakSpot, PazaakStage, PazaakTable, PazaakTurn, PazaakView, PersonView, ShownCard, Words,
+    Command, DrawItem, HandCard, InterfaceView, MenuView, ObjectId, PazaakCard, PazaakHelp, PazaakMove, PazaakSide,
+    PazaakSideDeck, PazaakSpot, PazaakStage, PazaakTable, PazaakTurn, PazaakView, PersonView, Rect, ShownCard, Words,
 };
+use ke_math::Vec2;
 use ke_ui::places::Pazaak;
 use ke_ui::{Input, PadButton, Sound};
 
@@ -176,16 +177,26 @@ fn whoever_doesnt_play_is_asked_first() {
     assert!(!player.interface.is_open());
 }
 
+/// Whether anything is drawn just where a control is.
+fn is_drawn(player: &mut Player, tag: &str) -> bool {
+    let Rect { min, max } = player.find(tag).expect("the layout has it").place;
+    let is_inside = |corner: &Vec2| (min.x..=max.x).contains(&corner.x) && (min.y..=max.y).contains(&corner.y);
+    let is_there = |item: &DrawItem| matches!(item, DrawItem::Quad(quad) if quad.corners.iter().all(is_inside));
+    player.drawing().items.iter().any(is_there)
+}
+
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn cards_go_into_the_side_deck_and_out_of_it() {
     use PazaakCard::{Either, Minus, Plus};
     let mut player = play(view(PazaakStage::SideDeck, &[Plus(2), Either(3), Minus(1)]));
     assert_eq!(player.screen(), "pazaaksetup");
+    assert!(is_drawn(&mut player, "BTN_CHOSEN2") && !is_drawn(&mut player, "BTN_CHOSEN3"), "no card lies there");
     assert_eq!(["00", "10", "25"].map(|kind| player.text(&format!("LBL_AVAILNUM{kind}"))), ["3", "0", "1"]);
     assert_eq!([player.find("BTN_AVAIL11"), player.find("LBL_AVAILNUM11")], [None, None], "he never had one");
     assert_eq!([0, 1, 2, 3].map(|place| player.text(&format!("LBL_CHOSEN{place}"))), ["+2", "±3", "-1", ""]);
-    // Of the second kind there is none left, and the last place is empty.
+    assert!(player.find("BTN_AVAIL10").is_some_and(|card| card.is_disabled), "none is left of it");
+    // The last place is empty.
     for card in ["BTN_AVAIL03", "BTN_AVAIL10", "BTN_CHOSEN1", "BTN_CHOSEN9"] {
         player.press(card);
     }
@@ -255,8 +266,7 @@ fn the_arrows_lead_to_every_card() {
     let mut player = play(view(PazaakStage::SideDeck, &cards));
     let mut expected: Vec<String> = (0..10).map(|place| format!("BTN_CHOSEN{place}")).collect();
     expected.extend(
-        ["00", "01", "02", "03", "04", "05", "10", "20", "21", "22", "23", "24", "25"]
-            .map(|kind| format!("BTN_AVAIL{kind}")),
+        ["00", "01", "02", "03", "04", "05", "20", "21", "22", "23", "24", "25"].map(|kind| format!("BTN_AVAIL{kind}")),
     );
     expected.push("BTN_ATEXT".into());
     expected.sort();
@@ -293,7 +303,7 @@ fn table() -> PazaakTable {
             sets: 1,
         },
         turn: Some(PazaakTurn::Player),
-        opponent_ended: false,
+        opponent_ended: None,
         may_play: true,
         may_end: true,
         message: None,
@@ -367,9 +377,7 @@ fn color(player: &mut Player, button: &str) -> [u8; 4] {
     let place = player.find(button).expect("a button").place;
     let items = player.drawing().items;
     let letter = items.iter().rev().find_map(|item| match item {
-        ke_frame::DrawItem::Quad(quad)
-            if quad.corners[0].x > place.min.x + 10.0 && quad.corners[2].x < place.max.x - 10.0 =>
-        {
+        DrawItem::Quad(quad) if quad.corners[0].x > place.min.x + 10.0 && quad.corners[2].x < place.max.x - 10.0 => {
             (quad.corners[0].y > place.min.y && quad.corners[2].y < place.max.y).then_some(quad.color)
         }
         _ => None,
@@ -394,15 +402,35 @@ fn a_turn_ends_with_a_flash_of_the_button() {
     player.wait(0.7);
     player.wait(0.0);
     assert_eq!(color(&mut player, "BTN_YTEXT"), usual);
-    // The buttons do nothing while it isn't the player's turn, and flash when the opponent acts.
-    change_table(&mut player, |table| (table.may_end, table.opponent.stands) = (false, false));
+    // The buttons are dark while it isn't the player's turn, and flash when the opponent acts.
+    change_table(&mut player, |table| table.may_end = false);
+    let dark = color(&mut player, "BTN_YTEXT");
+    assert!(dark[2] < usual[2], "{dark:?}");
     player.press("BTN_YTEXT");
-    player.point_at("LBL_PLRNAME");
+    player.act(&[Input::PadDown { button: PadButton::Y, is_repeat: false }]);
     assert_eq!(moves(&mut player), []);
-    change_table(&mut player, |table| table.opponent.stands = true);
-    player.wait(0.2);
-    let red = color(&mut player, "BTN_YTEXT");
-    assert!(red[0] > red[2], "{red:?}");
+    for (step, buttons) in
+        [(PazaakMove::EndTurn, ["BTN_XTEXT", "BTN_YTEXT"]), (PazaakMove::Stand, ["BTN_YTEXT", "BTN_XTEXT"])]
+    {
+        change_table(&mut player, |table| table.opponent_ended = Some(step));
+        player.wait(0.2);
+        let [red, other] = buttons.map(|button| color(&mut player, button));
+        assert!(red[0] > red[2] && other == dark, "{red:?} {other:?}");
+        player.wait(0.7);
+        player.wait(0.0);
+        assert_eq!(color(&mut player, buttons[0]), dark);
+    }
+    // With 20 points the player stands by himself.
+    change_table(&mut player, |table| table.player.stands = true);
+    player.wait(0.1);
+    assert_eq!(color(&mut player, "BTN_YTEXT"), dark, "he has played a card of his hand");
+    change_table(&mut player, |table| table.player.stands = false);
+    change_table(&mut player, |table| {
+        table.player.laid.push(ShownCard { card: PazaakCard::Main(10), value: 10 });
+        table.player.stands = true;
+    });
+    player.wait(0.1);
+    assert_ne!(color(&mut player, "BTN_YTEXT"), dark);
 }
 
 #[test]

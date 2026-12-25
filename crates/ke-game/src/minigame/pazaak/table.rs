@@ -3,7 +3,8 @@ use std::mem;
 
 use ke_formats::{Game, ResRef};
 use ke_frame::{
-    HandCard, PazaakCard, PazaakSide, PazaakSpot, PazaakTable, PazaakTurn, ShownCard, Sound, SoundEvent, SoundGroup,
+    HandCard, PazaakCard, PazaakMove, PazaakSide, PazaakSpot, PazaakTable, PazaakTurn, ShownCard, Sound, SoundEvent,
+    SoundGroup,
 };
 use ke_reflect::Reflect;
 
@@ -421,29 +422,31 @@ impl Table {
             (Outcome::Lost, true) => 0x7e51,
             (Outcome::Tie, _) => 0x7e52,
         };
+        // K1 0x0067d4b0.
+        let goes_on = !matches!(self.phase, Phase::Outcome | Phase::Message | Phase::NextSet | Phase::GameOver);
+        let side = |side: &Side, show: fn(Held) -> HandCard| PazaakSide {
+            laid: side.laid.clone(),
+            hand: side.hand.map(|held| held.map_or(HandCard::None, show)),
+            total: side.total(),
+            stands: goes_on && side.stands,
+            sets: side.sets,
+        };
         PazaakTable {
-            player: view(&self.player, |held| HandCard::Seen(ShownCard { card: held.card, value: held.value() })),
-            opponent: view(&self.opponent, |_| HandCard::Hidden),
+            player: side(&self.player, |held| HandCard::Seen(ShownCard { card: held.card, value: held.value() })),
+            opponent: side(&self.opponent, |_| HandCard::Hidden),
             turn: self.turn,
             opponent_ended: match self.phase {
-                Phase::Opponent(last) => last == Some(Act::Ended),
-                Phase::Turn => self.turn == Some(PazaakTurn::Opponent) && !self.opponent.stands,
-                _ => false,
+                Phase::Opponent(Some(Act::Ended)) => Some(PazaakMove::EndTurn),
+                Phase::Opponent(Some(Act::Stood)) => Some(PazaakMove::Stand),
+                Phase::Turn if self.turn == Some(PazaakTurn::Opponent) => {
+                    Some(if self.opponent.stands { PazaakMove::Stand } else { PazaakMove::EndTurn })
+                }
+                _ => None,
             },
             may_play: self.phase == Phase::Think,
             may_end: self.may_end(),
             message: (self.phase == Phase::Message).then_some(message),
         }
-    }
-}
-
-fn view(side: &Side, show: impl Fn(Held) -> HandCard) -> PazaakSide {
-    PazaakSide {
-        laid: side.laid.clone(),
-        hand: side.hand.map(|held| held.map_or(HandCard::None, &show)),
-        total: side.total(),
-        stands: side.stands,
-        sets: side.sets,
     }
 }
 

@@ -268,9 +268,11 @@ impl Row {
                 let icon = IconLook { side: ITEM_HEIGHT, style: FillStyle::Stretched, frame };
                 // K1 0x006b7680.
                 let strength = if light.is_usable { frame.strength } else { 0.0 };
+                // It is a button in every list, whatever the layout says (K1 0x006b7ee0).
+                let face = Face { kind: FaceKind::Button, ..face.clone() };
                 icon.draw(
                     state,
-                    face,
+                    &face,
                     &FaceState { frame: Some(Frame { strength, ..frame }), ..look },
                     canvas,
                     place,

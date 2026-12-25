@@ -138,19 +138,25 @@ fn the_same_seed_gives_the_same_game() {
 }
 
 #[test]
-fn the_end_of_the_opponents_turn_can_be_seen() {
+fn the_table_says_how_the_opponent_ends_its_turns() {
     let (mut play, _) = room(Game::K1, 0, 0, false);
     choose_ten(&mut play);
     make(&mut play, PazaakMove::Begin);
     let mut seen = Vec::new();
-    while seen.len() < 4 {
+    while table(&play).message.is_none() {
         let now = table(&play);
-        seen.push((now.turn, now.opponent_ended));
+        assert!(now.opponent_ended.is_none() || now.turn == Some(PazaakTurn::Opponent));
+        seen.push(now.opponent_ended);
         seen.dedup();
-        play.step_with(now.may_end.then_some(Command::Pazaak(PazaakMove::EndTurn)).into_iter().collect());
+        // The player stands with his first card, and the opponent has all other turns of the set.
+        play.step_with(now.may_end.then_some(Command::Pazaak(PazaakMove::Stand)).into_iter().collect());
     }
-    let [player, opponent] = [PazaakTurn::Player, PazaakTurn::Opponent].map(Some);
-    assert_eq!(seen, [(player, false), (opponent, false), (opponent, true), (player, false)]);
+    let ends: Vec<PazaakMove> = seen.into_iter().flatten().collect();
+    let (last, others) = ends.split_last().expect("the opponent had a turn");
+    assert_eq!(*last, PazaakMove::Stand);
+    assert!(!others.is_empty() && others.iter().all(|end| *end == PazaakMove::EndTurn), "{others:?}");
+    let over = table(&play);
+    assert!(!over.player.stands && !over.opponent.stands, "nobody stands when the set is over");
 }
 
 #[test]

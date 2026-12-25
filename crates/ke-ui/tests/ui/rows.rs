@@ -2,7 +2,7 @@
 
 use ke_formats::Game;
 use ke_formats::gff::Value;
-use ke_frame::{DrawItem, Quad, Rect};
+use ke_frame::{DrawItem, ImageId, Quad, Rect};
 use ke_math::Vec2;
 use ke_ui::{
     Ability, AbilityState, Color, Input, Interface, ItemState, Learned, Look, Row, RowLook, Screen, Sound, Ui, color,
@@ -139,6 +139,21 @@ fn a_frame_says_what_is_special_about_a_row() {
     let nothing = ink(color::PLAIN, 0.0);
     let expected = [nothing, nothing, ink(color::CHANGED, 0.0), ink(color::PLAIN, 1.0), news];
     assert_eq!(frames(&drawn, &name), expected, "things in a list that can't be used have none");
+}
+
+/// The layout of a container says that its rows are labels, but the original makes buttons (K1 0x006b7ee0).
+#[test]
+fn the_name_of_a_lit_thing_glows_in_every_list() {
+    let glows = |kind| {
+        let layout = Memory::with_layout("list", [640, 480], vec![list(0, "LIST", [0, 0, 250, 56], kind)]);
+        let mut interface = Interface::new(layout);
+        let look = RowLook::Item { icon: String::new(), count: 1, state: ItemState::Usual };
+        interface.open(Rows(vec![Row::new("Sword").looking(look)]));
+        let (quads, _) = quads(&mut interface, &[], 0.0);
+        let letter = quads.iter().find(|quad| quad.image == Some(ImageId(0))).expect("it has a name");
+        letter.color == ink(color::LIT, 1.0)
+    };
+    assert_eq!([5, 6].map(glows), [true, true]);
 }
 
 #[test]

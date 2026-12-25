@@ -106,8 +106,9 @@ pub struct PazaakTable {
     pub opponent: PazaakSide,
     /// Whose turn it is.
     pub turn: Option<PazaakTurn>,
-    /// Whether the opponent has just ended its turn without standing. The next one begins a moment later.
-    pub opponent_ended: bool,
+    /// How the opponent has just ended its turn: with [`PazaakMove::EndTurn`] or [`PazaakMove::Stand`]. The next one begins a
+    /// moment later.
+    pub opponent_ended: Option<PazaakMove>,
     /// Whether the player may play a card of the hand.
     pub may_play: bool,
     /// Whether the player may end the turn or stand.
@@ -134,7 +135,7 @@ pub struct PazaakSide {
     pub hand: [HandCard; 4],
     /// What the cards on the table count together.
     pub total: i32,
-    /// Whether it draws no more cards in this set.
+    /// Whether it draws no more cards in this set. Neither side stands any more once the set is over.
     pub stands: bool,
     /// The sets it has won. Three win the game.
     pub sets: u8,
