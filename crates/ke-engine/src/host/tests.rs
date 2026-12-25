@@ -9,6 +9,7 @@ use ke_formats::gff::Gender;
 use ke_formats::{Game, Install, ResRef};
 use ke_frame::{Activity, Command, PlayerAction, StepInput};
 use ke_game::area::Destination;
+use ke_game::party::summary::{News, note};
 use ke_game::save::{Export, Header};
 use ke_game::{Content, view};
 use ke_jobs::Background;
@@ -397,10 +398,17 @@ fn play_from_the_main_menu(game: Game, first: &str, second: &str) {
     leave_for(&mut host, second, &[]);
     after(&mut host, 120);
     assert_eq!(module(&host), second);
+    click_through(&mut host);
+    // What the player hears here is nothing new in the game that was saved before.
+    const NEWS: &str = "statussummary";
+    note(&mut host.program.session.world, News::ItemReceived);
+    assert_eq!(after(&mut host, 60), showing(&["mipc2", NEWS], None));
     host.load_game("000002 - Game1".into(), soon()).expect("it goes on");
     assert_eq!(module(&host), first);
     let way = place(&host).distance(before);
     assert!(way < 0.1, "the leader is {way} metres from where it was");
+    let open = after(&mut host, 60).0;
+    assert!(!open.iter().any(|screen| screen == NEWS), "{open:?}");
 
     // The party falls. The game goes slower and slower, and at last there is the main menu.
     host.program.session.world.combat.is_lost = true;
@@ -486,9 +494,8 @@ fn the_player_visits_places_and_acts_there() {
     host.program.session.world.supplies.purse.credits = 1000;
     after(&mut host, 2);
     let before = goods(&host);
-    // Somebody without a level is asked about every price.
-    assert_eq!(press(&mut host, "BTN_Accept"), ["mipc2", "store", "confirm"]);
-    press(&mut host, "BTN_OK");
+    // The first of the goods costs little, so nobody asks whether the player really wants it.
+    assert_eq!(press(&mut host, "BTN_Accept"), ["mipc2", "store"]);
     let after_deal = goods(&host);
     assert!(after_deal.0 < before.0 && after_deal.1 == before.1 + 1, "{before:?} {after_deal:?}");
     assert_eq!(press(&mut host, "BTN_Cancel"), ["mipc2"]);
