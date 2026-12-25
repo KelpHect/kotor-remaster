@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
+use ke_assets::AssetDesk;
 use ke_play::Session;
 use ke_reflect::{Reflect, commands};
 use ke_tools::{Server, Tools};
@@ -12,6 +13,7 @@ use ke_tools::{Server, Tools};
 struct Program {
     started: Instant,
     session: Session,
+    assets: AssetDesk,
     /// Whether the program shall end.
     done: bool,
 }
@@ -65,13 +67,15 @@ impl Program {
 
 impl Program {
     fn new() -> Self {
-        Self { started: Instant::now(), session: Session::default(), done: false }
+        let store = crate::data_folder().ok().map(|folder| folder.join("assets"));
+        Self { started: Instant::now(), session: Session::default(), assets: AssetDesk::new(store), done: false }
     }
 
     fn tools() -> Tools<Self> {
         Tools::new()
             .with_commands(|program: &mut Self| program)
             .with_commands(|program| &mut program.session)
+            .with_commands(|program| &mut program.assets)
             .with_target("world", |program| &mut program.session.world, |world| world.objects.rebuild())
     }
 

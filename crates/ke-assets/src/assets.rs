@@ -90,8 +90,35 @@ pub struct Problem {
     pub needed_by: Vec<Box<str>>,
 }
 
+/// What is known of an asset.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Reflect)]
+pub struct Listing {
+    /// Its kind.
+    pub kind: AssetKind,
+    /// Its name.
+    pub name: Box<str>,
+    /// How far it is.
+    pub progress: Progress,
+    /// How many bytes it takes.
+    #[reflect(unit = "bytes")]
+    pub bytes: u64,
+    /// Where it came from, unless it is a stand-in.
+    pub origin: Option<Origin>,
+}
+
+/// A [`State`] without the asset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Reflect)]
+pub enum Progress {
+    /// It isn't there.
+    Waiting,
+    /// It is there.
+    Ready,
+    /// It is missing or broken, and something else is shown.
+    StandIn,
+}
+
 /// Where a loaded asset came from.
-#[derive(Clone, Debug, PartialEq, Eq, Reflect)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Reflect)]
 pub struct Origin {
     /// The layer of its main file.
     pub layer: Layer,
@@ -171,6 +198,29 @@ impl Assets {
     /// Loads an asset and what it needs, without keeping it beyond the memory budget.
     pub fn ask<T: Asset>(&self, handle: Handle<T>, priority: Priority) {
         self.change(|shelf| shelf.ask(handle.slot, priority));
+    }
+
+    /// Loads assets by their names, as [`ask`](Self::ask) does with one. [`module_assets`](crate::module_assets) names those
+    /// of a module.
+    pub fn ask_all<'a>(
+        &self,
+        assets: impl IntoIterator<Item = &'a (AssetKind, Box<str>)>,
+        priority: Priority,
+    ) -> Vec<AnyHandle> {
+        let mut handles = Vec::new();
+        self.change(|shelf| {
+            for (kind, name) in assets {
+                let slot = shelf.slot(*kind, name);
+                shelf.ask(slot, priority);
+                handles.push(AnyHandle::new(*kind, slot));
+            }
+        });
+        handles
+    }
+
+    /// What is known of these assets and of all that they need, in the order of kinds and names.
+    pub fn list(&self, assets: &[AnyHandle]) -> Vec<Listing> {
+        self.lock().list(assets.iter().map(|asset| asset.slot()))
     }
 
     /// What there is of an asset right now. Never waits for loading.
@@ -267,9 +317,7 @@ impl Assets {
     /// reads them. Without a store that is of no use.
     pub fn convert_all(&self) {
         let layers = self.layers();
-        let textures = [ResType::TPC, ResType::DDS, ResType::TGA].map(|kind| layers.names(kind));
-        let textures: BTreeSet<Box<str>> = textures.into_iter().flatten().collect();
-        let models = layers.names(ResType::MDL);
+        let (textures, models) = (layers.textures(), layers.names(ResType::MDL));
         let kinds = [AssetKind::Model, AssetKind::Rig, AssetKind::Shape];
         let models = models.iter().flat_map(|name| kinds.map(|kind| (kind, Arc::from(&**name))));
         let all = models.chain(textures.iter().map(|name| (AssetKind::Texture, Arc::from(&**name))));

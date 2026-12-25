@@ -37,6 +37,7 @@ dependencies = [
 name = "ke-engine"
 version = "0.1.0"
 dependencies = [
+ "ke-assets",
  "ke-gpu",
  "ke-hlsl",
  "ke-log",

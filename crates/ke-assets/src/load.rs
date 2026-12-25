@@ -53,10 +53,9 @@ pub(crate) fn load(
         return Ok(None);
     }
     let _claim = store.map(|store| store.claim(key));
-    let origin = Origin {
-        layer: sources.files[0].layer(),
-        places: sources.files.iter().map(|file| file.place().into_owned()).collect(),
-    };
+    let mut places: Vec<String> = sources.files.iter().map(|file| file.place().into_owned()).collect();
+    places.dedup();
+    let origin = Origin { layer: sources.files[0].layer(), places };
     let ready = |entry: Entry, (value, needs), is_new| {
         Some(Loaded { key, value, needs, info_bytes: entry.info.len(), data: entry.data, origin, is_new })
     };

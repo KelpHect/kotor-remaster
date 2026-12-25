@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::AnyHandle;
 use crate::asset::{AnyAsset, AssetKind, Converter};
-use crate::assets::{Origin, Priority, Problem, Usage};
+use crate::assets::{Listing, Origin, Priority, Problem, Progress, Usage};
 use crate::layers::Layers;
 use crate::load::{Fault, Loaded};
 use crate::store::Key;
@@ -214,6 +214,37 @@ impl Shelf {
             }
         };
         self.problems.iter().map(problem).collect()
+    }
+
+    /// These assets and all that they are known to need.
+    pub(crate) fn list(&self, indices: impl Iterator<Item = u32>) -> Vec<Listing> {
+        let (mut open, mut seen) = (indices.collect::<Vec<u32>>(), BTreeSet::new());
+        while let Some(index) = open.pop() {
+            if seen.insert(index)
+                && let Some(content) = &self.slots[index as usize].content
+            {
+                open.extend(&content.needs);
+            }
+        }
+        let listing = |index: u32| {
+            let slot = &self.slots[index as usize];
+            let content = slot.content.as_ref().filter(|_| slot.shown);
+            let origin = content.and_then(|content| Some(content.source.as_ref()?.1.clone()));
+            Listing {
+                kind: slot.kind,
+                name: (*slot.name).into(),
+                progress: match content {
+                    None => Progress::Waiting,
+                    Some(_) if origin.is_none() => Progress::StandIn,
+                    Some(_) => Progress::Ready,
+                },
+                bytes: content.map_or(0, |content| content.bytes),
+                origin,
+            }
+        };
+        let mut list: Vec<Listing> = seen.into_iter().map(listing).collect();
+        list.sort_unstable();
+        list
     }
 
     pub(crate) fn is_complete(&self, index: u32) -> bool {

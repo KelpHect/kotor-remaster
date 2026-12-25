@@ -2,12 +2,15 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ke_assets::{Assets, Geometry, Layers, Mesh, MeshKind, Meshlet, Model, Options, Priority, State};
+use ke_assets::{
+    AssetKind, Assets, Geometry, Layers, Mesh, MeshKind, Meshlet, Model, Options, Priority, State, module_assets,
+};
 use ke_formats::model::{self, MeshKind as FileKind, NodeKind};
 use ke_formats::{Install, ResId, ResRef, ResType};
 use ke_jobs::Background;
@@ -65,6 +68,41 @@ fn everything_of_k1_converts() {
 #[ignore = "needs KOTOR2_INSTALL"]
 fn everything_of_k2_converts() {
     everything_converts("KOTOR2_INSTALL", 3 * 3237 + 9055);
+}
+
+/// Every module says what it is made of, and no name leads to nothing.
+fn modules_name_what_exists(variable: &str) {
+    let install = install(variable);
+    let files = fs::read_dir(install.root().join("modules")).expect("the game has modules");
+    let names = files.filter_map(|file| file.ok()?.file_name().into_string().ok()).map(|name| name.to_lowercase());
+    let modules: Vec<String> = names.filter_map(|name| Some(name.strip_suffix("_s.rim")?.to_owned())).collect();
+    let mut unknown = BTreeSet::new();
+    for module in &modules {
+        let mut game = install.resources().clone();
+        game.mount_module(ResRef::new(module).expect("a short name"), None).expect("the module is whole");
+        let names = module_assets(&game).unwrap_or_else(|error| panic!("{module}: {error}"));
+        assert!(names.iter().any(|(kind, _)| *kind == AssetKind::Model), "{module} has a room at least");
+        let layers = Layers::new(game);
+        let is_unknown = |(kind, name): &(AssetKind, Box<str>)| match kind {
+            AssetKind::Texture => layers.find_texture(name).is_none(),
+            _ => layers.find(name, ResType::MDL).is_none(),
+        };
+        unknown.extend(names.into_iter().filter(is_unknown).map(|(kind, name)| format!("{kind} {name}")));
+    }
+    assert!(modules.len() > 80, "{modules:?}");
+    assert_eq!(unknown, BTreeSet::new());
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn modules_of_k1_name_what_exists() {
+    modules_name_what_exists("KOTOR_INSTALL");
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn modules_of_k2_name_what_exists() {
+    modules_name_what_exists("KOTOR2_INSTALL");
 }
 
 /// The data of a model, read as a shader does.

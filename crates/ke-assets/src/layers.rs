@@ -62,7 +62,7 @@ enum Source {
 }
 
 /// The types a picture can have, the one the games prefer first (K1 0x0070d510).
-const PICTURES: [ResType; 3] = [ResType::TPC, ResType::DDS, ResType::TGA];
+pub(crate) const PICTURES: [ResType; 3] = [ResType::TPC, ResType::DDS, ResType::TGA];
 
 impl Layers {
     /// The game and its mods alone, with what is mounted now.
@@ -149,6 +149,11 @@ impl Layers {
         let own = self.folders.iter().flat_map(|folder| folder.files.keys());
         let own = own.filter(|(file_kind, _)| *file_kind == kind).map(|(_, name)| name.clone());
         own.chain(self.game.names(kind).into_iter().map(|name| name.as_str().into())).collect()
+    }
+
+    /// The names of all textures, in alphabetical order.
+    pub fn textures(&self) -> BTreeSet<Box<str>> {
+        PICTURES.into_iter().flat_map(|kind| self.names(kind)).collect()
     }
 
     fn own<'a>(&'a self, name: &'a str, kind: ResType) -> impl Iterator<Item = Found> + 'a {

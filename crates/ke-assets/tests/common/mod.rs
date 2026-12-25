@@ -8,8 +8,9 @@ use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use ke_assets::{Assets, Layers, Options};
+use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::model::made_up;
-use ke_formats::{Game, Install, ResId, ResRef, ResType, StoredName};
+use ke_formats::{ArchiveWriter, Game, Install, ResId, ResRef, ResType, RimLayout, StoredName};
 use ke_jobs::Background;
 
 /// More memory than any made-up content takes.
@@ -167,6 +168,89 @@ pub fn small_scene(test: &str) -> TestInstall {
         ("shine.tga", tga(2, BLUE)),
     ];
     TestInstall::new(test, &files)
+}
+
+/// A game with the module `scene`: a room with a door, a box, a pouch on the ground, a person with a robe and a blade, a
+/// beast that comes later, and somebody who rides through it. Of the models only that of the room, the person and the blade
+/// exist, of the textures only that of the robe.
+pub fn module_scene(test: &str) -> TestInstall {
+    let same = ["tar_wall01", "m01aa_01a_lm0", "fx_spark", "lens_flare1"].map(|texture| (texture, "cloth01"));
+    let none = ["s_female02", "v_chunk", "plc_bench"].map(|model| (model, "null"));
+    let [mdl, mdx] = model(&[&same[..], &none].concat());
+    let models = ["hero", "room_a", "w_blade_002"]
+        .map(|name| [(format!("{name}.mdl"), mdl.clone()), (format!("{name}.mdx"), mdx.clone())]);
+    let table = |text: &str| format!("2DA V2.0\n\n{text}\n").into_bytes();
+    let number = |label, number| (label, Value::U8(number));
+    let named = |label, name: &str| (label, Value::ResRef(name.into()));
+    let list = |label, id, fields: &[(&str, Value)]| (label, Value::List(vec![structure(id, fields)]));
+    let person = Value::List(vec![
+        structure(2, &[named("EquippedRes", "robe")]),
+        structure(16, &[named("EquippedRes", "blade")]),
+    ]);
+    let others = [
+        (
+            "appearance.2da",
+            table(
+                "modeltype race racetex modela texa modelb texb normalhead\n\
+                 0 B none none bare skin hero cloth 1\n1 S beast fur bare skin hero cloth 1",
+            ),
+        ),
+        ("heads.2da", table("head\n0 head_other\n1 head_a")),
+        (
+            "baseitems.2da",
+            table("itemclass defaultmodel bodyvar\n0 cl i_null B\n1 w_blade i_null A\n2 pouch w_pouch A"),
+        ),
+        ("placeables.2da", table("modelname\n0 plc_box")),
+        ("genericdoors.2da", table("modelname\n0 dor_a")),
+        ("person.utc", gff(&[("Appearance_Type", Value::U16(0)), ("Equip_ItemList", person)])),
+        ("beast.utc", gff(&[("Appearance_Type", Value::U16(1))])),
+        ("ambush.ute", gff(&[list("CreatureList", 0, &[named("ResRef", "beast")])])),
+        ("robe.uti", gff(&[("BaseItem", Value::I32(0)), number("TextureVar", 7)])),
+        ("blade.uti", gff(&[("BaseItem", Value::I32(1)), number("ModelVariation", 2)])),
+        ("pouch.uti", gff(&[("BaseItem", Value::I32(2)), number("ModelVariation", 1)])),
+        ("gate.utd", gff(&[number("GenericType", 0)])),
+        ("box.utp", gff(&[("Appearance", Value::U32(0))])),
+        ("cloth01.tga", tga(4, RED)),
+    ];
+    let models = models.iter().flatten().map(|(name, bytes)| (name.as_str(), bytes.clone()));
+    let install = TestInstall::new(test, &models.chain(others).collect::<Vec<_>>());
+
+    let gun = [named("Gun_Model", "gun"), ("Bullet", Value::Struct(structure(0, &[named("Bullet_Model", "bolt")])))];
+    let rider = [list("Models", 0, &[named("Model", "bike")]), list("Gun_Banks", 0, &gun)];
+    let area = [
+        named("DefaultEnvMap", "sky"),
+        named("Grass_TexName", "grass"),
+        ("Grass_Density", Value::F32(1.0)),
+        ("MiniGame", Value::Struct(structure(0, &[("Player", Value::Struct(structure(0, &rider)))]))),
+    ];
+    let placed = |label, id, template| list(label, id, &[named("TemplateResRef", template)]);
+    let content = [
+        number("UseTemplates", 1),
+        placed("Creature List", 4, "person"),
+        placed("Encounter List", 7, "ambush"),
+        placed("Door List", 8, "gate"),
+        placed("Placeable List", 9, "box"),
+        placed("List", 0, "pouch"),
+    ];
+    let layout = "beginlayout\nroomcount 2\nroom_a 0 0 0\nno_room 0 0 0\ntrackcount 0\nobstaclecount 0\ndonelayout\n";
+    let mut module = ArchiveWriter::new();
+    let mut add = |name, kind, bytes: &[u8]| module.add(ResRef::new(name).expect("short"), kind, bytes);
+    add("module", ResType::IFO, &gff(&[list("Mod_Area_list", 6, &[named("Area_Name", "yard")])]));
+    add("yard", ResType::ARE, &gff(&area));
+    add("yard", ResType::GIT, &gff(&content));
+    add("yard", ResType::LYT, layout.as_bytes());
+    install.write("modules/scene.rim", &module.into_rim(RimLayout::Spaced));
+    install
+}
+
+fn structure(id: u32, fields: &[(&str, Value)]) -> Struct {
+    let mut structure = Struct::new(id);
+    fields.iter().for_each(|(label, value)| structure.set(label, value.clone()));
+    structure
+}
+
+fn gff(fields: &[(&str, Value)]) -> Vec<u8> {
+    Gff::new(*b"GFF ", structure(0, fields)).write()
 }
 
 /// Waits until all is loaded.

@@ -17,5 +17,9 @@ ke-reflect.workspace = true
 [dev-dependencies]
 ke-formats = { workspace = true, features = ["test-util"] }
 
+[[bench]]
+name = "modules"
+harness = false
+
 [lints]
 workspace = true

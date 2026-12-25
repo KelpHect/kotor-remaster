@@ -16,13 +16,13 @@ use crate::{Model, Rig, Shape, Texture, convert, stand_in};
 /// What kind of content an asset is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub enum AssetKind {
-    /// A [`Texture`].
+    /// A picture on a surface: a [`Texture`].
     Texture,
-    /// A [`Model`].
+    /// What is drawn of a model: a [`Model`].
     Model,
-    /// The [`Rig`] of a model.
+    /// What moves and shines in a model: its [`Rig`].
     Rig,
-    /// The [`Shape`] of a model.
+    /// What is hit of a model: its [`Shape`].
     Shape,
 }
 
@@ -153,6 +153,15 @@ impl AnyHandle {
             AssetKind::Model => Self::Model(Handle::new(slot)),
             AssetKind::Rig => Self::Rig(Handle::new(slot)),
             AssetKind::Shape => Self::Shape(Handle::new(slot)),
+        }
+    }
+
+    pub(crate) fn slot(self) -> u32 {
+        match self {
+            Self::Texture(handle) => handle.slot,
+            Self::Model(handle) => handle.slot,
+            Self::Rig(handle) => handle.slot,
+            Self::Shape(handle) => handle.slot,
         }
     }
 }

@@ -12,9 +12,11 @@
 mod asset;
 mod assets;
 mod convert;
+mod desk;
 mod layers;
 mod load;
 mod model;
+mod module;
 mod rig;
 mod shape;
 mod shelf;
@@ -23,11 +25,13 @@ mod store;
 mod texture;
 
 pub use asset::{AnyHandle, Asset, AssetKind, Handle};
-pub use assets::{Assets, Hold, Options, Origin, Priority, Problem, State, Usage};
+pub use assets::{Assets, Hold, Listing, Options, Origin, Priority, Problem, Progress, State, Usage};
+pub use desk::AssetDesk;
 pub use layers::{Found, Layer, Layers};
 pub use model::{
     BladeTrail, Bone, Bounds, Caster, CasterFace, DetailLevel, Geometry, Material, Mesh, MeshKind, Meshlet, Model,
 };
+pub use module::module_assets;
 pub use rig::Rig;
 pub use shape::{Ground, Shape, ShapePart};
 pub use texture::{Arrangement, Level, Texture, TextureFormat};
