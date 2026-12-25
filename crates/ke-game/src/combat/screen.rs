@@ -23,9 +23,13 @@ pub(crate) fn fight(world: &World, content: &Content) -> Option<FightView> {
     let state = &creature.combat;
     let is_acting = state.round.is_running() && state.round.has_acted();
     let works = |task: &Task| matches!(task, Task::Combat(Order::Fight | Order::Attack(_) | Order::Reach(_)));
-    let mut queue: Vec<ResRef> = is_acting.then(|| deed_icon(content, state)).flatten().into_iter().collect();
+    let deed = || match leader.tasks.waiting().next() {
+        Some(task @ Task::Item(item::Order::Use(_))) => task_icon(world, content, task),
+        _ => deed_icon(content, state),
+    };
+    let mut queue: Vec<ResRef> = is_acting.then(deed).flatten().into_iter().collect();
     if is_acting || leader.tasks.waiting().any(works) {
-        queue.extend(state.list().filter_map(|task| task_icon(content, task)));
+        queue.extend(state.list().filter_map(|task| task_icon(world, content, task)));
         if queue.is_empty() {
             queue.extend(ResRef::new(ATTACK));
         }
@@ -55,17 +59,19 @@ fn attack_icon(content: &Content, feat: Option<FeatId>) -> Option<ResRef> {
 }
 
 /// The picture of something in the list (K1 0x00686fb0).
-fn task_icon(content: &Content, task: &Task) -> Option<ResRef> {
+fn task_icon(world: &World, content: &Content, task: &Task) -> Option<ResRef> {
     match task {
         Task::Combat(Order::Attack(assault)) => attack_icon(content, assault.feat),
         Task::Item(item::Order::PutOn { .. }) => ResRef::new("i_equip"),
         Task::Item(item::Order::TakeOff { .. }) => ResRef::new("i_unequip"),
+        Task::Item(item::Order::Use(usage)) => item::icon(content, world.objects.get(usage.item)?.item()?),
         _ => None,
     }
 }
 
 /// What the leader can do to an enemy, in the three slots of the target menu: the special attacks for its weapon and an
-/// ordinary one, then Force powers, then grenades (K1 0x00619950, 0x00619b10). Nothing for somebody who isn't an enemy.
+/// ordinary one, then Force powers, which are still missing here, then grenades (K1 0x00619950, 0x00619b10). Nothing for
+/// somebody who isn't an enemy.
 pub fn offers(world: &World, content: &Content, target: ObjectId) -> [Vec<ActionView>; 3] {
     let id = world.party.leader();
     let (Some(leader), Some(rules)) = (world.objects.get(id), content.rules()) else { return Default::default() };
@@ -100,5 +106,5 @@ pub fn offers(world: &World, content: &Content, target: ObjectId) -> [Vec<Action
         count: 1,
         hindrance: None,
     });
-    [known.chain(plain).collect(), Vec::new(), Vec::new()]
+    [known.chain(plain).collect(), Vec::new(), item::grenades(world, content)]
 }

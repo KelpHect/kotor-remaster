@@ -1,5 +1,6 @@
 //! What the screens show of items.
 
+use ke_formats::ResRef;
 use ke_formats::gff::Gender;
 use ke_frame::{
     ActionView, ChoiceView, ContainerView, Fit, GoodsView, HandView, Hindrance, ItemView, ObjectId, PlaceView,
@@ -10,7 +11,7 @@ use ke_rules::{Creature, Equipment, Hand, Race, Slot, Station, Wearer, Wield};
 use super::inventory::{carried, item};
 use super::screen::Screen;
 use super::usage::Use;
-use super::{Property, base, bench, craft, store, task, usage, wear};
+use super::{Item, Property, base, bench, craft, store, task, usage, wear};
 use crate::content::Content;
 use crate::messages::{self, words};
 use crate::object::{Object, by_rules, by_rules_wearing};
@@ -58,13 +59,11 @@ pub(super) fn look(content: &Content, object: &Object) -> Option<ItemView> {
     let part = object.item()?;
     let base = base(content, part)?;
     let words = if part.identified { &part.words.identified } else { &part.words.unidentified };
-    // Clothes are told apart by their textures (K1 0x005556b0).
-    let icon = base.icon(if base.is_body { part.texture } else { part.model });
     Some(ItemView {
         object: ObjectId::INVALID,
         name: content.phrase(&object.name, Gender::Male),
         description: content.phrase(words, Gender::Male),
-        icon: icon.map(|icon| icon.to_string()).unwrap_or_default(),
+        icon: icon(content, part).map(|icon| icon.to_string()).unwrap_or_default(),
         base: part.base.0,
         count: part.count.max(0) as u32,
         charges: part.charges,
@@ -80,6 +79,12 @@ pub(super) fn look(content: &Content, object: &Object) -> Option<ItemView> {
         is_usable: false,
         refusal: None,
     })
+}
+
+/// The picture of an item. Clothes are told apart by their textures (K1 0x005556b0).
+pub(crate) fn icon(content: &Content, item: &Item) -> Option<ResRef> {
+    let base = base(content, item)?;
+    base.icon(if base.is_body { item.texture } else { item.model })
 }
 
 /// Something that an item does, for the screen to put into words.
@@ -137,7 +142,7 @@ pub fn action(world: &World, content: &Content, id: ObjectId) -> Option<ActionVi
     Some(ActionView {
         action: PlayerAction::Item(id),
         name: content.phrase(&object.name, Gender::Male),
-        icon: base(content, item)?.icon(item.model).unwrap_or_default(),
+        icon: icon(content, item).unwrap_or_default(),
         count: item.count.max(0) as u32,
         hindrance: None,
     })

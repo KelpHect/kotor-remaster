@@ -7,9 +7,11 @@ use common::{Code, Play};
 use ke_formats::Game;
 use ke_formats::gff::Value;
 use ke_frame::{ActionView, Command, Hindrance, ItemCommand, ObjectId, PlayerAction, Words};
+use ke_game::faction::Factions;
 use ke_game::object::Object;
-use ke_game::{item, view};
+use ke_game::{combat, item, view};
 use ke_math::Vec3;
+use ke_rules::testing::table;
 use ke_script::Action;
 
 /// Rows of `baseitems.2da`.
@@ -154,6 +156,31 @@ fn a_grenade_flies_to_where_the_target_stands() {
     let x = play.object(hero).position().x;
     assert!((9.0..10.0).contains(&x), "he ran until it was near enough: {x}");
     assert_eq!(count(&play, "grenade"), 1);
+}
+
+#[test]
+fn a_fight_offers_grenades_and_shows_the_one_that_is_thrown() {
+    let (mut play, hero) = play();
+    let foe = play.fighter("foe", 2.2);
+    let grenade = play.give(hero, "grenade", 2);
+    let offers = |play: &Play| combat::offers(&play.world, &play.content, foe)[2].clone();
+    assert_eq!(offers(&play), [], "nobody throws anything at a friend");
+    play.object(foe).faction = 1;
+    play.world.factions = Factions::read(&table("label hostile friendly\n0 Player 0 100\n1 Hostile 100 0"));
+    let [offer] = &offers(&play)[..] else { panic!("one kind of grenade") };
+    assert_eq!((offer.action, offer.count), (PlayerAction::Item(grenade), 2));
+    let icon = offer.icon;
+    play.printed(hero, Code::new().int(0).with_call(play.the(foe)).call(Action::ActionAttack));
+    act(&mut play, grenade, foe);
+    // It waits behind the attack at first, and then it is what he does.
+    let place = |play: &mut Play| {
+        play.step();
+        let fight = view(&play.world, &play.content, &play.output).playing.fight?;
+        fight.queue.iter().position(|picture| *picture == icon)
+    };
+    let mut places: Vec<_> = (0..400).filter_map(|_| place(&mut play)).collect();
+    places.dedup();
+    assert_eq!(places, [1, 0]);
 }
 
 #[test]
