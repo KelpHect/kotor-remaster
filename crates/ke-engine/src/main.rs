@@ -140,8 +140,8 @@ impl Threads {
             let _closes = ClosesWindow(handle);
             let _ends = EndsWithThread(exchange.clone());
             let _on_time = run_on_time();
-            let front = Front::new(Pace::Live, workers, [0; 2]);
-            render::run(handle, &happened, &exchange, front, &options, &folders)
+            let front = Front::new(Pace::Live, workers.clone(), [0; 2]);
+            render::run(handle, &happened, &exchange, front, &options, &folders, &workers)
         })?;
         Ok(Self { window, game, renderer })
     }

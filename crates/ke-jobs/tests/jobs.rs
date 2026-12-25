@@ -211,7 +211,7 @@ fn the_threads_can_end_with_their_own_work() {
 
 #[cfg(not(miri))]
 #[test]
-fn the_frame_goes_before_the_background() {
+fn the_frame_goes_before_the_background_unless_that_hurries() {
     // SAFETY: these are the signatures in the Windows headers, and neither function touches memory of the caller.
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -219,7 +219,16 @@ fn the_frame_goes_before_the_background() {
         safe fn GetThreadPriority(thread: *mut std::ffi::c_void) -> i32;
     }
     let priority = || GetThreadPriority(GetCurrentThread());
-    let mut requests = background(1).requests();
-    requests.ask(priority);
-    assert_eq!((requests.wait(), priority()), (Some(-1), 0));
+    let threads = background(1);
+    let mut requests = threads.requests();
+    let mut theirs = || {
+        requests.ask(priority);
+        requests.wait()
+    };
+    assert_eq!((theirs(), priority()), (Some(-1), 0));
+    // Somebody waits for them.
+    threads.hurry();
+    assert_eq!(theirs(), Some(0));
+    threads.step_back();
+    assert_eq!(theirs(), Some(-1));
 }

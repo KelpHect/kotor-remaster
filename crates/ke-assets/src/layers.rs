@@ -85,6 +85,15 @@ impl Layers {
         &self.game
     }
 
+    /// Takes the files of a module in place of those of the module before.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such module or one of its archives is damaged. Then nothing changes.
+    pub fn mount_module(&mut self, module: ResRef) -> Result<(), ReadError> {
+        self.game.mount_module(module, None)
+    }
+
     /// The same places after looking again for loose files, because some came, went or changed.
     ///
     /// # Errors

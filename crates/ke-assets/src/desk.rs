@@ -208,6 +208,12 @@ impl AssetDesk {
     pub fn new(store: Option<PathBuf>) -> Self {
         Self { store, open: None }
     }
+
+    /// Lets tools look at what the program itself has loaded, until they open something else. `module` is the one that is
+    /// mounted.
+    pub fn show(&mut self, assets: Assets, module: Option<ResRef>) {
+        self.open = Some(Open { assets, module });
+    }
 }
 
 impl Open {

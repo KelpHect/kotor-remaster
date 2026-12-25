@@ -1,10 +1,10 @@
-//! A small game for tests: the buttons of the main menu, and the movies before it.
+//! A small game for tests: the buttons of the main menu, the movies before it, and two modules with an empty area.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use ke_formats::gff::{Gff, Struct, Value};
-use ke_formats::{Game, made_up};
+use ke_formats::{ArchiveWriter, Game, ResRef, ResType, RimLayout, made_up};
 
 /// A folder for a test, which is deleted at the end.
 pub struct Folder(pub PathBuf);
@@ -49,7 +49,7 @@ const TABLES: [(&str, &str); 8] = [
 /// Writes the game to a folder.
 fn write(folder: &Path, game: Game) {
     let menu = layout(&["BTN_NEWGAME", "BTN_LOADGAME", "BTN_MOVIES", "BTN_OPTIONS", "BTN_EXIT"]);
-    let mut files = vec![("mainmenu.gui", menu)];
+    let mut files = vec![("mainmenu.gui", menu), ("loadscreen.gui", layout(&[]))];
     files.extend(TABLES.map(|(table, column)| (table, format!("2DA V2.0\n\n{column}\n0 ****\n").into_bytes())));
     made_up::install(folder, game, &files);
     fs::write(folder.join("dialog.tlk"), made_up::talk_table(&[])).expect("the folder is new");
@@ -58,6 +58,26 @@ fn write(folder: &Path, game: Game) {
         let file = folder.join("movies").join(movie).with_extension("bik");
         fs::write(file, ke_movie::testing::movie(PICTURES)).expect("the folder is new");
     }
+    fs::create_dir(folder.join("modules")).expect("the folder is new");
+    // Where a new game of K1 begins, and where it goes on.
+    for name in ["end_m01aa", "end_m01ab"] {
+        fs::write(folder.join("modules").join(name).with_extension("rim"), module(name)).expect("the folder is new");
+    }
+}
+
+/// A module with an area of its own name in which there is nothing.
+fn module(name: &str) -> Vec<u8> {
+    let mut area = Struct::new(6);
+    area.set("Area_Name", Value::ResRef(name.into()));
+    let mut information = Struct::new(u32::MAX);
+    information.set("Mod_Area_list", Value::List(vec![area]));
+    let empty = || Struct::new(u32::MAX);
+    let mut module = ArchiveWriter::new();
+    let files = [("module", ResType::IFO, information), (name, ResType::ARE, empty()), (name, ResType::GIT, empty())];
+    for (name, kind, root) in files {
+        module.add(ResRef::new(name).expect("short"), kind, &Gff::new(*b"GFF ", root).write());
+    }
+    module.into_rim(RimLayout::Spaced)
 }
 
 /// A page with these buttons below each other.

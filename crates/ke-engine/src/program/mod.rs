@@ -3,19 +3,26 @@
 //! It runs on the thread of the game, or wherever a test or a tool calls it. It never waits for the disk: files are read and
 //! written by background threads, and what they bring is taken in at the start of a step.
 
+mod loading;
 mod playlist;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use ke_assets::{Priority, module_assets};
 use ke_audio::Setting;
 use ke_formats::{Game, Install, ReadError, ResRef};
-use ke_frame::{Activity, MusicChange, ProgramCommand, ProgramView, Settings, SoundEvent, SoundMode};
+use ke_frame::{
+    Activity, Command, InterfaceView, LoadingView, MusicChange, Notice, PartyCommand, ProgramCommand, ProgramView,
+    Settings, SoundEvent, SoundMode, StepInput,
+};
+use ke_game::{module, snapshot, view};
 use ke_jobs::{Background, Requests};
 use ke_platform::WindowHandle;
-use ke_play::Session;
+use ke_play::{Files, Journey, PlayError, Session};
 
-use crate::exchange::{Moment, Wishes};
+use crate::exchange::{Moment, Wishes, WorldNow};
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::installs::Places;
@@ -23,6 +30,7 @@ use crate::kept::Keeper;
 use crate::open_game::OpenGame;
 use crate::pace::Pace;
 use crate::speakers::Speakers;
+use loading::Hints;
 use playlist::Playlist;
 
 /// What the command line wants of the program.
@@ -55,7 +63,15 @@ pub struct Program {
     game: Option<Arc<OpenGame>>,
     speakers: Option<Arc<Speakers>>,
     playlist: Playlist,
+    hints: Hints,
+    /// What the program wants the game to do in the next step.
+    commands: Vec<Command>,
+    /// How many steps it has made.
+    steps: u64,
     view: Arc<ProgramView>,
+    play: Arc<InterfaceView>,
+    world: Option<WorldNow>,
+    notices: Vec<Notice>,
     /// What the speakers were told last.
     mode: SoundMode,
     /// What the next step tells the speakers.
@@ -77,7 +93,29 @@ enum Stage {
     /// The player chooses one of these.
     Choosing(Vec<Install>),
     Menu,
+    /// A module is opened.
+    Travelling(Requests<Result<Journey, PlayError>>),
+    /// The module comes to life behind the loading screen.
+    Arriving(Arrival),
+    Playing,
 }
+
+/// The time between the opening of a module and the moment when the player sees it.
+#[derive(Debug)]
+struct Arrival {
+    /// When the module was open.
+    opened: Instant,
+    /// The first step of the program after which everybody was there.
+    complete: Option<u64>,
+    /// How much was still to be loaded at most.
+    most: u32,
+}
+
+/// How much of a loading screen's bar is for the files that the game needs. The rest is for models and textures.
+const OPENING: u8 = 30;
+
+/// The longest that the player waits for models and textures. Whatever comes later appears in the running game.
+const LONGEST_ARRIVAL: f32 = 20.0;
 
 impl Program {
     /// Reads what an earlier run has kept. The first step begins with the rest.
@@ -93,7 +131,13 @@ impl Program {
             game: None,
             speakers: None,
             playlist: Playlist::default(),
+            hints: Hints::default(),
+            commands: Vec::new(),
+            steps: 0,
             view: Arc::default(),
+            play: Arc::default(),
+            world: None,
+            notices: Vec::new(),
             mode: SoundMode::default(),
             sounds: Vec::new(),
             is_ending: false,
@@ -126,22 +170,29 @@ impl Program {
         &self.view
     }
 
+    /// The game whose files are open.
+    pub fn game(&self) -> Option<&Arc<OpenGame>> {
+        self.game.as_ref()
+    }
+
     /// Whether the player has left the program.
     pub fn is_ending(&self) -> bool {
         self.is_ending
     }
 
     /// Does what a sixtieth of a second brings, and gives what can be seen after it.
-    pub fn step(&mut self, wishes: Wishes) -> Result<Moment, Failure> {
-        for command in wishes.program {
+    pub fn step(&mut self, wishes: Wishes, due: Instant) -> Result<Moment, Failure> {
+        let Wishes { movement, heading, commands, program, sounds, is_away, is_covered, drawn } = wishes;
+        self.steps += 1;
+        for command in program {
             self.obey(command);
         }
-        self.go_on()?;
-        self.sounds.extend(wishes.sounds.iter().map(|sound| SoundEvent::Interface(sound.0)));
-        self.set_mode(wishes.is_away);
+        self.go_on(StepInput { movement, heading, commands }, drawn)?;
+        self.sounds.extend(sounds.iter().map(|sound| SoundEvent::Interface(sound.0)));
+        self.set_mode(is_away, is_covered);
         if let Some(speakers) = &self.speakers {
             speakers.report();
-            speakers.audio.step(0, std::mem::take(&mut self.sounds));
+            speakers.audio.step(self.session.world.clock.step(), std::mem::take(&mut self.sounds));
         }
         self.sounds.clear();
         self.keeper.update();
@@ -149,16 +200,22 @@ impl Program {
             Arc::make_mut(&mut self.view).movie = self.playlist.now().cloned();
         }
         Ok(Moment {
+            number: self.steps,
+            due,
+            program: self.view.clone(),
             game: self.game.clone(),
             speakers: self.speakers.clone(),
-            program: self.view.clone(),
-            play: Arc::default(),
+            play: self.play.clone(),
+            world: self.world.clone(),
+            notices: std::mem::take(&mut self.notices),
         })
     }
 
     fn obey(&mut self, command: ProgramCommand) {
         match command {
             ProgramCommand::ChooseGame(game) => self.choose(game),
+            ProgramCommand::NewGame => self.begin_game(),
+            ProgramCommand::ToMainMenu => self.enter_menu(false),
             ProgramCommand::ChangeSettings(settings) => self.change_settings(*settings),
             ProgramCommand::PlayMovie { name } => self.playlist.add(&name),
             ProgramCommand::EndMovie { number } => self.playlist.end(number),
@@ -167,8 +224,8 @@ impl Program {
         }
     }
 
-    /// Takes in what the background threads have brought.
-    fn go_on(&mut self) -> Result<(), Failure> {
+    /// Takes in what the background threads have brought, and lets the game go on.
+    fn go_on(&mut self, input: StepInput, drawn: Option<u64>) -> Result<(), Failure> {
         match &mut self.stage {
             Stage::Start => self.stage = Stage::Finding(self.look_for_games()),
             Stage::Finding(request) => {
@@ -182,7 +239,15 @@ impl Program {
                     self.enter(opened?, all)?;
                 }
             }
-            Stage::Empty | Stage::Choosing(_) | Stage::Menu => {}
+            Stage::Travelling(request) => {
+                if let Some(journey) = self.pace.collect(request) {
+                    self.arrive(journey);
+                }
+            }
+            Stage::Arriving(_) => self.come_to_life(drawn)?,
+            // The world waits for movies.
+            Stage::Playing if self.playlist.now().is_none() => self.play(input)?,
+            Stage::Empty | Stage::Choosing(_) | Stage::Menu | Stage::Playing => {}
         }
         Ok(())
     }
@@ -270,7 +335,6 @@ impl Program {
     /// Opens the main menu. At the start of the program its movies come first (K1 0x00602dc0, K2 0x007813a0).
     fn enter_menu(&mut self, is_start: bool) {
         let Some(game) = &self.game else { return };
-        self.stage = Stage::Menu;
         if is_start && !self.wanted.skips_intro {
             let intro = match game.game() {
                 Game::K1 => ["leclogo", "biologo", "legal"].as_slice(),
@@ -283,8 +347,136 @@ impl Program {
             Game::K1 => "mus_theme_cult",
             Game::K2 => "mus_sion",
         };
+        if self.world.take().is_some() {
+            self.sounds.push(SoundEvent::LeaveArea);
+        }
+        (self.session, self.play) = (Session::default(), Arc::default());
+        self.workers.step_back();
+        self.sounds.push(SoundEvent::Music(MusicChange::Loading(None)));
         self.sounds.push(SoundEvent::Music(MusicChange::Menu(ResRef::new(music))));
-        self.show(|view| view.activity = Activity::Menu);
+        self.stage = Stage::Menu;
+        self.show(|view| (view.activity, view.loading) = (Activity::Menu, None));
+    }
+
+    /// Starts a new game in the first module.
+    fn begin_game(&mut self) {
+        let Some(game) = &self.game else { return };
+        let first = match game.game() {
+            Game::K1 => "end_m01aa",
+            Game::K2 => "001ebo",
+        };
+        let Some(module) = ResRef::new(first) else { return };
+        let files = Files::with_texts(game.install.clone(), game.texts.clone());
+        let seed = match self.pace {
+            Pace::Live => SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |time| time.subsec_nanos()),
+            Pace::Stepped => 1,
+        };
+        self.travel(module, move || Journey::begin(files, module, seed));
+    }
+
+    /// Has a background thread open a module, behind the loading screen.
+    fn travel(&mut self, module: ResRef, journey: impl FnOnce() -> Result<Journey, PlayError> + Send + 'static) {
+        let Some(game) = &self.game else { return };
+        let hint = self.hints.next(game, self.session.world.visits.modules.contains_key(&module));
+        let loading = loading::view(game, module, hint);
+        self.sounds.push(SoundEvent::LeaveArea);
+        self.sounds.push(SoundEvent::Music(MusicChange::Menu(None)));
+        self.sounds.push(SoundEvent::Music(MusicChange::Loading(loading::music(game, module))));
+        let assets = game.assets.clone();
+        let mut opening = self.workers.requests();
+        // Now the player waits for them.
+        self.workers.hurry();
+        opening.ask(move || {
+            // Models and textures load while the rest of the module is read.
+            let mut layers = (*assets.layers()).clone();
+            layers.mount_module(module)?;
+            let wanted = module_assets(layers.game()).unwrap_or_default();
+            assets.mount(layers);
+            assets.ask_all(&wanted, Priority::Soon);
+            journey()
+        });
+        self.stage = Stage::Travelling(opening);
+        self.show(|view| view.loading = Some(loading));
+    }
+
+    fn arrive(&mut self, journey: Result<Journey, PlayError>) {
+        match journey {
+            Ok(journey) => {
+                self.session.arrive(journey);
+                if let (Some(speakers), Some(game)) = (&self.speakers, &self.game) {
+                    speakers.audio.set(Setting::Library(Box::new(game.assets.layers().game().clone())));
+                }
+                self.stage = Stage::Arriving(Arrival { opened: Instant::now(), complete: None, most: 0 });
+                self.show(|view| view.activity = Activity::Playing);
+            }
+            Err(error) => {
+                ke_log::error!("the game can't go on: {error}");
+                self.enter_menu(false);
+            }
+        }
+    }
+
+    /// Lets the module come to life, and then waits until everything can be seen.
+    fn come_to_life(&mut self, drawn: Option<u64>) -> Result<(), Failure> {
+        if self.session.world.module.stage == module::Stage::Opening {
+            self.step_world(&StepInput::default())?;
+            return Ok(());
+        }
+        let Stage::Arriving(arrival) = &mut self.stage else { return Ok(()) };
+        let complete = *arrival.complete.get_or_insert(self.steps);
+        let waiting = self.game.as_ref().map_or(0, |game| game.assets.usage().waiting);
+        arrival.most = arrival.most.max(waiting);
+        let loaded = 100 - 100 * u64::from(waiting) / u64::from(arrival.most.max(1));
+        let is_over = self.pace == Pace::Stepped
+            || drawn.is_some_and(|drawn| drawn >= complete)
+            || arrival.opened.elapsed().as_secs_f32() > LONGEST_ARRIVAL;
+        let percent = OPENING + (loaded * u64::from(100 - OPENING) / 100) as u8;
+        self.show_progress(percent);
+        if is_over && self.playlist.now().is_none() {
+            self.workers.step_back();
+            self.sounds.push(SoundEvent::Music(MusicChange::Loading(None)));
+            self.stage = Stage::Playing;
+            self.show(|view| view.loading = None);
+            self.commands = for_the_game(&self.view.settings);
+        }
+        Ok(())
+    }
+
+    /// Changes the bar of the loading screen, which never goes back.
+    fn show_progress(&mut self, percent: u8) {
+        if self.view.loading.as_ref().is_some_and(|loading| loading.percent < percent) {
+            self.show(|view| {
+                if let Some(LoadingView { percent: shown, .. }) = &mut view.loading {
+                    *shown = percent;
+                }
+            });
+        }
+    }
+
+    /// Makes a step of the game, and leaves the module when the party does.
+    fn play(&mut self, mut input: StepInput) -> Result<(), Failure> {
+        input.commands.append(&mut self.commands);
+        self.step_world(&input)?;
+        let Some(destination) = &self.session.world.destination else { return Ok(()) };
+        let (module, movies) = (destination.module, destination.movies.clone());
+        if let Some(mut journey) = self.session.depart(input) {
+            movies.iter().for_each(|movie| self.playlist.add(movie.as_str()));
+            self.travel(module, move || journey.go_on().map(|()| journey));
+        }
+        Ok(())
+    }
+
+    fn step_world(&mut self, input: &StepInput) -> Result<(), Failure> {
+        self.session.step(input)?;
+        let output = self.session.output();
+        self.sounds.extend(output.sounds.iter().cloned());
+        self.notices.extend(output.notices.iter().cloned());
+        if let Some(content) = self.session.files().and_then(Files::content) {
+            let world = &self.session.world;
+            self.play = Arc::new(view(world, content, output));
+            self.world = Some(WorldNow { snapshot: Arc::new(snapshot(world, content)), content: Arc::clone(content) });
+        }
+        Ok(())
     }
 
     /// Lets the settings take effect at once and keeps them.
@@ -305,17 +497,21 @@ impl Program {
             }
         }
         self.keeper.now.of_mut(game.game()).settings = settings.clone();
+        if old.gameplay != settings.gameplay {
+            self.commands = for_the_game(&settings);
+        }
         self.show(|view| view.settings = settings);
     }
 
     /// Tells the speakers what may be heard now.
-    fn set_mode(&mut self, is_away: bool) {
-        let mode = if is_away {
-            SoundMode::Away
-        } else if self.playlist.now().is_some() {
-            SoundMode::Movie
-        } else {
-            SoundMode::Screen
+    fn set_mode(&mut self, is_away: bool, is_covered: bool) {
+        let mode = match self.stage {
+            _ if is_away => SoundMode::Away,
+            _ if self.playlist.now().is_some() => SoundMode::Movie,
+            Stage::Playing if is_covered => SoundMode::Screen,
+            Stage::Playing if self.play.paused => SoundMode::Paused,
+            Stage::Playing => SoundMode::Playing,
+            _ => SoundMode::Screen,
         };
         if self.mode != mode {
             self.mode = mode;
@@ -326,6 +522,14 @@ impl Program {
     fn show(&mut self, change: impl FnOnce(&mut ProgramView)) {
         change(Arc::make_mut(&mut self.view));
     }
+}
+
+/// The settings that change how the game goes. It hears of them by commands, which are part of its recording.
+fn for_the_game(settings: &Settings) -> Vec<Command> {
+    vec![
+        Command::SetDifficulty(settings.gameplay.difficulty),
+        Command::Party(PartyCommand::SetAutoLevelUp(settings.gameplay.auto_level_up)),
+    ]
 }
 
 /// The usual sizes of windows that fit a display of this size.

@@ -22,7 +22,8 @@ cargo run -p ke-engine
 cargo run -p ke-engine -- --help
 ```
 
-So far it finds the installed games, plays their first movies and opens the main menu with its options. Settings, the log
+So far it finds the installed games, plays their first movies, opens the main menu with its options, and starts a new game in
+the first module: the keys W and S walk, A and D turn the camera, and Control lets the mouse turn it. Settings, the log
 `engine.log` and everything else that it writes lie in `%LOCALAPPDATA%\kotor-remaster`, or in the folder of `--data`. When
 the program fails, it leaves a folder in `crashes` beside the log: a report, after a failure in native code a small dump, and
 after a hang of the graphics card a DirectX dump file for PIX.

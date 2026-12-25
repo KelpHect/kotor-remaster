@@ -3,10 +3,13 @@
 //! Neither waits for the other. A lock is held for as long as it takes to move a few pointers.
 
 use std::fmt;
+use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
-use ke_frame::{Command, InterfaceView, ProgramCommand, ProgramView};
+use ke_frame::{Command, InterfaceView, Notice, ProgramCommand, ProgramView, Snapshot};
+use ke_game::Content;
 use ke_math::Vec2;
 use ke_ui::Sound;
 
@@ -14,14 +17,40 @@ use crate::front::Front;
 use crate::open_game::OpenGame;
 use crate::speakers::Speakers;
 
-/// Everything that can be seen and heard after a step.
-#[derive(Clone, Debug, Default)]
+/// Everything that can be seen and heard after a step of the program.
+#[derive(Clone, Debug)]
 pub struct Moment {
+    /// The number of the step.
+    pub number: u64,
+    /// When it was due.
+    pub due: Instant,
     pub program: Arc<ProgramView>,
     /// The game whose files are open.
     pub game: Option<Arc<OpenGame>>,
     pub speakers: Option<Arc<Speakers>>,
     pub play: Arc<InterfaceView>,
+    /// The world, while a game runs.
+    pub world: Option<WorldNow>,
+    /// What the player is told of this step.
+    pub notices: Vec<Notice>,
+}
+
+/// The world after a step.
+#[derive(Clone, Debug)]
+pub struct WorldNow {
+    pub snapshot: Arc<Snapshot>,
+    /// The files of the module in which the party is.
+    pub content: Arc<Content>,
+}
+
+/// What the screens know of the last steps.
+#[derive(Clone, Debug)]
+pub struct Moments {
+    /// The last moment but one.
+    pub before: Moment,
+    pub now: Moment,
+    /// What the player is told of all steps since the last picture.
+    pub notices: Vec<Notice>,
 }
 
 /// What the player and the screens want since the last step.
@@ -36,8 +65,10 @@ pub struct Wishes {
     pub sounds: Vec<Sound>,
     /// The player works with another window.
     pub is_away: bool,
-    /// Nothing was missing in the last picture.
-    pub is_picture_complete: bool,
+    /// A page of the menu covers the world.
+    pub is_covered: bool,
+    /// The number of the last step whose picture had nothing missing.
+    pub drawn: Option<u64>,
 }
 
 /// Something that a tool wants to know of the screens, or wants to do with them.
@@ -45,11 +76,45 @@ type Question = Box<dyn FnOnce(&mut Front) + Send>;
 
 #[derive(Default)]
 pub struct Exchange {
-    /// The last moment but one, and the last.
-    moments: Mutex<Option<[Moment; 2]>>,
+    moments: Mutex<Option<Moments>>,
     wishes: Mutex<Wishes>,
     questions: Mutex<Vec<Question>>,
     is_over: AtomicBool,
+}
+
+impl Moment {
+    /// The start of the program, before there is anything to see.
+    pub fn first(due: Instant) -> Self {
+        Self {
+            number: 0,
+            due,
+            program: Arc::default(),
+            game: None,
+            speakers: None,
+            play: Arc::default(),
+            world: None,
+            notices: Vec::new(),
+        }
+    }
+}
+
+impl Moments {
+    /// The start of the program.
+    pub fn first(due: Instant) -> Self {
+        Self { before: Moment::first(due), now: Moment::first(due), notices: Vec::new() }
+    }
+
+    /// Goes on to the next moment.
+    pub fn push(&mut self, mut next: Moment) {
+        self.notices.append(&mut next.notices);
+        self.before = mem::replace(&mut self.now, next);
+    }
+
+    /// Takes them out for a picture. What the player is told now isn't told again.
+    pub fn take(&mut self) -> Self {
+        let notices = mem::take(&mut self.notices);
+        Self { notices, ..self.clone() }
+    }
 }
 
 impl Wishes {
@@ -64,22 +129,20 @@ impl Wishes {
 
     /// Takes everything out but what the player still holds down.
     pub fn take(&mut self) -> Self {
-        let (commands, program) = (std::mem::take(&mut self.commands), std::mem::take(&mut self.program));
-        Self { commands, program, sounds: std::mem::take(&mut self.sounds), ..self.clone() }
+        let (commands, program) = (mem::take(&mut self.commands), mem::take(&mut self.program));
+        Self { commands, program, sounds: mem::take(&mut self.sounds), ..self.clone() }
     }
 }
 
 impl Exchange {
     /// Hands out what a step has made.
     pub fn publish(&self, moment: Moment) {
-        let mut moments = lock(&self.moments);
-        let before = moments.take().map_or_else(|| moment.clone(), |[_, last]| last);
-        *moments = Some([before, moment]);
+        lock(&self.moments).get_or_insert_with(|| Moments::first(moment.due)).push(moment);
     }
 
     /// The last two moments. `None` before the first step.
-    pub fn moments(&self) -> Option<[Moment; 2]> {
-        lock(&self.moments).clone()
+    pub fn moments(&self) -> Option<Moments> {
+        lock(&self.moments).as_mut().map(Moments::take)
     }
 
     pub fn wish(&self, wishes: Wishes) {
@@ -95,7 +158,7 @@ impl Exchange {
     }
 
     pub fn take_questions(&self) -> Vec<impl FnOnce(&mut Front) + use<>> {
-        std::mem::take(&mut *lock(&self.questions))
+        mem::take(&mut *lock(&self.questions))
     }
 
     /// Says that one of the threads has ended, so that the other does, too.

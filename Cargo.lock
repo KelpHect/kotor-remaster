@@ -37,6 +37,7 @@ dependencies = [
 name = "ke-engine"
 version = "0.1.0"
 dependencies = [
+ "ke-anim",
  "ke-assets",
  "ke-audio",
  "ke-formats",

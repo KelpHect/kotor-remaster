@@ -1,3 +1,5 @@
+mod live;
+
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -17,6 +19,8 @@ use crate::start::{RouteStart, Routes, Start};
 use crate::together;
 use crate::troubles::{Trouble, Troubles};
 use crate::visit::{Visit, visit_all};
+
+pub use live::Journey;
 
 /// A game that is played without hands, and the commands for it.
 ///

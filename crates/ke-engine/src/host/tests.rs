@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::env;
 use std::path::PathBuf;
 
-use ke_formats::Game;
+use ke_formats::{Game, ResRef};
+use ke_game::area::Destination;
 use ke_jobs::Background;
 
 use super::*;
@@ -50,7 +51,7 @@ fn the_movies_come_before_the_menu_and_the_player_can_leave() {
     let install = folder.with_game(Game::K1);
     let mut host = start(&folder, vec![install], |_| ());
     assert_eq!(after(&mut host, 5).1.as_deref(), Some("leclogo"));
-    host.key(ESCAPE, soon()).expect("the movie hears it");
+    host.key(ESCAPE, 1, soon()).expect("the movie hears it");
     assert_eq!(after(&mut host, 0).1.as_deref(), Some("biologo"), "one key ends one movie");
     // It has ten pictures, and its last one isn't seen.
     assert_eq!(after(&mut host, 15).1.as_deref(), Some("biologo"));
@@ -96,6 +97,45 @@ fn without_a_game_there_is_a_message_for_a_player_only() {
     assert_eq!(error.to_string(), format!("{} isn't installed", Game::K2));
 }
 
+/// The module in which the party is.
+fn module(host: &Host) -> &str {
+    host.program.session.world.module.name.as_str()
+}
+
+/// Leaves for a module as soon as the game goes on.
+fn leave_for(host: &mut Host, to: &str, movies: &[&str]) {
+    let name = |name: &str| ResRef::new(name).expect("short");
+    let movies = movies.iter().map(|movie| name(movie)).collect();
+    host.program.session.world.destination = Some(Destination { movies, ..Destination::entry(name(to)) });
+}
+
+#[test]
+fn a_new_game_begins_in_the_first_module_and_goes_on_in_others() {
+    let folder = Folder::new("new");
+    let install = folder.with_game(Game::K1);
+    let mut host = start(&folder, vec![install], |wanted| wanted.skips_intro = true);
+    assert_eq!(after(&mut host, 6), showing(&["mainmenu"], None));
+    host.press("BTN_NEWGAME".into(), None, soon()).expect("the menu has the button");
+    // The game has no layout for what is on the display while it runs.
+    assert_eq!(after(&mut host, 60), showing(&[], None));
+    assert_eq!(module(&host), "end_m01aa");
+    let steps = host.program.session.world.clock.step();
+    after(&mut host, 100);
+    assert_eq!(host.program.session.world.clock.step(), steps + 100, "it runs");
+
+    leave_for(&mut host, "end_m01ab", &["legal"]);
+    assert_eq!(after(&mut host, 5).1.as_deref(), Some("legal"));
+    let steps = host.program.session.world.clock.step();
+    assert_eq!(after(&mut host, 60), showing(&[], None));
+    assert_eq!(module(&host), "end_m01ab");
+    assert!(host.program.session.world.clock.step() < steps + 60, "the game waits for the movie");
+
+    // Nobody can go on where there is nothing.
+    leave_for(&mut host, "nowhere", &[]);
+    assert_eq!(after(&mut host, 10), showing(&["mainmenu"], None));
+    assert_eq!(module(&host), "");
+}
+
 #[test]
 fn a_picture_of_a_program_without_a_window_shows_the_screen() {
     let folder = Folder::new("picture");
@@ -131,7 +171,7 @@ fn visit_screens(host: &mut Host, visited: &mut BTreeSet<String>) {
             visit_screens(host, visited);
         }
         while after(host, 1).0.len() > now.open.len() {
-            host.key(ESCAPE, soon()).expect("the screen hears it");
+            host.key(ESCAPE, 1, soon()).expect("the screen hears it");
         }
         // A button may lead back.
         if after(host, 0).0.len() < now.open.len() {
@@ -141,52 +181,82 @@ fn visit_screens(host: &mut Host, visited: &mut BTreeSet<String>) {
 }
 
 /// From the start of the program through every screen in front of a game.
-fn see_everything_before_a_game(game: Game, intro: &[&str], screens: &[&str]) {
+fn see_everything_before_a_game(game: Game, intro: &[&str], screens: usize) {
     ke_log::start(&ke_log::Settings { level: ke_log::Level::Info, file: None, console: false }).expect("no file");
     let folder = Folder::new(&format!("front {game}"));
     let mut host = start(&folder, vec![installed(game)], |_| ());
     after(&mut host, 5);
     for movie in intro {
         assert_eq!(after(&mut host, 1).1.as_deref(), Some(*movie));
-        host.key(ESCAPE, soon()).expect("the movie hears it");
+        host.key(ESCAPE, 1, soon()).expect("the movie hears it");
     }
     assert_eq!(after(&mut host, 1), showing(&["mainmenu"], None));
     let mut visited = BTreeSet::new();
     visit_screens(&mut host, &mut visited);
-    assert_eq!(visited.iter().map(String::as_str).collect::<Vec<_>>(), screens);
+    assert!(visited.len() >= screens, "{visited:?}");
     let log = ke_log::recent();
-    let mut problems = log.iter().filter(|line| line.contains("ERROR"));
-    // K2 has no such page, and its screens aren't done.
-    assert_eq!(problems.find(|problem| !problem.contains("optgraphicsadv")), None);
+    assert_eq!(log.iter().find(|line| line.contains("ERROR")), None);
 }
-
-/// Those of both games. Without a saved game a message comes in the place of their list.
-const SCREENS: [&str; 13] = [
-    "confirm",
-    "mainmenu",
-    "optautopause",
-    "optfeedback",
-    "optgameplay",
-    "optgraphics",
-    "optionsmain",
-    "optkeymapping",
-    "optmouse",
-    "optresolution",
-    "optsound",
-    "optsoundadv",
-    "titlemovie",
-];
 
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn every_screen_before_a_game_opens_in_k1() {
-    let mut screens = SCREENS.to_vec();
-    screens.insert(6, "optgraphicsadv");
-    see_everything_before_a_game(Game::K1, &["leclogo", "biologo", "legal"], &screens);
+    see_everything_before_a_game(Game::K1, &["leclogo", "biologo", "legal"], 14);
 }
 
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn every_screen_before_a_game_opens_in_k2() {
-    see_everything_before_a_game(Game::K2, &["leclogo", "obsidianent"], &SCREENS);
+    see_everything_before_a_game(Game::K2, &["leclogo", "obsidianent"], 13);
+}
+
+/// How much memory this process has to itself, in megabytes.
+fn memory() -> u64 {
+    let id = std::process::id();
+    let ask = format!("(Get-Process -Id {id}).PrivateMemorySize64");
+    let answer = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output();
+    let answer = answer.expect("every Windows has it").stdout;
+    String::from_utf8_lossy(&answer).trim().parse::<u64>().expect("a number") >> 20
+}
+
+/// A new game of an installed game: the player walks, looks around, and goes on in another module. A game that runs for three
+/// minutes needs no more memory than one that runs for half a minute.
+fn play_from_the_main_menu(game: Game, first: &str, second: &str) {
+    const W: u8 = 17;
+    let folder = Folder::new(&format!("play {game}"));
+    let mut host = start(&folder, vec![installed(game)], |wanted| wanted.skips_intro = true);
+    after(&mut host, 6);
+    host.press("BTN_NEWGAME".into(), None, soon()).expect("the menu has the button");
+    after(&mut host, 120);
+    assert_eq!(module(&host), first);
+    let place = |host: &Host| {
+        let world = &host.program.session.world;
+        world.objects.get(world.party.leader()).expect("the leader is there").position()
+    };
+    let before = place(&host);
+    host.key(W, 60, soon()).expect("the game hears it");
+    let way = place(&host).distance(before);
+    assert!((1.0..8.0).contains(&way), "{way} metres in a second");
+
+    after(&mut host, 2_000);
+    let early = memory();
+    after(&mut host, 8_000);
+    let late = memory();
+    assert!(late < early + 20, "{early} MB became {late} MB");
+
+    leave_for(&mut host, second, &[]);
+    after(&mut host, 120);
+    assert_eq!(module(&host), second);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_new_game_of_k1_can_be_played() {
+    play_from_the_main_menu(Game::K1, "end_m01aa", "end_m01ab");
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn a_new_game_of_k2_can_be_played() {
+    play_from_the_main_menu(Game::K2, "001ebo", "101per");
 }

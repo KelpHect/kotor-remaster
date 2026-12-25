@@ -6,10 +6,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use ke_gpu::{AdapterChoice, AntiLag, Device, DeviceDesc, Format, GpuError, OutputMode, Pacing, SwapChain, Validation};
-use ke_platform::{Event, Pads, WindowHandle};
+use ke_jobs::Background;
+use ke_platform::{Event, Pads, Pointer, WindowHandle};
 
 use crate::crash;
-use crate::exchange::{Exchange, Moment};
+use crate::exchange::{Exchange, Moments};
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::front::Front;
@@ -26,10 +27,16 @@ pub fn run(
     front: Front,
     options: &Options,
     folders: &Folders,
+    workers: &Background,
 ) -> Result<(), Failure> {
     let device = open_device(options, Some(folders))?;
     let _watched = crash::watch_device(&device);
-    let result = Loop::new(&device, window, exchange, front, options).and_then(|mut this| this.run(events));
+    let result = Loop::new(&device, window, exchange, front, options).and_then(|mut this| {
+        if cfg!(debug_assertions) {
+            this.painter.watch_shaders(workers);
+        }
+        this.run(events)
+    });
     if let Err(failure @ (Failure::Gpu(_) | Failure::Render(_) | Failure::System(_))) = &result {
         // Here and now the device can still say why.
         crash::write(&failure.to_string(), None);
@@ -53,6 +60,12 @@ struct Loop<'a> {
     anti_lag: Option<AntiLag>,
     pacer: Pacer,
     pads: Pads,
+    /// The mouse turns the camera and moves no pointer.
+    is_looking: bool,
+    /// The step of the program that the next picture shows.
+    step: u64,
+    /// The last step whose picture had nothing missing.
+    drawn: Option<u64>,
     view: View,
     /// When the last picture was.
     last: Instant,
@@ -86,6 +99,9 @@ impl<'a> Loop<'a> {
             anti_lag,
             pacer: Pacer::default(),
             pads: Pads::default(),
+            is_looking: false,
+            step: 0,
+            drawn: None,
             view: View::default(),
             last: Instant::now(),
             frames: 0,
@@ -147,12 +163,26 @@ impl<'a> Loop<'a> {
     }
 
     /// Lets the screens act on what the player did.
-    fn show(&mut self, moments: &[Moment; 2], news: &News, seconds: f32) {
-        let glance = Glance { events: &news.events, pad: self.pads.read(), seconds, size: self.front.size, moments };
-        let wishes = self.front.screens.frame(&glance);
+    fn show(&mut self, moments: &Moments, news: &News, seconds: f32) {
+        let glance = Glance {
+            events: &news.events,
+            pad: self.pads.read(),
+            now: Some(self.last),
+            seconds,
+            size: self.front.size,
+            moments,
+        };
+        let mut wishes = self.front.screens.frame(&glance);
+        wishes.drawn = self.drawn;
         self.exchange.wish(wishes);
-        if let Some(place) = self.front.screens.seen().pointer {
+        self.step = moments.now.number;
+        let seen = self.front.screens.seen();
+        if let Some(place) = seen.pointer {
             self.window.move_pointer([place.x as i32, place.y as i32]);
+        }
+        if self.is_looking != seen.is_looking {
+            self.is_looking = seen.is_looking;
+            self.window.set_pointer(if self.is_looking { Pointer::Held } else { Pointer::Free });
         }
     }
 
@@ -171,6 +201,9 @@ impl<'a> Loop<'a> {
         }
         let wants_picture = self.front.wants_picture.take();
         let copy = self.painter.paint(&self.front.screens.seen(), chain.current(), wants_picture.is_some())?;
+        if self.painter.is_complete() {
+            self.drawn = Some(self.step);
+        }
         if let (Some(answer), Some(copy)) = (wants_picture, copy) {
             // Whoever asked may have lost patience.
             let _ = answer.try_send(copy);

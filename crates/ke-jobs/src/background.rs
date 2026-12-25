@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::io;
+use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -63,12 +64,12 @@ impl Background {
         let mut this = Threads { queue: Arc::default(), handles: Vec::with_capacity(threads) };
         for index in 0..threads {
             let queue = this.queue.clone();
-            this.handles.push(thread::Builder::new().name(format!("background {index}")).spawn(move || {
-                step_back();
-                queue.work();
-            })?);
+            let work = move || queue.work();
+            this.handles.push(thread::Builder::new().name(format!("background {index}")).spawn(work)?);
         }
-        Ok(Self(Arc::new(this)))
+        let this = Self(Arc::new(this));
+        this.step_back();
+        Ok(this)
     }
 
     /// Starts one thread for every two the machine runs at once, which is one per core on most of them.
@@ -83,6 +84,22 @@ impl Background {
     /// How many threads there are.
     pub fn threads(&self) -> usize {
         self.0.handles.len()
+    }
+
+    /// Lets the threads compete with all others from now on, because the player waits for what they do.
+    pub fn hurry(&self) {
+        self.set_priority(NORMAL);
+    }
+
+    /// Lets them step back again, as they did at the start.
+    pub fn step_back(&self) {
+        self.set_priority(BELOW_NORMAL);
+    }
+
+    fn set_priority(&self, priority: i32) {
+        for handle in &self.0.handles {
+            set_priority(handle.as_raw_handle(), priority);
+        }
     }
 
     /// An empty list of requests for these threads.
@@ -187,18 +204,19 @@ impl std::fmt::Debug for Waiting {
     }
 }
 
-/// Lowers the priority of the current thread below that of ordinary ones.
-fn step_back() {
-    const BELOW_NORMAL: i32 = -1;
-    // SAFETY: these are the signatures in the Windows headers. Neither function touches memory of the caller, and a wrong
-    // handle or priority only makes the second one fail.
+/// Priorities of threads as Windows counts them: that of ordinary ones, and the next lower one.
+const NORMAL: i32 = 0;
+const BELOW_NORMAL: i32 = -1;
+
+fn set_priority(thread: RawHandle, priority: i32) {
+    // SAFETY: this is the signature in the Windows headers. The function touches no memory of the caller, and a wrong handle
+    // or priority only makes it fail.
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        safe fn GetCurrentThread() -> *mut c_void;
         safe fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
     }
     if !cfg!(miri) {
-        // If it fails, the thread still works; it only competes with the frame.
-        SetThreadPriority(GetCurrentThread(), BELOW_NORMAL);
+        // If it fails, the thread still works, only with the priority it had.
+        SetThreadPriority(thread, priority);
     }
 }

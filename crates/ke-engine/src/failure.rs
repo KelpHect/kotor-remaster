@@ -4,6 +4,7 @@ use std::fmt;
 use ke_formats::{Game, ReadError};
 use ke_gpu::GpuError;
 use ke_graph::GraphError;
+use ke_play::PlayError;
 use ke_render::RenderError;
 
 /// Why the program ended early.
@@ -15,6 +16,8 @@ pub enum Failure {
     NoGame(Option<Game>),
     /// A file of the game that everything needs is missing or damaged.
     Files(ReadError),
+    /// The running game can't go on.
+    Play(PlayError),
     /// The graphics card, its driver or Direct3D failed.
     Gpu(GpuError),
     /// A mistake in the passes of a frame.
@@ -36,6 +39,7 @@ impl Failure {
             Self::System(_)
             | Self::NoGame(_)
             | Self::Files(_)
+            | Self::Play(_)
             | Self::Gpu(_)
             | Self::Render(_)
             | Self::Validation(_) => 1,
@@ -70,11 +74,11 @@ impl Failure {
                     None => format!("Neither {} nor {} was", Game::K1, Game::K2),
                 }
             ),
-            Self::Files(error) => format!(
+            Self::Files(error) | Self::Play(PlayError::Files(error)) => format!(
                 "A file of the installed game is missing or damaged. Let Steam or GOG check the files of the game.\n\n{error}"
             ),
             Self::Panic => String::from("The game had to close because of a fault in the program."),
-            Self::System(_) | Self::Gpu(_) | Self::Render(_) | Self::Validation(_) => {
+            Self::System(_) | Self::Play(_) | Self::Gpu(_) | Self::Render(_) | Self::Validation(_) => {
                 format!("The game had to close: {self}")
             }
         }
@@ -88,6 +92,7 @@ impl fmt::Display for Failure {
             Self::NoGame(Some(game)) => write!(f, "{game} isn't installed"),
             Self::NoGame(None) => write!(f, "neither game is installed"),
             Self::Files(error) => write!(f, "{error}"),
+            Self::Play(error) => write!(f, "{error}"),
             Self::Gpu(error) => write!(f, "{error}"),
             Self::Render(error) => write!(f, "{error}"),
             Self::Validation(count) => write!(f, "the debug layer found {count} mistakes"),
@@ -114,6 +119,12 @@ impl From<RenderError> for Failure {
 impl From<GraphError> for Failure {
     fn from(error: GraphError) -> Self {
         RenderError::from(error).into()
+    }
+}
+
+impl From<PlayError> for Failure {
+    fn from(error: PlayError) -> Self {
+        Self::Play(error)
     }
 }
 

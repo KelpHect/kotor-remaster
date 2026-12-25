@@ -1,0 +1,138 @@
+use ke_formats::TwoDa;
+use ke_frame::Settings;
+use ke_math::Vec2;
+use ke_platform::Pad;
+use ke_ui::KeyMap;
+
+use super::controls::Controls;
+
+/// The keys for walking and looking around, with the changes of the player.
+#[derive(Debug, Default)]
+pub struct Keys([Option<u8>; ACTIONS.len()]);
+
+/// The actions by their names in `keymap.2da`, where the two games have them in different rows.
+const ACTIONS: [&str; 9] = [
+    "ActionUp",
+    "ActionDown",
+    "ActionLeft",
+    "ActionRight",
+    "CameraRotateLeft",
+    "CameraRotateRight",
+    "LeftLookabout",
+    "RightLookabout",
+    "WALKMODIFY",
+];
+
+/// What the player does with the leader and the camera at a moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Steering {
+    /// Where the leader goes, seen from the camera: x to the right, y ahead, at most 1 long.
+    pub movement: Vec2,
+    /// How the camera turns, from -1, which is to the right, to 1.
+    pub turn: f32,
+    /// How far the mouse turns the camera to the left, in degrees.
+    pub mouse: f32,
+    /// The mouse turns the camera and moves no pointer.
+    pub is_looking: bool,
+}
+
+/// The share of its way that somebody goes who walks instead of running. The original walks up to a share of 0.6 (K1
+/// 0x007a22f4).
+const WALK: f32 = 0.5;
+
+impl Keys {
+    pub fn new(table: &TwoDa, settings: &Settings) -> Self {
+        let (map, names) = (KeyMap::new(table, &settings.keys), table.column("name"));
+        let is_called =
+            |row: &usize, action: &str| table.text(*row, names).is_some_and(|name| name.eq_ignore_ascii_case(action));
+        Self(ACTIONS.map(|action| map.key((0..table.rows()).find(|row| is_called(row, action))?)))
+    }
+}
+
+impl Steering {
+    /// What the keys, the mouse and the controller say on a display of this width.
+    pub fn read(controls: &Controls, keys: &Keys, settings: &Settings, width: u32) -> Self {
+        let [ahead, back, left, right, turn_left, turn_right, look, look_too, walk] =
+            keys.0.map(|key| key.is_some_and(|key| controls.is_down(key)));
+        let axis = |more: bool, less: bool| f32::from(i8::from(more) - i8::from(less));
+        let Pad { left_stick, right_stick, .. } = controls.pad();
+        let movement = Vec2::new(axis(right, left), axis(ahead, back)) * if walk { WALK } else { 1.0 };
+        let movement = movement + Vec2::from_array(left_stick);
+        let movement = movement / movement.length().max(1.0);
+        // K1 0x006391a0. The setting makes looking around the usual, and the keys for it do the opposite then.
+        let is_looking = (look || look_too) != settings.gameplay.mouse_look;
+        let turn = axis(turn_left, turn_right) - right_stick[0];
+        if !is_looking {
+            let turn = if turn == 0.0 { at_edge(controls.pointer(), width) } else { turn };
+            return Self { movement, turn: turn.clamp(-1.0, 1.0), ..Self::default() };
+        }
+        let mouse = -controls.mouse()[0] as f32 / COUNTS * (10.0 + 0.45 * f32::from(settings.mouse.sensitivity));
+        Self { movement, turn: turn.clamp(-1.0, 1.0), mouse, is_looking }
+    }
+}
+
+/// How many counts of the mouse are the unit of the original (K1 0x007a2278). The setting says how many degrees that is (K1
+/// 0x0061d5b0).
+const COUNTS: f32 = 100.0;
+
+/// A pointer at the left or the right edge of the display turns the camera (K1 0x005f5e10).
+fn at_edge(pointer: Option<Vec2>, width: u32) -> f32 {
+    let edge = (width as f32 * EDGE).floor().max(2.0);
+    match pointer {
+        Some(pointer) if pointer.x <= edge => 1.0,
+        Some(pointer) if pointer.x >= width as f32 - edge => -1.0,
+        _ => 0.0,
+    }
+}
+
+/// The share of the display that is its edge (K1 0x007a2444).
+const EDGE: f32 = 0.001;
+
+#[cfg(test)]
+mod tests {
+    use ke_platform::{Event, Key};
+
+    use super::*;
+
+    const TABLE: &str = "2DA V2.0\n\nname language0\n0 ActionUp 73\n1 ActionLeft 76\n2 CameraRotateLeft 51\n3 LeftLookabout 28\n\
+                         4 WALKMODIFY 52\n";
+    const W: Key = Key(0x11);
+    const A: Key = Key(0x1E);
+    const B: Key = Key(0x30);
+    const CONTROL: Key = Key(0x1D);
+
+    fn steer(events: &[Event], settings: &Settings) -> Steering {
+        let keys = Keys::new(&TwoDa::read(TABLE.as_bytes()).expect("a table"), settings);
+        let mut controls = Controls::default();
+        controls.take_in(events, None, settings, 0.0);
+        Steering::read(&controls, &keys, settings, 1000)
+    }
+
+    #[test]
+    fn keys_steer_the_leader_and_the_camera() {
+        let settings = Settings::default();
+        let ahead = Steering { movement: Vec2::Y, ..Steering::default() };
+        assert_eq!(steer(&[Event::KeyDown(W)], &settings), ahead);
+        assert_eq!(steer(&[Event::KeyDown(W), Event::KeyDown(A)], &settings), Steering { turn: 1.0, ..ahead });
+        let walking = Steering { movement: Vec2::Y * WALK, ..ahead };
+        assert_eq!(steer(&[Event::KeyDown(W), Event::KeyDown(B)], &settings), walking);
+        assert_eq!(steer(&[Event::KeyDown(W), Event::KeyUp(W)], &settings), Steering::default());
+    }
+
+    #[test]
+    fn the_mouse_turns_the_camera_at_the_edge_or_while_the_player_looks_around() {
+        let mut settings = Settings::default();
+        settings.mouse.sensitivity = 100;
+        let turned = |turn| Steering { turn, ..Steering::default() };
+        for (x, turn) in [(0, 1.0), (2, 1.0), (3, 0.0), (997, 0.0), (998, -1.0)] {
+            assert_eq!(steer(&[Event::PointerMoved([x, 300])], &settings), turned(turn), "{x}");
+        }
+        let moved = [Event::MouseMoved([30, 5]), Event::MouseMoved([-10, 5])];
+        assert_eq!(steer(&moved, &settings), Steering::default());
+        let looks = Steering { mouse: -11.0, is_looking: true, ..Steering::default() };
+        assert_eq!(steer(&[&moved[..], &[Event::KeyDown(CONTROL)]].concat(), &settings), looks);
+        settings.gameplay.mouse_look = true;
+        assert_eq!(steer(&moved, &settings), looks);
+        assert_eq!(steer(&[&moved[..], &[Event::KeyDown(CONTROL)]].concat(), &settings), Steering::default());
+    }
+}

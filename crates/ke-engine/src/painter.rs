@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ke_gpu::{Device, Format, Texture};
 use ke_graph::{Capture, Contents, Extent, Graph};
-use ke_jobs::Workers;
+use ke_jobs::{Background, Workers};
 use ke_render::Renderer;
 
 use crate::failure::Failure;
@@ -34,6 +34,16 @@ impl Painter {
         })
     }
 
+    /// Draws with a changed shader as soon as its file is saved, for whoever works on one.
+    pub fn watch_shaders(&mut self, background: &Background) {
+        self.graph.watch_shaders(background);
+    }
+
+    /// Whether everything that the last picture should have shown was there.
+    pub fn is_complete(&self) -> bool {
+        self.renderer.as_ref().is_some_and(|(_, renderer)| renderer.is_complete())
+    }
+
     /// Draws into `image`. On demand it also hands out a copy of the picture.
     pub fn paint(&mut self, seen: &Seen, image: &Texture, wants_copy: bool) -> Result<Option<Capture>, Failure> {
         self.follow(seen.game)?;
@@ -42,7 +52,12 @@ impl Painter {
         match (&mut self.renderer, seen.movie) {
             (Some((_, renderer)), Some(picture)) => renderer.draw_movie(&mut frame, picture, output)?,
             (Some((_, renderer)), None) => {
-                renderer.draw_interface(&mut frame, seen.list, &seen.pictures, output, Contents::Clear(BLACK))?;
+                let mut below = Contents::Clear(BLACK);
+                if let Some(shot) = &seen.world {
+                    renderer.draw(&mut frame, shot, output)?;
+                    below = Contents::Keep;
+                }
+                renderer.draw_interface(&mut frame, seen.list, &seen.pictures, output, below)?;
             }
             (None, _) => {
                 let mut pass = frame.pass("nothing yet");

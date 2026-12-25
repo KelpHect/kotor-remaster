@@ -183,6 +183,16 @@ impl Interface {
         self.layers.iter().map(|layer| layer.look.layout)
     }
 
+    /// The layout of the screen that the player works with.
+    pub fn top_layout(&self) -> Option<&str> {
+        self.top().map(|top| self.layers[top].look.layout)
+    }
+
+    /// Whether a screen covers the whole display.
+    pub fn covers_world(&self) -> bool {
+        self.layers.iter().any(|layer| layer.look.backdrop.is_some())
+    }
+
     /// Tags that screens have asked for and their layouts don't have.
     pub fn unknown_tags(&self) -> &[String] {
         &self.unknown

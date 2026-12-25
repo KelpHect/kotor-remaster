@@ -6,14 +6,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ke_assets::AssetDesk;
+use ke_formats::ResRef;
 use ke_graph::Picture;
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
 use ke_tools::{Server, Tools};
 
-use crate::exchange::{Exchange, Moment, Wishes};
+use crate::exchange::{Exchange, Moments, Wishes};
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::front::{Front, LONGEST_WAIT};
+use crate::open_game::OpenGame;
 use crate::options::Options;
 use crate::pace::Pace;
 use crate::painter::Painter;
@@ -32,6 +34,8 @@ const MOST_STEPS: u32 = 4;
 pub struct Host {
     pub program: Program,
     assets: AssetDesk,
+    /// The game and the module whose assets the tools were shown last.
+    shown: Option<(Arc<OpenGame>, ResRef)>,
     link: Link,
     started: Instant,
     /// When the next step is due.
@@ -52,7 +56,7 @@ enum Link {
 /// The screens of a program without a window, and what it takes to make a picture of them all the same.
 struct Studio {
     front: Front,
-    moments: [Moment; 2],
+    moments: Moments,
     options: Options,
     painter: Option<(ke_gpu::Device, Painter)>,
 }
@@ -130,14 +134,14 @@ impl Host {
     /// A program without a window, as large as `size`.
     pub fn without_window(program: Program, options: Options, size: [u32; 2]) -> Self {
         let front = Front::new(Pace::Stepped, program.workers().clone(), size);
-        let studio = Studio { front, moments: Default::default(), options, painter: None };
+        let studio = Studio { front, moments: Moments::first(Instant::now()), options, painter: None };
         Self::new(program, Link::Here(Box::new(studio)))
     }
 
     fn new(program: Program, link: Link) -> Self {
         let now = Instant::now();
         let assets = AssetDesk::new(Some(program.folders().assets()));
-        Self { program, assets, link, started: now, due: now, failure: None, is_over: false }
+        Self { program, assets, shown: None, link, started: now, due: now, failure: None, is_over: false }
     }
 
     fn tools() -> Tools<Self> {
@@ -190,17 +194,25 @@ impl Host {
             Link::Here(studio) => studio.frame(),
             Link::There(exchange) => exchange.take_wishes(),
         };
-        match self.program.step(wishes) {
+        match self.program.step(wishes, self.due) {
             Ok(moment) => match &mut self.link {
-                Link::Here(studio) => {
-                    studio.moments.swap(0, 1);
-                    studio.moments[1] = moment;
-                }
+                Link::Here(studio) => studio.moments.push(moment),
                 Link::There(exchange) => exchange.publish(moment),
             },
             Err(failure) => self.failure = Some(failure),
         }
+        self.show_assets();
         self.due += STEP;
+    }
+
+    /// Lets the tools for assets look at those of the program, whenever it has opened others.
+    fn show_assets(&mut self) {
+        let Some(game) = self.program.game() else { return };
+        let module = self.program.session.world.module.name;
+        if self.shown.as_ref().is_none_or(|(shown, old)| !Arc::ptr_eq(shown, game) || *old != module) {
+            self.assets.show(game.assets.clone(), Some(module).filter(|module| !module.is_empty()));
+            self.shown = Some((game.clone(), module));
+        }
     }
 
     /// Lets time go on for some steps in a command: as fast as possible without a window, or else with the clock.
@@ -252,8 +264,8 @@ impl Host {
 impl Studio {
     /// Runs the screens for a step.
     fn frame(&mut self) -> Wishes {
-        let (seconds, size) = (STEP.as_secs_f32(), self.front.size);
-        self.front.screens.frame(&Glance { events: &[], pad: None, seconds, size, moments: &self.moments })
+        let (seconds, size, moments) = (STEP.as_secs_f32(), self.front.size, self.moments.take());
+        self.front.screens.frame(&Glance { events: &[], pad: None, now: None, seconds, size, moments: &moments })
     }
 
     /// Draws what the window would show.
@@ -362,10 +374,20 @@ impl Host {
         self.screens(3, deadline)
     }
 
-    /// Presses a key, by its DirectInput scan code: 1 is Escape, 28 Enter, 57 the space bar.
-    fn key(&mut self, code: u8, deadline: Deadline) -> Result<ScreensNow, CommandError> {
-        self.ask(move |front| front.screens.press_key(code))?;
-        self.screens(3, deadline)
+    /// Presses a key and lets go of it again.
+    fn key(
+        &mut self,
+        /// Its DirectInput scan code: 1 is Escape, 28 Enter, 57 the space bar, 17, 31, 30 and 32 are W, S, A and D.
+        code: u8,
+        /// For how many steps of 1/60 s it is down.
+        #[reflect(default = 1, range = 1..=100_000)]
+        steps: u32,
+        deadline: Deadline,
+    ) -> Result<ScreensNow, CommandError> {
+        self.ask(move |front| front.screens.press_key(code, true))?;
+        self.go_on(steps, deadline);
+        self.ask(move |front| front.screens.press_key(code, false))?;
+        self.screens(2, deadline)
     }
 
     /// Writes what the window shows to a PNG file. Without a window it is drawn on the processor.

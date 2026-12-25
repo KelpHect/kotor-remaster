@@ -23,7 +23,7 @@ pub use original::{Comparison, OriginalRecording, RunDifference, ScriptCompariso
 pub use player::{LineReport, Player, Sight};
 pub use recording::{Difference, Recorder, Recording, Reload, Replay, ReplayError};
 pub use results::Results;
-pub use session::Session;
+pub use session::{Journey, Session};
 pub use start::{RouteStart, Routes, Start};
 pub use troubles::{Trouble, TroubleKind, Troubles};
 pub use visit::{Visit, visit_all};

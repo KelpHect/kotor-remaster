@@ -7,6 +7,7 @@ use ke_assets::{Assets, Layers, Options};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, Install, ReadError, ResId, ResRef, ResType, Screen, TalkTable};
 use ke_jobs::Background;
+use ke_platform::FolderWatch;
 
 use crate::catalogue::Catalogue;
 use crate::folders::Folders;
@@ -20,6 +21,8 @@ pub struct OpenGame {
     pub interface: InterfaceFiles,
     /// The movies that are there, by their names.
     pub movies: Vec<String>,
+    /// Loads what somebody changes in the game's folder.
+    _watch: Option<FolderWatch>,
 }
 
 /// The files of the screens, all of them in memory: no screen waits for the disk.
@@ -49,10 +52,15 @@ impl OpenGame {
         let mut movies: Vec<String> =
             resources.names(ResType::BIK).into_iter().map(|name| name.as_str().to_owned()).collect();
         movies.sort_unstable();
+        let assets = Assets::new(Layers::new(resources), workers, &options);
+        let watch = assets.watch();
         ke_log::info!("{} is open after {:.2} s", install.game(), start.elapsed().as_secs_f32());
         Ok(Self {
+            _watch: watch
+                .inspect_err(|error| ke_log::warn!("changed files are only seen after a restart: {error}"))
+                .ok(),
             texts,
-            assets: Assets::new(Layers::new(resources), workers, &options),
+            assets,
             sounds,
             interface: InterfaceFiles { layouts, tables, pictures },
             movies,

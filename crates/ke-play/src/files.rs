@@ -25,7 +25,7 @@ pub struct Files {
     install: Install,
     texts: Arc<TalkTable>,
     /// The module whose files were needed last.
-    last: Option<(ResRef, Content)>,
+    last: Option<(ResRef, Arc<Content>)>,
 }
 
 /// A copy shares the opened archives and has no module in memory.
@@ -44,7 +44,12 @@ impl Files {
     pub fn open(folder: impl Into<PathBuf>) -> Result<Self, PlayError> {
         let install = Install::open(folder)?;
         let texts = Arc::new(install.talk_table()?);
-        Ok(Self { install, texts, last: None })
+        Ok(Self::with_texts(install, texts))
+    }
+
+    /// The files of a game that is open already.
+    pub fn with_texts(install: Install, texts: Arc<TalkTable>) -> Self {
+        Self { install, texts, last: None }
     }
 
     /// The install.
@@ -56,6 +61,11 @@ impl Files {
     pub fn game(&self) -> Game {
         self.install.game()
     }
+
+    /// The files of the module that was needed last.
+    pub fn content(&self) -> Option<&Arc<Content>> {
+        self.last.as_ref().map(|(_, content)| content)
+    }
 }
 
 impl Library for Files {
@@ -63,7 +73,8 @@ impl Library for Files {
         if self.last.as_ref().is_none_or(|(last, _)| *last != name) {
             let mut resources = self.install.resources().clone();
             resources.mount_module(name, None)?;
-            self.last = Some((name, Content::read(self.install.game(), Arc::clone(&self.texts), &resources)?));
+            let content = Content::read(self.install.game(), Arc::clone(&self.texts), &resources)?;
+            self.last = Some((name, Arc::new(content)));
         }
         let (_, content) = self.last.as_ref().expect("it was just read");
         Ok(content)

@@ -10,6 +10,10 @@ pub struct Controls {
     keys: [bool; 256],
     /// The window has the keyboard.
     is_focused: bool,
+    /// Where the pointer is on the display.
+    pointer: Option<Vec2>,
+    /// How far the mouse has moved since the last frame, in its own counts.
+    mouse: [i32; 2],
     pad: Pad,
     /// The buttons of the controller that are down, and when each of them repeats.
     held: Vec<(PadButton, f32)>,
@@ -53,7 +57,14 @@ const BUTTONS: [(PadKey, PadButton); 12] = [
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { keys: [false; 256], is_focused: true, pad: Pad::default(), held: Vec::new() }
+        Self {
+            keys: [false; 256],
+            is_focused: true,
+            pointer: None,
+            mouse: [0; 2],
+            pad: Pad::default(),
+            held: Vec::new(),
+        }
     }
 }
 
@@ -63,9 +74,27 @@ impl Controls {
         !self.is_focused
     }
 
+    /// Whether a key is down, by its scan code.
+    pub fn is_down(&self, key: u8) -> bool {
+        self.keys[usize::from(key)]
+    }
+
+    pub fn pointer(&self) -> Option<Vec2> {
+        self.pointer
+    }
+
+    pub fn mouse(&self) -> [i32; 2] {
+        self.mouse
+    }
+
+    pub fn pad(&self) -> Pad {
+        self.pad
+    }
+
     /// Takes in what happened since the last frame, `seconds` ago.
     pub fn take_in(&mut self, events: &[Event], pad: Option<Pad>, settings: &Settings, seconds: f32) -> Deeds {
         let mut deeds = Deeds::default();
+        self.mouse = [0; 2];
         // The player may have exchanged the two main buttons.
         let (main, other) = match settings.mouse.reverse_buttons {
             true => (MouseButton::Right, MouseButton::Left),
@@ -73,8 +102,19 @@ impl Controls {
         };
         for event in events {
             let input = match *event {
-                Event::PointerMoved([x, y]) => Some(Input::PointerMoved(Vec2::new(x as f32, y as f32))),
-                Event::PointerLeft => Some(Input::PointerLeft),
+                Event::PointerMoved([x, y]) => {
+                    let place = Vec2::new(x as f32, y as f32);
+                    self.pointer = Some(place);
+                    Some(Input::PointerMoved(place))
+                }
+                Event::PointerLeft => {
+                    self.pointer = None;
+                    Some(Input::PointerLeft)
+                }
+                Event::MouseMoved([x, y]) => {
+                    self.mouse = [self.mouse[0] + x, self.mouse[1] + y];
+                    None
+                }
                 Event::ButtonDown(button) if button == main => Some(Input::ButtonDown),
                 Event::ButtonDown(button) if button == other => Some(Input::RightButtonDown),
                 Event::ButtonUp(button) if button == main => {
@@ -96,6 +136,10 @@ impl Controls {
                 Event::Letter(letter) => Some(Input::Letter(letter)),
                 Event::Focused(is_focused) => {
                     self.is_focused = is_focused;
+                    if !is_focused {
+                        // Nobody tells when they come up while another window is in front.
+                        self.keys = [false; 256];
+                    }
                     None
                 }
                 Event::CoversDisplay(covers) => {
@@ -104,7 +148,6 @@ impl Controls {
                 }
                 Event::ButtonDown(_)
                 | Event::ButtonUp(_)
-                | Event::MouseMoved(_)
                 | Event::Resized(_)
                 | Event::Rescaled(_)
                 | Event::CloseRequested => None,
