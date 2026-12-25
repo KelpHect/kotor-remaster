@@ -76,6 +76,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
             style: from.state.ai_state as u16,
             made_by_player: from.k2.created_by_player,
             own_alignment: Alignment::new(from.k2.base_alignment.map_or(from.good_evil.into(), i32::from)),
+            puppet: from.k2.puppet.and_then(|puppet| u8::try_from(puppet).ok()),
             ..Membership::default()
         },
     };

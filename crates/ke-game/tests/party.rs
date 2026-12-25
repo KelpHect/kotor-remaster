@@ -6,7 +6,7 @@ use common::goods::{MEDPAC, SWORD};
 use common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{Command, Gains, ObjectId, PlanetCommand, StepInput, VisitView};
+use ke_frame::{ChoiceOfParty, Command, Gains, ObjectId, PartyCommand, PlanetCommand, StepInput, VisitView};
 use ke_game::ai::Senses;
 use ke_game::module::Stage;
 use ke_game::object::{Hook, Object};
@@ -394,4 +394,103 @@ fn only_planets_that_are_known_and_open_can_be_chosen() {
     tell(&mut play, Action::ShowGalaxyMap, &[-1]);
     order(&mut play, PlanetCommand::Close);
     assert!(play.output.printed.is_empty() && !play.world.clock.is_paused());
+}
+
+/// Adds companions who are available without being in the world, and lets a script ask the player for his choice.
+fn ask_for_choice(play: &mut Play, others: &[i32], required: i32, can_keep: bool) {
+    for companion in others {
+        assert_eq!(add_from_template(play, *companion, "friend"), 1);
+    }
+    play.script("done", Code::new().call(Action::GetRunScriptVar).call(Action::PrintInteger).end());
+    let caller = play.world.party.player;
+    let code = Code::new().int(can_keep.into()).int(-1).int(required).string("done");
+    let count = if play.content.game() == Game::K1 { 3 } else { 4 };
+    play.printed(caller, code.call_with(Action::ShowPartySelectionGUI, count));
+}
+
+/// The numbers of those who travel along, by what the screen for the choice shows.
+fn chosen(play: &Play) -> Vec<usize> {
+    let menu = view(&play.world, &play.content, &play.output).menu;
+    let is_member = |number: &usize| menu.companions[*number].as_ref().is_some_and(|view| view.is_member);
+    (0..menu.companions.len()).filter(is_member).collect()
+}
+
+#[test]
+fn the_game_waits_until_the_player_has_chosen_his_companions() {
+    let (mut play, friends) = play_with(Game::K1, &[0, 2]);
+    let player = play.world.party.player;
+    tell(&mut play, Action::SetPartyLeader, &[2]);
+    ask_for_choice(&mut play, &[5, 7], 5, false);
+    tell(&mut play, Action::SetNPCSelectability, &[7, 0]);
+    let menu = view(&play.world, &play.content, &play.output).menu;
+    assert_eq!(menu.choice, Some(ChoiceOfParty { required: vec![5], can_keep: false }));
+    let is_selectable = |number: usize| menu.companions[number].as_ref().map(|view| view.is_selectable);
+    assert_eq!((menu.companions.len(), chosen(&play)), (9, vec![0, 2]));
+    assert_eq!([0, 1, 5, 7].map(is_selectable), [Some(true), None, Some(true), Some(false)]);
+
+    play.step_with(vec![Command::Party(PartyCommand::Keep)]);
+    assert!(play.world.clock.is_paused() && play.world.party.choice.is_some(), "he has to choose");
+    let ran = play.step_with(vec![Command::Party(PartyCommand::Choose(vec![7, 0, 2]))]);
+    assert!(ran.contains(&("done".to_owned(), ObjectId::INVALID)));
+    assert!(!play.world.clock.is_paused() && play.world.party.choice.is_none());
+    let new = play.world.party.companions[5].object;
+    assert_eq!((chosen(&play), play.world.party.members()), (vec![0, 5], &[player, friends[0], new][..]));
+    assert!(!play.world.objects.contains(friends[1]) && play.world.party.companions[2].stored.is_some());
+    assert!(object(&play, new).position().length() <= 5.0, "it stands by the player's character");
+    let senses = &object(&play, player).creature().expect("a creature").routine.senses;
+    assert!(senses.of(new).is_some_and(|noticed| noticed.seen));
+}
+
+#[test]
+fn a_member_whom_the_player_couldnt_choose_again_stays() {
+    let (mut play, friends) = play_with(Game::K1, &[1, 4]);
+    tell(&mut play, Action::SetNPCSelectability, &[1, 0]);
+    play.step_with(vec![Command::Party(PartyCommand::Choose(Vec::new()))]);
+    assert_eq!((chosen(&play), play.world.party.members()), (vec![1], &[play.world.party.player, friends[0]][..]));
+}
+
+#[test]
+fn the_second_game_can_let_the_player_keep_his_party() {
+    let (mut play, _) = play_with(Game::K2, &[3]);
+    for (command, answer) in [(PartyCommand::Keep, "0"), (PartyCommand::Choose(vec![3]), "1")] {
+        ask_for_choice(&mut play, &[], -1, true);
+        play.step_with(vec![Command::Party(command)]);
+        assert_eq!((play.output.printed.as_slice(), chosen(&play)), (&[answer.to_owned()][..], vec![3]));
+    }
+    assert!(!play.world.clock.is_paused());
+}
+
+#[test]
+fn a_puppet_comes_and_goes_with_its_companion() {
+    let (mut play, friends) = play_with(Game::K2, &[1]);
+    add_template(&mut play, "remote", 5);
+    let player = play.world.party.player;
+    let add = Code::new().string("remote").int(0).call(Action::AddAvailablePUPByTemplate);
+    assert_eq!(play.printed(player, add.call(Action::PrintInteger)), ["1"]);
+    assert_eq!([ask(&mut play, Action::AssignPUP, &[0, 2]), ask(&mut play, Action::AssignPUP, &[1, 1])], [0, 0]);
+    assert_eq!(ask(&mut play, Action::AssignPUP, &[0, 1]), 1);
+    assert!(!play.world.party.puppets[0].is_along, "it comes when its companion joins");
+
+    tell(&mut play, Action::RemovePartyMember, &[1]);
+    play.world.objects.set_position(friends[0], Vec3::X * 9.0);
+    assert_eq!(join(&mut play, 1, friends[0]), 1);
+    let remote = play.world.party.puppets[0].object;
+    let ask_it = |play: &mut Play, action| {
+        let printer = if action == Action::GetPUPOwner { Action::PrintObject } else { Action::PrintInteger };
+        play.printed(remote, Code::new().object(0).call(action).call(printer)).remove(0)
+    };
+    assert!(object(&play, remote).position().distance(Vec3::X * 9.0) < 2.0, "it stands beside its companion");
+    assert_eq!(object(&play, remote).faction, 23);
+    assert_eq!(ask_it(&mut play, Action::GetIsPuppet), "1");
+    assert_eq!(ask_it(&mut play, Action::GetPUPOwner), format!("{:x}", friends[0].raw()));
+    assert_eq!(ask_it(&mut play, Action::IsObjectPartyMember), "0");
+    assert_eq!(play.world.turns.level(remote), Some(Level::Party));
+
+    play.object(remote).hit_points = 3;
+    assert_eq!([0; 2].map(|_| ask(&mut play, Action::RemoveNPCFromPartyToBase, &[1])), [1, 0]);
+    assert!([friends[0], remote].iter().all(|gone| !play.world.objects.contains(*gone)));
+    let back = spawn(&mut play, 1);
+    assert_eq!(join(&mut play, 1, back), 1);
+    let remote = play.world.party.puppets[0].object;
+    assert_eq!(object(&play, remote).hit_points, 3, "it is as it was");
 }

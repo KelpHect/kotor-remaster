@@ -4,7 +4,7 @@ use ke_frame::ObjectId;
 use ke_math::Vec3;
 
 use super::lead::{self, LEADER_RANGE};
-use super::{roster, stealth};
+use super::{puppets, roster, stealth};
 use crate::content::Content;
 use crate::object::Object;
 use crate::world::World;
@@ -34,6 +34,7 @@ pub(crate) fn leave_module(world: &mut World) {
     if world.objects.contains(player) {
         world.party.join(player);
     }
+    puppets::leave_module(world);
 }
 
 /// Makes the companions of the party anew, behind everything that is in the new area. They stand where they were in the old
@@ -50,6 +51,7 @@ pub(crate) fn enter_module(world: &mut World, content: &Content) {
             roster::enlist(world, content, id);
         }
     }
+    puppets::enter_module(world, content);
 }
 
 /// Puts the companions beside the player's character, who has arrived. Nobody hides, and nobody stays behind any more

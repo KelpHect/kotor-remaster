@@ -4,8 +4,8 @@ use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_script::{Action, Location};
 
-use super::known;
 use super::roster::{self, Stored};
+use super::{known, puppets};
 use crate::area::{self, Arrival};
 use crate::item;
 use crate::script::{Ctx, Table};
@@ -68,12 +68,14 @@ fn switch_player_character(ctx: &mut Ctx<'_>, number: i32) -> bool {
         if next == Some(companion) {
             continue;
         }
+        let gone = ctx.world.party.companions[usize::from(companion)].object;
         if ctx.content.game() == Game::K2 {
-            roster::store(world, companion);
+            puppets::leave_with(ctx, gone);
+            roster::store(ctx.world, companion);
         }
-        let gone = std::mem::take(&mut world.party.companions[usize::from(companion)].object);
-        roster::take_out(world, gone);
+        ctx.world.party.companions[usize::from(companion)].object = ObjectId::INVALID;
+        roster::take_out(ctx.world, gone);
     }
-    world.party.played = next;
+    ctx.world.party.played = next;
     true
 }

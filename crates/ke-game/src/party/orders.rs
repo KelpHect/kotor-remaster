@@ -2,6 +2,7 @@
 
 use ke_frame::PartyCommand;
 
+use super::choice;
 use crate::object::Object;
 use crate::script::Ctx;
 use crate::{growth, journal};
@@ -9,7 +10,8 @@ use crate::{growth, journal};
 /// Does what the player asks for.
 pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &PartyCommand) {
     match command {
-        PartyCommand::Choose(_) => ke_log::warn!("the game can't obey {command:?} yet"),
+        PartyCommand::Choose(wanted) => choice::choose(ctx, wanted),
+        PartyCommand::Keep => choice::keep(ctx),
         PartyCommand::SetStyle { creature, style } => {
             if let Some(creature) = ctx.world.objects.get_mut(*creature).and_then(Object::creature_mut) {
                 creature.membership.style = *style;

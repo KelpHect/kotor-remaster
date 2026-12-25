@@ -116,6 +116,11 @@ impl Ghosts {
         }
     }
 
+    /// Lets something that is gone fade from the picture.
+    pub(crate) fn fade(&mut self, object: Object, now: Time) {
+        self.add(object, Stay::Until(now), now);
+    }
+
     /// Forgets what has faded away.
     pub(crate) fn settle(&mut self, now: Time) {
         self.all.retain(|ghost| !matches!(ghost.stay, Stay::Until(end) if now >= end + FADING));

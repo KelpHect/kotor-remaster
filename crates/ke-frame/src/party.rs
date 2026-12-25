@@ -5,8 +5,11 @@ use crate::{ObjectId, QuestOrder};
 /// Something the player does with the party, its members and its quests.
 #[derive(Clone, Debug, PartialEq, Eq, Reflect)]
 pub enum PartyCommand {
-    /// Travels with these companions from now on, and with nobody else (K1 0x006be560).
+    /// Travels with these companions from now on, and with nobody else (K1 0x006be560). Two are the most.
     Choose(Vec<u8>),
+    /// Leaves the choice of companions, and the party stays as it is (K1 0x006bede0). When a script has asked for the choice,
+    /// only K2 allows that, and not always.
+    Keep,
     /// Lets somebody fight in another way when nobody tells him what to do.
     SetStyle {
         /// Who.

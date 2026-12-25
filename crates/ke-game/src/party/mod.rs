@@ -2,9 +2,11 @@
 //! aren't there.
 
 mod alignment;
+pub(crate) mod choice;
 pub(crate) mod galaxy;
 mod lead;
 mod orders;
+pub(crate) mod puppets;
 mod roster;
 mod sheet;
 pub mod stealth;
@@ -18,7 +20,9 @@ use ke_reflect::Reflect;
 use ke_rules::Alignment;
 use ke_script::Action;
 
+pub use choice::Choice;
 pub use galaxy::Galaxy;
+pub use puppets::Puppet;
 pub use roster::{Companion, Stored};
 pub(crate) use roster::{bring_all, send_back};
 pub use summary::Summary;
@@ -30,6 +34,9 @@ pub(crate) use orders::obey;
 pub(crate) use travel::{enter_module, gather, leave_module};
 
 use crate::script::{Ctx, Table};
+
+/// How many companions can travel along, and how many puppets.
+const MOST: usize = 2;
 
 /// The player's character, who travels with it, and everybody else who could.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
@@ -45,6 +52,10 @@ pub struct Party {
     pub companions: [Companion; 12],
     /// The numbers of those who travel along, in the order in which they joined.
     joined: Vec<u8>,
+    /// K2: the creatures that go along with one of them.
+    pub puppets: [Puppet; 3],
+    /// The choice of companions that a script has asked for and the player hasn't made yet.
+    pub choice: Option<Choice>,
     /// The companion who is played instead of the character that the player made.
     pub played: Option<u8>,
     /// That character, while a companion is played in its place.
@@ -78,6 +89,10 @@ pub struct Membership {
     pub made_by_player: bool,
     /// K2: its alignment without the player, who draws it to the one side or the other.
     pub own_alignment: Alignment,
+    /// K2: the number of the puppet that goes along with it.
+    pub puppet: Option<u8>,
+    /// K2: whether it goes along with somebody itself.
+    pub is_puppet: bool,
 }
 
 impl Party {
@@ -125,13 +140,18 @@ impl Party {
     }
 }
 
-/// The number of a companion as a script gives it, if the game has so many.
-fn known(ctx: &Ctx<'_>, number: i32) -> Option<u8> {
-    let count = match ctx.content.game() {
+/// How many companions there are to meet.
+fn count(game: Game) -> usize {
+    match game {
         Game::K1 => 9,
         Game::K2 => 12,
-    };
-    u8::try_from(number).ok().filter(|number| *number < count)
+    }
+}
+
+/// The number of a companion as a script gives it, if the game has so many.
+fn known(ctx: &Ctx<'_>, number: i32) -> Option<u8> {
+    let count = count(ctx.content.game());
+    u8::try_from(number).ok().filter(|number| usize::from(*number) < count)
 }
 
 pub(crate) fn register(table: &mut Table) {
@@ -161,9 +181,19 @@ pub(crate) fn register(table: &mut Table) {
             creature.membership.style = style as u16;
         }
     });
+    // Parties of several players, and their characters in files (K1 0x0052df40, 0x00541ba0, 0x00535c70). With one player none
+    // of it does anything.
+    table.add(Action::AddToParty, |_: &mut Ctx<'_>, _: ObjectId, _: ObjectId| ());
+    table.add(Action::RemoveFromParty, |_: &mut Ctx<'_>, _: ObjectId| ());
+    table.add(Action::ExportAllCharacters, |_: &mut Ctx<'_>| ());
+    // Content that was downloaded, by its number from 1 to 6. In K1 the first belongs to the game now (K1 0x00547ab0).
+    table.k1(Action::GetIsLiveContentAvailable, |_: &mut Ctx<'_>, number: i32| number == 1);
+    table.k2(Action::GetIsLiveContentAvailable, |_: &mut Ctx<'_>, _: i32| false);
     alignment::register(table);
+    choice::register(table);
     galaxy::register(table);
     lead::register(table);
+    puppets::register(table);
     roster::register(table);
     sheet::register(table);
     summary::register(table);

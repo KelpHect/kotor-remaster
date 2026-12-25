@@ -276,6 +276,12 @@ pub(crate) fn register(table: &mut Table) {
         let quest = words(ctx.content, tag.as_bytes());
         quest.filter(|quest| ctx.content.encode(&quest.tag) == tag).map_or(0, |quest| quest.experience as i32)
     });
+    // Notes about the module instead of quests. No screen shows them (K1 0x004c7ed0).
+    table.add(Action::AddJournalWorldEntry, |_: &mut Ctx<'_>, _: i32, _: Text, _: Text| ());
+    table.add(Action::AddJournalWorldEntryStrref, |_: &mut Ctx<'_>, _: i32, _: i32| ());
+    table.add(Action::DeleteJournalWorldAllEntries, |_: &mut Ctx<'_>| ());
+    table.add(Action::DeleteJournalWorldEntry, |_: &mut Ctx<'_>, _: i32| ());
+    table.add(Action::DeleteJournalWorldEntryStrref, |_: &mut Ctx<'_>, _: i32| ());
     // It only leaves a mark on creatures that nothing reads (K1 0x0054b1e0).
     table
         .add(Action::SetJournalQuestEntryPicture, |_: &mut Ctx<'_>, _: Text, _: ObjectId, _: i32, _: bool, _: bool| ());

@@ -102,6 +102,8 @@ fn menu(world: &World, content: &Content) -> MenuView {
         quests: world.journal.open.view(content),
         ended_quests: world.journal.ended.view(content),
         items: item::view::pack(world, content),
+        companions: party::choice::companions(world, content),
+        choice: party::choice::view(&world.party),
         ..MenuView::default()
     }
 }

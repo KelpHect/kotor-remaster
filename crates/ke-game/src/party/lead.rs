@@ -51,14 +51,18 @@ pub fn lead_next_living(ctx: &mut Ctx<'_>) {
     }
 }
 
-/// A script takes a creature out of the world: when it leads, the next one takes over, and it is no companion's creature any
-/// more (K1 0x0052ff20). Somebody of the party stays in the world all the same.
+/// A script takes a creature out of the world: when it leads, the next one takes over, and it is nobody's creature any more
+/// (K1 0x0052ff20, K2 0x00670760). Somebody of the party stays in the world all the same.
 pub(crate) fn release(ctx: &mut Ctx<'_>, id: ObjectId) {
     if ctx.world.party.leader() == id {
         lead_next(ctx);
     }
-    if let Some(companion) = ctx.world.party.companion_of(id) {
-        ctx.world.party.companions[usize::from(companion)].object = ObjectId::INVALID;
+    let party = &mut ctx.world.party;
+    if let Some(companion) = party.companion_of(id) {
+        party.companions[usize::from(companion)].object = ObjectId::INVALID;
+    }
+    for puppet in party.puppets.iter_mut().filter(|puppet| puppet.object == id) {
+        puppet.object = ObjectId::INVALID;
     }
 }
 

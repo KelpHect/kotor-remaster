@@ -31,7 +31,7 @@ pub struct MenuView {
     pub notices: Vec<NoticeView>,
     /// Everybody who can be a companion, by number. Nobody knows of those that are None yet.
     pub companions: Vec<Option<CompanionView>>,
-    /// The choice of companions that a script asks for. The player can't leave it without an answer.
+    /// The choice of companions that a script asks for.
     pub choice: Option<ChoiceOfParty>,
 }
 
@@ -378,4 +378,6 @@ pub struct CompanionView {
 pub struct ChoiceOfParty {
     /// The numbers of those who have to come along.
     pub required: Vec<u8>,
+    /// Whether the player can leave it without an answer. In K1 he never can.
+    pub can_keep: bool,
 }
