@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{BLUE, RED, TestInstall, finish, model, small_scene, tga};
+use common::{BLUE, RED, TestInstall, finish, plain_model, small_scene, tga};
 use ke_assets::{Assets, Hold, Model, Priority, Rig, Shape, State, Texture, Usage};
 
 /// Everything there is in the small scene.
@@ -77,7 +77,7 @@ fn a_changed_file_converts_only_what_is_made_of_it() {
     let assets = install.stored_assets();
     let _held = hold(&assets);
     let mut before = counts(&assets);
-    let mut refreshed = || {
+    let mut look_again = || {
         assets.refresh().expect("the folders can be listed");
         finish(&assets);
         assert_eq!(assets.problems(), []);
@@ -86,35 +86,23 @@ fn a_changed_file_converts_only_what_is_made_of_it() {
         before = now;
         change
     };
-    assert_eq!(refreshed(), (0, 0), "nothing has changed");
+    assert_eq!(look_again(), (0, 0), "nothing has changed");
     install.write("Override/wall.tga", &tga(8, BLUE));
-    assert_eq!(refreshed(), (1, 0), "the picture");
+    assert_eq!(look_again(), (1, 0), "the picture");
     install.write("Override/wall.txi", b"decal 1");
-    assert_eq!(refreshed(), (1, 0), "its settings");
-    install.write("Override/shine.tpc", b"no picture that anything can read");
+    assert_eq!(look_again(), (1, 0), "its settings");
     install.write("Override/unknown.tga", &tga(8, BLUE));
-    fs::remove_file(install.path("Override/shine.tpc")).expect("it was just written");
-    assert_eq!(refreshed(), (0, 0), "nobody needs the other one");
-
-    let [mdl, mdx] = model(&[("tar_wall01", "wall"), ("m01aa_01a_lm0", "wall"), ("fx_spark", "wall")]);
-    let mdl = [&mdl[..], &[0; 4]].concat();
-    install.write("Override/above.mdl", &mdl);
+    assert_eq!(look_again(), (0, 0), "nobody needs this one");
+    // What lies behind the end of the model changes nothing but the file.
+    let [mdl, mdx] = plain_model("wall", "null");
+    install.write("Override/above.mdl", &[mdl, vec![0; 4]].concat());
     install.write("Override/above.mdx", &mdx);
-    install.write("Override/s_female02.mdl", &mdl);
-    install.write("Override/s_female02.mdx", &mdx);
-    assets.refresh().expect("the folders can be listed");
-    finish(&assets);
-    let now = counts(&assets);
-    assert!(now.0 - before.0 >= 1, "the rig of the model above and what the new one needs");
-    before = now;
+    assert_eq!(look_again(), (1, 0), "only the rig of the model above is needed");
 
     for file in ["wall.tga", "wall.txi", "above.mdl", "above.mdx"] {
         fs::remove_file(install.path("Override").join(file)).expect("it was just written");
     }
-    assets.refresh().expect("the folders can be listed");
-    finish(&assets);
-    let now = counts(&assets);
-    assert_eq!((now.0 - before.0, now.1 - before.1), (0, 2), "the old ones are still in the store");
+    assert_eq!(look_again(), (0, 2), "the old ones are still in the store");
 }
 
 /// Does something to the files of a store, and checks that a start with it goes well. Says how much was converted again.

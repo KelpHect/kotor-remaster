@@ -25,7 +25,7 @@ use ke_reflect::Reflect;
 /// also have normals without a length, which light nothing; [`Meshlet::NO_DIRECTION`] stands for them.
 ///
 /// Positions and coordinates aren't packed. In 16 bits the seams between the meshes of a room would open by up to a
-/// millimetre, and textures that repeat many times would swim. It costs 1 to 2 MB in a large area.
+/// millimetre, and textures that repeat many times would swim. It costs 1 to 4 MB in a module.
 ///
 /// Triangles stay in the order of the file, because surfaces that let light through look different in another order. So
 /// meshlets have to be drawn in their order, too. A vertex that two meshlets use is there twice.

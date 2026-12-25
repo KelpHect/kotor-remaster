@@ -110,6 +110,8 @@ fn write_geometry(mesh: &model::Mesh, cut: &Cut, data: &mut Data) -> Geometry {
     vertices().for_each(|vertex| data.floats(mesh.positions[vertex].to_array()));
     let surfaces = data.part();
     for vertex in vertices() {
+        // The original averages normals where meshes meet only in models that it reads as text: K1 0x00438fa0 returns at once
+        // for those that 0x004a1030 has marked as compiled.
         data.words([pack::direction(mesh.normals[vertex])]);
         data.floats(mesh.texture_coordinates.get(vertex).copied().unwrap_or(Vec2::ZERO).to_array());
     }

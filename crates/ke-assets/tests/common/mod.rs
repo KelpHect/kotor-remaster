@@ -147,17 +147,21 @@ pub fn model(names: &[(&str, &str)]) -> [Vec<u8>; 2] {
     [mdl, files.mdx]
 }
 
+/// A model with this texture everywhere, which moves like `above` and needs no other model.
+pub fn plain_model(texture: &str, above: &str) -> [Vec<u8>; 2] {
+    let textures = ["tar_wall01", "m01aa_01a_lm0", "fx_spark", "lens_flare1"].map(|old| (old, texture));
+    let models = [("s_female02", above), ("v_chunk", "null"), ("plc_bench", "null")];
+    model(&[&textures[..], &models].concat())
+}
+
 pub const RED: [u8; 3] = [255, 0, 0];
 pub const BLUE: [u8; 3] = [0, 0, 255];
 
 /// A game with the model `hero`, which moves like `above`, and the texture `wall` on both, which has the texture `shine` as
 /// its environment.
 pub fn small_scene(test: &str) -> TestInstall {
-    let same = ["tar_wall01", "m01aa_01a_lm0", "fx_spark", "lens_flare1"].map(|texture| (texture, "wall"));
-    let [mdl, mdx] =
-        model(&[&same[..], &[("s_female02", "above"), ("v_chunk", "null"), ("plc_bench", "null")]].concat());
-    let [above_mdl, above_mdx] =
-        model(&[&same[..], &[("s_female02", "null"), ("v_chunk", "null"), ("plc_bench", "null")]].concat());
+    let [mdl, mdx] = plain_model("wall", "above");
+    let [above_mdl, above_mdx] = plain_model("wall", "null");
     let files = [
         ("hero.mdl", mdl),
         ("hero.mdx", mdx),
@@ -174,9 +178,7 @@ pub fn small_scene(test: &str) -> TestInstall {
 /// beast that comes later, and somebody who rides through it. Of the models only that of the room, the person and the blade
 /// exist, of the textures only that of the robe.
 pub fn module_scene(test: &str) -> TestInstall {
-    let same = ["tar_wall01", "m01aa_01a_lm0", "fx_spark", "lens_flare1"].map(|texture| (texture, "cloth01"));
-    let none = ["s_female02", "v_chunk", "plc_bench"].map(|model| (model, "null"));
-    let [mdl, mdx] = model(&[&same[..], &none].concat());
+    let [mdl, mdx] = plain_model("cloth01", "null");
     let models = ["hero", "room_a", "w_blade_002"]
         .map(|name| [(format!("{name}.mdl"), mdl.clone()), (format!("{name}.mdx"), mdx.clone())]);
     let table = |text: &str| format!("2DA V2.0\n\n{text}\n").into_bytes();
