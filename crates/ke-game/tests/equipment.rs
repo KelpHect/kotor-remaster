@@ -7,6 +7,7 @@ use common::{Code, Play};
 use ke_formats::gff::Value;
 use ke_formats::{Game, ResType};
 use ke_frame::{ItemCommand, ObjectId};
+use ke_game::item;
 use ke_game::object::{Hook, by_rules};
 use ke_rules::Ability;
 use ke_script::Action;
@@ -257,6 +258,57 @@ fn a_creature_wears_what_its_template_says_and_carries_what_it_cannot_wear() {
     assert_eq!(carried(&mut play, clerk), ["armor", "knife", "sword"]);
     let needs_clothes = |id| play.world.objects.get(id).expect("there").creature().expect("one").goods.needs_clothes;
     assert_eq!([guard, clerk].map(needs_clothes), [false, true]);
+}
+
+#[test]
+fn of_two_things_for_one_place_the_first_is_lost() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    play.utc("guard", &[("sword", 16, false), ("knife", 16, false)], &[], &[]);
+    let guard = play.open(&[("guard", ResType::UTC)])[0];
+    play.step();
+    assert_eq!((hands(&mut play, guard), carried(&mut play, guard)), (["knife".to_owned(), String::new()], Vec::new()));
+    assert!(play.world.objects.by_tag(b"sword").is_empty());
+}
+
+#[test]
+fn who_cannot_wear_his_armor_joins_the_party_in_plain_clothes() {
+    let mut play = Play::with_rules(Game::K1);
+    play.uti("armor", ARMOR, &[]);
+    play.uti("g_a_clothes01", ROBE, &[]);
+    play.utc("clerk", &[("armor", 2, false)], &[], &[("FeatList", held("", &[]))]);
+    let clerk = play.open(&[("clerk", ResType::UTC)])[0];
+    play.hero();
+    for _ in 0..2 {
+        play.world.party.join(clerk);
+        item::join_party(&mut play.world, &play.content, clerk);
+        assert_eq!(
+            (play.worn(clerk, BODY).as_str(), carried(&mut play, clerk)),
+            ("g_a_clothes01", vec!["armor".into()])
+        );
+    }
+}
+
+#[test]
+fn in_the_second_game_armor_can_bring_another_body() {
+    let bodies = [Game::K1, Game::K2].map(|game| {
+        let mut play = Play::with_rules(game);
+        play.add_people();
+        play.uti("armor", ARMOR, &[]);
+        let soldier = play.fighter("soldier", 0.0);
+        let armor = play.give(soldier, "armor", 1);
+        let body = |play: &Play| {
+            let soldier = play.world.objects.get(soldier).expect("he is there");
+            soldier.creature().expect("a creature").appearance
+        };
+        play.object(soldier).creature_mut().expect("a creature").appearance = 1;
+        play.put_on(soldier, armor, BODY);
+        let dressed = body(&play);
+        let undress = Code::new().int(0).with_call(play.the(armor)).call(Action::ActionUnequipItem);
+        choose(&mut play, soldier, undress);
+        [dressed, body(&play)]
+    });
+    assert_eq!(bodies, [[1, 1], [2, 1]]);
 }
 
 #[test]

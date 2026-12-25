@@ -85,7 +85,7 @@ fn candidates(
 fn put_away(world: &mut World, content: &Content, who: ObjectId, slot: Slot) {
     let held = world.objects.get(who).and_then(|object| object.creature()?.goods.worn.get(slot));
     if let Some(held) = held {
-        wear::undress(world, who, held);
+        wear::undress(world, content, who, held);
         stow(world, content, who, held, Stow { stacks: false, tells: false, is_new: true });
     }
 }

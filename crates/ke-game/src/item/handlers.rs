@@ -13,6 +13,7 @@ use super::inventory::{carried, carried_mut, hand_over, item, item_mut, make, ma
 use super::task::{self, Order};
 use super::{Coin, Item, News, base, choice, cost, kind, purse, purse_mut, screen, store, wear};
 use crate::area::{self, Arrival};
+use crate::movement::{Gait, Walk};
 use crate::object::{Object, ObjectType};
 use crate::script::{Ctx, Table};
 use crate::task::Task;
@@ -28,11 +29,11 @@ pub(crate) fn register(table: &mut Table) {
         task::take_off(ctx.world, ctx.caller(), item);
     });
     table.add(Action::ActionPickUpItem, |ctx: &mut Ctx<'_>, item: ObjectId| {
-        add(ctx, item, Order::PickUp { item });
+        add(ctx, item, Order::PickUp { item, has_stooped: false });
     });
     table.add(Action::ActionPutDownItem, |ctx: &mut Ctx<'_>, item: ObjectId| {
         let place = ctx.world.objects.get(ctx.caller()).map(Object::position).unwrap_or_default();
-        add(ctx, item, Order::PutDown { item, place });
+        add(ctx, item, Order::PutDown { item, place, has_stooped: false });
     });
     table.add(Action::ActionGiveItem, action_give_item);
     table.add(Action::ActionTakeItem, action_take_item);
@@ -195,13 +196,17 @@ fn action_give_item(ctx: &mut Ctx<'_>, item: ObjectId, to: ObjectId) {
     }
 }
 
-/// K1 0x0057c980.
+/// A creature goes to whoever has the item first, and runs when that is more than five metres (K1 0x0057c980).
 fn action_take_item(ctx: &mut Ctx<'_>, item: ObjectId, from: ObjectId) {
     let who = ctx.caller();
     let is_own = of(ctx, item).is_none_or(|item| item.holder == who);
-    if ctx.world.objects.contains(from) && !is_own {
-        task::add(ctx.world, who, Order::Take { item, from });
+    let Some(goal) = ctx.world.objects.get(from).map(Object::position).filter(|_| !is_own) else { return };
+    let taker = ctx.world.objects.get_mut(who).filter(|taker| taker.commandable && taker.creature().is_some());
+    if let Some(taker) = taker {
+        let gait = if taker.position().distance(goal) > 5.0 { Gait::Run } else { Gait::Walk };
+        taker.tasks.push(Task::Walk(Walk::to(goal).toward(from).at(gait)));
     }
+    task::add(ctx.world, who, Order::Take { item, from });
 }
 
 /// Gives an item at once, whoever has it (K1 0x0053e830).

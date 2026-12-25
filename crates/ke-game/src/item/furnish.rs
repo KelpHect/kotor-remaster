@@ -4,7 +4,7 @@ use ke_formats::objects::{HeldItem, Source, Utc, Utd, Ute, Uti, Utm, Utp, Uts, U
 use ke_frame::ObjectId;
 use ke_rules::{Grip, Slot};
 
-use super::inventory::{Stow, hand_over, item_mut, make, set_holder, stow};
+use super::inventory::{Stow, discard, hand_over, item_mut, make, set_holder, stow};
 use super::{Purse, cost, purse_mut, store, wear};
 use crate::content::{Content, Template};
 use crate::world::World;
@@ -41,9 +41,19 @@ impl Furnish for Utc {
             set_holder(world, item, id, true, None);
             let slot = Slot::from_mask(held.slot);
             let grip = slot.and_then(|slot| wear::fit(world, content, id, item, slot).ok());
-            match grip {
-                Some(Grip::Free(slot) | Grip::Swaps(slot)) => wear::dress(world, id, item, slot),
-                Some(Grip::SwapsBoth) => wear::dress(world, id, item, Slot::RightWeapon),
+            let place = grip.map(|grip| match grip {
+                Grip::Free(slot) | Grip::Swaps(slot) => slot,
+                Grip::SwapsBoth => Slot::RightWeapon,
+            });
+            match place {
+                Some(slot) => {
+                    // Of two items for one place the original loses the first.
+                    if let Some(lost) = worn(world, id, slot) {
+                        wear::undress(world, content, id, lost);
+                        discard(world, lost);
+                    }
+                    wear::dress(world, content, id, item, slot);
+                }
                 None => {
                     if slot == Some(Slot::Body)
                         && let Some(creature) = world.objects.get_mut(id).and_then(|object| object.creature_mut())
@@ -117,6 +127,10 @@ pub(crate) fn supply(world: &mut World, content: &Content, items: &[HeldItem]) {
         let last = world.supplies.items.items().len();
         world.supplies.items.insert(last, id);
     }
+}
+
+fn worn(world: &World, who: ObjectId, slot: Slot) -> Option<ObjectId> {
+    world.objects.get(who)?.creature()?.goods.worn.get(slot)
 }
 
 /// An item that somebody has. His template says whether it stays behind when he dies.

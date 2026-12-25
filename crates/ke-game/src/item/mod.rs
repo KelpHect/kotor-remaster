@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_formats::gff::LocString;
-use ke_formats::objects::{ItemProperty, Uti};
+use ke_formats::objects::{ItemProperty, Source, Uti};
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{BaseItem, BaseItemId, ItemKey, RawProperty, Rules, Slot, item_price};
@@ -421,7 +421,8 @@ pub fn use_up(world: &mut World, id: ObjectId) {
 }
 
 /// The things and the money of a creature go to those of the party that it joins. What it wears stays its own
-/// (K1 0x005641e0, K2 0x005f8960). The player's character has to be in the party already.
+/// (K1 0x005641e0, K2 0x005f8960). Somebody who couldn't wear the armor of his template puts on plain clothes. The player's
+/// character has to be in the party already.
 pub fn join_party(world: &mut World, content: &Content, who: ObjectId) {
     let goods = world.objects.get_mut(who).and_then(Object::creature_mut).map(|creature| &mut creature.goods);
     let Some(goods) = goods else { return };
@@ -433,6 +434,29 @@ pub fn join_party(world: &mut World, content: &Content, who: ObjectId) {
     for id in items.items() {
         inventory::set_holder(world, *id, player, false, None);
         inventory::stow(world, content, player, *id, Stow { stacks: true, tells: false, is_new: true });
+    }
+    put_on_clothes(world, content, who);
+}
+
+/// K1 0x00501c40. It takes clothes that the party has, or new ones.
+fn put_on_clothes(world: &mut World, content: &Content, who: ObjectId) {
+    const CLOTHES: &str = "g_a_clothes01";
+    let goods = world.objects.get_mut(who).and_then(Object::creature_mut).map(|creature| &mut creature.goods);
+    if !goods.is_some_and(|goods| std::mem::take(&mut goods.needs_clothes)) {
+        return;
+    }
+    let player = world.party.player;
+    let has_tag =
+        |id: &&ObjectId| world.objects.get(**id).is_some_and(|item| item.tag().as_bytes() == CLOTHES.as_bytes());
+    let clothes = world.supplies.items.items().iter().find(has_tag).copied().or_else(|| {
+        let id = inventory::make(world, content, &Source::Template(ResRef::new(CLOTHES)?))?;
+        inventory::item_mut(world, id)?.droppable = true;
+        inventory::set_holder(world, id, who, false, None);
+        Some(id)
+    });
+    if let Some(clothes) = clothes {
+        inventory::take_out(world, player, clothes);
+        wear::dress(world, content, who, clothes, Slot::Body);
     }
 }
 

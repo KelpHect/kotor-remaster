@@ -7,7 +7,9 @@ use ke_rules::Slot;
 
 use super::inventory::{self, item, split};
 use super::{Coin, base, choice, kind, purse_mut, wear};
+use crate::animation::{self, Animation};
 use crate::area::{self, Arrival};
+use crate::movement::{self, Gait, Line, Walk};
 use crate::object::Object;
 use crate::script::Ctx;
 use crate::task::{Progress, Task};
@@ -33,6 +35,8 @@ pub enum Order {
     PickUp {
         /// The item.
         item: ObjectId,
+        /// Whether the creature has already reached down for it.
+        has_stooped: bool,
     },
     /// Put it on the ground.
     PutDown {
@@ -40,6 +44,8 @@ pub enum Order {
         item: ObjectId,
         /// Where.
         place: Vec3,
+        /// Whether the creature has already reached down with it.
+        has_stooped: bool,
     },
     /// Give it to a creature or put it into a container.
     Give {
@@ -82,6 +88,9 @@ pub(super) fn take_off(world: &mut World, who: ObjectId, item: ObjectId) {
 
 /// Works on an order.
 pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> Progress {
+    if !can_reach(ctx, who, order) {
+        return Progress::Over;
+    }
     let (world, content) = (&mut *ctx.world, ctx.content);
     match *order {
         Order::PutOn { item, slot } => {
@@ -90,13 +99,13 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> Progress 
         Order::TakeOff { item } => {
             wear::take_off(world, content, who, item, true);
         }
-        Order::PickUp { item: id } => {
+        Order::PickUp { item: id, .. } => {
             // Somebody else may have been faster.
             if item(world, id).is_some_and(|item| !item.holder.is_valid()) {
-                inventory::hand_over(world, content, id, ObjectId::INVALID, who, true);
+                inventory::hand_over(world, content, id, ObjectId::INVALID, who, false);
             }
         }
-        Order::PutDown { item, place } => {
+        Order::PutDown { item, place, .. } => {
             if inventory::take_from(world, content, who, item) {
                 world.objects.set_position(item, place);
                 area::enter(world, item, Arrival::New);
@@ -109,6 +118,56 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> Progress 
         Order::SwitchWeapons => choice::switch_weapons(world, content, who),
     }
     Progress::Over
+}
+
+/// Whether a creature can lay its hand on what an order is about. For something on the ground it goes there first and
+/// reaches down, and the order waits behind that (K1 0x00517410, 0x00513830).
+fn can_reach(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> bool {
+    /// How near it has to be, in metres.
+    const REACH: f32 = 1.1;
+    /// From this distance on it runs.
+    const FAR: f32 = 2.0;
+    let position = |id: ObjectId| ctx.world.objects.get(id).map(Object::position);
+    let mut again = order.clone();
+    let (place, stoop, has_stooped) = match &mut again {
+        Order::PickUp { item, has_stooped } => (position(*item), Animation::GET_LOW, has_stooped),
+        Order::PutDown { place, has_stooped, .. } => {
+            let stoop = if place.z > 1.0 { Animation::GET_MIDDLE } else { Animation::GET_LOW };
+            (Some(*place), stoop, has_stooped)
+        }
+        _ => return true,
+    };
+    let (Some(place), Some(from)) = (place, position(who)) else { return false };
+    let away = from.distance(place);
+    if away <= REACH && *has_stooped {
+        return true;
+    }
+    let object = if let Order::PickUp { item, .. } = order { Some(*item) } else { None };
+    if object.is_none()
+        && let Some(creature) = ctx.world.objects.get_mut(who)
+    {
+        let ahead = (place - from).truncate();
+        creature.orientation = ahead.try_normalize().map_or(creature.orientation, |ahead| ahead.extend(0.0));
+    }
+    let face = object.map(Task::FaceObject);
+    let steps = if away > REACH {
+        let beside = place + (from - place).normalize_or_zero();
+        let goal = match object {
+            Some(_) => movement::safe_place(ctx.world, ctx.content, who, beside, 0.5, Line::Free).unwrap_or(place),
+            None => beside,
+        };
+        let is_led = ctx.world.party.leader() == who;
+        let gait = if away < FAR && !is_led { Gait::Walk } else { Gait::Run };
+        [Some(Task::Walk(Walk::to(goal).at(gait))), face]
+    } else {
+        *has_stooped = true;
+        [face, Some(Task::Animate(animation::Task { seconds: 1.5, ..animation::Task::new(stoop) }))]
+    };
+    if let Some(creature) = ctx.world.objects.get_mut(who) {
+        creature.tasks.push_front(Task::Item(again));
+        steps.into_iter().rev().flatten().for_each(|step| creature.tasks.push_front(step));
+    }
+    false
 }
 
 /// K1 0x0057b6a0. What is only counted is counted once less, before it goes over as an item.

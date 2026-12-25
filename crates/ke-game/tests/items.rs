@@ -114,6 +114,7 @@ fn the_module_hears_of_items_that_change_hands() {
 #[test]
 fn a_container_hears_of_most_changes_of_what_is_in_it() {
     let mut play = Play::with_rules(Game::K1);
+    play.add_people();
     play.uti("medpac", MEDPAC, &[]);
     let ask = Code::new().call(Action::GetInventoryDisturbType).call(Action::PrintInteger);
     let ask = ask.with_call(tags(&[Action::GetInventoryDisturbItem]));
@@ -127,8 +128,7 @@ fn a_container_hears_of_most_changes_of_what_is_in_it() {
     let mut act = |place: ObjectId, action: Action| {
         let code = play.the(place).with_call(play.the(medpac)).call(action);
         let mut printed = play.printed(thief, code);
-        play.step();
-        printed.extend_from_slice(&play.output.printed);
+        printed.append(&mut play.finish(thief));
         printed
     };
     assert_eq!(act(chest, Action::ActionTakeItem).len(), 0, "the original forgets to tell it");
@@ -301,6 +301,28 @@ fn a_script_tells_the_module_that_an_item_was_used() {
 }
 
 #[test]
+fn a_creature_goes_to_what_it_takes() {
+    let mut play = Play::with_rules(Game::K1);
+    play.add_people();
+    play.uti("medpac", MEDPAC, &[]);
+    let (chest, thief) = (play.chest("chest", 0.0), play.creature("thief", 8.0));
+    let place = Code::new().int(0).with_call(play.the(chest)).call(Action::GetLocation).string("medpac");
+    let lying = play.answer(chest, place.call(Action::CreateItemOnFloor));
+    play.object(lying).tag();
+    let steps = |play: &mut Play, id: ObjectId| {
+        (1..1000).find(|_| {
+            play.step();
+            play.world.objects.get(id).and_then(|item| Some(item.item()?.holder)) == Some(thief)
+        })
+    };
+    play.printed(thief, play.the(lying).call(Action::ActionPickUpItem));
+    let steps_to_it = steps(&mut play, lying).expect("it gets there");
+    let x = play.object(thief).position().x;
+    assert!((0.9..1.1).contains(&x), "it stops beside it: {x}");
+    assert!((195..230).contains(&steps_to_it), "1.75 s of running and 1.5 s of reaching down: {steps_to_it}");
+}
+
+#[test]
 fn an_item_can_lie_on_the_ground_and_be_picked_up() {
     let mut play = Play::with_rules(Game::K1);
     play.uti("medpac", MEDPAC, &[]);
@@ -309,8 +331,10 @@ fn an_item_can_lie_on_the_ground_and_be_picked_up() {
     let item = play.answer(soldier, place.call(Action::CreateItemOnFloor));
     assert!(play.world.objects.placed().contains(&item));
     play.printed(soldier, play.the(item).call(Action::ActionPickUpItem));
+    play.finish(soldier);
     assert_eq!(play.inventory(soldier), list(&[("medpac", 1)]));
     assert!(!play.world.objects.placed().contains(&item));
     play.printed(soldier, play.the(item).call(Action::ActionPutDownItem));
+    play.finish(soldier);
     assert_eq!((play.inventory(soldier).len(), play.world.objects.placed().contains(&item)), (0, true));
 }

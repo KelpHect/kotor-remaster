@@ -1,6 +1,6 @@
 //! What creatures wear, and what that does to them.
 
-use ke_formats::Game;
+use ke_formats::{Game, TwoDa};
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{BaseItemId, Effect, Equipment, Grip, Person, Rules, Slot, WearError};
@@ -183,7 +183,7 @@ pub(super) fn put_on(world: &mut World, content: &Content, who: ObjectId, id: Ob
         }
     }
     for old in old.into_iter().flatten() {
-        undress(world, who, old);
+        undress(world, content, who, old);
         stow(world, content, who, old, Stow { stacks: true, tells: false, is_new: false });
     }
     let one = match item(world, id).map(|item| item.count) {
@@ -195,7 +195,7 @@ pub(super) fn put_on(world: &mut World, content: &Content, who: ObjectId, id: Ob
     if item(world, one).is_some_and(|item| item.holder != who) {
         set_holder(world, one, who, false, None);
     }
-    dress(world, who, one, place);
+    dress(world, content, who, one, place);
     true
 }
 
@@ -213,11 +213,11 @@ pub(super) fn take_off(
     let is_weapon =
         |id: &ObjectId| item(world, *id).and_then(|item| base(content, item)).is_some_and(|base| base.is_weapon);
     let other = other.filter(is_weapon);
-    undress(world, who, id);
+    undress(world, content, who, id);
     let kept = stow(world, content, who, id, Stow { stacks, tells: false, is_new: false });
     if let Some(other) = other {
-        undress(world, who, other);
-        dress(world, who, other, slot);
+        undress(world, content, who, other);
+        dress(world, content, who, other, slot);
     }
     let kept = kept?;
     set_holder(world, kept, who, false, None);
@@ -225,24 +225,61 @@ pub(super) fn take_off(
 }
 
 /// An item gets to its place (K1 0x004feb90). The module hears of it, but not of a second set of weapons.
-pub(super) fn dress(world: &mut World, who: ObjectId, id: ObjectId, slot: Slot) {
+pub(super) fn dress(world: &mut World, content: &Content, who: ObjectId, id: ObjectId, slot: Slot) {
     let look = item(world, id).map(|item| Look { base: item.base, model: item.model, texture: item.texture });
     let Some(creature) = world.objects.get_mut(who).and_then(|object| object.creature_mut()) else { return };
     creature.goods.worn.set(slot, Some(id));
     creature.goods.show(slot, look);
+    if slot == Slot::Body {
+        change_body(world, content, who, look);
+    }
     if !matches!(slot, Slot::RightWeapon2 | Slot::LeftWeapon2) {
         signal::send(world, who, world.module.object, Signal::PutOn { item: id });
     }
 }
 
 /// An item leaves its place (K1 0x004faa70). It is nowhere then.
-pub(super) fn undress(world: &mut World, who: ObjectId, id: ObjectId) {
+pub(super) fn undress(world: &mut World, content: &Content, who: ObjectId, id: ObjectId) {
     let creature = world.objects.get_mut(who).and_then(|object| object.creature_mut());
     if let Some(goods) = creature.map(|creature| &mut creature.goods)
         && let Some(slot) = goods.worn.slot_of(id)
     {
         goods.worn.set(slot, None);
         goods.show(slot, None);
+        if slot == Slot::Body {
+            change_body(world, content, who, None);
+        }
+    }
+}
+
+/// In K2 some bodies are another row of `appearance.2da` for each kind of armor: a cell for the model says which, behind the
+/// letter `&` (K2 0x0056d6f0, 0x0056df50).
+fn change_body(world: &mut World, content: &Content, who: ObjectId, armor: Option<Look>) {
+    if content.game() == Game::K1 {
+        return;
+    }
+    let kind = armor.and_then(|look| content.rules()?.base_item(look.base)).map_or(1, |base| base.body);
+    let Some(object) = world.objects.get_mut(who) else { return };
+    let is_handmaiden = object.tag().as_bytes() == b"handmaiden";
+    let Some(creature) = object.creature_mut() else { return };
+    if is_handmaiden && armor.is_some() {
+        // She has her own rows: for her underwear, by her alignment, and for everything else.
+        creature.appearance = match kind {
+            2 if creature.sheet.alignment.value() > 40 => 454,
+            2 => 669,
+            _ => 638,
+        };
+        if kind == 2 {
+            return;
+        }
+    }
+    let cell = |table: &TwoDa| {
+        let letter = char::from(b'a' + kind.clamp(1, 12) - 1);
+        let cell = table.text(usize::try_from(creature.appearance).ok()?, table.column(&format!("model{letter}")))?;
+        cell.strip_prefix('&')?.trim().parse::<i32>().ok()
+    };
+    if let Some(row) = content.table("appearance").and_then(cell).filter(|row| *row != 0) {
+        creature.appearance = row;
     }
 }
 

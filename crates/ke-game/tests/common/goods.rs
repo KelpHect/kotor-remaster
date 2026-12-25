@@ -7,7 +7,7 @@ use ke_frame::{Command, ItemCommand, ObjectId};
 use ke_game::area::Destination;
 use ke_game::module;
 use ke_game::object::Kind;
-use ke_rules::testing::{k2_tables, sheet, tables};
+use ke_rules::testing::{k2_tables, sheet, table, tables};
 use ke_rules::{Alignment, FeatId, Rules, Sheet};
 use ke_script::Action;
 
@@ -175,6 +175,34 @@ impl Play {
         let code = Code::new().int(0).int(slot).with_call(self.the(item));
         self.printed(who, code.call(Action::ActionEquipItem));
         self.step();
+    }
+
+    /// Lets everybody walk two metres a second and run four. The bodies for clothes and armor are those of K2: some are
+    /// models, and some another appearance.
+    pub fn add_people(&mut self) {
+        let people =
+            "moverate perspace creperspace hitradius height driveaccl drivemaxspeed driveanimwalk modela modeld
+0 PLAYER 0.3 0.5 0.25 1.8 50 5 1.5 P_a P_d
+1 PLAYER 0.3 0.5 0.25 1.8 50 5 1.5 P_a &2
+2 PLAYER 0.3 0.5 0.25 1.8 50 5 1.5 &1 P_d";
+        let speeds = "2daname walkrate runrate\n0 PLAYER 2 4";
+        for (name, text) in [("appearance", people), ("creaturespeed", speeds)] {
+            self.content.insert(ResId::new(resref(name), ResType::TWO_DA), table(text));
+        }
+    }
+
+    /// Makes steps until somebody has done all that he was to do, and gives back what was printed meanwhile.
+    pub fn finish(&mut self, who: ObjectId) -> Vec<String> {
+        let mut printed = Vec::new();
+        for _ in 0..1000 {
+            let is_idle = self.object(who).tasks.is_empty();
+            self.step();
+            printed.append(&mut self.output.printed);
+            if is_idle {
+                return printed;
+            }
+        }
+        panic!("it takes too long: {:?}", self.object(who).tasks);
     }
 
     /// Does something on a screen about items.
