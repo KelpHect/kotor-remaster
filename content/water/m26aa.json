@@ -26,7 +26,7 @@
         "surf": 0.0,
         "run_up": 0.0,
         "wet": 0.15,
-        "slope": 0.06
+        "slope": 2.0
       }
     },
     {
@@ -35,7 +35,7 @@
       "meshes": ["m26aa_10a/Plane01"],
       "level": 59.09,
       "liquid": "clear",
-      "exposure": 0.03,
+      "exposure": 0.15,
       "depth": 7.61,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.659, 0.691, 0.68],

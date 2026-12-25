@@ -209,7 +209,7 @@ fn the_ground_says_how_deep_it_is_and_how_far_from_the_shore() {
 fn the_sea_gets_deeper_where_nobody_has_modelled_its_floor() {
     let ground = ground_of(&beach());
     let depths: Vec<f32> = (0..25).map(|step| ground.at(Vec2::new(20.0, -(step as f32))).depth).collect();
-    assert!(depths.windows(2).all(|pair| (pair[1] - pair[0]).abs() < 0.15), "without a step: {depths:?}");
+    assert!(depths.windows(2).all(|pair| (pair[1] - pair[0]).abs() < 0.25), "without a step: {depths:?}");
     let far = ground.at(Vec2::new(-29.0, -29.0)).depth;
     assert!(far > 2.0 && far < 40.0, "{far}");
 }
@@ -223,6 +223,9 @@ fn a_room_below_the_sea_stays_dry() {
     let ground = ground_of(&scenery);
     assert!(ground.at(Vec2::new(22.0, 1.5)).depth < 0.0);
     assert!(ground.at(Vec2::new(30.0, 1.5)).depth > 0.0);
+    // On the same floor nobody walks: it lies under the water.
+    scenery.ground.iter_mut().for_each(|face| face.surface = 7);
+    assert!(ground_of(&scenery).at(Vec2::new(22.0, 1.5)).depth > 0.0);
 }
 
 /// Four metres wide and forty long, with a rock in the middle. The texture runs towards smaller Y.

@@ -14,7 +14,7 @@
       "meshes": ["m28aa_01a/Box02"],
       "level": 3.88,
       "liquid": "manaan_sea",
-      "exposure": 0.03,
+      "exposure": 0.25,
       "depth": 1.5,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.046, 0.075, 0.125],

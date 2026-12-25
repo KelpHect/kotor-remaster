@@ -26,7 +26,7 @@
         "surf": 0.0,
         "run_up": 0.0,
         "wet": 0.15,
-        "slope": 0.06
+        "slope": 2.0
       }
     },
     {
@@ -35,7 +35,7 @@
       "meshes": ["m26ae_04a/04a097"],
       "level": 54.58,
       "liquid": "manaan_sea",
-      "exposure": 0.05,
+      "exposure": 0.25,
       "depth": 3.09,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.093, 0.15, 0.251],
@@ -51,8 +51,8 @@
       "kind": "Sheltered",
       "meshes": ["m26ae_01e/01e53"],
       "level": 57.33,
-      "liquid": "manaan_sea",
-      "exposure": 0.06,
+      "liquid": "manaan_channel",
+      "exposure": 0.18,
       "depth": 1.11,
       "bed": [0.41, 0.36, 0.29],
       "room_light": null,
@@ -68,8 +68,8 @@
       "kind": "Sheltered",
       "meshes": ["m26ae_01a/01a53"],
       "level": 57.33,
-      "liquid": "manaan_sea",
-      "exposure": 0.06,
+      "liquid": "manaan_channel",
+      "exposure": 0.18,
       "depth": 1.11,
       "bed": [0.41, 0.36, 0.29],
       "room_light": null,

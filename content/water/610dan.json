@@ -14,7 +14,7 @@
       "meshes": ["610dan_01/MR_Watr1"],
       "level": 1.33,
       "liquid": "clear",
-      "exposure": 0.03,
+      "exposure": 0.15,
       "depth": 0.65,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.424, 0.55, 0.603],

@@ -26,7 +26,7 @@
         "surf": 0.0,
         "run_up": 0.0,
         "wet": 0.15,
-        "slope": 0.06
+        "slope": 2.0
       }
     },
     {
@@ -34,8 +34,8 @@
       "kind": "Sheltered",
       "meshes": ["m26ab_15b/Plane01"],
       "level": 57.33,
-      "liquid": "manaan_sea",
-      "exposure": 0.06,
+      "liquid": "manaan_channel",
+      "exposure": 0.18,
       "depth": 1.11,
       "bed": [0.41, 0.36, 0.29],
       "room_light": null,
@@ -52,7 +52,7 @@
       "meshes": ["m26ab_15a/PoolCap"],
       "level": 57.5,
       "liquid": "clear",
-      "exposure": 0.03,
+      "exposure": 0.15,
       "depth": 6.01,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.6, 0.582, 0.557],

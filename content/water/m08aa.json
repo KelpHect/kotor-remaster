@@ -14,7 +14,7 @@
       "meshes": ["m08aa_06a/Object5074"],
       "level": 0.11,
       "liquid": "clear",
-      "exposure": 0.03,
+      "exposure": 0.15,
       "depth": 0.41,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.531, 0.774, 0.771],

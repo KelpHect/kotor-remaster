@@ -34,8 +34,9 @@ pub struct Cell {
     pub flow: Vec2,
     /// How much water falls into it here: 0 none, 1 what a waterfall brings.
     pub stir: f32,
-    /// Whether the area has ground here. Else the depth is a guess, and nobody has modelled what one sees down there.
-    pub is_modelled: bool,
+    /// 1 where the area has ground. Towards its edge it fades, and where it is 0 the depth is a guess, and nobody has modelled
+    /// what one sees down there.
+    pub modelled: f32,
 }
 
 impl Ground {
@@ -66,7 +67,7 @@ impl Ground {
         let heights = heights(&grid, &solid, &levels, body);
         // Where people walk on dry feet below the level there is a room that the water doesn't reach.
         let mut is_dry = vec![false; heights.len()];
-        for face in scenery.ground.iter().filter(|face| !WET.contains(&face.surface)) {
+        for face in scenery.ground.iter().filter(|face| DRY.contains(&face.surface)) {
             grid.cover(&face.corners, |cell, z| is_dry[cell] |= z < levels[cell] - 0.2);
         }
 
@@ -79,6 +80,8 @@ impl Ground {
             _ => vec![Vec2::ZERO; depths.len()],
         };
         let edges = distances(&grid, &has_water);
+        let is_modelled: Vec<bool> = heights.iter().map(|height| !height.is_nan()).collect();
+        let inland = distances(&grid, &is_modelled);
         let stirs = stirs(&grid, scenery, water, &levels);
         let cells = (0..depths.len()).map(|cell| Cell {
             level: levels[cell],
@@ -87,7 +90,7 @@ impl Ground {
             edge: edges[cell],
             flow: flows[cell],
             stir: stirs[cell],
-            is_modelled: !heights[cell].is_nan(),
+            modelled: (inland[cell] / FADES).clamp(0.0, 1.0),
         });
         Self { origin: grid.origin, cell: grid.cell, size: grid.size, cells: cells.collect() }
     }
@@ -110,8 +113,9 @@ const HEADROOM: f32 = 1.5;
 /// Ground that lies further below a lake or stream has nothing to do with it.
 pub(super) const DEEPEST: f32 = 30.0;
 
-/// The rows of `surfacemat.2da` that lie under water: `Water`, `Puddles`, `Swamp` and `DeepWater`.
-const WET: [u32; 4] = [6, 11, 12, 17];
+/// The rows of `surfacemat.2da` on which people walk with dry feet: from `Dirt` over `Metal` to `Door`, but not `Water`,
+/// `Puddles` and `Swamp`. Ground that nobody walks on can lie in a basin.
+const DRY: [u32; 9] = [1, 3, 4, 5, 9, 10, 13, 14, 18];
 
 /// The most cells along a side.
 const MOST: f32 = 1024.0;
@@ -209,8 +213,11 @@ fn depths(grid: &Grid, body: &Body, levels: &[f32], heights: &[f32], has_water: 
     (0..known.len()).map(|cell| depth(cell, guesses[cell])).collect()
 }
 
+/// Over how many metres before its edge the ground of the area gives way to the guess.
+const FADES: f32 = 1.6;
+
 /// How far out the last ground that is modelled still says how deep a sea is, in metres.
-const GOES_ON: f32 = 15.0;
+const GOES_ON: f32 = 5.0;
 
 /// How strongly the falls of the area stir the water. It gets still over about a metre.
 fn stirs(grid: &Grid, scenery: &Scenery, water: &AreaWater, levels: &[f32]) -> Vec<f32> {

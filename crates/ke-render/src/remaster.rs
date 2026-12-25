@@ -282,13 +282,13 @@ impl Remaster {
         view: &FrameView,
         around: (Grid<'f>, Option<Probes<'f>>),
         replaced: &[MeshKey],
-    ) -> Result<TextureId<'f>, RenderError> {
+    ) -> Result<Targets<'f>, RenderError> {
         let light = self.light(frame, scene, area, view, around)?;
         let stage = Stage { tables, view, light: &light, targets: Targets::of_a_part(frame, view.size()) };
         let pieces = Pieces::sort(scene, view.eye(), replaced);
         self.add_solid_things(frame, &stage, &pieces, None, None)?;
         self.fog.add(frame, &stage);
-        Ok(stage.targets.picture)
+        Ok(stage.targets)
     }
 
     /// Takes the pictures of the sky that the open sea mirrors, if they are still missing.

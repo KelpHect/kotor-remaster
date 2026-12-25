@@ -14,7 +14,7 @@
       "meshes": ["m43aa_07a/water"],
       "level": 39.06,
       "liquid": "clear",
-      "exposure": 0.04,
+      "exposure": 0.15,
       "depth": 3.0,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.587, 0.501, 0.454],

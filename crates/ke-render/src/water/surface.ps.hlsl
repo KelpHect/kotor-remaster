@@ -49,8 +49,8 @@ float4 near_at(float3 at, float3 way, float dither)
     return 0;
 }
 
-// What is mirrored in the direction `way`.
-float3 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixel)
+// What is mirrored in the direction `way`, and in alpha how freely one sees the sky there.
+float4 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixel)
 {
     way.z = max(way.z, 0.02);
     way = normalize(way);
@@ -60,15 +60,18 @@ float3 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixe
         light_back(water.light, water.view, water.sky, water.ends, to, way, rough, uint2(pixel));
     if (water.mirror_body != push.body) {
         const float4 near = near_at(at, way, hash(pixel));
-        return lerp(far, near.rgb, near.a);
+        return float4(lerp(far, near.rgb, near.a), 1 - near.a);
     }
     Texture2D<float4> mirror = ResourceDescriptorHeap[water.mirror];
     SamplerState ends = SamplerDescriptorHeap[water.ends];
     // The mirror shows still water. Waves shift what is seen in it.
     const float2 shift = mul((float3x3)water.view.clip_from_world, float3(normal.xy, 0)).xy * float2(0.5, -0.5) * 0.35;
     // Its picture is taken from below, which turns left and right around.
-    const float4 seen = mirror.SampleLevel(ends, saturate(float2(1 - uv.x - shift.x, uv.y + shift.y)), 0);
-    return lerp(seen.rgb, far, saturate(rough * 6));
+    const float2 there = saturate(float2(1 - uv.x - shift.x, uv.y + shift.y));
+    const float3 seen = mirror.SampleLevel(ends, there, 0).rgb;
+    Texture2D<float> depths = ResourceDescriptorHeap[water.mirror_depth];
+    const bool is_sky = depths.SampleLevel(ends, there, 0) == 0;
+    return float4(lerp(seen, far, saturate(rough * 6)), is_sky ? 1 : 0);
 }
 
 // The glint of the sun on a surface with waves that are too small to see.
@@ -120,7 +123,9 @@ Inside inside(Body body, float3 way, float length)
 float3 bed_at(Body body, float2 at, float depth, float detail)
 {
     const float patches = smoothstep(0.45, 0.8, noise(at / 9.0) * 0.6 + noise(at / 3.1) * 0.3 + noise(at / 0.9) * 0.1);
-    const float3 grown = lerp(body.bed, body.bed * float3(0.3, 0.4, 0.33), patches * smoothstep(0.8, 3, depth));
+    // Where waves stir it up it is as dark as wet sand.
+    const float3 sand = body.bed * lerp(0.5, 1, smoothstep(0.05, 0.9, depth));
+    const float3 grown = lerp(sand, body.bed * float3(0.3, 0.4, 0.33), patches * smoothstep(0.8, 3, depth));
     const float grain = 0.85 + 0.2 * noise(at / 1.3) + 0.1 * noise(at / 0.23);
     const float3 place = float3(at, body.level - depth);
     const WaterLight light = water_light(water.around, place, float3(0, 0, 1), water.light.sun_way, detail);
@@ -224,8 +229,10 @@ Pixel main(Vertex vertex)
     }
     // Beyond the ground that is modelled there is a bed that only the picture of the ground knows.
     const float2 bed_place = rest + under.xy * to_bed;
-    const float modelled = current_at(body, bed_place).is_modelled;
-    if (modelled < 1 && (!is_ground || through_it > to_bed)) {
+    // It takes over in patches, not along a line.
+    const float modelled = smoothstep(0, 0.6, current_at(body, bed_place).modelled * 1.5 - noise(bed_place / 0.6) * 0.9);
+    // What stands before the guessed floor stays: rocks, and whoever wades here.
+    if (modelled < 1 && (!is_ground || through_it > to_bed * 0.6 - 0.05)) {
         const float guessed = is_ground ? 1 - modelled : 1;
         through_it = lerp(through_it, to_bed, guessed);
         seen = lerp(seen, bed_at(body, bed_place, bed, away * water.view.pixel), guessed);
@@ -239,9 +246,22 @@ Pixel main(Vertex vertex)
     color += body.scattering / (body.scattering + body.absorption) * sun_on(body) * toward * thin * 0.5;
 
     const float share_back = mirrored(max(dot(normal, -way), 0.02), rough);
-    const float3 mirror = reflection(at, normal, reflect(way, normal), rough, vertex.position.xy);
-    color = lerp(color, mirror, share_back);
-    color += glint(body, normal, -way, clamp(rough * 2, 0.0004, 1));
+    const float4 mirror = reflection(at, normal, reflect(way, normal), rough, vertex.position.xy);
+    color = lerp(color, mirror.rgb, share_back);
+    // What the water mirrors there would stand before the sun.
+    color += glint(body, normal, -way, clamp(rough * 2, 0.0004, 1)) * mirror.a;
+
+    // The lamps of a room glitter on it.
+    Matter film;
+    film.normal = normal;
+    film.to_eye = -way;
+    film.cosine = max(dot(normal, -way), 0.02);
+    film.matte = 0;
+    film.mirrored = MIRRORS;
+    film.edge = 1;
+    film.alpha = clamp(sqrt(rough * 2), 0.02, 1);
+    film.mirrored_of_all = 0;
+    film.again = 1;
 
     // Foam: on crests that break, in the surf, and in a thin line where the water ends.
     const float thickness = is_ground ? max(straight * -way.z, 0) : 10;
@@ -254,6 +274,12 @@ Pixel main(Vertex vertex)
     const float cover = smoothstep(1 - amount, 1.25 - amount, pattern) * saturate(amount * 3);
     const float3 foam = body.foam * (sun_on(body) * saturate(dot(normal, water.light.sun_way)) + sky_on(body));
     color = lerp(color, foam, cover);
+    film.matte = body.foam * cover;
+    film.mirrored *= 1 - cover;
+    // Under the open sky the lamps of the games stand for the sun, which has been counted.
+    if (body.is_open == 0) {
+        color += light_of_lamps(water.light, water.view, film, false, at - water.view.eye, uint2(vertex.position.xy));
+    }
 
     // Where the water ends it has no thickness, and no edge.
     const float solid = smoothstep(0, 0.025, thickness);

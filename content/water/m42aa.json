@@ -35,7 +35,7 @@
       "meshes": ["m42aa_07a/WellWater"],
       "level": 15.15,
       "liquid": "clear",
-      "exposure": 0.03,
+      "exposure": 0.15,
       "depth": 19.9,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.309, 0.309, 0.286],

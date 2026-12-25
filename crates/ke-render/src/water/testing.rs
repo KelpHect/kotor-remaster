@@ -94,7 +94,7 @@ pub(super) fn pond(store: &super::store::Store, level: f32) -> super::frame::Car
         room_light: None,
         shore: super::Shore::default(),
     };
-    let cell = super::Cell { level, depth: 2.0, shore: 5.0, edge: 5.0, is_modelled: true, ..super::Cell::default() };
+    let cell = super::Cell { level, depth: 2.0, shore: 5.0, edge: 5.0, modelled: 1.0, ..super::Cell::default() };
     let ground = super::Ground { origin: Vec2::splat(-10.0), cell: 2.5, size: [8, 8], cells: vec![cell; 64] };
     super::frame::CardBody::new(store, &body, super::Liquid::default(), &ground).expect("memory is left")
 }

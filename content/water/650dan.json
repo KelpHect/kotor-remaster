@@ -14,7 +14,7 @@
       "meshes": ["650dan_03/Plane16"],
       "level": 5.38,
       "liquid": "swamp",
-      "exposure": 0.03,
+      "exposure": 0.15,
       "depth": 0.53,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [1.0, 1.0, 1.0],

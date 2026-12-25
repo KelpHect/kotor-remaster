@@ -3,7 +3,7 @@ use ke_graph::{Pass, TextureId};
 use ke_math::{Vec2, Vec3, Vec4};
 
 use super::content::{Body, Kind, Liquid};
-use super::ground::{Cell, Ground};
+use super::ground::Ground;
 use super::spectrum::Cascade;
 use super::store::{Store, Stored};
 use super::waves::{CascadeRow, WavePictures};
@@ -104,8 +104,7 @@ const ROUGHNESS: f32 = 0.035;
 impl CardBody {
     pub(super) fn new(store: &Store, body: &Body, liquid: Liquid, ground: &Ground) -> Result<Self, RenderError> {
         let first = ground.cells.iter().map(|cell| [cell.depth, cell.shore, cell.edge, cell.level - body.level]);
-        let known = |cell: &Cell| if cell.is_modelled { 1.0 } else { 0.0 };
-        let second = ground.cells.iter().map(|cell| [cell.flow.x, cell.flow.y, known(cell), cell.stir]);
+        let second = ground.cells.iter().map(|cell| [cell.flow.x, cell.flow.y, cell.modelled, cell.stir]);
         let numbers: Vec<[f32; 4]> = first.chain(second).collect();
         let (low, high) = (ground.origin, ground.end());
         let far = 1e9;

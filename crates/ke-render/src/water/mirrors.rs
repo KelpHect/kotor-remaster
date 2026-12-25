@@ -26,7 +26,7 @@ pub(super) struct Mirrored<'f> {
     /// The cube of the sky, once it is made.
     pub(super) sky: Option<TextureId<'f>>,
     /// The number of a calm body, and what a mirror in the place of its surface shows.
-    pub(super) calm: Option<(usize, TextureId<'f>)>,
+    pub(super) calm: Option<(usize, Targets<'f>)>,
 }
 
 shader_data! {

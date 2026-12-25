@@ -54,7 +54,7 @@ struct Ground {
 struct Current {
     float2 flow;
     // 1 where the area has ground, 0 where the depth is a guess.
-    float is_modelled;
+    float modelled;
     // 0 where nothing falls into the water, 1 under a waterfall.
     float stir;
 };
@@ -89,7 +89,7 @@ Current current_at(Body body, float2 at)
     const float4 texel = picture.SampleLevel(ends, float3(uv, 1), 0);
     Current current;
     current.flow = texel.xy;
-    current.is_modelled = any(uv != saturate(uv)) ? 0 : texel.z;
+    current.modelled = any(uv != saturate(uv)) ? 0 : texel.z;
     current.stir = texel.w;
     return current;
 }

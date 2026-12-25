@@ -34,7 +34,7 @@ use ke_gpu::Device;
 use ke_graph::{Frame, TextureId};
 use ke_math::{Vec3, Vec4};
 
-use crate::remaster::{Behind, FrameView, Light, Stage, to_light};
+use crate::remaster::{Behind, FrameView, Light, Stage, Targets, to_light};
 use crate::rows::Row;
 use crate::scene::MeshKey;
 use crate::{RenderError, Shot};
@@ -242,14 +242,14 @@ impl Water {
         (!is_seen.is_empty()).then(|| view.mirrored_at(self.bodies[number].body.level))
     }
 
-    /// Adds the passes that draw all surfaces and falls in view over what is solid. `mirror` is the picture of
+    /// Adds the passes that draw all surfaces and falls in view over what is solid. `mirror` is made from
     /// [`mirror_view`](Self::mirror_view).
     pub(crate) fn surfaces<'f>(
         &mut self,
         frame: &mut Frame<'f>,
         stage: &Stage<'_, 'f>,
         water: &WaterFrame<'f>,
-        mirror: Option<TextureId<'f>>,
+        mirror: Option<Targets<'f>>,
     ) -> Result<(), RenderError> {
         let in_view = Surfaces::in_view(stage.view, &self.bodies);
         if in_view.is_empty() && !self.sheets.iter().any(|fall| fall.is_in_view(stage)) {

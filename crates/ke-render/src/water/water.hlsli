@@ -24,8 +24,9 @@ struct WaterConstants {
     uint behind_depth;
     // The sky as a cube, or `NOTHING` while it is missing.
     uint sky;
-    // What a mirror at the level of a body would show, and which body.
+    // What a mirror at the level of a body would show, its depth, and which body.
     uint mirror;
+    uint mirror_depth;
     uint mirror_body;
     uint cascade_count;
     // Samplers: one that repeats and one that ends at the edges.
