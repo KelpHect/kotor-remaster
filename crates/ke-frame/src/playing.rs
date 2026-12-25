@@ -196,6 +196,13 @@ pub enum Notice {
     Alert(Alert),
     /// Something comes up that the games explain once.
     Lesson(Lesson),
+    /// A script tells the player something in a box with one button, for which the game waits.
+    Message {
+        /// What it says.
+        text: Words,
+        /// The picture over the text.
+        icon: Option<ResRef>,
+    },
 }
 
 /// A text that rises from somebody's head. The original has two more that nobody sends: a sneak attack, and being noticed.

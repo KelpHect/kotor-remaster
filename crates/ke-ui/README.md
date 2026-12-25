@@ -75,7 +75,7 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 | know what was just lit | `entered`, for explanations that follow the pointer and the keys |
 | use texts and tables | `string`, `phrase` (with values in the places `<CUSTOM0>` and so on), `table` |
 | name a key | `with_key` behind the name of a button; `with_keys` for texts that have `<Pause>` in them |
-| ask or tell the player | `ask` and later `answer`, `ask_meanwhile` when the game has to wait for it; `tell` |
+| ask or tell the player | `ask` and later `answer`, `tell`; `ask_meanwhile` and `tell_meanwhile` when the game has to wait |
 | explain something once | `teach` with its row in `tutorial.2da` |
 | go to other screens | `open`, `close`, `close_with`; `open_once` when the game says again and again that something is open |
 | lay a bar or a part over the page | `Look::parts`: `parts: &["top"]` joins `top.gui`; all tags work as if they were in one layout |

@@ -682,6 +682,27 @@ fn a_lesson_comes_once_and_the_game_waits_for_it() {
 
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
+fn a_script_tells_something_while_the_game_waits() {
+    let mut player = fighter();
+    let icon = ResRef::new("lbl_iquest").expect("a name");
+    player.notices.push(Notice::Message { text: Words::Own("Words of a script".into()), icon: Some(icon) });
+    player.wait(0.0);
+    assert_eq!((player.screen(), player.text("LB_MESSAGE")), ("confirm".into(), "Words of a script".into()));
+    // The picture moves the text down by its height.
+    let box_top = player.find("LB_MESSAGE").expect("a text").place.min.y;
+    player.press("BTN_OK");
+    assert_eq!(orders(&mut player), [Command::SetPaused(true), Command::SetPaused(false)]);
+    player.notices.push(Notice::Message { text: Words::Own("Words of a script".into()), icon: None });
+    player.wait(0.0);
+    let button = |player: &Player| player.find("BTN_OK").expect("a button").place.min.y;
+    let plain = player.find("LB_MESSAGE").expect("a text").place.min.y;
+    // The whole box is in the middle: 32 more of height move its upper edge up by half of that.
+    assert_eq!((box_top - plain, button(&player) > plain), (16.0, true));
+    assert_eq!(player.missing(), [""; 0]);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
 fn numbers_rise_from_heads_and_fade() {
     let mut player = fighter();
     let before = player.drawing().items.len();

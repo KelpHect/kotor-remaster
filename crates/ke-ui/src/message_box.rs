@@ -68,6 +68,11 @@ impl MessageBox {
     pub(crate) fn stopping_game(self) -> Self {
         Self { stops_game: true, ..self }
     }
+
+    /// The same box with a picture over the text, if there is one.
+    pub(crate) fn with_icon(self, icon: Option<&str>) -> Self {
+        Self { message: Message { icon: icon.map(str::to_owned), ..self.message }, ..self }
+    }
 }
 
 impl Message {

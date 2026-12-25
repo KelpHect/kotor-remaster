@@ -1108,6 +1108,11 @@ impl Ui<'_> {
         self.open(MessageBox::new(text.into(), false));
     }
 
+    /// Tells the player something while the game waits, with a picture over the text if there is one.
+    pub fn tell_meanwhile(&mut self, text: impl Into<Arc<str>>, icon: Option<&str>) {
+        self.open(MessageBox::new(text.into(), false).stopping_game().with_icon(icon));
+    }
+
     /// Asks the player something in a box with two buttons. [`Ui::answer`] has the answer later.
     pub fn ask(&mut self, text: impl Into<Arc<str>>) {
         self.open(MessageBox::new(text.into(), true));

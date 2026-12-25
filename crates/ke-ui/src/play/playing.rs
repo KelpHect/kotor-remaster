@@ -207,6 +207,10 @@ impl Screen for Playing {
             match notice {
                 Notice::Alert(alert) => self.hear(ui, *alert),
                 Notice::Lesson(lesson) => drop(ui.teach(*lesson)),
+                Notice::Message { text, icon } => {
+                    let text = ui.words(text);
+                    ui.tell_meanwhile(text, icon.as_ref().map(|icon| icon.as_str()));
+                }
                 Notice::Rising { .. } => {}
             }
         }
