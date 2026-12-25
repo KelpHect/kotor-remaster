@@ -3,9 +3,11 @@
 mod common;
 
 use common::{Code, Play, ran, resref};
+use ke_formats::gff::LocString;
 use ke_formats::{Game, ResRef};
 use ke_frame::{
-    Command, InterfaceView, ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakStage, PazaakTable, SoundEvent,
+    Command, Gain, InterfaceView, Notice, ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakStage, PazaakTable,
+    SoundEvent, Words,
 };
 use ke_game::view;
 use ke_script::Action;
@@ -21,11 +23,12 @@ const DECKS: &str = "2DA V2.0
 fn room(game: Game, credits: i32, most: i32, tutorial: bool) -> (Play, ObjectId) {
     let mut play = Play::new(game);
     let player = play.player(0.0);
-    let opponent = play.creature("opponent", 1.0);
+    play.creature("opponent", 1.0);
     play.table("pazaakdecks", DECKS);
     play.world.supplies.purse.credits = credits;
     play.world.supplies.cards[..5].fill(2);
-    let start = Code::new().object(opponent.raw()).int(tutorial.into()).int(most).string("ending").int(1);
+    let opponent = Code::new().int(0).string("opponent").call(Action::GetObjectByTag);
+    let start = opponent.int(tutorial.into()).int(most).string("ending").int(1);
     play.script("start", start.call(Action::PlayPazaak).end());
     play.script("ending", Code::new().call(Action::GetLastPazaakResult).call(Action::PrintInteger).end());
     play.run("start", player);
@@ -41,10 +44,9 @@ fn is_open(play: &Play) -> bool {
 }
 
 fn side_deck(play: &Play) -> PazaakSideDeck {
-    match screens(play).pazaak.map(|pazaak| pazaak.stage) {
-        Some(PazaakStage::SideDeck(deck)) => deck,
-        other => panic!("not the side deck: {other:?}"),
-    }
+    let pazaak = screens(play).pazaak.expect("a game goes on");
+    assert_eq!(pazaak.stage, PazaakStage::SideDeck);
+    pazaak.side_deck
 }
 
 fn table(play: &Play) -> PazaakTable {
@@ -161,9 +163,21 @@ fn the_wager_is_cut_to_what_the_player_has() {
         make(&mut play, PazaakMove::Wager(7));
         choose_ten(&mut play);
         make(&mut play, PazaakMove::Begin);
-        let has_won = play_on(&mut play).has_won;
-        assert_eq!(play.world.supplies.purse.credits, if has_won { credits + 7 } else { credits - 7 });
+        let change = if play_on(&mut play).has_won { 7 } else { -7 };
+        assert_eq!(play.world.supplies.purse.credits, credits + change);
+        assert_eq!(play.output.notices, [Notice::Gain(Gain::Credits(change))]);
     }
+}
+
+#[test]
+fn the_question_for_the_wager_lies_over_the_side_deck() {
+    let (mut play, _) = room(Game::K1, 100, 25, false);
+    let opponent = play.world.objects.by_tag(b"opponent")[0];
+    let name = LocString { strref: None, texts: vec![(0, b"Garouk".to_vec())] };
+    play.world.objects.get_mut(opponent).expect("it stands there").name = name;
+    let pazaak = screens(&play).pazaak.expect("a game goes on");
+    assert_eq!((pazaak.opponent, pazaak.name), (opponent, Words::Own("Garouk".into())));
+    assert_eq!(pazaak.side_deck.collection[0], (PazaakCard::Plus(1), Some(2)));
 }
 
 #[test]

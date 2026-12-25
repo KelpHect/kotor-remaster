@@ -8,9 +8,11 @@ mod help;
 mod opponent;
 mod table;
 
+use ke_formats::gff::Gender;
 use ke_formats::{Game, ResRef};
 use ke_frame::{
-    ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakSpot, PazaakStage, PazaakView, SoundEvent, SoundMode,
+    Gain, Notice, ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakSpot, PazaakStage, PazaakView, SoundEvent,
+    SoundMode, Words,
 };
 use ke_reflect::Reflect;
 use ke_script::{Action, Text};
@@ -227,10 +229,14 @@ fn end(ctx: &mut Ctx<'_>, has_won: bool, wager: i32) {
     pazaak.has_won = has_won;
     let player = ctx.world.party.player;
     if let Some(purse) = item::purse_mut(ctx.world, player).filter(|_| wager > 0) {
+        let before = purse.credits;
         if has_won {
             purse.add(Coin::Credits, wager);
         } else {
             purse.take(Coin::Credits, wager);
+        }
+        if purse.credits != before {
+            ctx.output.notices.push(Notice::Gain(Gain::Credits(purse.credits - before)));
         }
     }
     ctx.world.clock.set_paused(false);
@@ -239,15 +245,20 @@ fn end(ctx: &mut Ctx<'_>, has_won: bool, wager: i32) {
 }
 
 /// What the screens show.
-pub(crate) fn view(world: &World) -> Option<PazaakView> {
+pub(crate) fn view(world: &World, content: &Content) -> Option<PazaakView> {
     let now = world.minigame.pazaak.game.as_deref()?;
     let stage = match &now.stage {
         Stage::Wager(most) => PazaakStage::Wager { most: *most, credits: credits(world) },
-        Stage::SideDeck => {
-            let collection = SIDE_CARDS.map(|card| (card, left(&world.supplies.cards, &now.chosen, card)));
-            PazaakStage::SideDeck(PazaakSideDeck { collection, chosen: now.chosen })
-        }
+        Stage::SideDeck => PazaakStage::SideDeck,
         Stage::Table(table) => PazaakStage::Table(table.view()),
     };
-    Some(PazaakView { opponent: now.opponent, stage, help: now.help.view() })
+    let name = world.objects.get(now.opponent).map(|opponent| opponent.full_name(content, Gender::Male));
+    let collection = SIDE_CARDS.map(|card| (card, left(&world.supplies.cards, &now.chosen, card)));
+    Some(PazaakView {
+        opponent: now.opponent,
+        name: Words::Own(content.code_page().decode(name.unwrap_or_default().as_bytes())),
+        side_deck: PazaakSideDeck { collection, chosen: now.chosen },
+        stage,
+        help: now.help.view(),
+    })
 }

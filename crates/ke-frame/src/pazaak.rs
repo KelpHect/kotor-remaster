@@ -1,6 +1,6 @@
 use ke_reflect::Reflect;
 
-use crate::ObjectId;
+use crate::{ObjectId, Words};
 
 /// A card of Pazaak.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
@@ -61,6 +61,10 @@ pub enum PazaakMove {
 pub struct PazaakView {
     /// Who plays against the player.
     pub opponent: ObjectId,
+    /// What the opponent is called.
+    pub name: Words,
+    /// The side deck that the player puts together. The question for the wager lies over it already.
+    pub side_deck: PazaakSideDeck,
     /// How far it has come.
     pub stage: PazaakStage,
     /// The box with explanations. It lies over everything else, and nothing goes on before it is closed.
@@ -78,7 +82,7 @@ pub enum PazaakStage {
         credits: i32,
     },
     /// The player chooses the ten cards of the side deck.
-    SideDeck(PazaakSideDeck),
+    SideDeck,
     /// They play.
     Table(PazaakTable),
 }
