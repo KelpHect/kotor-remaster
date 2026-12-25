@@ -55,7 +55,6 @@ pub(crate) fn toggle(ctx: &mut Ctx<'_>, id: ObjectId) {
         && let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut)
     {
         creature.manner.sneaks = true;
-        combat::call(ctx, id, combat::Call::Hides);
     }
 }
 
