@@ -11,6 +11,9 @@ cargo nextest run --workspace
 cargo nextest run --workspace --run-ignored all
 ```
 
+Set `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe` before the first build: the linker that comes with Rust takes a
+fraction of the time that Microsoft's needs, and there are more than a hundred programs with tests to link.
+
 The first command fetches the DirectX packages. The second runs every test that needs no game files; GitHub runs the same
 ones for every push. The third adds the tests that read the games. They need `KOTOR_INSTALL` and `KOTOR2_INSTALL` set to the
 two install folders, which are only read.

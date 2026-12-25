@@ -101,11 +101,11 @@ impl Watch {
 /// When a shader changed last: its own file, or any file it could include. `folders` remembers what was found in each
 /// folder during this look.
 fn last_change(source: &ShaderSource, folders: &mut HashMap<PathBuf, Option<SystemTime>>) -> Option<SystemTime> {
-    let file = Path::new(source.file);
+    let file = source.path();
     let own = file.metadata().ok()?.modified().ok()?;
-    let could_include = file.parent().into_iter().chain(source.includes.iter().map(Path::new));
+    let could_include = file.parent().map(Path::to_path_buf).into_iter().chain(source.include_folders());
     let included =
-        could_include.filter_map(|folder| *folders.entry(folder.into()).or_insert_with_key(|folder| newest(folder)));
+        could_include.filter_map(|folder| *folders.entry(folder).or_insert_with_key(|folder| newest(folder)));
     Some(included.fold(own, SystemTime::max))
 }
 

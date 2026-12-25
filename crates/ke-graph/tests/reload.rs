@@ -110,6 +110,7 @@ fn a_shader_knows_its_file_only_in_a_development_build() {
     let shader = &shaders::TEST_MIX_PS;
     assert_eq!(shader.source.is_some(), cfg!(debug_assertions));
     if let Some(source) = shader.source {
+        assert_eq!(source.file, "crates/ke-graph/hlsl/test_mix.ps.hlsl", "every checkout describes it alike");
         assert!(source.compile().expect("it compiled before") == shader.dxil, "the build made something else of it");
     }
 }

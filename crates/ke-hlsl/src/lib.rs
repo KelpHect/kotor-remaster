@@ -15,11 +15,14 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::{env, fs, thread};
 
 /// Everything it takes to compile a shader again while the program runs.
+///
+/// Its paths start at the folder of the workspace. So the same shader is described alike in every checkout, and checkouts can
+/// share what was compiled with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShaderSource {
     /// The file. Its name says the stage, as in `sky_view.cs.hlsl`.
@@ -67,11 +70,28 @@ pub fn sdk_folder() -> PathBuf {
     println!("cargo::rerun-if-env-changed=KE_DIRECTX_SDK");
     env::var_os("KE_DIRECTX_SDK").map_or_else(
         || {
-            let here = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
-            here.ancestors().nth(2).expect("crates lie two folders below the workspace").join(".cache/directx")
+            let [_, workspace] = folders();
+            workspace.join(".cache/directx")
         },
         PathBuf::from,
     )
+}
+
+/// The folder of the crate that is being built, and that of its workspace.
+fn folders() -> [PathBuf; 2] {
+    let here = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+    let workspace = here.ancestors().nth(2).expect("crates lie two folders below the workspace").to_path_buf();
+    [here, workspace]
+}
+
+/// The folder of the workspace in which the running program was built: the nearest one above it with a `Cargo.lock`.
+fn workspace() -> &'static Path {
+    static FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
+        let program = env::current_exe().unwrap_or_default();
+        let folder = program.ancestors().find(|folder| folder.join("Cargo.lock").is_file());
+        folder.map(Path::to_path_buf).unwrap_or_default()
+    });
+    &FOLDER
 }
 
 /// Compiles every shader in `folder` and the folders below it, and writes the module that embeds them.
@@ -137,6 +157,17 @@ pub fn compile_root_signature(file: &Path, macro_name: &str) {
 }
 
 impl ShaderSource {
+    /// Where the file lies.
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        workspace().join(self.file)
+    }
+
+    /// The folders in `includes`.
+    pub fn include_folders(&self) -> impl Iterator<Item = PathBuf> {
+        self.includes.iter().map(|folder| workspace().join(folder))
+    }
+
     /// Compiles the file as it is now, and returns the DXIL.
     ///
     /// # Errors
@@ -144,14 +175,15 @@ impl ShaderSource {
     /// Returns the compiler's messages.
     pub fn compile(&self) -> Result<Vec<u8>, String> {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let file = Path::new(self.file);
+        let file = self.path();
         let stage = file.file_stem().and_then(|name| Path::new(name).extension()).and_then(OsStr::to_str);
         let profile = format!("{}_{MODEL}", stage.ok_or_else(|| format!("{}: the name has no stage", self.file))?);
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         let target = env::temp_dir().join(format!("ke-shader-{}-{number}.dxil", std::process::id()));
-        let includes: Vec<&Path> = self.includes.iter().map(Path::new).collect();
+        let includes: Vec<PathBuf> = self.include_folders().collect();
+        let includes: Vec<&Path> = includes.iter().map(PathBuf::as_path).collect();
         let compiler = Compiler { program: self.compiler.into(), includes: &includes, surroundings: 0 };
-        compiler.run(file, &profile, "main", &target)?;
+        compiler.run(&file, &profile, "main", &target)?;
         let dxil = fs::read(&target).map_err(|error| format!("{}: {error}", target.display()));
         // If this fails, a small file stays in the folder for such things.
         let _ = fs::remove_file(&target);
@@ -285,9 +317,13 @@ impl<'a> Compiler<'a> {
 
     /// The Rust code of a shader's `source`.
     fn origin(&self, file: &Path, shader_type: &str) -> String {
-        let full = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let includes: Vec<PathBuf> = self.includes.iter().map(|include| full(include)).collect();
-        let (file, compiler) = (full(file), &self.program);
+        let [here, workspace] = folders();
+        let from_workspace = |path: &Path| {
+            let path = here.join(path);
+            path.strip_prefix(&workspace).unwrap_or(&path).to_string_lossy().replace('\\', "/")
+        };
+        let includes: Vec<String> = self.includes.iter().map(|include| from_workspace(include)).collect();
+        let (file, compiler) = (from_workspace(file), &self.program);
         format!("Some({shader_type}Source {{ file: {file:?}, includes: &{includes:?}, compiler: {compiler:?} }})")
     }
 

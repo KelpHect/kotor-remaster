@@ -1,6 +1,2 @@
 [alias]
 xtask = "run --quiet --package xtask --"
-
-# Links in a fraction of the time that Microsoft's linker takes. It comes with the Rust toolchain.
-[target.x86_64-pc-windows-msvc]
-linker = "rust-lld.exe"
