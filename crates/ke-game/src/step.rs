@@ -2,6 +2,7 @@ use ke_frame::{Command, StepInput};
 use ke_script::Machine;
 
 use crate::area::Destination;
+use crate::combat;
 use crate::content::Content;
 use crate::globals::Global;
 use crate::module;
@@ -25,6 +26,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     for command in &input.commands {
         obey(&mut ctx, command);
     }
+    combat::recover(&mut ctx);
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
     module::finish_opening(ctx.world, content);
@@ -45,5 +47,6 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::RunScript { script, object } => {
             ctx.run(*script, *object);
         }
+        Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
     }
 }

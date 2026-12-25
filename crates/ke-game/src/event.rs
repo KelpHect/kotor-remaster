@@ -11,6 +11,7 @@ use ke_script::{Action, Continuation, Text};
 use crate::ai;
 use crate::area;
 use crate::clock::Time;
+use crate::combat;
 use crate::module;
 use crate::object::{Hook, ObjectType};
 use crate::script::{Ctx, Table};
@@ -69,6 +70,8 @@ pub enum Signal {
     Click(ObjectId),
     /// The picture is dark, and the crossing that this creature began goes on.
     Cross(ObjectId, u8),
+    /// Something of a fight happens to it.
+    Combat(combat::News),
 }
 
 /// How a creature noticed or lost another.
@@ -200,6 +203,7 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
             Hook::Click
         }
         Signal::Cross(creature, number) => return module::finish_crossing(ctx, target, creature, number),
+        Signal::Combat(news) => return combat::hear(ctx, caller, target, news),
     };
     ctx.run_hook(target, hook);
 }

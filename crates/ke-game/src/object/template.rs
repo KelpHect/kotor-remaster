@@ -85,6 +85,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
     ]);
     object.faction = from.faction.unwrap_or(u16::MAX).into();
     object.immortal = from.min_1_hp;
+    object.plot = from.plot;
     (object.hit_points, object.max_hit_points) = (points.hits, points.most_hits);
     Some(object)
 }
@@ -170,6 +171,7 @@ pub(crate) fn door(from: &Utd, content: &Content) -> Object {
     ]);
     object.faction = from.faction as i32;
     object.immortal = from.min_1_hp;
+    object.plot = from.plot;
     // It has at most as many hit points as when it is whole (K1 0x0058a1f0).
     let points = from.current_hit_points.min(from.hit_points);
     (object.hit_points, object.max_hit_points) = (points.into(), from.hit_points.into());
@@ -223,6 +225,7 @@ pub(crate) fn placeable(from: &Utp, content: &Content) -> Object {
     ]);
     object.faction = from.faction as i32;
     object.immortal = from.min_1_hp;
+    object.plot = from.plot;
     (object.hit_points, object.max_hit_points) = (from.current_hit_points.into(), from.hit_points.into());
     object
 }

@@ -215,7 +215,7 @@ fn set_min_one_hp(ctx: &mut Ctx<'_>, object: ObjectId, immortal: bool) {
 fn set_is_destroyable(ctx: &mut Ctx<'_>, destroyable: bool, raiseable: bool, selectable: bool) {
     let caller = ctx.caller();
     let Some(object) = ctx.world.objects.get_mut(caller) else { return };
-    object.remains = Remains { destroyable, raiseable, selectable };
+    object.remains = Remains { destroyable, raiseable, selectable, ..object.remains };
     if destroyable && object.creature().is_some() && ctx.world.is_dead(caller) && !ctx.world.party.contains(caller) {
         area::destroy_later(ctx.world, caller, 3000);
     }

@@ -31,7 +31,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | party, companions, journal | `party.rs` | who is in the party |
 | movement, pathfinding, doors | `ground.rs` | the walkmeshes of the rooms, and the view through them |
 | items, inventory, stores | `items/` | nothing yet |
-| combat | `combat/` | nothing yet; the numbers come from `ke-rules` |
+| combat | `combat/` | damage, healing, death and getting up again (`harm.rs`); rounds and attacks follow |
 | effects, Force powers | `effects/` | nothing yet |
 | dialogue | `dialogue/` | nothing yet, apart from the parameters for scripts of K2 |
 | saves | `saves/` | `World::store` and `restore`; not the original's files |

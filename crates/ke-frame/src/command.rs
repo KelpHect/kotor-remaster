@@ -36,4 +36,6 @@ pub enum Command {
         /// The object it runs on.
         object: ObjectId,
     },
+    /// Make fights easier or harder: the row in `difficultyopt.2da`, which the player sets in the options.
+    SetDifficulty(u8),
 }

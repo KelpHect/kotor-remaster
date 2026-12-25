@@ -1,10 +1,11 @@
 use crate::{Change, DamageBonus, DamageTypes, Dice, Effect, EffectKind, Opponent, Strike};
+use ke_reflect::Reflect;
 
 /// Damage by its kinds, and what of it reaches the target.
 ///
 /// The two are booked apart, and the kinds don't have to add up to the total: only the total takes hit points away. K1
 /// 0x004dfa40.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct Damage {
     by_kind: [i32; DamageTypes::COUNT],
     /// What the target loses, before temporary hit points and difficulty.
@@ -12,6 +13,19 @@ pub struct Damage {
 }
 
 impl Damage {
+    /// Damage that isn't from a weapon, such as that of a power.
+    pub fn new(types: DamageTypes, amount: i32) -> Self {
+        let mut damage = Self { total: amount, ..Self::default() };
+        damage.add_kind(types, amount);
+        damage
+    }
+
+    /// The same damage when only `total` of it is left. Every kind that is in it has as much then. K1 0x004dfa40.
+    #[must_use]
+    pub fn cut_to(self, total: i32) -> Self {
+        Self { by_kind: self.by_kind.map(|amount| if amount > 0 { total } else { amount }), total }
+    }
+
     /// The damage of the kind with this number.
     pub fn of_kind(&self, kind: usize) -> i32 {
         self.by_kind.get(kind).copied().unwrap_or(0)

@@ -4,6 +4,7 @@ use ke_reflect::{Reflect, hash};
 
 use crate::area::{Area, Destination, Module};
 use crate::clock::Clock;
+use crate::combat;
 use crate::event::Events;
 use crate::faction::Factions;
 use crate::globals::Globals;
@@ -43,6 +44,8 @@ pub struct World {
     pub party: Party,
     /// What the factions think of each other.
     pub factions: Factions,
+    /// What fights keep.
+    pub combat: combat::Field,
     /// The variables of the campaign.
     pub globals: Globals,
     /// The number that `GetRunScriptVar` gives: the last one that a script passed to `ExecuteScript`, whichever it was
@@ -67,6 +70,7 @@ impl World {
             visits: Visits::default(),
             party: Party::default(),
             factions: Factions::default(),
+            combat: combat::Field::default(),
             globals: Globals::default(),
             run_script_variable: -1,
             script_parameters: Parameters::default(),

@@ -6,10 +6,11 @@ use ke_formats::{Game, ResId, ResRef, ResType};
 use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::object::{Hook, Kind, Object};
+use ke_game::script::Ctx;
 use ke_game::trigger::Region;
 use ke_game::{Content, Happening, Output, World, step};
 use ke_math::Vec3;
-use ke_script::{Action, Program, signatures};
+use ke_script::{Action, Machine, Program, signatures};
 
 /// A world, what it knows and what the last step put out.
 pub struct Play {
@@ -69,6 +70,18 @@ impl Play {
     /// Makes one step and gives back which scripts ran on which objects, pieces included.
     pub fn step(&mut self) -> Vec<(String, ObjectId)> {
         step(&mut self.world, &self.content, &StepInput::default(), &mut self.output);
+        self.runs()
+    }
+
+    /// Does something between two steps as a handler would, and gives back which scripts ran right away.
+    pub fn act(&mut self, what: impl FnOnce(&mut Ctx<'_>)) -> Vec<(String, ObjectId)> {
+        let mut machine = Machine::new(self.content.game());
+        self.output.clear();
+        what(&mut Ctx::new(&mut self.world, &self.content, &mut self.output, &mut machine));
+        self.runs()
+    }
+
+    fn runs(&self) -> Vec<(String, ObjectId)> {
         let runs = self.output.happenings().iter().filter_map(|happening| match happening {
             Happening::Script { script, object } => Some((script.to_string(), *object)),
             Happening::Piece { script, object } => Some((format!("piece of {script}"), *object)),

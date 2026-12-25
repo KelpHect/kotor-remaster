@@ -46,6 +46,7 @@ pub use locals::Locals;
 pub use store::{Objects, Origin};
 
 use crate::clock::Time;
+use crate::combat::Harm;
 use crate::event::Last;
 use crate::module::Passage;
 use crate::task::Tasks;
@@ -80,6 +81,10 @@ pub struct Object {
     pub max_hit_points: i32,
     /// Whether it always keeps one hit point.
     pub immortal: bool,
+    /// Whether the story protects it: nothing hurts it.
+    pub plot: bool,
+    /// Who did what to it last.
+    pub harm: Harm,
     /// The row of its faction in `repute.2da`.
     pub faction: i32,
     /// What becomes of it when it dies.
@@ -111,6 +116,8 @@ impl Object {
             hit_points: 1,
             max_hit_points: 1,
             immortal: false,
+            plot: false,
+            harm: Harm::default(),
             faction: 0,
             remains: Remains::default(),
             ears: Ears::default(),
@@ -252,11 +259,13 @@ pub struct Remains {
     pub raiseable: bool,
     /// Whether the player can point at its body.
     pub selectable: bool,
+    /// Whether it is dead and that has had its consequences.
+    pub is_lying: bool,
 }
 
 impl Default for Remains {
     fn default() -> Self {
-        Self { destroyable: true, raiseable: true, selectable: false }
+        Self { destroyable: true, raiseable: true, selectable: false, is_lying: false }
     }
 }
 

@@ -13,6 +13,8 @@ pub struct Streams {
     pub turns: Random,
     /// Stealth and awareness rolls.
     pub senses: Random,
+    /// Attacks, damage and saving throws.
+    pub combat: Random,
 }
 
 impl Streams {
@@ -21,7 +23,7 @@ impl Streams {
         // One generator hands out the starting points, so that streams of neighbouring seeds don't run alike.
         let mut seeds = Random::new(seed);
         let mut next = || Random::new((seeds.draw() as u32) << 15 | seeds.draw() as u32);
-        Self { scripts: next(), turns: next(), senses: next() }
+        Self { scripts: next(), turns: next(), senses: next(), combat: next() }
     }
 }
 

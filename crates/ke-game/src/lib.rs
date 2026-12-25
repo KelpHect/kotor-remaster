@@ -8,6 +8,7 @@
 pub mod ai;
 pub mod area;
 mod clock;
+pub mod combat;
 mod content;
 pub mod event;
 pub mod faction;

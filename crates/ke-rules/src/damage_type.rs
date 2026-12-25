@@ -1,7 +1,9 @@
 use std::ops::BitOr;
 
+use ke_reflect::Reflect;
+
 /// A set of kinds of damage. The numbers are those of scripts and of `baseitems.2da`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub struct DamageTypes(u16);
 
 impl DamageTypes {
