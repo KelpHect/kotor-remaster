@@ -19,13 +19,15 @@ use crate::combat;
 use crate::content::Content;
 use crate::door::Leaf;
 use crate::effect;
-use crate::faction::{ENEMY, reputation};
+use crate::faction::{ENEMY, FRIEND, reputation};
+use crate::item;
 use crate::messages;
 use crate::movement::{EYES, View};
 use crate::object::handling::{self, Deed};
 use crate::object::{Object, by_rules};
 use crate::script::Ctx;
 use crate::task::{self, Task};
+use crate::trap;
 use crate::world::World;
 
 /// The target of the leader, and what it knows of enemies around it.
@@ -40,6 +42,8 @@ pub struct Target {
     farewell: Option<Time>,
     /// Until when the sight of an enemy is no news.
     warned: Option<Time>,
+    /// Until when the sight of a mine is no news.
+    warned_of_mines: Option<Time>,
 }
 
 /// Something near the leader that can become its target.
@@ -114,13 +118,16 @@ fn nearby<'a>(world: &'a World, content: &Content, leader: &Object) -> Vec<Near<
 /// What kind of target an object can be for the leader, and whether it is an enemy. Most objects can't be one
 /// (K1 0x004f2c30).
 fn kind(world: &World, leader: &Object, object: &Object) -> Option<(NearbyKind, bool)> {
-    let is_enemy = || reputation(&world.objects, &world.party, &world.factions, leader.id(), object.id()) <= ENEMY;
+    let opinion = || reputation(&world.objects, &world.party, &world.factions, leader.id(), object.id());
     if object.creature().is_some() {
         let noticed = leader.creature()?.routine.senses.of(object.id());
         let is_seen = !combat::is_out(world, object.id()) && noticed.is_some_and(|noticed| noticed.seen);
-        is_seen.then(|| (NearbyKind::Creature, is_enemy()))
+        is_seen.then(|| (NearbyKind::Creature, opinion() <= ENEMY))
     } else if let Some(door) = object.door() {
         (door.leaf() == Leaf::Closed && !door.fixed).then_some((NearbyKind::Door, false))
+    } else if let Some(mine) = object.trap() {
+        let is_known = mine.is_noticed_by(leader.id()) || object.faction == leader.faction || opinion() >= FRIEND;
+        is_known.then(|| (NearbyKind::Mine, opinion() <= ENEMY))
     } else {
         let placeable = object.placeable().filter(|placeable| placeable.usable)?;
         let kind = match &placeable.contents {
@@ -128,7 +135,7 @@ fn kind(world: &World, leader: &Object, object: &Object) -> Option<(NearbyKind, 
             contents if contents.is_container => NearbyKind::Container,
             _ => NearbyKind::Placeable,
         };
-        Some((kind, placeable.hostile && is_enemy()))
+        Some((kind, placeable.hostile && opinion() <= ENEMY))
     }
 }
 
@@ -182,20 +189,27 @@ fn choice(world: &World, content: &Content, notices: &mut Vec<Notice>) -> Target
         target.farewell = None;
     }
 
-    let enemy = near.iter().find(|thing| thing.is_hostile && sees(thing.object));
-    if let Some(enemy) = enemy {
-        // Whoever comes into sight during a pause is never news.
-        let is_news = target.warned.replace(now + CALM).is_none() && !world.clock.is_paused();
-        if is_news {
-            notices.push(Notice::Lesson(ENEMIES));
-            if !is_fighting {
-                notices.push(Notice::Alert(Alert::EnemySighted));
-            }
-            target.set(enemy.object.id());
-            stays = true;
+    let in_sight = |is_mine: bool| {
+        let is_one = |thing: &&Near<'_>| thing.is_hostile && (thing.kind == NearbyKind::Mine) == is_mine;
+        near.iter().filter(is_one).find(|thing| sees(thing.object))
+    };
+    // Whatever comes into sight during a pause is never news.
+    let news = |warned: &mut Option<Time>, is_mine: bool| {
+        let seen = in_sight(is_mine);
+        if seen.is_none() {
+            *warned = warned.filter(|until| now <= *until);
         }
-    } else {
-        target.warned = target.warned.filter(|until| now <= *until);
+        seen.filter(|_| warned.replace(now + CALM).is_none() && !world.clock.is_paused())
+    };
+    let enemy = news(&mut target.warned, false);
+    let mine = if enemy.is_none() { news(&mut target.warned_of_mines, true) } else { None };
+    if let Some(thing) = enemy.or(mine) {
+        notices.extend(enemy.map(|_| Notice::Lesson(ENEMIES)));
+        if !is_fighting {
+            notices.push(Notice::Alert(if enemy.is_some() { Alert::EnemySighted } else { Alert::MineSighted }));
+        }
+        target.set(thing.object.id());
+        stays = true;
     }
 
     if stays && world.objects.get(target.object).is_some_and(&sees) {
@@ -271,22 +285,25 @@ impl Near<'_> {
     fn target_view(&self, world: &World, content: &Content, leader: &Object) -> TargetView {
         let object = self.object;
         let remark = world.messages.remark(object.id()).map(str::to_owned);
+        let actions = self.actions(world, content, leader);
         TargetView {
             object: object.id(),
             name: Words::Own(remark.unwrap_or_else(|| messages::name(world, content, object))),
             hit_points: object.all_hit_points(),
             max_hit_points: object.max_hit_points,
             is_poisoned: effect::is_poisoned(object),
-            actions: self.actions(world, content, leader),
-            usual: self.usual(world, leader),
+            usual: self.usual(world, leader, &actions),
+            actions,
         }
     }
 
     /// What a click does (K1 0x00620620).
-    fn usual(&self, world: &World, leader: &Object) -> Option<PlayerAction> {
+    fn usual(&self, world: &World, leader: &Object, actions: &[Vec<ActionView>; 3]) -> Option<PlayerAction> {
         let is_free = self.hindrance(world, leader).is_none();
         match self.kind {
             NearbyKind::Creature if self.is_hostile => (!world.area.restricted).then_some(PlayerAction::Attack),
+            // K2 0x007b40f0.
+            NearbyKind::Creature if self.object.effects.has(effect::Kind::FactionChange) => None,
             NearbyKind::Creature => Some(PlayerAction::Talk),
             NearbyKind::Door => Some(PlayerAction::Open),
             NearbyKind::Placeable => Some(PlayerAction::Use),
@@ -295,20 +312,30 @@ impl Near<'_> {
                 let has_things = self.object.placeable().is_some_and(|body| body.contents.is_container);
                 (has_things && is_free).then_some(PlayerAction::Use)
             }
-            NearbyKind::Mine => None,
+            NearbyKind::Mine => actions.iter().flatten().next().map(|offer| offer.action),
         }
     }
 
-    /// What the three slots offer. For something locked that is to break it open and to pick its lock (K1 0x00684410,
-    /// 0x006837d0, K2 0x0087bec0, 0x00842d40).
+    /// What the three slots offer. For something locked that is to break it open and to pick its lock, for a mine to make it
+    /// harmless and to take it along (K1 0x00684410, 0x006837d0, 0x00691f00, K2 0x0087bec0, 0x00842d40).
     fn actions(&self, world: &World, content: &Content, leader: &Object) -> [Vec<ActionView>; 3] {
         if self.kind == NearbyKind::Creature {
             return combat::offers(world, content, self.object.id());
         }
         let mut slots = [const { Vec::new() }; 3];
-        let Some(lock) = self.object.lock().filter(|lock| lock.locked) else { return slots };
         let offer = |action, name, icon| ActionView { action, name, icon, count: 1, hindrance: None };
         let icon = |name| ResRef::new(name).unwrap_or_default();
+        if self.kind == NearbyKind::Mine {
+            let (leader, mine) = (leader.id(), self.object.id());
+            if self.is_hostile && trap::can_disable(world, content, leader, mine) {
+                slots[0].push(offer(PlayerAction::DisableMine, Words::Number(370), icon("i_disablemine")));
+            }
+            if trap::can_recover(world, content, leader, mine) {
+                slots[1].push(offer(PlayerAction::RecoverMine, Words::Number(1531), icon("i_recovermine")));
+            }
+            return slots;
+        }
+        let Some(lock) = self.object.lock().filter(|lock| lock.locked) else { return slots };
         let is_door = self.kind == NearbyKind::Door;
         if !self.object.plot {
             let has_saber = is_door && content.game() == Game::K2 && holds_lightsaber(world, content, leader);
@@ -325,6 +352,9 @@ impl Near<'_> {
         if let Some(rules) = content.rules().filter(|_| can_be_picked && knows() == Some(true)) {
             let skill = rules.skill(Skill::Security);
             slots[1].push(offer(PlayerAction::Unlock, Words::Number(skill.name), skill.icon));
+            if content.game() == Game::K2 {
+                slots[1].extend(spikes(world, content));
+            }
         }
         slots
     }
@@ -336,6 +366,20 @@ impl Near<'_> {
         let is_container = self.object.placeable().is_some_and(|placeable| placeable.contents.is_container);
         (is_alone && is_container && !self.object.talker.with_anybody).then_some(Hindrance::PlayerFallen)
     }
+}
+
+/// The spikes of the party. Only K2 offers them for a lock (0x0058a610).
+fn spikes(world: &World, content: &Content) -> Vec<ActionView> {
+    const TOOL: u8 = 27;
+    const PICKS_LOCKS: u16 = 37;
+    let offer = |id: ObjectId| {
+        let item = world.objects.get(id)?.item()?;
+        let is_spike = content.rules()?.base_item(item.base)?.item_type == TOOL
+            && item.active().any(|property| property.what.name == PICKS_LOCKS);
+        let view = item::action(world, content, id).filter(|_| is_spike)?;
+        Some(ActionView { count: view.count.max(item.charges.into()), ..view })
+    };
+    world.supplies.items.items().iter().filter_map(|id| offer(*id)).collect()
 }
 
 /// K2 0x0087bec0.

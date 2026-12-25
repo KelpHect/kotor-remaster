@@ -25,7 +25,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 |---|---|---|
 | order of a step | `step.rs`, `turn.rs`, `event.rs`, `task.rs`, `clock.rs` | all of it; new tasks and signals come with their families |
 | scripts | `script/` | the host and the table of handlers |
-| objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs`, `messages.rs` | objects and their lists, variables, how doors and boxes stand, lock, block the way and are used, how objects go and what stays of them, sides and who belongs to them, what the player is told |
+| objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs`, `messages.rs`, `target.rs` | objects and their lists, variables, how doors and boxes stand, lock, block the way and are used, how objects go and what stays of them, sides and who belongs to them, what the player is told, what the leader can turn to and what the player can do with it |
 | areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `trap/`, `encounter.rs`, `ambience/`, `map.rs` | going from module to module, what is left behind there, who hears of whom, mines, creatures that come when the party does, music, sounds, time of day, fog and weather, the map and the notes on it |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party/`, `journal.rs` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character; alignment and the influence of K2; the galaxy map; the quests; the summary of gains and losses |
@@ -129,6 +129,10 @@ the player's choice go through `party/roster.rs` and `party/choice.rs`, which al
 `growth::distribute` gives the party experience, `growth::take_level` gives a creature a finished sheet, and
 `journal::advance` brings a quest on. `party::summary::note` lets the player hear of a gain or a loss once he is free.
 
+**Offer the player something to do.** `target.rs` finds what the leader can turn to and keeps its target. `Near::actions` fills the
+three slots for the target and `Near::usual` says what a click does; each asks the family that knows. The action itself is a
+`PlayerAction` and its line in `act` of `step.rs`.
+
 **Let an object go.** `area::destroy_later` lets an object disappear that is dead or broken. `object/remains.rs` knows who
 stays all the same, what is left of it, and how long it is still to be seen in `World::ghosts`.
 
@@ -171,6 +175,5 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 
 ## Known gaps
 
-- Closed doors and placeables don't block the view (K1 `0x005890f0`).
 - The sound and the choice of visible rooms follow the leader, also in a conversation, where the original takes the place of
   the camera (K1 `0x005ee860`).

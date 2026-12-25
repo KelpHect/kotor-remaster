@@ -6,8 +6,8 @@ use ke_rules::LockGrade;
 use ke_script::{Action, Text};
 
 use super::Object;
+use super::creature::player_level;
 use crate::content::Content;
-use crate::globals::Global;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -67,10 +67,7 @@ impl Lock {
 /// Lets the lock of a thing in K2 grow with the player, once (K2 0x00617980, 0x005f4c00). Scripts keep the level in a global
 /// number.
 pub(crate) fn grow(world: &mut World, id: ObjectId) {
-    let level = match world.globals.get("G_PC_LEVEL") {
-        Some(Global::Number(level)) => *level as u8,
-        _ => 0,
-    };
+    let level = player_level(world);
     if let Some(lock) = world.objects.get_mut(id).and_then(Object::lock_mut).filter(|lock| lock.level == 0) {
         lock.level = level;
     }

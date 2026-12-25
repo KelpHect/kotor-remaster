@@ -11,6 +11,8 @@ use ke_game::event::{Event, What};
 use ke_game::faction::Factions;
 use ke_game::object::{Hook, Kind};
 use ke_game::placeable::Placeable;
+use ke_game::trap::Trap;
+use ke_game::trigger::Trigger;
 use ke_game::view;
 use ke_math::Vec3;
 use ke_rules::{SkillRanks, testing};
@@ -246,4 +248,26 @@ fn a_lightsaber_opens_the_doors_of_k2() {
     let mut runs = play.obey(Command::Act { action, target: id });
     (0..480).for_each(|_| runs.append(&mut play.step()));
     assert_eq!(runs, [ran("open", id), ran("unlock", id)]);
+}
+
+#[test]
+fn a_noticed_mine_is_news_and_a_target() {
+    let (mut play, player) = play(Game::K1);
+    let trap = Trap { kind: Some(0), is_detectable: true, is_disarmable: true, ..Trap::default() };
+    let part = Trigger { trap: Some(Box::new(trap)), ..Trigger::default() };
+    let mine = play.place(Kind::Trigger(Box::new(part)), "mine", 4.0);
+    play.object(mine).faction = 1;
+    wait(&mut play, 1);
+    assert_eq!(target(&play), ObjectId::INVALID, "nobody has noticed it");
+    let part = play.object(mine).trigger_mut().expect("a trigger");
+    part.trap.as_deref_mut().expect("a mine").noticed_by.push(player);
+    assert_eq!(wait(&mut play, 2), [Notice::Alert(Alert::MineSighted)]);
+    let actions =
+        |play: &Play| playing(play).target.map(|target| (target.usual, target.actions.map(|slot| slot.len())));
+    assert_eq!(actions(&play), Some((None, [0, 0, 0])), "it takes the skill to do something about it");
+    let sheet = &mut play.object(player).creature_mut().expect("a creature").sheet;
+    sheet.skills = SkillRanks::new([0, 1, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(actions(&play), Some((Some(PlayerAction::DisableMine), [1, 1, 0])));
+    play.object(mine).faction = 0;
+    assert_eq!(actions(&play), Some((Some(PlayerAction::RecoverMine), [0, 1, 0])), "one's own is only taken along");
 }

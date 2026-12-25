@@ -243,6 +243,8 @@ fn a_door_of_k2_hears_of_its_lock_both_ways() {
     learn(&mut play, player, 6);
     tell(&mut play, player, Action::ActionUnlockObject, id);
     assert_eq!(wait(&mut play, 1600), [ran("open", id), ran("unlock", id)]);
+    let experience = play.world.objects.get(player).and_then(Object::creature).map(|player| player.sheet.experience);
+    assert_eq!(experience, Some(10), "for a lock that is 20 harder than the player's level or more");
 }
 
 #[test]

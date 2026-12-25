@@ -17,7 +17,7 @@ use crate::combat;
 use crate::content::Content;
 use crate::effect;
 use crate::item;
-use crate::object::{Hook, Objects};
+use crate::object::{Hook, Objects, creature};
 use crate::random::Random;
 use crate::script::Ctx;
 use crate::task;
@@ -156,6 +156,7 @@ fn think(ctx: &mut Ctx<'_>, id: ObjectId, occasion: Occasion) {
     let mut spawned = creature.routine.spawned;
     let from_encounter = creature.encounter.is_valid();
     if !spawned {
+        creature::grow(ctx.world, ctx.content, id);
         ctx.run_hook(id, Hook::Spawn);
         // Everything else happens at once, too, for members of the party, for creatures of encounters, and in K2 for all
         // (K2 0x0056b8a0). The others of K1 only start their clocks.

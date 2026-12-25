@@ -11,8 +11,10 @@ use super::touch::{Touch, say_locked};
 use super::{Lock, Noise, Object, ObjectType, by_rules};
 use crate::animation::{self, Animation};
 use crate::combat::{self, Assault, Call};
+use crate::content::Content;
 use crate::door::{self, Door, Leaf};
 use crate::event::{Event, Signal, What};
+use crate::growth;
 use crate::item;
 use crate::messages::{Outcome, Test, tell, tell_test};
 use crate::movement::{self, Gait, Walk};
@@ -385,6 +387,7 @@ fn unlock(ctx: &mut Ctx<'_>, id: ObjectId, task: Task, tool: Option<(ObjectId, u
         }
         if is_k2 {
             touch(ctx.world, id, thing, Touch::Unlocked);
+            learn_from_lock(ctx.world, ctx.content, id, difficulty);
         }
         call_out(ctx, id, Call::HasUnlocked);
     } else {
@@ -399,6 +402,16 @@ fn unlock(ctx: &mut Ctx<'_>, id: ObjectId, task: Task, tool: Option<(ObjectId, u
     if let Some((tool, _)) = tool.filter(|(tool, _)| item::belongings(ctx.world, id).any(|own| own == *tool)) {
         item::use_up(ctx.world, tool);
     }
+}
+
+/// Who picks a lock for the party of K2 teaches all of it something, by the level of the player's character and more with a hard
+/// lock (0x005db8f0).
+fn learn_from_lock(world: &mut World, content: &Content, id: ObjectId, difficulty: i32) {
+    let player = world.objects.get(world.party.player).and_then(Object::creature);
+    let Some(level) = player.map(|player| i32::from(player.sheet.level())).filter(|_| world.party.contains(id)) else {
+        return;
+    };
+    growth::distribute(world, content, level * if difficulty < level + 20 { 5 } else { 10 });
 }
 
 /// K2 0x005dec20. It takes no skill, and any lock gives way.
@@ -436,6 +449,9 @@ fn cut_open(ctx: &mut Ctx<'_>, id: ObjectId, task: Task) {
 /// K1 0x0057e8c0.
 fn interact(ctx: &mut Ctx<'_>, id: ObjectId, task: Task) {
     let thing = task.thing;
+    if ctx.world.dialogue.is_active() && ctx.world.party.contains(id) {
+        return;
+    }
     if is_creature(ctx.world, id) && !reach::is_there(ctx.world, ctx.content, id, thing, 0.0) {
         let first = [task::Task::FaceObject(thing), task::Task::Wait(PAUSE)];
         return approach(ctx, id, task, |walk| walk.at(Gait::Run).toward(thing), &first);

@@ -6,10 +6,12 @@ use common::{Code, Play, nothing, ran, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, ResId, ResType};
 use ke_frame::ObjectId;
+use ke_game::Global;
 use ke_game::combat::kill;
 use ke_game::module::{self, Stage};
-use ke_game::object::{Creature, Hook, Kind, Object};
+use ke_game::object::{Creature, Hook, Kind, Object, by_rules};
 use ke_math::Vec3;
+use ke_rules::testing;
 use ke_script::Action;
 
 const CREATURE: i32 = 1;
@@ -190,4 +192,38 @@ fn nobody_else_has_the_head_of_the_player() {
     assert_eq!(copy(&mut play, other, "player"), Some(1));
     assert_eq!(copy(&mut play, other, "double"), Some(2), "the head that it shows");
     assert_eq!(copy(&mut play, other, "nobody"), Some(2));
+}
+
+/// In the made-up table a level of the player gives half as many hit points again.
+#[test]
+fn a_creature_of_k2_comes_to_life_as_strong_as_the_player() {
+    let mut play = play(Game::K2);
+    play.add_rules();
+    let player = play.player(20.0);
+    let grown = |play: &mut Play, level: i8, set: u8| {
+        play.world.globals.declare("G_PC_LEVEL", Global::Number(level));
+        let mut part = Creature { sheet: testing::sheet(0, 4), ..Creature::default() };
+        part.balance.set = set;
+        let id = play.place(Kind::Creature(Box::new(part)), "guard", 0.0);
+        let level = |play: &Play| by_rules(&play.world, &play.content, id, |it| it.level()).expect("rules");
+        let before = level(play);
+        play.step();
+        let object = object(play, id);
+        let part = object.creature().expect("a creature");
+        (
+            before,
+            level(play),
+            object.max_hit_points,
+            object.hit_points,
+            part.challenge_rating,
+            part.balance.player_level,
+        )
+    };
+    let (_, own_level, own, ..) = grown(&mut play, 10, 0);
+    let (before, level, most, now, rating, noted) = grown(&mut play, 10, 1);
+    assert_eq!((before, level), (own_level + 6, own_level + 6), "also before it comes to life");
+    assert!(most > own && now == most, "{own} became {most}, and it has {now} of them");
+    assert_eq!((rating, noted), (7.0, 10));
+    play.world.globals.declare("G_PC_LEVEL", Global::Number(20));
+    assert_eq!(by_rules(&play.world, &play.content, player, |it| it.level()), Some(0), "nobody of the party grows");
 }

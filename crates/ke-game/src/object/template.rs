@@ -10,7 +10,7 @@ use ke_formats::{Game, ResRef, TwoDa};
 use ke_frame::ObjectId;
 use ke_rules::{Alignment, Equipment, PowerId, Sheet};
 
-use super::{Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
+use super::{Balance, Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
 use crate::ambience::Emitter;
 use crate::animation::{self, Manner};
@@ -63,6 +63,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         last_name: from.last_name.clone(),
         gender: from.gender.into(),
         challenge_rating: from.challenge_rating,
+        balance: Balance { set: from.k2.multiplier_set, player_level: from.k2.player_level_at_spawn },
         sound_set: from.sound_set,
         sheet,
         force_points: points.force,

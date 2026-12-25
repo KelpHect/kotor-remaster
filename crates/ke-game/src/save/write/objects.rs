@@ -13,6 +13,7 @@ use super::layout::{self, Layout};
 use crate::animation;
 use crate::clock::Time;
 use crate::content::Content;
+use crate::effect;
 use crate::item::Item;
 use crate::object::{Creature, Hook, Lock, Object, ObjectType, by_rules, template};
 use crate::save::numbers::Numbers;
@@ -343,9 +344,10 @@ impl<'a> Scribe<'a> {
         if let Some(own) = creature.own_appearance {
             draft.int("PM_Appearance", own);
         }
-        draft.int("DuplicatingHead", creature.face.head.unwrap_or(0xff));
-        draft.int("UseBackupHead", creature.face.is_second);
         draft.float("ChallengeRating", creature.challenge_rating);
+        draft.int("MultiplierSet", creature.balance.set);
+        draft.int("PCLevelAtSpawn", creature.balance.player_level);
+        draft.int("Confused", object.effects.has(effect::Kind::FactionChange));
         draft.int("FactionID", object.faction);
         draft.int("Plot", object.plot);
         draft.int("Min1HP", object.immortal);

@@ -52,7 +52,7 @@ use ke_script::Text;
 
 pub use crate::door::Door;
 pub use crate::placeable::Placeable;
-pub use creature::{Creature, by_rules, by_rules_wearing};
+pub use creature::{Balance, Creature, by_rules, by_rules_wearing};
 pub use hook::{Hook, Hooks};
 pub use locals::Locals;
 pub use lock::Lock;

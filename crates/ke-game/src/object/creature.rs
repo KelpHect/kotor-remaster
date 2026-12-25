@@ -1,9 +1,9 @@
-use ke_formats::ResRef;
 use ke_formats::gff::LocString;
 use ke_formats::objects::Portrait;
+use ke_formats::{Game, ResRef};
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
-use ke_rules::{ClassLevels, Equipment, Form, PowerId, Sheet};
+use ke_rules::{ClassLevels, Equipment, Form, PowerId, Rules, Scaling, Sheet};
 use ke_script::Action;
 
 use super::Object;
@@ -14,6 +14,7 @@ use crate::appearance::Face;
 use crate::combat;
 use crate::content::Content;
 use crate::effect::{self, Condition};
+use crate::globals::Global;
 use crate::item::{Goods, wear};
 use crate::movement;
 use crate::party::Membership;
@@ -39,6 +40,8 @@ pub struct Creature {
     pub gender: i32,
     /// How hard it is to beat.
     pub challenge_rating: f32,
+    /// K2: how it grows with the player.
+    pub balance: Balance,
     /// The voice with which it calls out: a row of `soundset.2da`.
     pub sound_set: Option<u16>,
     /// What it is by itself: race, classes, abilities, skills, feats, powers, alignment and experience.
@@ -69,6 +72,15 @@ pub struct Creature {
     pub watch: Watch,
 }
 
+/// How a creature of K2 grows with the player.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub struct Balance {
+    /// The row of `autobalance.2da`. Row 0 changes nothing.
+    pub set: u8,
+    /// The player's level when the creature came to life, or 0 before that.
+    pub player_level: u8,
+}
+
 impl Default for Creature {
     fn default() -> Self {
         Self {
@@ -79,6 +91,7 @@ impl Default for Creature {
             last_name: LocString::default(),
             gender: 0,
             challenge_rating: 0.0,
+            balance: Balance::default(),
             sound_set: None,
             sheet: Sheet::default(),
             force_points: 0,
@@ -135,6 +148,7 @@ pub fn by_rules_wearing<T>(
     effects.extend(object.effects.for_rules(&world.objects, rules));
     let creature = ke_rules::Creature {
         size: content.bodies().body(creature.appearance).size,
+        scaling: scaling(world, rules, id, creature.balance),
         is_in_party: world.party.contains(id),
         is_helpless: effect::is_debilitated(world, id),
         is_blind: object.effects.has(effect::Kind::Blindness),
@@ -145,6 +159,42 @@ pub fn by_rules_wearing<T>(
         ..ke_rules::Creature::new(rules, &creature.sheet, equipment, &effects)
     };
     Some(ask(&creature))
+}
+
+/// Whoever hasn't come to life yet grows with the player's level of now, and nobody of the party does (K2 0x006a4e00).
+fn scaling(world: &World, rules: &Rules, id: ObjectId, balance: Balance) -> Scaling {
+    if world.party.contains(id) {
+        return Scaling::NONE;
+    }
+    let level = if balance.player_level == 0 { player_level(world) } else { balance.player_level };
+    rules.scaling(balance.set, level)
+}
+
+/// The player's level as the scripts of K2 keep it.
+pub(crate) fn player_level(world: &World) -> u8 {
+    match world.globals.get("G_PC_LEVEL") {
+        Some(Global::Number(level)) => *level as u8,
+        _ => 0,
+    }
+}
+
+/// Lets a creature of K2 grow with the player just before its script for coming to life. Only its hit points change for
+/// good; the rules add everything else whenever they are asked (0x0058bce0).
+pub(crate) fn grow(world: &mut World, content: &Content, id: ObjectId) {
+    let level = player_level(world);
+    let Some(rules) = content.rules().filter(|_| content.game() == Game::K2 && !world.party.contains(id)) else {
+        return;
+    };
+    let creature = world.objects.get_mut(id).and_then(Object::creature_mut);
+    let Some(creature) = creature.filter(|creature| creature.balance.set != 0) else { return };
+    creature.balance.player_level = level;
+    let scaling = rules.scaling(creature.balance.set, level);
+    scaling.strengthen(&mut creature.sheet);
+    creature.challenge_rating = scaling.challenge.map_or(creature.challenge_rating, |rating| rating as f32);
+    let most = by_rules(world, content, id, |it| it.max_hit_points());
+    if let (Some(object), Some(most)) = (world.objects.get_mut(id), most) {
+        (object.hit_points, object.max_hit_points) = (most, most);
+    }
 }
 
 pub(crate) fn register(table: &mut Table) {
