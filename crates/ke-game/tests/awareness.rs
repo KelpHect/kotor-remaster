@@ -100,7 +100,7 @@ fn the_nearest_creature_is_found_by_its_nature_and_side() {
     assert_eq!(nearest(&mut play, asks, [(0, 5), NONE, NONE]), "droid", "race");
     assert_eq!(nearest(&mut play, asks, [(0, 7), NONE, NONE]), "other", "all races, but not the dead");
     assert_eq!(nearest(&mut play, asks, [(1, 1), NONE, NONE]), "player");
-    // The creature's opinion counts: the other faction thinks 100 of this one, which thinks 50 of it.
+    // The opinion of the one who asks counts: it thinks 100 of the other faction, which thinks 50 of it.
     assert_eq!(nearest(&mut play, asks, [(3, 0), NONE, NONE]), "other", "friends");
     assert_eq!(nearest(&mut play, asks, [(3, 0), (0, 5), NONE]), "droid", "a friend and a droid");
     assert_eq!(nearest(&mut play, asks, [(3, 1), NONE, NONE]), "", "no enemies");
@@ -165,7 +165,7 @@ fn add_wall(play: &mut Play, x: f32) {
     let mut information = Struct::new(u32::MAX);
     information.set("Mod_Area_list", Value::List(vec![area]));
     let id = |name: &str, kind: ResType| ResId::new(resref(name), kind);
-    play.content.insert(id("module", ResType::IFO), Gff::new(*b"IFO ", information));
+    play.content.add(id("module", ResType::IFO), Gff::new(*b"IFO ", information).write());
     play.content.insert(id("area", ResType::LYT), layout);
     play.content.insert(id("west", ResType::WOK), side([[0, 1, 2], [0, 2, 3]]));
     play.content.insert(id("east", ResType::WOK), side([[2, 1, 0], [3, 2, 0]]));

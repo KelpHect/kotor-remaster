@@ -45,7 +45,7 @@ enum Condition {
     Player(bool),
     /// With this class among its first three.
     Class(i32),
-    /// On this side: its opinion of whom the search is for.
+    /// On this side, as whom the search is for sees it.
     Friend,
     Enemy,
     Neutral,

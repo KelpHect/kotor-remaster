@@ -3,8 +3,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use ke_formats::gff::{Gender, Gff, LocString, Struct};
-use ke_formats::{FormatError, Game, Lyt, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa, Walkmesh};
+use ke_formats::area::{Are, Git};
+use ke_formats::gff::{Gender, Gff, LocString};
+use ke_formats::ifo::Ifo;
+use ke_formats::objects::{Source, Utc, Utd, Ute, Uti, Utm, Utp, Uts, Utt};
+use ke_formats::{
+    CodePage, FormatError, Game, Lyt, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa, Walkmesh,
+};
 use ke_rules::Rules;
 use ke_script::{Program, Text};
 
@@ -34,43 +39,70 @@ struct Entry {
 ///
 /// To let the simulation use a new type of content, implement this for it and add its files to [`Content::KINDS`].
 pub trait Resource: Send + Sync + Sized + 'static {
-    /// Decodes a file.
+    /// Decodes a file. Its texts are in the code page `page`.
     ///
     /// # Errors
     ///
     /// Fails when the file is damaged.
-    fn read(id: ResId, file: &[u8]) -> Result<Self, FormatError>;
+    fn read(id: ResId, file: &[u8], page: CodePage) -> Result<Self, FormatError>;
 }
 
 impl Resource for Arc<Program> {
-    fn read(id: ResId, file: &[u8]) -> Result<Self, FormatError> {
+    fn read(id: ResId, file: &[u8], _: CodePage) -> Result<Self, FormatError> {
         Program::read(id.name, file)
     }
 }
 
-impl Resource for Gff {
-    fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
-        Self::read(file)
-    }
-}
-
 impl Resource for Lyt {
-    fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
+    fn read(_: ResId, file: &[u8], _: CodePage) -> Result<Self, FormatError> {
         Self::read(file)
     }
 }
 
 impl Resource for Arc<Walkmesh> {
-    fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
+    fn read(_: ResId, file: &[u8], _: CodePage) -> Result<Self, FormatError> {
         Walkmesh::read(file).map(Self::new)
     }
 }
 
 impl Resource for TwoDa {
-    fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
+    fn read(_: ResId, file: &[u8], _: CodePage) -> Result<Self, FormatError> {
         Self::read(file)
     }
 }
+
+/// The views of GFF files.
+macro_rules! views {
+    ($($view:ty)+) => {
+        $(
+            impl Resource for $view {
+                fn read(_: ResId, file: &[u8], page: CodePage) -> Result<Self, FormatError> {
+                    Gff::read(file).map(|file| Self::read(&file.root, page))
+                }
+            }
+        )+
+    };
+}
+
+views! { Are Git Ifo Utc Utd Ute Uti Utm Utp Uts Utt }
+
+/// What a template describes.
+pub trait Template: Resource {
+    /// The type of its files.
+    const KIND: ResType;
+}
+
+macro_rules! templates {
+    ($($view:ident $kind:ident)+) => {
+        $(
+            impl Template for $view {
+                const KIND: ResType = ResType::$kind;
+            }
+        )+
+    };
+}
+
+templates! { Utc UTC Utd UTD Ute UTE Uti UTI Utm UTM Utp UTP Uts UTS Utt UTT }
 
 impl Content {
     /// The types of files that the simulation uses.
@@ -157,7 +189,7 @@ impl Content {
     /// The content with this name and type, unless there is no such file or it is damaged.
     pub fn get<T: Resource>(&self, id: ResId) -> Option<&T> {
         let entry = self.entries.get(&id)?;
-        let decoded = entry.decoded.get_or_init(|| match T::read(id, &entry.bytes) {
+        let decoded = entry.decoded.get_or_init(|| match T::read(id, &entry.bytes, self.code_page()) {
             Ok(value) => Some(Box::new(value)),
             Err(error) => {
                 ke_log::error!("{id}: {error}");
@@ -165,6 +197,14 @@ impl Content {
             }
         });
         decoded.as_ref()?.downcast_ref()
+    }
+
+    /// What an object of an area or an inventory is made from: its template, or what stands there itself.
+    pub fn source<'a, T: Template>(&'a self, source: &'a Source<T>) -> Option<&'a T> {
+        match source {
+            Source::Template(name) => self.get(ResId::new(*name, T::KIND)),
+            Source::Here(own) => Some(own),
+        }
     }
 
     /// A script.
@@ -196,11 +236,20 @@ impl Content {
         self.ground.get_or_init(load).as_ref()
     }
 
+    /// The page of the letters in the files. Without texts it is that of English.
+    fn code_page(&self) -> CodePage {
+        self.texts.as_ref().map_or(CodePage::Western, |texts| texts.code_page())
+    }
+
+    /// A text from a file, such as a tag, as scripts have it: in the code page of the game.
+    pub fn encode(&self, text: &str) -> Text {
+        // The letters come from the same code page, so none can be missing.
+        self.code_page().encode(text).map(|text| Text::new(&text)).unwrap_or_default()
+    }
+
     /// A text of the game by its number, in the words for a man or a woman. Empty when there is none.
     pub fn text(&self, number: u32, gender: Gender) -> Text {
-        let Some(texts) = &self.texts else { return Text::default() };
-        // The letters come from the same code page, so none can be missing.
-        texts.code_page().encode(&texts.text(number, gender)).map(|text| Text::new(&text)).unwrap_or_default()
+        self.texts.as_ref().map(|texts| self.encode(&texts.text(number, gender))).unwrap_or_default()
     }
 
     /// The words of a text that has its own or a number.
@@ -211,11 +260,6 @@ impl Content {
             (None, Some(number)) => self.text(number, gender),
             (None, None) => Text::default(),
         }
-    }
-
-    /// The fields of a template, an area or another structured file.
-    pub fn structure(&self, name: ResRef, kind: ResType) -> Option<&Struct> {
-        self.get::<Gff>(ResId::new(name, kind)).map(|file| &file.root)
     }
 
     /// The names and types of all files.

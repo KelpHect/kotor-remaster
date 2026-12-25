@@ -58,7 +58,7 @@ fn a_piece_belongs_to_whom_it_is_assigned_and_dies_with_it() {
     let creature = play.creature("creature", 0.0);
     play.creature("Other", 0.0);
     run(&mut play, "assign", creature);
-    assert_eq!(play.output.printed, ["Other"]);
+    assert_eq!(play.output.printed, ["other"], "tags are kept in small letters");
 
     play.script("destroy", Code::new().piece(tag).float(0.1).call(Action::DelayCommand).end());
     run(&mut play, "destroy", creature);

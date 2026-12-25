@@ -99,7 +99,7 @@ impl Object {
     pub fn new(kind: Kind, tag: impl Into<Text>) -> Self {
         Self {
             id: ObjectId::INVALID,
-            tag: tag.into(),
+            tag: stored(&kind, tag.into()),
             position: Vec3::ZERO,
             kind,
             orientation: Vec3::X,
@@ -126,12 +126,19 @@ impl Object {
         self
     }
 
+    /// The same object under another tag. For one that isn't added yet.
+    #[must_use]
+    pub fn tagged(mut self, tag: impl Into<Text>) -> Self {
+        self.tag = stored(&self.kind, tag.into());
+        self
+    }
+
     /// Its number.
     pub fn id(&self) -> ObjectId {
         self.id
     }
 
-    /// Its tag, written as in its template.
+    /// Its tag, in lower case unless it is the module or the area.
     pub fn tag(&self) -> &Text {
         &self.tag
     }
@@ -145,6 +152,12 @@ impl Object {
     pub fn object_type(&self) -> ObjectType {
         self.kind.object_type()
     }
+}
+
+/// The form in which an object keeps its tag. Scripts see it, too: `GetTag` gives small letters for everything but the
+/// module and the area, whatever the template says (K1 0x00553040, 0x0053df00).
+fn stored(kind: &Kind, tag: Text) -> Text {
+    if matches!(kind, Kind::Module | Kind::Area) { tag } else { Text::new(&tag.as_bytes().to_ascii_lowercase()) }
 }
 
 macro_rules! kinds {

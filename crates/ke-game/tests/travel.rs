@@ -60,7 +60,7 @@ fn add_module(play: &mut Play) {
         ("guard", ResType::UTC, fields(u32::MAX, &[("Tag", text("guard")), ("CurrentHitPoints", Value::I16(8))])),
         ("door", ResType::UTD, door),
     ] {
-        play.content.insert(ResId::new(resref(file), kind), Gff::new(*b"GFF ", structure));
+        play.content.add(ResId::new(resref(file), kind), Gff::new(*b"GFF ", structure).write());
     }
     let entered = Code::new().call(Action::GetEnteringObject).call(Action::GetTag).call(Action::PrintString);
     play.script("enter", entered.end());

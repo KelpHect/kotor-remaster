@@ -55,17 +55,18 @@ fn an_area_has_the_fog_of_its_time_of_day() {
         area.set("DynAmbientColor", Value::U32(0x00ff_0000));
         area.set("SunFogOn", Value::U8(1));
         area.set("SunFogColor", Value::U32(0x0000_00ff));
+        area.set("SunFogNear", Value::F32(5.0));
         area.set("SunFogFar", Value::F32(80.0));
         Gff::new(*b"ARE ", area)
     };
     let settings = |play: &mut Play, night: u8| {
         play.world.area.name = resref("area");
-        play.content.insert(ResId::new(resref("area"), ResType::ARE), area(night));
+        play.content.add(ResId::new(resref("area"), ResType::ARE), area(night).write());
         snapshot(&play.world, &play.content).area
     };
     let day = settings(&mut play, 0);
     assert_eq!(day.ambient, Vec3::Z, "blue is the highest of the three bytes");
-    assert_eq!(day.fog, Some(Fog { color: Vec3::X, near: 0.0, far: 80.0 }));
+    assert_eq!(day.fog, Some(Fog { color: Vec3::X, near: 5.0, far: 80.0 }));
     assert_eq!(settings(&mut play, 1).fog, None);
 }
 

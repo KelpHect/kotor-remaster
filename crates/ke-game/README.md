@@ -73,7 +73,9 @@ the same step, before the next object has its turn, and ends the round of the le
 
 **Add a command.** A variant of `ke_frame::Command` and its line in `step.rs`.
 
-**Add a type of content.** Implement `Resource` for it and add its files to `Content::KINDS`.
+**Add a type of content.** Implement `Resource` for it and add its files to `Content::KINDS`. A view of a GFF file only needs
+its name in the list `views!`. `Content::source` gives the template that something in an area names, or what stands there
+itself.
 
 **Write a test.** `tests/common` builds worlds and scripts in code: place objects, give them hooks, make steps, compare which
 scripts ran and what they printed. `tests/travel.rs` makes a whole module. A test with the files of a game is marked

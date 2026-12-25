@@ -2,7 +2,8 @@
 //!
 //! Both are copies, made only when somebody wants them, so a game without a window doesn't pay for them.
 
-use ke_formats::{ResRef, ResType};
+use ke_formats::area::Are;
+use ke_formats::{ResId, ResRef, ResType, Rgb};
 use ke_frame::{AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, Place, Snapshot};
 use ke_math::Vec3;
 use ke_math::real::atan2;
@@ -36,23 +37,15 @@ pub fn view(world: &World, output: &Output) -> InterfaceView {
 
 /// The light and fog of an area. It has two sets of them, and is either by day or by night (K1 0x00508c50).
 fn area(name: ResRef, content: &Content) -> AreaSettings {
-    let Some(area) = content.structure(name, ResType::ARE) else { return AreaSettings::default() };
-    let night = area.u8("IsNight").is_some_and(|night| night != 0);
-    let label = |sun: &'static str, moon: &'static str| if night { moon } else { sun };
-    let color = |label: &str| {
-        let [red, green, blue, _] = area.u32(label).unwrap_or_default().to_le_bytes();
-        Vec3::new(red.into(), green.into(), blue.into()) / 255.0
-    };
-    let fog = area.u8(label("SunFogOn", "MoonFogOn")).filter(|on| *on != 0).map(|_| Fog {
-        color: color(label("SunFogColor", "MoonFogColor")),
-        near: area.f32(label("SunFogNear", "MoonFogNear")).unwrap_or_default(),
-        far: area.f32(label("SunFogFar", "MoonFogFar")).unwrap_or_default(),
-    });
+    let Some(area) = content.get::<Are>(ResId::new(name, ResType::ARE)) else { return AreaSettings::default() };
+    let color = |Rgb([red, green, blue]): Rgb| Vec3::new(red.into(), green.into(), blue.into()) / 255.0;
+    let sky = if area.light.is_night { area.light.moon } else { area.light.sun };
+    let [near, far] = sky.fog_range;
     AreaSettings {
         layout: name,
-        ambient: color("DynAmbientColor"),
-        sun: color(label("SunDiffuseColor", "MoonDiffuseColor")),
-        fog,
+        ambient: color(area.light.dynamic_ambient),
+        sun: color(sky.diffuse),
+        fog: sky.fog.then(|| Fog { color: color(sky.fog_color), near, far }),
     }
 }
 

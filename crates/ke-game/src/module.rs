@@ -3,19 +3,22 @@
 use std::error::Error;
 use std::fmt;
 
-use ke_formats::gff::{Gender, Struct};
-use ke_formats::{ResRef, ResType};
+use ke_formats::area::{Are, Git, Placed};
+use ke_formats::gff::Gender;
+use ke_formats::ifo::{Ifo, ModuleScripts};
+use ke_formats::objects::Source;
+use ke_formats::{Game, ResId, ResRef, ResType};
 use ke_frame::ObjectId;
-use ke_math::Vec3;
 
 use crate::ai;
 use crate::area::{self, Area, Arrival, Destination, Module};
 use crate::clock::Clock;
-use crate::content::Content;
+use crate::content::{Content, Template};
 use crate::event::Signal;
 use crate::faction::Factions;
 use crate::globals::{Global, Globals};
-use crate::object::{Hook, Object, ObjectType, template};
+use crate::object::{Hook, Hooks, Kind, Object, ObjectType, template};
+use crate::random::Random;
 use crate::turn::Level;
 use crate::world::World;
 
@@ -39,54 +42,23 @@ impl fmt::Display for OpenError {
 
 impl Error for OpenError {}
 
-/// A list of an area file.
-struct List {
-    label: &'static str,
-    /// The number of its structs. The original passes over others.
-    id: u32,
-    kind: ObjectType,
-    /// The field that names the template and its type, for objects that come from one.
-    template: Option<(&'static str, ResType)>,
-}
-
-/// The lists in the order in which the original makes their objects (K1 0x0050dd80).
-const LISTS: [List; 9] = [
-    List::of("Creature List", 4, ObjectType::Creature, ResType::UTC),
-    List::of("List", 0, ObjectType::Item, ResType::UTI),
-    List::of("Door List", 8, ObjectType::Door, ResType::UTD),
-    List::of("TriggerList", 1, ObjectType::Trigger, ResType::UTT),
-    List::of("Encounter List", 7, ObjectType::Encounter, ResType::UTE),
-    // Waypoints have a template, too, but the original only looks into the area file (K1 0x00505360).
-    List { label: "WaypointList", id: 5, kind: ObjectType::Waypoint, template: None },
-    List::of("SoundList", 6, ObjectType::Sound, ResType::UTS),
-    List::of("Placeable List", 9, ObjectType::Placeable, ResType::UTP),
-    List { label: "StoreList", id: 11, kind: ObjectType::Store, template: Some(("ResRef", ResType::UTM)) },
-];
-
-impl List {
-    const fn of(label: &'static str, id: u32, kind: ObjectType, template: ResType) -> Self {
-        Self { label, id, kind, template: Some(("TemplateResRef", template)) }
-    }
-}
-
 /// Starts a campaign: declares its variables and sets its clock. Then [`open`] the first module.
 pub fn begin(world: &mut World, content: &Content) {
     world.globals = declared_globals(content);
     world.factions = content.table("repute").map(Factions::read).unwrap_or_default();
     if let Some(information) = information(content) {
-        let byte = |label: &str| information.u8(label).unwrap_or_default();
-        world.clock = Clock::starting_at(byte("Mod_StartHour"), byte("Mod_MinPerHour"));
+        world.clock = Clock::starting_at(information.start.hour, information.minutes_per_hour);
     }
 }
 
 /// What the module says about itself. The file has the same name in every module.
-fn information(content: &Content) -> Option<&Struct> {
-    content.structure(ResRef::new("module")?, ResType::IFO)
+fn information(content: &Content) -> Option<&Ifo> {
+    content.get(ResId::new(ResRef::new("module")?, ResType::IFO))
 }
 
 /// The name of the area's files. A module has one area.
 pub(crate) fn area_name(content: &Content) -> Option<ResRef> {
-    information(content)?.list("Mod_Area_list").first()?.resref("Area_Name")
+    information(content)?.areas.first().map(|area| area.name).filter(|name| !name.is_empty())
 }
 
 /// Every variable that `globalcat.2da` declares, with 0 or nothing in it.
@@ -118,38 +90,30 @@ fn declared_globals(content: &Content) -> Globals {
 pub fn open(world: &mut World, content: &Content, destination: &Destination) -> Result<(), OpenError> {
     let information = information(content).ok_or(OpenError::NoModule)?;
     let area_name = area_name(content).ok_or(OpenError::NoModule)?;
-    let header = content.structure(area_name, ResType::ARE).ok_or(OpenError::NoArea(area_name))?;
-    let objects = content.structure(area_name, ResType::GIT).ok_or(OpenError::NoArea(area_name))?;
+    let header: &Are = content.get(ResId::new(area_name, ResType::ARE)).ok_or(OpenError::NoArea(area_name))?;
+    let objects: &Git = content.get(ResId::new(area_name, ResType::GIT)).ok_or(OpenError::NoArea(area_name))?;
 
     clear(world);
     world.destination = None;
-    let number = |label: &str| information.f32(label).unwrap_or_default();
-    let module = Object::new(
-        crate::object::Kind::Module,
-        ke_script::Text::new(information.string("Mod_Tag").unwrap_or_default()),
-    );
+    let mut module = Object::new(Kind::Module, content.encode(&information.tag));
+    module.hooks = module_hooks(&information.scripts);
     world.module = Module {
         name: destination.module,
-        title: information.loc_string("Mod_Name").map(|name| content.words(name, Gender::Male)).unwrap_or_default(),
-        object: world.objects.add(with_hooks(module, information)),
-        entry: Vec3::new(number("Mod_Entry_X"), number("Mod_Entry_Y"), number("Mod_Entry_Z")),
-        // A module without a direction looks along +X (K1 0x004c9050).
-        entry_direction: information
-            .f32("Mod_Entry_Dir_Y")
-            .map_or(Vec3::X, |y| Vec3::new(number("Mod_Entry_Dir_X"), y, 0.0)),
+        title: content.words(&information.name, Gender::Male),
+        object: world.objects.add(module),
+        entry: information.entry_position,
+        entry_direction: information.entry_direction.extend(0.0),
         opening: true,
     };
-    let area = template::read(ObjectType::Area, header, content, &mut world.random.turns);
+    let mut area = Object::new(Kind::Area, content.encode(&header.tag));
+    area.hooks = template::hooks([
+        (Hook::Enter, header.scripts.on_enter),
+        (Hook::Exit, header.scripts.on_exit),
+        (Hook::Heartbeat, header.scripts.on_heartbeat),
+        (Hook::UserDefined, header.scripts.on_user_defined),
+    ]);
     world.area = Area { name: area_name, object: world.objects.add(area), ..Area::default() };
-    let from_templates = objects.u8("UseTemplates") == Some(1);
-    for list in &LISTS {
-        for entry in objects.list(list.label).iter().filter(|entry| entry.id == list.id) {
-            if let Some(object) = make(world, content, list, entry, from_templates) {
-                let id = world.add(object);
-                area::enter(world, id, Arrival::New);
-            }
-        }
-    }
+    add_objects(world, content, objects);
     // Only waypoints count, not doors with the same tag (K1 0x004b3d10).
     let same_tag = world.objects.by_tag(destination.waypoint.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
     let mut waypoints = same_tag.filter(|object| object.object_type() == ObjectType::Waypoint);
@@ -160,32 +124,104 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
     Ok(())
 }
 
-fn with_hooks(mut object: Object, from: &Struct) -> Object {
-    object.hooks = template::hooks(from);
-    object
+fn module_hooks(scripts: &ModuleScripts) -> Hooks {
+    let ModuleScripts {
+        on_heartbeat,
+        on_user_defined,
+        on_client_enter,
+        on_client_leave,
+        on_activate_item,
+        on_acquire_item,
+        on_lose_item,
+        on_equip_item,
+        on_load,
+        on_start,
+        on_player_death,
+        on_player_dying,
+        on_player_respawn,
+        on_player_rest,
+        on_player_level_up,
+    } = *scripts;
+    template::hooks([
+        (Hook::Heartbeat, on_heartbeat),
+        (Hook::UserDefined, on_user_defined),
+        (Hook::PlayerEnter, on_client_enter),
+        (Hook::PlayerLeave, on_client_leave),
+        (Hook::ActivateItem, on_activate_item),
+        (Hook::AcquireItem, on_acquire_item),
+        (Hook::LoseItem, on_lose_item),
+        (Hook::EquipItem, on_equip_item),
+        (Hook::ModuleLoad, on_load),
+        (Hook::ModuleStart, on_start),
+        (Hook::PlayerDeath, on_player_death),
+        (Hook::PlayerDying, on_player_dying),
+        (Hook::SpawnButton, on_player_respawn),
+        (Hook::PlayerRest, on_player_rest),
+        (Hook::PlayerLevelUp, on_player_level_up),
+    ])
 }
 
-/// The object of an entry. An entry whose template is missing makes none.
-fn make(world: &mut World, content: &Content, list: &List, entry: &Struct, from_templates: bool) -> Option<Object> {
-    // Doors look for their template even when the others don't (K1 0x0058c5f0).
-    let template = list.template.filter(|_| from_templates || list.kind == ObjectType::Door);
-    let name = template.and_then(|(label, _)| entry.resref(label));
-    let source = match template {
-        Some((_, kind)) => content.structure(name?, kind)?,
-        None => entry,
-    };
-    let mut object = template::read(list.kind, source, content, &mut world.random.turns);
-    object.template = name.unwrap_or_default();
-    let mut object = template::place(object, entry);
-    let position = object.position();
-    if let Some(trigger) = object.trigger_mut() {
-        let corner = |point: &Struct| {
-            let part = |label: &str| point.f32(label).unwrap_or_default();
-            position + Vec3::new(part("PointX"), part("PointY"), part("PointZ"))
-        };
-        trigger.outline = entry.list("Geometry").iter().map(corner).collect();
+/// Makes everything that is in an area, in the order of the original (K1 0x0050dd80).
+fn add_objects(world: &mut World, content: &Content, area: &Git) {
+    add_all(world, content, &area.creatures, |from, place, random| {
+        let mut creature = template::creature(from, content, random).at(place.position);
+        creature.orientation = place.orientation;
+        creature
+    });
+    add_all(world, content, &area.items, |from, place, _| template::item(from, content).at(place.position));
+    add_all(world, content, &area.doors, |from, place, _| {
+        let mut door = template::door(from, content).at(place.position);
+        door.orientation = template::bearing(place.bearing);
+        // K2 can give each its own name (K2 0x00619e60).
+        match &place.k2_tag {
+            Some(tag) if content.game() == Game::K2 => door.tagged(content.encode(tag)),
+            _ => door,
+        }
+    });
+    add_all(world, content, &area.triggers, |from, place, _| {
+        let mut trigger = template::trigger(from, content).at(place.position);
+        if let Some(part) = trigger.trigger_mut() {
+            part.outline = place.corners.iter().map(|corner| place.position + *corner).collect();
+        }
+        trigger
+    });
+    add_all(world, content, &area.encounters, |from, place, _| template::encounter(from, content).at(place.position));
+    for entry in &area.waypoints {
+        add(world, template::waypoint(&entry.waypoint, content));
     }
-    Some(object)
+    add_all(world, content, &area.sounds, |from, place, _| template::sound(from, content).at(place.position));
+    add_all(world, content, &area.placeables, |from, place, _| {
+        let mut placeable = template::placeable(from, content).at(place.position);
+        placeable.orientation = template::bearing(place.bearing);
+        placeable
+    });
+    add_all(world, content, &area.stores, |from, place, _| {
+        let mut store = template::store(from, content).at(place.position);
+        store.orientation = place.orientation;
+        store
+    });
+}
+
+/// Makes the objects of a list. An entry whose template is missing makes none.
+fn add_all<T: Template, P>(
+    world: &mut World,
+    content: &Content,
+    list: &[Placed<T, P>],
+    make: impl Fn(&T, &P, &mut Random) -> Object,
+) {
+    for entry in list {
+        let Some(from) = content.source(&entry.source) else { continue };
+        let mut object = make(from, &entry.place, &mut world.random.turns);
+        if let Source::Template(name) = &entry.source {
+            object.template = *name;
+        }
+        add(world, object);
+    }
+}
+
+fn add(world: &mut World, object: Object) {
+    let id = world.add(object);
+    area::enter(world, id, Arrival::New);
 }
 
 /// Takes everything out of the world that belongs to the old module. The party stays, but stands nowhere.
