@@ -11,12 +11,12 @@ use ke_math::Vec3;
 
 use crate::control::{Control, Kind, List, Progress, Slider, Wish};
 use crate::face::{Face, FaceKind};
-use crate::fit::spread;
+use crate::fit::{Stretch, spread};
 use crate::list::ListBox;
 use crate::scroll_bar::ScrollBar;
 use crate::source::Library;
 use crate::text::{Alignment, Text};
-use crate::{Border, Extent, FillStyle, Image};
+use crate::{Border, Extent, FillStyle, Image, color};
 
 /// What a layout holds besides its controls.
 #[derive(Clone, Debug)]
@@ -67,6 +67,16 @@ impl Layout {
         }));
     }
 
+    /// Stretches it to a display that it isn't made for.
+    pub(crate) fn stretch(&mut self, stretch: &Stretch) {
+        let mut homes: Vec<Extent> = self.controls.iter().map(|control| control.home).collect();
+        stretch.place_all(&mut homes);
+        for (control, home) in self.controls.iter_mut().zip(homes) {
+            control.home = home;
+        }
+        self.extent = stretch.place(self.extent);
+    }
+
     /// Makes it as large as a display of so many units.
     pub(crate) fn spread(&mut self, [width, height]: [i32; 2]) {
         for control in &mut self.controls {
@@ -100,9 +110,10 @@ impl Loader<'_> {
     }
 
     fn border(&mut self, parent: &Struct, label: &str) -> Border {
-        let Some(border) = parent.structure(label) else { return Border { color: Vec3::ONE, ..Border::default() } };
+        let Some(border) = parent.structure(label) else { return Border { color: color::WHITE, ..Border::default() } };
         let number = |label| border.i32(label).unwrap_or(0);
         let pulsing = border.u8("PULSING").unwrap_or(0);
+        let (sideways, down) = (number("INNEROFFSET"), number("INNEROFFSETY"));
         Border {
             corner: self.image(border, "CORNER"),
             edge: self.image(border, "EDGE"),
@@ -113,8 +124,9 @@ impl Loader<'_> {
                 _ => FillStyle::Stretched,
             },
             dimension: number("DIMENSION"),
-            inner_offset: number("INNEROFFSET"),
-            color: border.vec3("COLOR").unwrap_or(Vec3::ONE),
+            // The second one is new in K2, whose layouts have 0 where both are the same (K2 0x00415080, 0x00414d80).
+            inner_offset: [sideways, if down == 0 { sideways } else { down }],
+            color: border.vec3("COLOR").unwrap_or(Vec3::ONE).into(),
             angle: 0.0,
             frame_pulses: pulsing & 1 != 0,
             fill_pulses: pulsing & 2 != 0,
@@ -127,7 +139,7 @@ impl Loader<'_> {
         let font = text.resref("FONT").map_or("dialogfont16x16".into(), |font| font.as_str().to_owned());
         let look = Text::new(
             self.library.font(&font),
-            text.vec3("COLOR").unwrap_or(Vec3::ONE),
+            text.vec3("COLOR").unwrap_or(Vec3::ONE).into(),
             Alignment::from_bits(text.i32("ALIGNMENT").unwrap_or(9)),
             text.u8("PULSING").unwrap_or(0) & 1 != 0,
         );
@@ -185,12 +197,14 @@ impl Loader<'_> {
             }
         };
         let tag = CodePage::Western.decode(structure.string("TAG").unwrap_or_default());
+        let home = extent(structure);
         Control {
             tag: tag.into(),
             id: structure.i32("ID").unwrap_or(-1),
             links: [link("UP"), link("DOWN"), link("LEFT"), link("RIGHT")],
             parent: structure.i32("Obj_ParentID").unwrap_or(-1),
-            home: extent(structure),
+            home,
+            shape: [home.width, home.height],
             own_text,
             kind,
             own_on: is_on,

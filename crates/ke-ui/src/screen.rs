@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use ke_formats::TwoDa;
+use ke_formats::{Game, TwoDa};
 use ke_frame::{Command, InterfaceView, Notice, ProgramCommand, ProgramView, Stage, Words};
 use ke_math::{Vec2, Vec3};
 
@@ -15,7 +15,7 @@ use crate::panel::{Direction, Event, Outcome, Panel};
 use crate::sight::project;
 use crate::source::Library;
 use crate::text::Text;
-use crate::{Alignment, Cursor, Extent, PadButton, Placement, Row, Seen, Sight, Sound, Spot};
+use crate::{Alignment, Both, Color, Cursor, Extent, PadButton, Placement, Row, Seen, Sight, Sound, Spot};
 
 /// One screen of a game: a layout, what its controls show, and what they do.
 ///
@@ -32,19 +32,36 @@ pub trait Screen {
     ///
     /// Before each run every control is as the layout has it, so the screen only says what is different right now.
     fn update(&mut self, ui: &mut Ui);
+
+    /// The screen that K2 has in the place of this one, when it is another one. Whoever opens a screen doesn't need to know.
+    fn in_k2(self) -> Box<dyn Screen>
+    where
+        Self: Sized + 'static,
+    {
+        Box::new(self)
+    }
+}
+
+/// A screen as a game has it.
+pub(crate) fn boxed(game: Game, screen: impl Screen + 'static) -> Box<dyn Screen> {
+    match game {
+        Game::K1 => Box::new(screen),
+        Game::K2 => screen.in_k2(),
+    }
 }
 
 /// The fixed facts about a [`Screen`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
-    /// The name of the layout. K2 has the same names with `_p` behind them.
+    /// The name of the layout in K1. K2 has the same ones, and [`Source::layout`](crate::Source::layout) is asked for its
+    /// names.
     pub layout: &'static str,
     /// Layouts that are laid over it, such as the bar with the pages of a running game (`top`). Tags are looked for in all of
     /// them.
     pub parts: &'static [&'static str],
     /// The control that is lit when the screen opens.
     pub first: &'static str,
-    /// Controls of the layout that the original never shows.
+    /// Controls of the layout that the original never shows. Not every game has to have them.
     pub unused: &'static [&'static str],
     /// Buttons that are lit only while the pointer is over them. The control that the keys act on stays as it is then.
     pub fleeting: &'static [&'static str],
@@ -75,6 +92,11 @@ pub struct Adjust<'a> {
 }
 
 impl Adjust<'_> {
+    /// The one of two things that belongs to the game.
+    pub fn of_game<T>(&self, both: Both<T>) -> T {
+        both.of(self.library.game)
+    }
+
     fn control(&mut self, tag: &str) -> Option<&mut Control> {
         let control = self.panel.find(tag)?;
         Some(&mut self.panel.controls[control])
@@ -592,6 +614,19 @@ impl Ui<'_> {
         }
     }
 
+    /// Lets a control keep the shape that the layout made for it, in the middle of its place, on a display to which the
+    /// layouts of K2 are stretched. Small controls do so by themselves.
+    pub fn keep_shape(&mut self, tag: &str) {
+        let Some(control) = self.control(tag).filter(|_| self.scale != 1.0) else { return };
+        let (home, shape) = (self.panel.controls[control].home, self.panel.controls[control].shape);
+        let vector = |[x, y]: [i32; 2]| Vec2::new(x as f32, y as f32);
+        let by = vector([home.width, home.height]) / vector(shape);
+        let size = vector(shape) * by.x.min(by.y);
+        let (width, height) = (size.x.round() as i32, size.y.round() as i32);
+        let (left, top) = (home.left + (home.width - width) / 2, home.top + (home.height - height) / 2);
+        self.place(tag, Extent::new(left, top, width, height));
+    }
+
     /// Gives a control another text.
     pub fn text(&mut self, tag: &str, text: impl Into<Arc<str>>) {
         if let Some(wish) = self.wish(tag) {
@@ -599,9 +634,14 @@ impl Ui<'_> {
         }
     }
 
-    /// An entry of the table of all texts.
-    pub fn string(&mut self, strref: u32) -> Arc<str> {
-        self.library.text(strref)
+    /// An entry of the table of all texts, by its place there. A text that the games have in different places has two.
+    pub fn string(&mut self, text: impl Into<Both<u32>>) -> Arc<str> {
+        self.library.text(text.into().of(self.library.game))
+    }
+
+    /// The one of two things that belongs to the game.
+    pub fn of_game<T>(&self, both: Both<T>) -> T {
+        both.of(self.library.game)
     }
 
     /// Words of the game.
@@ -613,8 +653,8 @@ impl Ui<'_> {
     }
 
     /// An entry of the table of all texts with values in the places it has for them.
-    pub fn phrase(&mut self, strref: u32, values: &[&str]) -> String {
-        let mut text = self.library.text(strref).to_string();
+    pub fn phrase(&mut self, text: impl Into<Both<u32>>, values: &[&str]) -> String {
+        let mut text = self.string(text).to_string();
         for (number, value) in values.iter().enumerate() {
             text = text.replace(&format!("<CUSTOM{number}>"), value);
         }
@@ -627,9 +667,9 @@ impl Ui<'_> {
     }
 
     /// Gives the text of a control another color.
-    pub fn color(&mut self, tag: &str, color: Vec3) {
+    pub fn color(&mut self, tag: &str, color: impl Into<Color>) {
         if let Some(wish) = self.wish(tag) {
-            wish.color = Some(color);
+            wish.color = Some(color.into());
         }
     }
 
@@ -713,9 +753,9 @@ impl Ui<'_> {
 
     /// Shows one of several values on a button, with another button at each side to go through them. Returns the number of
     /// the new value when the player chooses one. The button for a direction hides at the end of the values.
-    pub fn choice(&mut self, [left, middle, right]: [&str; 3], names: &[u32], value: usize) -> Option<usize> {
+    pub fn choice(&mut self, [left, middle, right]: [&str; 3], names: &[Both<u32>], value: usize) -> Option<usize> {
         if let Some(name) = names.get(value) {
-            let name = self.library.text(*name);
+            let name = self.string(*name);
             self.text(middle, name);
         }
         for (arrow, other) in [(left, value.checked_sub(1)), (right, value.checked_add(1))] {
@@ -900,17 +940,17 @@ impl Ui<'_> {
 
     /// Opens a screen on top of this one.
     pub fn open(&mut self, screen: impl Screen + 'static) {
-        self.changes.push(Change::Open(Box::new(screen)));
+        self.changes.push(Change::Open(boxed(self.library.game, screen)));
     }
 
     /// Opens a screen on top of the others, unless one with the same layout is open.
     pub fn open_once(&mut self, screen: impl Screen + 'static) {
-        self.changes.push(Change::OpenOnce(Box::new(screen)));
+        self.changes.push(Change::OpenOnce(boxed(self.library.game, screen)));
     }
 
     /// Opens a screen right above this one, unless it is open already. It has to close itself.
     pub fn open_beside(&mut self, screen: impl Screen + 'static) {
-        self.changes.push(Change::OpenBeside(Box::new(screen)));
+        self.changes.push(Change::OpenBeside(boxed(self.library.game, screen)));
     }
 
     /// Closes this screen.

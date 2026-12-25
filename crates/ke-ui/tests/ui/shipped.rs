@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use ke_formats::gff::{Gender, Gff, Struct};
 use ke_formats::texture::Texture;
-use ke_formats::{Blending, CodePage, Install, ResId, ResRef, ResType, TalkTable, TwoDa, Txi};
+use ke_formats::{Blending, CodePage, Game, Install, ResId, ResRef, ResType, TalkTable, TwoDa, Txi};
 use ke_frame::{Blend, DrawItem, Filter, ImageId};
 use ke_ui::{Font, Image, Input, Interface, Look, Placement, Screen, Source, Ui};
 
@@ -76,6 +76,10 @@ impl Shipped {
 }
 
 impl Source for Shipped {
+    fn game(&self) -> Game {
+        self.install.game()
+    }
+
     fn layout(&mut self, name: &str) -> Option<Struct> {
         let bytes = self.install.read(ResId::new(ResRef::new(name)?, ResType::GUI)).ok()?;
         Some(Gff::read(&bytes).expect("a whole layout").root)
@@ -215,6 +219,10 @@ fn hud_sizes_agree(shipped: &Shipped, sizes: [[u32; 2]; 2]) {
     struct Only(Shipped, &'static str);
 
     impl Source for Only {
+        fn game(&self) -> Game {
+            self.0.game()
+        }
+
         fn layout(&mut self, name: &str) -> Option<Struct> {
             self.0.layout(name).filter(|_| name.contains(self.1))
         }

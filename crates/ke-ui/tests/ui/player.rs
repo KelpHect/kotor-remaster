@@ -31,6 +31,10 @@ impl Player {
         Self::of(Shipped::k1(), screen, size)
     }
 
+    pub fn k2(screen: impl Screen + 'static, size: [u32; 2]) -> Self {
+        Self::of(Shipped::k2(), screen, size)
+    }
+
     pub fn of(shipped: Shipped, screen: impl Screen + 'static, size: [u32; 2]) -> Self {
         Self::with(shipped, screen, size, InterfaceView::default(), Scenery::default())
     }

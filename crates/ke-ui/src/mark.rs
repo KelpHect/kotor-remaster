@@ -1,7 +1,8 @@
 use ke_frame::Rect;
-use ke_math::{Vec2, Vec3};
+use ke_math::Vec2;
 
 use crate::canvas::{Canvas, Turn};
+use crate::color::{self, Color};
 use crate::text::Text;
 use crate::{Extent, Image, Pulse};
 
@@ -31,7 +32,7 @@ pub struct Spot {
     /// How a picture is turned, in degrees against the clock.
     pub turn: f32,
     /// The color of a text or an area, or what the colors of a picture are multiplied with.
-    pub color: Vec3,
+    pub color: Color,
     /// From 0, where nothing of it is seen, to 1.
     pub alpha: f32,
     /// Nothing is drawn outside of this.
@@ -43,7 +44,7 @@ pub struct Spot {
 impl Spot {
     /// A place as it is, over the controls.
     pub fn new(min: Vec2, size: Vec2) -> Self {
-        Self { min, size, turn: 0.0, color: Vec3::ONE, alpha: 1.0, window: None, level: 0 }
+        Self { min, size, turn: 0.0, color: color::WHITE, alpha: 1.0, window: None, level: 0 }
     }
 }
 

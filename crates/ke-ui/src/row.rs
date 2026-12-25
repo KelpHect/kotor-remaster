@@ -1,10 +1,9 @@
-use ke_math::Vec3;
-
 use crate::canvas::{Canvas, Turn};
+use crate::color::{self, Color};
 use crate::face::{Face, FaceKind, FaceState, Frame};
 use crate::source::Library;
 use crate::text::{Across, Alignment, Down, Text};
-use crate::{Border, Extent, FillStyle, Image, Pulse, color};
+use crate::{Border, Extent, FillStyle, Image, Pulse};
 
 /// A row of a list.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -12,7 +11,7 @@ pub struct Row {
     /// The text.
     pub text: String,
     /// Its color, when it isn't the layout's.
-    pub color: Option<Vec3>,
+    pub color: Option<Color>,
     /// How tall the row is, when its look doesn't say so.
     pub height: RowHeight,
     /// Whether it is on, in a list of things that can be.
@@ -50,7 +49,7 @@ pub enum RowLook {
         /// The name of the key.
         key: String,
         /// The color of both frames.
-        color: Vec3,
+        color: Color,
         /// Whether the box waits for a new key.
         is_waiting: bool,
     },
@@ -297,7 +296,7 @@ impl Row {
                 AbilityState::Plain | AbilityState::Available => (color::LIT, 1.0),
             };
             if let Some(ground) = &state.ground {
-                canvas.image(ground, place, Turn::default(), Vec3::ONE, ground_alpha);
+                canvas.image(ground, place, Turn::default(), color::WHITE, ground_alpha);
             }
             let icon = Border { fill: state.icons[number], ..Border::picture(FillStyle::Centered) };
             icon.draw(canvas, state.frame.inner(place), icon_alpha, pulse);
@@ -311,7 +310,7 @@ impl Row {
             if ability.state != AbilityState::OutOfReach {
                 let left = place.left + left - ARROW / 2;
                 let place = Extent::new(left, place.top + (height - ARROW) / 2, ARROW, ARROW);
-                canvas.image(arrow, place, Turn::default(), Vec3::ONE, 1.0);
+                canvas.image(arrow, place, Turn::default(), color::WHITE, 1.0);
             }
         }
     }

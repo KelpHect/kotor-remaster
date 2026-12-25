@@ -1,6 +1,9 @@
+use ke_formats::Game;
 use ke_frame::{Blend, DrawItem, DrawList, Filter, Quad, Rect, Stage, StageView};
-use ke_math::{Vec2, Vec3};
+use ke_math::Vec2;
 
+use crate::color::{self, Color};
+use crate::fit::Fit;
 use crate::{Extent, Image};
 
 /// Part of the display that a panel or list draws into, with a coordinate system of its own.
@@ -9,6 +12,8 @@ use crate::{Extent, Image};
 /// outside of the one it lies in.
 pub(crate) struct Canvas<'a> {
     list: &'a mut DrawList,
+    /// The game whose colors are taken.
+    game: Game,
     /// The pixel of the display at (0, 0).
     origin: Vec2,
     /// How many pixels of the display a unit of the layout is.
@@ -38,9 +43,9 @@ const WHOLE: [Vec2; 4] = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(1.
 
 impl<'a> Canvas<'a> {
     /// The whole display.
-    pub(crate) fn new(list: &'a mut DrawList, display: [u32; 2], origin: Vec2, scale: f32) -> Self {
-        let clip = Rect::new(Vec2::ZERO, Vec2::new(display[0] as f32, display[1] as f32));
-        Self { list, origin, scale, size: display.map(|side| side as i32), clip, alpha: 1.0 }
+    pub(crate) fn new(list: &'a mut DrawList, fit: &Fit, origin: Vec2, scale: f32) -> Self {
+        let clip = Rect::new(Vec2::ZERO, Vec2::new(fit.size[0] as f32, fit.size[1] as f32));
+        Self { list, game: fit.game, origin, scale, size: fit.size.map(|side| side as i32), clip, alpha: 1.0 }
     }
 
     /// A canvas for something that lies at `place` in this one.
@@ -54,6 +59,7 @@ impl<'a> Canvas<'a> {
             clip: Rect::new(self.pixel([left, top]), corner),
             alpha: self.alpha * alpha,
             list: self.list,
+            ..*self
         }
     }
 
@@ -77,6 +83,11 @@ impl<'a> Canvas<'a> {
         self.size
     }
 
+    /// The game whose interface this is.
+    pub(crate) fn game(&self) -> Game {
+        self.game
+    }
+
     /// The place on the display of a point given in units of the layout. Enlarged pictures begin on a whole pixel, so that
     /// neighbours touch without a gap.
     fn pixel(&self, [x, y]: [i32; 2]) -> Vec2 {
@@ -89,19 +100,19 @@ impl<'a> Canvas<'a> {
     }
 
     /// Fills all of it with one color.
-    pub(crate) fn fill(&mut self, color: Vec3, alpha: f32) {
-        self.quad(corners(self.clip.min, self.clip.max), WHOLE, None, color, alpha);
+    pub(crate) fn fill(&mut self, color: impl Into<Color>, alpha: f32) {
+        self.quad(corners(self.clip.min, self.clip.max), WHOLE, None, color.into(), alpha);
     }
 
     /// Draws a picture stretched over `place`. Nothing is drawn when `place` has no size.
-    pub(crate) fn image(&mut self, image: &Image, place: Extent, turn: Turn, color: Vec3, alpha: f32) {
+    pub(crate) fn image(&mut self, image: &Image, place: Extent, turn: Turn, color: Color, alpha: f32) {
         let vector = |x: i32, y: i32| Vec2::new(x as f32, y as f32);
         let (min, size) = (vector(place.left, place.top), vector(place.width, place.height));
         self.picture(Some(image), Rect::new(min, min + size), turn, color, alpha);
     }
 
     /// Draws a picture, or a plain color, stretched over a place that doesn't have to begin on a unit.
-    pub(crate) fn picture(&mut self, image: Option<&Image>, place: Rect, turn: Turn, color: Vec3, alpha: f32) {
+    pub(crate) fn picture(&mut self, image: Option<&Image>, place: Rect, turn: Turn, color: Color, alpha: f32) {
         if place.is_empty() {
             return;
         }
@@ -130,7 +141,7 @@ impl<'a> Canvas<'a> {
         let min = self.pixel([place.left, place.top]);
         let max = self.pixel([place.left + place.width, place.top + place.height]);
         let uv = WHOLE.map(|corner| Vec2::new(1.0 - corner.x, corner.y));
-        self.quad(corners(min, max), uv, Some((image, image.filter)), Vec3::ONE, 1.0);
+        self.quad(corners(min, max), uv, Some((image, image.filter)), color::WHITE, 1.0);
     }
 
     /// Draws a 3D picture.
@@ -145,7 +156,7 @@ impl<'a> Canvas<'a> {
     /// `size` is how large it is on the layout, with 1 for a pixel of the picture. At the original's size a centred text may
     /// lie between two pixels, as it does there. Otherwise letters keep their distances to each other exactly, and their
     /// lines begin on a whole pixel.
-    pub(crate) fn letter(&mut self, image: &Image, size: f32, place: Rect, uv: Rect, color: Vec3, alpha: f32) {
+    pub(crate) fn letter(&mut self, image: &Image, size: f32, place: Rect, uv: Rect, color: Color, alpha: f32) {
         let mut min = self.origin + self.scale * place.min;
         let size = self.scale * size;
         let filter = if size == 1.0 {
@@ -158,8 +169,8 @@ impl<'a> Canvas<'a> {
         self.quad(corners(min, max), corners(uv.min, uv.max), Some((image, filter)), color, alpha);
     }
 
-    fn quad(&mut self, corners: [Vec2; 4], uv: [Vec2; 4], image: Option<(&Image, Filter)>, color: Vec3, alpha: f32) {
-        let clip = self.clip;
+    fn quad(&mut self, corners: [Vec2; 4], uv: [Vec2; 4], image: Option<(&Image, Filter)>, color: Color, alpha: f32) {
+        let (clip, color) = (self.clip, color.of(self.game));
         let (min, max) = corners.iter().fold((corners[0], corners[0]), |(min, max), c| (min.min(*c), max.max(*c)));
         if clip.intersection(&Rect::new(min, max)).is_empty() {
             return;

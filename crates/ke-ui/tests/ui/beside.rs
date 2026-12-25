@@ -282,7 +282,7 @@ impl Screen for Painter {
 
     fn update(&mut self, ui: &mut Ui) {
         for (level, color) in [(1, Vec3::X), (-1, Vec3::Y), (0, Vec3::Z)] {
-            let place = Spot { level, color, ..Extent::new(10, 10, 20, 20).into() };
+            let place = Spot { level, color: color.into(), ..Extent::new(10, 10, 20, 20).into() };
             ui.fill(Spot { window: Some(Extent::new(0, 0, 25, 100)), ..place });
         }
         ui.raise("BUTTON", 1);

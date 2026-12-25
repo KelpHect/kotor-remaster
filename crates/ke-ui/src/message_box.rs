@@ -153,7 +153,7 @@ fn button_width(ui: &mut Ui, tag: &str, own_text: Option<Arc<str>>) -> Option<i3
     while text.height(face.text_place(place).width) != line && place.width < MOST[0] {
         place.width += 10;
     }
-    Some(place.width + 2 * face.plain.inner_offset)
+    Some(place.width + 2 * face.plain.inner_offset[0])
 }
 
 impl Screen for MessageBox {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ke_assets::{Handle, Hold, Priority, Texture};
 use ke_formats::gff::{Gender, Struct};
-use ke_formats::{ResRef, TwoDa};
+use ke_formats::{Game, ResRef, TwoDa};
 use ke_frame::{Blend, Filter, ImageId};
 use ke_ui::{Font, Image, Source};
 
@@ -66,6 +66,10 @@ impl GameSource {
 }
 
 impl Source for GameSource {
+    fn game(&self) -> Game {
+        self.game.game()
+    }
+
     fn layout(&mut self, name: &str) -> Option<Struct> {
         if name == choice::LAYOUT {
             return choice::layout(self);

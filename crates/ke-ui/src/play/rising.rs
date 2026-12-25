@@ -1,7 +1,7 @@
 use ke_frame::{Notice, ObjectId, RisingText};
-use ke_math::{Vec2, Vec3};
+use ke_math::Vec2;
 
-use crate::{Alignment, Spot, Ui, color};
+use crate::{Alignment, Color, Spot, Ui, color};
 
 /// The texts that rise from heads (K1 0x006027c0, 0x0068b7c0).
 #[derive(Debug, Default)]
@@ -11,7 +11,7 @@ pub(super) struct Rising(Vec<Text>);
 struct Text {
     object: ObjectId,
     words: String,
-    color: Vec3,
+    color: Color,
     /// How long it is there altogether, and how long still.
     whole: f32,
     left: f32,
@@ -30,18 +30,16 @@ const ABOVE: f32 = 32.0;
 /// How many texts a creature can have.
 const MOST: u8 = 5;
 
-const WHITE: Vec3 = Vec3::ONE;
-
-/// The words, the color and how long a text stays.
-fn look(ui: &mut Ui, text: RisingText) -> (String, Vec3, f32) {
+/// The words, the color and how long a text stays (K2 0x0079de60).
+fn look(ui: &mut Ui, text: RisingText) -> (String, Color, f32) {
     match text {
         RisingText::Harm(points) => (points.to_string(), color::REFUSED, 1.5),
-        RisingText::Healing(points) => (points.to_string(), color::OWNED, 1.5),
-        RisingText::Miss => (ui.string(1373).to_string(), WHITE, 1.5),
-        RisingText::Experience(points) => (format!("{} {points}", ui.string(38551)), color::CHANGED, 3.0),
+        RisingText::Healing(points) => (points.to_string(), color::HEALING, 1.5),
+        RisingText::Miss => (ui.string(1373).to_string(), color::WHITE, 1.5),
+        RisingText::Experience(points) => (format!("{} {points}", ui.string(38551)), color::EXPERIENCE, 3.0),
         RisingText::Level(level) => (format!("{} {level}", ui.string(32154)), color::WARNING, 3.0),
-        RisingText::SneakAttack => (ui.string(1391).to_string(), WHITE, 1.5),
-        RisingText::Spotted => (ui.string(42403).to_string(), WHITE, 1.5),
+        RisingText::SneakAttack => (ui.string(1391).to_string(), color::WHITE, 1.5),
+        RisingText::Spotted => (ui.string(42403).to_string(), color::WHITE, 1.5),
     }
 }
 

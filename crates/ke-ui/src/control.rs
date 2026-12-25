@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use ke_frame::Stage;
-use ke_math::{Vec2, Vec3};
+use ke_math::Vec2;
 
 use crate::canvas::{Canvas, Turn};
+use crate::color::{self, Color};
 use crate::face::{Face, FaceKind, FaceState, Frame};
 use crate::list::ListBox;
 use crate::row::{Row, RowLight, RowState};
@@ -22,6 +23,8 @@ pub(crate) struct Control {
     pub parent: i32,
     /// Where the layout puts it.
     pub home: Extent,
+    /// How large it is in the file, before the layout was stretched to the display.
+    pub shape: [i32; 2],
     /// Its text in the layout.
     pub own_text: Arc<str>,
     pub kind: Kind,
@@ -66,7 +69,7 @@ pub(crate) struct Wish {
     /// A higher one lies on top of all lower ones.
     pub level: i32,
     pub text: Option<Arc<str>>,
-    pub color: Option<Vec3>,
+    pub color: Option<Color>,
     pub fill: Option<Option<Image>>,
     pub frame: Option<Frame>,
     pub alpha: Option<f32>,
@@ -287,7 +290,7 @@ impl Control {
                 if let Some(thumb) = &slider.thumb {
                     // K1 0x006dfaa0.
                     let alpha = if self.lit { pulse.lit } else { alpha };
-                    canvas.image(thumb, slider.thumb(place), Turn::default(), Vec3::ONE, alpha);
+                    canvas.image(thumb, slider.thumb(place), Turn::default(), color::WHITE, alpha);
                 }
             }
             // K1 0x00417f60, 0x00419300.

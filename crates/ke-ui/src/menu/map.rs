@@ -2,7 +2,7 @@ use std::mem;
 
 use ke_formats::ResRef;
 use ke_frame::{Command, MapNoteView, MapView, ObjectId, Rect};
-use ke_math::{Vec2, Vec3};
+use ke_math::Vec2;
 
 use super::{Page, PartySelection, bar};
 use crate::{Adjust, Answer, Look, Screen, Sound, Spot, Ui, color, keys};
@@ -30,9 +30,6 @@ const NOTE: f32 = 7.0;
 const READ_NOTE: f32 = 10.0;
 const COMPANION: f32 = 8.0;
 const LEADER: f32 = 16.0;
-
-/// The color of the companions (K1 0x007a23f0).
-const ORANGE: Vec3 = Vec3::new(0.98, 0.45, 0.0);
 
 /// Texts by their places in the table of all texts.
 mod texts {
@@ -85,7 +82,7 @@ impl Map {
         let mut members = map.members.iter().copied();
         let leader = members.next().flatten();
         for companion in members.flatten() {
-            ui.draw("lbl_mapcircle", Spot { color: ORANGE, ..on_map(around(companion, COMPANION)) });
+            ui.draw("lbl_mapcircle", Spot { color: color::WARNING, ..on_map(around(companion, COMPANION)) });
         }
         if let Some(leader) = leader {
             ui.draw("mm_barrow", Spot { turn: map.heading, ..on_map(around(leader, LEADER)) });

@@ -1,9 +1,8 @@
 use ke_frame::{Command, NumberView, PartyCommand, PersonView};
-use ke_math::Vec3;
 
 use super::people::{self, People};
 use super::{Page, Style, bar};
-use crate::{Adjust, Answer, Look, Screen, Ui, color, figure};
+use crate::{Adjust, Answer, Color, Look, Screen, Ui, color, figure};
 
 /// The character sheet (K1 0x006b0e40).
 #[derive(Debug, Default)]
@@ -31,7 +30,7 @@ const ASK_LEVEL_UP: u32 = 36811;
 const DARK_SIDE: u32 = 41890;
 
 /// The color of a number that something changes (K1 0x006aecd0).
-fn color(change: i32) -> Vec3 {
+fn color(change: i32) -> Color {
     match change {
         1.. => color::OWNED,
         0 => color::PLAIN,

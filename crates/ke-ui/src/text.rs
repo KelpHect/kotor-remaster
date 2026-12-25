@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use ke_frame::Rect;
-use ke_math::{Vec2, Vec3};
+use ke_math::Vec2;
 
 use crate::canvas::Canvas;
+use crate::color::{self, Color};
 use crate::font::Line;
 use crate::{Extent, Font, Pulse};
 
@@ -62,7 +63,7 @@ impl Alignment {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Text {
     pub font: Option<Arc<Font>>,
-    pub color: Vec3,
+    pub color: Color,
     pub alignment: Alignment,
     pub pulses: bool,
     content: String,
@@ -83,7 +84,7 @@ const SHIFT: f32 = 0.0001;
 
 impl Text {
     /// An empty text in a look.
-    pub(crate) fn new(font: Option<Arc<Font>>, color: Vec3, alignment: Alignment, pulses: bool) -> Self {
+    pub(crate) fn new(font: Option<Arc<Font>>, color: Color, alignment: Alignment, pulses: bool) -> Self {
         Self { font, color, alignment, pulses, ..Self::default() }
     }
 
@@ -151,7 +152,7 @@ impl Text {
     ///
     /// A text that is too tall is not cut off evenly: in the middle or at the bottom of its box it loses its first lines
     /// until the rest begins inside. Lines that begin inside are drawn whole, even past the bottom of the box.
-    pub(crate) fn draw(&mut self, canvas: &mut Canvas, place: Extent, color: Vec3, alpha: f32, pulse: &Pulse) {
+    pub(crate) fn draw(&mut self, canvas: &mut Canvas, place: Extent, color: Color, alpha: f32, pulse: &Pulse) {
         if place.width == 0 || place.height == 0 {
             return;
         }
@@ -210,7 +211,7 @@ impl Text {
                     let (upper_left, lower_right) = font.cell(*code);
                     let width = (f64::from(lower_right.x) - f64::from(upper_left.x)) * scale;
                     // The first 32 are little pictures with colors of their own.
-                    let color = if *code < b' ' { Vec3::ONE } else { color };
+                    let color = if *code < b' ' { color::WHITE } else { color };
                     let uv = Rect::new(
                         Vec2::new(upper_left.x - SHIFT, 1.0 - (upper_left.y - SHIFT)),
                         Vec2::new(lower_right.x - SHIFT, 1.0 - (lower_right.y - SHIFT)),

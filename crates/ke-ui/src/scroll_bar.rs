@@ -1,7 +1,5 @@
-use ke_math::Vec3;
-
 use crate::canvas::{Canvas, Turn};
-use crate::{Border, Extent, Image, Pulse};
+use crate::{Border, Extent, Image, Pulse, color};
 
 /// The bar at the side of a list: an arrow at each end and a thumb on a track between them.
 #[derive(Clone, Debug, Default)]
@@ -96,17 +94,17 @@ impl ScrollBar {
         if !self.only_arrows {
             self.border.draw(canvas, parts.track, 1.0, pulse);
             if let Some(thumb) = &self.thumb {
-                canvas.image(thumb, parts.thumb, Turn::default(), Vec3::ONE, 1.0);
+                canvas.image(thumb, parts.thumb, Turn::default(), color::WHITE, 1.0);
             }
         }
         let Some(arrow) = &self.arrow else { return };
         let more = self.visible < self.max;
         let end = if self.visible <= 1 && self.value != self.max { self.max + 1 } else { self.max };
         if !self.only_arrows || more && self.value >= 1 {
-            canvas.image(arrow, parts.first, Turn::default(), Vec3::ONE, arrow_alpha);
+            canvas.image(arrow, parts.first, Turn::default(), color::WHITE, arrow_alpha);
         }
         if !self.only_arrows || more && self.visible + self.value < end {
-            canvas.image(arrow, parts.second, Turn { upside_down: true, angle: 0.0 }, Vec3::ONE, arrow_alpha);
+            canvas.image(arrow, parts.second, Turn { upside_down: true, angle: 0.0 }, color::WHITE, arrow_alpha);
         }
     }
 }

@@ -1,14 +1,15 @@
+use ke_formats::Game;
 use ke_frame::{MouseSettings, ProgramCommand, Settings};
 
 use crate::front::{KeyMapping, Resolution};
-use crate::{Adjust, Look, Placement, Row, RowLook, Screen, Ui};
+use crate::{Adjust, Both, Look, Placement, Row, RowLook, Screen, Ui};
 
 /// A page of the options. All of them work the same way and differ only in which control shows which setting.
 #[derive(Debug)]
 pub struct Options {
     page: &'static Page,
     /// The explanation on show. It stays until a control with another one is lit.
-    help: u32,
+    help: Text,
     /// The settings while the page can still be left without a change.
     draft: Option<Settings>,
 }
@@ -16,8 +17,16 @@ pub struct Options {
 /// Finds a setting.
 type Setting<T> = fn(&mut Settings) -> &mut T;
 
-/// Something for each of some controls, which are named by their tags.
+/// Something for each of some controls, which are named by their tags. Those that only one of the games has are left out in
+/// the other.
 type Tagged<T> = &'static [(&'static str, T)];
+
+/// A text by its place in the table of all texts.
+type Text = Both<u32>;
+
+const fn same(text: u32) -> Text {
+    Both(text, text)
+}
 
 /// What a page of the options consists of: which control shows which setting.
 #[derive(Debug)]
@@ -25,18 +34,21 @@ struct Page {
     look: Look,
     /// The list for the explanations.
     help_list: &'static str,
-    /// What a control explains when it is lit, by its place in the table of all texts.
-    help: Tagged<u32>,
+    /// What a control explains when it is lit.
+    help: Tagged<Text>,
     checks: Tagged<Setting<bool>>,
     sliders: Tagged<Setting<u8>>,
     choices: &'static [Choice],
     /// Checks in a list.
     rows: &'static [CheckRow],
     pages: Tagged<fn(&mut Ui)>,
-    /// Gives the settings of the page the values that the original's button goes to (K1 0x0061d4e0 to 0x0061d9d0).
-    reset: fn(&mut Settings),
+    /// Gives the settings of the page the values that the original's button goes to (K1 0x0061d4e0 to 0x0061d9d0, K2
+    /// 0x007bbad0).
+    reset: fn(&mut Settings, Game),
     /// Whether changes count only when the page is left with its first button, and are dropped by the other.
     is_draft: bool,
+    /// Controls of K2's layout that its program never shows.
+    unused_in_k2: &'static [&'static str],
 }
 
 /// A setting with a few values that have names.
@@ -44,19 +56,23 @@ struct Page {
 struct Choice {
     /// The buttons to the value before, for the value itself, and to the next.
     tags: [&'static str; 3],
-    values: &'static [(u8, u32)],
+    values: &'static [(u8, Text)],
     setting: Setting<u8>,
 }
 
-/// A check in the list of a page.
+/// A check in the list of a page. One without a name isn't there in this game.
 #[derive(Debug)]
 struct CheckRow {
-    name: u32,
-    help: u32,
+    name: Text,
+    help: Text,
     setting: Setting<bool>,
 }
 
 const LIST: &str = "LB_OPTIONS";
+
+/// The only option that the makers of K2's newest version have added. Its words are in a file of their own, `custom.txt`.
+const FORCE_SPEED: Text = same(0);
+const FORCE_SPEED_HELP: &str = "ON: The world blurs as long as Force Speed is at work.\n\nOFF: It stays sharp.";
 
 impl Options {
     /// The page that leads to the others.
@@ -90,7 +106,7 @@ impl Options {
     }
 
     fn page(page: &'static Page) -> Self {
-        Self { page, help: 0, draft: None }
+        Self { page, help: same(0), draft: None }
     }
 }
 
@@ -100,10 +116,11 @@ impl Screen for Options {
     }
 
     fn adjust(&self, layout: &mut Adjust) {
-        // K1 0x006e3e80 moves the buttons of the main page after loading them, and lets their frames pulse.
+        // K1 0x006e3e80 moves the buttons of the main page after loading them. K2 (0x007d23e0) doesn't. Both let their
+        // frames pulse.
         if self.page.look.layout == MAIN.look.layout {
             for (button, _) in MAIN.pages {
-                layout.move_by(button, [0, 20]);
+                layout.move_by(button, layout.of_game(Both([0, 20], [0, 0])));
                 layout.pulse_frame(button);
             }
         }
@@ -118,7 +135,7 @@ impl Screen for Options {
 
         let old = self.draft.take().unwrap_or_else(|| ui.program.settings.clone());
         let mut new = old.clone();
-        for (tag, setting) in page.checks {
+        for (tag, setting) in page.checks.iter().filter(|(tag, _)| ui.has(tag)).collect::<Vec<_>>() {
             let setting = setting(&mut new);
             *setting = ui.check(tag, *setting).unwrap_or(*setting);
         }
@@ -129,27 +146,31 @@ impl Screen for Options {
         for Choice { tags, values, setting } in page.choices {
             let setting = setting(&mut new);
             let value = values.iter().position(|(value, _)| value == setting).unwrap_or(0);
-            let names: Vec<u32> = values.iter().map(|(_, name)| *name).collect();
+            let names: Vec<Text> = values.iter().map(|(_, name)| *name).collect();
             if let Some(value) = ui.choice(*tags, &names, value) {
                 *setting = values[value].0;
             }
         }
         if !page.rows.is_empty() {
-            let row = |row: &CheckRow| {
-                let row_text = Row::new(&*ui.string(row.name)).looking(RowLook::Check);
-                Row { on: *(row.setting)(&mut new), ..row_text }
+            let checks: Vec<&CheckRow> = page.rows.iter().filter(|row| ui.of_game(row.name) != 0).collect();
+            let mut row = |check: &&CheckRow| {
+                let row = Row::new(&*ui.string(check.name)).looking(RowLook::Check);
+                Row { on: *(check.setting)(&mut new), ..row }
             };
-            let rows: Vec<Row> = page.rows.iter().map(row).collect();
+            let rows: Vec<Row> = checks.iter().map(&mut row).collect();
             if let Some(row) = ui.list(LIST, &rows) {
-                let setting = (page.rows[row].setting)(&mut new);
+                let setting = (checks[row].setting)(&mut new);
                 *setting = !*setting;
             }
             if let Some(row) = ui.chosen(LIST) {
-                self.help = page.rows[row].help;
+                self.help = checks[row].help;
             }
         }
-        let help = ui.string(self.help);
+        let help = if self.help == FORCE_SPEED { FORCE_SPEED_HELP.into() } else { ui.string(self.help) };
         ui.description(page.help_list, &*help);
+        for tag in ui.of_game(Both(&[][..], page.unused_in_k2)) {
+            ui.hide(tag);
+        }
         for (button, open) in page.pages {
             if ui.pressed(button) {
                 open(ui);
@@ -157,7 +178,7 @@ impl Screen for Options {
         }
 
         if page.look.layout != MAIN.look.layout && ui.pressed("BTN_DEFAULT") {
-            (page.reset)(&mut new);
+            (page.reset)(&mut new, ui.of_game(Both(Game::K1, Game::K2)));
         }
         if page.is_draft && ui.pressed("BTN_CANCEL") {
             ui.close();
@@ -197,19 +218,20 @@ const NOTHING: Page = Page {
     choices: &[],
     rows: &[],
     pages: &[],
-    reset: |_| {},
+    reset: |_, _| {},
     is_draft: false,
+    unused_in_k2: &[],
 };
 
-/// K1 0x006e3e80.
+/// K1 0x006e3e80, K2 0x007d23e0.
 static MAIN: Page = Page {
     look: Look { layout: "optionsmain", first: "BTN_GAMEPLAY", fleeting: &["BTN_BACK"], ..NOTHING.look },
     help: &[
-        ("BTN_GAMEPLAY", 48006),
-        ("BTN_FEEDBACK", 48537),
-        ("BTN_AUTOPAUSE", 48572),
-        ("BTN_GRAPHICS", 48010),
-        ("BTN_SOUND", 48012),
+        ("BTN_GAMEPLAY", Both(48006, 42273)),
+        ("BTN_FEEDBACK", Both(48537, 136314)),
+        ("BTN_AUTOPAUSE", Both(48572, 42275)),
+        ("BTN_GRAPHICS", Both(48010, 48687)),
+        ("BTN_SOUND", Both(48012, 48688)),
     ],
     pages: &[
         ("BTN_GAMEPLAY", |ui| ui.open(Options::gameplay())),
@@ -221,7 +243,7 @@ static MAIN: Page = Page {
     ..NOTHING
 };
 
-/// K1 0x006e69a0.
+/// K1 0x006e69a0, K2 0x008df930.
 static GAMEPLAY: Page = Page {
     look: Look {
         layout: "optgameplay",
@@ -230,60 +252,70 @@ static GAMEPLAY: Page = Page {
         ..NOTHING.look
     },
     help: &[
-        ("BTN_DIFFICULTY", 42265),
-        ("CB_LEVELUP", 42266),
-        ("CB_INVERTCAM", 48014),
-        ("CB_AUTOSAVE", 38038),
-        ("CB_REVERSE", 48213),
-        ("CB_DISABLEMOVE", 42484),
+        ("BTN_DIFFICULTY", same(42265)),
+        ("CB_LEVELUP", same(42266)),
+        ("CB_INVERTCAM", Both(48014, 48697)),
+        ("CB_AUTOSAVE", same(38038)),
+        ("CB_REVERSE", Both(48213, 48699)),
+        ("CB_REVERSE_INGAME", same(106490)),
+        ("CB_DISABLEMOVE", same(42484)),
     ],
     checks: &[
         ("CB_LEVELUP", |settings| &mut settings.gameplay.auto_level_up),
         ("CB_INVERTCAM", |settings| &mut settings.gameplay.mouse_look),
         ("CB_AUTOSAVE", |settings| &mut settings.gameplay.auto_save),
         ("CB_REVERSE", |settings| &mut settings.gameplay.reverse_minigames),
+        ("CB_REVERSE_INGAME", |settings| &mut settings.gameplay.reverse_view),
         ("CB_DISABLEMOVE", |settings| &mut settings.gameplay.movement_in_combat),
     ],
     choices: &[Choice {
         tags: ["BTN_DIFFLEFT", "BTN_DIFFICULTY", "BTN_DIFFRIGHT"],
         // The names in difficultyopt.2da.
-        values: &[(0, 42335), (1, 42336), (2, 42337)],
+        values: &[(0, same(42335)), (1, same(42336)), (2, same(42337))],
         setting: |settings| &mut settings.gameplay.difficulty,
     }],
     pages: &[("BTN_KEYMAP", |ui| ui.open(KeyMapping::default())), ("BTN_MOUSE", |ui| ui.open(Options::page(&MOUSE)))],
-    reset: |settings| settings.gameplay = Default::default(),
+    reset: |settings, _| settings.gameplay = Default::default(),
     ..NOTHING
 };
 
-/// K1 0x006e2a70, 0x006e1300.
+/// K1 0x006e2a70, 0x006e1300; K2 0x007d31d0, 0x007d3750.
 static FEEDBACK: Page = Page {
     look: Look { layout: "optfeedback", first: LIST, ..NOTHING.look },
     rows: &[
-        CheckRow { name: 42279, help: 42286, setting: |settings| &mut settings.feedback.hide_unequippable },
-        CheckRow { name: 42280, help: 42287, setting: |settings| &mut settings.feedback.tutorials },
-        CheckRow { name: 42281, help: 42288, setting: |settings| &mut settings.feedback.subtitles },
-        CheckRow { name: 42283, help: 42289, setting: |settings| &mut settings.feedback.mini_map },
-        CheckRow { name: 42285, help: 42291, setting: |settings| &mut settings.feedback.floating_numbers },
-        CheckRow { name: 42450, help: 42451, setting: |settings| &mut settings.feedback.status_summary },
-        CheckRow { name: 49061, help: 49065, setting: |settings| &mut settings.feedback.hide_quick_menu },
-        CheckRow { name: 49062, help: 49066, setting: |settings| &mut settings.feedback.small_font },
-        CheckRow { name: 49115, help: 49114, setting: |settings| &mut settings.feedback.tooltips },
+        CheckRow { name: same(42279), help: same(42286), setting: |settings| &mut settings.feedback.hide_unequippable },
+        CheckRow { name: same(42280), help: same(42287), setting: |settings| &mut settings.feedback.tutorials },
+        CheckRow { name: same(42281), help: same(42288), setting: |settings| &mut settings.feedback.subtitles },
+        CheckRow { name: same(42283), help: same(42289), setting: |settings| &mut settings.feedback.mini_map },
+        CheckRow { name: same(42285), help: same(42291), setting: |settings| &mut settings.feedback.floating_numbers },
+        CheckRow { name: same(42450), help: same(42451), setting: |settings| &mut settings.feedback.status_summary },
+        CheckRow {
+            name: Both(49061, 48693),
+            help: Both(49065, 48700),
+            setting: |settings| &mut settings.feedback.hide_quick_menu,
+        },
+        CheckRow { name: Both(49062, 0), help: Both(49066, 0), setting: |settings| &mut settings.feedback.small_font },
+        CheckRow {
+            name: Both(49115, 48696),
+            help: Both(49114, 48703),
+            setting: |settings| &mut settings.feedback.tooltips,
+        },
     ],
-    reset: |settings| settings.feedback = Default::default(),
+    reset: |settings, _| settings.feedback = Default::default(),
     ..NOTHING
 };
 
-/// K1 0x006e76a0.
+/// K1 0x006e76a0, K2 0x008e1810.
 static AUTO_PAUSE: Page = Page {
     look: Look { layout: "optautopause", first: "CB_ENDROUND", ..NOTHING.look },
     help_list: "LB_DETAILS",
     help: &[
-        ("CB_ENDROUND", 42445),
-        ("CB_ENEMYSIGHTED", 42446),
-        ("CB_MINESIGHTED", 49117),
-        ("CB_PARTYKILLED", 42447),
-        ("CB_ACTIONMENU", 48416),
-        ("CB_TRIGGERS", 48214),
+        ("CB_ENDROUND", same(42445)),
+        ("CB_ENEMYSIGHTED", same(42446)),
+        ("CB_MINESIGHTED", Both(49117, 48704)),
+        ("CB_PARTYKILLED", same(42447)),
+        ("CB_ACTIONMENU", Both(48416, 48705)),
+        ("CB_TRIGGERS", Both(48214, 48706)),
     ],
     checks: &[
         ("CB_ENDROUND", |settings| &mut settings.auto_pause.end_of_round),
@@ -293,11 +325,11 @@ static AUTO_PAUSE: Page = Page {
         ("CB_ACTIONMENU", |settings| &mut settings.auto_pause.action_menu),
         ("CB_TRIGGERS", |settings| &mut settings.auto_pause.new_target),
     ],
-    reset: |settings| settings.auto_pause = Default::default(),
+    reset: |settings, _| settings.auto_pause = Default::default(),
     ..NOTHING
 };
 
-/// K1 0x006e2e70.
+/// K1 0x006e2e70, K2 0x007d4620.
 static GRAPHICS: Page = Page {
     look: Look {
         layout: "optgraphics",
@@ -305,25 +337,33 @@ static GRAPHICS: Page = Page {
         fleeting: &["BTN_BACK", "BTN_DEFAULT", "BTN_ADVANCED"],
         ..NOTHING.look
     },
-    help: &[("SLI_GAMMA", 42310), ("BTN_RESOLUTION", 47967), ("CB_SHADOWS", 47951), ("CB_GRASS", 47955)],
+    help: &[
+        ("SLI_GAMMA", same(42310)),
+        ("BTN_RESOLUTION", Both(47967, 48707)),
+        ("CB_SHADOWS", Both(47951, 48708)),
+        ("CB_GRASS", Both(47955, 48709)),
+        ("CB_FORCESPEED", FORCE_SPEED),
+    ],
     checks: &[
         ("CB_SHADOWS", |settings| &mut settings.graphics.shadows),
         ("CB_GRASS", |settings| &mut settings.graphics.grass),
+        ("CB_FORCESPEED", |settings| &mut settings.graphics.force_speed_blur),
     ],
     sliders: &[("SLI_GAMMA", |settings| &mut settings.graphics.gamma)],
     pages: &[
         ("BTN_RESOLUTION", |ui| ui.open(Resolution)),
         ("BTN_ADVANCED", |ui| ui.open(Options::page(&GRAPHICS_ADVANCED))),
     ],
-    reset: |settings| {
+    reset: |settings, _| {
         let first = Settings::default().graphics;
         let graphics = &mut settings.graphics;
         (graphics.gamma, graphics.shadows, graphics.grass) = (first.gamma, first.shadows, first.grass);
+        graphics.force_speed_blur = first.force_speed_blur;
     },
     ..NOTHING
 };
 
-/// K1 0x006e16e0.
+/// K1 0x006e16e0, K2 0x007d6170.
 static GRAPHICS_ADVANCED: Page = Page {
     look: Look {
         layout: "optgraphicsadv",
@@ -332,18 +372,18 @@ static GRAPHICS_ADVANCED: Page = Page {
         ..NOTHING.look
     },
     help: &[
-        ("BTN_ANTIALIAS", 47971),
-        ("BTN_ANTIALIASLEFT", 47971),
-        ("BTN_ANTIALIASRIGHT", 47971),
-        ("BTN_TEXQUAL", 47965),
-        ("BTN_TEXQUALLEFT", 47965),
-        ("BTN_TEXQUALRIGHT", 47965),
-        ("CB_FRAMEBUFF", 47957),
-        ("BTN_ANISOTROPY", 47961),
-        ("BTN_ANISOTROPYLEFT", 47961),
-        ("BTN_ANISOTROPYRIGHT", 47961),
-        ("CB_SOFTSHADOWS", 47953),
-        ("CB_VSYNC", 47969),
+        ("BTN_ANTIALIAS", Both(47971, 48713)),
+        ("BTN_ANTIALIASLEFT", Both(47971, 48713)),
+        ("BTN_ANTIALIASRIGHT", Both(47971, 48713)),
+        ("BTN_TEXQUAL", Both(47965, 48712)),
+        ("BTN_TEXQUALLEFT", Both(47965, 48712)),
+        ("BTN_TEXQUALRIGHT", Both(47965, 48712)),
+        ("CB_FRAMEBUFF", Both(47957, 48714)),
+        ("BTN_ANISOTROPY", Both(47961, 48715)),
+        ("BTN_ANISOTROPYLEFT", Both(47961, 48715)),
+        ("BTN_ANISOTROPYRIGHT", Both(47961, 48715)),
+        ("CB_SOFTSHADOWS", Both(47953, 48711)),
+        ("CB_VSYNC", Both(47969, 48716)),
     ],
     checks: &[
         ("CB_FRAMEBUFF", |settings| &mut settings.graphics.frame_buffer_effects),
@@ -353,39 +393,49 @@ static GRAPHICS_ADVANCED: Page = Page {
     choices: &[
         Choice {
             tags: ["BTN_ANTIALIASLEFT", "BTN_ANTIALIAS", "BTN_ANTIALIASRIGHT"],
-            values: &[(0, 47996), (2, 47997), (4, 47999), (6, 49124), (8, 49125)],
+            values: &[
+                (0, Both(47996, 48738)),
+                (2, Both(47997, 48739)),
+                (4, Both(47999, 48741)),
+                (6, Both(49124, 48744)),
+                (8, Both(49125, 48745)),
+            ],
             setting: |settings| &mut settings.graphics.antialiasing,
         },
         Choice {
             tags: ["BTN_TEXQUALLEFT", "BTN_TEXQUAL", "BTN_TEXQUALRIGHT"],
             // The names in texpacks.2da.
-            values: &[(0, 48003), (1, 48004), (2, 48005)],
+            values: &[(0, Both(48003, 48617)), (1, Both(48004, 48618)), (2, Both(48005, 48619))],
             setting: |settings| &mut settings.graphics.texture_quality,
         },
         Choice {
             tags: ["BTN_ANISOTROPYLEFT", "BTN_ANISOTROPY", "BTN_ANISOTROPYRIGHT"],
-            values: &[(1, 49079), (2, 49080), (4, 49081), (8, 49082), (16, 49083)],
+            values: &[
+                (1, Both(49079, 49002)),
+                (2, Both(49080, 49003)),
+                (4, Both(49081, 49004)),
+                (8, Both(49082, 49005)),
+                (16, Both(49083, 49006)),
+            ],
             setting: |settings| &mut settings.graphics.anisotropy,
         },
     ],
-    reset: |settings| {
+    reset: |settings, game| {
         let first = Settings::default().graphics;
         let graphics = &mut settings.graphics;
         graphics.frame_buffer_effects = first.frame_buffer_effects;
         graphics.soft_shadows = true;
         graphics.vertical_sync = first.vertical_sync;
-        graphics.antialiasing = first.antialiasing;
-        graphics.anisotropy = first.anisotropy;
-        graphics.texture_quality = 0;
+        (graphics.antialiasing, graphics.anisotropy, graphics.texture_quality) = Both((0, 1, 0), (4, 4, 2)).of(game);
     },
     is_draft: true,
     ..NOTHING
 };
 
-/// K1 0x006e3550.
+/// K1 0x006e3550, K2 0x007d9800.
 static SOUND: Page = Page {
     look: Look { layout: "optsound", first: "SLI_MUSIC", ..NOTHING.look },
-    help: &[("SLI_MUSIC", 42311), ("SLI_VO", 42312), ("SLI_FX", 42313), ("SLI_MOVIE", 47921)],
+    help: &[("SLI_MUSIC", same(42311)), ("SLI_VO", same(42312)), ("SLI_FX", same(42313)), ("SLI_MOVIE", same(47921))],
     sliders: &[
         ("SLI_MUSIC", |settings| &mut settings.sound.music),
         ("SLI_VO", |settings| &mut settings.sound.voices),
@@ -393,16 +443,16 @@ static SOUND: Page = Page {
         ("SLI_MOVIE", |settings| &mut settings.sound.movies),
     ],
     pages: &[("BTN_ADVANCED", |ui| ui.open(Options::page(&SOUND_ADVANCED)))],
-    reset: |settings| {
-        let first = Settings::default().sound;
+    reset: |settings, game| {
         let sound = &mut settings.sound;
-        (sound.music, sound.voices) = (first.music, first.voices);
-        (sound.effects, sound.movies) = (first.effects, first.movies);
+        (sound.music, sound.voices, sound.effects) = (85, 85, 85);
+        sound.movies = Both(100, 85).of(game);
     },
+    unused_in_k2: &["BTN_ADVANCED"],
     ..NOTHING
 };
 
-/// K1 0x006e20a0, 0x006ddd70.
+/// K1 0x006e20a0, 0x006ddd70; K2 0x007dacb0.
 static SOUND_ADVANCED: Page = Page {
     look: Look {
         layout: "optsoundadv",
@@ -410,14 +460,14 @@ static SOUND_ADVANCED: Page = Page {
         fleeting: &["BTN_BACK", "BTN_DEFAULT", "BTN_CANCEL"],
         ..NOTHING.look
     },
-    help: &[("CB_FORCESOFTWARE", 48577), ("BTN_EAX", 48578)],
+    help: &[("CB_FORCESOFTWARE", Both(48577, 48718)), ("BTN_EAX", Both(48578, 48719))],
     checks: &[("CB_FORCESOFTWARE", |settings| &mut settings.sound.force_software)],
     choices: &[Choice {
         tags: ["BTN_EAXLEFT", "BTN_EAX", "BTN_EAXRIGHT"],
-        values: &[(0, 48573), (1, 48574), (2, 48575), (3, 48576)],
+        values: &[(0, Both(48573, 48746)), (1, Both(48574, 48747)), (2, Both(48575, 48748)), (3, Both(48576, 48749))],
         setting: |settings| &mut settings.sound.environment,
     }],
-    reset: |settings| {
+    reset: |settings, _| {
         let first = Settings::default().sound;
         (settings.sound.environment, settings.sound.force_software) = (first.environment, first.force_software);
     },
@@ -425,12 +475,12 @@ static SOUND_ADVANCED: Page = Page {
     ..NOTHING
 };
 
-/// K1 0x006e2600.
+/// K1 0x006e2600, K2 0x007dc410.
 static MOUSE: Page = Page {
     look: Look { layout: "optmouse", first: "SLI_MOUSESEN", ..NOTHING.look },
-    help: &[("SLI_MOUSESEN", 48013), ("CB_REVBUTTONS", 48450)],
+    help: &[("SLI_MOUSESEN", Both(48013, 48721)), ("CB_REVBUTTONS", Both(48450, 48722))],
     checks: &[("CB_REVBUTTONS", |settings| &mut settings.mouse.reverse_buttons)],
     sliders: &[("SLI_MOUSESEN", |settings| &mut settings.mouse.sensitivity)],
-    reset: |settings| settings.mouse = MouseSettings { sensitivity: 44, reverse_buttons: false },
+    reset: |settings, _| settings.mouse = MouseSettings { sensitivity: 44, reverse_buttons: false },
     ..NOTHING
 };

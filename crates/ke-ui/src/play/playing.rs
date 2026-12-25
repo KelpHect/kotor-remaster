@@ -2,7 +2,6 @@ use ke_frame::{
     ActionView, Alert, Command, FightNews, FightView, Hindrance, MemberMark, NearbyView, Notice, ObjectId,
     PlayerAction, PlayingView, ProgramCommand, TargetView,
 };
-use ke_math::Vec3;
 
 use super::gains::Gains;
 use super::pause::{Pause, PauseReason};
@@ -11,7 +10,7 @@ use super::slot::{Controls, Handled, Reason, Slot, title};
 use super::target::{self, Block};
 use super::{actions, lessons, map, party};
 use crate::menu::{self, Page, PartySelection};
-use crate::{Adjust, Answer, Cursor, Extent, Look, PadButton, Placement, Screen, Sound, Ui, color, keys};
+use crate::{Adjust, Answer, Color, Cursor, Extent, Look, PadButton, Placement, Screen, Sound, Ui, color, keys};
 
 /// The heads-up display (K1 0x0068c100), which is there as long as a game runs. It opens everything else.
 #[derive(Debug, Default)]
@@ -123,7 +122,7 @@ const NEWS_STAY: f32 = 2.5;
 
 impl News {
     /// The text by its place in the table of all texts, its color, and how strong it is.
-    fn line(&mut self, news: FightNews, seconds: f32) -> (u32, Vec3, f32) {
+    fn line(&mut self, news: FightNews, seconds: f32) -> (u32, Color, f32) {
         self.left = (self.left - seconds).max(0.0);
         // Nothing else is said until what goes away has gone.
         if self.left == 0.0 && self.heard != Some(news) {

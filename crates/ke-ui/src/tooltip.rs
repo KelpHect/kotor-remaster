@@ -72,7 +72,7 @@ impl Tooltip {
     ) {
         if self.panel.is_none() {
             let look = Look { layout: LAYOUT, placement: Placement::Spread, ..Look::default() };
-            self.panel = Panel::load(library, &look, fit.units());
+            self.panel = Panel::load(library, &look, fit);
         }
         let (Some(panel), Some(pointer)) = (&mut self.panel, self.shown_at) else { return };
         let Some(control) = panel.controls.first_mut() else { return };

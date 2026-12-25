@@ -1,10 +1,11 @@
 //! What the rows with pictures look like, on a layout made in code.
 
+use ke_formats::Game;
 use ke_formats::gff::Value;
 use ke_frame::{DrawItem, Quad, Rect};
-use ke_math::{Vec2, Vec3};
+use ke_math::Vec2;
 use ke_ui::{
-    Ability, AbilityState, Input, Interface, ItemState, Learned, Look, Row, RowLook, Screen, Sound, Ui, color,
+    Ability, AbilityState, Color, Input, Interface, ItemState, Learned, Look, Row, RowLook, Screen, Sound, Ui, color,
 };
 
 use crate::memory::{self, Memory, list, with};
@@ -82,7 +83,8 @@ fn rect([left, top, right, bottom]: [f32; 4]) -> Rect {
 }
 
 /// Color and alpha as they are in the drawing list.
-fn ink(color: Vec3, alpha: f32) -> [u8; 4] {
+fn ink(color: Color, alpha: f32) -> [u8; 4] {
+    let color = color.of(Game::K1);
     [color.x, color.y, color.z, alpha].map(|part| (part * 255.0).round_ties_even() as u8)
 }
 
@@ -166,7 +168,7 @@ fn abilities_show_how_far_a_character_is() {
         let is_wanted = |quad: &&Quad| name(quad) == wanted && (top..top + 40.0).contains(&quad.corners[0].y);
         quads.iter().filter(is_wanted).map(|quad| (quad.corners[0].x, quad.color)).collect()
     };
-    let white = |alpha| ink(Vec3::ONE, alpha);
+    let white = |alpha| ink(color::WHITE, alpha);
     // Squares of 40 at the left, in the middle and at the right, and their pictures of 32, which find 24 inside the frame.
     assert_eq!(row(40.0, "lbl_indent"), [(0.0, white(1.0)), (100.0, white(1.0)), (200.0, white(0.25))]);
     assert_eq!(row(40.0, "persuade"), [(8.0, white(1.0)), (108.0, white(0.25)), (208.0, white(0.25))]);

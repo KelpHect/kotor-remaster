@@ -25,6 +25,14 @@ impl Extent {
         Self { left, top, width: right - left, height: bottom - top }
     }
 
+    /// The smallest rectangle around both.
+    pub(crate) fn union(self, other: Self) -> Self {
+        let (left, top) = (self.left.min(other.left), self.top.min(other.top));
+        let right = (self.left + self.width).max(other.left + other.width);
+        let bottom = (self.top + self.height).max(other.top + other.height);
+        Self { left, top, width: right - left, height: bottom - top }
+    }
+
     /// Whether a point lies in it. The right and the bottom edge still count (K1 0x004187c0).
     pub fn contains(self, [x, y]: [i32; 2]) -> bool {
         (self.left..=self.left + self.width).contains(&x) && (self.top..=self.top + self.height).contains(&y)

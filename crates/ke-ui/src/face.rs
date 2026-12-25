@@ -1,8 +1,7 @@
-use ke_math::Vec3;
-
 use crate::canvas::Canvas;
+use crate::color::{self, Color};
 use crate::text::Text;
-use crate::{Border, Extent, Image, Pulse, color};
+use crate::{Border, Extent, Image, Pulse};
 
 /// Which of the simple controls something is. They differ in which frame and color they show when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,11 +47,11 @@ const OUTLINE: [[i32; 2]; 4] = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     /// The color while the control isn't lit.
-    pub plain: Vec3,
+    pub plain: Color,
     /// How strong it is then, from 0 to 1.
     pub strength: f32,
     /// The color while it is lit. The frame pulses then.
-    pub lit: Vec3,
+    pub lit: Color,
 }
 
 /// What a [`Face`] looks like at the moment.
@@ -64,7 +63,7 @@ pub(crate) struct FaceState {
     /// Whether the filling brightens and dims while it isn't lit.
     pub pulses: bool,
     /// Instead of the color of the text.
-    pub color: Option<Vec3>,
+    pub color: Option<Color>,
     /// Instead of the filling.
     pub fill: Option<Option<Image>>,
     /// Instead of the colors of the frame.
@@ -139,7 +138,7 @@ impl Face {
         let glows = state.lit && is_button;
         let color = match state.color {
             Some(color) => color,
-            None if state.disabled => color::DISABLED,
+            None if state.disabled => color::OFF,
             None if glows => color::LIT,
             None if self.kind == FaceKind::Check => color::PLAIN,
             None => text.color,
@@ -148,7 +147,7 @@ impl Face {
         let place = self.text_place(place);
         if self.is_outlined {
             for way in OUTLINE {
-                text.draw(canvas, place.moved(way), Vec3::ZERO, alpha, pulse);
+                text.draw(canvas, place.moved(way), color::BLACK, alpha, pulse);
             }
         }
         text.draw(canvas, place, color, alpha, pulse);

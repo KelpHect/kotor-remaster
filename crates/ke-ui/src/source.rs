@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ke_formats::{TwoDa, gff};
+use ke_formats::{Game, TwoDa, gff};
 
 use crate::{Font, Image};
 
@@ -9,6 +9,8 @@ use crate::{Font, Image};
 ///
 /// Names have no regard to case. Something that is missing is left out of the picture.
 pub trait Source {
+    /// The game whose files these are.
+    fn game(&self) -> Game;
     /// The outermost struct of a `.gui` file.
     fn layout(&mut self, name: &str) -> Option<gff::Struct>;
     /// A picture. It may still be loading, but its size has to be known.
@@ -23,6 +25,7 @@ pub trait Source {
 
 /// Everything that has been asked of a [`Source`].
 pub(crate) struct Library {
+    pub game: Game,
     source: Box<dyn Source>,
     images: HashMap<Box<str>, Option<Image>>,
     fonts: HashMap<Box<str>, Option<Arc<Font>>>,
@@ -32,7 +35,14 @@ pub(crate) struct Library {
 
 impl Library {
     pub(crate) fn new(source: Box<dyn Source>) -> Self {
-        Self { source, images: HashMap::new(), fonts: HashMap::new(), texts: HashMap::new(), tables: HashMap::new() }
+        Self {
+            game: source.game(),
+            source,
+            images: HashMap::new(),
+            fonts: HashMap::new(),
+            texts: HashMap::new(),
+            tables: HashMap::new(),
+        }
     }
 
     pub(crate) fn table(&mut self, name: &str) -> Option<Arc<TwoDa>> {
@@ -46,9 +56,19 @@ impl Library {
         self.tables.get(name).cloned()
     }
 
-    /// A layout by the name it has in K1. K2 has the same names with `_p` behind them.
+    /// A layout by the name it has in K1. K2 has the same names with `_p` behind them, for which some had to be cut.
     pub(crate) fn layout(&mut self, name: &str) -> Option<gff::Struct> {
-        self.source.layout(&format!("{name}_p")).or_else(|| self.source.layout(name))
+        if self.game == Game::K1 {
+            return self.source.layout(name);
+        }
+        let short = match name {
+            "areatransition" => "areatrans",
+            "computercamera" => "computercam",
+            "optgraphicsadv" => "optgraphicadv",
+            "partyselection" => "partyselect",
+            name => name,
+        };
+        self.source.layout(&format!("{short}_p")).or_else(|| self.source.layout(name))
     }
 
     pub(crate) fn image(&mut self, name: &str) -> Option<Image> {

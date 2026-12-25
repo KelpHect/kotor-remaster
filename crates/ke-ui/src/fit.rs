@@ -1,3 +1,4 @@
+use ke_formats::Game;
 use ke_math::Vec2;
 
 use crate::Extent;
@@ -6,17 +7,23 @@ use crate::Extent;
 pub(crate) const ORIGINAL_SIZES: [[u32; 2]; 6] =
     [[640, 480], [800, 600], [1024, 768], [1280, 960], [1280, 1024], [1600, 1200]];
 
-/// How tall the display is in units of the layouts when it doesn't have one of the original's sizes. A page of 480 covers
+/// How tall the display is in units of K1's layouts when it doesn't have one of the original's sizes. A page of 480 covers
 /// two thirds of it, and the scale is a whole number at 1440 and 2160 lines.
 const HEIGHT: f32 = 720.0;
+
+/// The size of the display that K2's layouts are made for (K2 0x009f4390).
+const K2_DISPLAY: [i32; 2] = [800, 600];
 
 /// Where a screen lies on the display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Placement {
     /// In the middle, whatever the layout says (K1 0x0040a600, 0x0040aa00).
+    ///
+    /// K2 stretches its layouts so that a page covers the whole display (K2 0x0040ee40, 0x0040f620). Only the places of the
+    /// controls are stretched, not the letters and the frames, and pictures that are about as tall as wide keep their shape.
     #[default]
     Middle,
-    /// In the middle, as large as the display allows.
+    /// In the middle, as large as the display allows without being stretched.
     Fill,
     /// All over the display. There is a layout for each of the original's sizes, with the size at the end of its name, such
     /// as `mipc210x7`. On other displays the controls stay at the edges they are near.
@@ -26,6 +33,7 @@ pub enum Placement {
 /// How the units of the layouts become pixels of the display.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fit {
+    pub game: Game,
     /// Width and height of the display in pixels.
     pub size: [u32; 2],
     /// How many pixels a unit is.
@@ -33,14 +41,38 @@ pub(crate) struct Fit {
 }
 
 impl Fit {
-    pub(crate) fn new(size: [u32; 2]) -> Self {
-        let scale = if ORIGINAL_SIZES.contains(&size) { 1.0 } else { (size[1] as f32 / HEIGHT).max(1.0) };
-        Self { size, scale }
+    pub(crate) fn new(game: Game, size: [u32; 2]) -> Self {
+        let [width, height] = size.map(|side| side as f32);
+        let scale = match game {
+            Game::K1 if ORIGINAL_SIZES.contains(&size) => 1.0,
+            Game::K1 => (height / HEIGHT).max(1.0),
+            // The smallest size came with K1 only.
+            Game::K2 if ORIGINAL_SIZES[1..].contains(&size) => 1.0,
+            Game::K2 => (width / K2_DISPLAY[0] as f32).min(height / K2_DISPLAY[1] as f32),
+        };
+        Self { game, size, scale }
     }
 
     /// Width and height of the display in units.
     pub(crate) fn units(&self) -> [i32; 2] {
-        self.size.map(|side| (side as f32 / self.scale).round() as i32)
+        self.size.map(|side| {
+            let units = side as f32 / self.scale;
+            match self.game {
+                Game::K1 => units.round() as i32,
+                // A page that covers the display may reach over its edge, but leaves no gap.
+                Game::K2 => (units - 0.01).ceil() as i32,
+            }
+        })
+    }
+
+    /// How the places in a layout are stretched, if they are.
+    pub(crate) fn stretch(&self, placement: Placement) -> Option<Stretch> {
+        if self.game == Game::K1 || placement != Placement::Middle {
+            return None;
+        }
+        let [width, height] = self.units();
+        let by = [width as f32 / K2_DISPLAY[0] as f32, height as f32 / K2_DISPLAY[1] as f32];
+        Some(Stretch { by, keeps_shapes: self.scale != 1.0 })
     }
 
     /// The pixel of the display where the upper left corner of a panel lies, and its scale. A panel that doesn't fit the
@@ -52,9 +84,84 @@ impl Fit {
         let display = Vec2::new(self.size[0] as f32, self.size[1] as f32);
         let size = Vec2::new(extent.width.max(1) as f32, extent.height.max(1) as f32);
         let largest = (display.x / size.x).min(display.y / size.y);
-        let scale = if placement == Placement::Fill { largest } else { self.scale.min(largest) };
-        let free = (display - size * scale) / 2.0;
+        let [width, height] = self.units();
+        let scale = if placement == Placement::Fill {
+            largest
+        } else if extent.width <= width && extent.height <= height {
+            self.scale
+        } else {
+            self.scale.min(largest)
+        };
+        let free = ((display - size * scale) / 2.0).max(Vec2::ZERO);
         (Vec2::new(free.x.floor(), free.y.floor()), scale)
+    }
+}
+
+/// How the places in K2's layouts are stretched to the display.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stretch {
+    /// Sideways and up and down.
+    by: [f32; 2],
+    /// Whether small things keep their shape. The original stretches them, too, but its own sizes are all about as wide as the
+    /// layouts.
+    keeps_shapes: bool,
+}
+
+/// How large something can be that keeps its shape: the pictures of things, faces, cards, and what lies on them.
+const SMALL: i32 = 110;
+
+impl Stretch {
+    /// Where something of a layout goes (K2 0x0040f620).
+    pub(crate) fn place(&self, home: Extent) -> Extent {
+        let along = |length: i32, by: f32| (f64::from(length) * f64::from(by)) as i32;
+        let [across, down] = self.by;
+        Extent::new(
+            along(home.left, across),
+            along(home.top, down),
+            along(home.width, across),
+            along(home.height, down),
+        )
+    }
+
+    /// Stretches the places of all controls. Small ones that are about as tall as wide only move, together with those they
+    /// touch: the bars beside a face stay at the face.
+    pub(crate) fn place_all(&self, homes: &mut [Extent]) {
+        let is_small = |home: &Extent| {
+            let (short, long) = (home.width.min(home.height), home.width.max(home.height));
+            self.keeps_shapes && short > 0 && long <= SMALL && 2 * short >= long
+        };
+        let mut groups: Vec<(Extent, Vec<usize>)> = Vec::new();
+        for (number, home) in homes.iter().enumerate().filter(|(_, home)| is_small(home)) {
+            let mut group = (*home, vec![number]);
+            let mut size = 0;
+            // A group that has grown may touch others that it didn't touch before.
+            while size != group.1.len() {
+                size = group.1.len();
+                groups.retain(|(place, members)| {
+                    let common = place.intersection(group.0);
+                    let is_apart = common.width < 0 || common.height < 0;
+                    if !is_apart {
+                        group.0 = group.0.union(*place);
+                        group.1.extend(members);
+                    }
+                    is_apart
+                });
+            }
+            groups.push(group);
+        }
+        let old = homes.to_vec();
+        for (home, old) in homes.iter_mut().zip(&old) {
+            *home = self.place(*old);
+        }
+        for (place, members) in groups {
+            let new = self.place(place);
+            let way = |new: i32, new_length: i32, old: i32, old_length: i32| new - old + (new_length - old_length) / 2;
+            let way =
+                [way(new.left, new.width, place.left, place.width), way(new.top, new.height, place.top, place.height)];
+            for member in members {
+                homes[member] = old[member].moved(way);
+            }
+        }
     }
 }
 

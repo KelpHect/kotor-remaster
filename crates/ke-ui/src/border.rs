@@ -1,12 +1,11 @@
-use ke_math::Vec3;
-
 use crate::canvas::{Canvas, Turn};
-use crate::{Extent, Image, Pulse};
+use crate::color::{self, Color};
+use crate::{Both, Extent, Image, Pulse};
 
 /// A frame with a filling: the look of a control in one of its states.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Border {
-    /// Drawn in the four corners, turned by a quarter from one to the next.
+    /// Drawn in the four corners, turned by a quarter from one to the next, or in K2 mirrored.
     pub corner: Option<Image>,
     /// Repeated along the four sides.
     pub edge: Option<Image>,
@@ -16,10 +15,10 @@ pub struct Border {
     pub fill_style: FillStyle,
     /// How thick the frame is. 0 means as thick as its pictures.
     pub dimension: i32,
-    /// How far a text may reach into the frame.
-    pub inner_offset: i32,
+    /// How far a text may reach into the frame, sideways and up and down.
+    pub inner_offset: [i32; 2],
     /// Multiplied with the colors of the pictures.
-    pub color: Vec3,
+    pub color: Color,
     /// How the filling is turned, in degrees against the clock.
     pub angle: f32,
     /// Whether the frame brightens and dims.
@@ -81,7 +80,7 @@ impl Row {
 impl Border {
     /// Only a filling, in its own colors.
     pub(crate) fn picture(fill_style: FillStyle) -> Self {
-        Self { fill_style, color: Vec3::ONE, ..Self::default() }
+        Self { fill_style, color: color::WHITE, ..Self::default() }
     }
 
     /// The thickness of the frame (K1 0x00414cd0).
@@ -92,7 +91,7 @@ impl Border {
         }
     }
 
-    /// The place inside the frame, where a text goes (K1 0x00415240).
+    /// The place inside the frame, where a text goes (K1 0x00415240, K2 0x00414d80).
     pub fn inner(&self, outer: Extent) -> Extent {
         let thickness = self.thickness();
         // Along one axis: where the inside starts and how long it is.
@@ -102,13 +101,9 @@ impl Border {
         };
         let (left, width) = axis(outer.left, outer.width);
         let (top, height) = axis(outer.top, outer.height);
-        let sideways = self.inner_offset.min(thickness);
-        Extent {
-            left: left - sideways,
-            top: top - self.inner_offset,
-            width: width + 2 * sideways,
-            height: height + 2 * self.inner_offset,
-        }
+        let [sideways, down] = self.inner_offset;
+        let sideways = sideways.min(thickness);
+        Extent { left: left - sideways, top: top - down, width: width + 2 * sideways, height: height + 2 * down }
     }
 
     /// Draws it over `place` (K1 0x004168c0).
@@ -142,24 +137,28 @@ impl Border {
         let bottom = if down.count != 0 { top } else { place.height - top };
         let (right_start, bottom_start) = (place.left + place.width - right, place.top + place.height - bottom);
 
-        let mut put = |image: &Image, left, top, width, height, angle| {
-            canvas.image(image, Extent { left, top, width, height }, Turn::by(angle), self.color, alpha);
+        // K2 0x00415300.
+        let mirrored = |angle| Turn { upside_down: true, angle };
+        let [lower_left, upper_right] =
+            Both([Turn::by(90.0), Turn::by(270.0)], [mirrored(0.0), mirrored(180.0)]).of(canvas.game());
+        let mut put = |image: &Image, left, top, width, height, turn| {
+            canvas.image(image, Extent { left, top, width, height }, turn, self.color, alpha);
         };
-        put(corner, place.left, place.top, left, top, 0.0);
-        put(corner, place.left, bottom_start, left, bottom, 90.0);
-        put(corner, right_start, bottom_start, right, bottom, 180.0);
-        put(corner, right_start, place.top, right, top, 270.0);
+        put(corner, place.left, place.top, left, top, Turn::by(0.0));
+        put(corner, place.left, bottom_start, left, bottom, lower_left);
+        put(corner, right_start, bottom_start, right, bottom, Turn::by(180.0));
+        put(corner, right_start, place.top, right, top, upper_right);
         if let Some(edge) = &self.edge {
             let mut start = place.left + left;
             for length in across.lengths() {
-                put(edge, start, place.top, length, top, 0.0);
-                put(edge, start, bottom_start, length, bottom, 180.0);
+                put(edge, start, place.top, length, top, Turn::by(0.0));
+                put(edge, start, bottom_start, length, bottom, Turn::by(180.0));
                 start += length;
             }
             let mut start = place.top + top;
             for length in down.lengths() {
-                put(edge, place.left, start, left, length, 90.0);
-                put(edge, right_start, start, right, length, 270.0);
+                put(edge, place.left, start, left, length, Turn::by(90.0));
+                put(edge, right_start, start, right, length, Turn::by(270.0));
                 start += length;
             }
         }

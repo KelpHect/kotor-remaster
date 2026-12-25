@@ -7,7 +7,7 @@ use ke_math::Vec3;
 use crate::canvas::Canvas;
 use crate::control::{Control, Kind, SliderPart};
 use crate::face::FaceKind;
-use crate::fit::made_for;
+use crate::fit::{Fit, made_for};
 use crate::layout::Layout;
 use crate::mark::Mark;
 use crate::scroll_bar::ScrollPart;
@@ -136,8 +136,9 @@ const NEXT_WAIT: f32 = 0.1;
 const LOOSE_WAY: i32 = 12;
 
 impl Panel {
-    /// Loads the layouts that a screen consists of, for a display of so many units.
-    pub(crate) fn load(library: &mut Library, look: &Look, display: [i32; 2]) -> Option<Self> {
+    /// Loads the layouts that a screen consists of.
+    pub(crate) fn load(library: &mut Library, look: &Look, fit: &Fit) -> Option<Self> {
+        let (display, stretch) = (fit.units(), fit.stretch(look.placement));
         let mut load = |name: &str| {
             let layout = if look.placement == Placement::Spread && name == look.layout {
                 made_for(display).find_map(|size| Layout::load(library, &format!("{name}{size}")))
@@ -147,7 +148,11 @@ impl Panel {
             if layout.is_none() {
                 ke_log::error!("the interface has no layout {name}");
             }
-            layout
+            let mut layout = layout?;
+            if let Some(stretch) = &stretch {
+                layout.stretch(stretch);
+            }
+            Some(layout)
         };
         let mut layout = load(look.layout)?;
         if look.placement == Placement::Spread {
@@ -175,6 +180,20 @@ impl Panel {
             held: None,
             is_missed: false,
         })
+    }
+
+    /// Lays everything where another panel with the same controls has it, and leaves the rest as it is. Says whether they are
+    /// the same.
+    pub(crate) fn move_to(&mut self, other: &Self) -> bool {
+        let is_same =
+            self.controls.iter().map(|control| &control.tag).eq(other.controls.iter().map(|control| &control.tag));
+        if is_same {
+            (self.home, self.extent) = (other.home, other.extent);
+            for (control, other) in self.controls.iter_mut().zip(&other.controls) {
+                control.home = other.home;
+            }
+        }
+        is_same
     }
 
     pub(crate) fn extent(&self) -> Extent {

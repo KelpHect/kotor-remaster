@@ -218,11 +218,14 @@ fn long_translations() {
     player.show("long-saves-delete");
 }
 
-/// The screens of K1 with the layouts of K2, whose pages are 800 by 600.
+/// The pages of K2 at the sizes it was made for, and larger.
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn pages_of_k2() {
-    Player::of(Shipped::k2(), Options::main(), SIZE).show("k2-options");
-    Player::of(Shipped::k2(), Options::main(), [2560, 1440]).show("k2-options");
-    Player::of(Shipped::k2(), Saves::to_load(), SIZE).show("k2-saves");
+    for size in [[800, 600], [1024, 768], [2560, 1440]] {
+        Player::k2(Options::main(), size).show("k2-options");
+        Player::k2(Options::gameplay(), size).show("k2-options-gameplay");
+        Player::k2(Options::feedback(), size).show("k2-options-feedback");
+        Player::k2(Saves::to_load(), size).show("k2-saves");
+    }
 }

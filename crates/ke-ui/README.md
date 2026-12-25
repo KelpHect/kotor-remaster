@@ -85,7 +85,25 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 
 Don't write numbers of pixels: the layout has them. Don't write texts: the table of all texts has them, in every language.
 A control without a text needs `ui.name`, so that players who can't see it know what it is; sliders and choices have theirs
-already. K2 has the same layout names with `_p` behind them, and the library adds that.
+already.
+
+## Say what differs in K2
+
+Most screens are the same in both games. They are written for K1, and say in one place what K2 has instead:
+
+| Different is | write |
+|---|---|
+| the number of a text | `Both(48219, 31387)`, K1's first, wherever a text is asked for. A plain number holds for both games, as most below 42600 do |
+| a color | one of `color`, which are pairs, or a `Both` of your own |
+| any other value | `ui.of_game(Both(a, b))` |
+| a control | nothing in `Look::unused`, which may name those of one game only; otherwise ask `ui.has` |
+| the whole screen | `in_k2` returns the other one. Whoever opens the screen doesn't notice |
+
+`Source::game` says which game it is. Layouts have K1's names in both; the library knows those of K2.
+
+K1 puts its pages into the middle of the display and draws art around them. K2 stretches them until they cover it: the places
+of the controls, not letters and frames. On displays that are wider than its own, pictures keep their shape: small controls do
+so by themselves, for others there is `keep_shape`.
 
 ## Add a control
 
@@ -103,7 +121,7 @@ filled by its screen.
 
 | Where | for | needs a game |
 |---|---|---|
-| `tests/ui/controls.rs`, `mouse.rs`, `lists.rs`, `rows.rs`, `texts.rs`, `placement.rs`, `tooltips.rs` | the core, on layouts made in code | no |
+| `tests/ui/controls.rs`, `mouse.rs`, `lists.rs`, `rows.rs`, `texts.rs`, `placement.rs`, `tooltips.rs`, `games.rs` | the core, on layouts made in code | no |
 | `tests/ui/front.rs`, `menu.rs` with the made-up party of `party.rs` | what the player does in a screen and what comes of it | yes |
 | `tests/ui/pictures.rs` | pictures for a person to look at | yes |
 
@@ -154,10 +172,8 @@ functions in the executable; the front end is 1.
 | Places and games | `places` | `store`, `container`, `upgrade`, `upgradesel`, `upgradeitems`, `galaxymap`, `pazaakwager`, `pazaaksetup`, `pazaakgame` | stock and prices, upgrades, planets, the card game | 1.5 |
 | What is different in K2 | `k2` | `component`, `chemical`, `swoopup`, `datapad`, `gameover`, `titlemusic`, and its own main menu, options, sheets and level-up | the same, and influence | 2 |
 
-"Playing" comes first: nothing can be played without it. The part for K2 starts when the K1 screen it changes is done; until
-then K1's screen with K2's layout is the first picture to compare. Two things have to come from K2's executable then: the
-numbers of texts, which mean other texts there, and the colors in `color.rs`. K1 has them in a table (0x007a23b4), K2
-doesn't, and its interface is green.
+"Playing" comes first: nothing can be played without it. The part for K2 follows the K1 screens as they are done; until then
+K1's screen with K2's layout is the first picture to compare.
 
 Left out: `debug` is the list of the cheats that make items and go to modules, which our console does. Nothing in the
 executable names `mipc8x6` and its other sizes, `mi8x6`, `maininterface`, `optkeyentry`, `startscreen`, `splashscreen` and

@@ -43,6 +43,9 @@ pub struct GameplaySettings {
     pub auto_save: bool,
     /// The key for up turns the view down in minigames.
     pub reverse_minigames: bool,
+    /// Moving the mouse up tilts the view up instead of down, outside of minigames. Only K2 has this.
+    #[reflect(default)]
+    pub reverse_view: bool,
     /// The keys move the character in a fight, too.
     pub movement_in_combat: bool,
 }
@@ -99,6 +102,9 @@ pub struct GraphicsSettings {
     pub grass: bool,
     /// Flares, noise and blur, which need the finished picture.
     pub frame_buffer_effects: bool,
+    /// Blur the picture as long as Force Speed is at work. Only K2 has this.
+    #[reflect(default = true)]
+    pub force_speed_blur: bool,
     /// Shadows have soft edges.
     pub soft_shadows: bool,
     /// Show a picture only when the display is ready for it.
@@ -167,6 +173,7 @@ impl Default for GameplaySettings {
             mouse_look: false,
             auto_save: true,
             reverse_minigames: false,
+            reverse_view: false,
             movement_in_combat: true,
         }
     }
@@ -208,6 +215,7 @@ impl Default for GraphicsSettings {
             shadows: true,
             grass: true,
             frame_buffer_effects: true,
+            force_speed_blur: true,
             soft_shadows: false,
             vertical_sync: false,
             antialiasing: 0,

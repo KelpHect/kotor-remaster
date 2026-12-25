@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use ke_formats::gff::{Struct, Value};
-use ke_formats::{CodePage, Font as Metrics, TwoDa};
+use ke_formats::{CodePage, Font as Metrics, Game, TwoDa};
 use ke_frame::{Blend, DrawList, Filter, ImageId, InterfaceView, ProgramView};
 use ke_math::{Vec2, Vec3};
 use ke_ui::{Font, Image, Input, Interface, Output, Source, View};
@@ -11,6 +11,8 @@ use ke_ui::{Font, Image, Input, Interface, Output, Source, View};
 /// A source that knows what a test puts into it, and a font whose letters are all 10 wide and 16 tall.
 #[derive(Default)]
 pub struct Memory {
+    /// Whether these are the files of K2.
+    pub is_k2: bool,
     pub layouts: HashMap<String, Struct>,
     pub images: HashMap<String, [u32; 2]>,
     pub texts: HashMap<u32, String>,
@@ -50,6 +52,10 @@ impl Memory {
 }
 
 impl Source for Memory {
+    fn game(&self) -> Game {
+        if self.is_k2 { Game::K2 } else { Game::K1 }
+    }
+
     fn layout(&mut self, name: &str) -> Option<Struct> {
         self.layouts.get(name).cloned()
     }

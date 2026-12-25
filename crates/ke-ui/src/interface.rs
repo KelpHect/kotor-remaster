@@ -10,7 +10,7 @@ use crate::fit::Fit;
 use crate::keys::{self, KeyMap};
 use crate::menu::Habits;
 use crate::panel::{Direction, Event, Outcome, Panel};
-use crate::screen::Change;
+use crate::screen::{Change, boxed};
 use crate::source::Library;
 use crate::tooltip::Tooltip;
 use crate::{
@@ -118,7 +118,7 @@ fn told_pause(output: &Output) -> Option<bool> {
 /// Loads the layouts of a screen for a display.
 fn load(library: &mut Library, fit: &Fit, screen: &dyn Screen) -> Option<Panel> {
     let look = screen.look();
-    let mut panel = Panel::load(library, &look, fit.units())?;
+    let mut panel = Panel::load(library, &look, fit)?;
     for tag in look.fleeting {
         if let Some(control) = panel.find(tag) {
             panel.controls[control].is_fleeting = true;
@@ -132,9 +132,10 @@ fn load(library: &mut Library, fit: &Fit, screen: &dyn Screen) -> Option<Panel> 
 impl Interface {
     /// An interface without any screen.
     pub fn new(source: impl Source + 'static) -> Self {
+        let library = Library::new(Box::new(source));
         Self {
-            library: Library::new(Box::new(source)),
-            fit: Fit::new([1280, 720]),
+            fit: Fit::new(library.game, [1280, 720]),
+            library,
             layers: Vec::new(),
             opened: 0,
             pointer: None,
@@ -154,7 +155,7 @@ impl Interface {
 
     /// Opens a screen on top of the others. A screen whose layout is missing doesn't open.
     pub fn open(&mut self, screen: impl Screen + 'static) {
-        self.push(Box::new(screen), self.layers.len());
+        self.push(boxed(self.library.game, screen), self.layers.len());
     }
 
     /// Closes all screens.
@@ -257,13 +258,16 @@ impl Interface {
 
     /// Lays out anew what depends on the size of the display.
     fn resize(&mut self, size: [u32; 2]) {
-        let fit = Fit::new(size);
+        let fit = Fit::new(self.library.game, size);
         if self.fit == fit {
             return;
         }
         self.fit = fit;
-        for layer in self.layers.iter_mut().filter(|layer| layer.look.placement == Placement::Spread) {
-            if let Some(panel) = load(&mut self.library, &fit, &*layer.screen) {
+        let is_fitted = |look: &Look| look.placement == Placement::Spread || fit.stretch(look.placement).is_some();
+        for layer in self.layers.iter_mut().filter(|layer| is_fitted(&layer.look)) {
+            if let Some(panel) = load(&mut self.library, &fit, &*layer.screen)
+                && !layer.panel.move_to(&panel)
+            {
                 layer.panel = panel;
             }
         }
@@ -464,7 +468,7 @@ impl Interface {
                 unknown: &mut self.unknown,
                 habits: &mut self.habits,
             };
-            for tag in layer.look.unused {
+            for tag in layer.look.unused.iter().filter(|tag| ui.has(tag)).collect::<Vec<_>>() {
                 ui.hide(tag);
             }
             layer.screen.update(&mut ui);
@@ -533,14 +537,14 @@ impl Interface {
         }
         for layer in self.layers.iter_mut().skip(lowest) {
             let (origin, scale) = layer.place(&fit);
-            layer.panel.draw(&mut Canvas::new(&mut list, fit.size, origin, scale), &pulse);
+            layer.panel.draw(&mut Canvas::new(&mut list, &fit, origin, scale), &pulse);
         }
         if view.program.settings.feedback.tooltips
             && let Some((id, control)) = self.tooltip.shown()
             && let Some(layer) = self.layers.iter().find(|layer| layer.id == id)
             && let Some(text) = layer.panel.tooltip(control)
         {
-            let mut canvas = Canvas::new(&mut list, fit.size, Vec2::ZERO, fit.scale);
+            let mut canvas = Canvas::new(&mut list, &fit, Vec2::ZERO, fit.scale);
             self.tooltip.draw(&mut self.library, &fit, text, &mut canvas, &pulse);
         }
         list

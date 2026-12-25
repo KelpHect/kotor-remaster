@@ -14,6 +14,7 @@
 
 mod backdrop;
 mod border;
+mod both;
 mod canvas;
 pub mod color;
 mod control;
@@ -49,6 +50,8 @@ mod text;
 mod tooltip;
 
 pub use border::{Border, FillStyle};
+pub use both::Both;
+pub use color::Color;
 pub use cursor::Cursor;
 pub use describe::{Node, Role};
 pub use extent::Extent;
