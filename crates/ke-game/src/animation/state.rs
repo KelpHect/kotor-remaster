@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use ke_formats::Game;
+use ke_formats::{Game, ResRef};
 use ke_reflect::Reflect;
 
 use super::Animation;
@@ -35,6 +35,8 @@ pub struct State {
     until: Time,
     /// The clips.
     plays: Plays,
+    /// The model whose clips it plays before those of its own, as an actor of a conversation.
+    pub(super) stunt: Option<ResRef>,
 }
 
 /// Something an object does once.
@@ -67,6 +69,7 @@ impl Default for State {
             queue: VecDeque::new(),
             until: Time::default(),
             plays: Plays::default(),
+            stunt: None,
         }
     }
 }
@@ -111,6 +114,19 @@ impl State {
     /// The clips that show on its model.
     pub fn plays(&self) -> &[Play] {
         self.plays.all()
+    }
+
+    /// The model whose clips it plays before those of its own.
+    pub fn stunt(&self) -> Option<ResRef> {
+        self.stunt
+    }
+
+    /// Ends everything that it plays, and goes on with what it would do anyway.
+    pub(super) fn start_over(&mut self, now: Moment, body: &Body<'_>) {
+        let home = if matches!(body.kind, Kind::Creature(_)) { Animation::PAUSE } else { self.wanted };
+        self.queue.clear();
+        (self.base, self.now, self.until, self.plays) = (home, home, Time::default(), Plays::default());
+        self.play(home, 1.0, now, body, Mode::Loop);
     }
 
     /// Notes what the rules want. The object takes it up at the end of the step. Something it does once and is already asked

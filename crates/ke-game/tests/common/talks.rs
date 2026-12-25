@@ -52,7 +52,11 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(game: Game) -> Self {
-        let mut play = Play::new(game);
+        Self::on(Play::new(game))
+    }
+
+    /// The same in a world that is there already.
+    pub fn on(mut play: Play) -> Self {
         let player = play.player(0.0);
         let guard = play.creature("guard", 1.0);
         let begin = Code::new().object(NOBODY).string("").call(Action::BeginConversation);

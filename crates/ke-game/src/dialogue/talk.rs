@@ -16,6 +16,7 @@ use super::camera::{self, Framing};
 use super::line::{self, Pace, TAKES, Voice, Walk, waits};
 use super::stage::{self, Stage};
 use super::{file, named, speech, words};
+use crate::animation;
 use crate::cinema::{self, Fade};
 use crate::clock::Time;
 use crate::content::Content;
@@ -252,6 +253,9 @@ pub(super) fn begin(ctx: &mut Ctx<'_>, owner: ObjectId, partner: ObjectId, name:
         join(ctx.world, id);
     }
     let stage = Stage::new(ctx.world, ctx.content, owner, partner, file);
+    for (actor, model) in &stage.stunts {
+        animation::lend_clips(ctx.world, *actor, *model);
+    }
     ctx.world.dialogue.talk = Some(Talk::new(name, owner, partner, stage, ctx.content.game()));
     let entry = first_entry(ctx, file);
     match (entry, talk(ctx)) {
@@ -807,6 +811,9 @@ pub(super) fn dismiss(ctx: &mut Ctx<'_>) {
         ctx.output.sounds.push(SoundEvent::Music(MusicChange::Conversation(None)));
         ctx.output.sounds.push(SoundEvent::Conversation(false));
         stage::clear(ctx.world, ctx.content, &talk.stage);
+    }
+    for (actor, _) in &talk.stage.stunts {
+        animation::take_back_clips(ctx.world, ctx.content, *actor);
     }
     super::set_idle(ctx.world);
 }

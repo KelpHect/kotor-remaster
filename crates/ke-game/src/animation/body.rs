@@ -14,6 +14,8 @@ pub(crate) struct Body<'a> {
     content: &'a Content,
     pub kind: Kind,
     model: ResRef,
+    /// The model whose clips it plays before those of its own.
+    stunt: Option<ResRef>,
 }
 
 /// The kinds of objects that move. Each has clips of its own for the same [`Animation`].
@@ -38,7 +40,7 @@ impl<'a> Body<'a> {
             let trigger = object.trigger()?;
             (Kind::Trigger, trigger.trap.as_ref().and_then(|trap| trap::model(trap, content)))
         };
-        Some(Self { content, kind, model: model.unwrap_or_default() })
+        Some(Self { content, kind, model: model.unwrap_or_default(), stunt: object.animation.stunt() })
     }
 
     /// The row of `animations.2da` for an animation. When there is none, the number stays as it is.
@@ -104,12 +106,15 @@ impl<'a> Body<'a> {
         if name.is_empty() {
             return None;
         }
-        let models = self.content.models();
-        if models.contains(self.model) {
-            Some((name, models.find(self.model, name)?.clone()))
-        } else {
-            Some((name, Clip::default()))
+        match self.find(name) {
+            Some(clip) => Some((name, clip.clone())),
+            None => (!self.content.models().contains(self.model)).then(|| (name, Clip::default())),
         }
+    }
+
+    fn find(&self, clip: ResRef) -> Option<&'a Clip> {
+        let find = |model| self.content.models().find(model, clip);
+        self.stunt.and_then(find).or_else(|| find(self.model))
     }
 
     pub fn game(&self) -> Game {
@@ -118,7 +123,7 @@ impl<'a> Body<'a> {
 
     /// What happens in one of the clips.
     pub fn events(&self, clip: ResRef) -> &'a [Event] {
-        self.content.models().find(self.model, clip).map(|clip| clip.events.as_slice()).unwrap_or_default()
+        self.find(clip).map(|clip| clip.events.as_slice()).unwrap_or_default()
     }
 
     /// How long the clip for an animation takes at its own speed, in milliseconds (K1 0x0069d250).

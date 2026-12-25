@@ -4,15 +4,17 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::goods::{ARMOR, PISTOL, ROBE, SWORD};
+use common::goods::{ARMOR, PISTOL, ROBE, SWORD, fighter};
+use common::talks::{Scene, dlg, line, to};
 use common::{Code, Play, begin, install, load, resref};
+use ke_formats::dlg::{Dlg, DlgAnimation, DlgNode, Stunt};
 use ke_formats::model::{Clip, ClipList};
 use ke_formats::{Game, ResId, ResRef, ResType, Resources};
-use ke_frame::{Attachment, Command, FigureView, Instance, Motion, ObjectId, SoundEvent, StepInput};
+use ke_frame::{Attachment, Command, FigureView, Instance, Motion, ObjectId, Place, SoundEvent, Speech, StepInput};
 use ke_game::animation;
 use ke_game::appearance::{Clothes, Face, Guise, figure};
-use ke_game::{Content, Output, snapshot, step};
-use ke_rules::Alignment;
+use ke_game::{Content, Output, item, snapshot, step};
+use ke_rules::{Alignment, BaseItemId};
 use ke_script::Action;
 
 /// The row of the lightsaber in the made-up table.
@@ -302,6 +304,60 @@ fn the_player_whirls_blades_and_nothing_else() {
     };
     assert_eq!(whirl_with("pistol"), "pause1");
     assert_eq!(whirl_with("sword"), "whirl");
+}
+
+/// K1 0x005a0ba0, 0x005a0d10, 0x0062c620, 0x0062c6f0.
+#[test]
+fn an_actor_has_empty_hands_a_bare_head_a_moving_mouth_and_the_clips_of_another_model() {
+    let mut scene = Scene::on(world(Game::K1));
+    let guard = scene.guard;
+    let clip = |name: &str| Clip { name: name.into(), length: 2.0, transition: 0.25, events: Vec::new() };
+    for (model, name) in [("p_a", "pause1"), ("acrobat", "cut012wl")] {
+        let list = ClipList { supermodel: None, clips: vec![clip(name)] };
+        scene.play.content.insert_clips(resref(model), list);
+    }
+    scene.play.content.insert_voice(resref("voice"), 1000);
+    let mut jump = DlgNode { voice: resref("voice"), delay: Some(3), links: vec![to(0)], ..line("Hop!") };
+    jump.animations.push(DlgAnimation { participant: "OWNER".into(), animation: 1611 });
+    let file = Dlg {
+        unequips_items: true,
+        unequips_head: true,
+        stunts: vec![Stunt { participant: "OWNER".into(), model: resref("acrobat") }],
+        ..dlg(vec![to(0)], vec![jump], vec![line("Hm.")])
+    };
+    scene.play.content.insert(ResId::new(resref("talk"), ResType::DLG), file);
+    scene.play.uti("sword", SWORD, &[]);
+    let object = scene.play.object(guard);
+    (object.hit_points, object.max_hit_points) = (10, 10);
+    object.creature_mut().expect("a creature").sheet = fighter();
+    let sword = scene.play.give(guard, "sword", 1);
+    scene.play.put_on(guard, sword, RIGHT);
+    let goods = &mut scene.play.object(guard).creature_mut().expect("a creature").goods;
+    goods.mask = Some(item::Look { base: BaseItemId(SWORD as u16), model: 1, texture: 1 });
+    scene.play.step();
+    let hangs = |scene: &Scene| {
+        let parts = scene.play.picture(guard).attachments;
+        parts.iter().map(|part| (part.node.to_string(), part.attachments.len())).collect::<Vec<_>>()
+    };
+    let armed = [("headhook".to_owned(), 1), ("rhand".to_owned(), 0)];
+    assert_eq!(hangs(&scene), armed);
+
+    scene.start();
+    let step = scene.play.world.clock.step();
+    let Instance { clips_of, speech, motions, place, .. } = scene.play.picture(guard);
+    assert_eq!(hangs(&scene), [("headhook".to_owned(), 0)]);
+    assert_eq!((clips_of, speech), (Some(resref("acrobat")), Some(Speech { lip: resref("voice"), since: step })));
+    assert_eq!(motions.last().map(|motion| (motion.clip, motion.since)), Some((resref("cut012wl"), step)));
+    assert_eq!(place, Place::default(), "the clip moves it through the area");
+
+    scene.wait();
+    scene.choose(0);
+    scene.play.step();
+    let step = scene.play.world.clock.step();
+    let Instance { clips_of, speech, motions, .. } = scene.play.picture(guard);
+    assert_eq!((hangs(&scene), clips_of, speech), (armed.to_vec(), None, None));
+    let [Motion { clip, since, blend, .. }] = motions[..] else { panic!("{motions:?}") };
+    assert_eq!((clip, since, blend), (resref("pause1"), step, 0.0));
 }
 
 /// Looks up in the files of a game what its pictures name.

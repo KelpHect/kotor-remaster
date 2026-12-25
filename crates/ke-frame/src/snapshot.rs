@@ -25,7 +25,7 @@ pub struct Snapshot {
     pub lights: Vec<Light>,
     /// Where the player's side of the world is: the leader of the party. The renderer chooses the lights around it.
     pub focus: Vec3,
-    /// Whom the free camera follows. Nobody while a conversation or a minigame has a camera of its own.
+    /// Whom the free camera follows when `camera` is empty.
     pub follow: Option<Follow>,
     /// The model of the room from which the player sees the area. The layout of the area says which rooms can be seen from
     /// there. Empty as long as nobody knows.

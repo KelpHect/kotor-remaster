@@ -109,11 +109,6 @@ impl Dialogue {
         self.talk.as_ref().is_some_and(|talk| talk.has_part(id))
     }
 
-    /// The model whose clips somebody plays in a cutscene, before its own.
-    pub fn stunt(&self, id: ObjectId) -> Option<ResRef> {
-        self.talk.as_ref()?.stage.stunt(id)
-    }
-
     /// Whether somebody has put its weapons away for the conversation (K1 0x005a0ba0).
     pub fn hides_weapons(&self, id: ObjectId) -> bool {
         self.talk.as_ref().is_some_and(|talk| talk.stage.is_unarmed(id))

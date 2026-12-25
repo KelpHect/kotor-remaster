@@ -347,12 +347,15 @@ fn weapons_and_helmets_are_put_away_and_actors_get_other_clips() {
     let everybody = [guard, player, third, fourth];
     assert_eq!(everybody.map(|id| dialogue.hides_weapons(id)), [true, true, true, false]);
     assert_eq!(everybody.map(|id| dialogue.hides_headgear(id)), [true, true, true, false]);
-    assert_eq!(everybody.map(|id| dialogue.stunt(id)), [None, Some(resref("acrobat")), None, None]);
+    let stunt = |scene: &Scene, id| scene.play.world.objects.get(id).expect("it is there").animation.stunt();
+    assert_eq!(everybody.map(|id| stunt(&scene, id)), [None, Some(resref("acrobat")), None, None]);
     scene.wait();
     scene.choose(0);
     scene.play.step();
-    let dialogue = &scene.play.world.dialogue;
-    assert!(!dialogue.hides_weapons(guard) && dialogue.stunt(player).is_none(), "only for the conversation");
+    assert!(
+        !scene.play.world.dialogue.hides_weapons(guard) && stunt(&scene, player).is_none(),
+        "only for the conversation"
+    );
 }
 
 #[test]

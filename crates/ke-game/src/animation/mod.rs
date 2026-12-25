@@ -32,7 +32,7 @@ mod veil;
 
 use std::f32::consts::FRAC_PI_2;
 
-use ke_formats::Game;
+use ke_formats::{Game, ResRef};
 use ke_frame::{EffectLook, EffectTarget, ObjectId};
 use ke_math::real::{asin, atan2};
 use ke_math::{Quat, Vec2, Vec3};
@@ -161,6 +161,22 @@ pub fn stop_acting(world: &mut World, content: &Content, id: ObjectId) {
     let is_creature = world.objects.get(id).is_some_and(|object| object.creature().is_some());
     let own = world.objects.get(id).map_or(Animation::PAUSE, |object| object.animation.wanted());
     act(world, content, id, if is_creature { Animation::PAUSE } else { own });
+}
+
+/// Lends an actor of a conversation the clips of another model, which it plays before its own (K1 0x0062c620).
+pub(crate) fn lend_clips(world: &mut World, id: ObjectId, model: ResRef) {
+    if let Some(object) = world.objects.get_mut(id) {
+        object.animation.stunt = Some(model);
+    }
+}
+
+/// Takes them away again. Whatever played ends at once (K1 0x0062c6f0).
+pub(crate) fn take_back_clips(world: &mut World, content: &Content, id: ObjectId) {
+    let now = Moment { time: world.clock.now(), step: world.clock.step() };
+    let Some(object) = world.objects.get_mut(id) else { return };
+    object.animation.stunt = None;
+    let Some(body) = Body::of(object, content) else { return };
+    object.animation.start_over(now, &body);
 }
 
 /// Whether an object does something that belongs to a conversation, once or in a loop (K1 0x0063c4a0).

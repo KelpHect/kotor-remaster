@@ -8,7 +8,7 @@ use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType};
 use ke_frame::{
     Attachment, FigureView, Follow, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, Place,
-    PlayingView, Room, Snapshot, Words,
+    PlayingView, Room, Snapshot, Speech, Words,
 };
 
 use crate::ambience;
@@ -30,8 +30,8 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
     let area = ambience::settings(world, content);
     let surroundings = Some(area.surroundings).filter(|name| !name.is_empty());
     let instances = all.filter_map(|(object, opacity)| {
-        let look = look(object, world, content);
-        Some(Instance { opacity, look, ..instance(object, content, surroundings)? })
+        let (look, speech) = (look(object, world, content), speech(object, world));
+        Some(Instance { opacity, look, speech, ..instance(object, world, content, surroundings)? })
     });
     let mut snapshot = Snapshot {
         step: world.clock.step(),
@@ -135,8 +135,12 @@ fn mark(object: &Object, world: &World, content: &Content) -> MemberMark {
 
 /// How an object is drawn. Waypoints, sounds and the like aren't. Creatures and placeables reflect the area around them,
 /// unless their looks name something else (K1 0x0063cb70, 0x0064d500).
-fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) -> Option<Instance> {
-    let (figure, environment) = if let Some(guise) = Guise::of(object, content) {
+fn instance(object: &Object, world: &World, content: &Content, surroundings: Option<ResRef>) -> Option<Instance> {
+    let id = object.id();
+    let (figure, environment) = if let Some(mut guise) = Guise::of(object, content) {
+        if world.dialogue.hides_headgear(id) {
+            guise.mask = None;
+        }
         let own = content.looks().creature(guise.appearance).and_then(|look| look.environment);
         (appearance::figure(content, &guise)?, own.or(surroundings))
     } else if let Some(door) = object.door() {
@@ -149,7 +153,8 @@ fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) ->
     };
     let FigureView { model, texture, mut attachments } = figure;
     attachments.iter_mut().for_each(|head| head.environment = environment);
-    let weapons = object.creature().into_iter().flat_map(|creature| creature.manner.hands.weapons(content));
+    let armed = object.creature().filter(|_| !world.dialogue.hides_weapons(id));
+    let weapons = armed.into_iter().flat_map(|creature| creature.manner.hands.weapons(content));
     attachments.extend(weapons.map(|weapon| Attachment {
         model: weapon.model,
         node: weapon.node,
@@ -159,21 +164,28 @@ fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) ->
     }));
     let look = object.creature().and_then(|creature| content.looks().creature(creature.appearance));
     Some(Instance {
-        object: object.id(),
+        object: id,
         model,
         texture,
         place: place(object),
         environment,
         motions: object.animation.plays().iter().map(motion).collect(),
+        clips_of: object.animation.stunt(),
         attachments,
         camera_space: look.map_or(0.0, |look| look.camera[0]),
         ..Instance::default()
     })
 }
 
-/// Whom the free camera follows: the leader, unless a conversation has a camera of its own.
+/// What somebody says at the moment.
+fn speech(object: &Object, world: &World) -> Option<Speech> {
+    let (_, lip, since) = world.dialogue.speech(world.clock.now()).filter(|(speaker, ..)| *speaker == object.id())?;
+    Some(Speech { lip, since })
+}
+
+/// Whom the free camera follows.
 fn follow(world: &World, content: &Content) -> Option<Follow> {
-    let leader = world.objects.get(world.party.leader()).filter(|_| world.dialogue.talk().is_none())?;
+    let leader = world.objects.get(world.party.leader())?;
     let look = content.looks().creature(leader.creature()?.appearance);
     Some(Follow { object: leader.id(), height: look.map_or(0.0, |look| look.camera[1]) })
 }

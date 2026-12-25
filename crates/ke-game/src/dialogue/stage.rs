@@ -35,7 +35,7 @@ pub(super) struct Stage {
     /// Who has taken off what it wears on its head, to the end of the conversation.
     bareheaded: Vec<ObjectId>,
     /// Whose clips come from another model, and from which.
-    stunts: Vec<(ObjectId, ResRef)>,
+    pub stunts: Vec<(ObjectId, ResRef)>,
 }
 
 /// What somebody who speaks does when the line doesn't say it, and somebody who listens. Whoever is badly hurt does it as
@@ -86,11 +86,6 @@ impl Stage {
     /// Whether somebody has taken off what it wears on its head.
     pub fn is_bareheaded(&self, id: ObjectId) -> bool {
         self.bareheaded.contains(&id)
-    }
-
-    /// The model whose clips somebody plays.
-    pub fn stunt(&self, id: ObjectId) -> Option<ResRef> {
-        self.stunts.iter().find(|(actor, _)| *actor == id).map(|(_, model)| *model)
     }
 
     /// Which animation somebody plays in this line, when the line says it.
