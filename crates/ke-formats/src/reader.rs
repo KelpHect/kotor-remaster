@@ -9,18 +9,25 @@ use crate::{FormatError, ResRef, Result};
 pub struct Reader<'a> {
     format: &'static str,
     bytes: &'a [u8],
+    /// Where `bytes` starts in the file.
+    start: usize,
     offset: usize,
 }
 
 impl<'a> Reader<'a> {
     /// Starts at the first byte. Errors name `format`.
     pub fn new(format: &'static str, bytes: &'a [u8]) -> Self {
-        Self { format, bytes, offset: 0 }
+        Self::part(format, bytes, 0)
+    }
+
+    /// Reads only the `bytes` that lie at `start` in a file. All positions still count from the start of the file.
+    pub fn part(format: &'static str, bytes: &'a [u8], start: usize) -> Self {
+        Self { format, bytes, start, offset: 0 }
     }
 
     /// Where the next read starts.
     pub fn offset(&self) -> usize {
-        self.offset
+        self.start + self.offset
     }
 
     /// How many bytes are left.
@@ -34,15 +41,16 @@ impl<'a> Reader<'a> {
     ///
     /// Fails when `offset` lies past the end.
     pub fn at(&self, offset: usize) -> Result<Self> {
-        if offset > self.bytes.len() {
-            return Err(self.error(format!("points to byte {offset} of {}", self.bytes.len())));
+        let end = self.start + self.bytes.len();
+        if !(self.start..=end).contains(&offset) {
+            return Err(self.error(format!("points to byte {offset} of {end}")));
         }
-        Ok(Self { offset, ..self.clone() })
+        Ok(Self { offset: offset - self.start, ..self.clone() })
     }
 
     /// An error at the current place.
     pub fn error(&self, problem: impl Into<Cow<'static, str>>) -> FormatError {
-        FormatError { format: self.format, offset: self.offset, problem: problem.into() }
+        FormatError { format: self.format, offset: self.offset(), problem: problem.into() }
     }
 
     /// The next `length` bytes.
@@ -163,5 +171,15 @@ mod tests {
         let reader = Reader::new("TEST", &[0; 4]);
         assert!(reader.at(4).is_ok());
         assert!(reader.at(5).is_err());
+    }
+
+    #[test]
+    fn a_part_counts_from_the_start_of_the_file() {
+        let mut part = Reader::part("TEST", &[1, 2, 3], 100);
+        assert_eq!(part.u8(), Ok(1));
+        assert_eq!(part.offset(), 101);
+        assert_eq!(part.at(102).and_then(|mut r| r.u8()), Ok(3));
+        assert!(part.at(99).is_err() && part.at(104).is_err());
+        assert_eq!(part.u32().map_err(|error| error.offset), Err(101));
     }
 }

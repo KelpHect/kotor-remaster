@@ -77,6 +77,62 @@ impl fmt::Debug for ResRef {
     }
 }
 
+/// The name of a resource as a file spells it, capitals included.
+///
+/// It is for writing a file back as it was. Resources are compared and looked up by the [`ResRef`] in it.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct StoredName([u8; 16]);
+
+impl StoredName {
+    /// The name in `bytes`, which ends at a zero or at the end. `None` when it is longer than 16 bytes or not ASCII.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let length = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
+        let name = &bytes[..length];
+        let mut this = Self::default();
+        this.0.get_mut(..length)?.copy_from_slice(name);
+        name.is_ascii().then_some(this)
+    }
+
+    /// The name `text`. `None` when it is longer than 16 characters or not ASCII.
+    pub fn new(text: &str) -> Option<Self> {
+        Self::from_bytes(text.as_bytes())
+    }
+
+    /// The name with its capitals.
+    pub fn as_str(&self) -> &str {
+        let length = self.0.iter().position(|byte| *byte == 0).unwrap_or(self.0.len());
+        std::str::from_utf8(&self.0[..length]).expect("only ASCII gets in")
+    }
+
+    /// The name filled up with zeros, as archives store it.
+    pub fn to_bytes(self) -> [u8; 16] {
+        self.0
+    }
+
+    /// The name without regard to case.
+    pub fn resref(self) -> ResRef {
+        ResRef(self.0.map(|byte| byte.to_ascii_lowercase()))
+    }
+}
+
+impl From<ResRef> for StoredName {
+    fn from(name: ResRef) -> Self {
+        Self(name.0)
+    }
+}
+
+impl fmt::Display for StoredName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+impl fmt::Debug for StoredName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
 /// The kind of a resource, by the number that archives store.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ResType(pub u16);
@@ -266,10 +322,18 @@ mod tests {
     }
 
     #[test]
+    fn stored_names_keep_their_capitals() {
+        let name = StoredName::from_bytes(b"AVAILNPC0\0junk").expect("ASCII");
+        assert_eq!(name.as_str(), "AVAILNPC0");
+        assert_eq!(name.to_bytes(), *b"AVAILNPC0\0\0\0\0\0\0\0");
+        assert_eq!(Some(name.resref()), ResRef::new("availnpc0"));
+    }
+
+    #[test]
     fn refuses_names_the_archives_cannot_store() {
-        assert!(ResRef::new("sixteen_letters_").is_some());
-        assert_eq!(ResRef::new("seventeen_letters"), None);
-        assert_eq!(ResRef::new("ação"), None);
+        assert!(ResRef::new("sixteen_letters_").is_some() && StoredName::new("sixteen_letters_").is_some());
+        assert!(ResRef::new("seventeen_letters").is_none() && StoredName::new("seventeen_letters").is_none());
+        assert!(ResRef::new("ação").is_none() && StoredName::new("ação").is_none());
     }
 
     #[test]
