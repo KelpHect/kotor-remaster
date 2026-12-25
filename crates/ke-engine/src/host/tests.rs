@@ -1,13 +1,15 @@
 //! The program from its start on, without a window.
 
 use std::collections::BTreeSet;
-use std::env;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::{env, fs};
 
-use ke_formats::{Game, ResRef};
+use ke_formats::{Game, Install, ResRef};
 use ke_frame::{Command, PlayerAction, StepInput};
 use ke_game::area::Destination;
-use ke_game::view;
+use ke_game::save::{Export, Header};
+use ke_game::{Content, view};
 use ke_jobs::Background;
 
 use super::*;
@@ -179,6 +181,44 @@ fn a_saved_game_goes_on_where_it_was() {
 }
 
 #[test]
+fn a_save_of_the_original_goes_on_too_and_stays_as_it_is() {
+    let folder = Folder::new("original");
+    let install = folder.with_game(Game::K1);
+    let mut host = start(&folder, vec![install.clone()], |wanted| wanted.skips_intro = true);
+    after(&mut host, 6);
+    let name = |name: &str| ResRef::new(name).expect("short");
+    host.enter(name("end_m01ab"), String::new(), soon()).expect("the module is there");
+
+    // The original would write this game so.
+    let install = Install::open(install).expect("the game");
+    let mut resources = install.resources().clone();
+    resources.mount_module(name("end_m01ab"), None).expect("the module is there");
+    let texts = install.talk_table().expect("the texts");
+    let content = Content::read(Game::K1, Arc::new(texts), &resources).expect("readable files");
+    let world = &host.program.session.world;
+    let header = Header::of(world, &content, "Before the door");
+    let (source, picture, date) = (None, &[][..], [126, 1]);
+    let export = Export { world, content: &content, install: &install, source, header: &header, picture, date };
+    let files = export.files().expect("the files of a save");
+    let folders = Folders::new(Some(&folder.0.join("data"))).expect("the folder is named");
+    let place = folders.saves(Game::K1).join("000005 - Game4");
+    fs::create_dir_all(&place).expect("the folder is writable");
+    files.iter().for_each(|(name, bytes)| fs::write(place.join(name), bytes).expect("the folder is writable"));
+
+    host.enter(name("end_m01aa"), String::new(), soon()).expect("the module is there");
+    host.load_game("000005 - Game4".into(), soon()).expect("it goes on");
+    assert_eq!(module(&host), "end_m01ab");
+    assert!(host.program.session.world.campaign.is_loaded);
+    let steps = host.program.session.world.clock.step();
+    after(&mut host, 60);
+    assert_eq!(host.program.session.world.clock.step(), steps + 60, "it runs");
+    host.save_game("After the door".into(), Some("000005 - Game4".into()), soon()).expect("it is saved");
+    for (name, bytes) in &files {
+        assert!(fs::read(place.join(name)).is_ok_and(|now| now == *bytes), "{name} has changed");
+    }
+}
+
+#[test]
 fn a_picture_of_a_program_without_a_window_shows_the_screen() {
     let folder = Folder::new("picture");
     let install = folder.with_game(Game::K1);
@@ -187,7 +227,7 @@ fn a_picture_of_a_program_without_a_window_shows_the_screen() {
     let file = folder.0.join("menu.png");
     let picture = host.window_picture(file.display().to_string()).expect("the software adapter draws");
     assert_eq!([picture.width, picture.height], DISPLAY);
-    assert!(std::fs::read(file).expect("the picture is there").starts_with(b"\x89PNG"));
+    assert!(fs::read(file).expect("the picture is there").starts_with(b"\x89PNG"));
 }
 
 /// The folder of an installed game.
