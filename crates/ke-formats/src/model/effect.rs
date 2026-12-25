@@ -68,7 +68,7 @@ pub struct Emitter {
     pub frame_blending: bool,
     /// Emitters with a higher number are drawn later.
     pub render_order: u16,
-    /// How near to the emitter no particle appears.
+    /// The angle in radians that the upper edge of a new particle keeps from standing across the view (K1 0x0048de60).
     pub dead_space: f32,
     /// How far an explosion pushes at grass and cloth.
     pub blast_radius: f32,
@@ -130,11 +130,11 @@ pub struct EmitterFlags(pub u32);
 impl EmitterFlags {
     /// Particles fly to the reference node below the emitter.
     pub const POINT_TO_POINT: Self = Self(0x1);
-    /// They fall there instead of following a curve.
-    pub const POINT_TO_POINT_GRAVITY: Self = Self(0x2);
+    /// They follow a curve there instead of being pulled (K1 0x00494d40).
+    pub const POINT_TO_POINT_CURVE: Self = Self(0x2);
     /// Wind moves them.
     pub const AFFECTED_BY_WIND: Self = Self(0x4);
-    /// The light around them colours them.
+    /// The light around them was meant to colour them, but neither game looks at this switch.
     pub const TINTED: Self = Self(0x8);
     /// They bounce off the ground.
     pub const BOUNCE: Self = Self(0x10);
@@ -150,7 +150,7 @@ impl EmitterFlags {
     pub const SPLAT: Self = Self(0x200);
     /// They move with the part of the model the emitter hangs on.
     pub const INHERIT_PART: Self = Self(0x400);
-    /// They use the depth texture.
+    /// They were meant to use the depth texture, but neither game looks at this switch.
     pub const DEPTH_TEXTURE: Self = Self(0x800);
     /// The pictures of the texture follow in random order.
     pub const RANDOM_ORDER: Self = Self(0x1000);

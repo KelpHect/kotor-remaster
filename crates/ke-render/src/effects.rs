@@ -1,0 +1,45 @@
+//! The moving effects: particles, bolts, trails, cloth, grass and textures that change.
+//!
+//! Every effect is worked out in two parts. A *step* decides: what is born, where it moves, what dies. It takes the places
+//! and numbers of one step of the game and gives the same result for the same steps and seeds, whatever the camera sees
+//! and however many threads take part. *Drawing* turns the result into corners of triangles for one view, at any moment
+//! between two steps. Nothing here writes to the game.
+//!
+//! The original works its effects out once for every picture, by the time since the last one, and much of what it shows
+//! depends on that time: an emitter for 50 particles a second makes 30 at 60 pictures a second and 48 at 144. The steps
+//! here are those of the game, so every display shows what the original shows at 60 pictures a second.
+
+mod bolt;
+mod emitter;
+mod place;
+mod quad;
+mod random;
+mod surfaces;
+mod view;
+mod wind;
+
+pub use emitter::{
+    Emitter, EmitterInput, EmitterShow, EmitterValues, Lightning, Particle, ParticleState, Phases, Piece,
+};
+pub use place::Placement;
+pub use quad::{Corner, Quad};
+pub use surfaces::{Hit, Surfaces};
+pub use view::View;
+pub use wind::{Gust, Wind};
+
+/// How many steps go by in a second.
+pub const STEPS_PER_SECOND: u16 = ke_anim::STEPS_PER_SECOND;
+
+/// The length of a step in seconds.
+pub(crate) const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
+
+/// What is around the effects during a step.
+#[derive(Clone, Copy, Debug)]
+pub struct Surroundings<'a> {
+    /// Where the camera is.
+    pub eye: ke_math::Vec3,
+    /// The wind.
+    pub wind: &'a Wind,
+    /// What particles bounce off and what hides a light.
+    pub surfaces: &'a Surfaces,
+}

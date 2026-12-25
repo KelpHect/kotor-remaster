@@ -7,6 +7,7 @@
 //! |---|---|
 //! | `scene` | the GPU scene: models, textures, materials, parts, lights, areas, cameras |
 //! | `classic` | the passes of the Classic frame, which looks like the original |
+//! | `effects` | what moves on its own: particles, bolts and the wind |
 //!
 //! # How a pass is made
 //!
@@ -21,6 +22,7 @@
 #![forbid(unsafe_code)]
 
 mod classic;
+pub mod effects;
 mod error;
 mod renderer;
 mod rows;
