@@ -1,0 +1,159 @@
+//! The player's character and its companions: who can come along, who does, who leads, and what becomes of them when they
+//! aren't there.
+
+mod lead;
+mod roster;
+pub mod stealth;
+pub mod summary;
+mod switch;
+mod travel;
+
+use ke_formats::Game;
+use ke_frame::ObjectId;
+use ke_reflect::Reflect;
+use ke_script::Action;
+
+pub use roster::{Companion, Stored};
+pub use summary::Summary;
+
+pub use lead::{lead, lead_next, lead_next_living, lead_own, set_solo};
+pub(crate) use lead::{order_solo, release};
+pub(crate) use travel::{enter_module, gather, leave_module};
+
+use crate::script::{Ctx, Table};
+
+/// The player's character, who travels with it, and everybody else who could.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct Party {
+    /// The creature that is the player's character: the one that the player made, or the companion who is played in its
+    /// place.
+    pub player: ObjectId,
+    /// The creatures of the party, the one that the player controls first.
+    members: Vec<ObjectId>,
+    /// Whether the others stay where they are instead of following.
+    pub solo: bool,
+    /// Everybody who can ever come along, by the number that scripts use, which is the row in `npc.2da`. K1 has nine of them.
+    pub companions: [Companion; 12],
+    /// The numbers of those who travel along, in the order in which they joined.
+    joined: Vec<u8>,
+    /// The companion who is played instead of the character that the player made.
+    pub played: Option<u8>,
+    /// That character, while a companion is played in its place.
+    pub own: Option<Stored>,
+    /// How everybody in the party fights without orders: the number that `SetPartyAIStyle` gave.
+    pub style: i32,
+    /// What the player has to hear of next.
+    pub summary: Summary,
+    /// Which of the companions `GetNextPC` of K2 gives next.
+    cursor: u8,
+}
+
+/// What a creature has to do with the party.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub struct Membership {
+    /// How it fights without orders: a number from its template or from `SetNPCAIStyle`. The scripts know what it means.
+    pub style: u16,
+    /// Whether it hides from others.
+    pub hidden: bool,
+}
+
+impl Party {
+    /// The members in the area, the one the player controls first.
+    pub fn members(&self) -> &[ObjectId] {
+        &self.members
+    }
+
+    /// The member that the player controls.
+    pub fn leader(&self) -> ObjectId {
+        self.members.first().copied().unwrap_or_default()
+    }
+
+    /// Whether a creature belongs to it.
+    pub fn contains(&self, id: ObjectId) -> bool {
+        self.members.contains(&id)
+    }
+
+    /// Adds a creature behind the others.
+    pub fn join(&mut self, id: ObjectId) {
+        if !self.contains(id) {
+            self.members.push(id);
+        }
+    }
+
+    /// Takes a creature out.
+    pub fn leave(&mut self, id: ObjectId) {
+        self.members.retain(|member| *member != id);
+    }
+
+    /// The numbers of the companions who travel along, in the order in which they joined.
+    pub fn joined(&self) -> &[u8] {
+        &self.joined
+    }
+
+    /// Which companion a creature is.
+    pub fn companion_of(&self, id: ObjectId) -> Option<u8> {
+        let number = self.companions.iter().position(|companion| id.is_valid() && companion.object == id)?;
+        u8::try_from(number).ok()
+    }
+}
+
+/// The number of a companion as a script gives it, if the game has so many.
+fn known(ctx: &Ctx<'_>, number: i32) -> Option<u8> {
+    let count = match ctx.content.game() {
+        Game::K1 => 9,
+        Game::K2 => 12,
+    };
+    u8::try_from(number).ok().filter(|number| *number < count)
+}
+
+pub(crate) fn register(table: &mut Table) {
+    // K1 asks for the member that the player controls (0x0053f1c0, 0x004b2a50), K2 for the player's character
+    // (0x0068bc60).
+    table.k1(Action::GetIsPC, |ctx: &mut Ctx<'_>, creature: ObjectId| {
+        creature.is_valid() && creature == ctx.world.party.leader()
+    });
+    table.k2(Action::GetIsPC, |ctx: &mut Ctx<'_>, creature: ObjectId| {
+        creature == ctx.world.party.player && ctx.world.objects.contains(creature)
+    });
+    table.add(Action::GetFirstPC, get_first_pc);
+    table.k1(Action::GetNextPC, |_: &mut Ctx<'_>| ObjectId::INVALID);
+    table.k2(Action::GetNextPC, get_next_pc);
+    table.add(Action::GetPartyMemberCount, |ctx: &mut Ctx<'_>| ctx.world.party.members.len() as i32);
+    table.add(Action::GetPartyMemberByIndex, get_party_member_by_index);
+    table.add(Action::IsObjectPartyMember, |ctx: &mut Ctx<'_>, creature: ObjectId| ctx.world.party.contains(creature));
+    table.add(Action::GetPartyAIStyle, |ctx: &mut Ctx<'_>| ctx.world.party.style);
+    table.add(Action::SetPartyAIStyle, |ctx: &mut Ctx<'_>, style: i32| ctx.world.party.style = style);
+    table.add(Action::GetNPCAIStyle, |ctx: &mut Ctx<'_>, creature: ObjectId| {
+        let creature = ctx.world.objects.get(creature).and_then(|object| object.creature());
+        creature.map_or(0, |creature| i32::from(creature.membership.style))
+    });
+    // It keeps the lower half of the number (K1 0x00545ca0).
+    table.add(Action::SetNPCAIStyle, |ctx: &mut Ctx<'_>, creature: ObjectId, style: i32| {
+        if let Some(creature) = ctx.world.objects.get_mut(creature).and_then(|object| object.creature_mut()) {
+            creature.membership.style = style as u16;
+        }
+    });
+    lead::register(table);
+    roster::register(table);
+    summary::register(table);
+    switch::register(table);
+}
+
+fn get_first_pc(ctx: &mut Ctx<'_>) -> ObjectId {
+    ctx.world.party.cursor = 0;
+    ctx.world.party.player
+}
+
+/// Goes on after `GetFirstPC` with the companions, in the order in which they joined (K2 0x005ff3b0).
+fn get_next_pc(ctx: &mut Ctx<'_>) -> ObjectId {
+    let party = &mut ctx.world.party;
+    let Some(companion) = party.joined.get(usize::from(party.cursor)) else { return ObjectId::INVALID };
+    party.cursor += 1;
+    party.companions[usize::from(*companion)].object
+}
+
+/// Counts from 0. The first is the one that the player controls (K1 0x0053c870).
+fn get_party_member_by_index(ctx: &mut Ctx<'_>, index: i32) -> ObjectId {
+    let member = usize::try_from(index).ok().and_then(|index| ctx.world.party.members.get(index));
+    member.copied().unwrap_or_default()
+}

@@ -28,7 +28,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs` | objects and their lists, variables, how doors and boxes stand, lock and block the way |
 | areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `encounter.rs` | going from module to module, what is left behind there, who hears of whom, creatures that come when the party does |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
-| party, companions, journal | `party.rs` | who is in the party |
+| party, companions, journal | `party/` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character, the summary of gains and losses |
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon; nobody uses items yet, and there are no benches |
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; what blows do besides damage, jumps to a target and the combat log are missing |

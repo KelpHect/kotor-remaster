@@ -300,11 +300,24 @@ fn bodies_start_anew_when_the_party_comes_back() {
 
 #[test]
 fn companions_come_in_without_the_area_hearing_of_it() {
-    let (mut play, _) = first_module();
-    let companion = play.world.add(Object::new(Kind::Creature(Box::default()), "companion"));
-    play.world.party.join(companion);
+    let (mut play, player) = first_module();
+    let [companion, other] = ["companion", "other"].map(|tag| play.creature(tag, 100.0));
+    let ask = |action: Action, number: i32| Code::new().object(0).int(number).call(action);
+    let join = ask(Action::AddAvailableNPCByObject, 3).with_call(ask(Action::AddPartyMember, 3));
+    play.printed(companion, join);
+    play.printed(other, ask(Action::AddAvailableNPCByObject, 4).with_call(ask(Action::SetAvailableNPCId, 4)));
+    play.world.objects.get_mut(companion).expect("it is there").locals.set_number(0, 5);
+
     assert_eq!(go(&mut play, "second"), ["guard", "player"]);
-    assert!(play.world.objects.placed().contains(&companion));
+    let party = play.world.party.members().to_vec();
+    assert!(party[0] == player && party.len() == 2 && party[1] != companion, "it is made anew");
+    let object = play.world.objects.get(party[1]).expect("it is there");
+    assert_eq!((object.tag(), object.locals.number(0), object.position()), (&"companion".into(), 5, Vec3::X * 100.0));
+    assert!(play.world.objects.placed().contains(&party[1]) && !play.world.objects.contains(companion));
+
+    assert_eq!(go(&mut play, "first"), ["player"]);
+    assert!(play.world.objects.contains(other), "who only stood there stays with the area");
+    assert_eq!(play.world.party.companions[4].object, ObjectId::INVALID, "and is no companion any more");
 }
 
 #[test]

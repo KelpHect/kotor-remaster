@@ -12,6 +12,7 @@ use crate::door::{self, Leaf};
 use crate::encounter;
 use crate::event::{Event, What};
 use crate::item;
+use crate::party;
 use crate::placeable::Pose;
 use crate::script::Ctx;
 
@@ -214,6 +215,7 @@ pub(crate) fn destroy_object(
     let millis = |seconds: f32| (f64::from(seconds) * 1000.0) as i64 as u32;
     let Some(object) = ctx.world.objects.get_mut(id) else { return };
     object.remains.fade = Fade { is_sudden, delay: millis(fades_after) };
+    party::release(ctx, id);
     let due = ctx.world.clock.now() + u64::from(millis(seconds));
     ctx.world.events.post(Event { due, caller, target: id, what: What::Vanish });
 }

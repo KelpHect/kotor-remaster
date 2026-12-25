@@ -11,6 +11,7 @@ use crate::combat;
 use crate::content::Content;
 use crate::item::{Goods, wear};
 use crate::movement;
+use crate::party::Membership;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -47,6 +48,8 @@ pub struct Creature {
     pub goods: Goods,
     /// How it moves.
     pub movement: movement::State,
+    /// What it has to do with the party.
+    pub membership: Membership,
 }
 
 impl Default for Creature {
@@ -67,6 +70,7 @@ impl Default for Creature {
             manner: Manner::default(),
             goods: Goods::default(),
             movement: movement::State::default(),
+            membership: Membership::default(),
         }
     }
 }

@@ -436,6 +436,13 @@ pub fn join_party(world: &mut World, content: &Content, who: ObjectId) {
     }
 }
 
+/// The things of the party belong to another character from now on. Nobody hears of it (K1 0x005667c0).
+pub(crate) fn hand_supplies_to(world: &mut World, player: ObjectId) {
+    for id in world.supplies.items.items().to_vec() {
+        inventory::set_holder(world, id, player, false, None);
+    }
+}
+
 /// The purse of a creature. Members of the party have one together (K1 0x004edd60).
 pub fn purse(world: &World, creature: ObjectId) -> Option<&Purse> {
     let goods = &world.objects.get(creature)?.creature()?.goods;

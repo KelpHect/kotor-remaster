@@ -105,7 +105,7 @@ pub fn enter(world: &mut World, id: ObjectId, arrival: Arrival) {
     if kind != ObjectType::Creature {
         return;
     }
-    if world.party.player == id && !world.area.occupied {
+    if world.party.leader() == id && !world.area.occupied {
         wake(world);
         world.area.occupied = true;
     }
@@ -149,7 +149,7 @@ pub fn leave(world: &mut World, id: ObjectId) {
     if !is_creature || world.is_dead(id) {
         return;
     }
-    if world.party.player == id {
+    if world.party.leader() == id {
         world.area.occupied = false;
         for other in world.objects.placed() {
             let Some(object) = world.objects.get(*other) else { continue };

@@ -28,6 +28,7 @@ use crate::globals::{Global, Globals};
 use crate::item::{Furnish, News};
 use crate::minigame::pazaak;
 use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, template};
+use crate::party;
 use crate::random::Random;
 use crate::save::Numbers;
 use crate::script::Ctx;
@@ -188,6 +189,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
     let header: &Are = content.get(ResId::new(area_name, ResType::ARE)).ok_or(OpenError::NoArea(area_name))?;
     let objects: &Git = content.get(ResId::new(area_name, ResType::GIT)).ok_or(OpenError::NoArea(area_name))?;
 
+    party::leave_module(world);
     leave_behind(world, content, destination.module);
     (world.destination, world.campaign.is_loaded) = (None, false);
     world.clock.set_minutes_per_hour(information.minutes_per_hour);
@@ -206,6 +208,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
         }
     };
     world.area.scenery = Scenery::new(world.clock.step());
+    party::enter_module(world, content);
     world.module = Module {
         name: destination.module,
         title: content.words(&information.name, Gender::Male),
@@ -448,17 +451,15 @@ const COMING_BACK: [ObjectType; 12] = {
 };
 
 /// Takes everything out of the world that belongs to the module. Most modules are kept for the time when the party comes
-/// back. The party stays, but stands nowhere.
+/// back. The player's character stays, but stands nowhere.
 fn leave_behind(world: &mut World, content: &Content, next: ResRef) {
-    let party = world.party.members().to_vec();
-    for id in &party {
-        world.objects.unplace(*id);
-        if let Some(object) = world.objects.get_mut(*id) {
-            start_anew(object, &mut world.random.turns);
-            object.tasks.clear();
-            if let Some(creature) = object.creature_mut() {
-                creature.routine.senses.forget(|_| true);
-            }
+    let player = world.party.player;
+    world.objects.unplace(player);
+    if let Some(object) = world.objects.get_mut(player) {
+        start_anew(object, &mut world.random.turns);
+        object.tasks.clear();
+        if let Some(creature) = object.creature_mut() {
+            creature.routine.senses.forget(|_| true);
         }
     }
     let visited = pack(world);
@@ -537,9 +538,6 @@ fn come_back(world: &mut World, visited: Visited) -> ObjectId {
         start_anew(&mut object, &mut world.random.turns);
         if let Some(creature) = object.creature_mut() {
             creature.routine.spawned = was_spawned;
-            // Companions are other creatures in every module of the original, so only the player is still known.
-            let party = &world.party;
-            creature.routine.senses.forget(|other| party.contains(other) && party.player != other);
         }
         world.put_back(object);
         if placed.contains(&id) {
@@ -552,7 +550,7 @@ fn come_back(world: &mut World, visited: Visited) -> ObjectId {
 
 /// Lets an object forget what the original doesn't store (K1 0x00500610, 0x004cec50): the rhythm of its heartbeat, its last
 /// events and whose ground it stands on. Members of the party even run their scripts for coming to life again.
-fn start_anew(object: &mut Object, random: &mut Random) {
+pub(crate) fn start_anew(object: &mut Object, random: &mut Random) {
     (object.heartbeat, object.last) = (None, Last::default());
     object.animation.begin_anew();
     if let Some(creature) = object.creature_mut() {
@@ -581,24 +579,20 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content) {
     if world.objects.contains(player) {
         world.events.signal(world.clock.now(), player, world.module.object, Signal::PlayerEnter(player));
     }
-    for id in world.party.members().to_vec() {
-        if let Some(object) = world.objects.get_mut(id) {
-            object.orientation = direction;
-        }
-        if id == player {
-            // Triggers around the entry hear of it before the area does (K1 0x004b3d10).
-            if world.campaign.is_loaded {
-                trigger::settle(world, id, entry);
-            } else {
-                trigger::jump(world, id, entry);
-            }
-            area::enter(world, id, Arrival::New);
-        } else {
-            world.objects.set_position(id, entry);
-            area::enter(world, id, Arrival::Quiet);
-        }
+    // Triggers around the entry hear of it before the area does (K1 0x004b3d10).
+    if world.campaign.is_loaded {
+        trigger::settle(world, player, entry);
+    } else {
+        trigger::jump(world, player, entry);
     }
+    if let Some(object) = world.objects.get_mut(player) {
+        object.orientation = direction;
+    }
+    area::enter(world, player, Arrival::New);
     ai::look_around(world, content, player);
+    if !world.campaign.is_loaded {
+        party::gather(world, entry, direction);
+    }
 }
 
 /// How long the picture takes to turn dark before the party leaves, in milliseconds.

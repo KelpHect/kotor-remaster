@@ -60,6 +60,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         pazaak: crate::minigame::pazaak::view(world),
         paused: world.clock.is_paused(),
         party: party.collect(),
+        summary: world.party.summary.view(),
         printed: output.printed.clone(),
         menu: Arc::new(menu(world, content)),
         visit: item::view::visit(world, content).map(Arc::new),

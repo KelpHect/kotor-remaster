@@ -20,6 +20,7 @@ use crate::encounter::Encounter;
 use crate::item::{Contents, Goods, Item, Store};
 use crate::module::Passage;
 use crate::movement;
+use crate::party::Membership;
 use crate::placeable::{Placeable, Pose};
 use crate::random::Random;
 use crate::trigger::Trigger;
@@ -63,6 +64,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         manner: Manner::stored(from.state.ambient_animation),
         goods: Goods { body_bag: from.body_bag, ..Goods::default() },
         movement: movement::State::read(from, content),
+        membership: Membership { style: from.state.ai_state as u16, ..Membership::default() },
     };
     let mut object = Object::new(Kind::Creature(Box::new(part)), content.encode(&from.tag));
     let CreatureScripts {
@@ -146,12 +148,7 @@ fn senses(from: &Utc, content: &Content) -> Senses {
             .and_then(|table| table.int(from.appearance.into(), table.column("PERCEPTIONDIST"))),
         row => Some(row.into()),
     };
-    let range = |column: &str| {
-        let ranges = content.table("ranges")?;
-        ranges.float(usize::try_from(row?).ok()?, ranges.column(column))
-    };
-    let (sight, hearing) = (range("PrimaryRange").unwrap_or_default(), range("SecondaryRange").unwrap_or_default());
-    Senses::new(sight, hearing)
+    row.and_then(|row| Senses::in_row(content, usize::try_from(row).ok()?)).unwrap_or_default()
 }
 
 /// An item.

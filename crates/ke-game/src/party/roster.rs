@@ -1,0 +1,289 @@
+//! Who can come along, who is in the world, and who travels with the player.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ke_formats::objects::Utc;
+use ke_formats::{Game, ResId, ResRef, ResType};
+use ke_frame::ObjectId;
+use ke_reflect::Reflect;
+use ke_script::{Action, Location, Text};
+
+use super::{Party, known, lead, stealth};
+use crate::area::{self, Arrival};
+use crate::combat;
+use crate::content::Content;
+use crate::faction;
+use crate::item::{self, Furnish};
+use crate::module;
+use crate::movement::{self, Line};
+use crate::object::{Object, Objects, template};
+use crate::script::{Ctx, Table};
+use crate::turn::Level;
+use crate::world::World;
+
+/// Somebody who can come along.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct Companion {
+    /// Whether the player has met it and it is on the player's side.
+    pub available: bool,
+    /// Whether the player can choose it, a number of scripts. 0 means no.
+    pub selectable: u8,
+    /// The creature, while it is in the world. It stays named here when something else than a script takes it out.
+    pub object: ObjectId,
+    /// What it is when it comes into the world the next time. A change that nobody stored since then is lost.
+    pub stored: Option<Stored>,
+}
+
+impl Default for Companion {
+    fn default() -> Self {
+        Self { available: false, selectable: 1, object: ObjectId::INVALID, stored: None }
+    }
+}
+
+/// A creature that isn't in the world, with everything that it carries.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct Stored {
+    /// The creature.
+    pub creature: Box<Object>,
+    /// Its items.
+    pub items: Vec<Object>,
+}
+
+impl Stored {
+    /// A copy of a creature of the world, with what it wears and carries itself (K1 0x00500610).
+    pub(crate) fn of(objects: &Objects, id: ObjectId) -> Option<Self> {
+        let creature = objects.get(id)?;
+        let items = own_items(creature).filter_map(|item| objects.get(item)).cloned().collect();
+        creature.creature()?;
+        Some(Self { creature: Box::new(creature.clone()), items })
+    }
+
+    /// Makes the creature again. It and its items are new objects, which nothing from before knows (K1 0x005026d0).
+    pub(super) fn make(&self, world: &mut World) -> ObjectId {
+        let mut creature = Object::clone(&self.creature);
+        module::start_anew(&mut creature, &mut world.random.turns);
+        creature.tasks.clear();
+        let id = world.add(creature);
+        let mut numbers = BTreeMap::new();
+        for item in &self.items {
+            let mut item = item.clone();
+            let before = item.id();
+            if let Some(part) = item.item_mut() {
+                part.holder = id;
+            }
+            numbers.insert(before, world.add(item));
+        }
+        if let Some(part) = world.objects.get_mut(id).and_then(Object::creature_mut) {
+            part.goods.renumber(|before| numbers.get(&before).copied().unwrap_or_default());
+            part.routine.senses.forget(|_| true);
+        }
+        id
+    }
+}
+
+/// The items that belong to a creature alone. What a member of the party carries belongs to all of them.
+fn own_items(creature: &Object) -> impl Iterator<Item = ObjectId> {
+    let goods = creature.creature().map(|creature| &creature.goods);
+    let worn = goods.into_iter().flat_map(|goods| goods.worn.iter().map(|(_, item)| item));
+    worn.chain(goods.into_iter().flat_map(|goods| goods.carried.items().iter().copied()))
+}
+
+/// Keeps what a companion is now for the next time that it comes into the world (K1 0x00563e80).
+pub(super) fn store(world: &mut World, companion: u8) {
+    let entry = &mut world.party.companions[usize::from(companion)];
+    if let Some(stored) = Stored::of(&world.objects, entry.object) {
+        entry.stored = Some(stored);
+    }
+}
+
+/// Takes a creature and everything it carries out of the world at once.
+pub(super) fn take_out(world: &mut World, id: ObjectId) {
+    area::leave(world, id);
+    let items: Vec<ObjectId> = world.objects.get(id).into_iter().flat_map(own_items).collect();
+    for gone in items.into_iter().chain([id]) {
+        world.turns.remove(gone);
+        world.objects.remove(gone);
+    }
+}
+
+/// Makes a creature somebody who can come along: a copy of it is kept, on the side of the player. What it carries goes to the
+/// party (K1 0x00564300).
+fn make_available(world: &mut World, content: &Content, companion: u8, id: ObjectId) -> bool {
+    let is_creature = world.objects.get(id).is_some_and(|object| object.creature().is_some());
+    if !is_creature || world.party.companions[usize::from(companion)].available {
+        return false;
+    }
+    item::join_party(world, content, id);
+    take_side(world, id);
+    let entry = &mut world.party.companions[usize::from(companion)];
+    entry.available = true;
+    entry.stored = Stored::of(&world.objects, id);
+    true
+}
+
+/// Puts a creature into the faction of the player's character.
+fn take_side(world: &mut World, id: ObjectId) {
+    if let Some(player) = world.objects.get(world.party.player) {
+        faction::join(world, id, player.faction);
+    }
+}
+
+/// The same with a creature that nobody ever sees (K1 0x005645f0).
+fn make_available_from_template(world: &mut World, content: &Content, companion: u8, name: ResRef) -> bool {
+    let Some(from) = content.get::<Utc>(ResId::new(name, ResType::UTC)) else { return false };
+    let Some(mut object) = template::creature(from, content, &mut world.random.turns) else { return false };
+    object.template = name;
+    let id = world.add(object);
+    from.furnish(world, content, id);
+    let done = make_available(world, content, companion, id);
+    take_out(world, id);
+    done
+}
+
+/// The creature of a companion who is available. When none is in the world, it is made from what was stored, and gets up if
+/// it had fallen (K1 0x00564700).
+pub(super) fn bring(world: &mut World, companion: u8) -> ObjectId {
+    let entry = &mut world.party.companions[usize::from(companion)];
+    if entry.object.is_valid() || !entry.available {
+        return if entry.available { entry.object } else { ObjectId::INVALID };
+    }
+    let Some(stored) = entry.stored.take() else { return ObjectId::INVALID };
+    let id = stored.make(world);
+    combat::resurrect(world, id, 0);
+    let entry = &mut world.party.companions[usize::from(companion)];
+    (entry.object, entry.stored) = (id, Some(stored));
+    id
+}
+
+/// Brings a companion into the area, at a place or where it was last. It forgets what it was about to do
+/// (K1 0x00565130, K2 0x005fd480).
+pub(super) fn spawn(world: &mut World, content: &Content, companion: u8, place: Option<Location>) -> ObjectId {
+    let id = bring(world, companion);
+    if content.game() == Game::K2 {
+        take_side(world, id);
+    }
+    let Some(object) = world.objects.get_mut(id) else { return id };
+    object.tasks.clear();
+    let place = place.unwrap_or(Location { position: object.position(), orientation: object.orientation });
+    object.orientation = place.orientation;
+    let position = movement::safe_place(world, content, id, place.position, 20.0, Line::Free);
+    world.objects.set_position(id, position.unwrap_or(place.position));
+    area::enter(world, id, Arrival::Quiet);
+    id
+}
+
+/// Lets a creature travel along as a companion. There is room for two (K1 0x00565620, K2 0x005f8d80).
+pub(crate) fn add_member(world: &mut World, content: &Content, companion: u8, id: ObjectId) -> bool {
+    let Party { joined, companions, played, .. } = &world.party;
+    let is_other = |(other, number): (&Companion, u8)| number != companion && other.object == id;
+    if content.game() == Game::K1 && played.is_some()
+        || joined.len() >= 2
+        || joined.contains(&companion)
+        || !companions[usize::from(companion)].available
+        || world.objects.get(id).and_then(Object::creature).is_none()
+        || companions.iter().zip(0..).any(is_other)
+    {
+        return false;
+    }
+    // Who hides goes on alone.
+    if joined.is_empty() && stealth::is_hidden(world, world.party.leader()) {
+        world.party.solo = true;
+    }
+    item::join_party(world, content, id);
+    world.party.companions[usize::from(companion)].object = id;
+    world.party.joined.push(companion);
+    enlist(world, content, id);
+    true
+}
+
+/// Puts a creature behind the others of the party (K1 0x004fdb20, 0x006364c0).
+pub(super) fn enlist(world: &mut World, content: &Content, id: ObjectId) {
+    world.party.join(id);
+    let row = if world.party.leader() == id { lead::LEADER_RANGE } else { lead::MEMBER_RANGE };
+    lead::set_range(world, content, id, row);
+    world.turns.set(id, Level::Party);
+}
+
+/// Lets a companion go. When it led, the player's character leads (K1 0x00565560, 0x00541c00, K2 0x005f8b00).
+pub(crate) fn remove_member(ctx: &mut Ctx<'_>, companion: u8) -> bool {
+    let (world, game) = (&mut *ctx.world, ctx.content.game());
+    let is_available = world.party.companions[usize::from(companion)].available;
+    if world.party.joined.is_empty() || !is_available || game == Game::K1 && world.party.played.is_some() {
+        return false;
+    }
+    if game == Game::K2 {
+        store(world, companion);
+    }
+    let Some(place) = world.party.joined.iter().position(|joined| *joined == companion) else { return false };
+    world.party.joined.remove(place);
+    if world.party.joined.is_empty() {
+        world.party.solo = false;
+    }
+    let id = world.party.companions[usize::from(companion)].object;
+    if !world.objects.contains(id) {
+        return true;
+    }
+    world.turns.set(id, Level::Alert);
+    if world.party.leader() == id {
+        super::lead_own(ctx);
+    }
+    ctx.world.party.leave(id);
+    true
+}
+
+pub(crate) fn register(table: &mut Table) {
+    table.add(Action::AddAvailableNPCByObject, |ctx: &mut Ctx<'_>, number: i32, creature: ObjectId| {
+        known(ctx, number).is_some_and(|companion| make_available(ctx.world, ctx.content, companion, creature))
+    });
+    table.add(Action::AddAvailableNPCByTemplate, |ctx: &mut Ctx<'_>, number: i32, template: Text| {
+        let name = ResRef::from_bytes(template.as_bytes()).filter(|name| !name.is_empty());
+        let (Some(companion), Some(name)) = (known(ctx, number), name) else { return false };
+        make_available_from_template(ctx.world, ctx.content, companion, name)
+    });
+    // It stays in the party, if it is there.
+    table.add(Action::RemoveAvailableNPC, |ctx: &mut Ctx<'_>, number: i32| {
+        available(ctx, number).is_some_and(|companion| std::mem::take(&mut companion.available))
+    });
+    table.add(Action::IsAvailableCreature, |ctx: &mut Ctx<'_>, number: i32| available(ctx, number).is_some());
+    table.add(Action::SpawnAvailableNPC, spawn_available_npc);
+    table.add(Action::AddPartyMember, |ctx: &mut Ctx<'_>, number: i32, creature: ObjectId| {
+        known(ctx, number).is_some_and(|companion| add_member(ctx.world, ctx.content, companion, creature))
+    });
+    table.add(Action::RemovePartyMember, |ctx: &mut Ctx<'_>, number: i32| {
+        known(ctx, number).is_some_and(|companion| remove_member(ctx, companion))
+    });
+    table.add(Action::IsNPCPartyMember, |ctx: &mut Ctx<'_>, number: i32| {
+        known(ctx, number).is_some_and(|companion| ctx.world.party.joined.contains(&companion))
+    });
+    table.add(Action::SaveNPCState, |ctx: &mut Ctx<'_>, number: i32| {
+        if let Some(companion) = known(ctx, number) {
+            store(ctx.world, companion);
+        }
+    });
+    // Nobody checks what the object is (K1 0x005636f0).
+    table.add(Action::SetAvailableNPCId, |ctx: &mut Ctx<'_>, number: i32, creature: ObjectId| {
+        if let Some(companion) = available(ctx, number) {
+            companion.object = creature;
+        }
+    });
+    table.add(Action::GetNPCSelectability, |ctx: &mut Ctx<'_>, number: i32| {
+        available(ctx, number).map_or(255, |companion| i32::from(companion.selectable))
+    });
+    table.add(Action::SetNPCSelectability, |ctx: &mut Ctx<'_>, number: i32, selectable: i32| {
+        if let Some(companion) = available(ctx, number) {
+            companion.selectable = selectable as u8;
+        }
+    });
+}
+
+/// The companion with this number, if it is available.
+fn available<'a>(ctx: &'a mut Ctx<'_>, number: i32) -> Option<&'a mut Companion> {
+    let companion = known(ctx, number)?;
+    Some(&mut ctx.world.party.companions[usize::from(companion)]).filter(|companion| companion.available)
+}
+
+fn spawn_available_npc(ctx: &mut Ctx<'_>, number: i32, place: Arc<Location>) -> ObjectId {
+    let Some(companion) = known(ctx, number) else { return ObjectId::INVALID };
+    spawn(ctx.world, ctx.content, companion, Some(*place))
+}

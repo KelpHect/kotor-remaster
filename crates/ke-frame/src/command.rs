@@ -29,6 +29,16 @@ pub enum Command {
         /// The tag of the waypoint to arrive at. Without one it is the entry of the module.
         waypoint: String,
     },
+    /// Control another member of the party.
+    Lead {
+        /// The creature.
+        member: ObjectId,
+    },
+    /// Let the others of the party wait where they are, or follow again.
+    SetSolo {
+        /// Whether they wait.
+        solo: bool,
+    },
     /// Run a script as if `object` had called it.
     RunScript {
         /// The script.

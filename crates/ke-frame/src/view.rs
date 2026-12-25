@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ke_formats::ResRef;
+use ke_reflect::Reflect;
 
 use crate::{CreationView, MapView, MenuView, ObjectId, PazaakView, PlayingView, VisitView, Words};
 
@@ -13,6 +14,8 @@ pub struct InterfaceView {
     pub party: Vec<MemberView>,
     /// What the player sees while walking around and fighting.
     pub playing: PlayingView,
+    /// What the player was told last about gains and losses.
+    pub summary: SummaryView,
     /// Texts that scripts printed in this step, for the console.
     pub printed: Vec<String>,
     /// The map of the area.
@@ -73,4 +76,42 @@ impl Default for MemberMark {
     fn default() -> Self {
         Self::Effects { helping: 0, hindering: 0 }
     }
+}
+
+/// The summary of gains and losses. The game shows a new one when `number` changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SummaryView {
+    /// How many there have been.
+    pub number: u32,
+    /// What the last one says.
+    pub gains: Gains,
+}
+
+/// What the party gained and lost while the player couldn't look.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Reflect)]
+pub struct Gains {
+    /// The journal has something new.
+    pub journal: bool,
+    /// Credits that came in, less those that went.
+    pub credits: i32,
+    /// Whether some came in and others went.
+    pub credits_both_ways: bool,
+    /// Experience.
+    pub experience: i32,
+    /// Experience for staying unseen.
+    pub stealth_experience: i32,
+    /// Steps towards the light side.
+    pub light: u8,
+    /// Steps towards the dark side.
+    pub dark: u8,
+    /// An item came in.
+    pub item_received: bool,
+    /// An item went.
+    pub item_lost: bool,
+    /// Somebody can take a level.
+    pub level_up: bool,
+    /// A quest began.
+    pub quest_begun: bool,
+    /// A quest is over.
+    pub quest_done: bool,
 }

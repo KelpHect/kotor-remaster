@@ -60,7 +60,7 @@ pub use sound::{
     RoomSound, Sound, SoundChange, SoundEvent, SoundGroup, SoundId, SoundMode, SoundObject, SoundObjectChange,
     SoundTimes, TimeOfDay, Voice,
 };
-pub use view::{InterfaceView, MemberMark, MemberView};
+pub use view::{Gains, InterfaceView, MemberMark, MemberView, SummaryView};
 pub use visit::{
     BenchItem, BenchKind, BenchPart, BenchResult, BenchSlot, ContainerView, GalaxyMapView, GoodsView, PlanetCommand,
     PlanetView, StoreView, VisitView, WorkbenchView,

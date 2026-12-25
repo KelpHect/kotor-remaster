@@ -13,6 +13,7 @@ use crate::minigame::pazaak;
 use crate::module;
 use crate::movement;
 use crate::output::Output;
+use crate::party;
 use crate::script::Ctx;
 use crate::turn;
 use crate::world::World;
@@ -42,6 +43,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     ctx.world.ghosts.settle(ctx.world.clock.now());
     module::finish_opening(ctx.world, content);
     animation::advance(&mut ctx);
+    party::summary::tell(ctx.world);
     module::leave(&mut ctx);
 }
 
@@ -56,6 +58,9 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
             let waypoint = waypoint.as_str().into();
             ctx.world.destination = Some(Destination { waypoint, ..Destination::entry(*module) });
         }
+        Command::Lead { member } => party::lead(ctx, *member),
+        Command::NextLeader => party::lead_next_living(ctx),
+        Command::SetSolo { solo } => party::order_solo(ctx, *solo),
         Command::RunScript { script, object } => {
             ctx.run(*script, *object);
         }
@@ -74,7 +79,6 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         | Command::SetTarget(_)
         | Command::NextTarget { .. }
         | Command::SetHiding(_)
-        | Command::NextLeader
         | Command::EndLesson(_) => ke_log::debug!("nobody obeys {command:?} yet"),
     }
 }

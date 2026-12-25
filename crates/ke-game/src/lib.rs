@@ -25,7 +25,7 @@ pub mod module;
 pub mod movement;
 pub mod object;
 mod output;
-mod party;
+pub mod party;
 pub mod placeable;
 mod random;
 pub mod save;

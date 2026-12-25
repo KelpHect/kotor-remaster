@@ -39,6 +39,13 @@ impl Senses {
         self.noticed.push(noticed);
     }
 
+    /// The senses that a row of `ranges.2da` describes.
+    pub(crate) fn in_row(content: &Content, row: usize) -> Option<Self> {
+        let ranges = content.table("ranges")?;
+        let range = |column: &str| ranges.float(row, ranges.column(column)).unwrap_or_default();
+        Some(Self::new(range("PrimaryRange"), range("SecondaryRange")))
+    }
+
     /// Forgets the creatures for which `gone` holds. Nobody hears that they vanished.
     pub(crate) fn forget(&mut self, gone: impl Fn(ObjectId) -> bool) {
         self.noticed.retain(|noticed| !gone(noticed.creature));
@@ -65,7 +72,8 @@ pub(super) enum Look {
 /// (K1 0x0051b050).
 pub(super) fn look(world: &mut World, content: &Content, id: ObjectId, whom: Look) {
     let is_player = world.party.player == id;
-    if !is_player && world.is_dead(id) {
+    // Who isn't in the area yet notices nobody.
+    if !is_player && world.is_dead(id) || !world.objects.placed().contains(&id) {
         return;
     }
     let Some(observer) = world.objects.get(id) else { return };
@@ -124,7 +132,7 @@ fn forget(world: &mut World, observer: ObjectId, other: ObjectId) {
 
 /// Notes how a creature notices another now, and signals what changed (K1 0x00502ac0).
 ///
-/// Members of the party always see and hear each other, and the player's character sees through walls. Sound goes through
+/// Members of the party always see and hear each other, and their leader sees through walls. Sound goes through
 /// walls for everybody (K1 0x004fb4b0). Nobody hides yet, and closed doors don't block the view yet.
 fn compare(world: &mut World, content: &Content, id: ObjectId, other: ObjectId) {
     /// How high the eyes are above the ground, for creatures of any size.
@@ -138,11 +146,12 @@ fn compare(world: &mut World, content: &Content, id: ObjectId, other: ObjectId) 
     let together = world.party.contains(id) && world.party.contains(other);
     let is_clear = || {
         let (from, to) = (observer.position() + EYES, target.position() + EYES);
-        world.party.player == id || content.ground().is_none_or(|ground| ground.view_ends(from, to).is_none())
+        world.party.leader() == id || content.ground().is_none_or(|ground| ground.view_ends(from, to).is_none())
     };
     let is_near = distance <= senses.sight * senses.sight || target.always_noticed;
-    let seen = together || is_near && is_clear();
-    let heard = together || distance <= senses.hearing * senses.hearing;
+    let is_here = world.objects.placed().contains(&other);
+    let seen = is_here && (together || is_near && is_clear());
+    let heard = is_here && (together || distance <= senses.hearing * senses.hearing);
 
     let before = senses.of(other);
     let was = before.unwrap_or(Noticed { creature: other, seen: false, heard: false });
