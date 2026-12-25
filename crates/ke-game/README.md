@@ -159,7 +159,7 @@ its name in the list `views!`. `Content::source` gives the template that somethi
 itself.
 
 **Write a test.** `tests/common` builds worlds and scripts in code: place objects, give them hooks, make steps, compare which
-scripts ran and what they printed. `tests/travel.rs` makes a whole module. A test with the files of a game is marked
+scripts ran and what they printed. `tests/places/travel.rs` makes a whole module. A test with the files of a game is marked
 `#[ignore = "needs KOTOR_INSTALL"]`. Two of these print the actions without a handler, those that most scripts call first.
 
 **Compare with the original.** `cargo run -p ke-game --example trace -- <install> <module> <steps> <file>` writes every
@@ -177,3 +177,10 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 
 - The sound and the choice of visible rooms follow the leader, also in a conversation, where the original takes the place of
   the camera (K1 `0x005ee860`).
+
+## Tests
+
+The tests are seven programs by subject: `people`, `fights`, `places`, `talks`, `goods`, `saves`, and `games` for those that need
+the player's files. A new test goes into a module of one of them, not into a file of its own in `tests/`: that would be one more
+program that loads and links this whole crate after every change. One module runs with
+`cargo test -p ke-game --test people party::`.
