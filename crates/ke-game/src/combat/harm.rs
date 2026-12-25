@@ -6,6 +6,7 @@ use super::News;
 use crate::area;
 use crate::clock::Time;
 use crate::content::Content;
+use crate::encounter;
 use crate::event::{Event, Signal, What};
 use crate::faction::{ENEMY, PLAYER, reputation};
 use crate::object::{Hook, Object, ObjectType, broke, by_rules};
@@ -184,6 +185,7 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
         world.events.signal(now, id, module, Signal::Combat(News::MemberFell(id)));
     } else {
         let delay = destroy_delay(ctx.content, object);
+        encounter::lose(world, id);
         world.events.post(Event { due: world.clock.now() + delay, caller: by, target: id, what: What::Destroy });
     }
 }

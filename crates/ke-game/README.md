@@ -26,7 +26,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | order of a step | `step.rs`, `turn.rs`, `event.rs`, `task.rs`, `clock.rs` | all of it; new tasks and signals come with their families |
 | scripts | `script/` | the host and the table of handlers |
 | objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs` | objects and their lists, variables, how doors and boxes stand, lock and block the way |
-| areas and modules | `area.rs`, `module.rs`, `trigger.rs` | going from module to module, what is left behind there, who hears of whom |
+| areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `encounter.rs` | going from module to module, what is left behind there, who hears of whom, creatures that come when the party does |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party.rs` | who is in the party |
 | movement, pathfinding | `ground.rs` | the walkmeshes of the rooms, and the view through them |
@@ -94,6 +94,9 @@ the template between `World::add` and `area::enter`. What somebody wears works t
 the same step, before the next object has its turn, and ends the round of the level. Where it runs a script directly, use
 `Ctx::run_hook`. Scripts can tell the difference.
 
+**Stop the time.** `Clock::set_paused` is what the player's pause, a screen and a script use. Objects have their turns all the
+same, but nothing that takes time goes on.
+
 **Add a command.** A variant of `ke_frame::Command` and its line in `step.rs`.
 
 **Add a type of content.** Implement `Resource` for it and add its files to `Content::KINDS`. A view of a GFF file only needs
@@ -120,5 +123,6 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 - After its heartbeat a horrified, frightened or confused creature runs the script in row 1, 2 or 3 of `statescripts.2da`
   (K1 `0x004eb6e0`).
 - Closed doors and placeables don't block the view (K1 `0x005890f0`), and nobody hides.
-- Companions arrive on the player's spot, not around it (K1 `0x00565b00`), and nobody looks for a safe place first.
+- Companions arrive on the player's spot, not around it (K1 `0x00565b00`), and nobody looks for a safe place first. Neither
+  do the creatures of encounters (K1 `0x00591ca0`).
 - Nobody goes through a way out during a conversation (K1 `0x0058f140`); here a conversation doesn't matter yet.

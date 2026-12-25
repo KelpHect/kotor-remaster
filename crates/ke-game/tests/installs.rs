@@ -6,29 +6,14 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::Arc;
 
-use common::resref;
+use common::{begin, install, load};
 use ke_formats::{Game, Install, ResId, ResType};
 use ke_frame::StepInput;
-use ke_game::area::Destination;
-use ke_game::object::{Creature, Kind, Object, ObjectType};
+use ke_game::object::ObjectType;
 use ke_game::script::Table;
-use ke_game::{Content, Happening, Output, World, module, step};
+use ke_game::{Content, Happening, Output, World, step};
 use ke_script::{Fault, signatures};
-
-fn install(variable: &str) -> Install {
-    let root = PathBuf::from(std::env::var_os(variable).unwrap_or_else(|| panic!("{variable} isn't set")));
-    Install::open(root).expect("an install")
-}
-
-fn load(install: &Install, name: &str) -> Content {
-    let mut resources = install.resources().clone();
-    resources.mount_module(resref(name), None).expect("the module");
-    let texts = install.talk_table().expect("the texts");
-    Content::read(install.game(), Arc::new(texts), &resources).expect("readable files")
-}
 
 /// Which scripts started in each step, and on what. Pieces of scripts are left out.
 struct Course {
@@ -39,10 +24,7 @@ struct Course {
 /// Starts a campaign in a module and makes steps. Every script must run without a fault, apart from actions that nobody
 /// has written yet.
 fn play(content: &Content, name: &str, steps: usize) -> Course {
-    let mut world = World::new(1);
-    module::begin(&mut world, content);
-    module::add_player(&mut world, Object::new(Kind::Creature(Box::<Creature>::default()), "player"));
-    module::open(&mut world, content, &Destination::entry(resref(name))).expect("the module opens");
+    let mut world = begin(content, name);
     let mut output = Output::recording();
     let steps = (0..steps).map(|_| {
         step(&mut world, content, &StepInput::default(), &mut output);

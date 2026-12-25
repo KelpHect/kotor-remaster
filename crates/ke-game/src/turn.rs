@@ -5,6 +5,7 @@ use ke_reflect::Reflect;
 
 use crate::ai;
 use crate::clock::Time;
+use crate::encounter;
 use crate::event;
 use crate::object::{Hook, ObjectType};
 use crate::script::Ctx;
@@ -125,6 +126,7 @@ fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
             beat(ctx, id, First::Skipped);
             task::work(ctx, id);
         }
+        Some(ObjectType::Encounter) => encounter::take_turn(ctx, id),
         // Triggers don't (K1 0x0058d760).
         Some(ObjectType::Trigger) => {
             beat(ctx, id, First::Kept);

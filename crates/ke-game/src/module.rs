@@ -20,6 +20,7 @@ use crate::ai::{self, Routine};
 use crate::area::{self, Area, Arrival, Destination, Module};
 use crate::clock::Clock;
 use crate::content::Content;
+use crate::encounter::Spot;
 use crate::event::{Event, Events, Last, Signal, What};
 use crate::faction::Factions;
 use crate::globals::{Global, Globals};
@@ -301,7 +302,13 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
     for (id, place) in triggers {
         world.area.regions.push(Region::new(id, around(place.position, &place.corners)));
     }
-    let make = |from: &_, place: &EncounterPlace, _: &mut _| template::encounter(from, content).at(place.position);
+    let make = |from: &_, place: &EncounterPlace, _: &mut _| {
+        let mut encounter = template::encounter(from, content).at(place.position);
+        if let Some(part) = encounter.encounter_mut() {
+            part.spots = place.spawn_points.iter().map(Spot::read).collect();
+        }
+        encounter
+    };
     for (id, place) in add_all(world, content, &area.encounters, make) {
         world.area.regions.push(Region::new(id, around(place.position, &place.corners)));
     }

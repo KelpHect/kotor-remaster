@@ -64,6 +64,7 @@ use crate::animation;
 use crate::clock::Time;
 use crate::combat::Harm;
 use crate::content::Content;
+use crate::encounter::Encounter;
 use crate::event::Last;
 use crate::item::{Item, Store};
 use crate::module::Passage;
@@ -279,7 +280,7 @@ kinds! {
     /// A merchant's stock.
     Store(Store, store, store_mut) = 128;
     /// A piece of ground that brings in creatures.
-    Encounter = 256;
+    Encounter(Encounter, encounter, encounter_mut) = 256;
     /// A sound.
     Sound = 512;
 }

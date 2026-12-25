@@ -4,14 +4,18 @@
 
 pub mod goods;
 
-use ke_formats::{Game, ResId, ResRef, ResType, TwoDa};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ke_formats::{Game, Install, ResId, ResRef, ResType, TwoDa};
 use ke_frame::{Command, ObjectId, StepInput};
-use ke_game::area::{self, Arrival};
+use ke_game::area::{self, Arrival, Destination};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::script::Ctx;
 use ke_game::trigger::Region;
-use ke_game::{Content, Happening, Output, World, step};
+use ke_game::{Content, Happening, Output, World, module, step};
 use ke_math::Vec3;
+use ke_rules::{Rules, testing};
 use ke_script::{Action, Machine, Program, signatures};
 
 /// A world, what it knows and what the last step put out.
@@ -28,6 +32,18 @@ impl Play {
         world.module.object = world.add(Object::new(Kind::Module, "module"));
         world.area.object = world.add(Object::new(Kind::Area, "area"));
         Self { world, content: Content::new(game), output: Output::recording() }
+    }
+
+    /// Adds the made-up tables of the rules.
+    pub fn add_rules(&mut self) {
+        let game = self.content.game();
+        let find = if game == Game::K1 { testing::tables } else { testing::k2_tables };
+        let read = |name: &str| {
+            let table = find(name)?;
+            self.content.insert(ResId::new(resref(name), ResType::TWO_DA), table.clone());
+            Some(table)
+        };
+        Rules::load(game, read).expect("the made-up tables are whole");
     }
 
     /// Adds a script.
@@ -133,6 +149,29 @@ impl Play {
         }
         panic!("nothing ran in 10,000 steps");
     }
+}
+
+/// The install that an environment variable names.
+pub fn install(variable: &str) -> Install {
+    let root = PathBuf::from(std::env::var_os(variable).unwrap_or_else(|| panic!("{variable} isn't set")));
+    Install::open(root).expect("an install")
+}
+
+/// What a module of an install needs.
+pub fn load(install: &Install, name: &str) -> Content {
+    let mut resources = install.resources().clone();
+    resources.mount_module(resref(name), None).expect("the module");
+    let texts = install.talk_table().expect("the texts");
+    Content::read(install.game(), Arc::new(texts), &resources).expect("readable files")
+}
+
+/// A campaign that starts in a module, with a player's character of no particular kind.
+pub fn begin(content: &Content, name: &str) -> World {
+    let mut world = World::new(1);
+    module::begin(&mut world, content);
+    module::add_player(&mut world, Object::new(Kind::Creature(Box::default()), "player"));
+    module::open(&mut world, content, &Destination::entry(resref(name))).expect("the module opens");
+    world
 }
 
 pub fn resref(name: &str) -> ResRef {

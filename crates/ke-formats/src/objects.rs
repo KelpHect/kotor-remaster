@@ -586,7 +586,7 @@ view! {
 
     /// What a template leaves at its default and only saved games contain.
     pub struct EncounterState {
-        has_started: bool = field_or("Started", true),
+        has_started: bool = field("Started"),
         is_exhausted: bool = field("Exhausted"),
         spawned: i32 = field("NumberSpawned"),
         current_spawns: i32 = field("CurrentSpawns"),

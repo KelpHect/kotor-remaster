@@ -1,5 +1,6 @@
 use crate::base_item::{BaseItem, read_base_items};
 use crate::class::{Class, SharedTables, read_classes};
+use crate::encounter::EncounterRules;
 use crate::experience::Rewards;
 use crate::feat::{Feat, read_feats};
 use crate::power::{ForceCosts, Power, read_powers, recommended_power};
@@ -33,6 +34,7 @@ pub struct Rules {
     /// The rows of `autobalance.2da`, which only K2 has.
     pub(crate) balances: Vec<Balance>,
     pub(crate) shields: Vec<EnergyShield>,
+    encounters: EncounterRules,
 }
 
 impl Rules {
@@ -77,6 +79,7 @@ impl Rules {
             recovery: Recovery::read(game, &mut source)?,
             balances: read_balances(&mut source)?,
             shields: read_shields(&mut source)?,
+            encounters: EncounterRules::read(&mut source)?,
             classes,
             feats,
             experience,
@@ -156,6 +159,11 @@ impl Rules {
     /// The power recommended at `place`, from 1, to someone whose alignment is in `group`.
     pub fn recommended_power(&self, group: AlignmentGroup, place: u16) -> Option<PowerId> {
         recommended_power(&self.powers, group, place)
+    }
+
+    /// How encounters choose their creatures.
+    pub fn encounters(&self) -> &EncounterRules {
+        &self.encounters
     }
 
     /// The highest character level: 20 in K1, 50 in K2.

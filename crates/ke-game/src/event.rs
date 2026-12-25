@@ -12,6 +12,7 @@ use crate::ai;
 use crate::clock::Time;
 use crate::combat;
 use crate::door;
+use crate::encounter;
 use crate::item;
 use crate::module;
 use crate::object::remains::{self, End};
@@ -78,6 +79,8 @@ pub enum Signal {
     Click(ObjectId),
     /// The picture is dark, and the crossing that this creature began goes on.
     Cross(ObjectId, u8),
+    /// The last creature that an encounter brought in is dead.
+    Exhausted,
     /// Something of a fight happens to it.
     Combat(combat::News),
     /// Somebody did something to it, as one does with doors and boxes.
@@ -211,6 +214,7 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
         }
         Signal::Enter(creature) => {
             last.entering = creature;
+            encounter::start(ctx, target, creature);
             Hook::Enter
         }
         Signal::Exit(creature) => {
@@ -230,6 +234,7 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
             Hook::Click
         }
         Signal::Cross(creature, number) => return module::finish_crossing(ctx, target, creature, number),
+        Signal::Exhausted => Hook::Exhausted,
         Signal::Combat(news) => return combat::hear(ctx, caller, target, news),
         Signal::Touched(touch) => match touch.hear(object, caller) {
             Some(hook) => hook,

@@ -15,6 +15,7 @@ use crate::ai::{Routine, Senses};
 use crate::animation::Manner;
 use crate::content::Content;
 use crate::door::{Door, Leaf};
+use crate::encounter::Encounter;
 use crate::item::{Contents, Goods, Item, Store};
 use crate::module::Passage;
 use crate::placeable::{Placeable, Pose};
@@ -291,7 +292,8 @@ pub(crate) fn trigger(from: &Utt, content: &Content) -> Object {
 
 /// An encounter.
 pub(crate) fn encounter(from: &Ute, content: &Content) -> Object {
-    let mut object = Object::new(Kind::Encounter, content.encode(&from.tag));
+    let part = Encounter::read(from, content);
+    let mut object = Object::new(Kind::Encounter(Box::new(part)), content.encode(&from.tag));
     object.name = from.name.clone();
     let EncounterScripts { on_entered, on_exit, on_heartbeat, on_exhausted, on_user_defined } = from.scripts;
     object.hooks = hooks([

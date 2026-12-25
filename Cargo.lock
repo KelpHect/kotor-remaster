@@ -177,6 +177,7 @@ name = "ke-rules"
 version = "0.1.0"
 dependencies = [
  "ke-formats",
+ "ke-math",
  "ke-reflect",
 ]
 

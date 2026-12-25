@@ -1,5 +1,6 @@
 //! How objects go: bodies that stay, bodies that fade, and doors that leave an open hole.
 
+use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 
@@ -8,6 +9,7 @@ use crate::area;
 use crate::clock::Time;
 use crate::content::Content;
 use crate::door::{self, Leaf};
+use crate::encounter;
 use crate::event::{Event, What};
 use crate::item;
 use crate::placeable::Pose;
@@ -141,6 +143,8 @@ pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
     if object.door().is_some_and(|door| door.passage.is_some()) {
         return door::swing(ctx, id, Leaf::Destroyed);
     }
+    // K1 forgets this, so that an encounter waits for ever for a creature that a script has taken away.
+    let is_missed = end == End::Script && ctx.content.game() == Game::K2 && !world.is_dead(id);
     let fade = object.remains.fade;
     let now = world.clock.now();
     let stay = match (kind, end) {
@@ -151,6 +155,9 @@ pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
         _ => None,
     };
     item::let_go(ctx, id);
+    if is_missed {
+        encounter::lose(ctx.world, id);
+    }
     area::leave(ctx.world, id);
     ctx.world.turns.remove(id);
     if let (Some(object), Some(stay)) = (ctx.world.objects.remove(id), stay) {

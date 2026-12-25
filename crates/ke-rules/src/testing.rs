@@ -67,7 +67,7 @@ pub fn tables(name: &str) -> Option<TwoDa> {
     table_text(name).map(table)
 }
 
-/// The same as K2 has it.
+/// The table with this name as K2 has it.
 pub fn k2_tables(name: &str) -> Option<TwoDa> {
     match name {
         "regeneration" => Some(table(
@@ -208,6 +208,8 @@ numdice die rank\n0 **** **** ****\n1 **** **** 1\n2 **** **** 2\n3 **** **** 4\
             "
 tag percentxp\n0 Friend 80\n1 Robot 0\n2 c 80\n3 d 80\n4 e 80\n5 f 80\n6 g 80\n7 h 80\n8 i 80\n9 All 100\n10 Each 0"
         }
+        "fractionalcr" => "min\n0 0.4\n1 0.3\n2 0.2\n3 0.15",
+        "encdifficulty" => "value\n0 0\n1 1\n2 2\n3 5\n4 9",
         "exptable" => {
             "level xp\n0 1 0\n1 2 1000\n2 3 3000\n3 4 6000\n4 5 10000\n5 6 15000\n6 7 21000\n7 8 28000\n8 9 0xFFFFFFFF"
         }

@@ -94,7 +94,7 @@ fn creatures_of_encounters_beat_as_soon_as_they_spawn() {
     let mut play = Play::new(Game::K1);
     play.script("spawn", nothing());
     play.script("beat", nothing());
-    let encounter = play.place(Kind::Encounter, "encounter", 0.0);
+    let encounter = play.place(Kind::Encounter(Box::default()), "encounter", 0.0);
     let creature = play.place(Kind::Creature(Box::new(Creature { encounter, ..Creature::default() })), "c", 0.0);
     play.hook(creature, Hook::Spawn, "spawn");
     play.hook(creature, Hook::Heartbeat, "beat");

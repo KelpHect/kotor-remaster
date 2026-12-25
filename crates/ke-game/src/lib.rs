@@ -13,6 +13,7 @@ mod clock;
 pub mod combat;
 mod content;
 pub mod door;
+pub mod encounter;
 pub mod event;
 pub mod faction;
 mod frame;
@@ -63,6 +64,7 @@ fn register(table: &mut script::Table) {
     item::register(table);
     area::register(table);
     animation::handlers::register(table);
+    encounter::register(table);
     party::register(table);
     task::register(table);
 }

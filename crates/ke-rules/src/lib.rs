@@ -21,6 +21,7 @@ mod damage_bonus;
 mod damage_type;
 mod dice;
 mod effect;
+mod encounter;
 mod experience;
 mod feat;
 mod form;
@@ -64,6 +65,7 @@ pub use effect::{
     Change, Danger, DefencePart, Effect, EffectKind, Immunity, ItemKey, Opponent, Pool, Save, Source, Strike, Versus,
     WeaponPlace, is_immune,
 };
+pub use encounter::{Candidate, Crowd, EncounterRules, choose_any};
 pub use feat::Feat;
 pub use form::Form;
 pub use ids::{BaseItemId, ClassId, FeatId, PowerId, Race};
