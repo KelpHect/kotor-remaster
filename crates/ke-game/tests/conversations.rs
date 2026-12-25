@@ -5,7 +5,8 @@ mod common;
 use common::talks::{Scene, Shown, asks, dlg, line, only_if, says, to};
 use common::{Code, ran, resref};
 use ke_formats::dlg::{Dlg, DlgLink, DlgNode};
-use ke_formats::{Game, ResId, ResType, TwoDa};
+use ke_formats::gff::LocString;
+use ke_formats::{Game, TwoDa};
 use ke_frame::{Command, ObjectId, PlayerAction, SoundEvent, StepInput};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::party::summary::{self, News};
@@ -369,20 +370,36 @@ fn two_conditions_of_kotor_2_and_their_numbers() {
 
 #[test]
 fn texts_have_the_names_in_them() {
-    let entry = DlgNode { links: vec![to(0)], ..line("<CUSTOM10>, <<b> <Sir/Madam> of level <Level> <foo>") };
+    let words = "<CUSTOM10>, <<b> <Sir/Madam> <FirstName> <FullName> of level <Level> <foo>";
+    let entry = DlgNode { links: vec![to(0)], ..line(words) };
     let mut scene = Scene::with(Game::K1, dlg(vec![to(0)], vec![entry], vec![line("Bye, <CUSTOM9>.")]));
-    let table =
-        "2DA V2.0\n\ntoken actioncode default strref1 strref2 strref3 strref4\n0 Level 10 x **** **** **** ****\n";
-    scene
-        .play
-        .content
-        .insert(ResId::new(resref("stringtokens"), ResType::TWO_DA), TwoDa::read(table.as_bytes()).expect("a table"));
+    scene.play.rows("stringtokens", "token actioncode\n0 Level 10\n1 FirstName 3\n2 FullName 2");
+    let words = |text: &str| LocString { strref: None, texts: vec![(0, text.as_bytes().to_vec())] };
+    let player = scene.play.object(scene.player);
+    player.name = words("Ann");
+    player.creature_mut().expect("a creature").last_name = words("Ost");
     for number in [9, 10] {
         let set = Code::new().string("Hello").int(number).call(Action::SetCustomToken);
         scene.play.printed(scene.guard, set);
     }
     scene.start();
-    assert_eq!(scene.shown(), says("Hello, <b> <UNRECOGNIZED TOKEN> of level 0 <UNRECOGNIZED TOKEN>"));
+    assert_eq!(scene.shown(), says("Hello, <b> <UNRECOGNIZED TOKEN> Ann Ann Ost of level 0 <UNRECOGNIZED TOKEN>"));
+}
+
+#[test]
+fn whoever_fights_meanwhile_still_says_his_next_line() {
+    let by_other = |text| DlgNode { speaker: "other".into(), ..line(text) };
+    let entries = vec![DlgNode { links: vec![to(0)], ..by_other("One.") }, by_other("Two.")];
+    let mut scene = Scene::with(Game::K1, dlg(vec![to(0)], entries, vec![DlgNode { links: vec![to(1)], ..line("") }]));
+    let other = scene.play.creature("other", 2.0);
+    scene.start();
+    assert_eq!(scene.shown(), says("One."));
+    let has_part = |scene: &Scene| scene.play.world.dialogue.has_part(other);
+    assert!(has_part(&scene));
+    scene.play.act(|ctx| dialogue::drop_out(ctx, other));
+    assert!(!has_part(&scene));
+    scene.wait();
+    assert_eq!((scene.shown(), has_part(&scene)), (says("Two."), true));
 }
 
 #[test]

@@ -301,15 +301,21 @@ fn memory() -> u64 {
     String::from_utf8_lossy(&answer).trim().parse::<u64>().expect("a number") >> 20
 }
 
-/// Chooses the first answer and skips every line, until nobody talks any more.
+/// Chooses the first answer and skips every line, until nobody has talked for a second. Some begin a little later.
 fn click_through(host: &mut Host) {
     const ENTER: u8 = 28;
     let open = |host: &mut Host| after(host, 5);
+    let mut quiet = 0;
     for _ in 0..600 {
         let (screens, movie) = open(host);
         if movie.is_none() && screens == ["mipc2"] {
-            return;
+            quiet += 1;
+            if quiet == 12 {
+                return;
+            }
+            continue;
         }
+        quiet = 0;
         host.key(if movie.is_some() { ESCAPE } else { ENTER }, 1, soon()).expect("the game hears it");
     }
     panic!("somebody still talks: {:?}", open(host));

@@ -41,6 +41,8 @@ pub struct Talk {
     /// Who is meant by the tags of its lines. A tag keeps its object to the end, also when there was none
     /// (K1 0x0059fc30).
     speakers: Vec<(Text, ObjectId)>,
+    /// Those of them who have begun to fight, until they speak again.
+    absent: Vec<ObjectId>,
     /// The line that is spoken, or was last: its place among the entries.
     entry: u32,
     /// Its words.
@@ -150,6 +152,7 @@ impl Talk {
             owner,
             partner,
             speakers: Vec::new(),
+            absent: Vec::new(),
             entry: 0,
             line: Text::default(),
             pieces: VecDeque::new(),
@@ -207,7 +210,8 @@ impl Talk {
 
     /// Whether an object takes part.
     pub fn has_part(&self, id: ObjectId) -> bool {
-        id.is_valid() && (id == self.owner || id == self.partner || self.speakers.iter().any(|(_, other)| *other == id))
+        let speaks = || self.speakers.iter().any(|(_, other)| *other == id) && !self.absent.contains(&id);
+        id.is_valid() && (id == self.owner || id == self.partner || speaks())
     }
 
     /// Whether the player sees it. Before the first line there is nothing to see.
@@ -735,9 +739,14 @@ fn speaker(ctx: &mut Ctx<'_>, tag: &str) -> Option<ObjectId> {
     let place = owner.position();
     let known = talk.speakers.iter().find(|(known, _)| *known == tag).map(|(_, id)| *id);
     let id = known.unwrap_or_else(|| named(ctx.world, owner, &tag, Some(RANGE)).unwrap_or_default());
+    let talk = self::talk(ctx)?;
+    let comes_back = talk.absent.contains(&id);
+    talk.absent.retain(|other| *other != id);
     if known.is_none() {
+        talk.speakers.push((tag, id));
+    }
+    if known.is_none() || comes_back {
         join(ctx.world, id);
-        self::talk(ctx)?.speakers.push((tag, id));
     }
     let speaker = ctx.world.objects.get(id)?;
     (speaker.position().distance_squared(place) <= RANGE * RANGE).then_some(id)
@@ -786,13 +795,14 @@ pub(super) fn resume(world: &mut World, id: ObjectId) {
 }
 
 /// Somebody no longer takes part (K1 0x004cb4f0, 0x004cd660). Without its owner or its partner the conversation is broken
-/// off.
+/// off. Everybody else is there again with his next line.
 pub(super) fn leave(ctx: &mut Ctx<'_>, id: ObjectId) {
     let content = ctx.content;
     let Some(talk) = talk(ctx) else { return };
     if id != talk.owner && id != talk.partner {
-        let parts = talk.speakers.iter_mut().filter(|(_, speaker)| *speaker == id);
-        parts.for_each(|(_, speaker)| *speaker = ObjectId::INVALID);
+        if !talk.absent.contains(&id) {
+            talk.absent.push(id);
+        }
         return;
     }
     if let Some(file) = file(content, talk.file) {

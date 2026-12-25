@@ -7,7 +7,7 @@ use ke_rules::AlignmentGroup;
 use ke_script::Text;
 
 use crate::content::Content;
-use crate::object::Creature;
+use crate::object::{Creature, Object};
 use crate::world::World;
 
 /// The words for the player's character: those for a woman or those for a man.
@@ -102,11 +102,16 @@ fn words_for(world: &World, content: &Content, token: &[u8]) -> Words {
     let Some((kind, texts)) = found else { return Words::None };
     let gender = gender(world);
     let text = |number: i32| content.text(number as u32, gender);
-    let player = world.objects.get(world.party.player).and_then(|player| player.creature());
+    let hero = world.objects.get(world.party.player);
+    let player = hero.and_then(Object::creature);
     let clock = world.clock.time_of_day();
     Words::These(match kind {
         0 => text(texts[0]),
         1 => text(texts[usize::from(gender == Gender::Female)]),
+        // The name that the player gave himself is that of his character.
+        2 | 23 => hero.map(|hero| hero.full_name(content, gender)).unwrap_or_default(),
+        3 => hero.map(|hero| content.words(&hero.name, gender)).unwrap_or_default(),
+        4 => player.map(|player| content.words(&player.last_name, gender)).unwrap_or_default(),
         // The texts for good, evil and neutral characters (K1 0x00674b90).
         14 => text(match player.map(|player| player.sheet.alignment.group()) {
             Some(AlignmentGroup::Light) => texts[0],
