@@ -36,7 +36,7 @@ pub mod trigger;
 mod turn;
 mod world;
 
-pub use campaign::Campaign;
+pub use campaign::{Campaign, saves_itself};
 pub use clock::{Clock, Time, TimeOfDay};
 pub use content::{Content, Resource};
 pub use frame::{snapshot, view};

@@ -27,7 +27,7 @@ use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{BaseItem, BaseItemId, ItemKey, RawProperty, Rules, Slot, item_price};
 
-pub(crate) use furnish::Furnish;
+pub(crate) use furnish::{Furnish, supply};
 pub(crate) use handlers::{ACTIVATED, activated, register};
 pub use inventory::{Inventory, hand_over};
 pub use loot::Contents;

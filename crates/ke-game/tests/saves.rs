@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::{env, io};
 
 use common::{Code, Play, resref};
-use ke_formats::gff::{Gff, Struct, Value};
+use ke_formats::gff::{Gff, LocString, Struct, Value};
 use ke_formats::{ArchiveKind, ArchiveWriter, ErfStamp, Game, Install, ReadError, ResId, ResType};
 use ke_frame::StepInput;
 use ke_game::object::{Object, ObjectType};
@@ -71,7 +71,7 @@ fn module_archive(area: &str) -> Vec<u8> {
         let parameter = fields(1, &[("Type", Value::U32(kind)), ("Value", value)]);
         fields(0, &[("ActionId", Value::U32(id)), ("NumParams", Value::U16(1)), ("Paramaters", list([parameter]))])
     };
-    let tasks = [task(30, 2, Value::F32(60.0)), task(999, 1, Value::I32(1)), task(37, 5, piece(2, "then", PLAYER))];
+    let tasks = [task(30, 2, Value::F32(60.0)), task(999, 1, Value::I32(1)), task(37, 5, piece(2, "then", 5))];
     let words = [1, 0, 1 << 31].map(|word| fields(0, &[("Variable", Value::U32(word))]));
     let bytes = [0, 200].map(|byte| fields(0, &[("Variable", Value::U8(byte))]));
     let table = fields(0, &[("BitArray", list(words)), ("ByteArray", list(bytes))]);
@@ -88,6 +88,7 @@ fn module_archive(area: &str) -> Vec<u8> {
         ("PerceptionList", list([notices(3, 1), notices(PLAYER, 3), notices(PLAYER + 1, 3)])),
         ("SWVarTable", Value::Struct(table)),
         ("ActionList", list(tasks)),
+        ("ItemList", list([object(0, 5, "blaster", 0.0, &[])])),
     ];
     let creatures = [object(4, 2, "Guard", 1.0, &guard), object(4, 3, "Cook", 2.0, &[("ScriptSpawn", name("spawn"))])];
     let door = object(8, 4, "Gate", 9.0, &[("OpenState", Value::U8(1)), ("HP", Value::I16(5))]);
@@ -120,7 +121,7 @@ fn module_archive(area: &str) -> Vec<u8> {
         ("Mod_StartMonth", Value::U8(1)),
         ("Mod_StartDay", Value::U8(1)),
         ("Mod_StartHour", Value::U8(3)),
-        ("Mod_NextObjId0", Value::U32(5)),
+        ("Mod_NextObjId0", Value::U32(6)),
         ("Mod_PlayerList", list([player])),
         ("EventQueue", list([event])),
     ];
@@ -144,7 +145,22 @@ fn save_files() -> BTreeMap<&'static str, Vec<u8>> {
     };
     let factions =
         [("FactionList", list([0, 1, 2].map(Struct::new))), ("RepList", list([standing(0, 1, 5), standing(2, 1, 60)]))];
+    let item = |tag: &str, count: u16| {
+        fields(
+            0,
+            &[
+                ("Tag", text(tag)),
+                ("StackSize", Value::U16(count)),
+                ("DescIdentified", Value::LocString(LocString::default())),
+            ],
+        )
+    };
     let mut archive = ArchiveWriter::new();
+    archive.add(
+        resref("inventory"),
+        ResType::RES,
+        &gff(&[("ItemList", list([item("medpac", 3), item("armband", 1)]))]),
+    );
     archive.add(resref("repute"), ResType::FAC, &gff(&factions));
     archive.add(resref("first"), ResType::SAV, &module_archive("first"));
     archive.add(resref("second"), ResType::SAV, &module_archive("second"));
@@ -155,9 +171,14 @@ fn save_files() -> BTreeMap<&'static str, Vec<u8>> {
         ("CatNumber", named("OF_A_MOD")),
         ("ValNumber", Value::Binary(vec![255])),
     ];
+    let party = [
+        ("PT_GOLD", Value::U32(250)),
+        ("PT_PAZAAKCARDS", list([4, 0].map(|count| fields(0, &[("PT_PAZAAKCOUNT", Value::I32(count))])))),
+        ("PT_COST_MULT_LIST", list([1.0, 1.5].map(|factor| fields(0, &[("PT_COST_MULT_VALUE", Value::F32(factor))])))),
+    ];
     BTreeMap::from([
         ("savenfo.res", gff(&[("LASTMODULE", text("First")), ("TIMEPLAYED", Value::U32(77))])),
-        ("PARTYTABLE.res", gff(&[])),
+        ("PARTYTABLE.res", gff(&party)),
         ("GLOBALVARS.res", gff(&globals)),
         ("SAVEGAME.sav", archive.into_erf(ArchiveKind::Mod, ErfStamp { year: 0, day: 0, description: 0 })),
     ])
@@ -222,6 +243,14 @@ fn a_save_becomes_a_world() {
     assert_eq!(world.globals.get("done"), Some(&ke_game::Global::Boolean(true)));
     assert_eq!(world.globals.get("of_a_mod"), Some(&ke_game::Global::Number(-1)));
 
+    let supplies = &world.supplies;
+    let tags = supplies.items.items().iter().map(|id| world.objects.get(*id).expect("an item"));
+    let tags: Vec<_> = tags.map(|item| (item.tag().to_string(), item.item().expect("an item").count)).collect();
+    assert_eq!(tags, [("medpac".to_owned(), 3), ("armband".to_owned(), 1)], "in the order of the save");
+    assert_eq!((supplies.purse.credits, supplies.cards[0], supplies.price_factors.len()), (250, 4, 1));
+    assert_eq!(one(world, "blaster").item().expect("an item").holder, guard.id());
+    assert_eq!(world.campaign.played(), 77);
+
     // The guard was alive when the game was saved, the cook wasn't yet.
     let mut printed = Vec::new();
     for _ in 0..5 {
@@ -238,7 +267,7 @@ fn a_save_becomes_a_world() {
         play.step();
         late.extend(play.output.printed.drain(..).map(|text| (steps / 60, text)));
     }
-    assert_eq!(late, [(30, "late".into()), (30, "guard".into()), (60, "then".into()), (60, String::new())]);
+    assert_eq!(late, [(30, "late".into()), (30, "guard".into()), (60, "then".into()), (60, "blaster".into())]);
 }
 
 #[test]

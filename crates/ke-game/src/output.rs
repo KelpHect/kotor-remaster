@@ -17,6 +17,8 @@ pub struct Output {
     pub failed: Vec<ScriptError>,
     /// Content that the files of the game don't have although something asked for it.
     pub missing: BTreeSet<ResRef>,
+    /// Whether a script wants the game to save itself after this step.
+    pub save: bool,
     /// Every script and action in their order, when somebody wants to know.
     record: Option<Vec<Happening>>,
 }
@@ -60,6 +62,7 @@ impl Output {
         self.printed.clear();
         self.failed.clear();
         self.missing.clear();
+        self.save = false;
         if let Some(record) = &mut self.record {
             record.clear();
         }

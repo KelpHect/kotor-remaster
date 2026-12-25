@@ -108,6 +108,17 @@ impl Furnish for Utm {
     }
 }
 
+/// Gives the party what a saved game says that it has together, in the same order (K1 0x00565d20). Its player's character
+/// has to be there already.
+pub(crate) fn supply(world: &mut World, content: &Content, items: &[HeldItem]) {
+    for held in items {
+        let Some(id) = held_item(world, content, held) else { continue };
+        set_holder(world, id, world.party.player, false, None);
+        let last = world.supplies.items.items().len();
+        world.supplies.items.insert(last, id);
+    }
+}
+
 /// An item that somebody has. His template says whether it stays behind when he dies.
 fn held_item(world: &mut World, content: &Content, held: &HeldItem) -> Option<ObjectId> {
     let item = make(world, content, &held.item)?;

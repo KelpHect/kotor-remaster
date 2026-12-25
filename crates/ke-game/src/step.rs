@@ -25,6 +25,7 @@ use crate::world::World;
 pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mut Output) {
     output.clear();
     world.clock.advance();
+    world.campaign.count_step();
     let mut machine = Machine::new(content.game());
     let mut ctx = Ctx::new(world, content, output, &mut machine);
     for command in &input.commands {

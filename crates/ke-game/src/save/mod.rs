@@ -1,12 +1,17 @@
-//! Saves of the original.
+//! Saved games: ours, and those of the original.
 //!
-//! A save is a folder. Its largest file is an archive with the companions, the inventory, what the factions think, and an
+//! Ours is the whole world with a [`Header`] for the list, in a file that [`Saves`] keeps. What it goes on with is exactly
+//! what was there.
+//!
+//! A save of the original is a folder. Its largest file is an archive with the companions, the inventory, what the factions think, and an
 //! archive for every module where the party has been. Those are read all at once, so that a world from a save is like any
 //! other: it knows the modules that the party has left, and they need nothing of the save any more.
 //!
 //! What a save can't say is as in the original after loading: a creature starts its rhythm anew, nobody remembers the last
 //! events, and the module runs its scripts for the party's arrival once more (K1 0x004b5c50).
 
+mod folder;
+mod header;
 mod modules;
 mod numbers;
 mod original;
@@ -18,9 +23,12 @@ use std::path::PathBuf;
 
 use ke_formats::gff::{Gff, Struct};
 use ke_formats::{FormatError, ReadError};
+use ke_reflect::binary::DocumentError;
 
 use crate::module::OpenError;
 
+pub use folder::{Save, SaveError, Saves, Slot};
+pub use header::Header;
 pub(crate) use numbers::Numbers;
 pub use original::OriginalSave;
 
@@ -31,6 +39,8 @@ pub enum LoadError {
     File(ReadError),
     /// The files are whole, but there is no game without this.
     Lacks(&'static str),
+    /// The world in it can't be read.
+    World(DocumentError),
     /// The module can't be opened.
     Module(OpenError),
 }
@@ -40,6 +50,7 @@ impl fmt::Display for LoadError {
         match self {
             Self::File(error) => error.fmt(f),
             Self::Lacks(what) => write!(f, "the save has no {what}"),
+            Self::World(error) => error.fmt(f),
             Self::Module(error) => error.fmt(f),
         }
     }
@@ -50,6 +61,7 @@ impl Error for LoadError {
         match self {
             Self::File(error) => Some(error),
             Self::Lacks(_) => None,
+            Self::World(error) => Some(error),
             Self::Module(error) => Some(error),
         }
     }

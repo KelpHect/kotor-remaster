@@ -5,10 +5,11 @@ use std::sync::Arc;
 use ke_formats::gff::Struct;
 use ke_formats::ifo::ModuleTime;
 use ke_formats::objects::Utc;
-use ke_formats::save::{AutosaveInfo, GlobalVars, SaveInfo};
+use ke_formats::save::{AutosaveInfo, GlobalVars, Inventory, PartyTable, SaveInfo};
 use ke_formats::{Archive, CodePage, Fac, ReadError, ResId, ResRef, ResType};
 use ke_frame::ObjectId;
 use ke_math::Vec3;
+use ke_rules::BaseItemId;
 use ke_script::{Location, Text};
 
 use super::modules::{SavedModule, give_state};
@@ -18,7 +19,7 @@ use crate::area::Destination;
 use crate::content::Content;
 use crate::faction::Factions;
 use crate::globals::Global;
-use crate::item::Furnish;
+use crate::item::{self, Furnish, Purse};
 use crate::module;
 use crate::object::template;
 use crate::world::World;
@@ -34,6 +35,7 @@ pub struct OriginalSave {
     party: Struct,
     globals: Struct,
     factions: Option<Struct>,
+    inventory: Option<Struct>,
     modules: Vec<SavedModule>,
     /// The player's character on the way to the module. Only automatic saves have it.
     traveller: Option<Struct>,
@@ -70,13 +72,13 @@ impl OriginalSave {
         for entry in archive.entries().iter().filter(|entry| entry.id.kind == ResType::SAV) {
             modules.push(SavedModule::read(entry.id.name, &archive.open_inner(entry)?)?);
         }
-        let factions = archive.find(ResId::new(ResRef::new("repute").unwrap_or_default(), ResType::FAC));
-        let factions = match factions {
-            Some(entry) => Some(parse(archive.path().join(entry.id.to_string()), &archive.read(entry)?)?),
-            None => None,
+        let inside = |name: &str, kind: ResType| -> Result<Option<Struct>, ReadError> {
+            let entry = archive.find(ResId::new(ResRef::new(name).unwrap_or_default(), kind));
+            entry.map(|entry| parse(archive.path().join(entry.id.to_string()), &archive.read(entry)?)).transpose()
         };
+        let (factions, inventory) = (inside("repute", ResType::FAC)?, inside("inventory", ResType::RES)?);
         let (party, globals) = (file("PARTYTABLE.res")?, file("GLOBALVARS.res")?);
-        Ok(Self { information, module, party, globals, factions, modules, traveller })
+        Ok(Self { information, module, party, globals, factions, inventory, modules, traveller })
     }
 
     /// The module in which the party is, or to which it goes in an automatic save.
@@ -94,6 +96,7 @@ impl OriginalSave {
     pub fn world(&self, content: &Content) -> Result<World, LoadError> {
         let mut world = World::new(self.information.time_played);
         module::begin(&mut world, content);
+        world.campaign.go_on(self.information.time_played, self.information.cheat_used);
         self.read_globals(&mut world, content);
         if let Some(factions) = &self.factions {
             world.factions = Factions::from_save(&Fac::read(factions, content.code_page()));
@@ -134,6 +137,8 @@ impl OriginalSave {
             }
         }
 
+        self.read_supplies(&mut world, content);
+
         let mut destination = Destination::entry(self.module);
         if let Some(journey) = &self.information.autosave {
             destination.waypoint = Text::new(journey.start_waypoint.as_bytes());
@@ -146,6 +151,23 @@ impl OriginalSave {
             world.module.entry_direction = vector(player, ["XOrientation", "YOrientation", "ZOrientation"]);
         }
         Ok(world)
+    }
+
+    /// What the party has together (K1 0x00565d20, K2 0x005fbf60).
+    fn read_supplies(&self, world: &mut World, content: &Content) {
+        let party = PartyTable::read(&self.party, content.code_page());
+        let supplies = &mut world.supplies;
+        supplies.purse = Purse {
+            credits: party.gold as i32,
+            components: party.k2.components as i32,
+            chemicals: party.k2.chemicals as i32,
+        };
+        supplies.cards.iter_mut().zip(&party.pazaak_cards).for_each(|(cards, count)| *cards = *count);
+        let factors = (0..).map(BaseItemId).zip(party.cost_multipliers);
+        supplies.price_factors = factors.filter(|(_, factor)| *factor != 1.0).collect();
+        if let Some(inventory) = &self.inventory {
+            item::supply(world, content, &Inventory::read(inventory, content.code_page()).items);
+        }
     }
 
     /// The clock goes on where it was. An automatic save has the time in another file.
