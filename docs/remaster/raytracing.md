@@ -612,7 +612,7 @@ grazing floors every frame (camera jitter alone moves their positions metres), w
 `--perf-log [n]` logs each pass's GPU time (averages over n frames, default 120).
 
 Measured 7 Dec, RX 9070 XT shared with up to three other GPU jobs (so absolute numbers carry noise), 1920x1080,
-full RT set, FSR native AA, `--gpu-times` GPU frame averages; lane/blog b93509b as "before":
+full RT set, FSR native AA, `--gpu-times` GPU frame averages; lane/blog 3596d53 as "before":
 
 | scene | before | culling (base rays) | culling + high |
 |---|---|---|---|
