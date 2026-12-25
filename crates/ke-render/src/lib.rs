@@ -7,6 +7,7 @@
 //! |---|---|
 //! | `scene` | the GPU scene: models, textures, materials, parts, lights, areas, cameras |
 //! | `classic` | the passes of the Classic frame, which looks like the original |
+//! | `remaster` | the passes of the Remaster frame, which works with light |
 //! | `interface` | the passes that draw the screens and movies, for both looks |
 //! | `effects` | what moves on its own: particles, bolts and the wind |
 //! | `water` | the Remaster's water: finding it in the files, waves, surfaces, shores, falls, the view from below |
@@ -27,6 +28,7 @@ mod classic;
 pub mod effects;
 mod error;
 mod interface;
+mod remaster;
 mod renderer;
 mod rows;
 mod scene;
@@ -38,5 +40,6 @@ mod shaders {
 }
 
 pub use error::RenderError;
-pub use renderer::Renderer;
+pub use remaster::RemasterSettings;
+pub use renderer::{Look, Renderer};
 pub use shot::Shot;

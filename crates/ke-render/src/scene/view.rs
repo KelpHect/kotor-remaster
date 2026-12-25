@@ -31,7 +31,11 @@ impl View {
     }
 
     pub(crate) fn constants(&self) -> ViewConstants {
-        let matrix = self.clip_from_world();
+        self.constants_with(self.clip_from_world())
+    }
+
+    /// The constants for a matrix that differs a little from the camera's own.
+    pub(crate) fn constants_with(&self, matrix: Mat4) -> ViewConstants {
         let fog = self.fog.unwrap_or(Fog { color: Vec3::ZERO, near: 0.0, far: f32::INFINITY });
         ViewConstants {
             clip_from_world: matrix,

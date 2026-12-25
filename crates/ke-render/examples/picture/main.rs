@@ -19,7 +19,8 @@ use ke_gpu::{AdapterChoice, Device, DeviceDesc, Format, Texture, TextureDesc, Te
 use ke_graph::{Extent, Graph, Picture};
 use ke_jobs::{Background, Workers};
 use ke_math::Vec3;
-use ke_render::{Renderer, Shot};
+use ke_reflect::json::Json;
+use ke_render::{Look, Renderer, Shot};
 
 const USAGE: &str = "\
 Draws pictures of modules without a window.
@@ -30,6 +31,9 @@ Draws pictures of modules without a window.
   --list <file>           takes many pictures instead: in every line a module, a camera and a file
   --size <w>x<h>          1280x720 when left out
   --steps <n>             steps of 1/60 s that the game makes before the picture; 0 when left out
+  --frames <n>            frames of the full size before the picture, for what needs several; 0 when left out
+  --look <look>           classic or remaster; classic when left out
+  --set <field>=<json>    changes a setting of the Remaster, such as exposure=0.5; as often as wanted
   --buffer <name>         shows another texture of the frame, such as depth
   --without-player        leaves the player's character out
   --install <folder>      the game; KOTOR_INSTALL when left out
@@ -42,6 +46,9 @@ struct Options {
     wanted: Vec<Wanted>,
     size: Extent,
     steps: u32,
+    frames: u32,
+    look: Look,
+    settings: Vec<(String, String)>,
     buffer: Option<String>,
     without_player: bool,
     install: PathBuf,
@@ -71,6 +78,9 @@ impl Options {
             wanted: Vec::new(),
             size: Extent::new(1280, 720),
             steps: 0,
+            frames: 0,
+            look: Look::Classic,
+            settings: Vec::new(),
             buffer: None,
             without_player: false,
             install: std::env::var_os("KOTOR_INSTALL").unwrap_or_default().into(),
@@ -102,6 +112,19 @@ impl Options {
                     options.size = Extent::new(width.parse()?, height.parse()?);
                 }
                 "--steps" => options.steps = value()?.parse()?,
+                "--frames" => options.frames = value()?.parse()?,
+                "--look" => {
+                    options.look = match value()?.as_str() {
+                        "classic" => Look::Classic,
+                        "remaster" => Look::Remaster,
+                        other => return Err(format!("there is no look {other}").into()),
+                    }
+                }
+                "--set" => {
+                    let setting = value()?;
+                    let (field, json) = setting.split_once('=').ok_or("a setting is <field>=<json>")?;
+                    options.settings.push((field.into(), json.into()));
+                }
                 "--buffer" => options.buffer = Some(value()?),
                 "--without-player" => options.without_player = true,
                 "--install" => options.install = value()?.into(),
@@ -185,10 +208,15 @@ impl Studio {
                 ..Default::default()
             })
         };
+        let mut renderer = Renderer::new(&device, assets.clone(), Format::Rgba8Unorm)?;
+        renderer.set_look(options.look)?;
+        for (field, json) in &options.settings {
+            ke_reflect::write_part(renderer.remaster_settings_mut(), field, &Json::parse(json)?)?;
+        }
         Ok(Self {
             workers: Workers::for_this_machine()?,
             graph: Graph::new(&device, Renderer::UPLOAD_BYTES)?,
-            renderer: Renderer::new(&device, assets.clone(), Format::Rgba8Unorm)?,
+            renderer,
             target: target("target", options.size)?,
             preview: target("preview", Extent::new(64, 36))?,
             assets,
@@ -230,8 +258,15 @@ impl Studio {
             self.draw(&before, &after, camera, None)?;
             before = after;
         }
+        for _ in 0..options.frames {
+            self.draw(&before, &before, camera, Some(options))?;
+        }
         let picture = self.draw(&before, &before, camera, Some(options))?.ok_or("there is no picture")?;
         if options.times {
+            // The graph knows the times of a frame when the third one after it starts.
+            for _ in 0..3 {
+                self.draw(&before, &before, camera, Some(options))?;
+            }
             for time in self.graph.times() {
                 println!("{:>8.3} ms GPU {:>8.3} ms CPU  {}", ms(time.gpu), ms(time.cpu), time.name);
             }

@@ -56,6 +56,19 @@ rows! {
     }
 }
 
+/// How much a surface hides of what is behind it, as far as its texture says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cover {
+    /// Everything.
+    Solid,
+    /// Everything, except for holes where alpha is low.
+    Holes,
+    /// As much as its alpha says.
+    SeeThrough,
+    /// Nothing: it is added to what is behind it.
+    Adds,
+}
+
 impl MaterialRow {
     /// Shines at its full colour, whatever the light.
     const DECAL: u32 = 1;
@@ -65,6 +78,8 @@ impl MaterialRow {
     const SOLID: u32 = 4;
     /// Both sides are drawn.
     const TWO_SIDED: u32 = 8;
+    /// The alpha of its texture says how much it hides. For the Remaster.
+    const SEE_THROUGH: u32 = 1 << 16;
 
     /// Whether something behind it is still hidden after it was drawn (K1 0x0047af70).
     pub(crate) fn writes_depth(&self) -> bool {
@@ -73,6 +88,16 @@ impl MaterialRow {
 
     pub(crate) fn is_two_sided(&self) -> bool {
         self.flags & Self::TWO_SIDED != 0
+    }
+
+    pub(crate) fn cover(&self) -> Cover {
+        let has = |flag| self.flags & flag != 0;
+        match () {
+            () if has(Self::ADDS) => Cover::Adds,
+            () if has(Self::SOLID) => Cover::Holes,
+            () if has(Self::SEE_THROUGH) => Cover::SeeThrough,
+            () => Cover::Solid,
+        }
     }
 }
 
@@ -205,6 +230,11 @@ impl Materials {
         // Everything else in a model is culled (K1 0x00401bb0); only this turns it off (0x00471860).
         if surface.is_blade {
             flags |= MaterialRow::TWO_SIDED;
+        }
+        // Where something is mirrored, alpha says how much of it, and the surface is solid (K1 0x0046ff70).
+        let has_alpha = texture.is_some_and(|texture| texture.asset.alpha_mean < 0.999);
+        if has_alpha && settings.environment.or(settings.bumpy_shiny).is_none() {
+            flags |= MaterialRow::SEE_THROUGH;
         }
         MaterialRow {
             texture: view(texture),

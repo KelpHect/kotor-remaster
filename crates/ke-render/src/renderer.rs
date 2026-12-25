@@ -7,16 +7,33 @@ use ke_movie::Picture;
 use crate::classic::Classic;
 use crate::effects::Effects;
 use crate::interface::Interface;
+use crate::remaster::{Remaster, RemasterSettings};
 use crate::scene::Scene;
 use crate::{RenderError, Shot};
 
 /// Draws frames of a world. One serves the whole program.
 #[derive(Debug)]
 pub struct Renderer {
+    device: Device,
+    output: Format,
     scene: Scene,
     effects: Effects,
+    look: Look,
     classic: Classic,
+    /// Made when it is wanted for the first time.
+    remaster: Option<Remaster>,
+    remaster_settings: RemasterSettings,
     interface: Interface,
+}
+
+/// The two ways in which the same world is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// The picture of the original.
+    #[default]
+    Classic,
+    /// The Remaster: light on surfaces that are made of something.
+    Remaster,
 }
 
 impl Renderer {
@@ -31,11 +48,35 @@ impl Renderer {
     /// Fails when the driver rejects a shader, or memory runs out.
     pub fn new(device: &Device, assets: Assets, output: Format) -> Result<Self, RenderError> {
         Ok(Self {
+            device: device.clone(),
+            output,
             effects: Effects::new(device, assets.clone())?,
             scene: Scene::new(device, assets)?,
+            look: Look::default(),
             classic: Classic::new(device, output)?,
+            remaster: None,
+            remaster_settings: RemasterSettings::default(),
             interface: Interface::new(device, output)?,
         })
+    }
+
+    /// Draws in another look from the next frame on. At first it is Classic. The first change to the Remaster takes a
+    /// moment.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the driver rejects a shader, or memory runs out. The look stays as it was then.
+    pub fn set_look(&mut self, look: Look) -> Result<(), RenderError> {
+        if look == Look::Remaster && self.remaster.is_none() {
+            self.remaster = Some(Remaster::new(&self.device, self.output)?);
+        }
+        self.look = look;
+        Ok(())
+    }
+
+    /// How the Remaster looks. A change shows in the next frame.
+    pub fn remaster_settings_mut(&mut self) -> &mut RemasterSettings {
+        &mut self.remaster_settings
     }
 
     /// Adds the passes that draw `shot` into `output`.
@@ -54,7 +95,11 @@ impl Renderer {
         self.scene.update(shot)?;
         self.effects.update(&self.scene, shot);
         let tables = self.scene.send(frame, shot.seconds)?;
-        self.classic.add(frame, &self.scene, tables, &mut self.effects, shot, output)
+        let Self { scene, effects, look, classic, remaster, remaster_settings, .. } = self;
+        match (look, remaster) {
+            (Look::Remaster, Some(remaster)) => remaster.add(frame, scene, tables, shot, remaster_settings, output),
+            _ => classic.add(frame, scene, tables, effects, shot, output),
+        }
     }
 
     /// Adds the pass that draws what the screens want over `output`, or over one colour when there is nothing else.

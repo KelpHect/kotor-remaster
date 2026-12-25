@@ -158,6 +158,15 @@ impl FigureId {
 }
 
 impl PartRow {
+    /// Whether it hides what is behind it, as far as the model and the game say it.
+    pub(crate) fn is_opaque(&self) -> bool {
+        self.alpha >= 1.0
+    }
+
+    pub(crate) fn has_fog(&self) -> bool {
+        self.flags & Self::NO_FOG == 0
+    }
+
     /// The fog of the area doesn't cover it.
     const NO_FOG: u32 = 1;
     /// It takes all the ambient light, whatever its material says.

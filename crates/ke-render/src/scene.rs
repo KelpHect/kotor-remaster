@@ -11,6 +11,7 @@ mod materials;
 mod models;
 mod plays;
 mod rigs;
+mod tasks;
 mod textures;
 mod view;
 
@@ -36,9 +37,10 @@ use models::Models;
 use rigs::Rigs;
 
 pub(crate) use figure::{Figure, FigureId, PartRow, Piece};
-pub(crate) use materials::MaterialRow;
+pub(crate) use materials::{Cover, MaterialRow};
+pub(crate) use tasks::Tasks;
 pub(crate) use textures::Textures;
-pub(crate) use view::View;
+pub(crate) use view::{View, ViewConstants};
 
 /// Everything that is drawn.
 #[derive(Debug)]
@@ -322,6 +324,10 @@ impl Scene {
             ModelClass::Character => self.area.shows(figure.place().translation),
             _ => self.area.shows(figure.middle()),
         }
+    }
+
+    pub(crate) fn part(&self, row: u32) -> &PartRow {
+        self.stock.parts.get(row)
     }
 
     pub(crate) fn material(&self, row: u32) -> &MaterialRow {

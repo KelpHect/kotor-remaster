@@ -33,7 +33,7 @@ impl Shot<'_> {
 }
 
 /// Whether a camera moved from one place to the other, and didn't cut to another view.
-fn is_same_shot(before: &Camera, after: &Camera) -> bool {
+pub(crate) fn is_same_shot(before: &Camera, after: &Camera) -> bool {
     /// The farthest a camera moves in a step, in metres. That is 120 metres in a second.
     const FARTHEST: f32 = 2.0;
     /// The cosine of the most it turns in a step: 10 degrees.

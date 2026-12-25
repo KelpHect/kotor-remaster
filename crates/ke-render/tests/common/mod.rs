@@ -83,6 +83,18 @@ impl Studio {
         self.draw(|renderer, frame, output| renderer.draw(frame, shot, output))
     }
 
+    /// Another texture of the frame that shows a moment, as its texels are stored.
+    pub fn buffer(&mut self, name: &str, snapshot: &Snapshot, camera: Camera) -> Picture {
+        let shot = Shot { before: snapshot, after: snapshot, fraction: 1.0, camera, seconds: 0.0 };
+        let mut frame = self.graph.begin(Extent::new(SIZE, SIZE)).expect("a frame starts");
+        let output = frame.output(&self.target);
+        self.renderer.draw(&mut frame, &shot, output).expect("the passes fit together");
+        let texture = frame.find_texture(name).expect("the frame has this texture");
+        let capture = frame.capture(texture).expect("memory for the picture");
+        frame.run(&self.workers).expect("the frame runs");
+        capture.wait().expect("the picture comes")
+    }
+
     /// What the screens draw over nothing. `pictures` are the textures for the numbers in the list.
     pub fn interface(&mut self, list: &DrawList, pictures: &[&str]) -> Picture {
         let hold = |name: &&str| self.assets.hold(self.assets.handle(name), Priority::Now);
