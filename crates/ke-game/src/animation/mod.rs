@@ -28,6 +28,7 @@ mod state;
 mod things;
 
 use ke_frame::ObjectId;
+use ke_math::{Vec2, Vec3};
 
 pub use clips::Clip;
 pub use manner::{Ambient, Manner};
@@ -175,12 +176,13 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
     for id in ctx.world.objects.placed().to_vec() {
         let is_down = is_down(ctx.world, id);
         hold(ctx, id, is_down, now);
+        let opponent = opponent(ctx.world, id);
         let World { objects, random, party, .. } = &mut *ctx.world;
         let Some(object) = objects.get_mut(id) else { continue };
         if !is_down {
             // The player's hand turns the leader, so its picture isn't behind.
             let is_steered = party.leader() == id && object.tasks.is_empty();
-            turn(object, is_steered, now, ctx.content);
+            turn(object, opponent, is_steered, now, ctx.content);
         }
         go_on(object, is_down, now, ctx.content, &mut random.motions);
     }
@@ -214,9 +216,17 @@ fn hold(ctx: &mut Ctx<'_>, id: ObjectId, is_down: bool, now: Moment) {
     }
 }
 
-/// Turns the picture of a creature to where the creature looks. Whoever is stunned or the like stays as it is.
-fn turn(object: &mut Object, is_steered: bool, now: Moment, content: &Content) {
-    let towards = object.orientation.truncate().extend(0.0).normalize_or_zero();
+/// Where the one stands that a creature fights with.
+fn opponent(world: &World, id: ObjectId) -> Option<Vec3> {
+    let opponent = world.objects.get(id)?.creature()?.combat.faces;
+    world.objects.get(opponent).map(Object::position)
+}
+
+/// Turns the picture of a creature to where the creature looks. In a fight that is always the opponent, and nobody waits
+/// for it (K1 0x0061a980, 0x00611850). Whoever is stunned or the like stays as it is.
+fn turn(object: &mut Object, opponent: Option<Vec3>, is_steered: bool, now: Moment, content: &Content) {
+    let way = opponent.map(|opponent| opponent - object.position()).filter(|way| way.truncate() != Vec2::ZERO);
+    let towards = way.unwrap_or(object.orientation).truncate().extend(0.0).normalize_or_zero();
     let Some(creature) = object.creature().filter(|creature| creature.manner.ambient == Ambient::None) else { return };
     if creature.manner.stand.facing() == Some(towards) {
         return;
@@ -227,7 +237,11 @@ fn turn(object: &mut Object, is_steered: bool, now: Moment, content: &Content) {
     let mut state = std::mem::take(&mut object.animation);
     if let Some(creature) = object.creature_mut() {
         let stand = &mut creature.manner.stand;
-        if is_steered && goes { stand.turn_at_once(towards) } else { stand.turn(towards, &mut state, now, &body) }
+        if way.is_some() || is_steered && goes {
+            stand.turn_at_once(towards);
+        } else {
+            stand.turn(towards, &mut state, now, &body);
+        }
     }
     object.animation = state;
 }

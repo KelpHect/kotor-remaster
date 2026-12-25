@@ -10,8 +10,7 @@ use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType, Rgb};
 use ke_frame::{
     AreaSettings, Attachment, FigureView, Fog, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion,
-    ObjectId,
-    PersonView, Place, Room, Snapshot, Words,
+    ObjectId, PersonView, Place, Room, Snapshot, Words,
 };
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};

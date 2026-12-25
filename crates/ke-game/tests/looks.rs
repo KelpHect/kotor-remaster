@@ -23,11 +23,11 @@ fn world(game: Game) -> Play {
     let mut play = Play::with_rules(game);
     let columns = "moverate perspace creperspace height driveaccl drivemaxspeed driveanimwalk driveanimrun modeltype race \
                    racetex modela texa texaevil modelb texb texbevil modeld texd texdevil modeli texi normalhead \
-                   backuphead envmap";
+                   backuphead envmap hitradius";
     let person = "PLAYER 0.35 0.4 1.6 50 5.4 1.7 5.4 B p_race **** p_a t_a t_adark p_b t_b t_bdark p_d t_d t_ddark p_i \
-                  t_i 1 2 DEFAULT";
+                  t_i 1 2 DEFAULT 0.25";
     let creature = "PLAYER 0.35 0.4 1.6 50 5.4 1.7 5.4 S n_droid t_droid **** **** **** **** **** **** **** **** **** \
-                    **** **** **** **** cm_gold";
+                    **** **** **** **** cm_gold 0.25";
     play.table("appearance", &format!("2DA V2.0\n\n{columns}\n0 {person}\n1 {creature}\n"));
     let heads = "head alttexture headtexvvve headtexvve headtexve headtexe\n0 h_nobody **** **** **** **** ****\n\
                  1 h_usual **** t_dark3 t_dark2 t_dark1 t_dark0\n2 h_second t_other **** **** **** ****\n";

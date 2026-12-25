@@ -86,9 +86,9 @@ fn world(game: Game) -> Play {
     }
     table(&mut play, "animations", &text);
     let looks = "modeltype race modela normalhead driveanimwalk driveanimrun disableinjuredanim destroyobjectdelay \
-                 moverate perspace creperspace height driveaccl drivemaxspeed headtrack head_arc_h head_arc_v";
-    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5 FAST 0.35 0.4 1.6 50 5.4 1 30 15\n\
-                1 S c_beast **** **** 2 6 1 0.5 SLOW 0.35 0.4 1.6 50 5.4 0 30 15\n";
+                 moverate perspace creperspace height driveaccl drivemaxspeed headtrack head_arc_h head_arc_v hitradius";
+    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5 FAST 0.35 0.4 1.6 50 5.4 1 30 15 0.25\n\
+                1 S c_beast **** **** 2 6 1 0.5 SLOW 0.35 0.4 1.6 50 5.4 0 30 15 0.25\n";
     table(&mut play, "creaturespeed", "2DA V2.0\n\n2daname walkrate runrate\n0 FAST 1.6 5.4\n1 SLOW 1 1.5\n");
     table(&mut play, "appearance", &format!("2DA V2.0\n\n{looks}\n{rows}"));
     table(&mut play, "genericdoors", "2DA V2.0\n\nmodelname\n0 door_a\n");
@@ -514,6 +514,19 @@ fn the_picture_turns_bit_by_bit() {
     play.object(man).orientation = Vec3::X;
     play.steps(60);
     assert!(facing(&play).distance(Vec3::NEG_X) < 1e-5);
+}
+
+#[test]
+fn whoever_fights_faces_the_opponent_at_once() {
+    let mut play = world(Game::K1);
+    let (man, other) = (play.man(), play.creature("other", 9.0));
+    play.object(man).orientation = Vec3::NEG_X;
+    play.step();
+    play.object(man).creature_mut().expect("a creature").combat.faces = other;
+    play.step();
+    let picture = snapshot(&play.world, &play.content);
+    assert!((picture.instances[0].place.turn * Vec3::Y).distance(Vec3::X) < 1e-5);
+    assert_eq!(play.object(man).orientation, Vec3::NEG_X, "only its picture");
 }
 
 #[test]

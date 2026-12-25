@@ -30,6 +30,7 @@ pub struct Hands {
 
 /// Something in a hand.
 #[derive(Clone, Debug, PartialEq, Reflect)]
+#[reflect(name = "HeldWeapon")]
 struct Held {
     item: ObjectId,
     base: BaseItemId,
