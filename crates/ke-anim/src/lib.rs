@@ -34,7 +34,6 @@ mod look;
 mod play;
 mod playlist;
 mod pose;
-mod sample;
 mod skeleton;
 
 pub use look::Look;

@@ -4,17 +4,21 @@
 
 mod animation;
 mod effect;
+mod join;
 #[cfg(any(test, feature = "test-util"))]
 pub mod made_up;
 mod mesh;
 mod read;
+mod sample;
 #[cfg(test)]
 mod tests;
 mod track;
 
 pub use animation::{Animation, AnimationNode, Clip, ClipList, Event};
 pub use effect::{Blend, Emitter, EmitterFlags, EmitterUpdate, Flare, Light, ParticleShape};
+pub use join::{Joined, Joints};
 pub use mesh::{Dangly, Dirt, Face, FaceBox, FaceBoxContent, Mesh, MeshKind, Skin, SkinBone, TangentFrame, UvScroll};
+pub use sample::Value;
 pub use track::{Keys, Property, Track, TrackSpan, Tracks};
 
 use ke_math::{Quat, Vec3};

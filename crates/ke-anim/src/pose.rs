@@ -1,11 +1,10 @@
 use ke_formats::Lip;
-use ke_formats::model::{Property, Skin, Track};
+use ke_formats::model::{Property, Skin, Track, Value};
 use ke_math::{Affine3, Mat3, Vec3};
 
 use crate::look::Look;
 use crate::play::{Course, MOST_PLAYS, Play, Speech};
-use crate::sample::Value;
-use crate::skeleton::{BoundClip, Skeleton, at_rest};
+use crate::skeleton::{BoundClip, Skeleton};
 
 /// A moment to draw.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -92,7 +91,7 @@ impl<'a> Pose<'a> {
 
     fn other<V: Value>(&self, node: usize, property: Property, default: V) -> V {
         let model = self.skeleton.model();
-        self.value(node, property, at_rest(model, &model.nodes[node], property).unwrap_or(default))
+        self.value(node, property, model.at_rest(&model.nodes[node], property).unwrap_or(default))
     }
 
     pub(crate) fn value<V: Value>(&self, node: usize, property: Property, rest: V) -> V {

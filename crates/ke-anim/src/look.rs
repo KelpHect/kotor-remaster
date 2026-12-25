@@ -1,10 +1,9 @@
-use ke_formats::model::Property;
+use ke_formats::model::{Property, Value};
 use ke_math::real::{asin, atan2};
 use ke_math::{Affine3, Quat, Vec3};
 
 use crate::play::STEPS_PER_SECOND;
 use crate::pose::Pose;
-use crate::sample::Value;
 
 /// A head that follows something, on top of everything that plays (K1 0x00487190, 0x00481dc0; K2 0x004dca80, 0x004dbac0).
 ///

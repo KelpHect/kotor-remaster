@@ -163,6 +163,26 @@ fn reads_clips_with_every_kind_of_key() {
 }
 
 #[test]
+fn says_where_the_nodes_are_in_a_clip() {
+    let model = read(Game::K1);
+    let [hip, knee, wall] = ["hip_g", "knee_g", "wall"].map(|name| model.find_node(name).expect("the node exists"));
+    let walk = model.join(model.find_animation("walk").expect("it walks"));
+    // The steps in a clip are added to the place at rest.
+    let half_way = model.nodes[hip].position + Vec3::new(2.5, 3.5, 4.5);
+    assert_eq!(walk.value(hip, Property::POSITION, 0.75), Some(half_way));
+    assert_eq!(walk.value(hip, Property::ORIENTATION, 0.75), Some(Quat::IDENTITY));
+    assert_eq!(walk.value::<f32>(hip, Property::SCALE, 0.75), None, "the clip says nothing of it");
+    assert_eq!(walk.value::<Vec3>(wall, Property::POSITION, 0.75), None, "nor of this node");
+
+    // The root isn't at the origin of the model.
+    let root = model.nodes[0].position;
+    assert_eq!(walk.place(hip, 0.75).translation, root + half_way);
+    let bent = root + half_way + model.nodes[knee].position + Vec3::new(0.0, 1.0, 2.0);
+    assert_eq!(walk.place(knee, 0.75).translation, bent);
+    assert_eq!(walk.place(wall, 0.75).translation, root + model.nodes[wall].position, "it stands as it was made");
+}
+
+#[test]
 fn reads_only_what_a_model_says_about_its_clips() {
     for game in [Game::K1, Game::K2] {
         let files = made_up::model(game);

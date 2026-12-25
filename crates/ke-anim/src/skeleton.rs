@@ -1,11 +1,10 @@
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use ke_formats::model::{Animation, Model, Node, Property, Track};
+use ke_formats::model::{Animation, Joints, Model, Property, Track, Value};
 use ke_math::{Affine3, Quat, Vec3};
 
 use crate::play::Play;
-use crate::sample::Value;
 
 /// The nodes of a model and every clip that can move them: its own and those of the models it builds on.
 ///
@@ -13,8 +12,6 @@ use crate::sample::Value;
 #[derive(Clone, Debug)]
 pub struct Skeleton {
     pub(crate) bones: Box<[Bone]>,
-    /// Clips move these nodes and leave the others alone.
-    moved: Range<usize>,
     model: Arc<Model>,
     clips: Vec<Clip>,
     /// Where the clips of a model and its supermodels are, those that are searched first at the end.
@@ -42,8 +39,8 @@ struct Clip {
     index: usize,
     /// How much larger the skeleton is than the model the clip was made for.
     scale: f32,
-    /// The clip's node for every node of the skeleton, or [`NONE`]. Most clips of a creature never play.
-    bound: OnceLock<Box<[u16]>>,
+    /// The clip's node for every node of the skeleton. Most clips of a creature never play.
+    bound: OnceLock<Joints>,
 }
 
 #[derive(Clone, Debug)]
@@ -53,8 +50,6 @@ struct Chain {
     last: Range<usize>,
 }
 
-const NONE: u16 = u16::MAX;
-
 impl Skeleton {
     /// The skeleton of a model. `supermodels` are the models it builds on, its [`supermodel`](Model::supermodel) first,
     /// then that one's, and so on.
@@ -63,16 +58,12 @@ impl Skeleton {
         // and that decides which way round a node goes that a clip turns by half a circle.
         let bones = model.nodes.iter().map(|node| Bone {
             parent: node.parent.and_then(|parent| u16::try_from(parent).ok()),
-            position: at_rest(&model, node, Property::POSITION).unwrap_or(node.position),
-            orientation: at_rest(&model, node, Property::ORIENTATION).unwrap_or(node.orientation),
-            scale: at_rest(&model, node, Property::SCALE).unwrap_or(1.0),
+            position: model.at_rest(node, Property::POSITION).unwrap_or_default(),
+            orientation: model.at_rest(node, Property::ORIENTATION).unwrap_or_default(),
+            scale: model.at_rest(node, Property::SCALE).unwrap_or(1.0),
         });
-        let root = model.animation_root;
-        let below = |node: &usize| model.nodes[*node].parent.is_some_and(|parent| parent >= root);
-        let end = (root + 1..model.nodes.len()).find(|node| !below(node)).unwrap_or(model.nodes.len());
         let mut skeleton = Self {
             bones: bones.collect(),
-            moved: root..end,
             model: Arc::clone(&model),
             clips: Vec::new(),
             chains: Vec::new(),
@@ -182,43 +173,8 @@ impl Skeleton {
     pub(crate) fn bound(&self, clip: ClipId) -> BoundClip<'_> {
         let clip = &self.clips[usize::from(clip.0)];
         let animation = &clip.owner.animations[clip.index];
-        let nodes = clip.bound.get_or_init(|| self.bind(animation));
+        let nodes = clip.bound.get_or_init(|| self.model.joints(animation));
         BoundClip { animation, nodes, scale: clip.scale }
-    }
-
-    /// Finds the clip's node for every node: root to root, then every child to the child with the same number. Siblings
-    /// with one number go by their order (K1 0x00483d80, K2 0x004dfed0).
-    fn bind(&self, clip: &Animation) -> Box<[u16]> {
-        let mut children = vec![Vec::new(); clip.nodes.len()];
-        for (index, node) in clip.nodes.iter().enumerate() {
-            if let Some(parent) = node.parent {
-                children[parent].push(index);
-            }
-        }
-        let nodes = &self.model.nodes;
-        let mut partners: Vec<Option<usize>> = Vec::with_capacity(nodes.len());
-        let mut siblings = vec![0; nodes.len()];
-        for node in nodes {
-            let partner = match node.parent {
-                None => (!clip.nodes.is_empty()).then_some(0),
-                Some(parent) => {
-                    let place = siblings[parent];
-                    siblings[parent] += 1;
-                    let candidates =
-                        partners[parent].filter(|_| node.part != -1).map_or(&[][..], |parent| &children[parent]);
-                    let mut from_its_place = (0..candidates.len()).map(|i| candidates[(place + i) % candidates.len()]);
-                    from_its_place.find(|candidate| clip.nodes[*candidate].part == node.part)
-                }
-            };
-            partners.push(partner);
-        }
-        let number = |(node, partner): (usize, Option<usize>)| {
-            partner
-                .filter(|_| self.moved.contains(&node))
-                .and_then(|partner| u16::try_from(partner).ok())
-                .unwrap_or(NONE)
-        };
-        partners.into_iter().enumerate().map(number).collect()
     }
 
     /// Whether `clip` moves everything that `other` moves.
@@ -228,25 +184,19 @@ impl Skeleton {
     }
 }
 
-/// The value the model itself gives a node: that of its track at the start.
-pub(crate) fn at_rest<V: Value>(model: &Model, node: &Node, property: Property) -> Option<V> {
-    let track = model.rest_tracks(node).find(|track| track.property == property)?;
-    V::sample(&track, 0.0)
-}
-
 /// A clip, joined to the nodes of a skeleton.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BoundClip<'a> {
     pub(crate) animation: &'a Animation,
-    pub(crate) nodes: &'a [u16],
+    pub(crate) nodes: &'a Joints,
     /// What the steps in its positions are multiplied by.
     pub(crate) scale: f32,
 }
 
 impl<'a> BoundClip<'a> {
     pub(crate) fn tracks(&self, node: usize) -> impl Iterator<Item = Track<'a>> {
-        let (animation, partner) = (self.animation, self.nodes[node]);
-        let partner = (partner != NONE).then(|| &animation.nodes[usize::from(partner)]);
+        let animation = self.animation;
+        let partner = self.nodes.get(node).map(|partner| &animation.nodes[partner]);
         partner.into_iter().flat_map(|partner| animation.node_tracks(partner))
     }
 

@@ -1,11 +1,15 @@
-use ke_formats::model::{Keys, Track};
 use ke_math::{Quat, Vec3};
 
+use super::{Keys, Node, Property, Track};
+
 /// Something a track gives for every moment.
-pub(crate) trait Value: Copy {
+pub trait Value: Copy {
     /// The value at a time in seconds. Before the first key it is that of the first, after the last that of the last.
     /// Nothing when the track holds something else.
     fn sample(track: &Track<'_>, time: f32) -> Option<Self>;
+
+    /// The value that a node itself names for a property.
+    fn of_node(node: &Node, property: Property) -> Option<Self>;
 
     /// The value a `share` of the way to `other`, from 0 to 1.
     fn blend(self, other: Self, share: f32) -> Self;
@@ -20,6 +24,10 @@ impl Value for f32 {
             Keys::Scalars(keys) => keyed(track.times, keys, time, |key| *key, |a, b, share| a.blend(*b, share)),
             _ => None,
         }
+    }
+
+    fn of_node(_: &Node, property: Property) -> Option<Self> {
+        (property == Property::SCALE).then_some(1.0)
     }
 
     fn blend(self, other: Self, share: f32) -> Self {
@@ -38,6 +46,10 @@ impl Value for Vec3 {
             Keys::Curves(keys) => keyed(track.times, keys, time, |[value, ..]| *value, curve),
             _ => None,
         }
+    }
+
+    fn of_node(node: &Node, property: Property) -> Option<Self> {
+        (property == Property::POSITION).then_some(node.position)
     }
 
     fn blend(self, other: Self, share: f32) -> Self {
@@ -59,6 +71,10 @@ impl Value for Quat {
             }
             _ => None,
         }
+    }
+
+    fn of_node(node: &Node, property: Property) -> Option<Self> {
+        (property == Property::ORIENTATION).then_some(node.orientation)
     }
 
     /// Turns evenly, the shorter way round (K1 0x004a9e00, K2 0x00515390).
