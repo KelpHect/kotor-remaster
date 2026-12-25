@@ -110,17 +110,19 @@ pub struct Visited {
     placed: Vec<ObjectId>,
     /// What was about to happen. The clock goes on while the party is away, so most of it is late by then.
     events: Events,
+    /// The words that scripts have set for texts such as `<CUSTOM10>` (K1 0x004c7050, 0x004c9050).
+    tokens: BTreeMap<i32, Text>,
 }
 
 impl Visited {
     /// A world in which there is nothing but this module, as the party left it.
     pub(crate) fn alone(&self) -> World {
-        let Self { area, objects, placed, events } = self.clone();
+        let Self { area, objects, placed, events, tokens } = self.clone();
         let mut world = World::new(0);
         world.module.object = objects.first().map(Object::id).unwrap_or_default();
         objects.into_iter().for_each(|object| world.objects.put_back(object));
         world.objects.stand(placed);
-        (world.area, world.events) = (area, events);
+        (world.area, world.events, world.dialogue.tokens) = (area, events, tokens);
         world
     }
 }
@@ -531,7 +533,8 @@ pub(crate) fn pack(world: &mut World) -> Visited {
     world.ghosts = Ghosts::default();
     let events = std::mem::take(&mut world.events);
     let area = std::mem::take(&mut world.area);
-    Visited { area, objects, placed, events }
+    let tokens = std::mem::take(&mut world.dialogue.tokens);
+    Visited { area, objects, placed, events, tokens }
 }
 
 /// Whether an object goes with the party.
@@ -566,11 +569,11 @@ fn forgotten(content: &Content, module: ResRef) -> Vec<ResRef> {
 
 /// Puts a module back into the world as the party left it, and gives back its object.
 fn come_back(world: &mut World, visited: Visited) -> ObjectId {
-    let Visited { mut area, objects, placed, events } = visited;
+    let Visited { mut area, objects, placed, events, tokens } = visited;
     let mut regions = std::mem::take(&mut area.regions);
     area.occupied = false;
     ambience::forget_plays(&mut area);
-    (world.area, world.events) = (area, events);
+    (world.area, world.events, world.dialogue.tokens) = (area, events, tokens);
     let module = objects.first().map(Object::id).unwrap_or_default();
     for mut object in objects {
         let id = object.id();

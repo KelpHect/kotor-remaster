@@ -75,6 +75,18 @@ impl Explored {
     }
 }
 
+/// How many columns and rows of cells hide a map for which the area says how many columns it wants. The games have
+/// pictures of different sizes (K1 0x00578c60, K2 0x005f6b90).
+pub(crate) fn cells(game: Game, columns: i32) -> [i32; 2] {
+    const MOST_COLUMNS: i32 = 88;
+    let columns = columns.min(MOST_COLUMNS);
+    let rows = match game {
+        Game::K1 => f64::from(columns) * f64::from(0.581_818_16_f32),
+        Game::K2 => f64::from(columns) * 294.0 / 588.0,
+    };
+    [columns, (rows as i32).max(1)]
+}
+
 /// How the map lies on the area (K1 0x00578c60, K2 0x005f6b90).
 struct Chart {
     /// How wide and how tall it is. Places on it are counted from its upper left corner, the edges included.
@@ -92,15 +104,13 @@ struct Chart {
 impl Chart {
     /// The map of the area, if it has one: a picture and enough numbers about it.
     fn of(world: &World, content: &Content) -> Option<Self> {
-        const MOST_COLUMNS: i32 = 88;
         let map = header(world, content)?.map.as_ref()?;
         if map.columns == 0 || !content.has_texture(picture(world)?) {
             return None;
         }
-        let columns = map.columns.min(MOST_COLUMNS);
-        let (size, rows) = match content.game() {
-            Game::K1 => ([440, 256], f64::from(columns) * f64::from(0.581_818_16_f32)),
-            Game::K2 => ([588, 294], f64::from(columns) * 294.0 / 588.0),
+        let size = match content.game() {
+            Game::K1 => [440, 256],
+            Game::K2 => [588, 294],
         };
         let place = |share: f32, size: i32| (f64::from(share) * f64::from(size) + 0.5).floor() as i32;
         let [from, to] = map.map_points.map(|point| [place(point.x, size[0]), place(point.y, size[1])]);
@@ -112,7 +122,7 @@ impl Chart {
         let corner =
             |start: f32, scale: f32, axis: usize| (f64::from(start) - f64::from(from[axis]) * f64::from(scale)) as f32;
         let corner = Vec2::new(corner(start.x, scale.x, 0), corner(start.y, scale.y, 1));
-        Some(Self { size, cells: [columns, (rows as i32).max(1)], rotation: map.rotation, scale, corner })
+        Some(Self { size, cells: cells(content.game(), map.columns), rotation: map.rotation, scale, corner })
     }
 
     /// Where a point of the area is on the map, unless it is outside of it (K1 0x00578e00).

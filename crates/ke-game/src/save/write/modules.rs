@@ -1,13 +1,16 @@
 //! A module in the form of the original's saves: an archive with the module, its area, and what is in the area.
 
+use ke_formats::area::Are;
 use ke_formats::gff::{Gff, Label, Struct, Value};
 use ke_formats::{ArchiveKind, ArchiveWriter, ErfStamp, ResRef, ResType, StoredName};
 use ke_frame::ObjectId;
+use ke_script::Text;
 
 use super::draft::{Base, Draft};
 use super::layout;
 use super::objects::{Find, LISTS, Scribe, is_saved};
 use crate::content::Content;
+use crate::map;
 use crate::object::{Hook, Object};
 use crate::save::numbers::Numbers;
 use crate::save::state;
@@ -96,7 +99,29 @@ impl Scene<'_> {
         {
             properties.int(label, amount);
         }
+        let (music, background) = (&world.area.music, &world.area.background);
+        for (label, number) in [
+            ("MusicDelay", music.delay_ms),
+            ("MusicDay", music.day),
+            ("MusicNight", music.night),
+            ("MusicBattle", music.battle),
+            ("AmbientSndDay", background.day),
+            ("AmbientSndNight", background.night),
+            ("AmbientSndDayVol", background.day_volume.into()),
+            ("AmbientSndNitVol", background.night_volume.into()),
+        ] {
+            properties.int(label, number);
+        }
+        if let Some(color) = world.area.sky.fog_color {
+            let [red, green, blue] = color.to_array().map(|part| (part * 255.0) as u8);
+            properties.int("SunFogColor", u32::from_le_bytes([red, green, blue, 0]));
+        }
+        draft.int("TransPendNextID", world.area.last_crossing);
+        properties.int("TransPendNextID", world.area.last_crossing);
         draft.structure("AreaProperties", properties.finish(100));
+        if !world.area.explored.corners.is_empty() {
+            draft.structure("AreaMap", self.map());
+        }
         let cameras = match draft.get("CameraList") {
             Some(Value::List(cameras)) => cameras
                 .iter()
@@ -106,6 +131,21 @@ impl Scene<'_> {
         };
         draft.list("CameraList", cameras);
         draft.finish(ROOT)
+    }
+
+    /// What the party has seen of the map.
+    fn map(&self) -> Struct {
+        let header = Gff::read(self.header).map(|header| header.root).unwrap_or_default();
+        let columns = Are::read(&header, self.content.code_page()).map.map_or(0, |map| map.columns);
+        let [columns, rows] = map::cells(self.content.game(), columns);
+        let corners = self.world.area.explored.corners.iter();
+        let seen: Vec<u8> = corners.flat_map(|corners| corners.to_le_bytes()).collect();
+        let mut map = Draft::new(self.content.game(), &[layout::AREA_MAP], Base::Nothing);
+        map.int("AreaMapResX", columns);
+        map.int("AreaMapResY", rows);
+        map.int("AreaMapDataSize", seen.len() as i64);
+        map.bytes("AreaMapData", seen);
+        map.finish(101)
     }
 
     /// The module, its clock, what waits for its time, and the player (K1 0x004c7050, 0x004c7870).
@@ -147,6 +187,13 @@ impl Scene<'_> {
         }
         area.set("ObjectId", Value::U32(number(world.area.object)));
         draft.list("Mod_Area_list", vec![area]);
+        let token = |(number, words): (&i32, &Text)| {
+            let mut token = Struct::new(7);
+            token.set("Mod_TokensNumber", Value::U32(*number as u32));
+            token.set("Mod_TokensValue", Value::String(words.as_bytes().to_vec()));
+            token
+        };
+        draft.list("Mod_Tokens", world.dialogue.tokens.iter().map(token).collect());
         draft.list("EventQueue", state::write_events(world, self.numbers));
         draft.list("Mod_PlayerList", scribe.player(self.player, self.known_player).into_iter().collect());
         draft.finish(ROOT)

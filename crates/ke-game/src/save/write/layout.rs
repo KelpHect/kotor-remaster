@@ -314,6 +314,9 @@ layouts! {
         "TransPendCurrID" Byte, "SunFogColor" Dword,
     }
 
+    /// Which parts of the map the party has seen (K1 0x005061d0).
+    AREA_MAP { "AreaMapResX" Int, "AreaMapResY" Int, "AreaMapDataSize" Dword, "AreaMapData" Bytes, }
+
     /// A camera that dialogues use (K1 0x005062a0).
     CAMERA {
         "CameraID" Int = -1, "Position" Vector, "Orientation" Rotation, "Pitch" Float, "Height" Float,

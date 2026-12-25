@@ -287,6 +287,12 @@ impl<'a> Scribe<'a> {
             ObjectType::Waypoint => {
                 direction(&mut draft, object.orientation);
                 draft.words("LocalizedName", object.name.clone());
+                let note = object.waypoint().and_then(|waypoint| waypoint.note.as_ref());
+                draft.int("HasMapNote", note.is_some());
+                if let Some(note) = note {
+                    draft.int("MapNoteEnabled", note.is_shown);
+                    draft.words("MapNote", note.text.clone());
+                }
             }
             ObjectType::Store => self.store(&mut draft, object),
             ObjectType::Module | ObjectType::Area | ObjectType::AreaOfEffect | ObjectType::Sound => {}
@@ -330,6 +336,9 @@ impl<'a> Scribe<'a> {
         draft.int("Gender", creature.gender);
         draft.int("Appearance_Type", creature.appearance);
         draft.int("CreatureSize", self.content.bodies().body(creature.appearance).size);
+        draft.int("DuplicatingHead", creature.face.head.unwrap_or(255));
+        draft.int("UseBackupHead", creature.face.is_second);
+        draft.int("SoundSetFile", creature.sound_set.unwrap_or(0xffff));
         draft.int("PM_IsDisguised", creature.own_appearance.is_some());
         if let Some(own) = creature.own_appearance {
             draft.int("PM_Appearance", own);

@@ -1,5 +1,5 @@
 //! What an object is about to do, in the form of the original's saves: actions with a number and up to thirteen parameters
-//! (K1 0x004cea20, 0x004cc7e0, 0x0057f4a0).
+//! (K1 0x004cea20, 0x004cc7e0, 0x0057f4a0). The numbers of both games are the same, and K2 has some more (K2 0x005d56b0).
 
 use ke_formats::ResRef;
 use ke_formats::gff::{Struct, Value};
@@ -70,6 +70,8 @@ mod number {
     pub(super) const BARK: u32 = 62;
     /// Looks whether a companion has come back to the trail of the leader.
     pub(super) const CHECK_RETURN: u32 = 64;
+    /// Only in K2.
+    pub(super) const SWITCH_WEAPONS: u32 = 71;
 }
 
 /// Bits of the sixth parameter of a walk (K1 0x004f8b60).
@@ -102,7 +104,7 @@ const VOLUMES: [(i32, Volume); 5] =
     [(1, Volume::Talk), (2, Volume::Shout), (3, Volume::Whisper), (13, Volume::SilentTalk), (14, Volume::SilentShout)];
 
 impl Entry {
-    /// The action that a task is, in this area. K1 has none for the weapons of the second set.
+    /// The action that a task is, in this area.
     fn new(task: &Task, area: ObjectId) -> Option<Self> {
         use Parameter::{Float, Int, Object, Script, Text};
         let floats = |place: Vec3| place.to_array().map(Float).into_iter();
@@ -222,7 +224,7 @@ impl Entry {
                     (number::GIVE, vec![Object(item), Object(to), Int(0), Int(count.unwrap_or(-1))])
                 }
                 Order::Take { item, from } => (number::TAKE, vec![Object(item), Object(from), Int(1)]),
-                Order::SwitchWeapons => return None,
+                Order::SwitchWeapons => (number::SWITCH_WEAPONS, vec![]),
             },
         };
         Some(Self { id, parameters })
@@ -311,6 +313,7 @@ impl Entry {
                 from_afar: int(3)? != 0,
             })),
             number::RESUME_TALK => Task::Dialogue(dialogue::Order::Resume),
+            number::SWITCH_WEAPONS => Task::Item(Order::SwitchWeapons),
             number::OPEN => handle(Deed::Open)?,
             number::CLOSE => handle(Deed::Close)?,
             number::LOCK => handle(Deed::Lock)?,
@@ -465,6 +468,7 @@ mod tests {
             Task::Item(Order::PutDown { item: thing, place, has_stooped: false }),
             Task::Item(Order::Give { item: thing, to: somebody, count: Some(3) }),
             Task::Item(Order::Take { item: thing, from: somebody }),
+            Task::Item(Order::SwitchWeapons),
             Task::Dialogue(dialogue::Order::Start(talk)),
             Task::Dialogue(dialogue::Order::Resume),
             Task::Dialogue(dialogue::Order::Bark(1234)),

@@ -13,7 +13,7 @@ use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Archive, ArchiveWriter, Game, Install, ResId, ResType, RimLayout, made_up};
 use ke_game::object::Object;
 use ke_game::save::{Export, Header, OriginalSave};
-use ke_game::{Content, Output, World, journal};
+use ke_game::{Content, Output, World, journal, view};
 use ke_math::Vec3;
 
 /// The files of a save by their names.
@@ -218,6 +218,7 @@ fn state(world: &World) -> Vec<String> {
     let quests = world.journal.quests().map(|quest| format!("{} {} {:?}", quest.tag, quest.state, quest.since));
     list.push(format!("{:?} {:?}", quests.collect::<Vec<_>>(), world.journal.open.order));
     list.push(format!("{:?} {:?}", world.messages, world.minigame.pazaak.side_deck));
+    list.push(format!("{:?}", view(world, &Content::new(Game::K1), &Output::default()).menu.talk));
     list.push(format!("{:?} {:?} {}", world.factions, world.globals, world.clock.time_of_day().minute));
     list.push(format!("{:?}", world.visits.modules.keys().collect::<Vec<_>>()));
     list

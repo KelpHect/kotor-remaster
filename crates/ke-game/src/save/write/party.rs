@@ -2,7 +2,7 @@
 
 use ke_formats::gff::{Struct, Value};
 use ke_formats::{Game, ResRef};
-use ke_frame::{NoticeView, PazaakCard};
+use ke_frame::{NoticeView, PazaakCard, TalkView};
 use ke_math::Vec3;
 
 use super::draft::{Base, Draft, list_of};
@@ -97,6 +97,11 @@ pub(super) fn party_table(world: &World, content: &Content, known: Base<'_>) -> 
         ])
     };
     draft.list("PT_FB_MSG_LIST", world.messages.view().into_iter().map(notice).collect());
+    let talk = |TalkView { speaker, line }: TalkView| {
+        let encode = |text: &str| Value::String(content.code_page().encode(text).unwrap_or_default());
+        entry([("PT_DLG_MSG_SPKR", encode(&speaker)), ("PT_DLG_MSG_MSG", encode(&line))])
+    };
+    draft.list("PT_DLG_MSG_LIST", world.dialogue.said(content).into_iter().map(talk).collect());
     let mut quests: Vec<_> = world.journal.quests().collect();
     quests.sort_by_key(|quest| quest.number);
     let quest = |quest: &Quest| {

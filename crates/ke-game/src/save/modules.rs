@@ -3,8 +3,9 @@
 use ke_formats::area::{Are, Git};
 use ke_formats::gff::{Gff, Struct};
 use ke_formats::ifo::Ifo;
-use ke_formats::{Archive, ReadError, ResId, ResRef, ResType};
+use ke_formats::{Archive, ReadError, ResId, ResRef, ResType, Rgb};
 use ke_frame::ObjectId;
+use ke_math::Vec3;
 use ke_script::{Machine, Text};
 
 use super::numbers::Numbers;
@@ -97,13 +98,19 @@ impl SavedModule {
                 object.locals = state::read_variables(from);
             }
         }
-        let setting = |label: &str| {
-            let properties = self.objects.structure("AreaProperties")?;
-            properties.u8(label).map(|flag| flag != 0)
-        };
-        world.area.restricted = setting("RestrictMode").unwrap_or(saved.header.restrict_mode);
-        world.area.unescapable = setting("Unescapable").unwrap_or(saved.header.unescapable);
-        world.area.is_transit_off = setting("DisableTransit").unwrap_or(saved.header.disable_transit);
+        let properties = &saved.objects.properties;
+        world.area.restricted = properties.restrict_mode.unwrap_or(saved.header.restrict_mode);
+        world.area.unescapable = properties.unescapable.unwrap_or(saved.header.unescapable);
+        let transit = self.objects.structure("AreaProperties").and_then(|settings| settings.u8("DisableTransit"));
+        world.area.is_transit_off = transit.map_or(saved.header.disable_transit, |flag| flag != 0);
+        world.area.last_crossing = properties.transition_next.unwrap_or_default();
+        let is_new = |color: &Rgb| *color != saved.header.light.sun.fog_color;
+        world.area.sky.fog_color = properties.fog_color.filter(is_new).map(|Rgb(color)| {
+            let [red, green, blue] = color.map(|part| f32::from(part) / 255.0);
+            Vec3::new(red, green, blue)
+        });
+        let tokens = saved.information.tokens.iter();
+        world.dialogue.tokens = tokens.map(|token| (token.number as i32, content.encode(&token.value))).collect();
         for event in state::read_events(&self.information, content, &world.clock, numbers) {
             world.events.post(event);
         }

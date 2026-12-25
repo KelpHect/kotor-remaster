@@ -4,7 +4,7 @@
 use ke_formats::gff::Struct;
 use ke_formats::objects::Utc;
 use ke_formats::save::{GlobalVars, Inventory, PartyTable};
-use ke_frame::{NoticeView, ObjectId, QuestOrder};
+use ke_frame::{NoticeView, ObjectId, QuestOrder, TalkView};
 use ke_rules::BaseItemId;
 use ke_script::{Location, Machine, Text};
 
@@ -123,7 +123,7 @@ pub(super) fn settle(world: &mut World, table: &PartyTable, content: &Content) {
     }
 }
 
-/// Reads how far the quests are and what the player was told. The clock has to be right by then: it says how long a day is.
+/// Reads how far the quests are, what the player was told and what was said. The clock has to be right by then: it says how long a day is.
 pub(super) fn read_history(world: &mut World, party: &PartyTable, content: &Content) {
     let order = party.journal_order.and_then(|order| QUEST_ORDERS.get(usize::try_from(order).ok()?));
     let quests: Vec<(Text, i32, _)> = party
@@ -136,6 +136,9 @@ pub(super) fn read_history(world: &mut World, party: &PartyTable, content: &Cont
     let notices = party.feedback.iter();
     let notices = notices.map(|line| NoticeView { text: line.message.clone(), is_warning: line.color != 0 });
     world.messages = Messages::from_save(notices);
+    let talks = party.dialogue.iter();
+    let talks = talks.map(|said| TalkView { speaker: said.speaker.clone(), line: said.message.clone() });
+    world.dialogue.recall(talks, content);
 }
 
 /// Reads the variables of the campaign. Names that the game doesn't declare are taken in as well (K1 0x0052a280).

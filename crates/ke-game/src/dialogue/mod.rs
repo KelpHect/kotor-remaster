@@ -53,7 +53,7 @@ pub struct Dialogue {
     /// The file that the last call named: `GetLastConversation`.
     last: Text,
     /// What `<CUSTOM10>` and the like stand for in texts.
-    tokens: BTreeMap<i32, Text>,
+    pub(crate) tokens: BTreeMap<i32, Text>,
     /// The tags of those that a line doesn't wait for when they are missing.
     dispensable: Vec<Text>,
     /// Whoever leads the party speaks for it, and not the player's character.
@@ -130,6 +130,15 @@ impl Dialogue {
         self.talk.as_ref()?.speech(now)
     }
 
+    /// Takes over what was said last in a saved campaign, the newest at the end.
+    pub(crate) fn recall(&mut self, lines: impl IntoIterator<Item = TalkView>, content: &Content) {
+        let said = |TalkView { speaker, line }: TalkView| Said {
+            speaker: content.encode(&speaker),
+            line: content.encode(&line),
+        };
+        self.said = lines.into_iter().map(said).collect();
+    }
+
     /// What was said last, the newest at the end.
     pub(crate) fn said(&self, content: &Content) -> Vec<TalkView> {
         let line = |said: &Said| TalkView { speaker: content.decode(&said.speaker), line: content.decode(&said.line) };
@@ -171,7 +180,7 @@ pub(crate) fn arrive(world: &mut World) {
     world.dialogue.opens = world.clock.now() + 1001;
 }
 
-/// The party leaves a module. What was set there is forgotten, also the words for texts (K1 0x004b9240).
+/// The party leaves a module. What was set there is forgotten (K1 0x004b9240).
 pub(crate) fn forget(world: &mut World) {
     let said = std::mem::take(&mut world.dialogue.said);
     world.dialogue = Dialogue { said, ..Dialogue::default() };

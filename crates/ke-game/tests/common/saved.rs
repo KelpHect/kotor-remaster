@@ -201,6 +201,7 @@ pub fn save_files() -> BTreeMap<&'static str, Vec<u8>> {
         ("GlxyMapSelPnt", Value::I32(2)),
     ];
     let notice = [("PT_FB_MSG_MSG", text("a warning")), ("PT_FB_MSG_COLOR", Value::U8(1))];
+    let talk = [("PT_DLG_MSG_SPKR", text("Cook")), ("PT_DLG_MSG_MSG", text("Soup is ready."))];
     let party = [
         ("PT_GOLD", Value::U32(250)),
         ("PT_XP_POOL", Value::I32(1500)),
@@ -212,6 +213,7 @@ pub fn save_files() -> BTreeMap<&'static str, Vec<u8>> {
         ("PT_PAZAAKCARDS", list([4, 0].map(|count| fields(0, &[("PT_PAZAAKCOUNT", Value::I32(count))])))),
         ("PT_PAZSIDELIST", list([7, -1].map(|card| fields(0, &[("PT_PAZSIDECARD", Value::I32(card))])))),
         ("PT_FB_MSG_LIST", list([fields(0, &notice)])),
+        ("PT_DLG_MSG_LIST", list([fields(0, &talk)])),
         ("PT_COST_MULT_LIST", list([1.0, 1.5].map(|factor| fields(0, &[("PT_COST_MULT_VALUE", Value::F32(factor))])))),
         ("JNL_SortOrder", Value::I32(1)),
         ("JNL_Entries", list([quest("later", 30, 9000), quest("first", 10, 500)])),

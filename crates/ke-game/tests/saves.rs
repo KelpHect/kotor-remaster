@@ -10,10 +10,10 @@ use common::saved::{PLAYER, fields, gff, list, new_module, object, read, save_fi
 use common::{Code, Play, resref};
 use ke_formats::gff::Value;
 use ke_formats::{Game, Install};
-use ke_frame::{NoticeView, PazaakCard, QuestOrder, StepInput};
+use ke_frame::{NoticeView, PazaakCard, QuestOrder, StepInput, TalkView};
 use ke_game::object::{Object, ObjectType};
 use ke_game::save::{LoadError, OriginalSave};
-use ke_game::{Content, Output, World, module, step};
+use ke_game::{Content, Output, World, module, step, view};
 use ke_math::Vec3;
 use ke_script::{Action, Fault};
 
@@ -106,6 +106,8 @@ fn the_party_comes_back_as_it_was() {
 
     assert_eq!(world.minigame.pazaak.side_deck[..2], [Some(PazaakCard::Minus(2)), None]);
     assert_eq!(world.messages.view(), [NoticeView { text: "a warning".into(), is_warning: true }]);
+    let said = TalkView { speaker: "Cook".into(), line: "Soup is ready.".into() };
+    assert_eq!(view(world, &play.content, &play.output).menu.talk, [said]);
     assert_eq!(["later", "first", "never"].map(|tag| world.journal.state(tag.as_bytes())), [30, 10, 0]);
     let since = world.journal.quests().map(|quest| (quest.number, quest.since.millis(), quest.is_new));
     assert_eq!(since.collect::<Vec<_>>(), [(1, 9000, false), (2, 500, false)]);
