@@ -3,7 +3,7 @@ use std::mem;
 use std::rc::Rc;
 
 use ke_frame::{
-    ActionView, Alert, Command, FightNews, FightView, Hindrance, MemberMark, NearbyView, Notice, ObjectId,
+    ActionView, Alert, Command, FightNews, FightView, Hindrance, MemberMark, NearbyKind, NearbyView, Notice, ObjectId,
     PlayerAction, PlayingView, ProgramCommand, TargetView,
 };
 use ke_math::Vec3;
@@ -13,7 +13,7 @@ use super::computer::{Computer, ComputerCamera};
 use super::conversation::Conversation;
 use super::ending::{Credits, DEFEAT, Defeat};
 use super::gains::Signs;
-use super::pause::{Pause, PauseReason};
+use super::pause::{ByItself, Pause, PauseReason};
 use super::rising::Rising;
 use super::slot::{Controls, Handled, Reason, Slot, title};
 use super::target::{self, Block};
@@ -43,6 +43,7 @@ pub struct Playing {
     attacks: f32,
     /// What the player was asked last.
     question: Option<Question>,
+    by_itself: ByItself,
     /// Why the game is paused, or will be with the next step.
     reason_to_pause: PauseReason,
     was_paused: bool,
@@ -227,6 +228,11 @@ impl Screen for Playing {
             ui.open_beside(Bark::new(self.bark_end.clone()));
         }
         self.attacks = (self.attacks - ui.seconds).max(0.0);
+        if let Some(reason) = self.by_itself.wait(ui.seconds)
+            && ui.game.playing.fight.is_none()
+        {
+            self.pause(ui, reason);
+        }
         self.show_pause(ui);
         self.show_row(ui);
         self.show_toggles(ui);
@@ -383,7 +389,7 @@ impl Playing {
             Alert::RoundOver => (wishes.end_of_round, PauseReason::RoundOver),
             Alert::MemberFallen => (wishes.party_killed, PauseReason::MemberFallen),
         };
-        if is_wanted {
+        if is_wanted && self.by_itself.hear(reason) {
             self.pause(ui, reason);
         }
         if alert == Alert::EnemySighted {
@@ -616,7 +622,7 @@ impl Playing {
                 Ok(()) => {
                     slot.flash();
                     self.block.reason().forget();
-                    explain_action(ui, number, action.action);
+                    self.begin(ui, number, action.action, nearby);
                 }
                 Err(hindrance) => self.block.reason().say(hindrance),
             }
@@ -652,7 +658,7 @@ impl Playing {
                 ui.cursor(Cursor::Select);
                 target::mark_pointed(ui, pointed);
                 if is_clicked {
-                    self.aim(ui, Command::SetTarget(pointed.object));
+                    ui.command(Command::SetTarget(pointed.object));
                 }
             }
         }
@@ -660,7 +666,7 @@ impl Playing {
 
     /// Lets the leader do to its target what a click on it does (K1 0x00620620).
     fn do_usual(&mut self, ui: &mut Ui) {
-        let Some((target, _)) = target_of(&ui.game.playing) else { return };
+        let Some((target, nearby)) = target_of(&ui.game.playing) else { return };
         let Some(action) = target.usual.filter(|_| is_able(ui)) else { return ui.play(Sound::ERROR) };
         // K1 0x00616800.
         if action == PlayerAction::Attack && self.attacks > 0.0 && ui.teach(lessons::ATTACK_AGAIN) {
@@ -669,12 +675,21 @@ impl Playing {
         self.attacks = if action == PlayerAction::Attack { ATTACKS } else { 0.0 };
         ui.play(Sound::ACTION);
         ui.command(Command::Act { action, target: target.object });
-        explain_action(ui, 0, action);
+        self.begin(ui, 0, action, nearby);
     }
 
-    /// Takes another target (K1 0x00621210).
-    fn aim(&mut self, ui: &mut Ui, command: Command) {
-        ui.command(command);
+    /// The leader begins to do something to its target.
+    fn begin(&mut self, ui: &mut Ui, slot: usize, action: PlayerAction, nearby: &NearbyView) {
+        let is_opening = matches!(action, PlayerAction::Open | PlayerAction::Unlock | PlayerAction::Bash);
+        if is_opening && nearby.kind == NearbyKind::Door {
+            self.by_itself.open_door();
+        }
+        explain_action(ui, slot, action);
+    }
+
+    /// Goes on to the next target or the one before (K1 0x00621210).
+    fn aim(&mut self, ui: &mut Ui, backwards: bool) {
+        ui.command(Command::NextTarget { backwards });
         if ui.program.settings.auto_pause.new_target && ui.game.playing.fight.is_some() {
             self.pause(ui, PauseReason::Target);
         }
@@ -684,7 +699,7 @@ impl Playing {
     fn use_keys(&mut self, ui: &mut Ui) {
         for (action, backwards) in [(actions::PREVIOUS_TARGET, true), (actions::NEXT_TARGET, false)] {
             if ui.repeats(action) {
-                self.aim(ui, Command::NextTarget { backwards });
+                self.aim(ui, backwards);
             }
         }
         if ui.action(actions::NEXT_LEADER) || ui.pad_pressed(PadButton::Y) {
@@ -723,7 +738,7 @@ impl Playing {
         }
         for (button, backwards) in [(PadButton::LeftShoulder, true), (PadButton::RightShoulder, false)] {
             if ui.pad_pressed(button) {
-                self.aim(ui, Command::NextTarget { backwards });
+                self.aim(ui, backwards);
             }
         }
         for (button, step) in [(PadButton::Up, -1), (PadButton::Down, 1)] {

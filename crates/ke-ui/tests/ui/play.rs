@@ -333,8 +333,7 @@ fn a_click_in_the_world_takes_a_target_or_does_the_usual_thing_to_it() {
     point_at(&mut player, friend + Vec2::new(20.0, -10.0));
     assert_eq!(player.output.cursor, Cursor::Select);
     player.click();
-    let [paused, target] = [Command::SetPaused(true), Command::SetTarget(FRIEND)];
-    assert_eq!(orders(&mut player), [target, paused], "a new target in a fight pauses the game");
+    assert_eq!(orders(&mut player), [Command::SetTarget(FRIEND)]);
     // The program knows better what the pointer touches than the marks do.
     player.scenery.pointed = Some(ENEMY);
     point_at(&mut player, friend);
@@ -379,6 +378,34 @@ fn the_game_pauses_when_the_player_wants_it_to_and_says_why() {
     player.notices.push(Notice::Alert(Alert::RoundOver));
     player.wait(0.0);
     assert_eq!(orders(&mut player), []);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_game_pauses_later_behind_a_door_and_once_for_several_who_fall() {
+    let mut player = fighter();
+    player.game.playing.fight = None;
+    player.game.playing.nearby[2].kind = NearbyKind::Door;
+    let target = player.game.playing.target.as_mut().expect("a target");
+    (target.object, target.usual) = (CRATE, Some(PlayerAction::Open));
+    player.press("LBL_NAME");
+    orders(&mut player);
+    player.notices.push(Notice::Alert(Alert::EnemySighted));
+    player.wait(0.5);
+    player.wait(0.4);
+    assert_eq!(orders(&mut player), []);
+    player.wait(0.2);
+    assert_eq!(orders(&mut player), [Command::SetPaused(true)]);
+
+    let mut player = fighter();
+    for (seconds, pauses) in [(0.0, true), (1.0, false), (1.5, true)] {
+        player.wait(seconds);
+        player.notices.push(Notice::Alert(Alert::MemberFallen));
+        player.wait(0.0);
+        assert_eq!(player.game.paused, pauses, "after {seconds}");
+        player.game.paused = false;
+        player.wait(0.0);
+    }
 }
 
 #[test]

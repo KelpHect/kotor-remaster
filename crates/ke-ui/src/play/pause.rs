@@ -43,6 +43,56 @@ impl PauseReason {
     }
 }
 
+/// When the game pauses by itself (K1 0x005f3f10, 0x00602eb0).
+#[derive(Debug, Default)]
+pub(super) struct ByItself {
+    /// For how long the leader has just opened a door. Meanwhile the next pause comes later, so that the player sees what is
+    /// behind the door (K1 0x005f4100).
+    door: f32,
+    /// The pause that comes later, and when.
+    late: Option<(PauseReason, f32)>,
+    /// For how long nobody else who falls pauses the game.
+    fall: f32,
+}
+
+const DOOR: f32 = 5.0;
+const LATER: f32 = 1.0;
+const FALL: f32 = 2.0;
+
+impl ByItself {
+    /// Something happened for which the player wants a pause. Says whether it comes now.
+    pub(super) fn hear(&mut self, reason: PauseReason) -> bool {
+        if self.door > 0.0 {
+            (self.door, self.late) = (0.0, Some((reason, LATER)));
+            return false;
+        }
+        let is_new = reason != PauseReason::MemberFallen || self.fall <= 0.0;
+        if is_new && reason == PauseReason::MemberFallen {
+            self.fall = FALL;
+        }
+        is_new
+    }
+
+    /// The leader goes to a door to open it.
+    pub(super) fn open_door(&mut self) {
+        if self.late.is_none() {
+            self.door = DOOR;
+        }
+    }
+
+    /// Time passes. Says for which reason the game has to pause now.
+    pub(super) fn wait(&mut self, seconds: f32) -> Option<PauseReason> {
+        self.fall = (self.fall - seconds).max(0.0);
+        self.door = (self.door - seconds).max(0.0);
+        let (reason, left) = self.late.take()?;
+        if left > seconds {
+            self.late = Some((reason, left - seconds));
+            return None;
+        }
+        Some(reason)
+    }
+}
+
 /// The box that says that the game is paused, and why. A click on it lets the game go on.
 #[derive(Debug)]
 pub(super) struct Pause {
