@@ -181,10 +181,12 @@ impl Session {
         /// The route file. Without one the last route goes on, when the time of the call before was over too early.
         #[reflect(default)]
         file: Option<String>,
-        /// The folder of the installed game, to begin where `crates/ke-play/routes.json` says for this route. Without it
-        /// the route goes on in the open game.
+        /// The folder of the installed game, to begin anew. Without it the route goes on in the open game.
         #[reflect(default)]
         folder: Option<String>,
+        /// The module in which a new campaign begins. Without one it is what `crates/ke-play/routes.json` says for the route.
+        #[reflect(default)]
+        from: Option<ResRef>,
         /// The same seed gives the same campaign.
         #[reflect(default = 1)]
         seed: u32,
@@ -197,14 +199,9 @@ impl Session {
             let text = fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
             let route = Route::read(&text).map_err(|error| format!("{file}, {error}"))?;
             if let Some(folder) = folder {
-                let name = Path::new(file).file_stem().unwrap_or_default().to_string_lossy();
-                let routes = Routes::of_the_repository();
-                let start = routes.find(&name).ok_or_else(|| format!("routes.json doesn't say where {name} begins"))?;
                 let files = Files::open(folder).map_err(refused)?;
-                if files.game() != start.game {
-                    return Err(format!("{name} is a route of {}", start.game).into());
-                }
-                self.begin(files, &start.start, seed)?;
+                let start = from.map_or_else(|| start_of(file, files.game()), |module| Ok(Start::Campaign(module)))?;
+                self.begin(files, &start, seed)?;
             }
             self.player = Some(Player::new(route));
         }
@@ -392,6 +389,18 @@ impl Session {
             runs,
             same,
         })
+    }
+}
+
+/// Where a route of the repository begins.
+fn start_of(file: &str, game: Game) -> Result<Start, CommandError> {
+    let name = Path::new(file).file_stem().unwrap_or_default().to_string_lossy();
+    let routes = Routes::of_the_repository();
+    let route = routes.find(&name).ok_or_else(|| format!("nobody says where {name} begins; name a module"))?;
+    if route.game == game {
+        Ok(route.start.clone())
+    } else {
+        Err(format!("{name} is a route of {}", route.game).into())
     }
 }
 

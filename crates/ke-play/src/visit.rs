@@ -8,23 +8,33 @@ use ke_game::{Clock, Output, World};
 use ke_reflect::Reflect;
 use ke_reflect::binary::to_bytes;
 
-use crate::files::{Files, PlayError, make_step};
+use crate::files::{Files, Library, PlayError, make_step};
+use crate::player::{Sight, Tour};
 use crate::recording::Reload;
 use crate::start::Start;
 use crate::together;
 use crate::troubles::{Trouble, Troubles};
 
-/// What a look at a module found: the player arrives, and some time passes.
+/// What a visit of a module found: the player arrives and walks to every point of the area's paths, as far as the time
+/// allows.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Visit {
     /// The module.
     pub module: ResRef,
     /// Why it could not be opened, or went no further.
     pub error: Option<String>,
+    /// The module where a script or a door led the party. The visit ends there.
+    pub led_to: Option<ResRef>,
     /// How many objects are in the area at the end.
     pub objects: u32,
     /// How many steps were made.
     pub steps: u32,
+    /// How many points the paths of the area have.
+    pub points: u32,
+    /// How many of them the player came to.
+    pub reached: u32,
+    /// Where the player didn't get to, and why. The first ten.
+    pub missed: Vec<String>,
     /// How long it took to read the files and to open the module.
     #[reflect(unit = "ms")]
     pub loading: f32,
@@ -50,7 +60,7 @@ pub struct Visit {
 }
 
 impl Visit {
-    /// Opens a module in a new campaign and lets some seconds of the game pass.
+    /// Opens a module in a new campaign and lets the player walk around for some seconds of the game.
     pub fn make(files: &mut Files, module: ResRef, seconds: u32) -> Self {
         let mut visit = Self { module, ..Self::default() };
         // A fault of one module shall not hide what the others have to tell.
@@ -63,9 +73,14 @@ impl Visit {
     }
 
     fn play(&mut self, files: &mut Files, seconds: u32) -> Result<(), PlayError> {
+        let mut inputs = Inputs { tour: Some(Tour::default()), list: Vec::new() };
         let steps = seconds * Clock::STEPS_PER_SECOND as u32;
-        let mut times = self.play_once(files, steps, Reload::Never)?;
+        let mut times = self.play_once(files, steps, &mut inputs, Reload::Never)?;
         self.longest_first = longest(&times);
+        if let Some(tour) = inputs.tour.take() {
+            (self.points, self.reached, self.missed) = (tour.points, tour.reached, tour.missed);
+            self.missed.truncate(10);
+        }
         // The same steps once more say how long they take by themselves: Windows and other programs disturb each time
         // another one. They also have to lead to the same world, with saving and loading on the way or without.
         for (reload, problem) in [
@@ -73,7 +88,7 @@ impl Visit {
             (Reload::Every(777), "the campaign goes another way when it is saved and loaded"),
         ] {
             let mut other = Self { module: self.module, ..Self::default() };
-            let again = other.play_once(files, steps, reload)?;
+            let again = other.play_once(files, self.steps, &mut inputs, reload)?;
             if other.hash != self.hash {
                 self.error = Some(problem.to_owned());
                 return Ok(());
@@ -87,19 +102,34 @@ impl Visit {
     }
 
     /// Gives back how long each step took, in milliseconds.
-    fn play_once(&mut self, files: &mut Files, steps: u32, reload: Reload) -> Result<Vec<f32>, PlayError> {
+    fn play_once(
+        &mut self,
+        files: &mut Files,
+        steps: u32,
+        inputs: &mut Inputs,
+        reload: Reload,
+    ) -> Result<Vec<f32>, PlayError> {
         let started = Instant::now();
         let mut world = Start::Campaign(self.module).world(files, 1)?;
         self.loading = milliseconds(started);
         let (mut output, mut troubles) = (Output::default(), Troubles::default());
         let mut times = Vec::with_capacity(steps as usize);
         for step in 1..=steps {
+            let input =
+                inputs.of_step(step, Sight { world: &world, content: files.module(self.module)?, output: &output });
             let started = Instant::now();
-            let result = make_step(&mut world, files, &StepInput::default(), &mut output);
-            times.push(milliseconds(started));
+            let result = make_step(&mut world, files, &input, &mut output);
+            let time = milliseconds(started);
             troubles.collect(files.game(), &world, &output);
             result?;
             self.steps = step;
+            let has_left = world.module.name != self.module;
+            // The last step also loads the next module.
+            times.push(if has_left { 0.0 } else { time });
+            if has_left {
+                self.led_to = Some(world.module.name);
+                break;
+            }
             if step == steps / 3 {
                 self.early_size = size(&world);
             }
@@ -112,6 +142,21 @@ impl Visit {
         self.objects = world.objects.placed().len() as u32;
         self.hash = format!("{:016x}", world.hash());
         Ok(times)
+    }
+}
+
+/// What the player did in the first visit, to do the same in the others.
+struct Inputs {
+    tour: Option<Tour>,
+    list: Vec<StepInput>,
+}
+
+impl Inputs {
+    fn of_step(&mut self, step: u32, sight: Sight<'_>) -> StepInput {
+        if let Some(tour) = &mut self.tour {
+            self.list.push(tour.act(sight));
+        }
+        self.list.get(step as usize - 1).cloned().unwrap_or_default()
     }
 }
 

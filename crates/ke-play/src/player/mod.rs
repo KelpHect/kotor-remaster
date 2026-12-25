@@ -5,6 +5,8 @@
 
 mod look;
 mod things;
+mod tour;
+mod walk;
 
 use std::fmt;
 
@@ -15,6 +17,7 @@ use ke_game::{Clock, Content, Output, World};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 
+pub(crate) use self::tour::Tour;
 use crate::route::{Expectation, Line, Policy, Route, Step};
 use crate::troubles::Troubles;
 
@@ -231,6 +234,9 @@ impl Player {
             Step::Script { name } => {
                 hands.help(Command::RunScript { script: *name, object: sight.leader() });
                 return Progress::Done(String::new());
+            }
+            Step::Goto { place, stop, slowly, through, timeout } => {
+                Box::new(walk::Goto::new(place.clone(), *stop, *slowly, *through, *timeout, sight))
             }
             Step::Loot { wanted, timeout } => return things::loot(wanted, *timeout, sight, hands, elapsed),
             Step::Deposit { item } => return things::deposit(item, sight, hands),

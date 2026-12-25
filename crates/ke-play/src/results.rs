@@ -182,20 +182,29 @@ fn write_visits(page: &mut String, game: Game, visits: &[Visit]) -> fmt::Result 
     let quiet = visits.iter().filter(|visit| visit.error.is_none() && visit.troubles.is_empty()).count();
     let slow: Vec<ResRef> = visits.iter().filter(|visit| visit.slow > 0).map(|visit| visit.module).collect();
     writeln!(page, "\n## {game}: {opened} of {} modules go on, {quiet} without trouble\n", visits.len())?;
-    writeln!(page, "{} modules have steps longer than a millisecond.\n", slow.len())?;
+    let (points, reached) = visits.iter().fold((0, 0), |(all, here), visit| (all + visit.points, here + visit.reached));
     writeln!(
         page,
-        "| module | objects | troubles | step, ms | longest | slow | the first time | grows by | loads in, ms |"
+        "The player came to {reached} of {points} points of the areas' paths. {} modules have steps longer than a",
+        slow.len()
     )?;
-    writeln!(page, "|---|---|---|---|---|---|---|---|---|")?;
+    writeln!(page, "millisecond.\n")?;
+    writeln!(
+        page,
+        "| module | points | troubles | step, ms | longest | slow | the first time | grows by | loads in, ms | the first point that nobody gets to |"
+    )?;
+    writeln!(page, "|---|---|---|---|---|---|---|---|---|---|")?;
     for visit in visits {
-        let Visit { module, objects, mean, longest, slow, longest_first, early_size, late_size, loading, .. } = visit;
+        let Visit { module, points, reached, mean, longest, slow, longest_first, early_size, late_size, .. } = visit;
+        let (loading, missed) = (visit.loading, visit.missed.first().map_or("", String::as_str));
+        let led_to = visit.led_to.map(|module| format!(", led to {module}")).unwrap_or_default();
         let troubles = visit.error.as_ref().map(|error| format!("**{}**", cell(error)));
         let troubles = troubles.unwrap_or_else(|| count(&visit.troubles));
         let growth = f64::from(*late_size) / f64::from((*early_size).max(1)) * 100.0 - 100.0;
         writeln!(
             page,
-            "| {module} | {objects} | {troubles} | {mean:.3} | {longest:.2} | {slow} | {longest_first:.1} | {growth:.0} % | {loading:.0} |"
+            "| {module} | {reached}/{points}{led_to} | {troubles} | {mean:.3} | {longest:.2} | {slow} | {longest_first:.1} | {growth:.0} % | {loading:.0} | {} |",
+            cell(missed)
         )?;
     }
     Ok(())
@@ -248,7 +257,7 @@ mod tests {
         place("| opening | 0/0 | **fails** it is gone | 0 | none |");
         place("3 of 3 modules go on, 0 without trouble");
         place("1 of 2 modules go on, 1 without trouble");
-        place("| four | 0 | **no area** |");
+        place("| four | 0/0 | **no area** |");
         let (everywhere, once) =
             ("| nobody has written `ActionJump` | 2 | 3 | two, three |", "| script a / b | 1 | 9 | one |");
         assert!(place(everywhere) < place(once), "{page}");
