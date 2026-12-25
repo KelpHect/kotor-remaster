@@ -70,7 +70,7 @@ float3 sample_environment(Material material, float3 way, float level)
 // What a pixel shows before the light of the frame falls on it.
 struct Shown {
     Surface surface;
-    // The light that it gives off by itself.
+    // The light that it gives off by itself, and what it mirrors in the original where that is added to its lit texture.
     float3 glow;
     // The light from all around that the lightmap says, as a white matte surface gives it back. Without a lightmap it is the
     // least light that the game gives the thing.
@@ -85,7 +85,6 @@ void add_shine(inout Shown shown, Part part, Material material, Look look, float
     // The largest share of light that such a surface mirrors besides what its texture shows.
     static const float MOST = 0.7;
     static const float SMALLEST = 16;
-    static const float SIZES = 5;
     const float shiny = 1 - texel.a;
     const float3 back = reflect(normalize(way), shown.surface.normal);
     const float3 mean = sample_environment(material, back, SMALLEST);
@@ -96,19 +95,20 @@ void add_shine(inout Shown shown, Part part, Material material, Look look, float
         shown.surface.metalness = lerp(look.metalness, look.shiny_metalness, shiny);
         return;
     }
-    // The picture is added to the lit texture, however dark it is at the place. So the surface has to mirror this share of
-    // the light there. Nobody knows here how much shines on a thing that can move.
+    // The picture is added to the lit texture, however dark it is at the place. That stays the least that is seen, and the
+    // surface mirrors the share of the light there that is as bright on average, so that lamps show in it. Nobody knows here
+    // how much shines on a thing that can move.
     const float3 light = shown.is_lightmap ? shown.baked : part.lights == ROOM_LIGHTS ? 0 : to_light(0.5);
     const float3 lit = texel.rgb * to_stored(light);
     const float needed = luminance(to_light(lit + mean * shiny) - to_light(lit));
     const float mirrored = min(needed / max(luminance(light), 1e-4), MOST * shiny);
+    // The texture itself is lit as in the original, even where it shows metal.
     const float before = luminance(shown.surface.albedo);
     shown.surface.albedo = saturate(shown.surface.albedo + mirrored);
-    shown.surface.metalness = (look.metalness * before + mirrored) / max(before + mirrored, 1e-4);
-    // Where it is too dark for that, the picture has to stay.
-    const float missing = saturate(1 - mirrored * luminance(light) / max(needed, 1e-6));
-    const float3 picture = sample_environment(material, back, shown.surface.roughness * SIZES);
-    shown.glow += (to_light(lit + picture * shiny) - to_light(lit)) * missing;
+    shown.surface.metalness = mirrored / max(before + mirrored, 1e-4);
+    // The pictures are small; the roughest surfaces show the third size.
+    const float3 picture = sample_environment(material, back, look.shiny_roughness * 3);
+    shown.glow += to_light(lit + picture * shiny) - to_light(lit);
 }
 
 // The light of lamps and screens: more where they are painted brighter.

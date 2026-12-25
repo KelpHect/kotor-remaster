@@ -137,8 +137,9 @@ Surroundings surroundings_of(
 // The light that comes back from the lamps near a point.
 struct LampLight {
     float3 color;
-    // What a surface scatters of the light of the area's own lamps.
-    float3 matte_of_baked;
+    // What a white matte surface gives back of the light of the area's own lamps, as the colour that is stored for it. The
+    // original adds up stored colours, so several lamps are brighter there than their light together.
+    float3 stored_of_baked;
 };
 
 // The light of the area's own lamps is in the lightmaps already, and the probes show the lamps that a floor mirrors. Lamps
@@ -147,7 +148,7 @@ LampLight light_of_lamps(Light light, View view, Matter matter, bool is_lightmap
 {
     LampLight result;
     result.color = 0;
-    result.matte_of_baked = 0;
+    result.stored_of_baked = 0;
     if (light.lamps.count == 0) {
         return result;
     }
@@ -164,13 +165,13 @@ LampLight light_of_lamps(Light light, View view, Matter matter, bool is_lightmap
                 const float distance = max(length(to_lamp), 1e-3);
                 const float3 to = to_lamp / distance;
                 const float3 arriving = lamp.light * falloff(distance / lamp.reach);
-                const float3 scattered = arriving * saturate(dot(matter.normal, to)) * matter.matte;
+                const float3 scattered = arriving * saturate(dot(matter.normal, to));
                 // A lamp isn't a point: near by it is mirrored as something with a size.
                 result.color += give_back(mirror, to, arriving, LAMP_SIZE * lamp.reach / distance);
                 if (is_baked) {
-                    result.matte_of_baked += scattered;
+                    result.stored_of_baked += to_stored(scattered);
                 } else {
-                    result.color += scattered;
+                    result.color += scattered * matter.matte;
                 }
             }
         }
@@ -178,19 +179,24 @@ LampLight light_of_lamps(Light light, View view, Matter matter, bool is_lightmap
     return result;
 }
 
-// The light that a surface sends to the eye. `baked` is the light from all around that a white matte surface there gives
-// back; when `is_lightmap` says so, the sun and the lamps are in it already.
+// The light that a surface sends to the eye besides `glow`, which it shows already. `baked` is the light from all around that
+// a white matte surface there gives back; when `is_lightmap` says so, the sun and the lamps are in it already.
 float3 light_surface(
-    Light light, View view, Surface surface, float3 baked, bool is_lightmap, float3 way, uint2 pixel)
+    Light light, View view, Surface surface, float3 glow, float3 baked, bool is_lightmap, float3 way, uint2 pixel)
 {
     Matter matter = matter_of(surface, -normalize(way));
     const Surroundings around =
         surroundings_of(light, view, matter, surface.roughness, baked, is_lightmap, way, pixel);
     const LampLight lamps = light_of_lamps(light, view, matter, is_lightmap, way, pixel);
-    // The light around a thing has that of the lamps in it, and some lamps shine only on things. What says more is right.
-    const float3 matte = around.even * matter.matte;
-    float3 color = (around.has_lamps ? max(matte, lamps.matte_of_baked) : matte + lamps.matte_of_baked) * surface.occlusion;
-    color += around.mirrored * matter.mirrored_of_all * surface.occlusion + lamps.color;
+    float3 even = around.even;
+    if (!is_lightmap) {
+        // The light around a thing has that of the lamps in it, and some lamps shine only on things. What says more is right.
+        const float3 of_game = to_light(min(to_stored(baked * LEAST_OF_GAME) + lamps.stored_of_baked, 1));
+        even = around.has_lamps ? max(even, of_game) : even + of_game;
+    }
+    // Where the original mirrors a picture, what is really around shows only when it is brighter.
+    const float3 mirrored = max(around.mirrored * matter.mirrored_of_all - glow, 0);
+    float3 color = (even * matter.matte + mirrored) * surface.occlusion + lamps.color;
     if (is_lightmap) {
         // Only the mirror image of the sun is missing there.
         matter.matte = 0;

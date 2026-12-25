@@ -1,0 +1,133 @@
+# ke-render
+
+Draws the world and the interface. One GPU scene (`scene`) feeds two frames: **Classic** makes the picture of the original,
+the **Remaster** works with light on surfaces that are made of something. `src/lib.rs` says what each folder holds and how a
+pass is made; [ADR 0004](../../docs/adr/0004-rust-engine-direct3d12.md) says why.
+
+## The two frames
+
+`Renderer::draw` brings the scene up to date, sends what changed, and hands it to one of the two. `Renderer::set_look` changes
+between them from one picture to the next. Classic must not change by a single pixel when the Remaster does: they share the
+scene, the shader that leaves out what the camera doesn't see (`classic/surface.as.hlsl`) and nothing else.
+
+**Classic** (`classic.rs`): rooms, grass, shadow volumes, objects from far to near, effects, whoever hides, all with stored
+colours in 8 bits and mixed as they are stored. Its order and its rules have the addresses of the executable beside them.
+
+**The Remaster** (`remaster.rs`, `Remaster::add`):
+
+| Stage | File | What it does |
+|---|---|---|
+| survey | `survey.rs` | on entering an area, on a thread of its own: sun and sky, the grid of light, places for probes |
+| probes | `probes.rs` | one more picture of the surroundings in each frame, until every place has one |
+| lamps | `lamps.rs` | which lamps and probes reach which cell of the space before the camera |
+| solid | `solid.rs` | the G-buffer: what surfaces are made of, the light of their lightmaps, what they give off, their motion |
+| wet ground | `water/wet.rs` | darkens and smooths the ground beside water |
+| grass | `effects/grass` | blades of grass, with the light of the ground they stand on |
+| light | `lighting.rs` | adds what the surfaces give back |
+| sky | `sky.rs` | the domes and planes of the area, behind everything |
+| fog | `fog.rs` | the area's own fog, exactly as in Classic |
+| water | `water` | surfaces, falls, mirrors; reads the picture behind it |
+| see-through | `mixing.rs`, `blended.rs` | glass, veils, the edges of leaves, from far to near |
+| effects | `effects/quads.rs` | the edges of grass, then particles, bolts, blades and flares, mixed as stored colours too |
+| who hides | `effects/bent.rs` | bends the picture behind somebody in a stealth field |
+| from below | `water/below.rs` | when the camera is under water |
+| bloom, tone | `bloom.rs`, `tone.rs` | light spreads from lamps; light becomes what a display shows |
+
+A stage gets a `Stage`: the tables of the scene, the view, the light, and the `Targets` that all share. The same stages draw
+the sides of the probes and the mirrors of water for other views, so none may assume that it draws the player's picture.
+
+Conventions:
+
+- Everything is linear light. **1 is what a white wall shows in Classic in full light**; lamps are brighter. Stored colours
+  become light with the power 2.2 and back (`color.hlsli`), so a matte texture under its lightmap comes out as in Classic.
+- Between `mixing.start` and `mixing.end` the picture holds **stored colours**. What is see-through was painted for that. Put
+  everything that is mixed with the picture there, with the blend modes of Classic.
+- Motion is where a pixel is now minus where it was, in shares of the picture, without the jitter. Depth is reversed; 0 is the
+  sky.
+- `frame.drawing()` is the size up to the place of anti-aliasing and upscaling; the display may have another one.
+
+| Target | Format | Holds |
+|---|---|---|
+| picture | RGBA16F | the light so far; the solid stage starts it with what surfaces give off |
+| albedo | RGBA8 | square root of the colour; how much of the light from all around arrives |
+| normal | RGBA8 | direction as an octahedron, 12 bits each; roughness |
+| matter | RG8 | reflectance or metalness; kind of surface, and whether fog covers it |
+| baked light | RGB10A2 | square root of the lightmap's light; whether there is a lightmap |
+| motion, depth | RG16F, D32F | |
+
+That is 30 bytes for a pixel, 110 MB at 2560x1440, shared with other passes by the graph.
+
+## Where light comes from
+
+Nothing may be lit twice. `light.hlsli`, `light_surface`, is the one place where this is decided.
+
+- **Lightmaps** have the sun, the lamps of the rooms and the bounced light, with their shadows. A surface with one gets only
+  mirrored light besides.
+- **The grid** (`grid.rs`) is worked out from the lightmaps: what light falls on surfaces that face six directions, in cells of
+  a metre or more, and how much of the sun reaches each. It lights all that has no lightmap: people in the shade of a house
+  are in the shade.
+- **Sun and sky** of an area come from `content/light/<area>.json`, which `examples/find_light.rs` reads from the lightmaps.
+- **Lamps** of the rooms only add their glint to things, because the grid has their light. What came later, such as the blade
+  of a lightsaber, shines on everything. The game's own light for a thing stays the least it gets.
+- **Probes** show what is mirrored, scaled to how much light arrives at the place. Where the original mirrors an environment
+  map, that stays the least that is seen: the textures were painted for it, and the shipped maps are dark.
+- **Lamps and screens glow** by their textures (`glow` in `content/surfaces/looks.json`), dimmed when their own lightmap says
+  that they were off.
+
+The tone curve leaves everything up to 0.76 as it is, so the colours of the games stay. Brighter light is pressed together and
+loses its colour bit by bit. There is no automatic exposure: the lightmaps are exposed already.
+
+## How to
+
+**Add a pass to the Remaster.** A file `remaster/<name>.rs` with a struct that holds its pipelines, `new(device)` and
+`add(&self, frame, stage)`, and its HLSL beside it. In `add`: `frame.pass("name")`, `pass.read`, `write` or `modify` for every
+texture (that is the declaration; the graph makes barriers and leaves out what nobody reads), `stage.read_in(&mut pass)` when
+it needs the view or the light (`pass.view`, `pass.light` in `pass.hlsli`). Then a field in `Remaster` and a call at its place
+in `Remaster::add`. `fog.rs` is the shortest example. A stage that all views need belongs into `add_solid_things`.
+
+**Say what a texture is made of.** Its line in `content/surfaces/textures/<set>.json`; `details` there overrides single values.
+What a kind looks like is in `content/surfaces/looks.json`. `ke_render::surfaces` describes every field. A texture in no list
+gets its kind from the rule in `surfaces/rule.rs`. `cargo run -p ke-render --example find_surfaces -- <install>` lists those;
+the tests `surface_files` keep the files in their usual form. A new kind is a line in `surfaces/content.rs` and one in
+`looks.json`.
+
+**Add a setting.** A field with a range and a sentence in `RemasterSettings` (`remaster/settings.rs`), used by the stage. Tools
+see it by itself. What belongs to an area goes into `AreaLight` (`remaster/area_light.rs`) and its file.
+
+**Look at it.** `cargo run --release -p ke-render --example picture -- --module danm13 --look remaster --out a.png`, with
+`--set exposure=0.5`, `--buffer albedo` for any texture of the frame, `--raw picture` for its numbers, `--times` for the time of
+each pass, `--validate` for every check of Direct3D. On the graphics card (`--card`) only what ran with `--validate` before.
+Then lay it beside Classic, region by region at full size, and write down first what looks worse.
+
+**Test it.** `tests/remaster.rs` makes rooms of a few sheets in code and compares pixels, mostly with Classic: matte surfaces,
+fog, see-through things and shiny floors must come out as bright as there. `Studio::buffer` returns any texture of the frame.
+Colours in tests stay below 200, or the tone curve changes them. The shaders run on the software adapter with the debug layer
+and the checks on the graphics processor; any message fails the test.
+
+## Lanes for the rest of R1 and R2
+
+Each of them fits into the frame at a place that is marked in `remaster.rs`. They touch different files and can run side by
+side, but for the order given here.
+
+1. **Shadows and occlusion.** The sun in cascades and the nearest lamps in an atlas, drawn from the same pieces with the same
+   culling shader; people and things first, because the rooms' own shadows are in the lightmaps. Fills `sun_shadow` in
+   `light.hlsli` and a factor for lamps; on lightmapped ground the shadow takes away the share of the sun that the lightmap has
+   there (`Surroundings::sun`). Occlusion on the screen goes into `Surface::occlusion` (the alpha of `albedo`) between solid and
+   light, at half size with the depth of the last frame. Until then things in the Remaster throw no shadow at all, which
+   Classic's do: this lane comes first.
+2. **Anti-aliasing and FSR.** `FrameView` has the jitter, `Targets` motion and depth, everything after the see-through stage
+   works at the size of the display. Needs textures that live on from one frame to the next, a sharper mip by the drawing size
+   (`sample_texture`), a mask for what is mixed (particles, glass, water) and a reset when the camera jumps (`Cameras::next`
+   knows). First an own temporal filter as a fallback, then FSR 4 behind the same call.
+3. **Sky, fog and weather.** Replaces the domes only where it is better, by a file for each area; clouds, sun disc and stars
+   as light, so that probes and water mirror them. Rain and snow are decided by the game (`AreaSettings::weather`) and need
+   wetness in the G-buffer, as `water/wet.rs` does it. Air only where an area has it: no fog for atmosphere's sake.
+4. **Light on the screen.** Reflections that search the depth, with the probes as what is left; bounced light of what moves.
+   Needs the history of lane 2. Goes into `surroundings_of` as better values for `mirrored` and `even`.
+5. **Skin and faces, hair, cloth.** Kinds exist (`Skin`, `Hair`, `Cloth`), and `matter` holds the kind of every pixel. Scattering
+   under the skin as a pass after the light, a second glint for hair, a soft edge for cloth, eyes. Needs lane 1 for the
+   shadow of the nose and lane 2 against shimmer.
+6. **Detail of surfaces.** Normal, roughness and occlusion maps worked out from the textures when they are converted (a new
+   kind of asset in ke-assets), light painted into textures taken out, anisotropic filters. Independent of the others.
+7. **Displays.** HDR10 (the tone stage writes PQ into a 10-bit target when the swap chain asks), and the options of the
+   screen for graphics.

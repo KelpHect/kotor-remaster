@@ -24,7 +24,7 @@ Blended main(SurfaceVertex vertex)
         color += surface.albedo * shown.baked;
     } else {
         color += light_surface(
-            pass.light, pass.view, surface, shown.baked, shown.is_lightmap, way, uint2(vertex.position.xy));
+            pass.light, pass.view, surface, shown.glow, shown.baked, shown.is_lightmap, way, uint2(vertex.position.xy));
     }
     const float fog = surface.has_fog ? fog_share(pass.light, pass.view, way) : 0;
     // What is added to the picture leaves the fog as it is. Under a lightmap and with a bump map nothing is added (K1

@@ -28,7 +28,8 @@ void main(uint2 pixel : SV_DispatchThreadID)
     const Surface surface = unpack_surface(albedo[pixel], normal[pixel], matter[pixel]);
     const float4 around = baked[pixel];
     const float3 way = way_to(pass.view, uv_of(pass.view, pixel), depths[pixel]);
-    float3 light = light_surface(pass.light, pass.view, surface, unpack_baked(around), around.a > 0.5, way, pixel);
+    const float3 glow = picture[pixel].rgb;
+    float3 light = light_surface(pass.light, pass.view, surface, glow, unpack_baked(around), around.a > 0.5, way, pixel);
     if (pass.water.caustics != 0xffffffff) {
         const float3 world = pass.view.eye + way;
         const float detail = length(way) * pass.view.pixel;
@@ -37,5 +38,5 @@ void main(uint2 pixel : SV_DispatchThreadID)
         light *= 0.65 * water.sun + 0.35 * water.sky;
         light += surface.albedo * pass.light.sun * water.thrown;
     }
-    picture[pixel] = float4(picture[pixel].rgb + light, 1);
+    picture[pixel] = float4(glow + light, 1);
 }

@@ -42,6 +42,8 @@ impl Knowledge {
 impl Survey {
     pub(super) fn new() -> Result<Self, RenderError> {
         let background = Background::new(1).map_err(RenderError::Thread)?;
+        // The player waits for the area.
+        background.hurry();
         Ok(Self { asked: background.requests(), background, area: None })
     }
 
