@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use ke_formats::Game;
 use ke_formats::gff::{Struct, Value};
+use ke_formats::{Game, ResRef};
 use ke_frame::ObjectId;
+use ke_rules::PowerId;
 use ke_script::{Continuation, Effect};
 
 use super::numbers::{Numbers, change_effect, change_script};
@@ -14,6 +15,7 @@ use crate::content::Content;
 use crate::effect::Change;
 use crate::event::{Event, Sense, Signal, What};
 use crate::object::Locals;
+use crate::power::{Arrival, Cast};
 use crate::world::World;
 
 /// The variables that scripts keep on an object, the area or the module (K1 0x0059b250, K2 0x005e9510).
@@ -38,6 +40,7 @@ pub(super) fn write_variables(locals: &Locals, game: Game) -> Struct {
 mod event {
     pub(super) const RUN: u32 = 1;
     pub(super) const APPLY_EFFECT: u32 = 5;
+    pub(super) const POWER: u32 = 8;
     pub(super) const SIGNAL: u32 = 10;
     pub(super) const DESTROY: u32 = 11;
     pub(super) const REMOVE_EFFECT: u32 = 14;
@@ -47,6 +50,7 @@ mod event {
 mod signal {
     pub(super) const HEARTBEAT: u16 = 0;
     pub(super) const NOTICED: u16 = 1;
+    pub(super) const CAST_AT: u16 = 2;
     pub(super) const USER_DEFINED: u16 = 11;
     pub(super) const ENTER: u16 = 12;
     pub(super) const EXIT: u16 = 13;
@@ -73,6 +77,7 @@ pub(super) fn read_events(from: &Struct, content: &Content, clock: &Clock, numbe
             Some(event::APPLY_EFFECT) => What::Effect(Change::Apply(Arc::new(read_effect(data?, numbers)))),
             Some(event::REMOVE_EFFECT) => What::Effect(Change::Remove(Effect::from_save(data?).id)),
             Some(event::DESTROY) => What::Destroy,
+            Some(event::POWER) => What::Power(read_arrival(data?, numbers)?),
             _ => return None,
         };
         let due = clock.moment(["Day", "Time"].map(|label| from.u32(label).unwrap_or_default()));
@@ -86,6 +91,36 @@ pub(super) fn read_events(from: &Struct, content: &Content, clock: &Clock, numbe
         event
     };
     from.list("EventQueue").iter().filter_map(read).collect()
+}
+
+/// A power that is on its way (K1 0x004ee2e0).
+fn read_arrival(from: &Struct, numbers: &Numbers) -> Option<Arrival> {
+    let object = |label| numbers.find(from.u32(label).map_or(ObjectId::INVALID, ObjectId::new));
+    let place = ["TargetPosX", "TargetPosY", "TargetPosZ"].map(|label| from.f32(label).unwrap_or_default());
+    let cast = Cast {
+        power: PowerId(u16::try_from(from.i32("SpellId")?).ok()?),
+        target: object("TargetId"),
+        place: place.into(),
+        item: object("ItemId"),
+    };
+    Some(Arrival { cast, script: ResRef::from_bytes(from.string("Script")?).unwrap_or_default() })
+}
+
+/// The struct that [`read_arrival`] reads (K1 0x004ee230).
+fn write_arrival(world: &World, caster: ObjectId, arrival: &Arrival, numbers: &Numbers) -> Struct {
+    let Arrival { cast: Cast { power, target, place, item }, script } = arrival;
+    let object = |id: ObjectId| Value::U32(numbers.in_file(id).raw());
+    let mut data = Struct::new(26_214);
+    data.set("SpellId", Value::I32(power.0.into()));
+    data.set("CasterId", object(caster));
+    data.set("TargetId", object(*target));
+    data.set("AreaId", object(world.area.object));
+    data.set("ItemId", object(*item));
+    data.set("Script", Value::String(script.as_str().into()));
+    for (label, value) in ["TargetPosX", "TargetPosY", "TargetPosZ"].into_iter().zip(place.to_array()) {
+        data.set(label, Value::F32(value));
+    }
+    data
 }
 
 /// An effect with the numbers that objects have here.
@@ -114,6 +149,10 @@ fn read_signal(from: &ke_script::Event, caller: ObjectId, numbers: &Numbers) -> 
         signal::PLAYER_ENTER => Signal::PlayerEnter(object()?),
         signal::MODULE_LOAD => Signal::ModuleLoad,
         signal::EXHAUSTED => Signal::Exhausted,
+        signal::CAST_AT => {
+            let is_harmful = from.ints.get(1).is_some_and(|number| *number != 0);
+            Signal::CastAt { caster: object().unwrap_or_default(), power: int?, is_harmful }
+        }
         _ => return None,
     })
 }
@@ -140,6 +179,7 @@ pub(super) fn write_events(world: &World, numbers: &Numbers) -> Vec<Struct> {
                 let data = Effect::new(*name, 0).to_save();
                 (event::REMOVE_EFFECT, Some(Struct { id: 4369, ..data }))
             }
+            What::Power(arrival) => (event::POWER, Some(write_arrival(world, event.target, arrival, numbers))),
             What::Destroy | What::Vanish => (event::DESTROY, None),
             What::Open | What::Close => return None,
         };
@@ -172,6 +212,9 @@ fn write_signal(world: &World, signal: &Signal, numbers: &Numbers) -> Option<ke_
         Signal::ModuleLoad => (signal::MODULE_LOAD, vec![], vec![]),
         Signal::PlayerEnter(player) => (signal::PLAYER_ENTER, vec![], vec![*player]),
         Signal::Exhausted => (signal::EXHAUSTED, vec![], vec![]),
+        Signal::CastAt { caster, power, is_harmful } => {
+            (signal::CAST_AT, vec![*power, (*is_harmful).into()], vec![*caster])
+        }
         _ => return None,
     };
     let objects = objects.into_iter().map(|object| numbers.in_file(object)).collect();

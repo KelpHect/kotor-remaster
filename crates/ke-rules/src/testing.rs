@@ -92,8 +92,8 @@ skillrankbonus x 9\nfpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.
         }
         // Row 6 needs row 3, and the rows after it are only there to be given away.
         "spells" => {
-            let gale =
-                "\n6 Gale 506 606 ip_gal 20 - 1 3 **** 0 0 0 0 sp_gal 500 1000 0 0x0000 0x0000 **** 6 **** 5 **** 0";
+            let gale = "\n6 Gale 506 606 ip_gal 20 - 1 3 **** 0 0 0 0 sp_gal 500 1000 0 0x0000 0x0000 **** 6 **** 5 **** 0 \
+                 L 0x1201 9 hand area **** 0 **** **** 0x00";
             let known = format!("{}{gale}", base().trim_start());
             let mut rows = known.lines();
             let columns = rows.next().unwrap_or_default();
@@ -111,7 +111,7 @@ skillrankbonus x 9\nfpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.
             let known = rows.zip(companions).map(|(row, others)| format!("\n{row} -1 {others}")).collect::<String>();
             let empty = " ****".repeat(columns.split_whitespace().count() + 8);
             let feat = |row: u16, mystic: &str, others: &str| {
-                format!("\n{row} Feat 1 2 ip{} 4 -1 **** {mystic} {others}", " ****".repeat(14))
+                format!("\n{row} Feat 1 2 ip{} 4 -1 **** {mystic} {others}", " ****".repeat(16))
             };
             let others = (5..=238).map(|row| match row {
                 5 => feat(row, "0 -1 **** 1", "0 0 0 0 0 0 0"),
@@ -155,12 +155,12 @@ label   hitdie attackbonustable featstable savingthrowtable skillstable skillpoi
         "sav_mys" => "level fortsave refsave willsave\n0 1 0 0 2\n1 2 0 0 3\n2 3 1 1 3",
         "feat" => {
             "
-label name description icon mincharlevel minattackbonus minstr mindex minint minwis prereqfeat1 prereqfeat2 orreqfeat0 orreqfeat1 orreqfeat2 orreqfeat3 orreqfeat4 successor fig_list fig_granted fig_recom mys_list mys_granted mys_recom
-0 ****     **** **** ****   **** **** **** **** **** **** **** **** **** **** **** **** **** **** ****   **** **** **** ****
-1 Weapons  101  201  ip_wpn **** **** **** **** **** **** **** **** **** **** **** **** **** 2      3 1  **** 3 1  ****
-2 Focus    102  202  ip_foc **** 1    **** **** **** **** 1    **** **** **** **** **** **** -1     1 -1 **** 1 -1 1
-3 Master   103  203  ip_mas 4    **** **** 13   **** **** 1    2    4    **** **** **** ****    ****   1 -1 1    0 -1 ****
-4 Force    104  204  ip_frc **** **** **** **** **** **** **** **** **** **** **** **** **** ****   4 -1 **** 3 2  ****"
+label name description icon mincharlevel minattackbonus minstr mindex minint minwis prereqfeat1 prereqfeat2 orreqfeat0 orreqfeat1 orreqfeat2 orreqfeat3 orreqfeat4 successor category maxcr fig_list fig_granted fig_recom mys_list mys_granted mys_recom
+0 ****     **** **** ****   **** **** **** **** **** **** **** **** **** **** **** **** **** **** **** **** ****   **** **** **** ****
+1 Weapons  101  201  ip_wpn **** **** **** **** **** **** **** **** **** **** **** **** **** 2 **** ****      3 1  **** 3 1  ****
+2 Focus    102  202  ip_foc **** 1    **** **** **** **** 1    **** **** **** **** **** **** -1 0x1104 3     1 -1 **** 1 -1 1
+3 Master   103  203  ip_mas 4    **** **** 13   **** **** 1    2    4    **** **** **** ****    **** 0x1104 6   1 -1 1    0 -1 ****
+4 Force    104  204  ip_frc **** **** **** **** **** **** **** **** **** **** **** **** **** **** 0x8000 3   4 -1 **** 3 2  ****"
         }
         "skills" => {
             "
@@ -179,13 +179,13 @@ label name description icon untrained keyability npccanuse droidcanuse fig_class
         "acbonus" => "fig mys\n0 0 2\n1 0 2\n2 0 2\n3 0 4",
         "spells" => {
             "
-label name spelldesc iconresref forcepoints goodevil usertype prerequisites masterspell guardian consular sentinel inate impactscript conjtime casttime catchtime forbiditemmask requireitemmask light_recom dark_recom forcefriendly forcehostile forcepassive forcepriority itemtargeting
-0 Removed **** ****  ****   0  -    -2 ****  **** 0    0    0    0    ****   ****  **** **** 0x0000 0x0000 **** **** **** **** **** 0 0
-1 Heal    501  601  ip_hea 10 G    1  ****  **** 0    0    0    0    sp_hea 500   1000 0    0x0000 0x0000 2    **** 7    1    **** 0 1
-2 Cure    502  602  ip_cur 25 G    1  1_3   **** 6    6    6    6    sp_cur 500   1000 0    0x0000 0x0000 1    **** 7    **** **** 1 1
-3 Push    503  603  ip_psh 15 -    1  ****  **** 0    0    0    0    sp_psh 500   1000 0    0x003f 0x0040 **** 5    **** 9    **** 0 0
-4 Stance  504  604  ip_sta 0  -    2  ****  **** -1   **** **** 1    sp_sta 0     0    0    0x0000 0x0000 **** **** **** **** **** 0 0
-5 Fear    505  605  ip_fea 10 E    1  ****  **** 0    0    0    0    sp_fea 500   1000 0    0x0000 0x0000 9    3    **** 7    **** 0 0"
+label name spelldesc iconresref forcepoints goodevil usertype prerequisites masterspell guardian consular sentinel inate impactscript conjtime casttime catchtime forbiditemmask requireitemmask light_recom dark_recom forcefriendly forcehostile forcepassive forcepriority itemtargeting range category maxcr conjanim castanim catchanim proj projmodel projtype exclusion
+0 Removed **** ****  ****   0  -    -2 ****  **** 0    0    0    0    ****   ****  **** **** 0x0000 0x0000 **** **** **** **** **** 0 0 **** **** **** **** **** **** 0 **** **** ****
+1 Heal    501  601  ip_hea 10 G    1  ****  **** 0    0    0    0    sp_hea 500   1000 0    0x0000 0x0000 2    **** 7    1    **** 0 1 P 0x1808 3 hand self **** 0 **** **** 0x00
+2 Cure    502  602  ip_cur 25 G    1  1_3   **** 6    6    6    6    sp_cur 500   1000 0    0x0000 0x0000 1    **** 7    **** **** 1 1 T 0x1808 6 hand self **** 0 **** **** 0x00
+3 Push    503  603  ip_psh 15 -    1  ****  **** 0    0    0    0    sp_psh 500   1000 0    0x003f 0x0040 **** 5    **** 9    **** 0 0 M 0x1201 3 up up **** 0 **** **** 0x00
+4 Stance  504  604  ip_sta 0  -    2  ****  **** -1   **** **** 1    sp_sta 0     0    0    0x0000 0x0000 **** **** **** **** **** 0 0 **** 0x8000 0 **** monster **** 0 **** **** 0x02
+5 Fear    505  605  ip_fea 10 E    1  ****  **** 0    0    0    0    sp_fea 500   1000 0    0x0000 0x0000 9    3    **** 7    **** 0 0 S 0x2101 9 dark dark catch 1 w_fear ballistic 0x00"
         }
         "baseitems" => {
             "
@@ -213,6 +213,8 @@ label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize 
         "forceadjust" => {
             "goodcost evilcost\n0 1.75 0.5\n1 1.5 0.7\n2 1.5 0.8\n3 1.25 0.85\n4 1.25 0.9\n5 1 1\n6 0.9 1.25\n7 0.85 1.25\n8 0.8 1.5\n9 0.7 1.5\n10 0.5 1.75"
         }
+        // Its other rows are for senses and weapons.
+        "ranges" => "primaryrange\n0 0\n1 2\n2 10\n3 16\n4 30\n5 0\n6 0\n7 0\n8 0\n9 0\n10 0\n11 0\n12 0\n13 0\n14 0\n15 0\n16 0\n17 0\n18 0\n19 12",
         "racialtypes" => {
             "
 label stradjust dexadjust intadjust chaadjust wisadjust conadjust

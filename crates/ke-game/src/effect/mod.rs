@@ -44,7 +44,7 @@ pub(crate) use harm::{end_at_death, wear};
 pub(crate) use numbers::{ALL_DAMAGE, ALL_RACES};
 pub(crate) use points::absorb;
 pub(crate) use sight::{fade, mark};
-pub(crate) use state::{is_debilitated, is_poisoned, run_state_script};
+pub(crate) use state::{come_out, is_debilitated, is_poisoned, run_state_script};
 
 use crate::combat;
 use crate::content::Content;
@@ -212,10 +212,12 @@ pub(crate) fn for_seconds(effect: Effect, seconds: f32) -> Effect {
     Effect { duration: seconds, ..lasting(effect, Lasting::Temporary) }
 }
 
-/// A new effect by `maker` that does something once. Its numbers are `ints`, the others 0.
+/// A new effect by `maker` that does something once. Its numbers are `ints`, the others 0. It belongs to the power whose
+/// script the maker is running (K1 0x00503a00).
 pub(crate) fn make(world: &mut World, maker: ObjectId, kind: Kind, ints: &[i32]) -> Effect {
     let mut effect = Effect::new(world.effects.name(), kind as u16);
-    (effect.creator, effect.spell) = (maker, -1);
+    let power = world.objects.get(maker).and_then(|maker| maker.powers.running);
+    (effect.creator, effect.spell) = (maker, power.map_or(-1, |power| i32::from(power.0)));
     set_ints(&mut effect, ints);
     effect
 }

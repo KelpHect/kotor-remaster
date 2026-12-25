@@ -5,7 +5,7 @@ use ke_formats::ResRef;
 use ke_formats::gff::{Struct, Value};
 use ke_frame::ObjectId;
 use ke_math::Vec3;
-use ke_rules::Slot;
+use ke_rules::{FlightPath, PowerId, Slot};
 use ke_script::Continuation;
 
 use super::numbers::{Numbers, change_script};
@@ -15,6 +15,7 @@ use crate::dialogue::{self, Start, Volume};
 use crate::item::Order;
 use crate::movement::{Gait, Walk};
 use crate::object::handling::{self, Deed};
+use crate::power::{self, Cast, Casting, Means, Stage};
 use crate::task::{Task, Tasks};
 
 /// What an action works with. The numbers are those of the files.
@@ -41,6 +42,7 @@ mod number {
     pub(super) const PUT_DOWN: u32 = 9;
     pub(super) const TAKE_OFF: u32 = 11;
     pub(super) const SPEAK: u32 = 14;
+    pub(super) const CAST: u32 = 15;
     /// Looks whether a walk to an object has ended near enough.
     pub(super) const CHECK_MOVE: u32 = 17;
     pub(super) const FACE_OBJECT: u32 = 19;
@@ -62,6 +64,19 @@ mod number {
 /// Bits of the sixth parameter of a walk (K1 0x004f8b60).
 const RUNS: i32 = 1;
 const HAS_LIMIT: i32 = 4;
+
+/// Bits of the tenth parameter of a cast beside the path of what flies: it is only for show (K1 0x004f9460).
+const IS_FAKE: i32 = i32::MIN;
+/// How somebody casts who does it as an ability of his own, and who does it for nothing. Other numbers are the place of a
+/// class among his classes.
+const MEANS: [(i32, Means); 2] = [(254, Means::Ability), (255, Means::Free)];
+/// The paths of what flies.
+const PATHS: [(i32, FlightPath); 4] = [
+    (1, FlightPath::Homing),
+    (2, FlightPath::Ballistic),
+    (3, FlightPath::HighBallistic),
+    (5, FlightPath::Accelerating),
+];
 
 /// How loud somebody speaks (K1 0x00544090).
 const VOLUMES: [(i32, Volume); 5] =
@@ -101,6 +116,22 @@ impl Entry {
             }
             // Fights begin anew.
             Task::Combat(_) => return None,
+            // Going after the target belongs to the walk.
+            Task::Power(power::Order::Follow(_)) => return None,
+            Task::Power(power::Order::Begin(casting) | power::Order::Cast(casting, _)) => {
+                let Casting { what: Cast { power, target, place, .. }, means, path, is_fake } = *casting;
+                let class = match means {
+                    Means::Force(place) => place.into(),
+                    _ => MEANS.iter().find(|(_, other)| *other == means)?.0,
+                };
+                let path =
+                    path.and_then(|path| PATHS.iter().find(|(_, other)| *other == path)).map_or(0, |(path, _)| *path);
+                let flags = path | if is_fake { IS_FAKE } else { 0 };
+                let what = [Int(power.0.into()), Int(class), Int(0), Int(0), Int(0), Object(target)];
+                let how = [Int(flags), Int(-1), Int(255)];
+                let place = place.to_array().map(Float);
+                (number::CAST, what.into_iter().chain(place).chain(how).collect())
+            }
             Task::Dialogue(order) => match order {
                 dialogue::Order::Start(Start { target, file, private, from_afar }) => {
                     let how = [Int((*private).into()), Int((*from_afar).into()), Int(0), Object(ObjectId::INVALID)];
@@ -213,6 +244,26 @@ impl Entry {
                 handle(Deed::Unlock { tool: tool.zip(int(2).map(|property| property as u32)) })?
             }
             number::USE => handle(Deed::Use)?,
+            number::CAST => {
+                // What a placeable casts has another form.
+                let is_by_thing = self.parameters.len() < 12;
+                let (target, at, flags) = if is_by_thing { (2, 3, 6) } else { (5, 6, 9) };
+                let (class, flags) = (if is_by_thing { 255 } else { int(1)? }, int(flags)?);
+                let means = MEANS.iter().find(|(number, _)| *number == class).map(|(_, means)| *means);
+                let what = Cast {
+                    power: PowerId(u16::try_from(int(0)?).ok()?),
+                    target: object(target)?,
+                    place: place(at)?,
+                    item: ObjectId::INVALID,
+                };
+                let casting = Casting {
+                    what,
+                    means: means.unwrap_or(Means::Force(class as u8)),
+                    path: PATHS.iter().find(|(number, _)| *number == flags & 0xFF).map(|(_, path)| *path),
+                    is_fake: flags & IS_FAKE != 0,
+                };
+                Task::Power(power::Order::Cast(casting, Stage::default()))
+            }
             _ => return None,
         })
     }
@@ -308,6 +359,10 @@ mod tests {
         let handle = |deed| Task::Handle(handling::Task::new(deed, thing));
         let say = |volume| Task::Dialogue(dialogue::Order::Say(Text::new(b"words"), volume));
         let talk = Start { target: somebody, file: Text::new(b"a_talk"), private: true, from_afar: false };
+        let cast = |means, path, is_fake| {
+            let what = Cast { power: PowerId(7), target: somebody, place, item: ObjectId::INVALID };
+            Task::Power(power::Order::Cast(Casting { what, means, path, is_fake }, Stage::default()))
+        };
         let list = [
             Task::Wait(1500),
             Task::Sound(ResRef::new("a_sound").expect("a name")),
@@ -333,6 +388,9 @@ mod tests {
             handle(Deed::Unlock { tool: None }),
             handle(Deed::Unlock { tool: Some((somebody, 2)) }),
             handle(Deed::Use),
+            cast(Means::Force(1), None, false),
+            cast(Means::Ability, Some(FlightPath::Accelerating), false),
+            cast(Means::Free, Some(FlightPath::Homing), true),
         ];
         let mut tasks = Tasks::default();
         list.iter().for_each(|task| tasks.push(task.clone()));

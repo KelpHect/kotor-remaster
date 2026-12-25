@@ -11,6 +11,7 @@ mod alignment;
 mod base_item;
 mod body;
 mod bonus;
+mod casting;
 mod chain;
 mod class;
 mod combat;
@@ -47,6 +48,7 @@ mod special_strike;
 mod speed;
 mod stealth;
 mod table;
+mod talent;
 mod template;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -58,6 +60,7 @@ pub use alignment::{Alignment, AlignmentGroup};
 pub use base_item::{BaseItem, SwitchSounds, Wearer, Wield};
 pub use body::{Bodies, Body, Drive, Speed, SpeedFactor};
 pub use bonus::{DefenceBonus, damage_immunity, force_resistance};
+pub use casting::{FlightPath, Gesture, Projectile};
 pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
 pub use combat::{
     Attack, AttackResult, AttackRoll, Certainty, CombatMove, Deflection, Hand, Hit, SaveResult, SaveRoll, SneakView,
@@ -94,5 +97,6 @@ pub use slot::Slot;
 pub use special_strike::{SpecialStrike, SpecialStrikeKind};
 pub use stealth::{Attention, Hiding, SenseRolls, Watching, muffled_by_wall};
 pub use table::TableError;
+pub use talent::Talent;
 pub use template::SheetError;
 pub use upgrade::{Bench, ColorCrystal, Fitting, Part};

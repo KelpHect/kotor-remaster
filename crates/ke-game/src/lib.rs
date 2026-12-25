@@ -35,6 +35,7 @@ pub mod object;
 mod output;
 pub mod party;
 pub mod placeable;
+pub mod power;
 mod random;
 pub mod save;
 pub mod script;
@@ -78,6 +79,7 @@ fn register(table: &mut script::Table) {
     ai::handlers::register(table);
     event::register(table);
     effect::register(table);
+    power::register(table);
     globals::register(table);
     minigame::register(table);
     item::register(table);

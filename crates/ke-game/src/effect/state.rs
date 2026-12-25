@@ -95,6 +95,19 @@ pub(crate) fn is_debilitated(world: &World, id: ObjectId) -> bool {
     condition.is_some_and(|condition| condition.state.is_some()) || combat::is_down(world, id)
 }
 
+/// Whoever does something hostile can be seen again, and nothing keeps his enemies from him (K1 0x004f5f70).
+pub(crate) fn come_out(ctx: &mut Ctx<'_>, id: ObjectId) {
+    let ends = |effect: &&Effect| match Kind::from_number(effect.kind) {
+        Some(Kind::Invisibility) => int(effect, 0) == 1,
+        Some(Kind::Sanctuary) => true,
+        _ => false,
+    };
+    while let Some(name) = ctx.world.objects.get(id).and_then(|it| it.effects.iter().find(ends)).map(|effect| effect.id)
+    {
+        remove(ctx, id, name);
+    }
+}
+
 /// Whether something poisons a creature.
 pub(crate) fn is_poisoned(object: &Object) -> bool {
     object.creature().is_some_and(|creature| creature.condition.poison.is_some())

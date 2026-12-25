@@ -1,0 +1,203 @@
+//! The script actions about powers.
+
+use std::sync::Arc;
+
+use ke_formats::Game;
+use ke_frame::ObjectId;
+use ke_math::Vec3;
+use ke_rules::{FlightPath, PowerId, PowerKind, force_resistance};
+use ke_script::{Action, Event, Location};
+
+use super::{Cast, Casting, Heard, Means, Memory, Order, Stage, can_afford, caster_level, has_ability, order};
+use crate::combat;
+use crate::effect::{Kind, int};
+use crate::event::Signal;
+use crate::object::{Object, by_rules};
+use crate::script::{Ctx, Table};
+use crate::task::Task;
+
+pub(crate) fn register(table: &mut Table) {
+    // No script of the games asks for another level of the power or wants it to work at once, so these arguments change
+    // nothing here.
+    table.add(
+        Action::ActionCastSpellAtObject,
+        |ctx: &mut Ctx<'_>, power: i32, target: ObjectId, _: i32, cheat: bool, _: i32, path: i32, _: Option<i32>| {
+            cast_at_object(ctx, power, target, path, if cheat { Terms::Nothing } else { Terms::Usual });
+        },
+    );
+    table.add(
+        Action::ActionCastSpellAtLocation,
+        |ctx: &mut Ctx<'_>, power: i32, to: Arc<Location>, _: i32, cheat: bool, path: i32| {
+            let terms = if cheat { Terms::Nothing } else { Terms::Usual };
+            cast(ctx, power, ObjectId::INVALID, to.position, path, terms);
+        },
+    );
+    table.add(Action::ActionCastFakeSpellAtObject, |ctx: &mut Ctx<'_>, power: i32, target: ObjectId, path: i32| {
+        cast_at_object(ctx, power, target, path, Terms::Fake);
+    });
+    table.add(Action::ActionCastFakeSpellAtLocation, |ctx: &mut Ctx<'_>, power: i32, to: Arc<Location>, path: i32| {
+        cast(ctx, power, ObjectId::INVALID, to.position, path, Terms::Fake);
+    });
+    table.add(Action::GetSpellId, |ctx: &mut Ctx<'_>| {
+        let is_creature = creature(ctx, ctx.caller()).is_some();
+        own(ctx).last.filter(|_| is_creature).map_or(-1, |cast| i32::from(cast.power.0))
+    });
+    table.add(Action::GetSpellTargetObject, |ctx: &mut Ctx<'_>| {
+        own(ctx).last.map_or(ObjectId::INVALID, |cast| cast.target)
+    });
+    table.add(Action::GetSpellTargetLocation, |ctx: &mut Ctx<'_>| {
+        let orientation = ctx.world.objects.get(ctx.caller()).map_or(Vec3::ZERO, |object| object.orientation);
+        Location { position: own(ctx).last.map_or(Vec3::ZERO, |cast| cast.place), orientation }
+    });
+    table.add(Action::GetSpellCastItem, |ctx: &mut Ctx<'_>| own(ctx).last.map_or(ObjectId::INVALID, |cast| cast.item));
+    // Nothing in these games alters a power that is cast.
+    table.add(Action::GetMetaMagicFeat, |_: &mut Ctx<'_>| 0);
+    table.add(Action::GetSpellSaveDC, get_spell_save_dc);
+    table.add(Action::GetCasterLevel, |ctx: &mut Ctx<'_>, caster: ObjectId| {
+        caster_level(ctx.world, ctx.content, caster)
+    });
+    table.add(Action::ResistForce, resist_force);
+    table.add(Action::EventSpellCastAt, |_: &mut Ctx<'_>, caster: ObjectId, power: i32, is_harmful: bool| Event {
+        kind: CAST_AT,
+        ints: vec![power, is_harmful.into()],
+        objects: vec![caster],
+        ..Event::default()
+    });
+    table.add(Action::GetLastSpellCaster, |ctx: &mut Ctx<'_>| {
+        heard(ctx).map_or(ObjectId::INVALID, |heard| heard.caster)
+    });
+    table.add(Action::GetLastSpell, |ctx: &mut Ctx<'_>| heard(ctx).map_or(-1, |heard| heard.power));
+    table.add(Action::GetLastSpellHarmful, |ctx: &mut Ctx<'_>| heard(ctx).is_some_and(|heard| heard.is_harmful));
+    // The power of the round before. Whether it worked is something that nothing in the games ever notes (K1 0x0053ab40).
+    table.add(Action::GetLastForcePowerUsed, |ctx: &mut Ctx<'_>, creature: ObjectId| {
+        let state = combat::state(&ctx.world.objects, creature);
+        state.map_or(0, |state| state.last_deed.power.map_or(-1, |power| i32::from(power.0)))
+    });
+    table.add(
+        Action::GetWasForcePowerSuccessful,
+        |ctx: &mut Ctx<'_>, id: ObjectId| {
+            if creature(ctx, id).is_some() { -1 } else { 0 }
+        },
+    );
+}
+
+fn creature<'a>(ctx: &'a Ctx<'_>, id: ObjectId) -> Option<&'a crate::object::Creature> {
+    ctx.world.objects.get(id).and_then(Object::creature)
+}
+
+/// What the object that runs the script remembers of powers.
+fn own(ctx: &Ctx<'_>) -> Memory {
+    ctx.world.objects.get(ctx.caller()).map(|object| object.powers.clone()).unwrap_or_default()
+}
+
+fn heard(ctx: &Ctx<'_>) -> Option<Heard> {
+    ctx.world.objects.get(ctx.caller())?.powers.heard
+}
+
+/// How a script wants a power to be cast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Terms {
+    /// The caster has to be able to, and pays.
+    Usual,
+    /// It costs nothing.
+    Nothing,
+    /// It is only for show.
+    Fake,
+}
+
+fn cast_at_object(ctx: &mut Ctx<'_>, power: i32, target: ObjectId, path: i32, terms: Terms) {
+    if let Some(place) = ctx.world.objects.get(target).map(Object::position) {
+        cast(ctx, power, target, place, path, terms);
+    }
+}
+
+/// Lets the object that runs the script cast a power, when it takes orders (K1 0x0052ee50).
+fn cast(ctx: &mut Ctx<'_>, power: i32, target: ObjectId, place: Vec3, path: i32, terms: Terms) {
+    let id = ctx.caller();
+    let Some(path) = FlightPath::from_script(path) else { return };
+    let Some(power) = u16::try_from(power).ok().map(PowerId) else { return };
+    let Some(object) = ctx.world.objects.get(id) else { return };
+    let what = Cast { power, target, place, item: ObjectId::INVALID };
+    let casting = Casting { what, means: Means::Free, path, is_fake: terms == Terms::Fake };
+    if object.creature().is_none() {
+        let casts = object.placeable().is_some() && (object.commandable || casting.is_fake);
+        if casts && let Some(object) = ctx.world.objects.get_mut(id) {
+            object.tasks.push(Task::Power(Order::Cast(casting, Stage::default())));
+        }
+        return;
+    }
+    let means = match terms {
+        Terms::Usual if !object.commandable => return,
+        Terms::Usual => usual_means(ctx, id, power),
+        Terms::Nothing => object.commandable.then_some(Means::Free),
+        Terms::Fake => Some(Means::Force(0)),
+    };
+    if let Some(means) = means {
+        order(ctx, id, Casting { means, ..casting });
+    }
+}
+
+/// How a creature casts a power by itself: as a member of its first Force class, when it has the points, or else as an
+/// ability of its own. Whether it has learned the power doesn't matter.
+pub(super) fn usual_means(ctx: &Ctx<'_>, id: ObjectId, power: PowerId) -> Option<Means> {
+    let rules = ctx.content.rules()?;
+    let classes = &creature(ctx, id)?.sheet.classes;
+    let is_learned_by = |place: &usize| {
+        let class = classes[*place].class;
+        let is_force_user = rules.class(class).is_some_and(|class| class.uses_force);
+        is_force_user && rules.power(power).is_some_and(|power| power.min_level(class).is_some())
+    };
+    let class = (0..classes.len()).find(is_learned_by).filter(|_| can_afford(ctx.world, ctx.content, id, power));
+    let by_class = class.map(|place| Means::Force(place as u8));
+    by_class.or_else(|| has_ability(ctx.world, id, power).then_some(Means::Ability))
+}
+
+/// How hard it is to withstand what the caller casts. Without a caster it is 14 (K1 0x0053d320).
+fn get_spell_save_dc(ctx: &mut Ctx<'_>) -> i32 {
+    const USUAL: i32 = 14;
+    let power = own(ctx).last.map(|cast| cast.power);
+    by_rules(ctx.world, ctx.content, ctx.caller(), |it| it.power_difficulty(power)).unwrap_or(USUAL)
+}
+
+/// Whether the target keeps a power of the source from working on it (K1 0x00541cc0, K2 0x00690980): 2 when it is immune, 1
+/// when it resists with the dice, 0 when it doesn't, and -1 for what can't be resisted.
+fn resist_force(ctx: &mut Ctx<'_>, source: ObjectId, target: ObjectId) -> i32 {
+    let Some(cast) = ctx.world.objects.get(source).and_then(|source| source.powers.last) else { return 0 };
+    let Some(power) = ctx.content.rules().and_then(|rules| rules.power(cast.power)) else { return 0 };
+    let Some(object) = ctx.world.objects.get(target).filter(|target| target.creature().is_some()) else { return 0 };
+    let number = i32::from(cast.power.0);
+    if object.effects.of(Kind::PowerImmunity).any(|effect| [number, -1].contains(&int(effect, 0))) {
+        return 2;
+    }
+    if power.kind != PowerKind::Force {
+        let is_k2_ability = ctx.content.game() == Game::K2 && power.kind == PowerKind::Special;
+        return if is_k2_ability { 0 } else { -1 };
+    }
+    let resistance = by_rules(ctx.world, ctx.content, target, |it| force_resistance(it.effects)).unwrap_or(0);
+    if resistance <= 0 {
+        return 0;
+    }
+    let roll = 1 + ctx.world.random.effects.draw() % 20;
+    (roll + strength(ctx, source, power.innate_level) < resistance).into()
+}
+
+/// The level that counts against resistance.
+fn strength(ctx: &Ctx<'_>, source: ObjectId, innate_level: u8) -> i32 {
+    let level = by_rules(ctx.world, ctx.content, source, |it| it.level());
+    let memory = ctx.world.objects.get(source).map(|object| &object.powers);
+    match memory.map(|memory| (memory.is_by_item, memory.means)) {
+        Some((true, _)) => super::item_level(ctx.world, source),
+        Some((false, Means::Force(_))) if level.is_some() => level.unwrap_or(0),
+        _ => 2 * i32::from(innate_level) - 1,
+    }
+}
+
+/// The number of this event among the kinds of events (K1 0x004af630).
+pub(crate) const CAST_AT: u16 = 2;
+
+/// What an object hears of the event that `EventSpellCastAt` has made.
+pub(crate) fn signal(event: &Event) -> Option<Signal> {
+    let [power, is_harmful, ..] = event.ints[..] else { return None };
+    let caster = event.objects.first().copied().unwrap_or_default();
+    Some(Signal::CastAt { caster, power, is_harmful: is_harmful != 0 })
+}

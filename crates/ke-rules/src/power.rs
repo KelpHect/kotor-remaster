@@ -1,7 +1,9 @@
+use crate::casting::{Delivery, Gesture, Projectile, read_deliveries};
 use crate::chain::{ChainPlace, Purpose};
 use crate::class::{Rank, recommended};
 use crate::table::{Column, Table, TableError};
-use crate::{Ability, AlignmentGroup, ClassId, Creature, Form, PowerId};
+use crate::talent::{Talent, read_talents};
+use crate::{Ability, AlignmentGroup, BaseItem, ClassId, Creature, Form, PowerId};
 use ke_formats::ResRef;
 
 /// A row of `spells.2da`: a Force power, or another ability that works like one.
@@ -27,6 +29,22 @@ pub struct Power {
     pub cast_time: u32,
     /// The time to catch what was thrown, in milliseconds.
     pub catch_time: u32,
+    /// How far away the target can be, in metres. The bodies of the two come on top of that.
+    pub range: f32,
+    /// What the body does while the power is prepared.
+    pub conjure_gesture: Gesture,
+    /// What the body does while the power is cast.
+    pub cast_gesture: Gesture,
+    /// Whether the caster catches what he has thrown.
+    pub is_caught: bool,
+    /// What flies to the target, if something does.
+    pub projectile: Option<Projectile>,
+    pub talent: Talent,
+    /// Whether creatures never choose it by themselves. The table says from whom it is kept, but the original keeps it
+    /// from everybody. K1 0x005a5df0.
+    pub is_never_chosen: bool,
+    /// From which class of powers it is. An item casts it on this level: twice as much, less 1.
+    pub innate_level: u8,
     /// The kinds of items, as a set of bits, that must not be worn. The restricted powers have all six kinds of armor.
     pub forbidden_items: u32,
     /// The kinds of items, as a set of bits, of which one must be worn.
@@ -97,6 +115,19 @@ impl Creature<'_> {
         cost
     }
 
+    /// Whether what it wears allows a power. Heavy armor forbids some of them, and others need a lightsaber. K1 0x004efa80,
+    /// 0x00514af0.
+    pub fn is_dressed_for(&self, power: &Power) -> bool {
+        let bit = |base: &BaseItem| match base.item_type {
+            kind @ 31..=36 => 1 << (kind - 31),
+            39..=41 => 1 << 6,
+            _ => 0,
+        };
+        let kinds = self.equipment.iter().filter_map(|(_, item)| self.rules.base_item(item.base));
+        let worn = kinds.fold(0, |worn, base| worn | bit(base));
+        worn & power.forbidden_items == 0 && worn & power.required_items == power.required_items
+    }
+
     fn alignment_factor(&self, power: &Power) -> f32 {
         let costs = &self.rules.force_costs;
         let row = (self.sheet.alignment.value() / 10) as usize;
@@ -135,7 +166,11 @@ pub(crate) fn recommended_power(powers: &[Power], group: AlignmentGroup, place: 
 }
 
 /// Reads all rows. `class_levels` has the column with the level that each class needs. K1 0x0059ba20.
-pub(crate) fn read_powers(table: &Table, class_levels: &[Option<&str>]) -> Result<Vec<Power>, TableError> {
+pub(crate) fn read_powers(
+    table: &Table,
+    ranges: &Table,
+    class_levels: &[Option<&str>],
+) -> Result<Vec<Power>, TableError> {
     let name = table.column("name")?;
     let description = table.column("spelldesc")?;
     let icon = table.column("iconresref")?;
@@ -158,6 +193,8 @@ pub(crate) fn read_powers(table: &Table, class_levels: &[Option<&str>]) -> Resul
         (Purpose::Passive, table.column("forcepassive")?),
     ];
     let step = table.column("forcepriority")?;
+    let (exclusion, innate_level) = (table.column("exclusion")?, table.column("inate")?);
+    let (delivery, talent) = (read_deliveries(table, ranges)?, read_talents(table)?);
     let levels = class_levels.iter().map(|name| name.map(|name| table.column(name)).transpose());
     let levels = levels.collect::<Result<Vec<_>, _>>()?;
     let rank = |column: Column, row| {
@@ -175,6 +212,7 @@ pub(crate) fn read_powers(table: &Table, class_levels: &[Option<&str>]) -> Resul
                 needed.push(PowerId(power));
             }
         }
+        let Delivery { range, gestures: [conjure_gesture, cast_gesture], is_caught, projectile } = delivery(row);
         Ok(Power {
             name: name.int(row) as u32,
             description: description.int(row) as u32,
@@ -196,6 +234,14 @@ pub(crate) fn read_powers(table: &Table, class_levels: &[Option<&str>]) -> Resul
             conjure_time: conjure_time.number(row)?,
             cast_time: cast_time.number(row)?,
             catch_time: catch_time.number(row)?,
+            range,
+            conjure_gesture,
+            cast_gesture,
+            is_caught,
+            projectile,
+            talent: talent(row),
+            is_never_chosen: exclusion.int(row) != 0,
+            innate_level: innate_level.find(row).map_or(u8::MAX, |level| level as u8),
             forbidden_items: forbidden.number(row)?,
             required_items: required.number(row)?,
             light_rank: rank(light, row)?,

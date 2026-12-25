@@ -32,7 +32,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon, the workbench and the lab; nobody uses items yet |
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; jumps to a target, the combat log and what is new in the fights of K2 are missing |
-| effects, Force powers | `effect/` | how effects come, last and end; states such as sleep; poison, shields, icons, what the renderer shows. Not yet: powers, talents, areas of effect, pushing, jumping, dispelling, disguises |
+| effects, Force powers | `effect/`, `power/` | how effects come, last and end; states such as sleep; poison, shields, what the renderer shows; casting a power: range, cost, time, what the target hears of it. Not yet: talents, areas of effect, pushing, jumping, dispelling, disguises, what is seen of casting |
 | dialogue | `dialogue/`, `lengths.rs` | who calls whom (`call.rs`), the lines and replies (`talk.rs`, `line.rs`), tokens in texts (`words.rs`), bubbles and listening (`speech.rs`); cameras, fades and movies follow |
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, reading and writing saves of the original, when the game saves itself |
 | minigames | `minigames/` | nothing yet |
@@ -50,6 +50,9 @@ long it lasts. `effect::apply` puts it on an object at once, `apply_later` after
 its name. What a kind does when it comes and when it goes is a line in `begin` and `end` of `effect/mod.rs`; `numbers.rs`
 says in which place each kind keeps which number. Whatever changes the abilities of a creature otherwise, such as an item,
 does it inside `effect::moving_points`, so that its hit points move along.
+
+**Let a power work.** `power::order` lets a creature cast one in its turn. `power::release` lets one go that costs nothing,
+as items do; `power::approach` first brings the user near enough. The script of the power makes the effects.
 
 **Ask the rules about a creature.** `object::by_rules(world, content, id, |creature| creature.skill(…))`. What it is by itself
 is its `sheet`; the effects on it and what it wears join in that one function.

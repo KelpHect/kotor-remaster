@@ -20,6 +20,7 @@ use crate::module;
 use crate::object::remains::{self, End};
 use crate::object::touch::{self, Touch};
 use crate::object::{Hook, ObjectType};
+use crate::power;
 use crate::script::{Ctx, Table};
 use crate::trigger;
 
@@ -53,6 +54,8 @@ pub enum What {
     Signal(Signal),
     /// An effect comes to it or ends.
     Effect(effect::Change),
+    /// A power arrives that it has cast.
+    Power(power::Arrival),
     /// It is dead or broken long enough, and is taken out of the world.
     Destroy,
     /// A script takes it out of the world.
@@ -98,6 +101,15 @@ pub enum Signal {
     Item(item::Signal),
     /// Somebody calls it to talk, or says something that it listens for.
     Call(dialogue::Call),
+    /// A power is cast at it.
+    CastAt {
+        /// Who casts it.
+        caster: ObjectId,
+        /// Which power: a row of `spells.2da`, or whatever the script says that tells of it.
+        power: i32,
+        /// Whether it is meant to harm.
+        is_harmful: bool,
+    },
 }
 
 /// How a creature noticed or lost another.
@@ -203,6 +215,7 @@ fn deliver(ctx: &mut Ctx<'_>, event: Event) {
         What::Run(piece) => ctx.resume(piece, target),
         What::Signal(signal) => hear(ctx, caller, target, signal),
         What::Effect(change) => effect::carry_out(ctx, target, change),
+        What::Power(arrival) => power::arrive(ctx, target, arrival),
         What::Destroy => remains::destroy(ctx, target, End::Death),
         What::Vanish => remains::destroy(ctx, target, End::Script),
         What::Open => door::open(ctx, target, caller),
@@ -265,6 +278,7 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
         Signal::Touched(touch) => return touch::hear(ctx, caller, target, touch),
         Signal::Item(signal) => return item::hear(ctx, caller, target, signal),
         Signal::Call(call) => return dialogue::hear(ctx, target, call),
+        Signal::CastAt { caster, power, is_harmful } => return power::hear(ctx, target, caster, power, is_harmful),
     };
     ctx.run_hook(target, hook);
 }
@@ -340,6 +354,10 @@ fn signal_event(ctx: &mut Ctx<'_>, target: ObjectId, event: Arc<ke_script::Event
         (USER_DEFINED, [number, ..]) => Signal::UserDefined(*number),
         (item::ACTIVATED, _) => match item::activated(&event) {
             Some(signal) => Signal::Item(signal),
+            None => return,
+        },
+        (power::CAST_AT, _) => match power::signal(&event) {
+            Some(signal) => signal,
             None => return,
         },
         _ => return,

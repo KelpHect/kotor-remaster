@@ -32,8 +32,8 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::{FeatId, PowerId};
 
-pub(crate) use alert::alarm;
 pub use alert::{Alert, hates, stand_down};
+pub(crate) use alert::{alarm, announce};
 pub use attack::{Assault, Scripted, begin_deed, order_attack, use_feat};
 pub use blow::{Blow, Outcome, Swing};
 pub(crate) use harm::recover;
@@ -283,6 +283,13 @@ pub(crate) fn face(world: &mut World, id: ObjectId, target: ObjectId) {
 /// 0x005b4880).
 pub fn is_helpless(world: &World, id: ObjectId) -> bool {
     effect::is_debilitated(world, id)
+}
+
+/// Notes that a creature has done something in its round. It does nothing else until the next one.
+pub(crate) fn count_deed(world: &mut World, id: ObjectId) {
+    if let Some(state) = state_mut(&mut world.objects, id) {
+        state.round.note_deed();
+    }
 }
 
 /// The player orders an attack. Whom he names while the character attacks somebody else comes next (K1 0x005254c0).

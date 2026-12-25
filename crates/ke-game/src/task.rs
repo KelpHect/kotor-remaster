@@ -17,6 +17,7 @@ use crate::dialogue;
 use crate::item;
 use crate::movement::{self, Walk};
 use crate::object::handling;
+use crate::power;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -51,6 +52,8 @@ pub enum Task {
     Combat(combat::Order),
     /// Do something with a door or a placeable.
     Handle(handling::Task),
+    /// Cast a power.
+    Power(power::Order),
 }
 
 /// How far a task got in one turn.
@@ -129,7 +132,7 @@ pub fn clear(world: &mut World, id: ObjectId) {
         match task {
             Task::Dialogue(order) => dialogue::dropped(world, id, &order),
             Task::Do(_) | Task::Wait(_) | Task::Sound(_) | Task::Animate(_) | Task::Item(_) => {}
-            Task::Walk(_) | Task::FaceObject(_) | Task::Combat(_) | Task::Handle(_) => {}
+            Task::Walk(_) | Task::FaceObject(_) | Task::Combat(_) | Task::Handle(_) | Task::Power(_) => {}
         }
     }
     combat::forget_attacks(world, id);
@@ -189,6 +192,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 handling::work(ctx, id, *task);
                 Progress::Over
             }
+            Task::Power(order) => power::work(ctx, id, order, begun),
         };
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
         match progress {

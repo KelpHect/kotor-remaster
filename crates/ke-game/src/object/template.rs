@@ -25,6 +25,7 @@ use crate::module::Passage;
 use crate::movement;
 use crate::party::Membership;
 use crate::placeable::{Placeable, Pose};
+use crate::power;
 use crate::random::Random;
 use crate::trigger::Trigger;
 
@@ -62,6 +63,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         sheet,
         force_points: points.force,
         condition: Condition::default(),
+        abilities: from.special_abilities.iter().map(power::Ability::read).collect(),
         encounter: ObjectId::INVALID,
         routine,
         combat: combat::State::default(),

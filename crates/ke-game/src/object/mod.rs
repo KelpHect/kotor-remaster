@@ -74,6 +74,7 @@ use crate::encounter::Encounter;
 use crate::event::Last;
 use crate::item::{Item, Store};
 use crate::module::Passage;
+use crate::power;
 use crate::task::Tasks;
 use crate::trigger::Trigger;
 
@@ -136,6 +137,8 @@ pub struct Object {
     pub animation: animation::State,
     /// K2: whether a script keeps it out of the picture.
     pub hidden: bool,
+    /// What it remembers of powers that it has cast, and of the last one that was cast at it.
+    pub powers: power::Memory,
 }
 
 impl Object {
@@ -168,6 +171,7 @@ impl Object {
             heartbeat: None,
             animation: animation::State::default(),
             hidden: false,
+            powers: power::Memory::default(),
         }
     }
 

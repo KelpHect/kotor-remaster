@@ -73,7 +73,7 @@ impl Rules {
         Ok(Self {
             profile: Profile::of(game),
             skills: read_skills(&skill_table)?,
-            powers: read_powers(&source.table("spells")?, &levels)?,
+            powers: read_powers(&source.table("spells")?, &source.table("ranges")?, &levels)?,
             base_items: read_base_items(&source.table("baseitems")?)?,
             properties: PropertyTables::read(&mut source, race_adjustments.len())?,
             race_adjustments,

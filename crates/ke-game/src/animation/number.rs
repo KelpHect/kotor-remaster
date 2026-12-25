@@ -62,6 +62,12 @@ animations! {
     CAST_UP_LOOP = 10018;
     /// The loop of a third way of casting.
     CAST_WIDE_LOOP = 10019;
+    /// K2: crushing somebody with the Force.
+    CRUSH = 10415;
+    /// K2: getting furious.
+    FURY = 10414;
+    /// K2: a beast that gets furious.
+    MONSTER_FURY = 279;
     /// A closed door.
     CLOSED = 10022;
     /// Convulsions.

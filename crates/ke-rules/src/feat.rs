@@ -1,4 +1,5 @@
 use crate::table::{Table, TableError, feats_in};
+use crate::talent::{Talent, read_talents};
 use crate::{Abilities, Ability, Companion, FeatId};
 use ke_formats::ResRef;
 
@@ -21,6 +22,7 @@ pub struct Feat {
     pub alternatives: Vec<FeatId>,
     /// The next better feat of the same line.
     pub successor: Option<FeatId>,
+    pub talent: Talent,
     /// What K2 says about each of its companions: the character level at which he learns it by himself, 0 for none, or 255.
     companions: [u8; Companion::ALL.len()],
 }
@@ -57,6 +59,7 @@ pub(crate) fn read_feats(table: &Table) -> Result<Vec<Option<Feat>>, TableError>
         table.column("orreqfeat4")?,
     ];
     let successor = table.column("successor")?;
+    let talent = read_talents(table)?;
     let companions = Companion::ALL.map(|companion| table.column(companion.tag()).ok());
     let read = |row| {
         if name.find(row).is_none() {
@@ -77,6 +80,7 @@ pub(crate) fn read_feats(table: &Table) -> Result<Vec<Option<Feat>>, TableError>
             prerequisites: feats_in(&prerequisites, row)?,
             alternatives: feats_in(&alternatives, row)?,
             successor: successor.row_number(row)?.map(FeatId),
+            talent: talent(row),
             companions: {
                 let mut levels = [0; Companion::ALL.len()];
                 for (level, column) in levels.iter_mut().zip(&companions) {

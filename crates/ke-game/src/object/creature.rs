@@ -14,6 +14,7 @@ use crate::effect::{self, Condition};
 use crate::item::{Goods, wear};
 use crate::movement;
 use crate::party::Membership;
+use crate::power;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -40,6 +41,8 @@ pub struct Creature {
     pub force_points: i32,
     /// What effects have made of it.
     pub condition: Condition,
+    /// What it can do like a power, without having learned it.
+    pub abilities: Vec<power::Ability>,
     /// The encounter that brought it in.
     pub encounter: ObjectId,
     /// When it thinks and looks around, and whom it notices.
@@ -71,6 +74,7 @@ impl Default for Creature {
             sheet: Sheet::default(),
             force_points: 0,
             condition: Condition::default(),
+            abilities: Vec::new(),
             encounter: ObjectId::INVALID,
             routine: Routine::default(),
             combat: combat::State::default(),
