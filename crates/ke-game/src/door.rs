@@ -5,6 +5,7 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::Action;
 
+use crate::animation::{self, Animation};
 use crate::clock::Time;
 use crate::module::Passage;
 use crate::object::{Hook, Lock, Noise, Object, ObjectType};
@@ -23,10 +24,14 @@ pub struct Door {
     pub lock: Lock,
     /// Where it leads, when it is a way out of the area.
     pub passage: Option<Passage>,
-    /// How it stands. While it moves, it is still in the way as it was before.
+    /// How it stands in the way.
     leaf: Leaf,
-    /// How it will stand, and from when on.
-    moving: Option<(Leaf, Time)>,
+    /// How it will stand, or how it looks when it is broken.
+    goal: Leaf,
+    /// When it does.
+    arrives: Option<Time>,
+    /// Whether only an open hole is left of it.
+    hole: bool,
 }
 
 /// How a door stands. The numbers are those of the files.
@@ -39,7 +44,7 @@ pub enum Leaf {
     OpenFromFront = 1,
     /// Open, by somebody who stood behind it.
     OpenFromBehind = 2,
-    /// Broken. Nothing of it is in the way any more.
+    /// Broken.
     Destroyed = 3,
 }
 
@@ -57,17 +62,25 @@ impl Leaf {
 impl Door {
     /// A door that stands still.
     pub(crate) fn standing(leaf: Leaf) -> Self {
-        Self { leaf, ..Self::default() }
+        Self { leaf, goal: leaf, hole: leaf == Leaf::Destroyed, ..Self::default() }
     }
 
-    /// How it stands. This decides who can walk and see through it, and what scripts are told (K1 0x00539e20).
+    /// How it stands in the way, which decides who can walk and see through it, and what scripts are told
+    /// (K1 0x00539e20). While it moves, that is as it was before. A broken door stays as it was, too, until it
+    /// [is a hole](Self::is_hole).
     pub fn leaf(&self) -> Leaf {
         self.leaf
     }
 
-    /// How it stands when it has stopped moving.
+    /// How it looks when it has stopped moving.
     pub fn goal(&self) -> Leaf {
-        self.moving.map_or(self.leaf, |(goal, _)| goal)
+        self.goal
+    }
+
+    /// Whether nothing of it is in the way any more, two seconds after it broke. Only a door that leads somewhere stays
+    /// like that.
+    pub fn is_hole(&self) -> bool {
+        self.hole
     }
 }
 
@@ -111,13 +124,27 @@ pub(crate) fn linked(ctx: &Ctx<'_>, id: ObjectId) -> Option<ObjectId> {
 /// Lets a door move until it stands as `leaf` says (K1 0x00589600).
 pub(crate) fn swing(ctx: &mut Ctx<'_>, id: ObjectId, leaf: Leaf) {
     let now = ctx.world.clock.now();
-    let Some(object) = ctx.world.objects.get_mut(id) else { return };
-    let place = object.position();
-    let Some(door) = object.door_mut() else { return };
-    if door.goal() == leaf {
+    let Some(object) = ctx.world.objects.get(id) else { return };
+    let Some(before) = object.door().map(Door::goal).filter(|before| *before != leaf && *before != Leaf::Destroyed)
+    else {
         return;
+    };
+    let clip = match (before, leaf) {
+        (Leaf::Closed, Leaf::OpenFromFront) => Some(Animation::DOOR_OPENS),
+        (Leaf::Closed, Leaf::OpenFromBehind) => Some(Animation::DOOR_OPENS_OTHER_WAY),
+        (Leaf::OpenFromFront, Leaf::Closed) => Some(Animation::DOOR_SHUTS),
+        (Leaf::OpenFromBehind, Leaf::Closed) => Some(Animation::DOOR_SHUTS_OTHER_WAY),
+        // From one side to the other, or broken: no clip moves it, so it stays in the way as it was.
+        _ => None,
+    };
+    let millis = clip.map(|clip| animation::millis_to(ctx.content, object, clip, "door"));
+    let place = object.position();
+    let Some(door) = ctx.world.objects.get_mut(id).and_then(Object::door_mut) else { return };
+    door.goal = leaf;
+    if let Some(millis) = millis {
+        // When it is on its way already, it arrives at the end of that, wherever it goes now.
+        door.arrives.get_or_insert(now + u64::from(millis));
     }
-    door.moving = Some((leaf, now + SWING));
     let noise = match leaf {
         Leaf::Closed => Noise::Closed,
         Leaf::OpenFromFront | Leaf::OpenFromBehind => Noise::Opened,
@@ -128,21 +155,27 @@ pub(crate) fn swing(ctx: &mut Ctx<'_>, id: ObjectId, leaf: Leaf) {
     noise.play(ctx.content, "genericdoors", door.appearance, place + HEIGHT, ctx.output);
 }
 
-/// How long a door moves, in milliseconds.
-const SWING: u64 = 1000;
+/// Leaves nothing of a door but the way through it (K1 0x0058b850).
+pub(crate) fn leave_hole(ctx: &mut Ctx<'_>, id: ObjectId) {
+    swing(ctx, id, Leaf::Destroyed);
+    if let Some(door) = ctx.world.objects.get_mut(id).and_then(Object::door_mut) {
+        door.hole = true;
+    }
+}
 
-/// Lets the doors arrive that have moved long enough. In the original the picture says so, after everybody has had a turn
-/// (K1 0x00683f00).
+/// Lets the doors arrive that have moved long enough. In the original an event in the clip says so, or its end, after
+/// everybody has had a turn (K1 0x00683f00).
 pub(crate) fn settle(ctx: &mut Ctx<'_>) {
     let now = ctx.world.clock.now();
-    let arrived = |object: &Object| object.door().and_then(|door| door.moving).is_some_and(|(_, due)| due <= now);
-    let arrived: Vec<ObjectId> =
-        ctx.world.objects.of_type(ObjectType::Door).filter(|door| arrived(door)).map(Object::id).collect();
+    let has_arrived = |object: &Object| object.door().and_then(|door| door.arrives).is_some_and(|due| due <= now);
+    let doors = ctx.world.objects.of_type(ObjectType::Door);
+    let arrived: Vec<ObjectId> = doors.filter(|door| has_arrived(door)).map(Object::id).collect();
     for id in arrived {
-        if let Some(door) = ctx.world.objects.get_mut(id).and_then(Object::door_mut)
-            && let Some((leaf, _)) = door.moving.take()
-        {
-            door.leaf = leaf;
+        if let Some(door) = ctx.world.objects.get_mut(id).and_then(Object::door_mut) {
+            door.arrives = None;
+            if door.goal != Leaf::Destroyed {
+                door.leaf = door.goal;
+            }
         }
     }
 }
@@ -151,7 +184,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetIsOpen, get_is_open);
 }
 
-/// A destroyed door counts as open, one that still opens as closed (K1 0x00539e20).
+/// A door that still opens counts as closed, and so does one that broke while it was shut (K1 0x00539e20).
 fn get_is_open(ctx: &mut Ctx<'_>, target: ObjectId) -> bool {
     let Some(object) = ctx.world.objects.get(target) else { return false };
     object.door().is_some_and(|door| door.leaf() != Leaf::Closed)

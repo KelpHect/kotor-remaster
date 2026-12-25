@@ -43,11 +43,11 @@ pub struct Solid<'a> {
 }
 
 impl<'a> Solid<'a> {
-    /// What of an object is solid: a door as it stands at the moment, or a placeable. A destroyed door is not, nor is
-    /// anything without a walkmesh.
+    /// What of an object is solid: a door as it stands at the moment, or a placeable. A hole is not, nor is anything
+    /// without a walkmesh.
     pub fn of(object: &Object, content: &'a Content) -> Option<Self> {
         if let Some(door) = object.door() {
-            return Self::of_door(object, door.leaf(), content);
+            return if door.is_hole() { None } else { Self::of_door(object, door.leaf(), content) };
         }
         let placeable = object.placeable()?;
         let mesh = content.meshes().placeables.get(usize::try_from(placeable.appearance).ok()?)?.as_deref()?;

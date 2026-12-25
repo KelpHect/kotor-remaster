@@ -147,7 +147,7 @@ pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
         return;
     }
     if object.door().is_some_and(|door| door.passage.is_some()) {
-        return door::swing(ctx, id, Leaf::Destroyed);
+        return door::leave_hole(ctx, id);
     }
     // K1 forgets this, so that an encounter waits for ever for a creature that a script has taken away.
     let is_missed = end == End::Script && ctx.content.game() == Game::K2 && !world.is_dead(id);

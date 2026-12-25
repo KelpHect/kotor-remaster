@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use common::{Code, Play, nothing, ran, resref};
 use ke_formats::gff::LocString;
+use ke_formats::model::{Clip, ClipList};
 use ke_formats::{Game, ResId, ResType, Walkmesh};
 use ke_frame::{ObjectId, SoundEvent};
+use ke_game::combat::kill;
 use ke_game::door::{Door, Leaf};
 use ke_game::event::{Event, What};
 use ke_game::module::Passage;
@@ -23,6 +25,26 @@ fn door(play: &mut Play, tag: &str, x: f32, behind: &str) -> ObjectId {
     let passage = (!behind.is_empty()).then(|| Passage { target: behind.into(), ..Passage::default() });
     object.door_mut().expect("a door").passage = passage;
     id
+}
+
+/// Lets doors take a second to open and to shut. They are out of the way after three quarters of that.
+fn let_doors_take_time(play: &mut Play) {
+    let clips = ["opened1", "opened2", "closed", "opening1", "opening2", "closing1", "closing2"];
+    let mut text = "2DA V2.0\n\nname looping fireforget\n".to_owned();
+    for row in 0..338 {
+        let name = if row < 331 { "****" } else { clips[row - 331] };
+        text += &format!("{row} {name} {} {}\n", u8::from(row < 334), u8::from(row >= 334));
+    }
+    play.table("animations", &text);
+    play.table("genericdoors", "2DA V2.0\n\nmodelname\n0 dor_a\n");
+    let clip = |name: &str| Clip {
+        name: name.into(),
+        length: 1.0,
+        transition: 0.25,
+        events: vec![ke_formats::model::Event { time: 0.75, name: "Door".into() }],
+    };
+    let list = ClipList { supermodel: None, clips: clips.iter().map(|name| clip(name)).collect() };
+    play.content.insert_clips(resref("dor_a"), list);
 }
 
 fn post(play: &mut Play, target: ObjectId, caller: ObjectId, what: What) {
@@ -42,6 +64,7 @@ fn own(action: Action) -> Code {
 #[test]
 fn a_door_swings_away_from_who_opens_it_and_takes_its_other_half_along() {
     let mut play = Play::new(Game::K1);
+    let_doors_take_time(&mut play);
     let (left, right) = (door(&mut play, "left", 5.0, "right"), door(&mut play, "right", 5.0, "left"));
     for id in [left, right] {
         play.script("open", nothing());
@@ -175,7 +198,7 @@ fn mesh(x: f32) -> Arc<Walkmesh> {
 #[test]
 fn a_door_blocks_the_way_as_it_stands_and_not_as_it_will() {
     let mut play = Play::new(Game::K1);
-    play.table("genericdoors", "2DA V2.0\n\nmodelname\n0 dor_a\n");
+    let_doors_take_time(&mut play);
     for (state, x) in [("dor_a0", 0.0), ("dor_a1", 1.0), ("dor_a2", 2.0)] {
         play.content.insert(ResId::new(resref(state), ResType::DWK), mesh(x));
     }
@@ -193,11 +216,40 @@ fn a_door_blocks_the_way_as_it_stands_and_not_as_it_will() {
     let creature = play.creature("creature", 20.0);
     post(&mut play, id, creature, What::Open);
     play.step();
-    assert_eq!(point(&play), Some([900, 0, 50]));
+    let mut steps = 1;
+    while point(&play) == Some([900, 0, 50]) {
+        play.step();
+        steps += 1;
+    }
+    assert_eq!(point(&play), Some([900, 100, 50]), "open, from the front");
+    assert_eq!(steps, 46, "three quarters of a second, and the step in which it began");
+
+    play.act(|ctx| kill(ctx, id, creature));
     for _ in 0..60 {
         play.step();
     }
-    assert_eq!(point(&play), Some([900, 100, 50]), "open, from the front");
+    let broken = play.world.objects.get(id).and_then(Object::door).expect("a door");
+    assert_eq!((broken.leaf(), broken.goal()), (Leaf::OpenFromFront, Leaf::Destroyed));
+    assert_eq!(point(&play), Some([900, 100, 50]), "until it is gone it is in the way as it was");
+}
+
+/// A door never shuts that somebody opens again while it moves.
+#[test]
+fn a_door_arrives_where_it_was_sent_last() {
+    let mut play = Play::new(Game::K1);
+    let_doors_take_time(&mut play);
+    let (id, creature) = (door(&mut play, "door", 0.0, ""), play.creature("creature", 5.0));
+    for what in [What::Open, What::Close] {
+        post(&mut play, id, creature, what);
+        for _ in 0..30 {
+            assert_eq!(leaf(&play, id), Leaf::Closed);
+            play.step();
+        }
+    }
+    for _ in 0..60 {
+        play.step();
+        assert_eq!(leaf(&play, id), Leaf::Closed);
+    }
 }
 
 #[test]
