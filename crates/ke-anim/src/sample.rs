@@ -1,5 +1,4 @@
 use ke_formats::model::{Keys, Track};
-use ke_math::real::{acos, sin};
 use ke_math::{Quat, Vec3};
 
 /// Something a track gives for every moment.
@@ -65,20 +64,14 @@ impl Value for Quat {
     /// Turns evenly, the shorter way round (K1 0x004a9e00, K2 0x00515390).
     ///
     /// The original doesn't turn at all when both are so close that their product rounds to 1. That leaves an error of up
-    /// to 0.0003 radians, which differs from frame to frame. Here the last bit of the way is a straight line.
+    /// to 0.0003 radians, which differs from frame to frame, so it is left out.
     fn blend(self, other: Self, share: f32) -> Self {
         // In 64 bits: with half a turn between both, the sign of what is left decides which way it goes.
         let product = |a: f32, b: f32| f64::from(a) * f64::from(b);
         let cosine =
             product(self.x, other.x) + product(self.y, other.y) + product(self.z, other.z) + product(self.w, other.w);
         let (other, cosine) = if cosine < 0.0 { (-other, -cosine) } else { (other, cosine) };
-        let (a, b) = if cosine > 0.999_999 {
-            (1.0 - share, share)
-        } else {
-            let (angle, share) = (acos(cosine), f64::from(share));
-            let part = |share: f64| (sin(share * angle) / sin(angle)) as f32;
-            (part(1.0 - share), part(share))
-        };
+        let [a, b] = shares(cosine, share.into()).map(|share| share as f32);
         let mix = |from: f32, to: f32| from * a + to * b;
         Self::from_xyzw(mix(self.x, other.x), mix(self.y, other.y), mix(self.z, other.z), mix(self.w, other.w))
     }
@@ -86,6 +79,34 @@ impl Value for Quat {
     fn plus(self, step: Self, _scale: f32) -> Self {
         self * step
     }
+}
+
+/// How much of both ends is in a turn: `sin((1 - share) * angle) / sin(angle)` and `sin(share * angle) / sin(angle)`, from
+/// the cosine of the angle, which is at most a right one.
+///
+/// The arccosine and the sines would take most of the time of a pose. This power series in `cosine - 1` gives the same to
+/// the last bit of 32, and keys of a clip are so close to each other that it soon ends.
+fn shares(cosine: f64, share: f64) -> [f64; 2] {
+    /// 1 / (n * (2 * n + 1)) for n from 1 on.
+    const FACTORS: [f64; 28] = {
+        let mut factors = [0.0; 28];
+        let mut n = 1;
+        while n <= 28 {
+            factors[n - 1] = 1.0 / (n * (2 * n + 1)) as f64;
+            n += 1;
+        }
+        factors
+    };
+    let factors = if cosine > 0.8 { &FACTORS[..8] } else { &FACTORS };
+    [1.0 - share, share].map(|share| {
+        let (mut term, mut sum, mut n) = (share, share, 1.0);
+        for factor in factors {
+            term *= (cosine - 1.0) * (share * share - n * n) * factor;
+            sum += term;
+            n += 1.0;
+        }
+        sum
+    })
 }
 
 /// Finds the keys around a time (K1 0x00482b70) and takes the value of one or of the way between both.
@@ -109,4 +130,23 @@ fn curve([from, _, leaving]: &[Vec3; 3], [to, arriving, _]: &[Vec3; 3], share: f
         + (*from + *leaving) * (3.0 * share * rest * rest)
         + (*to + *arriving) * (3.0 * share * share * rest)
         + *to * (share * share * share)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares_are_those_of_an_even_turn() {
+        for degrees in 1..=900 {
+            let angle = f64::from(degrees) * 0.1_f64.to_radians();
+            for share in [0.0, 0.01, 0.3, 0.5, 0.77, 1.0] {
+                let exact = [1.0 - share, share].map(|share: f64| (share * angle).sin() / angle.sin());
+                let ours = shares(angle.cos(), share);
+                let error = (ours[0] - exact[0]).abs().max((ours[1] - exact[1]).abs());
+                assert!(error < 1e-8, "{degrees} tenths of a degree, {share}: {ours:?} instead of {exact:?}");
+            }
+        }
+        assert_eq!(shares(1.0, 0.25), [0.75, 0.25], "no angle");
+    }
 }

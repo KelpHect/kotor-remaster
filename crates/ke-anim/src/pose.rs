@@ -29,8 +29,8 @@ pub struct Pose<'a> {
 /// The most that moves a model: plays and a spoken line.
 const MOST: usize = MOST_PLAYS + 1;
 
-/// The share of an older pose that can't be seen any more.
-const FORGOTTEN: f32 = 1e-6;
+/// The share of an older pose that is lost in the rounding of 32-bit floats.
+const FORGOTTEN: f32 = 1e-9;
 
 /// A play, or a line that is spoken.
 #[derive(Clone, Copy, Debug)]
@@ -151,7 +151,7 @@ struct Channel<'p, 'a, V> {
 
 impl<V: Value> Channel<'_, '_, V> {
     /// The value after the first `count` movers have done their part in a step. The result has only the `share` in what is
-    /// asked for, and what is too small to matter isn't worked out.
+    /// asked for.
     fn after(&self, step: u64, count: usize, share: f32) -> V {
         let movers = self.movers[..count].iter().enumerate().rev();
         let mut active = movers.filter_map(|(index, mover)| {
@@ -162,7 +162,11 @@ impl<V: Value> Channel<'_, '_, V> {
         if let Some((index, running, track, weight)) = active.next() {
             let value = running.sample(track, step, 0.0, self.rest);
             let left = share * (1.0 - weight);
-            return if left < FORGOTTEN { value } else { self.after(step, index, left).blend(value, weight) };
+            // Between two that pull it, a turn stays on the side on which it began, however small that share is by now.
+            // Only one alone makes everything before it go away.
+            let alone = count == self.count && active.next().is_none();
+            let is_all = left <= 0.0 || (alone && left < FORGOTTEN);
+            return if is_all { value } else { self.after(step, index, left).blend(value, weight) };
         }
         let earlier = self.movers.iter().flatten().filter_map(|(running, _)| running.course.last_before(step));
         earlier.max().map_or(self.rest, |step| self.after(step, self.count, share))

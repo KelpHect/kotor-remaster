@@ -314,6 +314,25 @@ fn any_moment_shows_what_the_original_reaches_frame_by_frame() {
     assert!((6..15).contains(&longest), "{longest} plays: the list keeps what is needed and forgets the rest");
 }
 
+/// Two clips that pull a node to both sides, a little more than half a circle apart. The node stays on the side on which
+/// it began, however long ago that was.
+#[test]
+fn a_node_between_two_clips_stays_on_its_side() {
+    let turned = |name, angle| clip(name, 1.0, 1.0, &[], vec![(HIP, vec![Frames::Turn(vec![(0.0, angle)])])]);
+    let skeleton = Skeleton::new(model("figure", 1.0, vec![turned("left", 1.6), turned("right", -1.6)]), &[]);
+    let (mut original, mut playlist) = (Original::new(&skeleton), Playlist::default());
+    for (name, layer) in [("left", Layer::Base), ("right", Layer::Overlay)] {
+        let play = Play { looping: true, layer, ..skeleton.play(find(&skeleton, name), 0) };
+        original.start(play);
+        playlist.start(&skeleton, play);
+    }
+    for step in 1..=50 {
+        original.frame();
+        let far = distance(&places(&skeleton, playlist.plays(), None, at(step)), &original.places());
+        assert!(far < 1e-4, "step {step}: {far} m apart");
+    }
+}
+
 #[test]
 fn clips_come_from_the_nearest_model_that_has_them() {
     let skeleton = figure();
