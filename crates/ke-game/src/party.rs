@@ -10,6 +10,8 @@ pub struct Party {
     pub player: ObjectId,
     /// The creatures of the party that are in the area, the one the player controls first.
     members: Vec<ObjectId>,
+    /// Whether the others stay where they are instead of following.
+    pub solo: bool,
 }
 
 impl Party {
@@ -50,6 +52,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetNextPC, |_: &mut Ctx<'_>| ObjectId::INVALID);
     table.add(Action::GetPartyMemberCount, |ctx: &mut Ctx<'_>| ctx.world.party.members.len() as i32);
     table.add(Action::GetPartyMemberByIndex, get_party_member_by_index);
+    table.add(Action::GetSoloMode, |ctx: &mut Ctx<'_>| ctx.world.party.solo);
     table.add(Action::IsObjectPartyMember, |ctx: &mut Ctx<'_>, creature: ObjectId| ctx.world.party.contains(creature));
 }
 

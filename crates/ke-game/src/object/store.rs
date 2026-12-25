@@ -15,7 +15,7 @@ pub struct Objects {
     /// The number the next object gets.
     next: u32,
     /// Lower-case tags with their objects in the order they were added.
-    by_tag: BTreeMap<String, Vec<ObjectId>>,
+    by_tag: BTreeMap<Vec<u8>, Vec<ObjectId>>,
     by_type: BTreeSet<(ObjectType, ObjectId)>,
     /// The objects that stand in the area, from west to east.
     placed: Vec<ObjectId>,
@@ -35,7 +35,10 @@ impl Objects {
         let id = ObjectId::new(self.next);
         self.next += 1;
         object.id = id;
-        self.by_tag.entry(object.tag.to_ascii_lowercase()).or_default().push(id);
+        // The module can't be found by its tag. The original never puts it into the list.
+        if object.object_type() != ObjectType::Module {
+            self.by_tag.entry(object.tag.as_bytes().to_ascii_lowercase()).or_default().push(id);
+        }
         self.by_type.insert((object.object_type(), id));
         self.all.insert(id, object);
         id
@@ -46,7 +49,7 @@ impl Objects {
         self.unplace(id);
         let object = self.all.remove(&id)?;
         self.by_type.remove(&(object.object_type(), id));
-        let tag = object.tag.to_ascii_lowercase();
+        let tag = object.tag.as_bytes().to_ascii_lowercase();
         if let Some(ids) = self.by_tag.get_mut(&tag) {
             ids.retain(|other| *other != id);
             if ids.is_empty() {
@@ -54,6 +57,14 @@ impl Objects {
             }
         }
         Some(object)
+    }
+
+    /// Takes out all objects for which `keep` doesn't hold.
+    pub fn retain(&mut self, keep: impl Fn(&Object) -> bool) {
+        let gone: Vec<ObjectId> = self.all.values().filter(|object| !keep(object)).map(Object::id).collect();
+        for id in gone {
+            self.remove(id);
+        }
     }
 
     /// The object with this number, unless it is gone.
@@ -72,7 +83,7 @@ impl Objects {
     }
 
     /// The objects with this tag, without regard to case, in the order they were added (K1 0x004c5fe0).
-    pub fn by_tag(&self, tag: &str) -> &[ObjectId] {
+    pub fn by_tag(&self, tag: &[u8]) -> &[ObjectId] {
         self.by_tag.get(&tag.to_ascii_lowercase()).map_or(&[], Vec::as_slice)
     }
 
@@ -217,11 +228,11 @@ mod tests {
     fn tags_are_found_in_the_order_of_creation_without_regard_to_case() {
         let mut objects = Objects::default();
         let ids = ["Trask", "carth", "TRASK"].map(|tag| objects.add(waypoint(tag, 0.0)));
-        assert_eq!(objects.by_tag("trask"), [ids[0], ids[2]]);
+        assert_eq!(objects.by_tag(b"trask"), [ids[0], ids[2]]);
         objects.remove(ids[0]);
-        assert_eq!(objects.by_tag("tRASK"), [ids[2]]);
+        assert_eq!(objects.by_tag(b"tRASK"), [ids[2]]);
         objects.remove(ids[2]);
-        assert!(objects.by_tag("trask").is_empty() && objects.by_tag("nobody").is_empty());
+        assert!(objects.by_tag(b"trask").is_empty() && objects.by_tag(b"nobody").is_empty());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
-use ke_script::{Action, Answer, Args, Continuation, Fault, Host, Machine, Outcome, Program};
+use ke_script::{Action, Answer, Args, Continuation, Fault, Host, Machine, Outcome};
 
 pub use handler::{Argument, Handler, Returned};
 pub use table::Table;
@@ -50,7 +50,7 @@ impl<'a> Ctx<'a> {
         if script.is_empty() {
             return None;
         }
-        let Some(program) = self.content.get::<Arc<Program>>(script) else {
+        let Some(program) = self.content.script(script) else {
             self.output.missing(script);
             return None;
         };

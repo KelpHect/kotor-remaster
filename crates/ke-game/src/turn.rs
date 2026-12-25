@@ -60,6 +60,13 @@ impl Turns {
         }
     }
 
+    /// Keeps the turns only of objects for which `keep` holds.
+    pub fn retain(&mut self, keep: impl Fn(ObjectId) -> bool) {
+        for round in &mut self.levels {
+            round.members.retain(|member| keep(*member));
+        }
+    }
+
     /// The level of an object that has turns.
     pub fn level(&self, id: ObjectId) -> Option<Level> {
         let round = self.levels.iter().position(|round| round.members.contains(&id))?;

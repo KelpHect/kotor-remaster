@@ -44,6 +44,11 @@ impl Clock {
     /// Steps in a second.
     pub const STEPS_PER_SECOND: u64 = 60;
 
+    /// A clock that hasn't moved yet.
+    pub fn starting_at(now: Time) -> Self {
+        Self { now, ..Self::default() }
+    }
+
     /// The time of the step that runs.
     pub fn now(&self) -> Time {
         self.now

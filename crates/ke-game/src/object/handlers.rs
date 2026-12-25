@@ -4,7 +4,8 @@ use ke_frame::ObjectId;
 use ke_math::Vec3;
 use ke_script::{Action, Text};
 
-use super::{Object, ObjectType, Origin};
+use super::{Object, ObjectType, Origin, Remains};
+use crate::area;
 use crate::script::{Ctx, Table};
 
 pub(crate) fn register(table: &mut Table) {
@@ -28,6 +29,13 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::SetLocalBoolean, set_local_boolean);
     table.add(Action::GetLocalNumber, get_local_number);
     table.add(Action::SetLocalNumber, set_local_number);
+    table.add(Action::GetCurrentHitPoints, get_current_hit_points);
+    table.add(Action::GetMaxHitPoints, get_max_hit_points);
+    table.add(Action::GetIsDead, get_is_dead);
+    table.add(Action::SetMinOneHP, set_min_one_hp);
+    table.add(Action::SetIsDestroyable, set_is_destroyable);
+    table.add(Action::SetFacing, set_facing);
+    table.add(Action::SetFacingPoint, set_facing_point);
 }
 
 /// An object that has a place, which the module and the area don't.
@@ -46,7 +54,7 @@ fn get_object_type(ctx: &mut Ctx<'_>, object: ObjectId) -> i32 {
 }
 
 fn get_tag(ctx: &mut Ctx<'_>, object: ObjectId) -> Text {
-    ctx.world.objects.get(object).map(|object| object.tag().into()).unwrap_or_default()
+    ctx.world.objects.get(object).map(|object| object.tag().clone()).unwrap_or_default()
 }
 
 /// The number in hexadecimal (K1 0x00540170).
@@ -56,14 +64,14 @@ fn object_to_string(_: &mut Ctx<'_>, object: ObjectId) -> Text {
 
 /// K1 0x0053c280. Counts from 0, among all objects of the module.
 fn get_object_by_tag(ctx: &mut Ctx<'_>, tag: Text, nth: i32) -> ObjectId {
-    let found = usize::try_from(nth).ok().and_then(|nth| ctx.world.objects.by_tag(&tag.to_string()).get(nth).copied());
+    let found = usize::try_from(nth).ok().and_then(|nth| ctx.world.objects.by_tag(tag.as_bytes()).get(nth).copied());
     found.unwrap_or_default()
 }
 
 fn get_waypoint_by_tag(ctx: &mut Ctx<'_>, tag: Text) -> ObjectId {
     let objects = &ctx.world.objects;
     let is_waypoint = |id: &&ObjectId| objects.get(**id).map(Object::object_type) == Some(ObjectType::Waypoint);
-    objects.by_tag(&tag.to_string()).iter().find(is_waypoint).copied().unwrap_or_default()
+    objects.by_tag(tag.as_bytes()).iter().find(is_waypoint).copied().unwrap_or_default()
 }
 
 /// Which area the lists go through (K1 0x0053c390): the one given, or that of the object that runs the script. There is
@@ -106,8 +114,7 @@ fn get_nearest_object(ctx: &mut Ctx<'_>, filter: i32, target: ObjectId, nth: i32
 }
 
 fn get_nearest_object_by_tag(ctx: &mut Ctx<'_>, tag: Text, target: ObjectId, nth: i32) -> ObjectId {
-    let tag = tag.to_string();
-    let matches = |object: &Object| object.tag().eq_ignore_ascii_case(&tag);
+    let matches = |object: &Object| object.tag().as_bytes().eq_ignore_ascii_case(tag.as_bytes());
     ctx.world.objects.nearest(Origin::Object(target), nth, matches).unwrap_or_default()
 }
 
@@ -162,5 +169,56 @@ fn get_local_number(ctx: &mut Ctx<'_>, object: ObjectId, index: i32) -> i32 {
 fn set_local_number(ctx: &mut Ctx<'_>, object: ObjectId, index: i32, value: i32) {
     if let Some(object) = ctx.world.objects.get_mut(object) {
         object.locals.set_number(index, value);
+    }
+}
+
+/// The hit points of anything but the module and the area.
+fn get_current_hit_points(ctx: &mut Ctx<'_>, object: ObjectId) -> i32 {
+    placed(ctx, object).map_or(0, |object| object.hit_points)
+}
+
+fn get_max_hit_points(ctx: &mut Ctx<'_>, object: ObjectId) -> i32 {
+    placed(ctx, object).map_or(0, |object| object.max_hit_points)
+}
+
+/// An object that doesn't exist counts as dead. A member of the party counts when it is down (K1 0x0053ecb0, 0x004ef890).
+fn get_is_dead(ctx: &mut Ctx<'_>, id: ObjectId) -> bool {
+    let Some(object) = ctx.world.objects.get(id) else { return true };
+    ctx.world.is_dead(id) || ctx.world.party.contains(id) && object.hit_points < 1
+}
+
+fn set_min_one_hp(ctx: &mut Ctx<'_>, object: ObjectId, immortal: bool) {
+    if let Some(object) = ctx.world.objects.get_mut(object) {
+        object.immortal = immortal;
+    }
+}
+
+/// K1 0x00542dc0. A dead creature whose body may disappear again does so three seconds later.
+fn set_is_destroyable(ctx: &mut Ctx<'_>, destroyable: bool, raiseable: bool, selectable: bool) {
+    let caller = ctx.caller();
+    let Some(object) = ctx.world.objects.get_mut(caller) else { return };
+    object.remains = Remains { destroyable, raiseable, selectable };
+    if destroyable && object.creature().is_some() && ctx.world.is_dead(caller) && !ctx.world.party.contains(caller) {
+        area::destroy_later(ctx.world, caller, 3000);
+    }
+}
+
+/// Turns the object that runs the script to an angle in degrees, against the clock from +X (K1 0x00542830).
+fn set_facing(ctx: &mut Ctx<'_>, degrees: f32) {
+    let angle = f64::from(degrees * 0.017_453_292);
+    face(ctx, Vec3::new(angle.cos() as f32, angle.sin() as f32, 0.0));
+}
+
+fn set_facing_point(ctx: &mut Ctx<'_>, point: Vec3) {
+    let from = get_position(ctx, ctx.caller());
+    if let Some(direction) = (point - from).try_normalize() {
+        face(ctx, direction);
+    }
+}
+
+fn face(ctx: &mut Ctx<'_>, direction: Vec3) {
+    let caller = ctx.caller();
+    if let Some(object) = ctx.world.objects.get_mut(caller) {
+        object.orientation = direction;
     }
 }

@@ -1,5 +1,6 @@
 //! When creatures think, and what they notice.
 
+pub(crate) mod handlers;
 mod senses;
 
 use ke_frame::ObjectId;

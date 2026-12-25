@@ -3,6 +3,7 @@ use ke_frame::ObjectId;
 use crate::area::{Area, Module};
 use crate::clock::Clock;
 use crate::event::Events;
+use crate::faction::Factions;
 use crate::globals::Globals;
 use crate::object::{Object, ObjectType, Objects};
 use crate::party::Party;
@@ -32,6 +33,8 @@ pub struct World {
     pub area: Area,
     /// The player's character and its companions.
     pub party: Party,
+    /// What the factions think of each other.
+    pub factions: Factions,
     /// The variables of the campaign.
     pub globals: Globals,
     /// The number that `GetRunScriptVar` gives: the last one that a script passed to `ExecuteScript`, whichever it was
@@ -51,6 +54,7 @@ impl World {
             module: Module::default(),
             area: Area::default(),
             party: Party::default(),
+            factions: Factions::default(),
             globals: Globals::default(),
             run_script_variable: -1,
         }

@@ -81,6 +81,8 @@ pub enum Hook {
     PlayerLevelUp,
     /// The player rested.
     PlayerRest,
+    /// The player pressed the button to come back to life.
+    SpawnButton,
 }
 
 /// The scripts of an object, by occasion.

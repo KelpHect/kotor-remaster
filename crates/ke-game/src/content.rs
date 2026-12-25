@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use ke_formats::{FormatError, Game, ResId, ResRef, ResType};
+use ke_formats::gff::{Gff, Struct};
+use ke_formats::{FormatError, Game, ReadError, ResId, ResRef, ResType, Resources, TwoDa};
+use ke_rules::Rules;
 use ke_script::Program;
 
 /// Everything a step may need to know from the files of the game.
@@ -14,6 +16,7 @@ use ke_script::Program;
 pub struct Content {
     game: Game,
     entries: BTreeMap<ResId, Entry>,
+    rules: OnceLock<Option<Rules>>,
 }
 
 struct Entry {
@@ -24,31 +27,73 @@ struct Entry {
 
 /// A type that is decoded from a file of the game.
 ///
-/// To let the simulation use a new type of content, implement this for it. Nothing else has to know.
+/// To let the simulation use a new type of content, implement this for it and add its files to [`Content::KINDS`].
 pub trait Resource: Send + Sync + Sized + 'static {
-    /// The type of its files.
-    const KIND: ResType;
-
     /// Decodes a file.
     ///
     /// # Errors
     ///
     /// Fails when the file is damaged.
-    fn read(name: ResRef, file: &[u8]) -> Result<Self, FormatError>;
+    fn read(id: ResId, file: &[u8]) -> Result<Self, FormatError>;
 }
 
 impl Resource for Arc<Program> {
-    const KIND: ResType = ResType::NCS;
+    fn read(id: ResId, file: &[u8]) -> Result<Self, FormatError> {
+        Program::read(id.name, file)
+    }
+}
 
-    fn read(name: ResRef, file: &[u8]) -> Result<Self, FormatError> {
-        Program::read(name, file)
+impl Resource for Gff {
+    fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
+        Self::read(file)
+    }
+}
+
+impl Resource for TwoDa {
+    fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
+        Self::read(file)
     }
 }
 
 impl Content {
+    /// The types of files that the simulation uses.
+    const KINDS: [ResType; 14] = [
+        ResType::NCS,
+        ResType::TWO_DA,
+        ResType::IFO,
+        ResType::ARE,
+        ResType::GIT,
+        ResType::UTC,
+        ResType::UTD,
+        ResType::UTE,
+        ResType::UTI,
+        ResType::UTM,
+        ResType::UTP,
+        ResType::UTS,
+        ResType::UTT,
+        ResType::UTW,
+    ];
+
     /// Content of a game that has nothing in it yet.
     pub fn new(game: Game) -> Self {
-        Self { game, entries: BTreeMap::new() }
+        Self { game, entries: BTreeMap::new(), rules: OnceLock::new() }
+    }
+
+    /// Reads all files that the simulation uses from an install in which a module is mounted. This is the slow part of
+    /// loading. It needs no world and can run on any thread.
+    ///
+    /// # Errors
+    ///
+    /// Fails when an archive can't be read.
+    pub fn read(game: Game, resources: &Resources) -> Result<Self, ReadError> {
+        let mut content = Self::new(game);
+        for kind in Self::KINDS {
+            for name in resources.names(kind) {
+                let id = ResId::new(name, kind);
+                content.add(id, resources.read(id)?);
+            }
+        }
+        Ok(content)
     }
 
     /// The game it belongs to.
@@ -62,27 +107,48 @@ impl Content {
     }
 
     /// Takes in content that is already decoded, as tests make it.
-    pub fn insert<T: Resource>(&mut self, name: ResRef, value: T) {
+    pub fn insert<T: Resource>(&mut self, id: ResId, value: T) {
         let decoded = OnceLock::from(Some(Box::new(value) as Box<dyn Any + Send + Sync>));
-        self.entries.insert(ResId::new(name, T::KIND), Entry { bytes: Arc::default(), decoded });
+        self.entries.insert(id, Entry { bytes: Arc::default(), decoded });
     }
 
-    /// The content with this name, unless there is no such file or it is damaged.
-    pub fn get<T: Resource>(&self, name: ResRef) -> Option<&T> {
-        let entry = self.entries.get(&ResId::new(name, T::KIND))?;
-        let decoded = entry.decoded.get_or_init(|| match T::read(name, &entry.bytes) {
+    /// The content with this name and type, unless there is no such file or it is damaged.
+    pub fn get<T: Resource>(&self, id: ResId) -> Option<&T> {
+        let entry = self.entries.get(&id)?;
+        let decoded = entry.decoded.get_or_init(|| match T::read(id, &entry.bytes) {
             Ok(value) => Some(Box::new(value)),
             Err(error) => {
-                ke_log::error!("{name}.{}: {error}", T::KIND);
+                ke_log::error!("{id}: {error}");
                 None
             }
         });
         decoded.as_ref()?.downcast_ref()
     }
 
-    /// The names of all files of a type.
-    pub fn names(&self, kind: ResType) -> impl Iterator<Item = ResRef> {
-        self.entries.keys().filter(move |id| id.kind == kind).map(|id| id.name)
+    /// A script.
+    pub fn script(&self, name: ResRef) -> Option<&Arc<Program>> {
+        self.get(ResId::new(name, ResType::NCS))
+    }
+
+    /// A table, by its name without the extension.
+    pub fn table(&self, name: &str) -> Option<&TwoDa> {
+        self.get(ResId::new(ResRef::new(name)?, ResType::TWO_DA))
+    }
+
+    /// The rules that the tables make. `None` when one of them is missing or damaged.
+    pub fn rules(&self) -> Option<&Rules> {
+        let load = || Rules::load(self.game, |name| self.table(name).cloned());
+        self.rules.get_or_init(|| load().inspect_err(|error| ke_log::error!("the rules: {error}")).ok()).as_ref()
+    }
+
+    /// The fields of a template, an area or another structured file.
+    pub fn structure(&self, name: ResRef, kind: ResType) -> Option<&Struct> {
+        self.get::<Gff>(ResId::new(name, kind)).map(|file| &file.root)
+    }
+
+    /// The names and types of all files.
+    pub fn ids(&self) -> impl Iterator<Item = ResId> {
+        self.entries.keys().copied()
     }
 }
 

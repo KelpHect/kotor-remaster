@@ -27,6 +27,11 @@ pub struct Noticed {
 }
 
 impl Senses {
+    /// The senses of a creature that knows nobody yet.
+    pub fn new(sight: f32, hearing: f32) -> Self {
+        Self { sight, hearing, noticed: Vec::new() }
+    }
+
     /// How it notices this creature, if it does.
     pub fn of(&self, creature: ObjectId) -> Option<Noticed> {
         self.noticed.iter().find(|noticed| noticed.creature == creature).copied()

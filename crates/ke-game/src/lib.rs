@@ -10,7 +10,9 @@ pub mod area;
 mod clock;
 mod content;
 pub mod event;
+pub mod faction;
 mod globals;
+pub mod module;
 pub mod object;
 mod output;
 mod party;
@@ -18,6 +20,7 @@ mod random;
 pub mod script;
 mod step;
 pub mod task;
+mod trace;
 mod turn;
 mod world;
 
@@ -28,6 +31,7 @@ pub use output::{Happening, Output};
 pub use party::Party;
 pub use random::{Random, Streams};
 pub use step::step;
+pub use trace::Trace;
 pub use turn::{Level, Turns};
 pub use world::World;
 
@@ -35,6 +39,9 @@ pub use world::World;
 fn register(table: &mut script::Table) {
     script::basic::register(table);
     object::handlers::register(table);
+    object::creature::register(table);
+    faction::register(table);
+    ai::handlers::register(table);
     event::register(table);
     globals::register(table);
     area::register(table);

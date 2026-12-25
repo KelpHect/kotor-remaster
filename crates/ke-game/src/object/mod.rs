@@ -27,20 +27,23 @@
 //! }
 //! ```
 
+pub(crate) mod creature;
 pub(crate) mod handlers;
 mod hook;
 mod locals;
 mod store;
+pub(crate) mod template;
 
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
+use ke_script::Text;
 
+pub use creature::{ClassLevel, Creature};
 pub use hook::{Hook, Hooks};
 pub use locals::Locals;
 pub use store::{Objects, Origin};
 
-use crate::ai::Routine;
 use crate::clock::Time;
 use crate::event::Last;
 use crate::task::Tasks;
@@ -51,7 +54,7 @@ use crate::task::Tasks;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Object {
     id: ObjectId,
-    tag: String,
+    tag: Text,
     position: Vec3,
     kind: Kind,
     /// Which way it faces. Creatures, doors and placeables turn about the vertical axis only.
@@ -66,6 +69,14 @@ pub struct Object {
     pub hit_points: i32,
     /// Its hit points when it is whole.
     pub max_hit_points: i32,
+    /// Whether it always keeps one hit point.
+    pub immortal: bool,
+    /// The row of its faction in `repute.2da`.
+    pub faction: i32,
+    /// What becomes of it when it dies.
+    pub remains: Remains,
+    /// Whether it listens to what others say, and for what.
+    pub ears: Ears,
     /// Whether scripts and players may give it actions or take them away.
     pub commandable: bool,
     /// What it does next.
@@ -78,10 +89,10 @@ pub struct Object {
 
 impl Object {
     /// A new object with this tag. It has no number before [`Objects::add`] and stands nowhere before [`Objects::place`].
-    pub fn new(kind: Kind, tag: &str) -> Self {
+    pub fn new(kind: Kind, tag: impl Into<Text>) -> Self {
         Self {
             id: ObjectId::INVALID,
-            tag: tag.to_owned(),
+            tag: tag.into(),
             position: Vec3::ZERO,
             kind,
             orientation: Vec3::X,
@@ -90,6 +101,10 @@ impl Object {
             locals: Locals::default(),
             hit_points: 1,
             max_hit_points: 1,
+            immortal: false,
+            faction: 0,
+            remains: Remains::default(),
+            ears: Ears::default(),
             commandable: true,
             tasks: Tasks::default(),
             last: Last::default(),
@@ -110,7 +125,7 @@ impl Object {
     }
 
     /// Its tag, written as in its template.
-    pub fn tag(&self) -> &str {
+    pub fn tag(&self) -> &Text {
         &self.tag
     }
 
@@ -201,15 +216,40 @@ kinds! {
     Sound = 512;
 }
 
-/// What only creatures have.
+/// What becomes of an object when it dies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Remains {
+    /// Whether its body disappears.
+    pub destroyable: bool,
+    /// Whether it can be brought back to life.
+    pub raiseable: bool,
+    /// Whether the player can point at its body.
+    pub selectable: bool,
+}
+
+impl Default for Remains {
+    fn default() -> Self {
+        Self { destroyable: true, raiseable: true, selectable: false }
+    }
+}
+
+/// What an object listens for. Creatures call each other to help with words that only scripts hear.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Creature {
-    /// The row in `appearance.2da`.
-    pub appearance: i32,
-    /// The encounter that brought it in.
-    pub encounter: ObjectId,
-    /// When it thinks and looks around, and whom it notices.
-    pub routine: Routine,
+pub struct Ears {
+    /// Whether it listens at all.
+    pub open: bool,
+    /// The patterns, and the numbers that its script gets when one of them is said.
+    pub patterns: Vec<(i32, Text)>,
+}
+
+impl Ears {
+    /// Adds a pattern, or changes the one with this number (K1 0x004cf8f0).
+    pub fn listen_for(&mut self, pattern: Text, number: i32) {
+        match self.patterns.iter_mut().find(|(known, _)| *known == number) {
+            Some((_, old)) => *old = pattern,
+            None => self.patterns.push((number, pattern)),
+        }
+    }
 }
 
 /// What only items have.

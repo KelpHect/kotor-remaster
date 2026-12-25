@@ -3,6 +3,7 @@ use ke_script::Machine;
 
 use crate::content::Content;
 use crate::globals::Global;
+use crate::module;
 use crate::output::Output;
 use crate::script::Ctx;
 use crate::turn;
@@ -22,6 +23,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     }
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
+    module::finish_opening(ctx.world);
 }
 
 fn obey(ctx: &mut Ctx<'_>, command: &Command) {

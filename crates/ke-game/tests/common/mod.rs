@@ -2,7 +2,7 @@
 
 #![allow(dead_code, reason = "each test program uses a part of it")]
 
-use ke_formats::{Game, ResRef};
+use ke_formats::{Game, ResId, ResRef, ResType};
 use ke_frame::{ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::object::{Hook, Kind, Object};
@@ -29,7 +29,7 @@ impl Play {
     /// Adds a script.
     pub fn script(&mut self, name: &str, code: Code) {
         let name = resref(name);
-        self.content.insert(name, Program::new(name, &code.0));
+        self.content.insert(ResId::new(name, ResType::NCS), Program::new(name, &code.0));
     }
 
     /// Gives an object a script for an occasion.

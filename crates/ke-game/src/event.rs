@@ -114,6 +114,11 @@ impl Events {
         if self.is_due(now) { self.waiting.pop_front() } else { None }
     }
 
+    /// Forgets everything that waits.
+    pub fn clear(&mut self) {
+        self.waiting.clear();
+    }
+
     /// The events that wait, in their order.
     pub fn waiting(&self) -> impl ExactSizeIterator<Item = &Event> {
         self.waiting.iter()

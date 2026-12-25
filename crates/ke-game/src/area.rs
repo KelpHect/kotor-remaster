@@ -2,6 +2,7 @@
 
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
+use ke_math::Vec3;
 use ke_script::Action;
 
 use crate::clock::Time;
@@ -18,6 +19,12 @@ pub struct Module {
     pub name: ResRef,
     /// The object that scripts know it by.
     pub object: ObjectId,
+    /// Where the player arrives who comes from nowhere in particular.
+    pub entry: Vec3,
+    /// Which way the player looks then.
+    pub entry_direction: Vec3,
+    /// Whether the area is still coming to life and the party hasn't arrived.
+    pub opening: bool,
 }
 
 /// The area of the module.
@@ -29,6 +36,8 @@ pub struct Area {
     pub object: ObjectId,
     /// Whether the player's character is in it.
     pub occupied: bool,
+    /// Whether the player may not use everything as usual: `SetPlayerRestrictMode`.
+    pub restricted: bool,
     /// Where `GetNextObjectInArea` goes on in the list of objects.
     pub cursor: u32,
 }
@@ -128,6 +137,13 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetModule, |ctx: &mut Ctx<'_>| ctx.world.module.object);
     table.add(Action::GetArea, get_area);
     table.add(Action::DestroyObject, destroy_object);
+    table.add(Action::SetPlayerRestrictMode, |ctx: &mut Ctx<'_>, restricted: bool| {
+        ctx.world.area.restricted = restricted;
+    });
+    // It holds for the party only (K1 0x0053cf70).
+    table.add(Action::GetPlayerRestrictMode, |ctx: &mut Ctx<'_>, creature: ObjectId| {
+        ctx.world.area.restricted && ctx.world.party.contains(creature)
+    });
 }
 
 /// The area that an object is in, or itself when it is the area. The module is in none (K1 0x005366a0).

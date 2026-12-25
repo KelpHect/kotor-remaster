@@ -52,6 +52,7 @@ dependencies = [
  "ke-frame",
  "ke-log",
  "ke-math",
+ "ke-rules",
  "ke-script",
 ]
 
