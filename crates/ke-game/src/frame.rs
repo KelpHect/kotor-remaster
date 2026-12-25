@@ -5,8 +5,9 @@
 use std::f32::consts::FRAC_PI_2;
 
 use ke_formats::area::Are;
+use ke_formats::gff::Gender;
 use ke_formats::{ResId, ResRef, ResType, Rgb};
-use ke_frame::{AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, Motion, Place, Snapshot};
+use ke_frame::{AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, Motion, Place, Snapshot, Words};
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};
 
@@ -29,12 +30,14 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
 }
 
 /// The values that the screens show after the last step.
-pub fn view(world: &World, output: &Output) -> InterfaceView {
+pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView {
     let members = world.party.members().iter().filter_map(|id| world.objects.get(*id));
     let party = members.map(|member| MemberView {
         object: member.id(),
+        name: Words::Own(content.code_page().decode(member.full_name(content, Gender::Male).as_bytes())),
         hit_points: member.hit_points,
         max_hit_points: member.max_hit_points,
+        ..MemberView::default()
     });
     InterfaceView { party: party.collect(), printed: output.printed.clone(), ..InterfaceView::default() }
 }

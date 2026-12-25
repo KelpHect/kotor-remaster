@@ -1,7 +1,7 @@
 use ke_formats::ResRef;
 use ke_reflect::Reflect;
 
-use crate::{ObjectId, PartyCommand};
+use crate::{Lesson, ObjectId, PartyCommand, PlayerAction};
 
 /// Something a screen, the console, a tool or a test route wants the game to do.
 ///
@@ -40,4 +40,28 @@ pub enum Command {
     SetDifficulty(u8),
     /// Do something with the party.
     Party(PartyCommand),
+    /// Make something near the leader its target.
+    SetTarget(ObjectId),
+    /// Make the next thing near the leader its target, or the one before.
+    NextTarget {
+        /// Whether to go through them from the last one to the first.
+        backwards: bool,
+    },
+    /// Let the leader do something: at once, or in a fight after what it was told before.
+    Act {
+        /// What to do.
+        action: PlayerAction,
+        /// To whom or to what. The leader itself, when the action needs nobody else.
+        target: ObjectId,
+    },
+    /// Let the leader forget the last thing it was told to do in a fight.
+    TakeBackAction,
+    /// End the leader's fight, and let it forget everything it was told to do.
+    Disengage,
+    /// Let the leader hide, or show itself.
+    SetHiding(bool),
+    /// Make the next member that still stands the leader.
+    NextLeader,
+    /// Remember that the player has had a lesson, so that it doesn't come again.
+    EndLesson(Lesson),
 }

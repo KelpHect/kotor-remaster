@@ -54,5 +54,14 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         }
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
         Command::Party(command) => ke_log::warn!("the game can't obey {command:?} yet"),
+        // These wait for the families that can do them.
+        Command::SetTarget(_)
+        | Command::NextTarget { .. }
+        | Command::Act { .. }
+        | Command::TakeBackAction
+        | Command::Disengage
+        | Command::SetHiding(_)
+        | Command::NextLeader
+        | Command::EndLesson(_) => ke_log::debug!("nobody obeys {command:?} yet"),
     }
 }

@@ -11,6 +11,7 @@ mod input;
 mod menu;
 mod object;
 mod party;
+mod playing;
 mod program;
 mod settings;
 mod snapshot;
@@ -31,6 +32,10 @@ pub use menu::{
 };
 pub use object::ObjectId;
 pub use party::PartyCommand;
+pub use playing::{
+    ActionView, Alert, FightNews, FightView, Gain, Hindrance, Lesson, NearbyKind, NearbyView, Notice, PlayerAction,
+    PlayingView, RisingText, TargetView, WayOutView,
+};
 pub use program::{LoadingView, ProgramCommand, ProgramView, SaveView};
 pub use settings::{
     AutoPauseSettings, FeedbackSettings, GameplaySettings, GraphicsSettings, KeySetting, MouseSettings, Settings,
@@ -42,5 +47,5 @@ pub use sound::{
     RoomSound, Sound, SoundChange, SoundEvent, SoundGroup, SoundId, SoundMode, SoundObject, SoundObjectChange,
     SoundTimes, TimeOfDay, Voice,
 };
-pub use view::{InterfaceView, MemberView};
+pub use view::{InterfaceView, MemberMark, MemberView};
 pub use words::Words;

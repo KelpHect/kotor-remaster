@@ -304,7 +304,7 @@ impl Content {
     }
 
     /// The page of the letters in the files. Without texts it is that of English.
-    fn code_page(&self) -> CodePage {
+    pub(crate) fn code_page(&self) -> CodePage {
         self.texts.as_ref().map_or(CodePage::Western, |texts| texts.code_page())
     }
 

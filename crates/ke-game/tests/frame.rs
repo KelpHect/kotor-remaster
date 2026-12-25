@@ -79,7 +79,7 @@ fn the_screens_see_the_party_with_its_leader_first() {
     let friend = play.creature("friend", 1.0);
     play.world.party.join(friend);
     play.world.objects.get_mut(friend).expect("it is there").max_hit_points = 30;
-    let view = view(&play.world, &play.output);
+    let view = view(&play.world, &play.content, &play.output);
     let party: Vec<_> = view.party.iter().map(|member| (member.object, member.max_hit_points)).collect();
     assert_eq!(party, [(player, 1), (friend, 30)]);
 }

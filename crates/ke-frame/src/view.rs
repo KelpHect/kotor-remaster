@@ -1,12 +1,16 @@
 use std::sync::Arc;
 
-use crate::{MapView, MenuView, ObjectId};
+use ke_formats::ResRef;
+
+use crate::{MapView, MenuView, ObjectId, PlayingView, Words};
 
 /// The values the screens show, copied by the game after a step.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InterfaceView {
     /// The party, its leader first.
     pub party: Vec<MemberView>,
+    /// What the player sees while walking around and fighting.
+    pub playing: PlayingView,
     /// Texts that scripts printed in this step, for the console.
     pub printed: Vec<String>,
     /// The map of the area.
@@ -16,12 +20,49 @@ pub struct InterfaceView {
 }
 
 /// One member of the party.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MemberView {
     /// The creature.
     pub object: ObjectId,
+    /// What it is called.
+    pub name: Words,
+    /// The picture of its face, which gets darker with what it does.
+    pub portrait: ResRef,
     /// Its hit points now.
     pub hit_points: i32,
     /// Its hit points when it is healthy.
     pub max_hit_points: i32,
+    /// Its Force points now.
+    pub force_points: i32,
+    /// Its Force points when it is rested.
+    pub max_force_points: i32,
+    /// Whether it is poisoned.
+    pub is_poisoned: bool,
+    /// What is special about it.
+    pub mark: MemberMark,
+}
+
+/// What a portrait says about a member of the party besides its bars. The first of these that is true counts (K1
+/// 0x00687860).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberMark {
+    /// It has fallen.
+    Fallen,
+    /// It can choose what it learns on its next level.
+    LevelUp,
+    /// It can't do anything.
+    Debilitated,
+    /// So many effects with an icon help it, and so many hinder it.
+    Effects {
+        /// How many help.
+        helping: u8,
+        /// How many hinder.
+        hindering: u8,
+    },
+}
+
+impl Default for MemberMark {
+    fn default() -> Self {
+        Self::Effects { helping: 0, hindering: 0 }
+    }
 }

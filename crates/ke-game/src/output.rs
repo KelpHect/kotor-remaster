@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use ke_formats::ResRef;
-use ke_frame::{ObjectId, SoundEvent};
+use ke_frame::{Notice, ObjectId, SoundEvent};
 use ke_script::{Action, ScriptError};
 
 /// What happened in a step, for everybody outside the game.
@@ -9,6 +9,8 @@ use ke_script::{Action, ScriptError};
 pub struct Output {
     /// What the audio has to do.
     pub sounds: Vec<SoundEvent>,
+    /// What the screens have to tell the player.
+    pub notices: Vec<Notice>,
     /// Texts that scripts printed.
     pub printed: Vec<String>,
     /// Scripts that ended early. In tests each one is an error.
@@ -54,6 +56,7 @@ impl Output {
     /// Empties it for the next step and keeps its memory.
     pub fn clear(&mut self) {
         self.sounds.clear();
+        self.notices.clear();
         self.printed.clear();
         self.failed.clear();
         self.missing.clear();
