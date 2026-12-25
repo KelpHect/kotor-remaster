@@ -1,7 +1,8 @@
 //! The games' movies: Bink 1 files (`.bik`), read, decoded and played.
 //!
-//! [`Movie`] reads a file. Its [`Info`] has size, length and sound tracks, and costs no decoding: the game takes the length
-//! of a movie from there.
+//! [`Player`] decodes a movie in the background and hands out the picture and the sound for a time. [`Movie`] reads a file
+//! frame by frame. Its [`Info`] has size, length and sound tracks, and costs no decoding: the game takes the length of a
+//! movie from there.
 //!
 //! The crate reads what the movies of both games use, which is revision `i` without transparency and with sound in cosine
 //! transform. Other files are refused with an error. A damaged or cut-off file gives an error too; it never causes a panic,
@@ -21,6 +22,7 @@ mod container;
 mod cosine;
 mod error;
 mod picture;
+mod player;
 mod tables;
 #[cfg(test)]
 mod testing;
@@ -32,4 +34,5 @@ pub use audio::AudioDecoder;
 pub use container::{AudioPacket, AudioTrack, Frame, FrameRate, Info, Movie};
 pub use error::{MovieError, Result};
 pub use picture::{Picture, Plane};
+pub use player::{Player, Shown};
 pub use video::VideoDecoder;

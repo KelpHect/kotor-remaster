@@ -88,7 +88,9 @@ pub struct AudioPacket<'a> {
 }
 
 impl Info {
-    /// How long the movie takes.
+    /// How long the movie takes, if its last frame stays on as long as the others.
+    ///
+    /// Both games leave the last frame out and go on when its turn comes, one frame earlier (K1 0x00404c80, K2 0x0040d6f0).
     pub fn duration(&self) -> Duration {
         self.rate.start_of(self.frames)
     }

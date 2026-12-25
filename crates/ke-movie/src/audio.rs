@@ -70,14 +70,21 @@ impl AudioDecoder {
         self.end_before.clear();
     }
 
-    /// Decodes `packet` and appends its samples to `output`: one for each channel, then the next one for each channel.
-    /// 1 is the largest value of 16-bit sound; the original cuts off what is louder.
+    /// How many samples of a block are mixed with the block before.
+    pub(crate) fn shared(&self) -> usize {
+        self.size / OVERLAP
+    }
+
+    /// Decodes `packet` and appends its samples to `output`, left and right. A single channel goes to both sides.
+    ///
+    /// 1 is the largest value that 16 bits can hold. Movies of both games are louder in places, up to 1.31; the original
+    /// cuts that off.
     ///
     /// # Errors
     ///
     /// Fails when the packet is damaged.
-    pub fn decode(&mut self, packet: &AudioPacket<'_>, output: &mut impl Extend<f32>) -> Result<()> {
-        let mut left = packet.samples * self.channels;
+    pub fn decode(&mut self, packet: &AudioPacket<'_>, output: &mut impl Extend<[f32; 2]>) -> Result<()> {
+        let mut left = packet.samples;
         let mut start = 0;
         while left > 0 {
             let mut bits = Bits::new(packet.blocks.get(start..).unwrap_or_default());
@@ -87,10 +94,9 @@ impl AudioDecoder {
             }
             start += bits.next_word();
             // The end of the block waits for the next one, and the last packet of a movie ends with the pictures.
-            let shared = self.block.len() / OVERLAP;
-            let (samples, end) = self.block.split_at(self.block.len() - shared);
-            let count = samples.len().min(left);
-            output.extend(samples[..count].iter().copied());
+            let count = (self.size - self.shared()).min(left);
+            let (samples, end) = self.block.split_at((self.size - self.shared()) * self.channels);
+            output.extend(samples.chunks(self.channels).take(count).map(|both| [both[0], both[self.channels - 1]]));
             left -= count;
             self.end_before.clear();
             self.end_before.extend_from_slice(end);
@@ -246,7 +252,8 @@ mod tests {
                 let packet = AudioPacket { samples: lengths.iter().sum(), blocks: &stream.bytes };
                 decoder.decode(&packet, &mut samples).expect("a whole packet");
             }
-            assert_eq!(samples.len(), (2 * whole + 333) * channels);
+            assert_eq!(samples.len(), 2 * whole + 333);
+            assert!(channels == 2 || samples.iter().all(|[left, right]| left == right));
 
             let wave = |block: usize, channel: usize, at: usize| -> f64 {
                 let coefficients = blocks[block][channel].iter().enumerate();
@@ -256,14 +263,14 @@ mod tests {
             };
             let near_seams = (0..3).flat_map(|block| (0..shared + 4).map(move |at| block * whole + at));
             for at in near_seams.step_by(5).chain((0..2 * whole + 333).step_by(97)) {
-                for channel in 0..channels {
+                for (channel, sample) in samples[at][..channels].iter().enumerate() {
                     let (block, place) = (at / whole, at % whole);
                     let mut expected = wave(block, channel, place);
                     if block > 0 && place < shared {
                         let weight = (place * channels + channel) as f64 / (shared * channels) as f64;
                         expected = expected * weight + wave(block - 1, channel, whole + place) * (1.0 - weight);
                     }
-                    let sample = f64::from(samples[at * channels + channel]);
+                    let sample = f64::from(*sample);
                     let error = (sample - expected).abs();
                     assert!(error < 2e-6, "{track:?}, sample {at} of channel {channel}: {sample} is not {expected}");
                 }
@@ -299,5 +306,19 @@ mod tests {
         packets[0].truncate(60);
         let error = decode(&packets[0], true).expect_err("the block is cut off");
         assert_eq!(error.to_string(), "BIK sound, byte 60: the sound is cut off");
+    }
+
+    /// Any bits are sound, if there are enough of them.
+    #[test]
+    fn noise_does_no_harm() {
+        let mut random = noise(9);
+        for case in 0..300 {
+            let track = AudioTrack { id: 0, rate: [11025, 32000, 48000][case % 3], channels: 1 + case % 2 };
+            let bytes = Vec::from_iter((0..random(20_000)).map(|_| random(256) as u8));
+            let mut samples = Vec::new();
+            let packet = AudioPacket { samples: random(1 << 30) as usize, blocks: &bytes };
+            assert!(AudioDecoder::new(&track).decode(&packet, &mut samples).is_err(), "{} bytes", bytes.len());
+            assert!(samples.len() < bytes.len() * 100);
+        }
     }
 }

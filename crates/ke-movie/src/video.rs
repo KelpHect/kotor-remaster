@@ -384,61 +384,82 @@ mod tests {
         block
     }
 
+    /// A plane without a pattern, with blocks of all types and sizes: its stream, the plane before, and its samples.
+    fn random_plane(columns: usize, rows: usize, random: &mut impl FnMut(u32) -> u32) -> (PlaneStream, Plane, Plane) {
+        const NEW: [u8; 5] = [kind::PATH, kind::TRANSFORM, kind::COLOUR, kind::PATTERN, kind::RAW];
+        let previous = noise_plane(columns, rows, random);
+        let mut plane = previous.clone();
+        let stride = plane.stride();
+        let mut stream = PlaneStream::default();
+        let mut is_covered = vec![false; columns];
+        for row in 0..rows {
+            let mut column = 0;
+            while column < columns {
+                let at = 8 * (row * stride + column);
+                if row % 2 == 1 && is_covered[column] {
+                    stream.types.push(kind::DOUBLE);
+                    is_covered[column] = false;
+                    column += 2;
+                    continue;
+                }
+                if row % 2 == 0 && column + 1 < columns && random(8) == 0 {
+                    let kind = NEW[random(5) as usize];
+                    stream.types.push(kind::DOUBLE);
+                    stream.double_types.push(kind);
+                    is_covered[column] = true;
+                    let block = add_new_block(&mut stream, kind, random);
+                    for (y, x) in (0..256).map(|place| (place / 16, place % 16)) {
+                        plane.samples_mut()[at + y * stride + x] = block[y / 2 * 8 + x / 2];
+                    }
+                    column += 2;
+                    continue;
+                }
+                let kind = [kind::SAME, 2, 3, 4, 5, 6, 7, 8, 9][random(9) as usize];
+                stream.types.push(kind);
+                let block = if NEW.contains(&kind) {
+                    add_new_block(&mut stream, kind, random)
+                } else {
+                    add_moved_block(&mut stream, kind, [column, row], &previous, random)
+                };
+                for (place, sample) in block.iter().enumerate() {
+                    plane.samples_mut()[at + place / 8 * stride + place % 8] = *sample;
+                }
+                column += 1;
+            }
+        }
+        (stream, previous, plane)
+    }
+
     #[test]
     fn blocks_of_every_type_and_size_give_their_samples() {
-        let (columns, rows) = (9, 6);
         let mut random = noise(3);
         for case in 0..200 {
-            let previous = noise_plane(columns, rows, &mut random);
-            let mut expected = noise_plane(columns, rows, &mut random);
-            let stride = expected.stride();
-            let mut stream = PlaneStream::default();
-            let mut is_covered = vec![false; columns];
-            for row in 0..rows {
-                let mut column = 0;
-                while column < columns {
-                    let at = 8 * (row * stride + column);
-                    if row % 2 == 1 && is_covered[column] {
-                        stream.types.push(kind::DOUBLE);
-                        is_covered[column] = false;
-                        column += 2;
-                        continue;
-                    }
-                    let mut kind = random(10) as u8;
-                    if kind == kind::DOUBLE && row % 2 == 0 && column + 1 < columns {
-                        kind =
-                            [kind::PATH, kind::TRANSFORM, kind::COLOUR, kind::PATTERN, kind::RAW][random(5) as usize];
-                        stream.types.push(kind::DOUBLE);
-                        stream.double_types.push(kind);
-                        is_covered[column] = true;
-                        let block = add_new_block(&mut stream, kind, &mut random);
-                        for (y, x) in (0..256).map(|place| (place / 16, place % 16)) {
-                            expected.samples_mut()[at + y * stride + x] = block[y / 2 * 8 + x / 2];
-                        }
-                        column += 2;
-                        continue;
-                    }
-                    if kind == kind::DOUBLE {
-                        kind = kind::SAME;
-                    }
-                    stream.types.push(kind);
-                    let block = match kind {
-                        kind::SAME | kind::MOVED | kind::MOVED_WITH_DIFFERENCES | kind::MOVED_WITH_TRANSFORM => {
-                            add_moved_block(&mut stream, kind, [column, row], &previous, &mut random)
-                        }
-                        kind => add_new_block(&mut stream, kind, &mut random),
-                    };
-                    for (place, sample) in block.iter().enumerate() {
-                        expected.samples_mut()[at + place / 8 * stride + place % 8] = *sample;
-                    }
-                    column += 1;
-                }
-            }
+            let (stream, previous, expected) = random_plane(9, 6, &mut random);
             let plane = decode(&stream, &previous).unwrap_or_else(|problem| panic!("case {case}: {problem}"));
             for (y, (row, expected)) in plane.rows().zip(expected.rows()).enumerate() {
                 assert_eq!(row, expected, "case {case}, row {y}");
             }
         }
+    }
+
+    /// Most of these planes decode to something wrong and some to an error. None may cause a panic.
+    #[test]
+    fn damaged_planes_do_no_harm() {
+        let mut random = noise(8);
+        let mut errors = 0;
+        for _ in 0..300 {
+            let (stream, previous, mut plane) = random_plane(9, 6, &mut random);
+            let whole = stream.finish(9);
+            let mut decoder = VideoDecoder::new(&info(72, 48));
+            for _ in 0..10 {
+                let mut bytes = whole.clone();
+                for _ in 0..1 + random(3) {
+                    bytes[random(whole.len() as u32) as usize] ^= 1 << random(8);
+                }
+                errors += u32::from(decoder.decode_plane(&bytes, &previous, &mut plane).is_err());
+            }
+        }
+        assert!((100..2900).contains(&errors), "{errors} of 3000 planes were errors");
     }
 
     #[test]

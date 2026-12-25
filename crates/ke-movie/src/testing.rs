@@ -259,6 +259,28 @@ pub(crate) fn plain_plane(columns: u32, rows: u32, colour: u8) -> Vec<u8> {
     PlaneStream { types: vec![6; count], colours: vec![colour; count], ..PlaneStream::default() }.finish(columns)
 }
 
+/// A movie of 32 x 16 pixels with 25 frames a second. Every frame has another brightness, and a block of 480 samples whose
+/// level is another one too.
+pub(crate) fn movie(frames: u32) -> Vec<u8> {
+    let frame = |number: u32| {
+        let mut sound = BitWriter::default();
+        // The first coefficient is the level. Its exponent makes a quarter of the full volume out of the highest level.
+        let level = [(480 * 2, 32), (0, 2), (17, 5), (number * 60_013 % (1 << 23), 23), (number % 2, 1)];
+        level.iter().for_each(|(value, count)| sound.put(*value, *count));
+        sound.bytes.resize(100, 0);
+        let [y, colour] = [plain_plane(4, 2, (number * 7) as u8), plain_plane(2, 1, 128)];
+        (vec![sound.bytes], picture([&y, &colour, &colour]))
+    };
+    FileStream {
+        width: 32,
+        height: 16,
+        rate: (25, 1),
+        tracks: vec![(11025, 0x5000, 0)],
+        frames: (0..frames).map(frame).collect(),
+    }
+    .finish()
+}
+
 impl FileStream {
     pub(crate) fn finish(&self) -> Vec<u8> {
         let frames: Vec<Vec<u8>> = self
