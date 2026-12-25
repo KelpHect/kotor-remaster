@@ -119,7 +119,8 @@ fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     match ctx.world.objects.get(id).map(|object| object.object_type()) {
         Some(ObjectType::Creature) => ai::take_turn(ctx, id),
         // Doors and placeables (K1 0x005889c0, 0x005849d0) pass over the first heartbeat and note its time. Areas of
-        // effect (K1 0x00595d10) do the same.
+        // effect (K1 0x00595d10) do the same. Placeables of K2 would not in the first six seconds of the clock
+        // (0x005f4c00), but every campaign starts at one o'clock in the afternoon.
         Some(ObjectType::Door | ObjectType::Placeable | ObjectType::AreaOfEffect) => {
             beat(ctx, id, First::Skipped);
             task::work(ctx, id);

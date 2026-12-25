@@ -11,6 +11,7 @@ mod clock;
 mod content;
 pub mod event;
 pub mod faction;
+mod frame;
 mod globals;
 pub mod module;
 pub mod object;
@@ -24,8 +25,9 @@ mod trace;
 mod turn;
 mod world;
 
-pub use clock::{Clock, Time};
+pub use clock::{Clock, Time, TimeOfDay};
 pub use content::{Content, Resource};
+pub use frame::{snapshot, view};
 pub use globals::{Global, Globals};
 pub use output::{Happening, Output};
 pub use party::Party;
@@ -38,6 +40,7 @@ pub use world::World;
 /// Fills the table of script actions. Each family has one line here.
 fn register(table: &mut script::Table) {
     script::basic::register(table);
+    clock::register(table);
     object::handlers::register(table);
     object::creature::register(table);
     faction::register(table);

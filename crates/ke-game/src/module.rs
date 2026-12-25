@@ -3,13 +3,14 @@
 use std::error::Error;
 use std::fmt;
 
-use ke_formats::gff::Struct;
+use ke_formats::gff::{Gender, Struct};
 use ke_formats::{ResRef, ResType};
 use ke_frame::ObjectId;
 use ke_math::Vec3;
 
-use crate::area::{self, Area, Arrival, Module};
-use crate::clock::{Clock, Time};
+use crate::ai;
+use crate::area::{self, Area, Arrival, Destination, Module};
+use crate::clock::Clock;
 use crate::content::Content;
 use crate::event::Signal;
 use crate::faction::Factions;
@@ -73,20 +74,14 @@ pub fn begin(world: &mut World, content: &Content) {
     world.globals = declared_globals(content);
     world.factions = content.table("repute").map(Factions::read).unwrap_or_default();
     if let Some(information) = information(content) {
-        world.clock = Clock::starting_at(start_of_day(information));
+        let byte = |label: &str| information.u8(label).unwrap_or_default();
+        world.clock = Clock::starting_at(byte("Mod_StartHour"), byte("Mod_MinPerHour"));
     }
 }
 
 /// What the module says about itself. The file has the same name in every module.
 fn information(content: &Content) -> Option<&Struct> {
     content.structure(ResRef::new("module")?, ResType::IFO)
-}
-
-/// The time of day at which a campaign starts that begins in this module.
-fn start_of_day(information: &Struct) -> Time {
-    let minutes_per_hour = u64::from(information.u8("Mod_MinPerHour").unwrap_or_default());
-    let hours = u64::from(information.u8("Mod_StartHour").unwrap_or_default());
-    Time::from_millis(hours * minutes_per_hour * 60_000)
 }
 
 /// Every variable that `globalcat.2da` declares, with 0 or nothing in it.
@@ -109,13 +104,13 @@ fn declared_globals(content: &Content) -> Globals {
     globals
 }
 
-/// Replaces the area by that of the module in `content` and makes all its objects. The party arrives a little later, when
-/// everybody there has come to life.
+/// Replaces the area by that of the module in `content`, which is the destination, and makes all its objects. The party
+/// arrives a little later, when everybody there has come to life.
 ///
 /// # Errors
 ///
 /// Fails when the module or its area can't be read. The world is unchanged then.
-pub fn open(world: &mut World, content: &Content, name: ResRef) -> Result<(), OpenError> {
+pub fn open(world: &mut World, content: &Content, destination: &Destination) -> Result<(), OpenError> {
     let information = information(content).ok_or(OpenError::NoModule)?;
     let area_name = information.list("Mod_Area_list").first().and_then(|area| area.resref("Area_Name"));
     let area_name = area_name.ok_or(OpenError::NoModule)?;
@@ -123,13 +118,15 @@ pub fn open(world: &mut World, content: &Content, name: ResRef) -> Result<(), Op
     let objects = content.structure(area_name, ResType::GIT).ok_or(OpenError::NoArea(area_name))?;
 
     clear(world);
+    world.destination = None;
     let number = |label: &str| information.f32(label).unwrap_or_default();
     let module = Object::new(
         crate::object::Kind::Module,
         ke_script::Text::new(information.string("Mod_Tag").unwrap_or_default()),
     );
     world.module = Module {
-        name,
+        name: destination.module,
+        title: information.loc_string("Mod_Name").map(|name| content.words(name, Gender::Male)).unwrap_or_default(),
         object: world.objects.add(with_hooks(module, information)),
         entry: Vec3::new(number("Mod_Entry_X"), number("Mod_Entry_Y"), number("Mod_Entry_Z")),
         // A module without a direction looks along +X (K1 0x004c9050).
@@ -148,6 +145,12 @@ pub fn open(world: &mut World, content: &Content, name: ResRef) -> Result<(), Op
                 area::enter(world, id, Arrival::New);
             }
         }
+    }
+    // Only waypoints count, not doors with the same tag (K1 0x004b3d10).
+    let same_tag = world.objects.by_tag(destination.waypoint.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
+    let mut waypoints = same_tag.filter(|object| object.object_type() == ObjectType::Waypoint);
+    if let Some(waypoint) = waypoints.next() {
+        (world.module.entry, world.module.entry_direction) = (waypoint.position(), waypoint.orientation);
     }
     world.events.signal(world.clock.now(), world.module.object, world.module.object, Signal::ModuleLoad);
     Ok(())
@@ -196,7 +199,7 @@ fn clear(world: &mut World) {
 ///
 /// The original goes on with the area while the player's side still loads, usually for some seconds, and which
 /// creatures come to life before the player arrives depends on the speed of the computer. Here it is always all.
-pub(crate) fn finish_opening(world: &mut World) {
+pub(crate) fn finish_opening(world: &mut World, content: &Content) {
     let all_live = world.objects.of_type(ObjectType::Creature).all(|object| {
         !world.objects.placed().contains(&object.id())
             || object.creature().is_some_and(|creature| creature.routine.spawned)
@@ -217,6 +220,7 @@ pub(crate) fn finish_opening(world: &mut World) {
         }
         area::enter(world, id, Arrival::New);
     }
+    ai::look_around(world, content, player);
 }
 
 /// The scripts of every character that the player makes, in both games (K1 0x006123e0).

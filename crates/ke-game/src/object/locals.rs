@@ -1,10 +1,13 @@
 use ke_reflect::Reflect;
 
-/// The variables that scripts keep on an object: 96 switches and 8 small numbers (K1 0x0059b000).
+/// The variables that scripts keep on an object: switches and small numbers.
+///
+/// There is room for the 160 switches and 32 numbers of K2 (0x005e9210, 0x005e9310). K1 has 96 and 8 (0x0059b000,
+/// 0x0059b0b0), so its actions pass over the others.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Locals {
-    switches: [u32; 3],
-    numbers: [u8; 8],
+    switches: [u32; 5],
+    numbers: [u8; 32],
 }
 
 impl Locals {
@@ -41,7 +44,7 @@ impl Locals {
     }
 
     fn word(index: i32) -> Option<usize> {
-        usize::try_from(index).ok().map(|index| index / 32).filter(|word| *word < 3)
+        usize::try_from(index).ok().map(|index| index / 32).filter(|word| *word < 5)
     }
 }
 
@@ -52,10 +55,10 @@ mod tests {
     #[test]
     fn a_switch_reads_as_its_bit() {
         let mut locals = Locals::default();
-        for index in [0, 5, 31, 32, 95] {
+        for index in [0, 5, 31, 32, 159] {
             locals.set_switch(index, true);
         }
-        assert_eq!([0, 5, 6, 32, 95].map(|i| locals.switch(i)), [1, 32, 0, 1, i32::MIN]);
+        assert_eq!([0, 5, 6, 32, 159].map(|i| locals.switch(i)), [1, 32, 0, 1, i32::MIN]);
         locals.set_switch(5, false);
         assert_eq!((locals.switch(5), locals.switch(0)), (0, 1));
     }
@@ -72,11 +75,11 @@ mod tests {
     #[test]
     fn variables_that_do_not_exist_are_zero() {
         let mut locals = Locals::default();
-        locals.set_switch(96, true);
+        locals.set_switch(160, true);
         locals.set_switch(-1, true);
-        locals.set_number(8, 5);
+        locals.set_number(32, 5);
         locals.set_number(-1, 5);
         assert_eq!(locals, Locals::default());
-        assert_eq!((locals.switch(96), locals.switch(-1), locals.number(8), locals.number(-1)), (0, 0, 0, 0));
+        assert_eq!((locals.switch(160), locals.switch(-1), locals.number(32), locals.number(-1)), (0, 0, 0, 0));
     }
 }

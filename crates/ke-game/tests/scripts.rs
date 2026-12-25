@@ -4,8 +4,9 @@ mod common;
 
 use common::{Code, Play, ran, resref};
 use ke_formats::Game;
-use ke_frame::{Command, StepInput};
+use ke_frame::{Command, SoundEvent, StepInput};
 use ke_game::{Global, World, step};
+use ke_math::Vec3;
 use ke_script::Action;
 
 /// A command that runs a script now.
@@ -189,4 +190,19 @@ fn the_same_start_gives_the_same_world_at_every_step() {
     assert_ne!(first, course(6).collect::<Vec<_>>(), "another seed gives another course");
     let different: std::collections::BTreeSet<_> = first.iter().collect();
     assert_eq!(different.len(), first.len(), "every step is another state");
+}
+
+#[test]
+fn a_sound_waits_for_the_tasks_before_it() {
+    let mut play = Play::new(Game::K1);
+    let creature = play.creature("creature", 7.0);
+    let code = Code::new().float(0.5).call(Action::ActionWait).string("c_drdastro_atk1").call(Action::PlaySound);
+    play.printed(creature, code);
+    let steps = (1..100).find(|_| {
+        play.step();
+        !play.output.sounds.is_empty()
+    });
+    assert_eq!(steps, Some(30));
+    let [SoundEvent::Play(sound)] = play.output.sounds.as_slice() else { panic!("one sound") };
+    assert_eq!((sound.name, sound.place), (resref("c_drdastro_atk1"), Some(Vec3::new(7.0, 0.0, 0.0))));
 }

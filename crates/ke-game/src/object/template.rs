@@ -1,11 +1,13 @@
 //! Making objects from the structures of templates and areas.
 
+use std::f64::consts::FRAC_PI_2;
+
 use ke_formats::gff::Struct;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
 use ke_rules::{Alignment, ClassId, PowerId};
 
-use super::{ClassLevel, Creature, Door, Hook, Hooks, Item, Kind, Object, ObjectType, Placeable};
+use super::{ClassLevel, Creature, Door, Hook, Hooks, Item, Kind, Object, ObjectType, Placeable, direction};
 use crate::ai::{Routine, Senses};
 use crate::content::Content;
 use crate::random::Random;
@@ -100,7 +102,11 @@ pub(crate) fn read(kind: ObjectType, from: &Struct, content: &Content, random: &
             Kind::Door(Box::new(Door { appearance, fixed: is_set("Static") }))
         }
         ObjectType::Placeable => {
-            Kind::Placeable(Box::new(Placeable { appearance: row("Appearance"), fixed: is_set("Static") }))
+            let appearance = row("Appearance");
+            let hostile = content
+                .table("placeables")
+                .and_then(|table| table.int(usize::try_from(appearance).ok()?, table.column("Hostile")));
+            Kind::Placeable(Box::new(Placeable { appearance, fixed: is_set("Static"), hostile: hostile == Some(1) }))
         }
         ObjectType::AreaOfEffect => Kind::AreaOfEffect,
         ObjectType::Waypoint => Kind::Waypoint,
@@ -116,8 +122,10 @@ pub(crate) fn read(kind: ObjectType, from: &Struct, content: &Content, random: &
     object.immortal = is_set("Min1HP");
     // Creatures say how many hit points they have in `CurrentHitPoints`, things in `CurrentHP`.
     if let Some(points) = from.i16("CurrentHitPoints").or_else(|| from.i16("CurrentHP")) {
-        object.hit_points = points.into();
-        object.max_hit_points = from.i16("MaxHitPoints").or_else(|| from.i16("HP")).unwrap_or(points).into();
+        let whole = from.i16("MaxHitPoints").or_else(|| from.i16("HP")).unwrap_or(points);
+        // A door has at most as many as when it is whole (K1 0x0058a1f0), a placeable can have more (0x00585670).
+        let points = if kind == ObjectType::Door { points.min(whole) } else { points };
+        (object.hit_points, object.max_hit_points) = (points.into(), whole.into());
     }
     object
 }
@@ -175,7 +183,7 @@ pub(crate) fn place(object: Object, from: &Struct) -> Object {
     let mut object = object.at(at.unwrap_or(Vec3::ZERO));
     if let Some(bearing) = number("Bearing") {
         // A door or placeable without a turn looks along +Y.
-        object.orientation = Vec3::new(-bearing.sin(), bearing.cos(), 0.0);
+        object.orientation = direction(f64::from(bearing) + FRAC_PI_2);
     } else if let Some(x) = number("XOrientation") {
         object.orientation = Vec3::new(x, number("YOrientation").unwrap_or_default(), 0.0);
     }

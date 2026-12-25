@@ -36,7 +36,7 @@ pub(crate) mod template;
 
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
-use ke_math::Vec3;
+use ke_math::{Vec3, real};
 use ke_reflect::Reflect;
 use ke_script::Text;
 
@@ -48,6 +48,12 @@ pub use store::{Objects, Origin};
 use crate::clock::Time;
 use crate::event::Last;
 use crate::task::Tasks;
+
+/// The direction of an angle in radians against the clock from +X.
+pub(crate) fn direction(angle: f64) -> Vec3 {
+    let (sin, cos) = real::sin_cos(angle);
+    Vec3::new(cos as f32, sin as f32, 0.0)
+}
 
 /// An object: what all have in common, and one part for its type.
 ///
@@ -285,4 +291,6 @@ pub struct Placeable {
     pub appearance: i32,
     /// Whether it is only scenery. The original doesn't update such placeables.
     pub fixed: bool,
+    /// Whether it can be anybody's enemy. Its appearance says so (K1 0x00587170).
+    pub hostile: bool,
 }

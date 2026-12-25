@@ -3,17 +3,20 @@
 pub(crate) mod handlers;
 mod senses;
 
+use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 
 pub use senses::{Noticed, Senses};
 
 use crate::clock::Time;
+use crate::content::Content;
 use crate::object::{Hook, Objects};
 use crate::random::Random;
 use crate::script::Ctx;
 use crate::task;
 use crate::turn::Level;
+use crate::world::World;
 use senses::Look;
 
 /// When a creature thinks and looks around.
@@ -72,7 +75,12 @@ pub(crate) fn spawn(ctx: &mut Ctx<'_>, id: ObjectId) {
     think(ctx, id, Occasion::Event);
 }
 
-/// Runs the spawn script and, when they are due, the heartbeat script and the looks around (K1 0x004eb6e0).
+/// Lets a creature notice everybody around it at once, as the player's character does on arrival (K1 0x004b3d10).
+pub(crate) fn look_around(world: &mut World, content: &Content, id: ObjectId) {
+    senses::look(world, content, id, Look::Everybody);
+}
+
+/// Runs the spawn script and, when they are due, the heartbeat script and the looks around (K1 0x004eb6e0, K2 0x0056b8a0).
 fn think(ctx: &mut Ctx<'_>, id: ObjectId, occasion: Occasion) {
     let now = ctx.world.clock.now();
     let in_party = ctx.world.party.contains(id);
@@ -81,8 +89,9 @@ fn think(ctx: &mut Ctx<'_>, id: ObjectId, occasion: Occasion) {
     let from_encounter = creature.encounter.is_valid();
     if !spawned {
         ctx.run_hook(id, Hook::Spawn);
-        // Members of the party and creatures of encounters do everything else at once, too.
-        spawned = !from_encounter && !in_party;
+        // Everything else happens at once, too, for members of the party, for creatures of encounters, and in K2 for all
+        // (K2 0x0056b8a0). The others of K1 only start their clocks.
+        spawned = ctx.content.game() == Game::K1 && !from_encounter && !in_party;
     }
     let active = ctx.world.turns.level(id) > Some(Level::Idle);
     let due = |last: Option<Time>, interval: u32| {

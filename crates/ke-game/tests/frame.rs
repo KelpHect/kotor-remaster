@@ -1,0 +1,82 @@
+//! What the renderer and the screens get to see.
+
+mod common;
+
+use common::{Play, resref};
+use ke_formats::gff::{Gff, Struct, Value};
+use ke_formats::{Game, ResId, ResType, TwoDa};
+use ke_frame::Fog;
+use ke_game::object::{Creature, Door, Kind, Placeable};
+use ke_game::{snapshot, view};
+use ke_math::Vec3;
+
+fn table(play: &mut Play, name: &str, text: &str) {
+    let table = TwoDa::read(text.as_bytes()).expect("a table");
+    play.content.insert(ResId::new(resref(name), ResType::TWO_DA), table);
+}
+
+fn world() -> Play {
+    let mut play = Play::new(Game::K1);
+    let rows = "0 S n_droid **** ****\n1 B p_unused p_body 1\n2 F n_alien **** ****\n";
+    table(&mut play, "appearance", &format!("2DA V2.0\n\nmodeltype race modela normalhead\n{rows}"));
+    table(&mut play, "heads", "2DA V2.0\n\nhead\n0 p_other\n1 p_head\n");
+    table(&mut play, "genericdoors", "2DA V2.0\n\nmodelname\n0 door_a\n");
+    table(&mut play, "placeables", "2DA V2.0\n\nmodelname hostile\n0 plc_box 0\n");
+    play
+}
+
+#[test]
+fn everything_that_has_a_model_is_in_the_picture() {
+    let mut play = world();
+    let creature = |appearance: i32| Kind::Creature(Box::new(Creature { appearance, ..Creature::default() }));
+    let droid = play.place(creature(0), "droid", 3.0);
+    let human = play.place(creature(1), "human", 1.0);
+    let door = play.place(Kind::Door(Box::<Door>::default()), "door", 2.0);
+    let thing = play.place(Kind::Placeable(Box::<Placeable>::default()), "box", 4.0);
+    play.place(Kind::Waypoint, "waypoint", 0.0);
+    play.place(creature(9), "a creature without a row", 5.0);
+    play.world.objects.get_mut(droid).expect("it is there").orientation = Vec3::Y;
+
+    let picture = snapshot(&play.world, &play.content);
+    let seen: Vec<_> = picture.instances.iter().map(|instance| (instance.object, instance.model.as_str())).collect();
+    assert_eq!(seen, [(human, "p_body"), (door, "door_a"), (droid, "n_droid"), (thing, "plc_box")]);
+    let heads = &picture.instances[0].attachments;
+    assert_eq!((heads[0].model, heads[0].node.as_str(), heads.len()), (resref("p_head"), "headhook", 1));
+    let place = picture.instances[2].place;
+    assert_eq!((place.position.x, place.bearing), (3.0, std::f32::consts::FRAC_PI_2));
+}
+
+#[test]
+fn an_area_has_the_fog_of_its_time_of_day() {
+    let mut play = world();
+    let area = |night: u8| {
+        let mut area = Struct::new(u32::MAX);
+        area.set("IsNight", Value::U8(night));
+        area.set("DynAmbientColor", Value::U32(0x00ff_0000));
+        area.set("SunFogOn", Value::U8(1));
+        area.set("SunFogColor", Value::U32(0x0000_00ff));
+        area.set("SunFogFar", Value::F32(80.0));
+        Gff::new(*b"ARE ", area)
+    };
+    let settings = |play: &mut Play, night: u8| {
+        play.world.area.name = resref("area");
+        play.content.insert(ResId::new(resref("area"), ResType::ARE), area(night));
+        snapshot(&play.world, &play.content).area
+    };
+    let day = settings(&mut play, 0);
+    assert_eq!(day.ambient, Vec3::Z, "blue is the highest of the three bytes");
+    assert_eq!(day.fog, Some(Fog { color: Vec3::X, near: 0.0, far: 80.0 }));
+    assert_eq!(settings(&mut play, 1).fog, None);
+}
+
+#[test]
+fn the_screens_see_the_party_with_its_leader_first() {
+    let mut play = world();
+    let player = play.player(0.0);
+    let friend = play.creature("friend", 1.0);
+    play.world.party.join(friend);
+    play.world.objects.get_mut(friend).expect("it is there").max_hit_points = 30;
+    let view = view(&play.world, &play.output);
+    let party: Vec<_> = view.party.iter().map(|member| (member.object, member.max_hit_points)).collect();
+    assert_eq!(party, [(player, 1), (friend, 30)]);
+}

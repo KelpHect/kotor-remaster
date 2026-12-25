@@ -22,6 +22,13 @@ pub enum Command {
         /// The new value.
         value: bool,
     },
+    /// Leave this module for another.
+    GoToModule {
+        /// The module.
+        module: ResRef,
+        /// The tag of the waypoint to arrive at. Without one it is the entry of the module.
+        waypoint: String,
+    },
     /// Run a script as if `object` had called it.
     RunScript {
         /// The script.

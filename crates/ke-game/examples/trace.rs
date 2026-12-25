@@ -3,10 +3,12 @@
 //! `cargo run -p ke-game --example trace -- <install> <module> <steps> <file>`
 
 use std::error::Error;
+use std::sync::Arc;
 use std::{env, fs};
 
 use ke_formats::{Install, ResRef};
 use ke_frame::StepInput;
+use ke_game::area::Destination;
 use ke_game::object::{Creature, Kind, Object};
 use ke_game::{Content, Output, Trace, World, module, step};
 
@@ -19,12 +21,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let name = ResRef::new(name).ok_or("a module has at most 16 letters")?;
     let mut resources = install.resources().clone();
     resources.mount_module(name, None)?;
-    let content = Content::read(install.game(), &resources)?;
+    let content = Content::read(install.game(), Arc::new(install.talk_table()?), &resources)?;
 
     let mut world = World::new(1);
     module::begin(&mut world, &content);
     module::add_player(&mut world, Object::new(Kind::Creature(Box::<Creature>::default()), "player"));
-    module::open(&mut world, &content, name)?;
+    module::open(&mut world, &content, &Destination::entry(name))?;
     let mut output = Output::recording();
     let mut trace = Trace::new(content.game());
     trace.add(&world, &content, &output);

@@ -59,6 +59,11 @@ pub struct ClassLevel {
 }
 
 impl Creature {
+    /// Whether texts about it use the words for a woman.
+    pub fn is_female(&self) -> bool {
+        self.gender == 1
+    }
+
     /// The level of all its classes together.
     pub fn level(&self) -> i32 {
         self.classes.iter().map(|class| i32::from(class.level)).sum()

@@ -1,6 +1,7 @@
 use ke_frame::{Command, StepInput};
 use ke_script::Machine;
 
+use crate::area::Destination;
 use crate::content::Content;
 use crate::globals::Global;
 use crate::module;
@@ -13,6 +14,9 @@ use crate::world::World;
 ///
 /// Within a step the original's order holds (K1 0x004babb0): what the player asked for, then the turns of all objects
 /// with the events between them, then the module and the area. The result depends on nothing but the arguments.
+///
+/// When [`World::destination`] is set afterwards, the party leaves: load the content of that module and give it to
+/// [`module::open`](crate::module::open) before the next step.
 pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mut Output) {
     output.clear();
     world.clock.advance();
@@ -23,7 +27,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     }
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
-    module::finish_opening(ctx.world);
+    module::finish_opening(ctx.world, content);
 }
 
 fn obey(ctx: &mut Ctx<'_>, command: &Command) {
@@ -33,6 +37,10 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
             ctx.world.globals.set(name, Global::Number(*value as i8));
         }
         Command::SetGlobalBoolean { name, value } => ctx.world.globals.set(name, Global::Boolean(*value)),
+        Command::GoToModule { module, waypoint } => {
+            let waypoint = waypoint.as_str().into();
+            ctx.world.destination = Some(Destination { waypoint, ..Destination::entry(*module) });
+        }
         Command::RunScript { script, object } => {
             ctx.run(*script, *object);
         }

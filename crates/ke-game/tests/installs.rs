@@ -7,10 +7,12 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use common::resref;
 use ke_formats::{Game, Install, ResId, ResType};
 use ke_frame::StepInput;
+use ke_game::area::Destination;
 use ke_game::object::{Creature, Kind, Object, ObjectType};
 use ke_game::script::Table;
 use ke_game::{Content, Happening, Output, World, module, step};
@@ -24,7 +26,8 @@ fn install(variable: &str) -> Install {
 fn load(install: &Install, name: &str) -> Content {
     let mut resources = install.resources().clone();
     resources.mount_module(resref(name), None).expect("the module");
-    Content::read(install.game(), &resources).expect("readable files")
+    let texts = install.talk_table().expect("the texts");
+    Content::read(install.game(), Arc::new(texts), &resources).expect("readable files")
 }
 
 /// Which scripts started in each step, and on what. Pieces of scripts are left out.
@@ -39,7 +42,7 @@ fn play(content: &Content, name: &str, steps: usize) -> Course {
     let mut world = World::new(1);
     module::begin(&mut world, content);
     module::add_player(&mut world, Object::new(Kind::Creature(Box::<Creature>::default()), "player"));
-    module::open(&mut world, content, resref(name)).expect("the module opens");
+    module::open(&mut world, content, &Destination::entry(resref(name))).expect("the module opens");
     let mut output = Output::recording();
     let steps = (0..steps).map(|_| {
         step(&mut world, content, &StepInput::default(), &mut output);
@@ -163,13 +166,18 @@ fn the_ebon_hawk_of_the_second_game_comes_to_life() {
     let expected = [
         ("a_bet3m4", "untitled"),
         ("a_bet3m4", "untitled"),
-        // A member of the party has its first heartbeat right after it came to life.
+        // Everybody has the first heartbeat right after coming to life.
         ("k_hen_spawn01", "player"),
         ("k_hen_heartbt01", "player"),
         ("k_ai_master", "player"),
         ("k_3cfd_spawn01", "3cfd"),
+        ("k_hen_heartbt01", "3cfd"),
+        ("k_ai_master", "3cfd"),
         ("k_hen_spawn01", "hk50"),
+        ("k_hen_heartbt01", "hk50"),
+        ("k_ai_master", "hk50"),
     ];
+    assert_eq!(course.world.module.title, "001EBO".into(), "scripts of K2 ask for it");
     assert_eq!(first, expected);
 }
 
@@ -216,11 +224,11 @@ fn list_missing(install: &Install, before: usize) {
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn actions_of_the_first_game_without_a_handler() {
-    list_missing(&install("KOTOR_INSTALL"), 371);
+    list_missing(&install("KOTOR_INSTALL"), 342);
 }
 
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn actions_of_the_second_game_without_a_handler() {
-    list_missing(&install("KOTOR2_INSTALL"), 420);
+    list_missing(&install("KOTOR2_INSTALL"), 387);
 }

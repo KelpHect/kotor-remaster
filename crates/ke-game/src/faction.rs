@@ -78,7 +78,10 @@ fn has_faction(kind: ObjectType) -> bool {
 
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetIsEnemy, |ctx: &mut Ctx<'_>, target: ObjectId, source: ObjectId| {
-        asked(ctx, target, source).is_some_and(|reputation| reputation <= ENEMY)
+        // A footlocker is nobody's enemy, whatever its faction says (K1 0x00537ce0).
+        let thing = ctx.world.objects.get(target).and_then(Object::placeable);
+        thing.is_none_or(|thing| thing.hostile)
+            && asked(ctx, target, source).is_some_and(|reputation| reputation <= ENEMY)
     });
     table.add(Action::GetIsFriend, |ctx: &mut Ctx<'_>, target: ObjectId, source: ObjectId| {
         asked(ctx, target, source).is_some_and(|reputation| reputation >= FRIEND)

@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
-use ke_script::{Action, Answer, Args, Continuation, Fault, Host, Machine, Outcome};
+use ke_reflect::Reflect;
+use ke_script::{Action, Answer, Args, Continuation, Fault, Host, Machine, Outcome, Text};
 
 pub use handler::{Argument, Handler, Returned};
 pub use table::Table;
@@ -17,6 +18,15 @@ use crate::content::Content;
 use crate::object::Hook;
 use crate::output::{Happening, Output};
 use crate::world::World;
+
+/// What a dialogue of K2 gives to the scripts that it starts. It stays until the next dialogue changes it.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct Parameters {
+    /// The numbers.
+    pub numbers: [i32; 5],
+    /// The string.
+    pub text: Text,
+}
 
 /// What a piece of game logic can reach while a step runs: the world, the content and what the step puts out.
 ///

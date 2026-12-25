@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use ke_formats::gff::{Gff, Struct};
-use ke_formats::{FormatError, Game, ReadError, ResId, ResRef, ResType, Resources, TwoDa};
+use ke_formats::gff::{Gender, Gff, LocString, Struct};
+use ke_formats::{FormatError, Game, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa};
 use ke_rules::Rules;
-use ke_script::Program;
+use ke_script::{Program, Text};
 
 /// Everything a step may need to know from the files of the game.
 ///
@@ -16,6 +16,7 @@ use ke_script::Program;
 pub struct Content {
     game: Game,
     entries: BTreeMap<ResId, Entry>,
+    texts: Option<Arc<TalkTable>>,
     rules: OnceLock<Option<Rules>>,
 }
 
@@ -76,17 +77,17 @@ impl Content {
 
     /// Content of a game that has nothing in it yet.
     pub fn new(game: Game) -> Self {
-        Self { game, entries: BTreeMap::new(), rules: OnceLock::new() }
+        Self { game, entries: BTreeMap::new(), texts: None, rules: OnceLock::new() }
     }
 
     /// Reads all files that the simulation uses from an install in which a module is mounted. This is the slow part of
-    /// loading. It needs no world and can run on any thread.
+    /// loading. It needs no world and can run on any thread. The texts are the same for all modules.
     ///
     /// # Errors
     ///
     /// Fails when an archive can't be read.
-    pub fn read(game: Game, resources: &Resources) -> Result<Self, ReadError> {
-        let mut content = Self::new(game);
+    pub fn read(game: Game, texts: Arc<TalkTable>, resources: &Resources) -> Result<Self, ReadError> {
+        let mut content = Self { texts: Some(texts), ..Self::new(game) };
         for kind in Self::KINDS {
             for name in resources.names(kind) {
                 let id = ResId::new(name, kind);
@@ -139,6 +140,23 @@ impl Content {
     pub fn rules(&self) -> Option<&Rules> {
         let load = || Rules::load(self.game, |name| self.table(name).cloned());
         self.rules.get_or_init(|| load().inspect_err(|error| ke_log::error!("the rules: {error}")).ok()).as_ref()
+    }
+
+    /// A text of the game by its number, in the words for a man or a woman. Empty when there is none.
+    pub fn text(&self, number: u32, gender: Gender) -> Text {
+        let Some(texts) = &self.texts else { return Text::default() };
+        // The letters come from the same code page, so none can be missing.
+        texts.code_page().encode(&texts.text(number, gender)).map(|text| Text::new(&text)).unwrap_or_default()
+    }
+
+    /// The words of a text that has its own or a number.
+    pub fn words(&self, text: &LocString, gender: Gender) -> Text {
+        let language = self.texts.as_ref().map(|texts| texts.language()).unwrap_or_default();
+        match (text.text(language, gender), text.strref) {
+            (Some(own), _) => Text::new(own),
+            (None, Some(number)) => self.text(number, gender),
+            (None, None) => Text::default(),
+        }
     }
 
     /// The fields of a template, an area or another structured file.

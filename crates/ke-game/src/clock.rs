@@ -1,6 +1,9 @@
 use std::ops::Add;
 
 use ke_reflect::Reflect;
+use ke_script::{Action, hours_to_seconds};
+
+use crate::script::{Ctx, Table};
 
 /// A moment of the game clock, in milliseconds since the campaign began.
 ///
@@ -34,21 +37,56 @@ impl Add<u64> for Time {
 }
 
 /// The game clock. It moves by one step at a time and stands still between steps, however long those take.
-#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Clock {
     step: u64,
     now: Time,
     /// The third parts of a millisecond that `now` leaves out: a step lasts 16 and two thirds.
     thirds: u64,
+    /// How many minutes an hour of the game has. A day has 24 hours.
+    minutes_per_hour: u8,
+}
+
+/// The time of day, as a clock on the wall shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimeOfDay {
+    /// 0 to 23.
+    pub hour: i32,
+    /// 0 up to the minutes that an hour has.
+    pub minute: i32,
+    /// 0 to 59.
+    pub second: i32,
+    /// 0 to 999.
+    pub millisecond: i32,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self::starting_at(0, 0)
+    }
 }
 
 impl Clock {
     /// Steps in a second.
     pub const STEPS_PER_SECOND: u64 = 60;
 
-    /// A clock that hasn't moved yet.
-    pub fn starting_at(now: Time) -> Self {
-        Self { now, ..Self::default() }
+    /// The clock of a campaign that begins at this hour of the day. An hour of 0 minutes has 5 (K1 0x004adba0).
+    pub fn starting_at(hour: u8, minutes_per_hour: u8) -> Self {
+        let minutes_per_hour = if minutes_per_hour == 0 { 5 } else { minutes_per_hour };
+        let now = Time::from_millis(u64::from(hour) * u64::from(minutes_per_hour) * 60_000);
+        Self { step: 0, now, thirds: 0, minutes_per_hour }
+    }
+
+    /// The time of day (K1 0x004add90).
+    pub fn time_of_day(&self) -> TimeOfDay {
+        let seconds = self.now.millis() / 1000;
+        let (minutes, per_hour) = (seconds / 60, u64::from(self.minutes_per_hour));
+        TimeOfDay {
+            hour: (minutes / per_hour % 24) as i32,
+            minute: (minutes % per_hour) as i32,
+            second: (seconds % 60) as i32,
+            millisecond: (self.now.millis() % 1000) as i32,
+        }
     }
 
     /// The time of the step that runs.
@@ -71,6 +109,16 @@ impl Clock {
     }
 }
 
+pub(crate) fn register(table: &mut Table) {
+    table.add(Action::GetTimeHour, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().hour);
+    table.add(Action::GetTimeMinute, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().minute);
+    table.add(Action::GetTimeSecond, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().second);
+    table.add(Action::GetTimeMillisecond, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().millisecond);
+    table.add(Action::HoursToSeconds, |ctx: &mut Ctx<'_>, hours: i32| {
+        hours_to_seconds(hours, ctx.world.clock.minutes_per_hour)
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +137,21 @@ mod tests {
             clock.advance();
         }
         assert_eq!((clock.now(), clock.step()), (Time::from_millis(7000), 420));
+    }
+
+    #[test]
+    fn hours_have_as_many_minutes_as_the_module_says() {
+        let mut clock = Clock::starting_at(23, 2);
+        assert_eq!(clock.now(), Time::from_millis(46 * 60_000));
+        for _ in 0..60 * 61 {
+            clock.advance();
+        }
+        assert_eq!(clock.time_of_day(), TimeOfDay { hour: 23, minute: 1, second: 1, millisecond: 0 });
+        for _ in 0..60 * 60 {
+            clock.advance();
+        }
+        assert_eq!(clock.time_of_day(), TimeOfDay { hour: 0, minute: 0, second: 1, millisecond: 0 });
+        assert_eq!(Clock::starting_at(1, 0).now(), Time::from_millis(5 * 60_000));
     }
 
     #[test]

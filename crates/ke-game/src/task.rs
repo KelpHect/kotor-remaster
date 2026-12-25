@@ -5,9 +5,10 @@
 
 use std::collections::VecDeque;
 
-use ke_frame::ObjectId;
+use ke_formats::ResRef;
+use ke_frame::{ObjectId, Sound, SoundEvent, SoundGroup};
 use ke_reflect::Reflect;
-use ke_script::{Action, Continuation};
+use ke_script::{Action, Continuation, Text};
 
 use crate::clock::Time;
 use crate::script::{Ctx, Table};
@@ -27,6 +28,8 @@ pub enum Task {
     Do(Continuation),
     /// Do nothing for some milliseconds: `ActionWait`.
     Wait(u64),
+    /// Let a sound be heard: `PlaySound`.
+    Sound(ResRef),
 }
 
 /// How far a task got in one turn.
@@ -64,7 +67,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
         // The task is out of the queue while it runs. What its script adds or clears doesn't touch it.
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
         let Some(task) = object.tasks.waiting.pop_front() else { return };
-        let begun = *object.tasks.begun.get_or_insert(now);
+        let (begun, place) = (*object.tasks.begun.get_or_insert(now), object.position());
         let progress = match &task {
             _ if ctx.world.is_dead(id) => Progress::Over,
             Task::Do(piece) => {
@@ -77,6 +80,17 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 } else {
                     Progress::Over
                 }
+            }
+            Task::Sound(name) => {
+                ctx.output.sounds.push(SoundEvent::Play(Sound {
+                    name: *name,
+                    group: SoundGroup::Scripted,
+                    place: Some(place),
+                    volume: 127,
+                    reach: None,
+                    variance: None,
+                }));
+                Progress::Over
             }
         };
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
@@ -93,6 +107,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::ActionDoCommand, action_do_command);
     table.add(Action::ActionWait, action_wait);
+    table.add(Action::PlaySound, play_sound);
     table.add(Action::ClearAllActions, clear_all_actions);
     table.add(Action::SetCommandable, set_commandable);
     table.add(Action::GetCommandable, get_commandable);
@@ -112,6 +127,15 @@ fn action_wait(ctx: &mut Ctx<'_>, seconds: f32) {
     let caller = ctx.caller();
     if let Some(object) = ctx.world.objects.get_mut(caller).filter(|object| object.commandable) {
         object.tasks.push(Task::Wait(u64::from((seconds * 1000.0) as u32)));
+    }
+}
+
+/// Although its name doesn't say so, the sound waits for the tasks before it (K1 0x00541170).
+fn play_sound(ctx: &mut Ctx<'_>, name: Text) {
+    let caller = ctx.caller();
+    let object = ctx.world.objects.get_mut(caller).filter(|object| object.commandable);
+    if let (Some(object), Some(name)) = (object, ResRef::from_bytes(name.as_bytes())) {
+        object.tasks.push(Task::Sound(name));
     }
 }
 

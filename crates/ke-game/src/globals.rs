@@ -82,12 +82,27 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::SetGlobalNumber, |ctx: &mut Ctx<'_>, name: Text, value: i32| {
         ctx.world.globals.set(&name.to_string(), Global::Number(value as i8));
     });
+    // Only the end that the change points to is watched (K2 0x0068d410).
+    table.k2(Action::IncrementGlobalNumber, |ctx: &mut Ctx<'_>, name: Text, amount: i32| {
+        change(ctx, &name, |number| number.wrapping_add(amount).min(i8::MAX.into()));
+    });
+    table.k2(Action::DecrementGlobalNumber, |ctx: &mut Ctx<'_>, name: Text, amount: i32| {
+        change(ctx, &name, |number| number.wrapping_sub(amount).max(i8::MIN.into()));
+    });
     table.add(Action::SetGlobalString, |ctx: &mut Ctx<'_>, name: Text, value: Text| {
         ctx.world.globals.set(&name.to_string(), Global::String(value));
     });
     table.add(Action::SetGlobalLocation, |ctx: &mut Ctx<'_>, name: Text, value: Arc<Location>| {
         ctx.world.globals.set(&name.to_string(), Global::Location(*value));
     });
+}
+
+fn change(ctx: &mut Ctx<'_>, name: &Text, change: impl FnOnce(i32) -> i32) {
+    let name = name.to_string();
+    if let Some(Global::Number(number)) = ctx.world.globals.get(&name) {
+        let number = change((*number).into()) as i8;
+        ctx.world.globals.set(&name, Global::Number(number));
+    }
 }
 
 #[cfg(test)]

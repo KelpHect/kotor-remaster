@@ -3,7 +3,7 @@
 #![allow(dead_code, reason = "each test program uses a part of it")]
 
 use ke_formats::{Game, ResId, ResRef, ResType};
-use ke_frame::{ObjectId, StepInput};
+use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::{Content, Happening, Output, World, step};
@@ -68,6 +68,16 @@ impl Play {
         runs.collect()
     }
 
+    /// Runs a script on an object in one step, and gives back what was printed. It has to run without a fault.
+    pub fn printed(&mut self, object: ObjectId, code: Code) -> Vec<String> {
+        let script = resref("printing");
+        self.script("printing", code.end());
+        let input = StepInput { commands: vec![Command::RunScript { script, object }], ..StepInput::default() };
+        step(&mut self.world, &self.content, &input, &mut self.output);
+        assert!(self.output.failed.is_empty(), "{:?}", self.output.failed);
+        self.output.printed.clone()
+    }
+
     /// Makes steps until something runs, and gives back their number and what it was.
     pub fn until_something_runs(&mut self) -> (u32, Vec<(String, ObjectId)>) {
         for steps in 1..=10_000 {
@@ -125,11 +135,14 @@ impl Code {
         self.with(&[&[0x04, 0x06], &value.to_be_bytes()])
     }
 
-    /// Calls an action of K1 with all its arguments, which are on the stack.
+    /// Calls an action with all its arguments, which are on the stack. Those that both games have, have the same number.
     pub fn call(self, action: Action) -> Self {
-        let number = signatures(Game::K1).iter().position(|signature| signature.action == action).expect("K1 has it");
-        let arguments = signatures(Game::K1)[number].parameters.len() as u8;
-        self.with(&[&[0x05, 0x00], &(number as u16).to_be_bytes(), &[arguments]])
+        let find = |game: Game| {
+            let number = signatures(game).iter().position(|signature| signature.action == action)?;
+            Some((number as u16, signatures(game)[number].parameters.len() as u8))
+        };
+        let (number, arguments) = find(Game::K1).or_else(|| find(Game::K2)).expect("a game has it");
+        self.with(&[&[0x05, 0x00], &number.to_be_bytes(), &[arguments]])
     }
 
     /// A piece of the script for an action that runs it later. Its code comes here, although it is the last argument.

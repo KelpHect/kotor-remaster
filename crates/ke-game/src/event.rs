@@ -198,6 +198,12 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::AssignCommand, assign_command);
     table.add(Action::ExecuteScript, execute_script);
     table.add(Action::GetRunScriptVar, |ctx: &mut Ctx<'_>| ctx.world.run_script_variable);
+    // Counts from 1 (K2 0x00699ca0).
+    table.k2(Action::GetScriptParameter, |ctx: &mut Ctx<'_>, number: i32| {
+        let index = usize::try_from(number).ok().and_then(|number| number.checked_sub(1));
+        index.and_then(|index| ctx.world.script_parameters.numbers.get(index)).copied().unwrap_or(0)
+    });
+    table.k2(Action::GetScriptStringParameter, |ctx: &mut Ctx<'_>| ctx.world.script_parameters.text.clone());
     table.add(Action::EventUserDefined, event_user_defined);
     table.add(Action::SignalEvent, signal_event);
     table.add(Action::GetUserDefinedEventNumber, |ctx: &mut Ctx<'_>| last(ctx).user_defined);

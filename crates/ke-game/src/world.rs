@@ -2,7 +2,7 @@ use ke_frame::ObjectId;
 use ke_reflect::binary::{DocumentError, from_document, to_document};
 use ke_reflect::{Reflect, hash};
 
-use crate::area::{Area, Module};
+use crate::area::{Area, Destination, Module};
 use crate::clock::Clock;
 use crate::event::Events;
 use crate::faction::Factions;
@@ -10,6 +10,7 @@ use crate::globals::Globals;
 use crate::object::{Object, ObjectType, Objects};
 use crate::party::Party;
 use crate::random::Streams;
+use crate::script::Parameters;
 use crate::turn::{Level, Turns};
 
 /// The whole state of the game, in parts.
@@ -33,6 +34,8 @@ pub struct World {
     pub module: Module,
     /// The area.
     pub area: Area,
+    /// Where the party goes after this step, when a script, a door or the player asked for that.
+    pub destination: Option<Destination>,
     /// The player's character and its companions.
     pub party: Party,
     /// What the factions think of each other.
@@ -42,6 +45,8 @@ pub struct World {
     /// The number that `GetRunScriptVar` gives: the last one that a script passed to `ExecuteScript`, whichever it was
     /// (K1 0x00535b70).
     pub run_script_variable: i32,
+    /// What the last dialogue gave to a script.
+    pub script_parameters: Parameters,
 }
 
 impl World {
@@ -55,10 +60,12 @@ impl World {
             events: Events::default(),
             module: Module::default(),
             area: Area::default(),
+            destination: None,
             party: Party::default(),
             factions: Factions::default(),
             globals: Globals::default(),
             run_script_variable: -1,
+            script_parameters: Parameters::default(),
         }
     }
 

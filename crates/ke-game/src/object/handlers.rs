@@ -1,10 +1,10 @@
 //! Script actions that look at objects: tags, places, distances, lists and variables.
 
 use ke_frame::ObjectId;
-use ke_math::Vec3;
-use ke_script::{Action, Text};
+use ke_math::{Vec3, real};
+use ke_script::{Action, Location, Text};
 
-use super::{Object, ObjectType, Origin, Remains};
+use super::{Object, ObjectType, Origin, Remains, direction};
 use crate::area;
 use crate::script::{Ctx, Table};
 
@@ -19,16 +19,25 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetNextObjectInArea, get_next_object_in_area);
     table.add(Action::GetNearestObject, get_nearest_object);
     table.add(Action::GetNearestObjectByTag, get_nearest_object_by_tag);
+    table.add(Action::PrintObject, |ctx: &mut Ctx<'_>, object: ObjectId| {
+        ctx.output.printed.push(format!("{:x}", object.raw()));
+    });
     table.add(Action::GetPosition, get_position);
+    table.add(Action::GetLocation, get_location);
     table.add(Action::GetFacing, get_facing);
     table.add(Action::GetDistanceBetween, get_distance_between);
     table.add(Action::GetDistanceBetween2D, get_distance_between_2d);
     table.add(Action::GetDistanceToObject, get_distance_to_object);
     table.add(Action::GetDistanceToObject2D, get_distance_to_object_2d);
-    table.add(Action::GetLocalBoolean, get_local_boolean);
-    table.add(Action::SetLocalBoolean, set_local_boolean);
-    table.add(Action::GetLocalNumber, get_local_number);
-    table.add(Action::SetLocalNumber, set_local_number);
+    // K2 has more variables than K1.
+    table.k1(Action::GetLocalBoolean, get_local_boolean::<96>);
+    table.k2(Action::GetLocalBoolean, get_local_boolean::<160>);
+    table.k1(Action::SetLocalBoolean, set_local_boolean::<96>);
+    table.k2(Action::SetLocalBoolean, set_local_boolean::<160>);
+    table.k1(Action::GetLocalNumber, get_local_number::<8>);
+    table.k2(Action::GetLocalNumber, get_local_number::<32>);
+    table.k1(Action::SetLocalNumber, set_local_number::<8>);
+    table.k2(Action::SetLocalNumber, set_local_number::<32>);
     table.add(Action::GetCurrentHitPoints, get_current_hit_points);
     table.add(Action::GetMaxHitPoints, get_max_hit_points);
     table.add(Action::GetIsDead, get_is_dead);
@@ -122,11 +131,18 @@ fn get_position(ctx: &mut Ctx<'_>, object: ObjectId) -> Vec3 {
     placed(ctx, object).map(Object::position).unwrap_or(Vec3::ZERO)
 }
 
+/// Where it is and which way it looks. The module, the area and an object that is gone are nowhere (K1 0x0053b840).
+fn get_location(ctx: &mut Ctx<'_>, object: ObjectId) -> Location {
+    let place = placed(ctx, object);
+    place.map(|object| Location { position: object.position(), orientation: object.orientation }).unwrap_or_default()
+}
+
 /// The direction in degrees from 0 to 360 against the clock from +X, or -1 for no object (K1 0x00537fe0).
 fn get_facing(ctx: &mut Ctx<'_>, object: ObjectId) -> f32 {
     let Some(object) = placed(ctx, object) else { return -1.0 };
     let direction = object.orientation.truncate().normalize_or_zero();
-    let degrees = (f64::from(direction.y).atan2(f64::from(direction.x)) * f64::from(57.29578_f32)) as f32;
+    let angle = real::atan2(direction.y.into(), direction.x.into());
+    let degrees = (angle * f64::from(57.29578_f32)) as f32;
     if direction.y < 0.0 { degrees + 360.0 } else { degrees }
 }
 
@@ -152,22 +168,24 @@ fn distance(ctx: &Ctx<'_>, from: ObjectId, to: ObjectId) -> Option<Vec3> {
     Some(placed(ctx, to)?.position() - placed(ctx, from)?.position())
 }
 
-fn get_local_boolean(ctx: &mut Ctx<'_>, object: ObjectId, index: i32) -> i32 {
-    ctx.world.objects.get(object).map_or(0, |object| object.locals.switch(index))
+fn get_local_boolean<const COUNT: i32>(ctx: &mut Ctx<'_>, object: ObjectId, index: i32) -> i32 {
+    let object = ctx.world.objects.get(object).filter(|_| index < COUNT);
+    object.map_or(0, |object| object.locals.switch(index))
 }
 
-fn set_local_boolean(ctx: &mut Ctx<'_>, object: ObjectId, index: i32, value: bool) {
-    if let Some(object) = ctx.world.objects.get_mut(object) {
+fn set_local_boolean<const COUNT: i32>(ctx: &mut Ctx<'_>, object: ObjectId, index: i32, value: bool) {
+    if let Some(object) = ctx.world.objects.get_mut(object).filter(|_| index < COUNT) {
         object.locals.set_switch(index, value);
     }
 }
 
-fn get_local_number(ctx: &mut Ctx<'_>, object: ObjectId, index: i32) -> i32 {
-    ctx.world.objects.get(object).map_or(0, |object| object.locals.number(index))
+fn get_local_number<const COUNT: i32>(ctx: &mut Ctx<'_>, object: ObjectId, index: i32) -> i32 {
+    let object = ctx.world.objects.get(object).filter(|_| index < COUNT);
+    object.map_or(0, |object| object.locals.number(index))
 }
 
-fn set_local_number(ctx: &mut Ctx<'_>, object: ObjectId, index: i32, value: i32) {
-    if let Some(object) = ctx.world.objects.get_mut(object) {
+fn set_local_number<const COUNT: i32>(ctx: &mut Ctx<'_>, object: ObjectId, index: i32, value: i32) {
+    if let Some(object) = ctx.world.objects.get_mut(object).filter(|_| index < COUNT) {
         object.locals.set_number(index, value);
     }
 }
@@ -205,8 +223,7 @@ fn set_is_destroyable(ctx: &mut Ctx<'_>, destroyable: bool, raiseable: bool, sel
 
 /// Turns the object that runs the script to an angle in degrees, against the clock from +X (K1 0x00542830).
 fn set_facing(ctx: &mut Ctx<'_>, degrees: f32) {
-    let angle = f64::from(degrees * 0.017_453_292);
-    face(ctx, Vec3::new(angle.cos() as f32, angle.sin() as f32, 0.0));
+    face(ctx, direction(f64::from(degrees * 0.017_453_292)));
 }
 
 fn set_facing_point(ctx: &mut Ctx<'_>, point: Vec3) {

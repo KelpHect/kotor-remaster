@@ -4,7 +4,7 @@ use ke_formats::ResRef;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
 use ke_reflect::Reflect;
-use ke_script::Action;
+use ke_script::{Action, Text};
 
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
@@ -18,6 +18,8 @@ use crate::world::World;
 pub struct Module {
     /// Its name.
     pub name: ResRef,
+    /// The name that the player reads. Scripts of K2 tell modules apart by it.
+    pub title: Text,
     /// The object that scripts know it by.
     pub object: ObjectId,
     /// Where the player arrives who comes from nowhere in particular.
@@ -26,6 +28,24 @@ pub struct Module {
     pub entry_direction: Vec3,
     /// Whether the area is still coming to life and the party hasn't arrived.
     pub opening: bool,
+}
+
+/// Another module that the party goes to.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct Destination {
+    /// The module.
+    pub module: ResRef,
+    /// The tag of the waypoint to arrive at. When there is none, it is the entry of the module.
+    pub waypoint: Text,
+    /// The movies to show on the way.
+    pub movies: Vec<ResRef>,
+}
+
+impl Destination {
+    /// The entry of a module.
+    pub fn entry(module: ResRef) -> Self {
+        Self { module, waypoint: Text::default(), movies: Vec::new() }
+    }
 }
 
 /// The area of the module.
@@ -136,6 +156,9 @@ pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId) {
 
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetModule, |ctx: &mut Ctx<'_>| ctx.world.module.object);
+    table.add(Action::GetModuleFileName, |ctx: &mut Ctx<'_>| Text::from(ctx.world.module.name.as_str()));
+    table.add(Action::GetModuleName, |ctx: &mut Ctx<'_>| ctx.world.module.title.clone());
+    table.add(Action::StartNewModule, start_new_module);
     table.add(Action::GetArea, get_area);
     table.add(Action::DestroyObject, destroy_object);
     table.add(Action::SetPlayerRestrictMode, |ctx: &mut Ctx<'_>, restricted: bool| {
@@ -145,6 +168,26 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetPlayerRestrictMode, |ctx: &mut Ctx<'_>, creature: ObjectId| {
         ctx.world.area.restricted && ctx.world.party.contains(creature)
     });
+}
+
+/// The module changes after this step. A second call before that changes where to, and adds its movies (K1 0x00544390).
+#[expect(clippy::too_many_arguments, reason = "the action has so many")]
+fn start_new_module(
+    ctx: &mut Ctx<'_>,
+    module: Text,
+    waypoint: Text,
+    movie1: Text,
+    movie2: Text,
+    movie3: Text,
+    movie4: Text,
+    movie5: Text,
+    movie6: Text,
+) {
+    let name = |text: &Text| ResRef::from_bytes(text.as_bytes()).filter(|name| !name.is_empty());
+    let Some(module) = name(&module) else { return };
+    let mut movies = ctx.world.destination.take().map(|destination| destination.movies).unwrap_or_default();
+    movies.extend([movie1, movie2, movie3, movie4, movie5, movie6].iter().filter_map(name));
+    ctx.world.destination = Some(Destination { module, waypoint, movies });
 }
 
 /// The area that an object is in, or itself when it is the area. The module is in none (K1 0x005366a0).
