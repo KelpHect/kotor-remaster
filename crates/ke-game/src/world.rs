@@ -6,6 +6,7 @@ use crate::area::{Area, Destination, Module};
 use crate::campaign::Campaign;
 use crate::clock::Clock;
 use crate::combat;
+use crate::creation::Creation;
 use crate::effect;
 use crate::event::Events;
 use crate::faction::Factions;
@@ -73,6 +74,8 @@ pub struct World {
     pub minigame: minigame::State,
     /// What effects need beside the objects that they are on.
     pub effects: effect::Field,
+    /// The new character or the new level that the player is working on.
+    pub creation: Option<Creation>,
     /// The variables of the campaign.
     pub globals: Globals,
     /// What belongs to the whole campaign and to no family.
@@ -110,6 +113,7 @@ impl World {
             combat: combat::Field::default(),
             minigame: minigame::State::default(),
             effects: effect::Field::default(),
+            creation: None,
             globals: Globals::default(),
             campaign: Campaign::default(),
             run_script_variable: -1,

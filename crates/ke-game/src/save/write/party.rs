@@ -2,7 +2,7 @@
 
 use ke_formats::gff::{Struct, Value};
 use ke_formats::{Game, ResRef};
-use ke_frame::{NoticeView, PazaakCard, TalkView};
+use ke_frame::{Lesson, NoticeView, PazaakCard, TalkView};
 use ke_math::Vec3;
 
 use super::draft::{Base, Draft, list_of};
@@ -119,9 +119,14 @@ pub(super) fn party_table(world: &World, content: &Content, known: Base<'_>) -> 
         draft.list("JNL_Entries", quests.into_iter().map(quest).collect());
     }
 
-    if !matches!(draft.get("PT_TUT_WND_SHOWN"), Some(Value::Binary(_))) {
-        draft.bytes("PT_TUT_WND_SHOWN", vec![0; if game == Game::K1 { 6 } else { 33 }]);
+    // A bit for each lesson, eight in a byte.
+    let mut lessons = vec![0; if game == Game::K1 { 6 } else { 33 }];
+    for Lesson(lesson) in &party.lessons {
+        if let Some(byte) = lessons.get_mut(usize::from(lesson / 8)) {
+            *byte |= 1 << (lesson % 8);
+        }
     }
+    draft.bytes("PT_TUT_WND_SHOWN", lessons);
     draft.finish(ROOT)
 }
 

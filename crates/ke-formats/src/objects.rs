@@ -6,6 +6,7 @@
 //! 0x0062af70 and 0x00628c40. Fields marked with K2 are read by the second game only.
 
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 
 use crate::gff::{LocString, Struct};
 use crate::state::{CombatRound, FollowInfo, ListenPattern};
@@ -35,7 +36,7 @@ pub(crate) fn source<T: View>(label: &str) -> impl Fn(&Struct, CodePage) -> Sour
 }
 
 /// The picture of an object in the interface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub enum Portrait {
     /// A row of `portraits.2da`.
     Row(u16),

@@ -278,6 +278,8 @@ fn k1_new_characters_start_like_those_of_the_original() {
         assert!(level.sheet().skill_points <= 1, "{class:?} has {} points left", level.sheet().skill_points);
         assert_eq!(level.feats().len(), usize::from(level.feat_gain().normal), "the feats of {class:?}");
         assert_eq!(level.powers().len(), usize::from(level.power_gain()), "the powers of {class:?}");
+        assert!(!rules.feats().any(|(feat, _)| level.can_choose_feat(feat)), "nothing is left to choose");
+        assert!(rules.feats().any(|(feat, _)| level.is_feat_in_reach(feat)), "but the screens show what could be");
         let sheet = level.finish();
         let rule = rules.class(class).expect("a class of the game");
         let score = |ability| modifier(sheet.abilities[ability].into());

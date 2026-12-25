@@ -180,6 +180,8 @@ pub struct LevelUp<'a> {
     who: Option<Companion>,
     /// The character at the new level with everything that comes by itself.
     start: Sheet,
+    /// How many of its feats the character had before.
+    known_feats: usize,
     /// The same with the choices.
     sheet: Sheet,
     feats: Vec<FeatId>,
@@ -195,10 +197,11 @@ impl<'a> LevelUp<'a> {
         let class = rules.class(entry.class)?;
         entry.level += 1;
         start.growth.add(LevelDice { hit_die: class.hit_die, force_die: class.force_die });
+        let known_feats = start.feats.len();
         rules.granted_feats(&start, who).into_iter().for_each(|feat| start.learn(feat));
         rules.granted_powers(&start).into_iter().for_each(|power| start.learn_power(power));
         let sheet = start.clone();
-        let mut this = Self { rules, class, who, start, sheet, feats: vec![], powers: vec![] };
+        let mut this = Self { rules, class, who, start, known_feats, sheet, feats: vec![], powers: vec![] };
         this.choose_ability(None);
         Some(this)
     }
@@ -239,6 +242,11 @@ impl<'a> LevelUp<'a> {
         self.sheet.skill_points += self.rules.skill_point_gain(self.class, intelligence, self.start.level() == 1);
     }
 
+    /// Whether the character learns `skill` at all. Those who follow the player leave some out. K1 0x006f51d0.
+    pub fn can_learn_skill(&self, skill: Skill) -> bool {
+        self.rules.suits(&self.sheet, self.who, skill)
+    }
+
     /// The points that a rank in `skill` costs: 1 for a class skill of any class the character has, otherwise 2. K2 has
     /// feats that make a skill one, too.
     pub fn skill_cost(&self, skill: Skill) -> u16 {
@@ -263,13 +271,17 @@ impl<'a> LevelUp<'a> {
         true
     }
 
+    /// How many ranks in `skill` were bought at this level.
+    pub fn new_ranks(&self, skill: Skill) -> i8 {
+        self.sheet.skills.get(skill) - self.start.skills.get(skill)
+    }
+
     /// Gives back a rank that was bought at this level. Returns whether there was one.
     pub fn lower_skill(&mut self, skill: Skill) -> bool {
-        let rank = self.sheet.skills.get(skill);
-        if rank <= self.start.skills.get(skill) {
+        if self.new_ranks(skill) <= 0 {
             return false;
         }
-        self.sheet.skills.set(skill, rank - 1);
+        self.sheet.skills.set(skill, self.sheet.skills.get(skill) - 1);
         self.sheet.skill_points += self.skill_cost(skill);
         true
     }
@@ -280,13 +292,18 @@ impl<'a> LevelUp<'a> {
             while self.lower_skill(skill) {}
         }
         for skill in (1..=Skill::ALL.len() as u16).filter_map(|place| self.class.recommended_skill(place)) {
-            if self.rules.suits(&self.sheet, self.who, skill) {
+            if self.can_learn_skill(skill) {
                 while self.raise_skill(skill) {}
             }
         }
     }
 
-    /// How many feats the level gives.
+    /// The feats that come with the level by themselves. K1 0x00649950.
+    pub fn granted_feats(&self) -> &[FeatId] {
+        &self.start.feats[self.known_feats..]
+    }
+
+    /// How many feats the level lets the character choose.
     pub fn feat_gain(&self) -> FeatGain {
         self.class.feat_gain(self.class_level())
     }
@@ -298,6 +315,18 @@ impl<'a> LevelUp<'a> {
 
     /// Whether `feat` can be chosen next to those that were chosen already. K1 0x0064a4c0, K2 0x008480b0.
     pub fn can_choose_feat(&self, feat: FeatId) -> bool {
+        self.is_open_feat(feat, self.feat_gain())
+    }
+
+    /// Whether `feat` could be chosen if the level gave one more. The screens show it as open even when nothing is left to
+    /// choose. K1 0x006f3290.
+    pub fn is_feat_in_reach(&self, feat: FeatId) -> bool {
+        let more = |count: u8| if count == 0 { 0 } else { count + 1 };
+        let FeatGain { normal, bonus } = self.feat_gain();
+        self.is_open_feat(feat, FeatGain { normal: more(normal), bonus: more(bonus) })
+    }
+
+    fn is_open_feat(&self, feat: FeatId, gain: FeatGain) -> bool {
         let feats = self.feats.iter().copied().chain([feat]);
         let fits = |rule: &Feat| {
             rule.min_level <= self.sheet.level()
@@ -305,7 +334,7 @@ impl<'a> LevelUp<'a> {
                 && can_have(feat, rule, self.who)
         };
         !self.sheet.feats.contains(&feat)
-            && has_room(self.class, self.feat_gain(), feats)
+            && has_room(self.class, gain, feats)
             && self.rules.feat(feat).is_some_and(fits)
     }
 
@@ -352,9 +381,14 @@ impl<'a> LevelUp<'a> {
 
     /// Whether `power` can be chosen next to those that were chosen already. K1 0x00649b50, K2 0x00848660.
     pub fn can_choose_power(&self, power: PowerId) -> bool {
+        self.powers.len() < self.power_gain().into() && self.is_power_in_reach(power)
+    }
+
+    /// Whether `power` could be chosen if the level gave one more. The screens show it as open even when nothing is left to
+    /// choose. K1 0x006f1730.
+    pub fn is_power_in_reach(&self, power: PowerId) -> bool {
         let Some(entry) = self.sheet.current_class() else { return false };
-        self.powers.len() < self.power_gain().into()
-            && !self.sheet.knows(power)
+        !self.sheet.knows(power)
             && self.rules.power(power).is_some_and(|rule| {
                 Rules::is_open_to(rule, entry.class, self.sheet.level())
                     && rule.prerequisites.iter().all(|needed| self.sheet.knows(*needed))
@@ -565,6 +599,9 @@ mod tests {
         let rules = rules();
         let first = LevelUp::new(&rules, &new_character(FIGHTER, 10), None).expect("a first level").finish();
         assert_eq!((first.level(), &first.feats), (1, &vec![WEAPONS]));
+        let granted = |sheet: &Sheet| LevelUp::new(&rules, sheet, None).expect("a level").granted_feats().to_vec();
+        let knowing = Sheet { feats: vec![FOCUS, WEAPONS], ..new_character(FIGHTER, 10) };
+        assert_eq!([granted(&new_character(FIGHTER, 10)), granted(&knowing)], [vec![WEAPONS], vec![]]);
         assert_eq!(first.growth, Growth::Levels(vec![LevelDice { hit_die: 10, force_die: 0 }]));
         let second = LevelUp::new(&rules, &companion(FIGHTER, 1), None).expect("a second level").finish();
         assert_eq!((second.level(), second.feats), (2, vec![]), "the feat came with the first level");
@@ -688,6 +725,7 @@ mod tests {
         assert_eq!((level.feats(), &level.sheet().feats), (&[FOCUS][..], &vec![WEAPONS, FOCUS]));
         level.drop_feat(FOCUS);
         assert_eq!((level.feats(), &level.sheet().feats), (&[][..], &vec![WEAPONS]));
+        assert!(level.is_feat_in_reach(FOCUS) && !level.is_feat_in_reach(WEAPONS), "one is known already");
     }
 
     #[test]
@@ -701,6 +739,7 @@ mod tests {
         level.drop_power(PUSH);
         assert_eq!((level.powers(), &level.sheet().classes[0].powers), (&[HEAL][..], &vec![HEAL]));
         level.choose_power(PUSH);
+        assert!(!level.can_choose_power(FEAR) && level.is_power_in_reach(FEAR), "only the number is against it");
         let sheet = level.finish();
         assert!(
             LevelUp::new(&rules, &sheet, None)

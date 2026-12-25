@@ -23,6 +23,8 @@ pub struct Streams {
     pub minigames: Random,
     /// Powers and what they do.
     pub effects: Random,
+    /// The faces and names that the game proposes for a new character.
+    pub creation: Random,
 }
 
 impl Streams {
@@ -31,8 +33,8 @@ impl Streams {
         // One generator hands out the starting points, so that streams of neighbouring seeds don't run alike.
         let mut seeds = Random::new(seed);
         let mut next = || Random::new((seeds.draw() as u32) << 15 | seeds.draw() as u32);
-        let [scripts, turns, senses, combat, motions, places, minigames, effects] = [(); 8].map(|()| next());
-        Self { scripts, turns, senses, combat, motions, places, minigames, effects }
+        let [scripts, turns, senses, combat, motions, places, minigames, effects, creation] = [(); 9].map(|()| next());
+        Self { scripts, turns, senses, combat, motions, places, minigames, effects, creation }
     }
 }
 

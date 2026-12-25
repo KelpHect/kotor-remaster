@@ -119,8 +119,10 @@ impl Race {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct PowerId(pub u16);
 
-/// Only K2 has these.
 impl PowerId {
+    pub const AFFECT_MIND: Self = Self(6);
+    pub const DOMINATE_MIND: Self = Self(14);
+    // K2 only.
     pub const CRUSH_OPPOSITION_1: Self = Self(144);
     pub const CRUSH_OPPOSITION_3: Self = Self(146);
     pub const CRUSH_OPPOSITION_6: Self = Self(149);

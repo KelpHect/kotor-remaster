@@ -4,7 +4,7 @@
 use ke_formats::gff::Struct;
 use ke_formats::objects::Utc;
 use ke_formats::save::{GlobalVars, Inventory, PartyTable};
-use ke_frame::{NoticeView, ObjectId, QuestOrder, TalkView};
+use ke_frame::{Lesson, NoticeView, ObjectId, QuestOrder, TalkView};
 use ke_rules::BaseItemId;
 use ke_script::{Location, Machine, Text};
 
@@ -77,6 +77,9 @@ pub(super) fn read_party(
     }
     (world.party.solo, world.party.style) = (party.solo_mode, party.ai_state);
     world.party.experience = party.experience_pool as u32;
+    let lessons = &party.tutorials_shown;
+    let is_over = |lesson: &u8| lessons.get(usize::from(lesson / 8)).is_some_and(|bits| bits >> (lesson % 8) & 1 == 1);
+    world.party.lessons = (0..=u8::MAX).filter(is_over).map(Lesson).collect();
     if let Some(map) = &party.galaxy_map {
         let galaxy = &mut world.party.galaxy;
         for (number, planet) in galaxy.planets.iter_mut().enumerate() {

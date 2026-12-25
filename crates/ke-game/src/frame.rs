@@ -20,7 +20,7 @@ use crate::output::Output;
 use crate::party;
 use crate::trap;
 use crate::world::World;
-use crate::{combat, effect, item, map, messages, trigger};
+use crate::{combat, creation, effect, item, map, messages, trigger};
 
 /// The picture of the world after the last step.
 pub fn snapshot(world: &World, content: &Content) -> Snapshot {
@@ -81,7 +81,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
             way_out: trigger::way_out(world, content),
             ..party::playing(world, content)
         },
-        ..InterfaceView::default()
+        creation: creation::view(world, content).map(Arc::new),
     }
 }
 

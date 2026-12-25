@@ -1,4 +1,6 @@
+use ke_formats::ResRef;
 use ke_formats::gff::LocString;
+use ke_formats::objects::Portrait;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{ClassLevels, Equipment, PowerId, Sheet};
@@ -28,6 +30,8 @@ pub struct Creature {
     pub own_appearance: Option<i32>,
     /// Its head, when it isn't the usual one.
     pub face: Face,
+    /// The picture of its face on the screens.
+    pub portrait: Portrait,
     /// What the player reads behind its first name.
     pub last_name: LocString,
     /// 0 male, 1 female, 2 both, 3 other, 4 none.
@@ -70,6 +74,7 @@ impl Default for Creature {
             appearance: 0,
             own_appearance: None,
             face: Face::default(),
+            portrait: Portrait::Texture(ResRef::default()),
             last_name: LocString::default(),
             gender: 0,
             challenge_rating: 0.0,

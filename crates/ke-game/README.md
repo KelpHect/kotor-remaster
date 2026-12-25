@@ -37,7 +37,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, reading and writing saves of the original, when the game saves itself |
 | minigames | `minigames/` | nothing yet |
 | experience, levels | `growth.rs` | who gets how much experience, what follows a level, levels that companions take by themselves |
-| character creation, level-up by the player | `creation/` | nothing yet |
+| character creation, level-up by the player | `creation/`, `portrait.rs` | the choices for a new character and for a new level, as the pages for them show them |
 | bodies | `animation/`, `appearance.rs` | which clips play on creatures, doors and placeables, one after the other; bodies by clothes, faces, masks, weapons and lit blades; feet that keep up with the ground, and turning |
 | what others see | `output.rs`, `frame.rs`, `trace.rs` | models with their places and clips, party, first sounds, the record of a run |
 

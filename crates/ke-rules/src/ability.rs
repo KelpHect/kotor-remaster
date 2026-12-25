@@ -3,7 +3,7 @@ use std::ops::{Index, IndexMut};
 use ke_reflect::{DecodeError, Decoder, Edit, Encoder, Reflect, Type};
 
 /// One of the six abilities, in the order of the original's numbers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub enum Ability {
     Strength,
     Dexterity,

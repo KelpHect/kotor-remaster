@@ -33,8 +33,12 @@ pub struct DraftView {
     pub steps: Vec<Step>,
     /// The position of the step that comes next. Those before it are done.
     pub next: usize,
+    /// What there is to choose in it.
+    pub choice: StepView,
     /// Its name, which is empty until the player gives it one.
     pub name: Words,
+    /// Its tag in small letters. A few companions stand differently on their stage.
+    pub tag: String,
     /// Whether it is a man or a woman.
     pub gender: Gender,
     /// The row in `classes.2da` of the class that gets the level.
@@ -49,24 +53,8 @@ pub struct DraftView {
     pub figure: FigureView,
     /// The numbers on the main page. There are none before they are decided.
     pub numbers: Option<DraftNumbers>,
-    /// The faces that a new character can have.
-    pub faces: Vec<FaceView>,
-    /// Which of them it has.
-    pub face: usize,
-    /// A name that the game has made up.
-    pub suggested_name: String,
-    /// Strength, dexterity, constitution, intelligence, wisdom and charisma.
-    pub abilities: [ScoreView; 6],
-    /// How many points are left for them.
-    pub ability_points: u8,
-    /// The skills, by their rows in `skills.2da`.
-    pub skills: Vec<RankView>,
-    /// How many points are left for them.
-    pub skill_points: u16,
-    /// The feats, by their rows in `feat.2da`.
-    pub feats: LearningView,
-    /// The Force powers, by their rows in `spells.2da`.
-    pub powers: LearningView,
+    /// The feats that come with the level by themselves, by their rows in `feat.2da`.
+    pub granted: Vec<u16>,
 }
 
 /// How a character is made.
@@ -102,8 +90,29 @@ pub enum Step {
     Finish,
 }
 
+/// What there is to choose in a step.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum StepView {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// In [`Step::Portrait`]: the faces that a new character can have, and the position of the one that it has.
+    Portrait(Vec<FaceView>, usize),
+    /// In [`Step::Abilities`]: strength, dexterity, constitution, intelligence, wisdom and charisma, and the points that
+    /// are left for them.
+    Abilities([ScoreView; 6], u8),
+    /// In [`Step::Skills`]: the skills by their rows in `skills.2da`, and the points that are left for them.
+    Skills(Vec<RankView>, u16),
+    /// In [`Step::Feats`]: the feats, by their rows in `feat.2da`.
+    Feats(LearningView),
+    /// In [`Step::Powers`]: the Force powers, by their rows in `spells.2da`.
+    Powers(LearningView),
+    /// In [`Step::Name`]: a name that the game has made up.
+    Name(String),
+}
+
 /// What the main page says about a character.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct DraftNumbers {
     /// Strength, dexterity, constitution, intelligence, wisdom and charisma.
     pub abilities: [u8; 6],
@@ -132,7 +141,7 @@ pub struct ScoreView {
     /// The score.
     pub score: u8,
     /// What it adds to rolls.
-    pub modifier: i8,
+    pub modifier: i32,
     /// How many points the next one costs.
     pub cost: u8,
     /// Whether it can't get any lower.
@@ -154,8 +163,17 @@ pub struct RankView {
     pub is_class_skill: bool,
     /// Whether it can't get any lower.
     pub is_lowest: bool,
-    /// Why this character can't learn it, as the number of a text.
-    pub refusal: Option<u32>,
+    /// Why this character can't learn it.
+    pub refusal: Option<Refusal>,
+}
+
+/// Why a character can't learn a skill (K1 0x006f6570).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Only the character that the player made learns it.
+    Companion,
+    /// Droids don't learn it.
+    Droid,
 }
 
 /// The feats or Force powers that a character chooses from.
@@ -165,8 +183,6 @@ pub struct LearningView {
     pub chains: Vec<Vec<LearnableView>>,
     /// How many can still be chosen.
     pub left: u8,
-    /// Those that come with the level by themselves.
-    pub granted: Vec<u16>,
     /// Those that the game would choose.
     pub recommended: Vec<u16>,
 }
@@ -206,13 +222,13 @@ pub enum CreationCommand {
     MakeQuickly,
     /// Choose everything.
     MakeByHand,
-    /// Go back by one step: from the first one to the choice between quick and custom, and from there to the figures. A new
-    /// level can't be left.
+    /// Go back by one step: from the first one to the choice between quick and custom, from there to the figures, and from them
+    /// to where the player came from. A new level can't be left.
     GoBack,
     /// Forget everything but the figure and the name, and choose between quick and custom again.
     StartOver,
-    /// Begin the next step anew: the player has opened its page, or left it without accepting.
-    Restart,
+    /// Forget the choices of the next step: the player has left its page without accepting them.
+    Forget,
     /// Take a face, by its row in `portraits.2da`. That step is done.
     TakePortrait(u16),
     /// Take a name. That step is done.

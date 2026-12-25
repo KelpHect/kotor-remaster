@@ -204,6 +204,7 @@ pub fn save_files() -> BTreeMap<&'static str, Vec<u8>> {
     let talk = [("PT_DLG_MSG_SPKR", text("Cook")), ("PT_DLG_MSG_MSG", text("Soup is ready."))];
     let party = [
         ("PT_GOLD", Value::U32(250)),
+        ("PT_TUT_WND_SHOWN", Value::Binary(vec![1, 0, 2, 0, 0, 0])),
         ("PT_XP_POOL", Value::I32(1500)),
         ("PT_NUM_MEMBERS", Value::U8(2)),
         ("PT_MEMBERS", list([member(1, 1), member(4, 0)])),

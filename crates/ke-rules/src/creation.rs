@@ -1,3 +1,5 @@
+use ke_reflect::Reflect;
+
 use crate::{Abilities, Ability, ClassId, ClassLevels, Growth, Sheet};
 
 impl Sheet {
@@ -9,15 +11,17 @@ impl Sheet {
 }
 
 /// The abilities of a new character while the player buys them with points. K1 0x006f7600.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub struct AbilityPurchase {
     scores: Abilities,
     points: u8,
 }
 
 impl AbilityPurchase {
-    const LEAST: u8 = 8;
-    const MOST: u8 = 18;
+    /// The score that nobody can go below.
+    pub const LEAST: u8 = 8;
+    /// The score that nobody can buy more of.
+    pub const MOST: u8 = 18;
 
     /// The scores so far.
     pub fn scores(&self) -> Abilities {

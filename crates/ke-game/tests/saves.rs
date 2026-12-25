@@ -10,7 +10,7 @@ use common::saved::{PLAYER, fields, gff, list, new_module, object, read, save_fi
 use common::{Code, Play, resref};
 use ke_formats::gff::Value;
 use ke_formats::{Game, Install};
-use ke_frame::{NoticeView, PazaakCard, QuestOrder, StepInput, TalkView};
+use ke_frame::{Lesson, NoticeView, PazaakCard, QuestOrder, StepInput, TalkView};
 use ke_game::object::{Object, ObjectType};
 use ke_game::save::{LoadError, OriginalSave};
 use ke_game::{Content, Output, World, module, step, view};
@@ -61,6 +61,7 @@ fn a_save_becomes_a_world() {
     let tags: Vec<_> = tags.map(|item| (item.tag().to_string(), item.item().expect("an item").count)).collect();
     assert_eq!(tags, [("medpac".to_owned(), 3), ("armband".to_owned(), 1)], "in the order of the save");
     assert_eq!((supplies.purse.credits, supplies.cards[0], supplies.price_factors.len()), (250, 4, 1));
+    assert_eq!(world.party.lessons, [0, 17].map(Lesson), "a bit for each lesson, eight in a byte");
     assert_eq!(one(world, "blaster").item().expect("an item").holder, guard.id());
     assert_eq!(world.campaign.played(), 77);
 

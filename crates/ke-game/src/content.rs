@@ -10,7 +10,7 @@ use ke_formats::ifo::Ifo;
 use ke_formats::model::{ClipList, Model, place_at_rest};
 use ke_formats::objects::{Source, Utc, Utd, Ute, Uti, Utm, Utp, Uts, Utt};
 use ke_formats::{
-    CodePage, FormatError, Game, Jrl, Lyt, Pth, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa,
+    CodePage, FormatError, Game, Jrl, Ltr, Lyt, Pth, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa,
     Walkmesh,
 };
 use ke_frame::Words;
@@ -77,6 +77,12 @@ impl Resource for Arc<Program> {
     }
 }
 
+impl Resource for Ltr {
+    fn read(_: ResId, file: &[u8], _: CodePage) -> Result<Self, FormatError> {
+        Self::read(file)
+    }
+}
+
 impl Resource for Lyt {
     fn read(_: ResId, file: &[u8], _: CodePage) -> Result<Self, FormatError> {
         Self::read(file)
@@ -136,7 +142,7 @@ templates! { Utc UTC Utd UTD Ute UTE Uti UTI Utm UTM Utp UTP Uts UTS Utt UTT }
 
 impl Content {
     /// The types of files that the simulation uses.
-    const KINDS: [ResType; 18] = [
+    const KINDS: [ResType; 19] = [
         ResType::NCS,
         ResType::DLG,
         ResType::DWK,
@@ -155,6 +161,7 @@ impl Content {
         ResType::UTW,
         ResType::PWK,
         ResType::JRL,
+        ResType::LTR,
     ];
 
     /// Content of a game that has nothing in it yet.
@@ -496,6 +503,13 @@ impl Content {
     /// A text of the game by its number, in the words for a man or a woman. Empty when there is none.
     pub fn text(&self, number: u32, gender: Gender) -> Text {
         self.texts.as_ref().map(|texts| self.encode(&texts.text(number, gender))).unwrap_or_default()
+    }
+
+    /// Something that the player wrote, in the form of a text that has its own words.
+    pub(crate) fn written(&self, words: &str) -> LocString {
+        let language = self.texts.as_ref().map(|texts| texts.language()).unwrap_or_default();
+        let words = self.encode(words).as_bytes().to_vec();
+        LocString { strref: None, texts: vec![(2 * language.0, words.clone()), (2 * language.0 + 1, words)] }
     }
 
     /// The words of a text that has its own or a number.

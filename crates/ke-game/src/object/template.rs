@@ -59,6 +59,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         appearance: from.appearance.into(),
         own_appearance: from.state.own_appearance.map(i32::from),
         face: Face { head: from.duplicating_head, is_second: from.use_backup_head },
+        portrait: from.portrait,
         last_name: from.last_name.clone(),
         gender: from.gender.into(),
         challenge_rating: from.challenge_rating,

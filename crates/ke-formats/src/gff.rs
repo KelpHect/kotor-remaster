@@ -87,7 +87,7 @@ pub enum Value {
 }
 
 /// Whether a text is by or about a man or a woman, which some languages tell apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[expect(missing_docs, reason = "nothing to add")]
 pub enum Gender {
     Male,

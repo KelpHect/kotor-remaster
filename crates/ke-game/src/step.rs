@@ -7,6 +7,7 @@ use crate::area::Destination;
 use crate::clock;
 use crate::combat;
 use crate::content::Content;
+use crate::creation;
 use crate::door;
 use crate::effect;
 use crate::globals::Global;
@@ -99,13 +100,13 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::Disengage => combat::disengage(ctx),
         Command::SetHiding(hides) => party::stealth::order(ctx, *hides),
         Command::Flourish => animation::flourish(ctx, ctx.world.party.leader()),
+        Command::NewCharacter => creation::begin(ctx),
+        Command::LevelUp(creature) => creation::begin_level(ctx, *creature),
+        Command::Creation(command) => creation::obey(ctx, command),
         // These wait for the families that can do them.
-        Command::NewCharacter
-        | Command::LevelUp(_)
-        | Command::Creation(_)
-        | Command::SetTarget(_)
-        | Command::NextTarget { .. }
-        | Command::ShowPage(_) => ke_log::debug!("nobody obeys {command:?} yet"),
+        Command::SetTarget(_) | Command::NextTarget { .. } | Command::ShowPage(_) => {
+            ke_log::debug!("nobody obeys {command:?} yet")
+        }
     }
 }
 
