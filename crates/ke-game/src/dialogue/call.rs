@@ -168,13 +168,15 @@ fn is_near(ctx: &Ctx<'_>, id: ObjectId, start: &Start) -> bool {
     place(id).zip(place(start.target)).is_none_or(|(own, other)| own.distance(other) <= AFTER_A_WALK)
 }
 
-/// Runs half of the way first. Gives back whether there is a way to go.
+/// Runs up to the other one first. The place in the middle only counts when both are close together: the walk follows its
+/// object. Gives back whether there is a way to go.
 fn walk_up(ctx: &mut Ctx<'_>, id: ObjectId, start: &Start) -> bool {
     let Some(Reach { place, range }) = Reach::of(ctx.world, ctx.content, id, start.target) else { return false };
     let Some(object) = ctx.world.objects.get_mut(id) else { return false };
     let half = (place + object.position()) * 0.5;
     object.tasks.push_front(Task::Dialogue(Order::Start(Start { has_walked: true, ..start.clone() })));
-    object.tasks.push_front(Task::Walk(Walk::to(half).at(Gait::Run).within(range + 1.0)));
+    let walk = Walk::to(half).toward(start.target).at(Gait::Run).within(range + 1.0);
+    object.tasks.push_front(Task::Walk(walk));
     true
 }
 
