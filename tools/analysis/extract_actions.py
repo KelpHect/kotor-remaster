@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Build the KotOR 1 action table from two local sources:
+"""Build the script action table of KotOR 1 or 2 (--game) from two local sources:
 
 1. The shipped `nwscript.nss` declaration order (extracted read-only from the user's BIF).
-2. The decompiled `InitializeCommands` function (entry 0x0054c960) in functions-full.jsonl.
+2. The decompiled `InitializeCommands` function (K1 0x0054c960, K2 0x00665f50) and the function it
+   calls at its end for the minigame actions (K1 0x005cd2c0, K2 0x006f5b80).
 
 Writes an extracted copy of nwscript.nss and a JSON mapping action id -> name -> handler.
 The extracted source is game data: keep it under artifacts/ (gitignored), never commit it.
@@ -21,8 +22,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "inventory"))
 from kotor_inventory import parse_bif, parse_key  # noqa: E402
 
-INITIALIZER = "0054c960"
-ACTION_COUNT = 772
+GAMES = {
+    "k1": {
+        "initializer": "0054c960", "count": 772, "exe": "swkotor.exe",
+        "functions": "artifacts/ghidra/functions-full.jsonl",
+        "nwscript_out": "artifacts/game-extract/nwscript.nss",
+        "out": "artifacts/action_table.json",
+        "dispatch": {
+            "entry": "0052c0d0", "null_result": "0xfffff82e", "vtable": "0x7450e4",
+            "note": "dispatcher bytes verified at VA 0x0052c0d0; vtable pointers 0x0054c960 at 0x7450e8 and "
+                    "0x0052c0d0 at 0x7450ec verified in the file",
+        },
+    },
+    "k2": {
+        "initializer": "00665f50", "count": 877, "exe": "swkotor2.exe",
+        "functions": "artifacts/analysis/k2/functions-full.jsonl",
+        "nwscript_out": "artifacts/analysis/k2/nwscript.nss",
+        "out": "artifacts/analysis/k2/action_table.json",
+        "dispatch": {"entry": "00668fd0", "null_result": "0xfffff82e"},
+    },
+}
 
 
 def bif_path(game_dir: str, key: dict, bif_index: int) -> str:
@@ -101,12 +120,12 @@ def parse_prototypes(text: str) -> list[dict]:
     return out
 
 
-def scan_handlers(rows: list[dict]) -> tuple[dict[int, dict], list[dict]]:
-    """Scan every decompiled function for writes into the 772-slot action table.
+def scan_handlers(rows: list[dict], action_count: int) -> tuple[dict[int, dict], list[dict], int]:
+    """Scan every decompiled function for writes into the action table.
 
-    The primary initializer (0x0054c960) is followed by a secondary registration
-    function (0x005cd2c0) called at its end. Other functions with the same write
-    pattern are reported so they can be reviewed rather than trusted blindly.
+    The primary initializer is followed by a secondary registration function called
+    at its end. Other functions with the same write pattern are reported so they can
+    be reviewed rather than trusted blindly.
     """
     handlers: dict[int, dict] = {}
     sources: list[dict] = []
@@ -118,7 +137,7 @@ def scan_handlers(rows: list[dict]) -> tuple[dict[int, dict], list[dict]]:
         count = 0
         for offset, target, _line in writes:
             index = offset // 4
-            if 0 <= index < ACTION_COUNT:
+            if 0 <= index < action_count:
                 handler = {"handler": target, "source": row["entry"]}
                 if index in handlers and handlers[index]["handler"] != target:
                     handler["overwritten"] = True
@@ -132,11 +151,16 @@ def scan_handlers(rows: list[dict]) -> tuple[dict[int, dict], list[dict]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--game", choices=GAMES, default="k1")
     ap.add_argument("--game-dir", required=True)
-    ap.add_argument("--functions", default="artifacts/ghidra/functions-full.jsonl")
-    ap.add_argument("--nwscript-out", default="artifacts/game-extract/nwscript.nss")
-    ap.add_argument("--out", default="artifacts/action_table.json")
+    ap.add_argument("--functions", help="decompiled functions, one JSON object a line")
+    ap.add_argument("--nwscript-out")
+    ap.add_argument("--out")
     args = ap.parse_args()
+    game = GAMES[args.game]
+    for option in ("functions", "nwscript_out", "out"):
+        setattr(args, option, getattr(args, option) or game[option])
+    initializer, action_count = game["initializer"], game["count"]
 
     key = parse_key(os.path.join(args.game_dir, "chitin.key"))
     nss, provenance = read_key_resource(args.game_dir, key, "nwscript", 2009)
@@ -152,16 +176,16 @@ def main() -> int:
             if not line.strip():
                 continue
             row = json.loads(line)
-            if row["entry"] == INITIALIZER:
+            if row["entry"] == initializer:
                 target = row
                 break
     if not target or "pseudocode" not in target:
-        raise SystemExit(f"initializer {INITIALIZER} not found/decompiled in {args.functions}")
+        raise SystemExit(f"initializer {initializer} not found/decompiled in {args.functions}")
 
     rows = [json.loads(line) for line in open(args.functions, encoding="utf-8") if line.strip()]
-    handlers, sources, total_writes = scan_handlers(rows)
+    handlers, sources, total_writes = scan_handlers(rows, action_count)
     actions = []
-    for i in range(ACTION_COUNT):
+    for i in range(action_count):
         reg = handlers.get(i, {})
         actions.append({
             "id": i,
@@ -172,26 +196,23 @@ def main() -> int:
         })
     missing = [a for a in actions if a["handler"] is None]
     report = {
-        "build_sha256": hashlib.sha256(open(os.path.join(args.game_dir, "swkotor.exe"), "rb").read()).hexdigest(),
-        "initializer": INITIALIZER,
+        "build_sha256": hashlib.sha256(open(os.path.join(args.game_dir, game["exe"]), "rb").read()).hexdigest(),
+        "initializer": initializer,
         "initializer_size": target.get("size"),
         "initializer_pseudocode_sha256": target.get("pseudocode_sha256"),
         "registration_sources": sources,
         "dispatch": {
-            "entry": "0052c0d0",
             "table_member_offset": "0xc",
-            "bound": ACTION_COUNT,
-            "null_result": "0xfffff82e",
-            "vtable": "0x7450e4",
+            "bound": action_count,
             "vtable_init_slot": "+4",
             "vtable_dispatch_slot": "+8",
-            "note": "dispatcher bytes verified at VA 0x0052c0d0; vtable pointers 0x0054c960 at 0x7450e8 and 0x0052c0d0 at 0x7450ec verified in the file",
+            **game["dispatch"],
         },
         "nwscript": {"resref": "nwscript", "type": 2009, "bif": provenance["bif"],
                      "offset": provenance["row"]["offset"], "size": provenance["row"]["size"]},
         "counts": {
             "declared_prototypes": len(protos),
-            "action_slots": ACTION_COUNT,
+            "action_slots": action_count,
             "total_table_writes": total_writes,
             "duplicate_writes": total_writes - len(handlers),
             "assigned_handlers": len(handlers),

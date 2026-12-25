@@ -13,7 +13,11 @@ Nothing here redistributes game assets or decompiled code. Generated data goes u
 | `inventory/pe_summary.py` | PE32 headers, sections, imports, hashes for provenance | `python tools/inventory/pe_summary.py <exe>` |
 | `inventory/kotor_types.py` | Observed resource type table with confidence and evidence | imported by the inventory tool |
 | `ghidra/ExportFunctionInventory.java` | Exports every Ghidra function to JSONL (optionally pseudocode) | see Ghidra section |
-| `analysis/extract_actions.py` | Extracts `nwscript.nss`, parses hex + decimal table writes, writes the complete 772/772 action map and dispatcher metadata | `python tools/analysis/extract_actions.py --game-dir <install>` |
+| `ghidra/ExportForMatching.java` | Exports calls, data references, constants, BSim features and pseudocode of every function, on several threads | header of the file |
+| `ghidra/ApplyNames.java` | Names the functions of a K2 project copy from `k2_names.tsv` | header of the file |
+| `analysis/k2_match.py` | Finds the K2 twin of every K1 function and writes `k2_names.tsv` with confidence and evidence | header of the file |
+| `analysis/re_lookup.py` | Pseudocode, names, script actions and twins of K1 and K2 (`--game k2`) from the local exports | `python tools/analysis/re_lookup.py --game k2 action GetInfluence` |
+| `analysis/extract_actions.py` | Extracts `nwscript.nss`, parses hex + decimal table writes, writes the complete action map (K1 772, K2 877) and dispatcher metadata | `python tools/analysis/extract_actions.py [--game k2] --game-dir <install>` |
 | `formats/tlk.py` | TLK V3.0 reader/validator (49,265 entries verified) | `python tools/formats/tlk.py <dialog.tlk> --check` |
 | `formats/gff.py` | Read-only GFF V3.2 probe: structs/fields/lists, single-field struct rule, structural checks; validates IFO/GIT/ARE | `python tools/formats/gff.py <file.git> --check --root --entries` |
 | `formats/two_da.py` | 2DA V2.b/V2.0 parser; validates all 209 shipped tables | `python tools/formats/validate_two_da.py --game-dir <install>` |
