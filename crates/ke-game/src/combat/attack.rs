@@ -281,8 +281,10 @@ fn start(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault) -> Progress {
 
 /// Starts the round of a creature (K1 0x004d5f70). Who goes second ends the round it was in, and hears of that.
 fn begin_round(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, duel: Option<Role>, purpose: Purpose) {
-    let Some(state) = state(&ctx.world.objects, id) else { return };
+    let Some(state) = state_mut(&mut ctx.world.objects, id) else { return };
     if duel == Some(Role::Second) {
+        // Its new place comes before the end of its old round. Whoever went first there would send the other one away.
+        state.round.pair(target, Role::Second);
         if state.round.is_running() {
             end_round(ctx, id);
         } else {

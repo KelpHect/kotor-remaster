@@ -154,6 +154,11 @@ impl Round {
         }
     }
 
+    /// Gives the creature its place beside another one before the round of both begins.
+    pub(super) fn pair(&mut self, partner: ObjectId, role: Role) {
+        self.duel = Some(Duel { partner, role });
+    }
+
     /// The other one no longer takes turns with this creature.
     pub(super) fn part(&mut self) {
         (self.duel, self.hold) = (None, None);

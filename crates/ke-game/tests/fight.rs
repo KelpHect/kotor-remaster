@@ -62,6 +62,26 @@ fn two_who_fight_each_other_take_turns() {
 }
 
 #[test]
+fn whoever_went_first_before_gets_his_turn_when_he_goes_second() {
+    let mut fight = Fight::new(Game::K1);
+    let (friend, foe) = (fight.foe("friend", 12.2), fight.foe("foe", 14.4));
+    fight.play.object(friend).faction = 0;
+    fight.play.world.party.join(friend);
+    let duel = |fight: &Fight, id| fight.state(id).round.duel().map(|duel| (duel.partner, duel.role));
+    fight.settle();
+    fight.play.act(|ctx| combat::order_attack(ctx, foe, combat::Assault::on(friend)));
+    fight.times(4 * SECOND, "", foe);
+    assert!(!fight.state(foe).round.is_running());
+    assert_eq!(duel(&fight, foe), Some((friend, Role::First)), "it remembers that after the round");
+    fight.play.act(|ctx| combat::order_attack(ctx, friend, combat::Assault::on(foe)));
+    fight.times(SECOND, "", foe);
+    assert_eq!([duel(&fight, friend), duel(&fight, foe)], [Some((foe, Role::First)), Some((friend, Role::Second))]);
+    assert!(fight.state(foe).round.is_held(), "it waits until the other one is done");
+    fight.times(SECOND, "", foe);
+    assert!(!fight.state(foe).round.is_held());
+}
+
+#[test]
 fn friends_near_by_stand_ready_until_eight_quiet_seconds_are_over() {
     let mut fight = Fight::new(Game::K1);
     let foe = fight.foe("foe", 2.2);
