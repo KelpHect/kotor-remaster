@@ -88,11 +88,11 @@ fn add_to_fingerprint(fingerprint: &mut u64, row: &[u8]) {
 
 /// Compares every sample of the sound with those that FFmpeg decodes.
 ///
-/// They may differ by a step of 16-bit sound. FFmpeg is up to 1.9e-5 away from the exact value, mostly in the first sample
-/// of a block; ours stay within 2.1e-7 (both measured against a decoder in 64 bits).
+/// They may differ by a step of 16-bit sound. FFmpeg is up to 1.9e-5 away from the exact value, ours are within 3.8e-7. (A
+/// decoder in 64 bits was compared with both in all movies.)
 ///
 /// FFmpeg doesn't cut off what is louder than 16 bits. The original does that before a block goes over into the next, and
-/// so do we, which makes a difference for some samples where a block starts.
+/// so do we. This is why 579 samples of 14 movies, all at the start of a block, differ by more.
 fn compare_sound(path: &Path) -> Result<String, String> {
     const TOLERANCE: f32 = 1.0 / 32768.0;
     let mut movie = Movie::open(path).map_err(|error| error.to_string())?;

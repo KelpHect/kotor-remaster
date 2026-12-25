@@ -188,7 +188,7 @@ impl Search {
             }
             std::mem::swap(&mut list, &mut later);
             // The original halves a signed byte (0x30021a44). 128 is -128 there, so all steps after it are negative too.
-            // FFmpeg doesn't do this, and has 24 wrong samples in three movies of K1 (43, 56 and 56b).
+            // The version of K2 does the same. FFmpeg doesn't, and has 24 wrong samples in movies 43, 56 and 56b of K1.
             all.step >>= 1;
         }
         *bits = local;

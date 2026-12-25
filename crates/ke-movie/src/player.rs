@@ -165,7 +165,7 @@ impl Player {
     /// Goes to `time`. Picture and sound go on from there as soon as they are decoded.
     ///
     /// The games' movies can only be decoded from their start, because every picture is made from the one before. The way
-    /// back, or far ahead, takes up to a few seconds in the longest ones.
+    /// back, or far ahead, takes time: ScnMov01 of K2 needs 8 seconds from end to end on a busy PC.
     pub fn seek(&mut self, time: Duration) {
         let frame = self.info.rate.frame_at(time).min(u64::from(self.info.frames - 1)) as u32;
         let rate = played_track(&self.info).map_or(0, |track| self.info.audio[track].rate);
@@ -208,7 +208,11 @@ impl<R: Read + Seek> Worker<R> {
         let pictures = Vec::from_iter(std::iter::repeat_with(picture).take(AHEAD + 2));
         // A packet has up to a second of sound.
         let a_second = track.map_or(0, |track| info.audio[track].rate as usize);
-        shared.lock().samples.reserve((SOUND_AHEAD as usize + 1) * a_second);
+        {
+            let mut state = shared.lock();
+            state.pictures.reserve(AHEAD);
+            state.samples.reserve((SOUND_AHEAD as usize + 1) * a_second);
+        }
         Self {
             shared,
             video: VideoDecoder::new(info),
