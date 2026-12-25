@@ -1,7 +1,7 @@
 use ke_frame::{Command, Fit, HandView, ItemCommand, ItemView, MenuView, ObjectId, PersonView, PlaceView};
 
 use super::people::{self, People};
-use super::{Page, bar};
+use super::{Page, bar, lessons};
 use crate::{Adjust, ItemState, Look, Row, RowLook, Screen, Sound, Ui, color, item};
 
 /// What somebody wears and holds, and what else would fit (K1 0x006ba980).
@@ -222,6 +222,7 @@ impl Equipment {
             rows,
             tried: row,
         });
+        ui.teach(lessons::EQUIP);
     }
 
     /// The page while the player chooses from the list. Returns the choice as long as it goes on.

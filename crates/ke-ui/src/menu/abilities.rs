@@ -1,7 +1,7 @@
 use ke_frame::{PersonView, PowerView, SkillView};
 
 use super::people::{self, People};
-use super::{Page, bar};
+use super::{Page, bar, lessons};
 use crate::{AbilityState, About, Adjust, Learned, Look, Row, RowLook, Screen, Ui, color};
 
 /// Skills, powers and feats (K1 0x006adda0).
@@ -160,6 +160,11 @@ impl Screen for Abilities {
             is_fresh |= self.shown.replace(kind) != Some(kind);
             if is_fresh {
                 ui.activate(LIST);
+                ui.teach(match kind {
+                    Kind::Skills => lessons::SKILLS,
+                    Kind::Powers => lessons::POWERS,
+                    Kind::Feats => lessons::FEATS,
+                });
             }
             if person.powers.is_empty() {
                 ui.hide("BTN_POWERS");

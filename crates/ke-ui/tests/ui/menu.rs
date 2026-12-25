@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_frame::{
-    ChoiceOfParty, Command, DrawItem, ItemCommand, ItemView, MenuView, ObjectId, PartyCommand, ProgramCommand,
+    ChoiceOfParty, Command, DrawItem, ItemCommand, ItemView, Lesson, MenuView, ObjectId, PartyCommand, ProgramCommand,
     PropertyView, QuestOrder, Words,
 };
 use ke_math::Vec2;
@@ -292,6 +292,32 @@ fn new_things_stop_being_new_once_they_were_looked_at() {
     player.key(ESCAPE);
     let seen = Command::Item(ItemCommand::See(BELT));
     assert_eq!(player.orders(), [Command::ShowPage(None), seen, Command::SetPaused(false)]);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_pages_explain_themselves_to_somebody_new() {
+    let new = |page: &str| {
+        let mut player = open(Messages);
+        player.game.playing.lessons = 0;
+        player.press(page);
+        player.orders();
+        player
+    };
+    let mut player = new("BTN_INV");
+    assert_eq!((player.screen().as_str(), player.text("LB_MESSAGE")), ("confirm", player.string(42136)));
+    player.press("BTN_OK");
+    assert_eq!(player.screen(), "inventory");
+    // The way home does nothing else as long as it is explained.
+    let mut player = new("BTN_MAP");
+    player.press("BTN_OK");
+    player.game.playing.lessons = 1 << 13;
+    player.press("BTN_RETURN");
+    assert_eq!(player.orders(), [Command::EndLesson(Lesson(39))]);
+    player.press("BTN_OK");
+    player.game.playing.lessons |= 1 << 39;
+    player.press("BTN_RETURN");
+    assert_eq!(told(&mut player), player.string(38451));
 }
 
 #[test]

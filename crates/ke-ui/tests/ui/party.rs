@@ -5,8 +5,8 @@ use std::sync::Arc;
 use ke_formats::ResRef;
 use ke_frame::{
     AbilityView, ChoiceView, ClassView, CompanionView, FigureView, Fit, HandView, InterfaceView, ItemView, MapNoteView,
-    MapView, MenuView, NoticeView, NumberView, ObjectId, PersonView, PlaceView, PowerView, QuestList, QuestOrder,
-    QuestView, SkillView, TalkView, Words,
+    MapView, MenuView, NoticeView, NumberView, ObjectId, PersonView, PlaceView, PlayingView, PowerView, QuestList,
+    QuestOrder, QuestView, SkillView, TalkView, Words,
 };
 
 pub const HERO: ObjectId = ObjectId::new(0x100);
@@ -250,5 +250,7 @@ pub fn wear(menu: &mut MenuView, slot: u8, item: Option<ObjectId>) {
 
 /// What the running game shows of all this.
 pub fn game(menu: MenuView) -> InterfaceView {
-    InterfaceView { menu: Arc::new(menu), map: Some(map()), ..InterfaceView::default() }
+    // The player has had all lessons.
+    let playing = PlayingView { lessons: u64::MAX, ..PlayingView::default() };
+    InterfaceView { menu: Arc::new(menu), map: Some(map()), playing, ..InterfaceView::default() }
 }

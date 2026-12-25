@@ -1,7 +1,7 @@
 use ke_frame::{Command, ItemCommand, ItemView, MenuView, ObjectId};
 
 use super::people::{self, People};
-use super::{Page, bar};
+use super::{Page, bar, lessons};
 use crate::{Adjust, ItemState, Look, Row, Screen, Ui, color, item};
 
 /// What the party has (K1 0x006b34c0).
@@ -86,6 +86,9 @@ impl Screen for Inventory {
     fn update(&mut self, ui: &mut Ui) {
         let game = ui.game;
         let menu = &game.menu;
+        if ui.is_first {
+            ui.teach(lessons::INVENTORY);
+        }
         let mut is_fresh = ui.is_first;
         if menu.is_home {
             // The original never fills them here.

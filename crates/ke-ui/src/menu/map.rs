@@ -4,7 +4,7 @@ use ke_formats::ResRef;
 use ke_frame::{Command, MapNoteView, MapView, ObjectId, Rect};
 use ke_math::Vec2;
 
-use super::{Page, PartySelection, bar};
+use super::{Page, PartySelection, bar, lessons};
 use crate::{Adjust, Answer, Look, Screen, Sound, Spot, Ui, color, keys};
 
 /// The map of the area (K1 0x00694d50).
@@ -145,7 +145,7 @@ impl Map {
                 None => ui.open(PartySelection::default()),
             }
         }
-        if ui.pressed("BTN_RETURN") {
+        if ui.pressed("BTN_RETURN") && !ui.teach(lessons::WAY_HOME) {
             match map.way_home_question {
                 Some(question) => {
                     let question = ui.string(question);
@@ -177,6 +177,9 @@ impl Screen for Map {
 
     fn update(&mut self, ui: &mut Ui) {
         let game = ui.game;
+        if ui.is_first {
+            ui.teach(lessons::MAP);
+        }
         if let Some(map) = &game.map {
             let area = ui.words(&map.area);
             ui.text("LBL_Area", area);

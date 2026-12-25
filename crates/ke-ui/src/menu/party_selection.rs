@@ -2,6 +2,7 @@ use std::mem;
 
 use ke_frame::{Command, CompanionView, PartyCommand};
 
+use super::lessons;
 use crate::{Adjust, Answer, Frame, Look, Screen, Ui, color};
 
 /// Who travels along (K1 0x006bfa40). The map opens it, and scripts do.
@@ -106,6 +107,9 @@ impl Screen for PartySelection {
         let game = ui.game;
         let menu = &game.menu;
         let companions = &menu.companions;
+        if ui.is_first {
+            ui.teach(lessons::PARTY);
+        }
         let required: &[u8] = menu.choice.as_ref().map_or(&[], |choice| &choice.required);
         let mut chosen = self.chosen.take().unwrap_or_else(|| {
             // Those who have to come take the places of those who travel along (K1 0x006beeb0).

@@ -1,4 +1,4 @@
-use super::{Page, bar};
+use super::{Page, bar, lessons};
 use crate::{Adjust, Look, Row, RowLook, Screen, Ui, color};
 
 /// What was said, and what the game told the player (K1 0x00626400).
@@ -34,6 +34,9 @@ impl Screen for Messages {
     fn update(&mut self, ui: &mut Ui) {
         let game = ui.game;
         let menu = &game.menu;
+        if ui.is_first {
+            ui.teach(lessons::MESSAGES);
+        }
         let is_other_list = ui.pressed("BTN_SHOW");
         ui.habits.notices ^= is_other_list;
         let talk = menu.talk.iter().map(|talk| {
