@@ -481,8 +481,12 @@ impl Program {
                 self.observe();
                 self.workers.step_back();
                 self.sounds.push(SoundEvent::Music(MusicChange::Loading(None)));
-                // K1 0x006db8f0.
-                self.sounds.push(SoundEvent::Music(MusicChange::Menu(ResRef::new("mus_theme_rep"))));
+                // K1 0x006db8f0. K2 has only one piece for its menus (0x0078e620).
+                let music = match self.game.as_ref().map(|game| game.game()) {
+                    Some(Game::K2) => "mus_sion",
+                    _ => "mus_theme_rep",
+                };
+                self.sounds.push(SoundEvent::Music(MusicChange::Menu(ResRef::new(music))));
                 self.commands = for_the_game(&self.view.settings);
                 self.commands.push(Command::NewCharacter);
                 self.stage = Stage::Creating;
