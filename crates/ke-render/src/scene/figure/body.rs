@@ -10,14 +10,14 @@ use super::head::{Head, NECK};
 use super::{FigureId, Moving, Paint, Stance};
 use crate::rows::rows;
 use crate::scene::Stock;
-use crate::scene::lamps::{Lamp, LampId, Target};
+use crate::scene::lamps::{Lamp, LampId, LampShadow, Target};
 use crate::scene::models::Loaded;
 use crate::scene::moved::VertexRange;
 use crate::scene::plays::Plays;
 
 /// The loaded part of a [`Figure`](super::Figure).
 #[derive(Debug)]
-pub(super) struct Body {
+pub(crate) struct Body {
     model: Arc<Loaded>,
     skeleton: Arc<Skeleton>,
     plays: Plays,
@@ -181,7 +181,7 @@ impl Body {
         Arc::ptr_eq(&self.model, model) && Arc::ptr_eq(&self.skeleton, skeleton)
     }
 
-    pub(super) fn model(&self) -> &Loaded {
+    pub(crate) fn model(&self) -> &Loaded {
         &self.model
     }
 
@@ -194,7 +194,7 @@ impl Body {
     }
 
     /// Where its nodes are, in the space of the model.
-    pub(super) fn nodes(&self) -> &[Affine3] {
+    pub(crate) fn nodes(&self) -> &[Affine3] {
         &self.nodes
     }
 
@@ -296,17 +296,23 @@ impl Body {
                 1 => Target::Everything,
                 _ => Target::Objects,
             };
+            let radius = pose.scalar(*node, Property::LIGHT_RADIUS, 5.0);
+            let shadow_radius = pose.scalar(*node, Property::LIGHT_SHADOW_RADIUS, 0.0);
             stock.lamps.push(Lamp {
                 id: LampId(figure.seed(), *node as u32),
                 position: place.transform_point3(self.nodes[*node].translation),
                 color: pose.vector(*node, Property::LIGHT_COLOR, Vec3::ONE),
                 strength: pose.scalar(*node, Property::LIGHT_MULTIPLIER, 1.0),
-                radius: pose.scalar(*node, Property::LIGHT_RADIUS, 5.0),
+                radius,
                 priority: light.priority,
                 target,
                 is_ambient: light.ambient_only,
                 fades: light.fading,
                 is_baked: is_room,
+                shadow: light.shadow.then_some(LampShadow {
+                    reach: if shadow_radius > 0.0 { shadow_radius } else { radius },
+                    lift: pose.scalar(*node, Property::LIGHT_VERTICAL_DISPLACEMENT, 0.0),
+                }),
             });
         }
     }

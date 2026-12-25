@@ -100,12 +100,14 @@ impl Stage {
 /// The clips of a stage as those of the game. Each takes the place of the one before it.
 fn motions(clips: &[StageClip], figure: &Figure) -> Vec<Motion> {
     let Some(skeleton) = figure.skeleton() else { return Vec::new() };
-    let mut motions: Vec<Motion> = Vec::with_capacity(clips.len());
-    for clip in clips {
+    let find = |name: &str| {
         // A model without the clip plays nothing, not even its clip `default`.
-        let known = skeleton.find_clip(&clip.name).map(|id| skeleton.clip(id));
-        let Some(known) = known.filter(|known| known.name.eq_ignore_ascii_case(&clip.name)) else { continue };
-        let steps = clip.seconds.max(0.0) * f32::from(STEPS_PER_SECOND);
+        let known = skeleton.find_clip(name).map(|id| skeleton.clip(id));
+        known.filter(|known| known.name.eq_ignore_ascii_case(name))
+    };
+    let mut motions: Vec<Motion> = Vec::with_capacity(clips.len());
+    for (clip, seconds) in begun(clips, |name| Some(find(name)?.length)) {
+        let steps = seconds * f32::from(STEPS_PER_SECOND);
         let since = NOW - steps as u64;
         if let Some(last) = motions.last_mut() {
             last.cut = Some(since);
@@ -117,13 +119,24 @@ fn motions(clips: &[StageClip], figure: &Figure) -> Vec<Motion> {
             speed: 1.0,
             looping: clip.looping,
             overlay: false,
-            blend: known.transition,
+            blend: find(&clip.name).map_or(0.0, |known| known.transition),
             weight: 0.0,
             fade: None,
             cut: None,
         });
     }
     motions
+}
+
+/// The clips that have begun, and for how many seconds each has been playing. `length` knows the clips of the model.
+fn begun(clips: &[StageClip], length: impl Fn(&str) -> Option<f32>) -> impl Iterator<Item = (&StageClip, f32)> {
+    let mut before = 0.0;
+    clips.iter().filter_map(move |clip| {
+        let length = length(&clip.name)?;
+        let seconds = if clip.follows { clip.seconds - before } else { clip.seconds };
+        before = length;
+        (seconds >= 0.0).then_some((clip, seconds))
+    })
 }
 
 /// How high the eyes of a character are when it rests (K1 0x006974d0, 0x006973b0).
@@ -133,4 +146,23 @@ fn height(figure: &Figure) -> f32 {
     let mut nodes = vec![Affine3 { matrix3: Mat3::IDENTITY, translation: Vec3::ZERO }; skeleton.model().nodes.len()];
     Pose::new(skeleton, &[], None, Moment::default()).places(&mut nodes);
     node.map_or(0.0, |node| nodes[node].translation.z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clip_that_follows_begins_when_the_one_before_has_ended() {
+        let clip = |name: &str, seconds, follows| StageClip { name: name.into(), seconds, follows, looping: follows };
+        let playing = |seconds| {
+            let clips = [clip("zoomin", seconds, false), clip("unknown", 9.0, true), clip("rotate", seconds, true)];
+            let length =
+                |name: &str| [("zoomin", 1.5), ("rotate", 20.0)].into_iter().find(|it| it.0 == name).map(|it| it.1);
+            let begun = begun(&clips, length);
+            begun.map(|(clip, seconds)| (clip.name.to_string(), seconds)).collect::<Vec<_>>()
+        };
+        assert_eq!(playing(1.0), [("zoomin".into(), 1.0)]);
+        assert_eq!(playing(2.0), [("zoomin".into(), 2.0), ("rotate".into(), 0.5)]);
+    }
 }

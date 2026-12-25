@@ -14,9 +14,9 @@ use super::Stock;
 use super::lamps::{Lamp, LightsRow, Shine};
 use super::materials::Paint;
 use super::models::Loaded;
-use body::{Body, Plan};
+use body::Plan;
 
-pub(crate) use body::{PartRow, Piece};
+pub(crate) use body::{Body, PartRow, Piece};
 pub(crate) use head::Gaze;
 
 /// A model that stands in the world, with what hangs on it. Every mesh has a row in the table of parts.
@@ -392,6 +392,11 @@ impl Figure {
     pub(crate) fn middle(&self) -> Vec3 {
         let middle = self.loaded().map_or(Vec3::ZERO, |(model, _)| model.asset.bounds.center());
         self.place.transform_point3(middle)
+    }
+
+    /// What there is of it on the graphics card, once it is loaded.
+    pub(crate) fn body(&self) -> Option<&Body> {
+        self.body.as_ref()
     }
 
     /// The model on the graphics card and its nodes, once they are loaded.

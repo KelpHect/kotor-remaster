@@ -46,6 +46,8 @@ pub enum DepthTest {
     ReadOnly,
     /// Draw only what has exactly the stored depth.
     Equal,
+    /// Draw only what is behind the stored depth, and leave that alone.
+    Behind,
 }
 
 /// A compute pipeline to create.
@@ -392,10 +394,10 @@ impl DepthTest {
         D3D12_DEPTH_STENCIL_DESC1 {
             DepthEnable: (self != Self::Off).into(),
             DepthWriteMask: if self == Self::Write { D3D12_DEPTH_WRITE_MASK_ALL } else { D3D12_DEPTH_WRITE_MASK_ZERO },
-            DepthFunc: if self == Self::Equal {
-                D3D12_COMPARISON_FUNC_EQUAL
-            } else {
-                D3D12_COMPARISON_FUNC_GREATER_EQUAL
+            DepthFunc: match self {
+                Self::Equal => D3D12_COMPARISON_FUNC_EQUAL,
+                Self::Behind => D3D12_COMPARISON_FUNC_LESS,
+                Self::Off | Self::Write | Self::ReadOnly => D3D12_COMPARISON_FUNC_GREATER_EQUAL,
             },
             FrontFace: keep,
             BackFace: keep,

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use ke_anim::Moment;
 use ke_assets::{Handle, Hold, Material, Priority, Texture};
 use ke_formats::{FormatError, Lyt, ResRef, ResType, Vis};
-use ke_math::{Affine3, Vec2, Vec3};
+use ke_math::{Affine3, Vec3};
 
 use super::Stock;
 use super::figure::{Figure, FigureId, Piece, Stance};
@@ -30,8 +30,8 @@ struct Room {
     position: Vec3,
     /// The other rooms that can be seen from it. Empty when the area doesn't say it.
     seen: Vec<usize>,
-    /// The smallest and the largest coordinates of its solid parts, from above.
-    bounds: [Vec2; 2],
+    /// The smallest and the largest coordinates of its solid parts.
+    bounds: [Vec3; 2],
 }
 
 impl Area {
@@ -118,10 +118,14 @@ impl Area {
     pub(crate) fn shows(&self, point: Vec3) -> bool {
         let is_at = |room: &Room| {
             let [low, high] = room.bounds;
-            let at = point.truncate();
-            (low.x..=high.x).contains(&at.x) && (low.y..=high.y).contains(&at.y)
+            (low.x..=high.x).contains(&point.x) && (low.y..=high.y).contains(&point.y)
         };
         self.active.iter().any(|room| is_at(&self.rooms[*room])) || !self.rooms.iter().any(is_at)
+    }
+
+    /// The height of the lowest solid part that isn't hidden.
+    pub(crate) fn lowest(&self) -> f32 {
+        self.active.iter().map(|room| self.rooms[*room].bounds[0].z).fold(f32::INFINITY, f32::min)
     }
 
     /// Whether this is a room, and if so, whether it isn't hidden.
@@ -202,7 +206,7 @@ enum Turn {
 
 impl Room {
     /// Finds out where its solid parts are.
-    fn measure(&self) -> [Vec2; 2] {
+    fn measure(&self) -> [Vec3; 2] {
         let Some((model, skeleton)) = self.figure.loaded() else { return NOWHERE };
         let solid = self.figure.solid_pieces().map(|(mesh, _)| &model.asset.meshes[mesh]);
         solid.filter(|mesh| !mesh.material.background).fold(NOWHERE, |[low, high], mesh| {
@@ -211,13 +215,13 @@ impl Room {
             let half = (mesh.bounds.max - mesh.bounds.min) * 0.5;
             let axes = to_area.matrix3;
             let half = (axes.x_axis * half.x).abs() + (axes.y_axis * half.y).abs() + (axes.z_axis * half.z).abs();
-            [low.min((middle - half).truncate()), high.max((middle + half).truncate())]
+            [low.min(middle - half), high.max(middle + half)]
         })
     }
 }
 
 /// The bounds of nothing.
-const NOWHERE: [Vec2; 2] = [Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)];
+const NOWHERE: [Vec3; 2] = [Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)];
 
 /// Where a node was made, in the space of its model.
 fn place_at_rest(skeleton: &ke_anim::Skeleton, node: usize) -> Affine3 {

@@ -3,6 +3,7 @@
 //! It is drawn with 8 bits for each colour and mixed as it is stored, without a conversion to light, because the original
 //! does the same.
 
+mod shadows;
 mod show;
 mod surface;
 
@@ -13,6 +14,7 @@ use ke_math::{Vec3, Vec4};
 use crate::effects::Effects;
 use crate::scene::{Canvas, Piece, Scene, SceneTables, View};
 use crate::{RenderError, Shot};
+use shadows::Shadows;
 use show::Show;
 use surface::{Draw, Surfaces};
 
@@ -24,12 +26,13 @@ pub(crate) const DEPTH: Format = Format::D32Float;
 #[derive(Debug)]
 pub(crate) struct Classic {
     surfaces: Surfaces,
+    shadows: Shadows,
     show: Show,
 }
 
 impl Classic {
     pub(crate) fn new(device: &Device, output: Format) -> Result<Self, RenderError> {
-        Ok(Self { surfaces: Surfaces::new(device)?, show: Show::new(device, output)? })
+        Ok(Self { surfaces: Surfaces::new(device)?, shadows: Shadows::new(device)?, show: Show::new(device, output)? })
     }
 
     /// Adds the passes that draw a shot into `output`, in the order of the original (K1 0x004514f0).
@@ -61,7 +64,9 @@ impl Classic {
             Some(background.extend(1.0)),
         )?;
         effects.add_grass(frame, &canvas, scene)?;
-        // The place of shadows.
+        if let Some(shadows) = scene.shadows() {
+            self.shadows.add(frame, &canvas, &shadows)?;
+        }
         self.surfaces.add(frame, "objects", &canvas, &draw(scene, scene.moving_pieces(view.camera.eye)), None)?;
         effects.add(frame, &canvas, scene.textures())?;
         self.show.add(frame, color, output);

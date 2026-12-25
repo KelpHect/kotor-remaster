@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ke_assets::{Assets, Handle, Model as Asset, State};
+use ke_assets::{Assets, Caster, Handle, Model as Asset, State};
 use ke_gpu::{Buffer, ViewIndex};
 use ke_math::Vec4;
 
@@ -26,7 +26,9 @@ pub(crate) struct Loaded {
     pub(crate) first_mesh: u32,
     /// The row of its first mesh's material. The others follow.
     pub(crate) first_material: u32,
-    _geometry: Buffer,
+    /// Where the vertices and the triangles of its casters lie in its buffer.
+    pub(crate) casters: Vec<[u32; 2]>,
+    geometry: Buffer,
 }
 
 rows! {
@@ -43,6 +45,28 @@ rows! {
         triangles: u32,
         sphere: Vec4,
     }
+}
+
+impl Loaded {
+    /// The buffer with its triangles.
+    pub(crate) fn geometry(&self) -> ViewIndex {
+        self.geometry.read_view()
+    }
+}
+
+/// Adds the vertices and triangles of a caster to the data of its model, and says where they are. `Face` in
+/// `shadow_volume.ms.hlsl` is one of the triangles.
+fn write_caster(caster: &Caster, data: &mut Vec<u8>) -> [u32; 2] {
+    data.resize(data.len().next_multiple_of(4), 0);
+    let positions = data.len() as u32;
+    data.extend(caster.positions.iter().flat_map(|at| at.to_array()).flat_map(f32::to_le_bytes));
+    let faces = data.len() as u32;
+    for face in &caster.faces {
+        data.extend(face.normal.extend(face.distance).to_array().iter().flat_map(|value| value.to_le_bytes()));
+        let neighbours = face.neighbours.map(|neighbour| neighbour.unwrap_or(u16::MAX));
+        data.extend(face.vertices.into_iter().chain(neighbours).flat_map(u16::to_le_bytes));
+    }
+    [positions, faces]
 }
 
 impl Models {
@@ -68,7 +92,7 @@ impl Models {
             self.forget(handle, materials);
             return Ok(());
         };
-        let data = match assets.take_data(handle) {
+        let mut data = match assets.take_data(handle) {
             Some(data) => data,
             // Without data it is the one that is here already, or a model that has no triangles, as many effects.
             None if !asset.meshes.is_empty() => return Ok(()),
@@ -76,6 +100,7 @@ impl Models {
             None => Vec::new(),
         };
         self.forget(handle, materials);
+        let casters = asset.casters.iter().map(|caster| write_caster(caster, &mut data)).collect();
         // A model without triangles has no data, but every buffer has some bytes.
         let geometry = loader.buffer(&assets.name(handle), if data.is_empty() { &[0; 4] } else { &data })?;
         const NONE: u32 = u32::MAX;
@@ -92,7 +117,7 @@ impl Models {
         });
         let first_mesh = self.meshes.take(rows);
         let first_material = materials.add(&asset, &Paint::default(), assets, textures);
-        self.loaded.insert(handle, Arc::new(Loaded { asset, first_mesh, first_material, _geometry: geometry }));
+        self.loaded.insert(handle, Arc::new(Loaded { asset, first_mesh, first_material, casters, geometry }));
         Ok(())
     }
 

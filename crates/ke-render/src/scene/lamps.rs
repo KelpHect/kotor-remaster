@@ -21,6 +21,17 @@ pub(crate) struct Lamp {
     pub(crate) fades: bool,
     /// Whether it belongs to a room, so that the lightmaps have its light already.
     pub(crate) is_baked: bool,
+    /// What the shadows are like that it throws, if it does.
+    pub(crate) shadow: Option<LampShadow>,
+}
+
+/// The shadows that a lamp throws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LampShadow {
+    /// How far they reach from the lamp.
+    pub(crate) reach: f32,
+    /// How far above itself the lamp throws them from.
+    pub(crate) lift: f32,
 }
 
 /// Names a lamp: a figure and the node of its light.
@@ -53,6 +64,9 @@ rows! {
 
 /// The most lamps that shine on one thing.
 const MOST: usize = 3;
+
+/// How much of its light a lamp wins or loses in a second on objects, and of its shadows.
+const PACE: f32 = 3.0;
 
 /// The lamps that shine on one thing now. They come and go bit by bit.
 #[derive(Clone, Debug, Default)]
@@ -98,8 +112,6 @@ impl Shine {
     /// Lets the lamps shine on an object for `seconds`: the three that come first of those whose radius it is in (K1
     /// 0x004a3f70).
     pub(crate) fn on_object(&mut self, at: Vec3, lamps: &[Lamp], ambient: Vec3, seconds: f32) -> LightsRow {
-        /// How much of its light a lamp wins or loses in a second.
-        const PACE: f32 = 3.0;
         let best = first(lamps.iter().filter(|lamp| lamp.is_on() && lamp.reach(at) <= 1.0), at);
         self.lamps.retain_mut(|(id, light)| {
             let Some(lamp) = lamps.iter().find(|lamp| lamp.id == *id) else { return false };
@@ -168,6 +180,43 @@ impl Shine {
     }
 }
 
+/// The lamp whose shadows are seen. They come and go bit by bit, one lamp's after the other's.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ShadowLamp {
+    id: Option<LampId>,
+    /// The part of its shadows that has arrived.
+    strength: f32,
+}
+
+impl ShadowLamp {
+    /// Lets `seconds` pass for the lamps that shine on the one whom the picture is about: the first of them that throws
+    /// shadows (K1 0x004a3f70, for the object that 0x004512d0 puts there).
+    pub(crate) fn follow(&mut self, focus: Vec3, lamps: &[Lamp], seconds: f32) {
+        let throws = |lamp: &&Lamp| lamp.shadow.is_some() && lamp.is_on() && lamp.reach(focus) <= 1.0;
+        let [best, ..] = first(lamps.iter().filter(throws), focus);
+        let best = best.map(|lamp| lamp.id);
+        if self.lamp(lamps).is_none() {
+            *self = Self::default();
+        }
+        if self.id.is_some() && self.id != best {
+            self.strength = (self.strength - PACE * seconds).max(0.0);
+            if self.strength > 0.0 {
+                return;
+            }
+        }
+        self.id = best;
+        if best.is_some() {
+            self.strength = (self.strength + PACE * seconds).min(1.0);
+        }
+    }
+
+    /// The lamp, and how strong its shadows are.
+    pub(crate) fn lamp<'a>(&self, lamps: &'a [Lamp]) -> Option<(&'a Lamp, f32)> {
+        let id = self.id?;
+        Some((lamps.iter().find(|lamp| lamp.id == id)?, self.strength))
+    }
+}
+
 /// The lamps that come first: by priority, then by what they shine on, then the nearer one (K1 0x004a28c0).
 fn first<'a>(lamps: impl Iterator<Item = &'a Lamp>, from: Vec3) -> [Option<&'a Lamp>; MOST] {
     let mut best: [Option<(&Lamp, f32)>; MOST] = [None; MOST];
@@ -202,6 +251,7 @@ mod tests {
             is_ambient: false,
             fades: false,
             is_baked: false,
+            shadow: None,
         }
     }
 

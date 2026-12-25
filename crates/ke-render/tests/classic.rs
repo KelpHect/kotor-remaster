@@ -4,7 +4,7 @@
 #[expect(dead_code, reason = "not every test uses everything")]
 mod common;
 
-use common::model::{Sheet, Skin, model, skin};
+use common::model::{Lamp, Sheet, Skin, model, model_with, placeable, skin};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_frame::{AreaSettings, Attachment, Fog, Instance, ObjectId, Place, Snapshot};
@@ -402,4 +402,58 @@ fn skins_follow_their_bones() {
     assert!(is_white(30, -29) && !is_white(34, -20), "one on the right goes up with its bone");
     assert!(is_white(24, 23) && !is_white(27, 25), "the other halfway");
     studio.assert_clean();
+}
+
+#[test]
+fn things_under_a_lamp_throw_shadows_on_the_ground() {
+    let wide = |corner: Vec3| corner * 4.0;
+    let floor = Sheet::floor("white", Vec3::ZERO);
+    let floor = Sheet { glow: Vec3::ONE, corners: floor.corners.map(wide), ..floor };
+    // Four metres above the ground. A sheet of one metre halfway down throws a shadow of two.
+    let lamp = Lamp {
+        texture: "white",
+        position: Vec3::new(0.0, 0.0, 4.0),
+        color: Vec3::ONE,
+        radius: 0.0,
+        size: 0.0,
+        along: 0.0,
+    };
+    let [room, room_mdx] = model_with(&[floor], &[], &[lamp]);
+    let thing = Sheet { only_shadow: true, ..Sheet::floor("white", Vec3::ZERO) };
+    let [thing, thing_mdx] = placeable(&[Sheet { corners: thing.corners.map(|corner| corner * 0.5), ..thing }]);
+    let mut studio = Studio::new(
+        "shadows",
+        &[
+            ("area.lyt", layout()),
+            ("room.mdl", room),
+            ("room.mdx", room_mdx),
+            ("thing.mdl", thing),
+            ("thing.mdx", thing_mdx),
+            ("white.tga", plain([255; 4])),
+        ],
+    );
+    let at = Vec3::new(10.0, 20.0, 2.0);
+    let instance = Instance {
+        object: ObjectId::new(7),
+        model: name("thing"),
+        place: Place { position: at, ..Place::default() },
+        ..Instance::default()
+    };
+    let snapshot = Snapshot { instances: vec![instance], focus: Vec3::new(10.0, 20.0, 0.0), ..in_room() };
+    let above = camera(Vec3::new(10.0, 20.0, 6.0), Vec3::new(10.0, 20.0, 0.0));
+    let picture = studio.picture(&snapshot, &snapshot, 1.0, above);
+    assert_eq!(color(&picture, MIDDLE, MIDDLE), [255; 3], "shadows come bit by bit");
+    studio.seconds = 1.0;
+    let picture = studio.picture(&snapshot, &snapshot, 1.0, above);
+    studio.assert_clean();
+    // A metre on the ground is 64 / 6 pixels wide.
+    let shade = |x: i32, y: i32| i32::from(color(&picture, (MIDDLE as i32 + x) as u32, (MIDDLE as i32 + y) as u32)[0]);
+    assert!((shade(0, 0) - 128).abs() <= 4, "half dark in the middle of the circle: {}", shade(0, 0));
+    assert!((150..200).contains(&shade(9, 0)), "less so towards the edge: {}", shade(9, 0));
+    for (x, y) in [(-9, -9), (-9, 8), (8, -9), (8, 8)] {
+        assert!(shade(x, y) < 250, "the shadow has the form of the sheet");
+    }
+    for (x, y) in [(-13, 0), (12, 0), (0, -13), (0, 12)] {
+        assert_eq!(shade(x, y), 255, "nothing is dark beside it");
+    }
 }

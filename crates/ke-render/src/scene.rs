@@ -12,6 +12,7 @@ mod models;
 mod moved;
 mod plays;
 mod rigs;
+mod shadows;
 mod stage;
 mod tasks;
 mod textures;
@@ -34,7 +35,7 @@ use crate::surfaces::{SurfaceBook, SurfaceKind};
 use crate::{RenderError, Shot};
 use area::Area;
 use figure::{Dress, Gaze, Shade, Stance};
-use lamps::{LampId, LightsRow, Shine, Target};
+use lamps::{LampId, LightsRow, ShadowLamp, Shine, Target};
 use loader::Loader;
 use materials::Materials;
 use models::Models;
@@ -45,6 +46,7 @@ use stage::Stage;
 pub(crate) use figure::{Figure, FigureId, PartRow, Piece};
 pub(crate) use lamps::Lamp;
 pub(crate) use materials::{Cover, MaterialRow};
+pub(crate) use shadows::{CasterRow, Shadows};
 pub(crate) use tasks::Tasks;
 pub(crate) use textures::Textures;
 pub(crate) use view::{View, ViewConstants};
@@ -64,6 +66,10 @@ pub(crate) struct Scene {
     has_world: bool,
     /// The lamps that shine on the rooms.
     shine: Shine,
+    /// The lamp whose shadows are seen.
+    shadow: ShadowLamp,
+    /// Whom the picture is about: where that one stands.
+    focus: Vec3,
     /// When the last frame was, in the seconds of [`Shot::seconds`].
     seconds: f32,
 }
@@ -186,6 +192,8 @@ impl Scene {
             stages: Vec::new(),
             has_world: false,
             shine: Shine::default(),
+            shadow: ShadowLamp::default(),
+            focus: Vec3::ZERO,
             seconds: 0.0,
         })
     }
@@ -328,15 +336,16 @@ impl Scene {
 
     /// Chooses the lamps for everything.
     fn light(&mut self, shot: &Shot<'_>) {
-        let Self { area, objects, stock, shine, .. } = self;
+        let Self { area, objects, stock, shine, shadow, focus, .. } = self;
         let seconds = (shot.seconds - self.seconds).max(0.0);
         self.seconds = shot.seconds;
         let settings = &shot.after.area;
         let mut lamps = std::mem::take(&mut stock.lamps);
         lamps.extend(sun(settings));
         lamps.extend(shot.after.lights.iter().enumerate().map(|(index, light)| loose_lamp(index as u32, light)));
-        let focus = shot.before.focus.lerp(shot.after.focus, shot.fraction);
-        let room_lights = shine.on_rooms(focus, &lamps, seconds);
+        *focus = shot.before.focus.lerp(shot.after.focus, shot.fraction);
+        shadow.follow(*focus, &lamps, seconds);
+        let room_lights = shine.on_rooms(*focus, &lamps, seconds);
         stock.lights.set(Stock::ROOM_LIGHTS, room_lights);
         let things = objects.values_mut().map(|object| &mut object.figure);
         area.rooms_mut().chain(things).for_each(|figure| {
@@ -395,8 +404,14 @@ impl Scene {
 
     /// Everything else, in the order in which the original draws it.
     pub(crate) fn moving_pieces(&self, eye: Vec3) -> impl Iterator<Item = Piece> {
+        let figures = self.area.rooms().chain(self.visible_figures()).collect();
+        let pieces = in_order(figures, eye).into_iter().flat_map(|figure| figure.moving_pieces(&self.stock));
+        pieces.collect::<Vec<_>>().into_iter()
+    }
+
+    /// Everything that isn't a room, and isn't in a hidden one.
+    fn visible_figures(&self) -> Vec<&Figure> {
         let mut figures = Vec::new();
-        self.area.rooms().for_each(|room| figures.push(room));
         let mut add = |figure| {
             if self.is_visible(figure) {
                 figures.push(figure);
@@ -404,8 +419,7 @@ impl Scene {
         };
         self.area.rooms().for_each(|room| room.each_child(&mut add));
         self.objects.values().for_each(|object| object.figure.each(&mut add));
-        let pieces = in_order(figures, eye).into_iter().flat_map(|figure| figure.moving_pieces(&self.stock));
-        pieces.collect::<Vec<_>>().into_iter()
+        figures
     }
 
     /// The camera of a stage and what it sees, in the order in which it is drawn. Nothing until its camera is loaded.
@@ -541,6 +555,8 @@ fn sun(settings: &ke_frame::AreaSettings) -> [Lamp; 2] {
         is_ambient,
         fades: false,
         is_baked: false,
+        // The files of areas can ask for them, but none of KOTOR 1 does.
+        shadow: None,
     };
     [lamp(0, settings.sun_ambient, true), lamp(1, settings.sun, false)]
 }
@@ -559,6 +575,7 @@ fn loose_lamp(index: u32, light: &ke_frame::Light) -> Lamp {
         is_ambient: false,
         fades: false,
         is_baked: false,
+        shadow: None,
     }
 }
 

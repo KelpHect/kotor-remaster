@@ -20,6 +20,8 @@ pub struct Sheet {
     pub alpha: f32,
     /// The row of `surfacemat.2da` when it is ground to walk on, which is never drawn.
     pub ground: Option<u32>,
+    /// Whether nothing is seen of it but the shadow that it throws.
+    pub only_shadow: bool,
 }
 
 impl Sheet {
@@ -37,6 +39,7 @@ impl Sheet {
             glow: Vec3::ZERO,
             alpha: 1.0,
             ground: None,
+            only_shadow: false,
         }
     }
 }
@@ -57,7 +60,7 @@ pub struct Source {
     pub numbers: &'static [(u32, &'static [f32])],
 }
 
-/// A light that shines five metres far, with one lens flare.
+/// A light that shines five metres far and throws shadows, with one lens flare.
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp {
     pub texture: &'static str,
@@ -139,10 +142,11 @@ impl Writer {
         let [a, b, c, _] = sheet.corners;
         let normal = (b - a).cross(c - a).normalize();
         let mut faces = Vec::new();
-        for (triangle, neighbour) in [([0_u16, 1, 2], 1_u16), ([0, 2, 3], 0)] {
+        const NOBODY: u16 = u16::MAX;
+        for (triangle, behind) in [([0_u16, 1, 2], [NOBODY, NOBODY, 1]), ([0, 2, 3], [0, NOBODY, NOBODY])] {
             faces.extend(floats(normal.to_array().into_iter().chain([-normal.dot(a)])));
-            let surface = sheet.ground.unwrap_or(0);
-            faces.extend(bytes![surface, u16::MAX, u16::MAX, neighbour, triangle[0], triangle[1], triangle[2]]);
+            faces.extend(bytes![sheet.ground.unwrap_or(0)]);
+            faces.extend(behind.into_iter().chain(triangle).flat_map(u16::to_le_bytes));
         }
         self.list(mesh, 8, 2, &faces);
         if sheet.ground.is_some() {
@@ -157,7 +161,7 @@ impl Writer {
         let none = u32::MAX;
         self.set(mesh, 252, &bytes![stride, 0x27_u32, 0_u32, 12_u32, none, 24_u32, 32_u32, none, none, none, none]);
         self.set(mesh, 304, &bytes![4_u16, 2_u16, u8::from(!sheet.lightmap.is_empty())]);
-        self.set(mesh, 313, &[1]);
+        self.set(mesh, 311, &[u8::from(sheet.only_shadow), 0, u8::from(!sheet.only_shadow)]);
         let first = self.mdx.len() as u32;
         self.set(mesh, 324, &bytes![first]);
         for (index, (corner, [u, v])) in sheet.corners.into_iter().zip(sheet.uv).enumerate() {
@@ -202,7 +206,7 @@ impl Writer {
         let texture = self.add(&text(lamp.texture));
         self.list(light, 52, 1, &bytes![texture]);
         // It shines on everything.
-        self.set(light, 72, &bytes![1_u32]);
+        self.set(light, 72, &bytes![1_u32, 0_u32, 1_u32]);
         self.constants(node, &[(76, &lamp.color.to_array())]);
         node
     }
@@ -235,6 +239,13 @@ pub fn model_with(sheets: &[Sheet], sources: &[Source], lamps: &[Lamp]) -> [Vec<
         children.extend(lamps.iter().zip(first..).map(|(lamp, number)| w.lamp(lamp, number, root)));
         children
     })
+}
+
+/// The two files of a thing to use, which throws shadows.
+pub fn placeable(sheets: &[Sheet]) -> [Vec<u8>; 2] {
+    let [mut mdl, mdx] = model(sheets);
+    mdl[92] = 0x20;
+    [mdl, mdx]
 }
 
 /// The two files of a model with one sheet that follows two bones.

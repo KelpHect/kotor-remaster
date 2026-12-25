@@ -23,6 +23,8 @@ pub struct Studio {
     assets: Assets,
     workers: Workers,
     target: Texture,
+    /// The time of the next picture.
+    pub seconds: f32,
     folder: PathBuf,
 }
 
@@ -61,13 +63,14 @@ impl Studio {
                 .expect("a target"),
             device,
             assets,
+            seconds: 0.0,
             folder,
         }
     }
 
     /// The picture of a moment, once everything in it is loaded.
     pub fn picture(&mut self, before: &Snapshot, after: &Snapshot, fraction: f32, camera: Camera) -> Picture {
-        let shot = Shot { before, after, fraction, camera, seconds: 0.0 };
+        let shot = Shot { before, after, fraction, camera, seconds: self.seconds };
         // The first frame asks for the models.
         self.frame(&shot);
         assert!(self.assets.wait(Duration::from_secs(30)), "still loading: {:?}", self.assets);
@@ -83,7 +86,7 @@ impl Studio {
 
     /// Another texture of the frame that shows a moment, as its texels are stored.
     pub fn buffer(&mut self, name: &str, snapshot: &Snapshot, camera: Camera) -> Picture {
-        let shot = Shot { before: snapshot, after: snapshot, fraction: 1.0, camera, seconds: 0.0 };
+        let shot = Shot { before: snapshot, after: snapshot, fraction: 1.0, camera, seconds: self.seconds };
         let mut frame = self.graph.begin(Extent::new(SIZE, SIZE)).expect("a frame starts");
         let output = frame.output(&self.target);
         self.renderer.draw(&mut frame, &shot, output).expect("the passes fit together");
