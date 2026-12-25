@@ -93,6 +93,11 @@ impl Ghosts {
         })
     }
 
+    /// What is still to be seen, to move on.
+    pub(crate) fn objects_mut(&mut self) -> impl Iterator<Item = &mut Object> {
+        self.all.iter_mut().map(|ghost| &mut ghost.object)
+    }
+
     /// Whether the body of a creature lies there and stays for now. As long as it does, the bag with what it carried isn't
     /// to be seen.
     pub fn lies(&self, id: ObjectId) -> bool {

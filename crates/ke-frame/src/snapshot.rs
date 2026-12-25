@@ -14,12 +14,19 @@ pub struct Snapshot {
     pub area: AreaSettings,
     /// The camera the game asks for: in conversations, cutscenes and minigames. The free camera belongs to the renderer.
     pub camera: Option<Camera>,
+    /// The rooms, in the order of the layout.
+    pub rooms: Vec<Room>,
     /// Everything that is drawn besides the rooms.
     pub instances: Vec<Instance>,
     /// Lights that don't belong to a model.
     pub lights: Vec<Light>,
     /// Effects that don't belong to an object.
     pub emitters: Vec<Emitter>,
+    /// Where the player's side of the world is: the leader of the party. The renderer chooses the lights around it.
+    pub focus: Vec3,
+    /// The model of the room from which the player sees the area. The layout of the area says which rooms can be seen from
+    /// there. Empty as long as nobody knows.
+    pub room: ResRef,
 }
 
 /// How an area looks as a whole.
@@ -29,8 +36,10 @@ pub struct AreaSettings {
     pub layout: ResRef,
     /// The ambient light on objects, red, green and blue from 0 to 1.
     pub ambient: Vec3,
-    /// The direct light on objects.
+    /// The light of the sun or the moon on objects, from its side.
     pub sun: Vec3,
+    /// What the sun or the moon adds to that from all sides.
+    pub sun_ambient: Vec3,
     /// The fog, where there is any.
     pub fog: Option<Fog>,
     /// What shiny surfaces reflect when their texture asks for the surroundings of the area.
@@ -59,6 +68,24 @@ pub struct Camera {
     pub up: Vec3,
     /// The vertical opening angle in degrees.
     pub field_of_view: f32,
+    /// How near and how far away something can be to be seen, in metres along the line of sight.
+    pub range: [f32; 2],
+}
+
+impl Default for Camera {
+    /// Looks north from the origin, as far as the cameras of areas see (K1 0x00641010, 0x0063f660).
+    fn default() -> Self {
+        Self { eye: Vec3::ZERO, forward: Vec3::Y, up: Vec3::Z, field_of_view: 55.0, range: [0.1, 10_000.0] }
+    }
+}
+
+/// What a room does besides standing there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Room {
+    /// The model, by which the layout knows the room.
+    pub model: ResRef,
+    /// The clips that move it, all on top of each other. A room doesn't have to have them.
+    pub motions: Vec<Motion>,
 }
 
 /// Where something stands and how it is turned.
@@ -87,6 +114,14 @@ pub struct Instance {
     pub scale: f32,
     /// From 0, where it can't be seen, to 1, where it is solid.
     pub opacity: f32,
+    /// By how much its own colour is multiplied.
+    pub tint: Vec3,
+    /// The light it gives off by itself, besides that of its material.
+    pub glow: Vec3,
+    /// What all of its surface reflects, whatever its texture says.
+    pub environment: Option<ResRef>,
+    /// The texture of a shield that is drawn around it, a little outside of its surface.
+    pub shell: Option<ResRef>,
     /// The clips that move it, in this order: first those that move the whole body, then those that play on top, each from
     /// old to new. One that has ended is here for as long as something of it can still be seen. Without any the model is in
     /// its resting pose.
@@ -150,6 +185,10 @@ impl Default for Instance {
             place: Place::default(),
             scale: 1.0,
             opacity: 1.0,
+            tint: Vec3::ONE,
+            glow: Vec3::ZERO,
+            environment: None,
+            shell: None,
             motions: Vec::new(),
             clips_of: None,
             attachments: Vec::new(),

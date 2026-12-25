@@ -6,6 +6,7 @@ use common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, ResId, ResType, TwoDa};
 use ke_frame::{Command, ObjectId, StepInput};
+use ke_game::animation::{self, Ambient, Animation};
 use ke_game::area::Destination;
 use ke_game::object::{Creature, Hook, Kind, Object, ObjectType};
 use ke_game::trigger::walk;
@@ -282,6 +283,19 @@ fn a_module_is_as_the_party_left_it() {
     assert!(play.world.clock.now().since(before) > 10_000, "the clock went on");
     let regions: Vec<_> = play.world.area.regions.iter().map(|region| region.object).collect();
     assert_eq!(regions, play.world.objects.by_tag(b"way"));
+}
+
+#[test]
+fn bodies_start_anew_when_the_party_comes_back() {
+    let (mut play, _) = first_module();
+    let id = guard(&play.world).id();
+    animation::set_ambient(&mut play.world, &play.content, id, Ambient::Paralyzed);
+    play.step();
+    let state = |play: &Play| (guard(&play.world).animation.now(), guard(&play.world).animation.wanted());
+    assert_eq!(state(&play), (Animation::PARALYZED, Animation::PARALYZED));
+    go(&mut play, "second");
+    module::open(&mut play.world, &play.content, &Destination::entry(resref("first"))).expect("it is there");
+    assert_eq!(state(&play), (Animation::PAUSE, Animation::PARALYZED));
 }
 
 #[test]

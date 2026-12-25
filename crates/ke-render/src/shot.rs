@@ -24,6 +24,7 @@ impl Shot<'_> {
                 forward: before.forward.lerp(after.forward, self.fraction).normalize(),
                 up: before.up.lerp(after.up, self.fraction).normalize(),
                 field_of_view: before.field_of_view + (after.field_of_view - before.field_of_view) * self.fraction,
+                ..after
             },
             (_, Some(after)) => after,
             (_, None) => self.camera,

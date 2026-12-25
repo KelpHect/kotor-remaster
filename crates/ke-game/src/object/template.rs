@@ -12,7 +12,7 @@ use ke_rules::{Equipment, Sheet};
 
 use super::{Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
-use crate::animation::Manner;
+use crate::animation::{self, Manner};
 use crate::content::Content;
 use crate::door::{Door, Leaf};
 use crate::encounter::Encounter;
@@ -103,6 +103,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         ..Remains::default()
     };
     (object.hit_points, object.max_hit_points) = (points.hits, points.most_hits);
+    object.animation = animation::State::stored(from.state.animation);
     Some(object)
 }
 

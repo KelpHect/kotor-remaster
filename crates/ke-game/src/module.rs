@@ -17,6 +17,7 @@ use ke_reflect::Reflect;
 use ke_script::Text;
 
 use crate::ai::{self, Routine};
+use crate::animation::Scenery;
 use crate::area::{self, Area, Arrival, Destination, Module};
 use crate::clock::Clock;
 use crate::content::Content;
@@ -194,6 +195,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
             module
         }
     };
+    world.area.scenery = Scenery::new(world.clock.step());
     world.module = Module {
         name: destination.module,
         title: content.words(&information.name, Gender::Male),
@@ -482,6 +484,7 @@ fn come_back(world: &mut World, visited: Visited) -> ObjectId {
 /// events and whose ground it stands on. Members of the party even run their scripts for coming to life again.
 fn start_anew(object: &mut Object, random: &mut Random) {
     (object.heartbeat, object.last) = (None, Last::default());
+    object.animation.begin_anew();
     if let Some(creature) = object.creature_mut() {
         creature.inside.clear();
         let senses = std::mem::take(&mut creature.routine.senses);

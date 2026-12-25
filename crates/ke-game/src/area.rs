@@ -6,6 +6,7 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::{Action, Text};
 
+use crate::animation::Scenery;
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
 use crate::item;
@@ -78,6 +79,8 @@ pub struct Area {
     pub(crate) last_crossing: u8,
     /// Where `GetNextObjectInArea` goes on in the list of objects.
     pub cursor: u32,
+    /// What its rooms do.
+    pub scenery: Scenery,
 }
 
 /// How an object comes into the area.

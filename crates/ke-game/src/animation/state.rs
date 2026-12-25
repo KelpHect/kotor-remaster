@@ -67,6 +67,17 @@ impl Default for State {
 }
 
 impl State {
+    /// The state of an object from a file, where a number says what the rules want of it.
+    pub(crate) fn stored(wanted: i32) -> Self {
+        let wanted = u16::try_from(wanted).map_or(Animation::PAUSE, Animation);
+        Self { wanted, ..Self::default() }
+    }
+
+    /// Lets an object find its way from standing about again, because it comes into the picture anew.
+    pub(crate) fn begin_anew(&mut self) {
+        *self = Self { wanted: self.wanted, speed: self.speed, ..Self::default() };
+    }
+
     /// What the rules want of it.
     pub fn wanted(&self) -> Animation {
         self.wanted

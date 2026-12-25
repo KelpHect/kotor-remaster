@@ -488,7 +488,8 @@ impl Animation {
             10246 if wield == Unarmed => 373,
             10246 => draw(wield)?,
             10271 => 383,
-            10300 => deflect([109, 150, 191, 492])?,
+            10300 if k2 => deflect([109, 150, 191, 492])?,
+            10300 => deflect([109, 151, 192, 0])?,
             10301 => deflect([110, 151, 192, 493])?,
             10302 if k2 && echani && wield == Unarmed => 526,
             // The one for a two-handed weapon and the one for two blades have changed places.
@@ -613,4 +614,34 @@ fn draw(wield: Wield) -> Option<u16> {
         Wield::Rifle | Wield::Heavy => 244,
         Wield::Other | Wield::Unarmed => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The original's own function (K1 0x0069f650, K2 0x00863650) gave the rows with these checksums, run for every number,
+    /// weapon and manner.
+    #[test]
+    fn every_animation_has_the_row_of_the_original() {
+        use Wield::*;
+        let wields = [Other, Baton, Blade, TwoHanded, TwoBlades, Pistol, TwoPistols, Rifle, Unarmed, Heavy];
+        let checksum = |game| {
+            let mut sum = 0xcbf2_9ce4_8422_2325_u64;
+            for (person, wield) in [false, true].iter().flat_map(|person| wields.map(|wield| (*person, wield))) {
+                // The first game doesn't ask for the last two.
+                for bits in (0..16).step_by(if game == Game::K1 { 4 } else { 1 }) {
+                    let [drawn, slow, sabers, echani] = [8, 4, 2, 1].map(|bit| bits & bit != 0);
+                    let stance = Stance { person, wield, drawn, slow, sabers, echani };
+                    for number in (10000..10500).chain(11000..=11002) {
+                        for byte in Animation(number).row(game, stance).to_le_bytes() {
+                            sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+                        }
+                    }
+                }
+            }
+            sum
+        };
+        assert_eq!([Game::K1, Game::K2].map(checksum), [0x090c_868d_f806_2b1e, 0x1812_f9ae_8a31_3741]);
+    }
 }

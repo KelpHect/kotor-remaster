@@ -30,7 +30,7 @@ impl View {
     pub(crate) const AREA_RANGE: [f32; 2] = [0.1, 10_000.0];
 
     pub(crate) fn clip_from_world(&self) -> Mat4 {
-        let Camera { eye, forward, up, field_of_view } = self.camera;
+        let Camera { eye, forward, up, field_of_view, .. } = self.camera;
         let [near, far] = self.range;
         Mat4::perspective_reversed(field_of_view.to_radians(), self.aspect, near, far)
             * Mat4::look_to_rh(eye, forward.normalize(), up)
@@ -65,7 +65,8 @@ mod tests {
     #[test]
     fn planes_hold_what_the_camera_sees() {
         let forward = Vec3::new(1.0, 2.0, -0.5).normalize();
-        let camera = Camera { eye: Vec3::new(10.0, -4.0, 2.0), forward, up: Vec3::Z, field_of_view: 60.0 };
+        let camera =
+            Camera { eye: Vec3::new(10.0, -4.0, 2.0), forward, up: Vec3::Z, field_of_view: 60.0, ..Camera::default() };
         let view = View { camera, aspect: 1.5, range: [0.5, 40.0], fog: None };
         let matrix = view.clip_from_world();
         let planes = planes(&matrix);

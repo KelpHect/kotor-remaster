@@ -7,6 +7,7 @@ use ke_formats::model::{Clip, ClipList, Event};
 use ke_formats::{Game, ResId, ResType, TwoDa};
 use ke_frame::{Motion, ObjectId, Place};
 use ke_game::animation::{self, Ambient, Animation};
+use ke_game::combat::kill;
 use ke_game::event::{Event as Happening, What};
 use ke_game::object::{Creature, Kind};
 use ke_game::placeable::Pose;
@@ -81,8 +82,8 @@ fn world(game: Game) -> Play {
         text += &format!("{row} {name}{}\n", cells.collect::<String>());
     }
     table(&mut play, "animations", &text);
-    let looks = "modeltype race modela normalhead driveanimwalk driveanimrun disableinjuredanim";
-    let rows = "0 F p_man **** **** 1.6 5.4 0\n1 S c_beast **** **** 2 6 1\n";
+    let looks = "modeltype race modela normalhead driveanimwalk driveanimrun disableinjuredanim destroyobjectdelay";
+    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5\n1 S c_beast **** **** 2 6 1 0.5\n";
     table(&mut play, "appearance", &format!("2DA V2.0\n\n{looks}\n{rows}"));
     table(&mut play, "genericdoors", "2DA V2.0\n\nmodelname\n0 door_a\n");
     table(&mut play, "placeables", "2DA V2.0\n\nmodelname hostile\n0 plc_box 0\n");
@@ -238,6 +239,23 @@ fn a_body_falls_before_it_lies_and_gets_up_before_it_stands() {
     play.world.objects.get_mut(man).expect("it is there").hit_points = 5;
     animation::set_ambient(&mut play.world, &play.content, man, Ambient::None);
     assert_eq!(play.course(man, 200), course(&[(1, "getupdead"), (182, "pause1")]));
+}
+
+#[test]
+fn whoever_is_gone_still_falls_to_the_ground() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.step();
+    animation::set_ambient(&mut play.world, &play.content, man, Ambient::Dead);
+    play.act(|ctx| kill(ctx, man, ObjectId::INVALID));
+    let mut course = Vec::new();
+    while play.world.objects.contains(man) {
+        play.step();
+        course.push(play.clips(man));
+    }
+    assert!(course.len() < 60 && course.last().is_some_and(|clips| clips == &["die"]), "{course:?}");
+    play.steps(120);
+    assert_eq!(play.clips(man), ["dead"]);
 }
 
 #[test]

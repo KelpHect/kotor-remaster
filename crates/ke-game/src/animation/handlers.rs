@@ -95,6 +95,7 @@ fn tool(animation: Animation, game: Game) -> Option<(ResRef, u64)> {
 }
 
 pub(crate) fn register(table: &mut Table) {
+    super::scenery::register(table);
     table.add(Action::ActionPlayAnimation, |ctx: &mut Ctx<'_>, constant: i32, speed: f32, seconds: f32| {
         play(ctx, constant, speed, seconds, Place::Behind);
     });

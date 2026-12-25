@@ -138,7 +138,7 @@ fn open_device() -> Device {
 pub fn camera(eye: Vec3, at: Vec3) -> Camera {
     let forward = (at - eye).normalize();
     let up = if forward.z.abs() > 0.99 { Vec3::Y } else { Vec3::Z };
-    Camera { eye, forward, up, field_of_view: 90.0 }
+    Camera { eye, forward, up, field_of_view: 90.0, ..Camera::default() }
 }
 
 /// Red, green and blue of a pixel, counted from the top left.

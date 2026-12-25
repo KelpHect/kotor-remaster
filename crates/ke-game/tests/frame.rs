@@ -2,13 +2,14 @@
 
 mod common;
 
-use common::{Play, resref};
+use common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
-use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::Fog;
+use ke_formats::{Game, Lyt, LytModel, ResId, ResType, TwoDa};
+use ke_frame::{Fog, Motion};
 use ke_game::object::{Creature, Door, Kind, Placeable};
 use ke_game::{snapshot, view};
 use ke_math::Vec3;
+use ke_script::Action;
 
 fn table(play: &mut Play, name: &str, text: &str) {
     let table = TwoDa::read(text.as_bytes()).expect("a table");
@@ -82,4 +83,51 @@ fn the_screens_see_the_party_with_its_leader_first() {
     let view = view(&play.world, &play.content, &play.output);
     let party: Vec<_> = view.party.iter().map(|member| (member.object, member.max_hit_points)).collect();
     assert_eq!(party, [(player, 1), (friend, 30)]);
+}
+
+#[test]
+fn rooms_play_their_loops_from_the_start_and_those_of_scripts_from_then_on() {
+    let mut play = world();
+    let player = play.player(3.0);
+    play.world.area.name = resref("area");
+    let room = |model| LytModel { model: resref(model), position: Vec3::ZERO };
+    let layout = Lyt { rooms: vec![room("room_a"), room("room_b")], ..Lyt::default() };
+    play.content.insert(ResId::new(resref("area"), ResType::LYT), layout);
+    let begin = |room, number| Code::new().int(number).string(room).call(Action::PlayRoomAnimation);
+    play.step();
+    play.printed(player, begin("Room_B", 2).with_call(begin("room_b", 12)).with_call(begin("nowhere", 1)));
+    play.printed(player, begin("room_b", 2));
+
+    let picture = snapshot(&play.world, &play.content);
+    assert_eq!(picture.focus, Vec3::X * 3.0, "the leader");
+    let rooms: Vec<_> = picture.rooms.iter().map(|room| (room.model.as_str(), clips(&room.motions))).collect();
+    let own = [("animloop1", 0), ("animloop2", 0), ("animloop3", 0)];
+    let all = [own.as_slice(), &[("scriptloop02", 2), ("scriptloop12", 2)]].concat();
+    assert_eq!(rooms, [("room_a", own.to_vec()), ("room_b", all)]);
+    assert!(picture.rooms[1].motions.iter().all(|motion| motion.looping && motion.overlay));
+}
+
+/// The clips with the steps in which they began.
+fn clips(motions: &[Motion]) -> Vec<(&str, u64)> {
+    motions.iter().map(|motion| (motion.clip.as_str(), motion.since)).collect()
+}
+
+#[test]
+fn what_a_script_takes_away_fades_out_of_the_picture() {
+    let mut play = world();
+    let thing = play.place(Kind::Placeable(Box::default()), "box", 4.0);
+    let destroy = Code::new().int(0).float(0.0).int(0).float(0.0).object(0).call(Action::DestroyObject);
+    play.printed(thing, destroy);
+    let seen = |play: &Play| {
+        let picture = snapshot(&play.world, &play.content);
+        picture.instances.iter().find(|instance| instance.object == thing).map(|instance| instance.opacity)
+    };
+    let mut course = vec![seen(&play)];
+    (0..4).for_each(|_| {
+        (0..30).for_each(|_| drop(play.step()));
+        course.push(seen(&play));
+    });
+    assert_eq!(course.last(), Some(&None), "{course:?}");
+    let course: Vec<f32> = course.into_iter().flatten().collect();
+    assert!(course.len() > 2 && course.is_sorted_by(|before, after| before > after), "{course:?}");
 }

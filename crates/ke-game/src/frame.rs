@@ -6,8 +6,10 @@ use std::f32::consts::FRAC_PI_2;
 
 use ke_formats::area::Are;
 use ke_formats::gff::Gender;
-use ke_formats::{ResId, ResRef, ResType, Rgb};
-use ke_frame::{AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, Motion, Place, Snapshot, Words};
+use ke_formats::{Lyt, ResId, ResRef, ResType, Rgb};
+use ke_frame::{
+    AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, Motion, Place, Room, Snapshot, Words,
+};
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};
 
@@ -21,12 +23,24 @@ use crate::world::World;
 /// The picture of the world after the last step.
 pub fn snapshot(world: &World, content: &Content) -> Snapshot {
     let placed = world.objects.placed().iter().filter_map(|id| world.objects.get(*id));
+    let ghosts = world.ghosts.visible(world.clock.now());
+    let all = placed.map(|object| (object, 1.0)).chain(ghosts);
+    let instances = all.filter_map(|(object, opacity)| Some(Instance { opacity, ..instance(object, content)? }));
     Snapshot {
         step: world.clock.step(),
         area: area(world.area.name, content),
-        instances: placed.filter_map(|object| instance(object, content)).collect(),
+        rooms: rooms(world, content),
+        instances: instances.collect(),
+        focus: world.objects.get(world.party.leader()).map_or(world.module.entry, Object::position),
         ..Snapshot::default()
     }
+}
+
+fn rooms(world: &World, content: &Content) -> Vec<Room> {
+    let layout = content.get::<Lyt>(ResId::new(world.area.name, ResType::LYT));
+    let rooms = layout.map(|layout| layout.rooms.as_slice()).unwrap_or_default();
+    let room = |model| Room { model, motions: world.area.scenery.plays(model).map(|play| motion(&play)).collect() };
+    rooms.iter().map(|place| room(place.model)).collect()
 }
 
 /// The values that the screens show after the last step.
@@ -57,6 +71,7 @@ fn area(name: ResRef, content: &Content) -> AreaSettings {
         layout: name,
         ambient: color(area.light.dynamic_ambient),
         sun: color(sky.diffuse),
+        sun_ambient: color(sky.ambient),
         fog: sky.fog.then(|| Fog { color: color(sky.fog_color), near, far }),
         surroundings: area.environment_map,
     }

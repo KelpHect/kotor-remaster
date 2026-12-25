@@ -20,6 +20,7 @@ pub(crate) mod handlers;
 mod manner;
 mod number;
 mod plays;
+pub(crate) mod scenery;
 mod state;
 mod things;
 
@@ -29,6 +30,7 @@ pub use clips::Clip;
 pub use manner::{Ambient, Manner};
 pub use number::{Animation, Wield};
 pub use plays::{Play, Plays};
+pub use scenery::Scenery;
 pub use state::State;
 
 pub(crate) use clips::{Models, Rows};
@@ -40,6 +42,7 @@ use state::Moment;
 
 use crate::content::Content;
 use crate::object::Object;
+use crate::random::Random;
 use crate::script::Ctx;
 use crate::world::World;
 
@@ -128,31 +131,37 @@ pub fn millis_to(content: &Content, object: &Object, animation: Animation, event
     found.map_or_else(|| millis(content, object, animation), |event| (event.time * 1000.0) as u32)
 }
 
-/// Lets every body in the area go on with what it does.
+/// Lets every body in the area go on with what it does, also those that are gone and still to be seen.
 pub(crate) fn advance(ctx: &mut Ctx<'_>) {
-    let content = ctx.content;
     let now = Moment { time: ctx.world.clock.now(), step: ctx.world.clock.step() };
     for id in ctx.world.objects.placed().to_vec() {
         let is_down = is_down(ctx.world, id);
         let World { objects, random, .. } = &mut *ctx.world;
-        let Some(object) = objects.get_mut(id) else { continue };
-        let shown = things::shown(object).filter(|shown| *shown != object.animation.wanted());
-        let is_due = object.creature().is_some_and(|creature| creature.manner.is_due(&object.animation, now.time));
-        if shown.is_none() && !is_due && !object.animation.is_busy(now) {
-            continue;
+        if let Some(object) = objects.get_mut(id) {
+            go_on(object, is_down, now, ctx.content, &mut random.motions);
         }
-        let Some(body) = Body::of(object, content) else { continue };
-        let mut state = std::mem::take(&mut object.animation);
-        if let Some(shown) = shown {
-            state.want(shown, 1.0, &body);
-        }
-        state.advance(now, &body);
-        if !is_down {
-            let is_wounded = is_wounded(object, content);
-            if let Some(creature) = object.creature_mut() {
-                creature.manner.advance(&mut state, now, &body, is_wounded, &mut random.motions);
-            }
-        }
-        object.animation = state;
     }
+    let World { ghosts, random, .. } = &mut *ctx.world;
+    ghosts.objects_mut().for_each(|object| go_on(object, true, now, ctx.content, &mut random.motions));
+}
+
+fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, random: &mut Random) {
+    let shown = things::shown(object).filter(|shown| *shown != object.animation.wanted());
+    let is_due = object.creature().is_some_and(|creature| creature.manner.is_due(&object.animation, now.time));
+    if shown.is_none() && !is_due && !object.animation.is_busy(now) {
+        return;
+    }
+    let Some(body) = Body::of(object, content) else { return };
+    let mut state = std::mem::take(&mut object.animation);
+    if let Some(shown) = shown {
+        state.want(shown, 1.0, &body);
+    }
+    state.advance(now, &body);
+    if !is_down {
+        let is_wounded = is_wounded(object, content);
+        if let Some(creature) = object.creature_mut() {
+            creature.manner.advance(&mut state, now, &body, is_wounded, random);
+        }
+    }
+    object.animation = state;
 }

@@ -188,6 +188,7 @@ fn camera(options: &Options, assets: &Assets) -> Result<Camera, Box<dyn Error>> 
         forward: (at - eye).normalize(),
         up: Vec3::Z,
         field_of_view,
+        ..Camera::default()
     };
     if options.camera == "entry" {
         let file = assets.layers().find("module", ResType::IFO).ok_or("the module has no IFO")?;
