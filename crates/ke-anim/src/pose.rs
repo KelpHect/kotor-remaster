@@ -1,0 +1,198 @@
+use ke_formats::Lip;
+use ke_formats::model::{Property, Skin, Track};
+use ke_math::{Affine3, Mat3, Vec3};
+
+use crate::play::{Course, MOST_PLAYS, Play, Speech};
+use crate::sample::Value;
+use crate::skeleton::{BoundClip, Skeleton};
+
+/// A moment to draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Moment {
+    /// A step of the game.
+    pub step: u64,
+    /// How far it is on the way to the next step, from 0 to 1.
+    pub fraction: f32,
+}
+
+/// A skeleton at a moment.
+///
+/// Making one is cheap and takes no memory from the heap. The work is done by the functions that ask for values.
+#[derive(Clone, Debug)]
+pub struct Pose<'a> {
+    skeleton: &'a Skeleton,
+    moment: Moment,
+    /// What moves it, in the order in which it is applied.
+    running: [Option<Running<'a>>; MOST],
+}
+
+/// The most that moves a model: plays and a spoken line.
+const MOST: usize = MOST_PLAYS + 1;
+
+/// The share of an older pose that can't be seen any more.
+const FORGOTTEN: f32 = 1e-6;
+
+/// A play, or a line that is spoken.
+#[derive(Clone, Copy, Debug)]
+struct Running<'a> {
+    clip: BoundClip<'a>,
+    course: Course,
+    lip: Option<&'a Lip>,
+}
+
+impl<'a> Pose<'a> {
+    /// The pose of a model. `plays` are in the order of a [`Playlist`](crate::Playlist): the base, then the overlays, each
+    /// from old to new.
+    pub fn new(skeleton: &'a Skeleton, plays: &[Play], speech: Option<Speech<'a>>, moment: Moment) -> Self {
+        let mut running = [None; MOST];
+        let speech = speech.zip(skeleton.talk).map(|(speech, talk)| {
+            let clip = skeleton.bound(talk);
+            Running { clip, course: Course::of_speech(&speech, clip.animation), lip: Some(speech.lip) }
+        });
+        let plays = &plays[plays.len().saturating_sub(MOST_PLAYS)..];
+        let clips = plays.iter().map(|play| {
+            let clip = skeleton.bound(play.clip);
+            Running { clip, course: Course::new(play, clip.animation), lip: None }
+        });
+        running.iter_mut().zip(clips.chain(speech)).for_each(|(slot, one)| *slot = Some(one));
+        Self { skeleton, moment, running }
+    }
+
+    /// Fills in the place of every node in the space of the model.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there isn't one place for every node of the model.
+    pub fn places(&self, places: &mut [Affine3]) {
+        assert_eq!(places.len(), self.skeleton.bones.len(), "one place for every node");
+        for (node, bone) in self.skeleton.bones.iter().enumerate() {
+            let local = Affine3::from_scale_rotation_translation(
+                Vec3::splat(self.value(node, Property::SCALE, bone.scale)),
+                self.value(node, Property::ORIENTATION, bone.orientation),
+                self.value(node, Property::POSITION, bone.position),
+            );
+            places[node] = bone.parent.map_or(local, |parent| places[usize::from(parent)] * local);
+        }
+    }
+
+    /// A number that belongs to a node, such as the alpha of a mesh or the birth rate of an emitter. `default` is for
+    /// models that don't say it.
+    pub fn scalar(&self, node: usize, property: Property, default: f32) -> f32 {
+        self.other(node, property, default)
+    }
+
+    /// A vector that belongs to a node, such as the colour of a light. `default` is for models that don't say it.
+    pub fn vector(&self, node: usize, property: Property, default: Vec3) -> Vec3 {
+        self.other(node, property, default)
+    }
+
+    fn other<V: Value>(&self, node: usize, property: Property, default: V) -> V {
+        let model = self.skeleton.model();
+        let mut at_rest = model.rest_tracks(&model.nodes[node]).filter(|track| track.property == property);
+        self.value(node, property, at_rest.next().and_then(|track| V::sample(&track, 0.0)).unwrap_or(default))
+    }
+
+    fn value<V: Value>(&self, node: usize, property: Property, rest: V) -> V {
+        let Moment { step, fraction } = self.moment;
+        // Most of the time one play has its full weight, or nothing moves the node at all.
+        let mut moved = false;
+        for running in self.running.iter().rev().flatten() {
+            let Some(track) = running.clip.track(node, property) else { continue };
+            let course = &running.course;
+            if if fraction > 0.0 { course.holds(step) } else { course.weight(step) >= 1.0 } {
+                return running.sample(&track, step, fraction, rest);
+            }
+            moved = true;
+            if course.weight(step) > 0.0 || course.weight(step + 1) > 0.0 {
+                break;
+            }
+        }
+        if !moved {
+            return rest;
+        }
+        let mut channel = Channel { movers: [None; MOST], count: 0, rest };
+        for running in self.running.iter().flatten() {
+            if let Some(track) = running.clip.track(node, property) {
+                channel.movers[channel.count] = Some((running, track));
+                channel.count += 1;
+            }
+        }
+        let now = channel.after(step, channel.count, 1.0);
+        if fraction > 0.0 { now.blend(channel.step(now, step + 1), fraction) } else { now }
+    }
+}
+
+impl Running<'_> {
+    fn sample<V: Value>(&self, track: &Track<'_>, step: u64, fraction: f32, rest: V) -> V {
+        let time = self.course.time(step.saturating_sub(self.course.since) as f64 + f64::from(fraction));
+        let value = |time| self.clip.value(track, time, rest).unwrap_or(rest);
+        let Some(lip) = self.lip else { return value(time) };
+        // Every shape of the mouth is a moment of the clip (K1 0x00616310).
+        let shape = |key: usize| value((f32::from(lip.keys[key].shape) + 1.0) / 16.0 * self.clip.animation.length);
+        let next = lip.keys.partition_point(|key| key.time < time);
+        match next.checked_sub(1) {
+            _ if lip.keys.is_empty() => rest,
+            None => shape(0),
+            Some(last) if next == lip.keys.len() => shape(last),
+            Some(before) => {
+                let [from, to] = [before, next].map(|key| lip.keys[key].time);
+                shape(before).blend(shape(next), (time - from) / (to - from))
+            }
+        }
+    }
+}
+
+/// One property of one node, with all that moves it.
+struct Channel<'p, 'a, V> {
+    movers: [Option<(&'p Running<'a>, Track<'a>)>; MOST],
+    count: usize,
+    rest: V,
+}
+
+impl<V: Value> Channel<'_, '_, V> {
+    /// The value after the first `count` movers have done their part in a step. The result has only the `share` in what is
+    /// asked for, and what is too small to matter isn't worked out.
+    fn after(&self, step: u64, count: usize, share: f32) -> V {
+        let movers = self.movers[..count].iter().enumerate().rev();
+        let mut active = movers.filter_map(|(index, mover)| {
+            let (running, track) = mover.as_ref()?;
+            let weight = running.course.weight(step);
+            (weight > 0.0).then_some((index, running, track, weight))
+        });
+        if let Some((index, running, track, weight)) = active.next() {
+            let value = running.sample(track, step, 0.0, self.rest);
+            let left = share * (1.0 - weight);
+            return if left < FORGOTTEN { value } else { self.after(step, index, left).blend(value, weight) };
+        }
+        let earlier = self.movers.iter().flatten().filter_map(|(running, _)| running.course.last_before(step));
+        earlier.max().map_or(self.rest, |step| self.after(step, self.count, share))
+    }
+
+    /// The value after a step, from that before it.
+    fn step(&self, before: V, step: u64) -> V {
+        self.movers.iter().flatten().fold(before, |value, (running, track)| {
+            let weight = running.course.weight(step);
+            if weight > 0.0 { value.blend(running.sample(track, step, 0.0, self.rest), weight) } else { value }
+        })
+    }
+}
+
+/// The place of a model that hangs on a node of another: a head, a weapon, a mask. It takes over the position and the
+/// turn of the node, but not its scale.
+pub fn attach(node: &Affine3) -> Affine3 {
+    let columns = node.matrix3.to_cols().map(|column| column.normalize_or_zero());
+    Affine3 { matrix3: Mat3::from_cols(columns[0], columns[1], columns[2]), translation: node.translation }
+}
+
+/// Fills in the matrices that take the vertices of a skin from where they were made to where they are in the space of the
+/// model, one for every bone. `places` are those of the model's nodes.
+///
+/// # Panics
+///
+/// Panics when there isn't one matrix for every bone.
+pub fn skin(skin: &Skin, places: &[Affine3], matrices: &mut [Affine3]) {
+    assert_eq!(matrices.len(), skin.bones.len(), "one matrix for every bone");
+    for (matrix, bone) in matrices.iter_mut().zip(&skin.bones) {
+        *matrix = places[bone.node] * Affine3::from_rotation_translation(bone.rotation, bone.translation);
+    }
+}

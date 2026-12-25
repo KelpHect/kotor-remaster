@@ -1,0 +1,108 @@
+use ke_formats::model::{Keys, Track};
+use ke_math::{Quat, Vec3, acos, sin_cos};
+
+/// Something a track gives for every moment.
+pub(crate) trait Value: Copy {
+    /// The value at a time in seconds. Before the first key it is that of the first, after the last that of the last.
+    /// Nothing when the track holds something else.
+    fn sample(track: &Track<'_>, time: f32) -> Option<Self>;
+
+    /// The value a `share` of the way to `other`, from 0 to 1.
+    fn blend(self, other: Self, share: f32) -> Self;
+
+    /// This value and a step away from it, for tracks that say how far something is from its place at rest.
+    fn plus(self, step: Self, scale: f32) -> Self;
+}
+
+impl Value for f32 {
+    fn sample(track: &Track<'_>, time: f32) -> Option<Self> {
+        match track.keys {
+            Keys::Scalars(keys) => keyed(track.times, keys, time, |key| *key, |a, b, share| a.blend(*b, share)),
+            _ => None,
+        }
+    }
+
+    fn blend(self, other: Self, share: f32) -> Self {
+        self + (other - self) * share
+    }
+
+    fn plus(self, step: Self, scale: f32) -> Self {
+        self + step * scale
+    }
+}
+
+impl Value for Vec3 {
+    fn sample(track: &Track<'_>, time: f32) -> Option<Self> {
+        match track.keys {
+            Keys::Vectors(keys) => keyed(track.times, keys, time, |key| *key, |a, b, share| a.blend(*b, share)),
+            Keys::Curves(keys) => keyed(track.times, keys, time, |[value, ..]| *value, curve),
+            _ => None,
+        }
+    }
+
+    fn blend(self, other: Self, share: f32) -> Self {
+        self + (other - self) * share
+    }
+
+    fn plus(self, step: Self, scale: f32) -> Self {
+        self + step * scale
+    }
+}
+
+impl Value for Quat {
+    fn sample(track: &Track<'_>, time: f32) -> Option<Self> {
+        let open = |key: &u32| Keys::unpack_rotation(*key);
+        match track.keys {
+            Keys::Rotations(keys) => keyed(track.times, keys, time, |key| *key, |a, b, share| a.blend(*b, share)),
+            Keys::PackedRotations(keys) => {
+                keyed(track.times, keys, time, open, |a, b, share| open(a).blend(open(b), share))
+            }
+            _ => None,
+        }
+    }
+
+    /// Turns evenly, the shorter way round (K1 0x004a9e00, K2 0x00515390).
+    ///
+    /// The original doesn't turn at all when both are so close that their product rounds to 1. That leaves an error of up
+    /// to 0.0003 radians, which differs from frame to frame. Here the last bit of the way is a straight line.
+    fn blend(self, other: Self, share: f32) -> Self {
+        let cosine = self.dot(other);
+        let (other, cosine) = if cosine < 0.0 { (-other, -cosine) } else { (other, cosine) };
+        let (a, b) = if cosine > 0.999_999 {
+            (1.0 - share, share)
+        } else {
+            let (angle, share) = (acos(cosine.into()), f64::from(share));
+            let part = |share: f64| (sin_cos(share * angle).0 / sin_cos(angle).0) as f32;
+            (part(1.0 - share), part(share))
+        };
+        let mix = |from: f32, to: f32| from * a + to * b;
+        Self::from_xyzw(mix(self.x, other.x), mix(self.y, other.y), mix(self.z, other.z), mix(self.w, other.w))
+    }
+
+    fn plus(self, step: Self, _scale: f32) -> Self {
+        self * step
+    }
+}
+
+/// Finds the keys around a time (K1 0x00482b70) and takes the value of one or of the way between both.
+fn keyed<K, V>(
+    times: &[f32],
+    keys: &[K],
+    time: f32,
+    value: impl Fn(&K) -> V,
+    between: impl Fn(&K, &K, f32) -> V,
+) -> Option<V> {
+    let next = times.partition_point(|key| *key < time);
+    let Some(before) = next.checked_sub(1) else { return keys.first().map(value) };
+    let (Some(from), Some(to)) = (keys.get(before), keys.get(next)) else { return keys.last().map(value) };
+    Some(between(from, to, (time - times[before]) / (times[next] - times[before])))
+}
+
+/// A cubic Bézier curve. Its control points are given from their keys (K1 0x00482d20, 0x004ac110).
+fn curve([from, _, leaving]: &[Vec3; 3], [to, arriving, _]: &[Vec3; 3], share: f32) -> Vec3 {
+    let rest = 1.0 - share;
+    *from * (rest * rest * rest)
+        + (*from + *leaving) * (3.0 * share * rest * rest)
+        + (*to + *arriving) * (3.0 * share * share * rest)
+        + *to * (share * share * share)
+}

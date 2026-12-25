@@ -5,6 +5,10 @@ version = 4
 [[package]]
 name = "ke-anim"
 version = "0.1.0"
+dependencies = [
+ "ke-formats",
+ "ke-math",
+]
 
 [[package]]
 name = "ke-assets"

@@ -270,6 +270,35 @@ impl Tracks {
         }
     }
 
+    /// Adds the tracks of a node, for models made in code.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a track has another number of times than of values, or more than 65,535.
+    pub fn add(&mut self, tracks: &[Track<'_>]) -> TrackSpan {
+        fn store<T: Copy>(all: &mut Vec<T>, keys: &[T], track: &Track<'_>) -> u32 {
+            assert_eq!(keys.len(), track.times.len(), "{:?} has a time for every value", track.property);
+            all.extend(keys);
+            index(all.len() - keys.len())
+        }
+        let first = self.next();
+        for track in tracks {
+            let count = u16::try_from(track.times.len()).expect("a track has at most 65,535 keys");
+            let (shape, first_key) = match track.keys {
+                Keys::Scalars(keys) => (Shape::Scalars, store(&mut self.scalars, keys, track)),
+                Keys::Vectors(keys) => (Shape::Vectors, store(&mut self.vectors, keys, track)),
+                Keys::Curves(keys) => (Shape::Curves, store(&mut self.curves, keys, track)),
+                Keys::Rotations(keys) => (Shape::Rotations, store(&mut self.rotations, keys, track)),
+                Keys::PackedRotations(keys) => (Shape::PackedRotations, store(&mut self.packed, keys, track)),
+            };
+            let first_time = index(self.times.len());
+            self.times.extend(track.times);
+            let (property, additive) = (track.property, track.additive);
+            self.entries.push(Entry { property, additive, shape, count, first_time, first_key });
+        }
+        TrackSpan { first, count: self.next() - first }
+    }
+
     /// Where the next track goes.
     pub(super) fn next(&self) -> u32 {
         index(self.entries.len())
