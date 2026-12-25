@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "forks/*", "xtask"]
 # The launcher keeps its own lock file, toolchain pin and static CRT.
 exclude = ["launcher", "workspace", "engine", "tools"]
 
@@ -31,7 +31,7 @@ ke-rules = { path = "crates/ke-rules" }
 ke-script = { path = "crates/ke-script" }
 ke-tools = { path = "crates/ke-tools" }
 ke-ui = { path = "crates/ke-ui" }
-windows = "0.101"
+windows = { path = "forks/windows" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -16,6 +16,12 @@ on 2026-11-21; re-check when a pin changes.
 | dr_mp3 (dr_libs) | https://github.com/mackron/dr_libs | vendored `engine/third_party/dr_libs/dr_mp3.h` | Public domain (Unlicense) OR MIT-0; text in `engine/third_party/dr_libs/LICENSE` | Vendored single header |
 | AMD FidelityFX SDK (FSR) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK | `v2.4.0` | MIT; text in `engine/third_party/fidelityfx/LICENSE` | API headers vendored; on Windows the signed runtime DLLs are copied beside the executable (`KOTOR_FSR_RUNTIME`) |
 
+## Built into the Rust engine
+
+| Component | Source | Version | License | How it is used |
+|---|---|---|---|---|
+| windows (Windows bindings) | https://github.com/microsoft/windows-rs | 0.101.0 | MIT OR Apache-2.0, Copyright (c) Microsoft Corporation; texts in `forks/windows/` | Cut down and rewritten in `forks/windows`, see its `NOTES.md` |
+
 ## Built into the Rust launcher
 
 | Component | License | How it is used |

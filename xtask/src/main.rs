@@ -113,34 +113,6 @@ fn run(command: &mut Command) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// Crates from crates.io that are still being replaced ([ADR 0007](../../docs/adr/0007-dependencies.md)).
-    const LEFT: [&str; 24] = [
-        "anyhow",
-        "bitflags",
-        "proc-macro2",
-        "quote",
-        "raw-window-handle",
-        "syn",
-        "thiserror",
-        "thiserror-impl",
-        "tracing",
-        "tracing-core",
-        "unicode-ident",
-        "once_cell",
-        "pin-project-lite",
-        "windows",
-        "windows-collections",
-        "windows-core",
-        "windows-future",
-        "windows-implement",
-        "windows-interface",
-        "windows-link",
-        "windows-numerics",
-        "windows-result",
-        "windows-strings",
-        "windows-threading",
-    ];
-
     #[test]
     fn the_lock_file_names_no_package_from_outside() {
         let lock = fs::read_to_string(root().join("Cargo.lock")).expect("the lock file is committed");
@@ -148,7 +120,6 @@ mod tests {
             .split("[[package]]")
             .filter(|package| package.contains("\nsource = "))
             .filter_map(|package| package.split('"').nth(1))
-            .filter(|name| !LEFT.contains(name))
             .collect();
         assert!(
             outside.is_empty(),

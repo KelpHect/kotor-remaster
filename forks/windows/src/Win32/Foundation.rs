@@ -1,0 +1,69 @@
+// Written by tools/windows/bindings.py from Microsoft's crate windows 0.101.0 (MIT or Apache-2.0).
+// Don't edit: use a new name in a crate and run the tool again.
+
+use crate::core as windows_core;
+
+#[inline]
+pub unsafe fn CloseHandle(hobject: HANDLE) -> windows_core::Result<()> {
+    windows_core::import!("kernel32.dll" "system" fn CloseHandle(_: HANDLE) -> windows_core::BOOL);
+    unsafe { CloseHandle(hobject) }.ok()
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HANDLE(pub *mut core::ffi::c_void);
+impl HANDLE {
+    pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
+}
+impl From<HWND> for HANDLE { fn from(value: HWND) -> Self { Self(value.0) } }
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HINSTANCE(pub *mut core::ffi::c_void);
+impl HINSTANCE {
+    pub fn is_invalid(&self) -> bool { self.0.is_null() }
+}
+impl From<HMODULE> for HINSTANCE { fn from(value: HMODULE) -> Self { Self(value.0) } }
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HMODULE(pub *mut core::ffi::c_void);
+impl HMODULE {
+    pub fn is_invalid(&self) -> bool { self.0.is_null() }
+}
+impl From<HINSTANCE> for HMODULE { fn from(value: HINSTANCE) -> Self { Self(value.0) } }
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HWND(pub *mut core::ffi::c_void);
+impl HWND {
+    pub fn is_invalid(&self) -> bool { self.0.is_null() }
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LPARAM(pub isize);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LRESULT(pub isize);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LUID {
+    pub LowPart: u32,
+    pub HighPart: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct POINT {
+    pub x: i32,
+    pub y: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RECT {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WAIT_EVENT(pub u32);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WPARAM(pub usize);

@@ -1,0 +1,11 @@
+[package]
+name = "windows"
+description = "The part of Microsoft's Windows bindings that our crates use. NOTES.md has origin, audit and how to add a call."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT OR Apache-2.0"
+
+[lints]
+workspace = true

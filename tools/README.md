@@ -43,6 +43,7 @@ Nothing here redistributes game assets or decompiled code. Generated data goes u
 | `harness/sprint1_probes.py`, `sprint1_dynamic_run.py`, `sprint1_hooks.js` | Consent-gated dynamic probe harness (one owned game instance; install sentinels); `SP1_HARDWARE=1` / `SP1_PROFILE` select a non-Mesa profile copy | `docs/recon/22_DYNAMIC_P1.md` |
 | `harness/thumb_shim.py` | Clean-room F4 save-thumbnail shim: nearest-neighbour resampler + 24-bpp TGA writer, matched by the Frida hook replacing `0x45dad0` | `python tools/harness/thumb_shim.py --out <Screen.tga>` |
 | `scripts/residuals.py` | Machine-readable disposition of open script and format residuals | `python -m tools.scripts.residuals --corpus ... --usage ... --out ...` |
+| `windows/bindings.py` | Writes the Windows bindings in `forks/windows` from the names our crates use; run it after using a new Windows call | `python tools/windows/bindings.py`; `forks/windows/NOTES.md` |
 | `viewer/` | Tools-side textured area renderer + `.gui` screen renderer (pure-Python PNG) | `docs/recon/24_VIEWER.md` |
 
 ```bash
