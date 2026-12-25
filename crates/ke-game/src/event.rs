@@ -11,8 +11,10 @@ use ke_script::{Action, Continuation, Text};
 use crate::ai;
 use crate::area;
 use crate::clock::Time;
+use crate::module;
 use crate::object::{Hook, ObjectType};
 use crate::script::{Ctx, Table};
+use crate::trigger;
 
 /// The queue, ordered by time. Events of the same moment stay in the order in which they were posted
 /// (K1 0x004afdb0).
@@ -63,6 +65,10 @@ pub enum Signal {
     ModuleLoad,
     /// The player's character arrived in the module.
     PlayerEnter(ObjectId),
+    /// A creature clicked it, or walked up to it to go through.
+    Click(ObjectId),
+    /// The picture is dark, and the crossing that this creature began goes on.
+    Cross(ObjectId, u8),
 }
 
 /// How a creature noticed or lost another.
@@ -158,6 +164,10 @@ fn deliver(ctx: &mut Ctx<'_>, event: Event) {
 /// The object remembers what the event says, and runs its script for it.
 fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
     let Some(object) = ctx.world.objects.get_mut(target) else { return };
+    let is_passage = object.door().is_some_and(|door| door.passage.is_some());
+    if object.object_type() == ObjectType::Trigger {
+        return trigger::hear(ctx, caller, target, signal);
+    }
     let last = &mut object.last;
     let hook = match signal {
         Signal::Heartbeat => Hook::Heartbeat,
@@ -167,13 +177,6 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
         }
         Signal::UserDefined(number) => {
             last.user_defined = number;
-            // The script of a trigger runs on whoever sent the event, not on the trigger (K1 0x0058f140).
-            if object.object_type() == ObjectType::Trigger {
-                if let Some(script) = object.hooks.get(Hook::UserDefined) {
-                    ctx.run(script, caller);
-                }
-                return;
-            }
             Hook::UserDefined
         }
         Signal::Enter(creature) => {
@@ -189,6 +192,14 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
             last.entering = creature;
             Hook::PlayerEnter
         }
+        Signal::Click(creature) => {
+            last.entering = creature;
+            if is_passage {
+                return module::cross(ctx, target, creature);
+            }
+            Hook::Click
+        }
+        Signal::Cross(creature, number) => return module::finish_crossing(ctx, target, creature, number),
     };
     ctx.run_hook(target, hook);
 }

@@ -34,6 +34,11 @@ impl Senses {
         Self { sight, hearing, noticed: Vec::new() }
     }
 
+    /// Forgets the creatures for which `gone` holds. Nobody hears that they vanished.
+    pub(crate) fn forget(&mut self, gone: impl Fn(ObjectId) -> bool) {
+        self.noticed.retain(|noticed| !gone(noticed.creature));
+    }
+
     /// How it notices this creature, if it does.
     pub fn of(&self, creature: ObjectId) -> Option<Noticed> {
         self.noticed.iter().find(|noticed| noticed.creature == creature).copied()

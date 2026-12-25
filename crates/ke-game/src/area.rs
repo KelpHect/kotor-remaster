@@ -8,8 +8,10 @@ use ke_script::{Action, Text};
 
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
+use crate::module::Stage;
 use crate::object::{Object, ObjectType};
 use crate::script::{Ctx, Table};
+use crate::trigger::Region;
 use crate::turn::Level;
 use crate::world::World;
 
@@ -26,8 +28,12 @@ pub struct Module {
     pub entry: Vec3,
     /// Which way the player looks then.
     pub entry_direction: Vec3,
-    /// Whether the area is still coming to life and the party hasn't arrived.
-    pub opening: bool,
+    /// The hour in which the night ends.
+    pub dawn: u8,
+    /// The hour in which it begins.
+    pub dusk: u8,
+    /// How far the visit of the party is.
+    pub stage: Stage,
 }
 
 /// Another module that the party goes to.
@@ -59,22 +65,33 @@ pub struct Area {
     pub occupied: bool,
     /// Whether the player may not use everything as usual: `SetPlayerRestrictMode`.
     pub restricted: bool,
+    /// Whether the player can't go back to the ship or change the party on the map.
+    pub unescapable: bool,
+    /// The ground that notices who is on it, in the order in which it came.
+    pub regions: Vec<Region>,
+    /// The number of the crossing to another module that has begun, while the picture turns dark.
+    pub crossing: Option<u8>,
+    /// The number of the last one.
+    pub(crate) last_crossing: u8,
     /// Where `GetNextObjectInArea` goes on in the list of objects.
     pub cursor: u32,
 }
 
-/// Whether an object is new to the area or was there before.
+/// How an object comes into the area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arrival {
-    /// It is new. Creatures make the area run its script for entering.
+    /// With the module, out of an encounter, or as the player's character. Creatures make the area run its script for
+    /// entering.
     New,
-    /// It was there when the game was saved or the module was left.
-    Restored,
+    /// It was there when the module was left, or a script created it, or it is a companion. The area doesn't hear of it
+    /// (K1 0x0052f820, 0x00565130).
+    Quiet,
 }
 
 /// Puts an object into the area, at the position it has (K1 0x0050dfd0, 0x004fa100).
 ///
-/// The area hears of every new creature, not only of the player's: its script for entering runs once for each.
+/// The area hears of every new creature, not only of the player's: its script for entering runs once for each. Triggers
+/// around the place don't notice it before it moves; [`jump`](crate::trigger::jump) there tells them at once.
 pub fn enter(world: &mut World, id: ObjectId, arrival: Arrival) {
     let Some(object) = world.objects.get(id) else { return };
     let kind = object.object_type();
@@ -122,6 +139,7 @@ pub fn leave(world: &mut World, id: ObjectId) {
         return;
     }
     world.objects.unplace(id);
+    world.area.regions.retain(|region| region.object != id);
     if !is_creature || world.is_dead(id) {
         return;
     }
@@ -164,6 +182,11 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::SetPlayerRestrictMode, |ctx: &mut Ctx<'_>, restricted: bool| {
         ctx.world.area.restricted = restricted;
     });
+    table.add(Action::SetAreaUnescapable, |ctx: &mut Ctx<'_>, unescapable: bool| {
+        ctx.world.area.unescapable = unescapable;
+    });
+    table.add(Action::GetAreaUnescapable, |ctx: &mut Ctx<'_>| ctx.world.area.unescapable);
+    table.add(Action::GetTransitionTarget, get_transition_target);
     // It holds for the party only (K1 0x0053cf70).
     table.add(Action::GetPlayerRestrictMode, |ctx: &mut Ctx<'_>, creature: ObjectId| {
         ctx.world.area.restricted && ctx.world.party.contains(creature)
@@ -188,6 +211,18 @@ fn start_new_module(
     let mut movies = ctx.world.destination.take().map(|destination| destination.movies).unwrap_or_default();
     movies.extend([movie1, movie2, movie3, movie4, movie5, movie6].iter().filter_map(name));
     ctx.world.destination = Some(Destination { module, waypoint, movies });
+}
+
+/// The object that a door or a trigger leads to, if it is in this module (K1 0x0053e3c0).
+fn get_transition_target(ctx: &mut Ctx<'_>, place: ObjectId) -> ObjectId {
+    let objects = &ctx.world.objects;
+    let Some(object) = objects.get(place) else { return ObjectId::INVALID };
+    let Some(passage) = object.passage() else { return ObjectId::INVALID };
+    // Only triggers mind what the tag names. For doors the first object that has it will do (K1 0x00589580).
+    let is_to_waypoint = passage.is_to_waypoint && object.trigger().is_some();
+    let is_waypoint = |id: ObjectId| objects.get(id).map(Object::object_type) == Some(ObjectType::Waypoint);
+    let targets = objects.by_tag(passage.target.as_bytes());
+    targets.iter().copied().find(|id| !is_to_waypoint || is_waypoint(*id)).unwrap_or_default()
 }
 
 /// The area that an object is in, or itself when it is the area. The module is in none (K1 0x005366a0).

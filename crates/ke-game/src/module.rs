@@ -1,26 +1,98 @@
-//! Opening a module: every object of its area is made, then the player arrives.
+//! Going from module to module: every object of the new area is made or comes back as the party left it, then the player
+//! arrives.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 
-use ke_formats::area::{Are, Git, Placed};
+use ke_formats::area::{Are, EncounterPlace, Git, Placed};
 use ke_formats::gff::Gender;
 use ke_formats::ifo::{Ifo, ModuleScripts};
-use ke_formats::objects::Source;
-use ke_formats::{Game, ResId, ResRef, ResType};
-use ke_frame::ObjectId;
+use ke_formats::objects::{Link, Source};
+use ke_formats::{Game, ResId, ResRef, ResType, Walkmesh};
+use ke_frame::{ObjectId, Words};
+use ke_math::Vec3;
+use ke_reflect::Reflect;
+use ke_script::Text;
 
-use crate::ai;
+use crate::ai::{self, Routine};
 use crate::area::{self, Area, Arrival, Destination, Module};
 use crate::clock::Clock;
 use crate::content::{Content, Template};
-use crate::event::Signal;
+use crate::event::{Event, Events, Last, Signal, What};
 use crate::faction::Factions;
 use crate::globals::{Global, Globals};
 use crate::object::{Hook, Hooks, Kind, Object, ObjectType, template};
 use crate::random::Random;
+use crate::script::Ctx;
+use crate::trigger::{self, Region};
 use crate::turn::Level;
 use crate::world::World;
+
+/// How far the visit of a module is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub enum Stage {
+    /// The area is still coming to life and the party hasn't arrived.
+    Opening,
+    /// The party is there.
+    #[default]
+    Open,
+    /// The party is on its way to another module, and the area has heard of it.
+    Left,
+}
+
+/// Where a door or a trigger leads.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct Passage {
+    /// The module on the other side. Without one nobody gets through: the games have no ways inside of an area.
+    pub module: ResRef,
+    /// The tag of the waypoint to arrive at.
+    pub target: Text,
+    /// Whether it says itself that this is a waypoint, and not a door.
+    pub is_to_waypoint: bool,
+    /// What the player reads about it.
+    pub name: Words,
+}
+
+impl Passage {
+    /// The way of a door, unless it leads nowhere (K1 0x005890d0).
+    pub(crate) fn of_door(link: &Link, content: &Content) -> Option<Self> {
+        matches!(link.kind, 1 | 2).then(|| Self::read(link, content))
+    }
+
+    /// The way of a trigger whose kind says that it is one.
+    pub(crate) fn read(link: &Link, content: &Content) -> Self {
+        Self {
+            module: link.module,
+            target: link.target.as_str().into(),
+            is_to_waypoint: link.kind == 2,
+            name: content.phrase(&link.destination, Gender::Male),
+        }
+    }
+}
+
+/// What the world remembers of modules that the party has left.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct Visits {
+    /// The modules.
+    pub modules: BTreeMap<ResRef, Arc<Visited>>,
+    /// What the factions thought of each other when the party left the last one of these.
+    factions: Option<Factions>,
+}
+
+/// A module that the party has left, as it finds it when it comes back.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct Visited {
+    /// Its area.
+    area: Area,
+    /// Everything that belongs to it, in the order in which it comes back. The module and the area are the first two.
+    objects: Vec<Object>,
+    /// Which of the objects stood in the area.
+    placed: Vec<ObjectId>,
+    /// What was about to happen. The clock goes on while the party is away, so most of it is late by then.
+    events: Events,
+}
 
 /// Why a module can't be opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,10 +117,15 @@ impl Error for OpenError {}
 /// Starts a campaign: declares its variables and sets its clock. Then [`open`] the first module.
 pub fn begin(world: &mut World, content: &Content) {
     world.globals = declared_globals(content);
-    world.factions = content.table("repute").map(Factions::read).unwrap_or_default();
+    world.factions = first_factions(content);
     if let Some(information) = information(content) {
         world.clock = Clock::starting_at(information.start.hour, information.minutes_per_hour);
     }
+}
+
+/// What the factions think of each other before anybody has changed it.
+fn first_factions(content: &Content) -> Factions {
+    content.table("repute").map(Factions::read).unwrap_or_default()
 }
 
 /// What the module says about itself. The file has the same name in every module.
@@ -81,8 +158,8 @@ fn declared_globals(content: &Content) -> Globals {
     globals
 }
 
-/// Replaces the area by that of the module in `content`, which is the destination, and makes all its objects. The party
-/// arrives a little later, when everybody there has come to life.
+/// Replaces the area by that of the module in `content`, which is the destination. All its objects are made, or come back if
+/// the party was there before. The party arrives a little later, when everybody there has come to life.
 ///
 /// # Errors
 ///
@@ -93,18 +170,43 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
     let header: &Are = content.get(ResId::new(area_name, ResType::ARE)).ok_or(OpenError::NoArea(area_name))?;
     let objects: &Git = content.get(ResId::new(area_name, ResType::GIT)).ok_or(OpenError::NoArea(area_name))?;
 
-    clear(world);
+    leave_behind(world, content, destination.module);
     world.destination = None;
-    let mut module = Object::new(Kind::Module, content.encode(&information.tag));
-    module.hooks = module_hooks(&information.scripts);
+    world.clock.set_minutes_per_hour(information.minutes_per_hour);
+    let visited = world.visits.modules.remove(&destination.module);
+    let object = match visited {
+        Some(visited) if is_kept(content, destination.module) => come_back(world, Arc::unwrap_or_clone(visited)),
+        _ => {
+            let mut module = Object::new(Kind::Module, content.encode(&information.tag));
+            module.hooks = module_hooks(&information.scripts);
+            let module = world.objects.add(module);
+            make_area(world, content, area_name, header);
+            add_objects(world, content, objects);
+            module
+        }
+    };
     world.module = Module {
         name: destination.module,
         title: content.words(&information.name, Gender::Male),
-        object: world.objects.add(module),
+        object,
         entry: information.entry_position,
         entry_direction: information.entry_direction.extend(0.0),
-        opening: true,
+        dawn: information.dawn_hour,
+        dusk: information.dusk_hour,
+        stage: Stage::Opening,
     };
+    // Only waypoints count, not doors with the same tag (K1 0x004b3d10).
+    let same_tag = world.objects.by_tag(destination.waypoint.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
+    let mut waypoints = same_tag.filter(|object| object.object_type() == ObjectType::Waypoint);
+    if let Some(waypoint) = waypoints.next() {
+        (world.module.entry, world.module.entry_direction) = (waypoint.position(), waypoint.orientation);
+    }
+    world.events.signal(world.clock.now(), object, object, Signal::ModuleLoad);
+    Ok(())
+}
+
+/// Makes the area itself.
+fn make_area(world: &mut World, content: &Content, name: ResRef, header: &Are) {
     let mut area = Object::new(Kind::Area, content.encode(&header.tag));
     area.hooks = template::hooks([
         (Hook::Enter, header.scripts.on_enter),
@@ -112,16 +214,8 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
         (Hook::Heartbeat, header.scripts.on_heartbeat),
         (Hook::UserDefined, header.scripts.on_user_defined),
     ]);
-    world.area = Area { name: area_name, object: world.objects.add(area), ..Area::default() };
-    add_objects(world, content, objects);
-    // Only waypoints count, not doors with the same tag (K1 0x004b3d10).
-    let same_tag = world.objects.by_tag(destination.waypoint.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
-    let mut waypoints = same_tag.filter(|object| object.object_type() == ObjectType::Waypoint);
-    if let Some(waypoint) = waypoints.next() {
-        (world.module.entry, world.module.entry_direction) = (waypoint.position(), waypoint.orientation);
-    }
-    world.events.signal(world.clock.now(), world.module.object, world.module.object, Signal::ModuleLoad);
-    Ok(())
+    let object = world.objects.add(area);
+    world.area = Area { name, object, unescapable: header.unescapable, ..Area::default() };
 }
 
 fn module_hooks(scripts: &ModuleScripts) -> Hooks {
@@ -169,23 +263,39 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
         Some(creature)
     });
     add_all(world, content, &area.items, |from, place, _| template::item(from, content).at(place.position));
-    add_all(world, content, &area.doors, |from, place, _| {
+    // Where a way out leads is said by the area, not by the template (K1 0x0050a350, 0x0058c5f0).
+    let doors = add_all(world, content, &area.doors, |from, place, _| {
         let mut door = template::door(from, content).at(place.position);
         door.orientation = template::bearing(place.bearing);
+        if let Some(part) = door.door_mut() {
+            part.passage = Passage::of_door(&place.link, content);
+        }
         // K2 can give each its own name (K2 0x00619e60).
         match &place.k2_tag {
             Some(tag) if content.game() == Game::K2 => door.tagged(content.encode(tag)),
             _ => door,
         }
     });
-    add_all(world, content, &area.triggers, |from, place, _| {
+    for (id, _) in doors {
+        if let Some(outline) = world.objects.get(id).and_then(|door| doorway(content, door)) {
+            world.area.regions.push(Region::new(id, outline));
+        }
+    }
+    let triggers = add_all(world, content, &area.triggers, |from, place, _| {
         let mut trigger = template::trigger(from, content).at(place.position);
-        if let Some(part) = trigger.trigger_mut() {
-            part.outline = place.corners.iter().map(|corner| place.position + *corner).collect();
+        if let Some(passage) = trigger.trigger_mut().and_then(|trigger| trigger.passage.as_mut()) {
+            *passage = Passage::read(&place.link, content);
         }
         trigger
     });
-    add_all(world, content, &area.encounters, |from, place, _| template::encounter(from, content).at(place.position));
+    let around = |place: Vec3, corners: &[Vec3]| corners.iter().map(|corner| place + *corner).collect();
+    for (id, place) in triggers {
+        world.area.regions.push(Region::new(id, around(place.position, &place.corners)));
+    }
+    let make = |from: &_, place: &EncounterPlace, _: &mut _| template::encounter(from, content).at(place.position);
+    for (id, place) in add_all(world, content, &area.encounters, make) {
+        world.area.regions.push(Region::new(id, around(place.position, &place.corners)));
+    }
     for entry in &area.waypoints {
         add(world, template::waypoint(&entry.waypoint, content));
     }
@@ -202,37 +312,162 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
     });
 }
 
-/// Makes the objects of a list. An entry whose template is missing or makes no sense makes none.
-fn add_all<T: Template, P, O: Into<Option<Object>>>(
+/// Makes the objects of a list, and gives back their numbers and what the area says about them. An entry whose template is
+/// missing or makes no sense makes none.
+fn add_all<'a, T: Template, P, O: Into<Option<Object>>>(
     world: &mut World,
     content: &Content,
-    list: &[Placed<T, P>],
+    list: &'a [Placed<T, P>],
     make: impl Fn(&T, &P, &mut Random) -> O,
-) {
+) -> Vec<(ObjectId, &'a P)> {
+    let mut added = Vec::new();
     for entry in list {
         let Some(from) = content.source(&entry.source) else { continue };
         let Some(mut object) = make(from, &entry.place, &mut world.random.turns).into() else { continue };
         if let Source::Template(name) = &entry.source {
             object.template = *name;
         }
-        add(world, object);
+        added.push((add(world, object), &entry.place));
     }
+    added
 }
 
-fn add(world: &mut World, object: Object) {
+fn add(world: &mut World, object: Object) -> ObjectId {
     let id = world.add(object);
     area::enter(world, id, Arrival::New);
+    id
 }
 
-/// Takes everything out of the world that belongs to the old module. The party stays, but stands nowhere.
-fn clear(world: &mut World) {
+/// The ground under a closed door: a rectangle around its mesh, turned with it (K1 0x00588940, 0x00596e40).
+fn doorway(content: &Content, object: &Object) -> Option<Vec<Vec3>> {
+    let table = content.table("genericdoors")?;
+    let model = table.text(usize::try_from(object.door()?.appearance).ok()?, table.column("modelname"))?;
+    let mesh: &Arc<Walkmesh> = content.get(ResId::new(ResRef::new(&format!("{model}0"))?, ResType::DWK))?;
+    let (first, others) = mesh.vertices.split_first()?;
+    let bounds = |(min, max): (Vec3, Vec3), vertex: &Vec3| (min.min(*vertex), max.max(*vertex));
+    let (min, max) = others.iter().fold((*first, *first), bounds);
+    let corners = [(min.x, max.y), (min.x, min.y), (max.x, min.y), (max.x, max.y)];
+    // A door that isn't turned looks along +Y.
+    let ahead = object.orientation;
+    let place = |(x, y): (f32, f32)| {
+        let corner = Vec3::new(x, y, min.z) + mesh.position;
+        let turned =
+            Vec3::new(corner.x * ahead.y + corner.y * ahead.x, corner.y * ahead.y - corner.x * ahead.x, corner.z);
+        object.position() + turned
+    };
+    Some(corners.map(place).to_vec())
+}
+
+/// The order in which the original makes the objects of a stored module again (K1 0x0050dd80).
+const COMING_BACK: [ObjectType; 12] = {
+    use ObjectType::*;
+    [Module, Area, Creature, Item, Door, Trigger, Encounter, Waypoint, Sound, Placeable, Store, AreaOfEffect]
+};
+
+/// Takes everything out of the world that belongs to the module. Most modules are kept for the time when the party comes
+/// back. The party stays, but stands nowhere.
+fn leave_behind(world: &mut World, content: &Content, next: ResRef) {
     let party = world.party.members().to_vec();
     for id in &party {
         world.objects.unplace(*id);
+        if let Some(object) = world.objects.get_mut(*id) {
+            start_anew(object, &mut world.random.turns);
+            object.tasks.clear();
+            if let Some(creature) = object.creature_mut() {
+                creature.routine.senses.forget(|_| true);
+            }
+        }
     }
-    world.objects.retain(|object| party.contains(&object.id()));
-    world.turns.retain(|id| party.contains(&id));
-    world.events.clear();
+    let mut objects = Vec::new();
+    let placed = world.objects.placed().to_vec();
+    for kind in COMING_BACK {
+        let is_placed = |object: &&Object| placed.contains(&object.id());
+        let standing =
+            placed.iter().filter_map(|id| world.objects.get(*id)).filter(|object| object.object_type() == kind);
+        let others = world.objects.of_type(kind).filter(|object| !is_placed(object) && !travels(world, object));
+        let ids: Vec<ObjectId> = standing.chain(others).map(Object::id).collect();
+        objects.extend(ids.into_iter().filter_map(|id| world.objects.remove(id)));
+    }
+    world.turns.retain(|id| world.objects.contains(id));
+    let events = std::mem::take(&mut world.events);
+    let area = std::mem::take(&mut world.area);
+    let name = world.module.name;
+    if !name.is_empty() && is_kept(content, name) {
+        world.visits.modules.insert(name, Arc::new(Visited { area, objects, placed, events }));
+        world.visits.factions = Some(world.factions.clone());
+    } else {
+        // What changed between the factions there is forgotten with the module (K1 0x004c3960, 0x004c9050).
+        world.factions = world.visits.factions.clone().unwrap_or_else(|| first_factions(content));
+    }
+    for name in forgotten(content, next) {
+        world.visits.modules.remove(&name);
+    }
+}
+
+/// Whether an object goes with the party.
+fn travels(world: &World, object: &Object) -> bool {
+    let party = &world.party;
+    party.contains(object.id()) || object.item().is_some_and(|item| party.contains(item.holder))
+}
+
+/// Whether the game remembers what happened in a module (K1 0x004b20e0).
+fn is_kept(content: &Content, module: ResRef) -> bool {
+    let find = || {
+        let table = content.table("modulesave")?;
+        table.int(table.row(module.as_str())?, table.column("includeinsave"))
+    };
+    find().is_none_or(|kept| kept != 0)
+}
+
+/// The modules that are forgotten when the party comes to this one, because the story has left them behind
+/// (K1 0x004b2380).
+fn forgotten(content: &Content, module: ResRef) -> Vec<ResRef> {
+    let find = || {
+        let table = content.table("modulesave")?;
+        let (group, name) = (table.column("savegroup"), table.column("modulename"));
+        let forgotten = table.int(table.row(module.as_str())?, table.column("deletesavegrouponenter"))?;
+        let rows = (0..table.rows()).filter(|row| table.int(*row, group) == Some(forgotten));
+        Some(rows.filter_map(|row| ResRef::new(table.text(row, name)?)).collect())
+    };
+    find().unwrap_or_default()
+}
+
+/// Puts a module back into the world as the party left it, and gives back its object.
+fn come_back(world: &mut World, visited: Visited) -> ObjectId {
+    let Visited { mut area, objects, placed, events } = visited;
+    let mut regions = std::mem::take(&mut area.regions);
+    area.occupied = false;
+    (world.area, world.events) = (area, events);
+    let module = objects.first().map(Object::id).unwrap_or_default();
+    for mut object in objects {
+        let id = object.id();
+        let was_spawned = object.creature().is_some_and(|creature| creature.routine.spawned);
+        start_anew(&mut object, &mut world.random.turns);
+        if let Some(creature) = object.creature_mut() {
+            creature.routine.spawned = was_spawned;
+            // Companions are other creatures in every module of the original, so only the player is still known.
+            let party = &world.party;
+            creature.routine.senses.forget(|other| party.contains(other) && party.player != other);
+        }
+        world.put_back(object);
+        if placed.contains(&id) {
+            area::enter(world, id, Arrival::Quiet);
+            world.area.regions.extend(regions.extract_if(.., |region| region.object == id));
+        }
+    }
+    module
+}
+
+/// Lets an object forget what the original doesn't store (K1 0x00500610, 0x004cec50): the rhythm of its heartbeat, its last
+/// events and whose ground it stands on. Members of the party even run their scripts for coming to life again.
+fn start_anew(object: &mut Object, random: &mut Random) {
+    (object.heartbeat, object.last) = (None, Last::default());
+    if let Some(creature) = object.creature_mut() {
+        creature.inside.clear();
+        let senses = std::mem::take(&mut creature.routine.senses);
+        creature.routine = Routine::new(random);
+        creature.routine.senses = senses;
+    }
 }
 
 /// Lets the party arrive once everybody in the area has come to life.
@@ -244,23 +479,102 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content) {
         !world.objects.placed().contains(&object.id())
             || object.creature().is_some_and(|creature| creature.routine.spawned)
     });
-    if !world.module.opening || !all_live {
+    if world.module.stage != Stage::Opening || !all_live {
         return;
     }
-    world.module.opening = false;
+    world.module.stage = Stage::Open;
     let (entry, direction) = (world.module.entry, world.module.entry_direction);
     let player = world.party.player;
     if world.objects.contains(player) {
         world.events.signal(world.clock.now(), player, world.module.object, Signal::PlayerEnter(player));
     }
     for id in world.party.members().to_vec() {
-        world.objects.set_position(id, entry);
         if let Some(object) = world.objects.get_mut(id) {
             object.orientation = direction;
         }
-        area::enter(world, id, Arrival::New);
+        if id == player {
+            // Triggers around the entry hear of it before the area does (K1 0x004b3d10).
+            trigger::jump(world, id, entry);
+            area::enter(world, id, Arrival::New);
+        } else {
+            world.objects.set_position(id, entry);
+            area::enter(world, id, Arrival::Quiet);
+        }
     }
     ai::look_around(world, content, player);
+}
+
+/// How long the picture takes to turn dark before the party leaves, in milliseconds.
+const FADE: u64 = 500;
+
+/// A creature goes through a door or a trigger that leads to another module (K1 0x0058f140, 0x0058b850).
+///
+/// Only the leader can take the party there, and only when everybody is near. The picture turns dark first, and nothing
+/// else starts a crossing until then.
+pub(crate) fn cross(ctx: &mut Ctx<'_>, place: ObjectId, creature: ObjectId) {
+    let world = &mut *ctx.world;
+    if !is_creature(world, creature) {
+        world.area.crossing = None;
+        return;
+    }
+    let leads_somewhere = world.objects.get(place).and_then(Object::passage).is_some_and(|way| !way.module.is_empty());
+    if !leads_somewhere || world.area.crossing.is_some() || world.party.leader() != creature {
+        return;
+    }
+    if !is_together(world) {
+        // It says that the party has to gather first.
+        ctx.run(ResRef::new("k_trg_transfail").unwrap_or_default(), creature);
+        return;
+    }
+    // Nothing has the number 0 (K1 0x00506ac0).
+    let number = world.area.last_crossing.checked_add(1).unwrap_or(1);
+    (world.area.last_crossing, world.area.crossing) = (number, Some(number));
+    let due = world.clock.now() + FADE;
+    let what = What::Signal(Signal::Cross(creature, number));
+    world.events.post(Event { due, caller: place, target: place, what });
+}
+
+/// The picture is dark, and the party leaves at the end of this step, unless its leader has fallen meanwhile.
+pub(crate) fn finish_crossing(ctx: &mut Ctx<'_>, place: ObjectId, creature: ObjectId, number: u8) {
+    let world = &mut *ctx.world;
+    if is_creature(world, creature) && world.area.crossing != Some(number) {
+        return;
+    }
+    world.area.crossing = None;
+    let is_up = world.objects.get(creature).is_some_and(|creature| creature.hit_points > 0);
+    if let Some(passage) = world.objects.get(place).and_then(Object::passage)
+        && is_up
+    {
+        let movies = world.destination.take().map(|destination| destination.movies).unwrap_or_default();
+        world.destination = Some(Destination { module: passage.module, waypoint: passage.target.clone(), movies });
+    }
+}
+
+fn is_creature(world: &World, id: ObjectId) -> bool {
+    world.objects.get(id).is_some_and(|object| object.creature().is_some())
+}
+
+/// Whether nobody of the party is farther from its leader than 30 metres (K1 0x00635350).
+fn is_together(world: &World) -> bool {
+    let place = |id: ObjectId| world.objects.get(id).map(Object::position);
+    let Some(leader) = place(world.party.leader()) else { return false };
+    world.party.members().iter().filter_map(|id| place(*id)).all(|other| other.distance_squared(leader) <= 900.0)
+}
+
+/// Lets the area hear that the party leaves it, once it has somewhere to go (K1 0x004b4f50).
+pub(crate) fn leave(ctx: &mut Ctx<'_>) {
+    let (player, area) = (ctx.world.party.player, ctx.world.area.object);
+    if ctx.world.destination.is_none() || ctx.world.module.stage == Stage::Left {
+        return;
+    }
+    ctx.world.module.stage = Stage::Left;
+    if !ctx.world.objects.placed().contains(&player) {
+        return;
+    }
+    if let Some(area) = ctx.world.objects.get_mut(area) {
+        area.last.exiting = player;
+    }
+    ctx.run_hook(area, Hook::Exit);
 }
 
 /// The scripts of every character that the player makes, in both games (K1 0x006123e0).

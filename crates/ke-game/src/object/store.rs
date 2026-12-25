@@ -43,6 +43,12 @@ impl Objects {
         id
     }
 
+    /// Takes in an object again that had been taken out. It keeps its number.
+    pub(crate) fn put_back(&mut self, object: Object) {
+        self.list(&object);
+        self.all.insert(object.id, object);
+    }
+
     /// Makes the lists by tag and type again, after the objects were loaded or changed by a tool.
     pub fn rebuild(&mut self) {
         (self.by_tag, self.by_type) = Default::default();

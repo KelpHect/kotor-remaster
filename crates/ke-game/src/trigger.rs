@@ -1,0 +1,241 @@
+//! Pieces of ground that notice who comes and goes: triggers, encounters, doors and effects on the ground.
+
+use ke_formats::objects::Utt;
+use ke_frame::ObjectId;
+use ke_math::{Vec2, Vec3};
+use ke_reflect::Reflect;
+
+use crate::area::Area;
+use crate::content::Content;
+use crate::event::Signal;
+use crate::module::{self, Passage};
+use crate::object::{Hook, Object};
+use crate::script::Ctx;
+use crate::world::World;
+
+/// What only triggers have.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct Trigger {
+    /// Where it leads, when it is a way out of the area. Such a trigger never runs its script for entering.
+    pub passage: Option<Passage>,
+}
+
+impl Trigger {
+    /// What a template says (K1 0x0058da80).
+    pub(crate) fn read(from: &Utt, content: &Content) -> Self {
+        const LEADS_AWAY: i32 = 1;
+        Self { passage: (from.kind == LEADS_AWAY).then(|| Passage::read(&from.link, content)) }
+    }
+}
+
+/// A piece of ground that notices who is on it. The area keeps those of all its objects in the order in which these came.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct Region {
+    /// The trigger, encounter, door or effect that it belongs to.
+    pub object: ObjectId,
+    /// Its corners, one after the other. The height doesn't count.
+    pub outline: Vec<Vec3>,
+    /// A mine notices everybody who is this near to a point, and its outline only counts for those who run across it.
+    pub around: Option<Around>,
+}
+
+/// Everything that is near to a point.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+pub struct Around {
+    /// The point.
+    pub center: Vec3,
+    /// How near, in metres.
+    pub radius: f32,
+}
+
+impl Region {
+    /// The ground inside of these corners.
+    pub fn new(object: ObjectId, outline: Vec<Vec3>) -> Self {
+        Self { object, outline, around: None }
+    }
+
+    /// Whether a point is in it (K1 0x0058ce40, 0x00590090, 0x005897d0). Exactly south of a corner it is not, by a slip of the
+    /// original.
+    pub fn contains(&self, point: Vec3) -> bool {
+        if let Some(Around { center, radius }) = self.around {
+            return point.distance_squared(center) <= radius * radius;
+        }
+        // An odd number of sides lies north of a point that is inside.
+        let point = point.truncate();
+        let north = self.sides().filter(|(from, to)| is_north(*from, *to, point)).count();
+        let corners = self.sides().filter(|(_, to)| to.x == point.x);
+        let corners = corners.filter(|(from, to)| point.y < to.y || point.y <= from.y).count();
+        (north + corners) % 2 == 1
+    }
+
+    /// Whether the way from one point to another meets its edge (K1 0x0058cd80).
+    pub fn is_crossed(&self, from: Vec3, to: Vec3) -> bool {
+        self.sides().any(|(start, end)| do_meet(from.truncate(), to.truncate(), start, end))
+    }
+
+    /// Its sides, from corner to corner.
+    fn sides(&self) -> impl Iterator<Item = (Vec2, Vec2)> {
+        let next = self.outline.iter().cycle().skip(1);
+        self.outline.iter().zip(next).map(|(from, to)| (from.truncate(), to.truncate()))
+    }
+}
+
+/// Whether a side lies north of a point. The start of a side counts, its end doesn't.
+fn is_north(from: Vec2, to: Vec2, point: Vec2) -> bool {
+    fn is_between(from: f32, to: f32, value: f32) -> bool {
+        if to <= from { to < value && value <= from } else { from <= value && value < to }
+    }
+    if from.x == to.x {
+        return false;
+    }
+    let way = to - from;
+    let y = from.y - way.y / way.x * (from.x - point.x);
+    let is_flat = way.y.abs() <= way.x.abs();
+    point.y < y && if is_flat { is_between(from.x, to.x, point.x) } else { is_between(from.y, to.y, y) }
+}
+
+/// Whether two lines meet, ends included. Lines in the same direction never do (K1 0x0058f840).
+fn do_meet(from: Vec2, to: Vec2, start: Vec2, end: Vec2) -> bool {
+    fn is_between(value: f32, a: f32, b: f32) -> bool {
+        a.min(b) <= value && value <= a.max(b)
+    }
+    let (way, side) = (to - from, end - start);
+    if way.dot(side) / way.length() / side.length() == 1.0 {
+        return false;
+    }
+    // The original compares x and y only as far as it needs to, and so do we: rounding decides at the very ends.
+    if from.x == to.x {
+        let y = side.y / side.x * from.x + (start.y - start.x * (side.y / side.x));
+        return is_between(y, start.y, end.y) && is_between(from.x, start.x, end.x) && is_between(y, from.y, to.y);
+    }
+    let slope = way.y / way.x;
+    if start.x == end.x {
+        let y = slope * start.x + (from.y - from.x * slope);
+        return is_between(y, from.y, to.y) && is_between(start.x, from.x, to.x) && is_between(y, start.y, end.y);
+    }
+    let other = side.y / side.x;
+    if other == slope {
+        return false;
+    }
+    let x = (start.y - start.x * other - (from.y - slope * from.x)) / (slope - other);
+    is_between(x, start.x, end.x) && is_between(x, from.x, to.x)
+}
+
+impl Area {
+    /// The region of an object.
+    pub fn region(&self, object: ObjectId) -> Option<&Region> {
+        self.regions.iter().find(|region| region.object == object)
+    }
+
+    /// The objects whose regions a point is in, in the order in which they came to the area (K1 0x004bf470).
+    fn regions_at(&self, point: Vec3) -> Vec<ObjectId> {
+        self.regions.iter().filter(|region| region.contains(point)).map(|region| region.object).collect()
+    }
+}
+
+/// Moves a creature to the end of a step that it walked, and lets everything hear that notices who comes and goes
+/// (K1 0x0051b7b0).
+///
+/// It also hears of a creature that ran right across it without stopping, but only when the creature came from some other
+/// region or goes to one: across a narrow trigger on bare ground one can jump.
+pub fn walk(world: &mut World, creature: ObjectId, to: Vec3) {
+    let Some((from, before)) = surroundings(world, creature) else { return };
+    let now = world.area.regions_at(to);
+    if !before.is_empty() || !now.is_empty() {
+        let crossed = world.area.regions.iter().filter(|region| region.is_crossed(from, to));
+        // Doors only notice who stops in them (K1 0x004bf2c0).
+        let is_door = |id: ObjectId| world.objects.get(id).is_some_and(|object| object.door().is_some());
+        let crossed: Vec<ObjectId> = crossed.map(|region| region.object).filter(|id| !is_door(*id)).collect();
+        tell(world, creature, &before, now, &crossed);
+    }
+    world.objects.set_position(creature, to);
+}
+
+/// Puts a creature somewhere else without a way there, and lets everything hear that notices who comes and goes
+/// (K1 0x0051b940).
+pub fn jump(world: &mut World, creature: ObjectId, to: Vec3) {
+    let Some((_, before)) = surroundings(world, creature) else { return };
+    let now = world.area.regions_at(to);
+    tell(world, creature, &before, now, &[]);
+    world.objects.set_position(creature, to);
+}
+
+/// Where a creature is and which regions know that it is in them.
+fn surroundings(world: &World, creature: ObjectId) -> Option<(Vec3, Vec<ObjectId>)> {
+    let object = world.objects.get(creature)?;
+    Some((object.position(), object.creature()?.inside.clone()))
+}
+
+/// Lets regions hear who left, who came and who ran across, in this order (K1 0x00516020).
+fn tell(world: &mut World, creature: ObjectId, before: &[ObjectId], now: Vec<ObjectId>, crossed: &[ObjectId]) {
+    let is_leader = world.party.leader() == creature;
+    let mut signals = Vec::new();
+    let is_door = |id: ObjectId| world.objects.get(id).is_some_and(|object| object.door().is_some());
+    for region in before.iter().filter(|region| !now.contains(region)) {
+        if !is_door(*region) {
+            signals.push((*region, Signal::Exit(creature)));
+        }
+    }
+    for region in now.iter().filter(|region| !before.contains(region)) {
+        if !is_door(*region) {
+            signals.push((*region, Signal::Enter(creature)));
+        } else if is_leader {
+            // The leader needn't click a door that leads out of the area: walking into it is enough.
+            signals.push((*region, Signal::Click(creature)));
+        }
+    }
+    for region in crossed {
+        match (before.contains(region), now.contains(region)) {
+            (false, false) => signals.extend([(*region, Signal::Enter(creature)), (*region, Signal::Exit(creature))]),
+            (true, true) => signals.extend([(*region, Signal::Exit(creature)), (*region, Signal::Enter(creature))]),
+            _ => {}
+        }
+    }
+    let time = world.clock.now();
+    for (region, signal) in signals {
+        world.events.signal(time, creature, region, signal);
+    }
+    if let Some(creature) = world.objects.get_mut(creature).and_then(Object::creature_mut) {
+        creature.inside = now;
+    }
+}
+
+/// What a trigger does when it hears of something (K1 0x0058f140).
+pub(crate) fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, id: ObjectId, signal: Signal) {
+    let Some(object) = ctx.world.objects.get_mut(id) else { return };
+    let is_passage = object.trigger().is_some_and(|trigger| trigger.passage.is_some());
+    let hook = match signal {
+        Signal::Enter(creature) => {
+            object.last.entering = creature;
+            if is_passage {
+                module::cross(ctx, id, creature);
+                return;
+            }
+            Hook::Enter
+        }
+        Signal::Exit(creature) => {
+            object.last.exiting = creature;
+            Hook::Exit
+        }
+        Signal::Click(creature) => {
+            object.last.entering = creature;
+            Hook::Click
+        }
+        Signal::Cross(creature, number) => {
+            object.last.entering = creature;
+            module::finish_crossing(ctx, id, creature, number);
+            return;
+        }
+        Signal::UserDefined(number) => {
+            object.last.user_defined = number;
+            // The script runs on whoever sent the event, not on the trigger.
+            if let Some(script) = object.hooks.get(Hook::UserDefined) {
+                ctx.run(script, caller);
+            }
+            return;
+        }
+        Signal::Heartbeat => Hook::Heartbeat,
+        _ => return,
+    };
+    ctx.run_hook(id, hook);
+}

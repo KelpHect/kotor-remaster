@@ -14,6 +14,7 @@ mod settings;
 mod snapshot;
 mod sound;
 mod view;
+mod words;
 
 pub use command::Command;
 pub use draw::{
@@ -33,3 +34,4 @@ pub use sound::{
     SoundTimes, TimeOfDay, Voice,
 };
 pub use view::{InterfaceView, MemberView};
+pub use words::Words;

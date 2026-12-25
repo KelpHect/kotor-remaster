@@ -28,6 +28,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
     module::finish_opening(ctx.world, content);
+    module::leave(&mut ctx);
 }
 
 fn obey(ctx: &mut Ctx<'_>, command: &Command) {

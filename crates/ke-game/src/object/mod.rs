@@ -47,7 +47,9 @@ pub use store::{Objects, Origin};
 
 use crate::clock::Time;
 use crate::event::Last;
+use crate::module::Passage;
 use crate::task::Tasks;
+use crate::trigger::Trigger;
 
 /// The direction of an angle in radians against the clock from +X.
 pub(crate) fn direction(angle: f64) -> Vec3 {
@@ -151,6 +153,11 @@ impl Object {
     /// Its type.
     pub fn object_type(&self) -> ObjectType {
         self.kind.object_type()
+    }
+
+    /// Where it leads, when it is a door or a trigger that is a way out of the area.
+    pub fn passage(&self) -> Option<&Passage> {
+        self.door().and_then(|door| door.passage.as_ref()).or_else(|| self.trigger()?.passage.as_ref())
     }
 }
 
@@ -281,13 +288,6 @@ pub struct Item {
     pub holder: ObjectId,
 }
 
-/// What only triggers have.
-#[derive(Clone, Debug, Default, PartialEq, Reflect)]
-pub struct Trigger {
-    /// The corners of its outline in the area.
-    pub outline: Vec<Vec3>,
-}
-
 /// What only doors have.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Door {
@@ -295,6 +295,8 @@ pub struct Door {
     pub appearance: i32,
     /// Whether it never changes. The original doesn't update such doors.
     pub fixed: bool,
+    /// Where it leads, when it is a way out of the area.
+    pub passage: Option<Passage>,
 }
 
 /// What only placeables have.

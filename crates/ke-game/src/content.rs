@@ -10,6 +10,7 @@ use ke_formats::objects::{Source, Utc, Utd, Ute, Uti, Utm, Utp, Uts, Utt};
 use ke_formats::{
     CodePage, FormatError, Game, Lyt, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa, Walkmesh,
 };
+use ke_frame::Words;
 use ke_rules::Rules;
 use ke_script::{Program, Text};
 
@@ -106,8 +107,9 @@ templates! { Utc UTC Utd UTD Ute UTE Uti UTI Utm UTM Utp UTP Uts UTS Utt UTT }
 
 impl Content {
     /// The types of files that the simulation uses.
-    const KINDS: [ResType; 14] = [
+    const KINDS: [ResType; 15] = [
         ResType::NCS,
+        ResType::DWK,
         ResType::TWO_DA,
         ResType::IFO,
         ResType::ARE,
@@ -259,6 +261,15 @@ impl Content {
             (Some(own), _) => Text::new(own),
             (None, Some(number)) => self.text(number, gender),
             (None, None) => Text::default(),
+        }
+    }
+
+    /// The same words in the form in which a screen gets them.
+    pub fn phrase(&self, text: &LocString, gender: Gender) -> Words {
+        let language = self.texts.as_ref().map(|texts| texts.language()).unwrap_or_default();
+        match (text.text(language, gender), text.strref) {
+            (None, Some(number)) => Words::Number(number),
+            (own, _) => Words::Own(self.code_page().decode(own.unwrap_or_default())),
         }
     }
 

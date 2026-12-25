@@ -25,15 +25,16 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 |---|---|---|
 | order of a step | `step.rs`, `turn.rs`, `event.rs`, `task.rs`, `clock.rs` | all of it; new tasks and signals come with their families |
 | scripts | `script/` | the host and the table of handlers |
-| objects and world state | `object/`, `area.rs`, `module.rs`, `globals.rs`, `faction.rs` | objects and their lists, variables, opening a module |
+| objects and world state | `object/`, `globals.rs`, `faction.rs` | objects and their lists, variables |
+| areas and modules | `area.rs`, `module.rs`, `trigger.rs` | going from module to module, what is left behind there, who hears of whom |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party.rs` | who is in the party |
-| movement, pathfinding, doors, triggers | `ground.rs` | the walkmeshes of the rooms, and the view through them |
+| movement, pathfinding, doors | `ground.rs` | the walkmeshes of the rooms, and the view through them |
 | items, inventory, stores | `items/` | nothing yet |
 | combat | `combat/` | nothing yet; the numbers come from `ke-rules` |
 | effects, Force powers | `effects/` | nothing yet |
 | dialogue | `dialogue/` | nothing yet, apart from the parameters for scripts of K2 |
-| saves | `saves/` | `World::store` and `restore`; not the original's files, nor the areas one has left |
+| saves | `saves/` | `World::store` and `restore`; not the original's files |
 | minigames | `minigames/` | nothing yet |
 | character creation, level-up | `growth/` | nothing yet, apart from `module::add_player` |
 | what others see | `output.rs`, `frame.rs`, `trace.rs` | models and their places, party, first sounds, the record of a run |
@@ -70,6 +71,12 @@ list inside: `Task::Combat(combat::Order)`, with one arm in `task::work` that ca
 a family need is one field of `Creature` in the same way: `combat: combat::State`. A rule with a place in a creature's turn
 gets one line in `ai::take_turn`, which lists the order of the original.
 
+**Move a creature.** `trigger::walk` ends a step that a creature walked, `trigger::jump` puts it somewhere else. Both tell the
+triggers, encounters, doors and effects whose ground it left or came to. `Objects::set_position` tells nobody.
+`area::enter` brings an object into the area; the area runs its script for `Arrival::New` only, which is not for creatures
+that a script or the party brings in. Who walks up to a door or a trigger to go through, or clicks it, sends it
+`Signal::Click`. An object on whose ground something happens has a `Region` in `Area::regions`.
+
 **Cause something.** Where the original posts an event without delay, use `Events::signal` or `Events::post`: it happens in
 the same step, before the next object has its turn, and ends the round of the level. Where it runs a script directly, use
 `Ctx::run_hook`. Scripts can tell the difference.
@@ -100,4 +107,5 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 - After its heartbeat a horrified, frightened or confused creature runs the script in row 1, 2 or 3 of `statescripts.2da`
   (K1 `0x004eb6e0`).
 - Closed doors and placeables don't block the view (K1 `0x005890f0`), and nobody hides.
-- Companions arrive on the player's spot, not around it (K1 `0x004b3d10`), and without a look for a safe place.
+- Companions arrive on the player's spot, not around it (K1 `0x00565b00`), and nobody looks for a safe place first.
+- Nobody goes through a way out during a conversation (K1 `0x0058f140`); here a conversation doesn't matter yet.

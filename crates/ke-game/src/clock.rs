@@ -89,6 +89,17 @@ impl Clock {
         }
     }
 
+    /// Gives the hours of the day another length, as another module can have it. It stays the same time of the day
+    /// (K1 0x004c9050).
+    pub(crate) fn set_minutes_per_hour(&mut self, minutes: u8) {
+        let TimeOfDay { hour, .. } = self.time_of_day();
+        let (day, old) = (24 * u64::from(self.minutes_per_hour) * 60_000, u64::from(self.minutes_per_hour) * 60_000);
+        let days = self.now.millis() / day;
+        self.minutes_per_hour = if minutes == 0 { 5 } else { minutes };
+        let new = u64::from(self.minutes_per_hour) * 60_000;
+        self.now = Time::from_millis((days * 24 + hour as u64) * new + self.now.millis() % old);
+    }
+
     /// The time of the step that runs.
     pub fn now(&self) -> Time {
         self.now

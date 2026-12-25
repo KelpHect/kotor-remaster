@@ -6,6 +6,7 @@ use ke_formats::{Game, ResId, ResRef, ResType};
 use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::object::{Hook, Kind, Object};
+use ke_game::trigger::Region;
 use ke_game::{Content, Happening, Output, World, step};
 use ke_math::Vec3;
 use ke_script::{Action, Program, signatures};
@@ -54,6 +55,14 @@ impl Play {
         self.world.party.player = id;
         self.world.party.join(id);
         area::enter(&mut self.world, id, Arrival::New);
+        id
+    }
+
+    /// Adds a trigger, or something else with ground of its own, with these corners.
+    pub fn ground(&mut self, kind: Kind, tag: &str, corners: &[(f32, f32)]) -> ObjectId {
+        let id = self.place(kind, tag, corners[0].0);
+        let outline = corners.iter().map(|(x, y)| Vec3::new(*x, *y, 0.0)).collect();
+        self.world.area.regions.push(Region::new(id, outline));
         id
     }
 

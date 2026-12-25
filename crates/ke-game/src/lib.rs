@@ -23,6 +23,7 @@ pub mod script;
 mod step;
 pub mod task;
 mod trace;
+pub mod trigger;
 mod turn;
 mod world;
 

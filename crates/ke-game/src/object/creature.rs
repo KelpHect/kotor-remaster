@@ -24,6 +24,8 @@ pub struct Creature {
     pub encounter: ObjectId,
     /// When it thinks and looks around, and whom it notices.
     pub routine: Routine,
+    /// The triggers, encounters, doors and effects that know that it is on their ground.
+    pub inside: Vec<ObjectId>,
 }
 
 impl Default for Creature {
@@ -35,6 +37,7 @@ impl Default for Creature {
             force_points: 0,
             encounter: ObjectId::INVALID,
             routine: Routine::default(),
+            inside: Vec::new(),
         }
     }
 }

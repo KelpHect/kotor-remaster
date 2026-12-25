@@ -7,6 +7,7 @@ use crate::clock::Clock;
 use crate::event::Events;
 use crate::faction::Factions;
 use crate::globals::Globals;
+use crate::module::Visits;
 use crate::object::{Object, ObjectType, Objects};
 use crate::party::Party;
 use crate::random::Streams;
@@ -36,6 +37,8 @@ pub struct World {
     pub area: Area,
     /// Where the party goes after this step, when a script, a door or the player asked for that.
     pub destination: Option<Destination>,
+    /// What is left of the modules where the party was before.
+    pub visits: Visits,
     /// The player's character and its companions.
     pub party: Party,
     /// What the factions think of each other.
@@ -61,6 +64,7 @@ impl World {
             module: Module::default(),
             area: Area::default(),
             destination: None,
+            visits: Visits::default(),
             party: Party::default(),
             factions: Factions::default(),
             globals: Globals::default(),
@@ -93,15 +97,23 @@ impl World {
     /// Takes in a new object. It has turns from now on, unless it is of a type that never does anything. It isn't in the
     /// area before [`enter`](crate::area::enter).
     pub fn add(&mut self, object: Object) -> ObjectId {
-        let has_turns = !matches!(
-            object.object_type(),
-            ObjectType::Module | ObjectType::Area | ObjectType::Waypoint | ObjectType::Sound
-        );
+        let kind = object.object_type();
         let id = self.objects.add(object);
-        if has_turns {
+        self.give_turns(id, kind);
+        id
+    }
+
+    /// Takes in an object again that was away with its module. It has its number and its turns as if it were new.
+    pub(crate) fn put_back(&mut self, object: Object) {
+        let (id, kind) = (object.id(), object.object_type());
+        self.objects.put_back(object);
+        self.give_turns(id, kind);
+    }
+
+    fn give_turns(&mut self, id: ObjectId, kind: ObjectType) {
+        if !matches!(kind, ObjectType::Module | ObjectType::Area | ObjectType::Waypoint | ObjectType::Sound) {
             self.turns.set(id, Level::Idle);
         }
-        id
     }
 
     /// Whether an object has no life left (K1 0x004cb810). The player's character is only dead at -10 hit points.

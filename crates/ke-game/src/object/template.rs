@@ -10,10 +10,12 @@ use ke_formats::objects::{
 use ke_frame::ObjectId;
 use ke_rules::{Equipment, Sheet};
 
-use super::{Creature, Door, Hook, Hooks, Item, Kind, Object, Placeable, Trigger, direction};
+use super::{Creature, Door, Hook, Hooks, Item, Kind, Object, Placeable, direction};
 use crate::ai::{Routine, Senses};
 use crate::content::Content;
+use crate::module::Passage;
 use crate::random::Random;
+use crate::trigger::Trigger;
 
 /// The scripts of an object.
 pub(crate) fn hooks(scripts: impl IntoIterator<Item = (Hook, ResRef)>) -> Hooks {
@@ -46,6 +48,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         force_points: points.force,
         encounter: ObjectId::INVALID,
         routine,
+        inside: Vec::new(),
     };
     let mut object = Object::new(Kind::Creature(Box::new(part)), content.encode(&from.tag));
     let CreatureScripts {
@@ -129,7 +132,8 @@ pub(crate) fn item(from: &Uti, content: &Content) -> Object {
 
 /// A door.
 pub(crate) fn door(from: &Utd, content: &Content) -> Object {
-    let part = Door { appearance: from.generic_type.into(), fixed: from.is_static };
+    let passage = Passage::of_door(&from.link, content);
+    let part = Door { appearance: from.generic_type.into(), fixed: from.is_static, passage };
     let mut object = Object::new(Kind::Door(Box::new(part)), content.encode(&from.tag));
     let DoorScripts {
         on_closed,
@@ -224,9 +228,9 @@ pub(crate) fn placeable(from: &Utp, content: &Content) -> Object {
     object
 }
 
-/// A trigger. Its outline comes from the area.
+/// A trigger. Its ground comes from the area.
 pub(crate) fn trigger(from: &Utt, content: &Content) -> Object {
-    let mut object = Object::new(Kind::Trigger(Box::<Trigger>::default()), content.encode(&from.tag));
+    let mut object = Object::new(Kind::Trigger(Box::new(Trigger::read(from, content))), content.encode(&from.tag));
     let TriggerScripts { on_heartbeat, on_enter, on_exit, on_user_defined, on_trap_triggered, on_disarm, on_click } =
         from.scripts;
     object.hooks = hooks([
