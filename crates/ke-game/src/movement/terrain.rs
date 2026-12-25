@@ -154,7 +154,9 @@ impl<'a> Terrain<'a> {
 
     /// What somebody meets on the straight way between two points, with a body of this radius (K1 0x004bcb70).
     pub fn way(&self, walker: &Walker, from: Vec2, to: Vec2, radius: f32) -> Way {
+        let mut has_begun = false;
         for stretch in self.stretches(from, to) {
+            has_begun = true;
             let (low, high) = (stretch.low - 0.1, stretch.high + walker.body.height + 0.1);
             let start = stretch.from.truncate();
             if Sweep::new(start, stretch.to, radius, low, high).is_some_and(|sweep| sweep.is_stopped(stretch.walls)) {
@@ -175,7 +177,22 @@ impl<'a> Terrain<'a> {
                 Next::Room(_) => {}
             }
         }
-        Way::Gap
+        // Rooms that don't fit together: the next one has no floor where the last one ends.
+        if has_begun { Way::Wall } else { Way::Gap }
+    }
+
+    /// Like [`Self::way`] with the whole body, when some creatures make room.
+    ///
+    /// The original takes the way for free as soon as it meets one of those, whatever comes behind (K1 0x00635af0,
+    /// 0x00636a30). Then the trail of a leader who has gone through a door leads through the walls beside it, and his
+    /// companions get stuck there.
+    pub fn way_past(&self, walker: &Walker, from: Vec2, to: Vec2, makes_room: impl Fn(ObjectId) -> bool) -> Way {
+        match self.way(walker, from, to, walker.body.radius) {
+            Way::Creature(id) if makes_room(id) => {
+                self.way(&Walker { is_alone: true, ..*walker }, from, to, walker.body.radius)
+            }
+            way => way,
+        }
     }
 
     /// Whether somebody can go straight from one point to another.
@@ -393,5 +410,42 @@ impl Neighbour {
             .unwrap_or(from);
         let normal = (nearest - middle).try_normalize()?;
         Some(Contact::Wall { place: middle + normal * space, normal })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ground::tests::{SURFACES, room};
+    use super::*;
+
+    fn body() -> Body {
+        Body { radius: 0.3, space: 0.5, height: 1.8, ..Body::default() }
+    }
+
+    fn walker() -> Walker {
+        Walker { id: ObjectId::new(1), body: body(), target: ObjectId::INVALID, is_alone: false }
+    }
+
+    #[test]
+    fn whoever_makes_room_hides_no_wall_of_the_next_room() {
+        let ground = Ground::new([room(0.0, 0.0, Some(1)), room(10.0, 1.0, None)], SURFACES);
+        let companion = Neighbour { id: ObjectId::new(7), position: Vec3::new(5.0, -1.0, 0.5), body: body() };
+        let terrain = Terrain { ground: Some(&ground), things: Vec::new(), creatures: vec![companion] };
+        let from = Vec2::new(2.0, -1.5);
+        let (free, wall) = (Vec2::new(15.0, -1.0), Vec2::new(19.5, 1.0));
+        let blocked = Way::Creature(companion.id);
+        assert_eq!([free, wall].map(|to| terrain.way(&walker(), from, to, 0.3)), [blocked; 2]);
+        let past = |to, friend| terrain.way_past(&walker(), from, to, |id| id == ObjectId::new(friend));
+        assert_eq!([past(free, 7), past(wall, 7), past(free, 8)], [Way::Clear, Way::Wall, blocked]);
+    }
+
+    #[test]
+    fn a_hole_between_two_rooms_is_like_a_wall() {
+        let way = |x: f32| {
+            let ground = Ground::new([room(0.0, 0.0, Some(1)), room(x, 1.0, None)], SURFACES);
+            let terrain = Terrain { ground: Some(&ground), things: Vec::new(), creatures: Vec::new() };
+            terrain.way(&walker(), Vec2::new(2.0, -1.0), Vec2::new(15.0, -1.0), 0.3)
+        };
+        assert_eq!([way(10.0), way(10.5)], [Way::Clear, Way::Wall]);
     }
 }

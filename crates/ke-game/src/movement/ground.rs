@@ -279,7 +279,7 @@ fn pierced(corners: &[Vec3; 3], from: Vec3, to: Vec3) -> Option<Vec3> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use ke_formats::WalkBorder;
 
     use super::*;
@@ -288,7 +288,7 @@ mod tests {
     const FLOOR: u32 = 1;
     const WALL: u32 = 7;
     const GLASS: u32 = 16;
-    const SURFACES: Surfaces = Surfaces { opaque: 1 << WALL, solid: 1 << WALL | 1 << GLASS };
+    pub const SURFACES: Surfaces = Surfaces { opaque: 1 << WALL, solid: 1 << WALL | 1 << GLASS };
 
     fn face(vertices: [u32; 3], surface: u32) -> WalkFace {
         WalkFace { vertices, surface, normal: Vec3::Z, distance: 0.0 }
@@ -316,7 +316,7 @@ mod tests {
 
     /// A room of ten by four metres that begins at `x` and rises by a metre. Its far end leads to the room `next`. A wall
     /// stands in it a metre from the end, on the left half.
-    fn room(x: f32, z: f32, next: Option<u32>) -> Option<Arc<Walkmesh>> {
+    pub fn room(x: f32, z: f32, next: Option<u32>) -> Option<Arc<Walkmesh>> {
         let corner = |along: f32, y: f32| Vec3::new(x + along, y, z + along * 0.1);
         let up = Vec3::Z * 3.0;
         let (foot, end) = (corner(9.0, 0.0), corner(9.0, 2.0));

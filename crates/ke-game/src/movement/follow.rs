@@ -206,9 +206,8 @@ pub(crate) fn bring(world: &mut World, content: &Content, id: ObjectId) {
     };
     put(world, content, id, world.trail.beside(number, on_trail, bearing), 5.0);
     let Some((walker, object)) = Walker::of(world, content, id).zip(world.objects.get(id)) else { return };
-    let (from, to) = (object.position().truncate(), leader.place.truncate());
-    let way = Terrain::new(world, content).way(&walker, from, to, walker.body.radius);
-    if !is_open(world, way) {
+    let (from, to) = (object.position(), leader.place);
+    if way_between(world, &Terrain::new(world, content), &walker, from, to) != Way::Clear {
         put(world, content, id, on_trail, 5.0);
     }
 }
@@ -343,14 +342,14 @@ impl Trail {
             return;
         }
         let newest = self.point(before(self.head));
-        let way = terrain.way(leader, newest.place.truncate(), point.place.truncate(), leader.body.radius);
+        let is_clear = way_between(world, terrain, leader, newest.place, point.place) == Way::Clear;
         // Where he went around a corner, the last place from which one saw the point before belongs to the trail.
-        if !is_open(world, way) {
+        if !is_clear {
             let corner = self.last.place;
             self.add(Point { place: corner, ..self.point(self.head) });
         }
         self.last = point;
-        if newest.place.distance_squared(point.place) < 0.25 && way == Way::Clear {
+        if newest.place.distance_squared(point.place) < 0.25 && is_clear {
             return;
         }
         self.add(point);
@@ -450,7 +449,8 @@ impl Trail {
     }
 
     /// Makes the trail before the companions shorter where one can go straight, and sets a point every metre there
-    /// (K1 0x00635af0).
+    /// (K1 0x00635af0). Where two points don't see each other, the original forgets that it has gone to the second one, and
+    /// its trail can go back from there.
     fn straighten(&mut self, world: &World, content: &Content, terrain: &Terrain<'_>, leader: &Walker) {
         const MOST: usize = 200;
         let start = self.followers[self.nearest()].spot.next % LENGTH;
@@ -459,7 +459,7 @@ impl Trail {
             if from.distance_squared(to) <= 0.000_01 {
                 Way::Clear
             } else {
-                terrain.way(leader, from.truncate(), to.truncate(), leader.body.radius)
+                way_between(world, terrain, leader, from, to)
             }
         };
         let mut places = vec![self.point(start).place];
@@ -467,7 +467,7 @@ impl Trail {
         let mut here = places[0];
         while next != last && last != start && places.len() < MOST {
             let way = way(here, self.point(next).place);
-            if is_open(world, way) {
+            if way == Way::Clear {
                 seen = next;
                 next = after(next);
                 continue;
@@ -476,7 +476,7 @@ impl Trail {
             let turn = self.point(seen).place;
             if turn == here {
                 here = self.point(next).place;
-                next = after(next);
+                (seen, next) = (next, after(next));
             } else {
                 here = turn;
             }
@@ -557,13 +557,9 @@ impl Trail {
     }
 }
 
-/// Whether nothing is in the way but other members of the party.
-fn is_open(world: &World, way: Way) -> bool {
-    match way {
-        Way::Clear => true,
-        Way::Creature(id) => world.party.contains(id),
-        _ => false,
-    }
+/// What is in somebody's way from one place to another but other members of the party.
+fn way_between(world: &World, terrain: &Terrain<'_>, walker: &Walker, from: Vec3, to: Vec3) -> Way {
+    terrain.way_past(walker, from.truncate(), to.truncate(), |id| world.party.contains(id))
 }
 
 /// A companion that follows, in one step.
@@ -657,7 +653,8 @@ impl Step<'_, '_> {
         let side = self.terrain.on_floor(side.truncate());
         let radius = self.walker.body.radius;
         let from = self.follower().place;
-        if self.way(from, side, radius) != Way::Clear || !is_open(self.world, self.way(side, to.place, radius)) {
+        let is_beside = way_between(self.world, self.terrain, self.walker, side, to.place) == Way::Clear;
+        if self.way(from, side, radius) != Way::Clear || !is_beside {
             self.follower().stage = Stage::Goes(Lane::ToTrail);
             return Turn::More;
         }
