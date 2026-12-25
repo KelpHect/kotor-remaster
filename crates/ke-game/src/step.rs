@@ -58,7 +58,10 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::Party(command) => ke_log::warn!("the game can't obey {command:?} yet"),
         Command::Item(command) => item::obey(ctx, *command),
         // These wait for the families that can do them.
-        Command::SetTarget(_)
+        Command::NewCharacter
+        | Command::LevelUp(_)
+        | Command::Creation(_)
+        | Command::SetTarget(_)
         | Command::NextTarget { .. }
         | Command::Act { .. }
         | Command::TakeBackAction

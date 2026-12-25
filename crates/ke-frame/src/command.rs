@@ -1,7 +1,7 @@
 use ke_formats::ResRef;
 use ke_reflect::Reflect;
 
-use crate::{ItemCommand, Lesson, ObjectId, PartyCommand, PlayerAction};
+use crate::{CreationCommand, ItemCommand, Lesson, ObjectId, PartyCommand, PlayerAction};
 
 /// Something a screen, the console, a tool or a test route wants the game to do.
 ///
@@ -40,6 +40,12 @@ pub enum Command {
     SetPaused(bool),
     /// Make fights easier or harder: the row in `difficultyopt.2da`, which the player sets in the options.
     SetDifficulty(u8),
+    /// Start with a new character: six figures to choose from.
+    NewCharacter,
+    /// Let somebody take a new level with the player's choices.
+    LevelUp(ObjectId),
+    /// Do something on the pages for a new character or a new level.
+    Creation(CreationCommand),
     /// Do something with the party.
     Party(PartyCommand),
     /// Do something with an item.

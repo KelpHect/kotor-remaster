@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 
-use crate::{MapView, MenuView, ObjectId, PlayingView, VisitView, Words};
+use crate::{CreationView, MapView, MenuView, ObjectId, PlayingView, VisitView, Words};
 
 /// The values the screens show, copied by the game after a step.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,6 +21,8 @@ pub struct InterfaceView {
     pub menu: Arc<MenuView>,
     /// The container, the shop, the workbench or the galaxy map that the player has opened.
     pub visit: Option<Arc<VisitView>>,
+    /// The new character or the new level that the player is working on.
+    pub creation: Option<Arc<CreationView>>,
 }
 
 /// One member of the party.

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod command;
+mod creation;
 mod draw;
 mod input;
 mod item;
@@ -22,6 +23,10 @@ mod visit;
 mod words;
 
 pub use command::Command;
+pub use creation::{
+    CandidateView, CreationCommand, CreationView, DraftNumbers, DraftView, FaceView, LearnableView, LearningView,
+    Progress, RankView, ScoreView, Step, Way,
+};
 pub use draw::{
     Blend, DrawItem, DrawList, Filter, ImageId, Quad, RaiseAxis, Rect, Stage, StageCamera, StageClip, StageHook,
     StageModel, StageRaise, StageView,
