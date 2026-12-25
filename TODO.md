@@ -11,7 +11,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 **Foundation**
 
 - [x] Automatic checks on GitHub for every push: format, lints, build and every Rust test that needs no game files. Graphics tests use the software adapter there.
-- [ ] Replace the last crates from crates.io (ADR 0007). The test in `xtask` lists what is left. The largest is Microsoft's `windows`: a fork in `forks/windows`, cut down to the calls we use and checked against Microsoft's headers.
+- [x] No crates from crates.io (ADR 0007). A test in `xtask` fails when one appears. The one fork, Microsoft's `windows`, is cut down to the calls we use and checked against Microsoft's headers (`forks/windows/NOTES.md` says how to add a call).
 - [ ] F1, device layer (`crates/ke-gpu`). Written and tested: device, queues, memory, bindless heaps, uploads, HLSL build, pipeline cache on disk, swap chain. Left: open a window on the graphics card, clear and present; Agility SDK files beside the program; GPU upload heap checked on the card.
   - when the card fails or a driver resets: a clear message and a log with the driver's reason and the last work it did (DRED), never a black screen. The error is already detected. Add DirectX dump files where the driver has them
 - [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute.
@@ -62,8 +62,8 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 
 **Game**
 
-- [ ] G1: file formats and resource search order of both games. Every reader is also fed damaged and cut-off files, so that a broken mod can't crash the game.
-- [ ] G2: script virtual machine and action tables, separate from the game world.
+- [x] G1: file formats and resource search order of both games. Every reader is also fed damaged and cut-off files, so that a broken mod can't crash the game. All 146,000 resources of both installs read; archives, 2DA and GFF files and the original's K1 saves are written back byte for byte. Not tried: an install in another language than English, and saves of K2.
+- [x] G2: script virtual machine and action tables, separate from the game world. Every script of both games runs as on the C++ engine.
 - [ ] G3: rules, character sheets, items.
 - [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id.
   - developer console: go to any area, set a quest state, give an item, change the party
@@ -98,7 +98,7 @@ Most fail at the same step on the build from before the December clean-up; the t
 - [ ] Compare Force powers with the original by eye and ear. Only the rules have been checked.
 - [ ] Settle when a creature counts as an enemy. `isEnemy` in `ScriptCombat.cpp` uses a standing of 10 or less, the script action `GetIsEnemy` uses below 50. Read both in the original.
 - [ ] `SetLightsaberPowered` stores a state nothing draws.
-- [ ] Mount order of module archives: `docs/recon/23_BINARY_P1.md` and `tools/resources/kotor_vfs.py` describe it differently (`_s`, `_a`, `_adx`).
+- [x] Mount order of module archives: settled from the executable (K1 0x004c4150), the notes and the Python tool are corrected. The C++ engine still differs: it searches the area RIM too late and beside a `.mod`, skips `global.rim`, and chooses between TGA and TPC differently. The Rust engine follows the original.
 
 ## KOTOR II
 
