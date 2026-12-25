@@ -60,6 +60,7 @@ pub struct Fields {
     pub list: Vec<Field>,
 }
 
+#[derive(Clone)]
 pub struct Field {
     /// How code names the field: an identifier, or a number in a tuple.
     pub member: String,
@@ -78,7 +79,7 @@ pub struct TypeOptions {
 }
 
 /// What `#[reflect(...)]` says about a field.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FieldOptions {
     pub unit: String,
     pub min: Option<TokenStream>,
@@ -88,6 +89,7 @@ pub struct FieldOptions {
     pub since: Option<u32>,
 }
 
+#[derive(Clone)]
 pub enum DefaultValue {
     /// The default of the field's type.
     OfType,
@@ -213,7 +215,7 @@ impl TypeOptions {
 }
 
 impl FieldOptions {
-    fn read(settings: Vec<Setting>) -> Result<Self> {
+    pub fn read(settings: Vec<Setting>) -> Result<Self> {
         let mut options = Self::default();
         let mut rebuilt = None;
         let several = settings.len() > 1;
@@ -252,7 +254,7 @@ impl FieldOptions {
 }
 
 /// One `key` or `key = value` inside `#[reflect(...)]`.
-struct Setting {
+pub struct Setting {
     key: Ident,
     value: Option<TokenStream>,
 }
@@ -318,21 +320,29 @@ impl Setting {
     }
 }
 
-struct Attributes {
-    docs: String,
-    settings: Vec<Setting>,
+pub struct Attributes {
+    pub docs: String,
+    pub settings: Vec<Setting>,
 }
 
-struct Cursor {
-    tokens: Peekable<IntoIter>,
+/// Reads tokens one after the other.
+#[derive(Clone)]
+pub struct Cursor {
+    pub tokens: Peekable<IntoIter>,
 }
 
 impl Cursor {
-    fn new(tokens: TokenStream) -> Self {
+    pub fn new(tokens: TokenStream) -> Self {
         Self { tokens: tokens.into_iter().peekable() }
     }
 
-    fn ident(&mut self) -> Result<Ident> {
+    /// The tokens from here to where a later copy of this cursor stands.
+    pub fn up_to(self, later: &Self) -> impl Iterator<Item = TokenTree> {
+        let count = self.tokens.clone().count() - later.tokens.clone().count();
+        self.tokens.take(count)
+    }
+
+    pub fn ident(&mut self) -> Result<Ident> {
         match self.tokens.next() {
             Some(TokenTree::Ident(ident)) => Ok(ident),
             Some(token) => Err(Mistake::new(token.span(), "a name was expected here")),
@@ -340,7 +350,7 @@ impl Cursor {
         }
     }
 
-    fn attributes(&mut self) -> Result<Attributes> {
+    pub fn attributes(&mut self) -> Result<Attributes> {
         let mut attributes = Attributes { docs: String::new(), settings: Vec::new() };
         while self.tokens.next_if(|token| is_punct(token, '#')).is_some() {
             let Some(TokenTree::Group(group)) = self.tokens.next() else { break };
@@ -363,7 +373,7 @@ impl Cursor {
         Ok(attributes)
     }
 
-    fn skip_visibility(&mut self) {
+    pub fn skip_visibility(&mut self) {
         // A visibility that a `macro_rules` macro passed on arrives as an invisible group, which can be empty.
         if self.tokens.next_if(|token| is_group(token, Delimiter::None)).is_some() {
             return;
@@ -374,7 +384,7 @@ impl Cursor {
     }
 
     /// The tokens of a type, up to the comma that ends its field.
-    fn type_tokens(&mut self) -> TokenStream {
+    pub fn type_tokens(&mut self) -> TokenStream {
         let mut depth = 0;
         let mut arrow = false;
         let mut tokens = Vec::new();
@@ -392,11 +402,11 @@ impl Cursor {
     }
 }
 
-fn is_punct(token: &TokenTree, character: char) -> bool {
+pub fn is_punct(token: &TokenTree, character: char) -> bool {
     matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 
-fn is_group(token: &TokenTree, delimiter: Delimiter) -> bool {
+pub fn is_group(token: &TokenTree, delimiter: Delimiter) -> bool {
     matches!(token, TokenTree::Group(group) if group.delimiter() == delimiter)
 }
 

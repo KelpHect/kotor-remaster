@@ -4,10 +4,10 @@ use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 
 use crate::parse::{Body, DefaultValue, Field, Fields, Item, at};
 
-const TRAIT: &str = "::ke_reflect::Reflect";
+pub const TRAIT: &str = "::ke_reflect::Reflect";
 const NONE: &str = "::core::option::Option::None";
 const SOME: &str = "::core::option::Option::Some";
-const RESULT: &str = "::core::result::Result";
+pub const RESULT: &str = "::core::result::Result";
 
 /// The implementation of `Reflect` for a definition.
 pub fn reflect(item: &Item) -> TokenStream {
@@ -230,7 +230,7 @@ fn plain(name: &str) -> &str {
 /// Code written as text, with holes for tokens of the definition. Those keep their place in the source, so the compiler's
 /// messages about a type or a value point at it.
 #[derive(Default)]
-struct Code {
+pub struct Code {
     holes: Vec<TokenStream>,
     /// Constants that fail to build when the definition contradicts itself.
     checks: String,
@@ -238,7 +238,7 @@ struct Code {
 
 impl Code {
     /// The name that stands for `tokens` in the text.
-    fn hole(&mut self, tokens: TokenStream) -> String {
+    pub fn hole(&mut self, tokens: TokenStream) -> String {
         self.holes.push(tokens);
         format!("__hole{}", self.holes.len() - 1)
     }
@@ -252,7 +252,7 @@ impl Code {
         self.checks.push(' ');
     }
 
-    fn fill(&self, text: &str) -> TokenStream {
+    pub fn fill(&self, text: &str) -> TokenStream {
         self.fill_tokens(text.parse().expect("the generated text is valid Rust"))
     }
 

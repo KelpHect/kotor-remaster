@@ -9,6 +9,7 @@
 //! | the check of a replay | [`hash()`], and [`compare()`] to see what went another way |
 //! | the console, the inspector and the editor | [`read_part`], [`write_part`], [`remove_part`] |
 //! | undo | the [`Change`] that these and [`compare()`] give |
+//! | commands for tools | [`macro@commands`], [`Commands`] |
 //! | answers of tools | [`json::to_line`], [`json::schema`] |
 //!
 //! ```
@@ -66,6 +67,7 @@
 mod basic;
 pub mod binary;
 mod change;
+mod command;
 mod compare;
 mod compress;
 mod decode;
@@ -79,10 +81,11 @@ mod versions;
 mod walk;
 
 pub use change::{Change, PartError, Value, read_part, remove_part, write_part};
+pub use command::{Call, Command, CommandError, Commands, Deadline};
 pub use compare::compare;
 pub use decode::{DecodeError, Decoder};
 pub use describe::{Describe, Field, Fields, Kind, Limits, Type, Variant};
 pub use encode::Encoder;
 pub use hash::hash;
-pub use ke_reflect_derive::Reflect;
+pub use ke_reflect_derive::{Reflect, commands};
 pub use reflect::{Edit, Reflect};
