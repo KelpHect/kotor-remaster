@@ -350,7 +350,7 @@ impl Ui<'_> {
         let control = self.control(tag)?;
         let is_active = self.panel.active == Some(control);
         let list = self.panel.controls[control].as_list_mut()?;
-        list.show(rows);
+        list.show(rows, self.library);
         if is_active && list.list.selected.is_none() {
             list.list.select(Some(0));
         }
@@ -384,6 +384,13 @@ impl Ui<'_> {
     pub fn chosen(&mut self, tag: &str) -> Option<usize> {
         let control = self.control(tag)?;
         self.panel.controls[control].as_list()?.list.selected
+    }
+
+    /// The number of the ability that is chosen in its row, in a list of
+    /// [`RowLook::Chain`](crate::RowLook::Chain).
+    pub fn column(&mut self, tag: &str) -> usize {
+        let list = self.control(tag).and_then(|control| self.panel.controls[control].as_list());
+        list.map_or(0, |list| list.column)
     }
 
     /// Shows a text of any length in a list box, which scrolls it when it is too long.

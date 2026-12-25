@@ -60,6 +60,7 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 | show a 3D picture | `stage` in the place of a label |
 | know what was pressed | `pressed`, `goes_back`, `toggle`, `check`, `choice`, `slider`, `edit`, `list`, `key`, `pad_pressed` |
 | work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `Adjust::choose_by_click` |
+| show things, skills or abilities in it | `RowLook::Item`, `Skill`, `Chain`; `column` says which ability of a row is chosen |
 | know what was just lit | `entered`, for explanations that follow the pointer and the keys |
 | use texts and tables | `string`, `phrase` (with values in the places `<CUSTOM0>` and so on), `table` |
 | ask or tell the player | `ask` and later `answer`; `tell` |
@@ -88,7 +89,7 @@ filled by its screen.
 
 | Where | for | needs a game |
 |---|---|---|
-| `tests/ui/controls.rs`, `lists.rs`, `texts.rs`, `places.rs`, `tooltips.rs` | the core, on layouts made in code | no |
+| `tests/ui/controls.rs`, `lists.rs`, `rows.rs`, `texts.rs`, `places.rs`, `tooltips.rs` | the core, on layouts made in code | no |
 | `tests/ui/front.rs` | what the player does in a screen and what comes of it | yes |
 | `tests/ui/pictures.rs` | pictures for a person to look at | yes |
 
@@ -137,10 +138,10 @@ functions in the executable; the front end is 1.
 | What is different in K2 | `k2` | `component`, `chemical`, `swoopup`, `datapad`, `gameover`, `titlemusic`, and its own main menu, options, sheets and level-up | the same, and influence | 2 |
 
 "Playing" and "Menu of a running game" come first: nothing can be played without them. The bar `top` belongs to the menu;
-its pages share one function that lights the tab, opens the other pages and answers the keys for them. "Characters" and the
-page for feats and powers in the menu both need the rows of three icons (K1 0x006ce570): whoever comes first makes them a
-`RowLook`. The part for K2 starts when the K1 screen it changes is done; until then K1's screen with K2's layout is the
-first picture to compare.
+its pages share one function that lights the tab, opens the other pages and answers the keys for them. The rows of things,
+skills and abilities that several parts need are there as `RowLook`; `pictures.rs` shows them on pages of the menu. A
+`Stage` only knows models by their names so far: whoever shows a character first adds what it wears. The part for K2 starts
+when the K1 screen it changes is done; until then K1's screen with K2's layout is the first picture to compare.
 
 Left out: `debug` is the list of the cheats that make items and go to modules, which our console does. Nothing in the
 executable names `mipc8x6` and its other sizes, `mi8x6`, `maininterface`, `optkeyentry`, `startscreen`, `splashscreen` and

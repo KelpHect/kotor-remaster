@@ -11,6 +11,7 @@ mod painter;
 mod pictures;
 mod places;
 mod player;
+mod rows;
 mod shipped;
 mod texts;
 mod tooltips;

@@ -62,7 +62,7 @@ fn a_page_lies_in_the_middle_and_grows_with_the_display() {
 fn the_art_around_a_page_covers_the_display() {
     let art = |list: &DrawList| -> Vec<Rect> {
         let places = list.items.iter().filter_map(|item| match item {
-            DrawItem::Quad(quad) if quad.image == Some(ImageId(1)) => Some(Rect::new(quad.corners[0], quad.corners[2])),
+            DrawItem::Quad(quad) if quad.image != Some(ImageId(0)) => Some(Rect::new(quad.corners[0], quad.corners[2])),
             _ => None,
         });
         places.collect()

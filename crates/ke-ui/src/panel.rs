@@ -291,9 +291,12 @@ impl Panel {
         if let (true, Some(list)) = (control.is_enabled(), control.as_list_mut()) {
             // The row under the pointer is chosen without a click (K1 0x0041c400).
             let row = list.list.row_at(point);
-            if row.is_some() && row != list.list.selected && !list.list.needs_click {
-                list.list.select(row);
-                outcome.sounds.push(Sound::ENTER);
+            if row.is_some() && !list.list.needs_click {
+                if row != list.list.selected {
+                    list.list.select(row);
+                    outcome.sounds.push(Sound::ENTER);
+                }
+                list.choose_column(point);
             }
         }
     }
@@ -424,9 +427,15 @@ impl Panel {
         match (&mut self.controls[active].kind, direction) {
             (Kind::List(list), Direction::Up | Direction::Down) => {
                 if list.list.go(if direction == Direction::Up { -1 } else { 1 }) {
+                    list.keep_column();
                     outcome.sounds.push(Sound::ENTER);
                 }
                 return;
+            }
+            (Kind::List(list), direction) => {
+                if list.go_aside(if direction == Direction::Left { -1 } else { 1 }) {
+                    return outcome.sounds.push(Sound::ENTER);
+                }
             }
             (Kind::Slider(_), Direction::Left) if !is_upright => return self.step_slider(active, -1, outcome),
             (Kind::Slider(_), Direction::Right) if !is_upright => return self.step_slider(active, 1, outcome),

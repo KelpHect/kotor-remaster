@@ -32,6 +32,11 @@ impl Memory {
 }
 
 impl Memory {
+    /// The number of a picture: 0 is that of the letters, and the others are in the order of their names.
+    pub fn id(&self, name: &str) -> ImageId {
+        ImageId(1 + self.images.keys().filter(|other| other.as_str() < name).count() as u32)
+    }
+
     /// Moves a layout away from the corner of the page.
     pub fn place_layout(&mut self, name: &str, [left, top]: [i32; 2]) {
         let layout = self.layouts.get_mut(name).expect("a layout that was added");
@@ -49,7 +54,7 @@ impl Source for Memory {
 
     fn image(&mut self, name: &str) -> Option<Image> {
         let size = *self.images.get(name)?;
-        Some(Image { id: ImageId(1), size, blend: Blend::Alpha, filter: Filter::Linear })
+        Some(Image { id: self.id(name), size, blend: Blend::Alpha, filter: Filter::Linear })
     }
 
     fn font(&mut self, name: &str) -> Option<Font> {

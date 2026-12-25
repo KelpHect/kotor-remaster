@@ -2,6 +2,7 @@
 
 use ke_frame::LoadingView;
 use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Options, Resolution, Saves};
+use ke_ui::{Ability, AbilityState, ItemState, Look, Row, RowLook, Screen, Ui};
 
 use crate::player::Player;
 
@@ -97,4 +98,53 @@ fn screens_without_a_pointer() {
     player.view.seen_movies = player.view.movies.iter().cloned().collect();
     player.wait(0.0);
     player.show("plain-titlemovie");
+}
+
+/// A page of the running game with rows that tests made up.
+struct Page {
+    layout: &'static str,
+    list: &'static str,
+    rows: Vec<Row>,
+}
+
+impl Screen for Page {
+    fn look(&self) -> Look {
+        Look { layout: self.layout, parts: &["top"], first: self.list, backdrop: Some("back"), ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        ui.list(self.list, &self.rows);
+    }
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn rows_with_pictures() {
+    let thing = |name: &str, icon: &str, count, state| {
+        Row::new(name).looking(RowLook::Item { icon: icon.into(), count, state })
+    };
+    let rows = vec![
+        thing("A belt", "ii_belt_001", 1, ItemState::Usual),
+        thing("Something in a syringe", "ii_adrnaline_001", 12, ItemState::New),
+        thing("A mask that this character can't wear", "ii_brthmsk_001", 1, ItemState::Refused),
+        thing("Much of something", "ii_datapad_001", 250, ItemState::Usual),
+        thing("More of it", "ii_belt_003", 2, ItemState::Usual),
+    ];
+    Player::k1(Page { layout: "inventory", list: "LB_ITEMS", rows }, SIZE).show("rows-items");
+    let chain = |abilities: &[(&str, AbilityState)]| {
+        let ability = |(icon, state): &(&str, AbilityState)| Ability {
+            name: (*icon).into(),
+            icon: (*icon).into(),
+            state: *state,
+        };
+        Row::default().looking(RowLook::Chain(abilities.iter().map(ability).collect()))
+    };
+    use AbilityState::{Available, Chosen, Known, OutOfReach, Plain};
+    let rows = vec![
+        chain(&[("i_flurry01", Known), ("i_flurry02", Chosen), ("i_flurry03", Available)]),
+        chain(&[("i_flurry02", Known), ("i_flurry01", Available), ("i_flurry03", OutOfReach)]),
+        chain(&[("i_flurry03", Plain), ("i_flurry02", OutOfReach)]),
+        Row::new("A skill").looking(RowLook::Skill("isk_persuade".into())),
+    ];
+    Player::k1(Page { layout: "abilities", list: "LB_ABILITY", rows }, SIZE).show("rows-abilities");
 }

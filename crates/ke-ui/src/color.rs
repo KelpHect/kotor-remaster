@@ -10,5 +10,9 @@ pub const PLAIN: Vec3 = Vec3::new(0.0, 0.66, 0.98);
 pub const FRAME: Vec3 = Vec3::new(0.0, 0.64, 0.96);
 /// Something that was changed (K1 0x007a23fc).
 pub const CHANGED: Vec3 = Vec3::new(0.95, 0.0, 0.85);
+/// Something the character has or gets (K1 0x007a23e4).
+pub const OWNED: Vec3 = Vec3::new(0.28, 0.92, 0.11);
+/// Something the character can't use or get (K1 0x007a23d8).
+pub const REFUSED: Vec3 = Vec3::new(0.74, 0.11, 0.0);
 /// The text of a control that can't be used now (K1 0x0078d3b4, 0x007a2408).
 pub const DISABLED: Vec3 = Vec3::new(0.0, 0.33, 0.49);

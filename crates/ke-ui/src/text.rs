@@ -94,6 +94,11 @@ impl Text {
         }
     }
 
+    /// How many letters it has.
+    pub(crate) fn len(&self) -> usize {
+        self.letters.len()
+    }
+
     /// Breaks the text into lines for a box of this width.
     fn wrap(&mut self, width: i32) {
         if self.width != Some(width) {

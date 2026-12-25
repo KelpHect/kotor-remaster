@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::control::{Kind, List};
+use crate::source::Library;
 use crate::{Answer, Extent, Look, Row, Screen, Sound, Ui};
 
 /// A box with a text and one or two buttons that has to be answered first (K1 0x00626df0).
@@ -30,11 +31,11 @@ impl MessageBox {
     }
 
     /// Fills the list at a place. Says whether the text is too tall for it (K1 0x006252f0).
-    fn fill(&self, list: &mut List, place: Extent, bar_width: i32) -> bool {
+    fn fill(&self, list: &mut List, library: &mut Library, place: Extent, bar_width: i32) -> bool {
         list.list.place_with_bar(place, bar_width);
         list.row_extent.width = list.list.inside().width - 2 * list.list.padding;
         list.content.clear();
-        list.show(&[Row::fitting(&*self.text)]);
+        list.show(&[Row::fitting(&*self.text)], library);
         list.list.select(Some(0));
         list.list.is_oversized()
     }
@@ -59,11 +60,11 @@ impl MessageBox {
         let list = ui.panel.find("LB_MESSAGE")?;
         let list = ui.panel.controls[list].as_list_mut()?;
         let line = list.face.text.font.as_ref()?.line_height();
-        while self.fill(list, text, 0) && (width < MOST[0] || height < MOST[1]) {
+        while self.fill(list, ui.library, text, 0) && (width < MOST[0] || height < MOST[1]) {
             if height > 160 && width < MOST[0] {
                 text.width += 40;
                 width += 40;
-                if !self.fill(list, text, 0) {
+                if !self.fill(list, ui.library, text, 0) {
                     break;
                 }
             }
@@ -72,8 +73,8 @@ impl MessageBox {
                 text.height += line;
             }
         }
-        if self.fill(list, text, 0) {
-            self.fill(list, text, BAR);
+        if self.fill(list, ui.library, text, 0) {
+            self.fill(list, ui.library, text, BAR);
         }
         accept.left = width / 2 - accept.width / 2;
         accept.top = text.top + text.height + 4;

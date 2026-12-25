@@ -79,6 +79,11 @@ impl Row {
 }
 
 impl Border {
+    /// Only a filling, in its own colors.
+    pub(crate) fn picture(fill_style: FillStyle) -> Self {
+        Self { fill_style, color: Vec3::ONE, ..Self::default() }
+    }
+
     /// The thickness of the frame (K1 0x00414cd0).
     fn thickness(&self) -> i32 {
         match (self.dimension, &self.corner, &self.edge) {

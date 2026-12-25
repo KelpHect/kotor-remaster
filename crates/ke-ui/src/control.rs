@@ -7,6 +7,7 @@ use crate::canvas::{Canvas, Turn};
 use crate::face::{Face, FaceKind, FaceState};
 use crate::list::ListBox;
 use crate::row::{Row, RowState};
+use crate::source::Library;
 use crate::{Border, Extent, Image, Pulse};
 
 /// A control of a layout: what the file says about it, what the player did to it, and what its screen wants of it.
@@ -98,6 +99,8 @@ pub(crate) struct List {
     pub row_extent: Extent,
     pub content: Vec<Row>,
     pub states: Vec<RowState>,
+    /// Which ability is chosen, in a list of chains.
+    pub column: usize,
 }
 
 /// A part of a slider under the pointer.
@@ -145,18 +148,48 @@ impl Slider {
 
 impl List {
     /// Shows other rows. The place the list is scrolled to stays only while the rows are the same.
-    pub(crate) fn show(&mut self, rows: &[Row]) {
+    pub(crate) fn show(&mut self, rows: &[Row], library: &mut Library) {
         if self.content == rows {
             return;
         }
         rows.clone_into(&mut self.content);
-        self.states = self.content.iter().map(|row| row.state(&self.face)).collect();
+        self.states = self.content.iter().map(|row| row.state(&self.face, library)).collect();
         // The rows are measured as wide as the layout makes them, not as wide as the box will (K1 0x006ddc80).
         let place = self.row_extent;
         let heights =
             self.content.iter().zip(&mut self.states).map(|(row, state)| row.height(state, &self.face, place));
         let line_height = self.face.text.font.as_ref().map_or(0, |font| font.line_height());
         self.list.set_rows(heights, line_height);
+    }
+}
+
+impl List {
+    /// How many abilities the chosen row has.
+    fn columns(&self) -> usize {
+        let row = self.list.selected.and_then(|row| self.content.get(row));
+        row.map_or(0, |row| row.abilities(Extent::default()).count())
+    }
+
+    /// Goes to the ability before (-1) or after (1) in the same row. Says whether there is one (K1 0x006cdd80).
+    pub(crate) fn go_aside(&mut self, step: isize) -> bool {
+        let column = self.column.checked_add_signed(step).filter(|column| *column < self.columns());
+        self.column = column.unwrap_or(self.column);
+        column.is_some()
+    }
+
+    /// Chooses the ability at a point of the panel, or the first one of the row when the point lies beside them (K1
+    /// 0x006cd1c0).
+    pub(crate) fn choose_column(&mut self, [x, y]: [i32; 2]) {
+        let inside = self.list.inside();
+        let point = [x - inside.left, y - inside.top];
+        let row = self.list.row_at([x, y]).map(|row| (&self.content[row], self.list.rows()[row]));
+        self.column =
+            row.and_then(|(row, place)| row.abilities(place).position(|(_, place)| place.contains(point))).unwrap_or(0);
+    }
+
+    /// Stays in a row that has fewer abilities than the one before.
+    pub(crate) fn keep_column(&mut self) {
+        self.column = self.column.min(self.columns().saturating_sub(1));
     }
 }
 
@@ -262,9 +295,9 @@ impl Control {
                 list.list.draw(canvas, pulse);
                 let mut inside = canvas.within(list.list.inside(), alpha);
                 for row in list.list.seen() {
-                    let lit = list.list.selected == Some(row);
+                    let chosen = (list.list.selected == Some(row)).then_some(list.column);
                     let place = list.list.rows()[row];
-                    list.content[row].draw(&mut list.states[row], &list.face, lit, &mut inside, place, pulse);
+                    list.content[row].draw(&mut list.states[row], &list.face, chosen, &mut inside, place, pulse);
                 }
             }
             Kind::Stage(face, stage) => {

@@ -3,6 +3,7 @@ use ke_math::Vec2;
 
 use crate::control::{Control, Kind};
 use crate::face::FaceKind;
+use crate::{Extent, RowLook};
 
 /// A control in words, for screen readers.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,18 +93,27 @@ impl Control {
         let Kind::List(list) = &self.kind else { return };
         let inside = list.list.inside();
         for (row, (content, extent)) in list.content.iter().zip(list.list.rows()).enumerate() {
-            let is_chosen = list.list.selected == Some(row);
-            nodes.push(Node {
-                tag: self.tag.to_string(),
-                role: Role::Row,
-                name: content.text.clone(),
-                value: None,
-                help: None,
-                is_on: (list.face.kind.is_toggle()).then_some(content.on),
-                is_active: is_active && is_chosen,
-                is_disabled: self.wish.disabled,
-                place: place([inside.left + extent.left, inside.top + extent.top, extent.width, extent.height]),
-            });
+            let is_active = is_active && list.list.selected == Some(row);
+            let mut push = |name: &str, is_active, extent: Extent| {
+                nodes.push(Node {
+                    tag: self.tag.to_string(),
+                    role: Role::Row,
+                    name: name.to_owned(),
+                    value: None,
+                    help: None,
+                    is_on: (list.face.kind.is_toggle()).then_some(content.on),
+                    is_active,
+                    is_disabled: self.wish.disabled,
+                    place: place([inside.left + extent.left, inside.top + extent.top, extent.width, extent.height]),
+                });
+            };
+            if let RowLook::Chain(_) = content.look {
+                for (column, (ability, extent)) in content.abilities(*extent).enumerate() {
+                    push(&ability.name, is_active && list.column == column, extent);
+                }
+            } else {
+                push(&content.text, is_active, *extent);
+            }
         }
     }
 }
