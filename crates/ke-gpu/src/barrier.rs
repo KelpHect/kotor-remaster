@@ -2,11 +2,11 @@ use std::mem::ManuallyDrop;
 
 use windows::Win32::Graphics::Direct3D12::*;
 
+use crate::flags::flags;
 use crate::{Buffer, Texture};
 
-bitflags::bitflags! {
+flags! {
     /// Shader stages that touch a resource.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub struct Stages: u8 {
         /// Amplification, mesh and vertex shaders.
         const GEOMETRY = 1;

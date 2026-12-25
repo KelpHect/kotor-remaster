@@ -7,10 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-bitflags.workspace = true
-raw-window-handle.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
+ke-log.workspace = true
+ke-platform.workspace = true
 
 [dependencies.windows]
 workspace = true
@@ -24,10 +22,6 @@ features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
 ]
-
-[dev-dependencies.windows]
-workspace = true
-features = ["Win32_UI_WindowsAndMessaging"]
 
 [build-dependencies]
 ke-hlsl.workspace = true

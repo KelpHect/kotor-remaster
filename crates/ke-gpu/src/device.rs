@@ -161,7 +161,7 @@ impl Device {
             Queue::new(&raw, QueueKind::Compute)?,
             Queue::new(&raw, QueueKind::Copy)?,
         ];
-        tracing::info!(adapter = %caps.adapter, gpu_upload_heap = caps.gpu_upload_heap, "opened graphics adapter");
+        ke_log::info!("opened {}, GPU upload heap: {}", caps.adapter, caps.gpu_upload_heap);
         Ok(Self(Arc::new(Shared {
             descriptors: Descriptors::new(&raw)?,
             memory: Mutex::new(Memory::default()),
@@ -291,7 +291,7 @@ impl Drop for Shared {
     fn drop(&mut self) {
         for queue in &self.queues {
             if let Err(error) = queue.block_until(queue.submitted()) {
-                tracing::error!(%error, "waiting for the GPU at shutdown");
+                ke_log::error!("waiting for the GPU at shutdown: {error}");
             }
         }
         let trash = std::mem::take(self.trash.get_mut().expect("trash lock is never poisoned"));
@@ -300,7 +300,7 @@ impl Drop for Shared {
         if let Some((queue, cookie, _)) = &self.messages {
             // SAFETY: the cookie came from registering on this queue. After this the layer no longer holds the sink.
             if let Err(error) = unsafe { queue.UnregisterMessageCallback(*cookie) } {
-                tracing::error!(%error, "unregistering the message callback");
+                ke_log::error!("unregistering the message callback: {error}");
             }
         }
     }
@@ -458,7 +458,7 @@ type Listener = Option<(ID3D12InfoQueue1, u32, Arc<MessageSink>)>;
 
 fn listen(device: &ID3D12Device10) -> Result<Listener> {
     let Ok(queue) = device.cast::<ID3D12InfoQueue1>() else {
-        tracing::warn!("the debug layer is on, but this runtime can't report its messages");
+        ke_log::warn!("the debug layer is on, but this runtime can't report its messages");
         return Ok(None);
     };
     let sink = Arc::new(MessageSink::default());
@@ -490,7 +490,7 @@ unsafe extern "system" fn on_message(
     let text = String::from_utf8_lossy(unsafe { description.as_bytes() }).into_owned();
     let is_problem = severity.0 <= D3D12_MESSAGE_SEVERITY_WARNING.0;
     if is_problem {
-        tracing::error!(target: "d3d12", "{text}");
+        ke_log::error!("Direct3D: {text}");
     }
     if let Ok(mut messages) = sink.0.lock() {
         messages.push(Message { is_problem, text });

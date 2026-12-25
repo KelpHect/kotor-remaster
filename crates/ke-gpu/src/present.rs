@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use ke_platform::WindowHandle;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -9,7 +9,7 @@ use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::Interface;
 
 use crate::error::Context;
-use crate::{Device, Format, GpuError, QueueKind, Result, Texture};
+use crate::{Device, Format, QueueKind, Result, Texture};
 
 const BUFFERS: u32 = 3;
 
@@ -53,12 +53,9 @@ impl SwapChain {
     ///
     /// # Errors
     ///
-    /// Fails when the window isn't a Win32 window, already has a swap chain, or the display refuses the mode.
-    pub fn new(device: &Device, window: &impl HasWindowHandle, size: [u32; 2], mode: OutputMode) -> Result<Self> {
-        let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|handle| handle.as_raw()) else {
-            return Err(GpuError::Unsupported("a Win32 window to draw into"));
-        };
-        let hwnd = HWND(handle.hwnd.get() as *mut _);
+    /// Fails when the window is gone or already has a swap chain, or when the display refuses the mode.
+    pub fn new(device: &Device, window: WindowHandle, size: [u32; 2], mode: OutputMode) -> Result<Self> {
+        let hwnd = HWND(window.raw() as *mut _);
         let mut tearing = windows::core::BOOL(0);
         // SAFETY: the feature's documented argument is a BOOL. Failure leaves it off.
         let _ = unsafe {
@@ -186,11 +183,11 @@ impl OutputMode {
 impl Drop for SwapChain {
     fn drop(&mut self) {
         if let Err(error) = self.device.wait_idle() {
-            tracing::error!(%error, "waiting for the last frame");
+            ke_log::error!("waiting for the last frame: {error}");
         }
         // SAFETY: the handle was opened by `new` and is closed only here.
         if let Err(error) = unsafe { CloseHandle(self.ready) } {
-            tracing::error!(%error, "closing the swap chain's event");
+            ke_log::error!("closing the swap chain's event: {error}");
         }
     }
 }

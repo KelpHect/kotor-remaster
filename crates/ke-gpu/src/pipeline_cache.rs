@@ -75,7 +75,7 @@ impl PipelineCache {
         let (library, bytes, keys) = match loaded {
             Ok(library) => (library, stored, keys),
             Err(error) => {
-                tracing::info!(%error, "the pipeline cache is from another driver; starting a new one");
+                ke_log::info!("the pipeline cache is from another driver; starting a new one ({error})");
                 // SAFETY: an empty blob asks for an empty library.
                 let empty = unsafe { device.CreatePipelineLibrary(&[]) };
                 (empty.during("ID3D12Device1::CreatePipelineLibrary")?, Box::default(), HashSet::new())
@@ -107,7 +107,7 @@ impl PipelineCache {
         match unsafe { state.library.StorePipeline(&HSTRING::from(key.name()), pipeline) } {
             Ok(()) => state.changed = true,
             Err(error) => {
-                tracing::warn!(%error, "a pipeline could not be cached");
+                ke_log::warn!("a pipeline could not be cached: {error}");
                 state.keys.remove(&key);
             }
         }

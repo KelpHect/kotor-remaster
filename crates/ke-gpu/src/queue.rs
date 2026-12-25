@@ -145,7 +145,7 @@ impl Drop for Event {
     fn drop(&mut self) {
         // SAFETY: the handle was opened by `new` and is closed only here.
         if let Err(error) = unsafe { CloseHandle(self.0) } {
-            tracing::error!(%error, "closing an event");
+            ke_log::error!("closing an event: {error}");
         }
     }
 }

@@ -7,6 +7,7 @@ use windows::core::Interface;
 
 use crate::device::Dropped;
 use crate::error::Context;
+use crate::flags::flags;
 use crate::memory::{Allocation, Placement};
 use crate::{Device, Format, GpuError, Result, ViewIndex};
 
@@ -61,9 +62,8 @@ pub struct BufferDesc<'a> {
     pub shader_writes: bool,
 }
 
-bitflags::bitflags! {
+flags! {
     /// What a texture may be used for.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub struct TextureUsage: u8 {
         /// Shaders sample or load it.
         const SAMPLED = 1;

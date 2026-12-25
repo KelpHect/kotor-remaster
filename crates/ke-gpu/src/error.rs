@@ -1,17 +1,19 @@
+use std::error::Error;
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+
 use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
 
 /// Why a GPU operation failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum GpuError {
-    /// No graphics card in the machine can run the renderer.
-    #[error("no graphics adapter meets the requirements ({0})")]
+    /// No graphics card in the machine can run the renderer. The text says what each one lacks.
     NoAdapter(String),
     /// The adapter was found but lacks something the renderer always needs.
-    #[error("the graphics adapter lacks {0}")]
     Unsupported(&'static str),
     /// The driver stopped the device: a hang, a driver update or an unplugged card.
-    #[error("the graphics device was removed during {during}: {reason}")]
     DeviceRemoved {
         /// The call that noticed it.
         during: &'static str,
@@ -19,24 +21,46 @@ pub enum GpuError {
         reason: windows::core::Error,
     },
     /// A heap of descriptors or memory has no room left.
-    #[error("out of {0}")]
     Exhausted(&'static str),
     /// A file could not be written.
-    #[error("{}: {source}", path.display())]
     File {
         /// The file.
-        path: std::path::PathBuf,
+        path: PathBuf,
         /// The system's error.
-        source: std::io::Error,
+        source: io::Error,
     },
     /// A Direct3D or DXGI call failed.
-    #[error("{call} failed: {source}")]
     Api {
         /// The call that failed.
         call: &'static str,
         /// The system's error.
         source: windows::core::Error,
     },
+}
+
+impl fmt::Display for GpuError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAdapter(reasons) => write!(f, "no graphics adapter meets the requirements ({reasons})"),
+            Self::Unsupported(what) => write!(f, "the graphics adapter lacks {what}"),
+            Self::DeviceRemoved { during, reason } => {
+                write!(f, "the graphics device was removed during {during}: {reason}")
+            }
+            Self::Exhausted(what) => write!(f, "out of {what}"),
+            Self::File { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Api { call, source } => write!(f, "{call} failed: {source}"),
+        }
+    }
+}
+
+impl Error for GpuError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::File { source, .. } => Some(source),
+            Self::DeviceRemoved { reason: source, .. } | Self::Api { source, .. } => Some(source),
+            Self::NoAdapter(_) | Self::Unsupported(_) | Self::Exhausted(_) => None,
+        }
+    }
 }
 
 /// Names the failing call on a system error.

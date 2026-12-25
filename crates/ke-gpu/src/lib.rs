@@ -15,6 +15,7 @@ mod command;
 mod descriptor;
 mod device;
 mod error;
+mod flags;
 mod format;
 mod memory;
 mod pipeline;

@@ -8,6 +8,7 @@ use ke_gpu::{
     DeviceDesc, Filter, Format, LoadOp, MemoryKind, MeshDesc, OutputMode, Outside, Pacing, PipelineKind, QueueKind,
     RecordedList, SamplerDesc, Sampling, Stages, SwapChain, TextureDesc, TextureUsage, UploadRing, Use, Validation,
 };
+use ke_platform::{Window, WindowDesc};
 
 mod shaders {
     include!(concat!(env!("OUT_DIR"), "/shaders.rs"));
@@ -262,54 +263,11 @@ fn pipelines_come_back_from_the_cache_file() {
     let _ = std::fs::remove_file(&file);
 }
 
-/// A window nobody sees, destroyed on drop.
-struct HiddenWindow(windows::Win32::Foundation::HWND);
-
-impl HiddenWindow {
-    fn new() -> Self {
-        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
-        // SAFETY: a system window class and no pointers that outlive the call.
-        let window = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                windows::core::w!("STATIC"),
-                windows::core::w!("ke-gpu test"),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                320,
-                200,
-                None,
-                None,
-                None,
-                None,
-            )
-        };
-        Self(window.expect("a window"))
-    }
-}
-
-impl raw_window_handle::HasWindowHandle for HiddenWindow {
-    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        let hwnd = std::num::NonZeroIsize::new(self.0.0 as isize).expect("a live window");
-        let raw = raw_window_handle::Win32WindowHandle::new(hwnd);
-        // SAFETY: the window lives as long as `self`, which the returned handle borrows.
-        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw.into()) })
-    }
-}
-
-impl Drop for HiddenWindow {
-    fn drop(&mut self) {
-        // SAFETY: the window was made by this thread and is destroyed only here.
-        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0) };
-    }
-}
-
 #[test]
 fn a_window_shows_frames_and_survives_resizing() {
     let device = open(Validation::Calls);
-    let window = HiddenWindow::new();
-    let mut chain = SwapChain::new(&device, &window, [320, 200], OutputMode::Sdr).expect("swap chain");
+    let window = Window::open(&WindowDesc { title: "test", size: [320, 200] }, |_| ()).expect("a hidden window");
+    let mut chain = SwapChain::new(&device, window.handle(), [320, 200], OutputMode::Sdr).expect("swap chain");
     for size in [[320, 200], [640, 360], [1, 1]] {
         chain.resize(size).expect("resize");
         for _ in 0..4 {
