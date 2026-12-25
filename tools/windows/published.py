@@ -574,12 +574,8 @@ class Function:
         here = self.module.path
         given = []
         for name, kind in self.parameters.items():
-            # An optional slice to write to is looked at twice, for its address and its length.
-            twice = (
-                kind.kind == "option"
-                and kind.args[0].name == "&mut"
-                and kind.args[0].args[0].kind == "slice"
-            )
+            # An optional slice or array to write to is looked at twice, for its address and its length.
+            twice = ("optional_start", name) in self.arguments and kind.args[0].name == "&mut"
             given.append(f"{'mut ' * twice}{name}: {kind.text(here)}")
         generics = f"<{', '.join(self.generics)}>" if self.generics else ""
         result = "" if self.result == UNIT else f" -> {self.result.text(here)}"

@@ -163,9 +163,11 @@ fn fact(key: &str, value: impl std::fmt::Display) { println!("{key}\\t{value}");
 fn fact_record<T>(name: &str) { fact(&format!("record {name}"), format!("{} {}", size_of::<T>(), align_of::<T>())); }
 fn fact_field<R, T>(key: &str, offset: usize, _: fn(*const R) -> *const T) { fact(key, format!("{offset} {}", type_name::<T>())); }
 fn fact_type<T>(key: &str) { fact(key, type_name::<T>()); }
-fn fact_guid(key: &str, id: GUID) { fact(key, format!("{:08x}{:04x}{:04x}{:016x}", id.data1, id.data2, id.data3, u64::from_be_bytes(id.data4))); }
+fn digits(id: GUID) -> String { format!("{:08x}{:04x}{:04x}{:016x}", id.data1, id.data2, id.data3, u64::from_be_bytes(id.data4)) }
+fn fact_guid(key: &str, id: GUID) { fact(key, digits(id)); }
+fn fact_property(key: &str, id: GUID, number: u32) { fact(key, format!("{} {number}", digits(id))); }
 fn fact_wide(key: &str, text: PCWSTR) {
-    if (text.0 as usize) < 0x10000 { return fact(key, text.0 as usize); }
+    if (text.0 as isize) < 0x10000 { return fact(key, text.0 as isize); }
     let mut units = Vec::new();
     unsafe { while *text.0.add(units.len()) != 0 { units.push(*text.0.add(units.len())); } }
     fact(key, format!("{:?}", String::from_utf16_lossy(&units)));
@@ -189,6 +191,8 @@ def rust_program(found: Declared) -> str:
             add(module, f'fact("const {plain}", {name}.to_bits());')
         elif kind == "windows_core::HRESULT":
             add(module, f'fact("const {plain}", {name}.0);')
+        elif kind.split("::")[-1] in ("PROPERTYKEY", "DEVPROPKEY"):
+            add(module, f'fact_property("const {plain}", {name}.fmtid, {name}.pid);')
         else:
             last = kind.split("::")[-1]
             inner = found.newtypes.get(last)
@@ -236,7 +240,7 @@ def rust_program(found: Declared) -> str:
             f"mod m{i} {{",
             f"use windows::{'::'.join(module)}::*;",
             "use windows::core as windows_core;",
-            "use super::{fact, fact_field, fact_guid, fact_record, fact_type, fact_wide, Interface};",
+            "use super::{fact, fact_field, fact_guid, fact_property, fact_record, fact_type, fact_wide, Interface};",
             "pub fn print() {",
             *facts,
             "}}",
@@ -299,14 +303,15 @@ template <class T> void record(const std::string& name) {
     fact("record " + name, std::to_string(sizeof(T)) + " " + std::to_string(alignof(T)));
 }
 template <class T> void field(const std::string& key, size_t offset) { fact(key, std::to_string(offset) + " " + type<T>()); }
-void guid(const std::string& key, const GUID& id) {
+std::string digits(const GUID& id) {
     char text[33];
     sprintf_s(text, "%08lx%04x%04x", id.Data1, id.Data2, id.Data3);
     for (int i = 0; i < 8; i++) sprintf_s(text + 16 + 2 * i, sizeof text - 16 - 2 * i, "%02x", id.Data4[i]);
-    fact(key, text);
+    return text;
 }
 template <class T> void constant(const std::string& name, const T& value) {
-    if constexpr (std::is_same_v<T, GUID>) guid("const " + name, value);
+    if constexpr (std::is_same_v<T, GUID>) fact("const " + name, digits(value));
+    else if constexpr (requires { value.fmtid; }) fact("const " + name, digits(value.fmtid) + " " + std::to_string(value.pid));
     else if constexpr (std::is_same_v<T, float>) fact("const " + name, std::to_string(*reinterpret_cast<const uint32_t*>(&value)));
     else if constexpr (std::is_same_v<T, double>) fact("const " + name, std::to_string(*reinterpret_cast<const uint64_t*>(&value)));
     else if constexpr (std::is_pointer_v<T>) fact("const " + name, std::to_string(reinterpret_cast<intptr_t>(value)));
@@ -365,11 +370,11 @@ def cpp_programs(found: Declared) -> dict[str, str]:
                 facts.append(f'field<{kind}>("field {name}.{path}", offsetof({name}, {path}));')
     for name in (name.removeprefix("r#") for name in found.consts):
         if name in CLASSES:
-            facts.append(f'guid("const {name}", __uuidof({name}));')
+            facts.append(f'fact("const {name}", digits(__uuidof({name})));')
         else:
             facts.append(f'constant("{name}", {name});')
     facts += [f'fact("callback {name}", type<{name}>());' for name in found.callbacks]
-    facts += [f'guid("id {name}", __uuidof({name}));' for name in found.interfaces]
+    facts += [f'fact("id {name}", digits(__uuidof({name})));' for name in found.interfaces]
     facts += [f'fact("function {name}", type<decltype(&{name})>());' for name in found.imports]
     main = [
         target,
