@@ -763,6 +763,22 @@ impl Ui<'_> {
         }
     }
 
+    /// Shows the text of a control like that of a button that is lit (K1 0x006f70e0). [`Ui::color`] can still give it another
+    /// color.
+    pub fn mark(&mut self, tag: &str) {
+        if let Some(wish) = self.wish(tag) {
+            wish.is_marked = true;
+        }
+    }
+
+    /// Shows a button as one that does nothing now, though it answers and says why (K1 0x006f2fb0, 0x006c89d0, K2
+    /// 0x00854a00).
+    pub fn dim(&mut self, tag: &str) {
+        if let Some(wish) = self.wish(tag) {
+            (wish.color, wish.tint) = (Some(color::OFF), Some(color::DIM_FRAME));
+        }
+    }
+
     /// Makes a control more or less visible, from 0 to 1.
     pub fn alpha(&mut self, tag: &str, alpha: f32) {
         if let Some(wish) = self.wish(tag) {

@@ -406,10 +406,15 @@ impl Panel {
             if !self.controls[target].lit {
                 outcome.sounds.push(Sound::ENTER);
             }
+            self.light(target);
             if !self.controls[target].is_fleeting {
                 self.activate(Some(target));
+            } else if let Some(below) = self.by_id(self.controls[target].parent)
+                && let Some(below) = self.answering(below, point)
+            {
+                // The buttons that raise and lower a value lie on that of the value.
+                self.activate(Some(below));
             }
-            self.light(target);
         }
         let control = &mut self.controls[hovered];
         if let (true, Some(list)) = (control.is_enabled(), control.as_list_mut()) {

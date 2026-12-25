@@ -11,7 +11,8 @@ use ke_game::{Content, Lengths, Output, World, module, step};
 
 /// Where the content of modules comes from: an install, or a test that makes it up.
 pub trait Library {
-    /// The content for a module.
+    /// The content for a module. The one without a name is the world before the first module, in which the player makes a
+    /// character.
     ///
     /// # Errors
     ///
@@ -80,7 +81,9 @@ impl Library for Files {
     fn module(&mut self, name: ResRef) -> Result<&Content, PlayError> {
         if self.last.as_ref().is_none_or(|(last, _)| *last != name) {
             let mut resources = self.install.resources().clone();
-            resources.mount_module(name, None)?;
+            if !name.is_empty() {
+                resources.mount_module(name, None)?;
+            }
             let content = Content::read(self.install.game(), Arc::clone(&self.texts), &resources)?;
             self.last = Some((name, Arc::new(content.with_lengths(Arc::clone(&self.lengths)))));
         }

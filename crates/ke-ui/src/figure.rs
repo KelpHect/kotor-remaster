@@ -24,17 +24,24 @@ pub fn stage(figure: &FigureView, tag: &str, alignment: u8, clips: Vec<StageClip
         clips: vec![StageClip { name: light, seconds, looping: true, ..StageClip::default() }],
         ..StageModel::default()
     };
-    let body = StageModel {
+    let raise = Some(StageRaise { by: 1, along: RaiseAxis::Stage });
+    let camera = StageCamera { model: 0, node: node.into(), field_of_view: FIELD_OF_VIEW, raise };
+    Stage { models: vec![room, body(figure, clips, turn)], camera }
+}
+
+/// How much every stage with a figure shows, in degrees from its lower to its upper edge.
+pub const FIELD_OF_VIEW: f32 = f32::from_bits(0x41b5_ced9);
+
+/// A figure for a stage, turned by so many degrees against the clock.
+pub fn body(figure: &FigureView, clips: Vec<StageClip>, turn: f32) -> StageModel {
+    StageModel {
         model: figure.model.as_str().into(),
         texture: figure.texture,
         attachments: figure.attachments.clone(),
         turn: turn - 90.0,
         clips,
         ..StageModel::default()
-    };
-    let raise = Some(StageRaise { by: 1, along: RaiseAxis::Stage });
-    let camera = StageCamera { model: 0, node: node.into(), field_of_view: f32::from_bits(0x41b5_ced9), raise };
-    Stage { models: vec![room, body], camera }
+    }
 }
 
 /// The clip that shows an alignment in the way somebody stands (K1 0x006100f0).

@@ -18,6 +18,7 @@ mod both;
 mod canvas;
 pub mod color;
 mod control;
+pub mod creation;
 mod cursor;
 mod describe;
 mod extent;

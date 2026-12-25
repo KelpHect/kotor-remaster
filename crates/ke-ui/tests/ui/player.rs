@@ -124,7 +124,10 @@ impl Player {
         if place.max.y > list.max.y || place.min.y < list.min.y {
             self.point_at(tag);
         }
-        while self.rows(tag)[row].place.max.y > list.max.y {
+        // The lowest row can stay a part of a unit below the list.
+        let mut before = None;
+        while self.rows(tag)[row].place.max.y > list.max.y && before != Some(self.rows(tag)[row].place) {
+            before = Some(self.rows(tag)[row].place);
             self.act(&[Input::Wheel(-1.0)]);
         }
         while self.rows(tag)[row].place.min.y < list.min.y {

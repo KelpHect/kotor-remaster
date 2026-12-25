@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use ke_assets::{Priority, module_assets};
+use ke_assets::{Assets, Priority, module_assets};
 use ke_audio::Setting;
-use ke_formats::{Game, Install, ReadError, ResRef};
+use ke_formats::{Game, Install, ReadError, ResRef, Screen};
 use ke_frame::{
     Activity, Command, InterfaceView, LoadingView, MusicChange, Notice, PartyCommand, ProgramCommand, ProgramView,
     Settings, SoundEvent, SoundMode, StepInput,
@@ -112,6 +112,12 @@ enum Stage {
     Menu,
     /// A saved game is read. What was there before stays until it is known to be whole.
     Restoring(Requests<Result<Save, LoadError>>, Box<Stage>),
+    /// The files for making a character are read.
+    Preparing(Requests<Result<Journey, PlayError>>),
+    /// The player makes a character for a new game.
+    Creating,
+    /// The player has thought better of it, and the files of the main menu take the place of the others.
+    Leaving(Requests<Result<(), ReadError>>),
     /// A module is opened.
     Travelling(Requests<Result<Journey, PlayError>>),
     /// The module comes to life behind the loading screen.
@@ -265,16 +271,7 @@ impl Program {
     fn obey(&mut self, command: ProgramCommand) {
         match command {
             ProgramCommand::ChooseGame(game) => self.choose(game),
-            ProgramCommand::NewGame => {
-                let first = match self.game.as_ref().map(|game| game.game()) {
-                    Some(Game::K1) => "end_m01aa",
-                    Some(Game::K2) => "001ebo",
-                    None => return,
-                };
-                if let Some(module) = ResRef::new(first) {
-                    self.begin_game(module);
-                }
-            }
+            ProgramCommand::NewGame => self.prepare_creation(),
             ProgramCommand::Load { folder } => self.load(folder),
             ProgramCommand::QuickLoad => {
                 if let Some(quick) = self.view.saves.iter().find(|save| save.number == 0) {
@@ -288,7 +285,7 @@ impl Program {
                     shelf.delete(folder);
                 }
             }
-            ProgramCommand::ToMainMenu => self.enter_menu(false),
+            ProgramCommand::ToMainMenu => self.leave(),
             ProgramCommand::ChangeSettings(settings) => self.change_settings(*settings),
             ProgramCommand::PlayMovie { name } => self.playlist.add(&name),
             ProgramCommand::EndMovie { number } => self.playlist.end(number),
@@ -317,6 +314,19 @@ impl Program {
                     self.restore(save);
                 }
             }
+            Stage::Preparing(request) => {
+                if let Some(journey) = self.pace.collect(request) {
+                    self.create(journey);
+                }
+            }
+            Stage::Leaving(request) => {
+                if let Some(mounted) = self.pace.collect(request) {
+                    if let Err(error) = mounted {
+                        ke_log::error!("the main menu has lost its files: {error}");
+                    }
+                    self.enter_menu(false);
+                }
+            }
             Stage::Travelling(request) => {
                 if let Some(journey) = self.pace.collect(request) {
                     self.arrive(journey);
@@ -324,8 +334,8 @@ impl Program {
             }
             Stage::Arriving(_) => self.come_to_life(drawn)?,
             // The world waits for movies.
-            Stage::Playing if self.playlist.now().is_none() => self.play(input)?,
-            Stage::Empty | Stage::Choosing(_) | Stage::Menu | Stage::Playing => {}
+            Stage::Playing | Stage::Creating if self.playlist.now().is_none() => self.play(input)?,
+            Stage::Empty | Stage::Choosing(_) | Stage::Menu | Stage::Playing | Stage::Creating => {}
         }
         Ok(())
     }
@@ -437,15 +447,67 @@ impl Program {
         self.show(|view| (view.activity, view.loading) = (Activity::Menu, None));
     }
 
+    /// Leaves whatever runs for the main menu.
+    fn leave(&mut self) {
+        let (Stage::Creating, Some(game)) = (&self.stage, &self.game) else { return self.enter_menu(false) };
+        let assets = game.assets.clone();
+        let mut mounting = self.workers.requests();
+        mounting.ask(move || mount(&assets, Screen::MainMenu));
+        self.stage = Stage::Leaving(mounting);
+    }
+
+    /// Reads what the player needs to make a character, behind a loading screen of its own (K1 0x006dc3c0).
+    fn prepare_creation(&mut self) {
+        let (Some(game), Some(name)) = (&self.game, ResRef::new("classsel")) else { return };
+        let loading = loading::view(game, name, None);
+        self.sounds.push(SoundEvent::Music(MusicChange::Menu(None)));
+        self.sounds.push(SoundEvent::Music(MusicChange::Loading(loading::music(game, name))));
+        let (files, assets, seed) = (game.files(), game.assets.clone(), self.seed());
+        let mut opening = self.workers.requests();
+        self.workers.hurry();
+        opening.ask(move || {
+            mount(&assets, Screen::CharacterCreation)?;
+            Journey::before_the_first_module(files, seed)
+        });
+        self.stage = Stage::Preparing(opening);
+        self.show(|view| view.loading = Some(loading));
+    }
+
+    /// Lets the player make a character. When it is done, the world wants to go to the first module.
+    fn create(&mut self, journey: Result<Journey, PlayError>) {
+        match journey {
+            Ok(journey) => {
+                self.session.arrive(journey);
+                self.observe();
+                self.workers.step_back();
+                self.sounds.push(SoundEvent::Music(MusicChange::Loading(None)));
+                // K1 0x006db8f0.
+                self.sounds.push(SoundEvent::Music(MusicChange::Menu(ResRef::new("mus_theme_rep"))));
+                self.commands = for_the_game(&self.view.settings);
+                self.commands.push(Command::NewCharacter);
+                self.stage = Stage::Creating;
+                self.show(|view| (view.activity, view.loading) = (Activity::Creating, None));
+            }
+            Err(error) => {
+                ke_log::error!("nobody can make a character: {error}");
+                self.enter_menu(false);
+            }
+        }
+    }
+
     /// Starts a new game in a module.
     fn begin_game(&mut self, module: ResRef) {
         let Some(game) = &self.game else { return };
-        let files = game.files();
-        let seed = match self.pace {
+        let (files, seed) = (game.files(), self.seed());
+        self.travel(module, move || Journey::begin(files, module, seed));
+    }
+
+    /// Where the chances of a new game begin.
+    fn seed(&self) -> u32 {
+        match self.pace {
             Pace::Live => SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |time| time.subsec_nanos()),
             Pace::Stepped => 1,
-        };
-        self.travel(module, move || Journey::begin(files, module, seed));
+        }
     }
 
     /// Saves the game as it is now. Nothing waits for the disk.
@@ -491,6 +553,8 @@ impl Program {
         opening.ask(move || {
             // Models and textures load while the rest of the module is read.
             let mut resources = assets.layers().game().clone();
+            // The faces for making a character are only for that.
+            resources.mount_screen(Screen::MainMenu)?;
             resources.mount_module(module, None)?;
             let wanted = module_assets(&resources).unwrap_or_default();
             assets.change_layers(|layers| layers.set_game(resources));
@@ -677,6 +741,14 @@ impl Program {
     fn show(&mut self, change: impl FnOnce(&mut ProgramView)) {
         change(Arc::make_mut(&mut self.view));
     }
+}
+
+/// Puts the files of a screen into the place of those of the screen before.
+fn mount(assets: &Assets, screen: Screen) -> Result<(), ReadError> {
+    let mut resources = assets.layers().game().clone();
+    resources.mount_screen(screen)?;
+    assets.change_layers(|layers| layers.set_game(resources));
+    Ok(())
 }
 
 /// The settings that change how the game goes. It hears of them by commands, which are part of its recording.

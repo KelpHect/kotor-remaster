@@ -53,6 +53,8 @@ pub enum Activity {
     Choosing,
     /// The main menu is open.
     Menu,
+    /// The player makes a character for a new game.
+    Creating,
     /// A game runs, which loading another one would end.
     Playing,
 }

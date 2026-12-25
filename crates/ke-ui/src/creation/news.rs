@@ -1,0 +1,46 @@
+use crate::{Learned, Look, Row, RowLook, Screen, Ui};
+
+/// A box that lists feats or Force powers that are new (K1 0x006ce7c0).
+#[derive(Debug)]
+pub(super) struct News {
+    /// What it says about them, by its place in the table of all texts.
+    message: u32,
+    learned: Vec<Learned>,
+}
+
+/// That these feats came with the level.
+const GRANTED: u32 = 42258;
+
+impl News {
+    /// A box with this message.
+    pub(super) fn new(message: u32, learned: Vec<Learned>) -> Self {
+        Self { message, learned }
+    }
+
+    /// Feats that came with a level.
+    pub(super) fn granted(feats: Vec<Learned>) -> Self {
+        Self::new(GRANTED, feats)
+    }
+}
+
+impl Screen for News {
+    fn look(&self) -> Look {
+        Look { layout: "skillinfo", first: "BTN_OK", ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        let message = ui.string(self.message);
+        ui.text("LBL_MESSAGE", message);
+        let row = |learned: &Learned, ui: &mut Ui| {
+            let about = ui.about(*learned);
+            Row::new(&*about.name).looking(RowLook::Skill(about.icon))
+        };
+        let rows: Vec<Row> = self.learned.iter().map(|learned| row(learned, ui)).collect();
+        ui.list("LB_SKILLS", &rows);
+        // The rows are only there to be read.
+        ui.disable("LB_SKILLS");
+        if ui.goes_back("BTN_OK") {
+            ui.close();
+        }
+    }
+}

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ke_formats::ResRef;
 use ke_frame::StepInput;
 use ke_game::save::OriginalSave;
-use ke_game::{Content, Output, World, step};
+use ke_game::{Content, Output, World, module, step};
 
 use super::Session;
 use crate::files::{Files, Library, PlayError, open_module};
@@ -78,6 +78,18 @@ impl Journey {
     /// Fails when the first module can't be opened.
     pub fn begin(mut files: Files, module: ResRef, seed: u32) -> Result<Self, PlayError> {
         let world = Start::Campaign(module).world(&mut files, Path::new(""), seed)?;
+        Ok(Self { files, world, input: None })
+    }
+
+    /// Starts a new game before its first module, which takes the place of the open one. The player makes a character there:
+    /// see [`Command::NewCharacter`](ke_frame::Command::NewCharacter). It reads files.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the files that every module needs can't be read.
+    pub fn before_the_first_module(mut files: Files, seed: u32) -> Result<Self, PlayError> {
+        let mut world = World::new(seed);
+        module::begin(&mut world, files.module(ResRef::default())?);
         Ok(Self { files, world, input: None })
     }
 

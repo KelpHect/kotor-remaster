@@ -5,12 +5,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::{env, fs};
 
+use ke_formats::gff::Gender;
 use ke_formats::{Game, Install, ResRef};
-use ke_frame::{Command, PlayerAction, StepInput};
+use ke_frame::{Activity, Command, PlayerAction, StepInput};
 use ke_game::area::Destination;
 use ke_game::save::{Export, Header};
 use ke_game::{Content, view};
 use ke_jobs::Background;
+use ke_play::Files;
 
 use super::*;
 use crate::made_up::Folder;
@@ -120,7 +122,16 @@ fn a_new_game_begins_in_the_first_module_and_goes_on_in_others() {
     let mut host = start(&folder, vec![install], |wanted| wanted.skips_intro = true);
     assert_eq!(after(&mut host, 6), showing(&["mainmenu"], None));
     host.press("BTN_NEWGAME".into(), None, soon()).expect("the menu has the button");
-    // The game has no layout for what is on the display while it runs.
+    after(&mut host, 60);
+    assert_eq!(host.program.view().activity, Activity::Creating);
+    assert!(host.program.session.world.creation.is_some(), "the game waits for a character");
+    host.program.ask(ProgramCommand::ToMainMenu);
+    assert_eq!(after(&mut host, 60), showing(&["mainmenu"], None));
+    assert_eq!(host.program.session.world.creation, None);
+
+    // The made-up game has nothing to make a character from.
+    host.enter(ResRef::new("end_m01aa").expect("short"), String::new(), soon()).expect("the module is there");
+    // Nor has it a layout for what is on the display while it runs.
     assert_eq!(after(&mut host, 60), showing(&[], None));
     assert_eq!(module(&host), "end_m01aa");
     let steps = host.program.session.world.clock.step();
@@ -134,10 +145,10 @@ fn a_new_game_begins_in_the_first_module_and_goes_on_in_others() {
     assert_eq!(module(&host), "end_m01ab");
     assert!(host.program.session.world.clock.step() < steps + 60, "the game waits for the movie");
 
-    // Nobody can go on where there is nothing.
+    // Nobody can go where there is nothing, so everybody stays.
     leave_for(&mut host, "nowhere", &[]);
-    assert_eq!(after(&mut host, 10), showing(&["mainmenu"], None));
-    assert_eq!(module(&host), "");
+    assert_eq!(after(&mut host, 10), showing(&[], None));
+    assert_eq!((module(&host), &host.program.session.world.destination), ("end_m01ab", &None));
 }
 
 #[test]
@@ -301,6 +312,24 @@ fn memory() -> u64 {
     String::from_utf8_lossy(&answer).trim().parse::<u64>().expect("a number") >> 20
 }
 
+/// Makes a character, for whom the game chooses the most.
+fn make_a_character(host: &mut Host) {
+    let steps = [
+        ("mainmenu", "BTN_NEWGAME"),
+        ("classsel", "BTN_SEL3"),
+        ("maincg", "QUICK_CHAR_BTN"),
+        ("maincg", "BTN_STEPNAME1"),
+        ("portcust", "BTN_ACCEPT"),
+        ("maincg", "BTN_STEPNAME2"),
+        ("name", "END_BTN"),
+        ("maincg", "BTN_STEPNAME3"),
+    ];
+    for (screen, button) in steps {
+        assert_eq!(after(host, 60).0.last().map(String::as_str), Some(screen));
+        host.press(button.into(), None, soon()).unwrap_or_else(|error| panic!("{screen}: {error}"));
+    }
+}
+
 /// Chooses the first answer and skips every line, until nobody has talked for a second. Some begin a little later.
 fn click_through(host: &mut Host) {
     const ENTER: u8 = 28;
@@ -328,9 +357,17 @@ fn play_from_the_main_menu(game: Game, first: &str, second: &str) {
     let folder = Folder::new(&format!("play {game}"));
     let mut host = start(&folder, vec![installed(game)], |wanted| wanted.skips_intro = true);
     after(&mut host, 6);
-    host.press("BTN_NEWGAME".into(), None, soon()).expect("the menu has the button");
+    make_a_character(&mut host);
     after(&mut host, 120);
     assert_eq!(module(&host), first);
+    if game == Game::K1 {
+        // K2 begins with somebody else.
+        let world = &host.program.session.world;
+        let hero = world.objects.get(world.party.player).expect("the character is there");
+        let content = host.program.session.files().and_then(Files::content).expect("the module");
+        let name = hero.full_name(content, Gender::Male).to_string();
+        assert_eq!((name.split(' ').count(), hero.creature().map(|hero| hero.sheet.level())), (2, Some(1)), "{name}");
+    }
     let place = |host: &Host| {
         let world = &host.program.session.world;
         world.objects.get(world.party.leader()).expect("the leader is there").position()
@@ -385,15 +422,15 @@ fn another_game_is_loaded_from_the_menu_of_a_running_one() {
     let folder = Folder::new("menu");
     let mut host = start(&folder, vec![installed(Game::K1)], |wanted| wanted.skips_intro = true);
     after(&mut host, 6);
-    host.press("BTN_NEWGAME".into(), None, soon()).expect("the menu has the button");
+    make_a_character(&mut host);
     after(&mut host, 120);
     host.save_game("Here".into(), None, soon()).expect("it is saved");
     click_through(&mut host);
     for button in ["BTN_OPT", "BTN_LOADGAME", "BTN_SAVELOAD", "BTN_OK"] {
         host.press(button.into(), None, soon()).unwrap_or_else(|error| panic!("{error}"));
     }
-    // The movie of the first module is on.
-    assert_eq!(after(&mut host, 120).0, ["mipc2", "loadscreen"]);
+    // The first save of the list is the one that the game made on its way into the first module, where a movie comes first.
+    assert_eq!(after(&mut host, 120), showing(&["mipc2"], Some("01a")));
 }
 
 /// The places in which the world stands still for a screen. Scripts of the game open them: a shop in a conversation, the

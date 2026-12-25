@@ -5,6 +5,7 @@
 
 mod beside;
 mod controls;
+mod creation;
 mod front;
 mod games;
 mod k2;

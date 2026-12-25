@@ -203,12 +203,17 @@ fn a_lit_option_is_explained() {
         assert_eq!(explained.len(), count, "{way:?} explains two options with the same words");
     }
 
-    // A control without an explanation leaves the one before (K1 0x006e69a0).
+    // A control without an explanation leaves the one before (K1 0x006e69a0). The arrows belong to the value between them
+    // (0x0040c1e0).
     let mut player = options(PAGES[1]);
+    player.point_at("BTN_DIFFICULTY");
+    let difficulty = player.text("LB_DESC");
     player.point_at("CB_AUTOSAVE");
     let before = player.text("LB_DESC");
-    player.point_at("BTN_DIFFLEFT");
+    player.point_at("BTN_BACK");
     assert_eq!((player.text("LB_DESC"), before), (player.string(38038), player.string(38038)));
+    player.point_at("BTN_DIFFLEFT");
+    assert_eq!(player.text("LB_DESC"), difficulty);
 }
 
 #[test]

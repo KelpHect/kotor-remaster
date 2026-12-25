@@ -219,8 +219,10 @@ version = "0.1.0"
 dependencies = [
  "ke-formats",
  "ke-frame",
+ "ke-game",
  "ke-log",
  "ke-math",
+ "ke-rules",
 ]
 
 [[package]]

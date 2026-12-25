@@ -38,6 +38,8 @@ pub const EXPERIENCE: Color = both([0.95, 0.0, 0.85], [0.95, 0.0, 0.85]);
 pub const WARNING: Color = both([0.98, 0.45, 0.0], [0.98, 0.45, 0.0]);
 /// The text of something that can't be used now (K1 0x007a2408, K2 0x00a7fd4c).
 pub const DISABLED: Color = both([0.0, 0.33, 0.49], [0.4, 0.4, 0.3]);
+/// The frame of a button that does nothing now (K1 0x007a2384, K2 0x00a7fd4c).
+pub(crate) const DIM_FRAME: Color = both([0.35; 3], [0.4, 0.4, 0.3]);
 /// The text of a button that is switched off (K1 0x0078d3b4). K2 has a color of its own for that (0x00a1ba20), but its screens
 /// always take another (such as 0x00854a00), and give the frame that of [`DISABLED`].
 pub(crate) const OFF: Color = both([0.0, 0.33, 0.49], [0.05, 0.35, 0.27]);

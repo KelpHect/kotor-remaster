@@ -70,8 +70,12 @@ pub(crate) struct Wish {
     pub level: i32,
     pub text: Option<Arc<str>>,
     pub color: Option<Color>,
+    /// Whether its text looks as if it were a button that is lit.
+    pub is_marked: bool,
     pub fill: Option<Option<Image>>,
     pub frame: Option<Frame>,
+    /// Instead of the color of the frame while it isn't lit.
+    pub tint: Option<Color>,
     pub alpha: Option<f32>,
     /// Shown as lit, whatever the player does.
     pub lit: bool,
@@ -296,8 +300,10 @@ impl Control {
             pulses: self.wish.pulses,
             frame_pulses: self.wish.frame_pulses,
             color: self.wish.color,
+            is_marked: self.wish.is_marked,
             fill: self.wish.fill,
             frame: self.wish.frame,
+            tint: self.wish.tint,
             alpha,
         };
         match &mut self.kind {

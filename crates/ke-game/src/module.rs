@@ -216,6 +216,10 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
     cinema::leave_module(world);
     (world.destination, world.campaign.is_loaded) = (None, false);
     world.clock.set_minutes_per_hour(information.minutes_per_hour);
+    if world.module.name.is_empty() {
+        // The campaign begins here, however long the player has thought about the character.
+        world.clock.advance_to(information.start.hour.into(), 0, 0, 0);
+    }
     let visited = world.visits.modules.remove(&destination.module);
     let object = match visited {
         Some(visited) if is_kept(content, destination.module) => come_back(world, Arc::unwrap_or_clone(visited)),

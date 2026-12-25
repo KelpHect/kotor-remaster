@@ -12,5 +12,9 @@ ke-frame.workspace = true
 ke-log.workspace = true
 ke-math.workspace = true
 
+[dev-dependencies]
+ke-game.workspace = true
+ke-rules.workspace = true
+
 [lints]
 workspace = true

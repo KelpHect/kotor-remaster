@@ -26,6 +26,7 @@ use ke_movie::Picture;
 use ke_platform::{Event, Key, MouseButton, Pad};
 use ke_reflect::CommandError;
 use ke_render::{Renderer, Shot};
+use ke_ui::creation::ClassSelection;
 use ke_ui::play::Playing;
 use ke_ui::{Interface, NoSight, Node, Role, Screen, Sight, View, front};
 
@@ -268,6 +269,7 @@ impl Open {
                 Activity::Starting => {}
                 Activity::Choosing => self.interface.open(Choice),
                 Activity::Menu => self.interface.open(front::MainMenu::default()),
+                Activity::Creating => self.interface.open(ClassSelection::default()),
                 Activity::Playing => self.interface.open(Playing::default()),
             }
         }
