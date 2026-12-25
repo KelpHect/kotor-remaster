@@ -11,6 +11,12 @@ impl Sound {
     pub const ERROR: Self = Self(2);
     /// A toggle was switched.
     pub const CHECK: Self = Self(3);
+    /// A screen that covers the whole display came up.
+    pub const OPEN: Self = Self(4);
+    /// It went away.
+    pub const CLOSE: Self = Self(5);
     /// The game asks something.
     pub const PROMPT: Self = Self(15);
+    /// An item got its upgrades.
+    pub const UPGRADE: Self = Self(16);
 }

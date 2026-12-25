@@ -147,6 +147,7 @@ impl Loader<'_> {
             lit: self.border(structure, "HILIGHT"),
             on: self.border(structure, "SELECTED"),
             lit_on: self.border(structure, "HILIGHTSELECTED"),
+            glows: false,
             text,
         };
         (face, content)
@@ -193,6 +194,8 @@ impl Loader<'_> {
             kind,
             own_on: is_on,
             is_fleeting: false,
+            is_loose: false,
+            press_sound: None,
             lit: false,
             wish: Wish { on: is_on, ..Wish::default() },
         }

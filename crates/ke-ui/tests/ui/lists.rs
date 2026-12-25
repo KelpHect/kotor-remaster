@@ -21,6 +21,8 @@ struct Rows {
     needs_click: bool,
     is_uneven: bool,
     whole_rows: bool,
+    /// Whether the row that is pressed goes away.
+    shrinks: bool,
 }
 
 impl Screen for Rows {
@@ -38,11 +40,18 @@ impl Screen for Rows {
         if self.whole_rows {
             layout.whole_rows("LIST");
         }
+        if self.shrinks {
+            layout.stay("LIST");
+        }
     }
 
     fn update(&mut self, ui: &mut Ui) {
         if let Some(row) = ui.list("LIST", &self.rows) {
             self.pressed.push_str(&row.to_string());
+            if self.shrinks {
+                self.rows.remove(row);
+                ui.list("LIST", &self.rows);
+            }
         }
         let chosen = ui.chosen("LIST").map_or("none".into(), |row| row.to_string());
         ui.name("LIST", format!("pressed {}, chosen {chosen}", self.pressed));
@@ -168,6 +177,24 @@ fn the_wheel_and_the_bar_scroll() {
     assert_eq!(state(&interface), "pressed , chosen 5");
     frame(&mut interface, &[Input::Wheel(-100.0)], 0.0);
     assert_eq!(state(&interface), "pressed , chosen 7", "three rows fit, so the last page starts there");
+}
+
+#[test]
+fn a_list_from_which_things_are_taken_can_stay_where_it_is() {
+    let taken = |shrinks| {
+        let mut interface = open_with(BUTTON, 60, Rows { rows: numbered(10), shrinks, ..Rows::default() });
+        frame(&mut interface, &[], 0.0);
+        frame(&mut interface, &[key(DOWN); 9], 0.0);
+        frame(&mut interface, &[key(0x1C)], 0.0);
+        interface
+    };
+    let mut interface = taken(true);
+    assert_eq!(state(&interface), "pressed 9, chosen 8", "the last row is the one before now");
+    let (places, _) = frame(&mut interface, &[key(UP)], 0.0);
+    assert_eq!(state(&interface), "pressed 9, chosen 7");
+    assert_eq!(tops(&places), [2.0, 22.0, 42.0], "the last page, without scrolling");
+    frame(&mut interface, &[key(0x1C)], 0.0);
+    assert_eq!(state(&interface), "pressed 97, chosen 7", "and the row after it takes its place");
 }
 
 #[test]

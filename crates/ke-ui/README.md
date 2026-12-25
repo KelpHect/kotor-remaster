@@ -60,12 +60,14 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 | draw the eye to a control | `light`, `pulse` |
 | show a 3D picture | `stage` in the place of a label |
 | know what was pressed | `pressed`, `goes_back`, `toggle`, `check`, `choice`, `slider`, `edit`, `list`, `key`, `pad_pressed` |
-| work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `scroll_to`, `Adjust::choose_by_click`, `uneven` |
+| know more of the mouse | `pressed_twice`, `right_pressed`, `is_held`; `dropped` for buttons that `Adjust::loosen` lets the player drag |
+| change where the arrow keys lead | `Adjust::connect`; `beyond` says that a key leads nowhere |
+| work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `scroll_to`, `Adjust::choose_by_click`, `uneven`, `stay` |
 | show things, skills or abilities in it | `RowLook::Item`, `Skill`, `Chain`; `column` says which ability of a row is chosen |
 | know what was just lit | `entered`, for explanations that follow the pointer and the keys |
 | use texts and tables | `string`, `phrase` (with values in the places `<CUSTOM0>` and so on), `table` |
 | ask or tell the player | `ask` and later `answer`; `tell` |
-| go to other screens | `open`, `close`, `close_with` |
+| go to other screens | `open`, `close`, `close_with`; `open_once` when the game says again and again that something is open |
 | lay a bar or a part over the page | `Look::parts`: `parts: &["top"]` joins `top.gui`; all tags work as if they were in one layout |
 | cover the display | `Placement::Spread` for layouts that exist per size (`layout: "mipc2"`) |
 | show without taking the input | `Look::is_passive`, for what somebody calls out, and `put` to move the whole panel |
@@ -90,7 +92,7 @@ filled by its screen.
 
 | Where | for | needs a game |
 |---|---|---|
-| `tests/ui/controls.rs`, `lists.rs`, `rows.rs`, `texts.rs`, `places.rs`, `tooltips.rs` | the core, on layouts made in code | no |
+| `tests/ui/controls.rs`, `mouse.rs`, `lists.rs`, `rows.rs`, `texts.rs`, `placement.rs`, `tooltips.rs` | the core, on layouts made in code | no |
 | `tests/ui/front.rs` | what the player does in a screen and what comes of it | yes |
 | `tests/ui/pictures.rs` | pictures for a person to look at | yes |
 

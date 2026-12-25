@@ -7,7 +7,7 @@ use ke_math::{Vec2, Vec3};
 use crate::control::{Control, Kind};
 use crate::face::{FaceKind, Frame};
 use crate::message_box::MessageBox;
-use crate::panel::{Event, Outcome, Panel};
+use crate::panel::{Direction, Event, Outcome, Panel};
 use crate::source::Library;
 use crate::{Alignment, Extent, PadButton, Placement, Row, Sound};
 
@@ -70,6 +70,52 @@ impl Adjust<'_> {
         }
     }
 
+    /// Says which control an arrow key leads to from another one.
+    pub fn connect(&mut self, tag: &str, direction: Direction, neighbour: &str) {
+        let Some(id) = self.control(neighbour).map(|neighbour| neighbour.id) else { return };
+        if let Some(control) = self.control(tag) {
+            control.links[direction as usize] = id;
+        }
+    }
+
+    /// Lays a label onto a button, which then answers when the pointer is over the label.
+    pub fn lay_on(&mut self, tag: &str, button: &str) {
+        let Some(id) = self.control(button).map(|button| button.id) else { return };
+        if let Some(control) = self.control(tag) {
+            control.parent = id;
+        }
+    }
+
+    /// Lets the player take a button with the mouse, together with the labels that lie on it. [`Ui::dropped`] says where he
+    /// lets it go.
+    pub fn loosen(&mut self, tag: &str) {
+        if let Some(control) = self.control(tag) {
+            control.is_loose = true;
+        }
+    }
+
+    /// Lets a button keep its look when it is lit, under the one it has then, whose filling pulses (K1 0x0067ca80,
+    /// 0x0067cd00).
+    pub fn glow(&mut self, tag: &str) {
+        if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
+            (face.glows, face.lit.fill_pulses) = (true, true);
+        }
+    }
+
+    /// Lets the filling of a button pulse while it is lit.
+    pub fn pulse_filling(&mut self, tag: &str) {
+        if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
+            face.lit.fill_pulses = true;
+        }
+    }
+
+    /// Gives a button a sound of its own.
+    pub fn press_sound(&mut self, tag: &str, sound: Sound) {
+        if let Some(control) = self.control(tag) {
+            control.press_sound = Some(sound);
+        }
+    }
+
     /// Lets the frame of a button pulse while it is lit.
     pub fn pulse_frame(&mut self, tag: &str) {
         if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
@@ -81,6 +127,22 @@ impl Adjust<'_> {
     pub fn choose_by_click(&mut self, tag: &str) {
         if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
             list.list.needs_click = true;
+        }
+    }
+
+    /// Lets a list stay where it is when it gets other rows, for lists from which things are taken one by one.
+    pub fn stay(&mut self, tag: &str) {
+        if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
+            list.list.stays = true;
+        }
+    }
+
+    /// Gives the rows of a list the look of those in another list.
+    pub fn rows_like(&mut self, tag: &str, other: &str) {
+        let Some(other) = self.control(other).and_then(|other| other.as_list()) else { return };
+        let (face, extent) = (other.face.clone(), other.row_extent);
+        if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
+            (list.face, list.row_extent) = (face, extent);
         }
     }
 
@@ -124,6 +186,8 @@ impl Adjust<'_> {
 /// What a screen does to the stack of open screens.
 pub(crate) enum Change {
     Open(Box<dyn Screen>),
+    /// Only when no screen with the same layout is open.
+    OpenOnce(Box<dyn Screen>),
     Close(Option<Answer>),
 }
 
@@ -165,6 +229,11 @@ pub struct Ui<'a> {
     pub is_first: bool,
     /// Width and height of the display in the units of the layouts.
     pub display: [i32; 2],
+    /// Whether the player holds the Shift key.
+    pub is_shift_down: bool,
+    /// The place on the display of the panel's upper left corner, and how large a unit of the panel is there. Both are in the
+    /// units of [`Ui::display`].
+    pub(crate) place: (Vec2, f32),
     pub(crate) panel: &'a mut Panel,
     pub(crate) library: &'a mut Library,
     pub(crate) outcome: &'a Outcome,
@@ -199,6 +268,32 @@ impl Ui<'_> {
     /// Whether the player just pressed a button.
     pub fn pressed(&mut self, tag: &str) -> bool {
         self.event(tag) == Some(Event::Pressed)
+    }
+
+    /// Whether the player just clicked a button for the second time in a double click.
+    pub fn pressed_twice(&mut self, tag: &str) -> bool {
+        self.has_event(tag, Event::PressedTwice)
+    }
+
+    /// Whether the player just clicked a control with the right mouse button.
+    pub fn right_pressed(&mut self, tag: &str) -> bool {
+        self.has_event(tag, Event::RightPressed)
+    }
+
+    fn has_event(&mut self, tag: &str, event: Event) -> bool {
+        self.control(tag).is_some_and(|control| self.outcome.events.contains(&(control, event)))
+    }
+
+    /// The tag of the control over which the player has just let go of this one. See [`Adjust::loosen`].
+    pub fn dropped(&mut self, tag: &str) -> Option<String> {
+        let Some(Event::Dropped(over)) = self.event(tag) else { return None };
+        Some(self.panel.controls[over].tag.to_string())
+    }
+
+    /// The arrow key that the player pressed while this control had the keys, when it has no neighbour in that direction. It
+    /// comes again while the key is held.
+    pub fn beyond(&mut self, tag: &str) -> Option<Direction> {
+        if let Some(Event::Beyond(direction)) = self.event(tag) { Some(direction) } else { None }
     }
 
     /// Whether the player pressed the key that leads back.
@@ -371,8 +466,9 @@ impl Ui<'_> {
                 None => self.hide(arrow),
             }
         }
-        let step = match self.event(middle) {
-            Some(Event::Stepped(step)) => step,
+        let step = match self.beyond(middle) {
+            Some(Direction::Left) => -1,
+            Some(Direction::Right) => 1,
             _ => i32::from(self.pressed(right)) - i32::from(self.pressed(left)),
         };
         let new = value.checked_add_signed(step as isize).filter(|new| *new < names.len() && *new != value)?;
@@ -533,6 +629,11 @@ impl Ui<'_> {
         self.changes.push(Change::Open(Box::new(screen)));
     }
 
+    /// Opens a screen on top of the others, unless one with the same layout is open.
+    pub fn open_once(&mut self, screen: impl Screen + 'static) {
+        self.changes.push(Change::OpenOnce(Box::new(screen)));
+    }
+
     /// Closes this screen.
     pub fn close(&mut self) {
         self.changes.push(Change::Close(None));
@@ -556,6 +657,17 @@ impl Ui<'_> {
     /// The answer that a screen opened by this one has just given.
     pub fn answer(&mut self) -> Option<Answer> {
         self.answer.take()
+    }
+
+    /// The place of a control on the display, in the units of [`Ui::display`].
+    pub fn place_on_display(&mut self, tag: &str) -> Option<Extent> {
+        let control = self.control(tag)?;
+        let Extent { left, top, width, height } = self.panel.controls[control].extent();
+        let (origin, scale) = self.place;
+        let along = |start: f32, way: i32| (start + scale * way as f32).round() as i32;
+        let (left, right) = (along(origin.x, left), along(origin.x, left + width));
+        let (top, bottom) = (along(origin.y, top), along(origin.y, top + height));
+        Some(Extent::new(left, top, right - left, bottom - top))
     }
 
     /// Puts the pointer into the middle of a control.

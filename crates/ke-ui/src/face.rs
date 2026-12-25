@@ -34,6 +34,8 @@ pub(crate) struct Face {
     pub lit: Border,
     pub on: Border,
     pub lit_on: Border,
+    /// Whether it stays as it is when it is lit, under the frame and the filling for that.
+    pub glows: bool,
     pub text: Text,
 }
 
@@ -97,6 +99,9 @@ impl Face {
 
     /// Draws it with a text (K1 0x00417750, 0x00417880, 0x00417ab0, 0x00417b10).
     pub(crate) fn draw(&self, text: &mut Text, state: &FaceState, canvas: &mut Canvas, place: Extent, pulse: &Pulse) {
+        // K1 0x00418db0.
+        let is_button = matches!(self.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check);
+        let state = &FaceState { lit: state.lit && !(state.disabled && is_button), ..*state };
         let border = match (self.kind, state.lit, state.on) {
             (FaceKind::Label, ..) | (_, false, false) => &self.plain,
             (FaceKind::Toggle | FaceKind::Check, true, true) => &self.lit_on,
@@ -105,6 +110,10 @@ impl Face {
             (_, false, true) => &self.plain,
         };
         let frame_place = self.frame_place(place);
+        if self.glows && state.lit {
+            self.draw(&mut Text::default(), &FaceState { lit: false, ..*state }, canvas, place, pulse);
+        }
+        let state = if self.glows && state.lit { &FaceState { fill: None, frame: None, ..*state } } else { state };
         let mut border = border.clone();
         let mut alpha = state.alpha;
         border.fill = state.fill.unwrap_or(border.fill);
@@ -121,12 +130,11 @@ impl Face {
             border.color = if state.lit { color::LIT } else { color::PLAIN };
         }
         border.draw(canvas, frame_place, alpha, pulse);
-        // K1 0x00418e00 gives a lit button its color and lets its text pulse, 0x00418db0 takes both from a disabled one.
-        let is_button = matches!(self.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check);
-        let glows = state.lit && !state.disabled && is_button;
+        // K1 0x00418e00 gives a lit button its color and lets its text pulse.
+        let glows = state.lit && is_button;
         let color = match state.color {
-            _ if state.disabled => color::DISABLED,
             Some(color) => color,
+            None if state.disabled => color::DISABLED,
             None if glows => color::LIT,
             None if self.kind == FaceKind::Check => color::PLAIN,
             None => text.color,

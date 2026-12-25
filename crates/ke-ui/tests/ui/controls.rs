@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use ke_frame::{DrawItem, ProgramCommand};
-use ke_math::Vec2;
-use ke_ui::{Input, Interface, Look, Screen, Sound, Ui};
+use ke_math::{Vec2, Vec3};
+use ke_ui::{Adjust, Direction, Extent, Input, Interface, Look, Screen, Sound, Ui};
 
 use crate::memory::{self, Memory, control, linked, with_text};
 
@@ -118,4 +118,93 @@ fn a_button_that_comes_up_under_the_pointer_is_the_only_lit_one() {
     frame(&mut interface, &[Input::ButtonDown, at(500.0, 400.0), Input::ButtonUp]);
     assert_eq!(lit(&mut interface, &[]), [false, true]);
     assert_eq!(lit(&mut interface, &[at(110.0, 110.0)]), [true, false]);
+}
+
+/// Two buttons that lead to each other in a circle, the first of which can't be used after a while.
+#[derive(Default)]
+struct Circle {
+    beyond: Option<Direction>,
+    is_dead: bool,
+    place: Option<Extent>,
+}
+
+impl Screen for Circle {
+    fn look(&self) -> Look {
+        Look { layout: "buttons", first: "ONE", ..Look::default() }
+    }
+
+    fn adjust(&self, layout: &mut Adjust) {
+        layout.connect("TWO", Direction::Right, "ONE");
+        layout.press_sound("TWO", Sound::PROMPT);
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        self.beyond = ui.beyond("TWO").or(self.beyond);
+        self.is_dead |= ui.pressed("TWO");
+        self.place = ui.place_on_display("TWO");
+        ui.name("ONE", format!("{:?} {:?}", self.beyond, self.place));
+        if self.is_dead {
+            ui.disable("ONE");
+            ui.disable("TWO");
+            ui.color("ONE", Vec3::new(0.0, 0.0, 1.0));
+        }
+    }
+}
+
+fn circle() -> Interface {
+    let mut interface = Interface::new(two_buttons());
+    interface.open(Circle::default());
+    interface
+}
+
+#[test]
+fn a_screen_can_connect_its_controls_anew_and_hears_of_arrows_that_lead_nowhere() {
+    const RIGHT: Input = Input::KeyDown { key: 0xCD, is_repeat: false };
+    const UP: Input = Input::KeyDown { key: 0xC8, is_repeat: false };
+    let mut interface = circle();
+    let mut active = |inputs: &[Input]| {
+        frame(&mut interface, inputs);
+        let nodes = interface.describe();
+        let active = nodes.iter().find(|node| node.is_active).map(|node| node.tag.clone());
+        (active, nodes[0].name.starts_with("Some(Up)"))
+    };
+    assert_eq!(active(&[RIGHT]), (Some("TWO".into()), false));
+    assert_eq!(active(&[RIGHT]), (Some("ONE".into()), false));
+    assert_eq!(active(&[UP]), (Some("ONE".into()), false), "only the second button was asked for");
+    assert_eq!(active(&[RIGHT, UP]), (Some("TWO".into()), true));
+}
+
+#[test]
+fn a_button_can_sound_differently() {
+    let mut interface = circle();
+    let output = frame(&mut interface, &[at(310.0, 110.0), Input::ButtonDown, Input::ButtonUp]);
+    assert_eq!(output.sounds, [Sound::ENTER, Sound::PROMPT]);
+}
+
+#[test]
+fn a_dead_button_is_dim_unless_its_screen_gives_it_a_color() {
+    let mut interface = circle();
+    let (list, _) = memory::frame(
+        &mut interface,
+        &[at(310.0, 110.0), Input::ButtonDown, Input::ButtonUp, at(110.0, 110.0)],
+        0.0,
+        [640, 480],
+    );
+    let mut colors: Vec<[u8; 4]> = Vec::new();
+    for item in &list.items {
+        if let DrawItem::Quad(quad) = item {
+            colors.push(quad.color);
+        }
+    }
+    colors.dedup();
+    assert_eq!(colors, [[0, 0, 255, 255], [0, 84, 125, 255]], "and none of them is lit");
+}
+
+#[test]
+fn a_screen_knows_where_its_controls_are_on_the_display() {
+    let mut interface = circle();
+    // 1280 by 720 units; the page of 640 by 480 lies in the middle.
+    memory::frame(&mut interface, &[], 0.0, [2560, 1440]);
+    let place = Extent::new(320 + 300, 120 + 100, 80, 20);
+    assert_eq!(interface.describe()[0].name, format!("None {:?}", Some(place)));
 }

@@ -40,12 +40,16 @@ pub(crate) struct Panel {
 struct Held {
     control: usize,
     part: HeldPart,
+    /// Where the pointer was when the button went down.
+    from: [i32; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
 enum HeldPart {
     /// Nothing more than the button.
     Button,
+    /// The control itself, which follows the pointer and is at this point now.
+    Loose([i32; 2]),
     SliderThumb,
     /// The thumb of a list's bar: where it was taken, and where the list stood.
     ListThumb {
@@ -67,10 +71,16 @@ pub(crate) enum Event {
     Pressed,
     /// Pressed or accepted a row of it.
     Row(usize),
+    /// Pressed it with the mouse for the second time in a double click.
+    PressedTwice,
+    /// Pressed it with the right mouse button.
+    RightPressed,
+    /// Took it with the mouse and let it go over another control, or over itself.
+    Dropped(usize),
     /// Moved it to another value.
     Moved(i32),
-    /// Pressed the key to the left (-1) or right (1) where it has no neighbour.
-    Stepped(i32),
+    /// Pressed an arrow key in whose direction it has no neighbour.
+    Beyond(Direction),
     /// Typed a letter into it.
     Typed(char),
     /// Took its last letter away.
@@ -103,6 +113,9 @@ pub enum Direction {
 /// Seconds until a held arrow of a scroll bar acts again, the first time and then (K1 0x0041c4a0, 0x0041a3e0).
 const FIRST_WAIT: f32 = 0.5;
 const NEXT_WAIT: f32 = 0.1;
+
+/// How far the pointer has to go before it takes a control along (K1 0x0067d060).
+const LOOSE_WAY: i32 = 12;
 
 impl Panel {
     /// Loads the layouts that a screen consists of, for a display of so many units.
@@ -258,7 +271,15 @@ impl Panel {
             }
             return;
         };
-        if let Some(Held { control, part }) = self.held {
+        if let Some(held) = &mut self.held
+            && self.controls[held.control].is_loose
+        {
+            let has_moved = (0..2).any(|axis| (point[axis] - held.from[axis]).abs() > LOOSE_WAY);
+            if has_moved || matches!(held.part, HeldPart::Loose(_)) {
+                held.part = HeldPart::Loose(point);
+            }
+        }
+        if let Some(Held { control, part, .. }) = self.held {
             let track = self.controls[control].extent();
             match (part, &mut self.controls[control].kind) {
                 (HeldPart::SliderThumb, Kind::Slider(slider)) => {
@@ -330,10 +351,12 @@ impl Panel {
     pub(crate) fn button_down(&mut self, point: Option<[i32; 2]>, is_double: bool, outcome: &mut Outcome) {
         self.settle_pointer(point);
         let (Some(point), Some(hovered)) = (point, self.hovered) else { return };
-        let control = self.answering(hovered, point).unwrap_or(hovered);
+        let answering = self.answering(hovered, point);
+        let control = answering.unwrap_or(hovered);
         let track = self.controls[control].extent();
         let mut part = HeldPart::Button;
         match &mut self.controls[control].kind {
+            Kind::Face(_) if is_double && answering.is_some() => outcome.events.push((control, Event::PressedTwice)),
             Kind::Slider(slider) => {
                 let step = match slider.part_at(track, point) {
                     Some(SliderPart::Thumb) => {
@@ -370,15 +393,26 @@ impl Panel {
             Kind::Edit(_) => self.activate(Some(control)),
             _ => {}
         }
-        self.held = Some(Held { control, part });
+        self.held = Some(Held { control, part, from: point });
+    }
+
+    /// The right mouse button went down. The original waits until it comes up (K1 0x0041ac70).
+    pub(crate) fn right_button_down(&mut self, point: Option<[i32; 2]>, outcome: &mut Outcome) {
+        self.settle_pointer(point);
+        let (Some(point), Some(hovered)) = (point, self.hovered) else { return };
+        if let Some(control) = self.answering(hovered, point) {
+            outcome.events.push((control, Event::RightPressed));
+        }
     }
 
     /// The left mouse button came up (K1 0x0040a170, 0x0041abd0, 0x0041a700).
     pub(crate) fn button_up(&mut self, point: Option<[i32; 2]>, outcome: &mut Outcome) {
-        let Some(Held { control, part }) = self.held.take() else { return };
+        let Some(Held { control, part, .. }) = self.held.take() else { return };
         let Some(point) = point else { return };
         let over = self.control_at(point).map(|hovered| self.answering(hovered, point).unwrap_or(hovered));
-        if over != Some(control) || !self.controls[control].is_enabled() {
+        if let (HeldPart::Loose(_), Some(over)) = (part, over) {
+            outcome.events.push((control, Event::Dropped(over)));
+        } else if over != Some(control) || !self.controls[control].is_enabled() {
             return;
         }
         match (part, &self.controls[control].kind) {
@@ -410,7 +444,7 @@ impl Panel {
 
     /// Time passes: a held arrow of a scroll bar acts again and again.
     pub(crate) fn tick(&mut self, seconds: f32, point: Option<[i32; 2]>) {
-        let Some(Held { control, part: HeldPart::ListBar { part, wait } }) = &mut self.held else { return };
+        let Some(Held { control, part: HeldPart::ListBar { part, wait }, .. }) = &mut self.held else { return };
         let Some(list) = self.controls[*control].as_list_mut() else { return };
         if point.and_then(|point| list.list.bar.part_at(point)) != Some(*part) {
             return;
@@ -454,10 +488,8 @@ impl Panel {
         let mut next = active;
         for _ in 0..self.controls.len() {
             let Some(neighbour) = self.by_id(self.controls[next].links[direction as usize]) else {
-                match direction {
-                    Direction::Left if next == active => outcome.events.push((active, Event::Stepped(-1))),
-                    Direction::Right if next == active => outcome.events.push((active, Event::Stepped(1))),
-                    _ => {}
+                if next == active {
+                    outcome.events.push((active, Event::Beyond(direction)));
                 }
                 return;
             };
@@ -523,6 +555,7 @@ impl Panel {
     }
 
     fn press(&mut self, control: usize, outcome: &mut Outcome) {
+        let own_sound = self.controls[control].press_sound;
         match &self.controls[control].kind {
             Kind::List(list) => {
                 if let Some(row) = list.list.selected {
@@ -534,7 +567,8 @@ impl Panel {
                 }
             }
             Kind::Face(face) if self.controls[control].is_navigable() => {
-                outcome.sounds.push(if face.kind.is_toggle() { Sound::CHECK } else { Sound::CLICK });
+                let usual = if face.kind.is_toggle() { Sound::CHECK } else { Sound::CLICK };
+                outcome.sounds.push(own_sound.unwrap_or(usual));
                 outcome.events.push((control, Event::Pressed));
             }
             _ => outcome.events.push((control, Event::Pressed)),
@@ -562,6 +596,16 @@ impl Panel {
         for control in self.controls.iter_mut().filter(|control| !control.wish.hidden) {
             control.settle();
             control.draw(&mut canvas, pulse);
+        }
+        // What the player drags is seen a second time, with the pointer in its middle (K1 0x0067cf00).
+        if let Some(Held { control, part: HeldPart::Loose([x, y]), .. }) = self.held {
+            let (id, home) = (self.controls[control].id, self.controls[control].extent());
+            let way = [x - home.width / 2 - home.left, y - home.height / 2 - home.top];
+            let is_part = |(index, part): &(usize, &mut Control)| *index == control || id >= 0 && part.parent == id;
+            let parts = self.controls.iter_mut().enumerate().filter(is_part).map(|(_, part)| part);
+            for part in parts.filter(|part| !part.wish.hidden) {
+                part.draw_copy(way, &mut canvas, pulse);
+            }
         }
     }
 }

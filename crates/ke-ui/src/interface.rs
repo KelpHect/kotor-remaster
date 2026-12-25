@@ -226,7 +226,7 @@ impl Interface {
             Input::PointerLeft => self.pointer = None,
             Input::KeyDown { key: keys::LEFT_SHIFT | keys::RIGHT_SHIFT, .. } => self.shift = true,
             Input::KeyUp(keys::LEFT_SHIFT | keys::RIGHT_SHIFT) => self.shift = false,
-            Input::ButtonDown | Input::Wheel(_) => self.tooltip.interrupt(),
+            Input::ButtonDown | Input::RightButtonDown | Input::Wheel(_) => self.tooltip.interrupt(),
             _ => {}
         }
         let is_double = input == Input::ButtonDown && self.is_double_click();
@@ -240,6 +240,7 @@ impl Interface {
             }
             Input::ButtonDown => panel.button_down(point, is_double, &mut outcome),
             Input::ButtonUp => panel.button_up(point, &mut outcome),
+            Input::RightButtonDown => panel.right_button_down(point, &mut outcome),
             Input::Wheel(notches) => {
                 self.wheel += notches;
                 let whole = self.wheel.trunc();
@@ -285,6 +286,7 @@ impl Interface {
         let (mut asked, mut changes) = (Vec::new(), Vec::new());
         let (top, lowest) = (self.top(), self.lowest_seen());
         for (number, layer) in self.layers.iter_mut().enumerate().skip(lowest) {
+            let (origin, scale) = layer.place(&self.fit);
             layer.panel.corner = None;
             for control in &mut layer.panel.controls {
                 control.reset();
@@ -295,6 +297,8 @@ impl Interface {
                 seconds,
                 is_first: mem::take(&mut layer.is_first),
                 display: self.fit.units(),
+                is_shift_down: self.shift,
+                place: (origin / self.fit.scale, scale / self.fit.scale),
                 panel: &mut layer.panel,
                 library: &mut self.library,
                 outcome: if Some(number) == top { outcome } else { &nothing },
@@ -323,6 +327,12 @@ impl Interface {
         for (id, change) in changes {
             match change {
                 Change::Open(screen) => self.push(screen),
+                Change::OpenOnce(screen) => {
+                    let layout = screen.look().layout;
+                    if self.open_layouts().all(|open| open != layout) {
+                        self.push(screen);
+                    }
+                }
                 Change::Close(answer) => self.close(id, answer, output),
             }
         }

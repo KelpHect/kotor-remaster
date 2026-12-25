@@ -29,6 +29,8 @@ pub(crate) struct ListBox {
     pub is_uneven: bool,
     /// Whether only those rows are drawn that lie in the box as a whole.
     pub whole_rows: bool,
+    /// Whether it stays where it is when it gets other rows.
+    pub stays: bool,
     pub selected: Option<usize>,
     /// The first row that is seen, or the first line when a single row is taller than the box.
     first: i32,
@@ -100,7 +102,13 @@ impl ListBox {
         self.rows.extend(heights.map(|height| Extent { height, ..Extent::default() }));
         self.row_height = self.rows.iter().map(|row| row.height).max().unwrap_or(0);
         self.line_height = if self.scrolls_by_pixel { 1 } else { line_height };
-        (self.first, self.last) = (0, None);
+        self.last = None;
+        if self.stays {
+            // Where the list has become shorter, its last row is the chosen one (K1 0x006c0be0).
+            self.selected = self.selected.map(|row| row.min(self.rows.len().saturating_sub(1)));
+        } else {
+            self.first = 0;
+        }
         self.organize();
         self.select(self.selected);
     }

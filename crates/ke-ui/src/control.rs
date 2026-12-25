@@ -8,7 +8,7 @@ use crate::face::{Face, FaceKind, FaceState, Frame};
 use crate::list::ListBox;
 use crate::row::{Row, RowLight, RowState};
 use crate::source::Library;
-use crate::{Border, Extent, Image, Pulse};
+use crate::{Border, Extent, Image, Pulse, Sound};
 
 /// A control of a layout: what the file says about it, what the player did to it, and what its screen wants of it.
 #[derive(Clone, Debug)]
@@ -29,6 +29,10 @@ pub(crate) struct Control {
     pub own_on: bool,
     /// Lit only while the pointer is over it.
     pub is_fleeting: bool,
+    /// Follows the pointer when the player takes it.
+    pub is_loose: bool,
+    /// What is heard when it is pressed, if not what is heard for all others.
+    pub press_sound: Option<Sound>,
     /// Under the pointer, or chosen with the keys.
     pub lit: bool,
     pub wish: Wish,
@@ -243,6 +247,14 @@ impl Control {
             Kind::List(list) => list.list.place(place),
             _ => {}
         }
+    }
+
+    /// Draws a second one, so far from it and not lit.
+    pub(crate) fn draw_copy(&mut self, way: [i32; 2], canvas: &mut Canvas, pulse: &Pulse) {
+        let (place, lit) = (self.wish.place, std::mem::take(&mut self.lit));
+        self.wish.place = Some(self.extent().moved(way));
+        self.draw(canvas, pulse);
+        (self.wish.place, self.lit) = (place, lit);
     }
 
     pub(crate) fn draw(&mut self, canvas: &mut Canvas, pulse: &Pulse) {
