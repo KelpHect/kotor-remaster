@@ -14,6 +14,7 @@ mod loot;
 mod screen;
 mod signal;
 pub mod store;
+mod swoop;
 mod task;
 mod usage;
 pub(crate) mod view;

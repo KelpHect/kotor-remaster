@@ -8,7 +8,7 @@ use ke_rules::{Slot, Station};
 use super::craft::{self, Craft};
 use super::inventory::{carried, item_mut};
 use super::task::{self, Order, When};
-use super::{bench, loot, store, usage, wear};
+use super::{bench, loot, store, swoop, usage, wear};
 use crate::area;
 use crate::combat::{self, Assault};
 use crate::content::Content;
@@ -33,6 +33,8 @@ pub enum Screen {
     Lab(Craft),
     /// K2: a data pad, which a script lets the player read.
     DataPad(ObjectId),
+    /// K2: the workshop for the swoop.
+    SwoopWorkshop,
 }
 
 /// A workbench, as a script has opened it.
@@ -52,7 +54,7 @@ impl Screen {
         match self {
             Self::Workbench(open) => Some((Station::Workbench, open.craft?)),
             Self::Lab(craft) => Some((Station::Lab, craft)),
-            Self::Container(_) | Self::Store(_) | Self::DataPad(_) => None,
+            Self::Container(_) | Self::Store(_) | Self::DataPad(_) | Self::SwoopWorkshop => None,
         }
     }
 }
@@ -159,6 +161,10 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &ItemCommand) {
             if open.item.is_some() {
                 hide(world);
             }
+        }
+        (ItemCommand::UpgradeSwoop(parts), Some(Screen::SwoopWorkshop)) => {
+            swoop::build(world, content, parts);
+            hide(world);
         }
         (ItemCommand::Make(row), Some(open)) => {
             if open.craft().is_some_and(|(station, craft)| craft::build(world, content, station, &craft, row)) {

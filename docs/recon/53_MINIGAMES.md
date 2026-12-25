@@ -13,7 +13,9 @@ Target install:
   `(nOpponentPazaakDeck, sEndScript, nMaxWager, bShowTutorial, oOpponent)`;
   `GetLastPazaakResult` (365) returns 1 for a player win and 0 for a loss.
 
-The pazaak rules are in `engine/src/game/Minigames.cpp`, with the retail routine beside each one.
+The rules of both games, with the address of the retail routine beside each one, are in the Rust engine:
+`crates/ke-game/src/minigame/pazaak` for Pazaak and `minigame/ride` for races and turrets. Where the C++ engine (`engine/src/game/Minigames.cpp`,
+`MiniGame3D.cpp`) differs from them, the Rust engine follows the executable.
 
 ## Swoop and turret: shipped modules
 
@@ -36,10 +38,15 @@ Code: `kotor/MiniGameData.*` parses the struct and the LYT `trackcount` and
 `obstaclecount` lists. `game/MiniGame3D.*` is the object model, with the retail routine
 named beside each rule. `game/ScriptMiniGame.cpp` holds the SWMG actions.
 
-Rules recovered from retail, all in `MiniGame3D.cpp`:
+Rules recovered from retail:
 
-- Order per frame: input (006227e0), then the manager (006735d0): heartbeats, tracks,
-  models, guns, bullets, collisions. A follower's OnCreate runs in its load (0066c370).
+- Order per frame: input (006227e0, K2 007ac470), then the scene moves tracks, models and guns by their clips, then the
+  manager (006735d0, K2 0083a1e0): heartbeats of the player, of the enemies and of the obstacles, each list from its end,
+  and last what has met (006732f0, K2 0083a5b0): bullets, obstacles, and riders in up to three rounds, of which only the
+  first runs scripts. A follower's OnCreate runs in its load (0066c370).
+- Every press of a key or a button counts once, at turrets too. In K1 the space bar and the left button fire all guns, which
+  shifts the gears of a swoop. In a race of K2 the left button accelerates (00838e10), the space bar and the right button
+  jump (00838ec0), and the key that ends a fight gives a paused race up (007b12c0).
 - Player motion: the track clip `track` plays at `speed * 0.01` (0066c870); models hang
   off its `modelhook` node. Lateral input goes through an RK4 of
   `dv = a*u - (a/m)*v` (00670fb0, 00670a90) into an offset clamped to the tunnel, or
@@ -48,7 +55,7 @@ Rules recovered from retail, all in `MiniGame3D.cpp`:
 - A gun fires when its cooldown is 0 (006daec0, 006db3d0). The clip's start notification
   `startfire` runs OnFire (006738d0); its `fire<N>` event spawns the bullet at
   `bullethook<N>` (00673a40). Enemy shots aim at the target plus Target_Offset, scattered by
-  Inaccuracy * distance. Bullets fly along local Y (006db090).
+  the share `Inaccuracy` of the target's sphere radius. Bullets fly along local Y (006db090).
 - Bullets test the moved segment against each target model's `hitbullet` mesh (006730a0);
   obstacles use `hitbump` against the player's path from the model's previous position
   (+0x94, vt+0x6c 004499d0) to its position (+0x78, vt+0x64 00449980) (0066e6b0). Both go
@@ -70,7 +77,7 @@ story globals; the Taris departure needs `K_STAR_MAP` 0 with `K_KOTOR_MASTER` 10
 the bytecode's stack offsets (offsets 911 and 941) because one decompiled view shifts the
 local names by one.
 
-Known simplifications, each noted at its code:
+Simplifications of the C++ engine, each noted at its code:
 
 - The UseInertia branch of 0066d640 smooths the model toward queued track rotation keys;
   models here follow `modelhook` directly.
@@ -80,15 +87,12 @@ Known simplifications, each noted at its code:
   X (offset x) and Y (offset y) through 004a9ac0, then multiplies the result with the part's
   hook orientation (vt+0x68). The camera model and the cockpit models get the same rotation,
   so this alone does not explain retail's side-switching cockpit (see below).
-- The enemy gun's horizontal angle axis is assumed (`004aa0f0` was not read to its end).
-- `DoBumping` is 0 in all four ARE files, so the push-out branch of 0066eda0 cannot run
-  and is not implemented.
-- Emitters on bullets and models are not drawn, speed blur is kept as state only, the
-  engine loop sounds and sound frequency fields do not reach the mixer, and the ARE's
-  `Music` plays once as an effect.
-- Mouse sensitivity in the window is the window's choice; retail's device scale was not
-  recovered. Whether a held key repeats retail's fire event was not established, so a
-  swoop shifts once per press and a turret fires while held.
+- `DoBumping` is 0 in all four ARE files of K1, so the push-out branch of 0066eda0 cannot run
+  and is not implemented. In K2 it is 1, and mines push the swoop away.
+- Emitters on bullets and models are not drawn, speed blur is kept as state only, and the ARE's
+  `Music` plays once instead of in a loop. The engine sounds of riders are silent in retail, too: their volume is 0
+  until a script sets it, and none does (0066dee0, K2 00833ba0).
+- A turret fires while the button is held.
 - Node alpha controllers on HUD overlay models are not applied, so parts of the swoop HUD
   draw as opaque dark bands. Scene textures use the renderers' clamped sampler in every
   module, which streaks tiled track surfaces. Enemy fire pressure against retail is
@@ -130,7 +134,9 @@ Open differences, with the evidence gathered so far:
   track's `modelhook` with kind 0, the disabled 0x3e9 part); its hull behind the cockpit
   changes with heading in retail's frames as it does here. In retail's side sheet the
   cockpit keeps its screen position and its two dials stay in place, but the struts and the
-  gun swap sides, which a rotation cannot produce. What draws it that way was not found. Callers of 0049fb10 (the plain
+  gun swap sides, which a rotation cannot produce. What draws it that way was not found. The model has a gun and struts on
+  both sides (`gunbank0` at x 1.3, `gunbank1` at x -1.3), so probably a light that stays with the ship shows one side and leaves
+  the other one black. Nobody has proven that. Callers of 0049fb10 (the plain
   dependent, vtable 00743894) are the camera hook (00671748, 00671797), bullets (00674a9d)
   and 00690f21.
 

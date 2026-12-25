@@ -121,6 +121,7 @@ pub(crate) fn register(table: &mut Table) {
         let craft = Craft { worker: worker_or_player(ctx, worker), table: None };
         screen::open_station(ctx, Screen::Lab(craft));
     });
+    table.k2(Action::ShowSwoopUpgradeScreen, |ctx: &mut Ctx<'_>| screen::open_station(ctx, Screen::SwoopWorkshop));
     table.k2(Action::DisplayDatapad, |ctx: &mut Ctx<'_>, item: ObjectId| {
         if of(ctx, item).is_some() {
             screen::open_station(ctx, Screen::DataPad(item));

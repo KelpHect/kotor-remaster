@@ -100,7 +100,7 @@ fn color(rules: &Rules, object: &Object, item: &Item) -> Option<u16> {
 }
 
 /// The first item with this tag that the party carries. A part has the name of its template as its tag.
-fn in_stock(world: &World, template: ResRef) -> Option<ObjectId> {
+pub(super) fn in_stock(world: &World, template: ResRef) -> Option<ObjectId> {
     let has_tag = |id: &ObjectId| {
         let tag = world.objects.get(*id).map(Object::tag);
         tag.is_some_and(|tag| tag.as_bytes().eq_ignore_ascii_case(template.as_str().as_bytes()))
@@ -109,26 +109,26 @@ fn in_stock(world: &World, template: ResRef) -> Option<ObjectId> {
 }
 
 /// How a part looks and what it does.
-struct Sample {
+pub(super) struct Sample {
     /// How many the party has is its number.
-    seen: ItemView,
+    pub seen: ItemView,
     item: Item,
 }
 
 /// The parts of one table, by their rows. Many items ask for the same ones, so each is looked up once.
-struct Shelf {
+pub(super) struct Shelf {
     templates: Vec<ResRef>,
     samples: Vec<OnceCell<Option<Sample>>>,
 }
 
 impl Shelf {
-    fn new(templates: impl Iterator<Item = ResRef>) -> Self {
+    pub fn new(templates: impl Iterator<Item = ResRef>) -> Self {
         let templates: Vec<ResRef> = templates.collect();
         Self { samples: templates.iter().map(|_| OnceCell::new()).collect(), templates }
     }
 
     /// The part in a row: one that the party has, or one like it.
-    fn get(&self, world: &World, content: &Content, row: u16) -> Option<&Sample> {
+    pub fn get(&self, world: &World, content: &Content, row: u16) -> Option<&Sample> {
         let (cell, template) = (self.samples.get(usize::from(row))?, self.templates[usize::from(row)]);
         let find = || {
             if let Some(object) = in_stock(world, template).and_then(|id| world.objects.get(id)) {
@@ -385,7 +385,7 @@ fn put_back(
 }
 
 /// Gives the party an item made from a template.
-fn give_back(world: &mut World, content: &Content, template: ResRef) {
+pub(super) fn give_back(world: &mut World, content: &Content, template: ResRef) {
     if let Some(part) = make(world, content, &Source::Template(template)) {
         stow(world, content, world.party.player, part, QUIETLY);
     }

@@ -40,6 +40,7 @@ pub(super) fn read_supplies(world: &mut World, party: &PartyTable, inventory: Op
     for (place, number) in side_deck.iter_mut().zip(&party.pazaak_side_deck) {
         *place = usize::try_from(*number).ok().and_then(|number| SIDE_CARDS.get(number).copied());
     }
+    world.minigame.swoop = party.k2.swoop_upgrades.map(|row| row as i32);
     let factors = (0..).map(BaseItemId).zip(&party.cost_multipliers);
     supplies.price_factors =
         factors.filter(|(_, factor)| **factor != 1.0).map(|(base, factor)| (base, *factor)).collect();

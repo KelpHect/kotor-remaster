@@ -40,7 +40,7 @@ pub use draw::{
     StageModel, StageRaise, StageView,
 };
 pub use input::StepInput;
-pub use item::ItemCommand;
+pub use item::{ItemCommand, SwoopFitting};
 pub use menu::{
     AbilityView, ChoiceOfParty, ChoiceView, ClassView, CompanionView, FigureView, Fit, HandView, ItemView, MapNoteView,
     MapView, MenuView, NoticeView, NumberView, PersonView, PlaceView, PowerView, PropertyView, QuestList, QuestOrder,
@@ -74,6 +74,6 @@ pub use sound::{
 pub use view::{Gains, InterfaceView, MemberMark, MemberView, SummaryView};
 pub use visit::{
     BenchItem, BenchKind, BenchPart, BenchResult, BenchSlot, ContainerView, GalaxyMapView, GoodsView, PlanetCommand,
-    PlanetView, StoreView, VisitView, WorkbenchView,
+    PlanetView, StoreView, SwoopPart, SwoopSlot, SwoopWorkshopView, VisitView, WorkbenchView,
 };
 pub use words::Words;

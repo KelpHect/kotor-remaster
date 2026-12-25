@@ -28,6 +28,9 @@ pub(super) fn party_table(world: &World, content: &Content, known: Base<'_>) -> 
     draft.int("PT_GOLD", supplies.purse.credits);
     draft.int("PT_ITEM_COMPONENT", supplies.purse.components);
     draft.int("PT_ITEM_CHEMICAL", supplies.purse.chemicals);
+    for (label, row) in ["PT_SWOOP1", "PT_SWOOP2", "PT_SWOOP3"].into_iter().zip(world.minigame.swoop) {
+        draft.int(label, row);
+    }
     draft.int("PT_PLAYEDSECONDS", world.campaign.played());
     draft.int("PT_CHEAT_USED", world.campaign.has_cheated);
 
@@ -258,4 +261,22 @@ pub(super) fn information(world: &World, content: &Content, header: &Header) -> 
         draft.name(&format!("PORTRAIT{place}"), ResRef::new(portrait.as_str()).unwrap_or_default());
     }
     draft.finish(ROOT)
+}
+
+#[cfg(test)]
+mod tests {
+    use ke_formats::save::PartyTable;
+
+    use super::*;
+    use crate::save::party::read_supplies;
+
+    #[test]
+    fn a_save_of_k2_keeps_the_parts_of_the_swoop() {
+        let content = Content::new(Game::K2);
+        let (mut world, mut other) = (World::new(1), World::new(2));
+        world.minigame.swoop = [3, 0, 9];
+        let table = party_table(&world, &content, Base::Nothing);
+        read_supplies(&mut other, &PartyTable::read(&table, content.code_page()), None, &content);
+        assert_eq!(other.minigame.swoop, [3, 0, 9]);
+    }
 }

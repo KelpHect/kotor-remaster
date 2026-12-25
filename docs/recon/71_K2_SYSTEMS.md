@@ -462,7 +462,16 @@ sight, far observers spot better than near ones.
 
 ## Swoop racing and the turret
 
-The minigame object is K1's, with the same movement, sideways steps, tunnel and collision of followers.
+The minigame object is K1's, with the same movement, sideways steps and tunnel. What is different:
+
+- The mouse steers swoops, and the keys only while it rests (0x007ac470). `UseInertia` does nothing (0x00837960).
+- Followers meet when their balls touch at the ends of a step or cross on the way (0x008369f0). Mines push the swoop straight
+  away, and it is invulnerable for twice the time of its file.
+- An obstacle with a script of its own keeps the player's from running (0x008354c0). One that is hit by a bullet hears of it
+  twice and is gone (0x0083a5b0).
+- A race counts as won against the rivals' times in the scripts of the module after it: 41.27, 44.73, 50.03 and 58.01 seconds on
+  Telos (`k_207tel_enter`), 43.04, 47.11, 51.64 and 55.01 on Onderon (`k_503_enter`). Without better parts the first one is out
+  of reach.
 
 - Upgrades: at the start the game takes the row in each of the three slots of the party table and looks up its `level`
   in `swoopupgrade.2da` (0x00839260). What a level changes is up to the scripts (SWMG_GetSwoopUpgrade).
@@ -473,7 +482,11 @@ The minigame object is K1's, with the same movement, sideways steps, tunnel and 
 - Shots in the turret game hit walls and creatures of the area in the module `107PER` only; a creature gets event 11
   with a number from the shot, its damage I conclude (0x0083a5b0). Elsewhere they only hit enemies and obstacles, as in
   K1.
-- The swoop upgrade screen is `swoopup_p` (0x008db630); it finds the parts in the party's items by tag.
+- The swoop upgrade screen is `swoopup_p` (0x008db630); it finds the parts in the party's items by tag. A part that is taken out
+  again goes back to the party, but the swoop stays as good as with it, because only rows that aren't 0 are taken over
+  (0x008ddf20, 0x008df5b0). The shipped game never opens it: the only script that does, `k_ptar_swoopup`, is run by no
+  dialogue, placeable, creature or area, the twelve parts of `swoopupgrade.2da` have no templates, and most pictures of
+  the panel are missing.
 
 ## Pazaak
 

@@ -88,11 +88,17 @@ const ENTER: u8 = 28;
 /// Begins in a module, where the numbers of the story are these, lets its script start a race or a fight there, and plays that
 /// to its end. Gives back the program in the module after it.
 fn play(game: Game, module: &str, story: &[(&str, i32)], scripts: &[&str], route: &str) -> Host {
+    play_with([0; 3], game, module, story, scripts, route)
+}
+
+/// The same with these parts in the swoop, which are rows of `swoopupgrade.2da`.
+fn play_with(swoop: [i32; 3], game: Game, module: &str, story: &[(&str, i32)], scripts: &[&str], route: &str) -> Host {
     let folder = Folder::new(&format!("ride {module}"));
     let mut host = start(&folder, vec![installed(game)], |wanted| wanted.skips_intro = true);
     after(&mut host, 6);
     host.enter(name(module), String::new(), soon()).expect("the module is there");
     after(&mut host, 60);
+    host.program.session.world.minigame.swoop = swoop;
     let object = host.program.session.world.party.leader();
     let scripts = scripts.iter().map(|script| Command::RunScript { script: name(script), object });
     let story = story.iter().map(|(name, value)| Command::SetGlobalNumber { name: (*name).to_owned(), value: *value });
@@ -137,6 +143,27 @@ fn a_race_of_k2_is_won_with_the_mouse_and_the_space_bar() {
     let [minutes, seconds, rest] = ["MIN", "SEC", "MSEC"].map(|part| number(&host, &format!("211TEL_SWOOP_B_{part}")));
     println!("{minutes}:{seconds}.{rest}");
     assert!((1..4473).contains(&(minutes * 6000 + seconds * 100 + rest)));
+}
+
+/// The fastest rival needs 41.27 seconds.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_best_swoop_of_k2_wins_against_everybody() {
+    let route = "module 211tel\nrace timeout=120\nmodule 207tel\nidle 1";
+    let host = play_with([4, 8, 12], Game::K2, "207tel", &[], &["a_207race"], route);
+    println!("{} seconds", number(&host, "211TEL_SWOOP_B_SEC"));
+    assert_eq!(number(&host, "207TEL_Swoop_Champ"), 1, "the script after the race says so");
+}
+
+/// Nothing in the game runs this script.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_workshop_for_the_swoop_opens_and_closes() {
+    let mut host = play(Game::K2, "207tel", &[], &["k_ptar_swoopup"], "idle 0");
+    assert_eq!(after(&mut host, 2).0, ["mipc2", "swoopup"]);
+    assert!(host.program.session.world.clock.is_paused());
+    let then = host.press("BTN_BACK".into(), None, soon()).expect("the button is there");
+    assert_eq!((then.open, host.program.session.world.clock.is_paused()), (vec!["mipc2".to_owned()], false));
 }
 
 /// The fight on the way from Taris.

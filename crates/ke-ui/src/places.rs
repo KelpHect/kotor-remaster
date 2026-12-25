@@ -9,6 +9,7 @@ mod container;
 mod galaxy_map;
 mod pazaak;
 mod store;
+mod swoop;
 mod upgrade;
 mod workbench;
 
@@ -16,6 +17,7 @@ pub use container::Container;
 pub use galaxy_map::GalaxyMap;
 pub use pazaak::Pazaak;
 pub use store::Store;
+pub use swoop::SwoopWorkshop;
 pub use workbench::Workbench;
 
 use ke_frame::VisitView;
@@ -30,6 +32,7 @@ pub fn follow(ui: &mut Ui) -> bool {
         Some(VisitView::Store(_)) => ui.open_once(Store::default()),
         Some(VisitView::Workbench(_)) => ui.open_once(Workbench::default()),
         Some(VisitView::GalaxyMap(_)) => ui.open_once(GalaxyMap::default()),
+        Some(VisitView::SwoopWorkshop(_)) => ui.open_once(SwoopWorkshop::default()),
         // The laboratory and the data pad of K2 have no screens yet.
         Some(VisitView::Lab(_) | VisitView::DataPad(_)) | None => {}
     }

@@ -6,7 +6,10 @@ use common::goods::{ARMOR, BLADE, MEDPAC, ROBE, SWORD, property};
 use common::{Code, Play, resref};
 use ke_formats::gff::{Struct, Value};
 use ke_formats::{Game, ResId, ResType};
-use ke_frame::{BenchKind, BenchSlot, CraftView, ItemCommand, ObjectId, ScrapPages, VisitView, WorkbenchView};
+use ke_frame::{
+    BenchKind, BenchSlot, CraftView, ItemCommand, ObjectId, ScrapPages, SwoopFitting, SwoopSlot, VisitView,
+    WorkbenchView,
+};
 use ke_game::object::{Object, by_rules};
 use ke_game::view;
 use ke_rules::testing::table;
@@ -378,4 +381,43 @@ fn a_script_shows_a_data_pad() {
     assert!(matches!(visit(&play), Some(VisitView::DataPad(_))));
     play.command(ItemCommand::Close);
     assert_eq!(visit(&play), None);
+}
+
+/// The files of the game have none of the parts, so these are made up like everything else.
+#[test]
+fn the_workshop_of_the_second_game_builds_parts_into_the_swoop() {
+    let mut play = Play::with_rules(Game::K2);
+    let rows = "template level group desc_strref\n0 **** 0 0 0\n1 s_e_one 1 0 7\n2 s_e_two 2 0 7\n3 s_a_one 1 1 8";
+    play.rows("swoopupgrade", rows);
+    for part in ["s_e_one", "s_e_two", "s_a_one"] {
+        play.uti(part, MEDPAC, &[]);
+    }
+    let hero = play.hero();
+    play.give(hero, "s_e_one", 1);
+    play.give(hero, "s_e_two", 2);
+    // The row of each part and how many the party has, what is in it, and whether it is dim.
+    let offers = |slot: &SwoopSlot| {
+        let parts: Vec<_> = slot.parts.iter().map(|part| (part.row, part.item.count)).collect();
+        (parts, slot.built_in.map(|part| slot.parts[part].row), slot.is_dim)
+    };
+    let mut visit_with = |parts: Option<[(u8, bool); 3]>| {
+        play.printed(hero, Code::new().call(Action::ShowSwoopUpgradeScreen));
+        assert!(play.world.clock.is_paused());
+        let Some(VisitView::SwoopWorkshop(workshop)) = visit(&play) else { panic!("no workshop") };
+        let parts = parts.map(|parts| parts.map(|(row, is_in)| SwoopFitting { row, is_in }));
+        play.command(parts.map_or(ItemCommand::Close, ItemCommand::UpgradeSwoop));
+        assert_eq!((visit(&play), play.world.clock.is_paused()), (None, false));
+        (offers(&workshop.slots[0]), offers(&workshop.slots[1]), play.world.minigame.swoop)
+    };
+    let nothing = (0, false);
+    let empty = (vec![], None, true);
+    // The accelerator isn't there.
+    let now = visit_with(Some([(2, true), (3, true), nothing]));
+    assert_eq!(now, ((vec![(1, 1), (2, 2)], None, false), empty.clone(), [2, 0, 0]));
+    let now = visit_with(Some([(1, true), nothing, nothing]));
+    assert_eq!(now, ((vec![(1, 1), (2, 1)], Some(2), false), empty.clone(), [1, 0, 0]));
+    // Whoever takes it out has it back, and the swoop is as good as before.
+    let now = visit_with(Some([(1, false), nothing, nothing]));
+    assert_eq!(now, ((vec![(1, 0), (2, 2)], Some(1), false), empty.clone(), [1, 0, 0]));
+    assert_eq!(visit_with(None).0, (vec![(1, 1), (2, 2)], Some(1), false));
 }

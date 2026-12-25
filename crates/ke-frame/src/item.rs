@@ -46,6 +46,8 @@ pub enum ItemCommand {
         /// part, or nothing. A lightsaber always keeps a crystal for its color.
         parts: Vec<Option<u16>>,
     },
+    /// K2: builds parts into the swoop and takes others out: an engine, an accelerator and a frame. The workshop closes.
+    UpgradeSwoop([SwoopFitting; 3]),
     /// K2: makes a thing at the workbench or in the lab, by its [row](crate::RecipeView::row).
     Make(u16),
     /// K2: breaks up one of an item there.
@@ -56,4 +58,13 @@ pub enum ItemCommand {
     See(ObjectId),
     /// The leader uses an item that he wears or that the party carries.
     Use(ObjectId),
+}
+
+/// K2: what the player has done with a place of the swoop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub struct SwoopFitting {
+    /// The [row](crate::SwoopPart::row) of the part that he has put there last, or of the one that was there. 0 is none.
+    pub row: u8,
+    /// Whether it is still there. The swoop is as good as with it even when he has taken it out again, as in the original.
+    pub is_in: bool,
 }

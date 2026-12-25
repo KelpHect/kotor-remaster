@@ -21,6 +21,8 @@ pub enum VisitView {
     DataPad(Words),
     /// The galaxy map.
     GalaxyMap(GalaxyMapView),
+    /// K2: the workshop for the party's swoop. Nothing in the game leads there, but a mod can.
+    SwoopWorkshop(SwoopWorkshopView),
 }
 
 /// The inside of a container.
@@ -136,6 +138,37 @@ pub struct BenchResult {
     pub item: ItemView,
     /// Its model.
     pub model: ResRef,
+}
+
+/// K2: the workshop where the party's swoop gets better parts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SwoopWorkshopView {
+    /// The places for an engine, an accelerator and a frame.
+    pub slots: [SwoopSlot; 3],
+}
+
+/// A place for a part of the swoop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SwoopSlot {
+    /// What fits into it: what is in it now and what the party has, the simplest first.
+    pub parts: Vec<SwoopPart>,
+    /// Which of them is in it now.
+    pub built_in: Option<usize>,
+    /// Whether its picture is dim: nothing is in it, and the party doesn't have the best part for it.
+    pub is_dim: bool,
+}
+
+/// A part of a swoop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SwoopPart {
+    /// The part. Its number says how many the party has besides the one that is built in.
+    pub item: ItemView,
+    /// Its row in `swoopupgrade.2da`.
+    pub row: u8,
+    /// How good it is, from 1 to 4.
+    pub level: i32,
+    /// The words before that number, in the table of all texts.
+    pub words: u32,
 }
 
 /// The galaxy map.

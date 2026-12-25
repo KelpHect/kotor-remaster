@@ -11,7 +11,7 @@ use ke_rules::{Creature, Equipment, Hand, Race, Slot, Station, Wearer, Wield};
 use super::inventory::{carried, item};
 use super::screen::Screen;
 use super::usage::Use;
-use super::{Item, Property, base, bench, craft, store, task, usage, wear};
+use super::{Item, Property, base, bench, craft, store, swoop, task, usage, wear};
 use crate::content::Content;
 use crate::messages::{self, words};
 use crate::object::{Object, by_rules, by_rules_wearing};
@@ -283,6 +283,7 @@ pub(crate) fn visit(world: &World, content: &Content) -> Option<VisitView> {
             let words = &item(world, id)?.words.identified;
             Some(VisitView::DataPad(content.phrase(words, Gender::Male)))
         }
+        Screen::SwoopWorkshop => Some(VisitView::SwoopWorkshop(swoop::view(world, content))),
     }
 }
 
