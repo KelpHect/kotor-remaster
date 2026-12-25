@@ -1,21 +1,14 @@
-# Recon 18 — Format parser matrix and byte-identical round-trip suite (lane s1-02-formats)
+# Recon 18 — Format parser matrix and byte-identical round-trip suite
 
-Status: **complete for the shipped corpus of the reference install.**
-Target build: SHA-256 `0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6`
-(verified read-only at the start of every `validate_all.py` run; exit 2 on drift).
-
-All parsers are stdlib-only, strict, and take bytes (no game data in tests —
-tests use synthetic fixtures only). Run everything with:
+All parsers are stdlib-only, strict, and take bytes; tests use synthetic fixtures only.
 
 ```
-python tools/formats/validate_all.py --game-dir "<KOTOR_INSTALL>"
-# -> artifacts/lanes/s1-02-formats/validate_all.json, exit 0 on the reference install
-python -m unittest discover -s tools/formats -p "test_*.py"   # 211 tests, all pass
+python tools/formats/validate_all.py --game-dir "<KOTOR_INSTALL>"   # exit 2 on build drift
+python -m unittest discover -s tools/formats -p "test_*.py"
 ```
 
-Latest full-corpus run (`artifacts/lanes/s1-02-formats/validate_all.json`):
-**75,676 / 75,676 payload validations pass, 0 failures; every round-trip class
-byte-identical; `all_ok=true`, exit 0, 83.5 s.**
+On the reference install all 75,676 payload validations pass and every round-trip is
+byte-identical.
 
 ## Per-type matrix
 
@@ -46,55 +39,12 @@ byte-identical; `all_ok=true`, exit 0, 83.5 s.**
 | — | BIF | 26 | `kotor_archive.py` + `validate_all.bif_reencode_check` | 20-byte header, 16-byte records, gapless payloads | **byte-identical 26/26** | |
 | — | KEY | 1 | `kotor_archive.py` + `validate_all.key_reencode_check` | 64-byte header (build year/day at 0x18/0x1C preserved), 12-byte file records, 22-byte keys | **byte-identical** (25,836 keys, 26 BIFs) | |
 
-## Round-trip classes (task items a–d)
+## Round-trip notes
 
-| class | scope | result |
-|---|---|---|
-| (a) GFF writer re-encode | all 11,143 GFF payloads in BIFs/RIMs/patch.erf | 11,143/11,143 **byte-identical** (`pth.gff_reencode`) |
-| (b) 2DA writer re-encode | all 519 shipped tables (209 in 2da.bif + 306 in global RIMs + 4 in patch.erf) | 519/519 **byte-identical** V2.b re-encode; 519/519 ASCII V2.0 parse+write semantic-equal |
-| (c) TLK writer re-encode | dialog.tlk, 49,265 entries | **byte-identical** (text offset + blob preserved); repack re-parses to identical entries/texts |
-| (d) ERF/MOD + RIM + BIF/KEY re-encode | patch.erf + 4 TexturePacks ERFs; all 234 module RIMs + 12 global RIMs; all 26 data/*.bif + chitin.key | **byte-identical: ERF 5/5, RIM 246/246, BIF 26/26, KEY 1/1** |
-
-No class required the semantic-equality fallback: every shipped class is
-byte-identical. Diff classifications that were investigated and resolved
-during the run (all recorded per-file in the JSON): RIM payload placement gaps
-(8–19 B, preserved verbatim — a gapless repack would differ, classified as
-padding), the 26 NUL-separated V2.b RIM tables (own writer mode), KEY header
-build year/day, ERF gapless payload layout.
-
-## New tools (integrator: add to tools/README.md)
-
-`tools/formats/`: `lyt.py`, `vis.py`, `bwm.py`, `wok.py`, `pth.py` (also
-`load_gff_bytes` + `gff_reencode`), `mdl.py`, `tpc.py`, `txi.py`, `dds.py`,
-`tga.py`, `ssf.py`, `lip.py`, `gui.py`, `bik.py`, `wav.py`, `mp3.py`,
-`two_da_ascii.py` (2DA writers incl. NUL variant + ASCII), `tlk_write.py`
-(TLK writer — new file because `tlk.py` is tracked and read-only for this
-lane), `validate_all.py`, and `test_<each>.py` suites (211 tests total
-including the pre-existing `test_gff_types.py`/`test_two_da.py`).
-
-## Verified vs inferred vs open
-
-- **Verified** (corpus counts above, all cited in `validate_all.json`):
-  every layout claim in the module docstrings; BWM 136-byte header with 16
-  section fields and section chaining; WOK position triple @0x3C; LYT/VIS
-  grammars; TPC header/chain/TXI-tail rules; SSF lead u32 == 12; LIP frame
-  packing; BIK 'i' header + frame table with EOF sentinel; WAV prefix and
-  under-declared RIFF sizes; MP3 frame walk on stream data; ERF/RIM/BIF/KEY
-  re-encode byte-identity.
-- **Inferred**: BMU wrapper layout (`BMU ` + u32 size + MP3) — no shipped
-  .bmu in this install; RIM payload gap rule (offsets preserved, not
-  re-derived); TPC data_size exact semantics for cubemaps/odd GUI textures
-  (opaque tails accepted).
-- **Open**: none blocking. DDS has no shipped instances (validator is
-  synthetic-fixture-tested only). MDX payload parsing is intentionally left
-  to `docs/recon/15` (already fully decoded there).
-
-## Reproduce
-
-```
-python tools/formats/validate_all.py --game-dir "E:/SteamLibrary/steamapps/common/swkotor"
-python -m unittest discover -s tools/formats -p "test_*.py"
-```
-
-Raw probe dumps used while deriving the layouts are under
-`artifacts/lanes/s1-02-formats/probes/` (gitignored).
+- GFF re-encode is layout-preserving (raw arenas kept).
+- RIMs keep payload offsets: shipped RIMs carry 8–19 B writer gaps, so a gapless repack differs.
+- KEY keeps the header build year/day at 0x18/0x1C.
+- BWM has a 136-byte header with 16 section fields; the WOK position triple is at 0x3C.
+- Inferred: the BMU wrapper (`BMU ` + u32 size + MP3; no shipped `.bmu`) and TPC `data_size`
+  semantics for cubemaps and odd GUI textures (opaque tails accepted).
+- DDS has no shipped instance.

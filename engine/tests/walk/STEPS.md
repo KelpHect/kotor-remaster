@@ -109,6 +109,6 @@ carry resrefs and node numbers only, never the text.
 | flag | meaning |
 |---|---|
 | `--new-game` | Start a new game: default quick-built character (male Soldier), `end_m01aa` through the same `startNewGame` the front end calls. The continuous run starts here. |
-| `--walk-godmode` | Route discovery only: a party member at 60% of its hit points or less is healed to full (it only prevents party death; damage, kills and fights are otherwise the game's). Never use it in a test; damage, kills and fights are otherwise the game's. |
+| `--walk-godmode` | Route discovery only: a party member at 60% of its hit points or less is healed to full (it only prevents party death; damage, kills and fights are otherwise the game's). Never use it in a test. |
 | `--walk-continue` | Keep going after a failed step. |
 | `--start-wp <tag>`, `--seed-file <f>` | Per-module probing only (never in the continuous run): stand the leader on a waypoint after the load; `--seed-file` lines `global NAME = N`, `journal TAG = N`, `party A,B`, `gold N`, `xp N`. |

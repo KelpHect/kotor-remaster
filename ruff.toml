@@ -1,5 +1,5 @@
 # Python tooling for tools/ and engine/scripts/. Run through engine/scripts/format.py (see engine/docs/BUILD.md).
-# The scripts run on the host Python (3.15 per docs/MASTER_PLAN.md); 3.13 is the floor ruff may assume.
+# 3.13 is the oldest Python the scripts support.
 target-version = "py313"
 line-length = 100
 extend-exclude = [

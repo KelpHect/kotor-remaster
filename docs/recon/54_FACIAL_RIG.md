@@ -1,8 +1,6 @@
 # Recon 54 - lip sync from LIP tracks and the talk clip
 
-Status: corrected. The first version of this note said the shipped heads carry no per-shape
-clips, so the mouth had to be procedural, and the engine drove invented jaw rotations. That was
-wrong: the shapes live in one clip, `talk`. Target install:
+Heads carry no per-shape clips: the mouth shapes are moments of one clip, `talk`. Target install:
 `0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6`.
 
 ## Shipped data
@@ -22,7 +20,8 @@ wrong: the shapes live in one clip, `talk`. Target install:
 ## Retail (traced in the executable)
 
 - `00616310` loads the LIP and turns each key into a normalized time and a value of
-  (shape + 1) / 16.
+  (shape + 1) / 16. Key times are divided by the LIP length, and a last key within
+  1e-5 of 1.0 is snapped to 1.0.
 - `006994a0` and `0069d540` forward that track, with the clip name `talk`, to the body and head
   models. `00485130` resolves the clip through the supermodel chain and turns each value into a
   clip time.

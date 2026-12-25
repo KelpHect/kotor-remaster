@@ -1,37 +1,10 @@
-# 26 — P2 engine map and action specification (gate G2)
+# 26 — Engine map
 
-Status: **closed** — built from the v4 inventory for build SHA-256 `0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6`.
+Function counts are in `14_P0_FUNCTION_CLASSIFICATION.md`, the action table and dispatcher in
+`02_TECHNICAL_NOTES.md` §3. Generator: `tools/analysis/engine_map.py`.
 
-## G2 checklist
+## Action return types
 
-| item | result | evidence |
-|---|---|---|
-| Engine-relevant functions classified | **10,302** | v4 inventory (`functions-v4.jsonl`) |
-| Unknown / medium / low | **0** | v4 inventory + recon/14 |
-| Unexplained `.text` bytes | **0** | `docs/recon/14_P0_FUNCTION_CLASSIFICATION.md` |
-| Action table slots | **772/772** | `artifacts/action_table.json` |
-| Action specs / typed stubs | **772/772** | `action_specs.json` |
-| Unique handler targets | **565/565** | v4 inventory + action table |
-| Handler functions present | **772/772** | v4 inventory |
-| Dispatcher | **0x0052c0d0**, bound 772 | vtable `0x7450e4` +8 |
-| No unexplained entry points | **yes** | v4 inventory |
-
-## Function inventory
-
-| category | count |
-|---|---:|
-| compiler_helper | 30 |
-| crt_runtime | 441 |
-| engine | 10,302 |
-| thunk | 76 |
-| **total** | **10,849** |
-
-Role counts: `action_dispatcher` 1, `action_handler` 565, `action_table_initializer` 1, `import_trampoline` 14, `jump_thunk` 62, `unassigned` 8,463, `vtable_method` 1,743.
-
-## Action table and dispatcher
-
-- Initializer `0x0054c960` (8295 bytes) writes the 772-slot table; the tail `0x005cd2c0` supplies the remaining slots (774 writes, ids 156/709 duplicated).
-- Dispatcher `0x0052c0d0` is vtable `0x7450e4` slot `+8`; it rejects null handlers with `-2002` and calls `handler(id, arg)`.
 - Return-type mix: `effect` 87, `event` 4, `float` 48, `int` 236, `location` 6, `object` 95, `string` 26, `talent` 5, `vector` 11, `void` 254.
 
 ## Subsystem map
@@ -54,15 +27,6 @@ Role counts: `action_dispatcher` 1, `action_handler` 565, `action_table_initiali
 - Module/VFS owns mounted archives; the save writer owns GFF/fidx; the script service owns
   the 772-slot action table; the camera controller owns `+0xc4`/`+0x38`; the chargen manager
   owns the `END_M01AA` handoff; input/UI owns the action queue.
-- Evidence: `docs/recon/22_DYNAMIC_P1.md`, `docs/recon/25_SYNTHETIC_RUNTIME.md`.
-
-## Action specifications
-
-`artifacts/lanes/s2-01-engine-map/action_specs.json` contains all 772 records: id, name,
-return type, parameter list, required/total arity, handler address, handler presence,
-default value, and stub text. The generator is `tools/analysis/action_specs.py`; it reads
-the read-only `action_table.json`, `nwscript.nss`, and v4 inventory, and exits non-zero if
-any action lacks a return type, handler, or typed stub.
 
 ## Reproduce
 
@@ -79,4 +43,3 @@ python tools/analysis/engine_map.py \
   --out-json artifacts/lanes/s2-01-engine-map/engine_map.json \
   --out-doc docs/recon/26_ENGINE_MAP.md
 ```
-

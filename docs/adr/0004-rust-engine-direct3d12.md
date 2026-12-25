@@ -1,0 +1,137 @@
+# ADR 0004 — A Rust engine on Direct3D 12
+
+Status: accepted (2026-12-25). Supersedes the language, graphics API, shader toolchain and platform choices of
+[ADR 0001](0001-runtime-and-renderer.md) (C++23, Vulkan 1.4 with an OpenGL 4.5 reference, Linux). The rest of ADR 0001
+stands, above all: one simulation, two looks (Classic and Remaster), and no GPU API in gameplay code.
+
+## Decision
+
+1. **The engine is rewritten in Rust.** C and C++ remain only as thin interop for libraries that have no equal in Rust:
+   DirectStorage, the upscaler SDKs and FFmpeg's Bink decoder. Direct3D 12 itself is called from Rust through the
+   `windows` crate.
+2. **The C++ engine in `engine/` is the reference the Rust engine is tested against.** It takes gameplay fixes, because
+   they define what the port must do, and no new features. It is deleted when the Rust engine passes the same campaign
+   routes and draws every scene at least as well.
+3. **Direct3D 12 is the only graphics API**, on Windows 10 22H2 and Windows 11, written against directly with no portability
+   layer.
+4. **Feature level 12_2 is required** (GeForce RTX 20, Radeon RX 6000, Intel Arc and later). It guarantees mesh shaders,
+   variable rate shading tier 2 and sampler feedback, and with Shader Model 6.6 direct indexing of descriptor heaps. One
+   hardware tier means no second code path for any core system.
+5. **No ray tracing.** Direct light uses shadow maps and contact shadows; indirect light uses image-based lighting,
+   screen-space GI and ambient occlusion; reflections use screen space, prefiltered cubemaps and, for water, a planar
+   view.
+6. **The foundation comes before features.** Nothing is drawn outside the render graph, no pass creates its own
+   descriptors, pipelines, barriers or upload buffers, and every pass can be recorded on any thread.
+7. **WARP is the test device.** The software adapter supports the same feature level, so every pass has an automated test
+   with the debug layer and GPU-based validation on, and no unproven shader runs first on real hardware. A hung GPU on
+   the development machine takes the display down.
+
+## Crates
+
+One Cargo workspace at the repository root. An arrow of dependency points only downwards.
+
+| Crate | Owns |
+|---|---|
+| `ke-engine` | the program: window, input, frame loop, command line, settings |
+| `ke-render` | GPU scene, streaming, culling, materials, lights, passes, Classic and Remaster frames, interface drawing |
+| `ke-game` | the simulation: areas, objects, pathfinding, dialogue, combat, party, quests, minigames, saves |
+| `ke-rules` | 2DA-driven d20 rules, separate for K1 and K2 |
+| `ke-script` | NCS virtual machine and the action tables of both games |
+| `ke-audio` | mixer, streaming, spatial audio |
+| `ke-formats` | the games' file formats and the resource search order; reads untrusted bytes, contains no `unsafe` |
+| `ke-graph` | render graph: passes, resource lifetimes, barriers, queue scheduling, parallel recording |
+| `ke-gpu` | device, queues, timelines, memory, descriptor heaps, uploads, readback, pipelines, shaders, swap chain |
+| `ke-jobs` | worker threads and frame-scoped tasks |
+
+`unsafe` is confined to `ke-gpu` and the interop crates (`*-sys`). HLSL lives beside `ke-render` and is compiled offline to
+signed DXIL.
+
+The game hands the renderer an immutable **frame snapshot** (camera, instances, bone palettes, lights, emitters, area
+settings). The renderer never reads or writes simulation state. K1 and K2 differ in data and in explicit profile types,
+never in `if` statements spread through shared code.
+
+Positions stay in the game's own space from file to shader: right-handed, Z-up, metres. Only the projection matrix knows
+about Direct3D's clip space, with reversed depth.
+
+## Core systems
+
+- **Device:** Agility SDK beside the executable, so every player has the same runtime. Capabilities are read once into a
+  plain struct. The debug layer, GPU-based validation, DRED and PIX markers are switches.
+- **Memory:** placed resources from pooled heaps. Per-frame linear upload memory, GPU upload heap when the machine has
+  resizable BAR, deferred release keyed by fence value.
+- **Bindless:** one shader-visible resource heap and one sampler heap for the whole program, one root signature, 32-bit
+  handles in GPU structures. No descriptor tables.
+- **Render graph:** a frame is a list of passes declaring what they read and write. The graph drops unused passes, places
+  transient resources in shared memory, issues enhanced barriers, moves eligible passes to the compute queue, and
+  records command lists on worker threads. Submission order does not depend on thread timing.
+- **Pipelines:** every pipeline the game can need is described by data, precompiled at first start on worker threads and
+  stored on disk keyed by driver and shader hash. A pipeline that is missing during play is a bug that the tests catch,
+  not a hitch.
+- **Geometry:** rooms, models and creatures are cut into meshlets at load. Amplification and mesh shaders draw them;
+  culling runs on the GPU in two phases against a hierarchical depth buffer, per instance and then per meshlet.
+- **Animation on the GPU:** skinning, morph targets, cloth and dangly meshes run in compute and keep last frame's
+  positions for motion vectors.
+- **Streaming:** DirectStorage loads a converted cache built from the player's own install (outside the install and
+  outside this repository). Textures are tiled; sampler feedback decides which tiles are resident.
+- **Shading rate:** a rate image from last frame's contrast and motion, plus per-draw rates for fog and particles.
+
+## The Remaster frame
+
+1. Streaming updates; skinning, cloth and particle simulation (compute queue).
+2. Instance and meshlet culling, G-buffer and motion vectors; depth pyramid; second culling phase; decals.
+3. Shadow cascades for sun and moons, a cached atlas for point and spot lights.
+4. Ambient occlusion, contact shadows, screen-space GI and reflections (compute queue where it overlaps).
+5. Clustered lighting: metallic-roughness materials, image-based light, skin and cloth models, rim light.
+6. Sky, clouds, froxel fog and weather.
+7. Transparent surfaces, water with its planar view, particles, sabers.
+8. Temporal anti-aliasing or an upscaler (FSR, DLSS, XeSS behind one interface), motion blur, depth of field, bloom,
+   exposure, ACES tone mapping, HDR or SDR output.
+9. Interface at display resolution.
+
+## The Classic frame
+
+Classic reproduces the original's fixed-function result: its draw order, blending, vertex light, stencil shadow volumes and
+environment maps, from the same GPU scene and through the same graph. It has no Remaster pass in it and its pictures are
+compared with the original's.
+
+## Order of work
+
+Two tracks run side by side because they meet only at the frame snapshot. A stage is finished when its proof passes; the
+next one in its track doesn't start on an unproven stage.
+
+**Renderer**
+
+| Stage | Contents | Proof |
+|---|---|---|
+| F1 | device, queues, memory, bindless heaps, uploads, shader build, pipeline cache, swap chain | WARP tests with zero validation messages |
+| F2 | job system, render graph, parallel recording, async compute, GPU timings | graph unit tests; identical pictures with 1 and N recording threads |
+| F3 | GPU scene, meshlets, GPU skinning, interface drawing, Classic frame | picture comparison with the OpenGL renderer and the original in every module |
+| F4 | two-phase occlusion culling, variable rate shading, DirectStorage cache, sampler feedback | same picture with culling on and off; measured frame and load times |
+| R1 | materials, image-based light, shadows, GTAO, contact shadows, fog, bloom, ACES, TAA | never worse than the Vulkan remaster in the showcase scenes |
+| R2 | SSGI, SSR, planar water, sky, clouds, weather, decals, skin, motion blur, depth of field, upscalers | same, every module |
+| R3 | GPU particles, sabers, cloth, blend spaces, additive layers, foot and hand IK, morph targets, visemes | animation and effects checks, both looks |
+
+**Game**
+
+| Stage | Contents | Proof against the C++ engine |
+|---|---|---|
+| G1 | formats and resource search order, both games | every resource of both installs decodes to the same dump |
+| G2 | script virtual machine and action tables | the full script corpus gives the same instruction traces |
+| G3 | rules, character sheets, items | the same tables, derived values and rolls from the same seeds |
+| G4 | areas, objects, pathfinding, actions, dialogue, combat, party, saves | the walk routes of `engine/tests/walk` give the same state traces |
+| G5 | front end, all interface screens, heads-up display, minigames, movies, audio | the same screen and event checks; pictures of every screen |
+| G6 | K1 from character creation to both endings; K2 the same | [the campaign plan](../../plan.md) |
+
+When F3 and G5 are proven, the OpenGL renderer and the Linux builds go. When R2 and the K1 half of G6 are proven, `engine/`
+goes.
+
+## Consequences
+
+- Players need a DirectX 12 Ultimate card. The original game remains the answer for older ones.
+- Linux and Steam Deck are not targets; Proton's Direct3D 12 translation may run the engine but is not tested.
+- For a while there are two engines. The port moves behaviour, not structure: the C++ tests and routes say what the
+  behaviour is, and a bug found on the way is fixed in the reference first so that both agree.
+- Algorithms that proved themselves in the Vulkan remaster (sky, clouds, water, grass, saber volumes, surface
+  classification) are ported to HLSL; their code structure is not.
+- Upscaler SDKs are optional at build time and their binaries are not committed. Each one's licence is checked before a
+  build that contains it is distributed.

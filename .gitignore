@@ -13,3 +13,8 @@ tools/hydra-root/
 /workspace/
 # Brand artwork generator, kept local (a copy is in workspace/brand/)
 /docs/brand/draw_artwork.py
+# Machine-local tool settings
+/.cursor/
+/.gemini/
+/.mcp.json
+/opencode.json

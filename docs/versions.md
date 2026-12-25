@@ -19,7 +19,7 @@ public-domain/MIT-0 license is kept beside the header.
 
 FFmpeg is an optional local toolchain dependency (`KOTOR_FFMPEG_ROOT`,
 default `C:/dev-overflow/ffmpeg-dev/ffmpeg-n9.0-latest-win64-gpl-shared-9.0`).
-The engine links `avcodec`, `avformat`, `avutil` and `swscale` for Bink 1 pixel
+The engine links `avcodec`, `avformat`, `avutil`, `swscale` and `swresample` for Bink 1
 decode and copies the matching runtime DLLs beside the executable. It is not
 vendored into the repository; the Bink pixel oracle is the same FFmpeg decoder.
 

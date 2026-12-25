@@ -14,6 +14,14 @@ on 2026-11-21; re-check when a pin changes.
 | volk | https://github.com/zeux/volk | `54fc0d7a72887cbfc5b030d26897b2b40ac53fb8` | MIT | Fetched, compiled in |
 | Dear ImGui | https://github.com/ocornut/imgui | `c1aaac65e896a45f81f47a4d68f9959e0f86c859` | MIT | Fetched, compiled in |
 | dr_mp3 (dr_libs) | https://github.com/mackron/dr_libs | vendored `engine/third_party/dr_libs/dr_mp3.h` | Public domain (Unlicense) OR MIT-0; text in `engine/third_party/dr_libs/LICENSE` | Vendored single header |
+| AMD FidelityFX SDK (FSR) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK | `v2.4.0` | MIT; text in `engine/third_party/fidelityfx/LICENSE` | API headers vendored; on Windows the signed runtime DLLs are copied beside the executable (`KOTOR_FSR_RUNTIME`) |
+
+## Built into the Rust launcher
+
+| Component | License | How it is used |
+|---|---|---|
+| Barlow font | SIL OFL 1.1; text in `launcher/assets/fonts/OFL.txt` | Embedded |
+| Rust crates (`launcher/Cargo.toml`, `launcher/Cargo.lock`) | per crate; not reviewed here | Linked |
 
 ## Optional, not in the repository
 

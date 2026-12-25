@@ -1,6 +1,6 @@
-# Launcher (Sprint 15, lane s15-04-installer)
+# Launcher
 
-Status: **implemented**; cache build with progress and cancel is **not done** (see below).
+The cache build with progress and cancel is **not done** (see below).
 
 ## Rust launcher (`launcher/`, GPUI) - replaces the ImGui window once accepted
 
@@ -55,7 +55,7 @@ writes to the install, never runs or reads the original executable, and ships no
   keys (read-only, 32-bit view), `KOTOR_INSTALL`, `SteamLibrary`/`Steam`/`GOG Games` folders on fixed drives, plus
   folders the player browsed to (remembered in `launcher.ini`). Detection takes its places as input, so tests
   run on fixtures. Games are rows in `gameCatalog()`: KotOR 1 is launchable, KotOR 2 is detected and named but
-  not launchable until Sprint 18. A new game is one more row.
+  not launchable. A new game is one more row.
 - **Validates the data set, not the executable.** Required files and folders per game, `chitin.key` structure
   (every archive it names must exist; a size that differs from the declared one is a warning), `dialog.tlk`
   header and language, `chitin.key` SHA-256 against known data sets, and `Override` content counted as a
@@ -66,7 +66,7 @@ writes to the install, never runs or reads the original executable, and ships no
   `engine/src/game/UserSettings.*`, written atomically) as a toggle, slider or choice, plus launch options
   (renderer, language, saves folder) and the remaster section: **Classic** (default, the scaled original font)
   or **Native font**, a `.ttf`/`.otf`/`.ttc` the player picks from the system font folders or browses to. No font
-  is bundled (legal decision pending, s15-03). The window shows a live preview of the chosen font.
+  is bundled (legal decision pending). The window shows a live preview of the chosen font.
 - **Launches the engine** with `--install`, `--settings-file`, `--saves-dir`, `--backend=`, `--language`,
   `--module`/`--gui-screen` (start on the main menu) and `--ui-font`. The launcher saves, starts the engine and
   exits, so the settings file is never written by two processes.
@@ -77,7 +77,7 @@ Command line: `--list`, `--check <folder>`, `--print-command`, `--config-file`, 
 ## Not done
 
 - **Native font rendering in the engine.** The engine accepts `--ui-font` and logs that it still draws the classic
-  font; the `GuiPainter` hook is a separate change (it touches the interface renderer other lanes edit).
+  font; the `GuiPainter` hook is a separate change.
 - **External content-addressed cache with progress and cancel.** `tools/install/cache_profile.py` still builds
   the profile; the launcher does not run it yet.
 - Record hashes for GOG releases and additional languages.

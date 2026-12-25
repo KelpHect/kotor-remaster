@@ -1,17 +1,11 @@
-# Coordinate, animation, and camera findings (lane 10)
+# Coordinate, animation, and camera findings
 
-Status: **verified at the shipped-code boundary.** Bearing/door facing, `WOK.position`,
-animation controller payloads, GIT/ARE camera-minimap fields, DLG camera models, `CameraAnimation`,
-`CameraAngle`, camera mode `+0x38`, and supermodel precedence/binding are decoded. Remaining P1
-observations: dialogue-camera object live check, supermodel visual chain, `MapResX` semantics, and
-the controller-type catalogue not needed for skeletal pose. MDX is in `docs/recon/15`. Data is
-under `artifacts/lanes/10-coords-open/` (untracked); the install was not modified.
+Bearing/door facing, `WOK.position`, animation controller payloads, camera-minimap fields, DLG
+camera models and modes, and supermodel precedence. MDX is in `15_MDX_LAYOUT.md`.
 
-## Corpus
-
-106 areas (GIT/LYT/IFO/ARE): 1,546 creatures, 704 doors, 3,138 placeables, 3,970 waypoints,
+Corpus: 106 areas (GIT/LYT/IFO/ARE): 1,546 creatures, 704 doors, 3,138 placeables, 3,970 waypoints,
 1,099 cameras. Bearing evidence: 699 doors, 5 chairs, 1,196 PWK placeables. Animation survey:
-2,832 MDLs. MDX sample: 634 blocks / 84,707 faces (plus a broader 528-file pass).
+2,832 MDLs.
 
 ## Bearing and door facing (RH verified in code and by data)
 
@@ -71,7 +65,7 @@ type +0, unknown +4, rows +6, timeIndex +8, dataIndex +10, columns +12.
   compares that with animation-child `+2` (not the array index). A runtime `+0x28 == −1` skips the
   child; no match scans the animation-child cycle and then skips the runtime child/subtree. A missing
   animation node therefore leaves the prior local state; no bind-pose reset or name fallback at node
-  level is observed. Visual confirmation needs a synthetic child/super chain.
+  level is observed.
 * MDX skinning: skinned nodes carry a bone map (57–75 entries, −1 unused) indexing geometry nodes.
   qbone/tbone/aux4 are per-node `qbone_ref_inv` (16 B), `tbone_ref_inv` (12 B), and
   `boneconstantindices` (4 B) arrays (see `docs/recon/15`).
@@ -101,9 +95,10 @@ u = MapPt1X + (x - WorldPt1X) * (MapPt2X - MapPt1X) / (WorldPt2X - WorldPt1X)
 v = MapPt1Y + (y - WorldPt1Y) * (MapPt2Y - MapPt1Y) / (WorldPt2Y - WorldPt1Y)
 ```
 
-`MapPt` axis signs are arbitrary per area, so `NorthAxis` is a UI/compass selector, not part of
-the affine. 18/106 maps are degenerate (zero extent or `MapResX=0`); `MapResY` is absent;
-`MapResX` is a resolution hint (inferred, not used by the affine).
+`MapPt` axis signs are arbitrary per area; `NorthAxis` turns the world before the affine
+(`19_MAP_COMPILE.md` §6). 18/106 maps are degenerate (zero extent or `MapResX=0`); `MapResY` is absent;
+`MapResX` and the engine's use of
+these fields are in `19_MAP_COMPILE.md` §6.
 
 DLG: root `CameraModel` names one of 22 shipped two-node camera MDLs (`camerahook`); clips store
 `camerahook` position/orientation with the animation rule above. All 3,036 DLG `CameraID`s fall in
@@ -170,30 +165,11 @@ Do not treat `0x62a970@0x62a9ce` as the camera mode writer: it zeroes controller
 
 ## Still open
 
-* Camera `+0x38` is statically zero for every shipped construction path. The live 1280×720 Taris
-  probe confirmed the dialogue-controller constructor sets controller `+0xc4 = 0` (the source
-  value) in-process. No dialogue camera was constructed in that non-dialogue scene, so the camera
-  object's field itself was not observed live; a dialogue/cutscene scene is P1 verification. The
-  mode-nonzero branches remain unreachable in shipped data.
-* Supermodel visual behavior needs a synthetic child/super chain with duplicate, ancestor-only and
-  missing clips; the code paths and supernode binding are verified, but visual output is not.
-* aux4 is parsed, relocated, copied and freed but has no consumer; the GPU path uses qbone/tbone,
-  so no aux4 decode remains (`docs/recon/15`).
-* `MapResX` role and minimap texture semantics (inferred).
+* No dialogue-camera object has been observed inside an actual conversation; `+0x38 = 0` rests on
+  the static proof above and `23_BINARY_P1.md` §B.
+* Supermodel visual output with duplicate, ancestor-only and missing clips is unconfirmed; the code
+  paths are verified (`23_BINARY_P1.md` §2).
 * Particle/light/animation-node controller types (36/76/80/84/88/100/120/124/132/176/216/224/232/
   236/240/284/380/392) are catalogued but not needed for skeletal pose; type 132 is a FrameEnd cue.
+* Camera aspect, near and far are not in the data; the engine defaults are not traced here.
 * `m01aa_07b` has no 545 node, so no WOK cross-check.
-
-## Evidence
-
-| dataset | contents |
-|---|---|
-| `misc2/mdl_anim.py`, `anim_decode.json` | controller layout, pose validation, supermodel/skin |
-| `misc2/anim_payload_stats.json` | 120 models, 56,174 controllers, sentinel/column stats |
-| `misc2/wok_position_verify.json` | 453/453 node-545 proof, rejected alternatives |
-| `misc2/camera_are_dlg.json` | GIT formula, 106 ARE maps, 22 DLG camera models |
-| `misc2/camera_aim_verify.json` | pitch convention aim test; DLG CameraID domain |
-| `misc3/camanim_rule_test.json` | 1200+(N−1) → cutNNNw rule; 208/208 resolution |
-| `misc3/camera_angle_stats.json`, `engine_evidence.json` | CameraAngle branches; line-cited pseudocode |
-| `misc3/supermodel_remap.json` | 86/86 differing definitions; 6.9% index alignment |
-| `cont/misc/*.json` | earlier Bearing/door/WOK/camera corpus data |

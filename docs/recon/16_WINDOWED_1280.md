@@ -1,8 +1,5 @@
 # 16 — True windowed 1280×720 on a 2560×1440 desktop
 
-Status: **implemented and verified** (main menu, Taris load, save write/reload) at a true
-1280×720 windowed client on a 2560×1440 desktop.
-
 ## 1. Problem
 
 KotOR 1.0.3.0 has no 1280×720 option and does not expose a true windowed 16:9 mode.
@@ -75,41 +72,20 @@ avoid the same renderer path.
 
 - Patched exe SHA-256 `280ba024d7410933ef1dad5ed829e9bef428c07e7ae47d8a6ad7a3a9420d49e3`
   (original `0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6`).
-- Early-spawn probe: validator returned 1 natively for 1280×720 with the mod (hook disabled);
-  `screenW/H` stayed 1280×720; window style `0x2CF0000`; window 1296×759 with client
-  1280×720 at client origin (8,31).
-- Frida-free direct launch on the 2560×1440 desktop reached the main menu; capture
-  `artifacts/lanes/06-dynamic/windowed-mod/21-direct-menu-1280.png`.
-- Install sentinels and all six save slots unchanged.
-- The menu is composed as 4:3 content (960×720) centered inside 16:9; the surrounding frame
-  fills the window. This is the engine's composition, not a size error.
-- Save acceptance (2026-10-24): `000005 - TARIS` loads (`MODULES:tar_m02af_s`,
-  `CURRENTGAME:tar_m02af`) with the full HUD at 1280×720; in-game F4 quicksave creates
-  `000000 - QUICKSAVE` with `last_module=tar_m02af`, and F5 quickload restores the HUD.
-  The main client stays `[0,0,1280,720]` through load and reload. Evidence:
-  `.../save-acceptance-taris/cont2/runs/elev-load11-noshrink-20261024` and
-  `.../elev-save4-noshot-20261024`.
-
-Evidence index: `artifacts/lanes/06-dynamic/windowed-mod/summary.md`.
+- The validator returns 1 natively for 1280×720; `screenW/H` stays 1280×720; window style
+  `0x2CF0000`; window 1296×759 with client 1280×720 at client origin (8,31).
+- The menu is composed as 4:3 content (960×720) centered inside 16:9; the surrounding frame fills
+  the window. This is the engine's composition, not a size error.
+- A Taris save loads with the full HUD, F4 quicksave and F5 quickload work, and the client stays
+  1280×720.
 
 ## 6. Residuals
 
-- **Save thumbnail capture:** the engine screenshot resampler `FUN_0045dad0` faults at
-  `0x0045db21` under Mesa while generating `Screen.tga`. The acceptance run skipped the
-  screenshot body in the lane hook and synthesized a 256×256 `Screen.tga` from the HUD frame;
-  the save data and reload are unaffected. A native driver or a clean-room screenshot shim is
-  still needed for engine-generated thumbnails.
-- **Elevation/foreground:** the acceptance run required an elevated session and immediate
-  in-process clicks; delayed clicks only hovered. This is test-harness behavior, not a game
-  requirement.
-- In-game visual check of `tooltip12X9` and the 1280 HUD resource at 16:9; the 4:3 variants
-  are the closest shipped assets.
-- `FUN_0040b360` also branches on `screenW` (font suffix selection) but only by size
-  thresholds; it needs no 1280×720 case.
-- VFS precedence residuals: duplicate drop site, LIPS-vs-players, KEY duplicates, directory
-  enumeration order, and pass-1 last-added-first are now measured; only fresh-module area-RIM
-  order (character-generation PLAY input blocker) and streamwaves audio requests remain tracked in
-  `docs/recon/08_VFS_DYNAMIC.md` and `docs/recon/10_SAVE_VFS.md`.
+- The save thumbnail faults under Mesa (`10_SAVE_VFS.md`).
+- In-game visual check of `tooltip12X9` and the 1280 HUD resource at 16:9 is not done; the 4:3
+  variants are the closest shipped assets.
+- `FUN_0040b360` also branches on `screenW` (font suffix selection) but only by size thresholds; it
+  needs no 1280×720 case.
 
 ## 7. Sources consulted
 

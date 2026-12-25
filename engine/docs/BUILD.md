@@ -1,4 +1,4 @@
-# Building and running the engine scaffold
+# Building and running the engine
 
 ## Prerequisites
 
@@ -43,8 +43,8 @@ The `vs2026` preset targets `Visual Studio 18 2026` with `-A x64`.
 ## Linux
 
 Linux is a supported platform: the same sources build the desktop game (SDL3 window, Vulkan 1.4 and OpenGL 4.5
-backends, SDL audio and input) and the headless null backend used for tests. The CI machines have no GPU, so the
-Vulkan and OpenGL paths are only compile-checked there; a run on real Linux GPU hardware is still open.
+backends, SDL audio and input) and the headless null backend used for tests. A run on real Linux GPU hardware is
+still open.
 
 ### Prerequisites
 
@@ -82,7 +82,7 @@ Point the engine at a retail KotOR 1 install (1.0.3.0, the same files as on Wind
 `kotor_engine --install /path/to/swkotor`, or set `KOTOR_INSTALL`. Copy the whole folder from a Windows install (or
 let Steam on Linux download it). Names are matched without regard to case, so `Override`/`override`,
 `StreamMusic`/`streammusic` and `TexturePacks`/`texturepacks` all work; the install is only read, never written.
-The executable `swkotor.exe` must be present: it identifies the supported build (SHA-256).
+The supported build is identified by the SHA-256 of `swkotor.exe`, or of `chitin.key` when no executable is present.
 
 ### Where the engine writes
 
@@ -116,11 +116,6 @@ They are slow in software (the front end tests take minutes) and are not a repla
 Walks play identically on Windows and Linux: the same state trace, row for row (`scripts/compare_traces.py`).
 That relies on `src/core/LinuxMath.cpp`, which makes glibc's float `sin/cos/atan2/...` return what the Windows CRT
 returns. Do not use `-ffast-math` or `-march=native` (fused multiply-add changes float results).
-
-### Remote test runs
-
-`C:\dev-overflow\kotor-lanes\vps\README.md` (team machines only) describes the VPS runner that builds a branch in the
-container and runs ctest there.
 
 ## Runtime
 
@@ -173,8 +168,8 @@ build\msvc-release\kotor_engine.exe --module tar_m03ab --encounter-reset-test --
 build\msvc-release\kotor_engine.exe --module end_m01aa --delayed-test "tests\fixtures\delay_test.ncs" --null --headless
 build\msvc-release\kotor_engine.exe --module end_m01aa --combat-force-test --combat-force-script "tests\fixtures\force_script_test.ncs" --null --headless
 build\msvc-release\kotor_engine.exe --module end_m01aa --animation-test --animation-script "tests\fixtures\anim_script_test.ncs" --null --headless
-build\msvc-release\kotor_engine.exe --profile-info "E:\SteamLibrary\steamapps\common\swkotor" --null --headless
-build\msvc-release\kotor_engine.exe --original-save-load "..\artifacts\lanes\06-dynamic\profile\saves\000000 - QUICKSAVE" --null --headless
+build\msvc-release\kotor_engine.exe --profile-info "D:\path\to\swkotor" --null --headless
+build\msvc-release\kotor_engine.exe --original-save-load "D:\path\to\saves\000000 - QUICKSAVE" --null --headless
 build\msvc-release\kotor_engine.exe --module end_m01aa --original-save-create "build\msvc-release\000010 - ENGINE" --null --headless
 ```
 
@@ -216,18 +211,14 @@ python "C:\Program Files\LLVM\bin\run-clang-tidy" -p build\msvc-strict -j 24 -qu
 finding, or suppress a checked false positive locally with `// NOLINT(check): reason`. Float/double promotion is
 always spelled out (`static_cast<double>`) rather than changed, so the strict warnings never alter a result.
 
-On the VPS: `vps-test.ps1 <branch> . contabo -Mode build -Preset linux-gcc-strict` (or `-Mode all -Preset
-linux-gcc-asan` for the sanitizer test run).
-
 ## Formatting and lint
 
 `engine/.clang-format` (C++) and `ruff.toml` at the repository root (Python) describe the style the code already has:
 LLVM base, 4-space indent, 120 columns, Allman braces for function bodies only, left-aligned pointers, includes left in
-their hand-grouped order. They are enforced on **changed lines only**, never as a whole-tree reformat, so the open lane
-branches keep merging cleanly.
+their hand-grouped order. They are enforced on **changed lines only**.
 
 ```bat
-python engine\scripts\format.py --check          rem changed lines vs the merge-base with lane/integration
+python engine\scripts\format.py --check          rem changed lines vs the merge-base with master
 python engine\scripts\format.py --check --base master
 python engine\scripts\format.py --fix            rem reformat those lines in place
 ctest --preset msvc-release -L format            rem the same check as a test (skipped when the tools are missing)
@@ -237,14 +228,14 @@ ctest --preset msvc-release -L format            rem the same check as a test (s
   under `C:\Program Files\LLVM\bin`, on PATH, or in `LLVM_DIR`).
 - Python goes through `ruff format --range` per changed hunk, and `ruff check` findings are listed only when they sit
   on a changed line. Install ruff per user: `uv tool install ruff` (or `pip install --user ruff`).
-- The base is the merge-base with `lane/integration` (then `master`); override with `--base REF` or `KOTOR_FORMAT_BASE`.
+- The base is the merge-base with the first of `lane/integration`, `master`, `origin/master` that exists; override with
+  `--base REF` or `KOTOR_FORMAT_BASE`.
 - Generated files are skipped: the SPIR-V headers `src/render/Vulkan*Shaders.h`, `third_party/`, and the paths listed
   under `extend-exclude` in `ruff.toml`. GLSL under `shaders/` has its own `.clang-format` and is not touched here.
 - Java (the Ghidra scripts) is not set up. If wanted later: `google-java-format --replace --aosp` over the six files.
 
-After the lane merge train has landed, the whole tree is formatted once with `engine/scripts/reformat_all.py`, which
-records its commit in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs` makes
-`git blame` skip it). Do not run it on a shared branch before then.
+The whole tree has not been formatted. `engine/scripts/reformat_all.py` does that once and records its commit in
+`.git-blame-ignore-revs`; its docstring lists the conditions for running it.
 
 ## Dependency pinning / offline notes
 

@@ -69,13 +69,12 @@ Full build, test and flag reference: [`engine/docs/BUILD.md`](engine/docs/BUILD.
 ## Documentation
 
 - [Campaign plan](plan.md) and [open work](todo.md) — playability criteria and remaining routes
-- [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md) — program lanes, phases, gates, verification
+- [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md) — scope, strategy and architecture
 - [`docs/K1_PLAYABILITY.md`](docs/K1_PLAYABILITY.md) — current playable surface, stability checks and remaining gaps
-- [`docs/EVIDENCE.md`](docs/EVIDENCE.md) — the full verified-progress log and sprint reports
 - [`engine/docs/BUILD.md`](engine/docs/BUILD.md) — build, run and test
 - [`docs/MODDING_API.md`](docs/MODDING_API.md) — mod package layout, load order and loader API
 - [`tools/README.md`](tools/README.md) — the reverse-engineering tooling
-- [`docs/adr/`](docs/adr/) — architecture decisions (runtime, coordinates, distribution)
+- [`docs/adr/`](docs/adr/) — architecture decisions (runtime, coordinates, distribution, the Rust and Direct3D 12 rewrite)
 
 ## Legal and scope
 

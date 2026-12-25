@@ -27,7 +27,7 @@ the game's data, names or marks.
 - **MIT**: shortest text and fewest duties. Anyone, including a commercial party, can take the
   engine closed. No patent language.
 - **Apache-2.0**: same freedom as MIT plus an explicit patent grant and a `NOTICE` mechanism that
-  matches the attribution file this repository now has. Not compatible with GPLv2-only code.
+  matches this repository's attribution file. Not compatible with GPLv2-only code.
 - **MPL-2.0**: file-level copyleft. Changes to the engine's own files must be published; the
   files can still be combined with other code.
 - **GPL-3.0-or-later**: every distributed derivative stays open, and GPL code such as the GPL
@@ -40,8 +40,7 @@ the game's data, names or marks.
 ## Recommendation
 
 Apache-2.0 if the owner wants the widest reuse and a patent grant; GPL-3.0-or-later if the
-owner wants forks to stay open. The earlier review text names MIT/Apache-2.0 as the working
-assumption, so Apache-2.0 is the default this proposal puts forward. Whichever is chosen, keep
+owner wants forks to stay open. Apache-2.0 is the default this proposal puts forward. Whichever is chosen, keep
 the repository unlicensed until release blockers R1, R4 and R5 are closed: a license cannot be
 withdrawn from copies already taken.
 

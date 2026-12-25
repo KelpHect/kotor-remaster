@@ -173,8 +173,7 @@ which is refused inside the install, and they are never committed.
 ## Tests
 
 `scripts/check_remaster_post.py` (ctest `kotor_remaster_post_vulkan`) uses hidden Vulkan windows and
-saves the last frame of a fixed clock. See [docs/evidence/s16/](../evidence/s16/README.md) for the
-matrix and the numbers. `kotor_formats` holds the texture cache unit tests.
+saves the last frame of a fixed clock. `kotor_formats` holds the texture cache unit tests.
 
 ## Open
 

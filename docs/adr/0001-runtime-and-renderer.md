@@ -1,6 +1,7 @@
 # ADR 0001 — Runtime, RHI, and graphics strategy
 
-Status: accepted (2026-10-23; user selected the custom C++23 + SDL3 + Vulkan 1.4 core)
+Status: accepted (2026-10-23). The graphics API, the shader toolchain and the platforms (decisions 2 and 5) are
+superseded by [ADR 0004](0004-rust-engine-direct3d12.md).
 Related: master plan, engine lane, renderer lane.
 
 ## Context

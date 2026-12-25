@@ -1,6 +1,6 @@
 # Historical nwnnsscomp rebuild
 
-Sprint 3's last three compiler-limited scripts (`docs/recon/38_BODY_ORDER.md`) need the
+Three compiler-limited scripts (`docs/recon/38_BODY_ORDER.md`) need the
 *historical* function-address assignment used by the shipped BioWare compiler. The shipped
 `nwnnsscomp_ktool.exe` discovers callees in call arguments from left to right; the historical
 compiler discovered them from right to left. For scripts whose call arguments contain two
@@ -35,7 +35,7 @@ git -C C:\dev-overflow\nwntools apply <repo>\tools\compiler\nwnnsscomp-historica
 ```
 
 The result is `C:\dev-overflow\nwntools\nwnnsscomp\Release\nwnnsscomp.exe`
-(SHA-256 of the build used for Sprint 3:
+(SHA-256 of the build used:
 `676e56379609ce19a2b76781b402654df2b521bc938766760d3a322c530e7424`).
 
 ## Use

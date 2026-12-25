@@ -1,10 +1,7 @@
-# MDX layout and full-corpus coverage (lane 10 continuation)
+# MDX layout
 
-Status: **complete for the shipped corpus and shipped code paths.** Every MDX byte reachable from
-`chitin.key` and the module archives is assigned to a decoded field, sentinel, or allocator pad.
-Relocation, the GPU skin path, and aux4 are resolved; a live 1280×720 Taris probe selected the GPU
-skin path, and the CPU u16 bone-read branch is resolved statically. The remaining limits are
-corpus/static (aux4 dead data, no shipped multi-group mesh, bbox origin), not byte-accounting gaps.
+Every MDX byte reachable from `chitin.key` and the module archives is assigned to a decoded field,
+sentinel, or allocator pad.
 
 ## Coverage
 
@@ -20,7 +17,7 @@ corpus/static (aux4 dead data, no shipped multi-group mesh, bbox origin), not by
 | empty/procedural meshes | 79 (64 saber + 15 placeholders) |
 | files with accounting mismatch | **0** |
 
-The 528-file sample is explained by the same rules; full counts are 5.4× the sample. Every block is
+Every block is
 contiguous, the first starts at 0, and the last tail ends exactly at EOF.
 
 ## Layout
@@ -76,10 +73,8 @@ in [58_KOTOR2.md](58_KOTOR2.md).
   at `0x73d700` (0.0), and `JNP 0x487bee` skips only zero/NaN weights. For an ordered nonzero
   weight it reads a u16 index from the runtime array at `[ESI+0x1ac]` (`0x487b04`–`0x487b12`),
   then resolves it through the inline node→bone map at `[ESI+0x1dc]` (`0x487b16`). Shipped skins
-  have weights summing to 1, so the path is statically reachable. In the live 1280×720 Taris probe
-  the CPU-skin entry and this instruction were not entered; that scene uses the GPU skin path
-  (`0x48a0d0`/palettes), so the CPU path remains a shipped-code path rather than a live-observed
-  one.
+  have weights summing to 1, so the path is statically reachable. A live Taris scene used the GPU skin path
+  (`0x48a0d0`/palettes) and never entered the CPU path.
   **Relocation (verified):** the binary loader copies the MDL body from file byte 12
   (`FUN_004a1260`); `FUN_004a1030` calls `FUN_004a0900` with that block as base (`0x4a117f`), type
   `0x61` dispatches to `FUN_004a01b0` (`0x4a0a34`), which adds the base to
@@ -100,9 +95,8 @@ in [58_KOTOR2.md](58_KOTOR2.md).
   second u32” is handle[0] (`handles_ptr == offsets_ptr + 4` in 76,703/76,703). GPU draw
   `FUN_0046f900`/`0x477830` loops `dataHeader+0x104` groups using `+0x100` counts and `+0x118`
   offsets (`0x46f9ad`, `0x477a9d`); CPU skin `0x487570` loops `+0x11c` (`0x487741`/`0x4879e4`);
-  `FUN_004a0c00` relocates both arrays. All 26,648 valid meshes in the 528-pair sample are `1|1|1`
-  (10 empty/procedural are `0|0|0`); prior full-corpus evidence reports 1 for all 76,703 valid
-  blocks. The two loops use different count fields, equal in shipped data.
+  `FUN_004a0c00` relocates both arrays. All 76,703 valid blocks are `1|1|1`
+  (empty/procedural are `0|0|0`). The two loops use different count fields, equal in shipped data.
 
 ## Exception classification
 
@@ -121,25 +115,12 @@ in [58_KOTOR2.md](58_KOTOR2.md).
   unreferenced. No fallback rule is stored; unlit/alpha/collision surfaces is inferred.
 * Degenerate 40/15; 12 UV sentinels `0xFEFFEEEE`; 64 saber + 15 empty placeholders.
 
-## Remaining semantic questions
+## Open
 
-1. **Secondary u16 bone-id path** — resolved statically: it is the per-weight CPU-skin read at
-   `0x487b04`, entered for every ordered nonzero weight; zero/NaN weights skip it at `0x487afe`.
-   It resolves through the inline node→bone map at `0x487b16`. The live Taris scene used the GPU
-   skin path and did not enter the CPU entry/u16 hooks; this is a renderer path choice, not an
-   unresolved format question. The GPU consumer and relocation are resolved; no path reads aux4.
-2. **Multi-group addressing** — the engine loops are N-group capable (`+0x100` counts array,
-   `+0x118` offsets, `+0x11c` group count; both arrays relocated by `FUN_004a0c00`), but no shipped
-   mesh has group count > 1; all 76,703 shipped blocks are `1|1|1`. A synthetic engine load with
-   divergent counts is P1 renderer verification, not a shipped-data gap.
-3. **Bbox expansion source** — 108/76,703 meshes (29/26,648 in the sample) carry a stored bbox
-   expanded beyond the vertex AABB, one-sided on a single axis, median 0.925 m, max 87.72 m; no code
-   writes it and it matches no node/parent/world/animation transform. Origin is exporter/scene-time
-   and not recoverable from the file; the runtime must preserve the stored values rather than
-   recompute them.
-
-## Evidence
-
-`artifacts/lanes/10-coords-open/cont/mdx2/` (untracked): `summary.md`, `mdx2_mdl.py`, `full_scan.py`,
-`final_stats.py`, `full/full_scan.json`, `full/final_stats.json`, `coverage_v2.json`, probes.
-Earlier sample: `cont/mdx/` (634 blocks, 14/14 WOK walkmesh match).
+1. **Multi-group meshes** — the engine loops are N-group capable (`23_BINARY_P1.md` §1) but no
+   shipped mesh has more than one group; the draw loops have not been run with two
+   (`25_SYNTHETIC_RUNTIME.md`).
+2. **Bbox expansion source** — 108/76,703 meshes carry a stored bbox expanded beyond the vertex
+   AABB, one-sided on a single axis, median 0.925 m, max 87.72 m; no code writes it and it matches
+   no node/parent/world/animation transform. It is not recoverable from the file; preserve the
+   stored values rather than recompute them.

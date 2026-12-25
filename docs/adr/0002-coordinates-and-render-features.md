@@ -29,6 +29,7 @@ change simulation state.
 
 - The engine's canonical space is **right-handed, Y-up, meters**, compatible with glTF and modern
   content tools.
+  (Superseded by [ADR 0004](0004-rust-engine-direct3d12.md): the engine and its renderer keep the source space, Z-up.)
 - The source space is verified as **right-handed Z-up, 1 unit = 1 m** on a populated area
   (WOK winding/normals, humanoid height, room geometry). Quaternion order is W,X,Y,Z. Source
   transforms are converted exactly once in the asset/map importer; gameplay and renderer code

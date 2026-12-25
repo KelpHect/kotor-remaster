@@ -1,6 +1,6 @@
 # Recon 53 - minigame rules and state machines
 
-Status: Sprint 13 implementation note. Target install:
+Target install:
 `0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6`.
 
 ## Shipped data
@@ -9,37 +9,15 @@ Status: Sprint 13 implementation note. Target install:
   - row 0 `PlayerDefault_NOTUSED`: `+1,+1,+2,+2,+3,+3,+4,+4,+5,+5`;
   - row 1 `TestAverage_ERASEME`, row 2 `TestNightmare_ERASEME`,
     row 3 `SuperDeck_ERASEME`, the last two containing `*N` double cards.
-  There is no shipped opponent AI deck beyond these rows; the engine uses row
-  0 for the player side deck and the requested row for the opponent's side
-  deck, skipping `*` double cards until their last-card semantics are
-  verified.
 - `PlayPazaak` (action 364) is documented in `nwscript.nss` as
   `(nOpponentPazaakDeck, sEndScript, nMaxWager, bShowTutorial, oOpponent)`;
   `GetLastPazaakResult` (365) returns 1 for a player win and 0 for a loss.
 
-## Pazaak
-
-`engine/src/game/Minigames.*` implements:
-
-- a 40-card main deck (four copies of 1-10) shuffled by xorshift32; exhaustion
-  reshuffles into a fresh deck without resetting set state;
-- two side decks (player and opponent), default `{-1,-2,3,4}` for direct
-  construction and `pazaakdecks.2da` rows when started through `GameSession`;
-- `playerDraw`, `playerPlaySide`, `playerStand`, `opponentTurn`;
-- bust above 20, opponent draws to 17 then spends side cards that move closer
-  to 20 without busting, ties are draws, first to two sets wins;
-- `reset(seed, playerSide, opponentSide)` makes the full match reproducible.
-
-`GameSession::startPazaak` loads `pazaakdecks.2da`, seeds the RNG from the deck
-id and opponent object, stores the end script/wager/tutorial flag, and
-`resolvePazaakIfOver` settles the wager (clamped at 0 gold) and runs the end
-script. Actions 364/365 are wired to these methods.
+The pazaak rules are in `engine/src/game/Minigames.cpp`, with the retail routine beside each one.
 
 ## Swoop and turret: shipped modules
 
-The Sprint 13 `SwoopRace` and `TurretGame` (an invented 3 x 3000 m track and five
-invented targets) are gone. Four module RIMs carry an ARE `MiniGame` struct, found by
-scanning every module in the install:
+Four module RIMs carry an ARE `MiniGame` struct:
 
 | Module | ARE | Type | Enemies | Obstacles | Return |
 | --- | --- | --- | --- | --- | --- |
@@ -56,7 +34,7 @@ run `k_ptat_swoop04`; `man26_swpreg` runs `k_pman_swoop42` and `man26_zoffice_01
 
 Code: `kotor/MiniGameData.*` parses the struct and the LYT `trackcount` and
 `obstaclecount` lists. `game/MiniGame3D.*` is the object model, with the retail routine
-named beside each rule. `game/ScriptMiniGame.cpp` holds the SWMG actions and the gate.
+named beside each rule. `game/ScriptMiniGame.cpp` holds the SWMG actions.
 
 Rules recovered from retail, all in `MiniGame3D.cpp`:
 
@@ -131,16 +109,15 @@ Clip weights (00485bd0 adds, 00486670 updates, applied by 00483d80 -> 00483330):
 
 Open differences, with the evidence gathered so far:
 
-- Swoop gear meter: settled. The heartbeat (stack offsets traced from the bytecode, not the
+- Swoop gear meter (settled). The heartbeat (stack offsets traced from the bytecode, not the
   decompiled names) computes the meter from `MIN_RACE_GEAR` and `SWMG_GetPlayerSpeed`
   (005ccc60 reads follower +0x98, written by 0066c870 every frame from the 0066d640 ramp):
   gear 1 gives `speed / 60 * 8`, gears 2-4 `(speed - low) / (high - low) * 8` over
   60/100/150/210, gear 5 `(speed - 210) / 210 * 16`. At the finish it plays only `meter0`.
-  Retail's speed log (`swoop_speed_log.tsv`) shows `TAR_SWOOP_ACCEL` 0, the per-gear
+  Retail's speed log shows `TAR_SWOOP_ACCEL` 0, the per-gear
   minimum/maximum/acceleration 35/70/20, 60/120/8, 100/190/6, 150/225/3.3 and 210/420/2
   (raised by each boost pad), and 0/0/71.97 after the finish; the meter shows 3 to 9
-  chevrons during that race and one around the finish. The earlier one-and-six reading was
-  that run's input. Ours gives the same values gear by gear.
+  chevrons during that race and one around the finish. The engine gives the same values gear by gear.
 - Turret cockpit. The offset is in degrees, yaw wraps (no limit) and pitch is held to
   2..45 (+0x1e4), as here. Retail's log shows every rotating part and the camera model
   holding the same quaternion (pitch about X, then yaw about Z) and the view orbiting the
@@ -162,18 +139,3 @@ Diagnostics (`game/ScriptMiniGame.cpp`): setting the environment variable
 `KOTOR_DEBUG_MG_SPEED` logs the player's speed, minimum, maximum and acceleration each time
 a script reads `SWMG_GetPlayerSpeed` (the swoop heartbeat does so every frame), in the
 columns of retail's speed log.
-
-## Gate
-
-`--minigame-test` (with `--minigame-script`) asserts the seeded pazaak transcript,
-deck/side/turn rules, the `PlayPazaak` script bridge, session match completion, result
-reporting and wager settlement, and that an ordinary module has no minigame.
-
-`kotor_family_minigame3d` (`--family-test minigame3d`) loads all four modules and plays
-each from the shipped entry script to the shipped return through player-level input only:
-`MiniGameInput` and `MiniGameView`, both public on `GameSession`. The
-`kotor_family_minigame3d_{swoop,turret}_{gl,vulkan}` tests capture a frame and compare it
-with the same frozen view without the minigame's meshes (`--minigame-render-check`).
-
-Evidence: `docs/evidence/s13/minigame.log` predates the shipped modules; fixture
-`engine/tests/fixtures/minigame_script_test.nss/.ncs`.

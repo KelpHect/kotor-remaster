@@ -1,7 +1,7 @@
 # Modding API v1
 
 Status: **loader implemented and tested headless; not yet wired into engine startup** (see
-[What is not done](#what-is-not-done)). Sprint 17 lane `s17-04-modding`, gate S17 item 4.
+[What is not done](#what-is-not-done)).
 
 A mod is data. The engine loads no native code from a mod, a mod never contains engine code, and
 this repository never contains a mod's game-derived files. A mod lives outside the game install and

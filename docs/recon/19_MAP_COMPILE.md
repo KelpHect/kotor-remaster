@@ -1,15 +1,6 @@
-# Recon 19 — Map compiler + hard-fail validator over all 117 areas (lane s1-03)
+# Recon 19 — Map compiler and hard-fail validator over all 117 areas
 
-Status: **complete**. Build under test: `swkotor.exe` SHA-256
-`0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6` (verified read-only at the
-start of every run; the run stops on drift). All reads of
-`E:/SteamLibrary/steamapps/common/swkotor` were read-only; no game assets, extracted
-payloads, or decompiled program text are in tracked files — per-area reports and the
-summary are under `artifacts/lanes/s1-03-mapcompile/` (gitignored).
-
-Deliverables: `tools/mapcompile/` (`constants.py`, `parsers.py`, `loader.py`,
-`validator.py`, `compile.py`), `tools/tests/test_mapcompile.py`, this doc, and
-`artifacts/lanes/s1-03-mapcompile/{reports/*.json, summary.json, run.log}`.
+`tools/mapcompile/`. Tolerances are in `constants.py`.
 
 ## 1. Resource homes (verified by payload magic against the install)
 
@@ -25,7 +16,7 @@ Deliverables: `tools/mapcompile/` (`constants.py`, `parsers.py`, `loader.py`,
 
 117 module pairs in `modules/` (234 RIMs) → 117 compilations; 106 distinct area resrefs
 (11 areas are shared by STUNT/ebo modules, e.g. `m12aa` in `ebo_m12aa`/`ebo_m40aa`/`ebo_m40ad`/`ebo_m41aa` —
-verified by scanning every main RIM's ARE resref). This matches MASTER_PLAN §3 "234 RIMs = 117 area pairs".
+verified by scanning every main RIM's ARE resref).
 
 ## 2. Frozen coordinate / transform contract
 
@@ -34,7 +25,7 @@ Frozen rules, each with its evidence. Status: **verified** = checked against shi
 **open** = discriminating evidence still missing.
 
 1. **Source space is right-handed, Z-up, 1 unit = 1 m.** WOK faces pass
-   `cross(v1-v0, v2-v0)·normal > 0` (recon/04 T08, m01aa 1365/1365; this lane: 190,865 WOK
+   `cross(v1-v0, v2-v0)·normal > 0` (recon/04 T08, m01aa 1365/1365; 190,865 WOK
    faces corpus-wide, **0 inverted**, min dot 0.0 from 123 zero-area faces); humanoid
    calibration 1.581/1.585 m (recon/04 T10). ADR 0002 §4.2. — verified
 2. **WOK vertices are world-space**; do not add the LYT origin or `WOK.position`
@@ -46,8 +37,7 @@ Frozen rules, each with its evidence. Status: **verified** = checked against shi
    (recon/04 §4/T06). Model-header bbox is a dummy; trimesh bboxes are node-local. — verified
 5. **MDX**: no header; per-mesh block at MDL mesh+324, vertex stride
    `24 + 8·texCount + 32·skin + 36·TBN`, texCount = mesh+304>>16, vc = mesh+304&0xFFFF,
-   uv0 @+24, uv1 (lightmap) @+32 (recon/15, 76,703/76,703 blocks; lane-10 artifact
-   `artifacts/lanes/10-coords-open/cont/mdx2/mdx2_mdl.py`). — verified
+   uv0 @+24, uv1 (lightmap) @+32 (recon/15, 76,703/76,703 blocks). — verified
 6. **GFF**: `field_count==1` ⇒ direct field-table row (recon/04 §0, T01); labels are
    file-local 16-byte NUL-padded (recon/03 §1). — verified
 7. **IFO entry** `Mod_Entry_X/Y/Z` is a ground/feet point, `Mod_Entry_Dir_X/Y` a unit 2D
@@ -60,14 +50,14 @@ Frozen rules, each with its evidence. Status: **verified** = checked against shi
    `Path_Conections`, MASTER_PLAN §7.1). — verified
 10. **Canonical conversion** to RH Y-up happens once at the importer
     (`(x,y,z)→(x,z,−y)` with conjugated quaternions, MASTER_PLAN §7.1); never swap axes
-    alone (winding flips). — verified as the contract; the cache format itself is P4.
-11. **ARE Map minimap affine** uses only `WorldPt1/2` → `MapPt1/2` per axis; `NorthAxis` is
-    a UI/compass/rotation selector, not part of the affine (recon/12). — verified (fields),
+    alone (winding flips). — verified as the contract; the cache format is separate.
+11. **ARE Map minimap affine** maps `WorldPt1/2` → `MapPt1/2` per axis after `NorthAxis`
+    turns the world (§6). — verified (fields),
     **verified in the engine** (`FUN_00508c50` → `FUN_00578c60`, §6)
 12. **MapResX role** — see §6. — **verified in the engine** (`FUN_00508c50` passes it as the
     first parameter to `FUN_00578c60`; capped at 0x58, independent of the affine)
 13. Camera `Position` is a ground point, `eye = Position.z + Height`,
-    `forward = R_yaw·(0, sin Pitch, −cos Pitch)`, FOV/Pitch degrees (recon/12). — verified (formula), open (live dialogue-camera object — lane s1-06)
+    `forward = R_yaw·(0, sin Pitch, −cos Pitch)`, FOV/Pitch degrees (recon/12). — verified (formula)
 
 ## 3. Validator rules (hard-fail) and triage codes
 
@@ -96,33 +86,14 @@ transition-trigger quirk such as `tar02_cantdoor`), `T_ANCHOR_OFF_WALKMESH`,
 `T_WALKMESH_MULTI` (shipped multi-level/seam-split walkmesh), `T_WALKMESH_FRAGMENT` (1–2 face
 orphan island), and `T_LIGHTMAP_UV_WRAP` (shipped uv1 values within the wrap range).
 
-## 4. Landmark fixtures (synthetic, `python tools/tests/test_mapcompile.py`)
+## 4. Tests
 
-17 tests, **17 run / 17 pass / 0 fail** (2026-11-02): one known-good mini-area
-(1 room, square walkmesh, 1 door+hook, waypoint, camera, 2-node PTH, lightmapped mesh,
-IFO entry on the floor) validates `clean`; one fixture per violated rule hard-fails with
-the right code: flipped face → `R1_WINDING`; IFO entry at (100,100) and ARE ghost room →
-`R2_BOUNDS`; two disjoint walkable quads → `R3_WALKMESH` (2 components); PTH destination
-99 and 2 isolated nodes → `R4_PTH`; uv1 = (1.5, 0.5) → `R5_LIGHTMAP_UV`; door at (100,100)
-→ `R6_ANCHOR`. Triage fixtures: 51 mm-class door-hook offset → `T_DOOR_HOOK_OFFSET` (not
-hard), uv1 sentinel → `T_UV_SENTINEL`. Four retail-profile fixtures prove the same violations
-are triaged (multi-island walkmesh, PTH split, lightmap wrap, static door) while the strict
-tests above still hard-fail. Loader fixtures build a complete synthetic game tree
-(chitin.key + 4 BIFs + `tmod.rim`/`tmod_s.rim` via the lane-05 writers) and validate it
-`clean`; an emptied `_s` RIM yields triage-only. Synthetic only — no game data in tests.
+`python tools/tests/test_mapcompile.py`: synthetic fixtures, one per rule and triage class.
 
-## 5. Full-corpus run (read-only)
+## 5. Full-corpus results (retail profile)
 
-```
-KOTOR_GAME_DIR=E:/SteamLibrary/steamapps/common/swkotor \
-  python tools/mapcompile/compile.py --profile retail \
-    --out artifacts/lanes/s1-03-mapcompile/final
-```
-
-117/117 module pairs compiled in ~105 s; install sentinel verified; **exit code 0**.
-**Summary: 4 clean, 113 triaged, 0 hard_failed** (`--profile strict` still hard-fails the
-synthetic fixtures below). Corpus totals: 1,472 LYT rooms, 1,279 rooms with WOK, 965 door
-hooks, 190,865 WOK faces, 9,551,601 lightmap uv1 values, 6,964 PTH points / 15,040 directed
+117 module pairs: 4 clean, 113 triaged, 0 hard-failed. 1,472 LYT rooms, 1,279 rooms with WOK, 965
+door hooks, 190,865 WOK faces, 9,551,601 lightmap uv1 values, 6,964 PTH points / 15,040 directed
 edges, 6,972 anchors.
 
 | code | entries | disposition |
@@ -135,31 +106,25 @@ edges, 6,972 anchors.
 | R6_ANCHOR (hard) | 0 under retail; all anchors triaged | `T_DOOR_NO_HOOK` reports 609 static/transition-quirk doors, including the 5 formerly-hard cases (man28aa_doorstat 24.4 m, tar02_cantdoor 10.7 m, tar04_maingate 55.6 m, tat_m17aa ×2); `T_ANCHOR_DEFAULT` covers camera `tar_m03ae` at (0,0,0). 4 `T_DOOR_HOOK_OFFSET` (worst 148 mm unk_m44aa; includes the known 51 mm end_door06, recon/11) |
 | R0_LOAD | 0 | every module parsed |
 
-Per-area JSON: `artifacts/lanes/s1-03-mapcompile/final/reports/<module>.json`
-(status, entries with rule/code/severity/message/refs, stats, sources, build hash,
-profile); `summary.json` has the clean/triaged/hard-failed buckets, per-code counts, and
-module lists; `final.log` is the console transcript.
-
-## 6. Closing recon/12 "Still open" (data side)
+## 6. Minimap
 
 - **MapResX role** — 117/117 AREs carry a `Map` struct. `MapResX` values are small ints
   {0,1,15,16,20,24,25,32,…}; exactly the 26 areas with `MapResX = 0` are the ones with a
   degenerate (zero-world-extent) affine — verified by reading all 117 Map structs. The
-  affine itself uses `WorldPt1/2`→`MapPt1/2` (recon/12), with `MapPt1/2` read as fractions of
-  the minimap texture and the axes exchanged when `NorthAxis >= 2` (the swap is fitted from the
-  data, not read from retail: it is the engine's `Scene::Minimap::project`). The retail map
+  affine itself uses `WorldPt1/2`→`MapPt1/2` (recon/12), with `MapPt1/2` read as fractions of the
+  440×256 map view. The retail map
   panel constructor `FUN_00693650` loads the `lbl_map%s` control for the current area and
   falls back to `lbl_mapm28aa` when the area has none; `FUN_00508c50` reads `MapResX`,
   `NorthAxis`, `MapZoom`, `MapPt1/2`, and `WorldPt1/2` and calls `FUN_00578c60`, which takes
-  `MapResX` as its first parameter (capped at `0x58`) and applies `NorthAxis`/`MapZoom`.
+  `MapResX` as its first parameter (capped at `0x58`) and applies `NorthAxis`/`MapZoom`: `NorthAxis` 1 negates both axes, 2 and 3 swap them with a
+  negation.
   `MapResY` is absent from every label table (recon/03 §3). — verified (data + engine)
-- **Minimap texture semantics (corrected)** — an earlier version of this note searched for a
-  texture named after the area (`m01aa`), found none, and concluded that no per-area minimap
-  bitmap ships. That was the wrong name. The bitmaps ship as `lbl_map<area resref>`
+- **Minimap texture** — the bitmaps ship as `lbl_map<area resref>`
   (for example `lbl_mapm01aa`) in `swpc_tex_gui.erf`; the retail panel loads them by that name
   (`FUN_00693650`, string `lbl_map%s`), so the map is a shipped bitmap, not a raster built from
-  the geometry. The `Map` affine places the world on that bitmap. Still a guess in the engine:
-  the exact texel scale of `MapZoom` and the `NorthAxis` axis exchange.
+  the geometry. The `Map` affine places the world on that bitmap. One texel per design pixel is a fit
+  (`Scene::Minimap::project` in `engine/src/kotor/Formats.h`); all 117 shipped AREs have
+  `MapZoom` 1.
 - **Unescapable and the map panel** — `FUN_00693650` tests the area's Unescapable flag
   (area object `+0x2ac`): when set it shows strref `0x9633` (38451, "That function is
   unavailable at this time.") and clears the flag instead of opening the panel; otherwise,
@@ -167,19 +132,14 @@ module lists; `final.log` is the console transcript.
   first.") through `FUN_00635350`. The party-selection opener `FUN_0062dd20` refuses in the same
   way when the area is unescapable and its third parameter is zero. The script action
   `GetAreaUnescapable` is `FUN_005367b0`.
-- The remaining recon/12 opens (live dialogue-camera object field, supermodel visual
-  chain, camera mode `+0x38` live observation) were closed or statically bounded by the
-  Sprint-1 closure: supermodel chain verified live (recon/25 §6), camera `+0x38 = 0` on the
-  dialogue path proven statically (recon/23 §B), and the fresh-module mount order proven
-  statically (recon/23 §A). Only the chargen/dialogue input path remains environmental.
 
 ## 7. Reproduce
 
 ```bash
-python tools/tests/test_mapcompile.py            # synthetic: 17 tests
-KOTOR_GAME_DIR=E:/SteamLibrary/steamapps/common/swkotor \
+python tools/tests/test_mapcompile.py            # synthetic
+KOTOR_GAME_DIR=<install> \
   python tools/mapcompile/compile.py --profile retail \
-    --out artifacts/lanes/s1-03-mapcompile/final   # corpus, exit 0
+    --out artifacts/mapcompile   # corpus, exit 0
 python tools/mapcompile/compile.py --profile strict --module end_m01aa --out <tmp>
                                                       # strict gate for new content
 python tools/mapcompile/compile.py --module end_m01aa --out <tmp>  # single area
