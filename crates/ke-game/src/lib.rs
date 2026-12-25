@@ -11,6 +11,7 @@ pub mod animation;
 pub mod appearance;
 pub mod area;
 mod campaign;
+pub mod cinema;
 mod clock;
 pub mod combat;
 mod content;
@@ -63,6 +64,7 @@ pub use world::World;
 fn register(table: &mut script::Table) {
     script::basic::register(table);
     clock::register(table);
+    cinema::register(table);
     object::handlers::register(table);
     object::creature::register(table);
     object::handling::register(table);

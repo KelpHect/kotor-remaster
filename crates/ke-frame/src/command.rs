@@ -46,7 +46,7 @@ pub enum Command {
     },
     /// Go on with the conversation before the line is over.
     SkipLine,
-    /// End the movie that plays.
+    /// End the movie that plays or the credits, or go to the main menu soon after a defeat.
     SkipMovie,
     /// Run a script as if `object` had called it.
     RunScript {

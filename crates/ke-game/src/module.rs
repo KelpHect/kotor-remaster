@@ -20,6 +20,7 @@ use crate::ai::{self, Routine};
 use crate::ambience::{self, Daytime};
 use crate::animation::Scenery;
 use crate::area::{self, Area, Arrival, Destination, Module};
+use crate::cinema::{self, Fade};
 use crate::clock::Clock;
 use crate::content::Content;
 use crate::dialogue;
@@ -195,6 +196,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
     party::leave_module(world);
     leave_behind(world, content, destination.module);
     dialogue::forget(world);
+    cinema::leave_module(world);
     (world.destination, world.campaign.is_loaded) = (None, false);
     world.clock.set_minutes_per_hour(information.minutes_per_hour);
     let visited = world.visits.modules.remove(&destination.module);
@@ -594,6 +596,7 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content, output: &mut 
     }
     world.module.stage = Stage::Open;
     dialogue::arrive(world);
+    cinema::arrive(world);
     let (entry, direction) = (world.module.entry, world.module.entry_direction);
     let player = world.party.player;
     if world.objects.contains(player) {
@@ -643,6 +646,7 @@ pub(crate) fn cross(ctx: &mut Ctx<'_>, place: ObjectId, creature: ObjectId) {
     let number = world.area.last_crossing.checked_add(1).unwrap_or(1);
     (world.area.last_crossing, world.area.crossing) = (number, Some(number));
     world.clock.set_paused(false);
+    cinema::fade(world, Fade::to(Vec3::ZERO, 0.0, 0.5));
     let due = world.clock.now() + FADE;
     let what = What::Signal(Signal::Cross(creature, number));
     world.events.post(Event { due, caller: place, target: place, what });
@@ -656,6 +660,10 @@ pub(crate) fn finish_crossing(ctx: &mut Ctx<'_>, place: ObjectId, creature: Obje
     }
     world.area.crossing = None;
     let is_up = world.objects.get(creature).is_some_and(|creature| creature.hit_points > 0);
+    if !is_up && ctx.content.game() == Game::K2 {
+        // K1 leaves it dark (K2 0x00617b40).
+        cinema::uncover(world);
+    }
     if let Some(passage) = world.objects.get(place).and_then(Object::passage)
         && is_up
     {

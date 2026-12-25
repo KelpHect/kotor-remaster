@@ -71,6 +71,31 @@ pub struct FadeView {
     pub text: Option<Words>,
 }
 
+/// The credits: cards that come and go, and then a long text that rolls by from below.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreditsView {
+    /// The words.
+    pub text: Words,
+    /// How much of a card is to be seen, from 0 to 1.
+    pub opacity: f32,
+    /// How far the last text has rolled: 0 when its first line comes in at the lower edge, 1 when its last line has left
+    /// the upper one. Nothing for a card, which stands in the middle.
+    pub rolled: Option<f32>,
+    /// Whether the game is to be seen behind it.
+    pub is_transparent: bool,
+}
+
+/// How the game ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EndingView {
+    /// Whether the picture of a defeat is shown until then.
+    pub is_defeat: bool,
+    /// How fast the time of the game goes until then, where 1 is as usual.
+    pub speed: f32,
+    /// Now the program goes to the main menu.
+    pub is_over: bool,
+}
+
 /// A line without a conversation, in a bubble.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarkView {

@@ -29,7 +29,9 @@ pub use creation::{
     CandidateView, CreationCommand, CreationView, DraftNumbers, DraftView, FaceView, LearnableView, LearningView,
     Progress, RankView, ScoreView, Step, Way,
 };
-pub use dialogue::{BarkView, ComputerView, ConversationView, FadeView, MovieRequest, ReplyView};
+pub use dialogue::{
+    BarkView, ComputerView, ConversationView, CreditsView, EndingView, FadeView, MovieRequest, ReplyView,
+};
 pub use draw::{
     Blend, DrawItem, DrawList, Filter, ImageId, Quad, RaiseAxis, Rect, Stage, StageCamera, StageClip, StageHook,
     StageModel, StageRaise, StageView,

@@ -53,6 +53,8 @@ pub struct World {
     pub visits: Visits,
     /// Who talks with whom.
     pub dialogue: crate::dialogue::Dialogue,
+    /// What covers the picture or takes its place.
+    pub cinema: crate::cinema::Cinema,
     /// The player's character and its companions.
     pub party: Party,
     /// What they have together.
@@ -96,6 +98,7 @@ impl World {
             destination: None,
             visits: Visits::default(),
             dialogue: crate::dialogue::Dialogue::default(),
+            cinema: crate::cinema::Cinema::default(),
             party: Party::default(),
             journal: Journal::default(),
             supplies: Supplies::default(),

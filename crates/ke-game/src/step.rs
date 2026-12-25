@@ -29,6 +29,9 @@ use crate::world::World;
 /// [`module::open`](crate::module::open) before the next step.
 pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mut Output) {
     output.clear();
+    if crate::cinema::show_movies(world, &input.commands, output) {
+        return;
+    }
     world.clock.advance();
     world.campaign.count_step();
     effect::fade(world);
@@ -43,6 +46,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     combat::recover(&mut ctx);
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
+    crate::cinema::advance(&mut ctx);
     door::settle(&mut ctx);
     let now = ctx.world.clock.now();
     ctx.world.ghosts.settle(now);
@@ -51,6 +55,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     animation::advance(&mut ctx);
     party::summary::tell(ctx.world);
     module::leave(&mut ctx);
+    crate::cinema::hand_over(ctx.world);
 }
 
 fn obey(ctx: &mut Ctx<'_>, command: &Command) {
@@ -69,7 +74,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::SetSolo { solo } => party::order_solo(ctx, *solo),
         Command::ChooseReply { index } => crate::dialogue::answer(ctx.world, *index),
         Command::SkipLine => crate::dialogue::skip(ctx.world),
-        Command::SkipMovie => ke_log::debug!("no movie plays yet"),
+        Command::SkipMovie => crate::cinema::skip(ctx),
         Command::RunScript { script, object } => {
             ctx.run(*script, *object);
         }

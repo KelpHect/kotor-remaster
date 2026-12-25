@@ -8,6 +8,7 @@ use ke_script::Text;
 
 use super::line::voice_of;
 use super::{Call, named, words};
+use crate::cinema;
 use crate::clock::Time;
 use crate::content::Content;
 use crate::event::Signal;
@@ -73,6 +74,7 @@ const READABLE: f32 = 6.0;
 /// Shows a line of a conversation that nobody can answer (K1 0x005a1050, K2 0x006c8de0). Without words nothing happens, and
 /// it gives back `false`.
 pub(super) fn bark_line(ctx: &mut Ctx<'_>, file: &Dlg, line: &DlgNode, owner: ObjectId) -> bool {
+    cinema::give_back_picture(ctx.world);
     let words = ctx.content.words(&line.text, words::gender(ctx.world));
     let Some(player) = ctx.world.objects.get(ctx.world.party.player).filter(|_| !words.is_empty()) else {
         return false;

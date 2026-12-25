@@ -10,7 +10,7 @@ use ke_game::animation::{self, Ambient, Animation};
 use ke_game::area::Destination;
 use ke_game::object::{Hook, Object, ObjectType};
 use ke_game::trigger::walk;
-use ke_game::{World, module, step};
+use ke_game::{World, module, step, view};
 use ke_math::Vec3;
 use ke_script::Action;
 
@@ -79,6 +79,44 @@ fn until_the_party_leaves(play: &mut Play) -> (u32, Vec<String>) {
         }
     }
     panic!("nobody leaves");
+}
+
+/// How much of the picture is hidden.
+fn darkness(play: &Play) -> f32 {
+    view(&play.world, &play.content, &play.output).fade.map_or(0.0, |fade| fade.opacity)
+}
+
+#[test]
+fn it_is_dark_until_the_party_has_arrived_and_again_when_it_leaves() {
+    let (mut play, player) = play_with_player();
+    module::open(&mut play.world, &play.content, &Destination::entry(resref("first"))).expect("the module opens");
+    while play.world.module.stage == module::Stage::Opening {
+        assert_eq!(darkness(&play), 1.0);
+        play.step();
+    }
+    let steps = (0..100).take_while(|_| (play.step(), darkness(&play) == 1.0).1).count();
+    assert!((23..=25).contains(&steps), "half a second, counted from a tenth: {steps}");
+    let steps = (0..100).take_while(|_| (play.step(), darkness(&play) > 0.0).1).count();
+    assert!((58..=60).contains(&steps), "a second: {steps}");
+
+    walk(&mut play.world, player, Vec3::X * 115.0);
+    let (steps, _) = until_the_party_leaves(&mut play);
+    assert_eq!((steps, darkness(&play)), (31, 1.0));
+}
+
+#[test]
+fn the_picture_can_wait_for_a_conversation() {
+    let (mut play, _) = play_with_player();
+    play.script("hold", Code::new().call(Action::HoldWorldFadeInForDialog).end());
+    module::open(&mut play.world, &play.content, &Destination::entry(resref("first"))).expect("the module opens");
+    play.hook(play.world.module.object, Hook::PlayerEnter, "hold");
+    (0..200).for_each(|_| drop(play.step()));
+    assert_eq!(darkness(&play), 1.0);
+    // The conversation that everybody waits for doesn't come.
+    let module = play.world.module.object;
+    play.printed(module, Code::new().call(Action::ResetDialogState));
+    (0..30).for_each(|_| drop(play.step()));
+    assert!((0.3..0.5).contains(&darkness(&play)), "{}", darkness(&play));
 }
 
 fn first_module() -> (Play, ObjectId) {

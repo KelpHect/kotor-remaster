@@ -14,6 +14,7 @@ use ke_script::Text;
 
 use super::line::{self, Pace, TAKES, Voice, Walk, waits};
 use super::{file, named, speech, words};
+use crate::cinema;
 use crate::clock::Time;
 use crate::content::Content;
 use crate::faction::{self, reputation};
@@ -175,6 +176,12 @@ impl Talk {
         id.is_valid() && (id == self.owner || id == self.partner || self.speakers.iter().any(|(_, other)| *other == id))
     }
 
+    pub(super) fn prolong_voice(&mut self, millis: u32) {
+        if let Some((_, end)) = &mut self.voice {
+            *end = *end + u64::from(millis);
+        }
+    }
+
     /// Whether the voice of the line is heard, as far as the original knows.
     fn hears_voice(&mut self, now: Time) -> bool {
         std::mem::take(&mut self.is_fresh) || self.voice.is_some_and(|(_, end)| now < end)
@@ -190,8 +197,9 @@ fn talk<'a>(ctx: &'a mut Ctx<'_>) -> Option<&'a mut Talk> {
 pub(super) fn begin(ctx: &mut Ctx<'_>, owner: ObjectId, partner: ObjectId, name: &Text) -> bool {
     if let Some(talk) = talk(ctx).filter(|talk| talk.owner == owner) {
         // Whoever talks already goes on with that.
-        let is_over = talk.is_over;
-        ctx.world.dialogue.active &= !is_over;
+        if talk.is_over {
+            super::set_idle(ctx.world);
+        }
         return true;
     }
     let Some(object) = ctx.world.objects.get(owner) else { return false };
@@ -221,7 +229,7 @@ pub(super) fn begin(ctx: &mut Ctx<'_>, owner: ObjectId, partner: ObjectId, name:
     // Nobody could say the first line.
     let fails = talk(ctx).is_none_or(|talk| talk.is_over && !talk.speaker.is_valid());
     if fails {
-        super::set_idle(ctx);
+        super::set_idle(ctx.world);
     }
     !fails
 }
@@ -355,6 +363,7 @@ fn speak(ctx: &mut Ctx<'_>, file: &Dlg, number: u32) -> Spoken {
         }
         return Spoken::Later;
     }
+    cinema::give_back_picture(ctx.world);
     let raw = ctx.content.words(&entry.text, words::gender(ctx.world));
     let line = words::fill(ctx.world, ctx.content, &raw);
     let now = ctx.world.clock.now();
@@ -670,7 +679,7 @@ pub(super) fn dismiss(ctx: &mut Ctx<'_>) {
         ctx.output.sounds.push(SoundEvent::Music(MusicChange::Conversation(None)));
         ctx.output.sounds.push(SoundEvent::Conversation(false));
     }
-    super::set_idle(ctx);
+    super::set_idle(ctx.world);
 }
 
 /// What a computer says about the leader of the party (K1 0x006a8240).

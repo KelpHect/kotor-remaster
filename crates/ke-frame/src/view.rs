@@ -24,6 +24,10 @@ pub struct InterfaceView {
     pub fade: Option<crate::FadeView>,
     /// The movie that plays. The game waits for its end.
     pub movie: Option<crate::MovieRequest>,
+    /// The credits. The game goes on behind them.
+    pub credits: Option<crate::CreditsView>,
+    /// The end of the game.
+    pub ending: Option<crate::EndingView>,
     /// Texts that scripts printed in this step, for the console.
     pub printed: Vec<String>,
     /// The map of the area.

@@ -1,19 +1,21 @@
 use std::collections::BTreeMap;
 
 use ke_audio::SoundInfo;
-use ke_formats::{ReadError, ResRef, Resource, Resources, Stream};
+use ke_formats::{ReadError, ResId, ResRef, ResType, Resource, Resources, Stream};
+use ke_movie::Movie;
 
-/// How long the recorded lines of an install are, in milliseconds. They are the same for all modules.
+/// How long the recorded lines and the movies of an install are, in milliseconds. They are the same for all modules.
 ///
 /// The game goes by these numbers and never asks whether a sound is over, so it takes the same way on a computer without
 /// speakers.
 #[derive(Clone, Debug, Default)]
 pub struct Lengths {
     pub(crate) voices: BTreeMap<ResRef, u32>,
+    pub(crate) movies: BTreeMap<ResRef, u32>,
 }
 
 impl Lengths {
-    /// Finds all recordings of an install and measures them.
+    /// Finds all recordings and movies of an install and measures them.
     ///
     /// # Errors
     ///
@@ -21,8 +23,16 @@ impl Lengths {
     pub fn read(resources: &Resources) -> Result<Self, ReadError> {
         let voices = resources.streams(Stream::Voice)?;
         let voices = voices.into_iter().filter_map(|(name, file)| Some((name, of_voice(&file)?)));
-        Ok(Self { voices: voices.collect() })
+        let movies = resources.names(ResType::BIK).into_iter();
+        let movies =
+            movies.filter_map(|name| Some((name, of_movie(&resources.find(ResId::new(name, ResType::BIK))?)?)));
+        Ok(Self { voices: voices.collect(), movies: movies.collect() })
     }
+}
+
+fn of_movie(file: &Resource) -> Option<u32> {
+    let movie = Movie::open(file.file()).inspect_err(|error| ke_log::warn!("{}: {error}", file.place()));
+    u32::try_from(movie.ok()?.info().end().as_millis()).ok()
 }
 
 fn of_voice(file: &Resource) -> Option<u32> {

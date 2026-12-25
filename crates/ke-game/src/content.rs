@@ -394,6 +394,16 @@ impl Content {
         self.lengths.voices.get(&name).copied()
     }
 
+    /// How long a movie is, in milliseconds. `None` when there is none.
+    pub fn movie_length(&self, name: ResRef) -> Option<u32> {
+        self.lengths.movies.get(&name).copied()
+    }
+
+    /// Takes in the length of a movie, as tests make it.
+    pub fn insert_movie(&mut self, name: ResRef, millis: u32) {
+        Arc::make_mut(&mut self.lengths).movies.insert(name, millis);
+    }
+
     /// Takes in the length of a recording, as tests make it.
     pub fn insert_voice(&mut self, name: ResRef, millis: u32) {
         Arc::make_mut(&mut self.lengths).voices.insert(name, millis);

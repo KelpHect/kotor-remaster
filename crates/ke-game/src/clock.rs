@@ -172,6 +172,16 @@ impl Clock {
         self.paused = paused;
     }
 
+    /// Jumps ahead, over a movie.
+    pub(crate) fn skip(&mut self, millis: u32) {
+        self.now = self.now + u64::from(millis);
+    }
+
+    /// Lets a step go by in which nothing happens, not even time.
+    pub(crate) fn stand_still(&mut self) {
+        self.step += 1;
+    }
+
     /// Goes on by one step.
     pub fn advance(&mut self) {
         const THIRDS_PER_STEP: u64 = 3000 / Clock::STEPS_PER_SECOND;

@@ -8,6 +8,7 @@ use ke_script::{Action, Text};
 
 use crate::ambience::{Daytime, Sky};
 use crate::animation::{self, Scenery};
+use crate::cinema::{self, Fade};
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
 use crate::item;
@@ -222,6 +223,9 @@ fn start_new_module(
     let mut movies = ctx.world.destination.take().map(|destination| destination.movies).unwrap_or_default();
     movies.extend([movie1, movie2, movie3, movie4, movie5, movie6].iter().filter_map(name));
     ctx.world.destination = Some(Destination { module, waypoint, movies });
+    if ctx.world.dialogue.is_active() {
+        cinema::fade(ctx.world, Fade::to(Vec3::ZERO, 0.0, 0.0));
+    }
 }
 
 /// The object that a door or a trigger leads to, if it is in this module (K1 0x0053e3c0).

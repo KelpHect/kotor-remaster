@@ -29,6 +29,7 @@ pub(crate) use handlers::register;
 pub(crate) use speech::view as bark_view;
 pub(crate) use talk::{answer, skip, update, view};
 
+use crate::cinema;
 use crate::clock::Time;
 use crate::content::Content;
 use crate::object::Object;
@@ -99,9 +100,16 @@ impl Dialogue {
 }
 
 /// Nobody talks any more or is about to (K1 0x0062ec60).
-fn set_idle(ctx: &mut Ctx<'_>) {
-    let dialogue = &mut ctx.world.dialogue;
-    (dialogue.active, dialogue.from_afar) = (false, false);
+fn set_idle(world: &mut World) {
+    (world.dialogue.active, world.dialogue.from_afar) = (false, false);
+    cinema::give_back_picture(world);
+}
+
+/// The world has jumped ahead without the voice that is heard.
+pub(crate) fn prolong_voice(world: &mut World, millis: u32) {
+    if let Some(talk) = &mut world.dialogue.talk {
+        talk.prolong_voice(millis);
+    }
 }
 
 /// The party arrives in a module. In the first second nobody says a line (K1 0x005f3070).

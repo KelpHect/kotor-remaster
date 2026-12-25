@@ -74,7 +74,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId, order: &Order) -> Progress {
 /// An order is taken away before its turn. Nobody waits any more for what it would have done (K1 0x004fab00).
 pub(crate) fn dropped(world: &mut World, id: ObjectId, order: &Order) {
     match order {
-        Order::Start(_) => world.dialogue.active = false,
+        Order::Start(_) => set_idle(world),
         Order::Resume => talk::resume(world, id),
         Order::Say(..) | Order::Bark(_) => {}
     }
@@ -100,7 +100,7 @@ fn call(ctx: &mut Ctx<'_>, id: ObjectId, start: &Start) {
     // Somebody of the party has to be on its feet.
     let party_stands = world.party.members().iter().any(|member| !combat::is_out(world, *member));
     if world.is_dead(id) || !answers || world.is_dead(start.target) || !party_stands {
-        return set_idle(ctx);
+        return set_idle(ctx.world);
     }
     world.dialogue.active = true;
     let Start { target, ref file, private, from_afar } = *start;
@@ -129,7 +129,7 @@ pub(super) fn answer(ctx: &mut Ctx<'_>, file: Text, other: ObjectId) -> bool {
     let was_called = std::mem::take(&mut ctx.world.dialogue.called);
     let begins = (was_called || !ctx.world.dialogue.active) && begin(ctx, id, file, other);
     if !begins {
-        set_idle(ctx);
+        set_idle(ctx.world);
     }
     begins
 }

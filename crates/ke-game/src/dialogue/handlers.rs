@@ -18,7 +18,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::ActionPauseConversation, |ctx: &mut Ctx<'_>| talk::pause(ctx));
     table.add(Action::ActionResumeConversation, |ctx: &mut Ctx<'_>| order(ctx, Order::Resume));
     table.add(Action::EventConversation, |_: &mut Ctx<'_>| Event { kind: CONVERSATION, ..Event::default() });
-    table.add(Action::ResetDialogState, |ctx: &mut Ctx<'_>| ctx.world.dialogue.active = false);
+    table.add(Action::ResetDialogState, |ctx: &mut Ctx<'_>| super::set_idle(ctx.world));
     table.add(Action::GetIsConversationActive, |ctx: &mut Ctx<'_>| ctx.world.dialogue.active);
     table.add(Action::GetIsInConversation, |ctx: &mut Ctx<'_>, object: ObjectId| ctx.world.dialogue.has_part(object));
     table.add(Action::GetLastConversation, |ctx: &mut Ctx<'_>| ctx.world.dialogue.last.clone());
