@@ -468,3 +468,19 @@ fn a_door_to_another_module_is_entered_when_it_is_open_and_opened_when_it_is_not
     assert_eq!(goes_through(true), (false, true));
     assert!(goes_through(false).0, "it asks for the door to be opened");
 }
+
+#[test]
+fn who_is_thrown_against_a_corner_stops_before_he_is_on_it() {
+    let mut play = play();
+    let creature = play.creature("creature", 0.0);
+    let door = door(&mut play, -3.0, 1.0);
+    // It stands beside the way and ends 0.1 m from its middle.
+    play.world.objects.set_position(door, Vec3::new(-3.0, 1.1, 0.0));
+    let from = Code::new().int(0).float(0.0).float(4.0).float(0.0).float(0.0).call(Action::Location);
+    let push = from.call(Action::EffectForcePushTargeted);
+    let code = Code::new().float(0.1).object(0).with_call(push).int(1).call(Action::ApplyEffectToObject);
+    play.printed(creature, code);
+    (0..60).for_each(|_| drop(play.step()));
+    let place = position(&play, creature);
+    assert!((place.x + 2.701).abs() < 1e-3 && place.y == 0.0, "its body is 0.3 m wide: {place:?}");
+}

@@ -43,7 +43,12 @@ pub(crate) fn push(world: &mut World, content: &Content, id: ObjectId, center: V
     let to = match terrain.way_and_contact(&walker, start, end) {
         (Way::Clear, _) => end,
         _ if stop == Stop::Nothing => end,
-        (_, Some(Contact::Wall { place, .. } | Contact::Corner(place))) => place,
+        (_, Some(Contact::Wall { place, .. })) => place,
+        // The body flies on until its front reaches the corner, and a millimetre more (K1 0x005972b0).
+        (_, Some(Contact::Corner(corner))) => {
+            let way = (end - start).normalize_or_zero();
+            start + way * ((corner - start).dot(way) + 0.001 - walker.body.radius)
+        }
         (_, Some(Contact::Inside) | None) => start,
     };
     if let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) {
