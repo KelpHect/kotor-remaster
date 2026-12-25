@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::{env, io, panic};
 
-use ke_platform::{Window, WindowDesc, WindowHandle};
+use ke_platform::{OnTime, Window, WindowDesc, WindowHandle};
 
 use failure::Failure;
 use options::{Options, USAGE};
@@ -95,17 +95,24 @@ impl Program {
         }
         let renderer = thread::Builder::new().name("render".into()).spawn(move || {
             let _closes = ClosesWindow(handle);
-            let _on_time = ke_platform::run_on_time()
-                .inspect_err(|error| ke_log::warn!("other programs may make the picture stutter: {error}"));
+            let _on_time = run_on_time();
             render::run(handle, &happened, &options)
         })?;
         Ok(Self { window, renderer })
     }
 
     fn run(self) -> Result<(), Failure> {
+        let on_time = run_on_time();
         self.window.run();
+        drop(on_time);
         self.renderer.join().unwrap_or(Err(Failure::Panic))
     }
+}
+
+/// Has Windows run this thread before those of other programs, so that input and frames come on time.
+fn run_on_time() -> Option<OnTime> {
+    let on_time = ke_platform::run_on_time();
+    on_time.inspect_err(|error| ke_log::warn!("other programs may make the picture stutter: {error}")).ok()
 }
 
 /// Closes the window when the render thread ends, whatever the reason.
