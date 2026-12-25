@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use glam::{Vec2, Vec3};
+use ke_math::{Vec2, Vec3};
 
 use crate::{FormatError, ResRef, Result};
 
