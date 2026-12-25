@@ -1,0 +1,28 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lyv_bacta01": "LightPanel",
+    "lyv_bacta02": "LightPanel",
+    "lyv_detail01": "PaintedMetal",
+    "lyv_detail02": "PaintedMetal",
+    "lyv_door01": "PaintedMetal",
+    "lyv_door02": "Glass",
+    "lyv_grate03": "Metal",
+    "lyv_lite01": "LightPanel",
+    "lyv_mathall": "Sky",
+    "lyv_scren02": "Screen",
+    "lyv_space01": "Sky",
+    "lyv_trim01": "PaintedMetal",
+    "lyv_trim03": "Metal",
+    "lyv_wall03": "PaintedMetal",
+    "lyv_wall04": "PaintedMetal",
+    "lyv_wall05": "PaintedMetal",
+    "lyv_wall08": "PaintedMetal",
+    "lyv_win02": "Glass",
+    "lyv_yavin01": "Sky",
+    "lyv_yavin02": "Sky",
+    "lyv_yring01": "Sky"
+  },
+  "details": {}
+}

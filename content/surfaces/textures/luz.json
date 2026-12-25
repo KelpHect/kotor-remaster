@@ -1,0 +1,22 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "luz_blst01": "Stone",
+    "luz_grss02": "Leaves",
+    "luz_palm01": "Leaves",
+    "luz_rock01": "Stone",
+    "luz_sky0001": "Sky",
+    "luz_sky0002": "Sky",
+    "luz_sky0003": "Sky",
+    "luz_sky0004": "Sky",
+    "luz_sky0005": "Sky",
+    "luz_water02": "Water",
+    "luz_wll01": "Stone",
+    "luz_wll02": "Stone",
+    "luz_wll03": "Stone",
+    "luz_wll04": "Stone",
+    "luz_wll07": "Stone"
+  },
+  "details": {}
+}

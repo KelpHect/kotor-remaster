@@ -1,0 +1,98 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lhr_blst02": "Shade",
+    "lhr_blst03": "Shade",
+    "lhr_crate01": "PaintedMetal",
+    "lhr_dor01": "PaintedMetal",
+    "lhr_dor02": "PaintedMetal",
+    "lhr_dust": "Hologram",
+    "lhr_dust01": "Hologram",
+    "lhr_flr01": "Metal",
+    "lhr_flr02": "Metal",
+    "lhr_lit01": "LightPanel",
+    "lhr_lit02": "LightPanel",
+    "lhr_panl01": "PaintedMetal",
+    "lhr_panl02": "Screen",
+    "lhr_panl03": "Screen",
+    "lhr_pipe01": "Metal",
+    "lhr_planet": "Sky",
+    "lhr_red01": "PaintedMetal",
+    "lhr_red02": "PaintedMetal",
+    "lhr_sithfighter": "PaintedMetal",
+    "lhr_sithfighter1": "PaintedMetal",
+    "lhr_tech01": "Metal",
+    "lhr_trim01": "PaintedMetal",
+    "lhr_trim02": "PaintedMetal",
+    "lhr_trim03": "PaintedMetal",
+    "lhr_trim04": "PaintedMetal",
+    "lhr_wall01": "PaintedMetal",
+    "lhr_wall02": "PaintedMetal",
+    "lhr_wall03": "PaintedMetal",
+    "lhr_wall04": "PaintedMetal",
+    "lhr_wall05": "PaintedMetal",
+    "lhr_wall06": "PaintedMetal",
+    "lhr_wall07": "PaintedMetal",
+    "lhr_wall08": "PaintedMetal",
+    "lhr_wall09": "PaintedMetal"
+  },
+  "details": {
+    "lhr_wall01": {
+      "roughness": 0.5,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": null
+    },
+    "lhr_wall02": {
+      "roughness": 0.5,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": null
+    },
+    "lhr_wall03": {
+      "roughness": 0.5,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": null
+    },
+    "lhr_wall04": {
+      "roughness": 0.5,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": null
+    },
+    "lhr_wall05": {
+      "roughness": 0.5,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": null
+    },
+    "lhr_wall06": {
+      "roughness": 0.5,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": null
+    },
+    "lhr_wall08": {
+      "roughness": 0.5,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": null
+    },
+    "lhr_wall09": {
+      "roughness": 0.5,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": null
+    }
+  }
+}

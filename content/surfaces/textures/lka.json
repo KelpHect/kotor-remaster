@@ -1,0 +1,74 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lka_bark01": "Wood",
+    "lka_bark04": "Wood",
+    "lka_bark06": "Wood",
+    "lka_dor01": "Wood",
+    "lka_dor02": "Wood",
+    "lka_dor03": "Wood",
+    "lka_dot01": "Shade",
+    "lka_ehawk01": "PaintedMetal",
+    "lka_ehawk01a": "PaintedMetal",
+    "lka_flatpoly": "Cloth",
+    "lka_hrdwd01": "Wood",
+    "lka_hrdwd02": "Wood",
+    "lka_leaf03": "Leaves",
+    "lka_light02": "LightPanel",
+    "lka_light04": "LightPanel",
+    "lka_light05": "LightPanel",
+    "lka_lightbeams": "Hologram",
+    "lka_lightbeams2": "Hologram",
+    "lka_lza01": "PaintedMetal",
+    "lka_lza02": "PaintedMetal",
+    "lka_lza03": "PaintedMetal",
+    "lka_lza04": "LightPanel",
+    "lka_mud02": "Earth",
+    "lka_net01": "Cloth",
+    "lka_plant02": "Leaves",
+    "lka_plant03": "Leaves",
+    "lka_plant04": "Leaves",
+    "lka_roof01": "Wood",
+    "lka_roof02": "Wood",
+    "lka_scre01": "Screen",
+    "lka_tree05": "Leaves",
+    "lka_trim01": "PaintedMetal",
+    "lka_wall01": "Wood",
+    "lka_wall02": "Wood",
+    "lka_wall03": "Wood",
+    "lka_wall03s": "Wood",
+    "lka_wall04": "Wood",
+    "lka_wall05": "Wood",
+    "lka_wall05s": "Wood",
+    "lka_wall06": "Wood",
+    "lka_wall08": "Stone",
+    "lka_wall10": "PaintedMetal",
+    "lka_wall13": "PaintedMetal",
+    "lka_wheat01": "Leaves"
+  },
+  "details": {
+    "lka_dor01": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.6,
+        "colored": false
+      }
+    },
+    "lka_dor02": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.6,
+        "colored": false
+      }
+    }
+  }
+}

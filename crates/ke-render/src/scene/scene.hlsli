@@ -14,6 +14,7 @@ struct Frame {
     // The vertices that don't stay with their node: `MovedVertex` in vertex.hlsli, of this frame and the last one.
     uint moved;
     uint moved_before;
+    uint looks;
 };
 ConstantBuffer<Frame> frame : register(b1);
 
@@ -90,6 +91,7 @@ struct Material {
     float3 specular;
     // How much of the background water hides. Water shows nothing but what it reflects; 1 is for everything else.
     float water;
+    uint look;
 };
 
 // Shines at its full colour, whatever the light.
@@ -102,6 +104,31 @@ static const uint MATERIAL_SOLID = 4;
 static const uint MATERIAL_TWO_SIDED = 8;
 // Its environment is a picture of a ball in which everything is reflected, not a cube.
 static const uint MATERIAL_BALL = 16;
+// It has holes where the alpha of its texture is low. For the Remaster.
+static const uint MATERIAL_HOLES = 1 << 17;
+
+// What a surface is made of, for the Remaster. `LookRow` in surfaces.rs.
+struct Look {
+    float roughness;
+    // The same of the parts that mirror something in the original.
+    float shiny_roughness;
+    float metalness;
+    float shiny_metalness;
+    // The share of light that it mirrors from the front, unless it is metal.
+    float mirrored;
+    // The light that it gives off where its texture is brighter than `glow_from`.
+    float glow;
+    float glow_from;
+    uint kind;
+};
+
+// The numbers of `SurfaceKind`, for the kinds that shaders treat in their own way.
+static const uint KIND_SKIN = 9;
+static const uint KIND_LEAVES = 12;
+static const uint KIND_HOLOGRAM = 17;
+// Flags above the number.
+static const uint LOOK_KIND = 0xff;
+static const uint LOOK_GLOWS_IN_COLOR = 1 << 8;
 
 // The lamps that shine on one object. `LightsRow` in lamps.rs.
 struct Lamp {
@@ -129,6 +156,7 @@ Part load_part(uint row) { return load_row<Part>(frame.parts, row); }
 Mesh load_mesh(uint row) { return load_row<Mesh>(frame.meshes, row); }
 Material load_material(uint row) { return load_row<Material>(frame.materials, row); }
 Lights load_lights(uint row) { return load_row<Lights>(frame.lights, row); }
+Look load_look(uint row) { return load_row<Look>(frame.looks, row); }
 
 float3 transform_point(float4 rows[3], float3 at)
 {

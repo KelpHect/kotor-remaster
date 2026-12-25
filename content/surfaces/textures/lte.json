@@ -1,0 +1,14 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lte_bmspecdiff": "PaintedMetal",
+    "lte_decal": "PaintedMetal",
+    "lte_embmcube": "PaintedMetal",
+    "lte_embmsphere": "PaintedMetal",
+    "lte_emcube": "PaintedMetal",
+    "lte_emsphere": "PaintedMetal",
+    "lte_white": "LightPanel"
+  },
+  "details": {}
+}

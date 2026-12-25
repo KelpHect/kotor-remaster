@@ -11,19 +11,27 @@ Blended main(SurfaceVertex vertex)
     const Part part = load_part(vertex.part);
     const Material material = load_material(part.material);
     const float4 texel = sample_texture(material.texture, material.texture_sampler, vertex.uv, 1);
-    const float alpha = texel.a * part.alpha;
-    if (alpha <= material.alpha_limit) {
+    const bool adds = (material.flags & MATERIAL_ADDS) != 0;
+    const float hides = alpha_of(material, texel) * part.alpha;
+    // The solid part of a surface with holes is there already.
+    if (hides <= 0 || ((material.flags & MATERIAL_HOLES) != 0 && hides >= FULL_COVER)) {
         discard;
     }
+    const float alpha = adds ? hides : cover_of(hides, texel.rgb);
     const float3 way = vertex.world - pass.view.eye;
-    Surface surface = surface_at(vertex, part, material, texel.rgb);
+    float3 glow;
+    const Surface surface = surface_at(vertex, material, load_look(material.look), texel, glow);
     bool is_lightmap;
     const float3 around = light_around(vertex, part, material, is_lightmap);
-    const float3 glow = is_lightmap ? 0 : (material.flags & MATERIAL_DECAL) != 0 ? 1 : saturate(to_light(part.glow));
-    float3 color = surface.albedo * glow;
-    color += light_surface(pass.light, pass.view, surface, around * (1 - glow), is_lightmap, way);
-    const float4 fog = fog_at(pass.light, pass.view, way);
-    const bool adds = (material.flags & MATERIAL_ADDS) != 0;
+    const float3 full = light_of_model(part, material, is_lightmap);
+    float3 color = surface.albedo * full + glow * lamp_level(around, is_lightmap);
+    if (surface.kind == KIND_HOLOGRAM) {
+        color += surface.albedo * around * (1 - full);
+    } else {
+        color += light_surface(
+            pass.light, pass.view, surface, around * (1 - full), is_lightmap, way, uint2(vertex.position.xy));
+    }
+    const float4 fog = surface.has_fog ? fog_at(pass.light, pass.view, way) : float4(0, 0, 0, 1);
 
     Blended blended;
     // The rest is mixed as: colour + what is behind * (1 - alpha). What is added to the picture leaves the fog as it is.

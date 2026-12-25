@@ -1,0 +1,172 @@
+{
+  "$type": "SurfaceLooks",
+  "$versions": {"SurfaceLooks": 1},
+  "metal": {
+    "roughness": 0.55,
+    "shiny_roughness": 0.32,
+    "metalness": 1.0,
+    "shiny_metalness": 1.0,
+    "mirrored": 0.04,
+    "glow": null
+  },
+  "painted_metal": {
+    "roughness": 0.6,
+    "shiny_roughness": 0.35,
+    "metalness": 0.0,
+    "shiny_metalness": 0.7,
+    "mirrored": 0.04,
+    "glow": null
+  },
+  "stone": {
+    "roughness": 0.9,
+    "shiny_roughness": 0.6,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.04,
+    "glow": null
+  },
+  "polished_stone": {
+    "roughness": 0.5,
+    "shiny_roughness": 0.22,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.045,
+    "glow": null
+  },
+  "earth": {
+    "roughness": 0.95,
+    "shiny_roughness": 0.6,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.035,
+    "glow": null
+  },
+  "sand": {
+    "roughness": 0.95,
+    "shiny_roughness": 0.6,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.035,
+    "glow": null
+  },
+  "wood": {
+    "roughness": 0.8,
+    "shiny_roughness": 0.5,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.04,
+    "glow": null
+  },
+  "cloth": {
+    "roughness": 0.95,
+    "shiny_roughness": 0.6,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.035,
+    "glow": null
+  },
+  "leather": {
+    "roughness": 0.65,
+    "shiny_roughness": 0.4,
+    "metalness": 0.0,
+    "shiny_metalness": 0.4,
+    "mirrored": 0.04,
+    "glow": null
+  },
+  "skin": {
+    "roughness": 0.6,
+    "shiny_roughness": 0.45,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.028,
+    "glow": null
+  },
+  "hide": {
+    "roughness": 0.75,
+    "shiny_roughness": 0.45,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.035,
+    "glow": null
+  },
+  "hair": {
+    "roughness": 0.75,
+    "shiny_roughness": 0.5,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.045,
+    "glow": null
+  },
+  "leaves": {
+    "roughness": 0.75,
+    "shiny_roughness": 0.6,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.035,
+    "glow": null
+  },
+  "glass": {
+    "roughness": 0.1,
+    "shiny_roughness": 0.06,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.045,
+    "glow": null
+  },
+  "water": {
+    "roughness": 0.1,
+    "shiny_roughness": 0.06,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.02,
+    "glow": null
+  },
+  "screen": {
+    "roughness": 0.45,
+    "shiny_roughness": 0.25,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.04,
+    "glow": {
+      "strength": 2.0,
+      "from": 0.25,
+      "colored": true
+    }
+  },
+  "light_panel": {
+    "roughness": 0.5,
+    "shiny_roughness": 0.3,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.04,
+    "glow": {
+      "strength": 2.0,
+      "from": 0.7,
+      "colored": false
+    }
+  },
+  "hologram": {
+    "roughness": 1.0,
+    "shiny_roughness": 1.0,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.0,
+    "glow": null
+  },
+  "shade": {
+    "roughness": 1.0,
+    "shiny_roughness": 1.0,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.0,
+    "glow": null
+  },
+  "sky": {
+    "roughness": 1.0,
+    "shiny_roughness": 1.0,
+    "metalness": 0.0,
+    "shiny_metalness": 0.0,
+    "mirrored": 0.0,
+    "glow": null
+  }
+}

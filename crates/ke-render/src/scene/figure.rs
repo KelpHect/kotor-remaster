@@ -277,7 +277,7 @@ impl Figure {
         let has_head = |child: &Child| child.follows() && child.figure.body.as_ref().is_some_and(Body::has_neck);
         let gaze = stance.gaze.filter(|_| !self.children.iter().any(has_head));
         body.pose(&Stance { gaze, ..*stance }, stock);
-        body.add_lamps(self.id, stance.moment, stance.place, stock);
+        body.add_lamps(self.id, self.moving == Moving::BelowRoomNode, stance.moment, stance.place, stock);
         for child in &mut self.children {
             // Without its node it isn't in the world.
             let Some(node) = child.node else { continue };

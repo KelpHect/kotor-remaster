@@ -30,10 +30,11 @@ use ke_graph::{BufferId, Frame, Pass, TextureId};
 use ke_math::{Affine3, Vec3};
 
 use crate::rows::{Copies, Table};
+use crate::surfaces::{SurfaceBook, SurfaceKind};
 use crate::{RenderError, Shot};
 use area::Area;
 use figure::{Dress, Gaze, Shade, Stance};
-use lamps::{Lamp, LampId, LightsRow, Shine, Target};
+use lamps::{LampId, LightsRow, Shine, Target};
 use loader::Loader;
 use materials::Materials;
 use models::Models;
@@ -42,6 +43,7 @@ use rigs::Rigs;
 use stage::Stage;
 
 pub(crate) use figure::{Figure, FigureId, PartRow, Piece};
+pub(crate) use lamps::Lamp;
 pub(crate) use materials::{Cover, MaterialRow};
 pub(crate) use tasks::Tasks;
 pub(crate) use textures::Textures;
@@ -134,6 +136,7 @@ pub(crate) struct SceneTables<'f> {
     meshes: BufferId<'f>,
     materials: BufferId<'f>,
     lights: BufferId<'f>,
+    looks: BufferId<'f>,
     moved: Option<MovedBuffers<'f>>,
 }
 
@@ -145,6 +148,7 @@ ke_gpu::shader_data! {
         materials: ViewIndex,
         lights: ViewIndex,
         seconds: f32,
+        looks: ViewIndex,
         moved: ViewIndex,
         moved_before: ViewIndex,
     }
@@ -166,7 +170,7 @@ impl Scene {
             loader: Loader::new(device),
             stock: Stock {
                 assets,
-                textures: Textures::default(),
+                textures: Textures::new(),
                 models: Models::new(),
                 rigs: Rigs::default(),
                 materials: Materials::new(no_sampler),
@@ -428,9 +432,30 @@ impl Scene {
         }
     }
 
+    /// The solid parts of all rooms, also of hidden ones.
+    pub(crate) fn pieces_of_all_rooms(&self) -> impl Iterator<Item = Piece> + '_ {
+        self.area.rooms().flat_map(|room| room.solid_pieces().map(|(_, piece)| piece))
+    }
+
     /// Where content comes from now.
     pub(crate) fn layers(&self) -> Arc<Layers> {
         self.stock.assets.layers()
+    }
+
+    /// Every light in the area, as it is in this frame.
+    pub(crate) fn lamps(&self) -> &[Lamp] {
+        &self.stock.lamps
+    }
+
+    /// What a piece is made of.
+    pub(crate) fn kind_of(&self, piece: &Piece) -> SurfaceKind {
+        self.stock.textures.looks.get(self.material(piece.material).look()).kind()
+    }
+
+    /// Takes what surfaces are made of from another book.
+    pub(crate) fn set_surfaces(&mut self, book: SurfaceBook) {
+        let Stock { textures, assets, .. } = &mut self.stock;
+        textures.set_book(book, assets);
     }
 
     pub(crate) fn part(&self, row: u32) -> &PartRow {
@@ -445,12 +470,13 @@ impl Scene {
     pub(crate) fn send<'f>(&mut self, frame: &mut Frame<'f>, seconds: f32) -> Result<SceneTables<'f>, RenderError> {
         let mut copies = Copies::default();
         let device = &self.device;
-        let Stock { parts, models, materials, lights, moved, .. } = &mut self.stock;
+        let Stock { parts, models, materials, lights, textures, moved, .. } = &mut self.stock;
         let mut tables = SceneTables {
             parts: parts.send(device, frame, &mut copies)?,
             meshes: models.meshes.send(device, frame, &mut copies)?,
             materials: materials.table.send(device, frame, &mut copies)?,
             lights: lights.send(device, frame, &mut copies)?,
+            looks: textures.looks.send(device, frame, &mut copies)?,
             moved: None,
         };
         copies.add_pass(frame);
@@ -461,6 +487,7 @@ impl Scene {
             materials: materials.table.view(),
             lights: lights.view(),
             seconds,
+            looks: textures.looks.view(),
             moved: moved_now,
             moved_before,
         });
@@ -472,7 +499,7 @@ impl Scene {
 impl<'f> SceneTables<'f> {
     /// Lets the shaders of a pass read the scene.
     pub(crate) fn read_in(&self, pass: &mut Pass<'_, 'f>) {
-        for table in [self.parts, self.meshes, self.materials, self.lights] {
+        for table in [self.parts, self.meshes, self.materials, self.lights, self.looks] {
             pass.read(table);
         }
         if let Some(moved) = self.moved {
@@ -507,11 +534,12 @@ fn sun(settings: &ke_frame::AreaSettings) -> [Lamp; 2] {
         position: Vec3::new(4000.0, 4500.0, 7000.0),
         color,
         strength: 1.0,
-        radius: 100_000.0,
+        radius: Lamp::FAR,
         priority: 1,
         target: Target::Everything,
         is_ambient,
         fades: false,
+        is_baked: false,
     };
     [lamp(0, settings.sun_ambient, true), lamp(1, settings.sun, false)]
 }
@@ -529,6 +557,7 @@ fn loose_lamp(index: u32, light: &ke_frame::Light) -> Lamp {
         target: Target::Objects,
         is_ambient: false,
         fades: false,
+        is_baked: false,
     }
 }
 

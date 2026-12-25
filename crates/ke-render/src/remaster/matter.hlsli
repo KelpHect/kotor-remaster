@@ -34,11 +34,11 @@ float2 mirrored_shares(float roughness, float cosine)
 }
 
 // The textures of the games show how a surface looks under plain light, so what it mirrors then is in their colours already.
-// That part is taken out of the matte colour: seen from the front in even light, the surface has the colour of its texture,
-// and black stays black.
+// That part is taken out of the matte colour, and no colour mirrors more than it has: seen from the front in even light, the
+// surface has the colour of its texture. Black stays black, and grass doesn't turn grey.
 Matter matter_of(Surface surface, float3 to_eye)
 {
-    const float glaze = min(0.04, luminance(surface.albedo));
+    const float3 glaze = min(surface.mirrored, surface.albedo);
     Matter matter;
     matter.normal = surface.normal;
     matter.to_eye = to_eye;
@@ -50,14 +50,15 @@ Matter matter_of(Surface surface, float3 to_eye)
     matter.again = 1 + matter.mirrored * (1 / max(shares.x + shares.y, 0.05) - 1);
     matter.mirrored_of_all = saturate((matter.mirrored * shares.x + matter.edge * shares.y) * matter.again);
     const float2 in_front = mirrored_shares(surface.roughness, 1);
-    const float painted = (glaze * in_front.x + saturate(glaze * 25) * in_front.y)
+    const float3 painted = (glaze * in_front.x + saturate(luminance(glaze) * 25) * in_front.y)
         * (1 + glaze * (1 / max(in_front.x + in_front.y, 0.05) - 1));
     matter.matte = max(surface.albedo - painted, 0) * (1 - surface.metalness);
     return matter;
 }
 
-// What comes back of a light in the direction `way`. `light` is what a white matte surface that faces it gives back.
-float3 give_back(Matter matter, float3 way, float3 light)
+// What comes back of a light in the direction `way`. `light` is what a white matte surface that faces it gives back, and
+// `size` how large it looks: its radius divided by its distance.
+float3 give_back(Matter matter, float3 way, float3 light, float size)
 {
     const float n_l = saturate(dot(matter.normal, way));
     if (n_l <= 0) {
@@ -67,7 +68,11 @@ float3 give_back(Matter matter, float3 way, float3 light)
     const float n_h = saturate(dot(matter.normal, middle));
     const float v_h = saturate(dot(matter.to_eye, middle));
     const float a2 = matter.alpha * matter.alpha;
-    const float spread = n_h * n_h * (a2 - 1) + 1;
+    // Something large is mirrored as a rougher surface mirrors a point, with the same light spread over more of it (Karis
+    // 2013).
+    const float wide = saturate(matter.alpha + size * 0.5);
+    const float wide2 = wide * wide;
+    const float spread = n_h * n_h * (wide2 - 1) + 1;
     const float slopes = a2 / (PI * spread * spread);
     const float seen = 0.5 / (n_l * sqrt(matter.cosine * matter.cosine * (1 - a2) + a2)
         + matter.cosine * sqrt(n_l * n_l * (1 - a2) + a2));

@@ -1,0 +1,24 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "v_dshanty01": "PaintedMetal",
+    "v_ehawk01": "PaintedMetal",
+    "v_ehawk01a": "PaintedMetal",
+    "v_freightl01": "PaintedMetal",
+    "v_freightl02": "PaintedMetal",
+    "v_hammrhd01": "PaintedMetal",
+    "v_levia01": "PaintedMetal",
+    "v_rfighter01": "PaintedMetal",
+    "v_rider01": "Leather",
+    "v_sfighter01": "PaintedMetal",
+    "v_suprbike01": "PaintedMetal",
+    "v_suprtrike01": "PaintedMetal",
+    "v_suprtrike02": "PaintedMetal",
+    "v_suprtrike03": "PaintedMetal",
+    "v_swoop01": "PaintedMetal",
+    "v_swpwn1": "Shade",
+    "v_warshut": "PaintedMetal"
+  },
+  "details": {}
+}

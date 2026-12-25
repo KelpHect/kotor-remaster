@@ -1,0 +1,41 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lsl_crate00": "PaintedMetal",
+    "lsl_detail01": "PaintedMetal",
+    "lsl_dirt02": "Earth",
+    "lsl_dirt03": "Earth",
+    "lsl_dirt06": "Earth",
+    "lsl_flr01": "Metal",
+    "lsl_grate01": "Metal",
+    "lsl_lite01": "LightPanel",
+    "lsl_lite03": "LightPanel",
+    "lsl_lite04": "Screen",
+    "lsl_lite05": "LightPanel",
+    "lsl_sky01": "Sky",
+    "lsl_sky02": "Sky",
+    "lsl_sky03": "Sky",
+    "lsl_sky04": "Sky",
+    "lsl_trim01": "PaintedMetal",
+    "lsl_trim02": "PaintedMetal",
+    "lsl_wall03": "PaintedMetal",
+    "lsl_wall04": "PaintedMetal",
+    "lsl_wall08": "PaintedMetal",
+    "lsl_wall09": "PaintedMetal",
+    "lsl_wall10": "Stone"
+  },
+  "details": {
+    "lsl_trim02": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.8,
+        "colored": false
+      }
+    }
+  }
+}

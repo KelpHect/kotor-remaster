@@ -1,11 +1,15 @@
 use ke_frame::{AreaSettings, Fog};
+use ke_gpu::SamplerIndex;
+use ke_graph::Pass;
 use ke_math::Vec3;
 
 use super::AreaLight;
+use super::lamps::{LampConstants, Lamps};
+use super::probes::{ProbeConstants, Probes};
 
 /// The light on everything in a picture.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Light {
+#[derive(Clone, Debug)]
+pub(crate) struct Light<'f> {
     /// The way to the sun or the moon, of length 1.
     sun_way: Vec3,
     /// What a white matte surface that faces the sun gives back of its light.
@@ -15,6 +19,9 @@ pub(crate) struct Light {
     /// The fog, with its colour as light.
     fog: Option<Fog>,
     fog_brightness: f32,
+    lamps: Lamps<'f>,
+    probes: Option<Probes<'f>>,
+    ends: SamplerIndex,
 }
 
 ke_gpu::shader_data! {
@@ -27,18 +34,29 @@ ke_gpu::shader_data! {
         sky: Vec3,
         fog_brightness: f32,
         fog: Vec3,
+        lamps: LampConstants,
+        probes: ProbeConstants,
     }
 }
 
-impl Light {
+impl<'f> Light<'f> {
     /// The light of an area, with the fog that the game wants now.
-    pub(crate) fn of(area: &AreaSettings, light: &AreaLight) -> Self {
+    pub(crate) fn new(
+        area: &AreaSettings,
+        light: &AreaLight,
+        lamps: Lamps<'f>,
+        probes: Option<Probes<'f>>,
+        ends: SamplerIndex,
+    ) -> Self {
         Self {
             sun_way: light.sun.map_or(Vec3::Z, |sun| sun.way()),
             sun: light.sun.map_or(Vec3::ZERO, |sun| sun.light),
             sky: light.sky,
             fog: area.fog.map(|fog| Fog { color: to_light(fog.color), ..fog }),
             fog_brightness: area.fog.map_or(0.0, |fog| (fog.color.max_element() * 1.5).min(1.0)),
+            lamps,
+            probes,
+            ends,
         }
     }
 
@@ -51,7 +69,8 @@ impl Light {
         self.fog.is_some()
     }
 
-    pub(crate) fn constants(&self) -> LightConstants {
+    /// Lets the shaders of a pass light things.
+    pub(crate) fn read_in(&self, pass: &mut Pass<'_, 'f>) -> LightConstants {
         let fog = self.fog.unwrap_or(Fog { color: Vec3::ZERO, near: 0.0, far: f32::INFINITY });
         LightConstants {
             sun_way: self.sun_way,
@@ -61,6 +80,8 @@ impl Light {
             sky: self.sky,
             fog_brightness: self.fog_brightness,
             fog: fog.color,
+            lamps: self.lamps.read_in(pass),
+            probes: self.probes.as_ref().map_or_else(|| ProbeConstants::none(self.ends), |probes| probes.read_in(pass)),
         }
     }
 }

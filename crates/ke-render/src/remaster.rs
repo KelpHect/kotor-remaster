@@ -10,10 +10,14 @@
 
 mod area_light;
 mod blended;
+mod bloom;
 mod fog;
+mod lamps;
 mod light;
 mod lighting;
 mod pieces;
+mod places;
+mod probes;
 mod settings;
 mod sky;
 mod solid;
@@ -21,16 +25,20 @@ mod targets;
 mod tone;
 mod view;
 
-use ke_gpu::{Device, Format};
-use ke_graph::{Extent, Frame, TextureId};
+use ke_frame::AreaSettings;
+use ke_gpu::{Device, Filter, Format, Outside, SamplerDesc, SamplerIndex, Sampling};
+use ke_graph::{Extent, Frame, Pass, TextureId};
 
 use crate::scene::{Scene, SceneTables};
 use crate::{RenderError, Shot};
 use blended::Blended;
+use bloom::Bloom;
 use fog::FogPass;
+use lamps::LampPass;
 use light::{Light, LightConstants};
 use lighting::Lighting;
 use pieces::Pieces;
+use probes::{ProbePass, Probes};
 use sky::Sky;
 use solid::Solid;
 use targets::Targets;
@@ -45,12 +53,18 @@ pub use settings::RemasterSettings;
 #[derive(Debug)]
 pub(crate) struct Remaster {
     cameras: Cameras,
-    light: LightFile,
+    /// The sun and the sky of the area.
+    area_light: LightFile,
+    /// Smooth, and ends at the edges.
+    ends: SamplerIndex,
+    probes: ProbePass,
+    lamps: LampPass,
     solid: Solid,
     lighting: Lighting,
     sky: Sky,
     fog: FogPass,
     blended: Blended,
+    bloom: Bloom,
     tone: Tone,
 }
 
@@ -59,7 +73,7 @@ pub(crate) struct Remaster {
 pub(crate) struct Stage<'a, 'f> {
     pub(crate) tables: SceneTables<'f>,
     pub(crate) view: &'a FrameView,
-    pub(crate) light: &'a Light,
+    pub(crate) light: &'a Light<'f>,
     pub(crate) targets: Targets<'f>,
 }
 
@@ -71,10 +85,11 @@ ke_gpu::shader_data! {
     }
 }
 
-impl Stage<'_, '_> {
-    /// What the shaders of a stage find in `b2`.
-    pub(crate) fn constants(&self) -> PassConstants {
-        PassConstants { view: self.view.constants(), light: self.light.constants() }
+impl<'f> Stage<'_, 'f> {
+    /// Lets the shaders of a pass see and light things: with this in `b2` they have `pass.view` and `pass.light`.
+    pub(crate) fn read_in(&self, pass: &mut Pass<'_, 'f>) {
+        let light = self.light.read_in(pass);
+        pass.constants(&PassConstants { view: self.view.constants(), light });
     }
 }
 
@@ -82,14 +97,27 @@ impl Remaster {
     pub(crate) fn new(device: &Device, output: Format) -> Result<Self, RenderError> {
         Ok(Self {
             cameras: Cameras::default(),
-            light: LightFile::default(),
+            area_light: LightFile::default(),
+            ends: device.sampler(SamplerDesc {
+                filter: Filter::Linear,
+                outside: [Outside::Clamp; 2],
+                sampling: Sampling::Value,
+            })?,
+            probes: ProbePass::new(device)?,
+            lamps: LampPass::new(device)?,
             solid: Solid::new(device)?,
             lighting: Lighting::new(device)?,
             sky: Sky::new(device)?,
             fog: FogPass::new(device)?,
             blended: Blended::new(device)?,
+            bloom: Bloom::new(device)?,
             tone: Tone::new(device, output)?,
         })
+    }
+
+    /// Whether everything is there that the pictures of an area need besides its models and textures.
+    pub(crate) fn is_complete(&self) -> bool {
+        self.probes.is_complete()
     }
 
     /// Adds the passes that draw a shot into `output`.
@@ -102,23 +130,78 @@ impl Remaster {
         settings: &RemasterSettings,
         output: TextureId<'f>,
     ) -> Result<(), RenderError> {
+        let area = &shot.after.area;
+        let layers = scene.layers();
+        self.area_light.enter(&layers, area.layout);
+        self.probes.enter(area.layout, &layers)?;
+        if scene.is_complete() {
+            self.add_probe(frame, scene, tables, area)?;
+        }
+        let probes = self.probes.finished(frame);
+
         let size: Extent = frame.drawing();
         let view = self.cameras.next(shot, size);
-        self.light.enter(&scene.layers(), shot.after.area.layout);
-        let light = Light::of(&shot.after.area, &self.light.now);
+        let light = self.light(frame, scene, area, &view, probes)?;
         let stage = Stage { tables, view: &view, light: &light, targets: Targets::new(frame, size) };
         let pieces = Pieces::sort(scene, view.eye());
 
-        self.solid.add(frame, &stage, &pieces.solid)?;
-        // The place of wet ground, decals, shadows, and of light that is worked out on the screen.
-        self.lighting.add(frame, &stage);
-        self.sky.add(frame, &stage, &pieces.sky)?;
+        self.add_solid_things(frame, &stage, &pieces)?;
         self.fog.add(frame, &stage);
         // The place of water.
         self.blended.add(frame, &stage, &pieces.blended)?;
         // The place of particles, blades, and the view from below water.
         // The place of anti-aliasing and upscaling. What follows has the size of the display.
-        self.tone.add(frame, stage.targets.picture, settings, output);
+        let picture = stage.targets.picture;
+        let bloom = self.bloom.add(frame, picture, settings.exposure.exp2());
+        self.tone.add(frame, picture, bloom, settings, output);
+        Ok(())
+    }
+
+    /// Draws what hides everything behind it, with its light, and the sky. That is all there is in a mirror or a probe.
+    fn add_solid_things<'f>(
+        &self,
+        frame: &mut Frame<'f>,
+        stage: &Stage<'_, 'f>,
+        pieces: &Pieces,
+    ) -> Result<(), RenderError> {
+        self.solid.add(frame, stage, &pieces.solid)?;
+        // The place of wet ground, decals, shadows, and of light that is worked out on the screen.
+        self.lighting.add(frame, stage);
+        self.sky.add(frame, stage, &pieces.sky)
+    }
+
+    /// The light in a picture.
+    fn light<'f>(
+        &self,
+        frame: &mut Frame<'f>,
+        scene: &Scene,
+        area: &AreaSettings,
+        view: &FrameView,
+        probes: Option<Probes<'f>>,
+    ) -> Result<Light<'f>, RenderError> {
+        let lamps = self.lamps.add(frame, view, scene.lamps(), probes.as_ref())?;
+        Ok(Light::new(area, &self.area_light.now, lamps, probes, self.ends))
+    }
+
+    /// Takes the pictures for the next probe, if one still needs them.
+    fn add_probe<'f>(
+        &mut self,
+        frame: &mut Frame<'f>,
+        scene: &Scene,
+        tables: SceneTables<'f>,
+        area: &AreaSettings,
+    ) -> Result<(), RenderError> {
+        let Some(views) = self.probes.next_views() else { return Ok(()) };
+        let pieces = Pieces::of_rooms(scene);
+        let mut sides = Vec::with_capacity(views.len());
+        for view in &views {
+            let light = self.light(frame, scene, area, view, None)?;
+            let stage = Stage { tables, view, light: &light, targets: Targets::new(frame, view.size()) };
+            self.add_solid_things(frame, &stage, &pieces)?;
+            sides.push(stage.targets);
+        }
+        let sides = sides.try_into().unwrap_or_else(|_| unreachable!("a cube has six sides"));
+        self.probes.finish(frame, &views[0], &sides);
         Ok(())
     }
 }

@@ -1,0 +1,43 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "nih_bed": "Cloth",
+    "nih_deco": "Cloth",
+    "nih_dmg1": "Metal",
+    "nih_dor1": "PaintedMetal",
+    "nih_fl": "PaintedMetal",
+    "nih_fl01": "PaintedMetal",
+    "nih_fl02": "PaintedMetal",
+    "nih_fl02a": "PaintedMetal",
+    "nih_fl03": "PaintedMetal",
+    "nih_fl04": "PaintedMetal",
+    "nih_gly01": "Screen",
+    "nih_lt01": "LightPanel",
+    "nih_lt02": "LightPanel",
+    "nih_tap": "Cloth",
+    "nih_telo": "Sky",
+    "nih_tk01": "PaintedMetal",
+    "nih_tk02": "Screen",
+    "nih_tr02": "PaintedMetal",
+    "nih_tr04": "PaintedMetal",
+    "nih_tr05": "PaintedMetal",
+    "nih_wl07": "PaintedMetal",
+    "nih_wl08": "PaintedMetal",
+    "nih_wl09": "PaintedMetal",
+    "nih_wl10b": "PaintedMetal"
+  },
+  "details": {
+    "nih_tk01": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.25,
+        "colored": true
+      }
+    }
+  }
+}

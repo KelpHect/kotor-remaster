@@ -1,0 +1,27 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lzz_bed01": "Cloth",
+    "lzz_chair": "PaintedMetal",
+    "lzz_floor01": "PaintedMetal",
+    "lzz_flr02": "Metal",
+    "lzz_flr03": "Metal",
+    "lzz_lite01": "Screen",
+    "lzz_lite03": "LightPanel",
+    "lzz_lite04": "LightPanel",
+    "lzz_lite07": "Screen",
+    "lzz_trim01": "PaintedMetal",
+    "lzz_trim02": "PaintedMetal",
+    "lzz_trim03": "Metal",
+    "lzz_wall01": "PaintedMetal",
+    "lzz_wall02": "PaintedMetal",
+    "lzz_wall03": "PaintedMetal",
+    "lzz_wall04": "PaintedMetal",
+    "lzz_wall05": "PaintedMetal",
+    "lzz_wall06": "PaintedMetal",
+    "lzz_wall07": "PaintedMetal",
+    "lzz_wall08": "PaintedMetal"
+  },
+  "details": {}
+}

@@ -17,8 +17,10 @@ pub(crate) struct Tone {
 shader_data! {
     struct Push {
         picture: ViewIndex,
+        bloom: ViewIndex,
         ends: SamplerIndex,
         exposure: f32,
+        bloom_share: f32,
     }
 }
 
@@ -38,11 +40,18 @@ impl Tone {
         &self,
         frame: &mut Frame<'f>,
         picture: TextureId<'f>,
+        bloom: TextureId<'f>,
         settings: &RemasterSettings,
         output: TextureId<'f>,
     ) {
         let mut pass = frame.pass("tone");
-        let push = Push { picture: pass.read(picture), ends: self.ends, exposure: settings.exposure.exp2() };
+        let push = Push {
+            picture: pass.read(picture),
+            bloom: pass.read(bloom),
+            ends: self.ends,
+            exposure: settings.exposure.exp2(),
+            bloom_share: settings.bloom,
+        };
         pass.color(output, Contents::Replace);
         pass.fullscreen(&self.pipeline, &push);
     }

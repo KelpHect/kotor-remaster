@@ -1,16 +1,23 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ke_assets::{Assets, Handle, State, Texture as Asset};
-use ke_formats::ProcedureKind;
+use ke_assets::{Assets, Handle, State, Texture as Asset, TextureFormat};
+use ke_formats::{ProcedureKind, Txi};
 use ke_gpu::{Device, Filter, Outside, SamplerDesc, SamplerIndex, Sampling, Texture, ViewIndex};
 
 use super::loader::Loader;
 use crate::RenderError;
+use crate::rows::Table;
+use crate::surfaces::{LookRow, SurfaceBook};
 
 /// The textures that are on the graphics card.
-#[derive(Debug, Default)]
-pub(crate) struct Textures(HashMap<Handle<Asset>, Loaded>);
+#[derive(Debug)]
+pub(crate) struct Textures {
+    loaded: HashMap<Handle<Asset>, Loaded>,
+    /// What the surfaces are made of that show them, for the Remaster. The first row is for surfaces without a texture.
+    pub(crate) looks: Table<LookRow>,
+    book: SurfaceBook,
+}
 
 /// A texture on the graphics card.
 #[derive(Debug)]
@@ -21,6 +28,9 @@ pub(crate) struct Loaded {
     pub(crate) view: ViewIndex,
     /// How its settings want it read.
     pub(crate) sampler: SamplerIndex,
+    /// Its row in the table of looks.
+    pub(crate) look: u32,
+    pub(crate) alpha: Alpha,
     /// The pictures of an animation, or one.
     pictures: Vec<Texture>,
     /// For how many steps of the game each picture of an animation stays.
@@ -52,9 +62,35 @@ fn steps_for_picture(pictures_per_second: f32) -> u64 {
     (1..LONGEST).find(is_over).unwrap_or(LONGEST)
 }
 
+/// What the alpha of a texture looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Alpha {
+    /// Everywhere 1, or nearly.
+    Full,
+    /// 0 in some places and 1 in the others.
+    Holes,
+    /// Something between.
+    Smooth,
+}
+
 impl Textures {
+    pub(crate) fn new() -> Self {
+        let book = SurfaceBook::shipped();
+        let mut looks = Table::new("looks");
+        looks.take([book.row_of("", &Txi::default())].into_iter());
+        Self { loaded: HashMap::new(), looks, book }
+    }
+
     pub(crate) fn get(&self, handle: Handle<Asset>) -> Option<&Loaded> {
-        self.0.get(&handle)
+        self.loaded.get(&handle)
+    }
+
+    /// Takes what surfaces are made of from another book.
+    pub(crate) fn set_book(&mut self, book: SurfaceBook, assets: &Assets) {
+        for (handle, texture) in &self.loaded {
+            self.looks.set(texture.look, book.row_of(&assets.name(*handle), &texture.asset.settings));
+        }
+        self.book = book;
     }
 
     /// Brings a texture up to date with its asset.
@@ -68,12 +104,15 @@ impl Textures {
         loader: &mut Loader,
     ) -> Result<(), RenderError> {
         let State::Ready(asset) = assets.get(handle) else {
-            self.0.remove(&handle);
+            if let Some(gone) = self.loaded.remove(&handle) {
+                self.looks.give_back(gone.look, 1);
+            }
             return Ok(());
         };
         // Without data it is the one that is here already.
         let Some(data) = assets.take_data(handle) else { return Ok(()) };
-        let pictures = loader.textures(&assets.name(handle), &asset, &data)?;
+        let name = assets.name(handle);
+        let pictures = loader.textures(&name, &asset, &data)?;
         let outside = asset.settings.clamp.map(|ends| if ends { Outside::Clamp } else { Outside::Repeat });
         let filter = if asset.settings.filter { Filter::Linear } else { Filter::Nearest };
         let sampler = device.sampler(SamplerDesc { filter, outside, sampling: Sampling::Value })?;
@@ -82,9 +121,77 @@ impl Textures {
             Some(ProcedureKind::Cycle { fps }) => steps_for_picture(fps),
             _ => 1,
         };
-        self.0.insert(handle, Loaded { asset, view, sampler, pictures, steps });
+        let row = self.book.row_of(&name, &asset.settings);
+        let look = match self.loaded.get(&handle) {
+            Some(before) => {
+                self.looks.set(before.look, row);
+                before.look
+            }
+            None => self.looks.take([row].into_iter()),
+        };
+        let alpha = Alpha::of(&asset, &data);
+        self.loaded.insert(handle, Loaded { asset, view, sampler, look, alpha, pictures, steps });
         Ok(())
     }
+}
+
+impl Alpha {
+    /// Looks at a part of the pixels of the largest level.
+    fn of(asset: &Asset, data: &[u8]) -> Self {
+        /// Every how many blocks or pixels one is looked at. Another number than a power of two, so that no column is left out.
+        const STEP: usize = 7;
+        let mut counts = Counts::default();
+        let place = asset.place(0, 0);
+        let row_bytes = (asset.width.div_ceil(asset.format.block_side()) * asset.format.block_bytes()) as usize;
+        let rows = data[place].chunks(asset.levels[0].row_pitch as usize).map(|row| &row[..row_bytes.min(row.len())]);
+        match asset.format {
+            TextureFormat::Gray8 | TextureFormat::Bc1 => return Self::Full,
+            TextureFormat::Rgba8 => {
+                rows.flat_map(|row| row.as_chunks::<4>().0).step_by(STEP).for_each(|pixel| counts.add(pixel[3]));
+            }
+            TextureFormat::Bc3 => {
+                rows.flat_map(|row| row.as_chunks::<16>().0).step_by(STEP).for_each(|block| {
+                    block_alpha(block).into_iter().for_each(|alpha| counts.add(alpha));
+                });
+            }
+        }
+        let share = |count: u32| count as f32 / counts.all.max(1) as f32;
+        if share(counts.high) > 0.98 {
+            Self::Full
+        } else if share(counts.low) > 0.01 && share(counts.low + counts.high) > 0.8 {
+            Self::Holes
+        } else {
+            Self::Smooth
+        }
+    }
+}
+
+#[derive(Default)]
+struct Counts {
+    all: u32,
+    low: u32,
+    high: u32,
+}
+
+impl Counts {
+    fn add(&mut self, alpha: u8) {
+        self.all += 1;
+        self.low += u32::from(alpha < 32);
+        self.high += u32::from(alpha > 223);
+    }
+}
+
+/// The alpha of the 16 pixels of a BC3 block.
+fn block_alpha(block: &[u8]) -> [u8; 16] {
+    let [a, b] = [u32::from(block[0]), u32::from(block[1])];
+    let mix = |weight: u32, of: u32| ((a * (of - weight) + b * weight) / of) as u8;
+    let steps = if a > b {
+        [a as u8, b as u8, mix(1, 7), mix(2, 7), mix(3, 7), mix(4, 7), mix(5, 7), mix(6, 7)]
+    } else {
+        [a as u8, b as u8, mix(1, 5), mix(2, 5), mix(3, 5), mix(4, 5), 0, 255]
+    };
+    let bits = block[2..8].iter().rev().fold(0_u64, |bits, byte| bits << 8 | u64::from(*byte));
+    std::array::from_fn(|pixel| steps[(bits >> (3 * pixel) & 7) as usize])
 }
 
 #[cfg(test)]
@@ -96,5 +203,16 @@ mod tests {
         // Four times a sixtieth, in single precision, is a little more than a fifteenth.
         assert_eq!([15.0, 25.0, 100.0].map(steps_for_picture), [4, 3, 1]);
         assert_eq!(steps_for_picture(0.0), 3600, "it doesn't move");
+    }
+
+    #[test]
+    fn alpha_of_a_block_comes_from_its_two_ends() {
+        // Pixel 0 takes the first end, pixel 1 the second, pixel 2 the step after the first, pixel 15 the last step.
+        let bits: u64 = 1 << 3 | 2 << 6 | 7 << 45;
+        let block = [&[255, 45][..], &bits.to_le_bytes()[..6]].concat();
+        let alpha = block_alpha(&block);
+        assert_eq!([alpha[0], alpha[1], alpha[2], alpha[15]], [255, 45, 225, 75]);
+        let block = [&[10, 60][..], &(6 | 7_u64 << 3 | 2 << 6).to_le_bytes()[..6]].concat();
+        assert_eq!(block_alpha(&block)[..4], [0, 255, 20, 10], "the other order has 0 and 255 at its end");
     }
 }

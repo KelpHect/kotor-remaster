@@ -100,10 +100,6 @@ impl PartRow {
     pub(crate) fn is_opaque(&self) -> bool {
         self.alpha >= 1.0
     }
-
-    pub(crate) fn has_fog(&self) -> bool {
-        self.flags & Self::NO_FOG == 0
-    }
 }
 
 impl Body {
@@ -286,8 +282,8 @@ impl Body {
         self.written = Some(stock.moved.frame());
     }
 
-    /// Adds its lights to those of the area.
-    pub(super) fn add_lamps(&self, figure: FigureId, moment: Moment, place: Affine3, stock: &mut Stock) {
+    /// Adds its lights to those of the area. The lightmaps have the light of a room's own already.
+    pub(super) fn add_lamps(&self, figure: FigureId, is_room: bool, moment: Moment, place: Affine3, stock: &mut Stock) {
         if self.lights.is_empty() {
             return;
         }
@@ -310,6 +306,7 @@ impl Body {
                 target,
                 is_ambient: light.ambient_only,
                 fades: light.fading,
+                is_baked: is_room,
             });
         }
     }

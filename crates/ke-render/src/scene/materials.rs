@@ -5,7 +5,7 @@ use ke_formats::{Blending, ResRef, Txi};
 use ke_gpu::{SamplerIndex, ViewIndex};
 use ke_math::{Vec2, Vec3};
 
-use super::textures::{Loaded, Textures};
+use super::textures::{Alpha, Loaded, Textures};
 use crate::rows::{Table, rows};
 
 /// How the surfaces of all models look: what their files say, joined with the settings of their textures.
@@ -72,6 +72,8 @@ rows! {
         specular: Vec3,
         /// How much of the background water hides. Water shows nothing but what it reflects; 1 is for everything else.
         water: f32,
+        /// The row of its texture in the table of looks.
+        look: u32,
     }
 }
 
@@ -101,6 +103,8 @@ impl MaterialRow {
     const BALL: u32 = 16;
     /// The alpha of its texture says how much it hides. For the Remaster.
     const SEE_THROUGH: u32 = 1 << 16;
+    /// It has holes where the alpha of its texture is low. For the Remaster.
+    const HOLES: u32 = 1 << 17;
 
     /// Whether something behind it is still hidden after it was drawn (K1 0x0047af70).
     pub(crate) fn writes_depth(&self) -> bool {
@@ -111,11 +115,16 @@ impl MaterialRow {
         self.flags & Self::TWO_SIDED != 0
     }
 
+    /// The row of its texture in the table of looks.
+    pub(crate) fn look(&self) -> u32 {
+        self.look
+    }
+
     pub(crate) fn cover(&self) -> Cover {
         let has = |flag| self.flags & flag != 0;
         match () {
             () if has(Self::ADDS) => Cover::Adds,
-            () if has(Self::SOLID) => Cover::Holes,
+            () if has(Self::HOLES) => Cover::Holes,
             () if has(Self::SEE_THROUGH) => Cover::SeeThrough,
             () => Cover::Solid,
         }
@@ -281,9 +290,13 @@ impl Materials {
             flags |= MaterialRow::TWO_SIDED;
         }
         // Where something is mirrored, alpha says how much of it, and the surface is solid (K1 0x0046ff70).
-        let has_alpha = texture.is_some_and(|texture| texture.asset.alpha_mean < 0.999);
-        if has_alpha && environment.is_none() {
-            flags |= MaterialRow::SEE_THROUGH;
+        let alpha = texture.map_or(Alpha::Full, |texture| texture.alpha);
+        if environment.is_none() && bump.is_none() {
+            flags |= match alpha {
+                Alpha::Full => 0,
+                Alpha::Smooth if settings.blending != Blending::PunchThrough => MaterialRow::SEE_THROUGH,
+                _ => MaterialRow::HOLES,
+            };
         }
         if environment.is_some_and(|texture| !is_cube(texture)) {
             flags |= MaterialRow::BALL;
@@ -311,6 +324,7 @@ impl Materials {
             scroll: surface.scroll,
             specular: highlights.filter(|bump| bump.specular_bump).map_or(Vec3::ZERO, |bump| bump.specular_color),
             water: if bends_reflection { settings.water_alpha.min(1.0) } else { 1.0 },
+            look: texture.map_or(0, |texture| texture.look),
         }
     }
 }

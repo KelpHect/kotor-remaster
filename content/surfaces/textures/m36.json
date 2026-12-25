@@ -1,0 +1,19 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "m36_dirtalpha": "Earth",
+    "m36_ehawk01": "PaintedMetal",
+    "m36_ehawk01a": "PaintedMetal",
+    "m36_floor2wall": "Earth",
+    "m36_flr01": "Stone",
+    "m36_outline": "Shade",
+    "m36_rock": "Stone",
+    "m36_rocktrim": "Stone",
+    "m36_rockwall2": "Stone",
+    "m36_rust": "Shade",
+    "m36_shrub": "Leaves",
+    "m36_wal08": "Stone"
+  },
+  "details": {}
+}

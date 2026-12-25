@@ -16,10 +16,11 @@ use ke_game::area::Destination;
 use ke_game::object::{Creature, Kind, Object};
 use ke_game::{Content, Output, World, module};
 use ke_gpu::{AdapterChoice, Device, DeviceDesc, Format, Texture, TextureDesc, TextureUsage, Validation};
-use ke_graph::{Extent, Graph, Picture};
+use ke_graph::{Capture, Extent, Graph, Picture};
 use ke_jobs::{Background, Workers};
 use ke_math::Vec3;
 use ke_reflect::json::Json;
+use ke_render::surfaces::SurfaceBook;
 use ke_render::{Look, Renderer, Shot};
 
 const USAGE: &str = "\
@@ -35,6 +36,7 @@ Draws pictures of modules without a window.
   --look <look>           classic or remaster; classic when left out
   --set <field>=<json>    changes a setting of the Remaster, such as exposure=0.5; as often as wanted
   --buffer <name>         shows another texture of the frame, such as depth
+  --raw <name>            writes the texels of a texture as they are stored, beside the picture as <file>.<name>.raw
   --without-player        leaves the player's character out
   --install <folder>      the game; KOTOR_INSTALL when left out
   --store <folder>        keeps converted assets there for the next run
@@ -50,6 +52,7 @@ struct Options {
     look: Look,
     settings: Vec<(String, String)>,
     buffer: Option<String>,
+    raw: Option<String>,
     without_player: bool,
     install: PathBuf,
     store: Option<PathBuf>,
@@ -82,6 +85,7 @@ impl Options {
             look: Look::Classic,
             settings: Vec::new(),
             buffer: None,
+            raw: None,
             without_player: false,
             install: std::env::var_os("KOTOR_INSTALL").unwrap_or_default().into(),
             store: None,
@@ -126,6 +130,7 @@ impl Options {
                     options.settings.push((field.into(), json.into()));
                 }
                 "--buffer" => options.buffer = Some(value()?),
+                "--raw" => options.raw = Some(value()?),
                 "--without-player" => options.without_player = true,
                 "--install" => options.install = value()?.into(),
                 "--store" => options.store = Some(value()?.into()),
@@ -157,8 +162,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut studio = Studio::open(&options, install.resources())?;
     let mut failed = 0;
     for wanted in &options.wanted {
-        let picture = studio.take(wanted, &options, &install);
-        match picture.and_then(|picture| {
+        let pictures = studio.take(wanted, &options, &install);
+        match pictures.and_then(|(picture, raw)| {
+            if let Some(raw) = raw {
+                let name = options.raw.as_deref().unwrap_or_default();
+                std::fs::write(wanted.out.with_added_extension(format!("{name}.raw")), &raw.texels)?;
+            }
             let size = [picture.size.width, picture.size.height];
             Ok(png::save(&wanted.out, size, &picture.texels)?)
         }) {
@@ -210,6 +219,8 @@ impl Studio {
         };
         let mut renderer = Renderer::new(&device, assets.clone(), Format::Rgba8Unorm)?;
         renderer.set_look(options.look)?;
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        renderer.set_surfaces(SurfaceBook::read(&content.join("surfaces"))?);
         for (field, json) in &options.settings {
             ke_reflect::write_part(renderer.remaster_settings_mut(), field, &Json::parse(json)?)?;
         }
@@ -225,7 +236,12 @@ impl Studio {
     }
 
     /// Opens a module, lets the game make its steps and draws the picture after the last one.
-    fn take(&mut self, wanted: &Wanted, options: &Options, install: &Install) -> Result<Picture, Box<dyn Error>> {
+    fn take(
+        &mut self,
+        wanted: &Wanted,
+        options: &Options,
+        install: &Install,
+    ) -> Result<(Picture, Option<Picture>), Box<dyn Error>> {
         let mut resources = install.resources().clone();
         resources.mount_module(wanted.module, None)?;
         self.assets.mount(layers(options, &resources)?);
@@ -270,8 +286,8 @@ impl Studio {
         for _ in 0..options.frames {
             self.draw(&before, &before, seconds(&before), camera, Some(options))?;
         }
-        let picture =
-            self.draw(&before, &before, seconds(&before), camera, Some(options))?.ok_or("there is no picture")?;
+        let [picture, raw] = self.draw(&before, &before, seconds(&before), camera, Some(options))?;
+        let picture = picture.ok_or("there is no picture")?;
         if options.times {
             // The graph knows the times of a frame when the third one after it starts.
             for _ in 0..3 {
@@ -284,10 +300,10 @@ impl Studio {
         for problem in self.assets.problems() {
             println!("{} {}: {}", problem.kind, problem.name, problem.text);
         }
-        Ok(picture)
+        Ok((picture, raw))
     }
 
-    /// Draws a frame, and returns it when it is the one with the options.
+    /// Draws a frame. Returns it when it is the one with the options, and the texture that is wanted as it is.
     fn draw(
         &mut self,
         before: &Snapshot,
@@ -295,7 +311,7 @@ impl Studio {
         seconds: f32,
         camera: Camera,
         last: Option<&Options>,
-    ) -> Result<Option<Picture>, Box<dyn Error>> {
+    ) -> Result<[Option<Picture>; 2], Box<dyn Error>> {
         let target = if last.is_some() { &self.target } else { &self.preview };
         let mut frame = self.graph.begin(last.map_or(Extent::new(64, 36), |options| options.size))?;
         let output = frame.output(target);
@@ -305,9 +321,17 @@ impl Studio {
             let texture = frame.find_texture(name).ok_or(format!("the frame has no texture {name}"))?;
             frame.show(texture, output)?;
         }
-        let capture = last.map(|_| frame.capture(output)).transpose()?;
+        let picture = last.map(|_| frame.capture(output)).transpose()?;
+        let raw = match last.and_then(|options| options.raw.as_deref()) {
+            Some(name) => {
+                let texture = frame.find_texture(name).ok_or(format!("the frame has no texture {name}"))?;
+                Some(frame.capture(texture)?)
+            }
+            None => None,
+        };
         frame.run(&self.workers)?;
-        Ok(capture.map(|capture| capture.wait()).transpose()?)
+        let wait = |capture: Option<Capture>| capture.map(Capture::wait).transpose();
+        Ok([wait(picture)?, wait(raw)?])
     }
 }
 

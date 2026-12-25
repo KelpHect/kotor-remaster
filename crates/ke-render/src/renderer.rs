@@ -9,6 +9,7 @@ use crate::effects::Effects;
 use crate::interface::{self, Interface, Pictures};
 use crate::remaster::{Remaster, RemasterSettings};
 use crate::scene::Scene;
+use crate::surfaces::SurfaceBook;
 use crate::{RenderError, Shot};
 
 /// Draws frames of a world. One serves the whole program.
@@ -72,6 +73,11 @@ impl Renderer {
         }
         self.look = look;
         Ok(())
+    }
+
+    /// Takes what the surfaces of the Remaster are made of from another book, from the next frame on.
+    pub fn set_surfaces(&mut self, book: SurfaceBook) {
+        self.scene.set_surfaces(book);
     }
 
     /// How the Remaster looks. A change shows in the next frame.
@@ -152,6 +158,7 @@ impl Renderer {
 
     /// Whether everything that the last frame should have shown is loaded, or known to be missing.
     pub fn is_complete(&self) -> bool {
-        self.scene.is_complete()
+        let remaster = self.remaster.as_ref().filter(|_| self.look == Look::Remaster);
+        self.scene.is_complete() && remaster.is_none_or(Remaster::is_complete)
     }
 }

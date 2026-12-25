@@ -19,6 +19,8 @@ pub(crate) struct Lamp {
     pub(crate) is_ambient: bool,
     /// Whether it comes and goes bit by bit.
     pub(crate) fades: bool,
+    /// Whether it belongs to a room, so that the lightmaps have its light already.
+    pub(crate) is_baked: bool,
 }
 
 /// Names a lamp: a figure and the node of its light.
@@ -78,6 +80,9 @@ impl LightsRow {
 }
 
 impl Lamp {
+    /// The radius of the lamps that stand for the sun or the moon.
+    pub(crate) const FAR: f32 = 100_000.0;
+
     /// Whether it gives any light (K1 0x004a3cf0). Dark ones, with a colour below 0, do.
     fn is_on(&self) -> bool {
         self.radius != 0.0 && self.color != Vec3::ZERO
@@ -196,6 +201,7 @@ mod tests {
             target: Target::Objects,
             is_ambient: false,
             fades: false,
+            is_baked: false,
         }
     }
 

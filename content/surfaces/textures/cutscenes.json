@@ -1,0 +1,25 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "stunt_blacka": "Shade",
+    "stunt_crowd01": "Cloth",
+    "stunt_crowd02": "Cloth",
+    "stunt_crowd03": "Cloth",
+    "stunt_crowd04": "Cloth",
+    "stunt_crowd05": "Cloth",
+    "stunt_crowd06": "Cloth",
+    "stunt_crowd07": "Cloth",
+    "stunt_crowd08": "Cloth",
+    "stunt_fighter": "PaintedMetal",
+    "stunt_forge01": "Sky",
+    "stunt_forge02": "Sky",
+    "stunt_medal": "Metal",
+    "stunt_metal01": "Metal",
+    "stunt_panel01": "Screen",
+    "stunt_panel02": "Screen",
+    "stunt_taris": "Sky",
+    "stunt_wardrd01": "Metal"
+  },
+  "details": {}
+}

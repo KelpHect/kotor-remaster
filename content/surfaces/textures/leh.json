@@ -1,0 +1,90 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "leh_08sky": "Sky",
+    "leh_09sky": "Sky",
+    "leh_17sky": "Sky",
+    "leh_33asky": "Sky",
+    "leh_45sky": "Sky",
+    "leh_bblasted": "Metal",
+    "leh_bike": "PaintedMetal",
+    "leh_blwall01": "PaintedMetal",
+    "leh_blwall03": "PaintedMetal",
+    "leh_blwall04": "Metal",
+    "leh_blwall05": "PaintedMetal",
+    "leh_brwall03": "PaintedMetal",
+    "leh_dantsky01": "Sky",
+    "leh_ehawk01": "PaintedMetal",
+    "leh_ehawk02": "PaintedMetal",
+    "leh_fblasted": "Metal",
+    "leh_fbusted": "Metal",
+    "leh_floor05": "Metal",
+    "leh_glass01": "Glass",
+    "leh_greysmall": "PaintedMetal",
+    "leh_grwall01": "PaintedMetal",
+    "leh_hole1": "Metal",
+    "leh_hyper01": "Sky",
+    "leh_hyper02": "Sky",
+    "leh_kashsky": "Sky",
+    "leh_light01": "LightPanel",
+    "leh_light02": "LightPanel",
+    "leh_light03": "LightPanel",
+    "leh_light04": "LightPanel",
+    "leh_light05": "LightPanel",
+    "leh_light06": "LightPanel",
+    "leh_light07": "LightPanel",
+    "leh_light08": "LightPanel",
+    "leh_light09": "LightPanel",
+    "leh_light10": "LightPanel",
+    "leh_net01": "Metal",
+    "leh_panel01": "PaintedMetal",
+    "leh_pipe04": "Metal",
+    "leh_pipewall": "PaintedMetal",
+    "leh_scre01": "Screen",
+    "leh_scre02": "Screen",
+    "leh_scre03": "Screen",
+    "leh_unsky": "Sky",
+    "leh_upanels": "Metal",
+    "leh_wall01": "PaintedMetal",
+    "leh_wall01blas1": "PaintedMetal",
+    "leh_wall01blas2": "PaintedMetal",
+    "leh_wall01blas3": "PaintedMetal",
+    "leh_wall02": "PaintedMetal"
+  },
+  "details": {
+    "leh_light06": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 0.0,
+        "from": 1.0,
+        "colored": false
+      }
+    },
+    "leh_light08": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 0.0,
+        "from": 1.0,
+        "colored": false
+      }
+    },
+    "leh_panel01": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.25,
+        "colored": true
+      }
+    }
+  }
+}

@@ -13,6 +13,7 @@ shader_data! {
     struct Push {
         picture: ViewIndex,
         depth: ViewIndex,
+        matter: ViewIndex,
     }
 }
 
@@ -27,8 +28,12 @@ impl FogPass {
         }
         let size = frame.size_of(stage.targets.picture);
         let mut pass = frame.pass("fog");
-        let push = Push { picture: pass.modify(stage.targets.picture), depth: pass.read(stage.targets.depth) };
-        pass.constants(&stage.constants());
+        let push = Push {
+            picture: pass.modify(stage.targets.picture),
+            depth: pass.read(stage.targets.depth),
+            matter: pass.read(stage.targets.matter),
+        };
+        stage.read_in(&mut pass);
         pass.dispatch(&self.0, &push, size.groups(8));
     }
 }

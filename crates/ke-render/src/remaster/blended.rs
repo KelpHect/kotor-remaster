@@ -46,7 +46,7 @@ impl Blended {
         let tasks = pieces.send(frame)?;
         let mut pass = frame.pass("blended");
         stage.tables.read_in(&mut pass);
-        pass.constants(&stage.constants());
+        stage.read_in(&mut pass);
         pass.color(stage.targets.picture, Contents::Keep);
         pass.color(stage.targets.motion, Contents::Keep);
         pass.test_depth(stage.targets.depth);

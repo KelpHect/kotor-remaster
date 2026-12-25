@@ -1,0 +1,32 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "ebo_ascr2": "Hologram",
+    "ebo_ascr3": "Hologram",
+    "ebo_ascrn": "Hologram",
+    "ebo_astr": "Sky",
+    "ebo_dam1": "Shade",
+    "ebo_dam2": "Shade",
+    "ebo_door1": "PaintedMetal",
+    "ebo_eng": "LightPanel",
+    "ebo_eng2": "Metal",
+    "ebo_epp": "Metal",
+    "ebo_met1": "Metal",
+    "ebo_met2": "Metal",
+    "ebo_nast": "Metal",
+    "ebo_neb": "Sky",
+    "ebo_npip": "Metal",
+    "ebo_npip2": "Metal",
+    "ebo_npip3": "Metal",
+    "ebo_per": "Sky",
+    "ebo_ptch": "Metal",
+    "ebo_ptch2": "Metal",
+    "ebo_scaf": "Metal",
+    "ebo_sky01": "Sky",
+    "ebo_sky02": "Sky",
+    "ebo_sky801dro": "Sky",
+    "ebo_sky901mal": "Sky"
+  },
+  "details": {}
+}

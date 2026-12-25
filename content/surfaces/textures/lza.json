@@ -1,0 +1,41 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lza_crate01": "PaintedMetal",
+    "lza_door01": "PaintedMetal",
+    "lza_flr01": "PaintedMetal",
+    "lza_flr06": "PolishedStone",
+    "lza_flr07": "PaintedMetal",
+    "lza_flr10": "PolishedStone",
+    "lza_flr11": "PaintedMetal",
+    "lza_light03": "LightPanel",
+    "lza_lit01": "LightPanel",
+    "lza_lit02": "LightPanel",
+    "lza_logo01": "Screen",
+    "lza_scre01": "Screen",
+    "lza_sttic": "Screen",
+    "lza_tech01": "PaintedMetal",
+    "lza_trim01": "PaintedMetal",
+    "lza_trim02": "PaintedMetal",
+    "lza_wall01": "PaintedMetal",
+    "lza_wall02": "PaintedMetal",
+    "lza_wall03": "PaintedMetal",
+    "lza_wall04": "PaintedMetal",
+    "lza_wall04s": "PaintedMetal",
+    "lza_win01": "Glass"
+  },
+  "details": {
+    "lza_tech01": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.25,
+        "colored": true
+      }
+    }
+  }
+}

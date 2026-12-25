@@ -1,0 +1,28 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "gui_atmo_mal": "Hologram",
+    "gui_atmo_per": "Hologram",
+    "gui_atmoss_1": "Hologram",
+    "gui_dantooine_1": "Sky",
+    "gui_dxun": "Sky",
+    "gui_ebon_01": "PaintedMetal",
+    "gui_kashyyyk_1": "Sky",
+    "gui_korriban_1": "Sky",
+    "gui_m4-78": "Sky",
+    "gui_mal_light": "Hologram",
+    "gui_malachor": "Sky",
+    "gui_manaan_1": "Sky",
+    "gui_narshada": "Sky",
+    "gui_onderon": "Sky",
+    "gui_peragus": "Sky",
+    "gui_taris_1": "Sky",
+    "gui_tatooine_1": "Sky",
+    "gui_telos": "Sky",
+    "gui_telos_st": "Sky",
+    "gui_unknown_1": "Sky",
+    "gui_yavin_1": "Sky"
+  },
+  "details": {}
+}

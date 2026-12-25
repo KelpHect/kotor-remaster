@@ -37,7 +37,7 @@ impl Lighting {
             baked: pass.read(targets.baked),
             depth: pass.read(targets.depth),
         };
-        pass.constants(&stage.constants());
+        stage.read_in(&mut pass);
         pass.dispatch(&self.0, &push, size.groups(8));
     }
 }

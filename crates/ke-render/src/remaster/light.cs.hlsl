@@ -20,6 +20,6 @@ void main(uint2 pixel : SV_DispatchThreadID)
     const Surface surface = unpack_surface(albedo[pixel], normal[pixel], matter[pixel]);
     const float4 around = baked[pixel];
     const float3 way = way_to(pass.view, uv_of(pass.view, pixel), depths[pixel]);
-    const float3 light = light_surface(pass.light, pass.view, surface, unpack_baked(around), around.a > 0.5, way);
+    const float3 light = light_surface(pass.light, pass.view, surface, unpack_baked(around), around.a > 0.5, way, pixel);
     picture[pixel] = float4(picture[pixel].rgb + light, 1);
 }

@@ -1,0 +1,17 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "002_ebo_engblas": "Metal",
+    "002_ebo_inside1": "Metal",
+    "002_ebo_inside3": "Metal",
+    "002_ebo_inside4": "Metal",
+    "002_ebo_main1": "PaintedMetal",
+    "002_ebo_main3": "PaintedMetal",
+    "002_ebo_pipe2": "Metal",
+    "002_ebo_plat": "Metal",
+    "002_ebo_trop": "Metal",
+    "002_ebo_windows": "Glass"
+  },
+  "details": {}
+}

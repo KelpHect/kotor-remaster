@@ -2,9 +2,6 @@
 #ifndef KE_TARGETS_HLSLI
 #define KE_TARGETS_HLSLI
 
-// How light plays with a surface beyond its colour and roughness. `Kind` in targets.rs.
-static const uint KIND_PLAIN = 0;
-
 struct Surface {
     // The share of light that comes back, for red, green and blue.
     float3 albedo;
@@ -14,7 +11,12 @@ struct Surface {
     // From 0, a mirror, to 1.
     float roughness;
     float metalness;
+    // The share of light that it mirrors from the front, unless it is metal. Less than a tenth.
+    float mirrored;
+    // The number of a `SurfaceKind`.
     uint kind;
+    // Whether fog covers it.
+    bool has_fog;
 };
 
 // A direction as two numbers from 0 to 1: an octahedron folded onto a square.
@@ -43,7 +45,12 @@ float4 pack_normal(Surface surface)
     return float4(uint3(square.x >> 4, (square.x & 15) << 4 | square.y >> 8, square.y & 255) / 255.0, surface.roughness);
 }
 
-float2 pack_matter(Surface surface) { return float2(surface.metalness, surface.kind / 255.0); }
+// The lower half of the first number is for what isn't metal: how much it mirrors. The upper half is for metal.
+float2 pack_matter(Surface surface)
+{
+    const float share = surface.metalness > 0 ? 0.5 + 0.5 * surface.metalness : min(surface.mirrored, 0.0999) * 5;
+    return float2(share, (surface.kind | (surface.has_fog ? 0 : 128)) / 255.0);
+}
 
 Surface unpack_surface(float4 albedo, float4 normal, float2 matter)
 {
@@ -53,8 +60,11 @@ Surface unpack_surface(float4 albedo, float4 normal, float2 matter)
     surface.occlusion = albedo.a;
     surface.normal = unpack_square(uint2(bytes.x << 4 | bytes.y >> 4, (bytes.y & 15) << 8 | bytes.z) / 4095.0);
     surface.roughness = normal.a;
-    surface.metalness = matter.x;
-    surface.kind = uint(matter.y * 255 + 0.5);
+    surface.metalness = max(matter.x * 2 - 1, 0);
+    surface.mirrored = surface.metalness > 0 ? 0.04 : matter.x / 5;
+    const uint number = uint(matter.y * 255 + 0.5);
+    surface.kind = number & 127;
+    surface.has_fog = number < 128;
     return surface;
 }
 

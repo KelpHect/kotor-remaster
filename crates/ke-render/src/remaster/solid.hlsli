@@ -16,21 +16,21 @@ Solid solid_pixel(SurfaceVertex vertex, bool has_holes)
     const Part part = load_part(vertex.part);
     const Material material = load_material(part.material);
     const float4 texel = sample_texture(material.texture, material.texture_sampler, vertex.uv, 1);
-    if (has_holes && texel.a * part.alpha <= max(material.alpha_limit, 0.35)) {
+    if (has_holes && alpha_of(material, texel) * part.alpha < FULL_COVER) {
         discard;
     }
-    const Surface surface = surface_at(vertex, part, material, texel.rgb);
+    float3 glow;
+    const Surface surface = surface_at(vertex, material, load_look(material.look), texel, glow);
     bool is_lightmap;
     const float3 around = light_around(vertex, part, material, is_lightmap);
-    // The original shows nothing brighter than the texture, so what a surface gives off replaces the light that falls on it.
-    const float3 glow = is_lightmap ? 0 : (material.flags & MATERIAL_DECAL) != 0 ? 1 : saturate(to_light(part.glow));
+    const float3 full = light_of_model(part, material, is_lightmap);
 
     Solid solid;
-    solid.picture = float4(surface.albedo * glow, 1);
+    solid.picture = float4(surface.albedo * full + glow * lamp_level(around, is_lightmap), 1);
     solid.albedo = pack_albedo(surface);
     solid.normal = pack_normal(surface);
     solid.matter = pack_matter(surface);
-    solid.baked = pack_baked(around * (1 - glow), is_lightmap);
+    solid.baked = pack_baked(around * (1 - full), is_lightmap);
     solid.motion = motion_of(pass.view, vertex.position.xy, vertex.before);
     return solid;
 }

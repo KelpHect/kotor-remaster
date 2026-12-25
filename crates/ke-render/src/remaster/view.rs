@@ -59,6 +59,10 @@ impl FrameView {
         self.view.camera.eye
     }
 
+    pub(crate) fn size(&self) -> Extent {
+        self.size
+    }
+
     pub(crate) fn constants(&self) -> ViewConstants {
         let Self { view, size, clip_before, jitter } = *self;
         // In shares of the picture, from its top left corner.

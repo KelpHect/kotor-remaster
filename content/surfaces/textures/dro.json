@@ -1,0 +1,135 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "dro_abase": "Metal",
+    "dro_abase3": "Metal",
+    "dro_abase4": "Metal",
+    "dro_bin": "PaintedMetal",
+    "dro_bkgbuild02": "PaintedMetal",
+    "dro_blast1": "Metal",
+    "dro_blast2": "Shade",
+    "dro_block1": "Stone",
+    "dro_cable1": "Metal",
+    "dro_cable2": "PaintedMetal",
+    "dro_cable3": "PaintedMetal",
+    "dro_catwalk1": "Metal",
+    "dro_claw01": "Metal",
+    "dro_cwall01": "PaintedMetal",
+    "dro_cwall02": "PaintedMetal",
+    "dro_cwall04": "PaintedMetal",
+    "dro_da01": "Shade",
+    "dro_dfrm": "Metal",
+    "dro_dor01": "PaintedMetal",
+    "dro_dor02": "PaintedMetal",
+    "dro_ehok": "PaintedMetal",
+    "dro_floor2": "Metal",
+    "dro_floor3": "Metal",
+    "dro_floor4": "Metal",
+    "dro_floor5": "Metal",
+    "dro_floor6": "Metal",
+    "dro_gr02": "Metal",
+    "dro_hex01": "Metal",
+    "dro_hex02": "Metal",
+    "dro_ic01": "PaintedMetal",
+    "dro_ic04": "Metal",
+    "dro_ic07": "Metal",
+    "dro_ic08": "Metal",
+    "dro_ic09": "Metal",
+    "dro_ic12": "Metal",
+    "dro_ic13": "Metal",
+    "dro_ic14": "Metal",
+    "dro_ic14b": "Metal",
+    "dro_ic14c": "Metal",
+    "dro_ic17": "Metal",
+    "dro_lite": "LightPanel",
+    "dro_molt": "LightPanel",
+    "dro_mon1": "Screen",
+    "dro_pan2": "Metal",
+    "dro_pan3": "Metal",
+    "dro_pan4": "Metal",
+    "dro_pan5": "Metal",
+    "dro_pans1": "Metal",
+    "dro_pans2": "Metal",
+    "dro_r1roof1": "Metal",
+    "dro_r1wall01": "Metal",
+    "dro_r1wall02": "Metal",
+    "dro_sky0": "Sky",
+    "dro_sky1": "Sky",
+    "dro_sky2": "Sky",
+    "dro_sky3": "Sky",
+    "dro_sky4": "Sky",
+    "dro_sky5": "Sky",
+    "dro_solid1": "Metal",
+    "dro_strplght01": "LightPanel",
+    "dro_symb01": "Screen",
+    "dro_tex1": "Screen",
+    "dro_tex2": "Screen",
+    "dro_tex3": "Screen",
+    "dro_toxn": "Hologram",
+    "dro_wl02": "PaintedMetal",
+    "dro_wl02b": "PaintedMetal",
+    "dro_wl03": "PaintedMetal",
+    "dro_wl04": "PaintedMetal",
+    "dro_wl05": "PaintedMetal",
+    "dro_wl06": "PaintedMetal",
+    "dro_wl07": "PaintedMetal"
+  },
+  "details": {
+    "dro_molt": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.5,
+        "from": 0.15,
+        "colored": false
+      }
+    },
+    "dro_pan2": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.8,
+        "colored": false
+      }
+    },
+    "dro_pan5": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.8,
+        "colored": false
+      }
+    },
+    "dro_pans1": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.8,
+        "colored": false
+      }
+    },
+    "dro_pans2": {
+      "roughness": null,
+      "shiny_roughness": null,
+      "metalness": null,
+      "shiny_metalness": null,
+      "glow": {
+        "strength": 2.0,
+        "from": 0.8,
+        "colored": false
+      }
+    }
+  }
+}

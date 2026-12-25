@@ -1,0 +1,17 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lsp_nebula01": "Sky",
+    "lsp_planetdant01": "Sky",
+    "lsp_planetkash01": "Sky",
+    "lsp_planetkorr01": "Sky",
+    "lsp_planetman01": "Sky",
+    "lsp_planettari01": "Sky",
+    "lsp_planettat01": "Sky",
+    "lsp_planetunk01": "Sky",
+    "lsp_stars01": "Sky",
+    "lsp_stars02": "Sky"
+  },
+  "details": {}
+}

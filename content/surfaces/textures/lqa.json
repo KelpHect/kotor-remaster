@@ -1,0 +1,22 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "lqa_birdsheet": "Leaves",
+    "lqa_conc": "Stone",
+    "lqa_dewback": "Hide",
+    "lqa_flag": "Cloth",
+    "lqa_gizka": "Hide",
+    "lqa_grate": "Metal",
+    "lqa_label": "Screen",
+    "lqa_lite": "LightPanel",
+    "lqa_mykal": "Hide",
+    "lqa_natural": "Leaves",
+    "lqa_panel": "PaintedMetal",
+    "lqa_panel2": "PaintedMetal",
+    "lqa_trim": "PaintedMetal",
+    "lqa_water": "Water",
+    "lqa_wood": "Wood"
+  },
+  "details": {}
+}

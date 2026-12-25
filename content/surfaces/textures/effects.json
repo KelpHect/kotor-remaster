@@ -1,0 +1,24 @@
+{
+  "$type": "SurfaceList",
+  "$versions": {"SurfaceList": 1},
+  "kinds": {
+    "fx_crystal01": "Glass",
+    "fx_expparts": "Metal",
+    "fx_flare01": "Hologram",
+    "fx_flare08": "Hologram",
+    "fx_hud": "Hologram",
+    "fx_kolto_bub": "Hologram",
+    "fx_laser_01": "Hologram",
+    "fx_ritual01": "Hologram",
+    "fx_splat2": "Hologram",
+    "fx_static": "Hologram",
+    "fx_tex_06": "Hologram",
+    "fx_tex_11": "Hologram",
+    "fx_tex_12": "Hologram",
+    "fx_tex_13": "Hologram",
+    "fx_tex_16": "Hologram",
+    "fx_tex_17": "Hologram",
+    "fx_tex_23": "Hologram"
+  },
+  "details": {}
+}

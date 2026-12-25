@@ -64,7 +64,7 @@ impl Solid {
         let targets = stage.targets;
         let mut pass = frame.pass("solid");
         stage.tables.read_in(&mut pass);
-        pass.constants(&stage.constants());
+        stage.read_in(&mut pass);
         pass.color(targets.picture, Contents::Clear(stage.light.background().extend(1.0).to_array()));
         // Nobody reads these where nothing solid is, but pixels without a value would let the tests of the graph complain.
         for target in [targets.albedo, targets.normal, targets.matter, targets.baked, targets.motion] {
