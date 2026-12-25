@@ -14,14 +14,17 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
   - when the card fails or a driver resets: a clear message and a log with the driver's reason and the last work it did (DRED), never a black screen. The error is already detected
 - [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute.
   - profiler with CPU and GPU time per pass, and debug views of every buffer the graph holds
+  - shader hot reload in development builds: an edited shader shows in the running game
   - frame delivery: frame cap, even pacing, AMD Anti-Lag 2 where the driver has it. The swap chain already supports variable refresh rate
   - video memory budget: read what Windows grants, count every allocation against it, give memory back before it runs out
   - drawing size separate from display size in every pass, for dynamic resolution and FSR
 - [ ] F3: GPU scene, meshlets and mesh shaders, GPU skinning, interface drawing, Classic frame. Needs the file formats of G1. Then the OpenGL renderer and the Linux builds go.
   - game logic in fixed steps of 1/60 s, the step the C++ tests use; the renderer blends the last two snapshots, so play is the same at any frame rate
+  - record and replay: a session's inputs and random seeds in a file, played back to the same result step by step
   - one converted-asset format for textures, meshes and animations, built from the player's install and mods. Changing a mod converts only what it touches
 - [ ] F4: GPU-driven rendering with two-phase hierarchical occlusion culling, variable rate shading, DirectStorage asset cache, sampler feedback streaming, pipeline precompilation at first start.
   - quality presets, and dynamic resolution driven by the measured GPU time
+  - preload the next area when the player nears its door, so the change of area doesn't wait on the disk
 
 **Remaster look**
 
@@ -35,7 +38,7 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
   - advanced water: refraction, waves, foam, the existing caustics
   - subsurface scattering, decals, motion blur for camera and objects, depth of field
   - dynamic weather: sandstorms, rain, changing fog density; sky and clouds
-  - FSR 4 upscaling, with FSR 3.1 where the card can't run it. DLSS and XeSS stay on the backlog: this PC can't test them properly
+  - FSR 4 upscaling, with FSR 3.1 where the card can't run it.
 - [ ] R3, effects and animation:
   - GPU particles: blaster bolts, Force powers, sparks, dust, smoke, saber trails and clashes
   - cloth and wind for robes and banners
@@ -99,3 +102,10 @@ Most fail at the same step on the build from before the December clean-up; the t
 - [ ] Verify replacement cinematics and travel transitions, including cancellation, skipping and recovery from failed loads.
 - [ ] Profile the verified routes from a clean checkout before selecting optimizations. Set frame time, memory and load time targets for a reference and a minimum PC.
 - [ ] Release packaging: reproducible build, runtime libraries, shaders, notices and installer. The licence and release blockers are in [the legal review](docs/LEGAL_REVIEW.md).
+
+## Backlog
+
+Much later, not part of the stages above.
+
+- [ ] Play both campaigns with the big community mods: the K1 Community Patch and the K2 Restored Content Mod (TSLRCM).
+- [ ] DLSS and XeSS upscaling. This PC can't test them properly.

@@ -53,7 +53,8 @@ settings). The renderer never reads or writes simulation state. K1 and K2 differ
 never in `if` statements spread through shared code.
 
 The simulation advances in **fixed steps of 1/60 s**, the step the C++ engine's tests use, whatever the frame rate. The
-renderer blends the last two snapshots.
+renderer blends the last two snapshots. The result depends only on the starting state, the inputs and the random seeds,
+never on thread timing or the order of a hash map, so a recorded session replays to the same state at every step.
 
 Positions stay in the game's own space from file to shader: right-handed, Z-up, metres. Only the projection matrix knows
 about Direct3D's clip space, with reversed depth.
@@ -76,7 +77,7 @@ about Direct3D's clip space, with reversed depth.
 - **Frame delivery:** variable refresh rate, frame cap, even pacing, and AMD Anti-Lag 2 where the driver has it.
 - **Pipelines:** every pipeline the game can need is described by data, precompiled at first start on worker threads and
   stored on disk keyed by driver and shader hash. A pipeline that is missing during play is a bug that the tests catch,
-  not a hitch.
+  not a hitch. Development builds recompile an edited shader and swap its pipelines while the game runs.
 - **Geometry:** rooms, models and creatures are cut into meshlets at load. Amplification and mesh shaders draw them;
   culling runs on the GPU in two phases against a hierarchical depth buffer, per instance and then per meshlet.
 - **Animation on the GPU:** skinning, morph targets, cloth and dangly meshes run in compute and keep last frame's
@@ -85,7 +86,7 @@ about Direct3D's clip space, with reversed depth.
   kept outside the install and this repository. Entries are keyed by the content of their sources, so changing a mod
   converts only what it touches.
 - **Streaming:** DirectStorage loads the converted assets. Textures are tiled; sampler feedback decides which tiles are
-  resident.
+  resident. The next area is loaded ahead when the player nears its door.
 - **Shading rate:** a rate image from last frame's contrast and motion, plus per-draw rates for fog and particles.
 
 ## The Remaster frame
@@ -116,9 +117,9 @@ finished when its proof passes; the next one in its track doesn't start on an un
 | Stage | Contents | Proof |
 |---|---|---|
 | F1 | device, queues, memory, bindless heaps, uploads, shader build, pipeline cache, swap chain | WARP tests with zero validation messages; a forced device removal ends in a message and a log |
-| F2 | job system, render graph, parallel recording, async compute, profiler, debug views, frame delivery, memory budget | graph unit tests; identical pictures with 1 and N recording threads; use stays under a small forced budget |
-| F3 | fixed simulation steps, converted assets, GPU scene, meshlets, GPU skinning, interface drawing, Classic frame | picture comparison with the OpenGL renderer and the original in every module |
-| F4 | two-phase occlusion culling, variable rate shading, DirectStorage, sampler feedback, quality presets, dynamic resolution | same picture with culling on and off; measured frame and load times |
+| F2 | job system, render graph, parallel recording, async compute, profiler, debug views, shader hot reload, frame delivery, memory budget | graph unit tests; identical pictures with 1 and N recording threads; use stays under a small forced budget |
+| F3 | fixed simulation steps, record and replay, converted assets, GPU scene, meshlets, GPU skinning, interface drawing, Classic frame | picture comparison with the OpenGL renderer and the original in every module |
+| F4 | two-phase occlusion culling, variable rate shading, DirectStorage, sampler feedback, quality presets, dynamic resolution, area preloading | same picture with culling on and off; measured frame and load times |
 | R1 | materials, image-based light, shadows, GTAO, contact shadows, fog, bloom, tone mapping, TAA | never worse than the Vulkan remaster in the showcase scenes |
 | R2 | SSGI, SSR, planar water, sky, clouds, weather, decals, skin, motion blur, depth of field, FSR | same, every module |
 | R3 | GPU particles, sabers, cloth, blend spaces, additive layers, foot and hand IK, morph targets, visemes | animation and effects checks, both looks |
@@ -130,7 +131,7 @@ finished when its proof passes; the next one in its track doesn't start on an un
 | G1 | formats and resource search order, both games | every resource of both installs decodes to the same dump |
 | G2 | script virtual machine and action tables | the full script corpus gives the same instruction traces |
 | G3 | rules, character sheets, items | the same tables, derived values and rolls from the same seeds |
-| G4 | areas, objects, pathfinding, actions, dialogue, combat, party, saves | the walk routes of `engine/tests/walk` give the same state traces, at 30, 60 and 180 frames per second |
+| G4 | areas, objects, pathfinding, actions, dialogue, combat, party, saves | the walk routes of `engine/tests/walk` give the same state traces, at 30, 60 and 180 frames per second; a recorded session replays to the same state |
 | G5 | front end, all interface screens, heads-up display, minigames, movies, audio | the same screen and event checks; pictures of every screen |
 | G6 | K1 from character creation to both endings; K2 the same | [the campaign plan](../../plan.md) |
 
