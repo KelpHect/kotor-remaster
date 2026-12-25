@@ -81,6 +81,11 @@ impl TalkTable {
         self.language
     }
 
+    /// The page its letters are stored in, and those of scripts and templates beside it.
+    pub fn code_page(&self) -> CodePage {
+        self.page
+    }
+
     /// Reads the texts in another code page than the language's, for translations that kept the number of the language
     /// they replaced.
     pub fn set_code_page(&mut self, page: CodePage) {
