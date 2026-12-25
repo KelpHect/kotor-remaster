@@ -6,6 +6,7 @@ mod macros;
 mod string;
 
 pub use error::{BOOL, Error, HRESULT, Result};
+pub(crate) use interface::extends;
 pub use interface::{Extends, GUID, IUnknown, IUnknown_Vtbl, Interface, Param, Pass, count, from_abi, written};
 pub(crate) use macros::{flags, free_threaded, import, interface, zeroed};
 pub use string::{HSTRING, PCSTR, PCWSTR, PWSTR, utf16, utf16_len};

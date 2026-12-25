@@ -1,9 +1,8 @@
 # windows: the bindings our crates use
 
 A cut-down replacement for Microsoft's crate `windows` and the crates it pulls in. The paths are the same:
-`windows::Win32::Graphics::Direct3D12::...`, `windows::core::{Interface, PCWSTR, w}`. It has no dependencies, build
-script, macros of the kind that run at build time, or cargo features: a crate says `windows.workspace = true` and nothing
-more.
+`windows::Win32::Graphics::Direct3D12::...`, `windows::core::{Interface, PCWSTR, w}`. It has no dependencies, no
+build script, no procedural macros and no cargo features: a crate says `windows.workspace = true` and nothing more.
 
 ## Using something new
 
@@ -22,7 +21,7 @@ What the tool may say:
   614), add it to `overrides/` in the crate's own shape; copy an item of the same kind from there or from the crate's source.
 - *the bindings differ from the headers*: believe the headers and correct the item through `overrides/`.
 - *zero is not valid for every field*, for a record that we only pass as a null pointer: add its name to `OPAQUE` in
-  `tools/windows/bindings.py`, and only the name is written.
+  `tools/windows/published.py`, and only the name is written.
 - a C++ error about an unknown name: the header that declares it is missing from `HEADERS` in `tools/windows/headers.py`.
 
 A method that no crate calls has no wrapper, and its slot in the table is a plain number.
@@ -51,17 +50,17 @@ little. All are closed.
   windows-link equals the repository at the commit that the package names. The commit is signed and lies in the history of
   Microsoft's own master.
 - **Read completely:** windows-link, windows-result, windows-strings, and of windows-core the files that interfaces, parameters,
-  ids and generated code rest on. Not read, because nothing of them stays: what serves the Windows
-  Runtime, objects written in Rust and the two crates of build-time macros.
+  ids and generated code rest on. Not read, because nothing of them stays: what serves the
+  Windows Runtime, objects written in Rust and the two crates of procedural macros.
 - **Every item agrees with the headers.** `tools/windows/headers.py` compares size, alignment and every field of each record;
   id, ancestors and table of each interface with place and types of each method; every constant; types and library of each
   function; and that each wrapper hands every argument to the parameter of that name, slices with their lengths. It runs
   with every run of the tool and on GitHub. `tools/windows/test_headers.py` plants 26 faults and expects a report of each; run
   it after a change to the comparison.
-- **Beyond what we use,** the same comparison ran over all 3,600 items of Direct3D 12 and DXGI: only version numbers
-  differ.
+- **Beyond what we use,** the same comparison ran over all 3,643 items of Direct3D 12 and DXGI with a wrapper for every
+  method: only version numbers differ, and three pointers that C forgot to call constant.
 
-Three records are corrected in `overrides/`:
+`overrides/` holds the interface for DirectX dump files, which is newer than the crate, and corrects three records:
 
 - `D3D12_UNORDERED_ACCESS_VIEW_DESC` has 48 bytes in the runtime we ship and 40 in the crate, so the runtime could read past
   its end.

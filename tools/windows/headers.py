@@ -56,8 +56,12 @@ HEADERS = {
     "Win32/UI/Shell": ["shlobj.h"],
 }
 
-# Fields that point to something constant here and not in C, which only reads it.
-READ_ONLY: set[str] = set()
+# Fields that point to something constant here and not in C, where an annotation says that it is only read.
+READ_ONLY = {
+    "D3D12_DXIL_SUBOBJECT_TO_EXPORTS_ASSOCIATION.pExports",
+    "D3D12_GENERIC_PROGRAM_DESC.pExports",
+    "D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION.pExports",
+}
 
 # Names that the headers define as another name for something else.
 ALIASES = {"HMODULE": "HINSTANCE", "HCURSOR": "HICON", "ID3DBlob": "ID3D10Blob"}

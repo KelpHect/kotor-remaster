@@ -55,6 +55,8 @@ engine; `ke_reflect::Commands` has an example.
 
 - A crate depends only on crates below it in the table of ADR 0004.
 - `unsafe` belongs in the crates that [ADR 0007](../docs/adr/0007-dependencies.md) names.
+- A Windows function, type or constant that no crate used before: write the code, then run
+  `python tools/windows/bindings.py` ([notes](../forks/windows/NOTES.md)).
 - A test that reads a game is marked `#[ignore = "needs KOTOR_INSTALL"]` (or `KOTOR2_INSTALL`), so that a run without the
   games says what it left out.
 - Test files are made in code. Game data, texts of the games, saves, pictures and decompiled code never enter the

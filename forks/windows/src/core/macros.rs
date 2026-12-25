@@ -60,10 +60,7 @@ macro_rules! interface {
         }
     };
     (@extends $name:ident, $older:ty, $younger:ty $(, $parents:ty)*) => {
-        const _: () = {
-            const fn extends<T: windows_core::Extends<$older>>() {}
-            extends::<$younger>();
-        };
+        const _: () = windows_core::extends::<$younger, $older>();
         windows_core::interface!(@one $name, $older);
         windows_core::interface!(@extends $name, $younger $(, $parents)*);
     };

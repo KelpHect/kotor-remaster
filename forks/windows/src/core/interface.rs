@@ -171,6 +171,9 @@ pub unsafe trait Extends<T: Interface>: Interface {}
 // SAFETY: a table begins with itself.
 unsafe impl<T: Interface> Extends<T> for T {}
 
+/// Compiles only if `T` extends `U`.
+pub(crate) const fn extends<T: Extends<U>, U: Interface>() {}
+
 /// The types a call takes through [`Param`]: interfaces and strings.
 ///
 /// # Safety
