@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use crate::compress::{compress, expand};
-use crate::hash::hash_of;
+use crate::hash::hash_bytes;
 use crate::versions::{Reach, Versions, definitions, layout};
 use crate::{DecodeError, Decoder, Encoder, Reflect};
 
@@ -72,7 +72,7 @@ pub fn to_document<T: Reflect>(value: &T) -> Vec<u8> {
     }
     value.encode(&mut out);
     let mut document = [MARK, compress(out.as_bytes()).as_slice()].concat();
-    let sum = hash_of(&document);
+    let sum = hash_bytes(&document);
     document.extend_from_slice(&sum.to_le_bytes());
     document
 }
@@ -84,7 +84,7 @@ pub fn to_document<T: Reflect>(value: &T) -> Vec<u8> {
 /// Fails when it is damaged, holds another type, or has a version that this program can't read.
 pub fn from_document<T: Reflect>(bytes: &[u8]) -> Result<T, DocumentError> {
     let Some((document, sum)) = bytes.split_last_chunk() else { return Err(DocumentError::Damaged) };
-    if hash_of(document) != u64::from_le_bytes(*sum) {
+    if hash_bytes(document) != u64::from_le_bytes(*sum) {
         return Err(DocumentError::Damaged);
     }
     let content = document.strip_prefix(MARK).and_then(|content| expand(content).ok()).ok_or(DocumentError::Damaged)?;

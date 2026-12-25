@@ -1,0 +1,692 @@
+//! Converted assets on the disk.
+//!
+//! A folder holds an **index** and **packs**. A pack is a file of up to 256 MB with the converted assets one after the
+//! other, each in two blocks: what the processor reads, and what goes to the graphics card. The index says where the blocks
+//! of an asset lie. It only grows: a record is added when an asset was stored, and it carries a check sum, so a crash or a
+//! full disk costs the last asset at most.
+//!
+//! An asset is found by its [`Key`], the hash of the files it was made of and of the converter's version. So a changed file
+//! leads to another key, and whoever goes back to the old file finds the old asset. To know the hashes without reading the
+//! files, the index also has the hash of every file that was read, with the size and time that its file on the disk had.
+//!
+//! Blocks of 64 KB or more start at a multiple of 64 KB, others at one of 4 KB. That is how DirectStorage likes to read
+//! them, and it could unpack them on the graphics card when [`Packing`] says so. Neither is built yet.
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{self, Write as _};
+use std::os::windows::fs::{FileExt as _, MetadataExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use ke_formats::{ResType, Sha256};
+use ke_reflect::{Reflect, binary, hash_bytes};
+
+use crate::asset::{AssetKind, Converter, Entry};
+
+const UNPOISONED: &str = "nothing panics while the store is locked";
+
+/// The first bytes of the index. The number counts up when the layout of the index or the packs changes.
+const MARK: &[u8; 16] = b"KE ASSETS     1\n";
+
+const SECTOR: u64 = 4 << 10;
+const TILE: u64 = 64 << 10;
+
+/// Names an asset by what it was made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+pub(crate) struct Key([u8; 16]);
+
+/// The hash of the content of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
+pub(crate) struct ContentHash([u8; 16]);
+
+/// Tells whether a file on the disk was changed, without reading it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+struct Stamp {
+    size: u64,
+    /// When it was written and made, as Windows counts.
+    times: [u64; 2],
+}
+
+/// A row of bytes in a pack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+struct Block {
+    offset: u64,
+    /// Its size in the pack.
+    size: u64,
+    /// The [`hash_bytes`] of what lies in the pack.
+    check: u64,
+    packing: Packing,
+}
+
+/// How the bytes of a block are packed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+enum Packing {
+    Plain,
+}
+
+/// Where an asset lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+struct Place {
+    pack: u32,
+    info: Block,
+    data: Block,
+}
+
+/// What the index consists of.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+enum Record {
+    /// An asset was stored.
+    Stored {
+        key: Key,
+        kind: AssetKind,
+        /// [`Converter::version`] of its kind.
+        version: u64,
+        name: Box<str>,
+        place: Place,
+    },
+    /// Its bytes were damaged.
+    Lost { key: Key },
+    /// The hashes that follow are of files that lie in this one.
+    File { path: Box<str>, stamp: Stamp },
+    /// The hash of a file: its name and type in the last `File`.
+    Hash { name: Box<str>, kind: u16, hash: ContentHash },
+}
+
+pub(crate) struct Store {
+    folder: PathBuf,
+    /// Locked as long as this program may add to the store. Another one then only reads.
+    _lock: Option<File>,
+    /// Off once a write has failed, so that a full disk is reported once.
+    writes: AtomicBool,
+    contents: Mutex<Contents>,
+}
+
+#[derive(Default)]
+struct Contents {
+    index: Option<File>,
+    entries: HashMap<Key, Stored>,
+    /// The newest asset of every name. The older ones are waste, but still found by who goes back to an older file.
+    newest: HashMap<(AssetKind, Box<str>), Key>,
+    /// How many bytes of every pack are waste.
+    waste: HashMap<u32, u64>,
+    packs: HashMap<u32, Arc<Pack>>,
+    /// The pack that is being filled, and where its next block goes.
+    open: u32,
+    end: u64,
+    /// Free places before the end, from their start to theirs. Small blocks go there.
+    gaps: Vec<(u64, u64)>,
+    files: HashMap<Box<str>, KnownFile>,
+    /// What the files on the disk looked like when they were last asked for. Asking takes longer than everything else.
+    stamps: HashMap<Box<str>, Option<Stamp>>,
+    /// The epoch they are of. The assets count them.
+    epoch: u32,
+    /// The file that the last hash in the index belongs to.
+    last_file: Option<Box<str>>,
+}
+
+struct Stored {
+    kind: AssetKind,
+    name: Box<str>,
+    place: Place,
+}
+
+struct KnownFile {
+    stamp: Stamp,
+    hashes: HashMap<(Box<str>, ResType), ContentHash>,
+}
+
+/// A file with converted assets. Windows lets only one thread at a time use a handle, so every thread takes its own.
+struct Pack {
+    path: PathBuf,
+    handles: Mutex<Vec<File>>,
+}
+
+/// A pack is closed when it has this size.
+const PACK_SIZE: u64 = 256 << 20;
+
+/// Less waste isn't worth converting the rest of a pack again.
+const WASTE_THAT_COUNTS: u64 = 32 << 20;
+
+impl Key {
+    /// Of no asset.
+    pub(crate) const NONE: Self = Self([0; 16]);
+
+    /// The key of an asset that a converter makes of files with these types and hashes.
+    pub(crate) fn new(kind: AssetKind, files: &[(ResType, ContentHash)]) -> Self {
+        let mut bytes = Converter::for_kind(kind).version().to_le_bytes().to_vec();
+        for (kind, hash) in files {
+            bytes.extend(kind.0.to_le_bytes());
+            bytes.extend(hash.0);
+        }
+        Self(first_half(Sha256::of(&bytes)))
+    }
+}
+
+impl ContentHash {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        Self(first_half(Sha256::of(bytes)))
+    }
+}
+
+/// 16 of the 32 bytes are more than enough to tell a few million files apart.
+fn first_half(hash: Sha256) -> [u8; 16] {
+    hash.0[..16].try_into().expect("a hash has 32 bytes")
+}
+
+impl Stamp {
+    fn of(path: &Path) -> io::Result<Self> {
+        let details = fs::metadata(path)?;
+        Ok(Self { size: details.len(), times: [details.last_write_time(), details.creation_time()] })
+    }
+}
+
+impl Store {
+    /// Opens the store in a folder, which is made when there is none.
+    ///
+    /// Whatever can't be read is left out and converted again.
+    pub(crate) fn open(folder: &Path) -> io::Result<Self> {
+        fs::create_dir_all(folder)?;
+        let lock = File::options().create(true).truncate(false).write(true).open(folder.join("lock"))?;
+        let lock = lock.try_lock().is_ok().then_some(lock);
+        let mut contents = Contents::default();
+        let is_intact = contents.read(folder);
+        let unused = contents.find_packs(folder)?;
+        if lock.is_some() {
+            contents.tidy(folder, &unused, is_intact)?;
+        } else {
+            ke_log::info!("another program uses {}; what this one converts is not stored", folder.display());
+        }
+        let writes = AtomicBool::new(lock.is_some());
+        Ok(Self { folder: folder.into(), _lock: lock, writes, contents: Mutex::new(contents) })
+    }
+
+    pub(crate) fn has(&self, key: Key) -> bool {
+        self.lock().entries.contains_key(&key)
+    }
+
+    /// Reads an asset. `None` when it isn't stored or damaged; then it is forgotten.
+    pub(crate) fn read(&self, key: Key) -> Option<Entry> {
+        let (pack, place) = {
+            let contents = self.lock();
+            let place = contents.entries.get(&key)?.place;
+            (contents.packs.get(&place.pack).cloned(), place)
+        };
+        let read = |block: Block| -> io::Result<Vec<u8>> {
+            let bytes = pack.as_ref().ok_or(io::ErrorKind::NotFound)?.read(block)?;
+            if hash_bytes(&bytes) == block.check { Ok(bytes) } else { Err(io::ErrorKind::InvalidData.into()) }
+        };
+        match read(place.info).and_then(|info| Ok(Entry { info, data: read(place.data)? })) {
+            Ok(entry) => Some(entry),
+            Err(error) => {
+                ke_log::warn!("a converted asset in {} is damaged and made again: {error}", self.folder.display());
+                self.forget(key);
+                None
+            }
+        }
+    }
+
+    /// Leaves out an asset whose bytes are no good.
+    pub(crate) fn forget(&self, key: Key) {
+        let result = self.lock().add(Record::Lost { key });
+        self.check(result);
+    }
+
+    /// Adds an asset, if this program may and the disk has room.
+    pub(crate) fn write(&self, key: Key, kind: AssetKind, name: &str, entry: &Entry) {
+        if self.writes.load(Ordering::Relaxed) && !self.has(key) {
+            let result = self.try_write(key, kind, name, entry);
+            self.check(result);
+        }
+    }
+
+    fn try_write(&self, key: Key, kind: AssetKind, name: &str, entry: &Entry) -> io::Result<()> {
+        let (pack, number, [info, data]) = {
+            let mut contents = self.lock();
+            contents.make_room(&self.folder, entry.data.len() as u64)?;
+            let places = [&entry.info, &entry.data].map(|bytes| contents.place(bytes.len() as u64));
+            (contents.packs[&contents.open].clone(), contents.open, places)
+        };
+        // The blocks belong to nobody else, so other threads can write theirs meanwhile.
+        pack.write(info, &entry.info)?;
+        pack.write(data, &entry.data)?;
+        let block = |offset, bytes: &[u8]| Block {
+            offset,
+            size: bytes.len() as u64,
+            check: hash_bytes(bytes),
+            packing: Packing::Plain,
+        };
+        let place = Place { pack: number, info: block(info, &entry.info), data: block(data, &entry.data) };
+        let version = Converter::for_kind(kind).version();
+        self.lock().add(Record::Stored { key, kind, version, name: name.into(), place })
+    }
+
+    /// The hash of a file inside of another on the disk, when it was read before and the outer one hasn't changed since.
+    ///
+    /// The outer file is looked at once in every epoch.
+    pub(crate) fn known_hash(&self, path: &Path, name: &str, kind: ResType) -> Option<ContentHash> {
+        let path_text = path.to_string_lossy();
+        let known = self.lock().stamps.get(&*path_text).copied();
+        let stamp = known.unwrap_or_else(|| {
+            let stamp = Stamp::of(path).ok();
+            self.lock().stamps.insert((*path_text).into(), stamp);
+            stamp
+        });
+        let contents = self.lock();
+        let file = contents.files.get(&*path_text).filter(|file| Some(file.stamp) == stamp)?;
+        file.hashes.get(&(name.into(), kind)).copied()
+    }
+
+    /// Files may have changed when a new epoch begins, so the next question about one looks again.
+    pub(crate) fn look_again_in(&self, epoch: u32) {
+        let mut contents = self.lock();
+        if epoch > contents.epoch {
+            contents.epoch = epoch;
+            contents.stamps.clear();
+        }
+    }
+
+    /// Reads a file with `read` and remembers its hash.
+    pub(crate) fn hash_while_reading<E>(
+        &self,
+        path: &Path,
+        (name, kind): (&str, ResType),
+        read: impl FnOnce() -> Result<Vec<u8>, E>,
+    ) -> Result<(ContentHash, Vec<u8>), E> {
+        // From before the reading: when the file changes meanwhile, the stamp is an old one and the hash isn't used again.
+        let stamp = Stamp::of(path);
+        let bytes = read()?;
+        let hash = ContentHash::of(&bytes);
+        if let Ok(stamp) = stamp {
+            let mut contents = self.lock();
+            let path: Box<str> = path.to_string_lossy().into();
+            contents.stamps.insert(path.clone(), Some(stamp));
+            let is_known = contents.files.get(&path).is_some_and(|file| file.stamp == stamp);
+            let mut result = Ok(());
+            if !is_known || contents.last_file.as_ref() != Some(&path) {
+                result = contents.add(Record::File { path, stamp });
+            }
+            let result = result.and_then(|()| contents.add(Record::Hash { name: name.into(), kind: kind.0, hash }));
+            drop(contents);
+            self.check(result);
+        }
+        Ok((hash, bytes))
+    }
+
+    fn check(&self, result: io::Result<()>) {
+        if let Err(error) = result
+            && self.writes.swap(false, Ordering::Relaxed)
+        {
+            ke_log::error!("converted assets can't be stored in {} any more: {error}", self.folder.display());
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Contents> {
+        self.contents.lock().expect(UNPOISONED)
+    }
+}
+
+impl Place {
+    fn bytes(self) -> u64 {
+        self.info.size + self.data.size
+    }
+}
+
+impl KnownFile {
+    fn new(stamp: Stamp) -> Self {
+        Self { stamp, hashes: HashMap::new() }
+    }
+}
+
+impl Contents {
+    /// Reads the index up to the first damaged record. Says whether there was none.
+    fn read(&mut self, folder: &Path) -> bool {
+        let Ok(index) = fs::read(folder.join("index")) else { return false };
+        let Some(mut rest) = index.strip_prefix(MARK) else { return false };
+        while let Some((head, content)) = rest.split_first_chunk::<8>() {
+            let [length, check] =
+                [&head[..4], &head[4..]].map(|word| u32::from_le_bytes(word.try_into().expect("half of 8 bytes")));
+            let Some((record, after)) = content.split_at_checked(length as usize) else { break };
+            if hash_bytes(record) as u32 != check {
+                break;
+            }
+            let Ok(record) = binary::from_bytes(record) else { break };
+            self.apply(record);
+            rest = after;
+        }
+        rest.is_empty()
+    }
+
+    /// Takes over what a record says.
+    fn apply(&mut self, record: Record) {
+        match record {
+            Record::Stored { key, kind, version, name, place } => {
+                // Nobody will ask for what an older converter has made.
+                if version != Converter::for_kind(kind).version() {
+                    *self.waste.entry(place.pack).or_default() += place.bytes();
+                    return;
+                }
+                if let Some(older) = self.newest.insert((kind, name.clone()), key)
+                    && older != key
+                    && let Some(older) = self.entries.get(&older)
+                {
+                    *self.waste.entry(older.place.pack).or_default() += older.place.bytes();
+                }
+                self.entries.insert(key, Stored { kind, name, place });
+            }
+            Record::Lost { key } => {
+                if let Some(lost) = self.entries.remove(&key) {
+                    *self.waste.entry(lost.place.pack).or_default() += lost.place.bytes();
+                }
+            }
+            Record::File { path, stamp } => {
+                let file = self.files.entry(path.clone()).or_insert_with(|| KnownFile::new(stamp));
+                if file.stamp != stamp {
+                    *file = KnownFile::new(stamp);
+                }
+                self.last_file = Some(path);
+            }
+            Record::Hash { name, kind, hash } => {
+                if let Some(file) = self.last_file.as_ref().and_then(|path| self.files.get_mut(path)) {
+                    file.hashes.insert((name, ResType(kind)), hash);
+                }
+            }
+        }
+    }
+
+    /// Finds the files with the assets that the index lists. Gives those that hold nothing, or more waste than anything else.
+    fn find_packs(&mut self, folder: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut used: HashMap<u32, u64> = HashMap::new();
+        for entry in self.newest.values().filter_map(|key| self.entries.get(key)) {
+            *used.entry(entry.place.pack).or_default() += entry.place.bytes();
+        }
+        let mut unused = Vec::new();
+        for file in fs::read_dir(folder)? {
+            let path = file?.path();
+            if path.extension().is_none_or(|extension| extension != "pack") {
+                continue;
+            }
+            let number = path.file_stem().and_then(|name| name.to_str()?.parse::<u32>().ok());
+            let is_useful = |number: &u32| {
+                let waste = self.waste.get(number).copied().unwrap_or(0);
+                used.get(number).is_some_and(|used| *used >= waste || waste < WASTE_THAT_COUNTS)
+            };
+            match number.filter(is_useful) {
+                Some(number) => drop(self.packs.insert(number, Arc::new(Pack::new(path)))),
+                None => unused.push(path),
+            }
+        }
+        Ok(unused)
+    }
+
+    /// Deletes files that hold nothing of use, and gets ready to add assets.
+    fn tidy(&mut self, folder: &Path, unused: &[PathBuf], is_intact: bool) -> io::Result<()> {
+        for path in unused {
+            ke_log::info!("{} is mostly waste and goes", path.display());
+            fs::remove_file(path)?;
+        }
+        let before = self.entries.len();
+        self.entries.retain(|_, entry| self.packs.contains_key(&entry.place.pack));
+        self.newest.retain(|_, key| self.entries.contains_key(key));
+        self.last_file = None;
+        // What lies behind the last known block is from before a crash.
+        self.open = self.packs.keys().max().copied().unwrap_or(0);
+        let blocks = self.entries.values().filter(|entry| entry.place.pack == self.open);
+        let blocks = blocks.flat_map(|entry| [entry.place.info, entry.place.data]);
+        self.end = blocks.map(|block| (block.offset + block.size).next_multiple_of(SECTOR)).max().unwrap_or(0);
+        if !is_intact || before != self.entries.len() {
+            self.rewrite(folder)?;
+        }
+        self.index = Some(File::options().append(true).open(folder.join("index"))?);
+        Ok(())
+    }
+
+    fn rewrite(&self, folder: &Path) -> io::Result<()> {
+        let mut index = MARK.to_vec();
+        // The newest go last, so that they are the newest again when the index is read.
+        let is_newest = |(key, entry): &(&Key, &Stored)| {
+            self.newest.get(&(entry.kind, entry.name.clone())).is_some_and(|newest| newest == *key)
+        };
+        let (newest, older): (Vec<_>, Vec<_>) = self.entries.iter().partition(is_newest);
+        for (key, Stored { kind, name, place }) in older.into_iter().chain(newest) {
+            let version = Converter::for_kind(*kind).version();
+            push(&mut index, &Record::Stored { key: *key, kind: *kind, version, name: name.clone(), place: *place });
+        }
+        for (path, file) in &self.files {
+            push(&mut index, &Record::File { path: path.clone(), stamp: file.stamp });
+            for ((name, kind), hash) in &file.hashes {
+                push(&mut index, &Record::Hash { name: name.clone(), kind: kind.0, hash: *hash });
+            }
+        }
+        // The old index stays whole until the new one is.
+        let new = folder.join("index.new");
+        fs::write(&new, index)?;
+        fs::rename(new, folder.join("index"))
+    }
+
+    /// Notes something here and in the index.
+    fn add(&mut self, record: Record) -> io::Result<()> {
+        let result = self.append(&record);
+        self.apply(record);
+        result
+    }
+
+    fn append(&mut self, record: &Record) -> io::Result<()> {
+        let Some(index) = &mut self.index else { return Ok(()) };
+        let mut bytes = Vec::new();
+        push(&mut bytes, record);
+        index.write_all(&bytes)
+    }
+
+    /// Starts a new pack when the open one is full.
+    fn make_room(&mut self, folder: &Path, size: u64) -> io::Result<()> {
+        if self.end > 0 && self.end + size > PACK_SIZE {
+            if self.packs.contains_key(&self.open) {
+                self.open += 1;
+            }
+            (self.end, self.gaps) = (0, Vec::new());
+        }
+        if !self.packs.contains_key(&self.open) {
+            let path = folder.join(format!("{:04}.pack", self.open));
+            File::create(&path)?;
+            self.packs.insert(self.open, Arc::new(Pack::new(path)));
+        }
+        Ok(())
+    }
+
+    /// Finds a place for a block in the open pack.
+    fn place(&mut self, size: u64) -> u64 {
+        let size = size.next_multiple_of(SECTOR);
+        if size < TILE
+            && let Some(gap) = self.gaps.iter_mut().find(|(start, end)| end - start >= size)
+        {
+            let start = gap.0;
+            gap.0 += size;
+            return start;
+        }
+        let start = if size < TILE { self.end } else { self.end.next_multiple_of(TILE) };
+        if start > self.end {
+            self.gaps.push((self.end, start));
+        }
+        self.end = start + size;
+        start
+    }
+}
+
+/// Adds a record to the bytes of an index: its length, its check sum, itself.
+fn push(index: &mut Vec<u8>, record: &Record) {
+    let bytes = binary::to_bytes(record);
+    index.extend((bytes.len() as u32).to_le_bytes());
+    index.extend((hash_bytes(&bytes) as u32).to_le_bytes());
+    index.extend(bytes);
+}
+
+impl Pack {
+    fn new(path: PathBuf) -> Self {
+        Self { path, handles: Mutex::default() }
+    }
+
+    fn read(&self, block: Block) -> io::Result<Vec<u8>> {
+        // An empty block may lie behind the end of the file.
+        if block.size == 0 {
+            return Ok(Vec::new());
+        }
+        self.with_handle(|file| {
+            // A damaged index can't ask for more than there is.
+            if block.offset.checked_add(block.size).is_none_or(|end| end > file.metadata().map_or(0, |file| file.len()))
+            {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            let mut bytes = vec![0; block.size as usize];
+            let mut done = 0;
+            while done < bytes.len() {
+                match file.seek_read(&mut bytes[done..], block.offset + done as u64)? {
+                    0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+                    count => done += count,
+                }
+            }
+            Ok(bytes)
+        })
+    }
+
+    fn write(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        self.with_handle(|file| {
+            let mut done = 0;
+            while done < bytes.len() {
+                done += file.seek_write(&bytes[done..], offset + done as u64)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn with_handle<T>(&self, work: impl FnOnce(&File) -> io::Result<T>) -> io::Result<T> {
+        let idle = self.handles.lock().expect(UNPOISONED).pop();
+        let file = match idle {
+            Some(file) => file,
+            None => File::options().read(true).write(true).open(&self.path)?,
+        };
+        let result = work(&file);
+        self.handles.lock().expect(UNPOISONED).push(file);
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A store in a folder of its own, which is deleted at the end of the test.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(test: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("ke-assets-{test}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            Self(folder)
+        }
+
+        fn open(&self) -> Store {
+            Store::open(&self.0).expect("the temporary folder can be written")
+        }
+
+        fn packs(&self) -> usize {
+            let files = fs::read_dir(&self.0).expect("the store is a folder");
+            files
+                .filter(|file| file.as_ref().is_ok_and(|file| file.path().extension().is_some_and(|e| e == "pack")))
+                .count()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn key(number: u8) -> Key {
+        Key([number; 16])
+    }
+
+    fn entry(number: u8, info: usize, data: usize) -> Entry {
+        Entry { info: vec![number; info], data: vec![number; data] }
+    }
+
+    #[test]
+    fn large_blocks_start_at_multiples_of_64_kb_and_small_ones_fill_the_gaps() {
+        let folder = Folder::new("blocks");
+        let store = folder.open();
+        let sizes = [(100, 70_000), (5000, 0), (300, 300), (60_000, 65_536), (10, 200_000), (20_000, 20_000)];
+        for (number, (info, data)) in (1..).zip(sizes) {
+            store.write(key(number), AssetKind::Texture, &number.to_string(), &entry(number, info, data));
+        }
+        let mut blocks = Vec::new();
+        for (number, (info, data)) in (1..).zip(sizes) {
+            assert_eq!(store.read(key(number)), Some(entry(number, info, data)));
+            let place = store.lock().entries[&key(number)].place;
+            blocks.extend([place.info, place.data]);
+        }
+        blocks.retain(|block| block.size > 0);
+        blocks.sort_by_key(|block| block.offset);
+        assert!(blocks.iter().all(|block| block.offset % if block.size < TILE { SECTOR } else { TILE } == 0));
+        assert!(blocks.is_sorted_by(|one, next| one.offset + one.size <= next.offset), "no two share a byte");
+        let end = blocks.last().map(|block| block.offset + block.size);
+        assert_eq!(end, Some(5 * TILE + 200_000), "{blocks:?}");
+    }
+
+    #[test]
+    fn older_assets_stay_until_they_are_most_of_a_pack() {
+        const LARGE: usize = 8 << 20;
+        let folder = Folder::new("waste");
+        let write = |numbers: std::ops::RangeInclusive<u8>| {
+            let store = folder.open();
+            for number in numbers {
+                store.write(key(number), AssetKind::Model, "changing", &entry(number, 10, LARGE));
+            }
+        };
+        write(1..=3);
+        let store = folder.open();
+        assert!((1..=3).all(|number| store.has(key(number))), "whoever goes back to an older file finds its asset");
+        drop(store);
+        write(4..=6);
+        let store = folder.open();
+        assert!(!(1..=6).any(|number| store.has(key(number))));
+        assert_eq!(folder.packs(), 0);
+        store.write(key(6), AssetKind::Model, "changing", &entry(6, 10, LARGE));
+        drop(store);
+        assert_eq!(folder.open().read(key(6)), Some(entry(6, 10, LARGE)));
+    }
+
+    #[test]
+    fn a_full_pack_is_followed_by_the_next() {
+        let folder = Folder::new("packs");
+        let half = PACK_SIZE as usize / 2 + 1;
+        let store = folder.open();
+        for number in 1..=2 {
+            store.write(key(number), AssetKind::Texture, &number.to_string(), &entry(number, 1, half));
+        }
+        assert_eq!(folder.packs(), 2);
+        assert!((1..=2).all(|number| store.read(key(number)).is_some_and(|entry| entry.data[half - 1] == number)));
+    }
+
+    #[test]
+    fn a_hash_counts_as_long_as_its_file_stays_the_same() {
+        let folder = Folder::new("hashes");
+        let store = folder.open();
+        let file = folder.0.join("game.bif");
+        fs::write(&file, b"archive").expect("the temporary folder can be written");
+        let id = ("wall", ResType::TGA);
+        assert_eq!(store.known_hash(&file, id.0, id.1), None);
+        let read = || io::Result::Ok(b"picture".to_vec());
+        let (hash, bytes) = store.hash_while_reading(&file, id, read).expect("nothing fails");
+        assert_eq!((hash, &bytes[..]), (ContentHash::of(b"picture"), &b"picture"[..]));
+        assert_eq!(store.known_hash(&file, id.0, id.1), Some(hash));
+        assert_eq!(store.known_hash(&file, id.0, ResType::TXI), None);
+        drop(store);
+        let store = folder.open();
+        assert_eq!(store.known_hash(&file, id.0, id.1), Some(hash), "also at the next start");
+        fs::write(&file, b"another").expect("the temporary folder can be written");
+        store.look_again_in(1);
+        assert_eq!(store.known_hash(&file, id.0, id.1), None);
+    }
+}

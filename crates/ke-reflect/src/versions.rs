@@ -97,6 +97,18 @@ pub(crate) fn definitions(root: &'static Type, reach: Reach) -> Vec<&'static Typ
     found
 }
 
+/// A number that changes with the stored form of a type or of any type in it. Documentation and limits don't count.
+///
+/// Whoever stores values with [`binary::to_bytes`](crate::binary::to_bytes) can tell by it whether they can still be read.
+pub fn layout_hash(ty: &'static Type) -> u64 {
+    let mut out = Encoder::new();
+    for ty in definitions(ty, Reach::Current) {
+        out.text(ty.name);
+        out.bytes(&layout(ty, ty.version).to_le_bytes());
+    }
+    out.hash()
+}
+
 fn visit(ty: &'static Type, found: &mut Vec<&'static Type>) {
     if is_definition(ty) {
         if let Some(same) = found.iter().find(|other| other.name == ty.name) {

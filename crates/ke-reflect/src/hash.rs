@@ -15,11 +15,12 @@ pub fn hash<T: Reflect>(value: &T) -> u64 {
 impl Encoder {
     /// The [`hash`] of everything collected so far.
     pub fn hash(&self) -> u64 {
-        hash_of(self.as_bytes())
+        hash_bytes(self.as_bytes())
     }
 }
 
-pub(crate) fn hash_of(bytes: &[u8]) -> u64 {
+/// The [`hash`] of bytes as they are. It finds damage; somebody who wants to can find other bytes with the same number.
+pub fn hash_bytes(bytes: &[u8]) -> u64 {
     let (blocks, rest) = bytes.as_chunks::<16>();
     let mut last = [0; 16];
     last[..rest.len()].copy_from_slice(rest);

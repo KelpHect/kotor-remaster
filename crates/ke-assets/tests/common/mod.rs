@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ke_assets::{Assets, Layers};
+use ke_assets::{Assets, Layers, Options};
 use ke_formats::model::made_up;
 use ke_formats::{Game, Install, ResId, ResRef, ResType, StoredName};
 use ke_jobs::Background;
@@ -54,10 +54,20 @@ impl TestInstall {
         Layers::new(self.open().resources().clone())
     }
 
-    /// Assets of this game, loaded by two threads.
+    /// Assets of this game, loaded by two threads and converted anew every time.
     pub fn assets(&self) -> Assets {
-        Assets::new(self.layers(), &Background::new(2).expect("threads start"), PLENTY)
+        assets(self.layers(), None)
     }
+
+    /// Assets of this game that are stored in its folder `store`.
+    pub fn stored_assets(&self) -> Assets {
+        assets(self.layers(), Some(self.path("store")))
+    }
+}
+
+/// Assets loaded by two threads.
+pub fn assets(layers: Layers, store: Option<PathBuf>) -> Assets {
+    Assets::new(layers, &Background::new(2).expect("threads start"), &Options { store, budget: PLENTY })
 }
 
 /// A key file that lists these files, and the archive that holds them.
@@ -118,6 +128,29 @@ pub fn model(names: &[(&str, &str)]) -> [Vec<u8>; 2] {
         assert!(found, "the model has no {old}");
     }
     [mdl, files.mdx]
+}
+
+pub const RED: [u8; 3] = [255, 0, 0];
+pub const BLUE: [u8; 3] = [0, 0, 255];
+
+/// A game with the model `hero`, which moves like `above`, and the texture `wall` on both, which has the texture `shine` as
+/// its environment.
+pub fn small_scene(test: &str) -> TestInstall {
+    let same = ["tar_wall01", "m01aa_01a_lm0", "fx_spark", "lens_flare1"].map(|texture| (texture, "wall"));
+    let [mdl, mdx] =
+        model(&[&same[..], &[("s_female02", "above"), ("v_chunk", "null"), ("plc_bench", "null")]].concat());
+    let [above_mdl, above_mdx] =
+        model(&[&same[..], &[("s_female02", "null"), ("v_chunk", "null"), ("plc_bench", "null")]].concat());
+    let files = [
+        ("hero.mdl", mdl),
+        ("hero.mdx", mdx),
+        ("above.mdl", above_mdl),
+        ("above.mdx", above_mdx),
+        ("wall.tga", tga(4, RED)),
+        ("wall.txi", b"envmaptexture shine".to_vec()),
+        ("shine.tga", tga(2, BLUE)),
+    ];
+    TestInstall::new(test, &files)
 }
 
 /// Waits until all is loaded.

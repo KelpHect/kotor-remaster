@@ -1,15 +1,17 @@
 use std::any::Any;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use ke_formats::model::NodeKind;
 use ke_formats::texture::Texture as Picture;
 use ke_formats::{FormatError, ResRef, ResType, Txi};
-use ke_reflect::{Reflect, binary};
+use ke_reflect::{DecodeError, Reflect, binary, hash, layout_hash};
 
 use crate::layers::{Found, Layers};
-use crate::{Clips, Model, NodeKind, Shape, Texture, convert, stand_in};
+use crate::{Model, Rig, Shape, Texture, convert, stand_in};
 
 /// What kind of content an asset is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
@@ -18,8 +20,8 @@ pub enum AssetKind {
     Texture,
     /// A [`Model`].
     Model,
-    /// The [`Clips`] of a model.
-    Clips,
+    /// The [`Rig`] of a model.
+    Rig,
     /// The [`Shape`] of a model.
     Shape,
 }
@@ -34,13 +36,13 @@ impl fmt::Display for AssetKind {
         f.pad(match self {
             Self::Texture => "texture",
             Self::Model => "model",
-            Self::Clips => "clips",
+            Self::Rig => "rig",
             Self::Shape => "shape",
         })
     }
 }
 
-/// Content that [`Assets`](crate::Assets) loads: [`Texture`], [`Model`], [`Clips`] and [`Shape`].
+/// Content that [`Assets`](crate::Assets) loads: [`Texture`], [`Model`], [`Rig`] and [`Shape`].
 pub trait Asset: Convert {}
 
 impl<T: Convert> Asset for T {}
@@ -58,11 +60,11 @@ pub trait Convert: Reflect + Any + Send + Sync {
 
     /// Makes it, and its data, from the content of those files.
     #[doc(hidden)]
-    fn convert(files: &[(ResType, Vec<u8>)]) -> Result<(Self, Vec<u8>), FormatError>;
+    fn convert(files: &[FileContent]) -> Result<(Self, Vec<u8>), FormatError>;
 
     /// The assets it can't be shown without.
     #[doc(hidden)]
-    fn needs(&self, name: &str) -> Vec<(AssetKind, Box<str>)>;
+    fn needs(&self, name: &str) -> Needs;
 
     /// What is shown when there is none.
     #[doc(hidden)]
@@ -138,8 +140,8 @@ pub enum AnyHandle {
     Texture(Handle<Texture>),
     /// Of a model.
     Model(Handle<Model>),
-    /// Of clips.
-    Clips(Handle<Clips>),
+    /// Of a rig.
+    Rig(Handle<Rig>),
     /// Of a shape.
     Shape(Handle<Shape>),
 }
@@ -149,7 +151,7 @@ impl AnyHandle {
         match kind {
             AssetKind::Texture => Self::Texture(Handle::new(slot)),
             AssetKind::Model => Self::Model(Handle::new(slot)),
-            AssetKind::Clips => Self::Clips(Handle::new(slot)),
+            AssetKind::Rig => Self::Rig(Handle::new(slot)),
             AssetKind::Shape => Self::Shape(Handle::new(slot)),
         }
     }
@@ -158,52 +160,64 @@ impl AnyHandle {
 /// An asset of any kind, for the code that treats all alike.
 pub(crate) type AnyAsset = Arc<dyn Any + Send + Sync>;
 
-/// An asset with what else came out of its conversion.
-pub(crate) struct Made {
-    /// How many bytes it takes without its data.
-    pub(crate) bytes: usize,
-    pub(crate) value: AnyAsset,
-    pub(crate) data: Vec<u8>,
-    pub(crate) needs: Vec<(AssetKind, Box<str>)>,
-}
+/// The assets that another one can't be shown without.
+pub(crate) type Needs = Vec<(AssetKind, Box<str>)>;
+
+/// An asset that was read from its stored form.
+pub(crate) type Read = Result<(AnyAsset, Needs), DecodeError>;
 
 /// The content of a file, and its type.
 pub(crate) type FileContent = (ResType, Vec<u8>);
 
+/// An asset as it is stored: in the binary form of its type, and its data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) info: Vec<u8>,
+    pub(crate) data: Vec<u8>,
+}
+
 /// What [`Convert`] does, for a kind that is only known when the program runs.
 pub(crate) struct Converter {
+    /// Another number for every change of a converter or of the type it makes.
+    version: LazyLock<u64>,
     pub(crate) files: fn(&Layers, &str) -> Result<Vec<Found>, String>,
-    pub(crate) make: fn(&str, &[FileContent]) -> Result<Made, FormatError>,
-    pub(crate) stand_in: fn() -> Made,
+    pub(crate) convert: fn(&[FileContent]) -> Result<Entry, FormatError>,
+    pub(crate) read: fn(&str, &[u8]) -> Read,
+    pub(crate) stand_in: fn() -> (AnyAsset, Vec<u8>),
 }
 
 impl Converter {
     const fn of<T: Convert>() -> Self {
         Self {
+            version: LazyLock::new(|| layout_hash(T::describe()) ^ hash(&(T::KIND, T::VERSION))),
             files: T::files,
-            make: |name, files| {
-                let (value, data) = T::convert(files)?;
-                Ok(Made {
-                    bytes: binary::to_bytes(&value).len(),
-                    needs: value.needs(name),
-                    value: Arc::new(value),
-                    data,
-                })
+            convert: |files| T::convert(files).map(Entry::new),
+            read: |name, info| {
+                let value = binary::from_bytes::<T>(info)?;
+                let needs = value.needs(name);
+                Ok((Arc::new(value), needs))
             },
             stand_in: || {
                 let (value, data) = T::stand_in();
-                Made { bytes: binary::to_bytes(&value).len(), value: Arc::new(value), data, needs: Vec::new() }
+                (Arc::new(value), data)
             },
         }
     }
 
     pub(crate) fn for_kind(kind: AssetKind) -> &'static Self {
-        match kind {
-            AssetKind::Texture => const { &Self::of::<Texture>() },
-            AssetKind::Model => const { &Self::of::<Model>() },
-            AssetKind::Clips => const { &Self::of::<Clips>() },
-            AssetKind::Shape => const { &Self::of::<Shape>() },
-        }
+        static ALL: [Converter; AssetKind::COUNT] =
+            [Converter::of::<Texture>(), Converter::of::<Model>(), Converter::of::<Rig>(), Converter::of::<Shape>()];
+        &ALL[kind as usize]
+    }
+
+    pub(crate) fn version(&self) -> u64 {
+        *self.version
+    }
+}
+
+impl Entry {
+    fn new<T: Convert>((value, data): (T, Vec<u8>)) -> Self {
+        Self { info: binary::to_bytes(&value), data }
     }
 }
 
@@ -217,8 +231,8 @@ impl Convert for Texture {
         Ok([picture].into_iter().chain(settings).collect())
     }
 
-    fn convert(files: &[(ResType, Vec<u8>)]) -> Result<(Self, Vec<u8>), FormatError> {
-        let read = |(kind, bytes): &(ResType, Vec<u8>)| Picture::read(*kind, bytes);
+    fn convert(files: &[FileContent]) -> Result<(Self, Vec<u8>), FormatError> {
+        let read = |(kind, bytes): &FileContent| Picture::read(*kind, bytes);
         let picture = read(&files[0])?;
         let beside = match files.get(1) {
             Some((ResType::TXI, text)) => Some(Txi::read(text)),
@@ -229,12 +243,12 @@ impl Convert for Texture {
         convert::texture(picture, settings)
     }
 
-    fn needs(&self, name: &str) -> Vec<(AssetKind, Box<str>)> {
+    fn needs(&self, name: &str) -> Needs {
         let Txi { environment, bumpy_shiny, bump_map, .. } = &self.settings;
-        let others = [environment, bumpy_shiny, bump_map].into_iter().flatten().map(ResRef::as_str);
         // The area says which texture `default` is.
-        let others = others.filter(|other| *other != "default" && *other != name && !other.is_empty());
-        others.map(|other| (AssetKind::Texture, other.into())).collect()
+        let others =
+            [environment, bumpy_shiny, bump_map].into_iter().flatten().filter(|name| name.as_str() != "default");
+        once_each(named(AssetKind::Texture, others.copied(), name))
     }
 
     fn stand_in() -> (Self, Vec<u8>) {
@@ -248,8 +262,23 @@ fn model_files(layers: &Layers, name: &str) -> Result<Vec<Found>, String> {
     Ok(vec![find(ResType::MDL)?, find(ResType::MDX)?])
 }
 
-fn read_model(files: &[(ResType, Vec<u8>)]) -> Result<ke_formats::model::Model, FormatError> {
+fn read_model(files: &[FileContent]) -> Result<ke_formats::model::Model, FormatError> {
     ke_formats::model::Model::read(&files[0].1, &files[1].1)
+}
+
+/// Names in the files of a model, as needs of the model `own`.
+fn named(
+    kind: AssetKind,
+    names: impl IntoIterator<Item = ResRef>,
+    own: &str,
+) -> impl Iterator<Item = (AssetKind, Box<str>)> {
+    let names = names.into_iter().filter(move |name| !name.is_empty() && name.as_str() != own);
+    names.map(move |name| (kind, name.as_str().into()))
+}
+
+fn once_each(needs: impl Iterator<Item = (AssetKind, Box<str>)>) -> Needs {
+    let needs: BTreeSet<_> = needs.collect();
+    needs.into_iter().collect()
 }
 
 impl Convert for Model {
@@ -260,16 +289,37 @@ impl Convert for Model {
         model_files(layers, name)
     }
 
-    fn convert(files: &[(ResType, Vec<u8>)]) -> Result<(Self, Vec<u8>), FormatError> {
-        read_model(files).map(convert::model)
+    fn convert(files: &[FileContent]) -> Result<(Self, Vec<u8>), FormatError> {
+        Ok(convert::model(&read_model(files)?))
     }
 
-    fn needs(&self, name: &str) -> Vec<(AssetKind, Box<str>)> {
+    fn needs(&self, name: &str) -> Needs {
+        let materials = self.meshes.iter().map(|mesh| &mesh.material);
+        let textures = materials.flat_map(|material| [material.texture, material.lightmap]).flatten();
+        let rig = (AssetKind::Rig, name.into());
+        once_each(named(AssetKind::Texture, textures, "").chain([rig]))
+    }
+
+    fn stand_in() -> (Self, Vec<u8>) {
+        convert::model(&stand_in::model())
+    }
+}
+
+impl Convert for Rig {
+    const KIND: AssetKind = AssetKind::Rig;
+    const VERSION: u32 = 1;
+
+    fn files(layers: &Layers, name: &str) -> Result<Vec<Found>, String> {
+        model_files(layers, name)
+    }
+
+    fn convert(files: &[FileContent]) -> Result<(Self, Vec<u8>), FormatError> {
+        Ok((Self::new(read_model(files)?), Vec::new()))
+    }
+
+    fn needs(&self, name: &str) -> Needs {
         let (mut textures, mut models) = (Vec::new(), Vec::new());
-        for mesh in &self.meshes {
-            textures.extend([mesh.material.texture, mesh.material.lightmap].into_iter().flatten());
-        }
-        for node in &self.nodes {
+        for node in &self.model().nodes {
             match &node.kind {
                 NodeKind::Light(light) => textures.extend(light.flares.iter().filter_map(|flare| flare.texture)),
                 NodeKind::Emitter(emitter) => {
@@ -277,44 +327,15 @@ impl Convert for Model {
                     models.extend(emitter.chunk);
                 }
                 NodeKind::Reference(reference) => models.extend(reference.model),
-                NodeKind::Dummy | NodeKind::Mesh(_) | NodeKind::Hidden | NodeKind::Camera => {}
+                NodeKind::Dummy | NodeKind::Mesh(_) | NodeKind::Camera => {}
             }
         }
-        let clips = (self.has_clips || self.supermodel.is_some()).then(|| (AssetKind::Clips, name.into()));
-        let named = |kind, names: Vec<ResRef>| {
-            names.into_iter().filter(|other| !other.is_empty()).map(move |other| (kind, Box::from(other.as_str())))
-        };
-        let models = named(AssetKind::Model, models).filter(|(_, other)| **other != *name);
-        let mut needs: Vec<_> = clips.into_iter().chain(named(AssetKind::Texture, textures)).chain(models).collect();
-        needs.sort_unstable();
-        needs.dedup();
-        needs
+        let above = named(AssetKind::Rig, self.model().supermodel, name);
+        once_each(above.chain(named(AssetKind::Texture, textures, "")).chain(named(AssetKind::Model, models, name)))
     }
 
     fn stand_in() -> (Self, Vec<u8>) {
-        stand_in::model()
-    }
-}
-
-impl Convert for Clips {
-    const KIND: AssetKind = AssetKind::Clips;
-    const VERSION: u32 = 1;
-
-    fn files(layers: &Layers, name: &str) -> Result<Vec<Found>, String> {
-        model_files(layers, name)
-    }
-
-    fn convert(files: &[(ResType, Vec<u8>)]) -> Result<(Self, Vec<u8>), FormatError> {
-        Ok((convert::clips(read_model(files)?), Vec::new()))
-    }
-
-    fn needs(&self, name: &str) -> Vec<(AssetKind, Box<str>)> {
-        let above = self.supermodel.filter(|above| above.as_str() != name);
-        above.map(|above| (AssetKind::Clips, above.as_str().into())).into_iter().collect()
-    }
-
-    fn stand_in() -> (Self, Vec<u8>) {
-        (Self::default(), Vec::new())
+        (Self::new(stand_in::model()), Vec::new())
     }
 }
 
@@ -326,11 +347,11 @@ impl Convert for Shape {
         model_files(layers, name)
     }
 
-    fn convert(files: &[(ResType, Vec<u8>)]) -> Result<(Self, Vec<u8>), FormatError> {
+    fn convert(files: &[FileContent]) -> Result<(Self, Vec<u8>), FormatError> {
         Ok((convert::shape(&read_model(files)?), Vec::new()))
     }
 
-    fn needs(&self, _: &str) -> Vec<(AssetKind, Box<str>)> {
+    fn needs(&self, _: &str) -> Needs {
         Vec::new()
     }
 

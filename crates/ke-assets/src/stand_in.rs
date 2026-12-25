@@ -5,7 +5,7 @@ use ke_formats::texture::{Arrangement, PixelFormat};
 use ke_formats::{Game, Txi, texture};
 use ke_math::{Quat, Vec2, Vec3};
 
-use crate::{Model, Texture, convert};
+use crate::{Texture, convert};
 
 /// Squares of magenta and black.
 pub(crate) fn texture() -> (Texture, Vec<u8>) {
@@ -26,7 +26,7 @@ pub(crate) fn texture() -> (Texture, Vec<u8>) {
 }
 
 /// A magenta cube of half a metre that stands on the ground.
-pub(crate) fn model() -> (Model, Vec<u8>) {
+pub(crate) fn model() -> model::Model {
     const MAGENTA: Vec3 = Vec3::new(1.0, 0.0, 1.0);
     let mut mesh = model::Mesh {
         kind: MeshKind::Rigid,
@@ -68,7 +68,7 @@ pub(crate) fn model() -> (Model, Vec<u8>) {
             mesh.faces.push(Face { normal, distance: 0.0, surface: 0, neighbours: [None; 3] });
         }
     }
-    convert::model(model::Model {
+    model::Model {
         game: Game::K1,
         name: "stand-in".into(),
         supermodel: None,
@@ -88,5 +88,5 @@ pub(crate) fn model() -> (Model, Vec<u8>) {
         animation_root: 0,
         animations: Vec::new(),
         rest: Tracks::default(),
-    })
+    }
 }

@@ -19,7 +19,7 @@ pub(super) fn direction(v: Vec3) -> u32 {
 /// Four weights in 16 bits each. When they add up to 1, the packed ones do too, so that a skin at rest stays where it is.
 pub(super) fn weights(weights: [f32; 4]) -> [u16; 4] {
     let mut packed = weights.map(|weight| (weight * 65_535.0).round() as u16);
-    if (weights.iter().sum::<f32>() - 1.0).abs() < 1e-3 {
+    if (weights.iter().sum::<f32>() - 1.0).abs() < 1e-5 {
         let sum: i32 = packed.iter().map(|weight| i32::from(*weight)).sum();
         let largest = (1..4).fold(0, |best, i| if packed[i] > packed[best] { i } else { best });
         packed[largest] = (i32::from(packed[largest]) + 65_535 - sum) as u16;

@@ -86,6 +86,7 @@ pub use compare::compare;
 pub use decode::{DecodeError, Decoder};
 pub use describe::{Describe, Field, Fields, Kind, Limits, Type, Variant};
 pub use encode::Encoder;
-pub use hash::hash;
+pub use hash::{hash, hash_bytes};
 pub use ke_reflect_derive::{Reflect, commands};
 pub use reflect::{Edit, Reflect};
+pub use versions::layout_hash;

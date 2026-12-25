@@ -1,15 +1,19 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 use std::time::{Duration, Instant};
 
-use ke_formats::ReadError;
+use ke_formats::{ReadError, ResType, model};
 use ke_jobs::{Background, Requests};
 use ke_reflect::Reflect;
 
-use crate::asset::{AnyAsset, AssetKind, Converter, Made};
+use crate::asset::AssetKind;
 use crate::layers::{Layer, Layers};
-use crate::{AnyHandle, Asset, Handle};
+use crate::load::{Fault, load, prepare};
+use crate::shelf::{Job, Outcome, Shelf};
+use crate::store::Store;
+use crate::{AnyHandle, Asset, Handle, Rig};
 
 const UNPOISONED: &str = "nothing panics while the assets are locked";
 
@@ -20,9 +24,24 @@ const UNPOISONED: &str = "nothing panics while the assets are locked";
 /// holds stays as long as the memory budget allows. When a file on the disk changes, or another module is mounted, assets
 /// that come from other files now are loaded again and change in their place.
 ///
+/// What an asset was converted to is stored on the disk, so that the next start only reads it.
+///
 /// Clones share everything. Any thread may use them.
 #[derive(Clone)]
-pub struct Assets(Arc<Shared>);
+pub struct Assets(Arc<Owner>);
+
+/// Ends the work on the threads when the last [`Assets`] goes.
+struct Owner(Arc<Shared>);
+
+/// How [`Assets`] use the machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// The folder for converted assets, which grows to a few GB with a whole game. Without one everything is converted anew
+    /// in every run.
+    pub store: Option<PathBuf>,
+    /// How many bytes may be loaded before assets that nobody holds are dropped.
+    pub budget: u64,
+}
 
 /// How soon an asset is needed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -78,7 +97,7 @@ pub struct Origin {
     pub places: Vec<String>,
 }
 
-/// How much is loaded.
+/// How much is loaded, and how it got there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct Usage {
     /// How many assets are loaded.
@@ -91,119 +110,43 @@ pub struct Usage {
     pub held_bytes: u64,
     /// How many are still to be loaded.
     pub waiting: u32,
+    /// How many were converted since the start.
+    pub converted: u32,
+    /// How many came from the store.
+    pub from_store: u32,
+    /// How many are left of those that are converted ahead of their use.
+    pub to_convert: u32,
 }
 
 struct Shared {
-    state: Mutex<Shelf>,
-    /// Signalled whenever a load ends.
-    load_ended: Condvar,
+    shelf: Mutex<Shelf>,
+    /// Signalled whenever a job ends.
+    job_ended: Condvar,
+    /// Every job reads it as long as it runs. The first one opens it.
+    store: RwLock<Storage>,
+    requests: Mutex<Requests<()>>,
 }
 
-/// Everything behind the lock.
-struct Shelf {
-    layers: Arc<Layers>,
-    /// Counts how often the layers changed.
-    epoch: u32,
-    names: [HashMap<Arc<str>, u32>; AssetKind::COUNT],
-    slots: Vec<Slot>,
-    /// Counts the changes that [`Assets::changes`] reports, and names the slot of each. A slot is in it once, with its latest.
-    changes: BTreeMap<u64, u32>,
-    revision: u64,
-    /// By priority. A slot that got another priority or was loaded since is skipped.
-    queues: [VecDeque<u32>; 3],
-    unfinished: u32,
-    problems: BTreeMap<(AssetKind, Arc<str>), String>,
-    /// Loaded assets that nobody holds, the longest unused first.
-    unheld: BTreeSet<(u64, u32)>,
-    clock: u64,
-    budget: u64,
-    bytes: u64,
-    held_bytes: u64,
-    requests: Requests<()>,
-    threads: usize,
-    /// Jobs that were given to the threads and haven't ended.
-    helpers: usize,
-}
-
-/// What is known of one asset.
-struct Slot {
-    kind: AssetKind,
-    name: Arc<str>,
-    /// The [`Hold`]s on it, and the held assets that need it.
-    holders: u32,
-    /// Somebody wants it without holding it.
-    asked: bool,
-    activity: Activity,
-    content: Option<Content>,
-    /// Whether [`Assets::get`] shows the content. Not when nobody held it while the layers changed, until it was compared with
-    /// the files.
-    shown: bool,
-    /// The epoch in which the content was compared with the files.
-    checked: u32,
-    revision: u64,
-    last_used: u64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Activity {
-    Idle,
-    Waiting(Priority),
-    Loading,
-}
-
-struct Content {
-    value: AnyAsset,
-    /// Gone once it was taken.
-    data: Option<Vec<u8>>,
-    /// Of value and data together.
-    bytes: u64,
-    needs: Vec<u32>,
-    /// `None` for a stand-in.
-    origin: Option<Origin>,
-}
-
-/// What a thread has to load.
-struct Job {
-    slot: u32,
-    kind: AssetKind,
-    name: Arc<str>,
-    layers: Arc<Layers>,
-    epoch: u32,
-}
-
-/// An asset that was made, and where from.
-struct Loaded {
-    made: Made,
-    origin: Origin,
+enum Storage {
+    Unopened(PathBuf),
+    Open(Box<Store>),
+    None,
 }
 
 impl Assets {
-    /// Starts with nothing loaded.
-    ///
-    /// `budget` is how many bytes may be loaded before assets that nobody holds are dropped.
-    pub fn new(layers: Layers, background: &Background, budget: u64) -> Self {
-        Self(Arc::new(Shared {
-            state: Mutex::new(Shelf {
-                layers: Arc::new(layers),
-                epoch: 0,
-                names: Default::default(),
-                slots: Vec::new(),
-                changes: BTreeMap::new(),
-                revision: 0,
-                queues: Default::default(),
-                unfinished: 0,
-                problems: BTreeMap::new(),
-                unheld: BTreeSet::new(),
-                clock: 0,
-                budget,
-                bytes: 0,
-                held_bytes: 0,
-                requests: background.requests(),
-                threads: background.threads(),
-                helpers: 0,
-            }),
-            load_ended: Condvar::new(),
-        }))
+    /// Starts with nothing loaded. When the store can't be opened, the log says so and everything works without it.
+    pub fn new(layers: Layers, background: &Background, options: &Options) -> Self {
+        let shared = Shared {
+            shelf: Mutex::new(Shelf::new(layers, background.threads(), options.budget)),
+            job_ended: Condvar::new(),
+            store: RwLock::new(options.store.clone().map_or(Storage::None, Storage::Unopened)),
+            requests: Mutex::new(background.requests()),
+        };
+        let this = Self(Arc::new(Owner(Arc::new(shared))));
+        // Nobody has to wait for that, and the first asset comes sooner.
+        this.lock().open_store();
+        Shared::call_threads(this.shared());
+        this
     }
 
     /// The handle of the asset with this name, without regard to case. It is the same whenever it is asked for, whether there
@@ -214,38 +157,37 @@ impl Assets {
 
     /// The name of an asset.
     pub fn name<T: Asset>(&self, handle: Handle<T>) -> Arc<str> {
-        self.lock().slots[handle.slot as usize].name.clone()
+        self.lock().name(handle.slot)
     }
 
     /// Loads an asset and what it needs, and keeps it until the hold is dropped.
     pub fn hold<T: Asset>(&self, handle: Handle<T>, priority: Priority) -> Hold<T> {
-        let mut shelf = self.lock();
-        shelf.hold(handle.slot, priority);
-        shelf.call_threads(&self.0);
+        self.change(|shelf| shelf.hold(handle.slot, priority));
         Hold { handle, assets: self.clone() }
     }
 
     /// Loads an asset and what it needs, without keeping it beyond the memory budget.
     pub fn ask<T: Asset>(&self, handle: Handle<T>, priority: Priority) {
-        let mut shelf = self.lock();
-        shelf.slots[handle.slot as usize].asked = true;
-        shelf.want(handle.slot, priority);
-        shelf.call_threads(&self.0);
+        self.change(|shelf| shelf.ask(handle.slot, priority));
     }
 
     /// What there is of an asset right now. Never waits for loading.
     pub fn get<T: Asset>(&self, handle: Handle<T>) -> State<T> {
-        let shelf = self.lock();
-        let slot = &shelf.slots[handle.slot as usize];
-        let Some(content) = slot.content.as_ref().filter(|_| slot.shown) else { return State::Waiting };
-        let value = content.value.clone().downcast().expect("a slot holds what its kind says");
-        if content.origin.is_some() { State::Ready(value) } else { State::StandIn(value) }
+        let Some((value, is_stand_in)) = self.lock().shown(handle.slot) else { return State::Waiting };
+        let value = value.downcast().expect("a slot holds what its kind says");
+        if is_stand_in { State::StandIn(value) } else { State::Ready(value) }
     }
 
     /// Hands out the data of a loaded asset: pixels, or vertices and meshlets. Whoever brings it to the graphics card takes
     /// it once; it isn't kept a second time in main memory. `None` when it isn't loaded or was taken.
     pub fn take_data<T: Asset>(&self, handle: Handle<T>) -> Option<Vec<u8>> {
-        self.lock().slots[handle.slot as usize].content.as_mut()?.data.take()
+        self.lock().take_data(handle.slot)
+    }
+
+    /// Loads the data of an asset again that was taken, because the graphics card has lost it. The asset is among the
+    /// [`changes`](Self::changes) when it is there.
+    pub fn restore_data<T: Asset>(&self, handle: Handle<T>) {
+        self.change(|shelf| shelf.restore_data(handle.slot));
     }
 
     /// Whether an asset and everything it needs is loaded, or known to be missing.
@@ -253,32 +195,33 @@ impl Assets {
         self.lock().is_complete(handle.slot)
     }
 
+    /// The models that `ke_anim::Skeleton` is made from: that of the rig, then the one it builds on, and so on. `None` until
+    /// all are loaded.
+    pub fn rigs(&self, handle: Handle<Rig>) -> Option<Vec<Arc<model::Model>>> {
+        let mut rigs: Vec<Arc<model::Model>> = Vec::new();
+        let (mut next, mut seen) = (Some(handle), BTreeSet::new());
+        while let Some(handle) = next {
+            // A broken mod can lead back to where it started.
+            if !seen.insert(handle) {
+                break;
+            }
+            let model = self.get(handle).shown()?.model().clone();
+            next = model.supermodel.map(|name| self.handle(name.as_str()));
+            rigs.push(model);
+        }
+        Some(rigs)
+    }
+
     /// The assets that were loaded, swapped or dropped since the last call with the same `seen`, which starts at 0.
     pub fn changes(&self, seen: &mut u64) -> Vec<AnyHandle> {
-        let shelf = self.lock();
-        let new =
-            shelf.changes.range(*seen + 1..).map(|(_, slot)| AnyHandle::new(shelf.slots[*slot as usize].kind, *slot));
-        let new = new.collect();
-        *seen = shelf.revision;
-        new
+        self.lock().changes(seen)
     }
 
     /// Searches these layers from now on.
     ///
     /// Held assets that come from other files there are loaded again and stay as they are until then.
     pub fn mount(&self, layers: Layers) {
-        let mut shelf = self.lock();
-        shelf.layers = Arc::new(layers);
-        shelf.epoch += 1;
-        for index in 0..shelf.slots.len() as u32 {
-            let slot = &mut shelf.slots[index as usize];
-            if slot.holders > 0 {
-                shelf.want(index, Priority::Now);
-            } else {
-                slot.shown = false;
-            }
-        }
-        shelf.call_threads(&self.0);
+        self.change(|shelf| shelf.mount(layers));
     }
 
     /// Looks for loose files that came, went or changed, and loads what depends on them again.
@@ -289,69 +232,92 @@ impl Assets {
     ///
     /// Fails when Windows can't list a folder.
     pub fn refresh(&self) -> Result<(), ReadError> {
-        let layers = self.layers();
-        self.mount(layers.reread()?);
+        self.mount(self.layers().reread()?);
         Ok(())
     }
 
     /// The layers that are searched.
     pub fn layers(&self) -> Arc<Layers> {
-        self.lock().layers.clone()
+        self.lock().layers()
+    }
+
+    /// Converts all textures and models that can be found now, while nothing else is to be loaded, so that later loading only
+    /// reads them. Without a store that is of no use.
+    pub fn convert_all(&self) {
+        let layers = self.layers();
+        let textures = [ResType::TPC, ResType::DDS, ResType::TGA].map(|kind| layers.names(kind));
+        let textures: BTreeSet<Box<str>> = textures.into_iter().flatten().collect();
+        let models = layers.names(ResType::MDL);
+        let kinds = [AssetKind::Model, AssetKind::Rig, AssetKind::Shape];
+        let models = models.iter().flat_map(|name| kinds.map(|kind| (kind, Arc::from(&**name))));
+        let all = models.chain(textures.iter().map(|name| (AssetKind::Texture, Arc::from(&**name))));
+        self.change(|shelf| shelf.convert_ahead(all));
     }
 
     /// Everything that turned out to be missing or broken, in the order of the names.
     pub fn problems(&self) -> Vec<Problem> {
-        let shelf = self.lock();
-        let problem = |((kind, name), text): (&(AssetKind, Arc<str>), &String)| {
-            let slot = shelf.names[*kind as usize].get(name);
-            let needs = |other: &&Slot| {
-                slot.is_some_and(|slot| other.content.as_ref().is_some_and(|content| content.needs.contains(slot)))
-            };
-            let mut needed_by: Vec<Box<str>> =
-                shelf.slots.iter().filter(needs).map(|other| (*other.name).into()).collect();
-            needed_by.sort_unstable();
-            Problem { kind: *kind, name: (**name).into(), text: text.clone(), needed_by }
-        };
-        shelf.problems.iter().map(problem).collect()
+        self.lock().problems()
     }
 
     /// Where an asset came from. `None` when it isn't loaded or a stand-in.
     pub fn origin<T: Asset>(&self, handle: Handle<T>) -> Option<Origin> {
-        self.lock().slots[handle.slot as usize].content.as_ref()?.origin.clone()
+        self.lock().origin(handle.slot)
     }
 
     /// How much is loaded.
     pub fn usage(&self) -> Usage {
-        let shelf = self.lock();
-        let loaded = shelf.slots.iter().filter(|slot| slot.content.is_some()).count();
-        let (bytes, held_bytes, waiting) = (shelf.bytes, shelf.held_bytes, shelf.unfinished);
-        Usage { loaded: loaded as u32, bytes, held_bytes, waiting }
+        self.lock().usage()
     }
 
     /// Changes how many bytes may be loaded before assets that nobody holds are dropped.
     pub fn set_budget(&self, bytes: u64) {
-        let mut shelf = self.lock();
-        shelf.budget = bytes;
-        shelf.make_room();
+        self.lock().set_budget(bytes);
     }
 
     /// Waits until everything that was asked for is loaded, for tools, tests and threads that have nothing else to do. Says
     /// whether it was in time.
     pub fn wait(&self, longest: Duration) -> bool {
+        self.wait_until(longest, |usage| usage.waiting == 0)
+    }
+
+    /// Waits until everything that [`convert_all`](Self::convert_all) listed is converted. Says whether it was in time.
+    pub fn wait_for_conversion(&self, longest: Duration) -> bool {
+        self.wait_until(longest, |usage| usage.waiting + usage.to_convert == 0)
+    }
+
+    fn wait_until(&self, longest: Duration, is_done: impl Fn(&Usage) -> bool) -> bool {
         let end = Instant::now() + longest;
         let mut shelf = self.lock();
-        while shelf.unfinished > 0 {
+        while !is_done(&shelf.usage()) {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
             }
-            shelf = self.0.load_ended.wait_timeout(shelf, left).expect(UNPOISONED).0;
+            shelf = self.shared().job_ended.wait_timeout(shelf, left).expect(UNPOISONED).0;
         }
         true
     }
 
+    fn shared(&self) -> &Arc<Shared> {
+        &self.0.0
+    }
+
     fn lock(&self) -> MutexGuard<'_, Shelf> {
-        self.0.lock()
+        self.shared().lock()
+    }
+
+    /// Does something that can give the threads more to do.
+    fn change(&self, action: impl FnOnce(&mut Shelf)) {
+        action(&mut self.lock());
+        Shared::call_threads(self.shared());
+    }
+}
+
+impl Drop for Owner {
+    /// Closes the store, so that it can be opened again right after. That waits for the jobs that have begun.
+    fn drop(&mut self) {
+        self.0.lock().close();
+        *self.0.store.write().expect(UNPOISONED) = Storage::None;
     }
 }
 
@@ -381,9 +347,7 @@ impl<T: Asset> Clone for Hold<T> {
 
 impl<T: Asset> Drop for Hold<T> {
     fn drop(&mut self) {
-        let mut shelf = self.assets.lock();
-        shelf.release(self.handle.slot);
-        shelf.make_room();
+        self.assets.lock().release(self.handle.slot);
     }
 }
 
@@ -399,246 +363,75 @@ impl<T> State<T> {
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Shelf> {
-        self.state.lock().expect(UNPOISONED)
+        self.shelf.lock().expect(UNPOISONED)
     }
 
-    /// Loads the most urgent asset. Runs on a background thread.
+    /// Gives threads something to do, as long as there is more to do than there are threads at it.
+    fn call_threads(this: &Arc<Self>) {
+        let wanted = this.lock().take_helpers();
+        let mut requests = this.requests.lock().expect(UNPOISONED);
+        // The results are nothing; taking them only empties the list.
+        while requests.take_ready().is_some() {}
+        for _ in 0..wanted {
+            let shared = Arc::downgrade(this);
+            requests.ask(move || Self::work(&shared));
+        }
+    }
+
+    /// Does the most urgent job. Runs on a background thread, and lets others have it between two jobs.
     fn work(shared: &Weak<Self>) {
         // Gone with the last `Assets`: nobody wants the rest.
         let Some(this) = shared.upgrade() else { return };
+        let storage = this.open_storage();
         let Some(job) = this.lock().next_job() else { return };
+        let store = if let Storage::Open(store) = &*storage { Some(&**store) } else { None };
         // A panic is a fault of the converter. It costs this asset, not the game.
-        let result = catch_unwind(AssertUnwindSafe(|| load(&job)));
-        let result = result.unwrap_or_else(|_| Err("the converter failed; the log says where".into()));
-        let mut shelf = this.lock();
-        shelf.finish(&job, result);
-        shelf.call_threads(&this);
-        drop(shelf);
-        this.load_ended.notify_all();
-    }
-}
-
-/// Finds, reads and converts an asset. The error says what is missing or broken.
-fn load(job: &Job) -> Result<Loaded, String> {
-    let converter = Converter::for_kind(job.kind);
-    let files = (converter.files)(&job.layers, &job.name).map_err(|missing| format!("there is no {missing}"))?;
-    let read = |file: &crate::Found| file.read().map(|bytes| (file.kind(), bytes));
-    let contents = files.iter().map(read).collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
-    let made = (converter.make)(&job.name, &contents).map_err(|error| format!("{}: {error}", files[0].place()))?;
-    let places = files.iter().map(|file| file.place().into_owned()).collect();
-    Ok(Loaded { made, origin: Origin { layer: files[0].layer(), places } })
-}
-
-impl Shelf {
-    /// The slot of a name, which is made when there is none yet.
-    fn slot(&mut self, kind: AssetKind, name: &str) -> u32 {
-        if let Some(slot) = self.names[kind as usize].get(name) {
-            return *slot;
-        }
-        let name: Arc<str> = name.to_ascii_lowercase().into();
-        let new = self.slots.len() as u32;
-        let slot = *self.names[kind as usize].entry(name.clone()).or_insert(new);
-        if slot == new {
-            self.slots.push(Slot {
-                kind,
-                name,
-                holders: 0,
-                asked: false,
-                activity: Activity::Idle,
-                content: None,
-                shown: false,
-                checked: 0,
-                revision: 0,
-                last_used: 0,
-            });
-        }
-        slot
+        let outcome = catch_unwind(AssertUnwindSafe(|| Self::run(&job, store)));
+        drop(storage);
+        let fault = || Outcome::Faulty(Fault::Broken("the converter failed; the log says where".into()));
+        this.lock().finish(job, outcome.unwrap_or_else(|_| fault()));
+        this.job_ended.notify_all();
+        Self::call_threads(&this);
     }
 
-    fn hold(&mut self, index: u32, priority: Priority) {
-        self.slots[index as usize].holders += 1;
-        if self.slots[index as usize].holders == 1 {
-            let slot = &self.slots[index as usize];
-            if let Some(content) = &slot.content {
-                self.unheld.remove(&(slot.last_used, index));
-                self.held_bytes += content.bytes;
-                for need in content.needs.clone() {
-                    self.hold(need, priority);
+    fn open_storage(&self) -> RwLockReadGuard<'_, Storage> {
+        let storage = self.store.read().expect(UNPOISONED);
+        if !matches!(*storage, Storage::Unopened(_)) {
+            return storage;
+        }
+        drop(storage);
+        let mut storage = self.store.write().expect(UNPOISONED);
+        // Another thread may have been quicker.
+        if let Storage::Unopened(folder) = &*storage {
+            *storage = match Store::open(folder) {
+                Ok(store) => Storage::Open(Box::new(store)),
+                Err(error) => {
+                    ke_log::error!("converted assets aren't stored in {}: {error}", folder.display());
+                    Storage::None
                 }
-            }
-        }
-        self.want(index, priority);
-    }
-
-    fn release(&mut self, index: u32) {
-        let slot = &mut self.slots[index as usize];
-        slot.holders -= 1;
-        if slot.holders > 0 {
-            return;
-        }
-        self.clock += 1;
-        slot.last_used = self.clock;
-        if let Some(content) = &slot.content {
-            self.unheld.insert((slot.last_used, index));
-            self.held_bytes -= content.bytes;
-            for need in content.needs.clone() {
-                self.release(need);
-            }
-        }
-    }
-
-    /// Puts a slot into the queue when its content isn't there or may be out of date.
-    fn want(&mut self, index: u32, priority: Priority) {
-        let slot = &mut self.slots[index as usize];
-        let is_current = slot.content.is_some() && slot.checked == self.epoch;
-        match slot.activity {
-            Activity::Idle if is_current => return,
-            Activity::Idle => self.unfinished += 1,
-            Activity::Waiting(before) if before >= priority => return,
-            Activity::Waiting(_) => {}
-            // `finish` looks whether the layers have changed since.
-            Activity::Loading => return,
-        }
-        slot.activity = Activity::Waiting(priority);
-        self.queues[priority as usize].push_back(index);
-    }
-
-    /// Gives threads something to do, as long as there is more to load than there are threads at it.
-    fn call_threads(&mut self, shared: &Arc<Shared>) {
-        // The results are nothing; taking them only empties the list.
-        while self.requests.take_ready().is_some() {}
-        let wanted = self.threads.min(self.queues.iter().map(VecDeque::len).sum());
-        while self.helpers < wanted {
-            self.helpers += 1;
-            let shared = Arc::downgrade(shared);
-            self.requests.ask(move || Shared::work(&shared));
-        }
-    }
-
-    fn next_job(&mut self) -> Option<Job> {
-        loop {
-            let queue = self.queues.iter().enumerate().rev().find(|(_, queue)| !queue.is_empty());
-            let Some((priority, _)) = queue else {
-                self.helpers -= 1;
-                return None;
             };
-            let index = self.queues[priority].pop_front()?;
-            let slot = &mut self.slots[index as usize];
-            if !matches!(slot.activity, Activity::Waiting(wanted) if wanted as usize == priority) {
-                continue;
-            }
-            if slot.holders == 0 && !slot.asked {
-                slot.activity = Activity::Idle;
-                self.unfinished -= 1;
-                continue;
-            }
-            slot.activity = Activity::Loading;
-            let (kind, name) = (slot.kind, slot.name.clone());
-            return Some(Job { slot: index, kind, name, layers: self.layers.clone(), epoch: self.epoch });
         }
+        drop(storage);
+        self.store.read().expect(UNPOISONED)
     }
 
-    /// Takes the result of a job.
-    fn finish(&mut self, job: &Job, result: Result<Loaded, String>) {
-        self.helpers -= 1;
-        self.unfinished -= 1;
-        let slot = &mut self.slots[job.slot as usize];
-        slot.activity = Activity::Idle;
-        slot.checked = job.epoch;
-        let key = (job.kind, job.name.clone());
-        match result {
-            Ok(Loaded { made, origin }) => {
-                self.problems.remove(&key);
-                self.set_content(job.slot, made, Some(origin));
-            }
-            Err(problem) => {
-                if self.problems.get(&key) != Some(&problem) {
-                    ke_log::warn!("{} {}: {problem}", job.kind, job.name);
-                }
-                self.problems.insert(key, problem);
-                let had =
-                    self.slots[job.slot as usize].content.as_ref().is_some_and(|content| content.origin.is_some());
-                // A file that is being saved can be unreadable for a moment. What was there before is better than a stand-in.
-                if !had {
-                    self.set_content(job.slot, (Converter::for_kind(job.kind).stand_in)(), None);
+    fn run(job: &Job, store: Option<&Store>) -> Outcome {
+        if let Some(store) = store {
+            store.look_again_in(job.epoch());
+        }
+        match job {
+            Job::OpenStore => Outcome::Unchanged,
+            Job::Load { kind, name, known, layers, .. } => match load(layers, *kind, name, *known, store) {
+                Ok(None) => Outcome::Unchanged,
+                Ok(Some(loaded)) => Outcome::Loaded(Box::new(loaded)),
+                Err(fault) => Outcome::Faulty(fault),
+            },
+            Job::Prepare { kind, name, layers, .. } => {
+                match store.map_or(Ok(false), |store| prepare(layers, *kind, name, store)) {
+                    Ok(is_new) => Outcome::Prepared { is_new },
+                    Err(fault) => Outcome::Faulty(fault),
                 }
             }
         }
-        if job.epoch == self.epoch {
-            let slot = &mut self.slots[job.slot as usize];
-            slot.shown = true;
-            slot.asked = false;
-        } else {
-            self.want(job.slot, Priority::Now);
-        }
-        self.make_room();
-    }
-
-    fn set_content(&mut self, index: u32, made: Made, origin: Option<Origin>) {
-        let Made { bytes, value, data, needs } = made;
-        let needs: Vec<u32> = needs.iter().map(|(kind, name)| self.slot(*kind, name)).collect();
-        let bytes = (bytes + data.len()) as u64;
-        let content = Content { value, data: Some(data), bytes, needs: needs.clone(), origin };
-        let slot = &mut self.slots[index as usize];
-        let before = slot.content.replace(content);
-        let is_held = slot.holders > 0;
-        self.bytes += bytes;
-        if is_held {
-            self.held_bytes += bytes;
-            for need in needs {
-                self.hold(need, Priority::Now);
-            }
-        } else {
-            self.clock += 1;
-            let last_used = std::mem::replace(&mut slot.last_used, self.clock);
-            self.unheld.remove(&(last_used, index));
-            self.unheld.insert((self.clock, index));
-        }
-        // After the new needs are held, so that what both have in common stays.
-        if let Some(before) = before {
-            self.bytes -= before.bytes;
-            if is_held {
-                self.held_bytes -= before.bytes;
-                before.needs.into_iter().for_each(|need| self.release(need));
-            }
-        }
-        self.note_change(index);
-    }
-
-    /// Drops what nobody has held for the longest time until the rest fits into the budget.
-    fn make_room(&mut self) {
-        while self.bytes > self.budget
-            && let Some((_, index)) = self.unheld.pop_first()
-        {
-            let slot = &mut self.slots[index as usize];
-            slot.shown = false;
-            if let Some(content) = slot.content.take() {
-                self.bytes -= content.bytes;
-            }
-            self.note_change(index);
-        }
-    }
-
-    fn note_change(&mut self, index: u32) {
-        self.revision += 1;
-        let slot = &mut self.slots[index as usize];
-        self.changes.remove(&slot.revision);
-        slot.revision = self.revision;
-        self.changes.insert(self.revision, index);
-    }
-
-    fn is_complete(&self, index: u32) -> bool {
-        let (mut open, mut seen) = (vec![index], BTreeSet::new());
-        while let Some(index) = open.pop() {
-            let slot = &self.slots[index as usize];
-            if slot.checked != self.epoch {
-                return false;
-            }
-            let Some(content) = &slot.content else { return false };
-            if seen.insert(index) {
-                open.extend(&content.needs);
-            }
-        }
-        true
     }
 }

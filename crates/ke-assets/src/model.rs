@@ -1,9 +1,10 @@
-use ke_formats::model::{Dirt, Emitter, Light, ModelClass, Reference, Track, TrackSpan, Tracks, UvScroll};
-use ke_formats::{Game, ResRef};
+use ke_formats::ResRef;
+use ke_formats::model::{Dirt, UvScroll};
 use ke_math::{Quat, Vec2, Vec3};
 use ke_reflect::Reflect;
 
-/// A model as it is drawn: its nodes, and its triangles in meshlets.
+/// What is drawn of a model: its triangles, cut into meshlets, and their materials. The [`Rig`](crate::Rig) says where the
+/// nodes are that they hang on.
 ///
 /// The vertices, meshlets and triangles are the asset's [data](crate::Assets::take_data), which goes to the graphics card in
 /// one piece. [`Geometry`] says where the parts of a mesh lie in it. All of it is in little-endian order and at multiples of
@@ -12,7 +13,8 @@ use ke_reflect::Reflect;
 /// | Part | Bytes each | Content |
 /// |---|---|---|
 /// | positions | 12 | `float3`, the exact numbers of the file |
-/// | surfaces | 16 | normal, `float2` texture coordinates, lightmap coordinates |
+/// | surfaces | 12 | normal, then `float2`, the texture coordinates of the file |
+/// | lightmap coordinates | 8 | `float2`, those of the file |
 /// | tangents | 12 | along V, against U, normal, for bump maps |
 /// | pulls | 12 | four weights of 16 bits, then four joints of 8 bits |
 /// | constraints | 4 | `float`, how far a vertex of cloth may swing |
@@ -20,85 +22,27 @@ use ke_reflect::Reflect;
 /// | triangles | 4 | three vertices of the meshlet, 8 bits each, the first one lowest |
 ///
 /// Directions take 32 bits: an octahedron folded onto a square, X and Y with 16 bits each from -32767 to 32767. The files
-/// also have normals without a length, which light nothing; [`Meshlet::NO_DIRECTION`] stands for them. Lightmap coordinates
-/// take 16 bits each from 0 to 65535 and are stretched by [`Material::lightmap_frame`].
+/// also have normals without a length, which light nothing; [`Meshlet::NO_DIRECTION`] stands for them.
+///
+/// Positions and coordinates aren't packed. In 16 bits the seams between the meshes of a room would open by up to a
+/// millimetre, and textures that repeat many times would swim. It costs 1 to 2 MB in a large area.
 ///
 /// Triangles stay in the order of the file, because surfaces that let light through look different in another order. So
 /// meshlets have to be drawn in their order, too. A vertex that two meshlets use is there twice.
-#[derive(Clone, Debug, PartialEq, Reflect)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Model {
-    /// The name inside the file, which may differ from the asset's.
-    pub name: Box<str>,
-    /// The game whose format the file has.
-    pub game: Game,
-    /// What the model is for.
-    pub class: ModelClass,
-    /// Two flags of the file whose use depends on the class.
-    pub subclass: u8,
-    /// Whether the fog of an area covers the model. Skies turn it off.
-    pub fog: bool,
-    /// The model whose clips this one also plays.
-    pub supermodel: Option<ResRef>,
-    /// How much longer this model's bones are than its supermodel's. It scales the positions in inherited clips.
-    pub animation_scale: f32,
-    /// Clips move only this node and those below it. It is the first node, except on heads, where it is the neck.
-    pub animation_root: u32,
-    /// Whether the file has clips of its own.
-    pub has_clips: bool,
-    /// All nodes, each after its parent and before the parent's next child.
-    pub nodes: Vec<Node>,
-    /// The meshes that are drawn, in the order of their nodes.
+    /// The meshes, in the order of their nodes.
     pub meshes: Vec<Mesh>,
     /// What casts a shadow in the original's way. Only creatures and placeables have it.
     pub casters: Vec<Caster>,
-    /// The values of the nodes at rest, by [`Node::rest`].
-    pub rest: Tracks,
-    /// A box around all that is drawn when nothing moves, in the space of the model.
+    /// A box around all meshes when nothing moves, in the space of the model.
     pub bounds: Bounds,
-}
-
-/// One node of a model.
-#[derive(Clone, Debug, PartialEq, Reflect)]
-pub struct Node {
-    /// The name, as the file spells it. Look it up without regard to case.
-    pub name: Box<str>,
-    /// The number clips know the node by, shared along the chain of supermodels. Negative when no clip moves it.
-    pub part: i16,
-    /// The parent's place in [`Model::nodes`].
-    pub parent: Option<u32>,
-    /// The place in the parent's space at rest.
-    pub position: Vec3,
-    /// The turn in the parent's space at rest.
-    pub orientation: Quat,
-    /// What the node is.
-    pub kind: NodeKind,
-    /// Its values at rest in [`Model::rest`], such as the colour of a light.
-    pub rest: TrackSpan,
-}
-
-/// What a node is.
-#[derive(Clone, Debug, PartialEq, Reflect)]
-pub enum NodeKind {
-    /// A place without anything to see: a bone or a hook.
-    Dummy,
-    /// Triangles, by their place in [`Model::meshes`].
-    Mesh(u32),
-    /// Triangles that aren't drawn. They are in the model's [`Shape`](crate::Shape).
-    Hidden,
-    /// A light.
-    Light(Box<Light>),
-    /// A source of particles.
-    Emitter(Box<Emitter>),
-    /// Another model stands here.
-    Reference(Reference),
-    /// A camera.
-    Camera,
 }
 
 /// Triangles with one material.
 #[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Mesh {
-    /// The node, by its place in [`Model::nodes`].
+    /// The node, by its place in [`Rig::model`](crate::Rig::model).
     pub node: u32,
     /// What holds the vertices in place.
     pub kind: MeshKind,
@@ -138,7 +82,7 @@ pub enum MeshKind {
 /// A bone of a skin.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub struct Bone {
-    /// The node, by its place in [`Model::nodes`].
+    /// The node, by its place in [`Rig::model`](crate::Rig::model).
     pub node: u32,
     /// Takes a vertex from the space of the mesh to the space of the bone, both at rest.
     pub rotation: Quat,
@@ -165,9 +109,6 @@ pub struct Material {
     pub texture: Option<ResRef>,
     /// The light that was computed when the game was made.
     pub lightmap: Option<ResRef>,
-    /// Turns the stored lightmap coordinates into the real ones: the first two numbers are added after the others were
-    /// multiplied.
-    pub lightmap_frame: [Vec2; 2],
     /// The colour under lamps.
     pub diffuse: Vec3,
     /// The colour under ambient light.
@@ -199,8 +140,10 @@ pub struct Geometry {
     pub vertices: u32,
     /// The positions.
     pub positions: u32,
-    /// Normals and coordinates.
+    /// Normals and texture coordinates.
     pub surfaces: u32,
+    /// The coordinates on the lightmap, when there is one.
+    pub lightmap: Option<u32>,
     /// The directions a bump map refers to.
     pub tangents: Option<u32>,
     /// Weights and joints of a skin.
@@ -255,7 +198,7 @@ pub struct Meshlet {
 /// Triangles that throw a shadow volume (K1 0x00474220).
 #[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Caster {
-    /// The node, by its place in [`Model::nodes`].
+    /// The node, by its place in [`Rig::model`](crate::Rig::model).
     pub node: u32,
     /// Whether the volume isn't cut off at the far plane.
     pub beaming: bool,
@@ -287,18 +230,6 @@ pub struct Bounds {
     pub max: Vec3,
     /// How far the farthest point is from the middle of the box.
     pub radius: f32,
-}
-
-impl Model {
-    /// The place of the first node with this name, without regard to case.
-    pub fn find_node(&self, name: &str) -> Option<usize> {
-        self.nodes.iter().position(|node| node.name.eq_ignore_ascii_case(name))
-    }
-
-    /// The values a node has at rest.
-    pub fn rest_tracks(&self, node: &Node) -> impl Iterator<Item = Track<'_>> {
-        self.rest.span(node.rest)
-    }
 }
 
 impl Meshlet {

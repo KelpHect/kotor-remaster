@@ -4,36 +4,15 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{PLENTY, TestInstall, finish, model, tga};
-use ke_assets::{AnyHandle, AssetKind, Assets, Clips, Handle, Layer, Layers, Model, Priority, Shape, State, Texture};
-use ke_formats::ResRef;
+use common::{BLUE, PLENTY, RED, TestInstall, finish, model, small_scene, tga};
+use ke_assets::{AnyHandle, AssetKind, Assets, Handle, Layer, Layers, Model, Options, Priority, Shape, State, Texture};
+use ke_formats::{ResRef, ResType};
 use ke_jobs::Background;
-
-const RED: [u8; 3] = [255, 0, 0];
-const BLUE: [u8; 3] = [0, 0, 255];
 
 /// The first pixel of a loaded texture. Takes its data.
 fn first_pixel(assets: &Assets, handle: Handle<Texture>) -> [u8; 3] {
     let data = assets.take_data(handle).expect("the texture is loaded and nobody took its data");
     [data[0], data[1], data[2]]
-}
-
-/// A model that needs `above` for its clips and only the texture `wall`, and the files of both.
-fn small_scene(name: &str) -> TestInstall {
-    let same = ["tar_wall01", "m01aa_01a_lm0", "fx_spark", "lens_flare1"].map(|texture| (texture, "wall"));
-    let [mdl, mdx] =
-        model(&[&same[..], &[("s_female02", "above"), ("v_chunk", "null"), ("plc_bench", "null")]].concat());
-    let [above_mdl, above_mdx] = model(&[&same[..], &[("s_female02", "null")]].concat());
-    let files = [
-        ("hero.mdl", mdl),
-        ("hero.mdx", mdx),
-        ("above.mdl", above_mdl),
-        ("above.mdx", above_mdx),
-        ("wall.tga", tga(4, RED)),
-        ("wall.txi", b"envmaptexture shine".to_vec()),
-        ("shine.tga", tga(2, BLUE)),
-    ];
-    TestInstall::new(name, &files)
 }
 
 #[test]
@@ -48,12 +27,13 @@ fn a_model_brings_what_it_needs() {
     let hold = assets.hold(hero, Priority::Now);
     finish(&assets);
     let State::Ready(model) = hold.get() else { panic!("{:?}", assets.problems()) };
-    assert_eq!((model.nodes.len(), model.meshes.len(), model.supermodel), (13, 4, ResRef::new("above")));
+    assert_eq!((model.meshes.len(), model.casters.len()), (4, 1));
     assert!(assets.is_complete(hero));
     assert!(matches!(assets.get(assets.handle::<Texture>("shine")), State::Ready(_)), "through the TXI file of wall");
-    let State::Ready(clips) = assets.get(assets.handle::<Clips>("above")) else { panic!("the supermodel's clips") };
-    assert!(clips.find("WALK").is_some_and(|walk| walk.length == 1.5));
-    assert_eq!(assets.get(assets.handle::<Model>("above")), State::Waiting, "only its clips are needed");
+    let rigs = assets.rigs(assets.handle("hero")).expect("what moves the model is there too");
+    assert_eq!(rigs.iter().map(|rig| rig.supermodel).collect::<Vec<_>>(), [ResRef::new("above"), None]);
+    assert!(rigs[1].find_animation("WALK").is_some_and(|walk| walk.length == 1.5));
+    assert_eq!(assets.get(assets.handle::<Model>("above")), State::Waiting, "only its rig is needed");
     assert_eq!(assets.get(assets.handle::<Shape>("hero")), State::Waiting, "nobody asked for it");
     assert_eq!((assets.problems(), assets.usage().loaded), (vec![], 5));
 }
@@ -87,6 +67,21 @@ fn what_nobody_holds_goes_when_memory_is_short() {
 }
 
 #[test]
+fn what_is_asked_for_brings_what_it_needs_and_stays_while_there_is_room() {
+    let install = small_scene("asked");
+    let assets = install.assets();
+    let hero = assets.handle::<Model>("hero");
+    assets.ask(hero, Priority::Ahead);
+    finish(&assets);
+    assert!(assets.is_complete(hero));
+    let usage = assets.usage();
+    assert_eq!((usage.loaded, usage.held_bytes), (5, 0));
+    assets.set_budget(usage.bytes - 1);
+    assert_eq!(assets.get(hero), State::Waiting, "it was loaded first");
+    assert_eq!(assets.usage().loaded, 4);
+}
+
+#[test]
 fn two_holders_share_one_asset() {
     let install = small_scene("shared");
     let assets = install.assets();
@@ -99,6 +94,9 @@ fn two_holders_share_one_asset() {
     drop(first);
     assert!(matches!(second.get(), State::Ready(_)));
     assert!(assets.take_data(wall).is_some() && assets.take_data(wall).is_none(), "the data goes to one of them");
+    assets.restore_data(wall);
+    finish(&assets);
+    assert!(assets.take_data(wall).is_some(), "the graphics card was reset");
 }
 
 #[test]
@@ -197,7 +195,7 @@ fn the_urgent_goes_first() {
     let files: Vec<(&str, Vec<u8>)> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.clone())).collect();
     let install = TestInstall::new("urgent", &files);
     let background = Background::new(1).expect("a thread starts");
-    let assets = Assets::new(install.layers(), &background, PLENTY);
+    let assets = Assets::new(install.layers(), &background, &Options { store: None, budget: PLENTY });
     let handles: Vec<Handle<Texture>> = (0..40).map(|i| assets.handle(&format!("t{i}"))).collect();
     let _ahead: Vec<_> = handles.iter().map(|handle| assets.hold(*handle, Priority::Ahead)).collect();
     let _now = assets.hold(handles[39], Priority::Now);
@@ -231,7 +229,7 @@ fn layers_are_searched_from_the_top() {
     let all = game.clone().with_folder(Layer::Remaster, install.path("ours")).expect("listed");
     let all = all.with_folder(Layer::Settings, install.path("mine")).expect("listed");
     let places = |layers: &Layers, name| -> Vec<(Layer, String)> {
-        let found = layers.find_all(name, ke_formats::ResType::TGA);
+        let found = layers.find_all(name, ResType::TGA);
         found.iter().map(|found| (found.layer(), found.place().into_owned())).collect()
     };
     let place = |layer, place: &str| (layer, place.to_owned());
@@ -240,9 +238,9 @@ fn layers_are_searched_from_the_top() {
     assert_eq!(places(&all, "wall")[..2], [place(Layer::Settings, "wall.tga"), place(Layer::Remaster, "wall.tga")]);
     assert_eq!(places(&all, "wall")[2..], below);
     assert_eq!(places(&all, "new_one"), [place(Layer::Remaster, "deep/new_one.tga")]);
-    assert!(all.names(ke_formats::ResType::TGA).contains("new_one"));
+    assert!(all.names(ResType::TGA).contains("new_one"));
 
-    let assets = Assets::new(all, &Background::new(1).expect("a thread starts"), PLENTY);
+    let assets = common::assets(all, None);
     let wall = assets.hold(assets.handle::<Texture>("wall"), Priority::Now);
     finish(&assets);
     let State::Ready(texture) = wall.get() else { panic!("{:?}", assets.problems()) };

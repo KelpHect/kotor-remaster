@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use ke_math::{Quat, Vec3};
-use ke_reflect::{Decoder, Edit, Encoder, Kind, Limits, Reflect, Type, hash};
+use ke_reflect::{Decoder, Edit, Encoder, Kind, Limits, Reflect, Type, hash, layout_hash};
 
 fn encode<T: Reflect>(value: &T) -> Vec<u8> {
     let mut out = Encoder::new();
@@ -326,4 +326,50 @@ fn a_shared_value_is_changed_in_one_place_only() {
     assert_eq!(decode::<Shared>(&encode(&shared)), shared);
     shared.edit(&[0, 1], Edit::Replace, &mut Decoder::new(&encode(&7_u8))).expect("there is a second item");
     assert_eq!((shared.first.as_slice(), shared.second.as_slice()), (&[1, 7][..], &[1, 2][..]));
+}
+
+#[test]
+fn the_layout_hash_follows_the_stored_form_alone() {
+    mod documented {
+        use super::*;
+
+        /// A place.
+        #[derive(Reflect)]
+        pub struct Place {
+            /// How far north.
+            #[reflect(range = 0.0..=1.0, unit = "m")]
+            north: f32,
+            /// What it is.
+            class: Class,
+        }
+    }
+    mod plain {
+        use super::*;
+
+        #[derive(Reflect)]
+        pub struct Place {
+            north: f32,
+            class: Class,
+        }
+    }
+    mod other {
+        use super::*;
+
+        #[derive(Reflect)]
+        pub struct Place {
+            north: f32,
+            class: Kind,
+        }
+
+        #[derive(Reflect)]
+        #[reflect(name = "Class")]
+        enum Kind {
+            Soldier,
+            Scout,
+            Scoundrel,
+        }
+    }
+    let of = |ty: &'static Type| layout_hash(ty);
+    assert_eq!(of(documented::Place::describe()), of(plain::Place::describe()));
+    assert_ne!(of(plain::Place::describe()), of(other::Place::describe()), "a type inside has another form");
 }
