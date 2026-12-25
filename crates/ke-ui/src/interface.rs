@@ -260,7 +260,8 @@ impl Interface {
     /// Whether the game is paused, or was before a screen stopped it. It takes until the next step before the game shows
     /// what it was told.
     fn is_paused(&self, view: View, output: &Output) -> bool {
-        self.was_paused.or(told_pause(output)).or(self.told_pause).unwrap_or(view.game.paused)
+        // A pause from before the screens can end while they are open: the game stops the time itself for some of them.
+        self.was_paused != Some(false) && told_pause(output).or(self.told_pause).unwrap_or(view.game.paused)
     }
 
     /// Lays out anew what depends on the size of the display.
