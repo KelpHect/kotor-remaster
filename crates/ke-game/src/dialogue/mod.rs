@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, VecDeque};
 use ke_formats::dlg::Dlg;
 use ke_formats::{ResId, ResRef, ResType};
 use ke_frame::{ObjectId, TalkView};
+use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::Text;
 
@@ -36,6 +37,7 @@ use crate::cinema;
 use crate::clock::Time;
 use crate::content::Content;
 use crate::object::Object;
+use crate::party;
 use crate::script::Ctx;
 use crate::world::World;
 
@@ -58,6 +60,10 @@ pub struct Dialogue {
     dispensable: Vec<Text>,
     /// Whoever leads the party speaks for it, and not the player's character.
     leader_speaks: bool,
+    /// The picture turns dark, and the player's character is about to change places with the companion who leads.
+    steps_in: bool,
+    /// The companion who leads the party again afterwards.
+    stand_in: Option<ObjectId>,
     /// Those whom scripts forbid to turn to others, and those who may not follow them with their heads.
     still: Vec<ObjectId>,
     stiff: Vec<ObjectId>,
@@ -90,13 +96,20 @@ pub struct Talker {
     pub with_anybody: bool,
     /// What it heard last.
     pub heard: Call,
+    /// Where it stood and which way it looked before it was called. Companions in K2 look that way again afterwards.
+    stood: Option<(Vec3, Vec3)>,
 }
 
 impl Dialogue {
-    /// Whether a conversation runs or somebody is on the way to one: `GetIsConversationActive`. The player can't steer or
-    /// click meanwhile, and `ActionStartConversation` does nothing (K1 0x0062ec60).
+    /// Whether a conversation runs or somebody is on the way to one: `GetIsConversationActive`. The player can't click
+    /// meanwhile, and `ActionStartConversation` does nothing (K1 0x0062ec60).
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// Whether the player can't steer the leader.
+    pub(crate) fn holds_leader(&self) -> bool {
+        self.steps_in || self.talk.as_ref().is_some_and(Talk::is_shown)
     }
 
     /// The conversation that runs.
@@ -146,9 +159,21 @@ impl Dialogue {
     }
 }
 
+/// The companion who led the party before the player's character stepped in leads it again (K1 0x006332b0).
+fn give_back_lead(ctx: &mut Ctx<'_>) {
+    let Some(leader) = ctx.world.dialogue.stand_in.take() else { return };
+    for _ in 0..ctx.world.party.members().len() {
+        if ctx.world.party.leader() == leader {
+            return;
+        }
+        party::lead_next(ctx);
+    }
+}
+
 /// Nobody talks any more or is about to (K1 0x0062ec60).
 fn set_idle(world: &mut World) {
-    (world.dialogue.active, world.dialogue.from_afar) = (false, false);
+    let dialogue = &mut world.dialogue;
+    (dialogue.active, dialogue.from_afar, dialogue.steps_in) = (false, false, false);
     cinema::give_back_picture(world);
 }
 

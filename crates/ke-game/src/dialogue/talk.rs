@@ -209,6 +209,11 @@ impl Talk {
         id.is_valid() && (id == self.owner || id == self.partner || self.speakers.iter().any(|(_, other)| *other == id))
     }
 
+    /// Whether the player sees it. Before the first line there is nothing to see.
+    pub(super) fn is_shown(&self) -> bool {
+        !self.is_over && self.stage.speaker.is_valid()
+    }
+
     pub(super) fn prolong_voice(&mut self, millis: u32) {
         if let Some(voice) = &mut self.voice {
             voice.end = voice.end + u64::from(millis);
@@ -795,7 +800,18 @@ fn finish(ctx: &mut Ctx<'_>, file: &Dlg) {
         let kind = ctx.world.objects.get(id).map(|object| object.object_type());
         if matches!(kind, Some(ObjectType::Creature | ObjectType::Placeable)) {
             ctx.run_hook(id, Hook::EndDialogue);
+            look_back(ctx.world, id);
         }
+    }
+}
+
+/// Whoever noted which way it looked before the talk looks that way again, if it hasn't moved (K2 0x0058a500).
+fn look_back(world: &mut World, id: ObjectId) {
+    let Some(object) = world.objects.get_mut(id) else { return };
+    if let Some((place, orientation)) = object.talker.stood.take()
+        && place == object.position()
+    {
+        object.orientation = orientation;
     }
 }
 
@@ -804,6 +820,7 @@ pub(super) fn dismiss(ctx: &mut Ctx<'_>) {
     let Some(talk) = ctx.world.dialogue.talk.take() else { return };
     ctx.world.dialogue.dispensable.clear();
     ctx.world.dialogue.leader_speaks = false;
+    super::give_back_lead(ctx);
     if talk.voice.is_some() {
         ctx.output.sounds.push(SoundEvent::Line(None));
     }
@@ -838,7 +855,7 @@ fn computer(world: &World, content: &Content, look: u8) -> ComputerView {
 
 /// What the screen of the conversation shows. Nothing before the first line.
 pub(crate) fn view(world: &World, content: &Content) -> Option<ConversationView> {
-    let talk = world.dialogue.talk.as_ref().filter(|talk| !talk.is_over && talk.stage.speaker.is_valid())?;
+    let talk = world.dialogue.talk.as_ref().filter(|talk| talk.is_shown())?;
     let file = file(content, talk.file)?;
     let entry = file.entries.get(talk.entry as usize)?;
     let replies = talk.offers.iter().map(|offer| ReplyView {

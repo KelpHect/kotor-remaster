@@ -137,6 +137,16 @@ pub(crate) fn uncover(world: &mut World) {
     }
 }
 
+/// Whether a colour comes or goes at the moment (K1 0x0062ac60).
+pub(crate) fn is_changing(world: &World) -> bool {
+    world.cinema.fade.is_some_and(|fade| !fade.is_over())
+}
+
+/// Lets the picture come back with the next line of a conversation, or when nobody talks any more.
+pub(crate) fn owe_picture(world: &mut World) {
+    world.cinema.owes_picture = true;
+}
+
 /// Gives the picture back that a conversation held back.
 pub(crate) fn give_back_picture(world: &mut World) {
     if std::mem::take(&mut world.cinema.owes_picture) {
@@ -357,7 +367,7 @@ pub(crate) fn register(table: &mut Table) {
         },
     );
     table.k2(Action::SetFadeUntilScript, |ctx: &mut Ctx<'_>| ctx.world.cinema.is_held = true);
-    table.add(Action::HoldWorldFadeInForDialog, |ctx: &mut Ctx<'_>| ctx.world.cinema.owes_picture = true);
+    table.add(Action::HoldWorldFadeInForDialog, |ctx: &mut Ctx<'_>| owe_picture(ctx.world));
     table.k1(Action::PlayMovie, |ctx: &mut Ctx<'_>, name: Text| play_movie(ctx, &name));
     table.k2(Action::PlayMovie, |ctx: &mut Ctx<'_>, name: Text, _keeps_music: i32| play_movie(ctx, &name));
     // A movie never plays while a script runs.

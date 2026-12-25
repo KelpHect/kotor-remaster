@@ -37,7 +37,7 @@ use walk::Route;
 
 pub(crate) use actions::register;
 pub use follow::Trail;
-pub(crate) use follow::{arrive, begin_anew, bring, facing, fetch_stragglers, put};
+pub(crate) use follow::{arrive, begin_anew, bring, facing, fetch_stragglers, gather, put};
 pub use ground::{Floor, Ground, Surfaces};
 pub(crate) use order::obey;
 pub use order::{Order, Target};

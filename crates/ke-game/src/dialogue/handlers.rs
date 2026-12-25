@@ -20,6 +20,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::ActionResumeConversation, |ctx: &mut Ctx<'_>| order(ctx, Order::Resume));
     table.add(Action::EventConversation, |_: &mut Ctx<'_>| Event { kind: CONVERSATION, ..Event::default() });
     table.add(Action::ResetDialogState, |ctx: &mut Ctx<'_>| super::set_idle(ctx.world));
+    table.add(Action::CancelPostDialogCharacterSwitch, |ctx: &mut Ctx<'_>| ctx.world.dialogue.stand_in = None);
     table.add(Action::GetIsConversationActive, |ctx: &mut Ctx<'_>| ctx.world.dialogue.active);
     table.add(Action::GetIsInConversation, |ctx: &mut Ctx<'_>, object: ObjectId| ctx.world.dialogue.has_part(object));
     table.add(Action::GetLastConversation, |ctx: &mut Ctx<'_>| ctx.world.dialogue.last.clone());
@@ -145,7 +146,7 @@ fn action_start_conversation(
     if is_k2 && keeps_tasks != Some(true) {
         task::clear(ctx.world, caller);
     }
-    order(ctx, Order::Start(Start { target, file, private, from_afar: true }));
+    order(ctx, Order::Start(Start { private, from_afar: true, ..Start::new(target, file) }));
 }
 
 /// Where a script of K2 wants the bubble. Without it the numbers are -1.

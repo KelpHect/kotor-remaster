@@ -204,10 +204,10 @@ impl Entry {
                 (number::CAST, what.into_iter().chain(place).chain(how).collect())
             }
             Task::Dialogue(order) => match order {
-                dialogue::Order::Start(Start { target, file, private, from_afar }) => {
-                    let how = [Int((*private).into()), Int((*from_afar).into()), Int(0), Object(ObjectId::INVALID)];
+                dialogue::Order::Start(Start { target, file, private, from_afar, has_walked, stand_in }) => {
+                    let flags = [*private, !has_walked, *from_afar].map(|flag| Int(flag.into()));
                     let whom = [Object(*target), Text(file.as_bytes().to_vec())];
-                    (number::TALK, whom.into_iter().chain(how).collect())
+                    (number::TALK, whom.into_iter().chain(flags).chain([Object(*stand_in)]).collect())
                 }
                 dialogue::Order::Resume => (number::RESUME_TALK, vec![]),
                 dialogue::Order::Say(words, volume) => {
@@ -337,7 +337,9 @@ impl Entry {
                 target: object(0)?,
                 file: ke_script::Text::new(text(1)?),
                 private: int(2)? != 0,
-                from_afar: int(3)? != 0,
+                has_walked: int(3)? == 0,
+                from_afar: int(4)? != 0,
+                stand_in: object(5)?,
             })),
             number::RESUME_TALK => Task::Dialogue(dialogue::Order::Resume),
             number::SWITCH_WEAPONS => Task::Item(Order::SwitchWeapons),
@@ -472,7 +474,7 @@ mod tests {
         let handle = |deed| Task::Handle(handling::Task::new(deed, thing));
         let say = |volume| Task::Dialogue(dialogue::Order::Say(Text::new(b"words"), volume));
         let flee = |from| Task::Move(movement::Order::Flee { from, gait: Gait::Run, range: 30.0, tries: 10 });
-        let talk = Start { target: somebody, file: Text::new(b"a_talk"), private: true, from_afar: false };
+        let talk = Start { private: true, has_walked: true, ..Start::new(somebody, Text::new(b"a_talk")) };
         let cast = |means, path, is_fake| {
             let what = Cast { power: PowerId(7), target: somebody, place, item: ObjectId::INVALID };
             Task::Power(power::Order::Cast(Casting { what, means, path, is_fake }, Stage::default()))

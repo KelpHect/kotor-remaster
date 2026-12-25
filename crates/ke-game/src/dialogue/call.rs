@@ -1,15 +1,20 @@
 //! How a conversation begins: somebody calls another one, and its script answers.
 
-use ke_formats::ResRef;
+use ke_formats::{Game, ResRef};
 use ke_frame::ObjectId;
+use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::Text;
 
 use super::speech::{self, Volume};
 use super::{set_idle, talk};
+use crate::cinema::{self, Fade};
 use crate::combat;
 use crate::event::Signal;
-use crate::object::Hook;
+use crate::movement::{self, Gait, Walk};
+use crate::object::reach::{self, Reach};
+use crate::object::{Hook, Object};
+use crate::party;
 use crate::script::Ctx;
 use crate::task::{self, Progress, Task};
 use crate::world::World;
@@ -47,6 +52,17 @@ pub struct Start {
     pub private: bool,
     /// Whether it is called from wherever the caller stands.
     pub from_afar: bool,
+    /// Whether the caller has walked half of the way already.
+    pub has_walked: bool,
+    /// The companion who led the party, when the player's character steps in for it.
+    pub stand_in: ObjectId,
+}
+
+impl Start {
+    /// Calls somebody.
+    pub fn new(target: ObjectId, file: Text) -> Self {
+        Self { target, file, private: false, from_afar: false, has_walked: false, stand_in: ObjectId::INVALID }
+    }
 }
 
 /// What an object hears when somebody calls it to talk, or says something that it listens for.
@@ -70,7 +86,7 @@ pub struct Call {
 /// Does what an order says.
 pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId, order: &Order) -> Progress {
     match order {
-        Order::Start(start) => call(ctx, id, start),
+        Order::Start(start) => return call(ctx, id, start),
         Order::Resume => talk::resume(ctx.world, id),
         Order::Say(words, volume) => speech::say(ctx, id, words, *volume),
         Order::Bark(number) => speech::bark_text(ctx, id, *number),
@@ -95,24 +111,120 @@ pub(crate) fn click(world: &mut World, target: ObjectId) {
     }
     task::clear(world, leader);
     if let Some(leader) = world.objects.get_mut(leader).filter(|leader| leader.commandable) {
-        let start = Start { target, file: Text::default(), private: false, from_afar: false };
-        leader.tasks.push(Task::Dialogue(Order::Start(start)));
+        leader.tasks.push(Task::Dialogue(Order::Start(Start::new(target, Text::default()))));
     }
 }
 
 /// Calls somebody to talk (K1 0x0057a470, K2 0x005d75b0).
-fn call(ctx: &mut Ctx<'_>, id: ObjectId, start: &Start) {
+fn call(ctx: &mut Ctx<'_>, id: ObjectId, start: &Start) -> Progress {
     let world = &mut *ctx.world;
     let answers = world.objects.get(start.target).is_some_and(|target| target.commandable);
     // Somebody of the party has to be on its feet.
     let party_stands = world.party.members().iter().any(|member| !combat::is_out(world, *member));
     if world.is_dead(id) || !answers || world.is_dead(start.target) || !party_stands {
-        return set_idle(ctx.world);
+        set_idle(ctx.world);
+        return Progress::Over;
     }
     world.dialogue.active = true;
-    let Start { target, ref file, private, from_afar } = *start;
+    if start.stand_in.is_valid() {
+        if cinema::is_changing(ctx.world) {
+            return Progress::Going;
+        }
+        take_over(ctx, id, start);
+    } else {
+        if !start.from_afar && !is_near(ctx, id, start) && walk_up(ctx, id, start) {
+            return Progress::Last;
+        }
+        if hand_over(ctx, id, start) {
+            return Progress::Over;
+        }
+    }
+    let is_k2 = ctx.content.game() == Game::K2;
+    let in_party = ctx.world.party.contains(start.target);
+    if let Some(target) = ctx.world.objects.get_mut(start.target).filter(|_| is_k2 && in_party) {
+        target.talker.stood = Some((target.position(), target.orientation));
+    }
+    let Start { target, ref file, private, from_afar, .. } = *start;
     let call = Call { speaker: id, pattern: -1, parts: Vec::new(), file: file.clone(), private, from_afar };
-    world.events.signal(world.clock.now(), id, target, Signal::Call(call));
+    ctx.world.events.signal(ctx.world.clock.now(), id, target, Signal::Call(call));
+    Progress::Over
+}
+
+/// Whether somebody whom the player lets talk is near enough: a metre farther away than for anything else that he does with
+/// the other one, and after a walk no more than ten metres.
+fn is_near(ctx: &Ctx<'_>, id: ObjectId, start: &Start) -> bool {
+    const AFTER_A_WALK: f32 = 10.0;
+    let place = |id: ObjectId| ctx.world.objects.get(id).map(Object::position);
+    if !start.has_walked {
+        return reach::is_there(ctx.world, ctx.content, id, start.target, 1.0);
+    }
+    place(id).zip(place(start.target)).is_none_or(|(own, other)| own.distance(other) <= AFTER_A_WALK)
+}
+
+/// Runs half of the way first. Gives back whether there is a way to go.
+fn walk_up(ctx: &mut Ctx<'_>, id: ObjectId, start: &Start) -> bool {
+    let Some(Reach { place, range }) = Reach::of(ctx.world, ctx.content, id, start.target) else { return false };
+    let Some(object) = ctx.world.objects.get_mut(id) else { return false };
+    let half = (place + object.position()) * 0.5;
+    object.tasks.push_front(Task::Dialogue(Order::Start(Start { has_walked: true, ..start.clone() })));
+    object.tasks.push_front(Task::Walk(Walk::to(half).at(Gait::Run).within(range + 1.0)));
+    true
+}
+
+/// Most people talk only with the player's character. When a companion leads, that one steps in: the picture turns dark, and
+/// both change places. Gives back whether that happens.
+fn hand_over(ctx: &mut Ctx<'_>, id: ObjectId, start: &Start) -> bool {
+    let player = ctx.world.party.player;
+    let world = &*ctx.world;
+    let Some(target) = world.objects.get(start.target) else { return false };
+    if !world.party.contains(id) || id == player || !world.party.contains(player) {
+        return false;
+    }
+    if start.target == player {
+        party::lead_own(ctx);
+        return false;
+    }
+    if target.talker.with_anybody || target.talker.conversation.is_empty() {
+        return false;
+    }
+    let fights = |object: &Object| object.creature().is_some_and(|creature| creature.manner.is_ready());
+    if world.objects.get(player).is_some_and(fights) {
+        set_idle(ctx.world);
+        return true;
+    }
+    let leader = world.party.leader();
+    for member in world.party.members().to_vec() {
+        task::clear(ctx.world, member);
+    }
+    movement::gather(ctx.world, ctx.content, 30.0);
+    // The orders were taken away with the other tasks.
+    (ctx.world.dialogue.active, ctx.world.dialogue.steps_in) = (true, true);
+    cinema::fade(ctx.world, Fade::to(Vec3::ZERO, 0.0, 0.75));
+    cinema::owe_picture(ctx.world);
+    if combat::is_out(ctx.world, player) {
+        combat::resurrect(ctx.world, player, 0);
+    }
+    if let Some(object) = ctx.world.objects.get_mut(player) {
+        object.tasks.push_front(Task::Dialogue(Order::Start(Start { stand_in: leader, ..start.clone() })));
+    }
+    true
+}
+
+/// The player's character changes places with the companion who led, looks at the other one and leads the party until the talk
+/// is over.
+fn take_over(ctx: &mut Ctx<'_>, id: ObjectId, start: &Start) {
+    let place = |world: &World, id: ObjectId| world.objects.get(id).map(Object::position);
+    let world = &mut *ctx.world;
+    world.dialogue.steps_in = false;
+    let Some((own, theirs)) = place(world, id).zip(place(world, start.stand_in)) else { return };
+    let way = place(world, start.target).map(|target| (target - theirs).truncate().extend(0.0));
+    world.objects.set_position(id, theirs);
+    world.objects.set_position(start.stand_in, own);
+    if let Some((object, way)) = world.objects.get_mut(id).zip(way.and_then(Vec3::try_normalize)) {
+        object.orientation = way;
+    }
+    party::lead_own(ctx);
+    ctx.world.dialogue.stand_in = Some(start.stand_in);
 }
 
 /// An object hears that somebody calls it. Its script decides what happens (K1 0x004fece0, 0x00587ba0, 0x0058b850).

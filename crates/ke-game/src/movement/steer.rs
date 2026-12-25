@@ -59,7 +59,7 @@ pub(crate) fn steer(ctx: &mut Ctx<'_>, input: &StepInput) {
         return;
     };
     // Whoever goes through a door to another module can't turn back (K1 0x00506b30), and nobody walks away from a talk.
-    let is_free = ctx.world.area.crossing.is_none() && !ctx.world.dialogue.is_active();
+    let is_free = ctx.world.area.crossing.is_none() && !ctx.world.dialogue.holds_leader();
     let wish = if is_free { input.movement } else { Vec2::ZERO };
     let wish = if wish.length_squared() > 1.0 { wish.normalize() } else { wish };
     let wish = leave_tasks(ctx.world, wish);
