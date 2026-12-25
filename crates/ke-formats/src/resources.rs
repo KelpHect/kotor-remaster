@@ -45,6 +45,7 @@ enum Owner {
     Textures,
     Screen,
     Module,
+    Mods,
 }
 
 /// A screen that brings resources of its own.
@@ -243,6 +244,13 @@ impl Resources {
         };
         self.mount_archive(Group::Erfs, Owner::Textures, pack)?;
         self.mount_archive(Group::Erfs, Owner::Textures, "TexturePacks/swpc_tex_gui.erf").map(|_| ())
+    }
+
+    /// Mounts folders over everything else, the last one on top, in place of those mounted like this before.
+    pub(crate) fn mount_over(&mut self, folders: impl IntoIterator<Item = Arc<Table>>) {
+        self.unmount(Owner::Mods);
+        let folders = folders.into_iter().map(|table| Mounted { owner: Owner::Mods, table });
+        folders.for_each(|folder| self.groups[Group::Folders as usize].insert(0, folder));
     }
 
     /// The names of everything that is mounted, in the order it is searched.

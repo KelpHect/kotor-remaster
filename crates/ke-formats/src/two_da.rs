@@ -126,6 +126,30 @@ impl TwoDa {
         Self { columns, labels, by_label, cells: cells.cells, values: cells.values, default, separator }
     }
 
+    /// This table with the changes of another one, as mods make them (docs/MODDING_API.md).
+    ///
+    /// Rows are matched by their labels and columns by their names. A cell that isn't empty in `changes` replaces the one
+    /// here. Rows and columns that this table doesn't have are added at the end.
+    pub fn with_changes(&self, changes: &Self) -> Self {
+        let mut columns = self.columns.clone();
+        columns.extend(changes.columns.iter().filter(|name| self.column(name).0.is_none()).cloned());
+        let mut labels = self.labels.clone();
+        labels.extend(changes.labels.iter().filter(|label| self.row(label).is_none()).cloned());
+        let places: Vec<_> = columns.iter().map(|name| (self.column(name), changes.column(name))).collect();
+        let mut cells = Cells::default();
+        for (row, label) in labels.iter().enumerate() {
+            // Of several rows with one label the first is changed.
+            let changed = changes.row(label).filter(|_| self.row(label).is_none_or(|first| first == row));
+            for (old, new) in &places {
+                let new = changed.map_or("", |changed| changes.text_in_file(changed, *new));
+                let text = if new.is_empty() { self.text_in_file(row, *old) } else { new };
+                // Reading and adding can't fail for a text that is there.
+                let _ = cells.add(text, || Ok(Value::new(&encode(text), scan::any_int)));
+            }
+        }
+        Self::new(columns, labels, cells, self.default.clone(), self.separator)
+    }
+
     /// Writes the binary form. For a table of the games these are the bytes it was read from.
     ///
     /// # Errors
@@ -202,6 +226,12 @@ impl TwoDa {
     /// The number in a cell, or `None` when it is empty. A text that isn't a number counts as 0.
     pub fn float(&self, row: usize, column: Column) -> Option<f32> {
         self.value(row, column).map(|value| value.float)
+    }
+
+    /// The text of a cell, empty outside the table.
+    fn text_in_file(&self, row: usize, column: Column) -> &str {
+        let cell = column.0.and_then(|column| self.cells.get(row * self.columns.len() + column));
+        cell.map_or("", |value| &self.values[*value as usize].text)
     }
 
     /// A cell outside the table has the value of the DEFAULT line, which only the text form can have. The original hands
@@ -369,6 +399,24 @@ mod tests {
         bytes.extend((texts.len() as u16).to_le_bytes());
         bytes.extend(texts);
         bytes
+    }
+
+    #[test]
+    fn changes_replace_cells_and_add_rows_and_columns() {
+        let table = TwoDa::read(&sample(b'\t')).expect("valid");
+        let changes = b"2DA V2.0\nDEFAULT: 7\n speed Colour label\nBOSS 3 green ****\nnew \"\" red \"Big one\"\n";
+        let changed = table.with_changes(&TwoDa::read(changes).expect("valid"));
+        assert_eq!(changed.columns(), ["Label", "HitDie", "Speed", "Colour"]);
+        let row = |row| {
+            changed.columns().iter().map(|name| changed.text_in_file(row, changed.column(name))).collect::<Vec<_>>()
+        };
+        assert_eq!(row(0), ["Soldier", "10", "5.4", ""], "no change, and the default of the changes doesn't count");
+        assert_eq!(row(1), ["Hutt", "", "3", "green"]);
+        assert_eq!(row(2), ["Rancor", "10", "****", ""], "the second row with a label stays");
+        assert_eq!((changed.label(3), row(3)), (Some("new"), vec!["Big one", "", "", "red"]));
+        assert_eq!(changed.int(1, changed.column("speed")), Some(3));
+        let read = TwoDa::read(&changed.write().expect("small")).expect("valid");
+        assert_eq!(read.write(), changed.write());
     }
 
     fn sample(separator: u8) -> Vec<u8> {

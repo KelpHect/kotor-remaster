@@ -1,103 +1,12 @@
-//! Which of several resources with the same name the games use, with a made-up install.
+//! Which of several resources with the same name the games use.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ke_formats::gff::Gender;
-use ke_formats::{
-    Archive, ArchiveKind, ArchiveWriter, Checkup, ErfStamp, Game, Install, ReadError, ResId, ResRef, ResType,
-    Resources, RimLayout, Screen, StoredName, Stream, TextureQuality,
-};
+use ke_formats::{Archive, Game, Install, ReadError, ResType, Resources, Screen, Stream, TextureQuality};
 
-/// A folder that is deleted at the end of the test.
-struct TestInstall(PathBuf);
-
-impl Drop for TestInstall {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn id(name: &str) -> ResId {
-    let (name, extension) = name.split_once('.').expect("a name with an extension");
-    ResId::new(ResRef::new(name).expect("short"), ResType::from_extension(extension).expect("a known type"))
-}
-
-fn resref(name: &str) -> ResRef {
-    ResRef::new(name).expect("short")
-}
-
-/// An archive in which every resource contains the place it lies in.
-fn archive(place: &str, names: &[&str]) -> Vec<u8> {
-    let mut writer = ArchiveWriter::new();
-    for name in names {
-        let id = id(name);
-        writer.add(StoredName::from(id.name), id.kind, place.as_bytes());
-    }
-    if place.ends_with(".rim") {
-        writer.into_rim(RimLayout::Spaced)
-    } else if place.ends_with(".erf") {
-        writer.into_erf(ArchiveKind::Erf, ErfStamp::default())
-    } else {
-        writer.into_erf(ArchiveKind::Mod, ErfStamp::default())
-    }
-}
-
-/// A key file that lists `names`, and the BIF file with their contents.
-fn key_and_bif(names: &[&str]) -> (Vec<u8>, Vec<u8>) {
-    let words = |values: &[u32]| values.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<u8>>();
-    let (count, content) = (names.len() as u32, b"data/base.bif");
-    let mut bif = b"BIFFV1  ".to_vec();
-    bif.extend(words(&[count, 0, 20]));
-    for number in 0..count {
-        bif.extend(words(&[number, 20 + count * 16, content.len() as u32, 0]));
-    }
-    bif.extend(content);
-
-    let path = b"data\\base.bif\0";
-    let mut key = b"KEY V1  ".to_vec();
-    key.extend(words(&[1, count, 64, 76 + path.len() as u32]));
-    key.resize(64, 0);
-    key.extend(words(&[bif.len() as u32, 76]));
-    key.extend((path.len() as u16).to_le_bytes());
-    key.extend(1_u16.to_le_bytes());
-    key.extend(path);
-    for (number, name) in (0_u32..).zip(names) {
-        let id = id(name);
-        key.extend(StoredName::from(id.name).to_bytes());
-        key.extend(id.kind.0.to_le_bytes());
-        key.extend(number.to_le_bytes());
-    }
-    (key, bif)
-}
-
-impl TestInstall {
-    /// An install whose files contain the names after them. Every loose file contains its own path.
-    fn new(test: &str, base: &[&str], files: &[(&str, &[&str])]) -> Self {
-        let this = Self(std::env::temp_dir().join(format!("ke-formats-{test}-{}", std::process::id())));
-        let _ = fs::remove_dir_all(&this.0);
-        let (key, bif) = key_and_bif(base);
-        this.write("chitin.key", &key);
-        this.write("data/base.bif", &bif);
-        if !files.iter().any(|(place, _)| *place == "swkotor2.exe") {
-            this.write("swkotor.exe", b"");
-        }
-        for (place, names) in files {
-            this.write(place, &if names.is_empty() { place.as_bytes().to_vec() } else { archive(place, names) });
-        }
-        this
-    }
-
-    fn write(&self, place: &str, bytes: &[u8]) {
-        let path = self.0.join(place);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the temporary folder can be written");
-        fs::write(path, bytes).expect("the temporary folder can be written");
-    }
-
-    fn open(&self) -> Install {
-        Install::open(&self.0).expect("the made-up install is complete")
-    }
-}
+use crate::install::{TestInstall, X, archive, id, key_and_bif, resref};
 
 /// Every place that has the resource, the one the game uses first. Checks that each is read from where it says.
 fn places(resources: &Resources, name: &str) -> Vec<String> {
@@ -113,8 +22,6 @@ fn places(resources: &Resources, name: &str) -> Vec<String> {
     );
     found.iter().map(|resource| resource.place().into_owned()).collect()
 }
-
-const X: &[&str] = &["x.tga"];
 
 #[test]
 fn searches_the_five_groups_and_the_newest_first() {
@@ -418,59 +325,6 @@ fn names_what_is_missing() {
     assert_eq!(places(&resources, "a.2da"), ["Override/A.2DA", "data/base.bif"]);
     let error = resources.read(id("d.2da")).expect_err("not there");
     assert_eq!(error.to_string(), "d.2da is in none of the mounted archives and folders");
-}
-
-#[test]
-fn a_folder_without_either_game_is_refused() {
-    let install = TestInstall::new("other", X, &[]);
-    fs::remove_file(install.0.join("swkotor.exe")).expect("it was written before");
-    let error = Install::open(&install.0).map(|_| ()).expect_err("another game with a key file");
-    assert!(matches!(error, ReadError::NoGame(_)), "{error}");
-    let checkup = Checkup::of(&install.0);
-    assert!(checkup.game.is_none() && !checkup.is_whole(), "{checkup}");
-
-    fs::remove_file(install.0.join("chitin.key")).expect("it was written before");
-    assert!(Checkup::of(&install.0).to_string().ends_with("no Knights of the Old Republic\n  missing: chitin.key"));
-}
-
-#[test]
-fn a_checkup_names_everything_that_is_wrong() {
-    let install = TestInstall::new(
-        "checkup",
-        X,
-        &[
-            ("modules/end_m01aa.rim", X),
-            ("modules/end_m01ab.mod", X),
-            ("modules/new_place.mod", X),
-            ("Override/B.TGA", &[]),
-            ("Override/a.tga", &[]),
-            ("lips/localization.mod", X),
-        ],
-    );
-    install.write("patch.erf", b"ERF V1.0");
-    let (_, bif) = key_and_bif(X);
-    install.write("data/base.bif", &[&bif[..], b"more"].concat());
-    let checkup = Checkup::of(&install.0);
-    let text = checkup.to_string();
-    let has = |line: &str| text.lines().any(|found| found.trim_start().starts_with(line));
-    assert!(checkup.game == Some(Game::K1) && checkup.version.is_none() && !checkup.is_whole(), "{text}");
-    for line in [
-        "changed: swkotor.exe isn't that of version 1.0.3: SHA-256 e3b0c442",
-        "changed: data/base.bif has 53 bytes instead of 49",
-        "missing: dialog.tlk",
-        "missing: modules/end_m01aa_s.rim",
-        "missing: lips/end_m01aa_loc.mod",
-        "missing: streamwaves",
-        "missing: TexturePacks/swpc_tex_tpa.erf",
-        "changed: Override has files that aren't from the game: a.tga and 1 more",
-        "changed: modules has files that aren't from the game: end_m01ab.mod and 1 more",
-    ] {
-        assert!(has(line), "{line}\n{text}");
-    }
-    assert!(text.contains("patch.erf: ERF, byte 8"), "{text}");
-    assert!(!has("missing: modules/end_m01ab"), "a .mod file replaces both\n{text}");
-    assert!(!has("missing: modules/end_m01aa.rim") && !has("missing: lips/localization.mod"), "{text}");
-    assert!(!has("missing: modules/001ebo"), "that is a module of the other game\n{text}");
 }
 
 #[test]

@@ -1,14 +1,14 @@
 # Modding API v1
 
-Status: **loader implemented and tested headless; not yet wired into engine startup** (see
+Status: **loader implemented and tested headless in both engines; not yet wired into engine startup** (see
 [What is not done](#what-is-not-done)).
 
 A mod is data. The engine loads no native code from a mod, a mod never contains engine code, and
 this repository never contains a mod's game-derived files. A mod lives outside the game install and
 the install is never written to (ADR 0003).
 
-The public surface is one header, `engine/src/kotor/Mods.h`, plus `Install::mountMods` in
-`engine/src/kotor/Formats.h`.
+In the C++ engine the public surface is one header, `engine/src/kotor/Mods.h`, plus `Install::mountMods` in
+`engine/src/kotor/Formats.h`. In the Rust engine it is `Mods` in `crates/ke-formats`, described [below](#rust-surface).
 
 ## Layout
 
@@ -128,6 +128,24 @@ mods.fingerprint();               // "base-fixes@2.1.0;hd-ui@1.4.0"
 `FormatError`. `fingerprint()` is meant to be stored in a save so a load can tell the mod set
 changed.
 
+## Rust surface
+
+```rust
+use ke_formats::{Install, Mods};
+
+let install = Install::open(game_folder)?;
+let mods = Mods::discover(&mods_folder, install.game());
+for error in &mods.errors { /* error.name, error.problem */ }
+let mut resources = install.resources().clone();
+mods.mount(&mut resources);            // the loose files; `Mods::default()` takes them off again
+let table = mods.table(&resources, name)?;  // a table with the changes of every mod
+mods.fingerprint();                    // "base-fixes@2.1.0;hd-ui@1.4.0"
+```
+
+The rules are those of this document. Two things look different: a mod's file is reported as
+`mods/<id>/override/<file>`, and a table is patched where it is read, by `Mods::table`, so `Resources::read` returns
+the bytes that a file has.
+
 ## Compatibility promise
 
 Within `api = 1`: the manifest keys above, the layout, the resolution order and the patch rules do
@@ -136,11 +154,11 @@ needs `api = 2`, and an engine rejects a mod whose `api` it does not know.
 
 ## Tests
 
-`ctest -R kotor_mods` (`engine/tests/test_mods.cpp`). It needs no game install and no window: it
-writes its own mods and a stand-in install (an empty `chitin.key` and a placeholder executable)
-under the system temp directory, and checks manifest parsing, load order, every rejection above,
-override precedence, table patching, unmounting, and that the install directory is unchanged
-afterwards (same files, same sizes).
+Rust: `crates/ke-formats/tests/made_up/mods.rs`. C++: `ctest -R kotor_mods` (`engine/tests/test_mods.cpp`). It needs
+no game install and no window: it writes its own mods and a stand-in install (an empty `chitin.key` and a placeholder
+executable) under the system temp directory, and checks manifest parsing, load order, every rejection above, override
+precedence, table patching, unmounting, and that the install directory is unchanged afterwards (same files, same
+sizes).
 
 ## What is not done
 
