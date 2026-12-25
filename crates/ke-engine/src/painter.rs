@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use ke_gpu::{Device, Format, Texture, TextureDesc, TextureUsage};
 use ke_graph::{Capture, Contents, Extent, Graph};
@@ -47,6 +48,11 @@ impl Painter {
     /// Whether everything that the last picture should have shown was there.
     pub fn is_complete(&self) -> bool {
         self.renderer.as_ref().is_some_and(|(_, renderer)| renderer.is_complete())
+    }
+
+    /// How long the graphics card has worked on the last picture that it has finished.
+    pub fn drawing_time(&self) -> Duration {
+        self.graph.times().iter().map(|pass| pass.start + pass.gpu).max().unwrap_or_default()
     }
 
     /// Draws into `image`. On demand it also hands out a copy of the picture.

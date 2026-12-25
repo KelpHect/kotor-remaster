@@ -224,6 +224,7 @@ impl<'a> Loop<'a> {
         let presented = chain.present(Pacing::VSync)?;
         self.frames += 1;
         self.front.timeline.sent(presented.frame, input_read);
+        self.front.timeline.worked(input_read, input_read.elapsed(), self.painter.drawing_time());
         if let Some(shown) = chain.shown() {
             self.front.timeline.saw(shown);
         }

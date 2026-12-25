@@ -1,6 +1,7 @@
 //! What is known about the things in the last picture, for whoever lays something over it or points at it.
 
 use ke_assets::{Priority, Shape, ShapePart};
+use ke_formats::model::ModelClass;
 use ke_frame::ObjectId;
 use ke_math::{Affine3, Segment, Vec3};
 
@@ -33,6 +34,28 @@ impl Scene {
             });
         }
         first
+    }
+
+    /// Where a line ends at something that keeps the camera of the player out: a door, or a thing whose model is marked for it
+    /// (K1 0x0044fe00). `None` when nothing is in its way, or not loaded yet.
+    pub(crate) fn end(&self, line: Segment) -> Option<Vec3> {
+        /// The mark in the subclass of a model.
+        const KEEPS_OUT: u8 = 4;
+        let mut end = None;
+        for object in self.objects.values() {
+            let Some((_, skeleton)) = object.figure.loaded() else { continue };
+            let model = skeleton.model();
+            let keeps_out = match model.class {
+                ModelClass::Effect | ModelClass::Tile | ModelClass::Character | ModelClass::Lightsaber => false,
+                ModelClass::Placeable => model.subclass & KEEPS_OUT != 0,
+                _ => true,
+            };
+            let line = Segment { to: end.unwrap_or(line.to), ..line };
+            if keeps_out && let Some(share) = self.meets(&object.figure, &line) {
+                end = Some(line.at(share));
+            }
+        }
+        end
     }
 
     /// The share of its way at which a line meets a figure.

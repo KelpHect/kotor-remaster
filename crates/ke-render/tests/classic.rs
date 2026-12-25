@@ -8,7 +8,7 @@ use common::model::{Lamp, Sheet, Skin, cloth, model, model_with, placeable, skin
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_frame::{AreaSettings, Attachment, Fog, Instance, ObjectId, Place, Snapshot, VideoEffect};
-use ke_math::Vec3;
+use ke_math::{Segment, Vec3};
 
 const MIDDLE: u32 = SIZE / 2;
 
@@ -92,6 +92,37 @@ fn fog_hides_what_is_far_along_the_line_of_sight() {
     assert_eq!(color(&picture, MIDDLE, MIDDLE), expected, "a quarter of the way");
     assert_eq!(color(&picture, MIDDLE - 30, MIDDLE - 30), expected, "the same at the edge of the picture");
     assert_eq!(color(&picture, 2, 2), [51, 0, 0], "the background has the colour of the fog");
+    studio.assert_clean();
+}
+
+#[test]
+fn a_line_meets_things_and_the_camera_only_stops_at_some() {
+    let sheets = [Sheet::floor("white", Vec3::ZERO)];
+    let ([door, door_mdx], [seat, seat_mdx]) = (model(&sheets), placeable(&sheets));
+    let files = [
+        ("door.mdl", door),
+        ("door.mdx", door_mdx),
+        ("seat.mdl", seat),
+        ("seat.mdx", seat_mdx),
+        ("white.tga", plain([255; 4])),
+    ];
+    let mut studio = Studio::new("lines", &files);
+    let thing = |number: u32, model: &str, height: f32| Instance {
+        object: ObjectId::new(number),
+        model: name(model),
+        place: Place { position: Vec3::Z * height, ..Place::default() },
+        ..Instance::default()
+    };
+    let snapshot = Snapshot { instances: vec![thing(1, "door", 1.0), thing(2, "seat", 2.0)], ..Snapshot::default() };
+    let above = camera(Vec3::Z * 5.0, Vec3::ZERO);
+    let down = Segment { from: Vec3::Z * 4.0, to: Vec3::Z * -4.0 };
+    studio.picture(&snapshot, &snapshot, 1.0, above);
+    assert_eq!(studio.renderer.object_at(down, ObjectId::INVALID), None, "their triangles are asked for now");
+    studio.picture(&snapshot, &snapshot, 1.0, above);
+    assert_eq!(studio.renderer.object_at(down, ObjectId::INVALID), Some(ObjectId::new(2)));
+    assert_eq!(studio.renderer.object_at(down, ObjectId::new(2)), Some(ObjectId::new(1)));
+    assert_eq!(studio.renderer.end(down), Some(Vec3::Z), "through the seat to the door");
+    assert_eq!(studio.renderer.end(Segment { from: down.to, to: down.from }), None, "from behind");
     studio.assert_clean();
 }
 

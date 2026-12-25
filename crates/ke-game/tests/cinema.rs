@@ -37,6 +37,25 @@ fn run(play: &mut Play, code: Code) {
 }
 
 #[test]
+fn a_script_says_something_in_a_box_or_instead_of_a_name() {
+    let mut play = Play::new(Game::K2);
+    play.table("feedbacktext", "2DA V2.0\n\nlabel strref\n0 a 7\n");
+    play.table("rumble", "2DA V2.0\n\nlabel\n0 a\n");
+    play.texts(&[(7, "Resisted")]);
+    run(&mut play, Code::new().string("gui_icon").int(7).call(Action::DisplayMessageBox));
+    let message = Notice::Message { text: Words::Number(7), icon: Some(resref("gui_icon")) };
+    assert_eq!(play.output.notices, [message]);
+    let man = play.creature("man", 0.0);
+    let code = Code::new().int(0).with_call(play.the(man)).call(Action::DisplayFeedBackText);
+    run(&mut play, code);
+    assert_eq!(play.world.messages.remark(man), Some("Resisted"));
+    let module = play.world.module.object;
+    let pattern = |row| Code::new().int(row).call(Action::PlayRumblePattern).call(Action::PrintInteger);
+    assert_eq!(play.printed(module, pattern(0)), ["1"]);
+    assert_eq!(play.printed(module, pattern(1)), ["0"]);
+}
+
+#[test]
 fn scripts_show_the_picture_through_a_video_effect() {
     let mut play = Play::new(Game::K1);
     let columns = "enablesaturation modulationred modulationgreen modulationblue saturation enablescannoise";

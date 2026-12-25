@@ -184,6 +184,12 @@ impl Renderer {
         self.scene.object_at(line, except)
     }
 
+    /// Where a line ends at a door or another thing that keeps the camera of the player out, as the last frame showed it.
+    /// `None` when nothing is in its way.
+    pub fn end(&self, line: Segment) -> Option<Vec3> {
+        self.scene.end(line)
+    }
+
     /// Whether everything that the last frame should have shown is loaded, or known to be missing.
     pub fn is_complete(&self) -> bool {
         let remaster = self.remaster.as_ref().filter(|_| self.look == Look::Remaster);

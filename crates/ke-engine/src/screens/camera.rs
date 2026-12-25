@@ -3,6 +3,7 @@ use ke_formats::{ResId, ResRef, ResType};
 use ke_frame::{Camera, Instance};
 use ke_game::Content;
 use ke_math::{Segment, Vec2, Vec3};
+use ke_render::Renderer;
 
 use super::steering::Steering;
 use super::walls::Walls;
@@ -39,6 +40,8 @@ pub struct Followed<'a> {
     pub area: ResRef,
     pub content: &'a Content,
     pub walls: &'a Walls,
+    /// Whoever has drawn the last picture knows the doors in it, and how far they were open.
+    pub renderer: Option<&'a Renderer>,
     /// How the leader is drawn, if it is.
     pub leader: Option<&'a Instance>,
     /// Where the leader stands in this picture.
@@ -47,6 +50,15 @@ pub struct Followed<'a> {
     pub crowd: &'a [(Vec3, f32)],
     /// How high the leader's head is.
     pub head: f32,
+}
+
+impl Followed<'_> {
+    /// Where a line ends at a wall, at a door or at another thing that keeps the camera out.
+    fn end(&self, line: Segment) -> Option<Vec3> {
+        let wall = self.walls.end(line);
+        let line = Segment { to: wall.unwrap_or(line.to), ..line };
+        self.renderer.and_then(|renderer| renderer.end(line)).or(wall)
+    }
 }
 
 /// How fast the keys turn the camera at most, in degrees per second, how fast it gets there, and how fast it stops (K1
@@ -82,7 +94,7 @@ impl FreeCamera {
             style.distance + (last - style.distance) * 0.5_f32.powf(seconds * 60.0)
         });
         let eye = head - ahead * distance + Vec3::Z * style.height;
-        let eye = keep_clear(head, pass_by(head, eye, followed.crowd), followed.walls);
+        let eye = keep_clear(head, pass_by(head, eye, followed.crowd), |line| followed.end(line));
         self.eye = Some(eye);
         let (sin, cos) = style.down.to_radians().sin_cos();
         Camera {
@@ -135,14 +147,14 @@ fn pass_by(head: Vec3, eye: Vec3, crowd: &[(Vec3, f32)]) -> Vec3 {
     end
 }
 
-/// Keeps the camera out of walls: four lines go from the head of the leader past it, on both sides, above and below. The one
+/// Keeps the camera out of walls and doors: four lines go from the head of the leader past it, on both sides, above and below. The one
 /// that is cut off most pushes it nearer, and a little up (K1 0x0063b050).
-fn keep_clear(head: Vec3, eye: Vec3, walls: &Walls) -> Vec3 {
+fn keep_clear(head: Vec3, eye: Vec3, end: impl Fn(Segment) -> Option<Vec3>) -> Vec3 {
     let away = eye - head;
     let side = Vec3::new(-away.y, away.x, 0.0).normalize_or_zero();
     let cut = |aside: Vec3| {
         let to = eye + aside * SPACE;
-        Some(walls.end(Segment { from: head, to })?.distance(to))
+        Some(end(Segment { from: head, to })?.distance(to))
     };
     let Some(cut) = [side, -side, Vec3::Z, -Vec3::Z].into_iter().filter_map(cut).reduce(f32::max) else { return eye };
     let share = cut / away.length();
@@ -188,6 +200,7 @@ mod tests {
             area,
             content: &content,
             walls: &walls,
+            renderer: None,
             leader: Some(&leader),
             place: Vec3::new(1.0, 2.0, 0.5),
             crowd: &[],
@@ -214,8 +227,16 @@ mod tests {
         let leader = Instance::default();
         let area = ResRef::new("yard").expect("short");
         let (place, head) = (Vec3::ZERO, 1.5);
-        let followed =
-            Followed { area, content: &content, walls: &walls, leader: Some(&leader), place, crowd: &[], head };
+        let followed = Followed {
+            area,
+            content: &content,
+            walls: &walls,
+            renderer: None,
+            leader: Some(&leader),
+            place,
+            crowd: &[],
+            head,
+        };
         let mut camera = FreeCamera::default();
         let still = Steering::default();
         let near = (0..60).map(|_| camera.follow(&followed, &still, 1.0 / 60.0).eye).last().expect("sixty pictures");

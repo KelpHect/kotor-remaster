@@ -51,6 +51,13 @@ pub struct Timeline {
     frames: Spread,
     refreshes: Spread,
     delays: Spread,
+    /// When the last frame began.
+    began: Option<Instant>,
+    /// The times from one beginning to the next, for displays that say nothing.
+    starts: Spread,
+    /// How long the processor and the graphics card worked on each frame.
+    work: Spread,
+    drawing: Spread,
 }
 
 impl Timeline {
@@ -58,6 +65,16 @@ impl Timeline {
     pub fn sent(&mut self, frame: u32, input_read: Instant) {
         self.under_way.push_back((frame, input_read));
         self.last_sent = frame;
+    }
+
+    /// Notes how long the processor has worked on a frame that began then, and the graphics card on the last one that it has
+    /// finished.
+    pub fn worked(&mut self, began: Instant, work: Duration, drawing: Duration) {
+        if let Some(last) = self.began.replace(began) {
+            self.starts.add(began.saturating_duration_since(last));
+        }
+        self.work.add(work);
+        self.drawing.add(drawing);
     }
 
     /// Notes what the display has shown.
@@ -98,6 +115,7 @@ impl Timeline {
         self.under_way.clear();
         self.last_frame = None;
         self.last_refresh = None;
+        self.began = None;
         self.before_pause = self.last_sent;
     }
 }
@@ -105,14 +123,25 @@ impl Timeline {
 /// One line for the log.
 impl fmt::Display for Timeline {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.frames.count == 0 {
-            return write!(f, "the display has shown nothing that could be measured");
-        }
         let ms = |time: Duration| time.as_secs_f64() * 1e3;
-        write!(f, "a frame every {:.2} ms", ms(self.frames.mean()))?;
-        write!(f, " (99 % within {:.2}, longest {:.2})", ms(self.frames.within(0.99)), ms(self.frames.longest))?;
-        write!(f, ", a refresh every {:.2} ms", ms(self.refreshes.mean()))?;
-        write!(f, ", {:.1} ms from input to display", ms(self.delays.mean()))
+        let spread = |times: &Spread| {
+            let [mean, most, longest] = [times.mean(), times.within(0.99), times.longest].map(ms);
+            format!("{mean:.2} ms (99 % within {most:.2}, longest {longest:.2})")
+        };
+        if self.frames.count > 0 {
+            write!(f, "a frame every {}", spread(&self.frames))?;
+            write!(f, ", a refresh every {:.2} ms", ms(self.refreshes.mean()))?;
+            write!(f, ", {:.1} ms from input to display", ms(self.delays.mean()))?;
+        } else if self.starts.count > 0 {
+            write!(f, "a frame begun every {}, and the display says nothing", spread(&self.starts))?;
+        } else {
+            write!(f, "nothing could be measured")?;
+        }
+        if self.work.count > 0 {
+            write!(f, ", the processor at work for {}", spread(&self.work))?;
+            write!(f, ", the graphics card for {}", spread(&self.drawing))?;
+        }
+        Ok(())
     }
 }
 
@@ -237,5 +266,21 @@ mod tests {
             timeline.saw(shown(start, 5000, frame, frame + 1000, frame + 1000));
         }
         assert_eq!((timeline.frames.count, timeline.frames.longest), (18, 5 * MS));
+    }
+
+    #[test]
+    fn without_a_word_from_the_display_the_beginnings_of_frames_count() {
+        let (mut timeline, start) = (Timeline::default(), Instant::now());
+        assert_eq!(timeline.to_string(), "nothing could be measured");
+        for frame in 0..10 {
+            timeline.worked(start + frame * 4 * MS, MS, 2 * MS);
+        }
+        timeline.pause();
+        timeline.worked(start + 1000 * MS, MS, 2 * MS);
+        assert_eq!(
+            timeline.to_string(),
+            "a frame begun every 4.00 ms (99 % within 4.00, longest 4.00), and the display says nothing, the processor at work \
+             for 1.00 ms (99 % within 1.00, longest 1.00), the graphics card for 2.00 ms (99 % within 2.00, longest 2.00)"
+        );
     }
 }

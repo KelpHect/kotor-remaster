@@ -490,9 +490,9 @@ impl Host {
         Ok(PictureFile { file, width, height })
     }
 
-    /// Says how evenly the pictures came to the display since the start.
+    /// Says how evenly the pictures came to the display since somebody asked last, and how long the work on them took.
     fn frame_times(&mut self) -> Result<FrameTimes, CommandError> {
-        Ok(FrameTimes { text: self.ask(|front| front.timeline.to_string())? })
+        Ok(FrameTimes { text: self.ask(|front| std::mem::take(&mut front.timeline).to_string())? })
     }
 }
 
