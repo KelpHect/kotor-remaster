@@ -315,7 +315,8 @@ fn pipelines_come_back_from_the_cache_file() {
 #[test]
 fn a_window_shows_frames_and_survives_resizing() {
     let device = open(Validation::Calls);
-    let window = Window::open(&WindowDesc { title: "test", size: [320, 200] }, |_| ()).expect("a hidden window");
+    let window = Window::open(&WindowDesc { title: "test", size: [320, 200], full_screen: false }, |_| ())
+        .expect("a hidden window");
     let mut chain = SwapChain::new(&device, window.handle(), [320, 200], OutputMode::Sdr).expect("swap chain");
     for size in [[320, 200], [640, 360], [1, 1]] {
         chain.resize(size).expect("resize");

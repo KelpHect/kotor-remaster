@@ -9,11 +9,18 @@ use crate::WindowHandle;
 
 /// Each call returns when the window's thread has handled it.
 impl WindowHandle {
-    /// Drags the edges until the window has this size in pixels, frame included.
+    /// Drags the edges until the picture has this size in pixels. With a height of 0 only the title bar is left.
     pub fn drag_to(self, size: [u32; 2]) {
-        let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
-        // SAFETY: plain values; a stale window makes the call fail.
-        let _ = unsafe { SetWindowPos(self.window(), None, 0, 0, size[0] as i32, size[1] as i32, keep) };
+        let (mut whole, mut picture) = (RECT::default(), RECT::default());
+        // SAFETY: both places are valid for the calls; a stale window makes them fail.
+        unsafe {
+            let _ = GetWindowRect(self.window(), &mut whole);
+            let _ = GetClientRect(self.window(), &mut picture);
+            let width = size[0] as i32 + (whole.right - whole.left) - picture.right;
+            let height = size[1] as i32 + (whole.bottom - whole.top) - picture.bottom;
+            let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(self.window(), None, 0, 0, width, height, keep);
+        }
     }
 
     /// Minimises the window as far as the program can tell. A hidden one would appear on the task bar otherwise.

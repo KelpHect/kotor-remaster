@@ -19,6 +19,7 @@ pub mod System {
     pub mod Com;
     pub mod IO;
     pub mod LibraryLoader;
+    pub mod Performance;
     pub mod Pipes;
     pub mod Threading;
 }

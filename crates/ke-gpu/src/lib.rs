@@ -10,6 +10,7 @@
 //! past the end of a buffer in a shader. The debug layer reports that ([`Validation`]), and in the worst case the
 //! device is removed and later calls return [`GpuError::DeviceRemoved`].
 
+mod anti_lag;
 mod barrier;
 mod command;
 mod descriptor;
@@ -35,6 +36,7 @@ mod transition;
 mod upload;
 mod view_slots;
 
+pub use anti_lag::AntiLag;
 pub use barrier::{Barrier, Stages, Use};
 pub use command::{Attachment, CommandList, DepthAttachment, LoadOp, PUSH_BYTES, RecordedList};
 pub use descriptor::{Filter, Outside, SamplerDesc, SamplerIndex, Sampling, ViewIndex};
@@ -45,7 +47,7 @@ pub use format::Format;
 pub use heap::{Heap, MemoryNeed};
 pub use memory::{MemoryStatus, MemoryUse, Segment};
 pub use pipeline::{BlendMode, ComputeDesc, DepthTest, MeshDesc, Pipeline, PipelineKind};
-pub use present::{OutputMode, Pacing, SwapChain};
+pub use present::{OutputMode, Pacing, Presented, Shown, SwapChain};
 pub use queue::{Queue, QueueKind, SyncPoint};
 pub use removal::{Command, PageFault, Removal, UnfinishedList};
 pub use resource::{Buffer, BufferDesc, MemoryKind, Texture, TextureDesc, TextureUsage};

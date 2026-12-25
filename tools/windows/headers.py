@@ -609,8 +609,9 @@ class Comparison:
         if ours.startswith("[") and theirs.startswith("["):
             (element, count), (its, length) = flat(ours), flat(theirs)
             return count == length and self.same(element, its)
-        if call := re.fullmatch(r'unsafe extern "(?:system|C)" fn\((.*)\)(?: -> (.*))?', ours):
-            return self.same_call(split(call[1]), call[2] or "()", theirs)
+        if re.match(r'unsafe extern "(?:system|C)" fn\(', ours):
+            parameters, result = call_parts(ours)
+            return self.same_call(split(parameters), result or "()", theirs)
         simple = {
             "()": "void",
             "core::ffi::c_void": "void",
@@ -649,11 +650,10 @@ class Comparison:
         return ours == theirs or (ours.startswith("windows::Win32::") and name == theirs)
 
     def same_call(self, ours: list[str], result: str, theirs: str) -> bool:
-        call = re.fullmatch(r"fn\((.*)\) -> (.*?)", theirs)
-        if not call:
+        if not theirs.startswith("fn("):
             return False
-        parameters = split(call[1])
-        its = call[2]
+        parameters, its = call_parts(theirs)
+        parameters = split(parameters)
         if result == "()" and its.startswith("*mut ") and parameters[1:2] == [its]:
             # Methods return records through an address that comes after the object. The C headers also return it.
             its = "void"
@@ -662,6 +662,17 @@ class Comparison:
             and all(map(self.same, ours, parameters))
             and self.same(result, its)
         )
+
+
+def call_parts(text: str) -> tuple[str, str]:
+    """The parameters and the result of a function type. The result can be a function type again."""
+    start = text.index("fn(") + 3
+    depth = 1
+    end = start
+    while depth:
+        depth += (text[end] == "(") - (text[end] == ")")
+        end += 1
+    return text[start : end - 1], text[end:].removeprefix(" -> ")
 
 
 def is_enum(theirs: str, name: str) -> bool:

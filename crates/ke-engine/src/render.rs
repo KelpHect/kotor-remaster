@@ -2,17 +2,19 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use ke_gpu::{
-    AdapterChoice, Attachment, Barrier, Device, DeviceDesc, GpuError, LoadOp, OutputMode, Pacing, QueueKind, SwapChain,
-    Use, Validation,
+    AdapterChoice, AntiLag, Attachment, Barrier, Device, DeviceDesc, GpuError, LoadOp, OutputMode, Pacing, QueueKind,
+    SwapChain, Use, Validation,
 };
 use ke_platform::{Event, WindowHandle};
 
 use crate::crash;
 use crate::failure::Failure;
 use crate::options::{Fault, Options};
+use crate::pacing::{Pacer, Timeline};
 
 /// Draws until the player closes the window or the asked number of frames is done.
 pub fn run(window: WindowHandle, events: &Receiver<Event>, options: &Options) -> Result<(), Failure> {
@@ -38,12 +40,21 @@ fn show_frames(
         return Ok(());
     }
     let mut chain = SwapChain::new(device, window, view.size, OutputMode::Sdr)?;
-    let started = Instant::now();
-    let (mut frames, mut drawn) = (0, [0, 0]);
+    let anti_lag = AntiLag::new(device);
+    ke_log::info!("AMD Anti-Lag 2: {}", if anti_lag.is_some() { "on" } else { "not offered by the driver" });
+    let (mut pacer, mut timeline) = (Pacer::default(), Timeline::default());
+    let mut frames = 0;
     while options.frames.is_none_or(|limit| frames < limit) {
-        // What happened to the window is read after the wait, so that the picture shows the newest.
+        if let Some(cap) = options.cap {
+            pacer.wait(Duration::from_secs(1) / cap.get());
+        }
         let ready = chain.wait_ready(Duration::from_secs(1));
-        view.update(events);
+        if let Some(anti_lag) = &anti_lag {
+            anti_lag.wait();
+        }
+        // What happened to the window is read after all waiting, so that the picture shows the newest.
+        let interrupted = view.update(events);
+        let input_read = Instant::now();
         if view.closing {
             break;
         }
@@ -52,6 +63,9 @@ fn show_frames(
             device.check()?;
             continue;
         }
+        if interrupted {
+            timeline.pause();
+        }
         if view.size != chain.size() {
             chain.resize(view.size)?;
         }
@@ -59,20 +73,31 @@ fn show_frames(
             provoke(options.fail, device);
         }
         draw(device, &chain)?;
-        chain.present(Pacing::VSync)?;
+        let presented = chain.present(Pacing::VSync)?;
         device.end_frame();
         frames += 1;
-        if frames == 1 && !options.hidden {
-            window.show();
+        timeline.sent(presented.frame, input_read);
+        if let Some(shown) = chain.shown() {
+            timeline.saw(shown);
         }
-        if drawn != view.size {
-            drawn = view.size;
-            ke_log::debug!("the picture is {} by {} pixels", drawn[0], drawn[1]);
+        if frames == 1 {
+            ke_log::info!("the first frame is on its way");
+            if !options.hidden {
+                window.show();
+            }
+        }
+        if interrupted || frames == 1 {
+            ke_log::debug!("the picture is {} by {} pixels", view.size[0], view.size[1]);
+        }
+        if presented.unseen && !options.hidden {
+            // Windows doesn't hold back frames that nobody can see.
+            timeline.pause();
+            thread::sleep(Duration::from_millis(50));
         }
     }
     drop(chain);
     device.wait_idle()?;
-    ke_log::info!("{frames} frames in {:.1} s", started.elapsed().as_secs_f32());
+    ke_log::info!("{frames} frames: {timeline}");
     let mistakes = device.take_messages().iter().filter(|message| message.is_problem).count();
     if mistakes == 0 { Ok(()) } else { Err(Failure::Validation(mistakes)) }
 }
@@ -133,24 +158,30 @@ struct View {
 
 impl View {
     /// Takes in what happened to the window. Waits as long as there is nothing to draw.
-    fn update(&mut self, events: &Receiver<Event>) {
+    ///
+    /// Returns whether the picture changed its size or was away.
+    fn update(&mut self, events: &Receiver<Event>) -> bool {
+        let mut changed = false;
         while !self.closing {
             let event =
                 if self.size.contains(&0) { events.recv().map_err(TryRecvError::from) } else { events.try_recv() };
             match event {
-                Ok(Event::Resized(size)) => self.size = size,
+                Ok(Event::Resized(size)) => {
+                    self.size = size;
+                    changed = true;
+                }
                 Ok(Event::CloseRequested) | Err(TryRecvError::Disconnected) => self.closing = true,
                 Ok(_) => {}
-                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Empty) => break,
             }
         }
+        changed
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::thread;
 
     use super::*;
 
@@ -161,8 +192,9 @@ mod tests {
             window.send(Event::Resized(size)).expect("somebody listens");
         }
         let mut view = View::default();
-        view.update(&events);
+        assert!(view.update(&events), "it changed");
         assert_eq!((view.size, view.closing), ([30, 20], false));
+        assert!(!view.update(&events), "and now it doesn't");
     }
 
     #[test]

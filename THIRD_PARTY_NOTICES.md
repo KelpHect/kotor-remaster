@@ -21,6 +21,8 @@ on 2026-11-21; re-check when a pin changes.
 | Component | Source | Version | License | How it is used |
 |---|---|---|---|---|
 | windows (Windows bindings) | https://github.com/microsoft/windows-rs | 0.101.0 | MIT OR Apache-2.0, Copyright (c) Microsoft Corporation; texts in `forks/windows/` | Cut down and rewritten in `forks/windows`, see its `NOTES.md` |
+| DirectX 12 Agility SDK | https://www.nuget.org/packages/Microsoft.Direct3D.D3D12 | 1.621.0 | Microsoft's licence, `LICENSE.txt` in the package; it lets programs ship `D3D12Core.dll` | `cargo xtask sdk` fetches it, and the build puts `D3D12Core.dll` into the folder `D3D12` beside the program |
+| AMD Anti-Lag 2 SDK | https://github.com/GPUOpen-LibrariesAndSDKs/AntiLag2-SDK | `390aa4a8c8655d0ae6e90079db2c85e103a96da3` | MIT, Copyright (c) 2024 Advanced Micro Devices, Inc. | No code of it. `crates/ke-gpu/src/anti_lag.rs` calls the interface of AMD's driver that its header `ffx_antilag2_dx12.h` describes |
 
 ## Built into the Rust launcher
 

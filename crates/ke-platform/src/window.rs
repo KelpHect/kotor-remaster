@@ -42,6 +42,8 @@ pub struct WindowDesc<'a> {
     /// Size of the picture in 96ths of an inch: 800 are 1200 pixels on a display with a scale of 150 %. A window that
     /// doesn't fit the display becomes smaller.
     pub size: [u32; 2],
+    /// Cover the whole display. The size is that of the window after Alt+Enter.
+    pub full_screen: bool,
 }
 
 /// What happened to a window.
@@ -144,6 +146,9 @@ impl Window {
         .during("CreateWindowExW")?;
         let window = Self { hwnd, state };
         window.place(desc.size)?;
+        if desc.full_screen {
+            window.state.toggle_full_screen(hwnd);
+        }
         window.listen_to_mouse()?;
         Ok(window)
     }
@@ -574,7 +579,8 @@ mod tests {
     fn open() -> (Window, Log) {
         let log = Log::default();
         let sink = Rc::clone(&log);
-        let window = Window::open(&WindowDesc { title: "test", size: [640, 360] }, move |event| {
+        let desc = WindowDesc { title: "test", size: [640, 360], full_screen: false };
+        let window = Window::open(&desc, move |event| {
             sink.borrow_mut().push(event);
         })
         .expect("a window");

@@ -13,6 +13,8 @@ pub unsafe fn LocalFree(hmem: Option<HLOCAL>) -> HLOCAL {
     windows_core::import!("kernel32.dll" "system" fn LocalFree(_: HLOCAL) -> HLOCAL);
     unsafe { LocalFree(hmem.unwrap_or_default()) }
 }
+pub const DXGI_STATUS_OCCLUDED: windows_core::HRESULT = windows_core::HRESULT(0x87A0001_u32 as _);
+pub type FARPROC = Option<unsafe extern "system" fn() -> isize>;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HANDLE(pub *mut core::ffi::c_void);

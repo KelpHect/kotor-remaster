@@ -1,10 +1,11 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ke_platform::WindowHandle;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, DXGI_STATUS_OCCLUDED, HANDLE, HWND};
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::Interface;
 
@@ -29,6 +30,28 @@ pub enum Pacing {
     VSync,
     /// At once. Shows tearing unless the display has a variable refresh rate.
     Immediate,
+}
+
+/// What became of a finished frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presented {
+    /// Its number. Frames of a swap chain are counted from 1.
+    pub frame: u32,
+    /// Nobody can see the window at the moment: it is covered, or the display is switched off.
+    pub unseen: bool,
+}
+
+/// What the display has shown so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// The newest frame, by its number from [`Presented`].
+    pub frame: u32,
+    /// The refresh of the display that showed it first. Windows counts them.
+    pub first_refresh: u32,
+    /// The newest refresh.
+    pub refresh: u32,
+    /// When that one began.
+    pub time: Instant,
 }
 
 /// The images a window shows, in turn.
@@ -130,17 +153,36 @@ impl SwapChain {
     /// # Errors
     ///
     /// Fails when the device was removed.
-    pub fn present(&self, pacing: Pacing) -> Result<()> {
+    pub fn present(&self, pacing: Pacing) -> Result<Presented> {
         let tearing = self.flags.0 & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 != 0;
         let (interval, flags) = match pacing {
             Pacing::VSync => (1, DXGI_PRESENT(0)),
             Pacing::Immediate if tearing => (0, DXGI_PRESENT_ALLOW_TEARING),
             Pacing::Immediate => (0, DXGI_PRESENT(0)),
         };
-        // SAFETY: plain values. Success codes such as "occluded" need no handling.
-        unsafe { self.raw.Present(interval, flags) }.ok().during("IDXGISwapChain::Present")?;
+        // SAFETY: plain values.
+        let result = unsafe { self.raw.Present(interval, flags) };
+        result.ok().during("IDXGISwapChain::Present")?;
         // Showing the image is work on the queue too: without this point, waiting for the queue would not wait for it.
-        self.device.queue(QueueKind::Direct).mark().map(|_| ())
+        self.device.queue(QueueKind::Direct).mark()?;
+        // SAFETY: a query without arguments.
+        let frame = unsafe { self.raw.GetLastPresentCount() }.during("IDXGISwapChain::GetLastPresentCount")?;
+        Ok(Presented { frame, unseen: result == DXGI_STATUS_OCCLUDED })
+    }
+
+    /// What the display has shown. `None` before the first frame, for a hidden window, and right after the window went to
+    /// another display or covered it.
+    pub fn shown(&self) -> Option<Shown> {
+        let mut statistics = DXGI_FRAME_STATISTICS::default();
+        // SAFETY: `statistics` is valid for the call.
+        unsafe { self.raw.GetFrameStatistics(&mut statistics) }.ok()?;
+        let DXGI_FRAME_STATISTICS { PresentCount, PresentRefreshCount, SyncRefreshCount, SyncQPCTime, .. } = statistics;
+        (SyncQPCTime != 0).then(|| Shown {
+            frame: PresentCount,
+            first_refresh: PresentRefreshCount,
+            refresh: SyncRefreshCount,
+            time: instant_of(SyncQPCTime),
+        })
     }
 
     /// Replaces the images after the window changed size.
@@ -175,6 +217,16 @@ impl SwapChain {
     pub fn mode(&self) -> OutputMode {
         self.mode
     }
+}
+
+/// The moment at which Windows' performance counter had this value. [`Instant`] runs on the same clock, but doesn't take its
+/// numbers.
+fn instant_of(counter: i64) -> Instant {
+    let (mut now, mut per_second) = (0, 0);
+    // SAFETY: both numbers are valid for the calls, which don't fail on any Windows we run on.
+    let _ = unsafe { QueryPerformanceFrequency(&mut per_second).and_then(|()| QueryPerformanceCounter(&mut now)) };
+    let distance = |ticks: i64| Duration::from_secs_f64(ticks.max(0) as f64 / per_second.max(1) as f64);
+    Instant::now() + distance(counter - now) - distance(now - counter)
 }
 
 impl OutputMode {

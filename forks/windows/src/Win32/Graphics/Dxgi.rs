@@ -64,6 +64,15 @@ pub const DXGI_ERROR_INVALID_CALL: windows_core::HRESULT = windows_core::HRESULT
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DXGI_FEATURE(pub i32);
 pub const DXGI_FEATURE_PRESENT_ALLOW_TEARING: DXGI_FEATURE = DXGI_FEATURE(0);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DXGI_FRAME_STATISTICS {
+    pub PresentCount: u32,
+    pub PresentRefreshCount: u32,
+    pub SyncRefreshCount: u32,
+    pub SyncQPCTime: i64,
+    pub SyncGPUTime: i64,
+}
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DXGI_GPU_PREFERENCE(pub i32);
@@ -393,6 +402,10 @@ impl IDXGIOutput {
         let mut result__ = Default::default();
         unsafe { (windows_core::Interface::vtable(self).GetDesc)(windows_core::Interface::as_raw(self), &mut result__) }.map(|| result__)
     }
+    #[inline]
+    pub unsafe fn GetFrameStatistics(&self, pstats: *mut DXGI_FRAME_STATISTICS) -> windows_core::Result<()> {
+        unsafe { (windows_core::Interface::vtable(self).GetFrameStatistics)(windows_core::Interface::as_raw(self), pstats) }.ok()
+    }
 }
 #[repr(C)]
 #[doc(hidden)]
@@ -409,7 +422,7 @@ pub struct IDXGIOutput_Vtbl {
     pub GetGammaControl: usize,
     pub SetDisplaySurface: usize,
     pub GetDisplaySurfaceData: usize,
-    pub GetFrameStatistics: usize,
+    pub GetFrameStatistics: unsafe extern "system" fn(*mut core::ffi::c_void, *mut DXGI_FRAME_STATISTICS) -> windows_core::HRESULT,
 }
 windows_core::interface!(IDXGISwapChain, IDXGISwapChain_Vtbl, 0x310d36a0_d2e7_4c0a_aa04_6a9d23b8886a, IDXGIObject, IDXGIDeviceSubObject);
 windows_core::free_threaded!(IDXGISwapChain);
@@ -435,6 +448,15 @@ impl IDXGISwapChain {
     pub unsafe fn ResizeBuffers(&self, buffercount: u32, width: u32, height: u32, newformat: Common::DXGI_FORMAT, swapchainflags: DXGI_SWAP_CHAIN_FLAG) -> windows_core::Result<()> {
         unsafe { (windows_core::Interface::vtable(self).ResizeBuffers)(windows_core::Interface::as_raw(self), buffercount, width, height, newformat, swapchainflags.0 as u32) }.ok()
     }
+    #[inline]
+    pub unsafe fn GetFrameStatistics(&self, pstats: *mut DXGI_FRAME_STATISTICS) -> windows_core::Result<()> {
+        unsafe { (windows_core::Interface::vtable(self).GetFrameStatistics)(windows_core::Interface::as_raw(self), pstats) }.ok()
+    }
+    #[inline]
+    pub unsafe fn GetLastPresentCount(&self) -> windows_core::Result<u32> {
+        let mut result__ = Default::default();
+        unsafe { (windows_core::Interface::vtable(self).GetLastPresentCount)(windows_core::Interface::as_raw(self), &mut result__) }.map(|| result__)
+    }
 }
 #[repr(C)]
 #[doc(hidden)]
@@ -448,8 +470,8 @@ pub struct IDXGISwapChain_Vtbl {
     pub ResizeBuffers: unsafe extern "system" fn(*mut core::ffi::c_void, u32, u32, u32, Common::DXGI_FORMAT, u32) -> windows_core::HRESULT,
     pub ResizeTarget: usize,
     pub GetContainingOutput: usize,
-    pub GetFrameStatistics: usize,
-    pub GetLastPresentCount: usize,
+    pub GetFrameStatistics: unsafe extern "system" fn(*mut core::ffi::c_void, *mut DXGI_FRAME_STATISTICS) -> windows_core::HRESULT,
+    pub GetLastPresentCount: unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
 }
 windows_core::interface!(IDXGISwapChain1, IDXGISwapChain1_Vtbl, 0x790a45f7_0d42_4876_983a_0a55cfe6f4aa, IDXGIObject, IDXGIDeviceSubObject, IDXGISwapChain);
 windows_core::free_threaded!(IDXGISwapChain1);

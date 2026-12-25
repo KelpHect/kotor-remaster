@@ -13,6 +13,14 @@ where
     if result__.is_invalid() { Err(windows_core::Error::from_thread()) } else { Ok(result__) }
 }
 #[inline]
+pub unsafe fn GetProcAddress<P1>(hmodule: super::super::Foundation::HMODULE, lpprocname: P1) -> super::super::Foundation::FARPROC
+where
+    P1: windows_core::Param<windows_core::PCSTR>,
+{
+    windows_core::import!("kernel32.dll" "system" fn GetProcAddress(_: super::super::Foundation::HMODULE, _: windows_core::PCSTR) -> super::super::Foundation::FARPROC);
+    unsafe { GetProcAddress(hmodule, lpprocname.abi()) }
+}
+#[inline]
 pub unsafe fn LoadLibraryW<P0>(lplibfilename: P0) -> windows_core::Result<super::super::Foundation::HMODULE>
 where
     P0: windows_core::Param<windows_core::PCWSTR>,

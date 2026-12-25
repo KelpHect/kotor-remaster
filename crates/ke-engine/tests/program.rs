@@ -39,7 +39,7 @@ fn it_draws_the_asked_frames_and_leaves_a_log() {
     let console = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{console}");
     let log = fs::read_to_string(data.0.join("kotor-remaster/engine.log")).expect("a log file");
-    assert!(log.contains("20 frames in"), "{log}");
+    assert!(log.contains("20 frames: "), "{log}");
     assert_eq!(console.replace('\r', ""), log.replace('\r', ""), "the console shows the same");
 }
 

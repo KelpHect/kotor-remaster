@@ -3,6 +3,7 @@
 mod crash;
 mod failure;
 mod options;
+mod pacing;
 mod render;
 mod tools;
 
@@ -54,6 +55,9 @@ fn main() -> ExitCode {
 
 /// Folder for what the program writes on this PC alone: logs, crash reports, caches.
 fn data_folder() -> io::Result<PathBuf> {
+    if cfg!(test) {
+        return Ok(env::temp_dir().join(format!("ke-engine-{}", std::process::id())));
+    }
     let local = env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
     Ok(PathBuf::from(local).join("kotor-remaster"))
 }
@@ -80,7 +84,8 @@ struct Program {
 impl Program {
     fn open(options: Options) -> Result<Self, Failure> {
         let (events, happened) = mpsc::channel();
-        let window = Window::open(&WindowDesc { title: TITLE, size: [1280, 720] }, move |event| {
+        let desc = WindowDesc { title: TITLE, size: [1280, 720], full_screen: options.full_screen };
+        let window = Window::open(&desc, move |event| {
             // The render thread may have ended. The window closes then, and nobody needs its last events.
             let _ = events.send(event);
         })?;
@@ -90,6 +95,8 @@ impl Program {
         }
         let renderer = thread::Builder::new().name("render".into()).spawn(move || {
             let _closes = ClosesWindow(handle);
+            let _on_time = ke_platform::run_on_time()
+                .inspect_err(|error| ke_log::warn!("other programs may make the picture stutter: {error}"));
             render::run(handle, &happened, &options)
         })?;
         Ok(Self { window, renderer })
@@ -116,19 +123,43 @@ mod tests {
 
     use super::*;
 
-    /// Lines in which the render thread says that it has drawn a frame of a new size.
-    fn sizes_drawn() -> usize {
-        ke_log::recent().iter().filter(|line| line.contains("the picture is")).count()
+    /// Clicks the close button at the end, also when the player gives up.
+    struct Leaves(WindowHandle);
+
+    impl Drop for Leaves {
+        fn drop(&mut self) {
+            self.0.click_close();
+        }
     }
 
-    /// Does something to the window that changes its picture and waits for a frame of the new size.
-    fn redrawn_after(action: impl FnOnce()) {
-        let (before, started) = (sizes_drawn(), Instant::now());
-        action();
-        while sizes_drawn() == before {
-            assert!(started.elapsed() < Duration::from_secs(20), "no frame of the new size");
+    /// Sizes of the picture that the render thread has drawn a frame with, as its log tells them.
+    fn sizes_drawn() -> Vec<String> {
+        ke_log::recent()
+            .iter()
+            .filter_map(|line| line.split_once("the picture is "))
+            .map(|(_, size)| size.into())
+            .collect()
+    }
+
+    fn wait_until(what: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !what() {
+            assert!(started.elapsed() < Duration::from_secs(20), "drawn so far: {:?}", sizes_drawn());
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Does something to the window that changes its picture and waits for the next frame.
+    fn redrawn_after(action: impl FnOnce()) {
+        let before = sizes_drawn().len();
+        action();
+        wait_until(|| sizes_drawn().len() > before);
+    }
+
+    fn drag_to(window: WindowHandle, size: [u32; 2]) {
+        window.drag_to(size);
+        let expected = format!("{} by {} pixels", size[0], size[1]);
+        wait_until(|| sizes_drawn().last() == Some(&expected));
     }
 
     #[test]
@@ -139,21 +170,20 @@ mod tests {
         let program = Program::open(options).expect("a window and a thread");
         let window = program.window.handle();
         let player = thread::spawn(move || {
-            // Ends the test when the player gives up, too.
-            let _closes = ClosesWindow(window);
+            let _leaves = Leaves(window);
             redrawn_after(|| ());
-            redrawn_after(|| window.drag_to([900, 700]));
-            redrawn_after(|| window.drag_to([333, 777]));
-            window.minimise();
-            window.restore();
+            drag_to(window, [900, 700]);
+            drag_to(window, [333, 777]);
+            redrawn_after(|| {
+                window.minimise();
+                window.restore();
+            });
             redrawn_after(|| window.press_alt_enter());
             window.change_scale(150);
             redrawn_after(|| window.press_alt_enter());
             redrawn_after(|| window.change_scale(300));
-            // Nothing but the title bar is left.
-            window.drag_to([1, 1]);
-            redrawn_after(|| window.drag_to([640, 480]));
-            window.click_close();
+            window.drag_to([500, 0]);
+            drag_to(window, [640, 480]);
         });
         let drawn = program.run();
         player.join().expect("every change is followed by a frame");
