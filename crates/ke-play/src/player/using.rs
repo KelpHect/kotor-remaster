@@ -4,6 +4,7 @@ use ke_frame::{Command, ObjectId, PlayerAction};
 use ke_game::door::Leaf;
 use ke_game::item::Screen;
 use ke_game::object::Object;
+use ke_game::object::reach::Reach;
 
 use super::things::find;
 use super::walk::{Approach, Goto, Help, hindrance};
@@ -134,6 +135,9 @@ impl Using {
             Goal::Open(DoorResult::Any) if self.asked.is_some() && sight.world.dialogue.is_active() => {
                 Some("somebody talks about it".to_owned())
             }
+            Goal::Use if self.asked.is_some() && is_locked && is_near(thing, sight) && has_talk(sight) => {
+                Some("somebody talks about it".to_owned())
+            }
             Goal::Open(DoorResult::NeedsKey(_)) => None,
             Goal::Use | Goal::Open(_) if sight.world.supplies.screen == Some(Screen::Container(self.thing)) => {
                 Some("it is open".to_owned())
@@ -189,6 +193,16 @@ fn was_used(thing: &Object, sight: Sight<'_>) -> bool {
     let world = sight.world;
     let user = world.objects.get(thing.last.used_by).filter(|user| world.party.contains(user.id()));
     user.is_some_and(|user| (user.position() - thing.position()).truncate().length() <= REACH)
+}
+
+/// Whether the leader stands where a thing is used.
+fn is_near(thing: &Object, sight: Sight<'_>) -> bool {
+    Reach::of(sight.world, sight.content, sight.leader(), thing.id())
+        .is_some_and(|reach| (reach.place - sight.place()).truncate().length() <= reach.range + 0.3)
+}
+
+fn has_talk(sight: Sight<'_>) -> bool {
+    sight.world.dialogue.talk().is_some()
 }
 
 /// Whether a door is open or about to open.
