@@ -70,9 +70,13 @@ impl Trip {
         );
     }
 
-    /// No script may have called an action of a race or a turret that isn't there, or in vain.
+    /// No script may have called an action of a race or a turret that isn't there, or in vain. One does so in the original,
+    /// too: the script of the mines of K2 gives this action a number but nobody whom it is for, and ends there (K2 0x006f77a0).
     fn check_failures(&self) {
-        let own: Vec<&String> = self.failures.keys().filter(|failure| failure.contains("SWMG")).collect();
+        let is_known =
+            |failure: &str| failure.starts_with("script mine,") && failure.contains("SWMG_SetPlayerInvincibility");
+        let own = self.failures.keys().filter(|failure| failure.contains("SWMG") && !is_known(failure));
+        let own: Vec<&String> = own.collect();
         assert!(own.is_empty(), "{own:?}");
     }
 
