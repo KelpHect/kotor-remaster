@@ -52,6 +52,7 @@ dependencies = [
  "ke-frame",
  "ke-log",
  "ke-math",
+ "ke-reflect",
  "ke-rules",
  "ke-script",
 ]
@@ -122,6 +123,7 @@ name = "ke-rules"
 version = "0.1.0"
 dependencies = [
  "ke-formats",
+ "ke-reflect",
 ]
 
 [[package]]
@@ -131,6 +133,7 @@ dependencies = [
  "ke-formats",
  "ke-frame",
  "ke-math",
+ "ke-reflect",
 ]
 
 [[package]]

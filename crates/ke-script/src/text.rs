@@ -1,6 +1,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use ke_reflect::{DecodeError, Decoder, Encoder, Kind, Reflect, Type};
+
 /// A string of a script: bytes in the code page of the game's language, without a zero.
 ///
 /// Copies share the bytes. Lengths and places in scripts count bytes, so a letter of an Asian language counts twice.
@@ -44,6 +46,31 @@ impl Text {
 impl From<&str> for Text {
     fn from(text: &str) -> Self {
         Self::new(text.as_bytes())
+    }
+}
+
+/// In files every byte is the character with its number. English and the other western languages stay readable that way, and
+/// every string comes back as it was.
+impl Reflect for Text {
+    fn describe() -> &'static Type {
+        const {
+            &Type {
+                name: "Text",
+                docs: "A string of a script. Each character stands for one byte.",
+                ..Type::unnamed(Kind::Text)
+            }
+        }
+    }
+
+    fn encode(&self, out: &mut Encoder) {
+        out.text(&self.as_bytes().iter().copied().map(char::from).collect::<String>());
+    }
+
+    fn decode(input: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        let start = input.offset();
+        let bytes: Result<Vec<u8>, _> = input.text()?.chars().map(u8::try_from).collect();
+        let bytes = bytes.ok().filter(|bytes| !bytes.contains(&0));
+        bytes.map(|bytes| Self::new(&bytes)).ok_or_else(|| input.error(start, "a character stands for no byte"))
     }
 }
 

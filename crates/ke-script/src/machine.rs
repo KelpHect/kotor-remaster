@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ke_formats::{Game, ResRef};
 use ke_frame::ObjectId;
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 
 use crate::program::{IntOp, Op, Operands, Operator, Order, Origin};
 use crate::{Action, Answer, Args, Argument, Fault, Kind, Program, ScriptError, Signature, Text, Value, signatures};
@@ -41,7 +42,7 @@ pub trait Host {
 ///
 /// `DelayCommand`, `AssignCommand` and `ActionDoCommand` take one. Saves of the original keep the same data
 /// (K1 0x005d47a0).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Continuation {
     /// The script.
     pub program: Arc<Program>,

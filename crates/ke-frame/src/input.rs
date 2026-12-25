@@ -1,11 +1,12 @@
 use ke_math::Vec2;
+use ke_reflect::Reflect;
 
 use crate::Command;
 
 /// Everything a step takes from outside: what the player holds down, and the commands given since the last step.
 ///
 /// A recording of a session is its start and the inputs of its steps.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct StepInput {
     /// Where the player steers, seen from the camera: x to the right, y ahead, at most 1 long.
     pub movement: Vec2,

@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use ke_formats::{Reader, ResRef, Result};
 use ke_frame::ObjectId;
+use ke_reflect::{DecodeError, Decoder as Input, Encoder, Reflect, Type};
 
 use crate::{Kind, Text};
 
@@ -38,6 +39,10 @@ impl Program {
 
     /// The script with this code, as saves keep it: the file without its first 13 bytes.
     pub fn new(name: ResRef, code: &[u8]) -> Arc<Self> {
+        Arc::new(Self::decoded(name, code))
+    }
+
+    fn decoded(name: ResRef, code: &[u8]) -> Self {
         let mut decoder = Decoder { code, at: 0, strings: Vec::new() };
         let (mut ops, mut positions) = (Vec::new(), Vec::new());
         loop {
@@ -55,13 +60,7 @@ impl Program {
                 *to = positions.binary_search(to).unwrap_or(positions.len()) as u32;
             }
         }
-        Arc::new(Self {
-            name,
-            code: code.into(),
-            ops: ops.into(),
-            positions: positions.into(),
-            strings: decoder.strings.into(),
-        })
+        Self { name, code: code.into(), ops: ops.into(), positions: positions.into(), strings: decoder.strings.into() }
     }
 
     /// The name of the script.
@@ -87,6 +86,34 @@ impl Program {
     /// The instruction that starts there, or the end of the code.
     pub(crate) fn op_at(&self, position: u32) -> u32 {
         self.positions.binary_search(&position).unwrap_or(self.positions.len()) as u32
+    }
+}
+
+/// How a script is stored: with its code, as in the saves of the original. A piece of it that waits then goes on in the same
+/// place, even if a mod has changed the script since.
+#[derive(Reflect)]
+#[reflect(name = "Program")]
+struct StoredProgram {
+    /// The name of the script.
+    name: ResRef,
+    /// The file without its first 13 bytes.
+    code: Vec<u8>,
+}
+
+impl Reflect for Program {
+    fn describe() -> &'static Type {
+        StoredProgram::describe()
+    }
+
+    fn encode(&self, out: &mut Encoder) {
+        self.name.encode(out);
+        out.count(self.code.len());
+        out.bytes(&self.code);
+    }
+
+    fn decode(input: &mut Input<'_>) -> std::result::Result<Self, DecodeError> {
+        let stored = StoredProgram::decode(input)?;
+        Ok(Self::decoded(stored.name, &stored.code))
     }
 }
 

@@ -2,6 +2,7 @@ use std::sync::{Arc, LazyLock};
 
 use ke_frame::ObjectId;
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 
 use crate::Text;
 
@@ -31,7 +32,7 @@ pub enum Kind {
 }
 
 /// What one cell of a script's stack holds.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub enum Value {
     /// A whole number.
     Int(i32),
@@ -124,7 +125,7 @@ impl From<bool> for Value {
 /// An effect on an object, as the original stores it in memory and in saves (K1 0x00503e40, 0x00503790).
 ///
 /// What the numbers mean depends on `kind`, and only the game knows it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Effect {
     /// Names the effect. A copy keeps it, and two effects are the same to a script when it is the same. 0 for a
     /// variable that was never set.
@@ -189,7 +190,7 @@ impl Default for Effect {
 }
 
 /// Something that happened, for the scripts of an object (K1 0x004d7540, 0x004d73a0).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Event {
     /// What happened.
     pub kind: u16,
@@ -204,7 +205,7 @@ pub struct Event {
 }
 
 /// A place in the current area and a direction (K1 0x004ca7a0). It doesn't name the area.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
 pub struct Location {
     /// The place.
     pub position: Vec3,
@@ -213,7 +214,7 @@ pub struct Location {
 }
 
 /// A Force power, feat or skill that a creature or an item offers (K1 0x004ca9e0).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub struct Talent {
     /// 0 Force power, 1 feat, 2 skill, or -1.
     pub kind: i32,

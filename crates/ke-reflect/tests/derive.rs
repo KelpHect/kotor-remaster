@@ -311,3 +311,19 @@ fn every_bit_changes_the_hash() {
         }
     }
 }
+
+/// A list that several places share.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+struct Shared {
+    first: Arc<Vec<u8>>,
+    second: Arc<Vec<u8>>,
+}
+
+#[test]
+fn a_shared_value_is_changed_in_one_place_only() {
+    let list = Arc::new(vec![1, 2]);
+    let mut shared = Shared { first: Arc::clone(&list), second: list };
+    assert_eq!(decode::<Shared>(&encode(&shared)), shared);
+    shared.edit(&[0, 1], Edit::Replace, &mut Decoder::new(&encode(&7_u8))).expect("there is a second item");
+    assert_eq!((shared.first.as_slice(), shared.second.as_slice()), (&[1, 7][..], &[1, 2][..]));
+}

@@ -1,7 +1,9 @@
 //! The rows of the tables that rules name directly. They are the same in both games.
 
+use ke_reflect::Reflect;
+
 /// A feat, by its row in `feat.2da`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct FeatId(pub u16);
 
 impl FeatId {
@@ -60,11 +62,11 @@ impl FeatId {
 }
 
 /// A Force power or another ability with an effect, by its row in `spells.2da`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct PowerId(pub u16);
 
 /// A class, by its row in `classes.2da`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct ClassId(pub u8);
 
 impl ClassId {
@@ -77,7 +79,7 @@ impl ClassId {
 }
 
 /// A kind of item, by its row in `baseitems.2da`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct BaseItemId(pub u16);
 
 impl BaseItemId {

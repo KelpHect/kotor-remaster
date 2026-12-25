@@ -1,5 +1,7 @@
+use ke_reflect::Reflect;
+
 /// Where someone stands between the dark side, 0, and the light side, 100.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct Alignment(u8);
 
 /// The three groups that items and effects tell apart.

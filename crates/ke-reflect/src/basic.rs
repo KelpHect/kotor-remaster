@@ -225,6 +225,34 @@ impl<T: Reflect> Reflect for Box<T> {
     }
 }
 
+/// Stored like the value itself. What several places share comes back as one copy for each of them.
+impl<T: Reflect> Reflect for Arc<T> {
+    const NUMBERS: bool = T::NUMBERS;
+
+    fn describe() -> &'static Type {
+        T::describe()
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Encoder) {
+        T::encode(self, out);
+    }
+
+    #[inline]
+    fn decode(input: &mut Decoder<'_>) -> Result<Self> {
+        input.inside(T::decode).map(Self::new)
+    }
+
+    /// Gives this place a changed copy. The others keep the old value.
+    fn edit(&mut self, path: &[usize], edit: Edit, input: &mut Decoder<'_>) -> Result<()> {
+        let bytes = crate::binary::to_bytes(&**self);
+        let mut copy = T::decode(&mut Decoder::new(&bytes))?;
+        copy.edit(path, edit, input)?;
+        *self = Self::new(copy);
+        Ok(())
+    }
+}
+
 impl<T: Reflect> Reflect for Option<T> {
     const NUMBERS: bool = T::NUMBERS;
 

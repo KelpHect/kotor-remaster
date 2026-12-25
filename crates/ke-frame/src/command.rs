@@ -1,11 +1,12 @@
 use ke_formats::ResRef;
+use ke_reflect::Reflect;
 
 use crate::ObjectId;
 
 /// Something a screen, the console, a tool or a test route wants the game to do.
 ///
 /// Only the game decides whether it is allowed. It runs with the next step and is part of a recording.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub enum Command {
     /// Give a global number a value.
     SetGlobalNumber {
