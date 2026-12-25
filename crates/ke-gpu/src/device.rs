@@ -379,9 +379,9 @@ impl Runtime {
     fn factory(folder: &Path) -> Result<ID3D12DeviceFactory> {
         let mut configuration: Option<ID3D12SDKConfiguration1> = None;
         // SAFETY: the class id names the interface that is asked for; the result owns its reference.
-        unsafe { D3D12GetInterface(&CLSID_D3D12SDKConfiguration, &mut configuration) }
-            .during("D3D12GetInterface(SDKConfiguration)")?;
-        let configuration = configuration.ok_or(GpuError::Unsupported("a loadable Direct3D runtime"))?;
+        let asked = unsafe { D3D12GetInterface(&CLSID_D3D12SDKConfiguration, &mut configuration) };
+        let configuration = asked.ok().and(configuration).ok_or(GpuError::OldWindows)?;
+        // Direct3D reads UTF-8 and wants a separator at the end.
         let mut path = folder.to_string_lossy().into_owned();
         if !path.ends_with(['\\', '/']) {
             path.push('\\');
@@ -389,7 +389,7 @@ impl Runtime {
         let path = CString::new(path).map_err(|_| GpuError::Unsupported("a Direct3D runtime folder with that name"))?;
         // SAFETY: `path` is a terminated string that lives until the call returns.
         unsafe { configuration.CreateDeviceFactory(AGILITY_VERSION, PCSTR(path.as_ptr().cast())) }
-            .during("ID3D12SDKConfiguration1::CreateDeviceFactory")
+            .map_err(|source| GpuError::Runtime { folder: folder.to_owned(), source })
     }
 
     /// Opens the first adapter that meets the requirements.

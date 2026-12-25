@@ -9,6 +9,15 @@ use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_R
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum GpuError {
+    /// This Windows can't load a Direct3D of our own. It lacks updates that came out in September 2023.
+    OldWindows,
+    /// The Direct3D that belongs to the program is missing or damaged.
+    Runtime {
+        /// Its folder.
+        folder: PathBuf,
+        /// The system's error.
+        source: windows::core::Error,
+    },
     /// No graphics card in the machine can run the renderer. The text says what each one lacks.
     NoAdapter(String),
     /// The adapter was found but lacks something the renderer always needs.
@@ -41,6 +50,10 @@ pub enum GpuError {
 impl fmt::Display for GpuError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::OldWindows => write!(f, "this Windows can't load the Direct3D of the program"),
+            Self::Runtime { folder, source } => {
+                write!(f, "the Direct3D in {} is missing or damaged: {source}", folder.display())
+            }
             Self::NoAdapter(reasons) => write!(f, "no graphics adapter meets the requirements ({reasons})"),
             Self::Unsupported(what) => write!(f, "the graphics adapter lacks {what}"),
             Self::DeviceRemoved { during, reason } => {
@@ -57,8 +70,10 @@ impl Error for GpuError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::File { source, .. } => Some(source),
-            Self::DeviceRemoved { reason: source, .. } | Self::Api { source, .. } => Some(source),
-            Self::NoAdapter(_) | Self::Unsupported(_) | Self::Exhausted(_) => None,
+            Self::DeviceRemoved { reason: source, .. } | Self::Api { source, .. } | Self::Runtime { source, .. } => {
+                Some(source)
+            }
+            Self::OldWindows | Self::NoAdapter(_) | Self::Unsupported(_) | Self::Exhausted(_) => None,
         }
     }
 }

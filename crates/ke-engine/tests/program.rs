@@ -45,21 +45,27 @@ fn it_draws_the_asked_frames_and_leaves_a_log() {
     assert_eq!(console.replace('\r', ""), log.replace('\r', ""), "the console shows the same");
 }
 
-/// Every player has the same Direct3D: the program doesn't fall back to the one of Windows.
+/// Every player has the same Direct3D, wherever the game is installed: the one that came with it, never that of Windows.
 #[test]
-fn it_refuses_to_run_without_its_own_direct3d() {
-    let data = Folder::new("runtime");
+fn it_runs_with_its_own_direct3d_or_not_at_all() {
+    let data = Folder::new("runtime ü 漢字");
     let built = Path::new(env!("CARGO_BIN_EXE_ke-engine"));
     let program = data.0.join("ke-engine.exe");
     fs::copy(built, &program).expect("room for a copy");
     fs::create_dir(data.0.join("D3D12")).expect("a new folder");
-    let adapter = Path::new("D3D12").join("d3d10warp.dll");
-    fs::copy(built.with_file_name(&adapter), data.0.join(&adapter))
-        .expect("the software adapter lies beside the program");
-    let output = run(&program, &data, &["--software", "--hidden", "--frames", "1"]);
+    for file in ["D3D12Core.dll", "d3d10warp.dll"] {
+        let file = Path::new("D3D12").join(file);
+        fs::copy(built.with_file_name(&file), data.0.join(&file)).expect("the build puts it beside the program");
+    }
+    let options = ["--software", "--hidden", "--frames", "1"];
+    let output = run(&program, &data, &options);
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+
+    fs::remove_file(data.0.join("D3D12/D3D12Core.dll")).expect("the program has ended");
+    let output = run(&program, &data, &options);
     let console = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{console}");
-    assert!(console.contains("CreateDeviceFactory"), "{console}");
+    assert!(console.contains("is missing or damaged"), "{console}");
 }
 
 /// The text of the only crash record in the folder.

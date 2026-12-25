@@ -40,6 +40,9 @@ impl Pacer {
 pub struct Timeline {
     /// Frames on their way, with the moment their input was read.
     under_way: VecDeque<(u32, Instant)>,
+    last_sent: u32,
+    /// The last frame before a pause. It stays on the display until the pause is over.
+    before_pause: u32,
     /// The newest frame on the display, and when it appeared.
     last_frame: Option<(u32, Instant)>,
     last_refresh: Option<(u32, Instant)>,
@@ -54,6 +57,7 @@ impl Timeline {
     /// Notes a frame that was handed to the display.
     pub fn sent(&mut self, frame: u32, input_read: Instant) {
         self.under_way.push_back((frame, input_read));
+        self.last_sent = frame;
     }
 
     /// Notes what the display has shown.
@@ -66,7 +70,7 @@ impl Timeline {
             self.refreshes.add(period);
             self.period = Some(period);
         }
-        if self.last_frame.is_some_and(|(last, _)| last >= frame) {
+        if frame <= self.before_pause || self.last_frame.is_some_and(|(last, _)| last >= frame) {
             return;
         }
         // Windows tells the time of the newest refresh, and the frame may have been there for longer.
@@ -94,6 +98,7 @@ impl Timeline {
         self.under_way.clear();
         self.last_frame = None;
         self.last_refresh = None;
+        self.before_pause = self.last_sent;
     }
 }
 
@@ -220,12 +225,17 @@ mod tests {
     fn a_pause_is_no_long_frame() {
         let (mut timeline, start) = (Timeline::default(), Instant::now());
         for frame in 1..=10 {
+            timeline.sent(frame, start);
             timeline.saw(shown(start, 5000, frame, frame, frame));
         }
         timeline.pause();
+        // The old frame is still there when the first new one is on its way.
+        timeline.sent(11, start);
+        timeline.saw(shown(start, 5000, 10, 10, 1010));
         for frame in 11..=20 {
+            timeline.sent(frame, start);
             timeline.saw(shown(start, 5000, frame, frame + 1000, frame + 1000));
         }
-        assert_eq!(timeline.frames.longest, 5 * MS);
+        assert_eq!((timeline.frames.count, timeline.frames.longest), (18, 5 * MS));
     }
 }
