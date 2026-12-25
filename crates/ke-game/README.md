@@ -4,8 +4,6 @@ One call of `step` brings a `World` forward by 1/60 s. [ADR 0005](../../docs/adr
 reasons for its shape. The order of everything within a step is the original's server loop (K1 `0x004babb0`,
 `0x004b0b70`); `turn.rs` and `event.rs` hold it.
 
-## Words
-
 | Word | Means |
 |---|---|
 | action | a function that scripts call, such as `GetDistanceBetween`. `ke_script::Action` lists them |
@@ -16,23 +14,29 @@ reasons for its shape. The order of everything within a step is the original's s
 | hook | an occasion for such a script, such as the heartbeat |
 | turn | what an object does on its own in a step |
 
-## Parts of the world
+## Parts
 
-`World` (`world.rs`) only lists the parts. Each one is plain data in the module of its family. A function takes the parts
-it needs: `fn enter(objects: &mut Objects, party: &Party)`. Only code that runs scripts takes the whole `Ctx`.
+`World` is the whole state. It only lists its parts; each is plain data in the module of its family. A function takes the
+parts it needs, such as `&mut Objects` and `&Party`. Only code that runs scripts takes all of it, as `Ctx`. `Content` is
+what the files of the game say: in memory before a step needs it, and never changed by one. `Output` is what a step tells
+the rest of the program. `snapshot` and `view` copy out what the renderer and the screens need.
 
-| Family | Files | State |
+| Family | Files | What is there |
 |---|---|---|
-| objects | `object/` | `Objects`, with the orders by tag, type and place |
-| area and module | `area.rs` | `Area`, `Module` |
-| time and order | `clock.rs`, `turn.rs`, `event.rs`, `task.rs` | `Clock`, `Turns`, `Events`, `Object::tasks` |
-| awareness | `ai/` | `Creature::routine` |
-| party | `party.rs` | `Party` |
-| campaign variables | `globals.rs` | `Globals` |
-| random numbers | `random.rs` | `Streams` |
-
-`Content` is what the files of the game say. It is in memory before a step needs it and never changes during one.
-`Output` is what a step tells the rest of the program.
+| order of a step | `step.rs`, `turn.rs`, `event.rs`, `task.rs`, `clock.rs` | all of it; new tasks and signals come with their families |
+| scripts | `script/` | the host and the table of handlers |
+| objects and world state | `object/`, `area.rs`, `module.rs`, `globals.rs`, `faction.rs` | objects and their lists, variables, opening a module |
+| encounters and AI | `ai/` | heartbeats, who notices whom |
+| party, companions, journal | `party.rs` | who is in the party |
+| movement, pathfinding, doors, triggers | `ground.rs` | the walkmeshes of the rooms, and the view through them |
+| items, inventory, stores | `items/` | nothing yet |
+| combat | `combat/` | nothing yet; the numbers come from `ke-rules` |
+| effects, Force powers | `effects/` | nothing yet |
+| dialogue | `dialogue/` | nothing yet, apart from the parameters for scripts of K2 |
+| saves | `saves/` | `World::store` and `restore`; not the original's files, nor the areas one has left |
+| minigames | `minigames/` | nothing yet |
+| character creation, level-up | `growth/` | nothing yet, apart from `module::add_player` |
+| what others see | `output.rs`, `frame.rs`, `trace.rs` | models and their places, party, first sounds, the record of a run |
 
 ## How to
 
@@ -49,23 +53,39 @@ fn get_distance_between(ctx: &mut Ctx<'_>, a: ObjectId, b: ObjectId) -> f32 { â€
 A test compares every handler with the declaration of its action in both games. `table.k1` and `table.k2` take handlers
 that differ. A parameter that only K2 has is an `Option`. A result of `Option` or `Result<_, Fault>` works too: `None` is
 the original's empty answer, a fault ends the script. An object that is gone is no fault; the original gives a default.
+Actions that only calculate are in `ke_script::calculate`.
 
-**Add a field.** Put it into the struct of its family. An object's tag, type and position can only be changed through
-`Objects`, because its lists depend on them.
+**Add a field.** Put it into the struct of its family. It is saved, compared and shown by tools without further work. One
+that can be computed from others is `#[reflect(rebuilt)]`, and `World::restore` computes it. An object's tag, type and
+position can only be changed through `Objects`, because its lists depend on them.
 
 **Add a family.** A module with its state, its rules and a `register` for its handlers; one line in `World` and one in
 `register` of `lib.rs`.
 
 **Add a command.** A variant of `ke_frame::Command` and its line in `step.rs`.
 
-**Add a type of content.** Implement `Resource` for it.
+**Add a type of content.** Implement `Resource` for it and add its files to `Content::KINDS`.
 
-**Write a test.** `tests/common` builds worlds and scripts in code: place objects, give them hooks, make steps and compare
-which scripts ran. A test with the files of a game is marked `#[ignore = "needs KOTOR_INSTALL"]`.
+**Write a test.** `tests/common` builds worlds and scripts in code: place objects, give them hooks, make steps, compare which
+scripts ran and what they printed. `tests/travel.rs` makes a whole module. A test with the files of a game is marked
+`#[ignore = "needs KOTOR_INSTALL"]`. Two of these list the actions without a handler; lower their number when you add some.
+
+**Compare with the original.** `cargo run -p ke-game --example trace -- <install> <module> <steps> <file>` writes every
+script, action and change of an object. `engine/scripts/compare_traces.py` compares two such files, and
+`engine/tests/fixtures/retail_traces` has recordings of the original.
 
 ## Rules
 
 - No clock, no threads, no `HashMap`, no order that depends on an address. Random numbers come from the stream of the
-  family.
+  family, sines and logarithms from `ke_math::real`.
 - A rule from the original names the address where it was read. Without one it is an assumption, and the comment says so.
 - State is plain data: no references, no closures, no shared cells.
+
+## Known gaps
+
+- A creature starts with the hit points of its template. The original adds the bonus for its constitution, level by level
+  (K1 `0x005afce0`); that needs the character sheet of `ke-rules`.
+- After its heartbeat a horrified, frightened or confused creature runs the script in row 1, 2 or 3 of `statescripts.2da`
+  (K1 `0x004eb6e0`).
+- Closed doors and placeables don't block the view (K1 `0x005890f0`), and nobody hides.
+- Companions arrive on the player's spot, not around it (K1 `0x004b3d10`), and without a look for a safe place.

@@ -2,8 +2,11 @@
 
 mod common;
 
-use common::{Code, Play, ran};
-use ke_formats::{Game, TwoDa};
+use std::sync::Arc;
+
+use common::{Code, Play, ran, resref};
+use ke_formats::gff::{Gff, Struct, Value};
+use ke_formats::{Game, Lyt, LytModel, ResId, ResType, TwoDa, WalkBox, WalkBoxContent, WalkFace, Walkmesh};
 use ke_frame::ObjectId;
 use ke_game::ai::Senses;
 use ke_game::faction::Factions;
@@ -134,4 +137,61 @@ fn a_footlocker_is_nobody_s_enemy() {
     };
     assert_eq!(play.printed(creature, ask("footlocker")), ["0"]);
     assert_eq!(play.printed(creature, ask("turret")), ["1"]);
+}
+
+/// Gives the area two rooms that are nothing but the two sides of a wall across the x axis.
+fn add_wall(play: &mut Play, x: f32) {
+    let corner = |y: f32, z: f32| Vec3::new(x, y, z);
+    let side = |faces: [[u32; 3]; 2]| {
+        let vertices = vec![corner(5.0, 0.0), corner(-5.0, 0.0), corner(-5.0, 3.0), corner(5.0, 3.0)];
+        let boxed = |content| WalkBox { min: vertices[1], max: vertices[3], content };
+        let both = WalkBoxContent::Boxes { children: [1, 2], first_when: 0 };
+        Arc::new(Walkmesh {
+            in_area: true,
+            position: Vec3::ZERO,
+            use_points: [Vec3::ZERO; 2],
+            faces: faces.map(|vertices| WalkFace { vertices, surface: 1, normal: Vec3::X, distance: 0.0 }).to_vec(),
+            boxes: vec![boxed(both), boxed(WalkBoxContent::Face(0)), boxed(WalkBoxContent::Face(1))],
+            vertices,
+            neighbours: Vec::new(),
+            borders: Vec::new(),
+        })
+    };
+    let rooms = ["west", "east"].map(|room| LytModel { model: resref(room), position: Vec3::ZERO });
+    let layout = Lyt { rooms: rooms.to_vec(), ..Lyt::default() };
+    let surfaces = TwoDa::read(b"2DA V2.0\n\nlineofsight\n0 0\n1 1\n").expect("a table");
+    let mut area = Struct::new(6);
+    area.set("Area_Name", Value::ResRef(b"area".to_vec()));
+    let mut information = Struct::new(u32::MAX);
+    information.set("Mod_Area_list", Value::List(vec![area]));
+    let id = |name: &str, kind: ResType| ResId::new(resref(name), kind);
+    play.content.insert(id("module", ResType::IFO), Gff::new(*b"IFO ", information));
+    play.content.insert(id("area", ResType::LYT), layout);
+    play.content.insert(id("west", ResType::WOK), side([[0, 1, 2], [0, 2, 3]]));
+    play.content.insert(id("east", ResType::WOK), side([[2, 1, 0], [3, 2, 0]]));
+    play.content.insert(id("surfacemat", ResType::TWO_DA), surfaces);
+}
+
+/// Walls stop the view of everybody but the player's character, and nobody's hearing.
+#[test]
+fn a_wall_hides_the_player_who_can_still_be_heard() {
+    let mut play = Play::new(Game::K1);
+    add_wall(&mut play, 2.0);
+    let west = watcher(&mut play, 0.0);
+    let player = play.player(4.0);
+    let sees = |play: &Play, observer: ObjectId, other: ObjectId| {
+        let creature = play.world.objects.get(observer).and_then(|object| object.creature()).expect("a creature");
+        creature.routine.senses.of(other).map(|noticed| (noticed.seen, noticed.heard))
+    };
+    play.world.objects.get_mut(player).and_then(|object| object.creature_mut()).expect("a creature").routine.senses =
+        Senses::new(10.0, 5.0);
+    for _ in 0..600 {
+        play.step();
+    }
+    assert_eq!(sees(&play, west, player), Some((false, true)));
+    assert_eq!(sees(&play, player, west), Some((true, true)));
+    play.world.objects.set_position(player, Vec3::new(1.0, 0.0, 0.0));
+    play.step();
+    play.step();
+    assert_eq!(sees(&play, west, player), Some((true, true)), "on the same side of the wall");
 }

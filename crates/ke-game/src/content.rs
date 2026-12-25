@@ -4,9 +4,12 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use ke_formats::gff::{Gender, Gff, LocString, Struct};
-use ke_formats::{FormatError, Game, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa};
+use ke_formats::{FormatError, Game, Lyt, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa, Walkmesh};
 use ke_rules::Rules;
 use ke_script::{Program, Text};
+
+use crate::ground::Ground;
+use crate::module;
 
 /// Everything a step may need to know from the files of the game.
 ///
@@ -18,6 +21,7 @@ pub struct Content {
     entries: BTreeMap<ResId, Entry>,
     texts: Option<Arc<TalkTable>>,
     rules: OnceLock<Option<Rules>>,
+    ground: OnceLock<Option<Ground>>,
 }
 
 struct Entry {
@@ -50,6 +54,18 @@ impl Resource for Gff {
     }
 }
 
+impl Resource for Lyt {
+    fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
+        Self::read(file)
+    }
+}
+
+impl Resource for Arc<Walkmesh> {
+    fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
+        Walkmesh::read(file).map(Self::new)
+    }
+}
+
 impl Resource for TwoDa {
     fn read(_: ResId, file: &[u8]) -> Result<Self, FormatError> {
         Self::read(file)
@@ -77,7 +93,7 @@ impl Content {
 
     /// Content of a game that has nothing in it yet.
     pub fn new(game: Game) -> Self {
-        Self { game, entries: BTreeMap::new(), texts: None, rules: OnceLock::new() }
+        Self { game, entries: BTreeMap::new(), texts: None, rules: OnceLock::new(), ground: OnceLock::new() }
     }
 
     /// Reads all files that the simulation uses from an install in which a module is mounted. This is the slow part of
@@ -94,7 +110,32 @@ impl Content {
                 content.add(id, resources.read(id)?);
             }
         }
+        content.read_ground(resources)?;
         Ok(content)
+    }
+
+    /// Reads the layout of the module's area and the walkmeshes of its rooms. The game has thousands of these files, and only
+    /// the layout says which belong to the area.
+    fn read_ground(&mut self, resources: &Resources) -> Result<(), ReadError> {
+        let Some(area) = module::area_name(self) else { return Ok(()) };
+        let layout = ResId::new(area, ResType::LYT);
+        if resources.find(layout).is_none() {
+            return Ok(());
+        }
+        self.add(layout, resources.read(layout)?);
+        for room in self.rooms() {
+            if resources.find(room).is_some() {
+                self.add(room, resources.read(room)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// The walkmeshes that the layout of the module's area names.
+    fn rooms(&self) -> Vec<ResId> {
+        let layout = module::area_name(self).and_then(|area| self.get::<Lyt>(ResId::new(area, ResType::LYT)));
+        let rooms = layout.map(|layout| layout.rooms.as_slice()).unwrap_or_default();
+        rooms.iter().map(|room| ResId::new(room.model, ResType::WOK)).collect()
     }
 
     /// The game it belongs to.
@@ -140,6 +181,19 @@ impl Content {
     pub fn rules(&self) -> Option<&Rules> {
         let load = || Rules::load(self.game, |name| self.table(name).cloned());
         self.rules.get_or_init(|| load().inspect_err(|error| ke_log::error!("the rules: {error}")).ok()).as_ref()
+    }
+
+    /// The floors and walls of the module's area. `None` when nothing is known about its rooms.
+    pub fn ground(&self) -> Option<&Ground> {
+        let load = || {
+            let rooms: Vec<Arc<Walkmesh>> =
+                self.rooms().into_iter().filter_map(|room| self.get(room).cloned()).collect();
+            let surfaces = self.table("surfacemat")?;
+            let column = surfaces.column("lineofsight");
+            let opaque = (0..surfaces.rows()).filter(|row| surfaces.int(*row, column) == Some(1));
+            (!rooms.is_empty()).then(|| Ground::new(rooms, opaque.map(|row| row as u32)))
+        };
+        self.ground.get_or_init(load).as_ref()
     }
 
     /// A text of the game by its number, in the words for a man or a woman. Empty when there is none.

@@ -84,6 +84,11 @@ fn information(content: &Content) -> Option<&Struct> {
     content.structure(ResRef::new("module")?, ResType::IFO)
 }
 
+/// The name of the area's files. A module has one area.
+pub(crate) fn area_name(content: &Content) -> Option<ResRef> {
+    information(content)?.list("Mod_Area_list").first()?.resref("Area_Name")
+}
+
 /// Every variable that `globalcat.2da` declares, with 0 or nothing in it.
 fn declared_globals(content: &Content) -> Globals {
     let mut globals = Globals::default();
@@ -112,8 +117,7 @@ fn declared_globals(content: &Content) -> Globals {
 /// Fails when the module or its area can't be read. The world is unchanged then.
 pub fn open(world: &mut World, content: &Content, destination: &Destination) -> Result<(), OpenError> {
     let information = information(content).ok_or(OpenError::NoModule)?;
-    let area_name = information.list("Mod_Area_list").first().and_then(|area| area.resref("Area_Name"));
-    let area_name = area_name.ok_or(OpenError::NoModule)?;
+    let area_name = area_name(content).ok_or(OpenError::NoModule)?;
     let header = content.structure(area_name, ResType::ARE).ok_or(OpenError::NoArea(area_name))?;
     let objects = content.structure(area_name, ResType::GIT).ok_or(OpenError::NoArea(area_name))?;
 

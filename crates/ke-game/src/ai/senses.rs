@@ -1,4 +1,5 @@
 use ke_frame::ObjectId;
+use ke_math::Vec3;
 use ke_reflect::Reflect;
 
 use crate::content::Content;
@@ -52,7 +53,7 @@ pub(super) enum Look {
 
 /// Compares what a creature noticed so far with what it notices now, and lets it hear of every difference
 /// (K1 0x0051b050).
-pub(super) fn look(world: &mut World, _content: &Content, id: ObjectId, whom: Look) {
+pub(super) fn look(world: &mut World, content: &Content, id: ObjectId, whom: Look) {
     let is_player = world.party.player == id;
     if !is_player && world.is_dead(id) {
         return;
@@ -68,7 +69,7 @@ pub(super) fn look(world: &mut World, _content: &Content, id: ObjectId, whom: Lo
         for member in members {
             let near = world.objects.get(member).is_some_and(in_range);
             if near || noticed(world, id, member).is_some() {
-                compare(world, id, member);
+                compare(world, content, id, member);
             }
         }
         return;
@@ -81,7 +82,7 @@ pub(super) fn look(world: &mut World, _content: &Content, id: ObjectId, whom: Lo
         if !world.objects.contains(other) {
             forget(world, id, other);
         } else if looks_for(world, other) {
-            compare(world, id, other);
+            compare(world, content, id, other);
         }
     }
     let near: Vec<ObjectId> = world
@@ -94,7 +95,7 @@ pub(super) fn look(world: &mut World, _content: &Content, id: ObjectId, whom: Lo
         .collect();
     for other in near {
         if noticed(world, id, other).is_none() && looks_for(world, other) {
-            compare(world, id, other);
+            compare(world, content, id, other);
         }
     }
 }
@@ -111,8 +112,11 @@ fn forget(world: &mut World, observer: ObjectId, other: ObjectId) {
 
 /// Notes how a creature notices another now, and signals what changed (K1 0x00502ac0).
 ///
-/// Members of the party always see and hear each other. Nobody hides yet and walls don't block the view yet.
-fn compare(world: &mut World, id: ObjectId, other: ObjectId) {
+/// Members of the party always see and hear each other, and the player's character sees through walls. Sound goes through
+/// walls for everybody (K1 0x004fb4b0). Nobody hides yet, and closed doors don't block the view yet.
+fn compare(world: &mut World, content: &Content, id: ObjectId, other: ObjectId) {
+    /// How high the eyes are above the ground, for creatures of any size.
+    const EYES: Vec3 = Vec3::new(0.0, 0.0, 1.5);
     if id == other {
         return;
     }
@@ -120,7 +124,11 @@ fn compare(world: &mut World, id: ObjectId, other: ObjectId) {
     let Some(senses) = observer.creature().map(|creature| &creature.routine.senses) else { return };
     let distance = target.position().distance_squared(observer.position());
     let together = world.party.contains(id) && world.party.contains(other);
-    let seen = together || distance <= senses.sight * senses.sight;
+    let is_clear = || {
+        let (from, to) = (observer.position() + EYES, target.position() + EYES);
+        world.party.player == id || content.ground().is_none_or(|ground| ground.view_ends(from, to).is_none())
+    };
+    let seen = together || distance <= senses.sight * senses.sight && is_clear();
     let heard = together || distance <= senses.hearing * senses.hearing;
 
     let before = senses.of(other);
