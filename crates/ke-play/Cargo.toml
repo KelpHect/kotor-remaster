@@ -1,0 +1,19 @@
+[package]
+name = "ke-play"
+description = "The games without hands: route files, recordings and a look at every module."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ke-formats.workspace = true
+ke-frame.workspace = true
+ke-game.workspace = true
+ke-log.workspace = true
+ke-math.workspace = true
+ke-reflect.workspace = true
+ke-script.workspace = true
+
+[lints]
+workspace = true

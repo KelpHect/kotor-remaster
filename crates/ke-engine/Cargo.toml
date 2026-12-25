@@ -7,12 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-ke-formats.workspace = true
-ke-frame.workspace = true
-ke-game.workspace = true
 ke-gpu.workspace = true
 ke-log.workspace = true
 ke-platform.workspace = true
+ke-play.workspace = true
 ke-reflect.workspace = true
 ke-tools.workspace = true
 

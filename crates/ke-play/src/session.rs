@@ -1,0 +1,296 @@
+use std::fmt::Display;
+use std::fs;
+use std::path::Path;
+
+use ke_formats::ResRef;
+use ke_frame::StepInput;
+use ke_game::{Output, World};
+use ke_reflect::{CommandError, Deadline, Reflect, commands};
+
+use crate::files::{Files, Library, make_step};
+use crate::player::{LineReport, Player, Sight};
+use crate::recording::{Recorder, Recording, Reload};
+use crate::route::Route;
+use crate::start::{Routes, Start};
+use crate::troubles::{Trouble, Troubles};
+
+/// A game that is played without hands, and the commands for it.
+///
+/// Everything that happens in it is recorded, from `open` on.
+#[derive(Debug)]
+pub struct Session {
+    /// The game that was opened last.
+    files: Option<Files>,
+    /// Its world. There is nothing in it before a game is opened.
+    pub world: World,
+    output: Output,
+    recorder: Recorder,
+    /// Who follows a route that isn't over yet.
+    player: Option<Player>,
+}
+
+/// The state of the game after some steps.
+#[derive(Debug, Reflect)]
+struct State {
+    /// The module in which the party is.
+    module: ResRef,
+    /// How many steps of 1/60 s were made. Fewer than asked for when the time of the call was over.
+    steps: u32,
+    /// Stands for the whole state: two games with the same one have gone the same way.
+    hash: String,
+    /// What went wrong in scripts and files, the most frequent first. Ten kinds at most.
+    troubles: Vec<Trouble>,
+}
+
+/// How a route went up to now.
+#[derive(Debug, Reflect)]
+struct RouteState {
+    /// Whether every line worked. Nothing while the time of the call was over before the route was.
+    passed: Option<bool>,
+    /// How many lines are done.
+    done: u32,
+    /// How many lines the route has.
+    lines: u32,
+    /// The line that failed.
+    failed: Option<LineReport>,
+    /// The last lines.
+    last: Vec<LineReport>,
+    /// The lines that used a command of the developer's console. No person has them, so a route with them proves less.
+    helped: Vec<String>,
+    /// How long it took in the game.
+    #[reflect(unit = "s")]
+    seconds: f32,
+    /// What went wrong in scripts and files, the most frequent first.
+    troubles: Vec<Trouble>,
+    /// The module in which the party is.
+    module: ResRef,
+    /// Stands for the whole state of the game.
+    hash: String,
+}
+
+/// A recording in a file.
+#[derive(Debug, Reflect)]
+struct Recorded {
+    file: String,
+    /// How many steps are in it.
+    steps: u32,
+    /// The size of the file.
+    bytes: u32,
+}
+
+/// How the repetition of a recording went.
+#[derive(Debug, Reflect)]
+struct Repeated {
+    /// Whether the world was the recorded one after every step.
+    same: bool,
+    /// How many steps were made.
+    steps: u32,
+    /// How many the recording has.
+    recorded: u32,
+    /// The first step after which the world was another one.
+    first_difference: Option<FirstDifference>,
+}
+
+/// Where a repetition left the recorded way.
+#[derive(Debug, Reflect)]
+struct FirstDifference {
+    /// The step, counted from 1.
+    step: u32,
+    /// The module in that step.
+    module: ResRef,
+    /// The step after which both worlds were compared: the next one of which the recording has the whole world.
+    compared_after: Option<u32>,
+    /// What was different then: path, recorded value, value now. The first ones.
+    changes: Vec<String>,
+    /// How many parts were different.
+    count: u32,
+}
+
+#[commands]
+impl Session {
+    /// Starts a new campaign in a module of an installed game. The world is then the target `world`.
+    fn open(
+        &mut self,
+        /// The folder of the installed game. It is only read.
+        folder: String,
+        /// The module, such as `end_m01aa`.
+        module: ResRef,
+        /// The same seed gives the same campaign.
+        #[reflect(default = 1)]
+        seed: u32,
+    ) -> Result<State, CommandError> {
+        let files = Files::open(folder).map_err(refused)?;
+        self.begin(files, &Start::Campaign(module), seed)?;
+        Ok(self.state(0, &Troubles::default()))
+    }
+
+    /// Lets the game go on for some steps, also into other modules. Nobody touches the controls.
+    fn advance(
+        &mut self,
+        /// How many. Each takes 1/60 s of the game's time.
+        #[reflect(range = 1..=1_000_000, default = 60)]
+        steps: u32,
+        deadline: Deadline,
+    ) -> Result<State, CommandError> {
+        let files = self.files.as_mut().ok_or(CLOSED)?;
+        self.recorder.look(&self.world);
+        let mut troubles = Troubles::default();
+        let (mut made, input) = (0, StepInput::default());
+        while made < steps && !deadline.is_over() {
+            make_step(&mut self.world, files, &input, &mut self.output).map_err(refused)?;
+            self.recorder.step(&input, &self.world);
+            troubles.collect(files.game(), &self.world, &self.output);
+            made += 1;
+        }
+        Ok(self.state(made, &troubles))
+    }
+
+    /// Follows a route file: walks, talks and fights like a person, line by line, up to the first that fails.
+    /// `engine/tests/walk/STEPS.md` describes the lines.
+    fn play(
+        &mut self,
+        /// The route file. Without one the last route goes on, when the time of the call before was over too early.
+        #[reflect(default)]
+        file: Option<String>,
+        /// The folder of the installed game, to begin where `crates/ke-play/routes.json` says for this route. Without it
+        /// the route goes on in the open game.
+        #[reflect(default)]
+        folder: Option<String>,
+        /// The same seed gives the same campaign.
+        #[reflect(default = 1)]
+        seed: u32,
+        /// How many of the last lines the answer has.
+        #[reflect(default = 5, range = 0..=10_000)]
+        last: u32,
+        deadline: Deadline,
+    ) -> Result<RouteState, CommandError> {
+        if let Some(file) = &file {
+            let text = fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+            let route = Route::read(&text).map_err(|error| format!("{file}, {error}"))?;
+            if let Some(folder) = folder {
+                let name = Path::new(file).file_stem().unwrap_or_default().to_string_lossy();
+                let routes = Routes::of_the_repository();
+                let start = routes.find(&name).ok_or_else(|| format!("routes.json doesn't say where {name} begins"))?;
+                let files = Files::open(folder).map_err(refused)?;
+                if files.game() != start.game {
+                    return Err(format!("{name} is a route of {}", start.game).into());
+                }
+                self.begin(files, &start.start, seed)?;
+            }
+            self.player = Some(Player::new(route));
+        }
+        let files = self.files.as_mut().ok_or(CLOSED)?;
+        let mut player = self.player.take().ok_or("no route has begun; give a file")?;
+        self.recorder.look(&self.world);
+        let is_over = loop {
+            if deadline.is_over() {
+                break false;
+            }
+            let content = files.module(self.world.module.name).map_err(refused)?;
+            let Some(input) = player.act(Sight { world: &self.world, content, output: &self.output }) else {
+                break true;
+            };
+            make_step(&mut self.world, files, &input, &mut self.output).map_err(refused)?;
+            self.recorder.step(&input, &self.world);
+        };
+        let lines = player.lines();
+        let state = RouteState {
+            passed: is_over.then(|| player.has_passed()),
+            done: lines.len() as u32,
+            lines: player.length() as u32,
+            failed: lines.last().filter(|line| !line.passed).cloned(),
+            last: lines[lines.len().saturating_sub(last as usize)..].to_vec(),
+            helped: player.helped().to_vec(),
+            seconds: player.seconds(),
+            troubles: player.troubles().list(),
+            module: self.world.module.name,
+            hash: hash(&self.world),
+        };
+        self.player = (!is_over).then_some(player);
+        Ok(state)
+    }
+
+    /// Writes everything since `open` to a file that `replay` plays again: the start, the inputs and the commands.
+    fn record(
+        &mut self,
+        /// The file. An existing one is replaced.
+        file: String,
+    ) -> Result<Recorded, CommandError> {
+        self.files.as_ref().ok_or(CLOSED)?;
+        let recording = self.recorder.recording(&self.world);
+        let bytes = recording.store();
+        fs::write(&file, &bytes).map_err(|error| format!("{file}: {error}"))?;
+        Ok(Recorded { file, steps: recording.steps(), bytes: bytes.len() as u32 })
+    }
+
+    /// Plays a recording again beside the open game, and tells the first step after which the world was another one.
+    fn replay(
+        &mut self,
+        /// The file that `record` has written.
+        file: String,
+        /// Save the game after this many steps, again and again, and go on from the file. That must change nothing.
+        #[reflect(default)]
+        reload_every: Option<u32>,
+        /// How many of the parts that are different to list.
+        #[reflect(default = 20, range = 1..=1000)]
+        limit: u32,
+        deadline: Deadline,
+    ) -> Result<Repeated, CommandError> {
+        let bytes = fs::read(&file).map_err(|error| format!("{file}: {error}"))?;
+        let recording = Recording::restore(&bytes).map_err(|error| format!("{file}: {error}"))?;
+        let files = self.files.as_mut().ok_or(CLOSED)?;
+        let reload = reload_every.filter(|steps| *steps > 0).map_or(Reload::Never, Reload::Every);
+        let replay = recording.play(files, reload, deadline).map_err(refused)?;
+        let difference = replay.difference.map(|difference| FirstDifference {
+            step: difference.step,
+            module: difference.module,
+            compared_after: difference.compared,
+            count: difference.changes.len() as u32,
+            changes: difference.changes.iter().take(limit as usize).map(ToString::to_string).collect(),
+        });
+        Ok(Repeated {
+            same: difference.is_none() && replay.steps == recording.steps(),
+            steps: replay.steps,
+            recorded: recording.steps(),
+            first_difference: difference,
+        })
+    }
+}
+
+/// The answer to a command that needs a game.
+const CLOSED: &str = "no game is open; `open` starts one";
+
+fn refused(error: impl Display) -> CommandError {
+    CommandError::Refused(error.to_string())
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            files: None,
+            world: World::new(1),
+            output: Output::default(),
+            recorder: Recorder::default(),
+            player: None,
+        }
+    }
+}
+
+impl Session {
+    /// Takes the place of the game that was played before.
+    fn begin(&mut self, mut files: Files, start: &Start, seed: u32) -> Result<(), CommandError> {
+        let world = start.world(&mut files, seed).map_err(refused)?;
+        *self = Self { files: Some(files), world, ..Self::default() };
+        Ok(())
+    }
+
+    fn state(&self, steps: u32, troubles: &Troubles) -> State {
+        let mut troubles = troubles.list();
+        troubles.truncate(10);
+        State { module: self.world.module.name, steps, hash: hash(&self.world), troubles }
+    }
+}
+
+fn hash(world: &World) -> String {
+    format!("{:016x}", world.hash())
+}

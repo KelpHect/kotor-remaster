@@ -1,0 +1,129 @@
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ke_formats::{Game, Install, ReadError, ResRef, TalkTable};
+use ke_frame::StepInput;
+use ke_game::area::Destination;
+use ke_game::module::OpenError;
+use ke_game::{Content, Output, World, module, step};
+
+/// Where the content of modules comes from: an install, or a test that makes it up.
+pub trait Library {
+    /// The content for a module.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such module, or when its files can't be read.
+    fn module(&mut self, name: ResRef) -> Result<&Content, PlayError>;
+}
+
+/// The files of an installed game, with those of one module in memory.
+#[derive(Debug)]
+pub struct Files {
+    install: Install,
+    texts: Arc<TalkTable>,
+    /// The module whose files were needed last.
+    last: Option<(ResRef, Content)>,
+}
+
+impl Files {
+    /// Opens the game in a folder, which is only read.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no game in it, or when a file that every module needs is missing or damaged.
+    pub fn open(folder: impl Into<PathBuf>) -> Result<Self, PlayError> {
+        let install = Install::open(folder)?;
+        let texts = Arc::new(install.talk_table()?);
+        Ok(Self { install, texts, last: None })
+    }
+
+    /// The install.
+    pub fn install(&self) -> &Install {
+        &self.install
+    }
+
+    /// Which of the two games it is.
+    pub fn game(&self) -> Game {
+        self.install.game()
+    }
+}
+
+impl Library for Files {
+    fn module(&mut self, name: ResRef) -> Result<&Content, PlayError> {
+        if self.last.as_ref().is_none_or(|(last, _)| *last != name) {
+            let mut resources = self.install.resources().clone();
+            resources.mount_module(name, None)?;
+            self.last = Some((name, Content::read(self.install.game(), Arc::clone(&self.texts), &resources)?));
+        }
+        let (_, content) = self.last.as_ref().expect("it was just read");
+        Ok(content)
+    }
+}
+
+/// Makes one step. When the party leaves the module with it, the next one is opened, too.
+///
+/// # Errors
+///
+/// Fails when a module can't be opened. The party stays where it was, and still wants to go there.
+pub fn make_step(
+    world: &mut World,
+    library: &mut impl Library,
+    input: &StepInput,
+    output: &mut Output,
+) -> Result<(), PlayError> {
+    step(world, library.module(world.module.name)?, input, output);
+    match world.destination.clone() {
+        Some(destination) => open_module(world, library, &destination),
+        None => Ok(()),
+    }
+}
+
+/// Lets the party arrive in a module.
+///
+/// # Errors
+///
+/// Fails when the module or its area can't be read. The world is unchanged then.
+pub fn open_module(world: &mut World, library: &mut impl Library, destination: &Destination) -> Result<(), PlayError> {
+    let content = library.module(destination.module)?;
+    module::open(world, content, destination).map_err(|cause| PlayError::Module { module: destination.module, cause })
+}
+
+/// Why a game can't go on.
+#[derive(Debug)]
+pub enum PlayError {
+    /// The files of the game can't be read.
+    Files(ReadError),
+    /// A module can't be opened.
+    Module {
+        /// The module.
+        module: ResRef,
+        /// Why.
+        cause: OpenError,
+    },
+}
+
+impl fmt::Display for PlayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Files(error) => error.fmt(f),
+            Self::Module { module, cause } => write!(f, "{module}: {cause}"),
+        }
+    }
+}
+
+impl std::error::Error for PlayError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Files(error) => Some(error),
+            Self::Module { cause, .. } => Some(cause),
+        }
+    }
+}
+
+impl From<ReadError> for PlayError {
+    fn from(error: ReadError) -> Self {
+        Self::Files(error)
+    }
+}

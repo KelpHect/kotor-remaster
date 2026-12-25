@@ -76,6 +76,11 @@ impl Table {
         }
     }
 
+    /// Whether somebody has written the handler of an action.
+    pub fn has(&self, action: Action) -> bool {
+        self.get(action).is_some()
+    }
+
     /// The handler of an action, if somebody has written it.
     pub(super) fn get(&self, action: Action) -> Option<&Stored> {
         self.handlers.get(&(action as u16))
@@ -84,7 +89,7 @@ impl Table {
     /// The actions of the game that have no handler, in the order of their numbers, with these numbers.
     pub fn missing(&self) -> impl Iterator<Item = (u16, Action)> {
         let numbered = signatures(self.game).iter().zip(0..);
-        numbered.filter(|(signature, _)| self.get(signature.action).is_none()).map(|(s, number)| (number, s.action))
+        numbered.filter(|(signature, _)| !self.has(signature.action)).map(|(s, number)| (number, s.action))
     }
 
     fn fits<P, H: Handler<P>>(_: &H, signature: &Signature) -> bool {

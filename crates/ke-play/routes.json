@@ -1,0 +1,7 @@
+{
+  "routes": [
+    {"route": "opening", "game": "K1", "start": {"Campaign": "end_m01aa"}},
+    {"route": "opening_full", "game": "K1", "start": {"Campaign": "end_m01aa"}},
+    {"route": "k2_intro", "game": "K2", "start": {"Campaign": "001ebo"}}
+  ]
+}
