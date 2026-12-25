@@ -24,6 +24,7 @@ use crate::faction::{self, reputation};
 use crate::growth;
 use crate::journal;
 use crate::object::{Hook, ObjectType, by_rules};
+use crate::party::stealth;
 use crate::script::Ctx;
 use crate::task;
 use crate::world::World;
@@ -254,6 +255,10 @@ pub(super) fn begin(ctx: &mut Ctx<'_>, owner: ObjectId, partner: ObjectId, name:
         return false;
     };
     ctx.world.dialogue.active = true;
+    // Among people nobody of the party hides any longer (K1 0x005a2ae0).
+    if file.kind != 1 && !ctx.world.dialogue.keeps_hiding {
+        stealth::end_all(ctx.world);
+    }
     for id in [partner, owner] {
         join(ctx.world, id);
     }
@@ -439,6 +444,10 @@ fn speak(ctx: &mut Ctx<'_>, file: &Dlg, number: u32) -> Spoken {
     });
     tell_story(ctx.world, content, entry);
     super::note(ctx.world, content, speaker, &line);
+    if !ctx.world.dialogue.keeps_hiding {
+        // Also at a computer (K1 0x005f3070).
+        [speaker, listener].into_iter().for_each(|id| stealth::end(ctx.world, id));
+    }
     stage::play(ctx.world, content, file, entry, [speaker, listener]);
     let Some(talk) = self::talk(ctx) else { return Spoken::Never };
     talk.fade = fade(entry);
@@ -503,14 +512,25 @@ fn show(ctx: &mut Ctx<'_>, file: &Dlg, line: &DlgNode, view: u32, moment: Moment
     const LAST: u32 = 5;
     const PLACE: u32 = 6;
     let (world, content, wanted) = (&mut *ctx.world, ctx.content, &line.camera);
+    let is_k2 = content.game() == Game::K2;
     if file.kind == COMPUTER {
-        if view == PLACE && moment == Moment::Line {
-            camera::show_place(world, content, wanted.id);
+        // Without another wish it is the picture of a security camera (K1 0x0062c030, K2 0x007c6200).
+        match wanted.video_effect.unwrap_or(0) {
+            _ if view != PLACE || moment != Moment::Line => return cinema::see_clearly(world),
+            row @ 0.. => cinema::see_through(world, row),
+            _ if is_k2 => cinema::see_clearly(world),
+            _ => {}
         }
-        return;
+        return camera::show_place(world, content, wanted.id);
     }
     if moment == Moment::Line && camera::fly(world, content, file, wanted) {
         return;
+    }
+    match wanted.video_effect {
+        Some(row @ 0..) if is_k2 || view == PLACE => cinema::see_through(world, row),
+        // K1 leaves the effect of the picture before.
+        _ if !is_k2 && matches!(view, PLACE | LAST) => {}
+        _ => cinema::see_clearly(world),
     }
     stage::look_away(world, view == LAST);
     if !file.is_animated_cutscene {
@@ -820,6 +840,7 @@ pub(super) fn dismiss(ctx: &mut Ctx<'_>) {
     let Some(talk) = ctx.world.dialogue.talk.take() else { return };
     ctx.world.dialogue.dispensable.clear();
     ctx.world.dialogue.leader_speaks = false;
+    cinema::see_through(ctx.world, -1);
     super::give_back_lead(ctx);
     if talk.voice.is_some() {
         ctx.output.sounds.push(SoundEvent::Line(None));

@@ -15,6 +15,8 @@ pub struct Snapshot {
     pub area: AreaSettings,
     /// The camera the game asks for: in conversations, cutscenes and minigames. The free camera belongs to the renderer.
     pub camera: Option<Camera>,
+    /// What changes the whole picture before it is shown.
+    pub video: Option<VideoEffect>,
     /// How much of each picture is left in the next one, from 0 to 1, while something makes everything blur with speed.
     pub blur: Option<f32>,
     /// The rooms, in the order of the layout.
@@ -113,6 +115,23 @@ pub struct Follow {
     pub object: ObjectId,
     /// How much higher than the node `camerahook` of its model the camera takes it to be, in metres (K1 0x00697580).
     pub height: f32,
+}
+
+/// How the whole picture is changed, as when a security camera takes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VideoEffect {
+    /// What red, green and blue are multiplied by, and how much of the colours is left then: from 0, all grey, to 1.
+    pub colours: Option<(Vec3, f32)>,
+    /// Whether bright lines run down the picture.
+    pub has_scan_lines: bool,
+    /// In K2: somebody has a vision.
+    pub is_vision: bool,
+    /// In K2: the same all over the picture.
+    pub is_full_vision: bool,
+    /// In K2: somebody sees by the Force.
+    pub is_force_sight: bool,
+    /// In K2: how far somebody's fury has gone, up to 3. Nothing for 0.
+    pub fury: u8,
 }
 
 /// What a room does besides standing there.

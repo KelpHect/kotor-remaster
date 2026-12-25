@@ -6,16 +6,25 @@ mod common;
 use common::talks::{Scene, Shown, dlg, line, says, to};
 use common::{Code, resref};
 use ke_formats::Game;
+use ke_formats::dlg::{Dlg, DlgNode};
 use ke_frame::{Command, ObjectId, PlayerAction, StepInput};
 use ke_game::object::Object;
-use ke_game::{party, step, view};
+use ke_game::party::{self, stealth};
+use ke_game::task::Task;
+use ke_game::{step, view};
 use ke_math::{Vec2, Vec3};
 use ke_script::Action;
 
-/// The guard says one line, and the player can leave it at that.
+/// The guard says one line, and both answers of the player end the conversation.
 fn scene(game: Game) -> Scene {
-    let greeting = ke_formats::dlg::DlgNode { links: vec![to(0)], ..line("Halt.") };
-    let mut scene = Scene::with(game, dlg(vec![to(0)], vec![greeting], vec![line("Bye.")]));
+    scene_of_kind(game, 2)
+}
+
+/// The same with this kind of conversation: 1 for computers.
+fn scene_of_kind(game: Game, kind: i32) -> Scene {
+    let greeting = DlgNode { links: vec![to(0), to(1)], ..line("Halt.") };
+    let replies = vec![line("Bye."), line("Why?")];
+    let mut scene = Scene::with(game, Dlg { kind, ..dlg(vec![to(0)], vec![greeting], replies) });
     scene.play.table("creaturespeed", "2DA V2.0\n\n2daname walkrate runrate\n0 PLAYER 2 4\n");
     let columns = "moverate perspace creperspace hitradius height driveaccl drivemaxspeed driveanimwalk";
     scene.play.table("appearance", &format!("2DA V2.0\n\n{columns}\n0 PLAYER 0.3 0.5 0.25 1.8 50 5 1.5\n"));
@@ -157,10 +166,14 @@ fn everybody_is_near_and_on_his_feet_when_the_players_character_steps_in() {
 fn a_companion_of_the_second_game_looks_where_it_looked_before() {
     for (game, is_back) in [(Game::K1, false), (Game::K2, true)] {
         let (mut scene, companion) = scene_with_companion(game);
-        scene.play.act(|ctx| party::lead_own(ctx));
+        scene.play.act(party::lead_own);
         scene.play.world.objects.set_position(companion, Vec3::X);
         let object = scene.play.object(companion);
         (object.orientation, object.talker.conversation) = (Vec3::Y, resref("talk"));
+        if game == Game::K2 {
+            // It would turn to the leader before anything else.
+            scene.play.printed(companion, Code::new().int(0).object(0).call(Action::SetOrientOnClick));
+        }
         scene.guard = companion;
         until_words(&mut scene);
         (0..30).for_each(|_| drop(scene.play.step()));
@@ -168,5 +181,46 @@ fn a_companion_of_the_second_game_looks_where_it_looked_before() {
         scene.wait();
         scene.choose(0);
         assert_eq!(scene.play.object(companion).orientation == Vec3::Y, is_back, "{game:?}");
+    }
+}
+
+#[test]
+fn who_is_clicked_stops_and_turns_to_the_leader_unless_a_script_forbids_it() {
+    for (game, answer, turns) in [(Game::K1, None, true), (Game::K2, None, true), (Game::K2, Some(0), false)] {
+        let mut scene = scene(game);
+        scene.play.world.objects.set_position(scene.guard, Vec3::X * 30.0);
+        let guard = scene.play.object(scene.guard);
+        guard.orientation = Vec3::Y;
+        guard.tasks.push(Task::Wait(60_000));
+        if let Some(answer) = answer {
+            scene.play.printed(scene.guard, Code::new().int(answer).object(0).call(Action::SetOrientOnClick));
+        }
+        scene.command(talk_with(scene.guard));
+        let guard = scene.play.object(scene.guard);
+        assert!(guard.tasks.is_empty(), "it waits no longer");
+        assert_eq!(guard.orientation.distance(Vec3::NEG_X) < 1e-3, turns, "{game:?} {answer:?}");
+    }
+}
+
+#[test]
+fn nobody_hides_while_people_talk() {
+    // At a computer only the one who uses it is seen, and scripts of K2 can let everybody hide on.
+    for (game, kind, keeps, hidden) in
+        [(Game::K1, 2, false, [false; 2]), (Game::K1, 1, false, [false, true]), (Game::K2, 2, true, [true; 2])]
+    {
+        let mut scene = scene_of_kind(game, kind);
+        let companion = scene.play.creature("companion", 5.0);
+        scene.play.world.party.join(companion);
+        if keeps {
+            scene.play.printed(scene.guard, Code::new().int(1).call(Action::SetKeepStealthInDialog));
+        }
+        let ids = [scene.player, companion];
+        for id in ids {
+            scene.play.object(id).creature_mut().expect("a creature").manner.sneaks = true;
+        }
+        scene.start();
+        assert_eq!(scene.shown(), says("Halt."), "{game:?} {kind}");
+        let hides = ids.map(|id| stealth::is_hidden(&scene.play.world, id));
+        assert_eq!(hides, hidden, "{game:?} {kind}");
     }
 }

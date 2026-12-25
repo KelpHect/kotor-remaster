@@ -4,8 +4,8 @@ mod common;
 
 use common::{Code, Play, install, load, resref};
 use ke_formats::Game;
-use ke_frame::{Command, InterfaceView, SoundEvent, SoundMode, Words};
-use ke_game::view;
+use ke_frame::{Command, InterfaceView, Lesson, Notice, SoundEvent, SoundMode, VideoEffect, Words};
+use ke_game::{snapshot, view};
 use ke_math::Vec3;
 use ke_script::Action;
 
@@ -34,6 +34,36 @@ fn fade(action: Action, wait: f32, length: f32) -> Code {
 fn run(play: &mut Play, code: Code) {
     let module = play.world.module.object;
     play.printed(module, code);
+}
+
+#[test]
+fn scripts_show_the_picture_through_a_video_effect() {
+    let mut play = Play::new(Game::K1);
+    let columns = "enablesaturation modulationred modulationgreen modulationblue saturation enablescannoise";
+    play.rows("videoeffects", &format!("{columns}\nCAMERA 1 1 1.4 2 0.15 1\nNOTHING 0 0 0 0 0 0"));
+    let video = |play: &mut Play, code: Code| {
+        run(play, code);
+        snapshot(&play.world, &play.content).video
+    };
+    let enable = |row| Code::new().int(row).call(Action::EnableVideoEffect);
+    let colours = Some((Vec3::new(1.0, 1.4, 2.0), 0.15));
+    let camera = VideoEffect { colours, has_scan_lines: true, ..VideoEffect::default() };
+    assert_eq!(video(&mut play, enable(0)), Some(camera));
+    assert_eq!(video(&mut play, Code::new().call(Action::DisableVideoEffect)), None);
+    video(&mut play, enable(0));
+    assert_eq!(video(&mut play, enable(1)), None, "a row that changes nothing");
+    video(&mut play, enable(0));
+    assert_eq!(video(&mut play, enable(-1)), None, "no row at all");
+}
+
+#[test]
+fn scripts_ask_for_lessons() {
+    for (game, number, lesson) in [(Game::K1, 1, Some(40)), (Game::K1, 3, None), (Game::K2, 53, Some(53))] {
+        let mut play = Play::new(game);
+        run(&mut play, Code::new().int(number).call(Action::ShowTutorialWindow));
+        let expected: Vec<Notice> = lesson.map(|row| Notice::Lesson(Lesson(row))).into_iter().collect();
+        assert_eq!(play.output.notices, expected, "{game:?} {number}");
+    }
 }
 
 #[test]

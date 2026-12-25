@@ -103,11 +103,18 @@ pub(crate) fn dropped(world: &mut World, id: ObjectId, order: &Order) {
     }
 }
 
-/// The player lets the leader of the party talk with somebody (K1 0x005254c0).
+/// The player lets the leader of the party talk with somebody (K1 0x0060f620, 0x005254c0, K2 0x0077cf70). A creature stops
+/// what it does and turns to the leader at once, however far away that is.
 pub(crate) fn click(world: &mut World, target: ObjectId) {
     let leader = world.party.leader();
     if !world.dialogue.takes_clicks(world.clock.now()) {
         return;
+    }
+    if world.objects.get(target).is_some_and(|object| object.creature().is_some()) {
+        task::clear(world, target);
+        if world.objects.get(target).is_some_and(|object| object.commandable && !object.talker.stays_turned) {
+            movement::face(world, target, leader);
+        }
     }
     task::clear(world, leader);
     if let Some(leader) = world.objects.get_mut(leader).filter(|leader| leader.commandable) {

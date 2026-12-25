@@ -67,6 +67,8 @@ pub struct Dialogue {
     /// Those whom scripts forbid to turn to others, and those who may not follow them with their heads.
     still: Vec<ObjectId>,
     stiff: Vec<ObjectId>,
+    /// A script of K2 lets those who hide go on with it while they talk.
+    keeps_hiding: bool,
     /// What was said last, for the menu.
     said: VecDeque<Said>,
     /// The line in a bubble.
@@ -96,6 +98,8 @@ pub struct Talker {
     pub with_anybody: bool,
     /// What it heard last.
     pub heard: Call,
+    /// A script of K2 doesn't let it turn to the player who clicks it: `SetOrientOnClick`.
+    stays_turned: bool,
     /// Where it stood and which way it looked before it was called. Companions in K2 look that way again afterwards.
     stood: Option<(Vec3, Vec3)>,
 }
@@ -202,8 +206,8 @@ pub(crate) fn arrive(world: &mut World) {
 
 /// The party leaves a module. What was set there is forgotten (K1 0x004b9240).
 pub(crate) fn forget(world: &mut World) {
-    let said = std::mem::take(&mut world.dialogue.said);
-    world.dialogue = Dialogue { said, ..Dialogue::default() };
+    let Dialogue { said, keeps_hiding, .. } = std::mem::take(&mut world.dialogue);
+    world.dialogue = Dialogue { said, keeps_hiding, ..Dialogue::default() };
 }
 
 /// The file of a conversation.

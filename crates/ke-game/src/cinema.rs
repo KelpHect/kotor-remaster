@@ -3,7 +3,10 @@
 //! The lengths come from the files and the rules, so the game goes the same way whether somebody watches or not.
 
 use ke_formats::{Game, ResRef};
-use ke_frame::{Command, CreditsView, EndingView, FadeView, MovieRequest, MusicChange, SoundEvent, SoundMode, Words};
+use ke_frame::{
+    Command, CreditsView, EndingView, FadeView, Lesson, MovieRequest, MusicChange, Notice, SoundEvent, SoundMode,
+    VideoEffect, Words,
+};
 use ke_math::Vec3;
 use ke_math::real;
 use ke_reflect::Reflect;
@@ -27,6 +30,10 @@ pub struct Cinema {
     owes_picture: bool,
     /// The party is in a new module, and its first scripts still decide how the picture comes back.
     is_arriving: bool,
+    /// The row of `videoeffects.2da` through which the player sees the picture.
+    video: Option<u8>,
+    /// A script of K2 wants the pictures of conversations to leave it there.
+    keeps_video: bool,
     /// The movies that are shown one after the other, the present one first.
     movies: Vec<Movie>,
     /// The step in which the present one started.
@@ -145,6 +152,40 @@ pub(crate) fn is_changing(world: &World) -> bool {
 /// Lets the picture come back with the next line of a conversation, or when nobody talks any more.
 pub(crate) fn owe_picture(world: &mut World) {
     world.cinema.owes_picture = true;
+}
+
+/// Shows the picture through a row of `videoeffects.2da`, or with any other number as it is (K1 0x005f7710).
+pub(crate) fn see_through(world: &mut World, row: i32) {
+    world.cinema.video = u8::try_from(row).ok();
+}
+
+/// Shows the picture as it is, unless a script of K2 wants to keep the effect.
+pub(crate) fn see_clearly(world: &mut World) {
+    if !world.cinema.keeps_video {
+        world.cinema.video = None;
+    }
+}
+
+/// What the video effect makes of the picture, if there is one (K1 0x005f7710, K2 0x0079e550).
+pub(crate) fn video(world: &World, content: &Content) -> Option<VideoEffect> {
+    let row = usize::from(world.cinema.video?);
+    let table = content.table("videoeffects")?;
+    let number = |column: &str| table.int(row, table.column(column)).unwrap_or(0);
+    // K2 has other colours for television sets in the same table.
+    let ending = if content.game() == Game::K2 { "_pc" } else { "" };
+    let share = |column: &str| table.float(row, table.column(&format!("{column}{ending}"))).unwrap_or(0.0);
+    let effect = VideoEffect {
+        colours: (number("enablesaturation") != 0).then(|| {
+            let [red, green, blue] = ["modulationred", "modulationgreen", "modulationblue"].map(share);
+            (Vec3::new(red, green, blue), share("saturation"))
+        }),
+        has_scan_lines: number("enablescannoise") != 0,
+        is_vision: number("enableclairvoyance") != 0,
+        is_full_vision: number("enableclairvoyancefull") != 0,
+        is_force_sight: number("enableforcesight") != 0,
+        fury: number("enablefury") as u8,
+    };
+    (effect != VideoEffect::default()).then_some(effect)
 }
 
 /// Gives the picture back that a conversation held back.
@@ -368,6 +409,14 @@ pub(crate) fn register(table: &mut Table) {
     );
     table.k2(Action::SetFadeUntilScript, |ctx: &mut Ctx<'_>| ctx.world.cinema.is_held = true);
     table.add(Action::HoldWorldFadeInForDialog, |ctx: &mut Ctx<'_>| owe_picture(ctx.world));
+    table.add(Action::EnableVideoEffect, |ctx: &mut Ctx<'_>, row: i32| {
+        see_through(ctx.world, row);
+        ctx.world.cinema.keeps_video = ctx.content.game() == Game::K2;
+    });
+    table.add(Action::DisableVideoEffect, |ctx: &mut Ctx<'_>| {
+        (ctx.world.cinema.video, ctx.world.cinema.keeps_video) = (None, false);
+    });
+    table.add(Action::ShowTutorialWindow, show_tutorial_window);
     table.k1(Action::PlayMovie, |ctx: &mut Ctx<'_>, name: Text| play_movie(ctx, &name));
     table.k2(Action::PlayMovie, |ctx: &mut Ctx<'_>, name: Text, _keeps_music: i32| play_movie(ctx, &name));
     // A movie never plays while a script runs.
@@ -379,6 +428,19 @@ pub(crate) fn register(table: &mut Table) {
     table.k2(Action::StartCreditSequence, |_: &mut Ctx<'_>, _: bool, _: Text| {});
     table.add(Action::IsCreditSequenceInProgress, |ctx: &mut Ctx<'_>| ctx.world.cinema.credits.is_some());
     table.add(Action::EndGame, end_game);
+}
+
+/// Explains something that comes up for the first time. Scripts of K1 know three lessons, those of K2 all rows of
+/// `tutorial.2da` (K1 0x00547340, K2 0x006988e0).
+fn show_tutorial_window(ctx: &mut Ctx<'_>, number: i32) {
+    let row = match (ctx.content.game(), number) {
+        (Game::K1, 0) => 9,
+        (Game::K1, 1) => 40,
+        (Game::K1, 2) => 42,
+        (Game::K1, _) => return,
+        (Game::K2, row) => row,
+    };
+    ctx.output.notices.extend(u8::try_from(row).ok().map(|row| Notice::Lesson(Lesson(row))));
 }
 
 fn play_movie(ctx: &mut Ctx<'_>, name: &Text) {

@@ -43,6 +43,7 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
         follow: follow(world, content),
         room: world.area.scenery.seen_from(),
         camera: crate::dialogue::camera(world, content),
+        video: crate::cinema::video(world, content),
         ..Snapshot::default()
     };
     crate::minigame::show(world, content, &mut snapshot);

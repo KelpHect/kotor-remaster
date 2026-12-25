@@ -222,6 +222,42 @@ fn add_area_camera(scene: &mut Scene) {
 }
 
 #[test]
+fn a_shot_can_be_that_of_a_security_camera() {
+    let by_camera = |text: &str, effect: Option<i32>| {
+        let mut line = seen(text, 6);
+        (line.camera.id, line.camera.video_effect) = (7, effect);
+        line
+    };
+    let talk = monologue(vec![by_camera("One.", Some(0)), by_camera("Two.", None), seen("Three.", 1)]);
+    let computer = Dlg { kind: 1, ..monologue(vec![by_camera("One.", None), line("Two."), line("Three.")]) };
+    for (game, file, is_kept, expected) in [
+        // K1 leaves the effect when the next camera doesn't say anything.
+        (Game::K1, &talk, false, [true, true, false]),
+        (Game::K2, &talk, false, [true, false, false]),
+        (Game::K2, &talk, true, [true, true, true]),
+        (Game::K1, &computer, false, [true, false, false]),
+        (Game::K2, &computer, false, [true, false, false]),
+    ] {
+        let mut scene = scene(game, file.clone());
+        add_area_camera(&mut scene);
+        scene.play.rows("videoeffects", "enablescannoise\nCAMERA 1");
+        if is_kept {
+            scene.play.printed(scene.guard, Code::new().int(0).call(Action::EnableVideoEffect));
+        }
+        scene.start();
+        let mut shown = Vec::new();
+        for _ in expected {
+            shown.push(snapshot(&scene.play.world, &scene.play.content).video.is_some());
+            scene.wait();
+        }
+        assert_eq!(shown, expected, "{game:?}, {}", file.kind);
+        scene.choose(0);
+        scene.play.step();
+        assert_eq!((scene.shown(), snapshot(&scene.play.world, &scene.play.content).video), (Shown::Nothing, None));
+    }
+}
+
+#[test]
 fn a_line_or_a_script_shows_what_a_camera_of_the_area_sees() {
     let mut placed = seen("Look!", 6);
     placed.camera.id = 7;

@@ -21,6 +21,12 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::EventConversation, |_: &mut Ctx<'_>| Event { kind: CONVERSATION, ..Event::default() });
     table.add(Action::ResetDialogState, |ctx: &mut Ctx<'_>| super::set_idle(ctx.world));
     table.add(Action::CancelPostDialogCharacterSwitch, |ctx: &mut Ctx<'_>| ctx.world.dialogue.stand_in = None);
+    table.k2(Action::SetKeepStealthInDialog, |ctx: &mut Ctx<'_>, keeps: bool| ctx.world.dialogue.keeps_hiding = keeps);
+    table.k2(Action::SetOrientOnClick, |ctx: &mut Ctx<'_>, creature: ObjectId, turns: bool| {
+        if let Some(creature) = ctx.world.objects.get_mut(creature) {
+            creature.talker.stays_turned = !turns;
+        }
+    });
     table.add(Action::GetIsConversationActive, |ctx: &mut Ctx<'_>| ctx.world.dialogue.active);
     table.add(Action::GetIsInConversation, |ctx: &mut Ctx<'_>, object: ObjectId| ctx.world.dialogue.has_part(object));
     table.add(Action::GetLastConversation, |ctx: &mut Ctx<'_>| ctx.world.dialogue.last.clone());
