@@ -21,6 +21,7 @@ use crate::object::{Hook, Objects};
 use crate::random::Random;
 use crate::script::Ctx;
 use crate::task;
+use crate::trap;
 use crate::turn::Level;
 use crate::world::World;
 use senses::Look;
@@ -123,6 +124,7 @@ pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     effect::update(ctx, id);
     item::restore(ctx, id);
     task::work(ctx, id);
+    trap::look_out(ctx, id);
     combat::calm_down(ctx, id, elapsed);
     unseen::pass_time(ctx.world, id, elapsed.max(0) as u64);
 }

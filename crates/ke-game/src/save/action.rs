@@ -5,7 +5,7 @@ use ke_formats::ResRef;
 use ke_formats::gff::{Struct, Value};
 use ke_frame::ObjectId;
 use ke_math::Vec3;
-use ke_rules::{FlightPath, PowerId, Slot};
+use ke_rules::{FlightPath, PowerId, Slot, TrapWork};
 use ke_script::Continuation;
 
 use super::numbers::{Numbers, change_script};
@@ -17,6 +17,7 @@ use crate::movement::{self, Gait, Line, Target, Walk};
 use crate::object::handling::{self, Deed};
 use crate::power::{self, Cast, Casting, Means, Stage};
 use crate::task::{Task, Tasks};
+use crate::trap;
 
 /// What an action works with. The numbers are those of the files.
 #[derive(Clone, Debug)]
@@ -53,6 +54,9 @@ mod number {
     pub(super) const CLOSE: u32 = 21;
     pub(super) const PLAY_SOUND: u32 = 23;
     pub(super) const TALK: u32 = 24;
+    pub(super) const DISABLE_MINE: u32 = 25;
+    pub(super) const RECOVER_MINE: u32 = 26;
+    pub(super) const FLAG_MINE: u32 = 27;
     pub(super) const WAIT: u32 = 30;
     pub(super) const RESUME_TALK: u32 = 32;
     pub(super) const GIVE: u32 = 34;
@@ -102,6 +106,13 @@ fn gait(flags: i32) -> Gait {
 /// How loud somebody speaks (K1 0x00544090).
 const VOLUMES: [(i32, Volume); 5] =
     [(1, Volume::Talk), (2, Volume::Shout), (3, Volume::Whisper), (13, Volume::SilentTalk), (14, Volume::SilentShout)];
+
+/// What is done with mines.
+const MINES: [(u32, TrapWork); 3] = [
+    (number::DISABLE_MINE, TrapWork::Disable),
+    (number::RECOVER_MINE, TrapWork::Recover),
+    (number::FLAG_MINE, TrapWork::Flag),
+];
 
 impl Entry {
     /// The action that a task is, in this area.
@@ -212,6 +223,10 @@ impl Entry {
                 }
                 Deed::Use => (number::USE, vec![Object(task.thing)]),
             },
+            Task::Mine(order) => {
+                let id = MINES.iter().find(|(_, work)| *work == order.work)?.0;
+                (id, vec![Object(order.mine)])
+            }
             Task::Item(order) => match *order {
                 Order::PutOn { item, slot } => (number::PUT_ON, vec![Object(item), Int(slot.mask() as i32), Int(0)]),
                 Order::TakeOff { item } => (number::TAKE_OFF, vec![Object(item), Object(ObjectId::INVALID), Int(0)]),
@@ -322,6 +337,10 @@ impl Entry {
                 handle(Deed::Unlock { tool: tool.zip(int(2).map(|property| property as u32)) })?
             }
             number::USE => handle(Deed::Use)?,
+            number::DISABLE_MINE | number::RECOVER_MINE | number::FLAG_MINE => {
+                let (_, work) = MINES.into_iter().find(|(number, _)| *number == self.id)?;
+                Task::Mine(trap::Order::new(work, object(0)?))
+            }
             number::CAST => {
                 // What a placeable casts has another form.
                 let is_by_thing = self.parameters.len() < 12;

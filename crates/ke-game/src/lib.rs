@@ -44,6 +44,7 @@ mod step;
 mod target;
 pub mod task;
 mod trace;
+pub mod trap;
 pub mod trigger;
 mod turn;
 mod world;
@@ -90,6 +91,8 @@ fn register(table: &mut script::Table) {
     encounter::register(table);
     ambience::register(table);
     map::register(table);
+    trap::register(table);
+    trigger::register(table);
     party::register(table);
     dialogue::register(table);
     journal::register(table);

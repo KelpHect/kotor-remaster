@@ -97,6 +97,8 @@ pub enum Signal {
     Combat(combat::News),
     /// Somebody did something to it, as one does with doors and boxes.
     Touched(Touch),
+    /// Somebody has made it harmless, when it is a mine.
+    Disarmed,
     /// Something happened to an item.
     Item(item::Signal),
     /// Somebody calls it to talk, or says something that it listens for.
@@ -155,6 +157,8 @@ pub struct Last {
     pub disturbance: Option<item::Disturbance>,
     /// The closed door that was in its way last.
     pub blocked_by: ObjectId,
+    /// Who made it harmless, when it is a mine.
+    pub disarmer: ObjectId,
 }
 
 impl Events {
@@ -281,6 +285,8 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
             Hook::PlayerLevelUp
         }
         Signal::Exhausted => Hook::Exhausted,
+        // Only mines hear of that.
+        Signal::Disarmed => return,
         Signal::Combat(news) => return combat::hear(ctx, caller, target, news),
         Signal::Touched(touch) => return touch::hear(ctx, caller, target, touch),
         Signal::Item(signal) => return item::hear(ctx, caller, target, signal),

@@ -14,6 +14,7 @@ use crate::movement;
 use crate::object::{Hook, ObjectType, lock};
 use crate::script::Ctx;
 use crate::task;
+use crate::trap;
 
 /// How much the game cares about an object. Higher ones have their turns first in every step (K1 0x004b0b70).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Reflect)]
@@ -144,6 +145,7 @@ fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
         // Triggers don't (K1 0x0058d760).
         Some(ObjectType::Trigger) => {
             beat(ctx, id, First::Kept);
+            trap::show(ctx, id);
             task::work(ctx, id);
         }
         _ => {}

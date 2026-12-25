@@ -21,6 +21,7 @@ use crate::content::Content;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
 use crate::party;
+use crate::trap;
 use crate::world::World;
 use crate::{combat, effect, item, map, messages, trigger};
 
@@ -142,6 +143,8 @@ fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) ->
         (appearance::figure(content, &guise)?, own.or(surroundings))
     } else if let Some(door) = object.door() {
         (FigureView { model: appearance::door_model(door, content)?, ..FigureView::default() }, None)
+    } else if let Some(trap) = object.trap() {
+        (FigureView { model: trap::model(trap, content)?, ..FigureView::default() }, None)
     } else {
         let model = appearance::placeable_model(object.placeable()?, content)?;
         (FigureView { model, ..FigureView::default() }, surroundings)

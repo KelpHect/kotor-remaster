@@ -49,6 +49,7 @@ pub(crate) struct Looks {
     heads: Vec<Head>,
     doors: Vec<Option<ResRef>>,
     placeables: Vec<Option<ResRef>>,
+    mines: Vec<Option<ResRef>>,
 }
 
 /// A row of `appearance.2da`.
@@ -146,6 +147,7 @@ impl Looks {
             heads: find("heads").map(Self::heads).unwrap_or_default(),
             doors: models("genericdoors", "modelname"),
             placeables: models("placeables", "modelname"),
+            mines: models("traps", "model"),
         }
     }
 
@@ -238,7 +240,8 @@ impl Looks {
             Kind::PersonWithHead => look.bodies.iter().map(|body| body.model).collect(),
             _ => vec![look.model],
         });
-        creatures.chain(self.doors.iter().copied()).chain(self.placeables.iter().copied()).flatten()
+        let others = [&self.doors, &self.placeables, &self.mines].into_iter().flatten().copied();
+        creatures.chain(others).flatten()
     }
 }
 

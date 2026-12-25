@@ -41,6 +41,8 @@ impl Reach {
             // One bends over a large body from further away.
             let more = if placeable.contents.is_corpse { 5.0 } else { 0.0 };
             Self { place, range: near(is_precise("placeables", placeable.appearance, place)) + more }
+        } else if let Some(mine) = world.area.region(object.id()).and_then(|region| region.around) {
+            Self { place: mine.nearest(user.position()), range: body.radius + 0.5 }
         } else {
             Self { place: object.position(), range: body.radius }
         })

@@ -37,6 +37,7 @@ use crate::party;
 use crate::random::Random;
 use crate::save::Numbers;
 use crate::script::Ctx;
+use crate::trap;
 use crate::trigger::{self, Region};
 use crate::turn::Level;
 use crate::world::World;
@@ -384,7 +385,14 @@ fn add_objects(world: &mut World, content: &Content, area: &Git, mut numbers: Op
     });
     let around = |place: Vec3, corners: &[Vec3]| corners.iter().map(|corner| place + *corner).collect();
     for (id, place) in triggers {
-        world.area.regions.push(Region::new(id, around(place.position, &place.corners)));
+        let outline = around(place.position, &place.corners);
+        if let Some(trigger) = world.objects.get(id) {
+            let region = trap::region(trigger, content, outline);
+            world.area.regions.push(region);
+        }
+        if let Some(numbers) = numbers.as_deref_mut() {
+            trap::renumber(world, id, |creator| numbers.find(creator));
+        }
     }
     let make = |from: &_, place: &EncounterPlace, _: &mut _| {
         let mut encounter = template::encounter(from, content).at(place.position);

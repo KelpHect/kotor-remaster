@@ -19,6 +19,7 @@ use crate::output::Output;
 use crate::party;
 use crate::script::Ctx;
 use crate::target;
+use crate::trap;
 use crate::turn;
 use crate::world::World;
 
@@ -115,6 +116,7 @@ fn act(ctx: &mut Ctx<'_>, action: PlayerAction, target: ObjectId) {
         PlayerAction::Attack | PlayerAction::Bash => combat::command_attack(ctx, target, None),
         PlayerAction::Feat(feat) => combat::command_attack(ctx, target, Some(FeatId(feat))),
         PlayerAction::Open | PlayerAction::Use | PlayerAction::Unlock => target::act(ctx, action, target),
+        PlayerAction::DisableMine | PlayerAction::RecoverMine => trap::command(ctx, action, target),
         _ => ke_log::debug!("nobody does {action:?} yet"),
     }
 }

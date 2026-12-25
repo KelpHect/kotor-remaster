@@ -6,6 +6,7 @@ use super::number::{Animation, Stance};
 use crate::appearance;
 use crate::content::Content;
 use crate::object::Object;
+use crate::trap;
 
 /// What an object has to move with: its kind, and the clips of its model.
 #[derive(Clone, Copy, Debug)]
@@ -34,8 +35,8 @@ impl<'a> Body<'a> {
         } else if let Some(placeable) = object.placeable() {
             (Kind::Placeable, appearance::placeable_model(placeable, content))
         } else {
-            object.trigger()?;
-            (Kind::Trigger, None)
+            let trigger = object.trigger()?;
+            (Kind::Trigger, trigger.trap.as_ref().and_then(|trap| trap::model(trap, content)))
         };
         Some(Self { content, kind, model: model.unwrap_or_default() })
     }

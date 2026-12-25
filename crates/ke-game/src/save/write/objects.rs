@@ -542,6 +542,18 @@ impl<'a> Scribe<'a> {
         draft.int("Faction", object.faction);
         draft.words("LocalizedName", object.name.clone());
         self.outline(draft, object, ["PointX", "PointY", "PointZ"], |_| 3);
+        let Some(trap) = object.trap() else { return };
+        // The original reads how hard a mine is from its table again.
+        draft.int("Type", 2);
+        draft.int("TrapType", trap.kind.unwrap_or(u8::MAX));
+        draft.int("TrapOneShot", trap.is_one_shot);
+        draft.int("TrapDisarmable", trap.is_disarmable);
+        draft.int("TrapDetectable", trap.is_detectable);
+        draft.int("CreatorId", self.number(trap.creator));
+        draft.int("SetByPlayerParty", trap.is_of_party);
+        draft.int("OwnerDemolitionsSkill", trap.creator_skill);
+        draft.text("KeyName", trap.key.as_bytes());
+        draft.int("AutoRemoveKey", trap.uses_up_key);
     }
 
     fn encounter(&self, draft: &mut Draft<'_>, object: &Object) {

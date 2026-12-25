@@ -11,6 +11,7 @@ use crate::scaling::{Balance, read_balances};
 use crate::shield::{EnergyShield, read_shields};
 use crate::skill::{SkillRule, read_skills};
 use crate::table::{Source, Table, TableError};
+use crate::trap::TrapRules;
 use crate::upgrade::{ColorCrystal, Part, read_color_crystals, read_parts};
 use crate::{Abilities, Ability, AlignmentGroup, BaseItemId, ClassId, DamageBonus, FeatId, PowerId, Race, Skill};
 use ke_formats::{Game, TwoDa};
@@ -38,6 +39,7 @@ pub struct Rules {
     pub(crate) parts: Vec<Part>,
     pub(crate) color_crystals: Vec<ColorCrystal>,
     encounters: EncounterRules,
+    traps: TrapRules,
 }
 
 impl Rules {
@@ -85,6 +87,7 @@ impl Rules {
             parts: read_parts(&mut source)?,
             color_crystals: read_color_crystals(&mut source)?,
             encounters: EncounterRules::read(&mut source)?,
+            traps: TrapRules::read(game, &mut source)?,
             classes,
             feats,
             experience,
@@ -164,6 +167,11 @@ impl Rules {
     /// How encounters choose their creatures.
     pub fn encounters(&self) -> &EncounterRules {
         &self.encounters
+    }
+
+    /// What the kinds of mines are like, and how a try at one ends.
+    pub fn traps(&self) -> &TrapRules {
+        &self.traps
     }
 
     /// The highest character level: 20 in K1, 50 in K2.

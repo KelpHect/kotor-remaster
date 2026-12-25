@@ -52,6 +52,7 @@ mod talent;
 mod template;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod trap;
 mod upgrade;
 
 pub use ability::{Abilities, Ability, modifier};
@@ -100,4 +101,5 @@ pub use stealth::{Hiding, SenseRolls, Watching, muffled_by_wall};
 pub use table::TableError;
 pub use talent::Talent;
 pub use template::SheetError;
+pub use trap::{Pace, TrapKind, TrapRules, TrapTry, TrapWork};
 pub use upgrade::{Bench, ColorCrystal, Fitting, Part};

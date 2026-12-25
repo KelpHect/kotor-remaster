@@ -9,6 +9,7 @@ use ke_game::area;
 use ke_game::object::{Hook, Kind};
 use ke_game::trigger::{Region, jump, walk};
 use ke_math::Vec3;
+use ke_script::Action;
 
 /// A square of ground from `west` to `east`, ten metres to the north and to the south.
 fn strip(west: f32, east: f32) -> [(f32, f32); 4] {
@@ -141,9 +142,9 @@ fn a_trigger_that_is_gone_hears_nothing() {
 fn the_script_of_a_trigger_sees_who_came() {
     let mut play = Play::new(Game::K1);
     let id = play.ground(Kind::Trigger(Box::default()), "a", &strip(10.0, 20.0));
-    let print = |action| Code::new().call(action).call(ke_script::Action::PrintObject).end();
-    play.script("in", print(ke_script::Action::GetEnteringObject));
-    play.script("out", print(ke_script::Action::GetExitingObject));
+    let print = |action| Code::new().call(action).call(Action::PrintObject).end();
+    play.script("in", print(Action::GetEnteringObject));
+    play.script("out", print(Action::GetExitingObject));
     play.hook(id, Hook::Enter, "in");
     play.hook(id, Hook::Exit, "out");
     let creature = play.creature("walker", 0.0);
@@ -152,6 +153,37 @@ fn the_script_of_a_trigger_sees_who_came() {
         play.step();
         assert_eq!(play.output.printed, [format!("{:x}", creature.raw())], "{place}");
     }
+}
+
+#[test]
+fn a_script_goes_through_all_who_are_on_the_ground_of_a_trigger() {
+    const CREATURES: i32 = 1;
+    const DOORS: i32 = 8;
+    const ANYTHING: i32 = 0x7FFF;
+    let mut play = Play::new(Game::K1);
+    let id = trigger(&mut play, "a", 10.0, 20.0);
+    for (tag, x) in [("west", 9.0), ("second", 15.0), ("first", 11.0), ("dead", 12.0), ("third", 19.0), ("east", 21.0)]
+    {
+        let creature = play.creature(tag, x);
+        play.object(creature).hit_points = i32::from(tag != "dead");
+    }
+    play.place(Kind::Door(Box::default()), "door", 14.0);
+    // Four names, one for each call.
+    let mut names = |kind: i32, zone: i32| {
+        let ask = |action: Action| {
+            let code = Code::new().int(zone).int(kind).object(0).call(action);
+            code.call(Action::GetTag).call(Action::PrintString)
+        };
+        let more = (0..3).fold(ask(Action::GetFirstInPersistentObject), |code, _| {
+            code.with_call(ask(Action::GetNextInPersistentObject))
+        });
+        play.printed(id, more)
+    };
+    assert_eq!(names(CREATURES, 0), ["first", "second", "third", ""]);
+    assert_eq!(names(DOORS, 0), ["door", "", "", ""]);
+    assert_eq!(names(ANYTHING, 0), ["first", "door", "second", "third"]);
+    assert_eq!(names(CREATURES | DOORS, 0), [""; 4], "only one kind at a time");
+    assert_eq!(names(CREATURES, 1), [""; 4]);
 }
 
 #[test]

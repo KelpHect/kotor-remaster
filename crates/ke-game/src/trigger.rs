@@ -4,15 +4,18 @@ use ke_formats::objects::Utt;
 use ke_frame::{ObjectId, WayOutView};
 use ke_math::{Vec2, Vec3};
 use ke_reflect::Reflect;
+use ke_script::Action;
 
 use crate::area::Area;
+use crate::combat;
 use crate::content::Content;
 use crate::door::Leaf;
 use crate::event::Signal;
 use crate::module::{self, Passage};
 use crate::movement;
 use crate::object::{Hook, Object};
-use crate::script::Ctx;
+use crate::script::{Ctx, Table};
+use crate::trap::{self, Trap};
 use crate::world::World;
 
 /// What only triggers have.
@@ -20,13 +23,18 @@ use crate::world::World;
 pub struct Trigger {
     /// Where it leads, when it is a way out of the area. Such a trigger never runs its script for entering.
     pub passage: Option<Passage>,
+    /// The mine that it is.
+    pub trap: Option<Box<Trap>>,
 }
 
 impl Trigger {
     /// What a template says (K1 0x0058da80).
     pub(crate) fn read(from: &Utt, content: &Content) -> Self {
         const LEADS_AWAY: i32 = 1;
-        Self { passage: (from.kind == LEADS_AWAY).then(|| Passage::read(&from.link, content)) }
+        Self {
+            passage: (from.kind == LEADS_AWAY).then(|| Passage::read(&from.link, content)),
+            trap: Trap::read(from, content).map(Box::new),
+        }
     }
 }
 
@@ -39,6 +47,8 @@ pub struct Region {
     pub outline: Vec<Vec3>,
     /// A mine notices everybody who is this near to a point, and its outline only counts for those who run across it.
     pub around: Option<Around>,
+    /// Where `GetNextInPersistentObject` goes on in the list of objects.
+    pub cursor: u32,
 }
 
 /// Everything that is near to a point.
@@ -50,10 +60,19 @@ pub struct Around {
     pub radius: f32,
 }
 
+impl Around {
+    /// The point of its edge that is nearest to another one (K1 0x0058c8a0).
+    pub(crate) fn nearest(self, point: Vec3) -> Vec3 {
+        let way = point - self.center;
+        // Whoever stands in the middle has nowhere to go.
+        if way.length_squared() <= 0.0001 { point } else { self.center + way.normalize_or_zero() * self.radius }
+    }
+}
+
 impl Region {
     /// The ground inside of these corners.
     pub fn new(object: ObjectId, outline: Vec<Vec3>) -> Self {
-        Self { object, outline, around: None }
+        Self { object, outline, around: None, cursor: 0 }
     }
 
     /// Whether a point is in it (K1 0x0058ce40, 0x00590090, 0x005897d0). Exactly south of a corner it is not, by a slip of the
@@ -251,12 +270,15 @@ pub(crate) fn way_out(world: &World, content: &Content) -> Option<WayOutView> {
 pub(crate) fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, id: ObjectId, signal: Signal) {
     let Some(object) = ctx.world.objects.get_mut(id) else { return };
     let is_passage = object.trigger().is_some_and(|trigger| trigger.passage.is_some());
+    let is_mine = object.trap().is_some();
     let hook = match signal {
         Signal::Enter(creature) => {
             object.last.entering = creature;
             if is_passage {
-                module::cross(ctx, id, creature);
-                return;
+                return module::cross(ctx, id, creature);
+            }
+            if is_mine {
+                return trap::enter(ctx, id, creature);
             }
             Hook::Enter
         }
@@ -282,7 +304,53 @@ pub(crate) fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, id: ObjectId, signal: Si
             return;
         }
         Signal::Heartbeat => Hook::Heartbeat,
+        Signal::Disarmed => return trap::disarm(ctx, id, caller),
         _ => return,
     };
     ctx.run_hook(id, hook);
+}
+
+pub(crate) fn register(table: &mut Table) {
+    table.add(Action::GetFirstInPersistentObject, |ctx: &mut Ctx<'_>, id: ObjectId, kind: i32, zone: i32| {
+        next_inside(ctx, id, kind, zone, true)
+    });
+    table.add(Action::GetNextInPersistentObject, |ctx: &mut Ctx<'_>, id: ObjectId, kind: i32, zone: i32| {
+        next_inside(ctx, id, kind, zone, false)
+    });
+}
+
+/// The next living object of a kind on the ground of another one, from west to east. The kind is one bit, or all of them
+/// (K1 0x00549360). Nobody is in another zone than the first.
+fn next_inside(ctx: &mut Ctx<'_>, id: ObjectId, kind: i32, zone: i32, is_first: bool) -> ObjectId {
+    const ANYTHING: i32 = 0x7FFF;
+    let world = &*ctx.world;
+    let Some(number) = world.area.regions.iter().position(|region| region.object == id).filter(|_| zone == 0) else {
+        return ObjectId::INVALID;
+    };
+    let region = &world.area.regions[number];
+    let x = region.outline.iter().map(|corner| corner.x);
+    let [west, east] = x.fold([f32::INFINITY, f32::NEG_INFINITY], |[west, east], x| [west.min(x), east.max(x)]);
+    let placed = world.objects.placed();
+    let start = if is_first {
+        placed.partition_point(|id| world.objects.get(*id).is_some_and(|object| object.position().x < west))
+    } else {
+        region.cursor as usize
+    };
+    let (mut found, mut cursor) = (ObjectId::INVALID, region.cursor);
+    for (place, other) in placed.iter().enumerate().skip(start) {
+        let Some(object) = world.objects.get(*other) else { continue };
+        if kind != ANYTHING && object.object_type().bit() != kind {
+            continue;
+        }
+        if object.position().x > east {
+            cursor = 0;
+            break;
+        }
+        if region.contains(object.position()) && !world.is_dead(*other) && !combat::is_down(world, *other) {
+            (found, cursor) = (*other, place as u32 + 1);
+            break;
+        }
+    }
+    ctx.world.area.regions[number].cursor = cursor;
+    found
 }

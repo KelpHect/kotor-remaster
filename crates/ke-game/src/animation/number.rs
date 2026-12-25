@@ -206,6 +206,10 @@ animations! {
     MINE_HIDDEN = 10143;
     /// A mine that somebody has found.
     MINE_FOUND = 10144;
+    /// A mine that goes off. The original names the row in its table (K1 0x0064f960).
+    MINE_BURSTS = 348;
+    /// A mine that somebody folds up.
+    MINE_FOLDS = 349;
     /// Talking with pain.
     TALK_INJURED = 10154;
     /// Listening with pain.

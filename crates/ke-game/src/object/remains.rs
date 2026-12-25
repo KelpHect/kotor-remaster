@@ -16,6 +16,7 @@ use crate::item;
 use crate::party;
 use crate::placeable::Pose;
 use crate::script::Ctx;
+use crate::trap;
 
 /// What becomes of an object when it dies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
@@ -68,6 +69,8 @@ struct Ghost {
 enum Stay {
     /// It begins to fade then.
     Until(Time),
+    /// It is gone then, without fading.
+    Exactly(Time),
     /// A body, until there are too many.
     WhileFew,
     /// The body of a beast that the player searches itself, as there is no bag beside it.
@@ -89,7 +92,7 @@ impl Ghosts {
         self.all.iter().map(move |ghost| {
             let faded = match ghost.stay {
                 Stay::Until(end) => now.since(end).min(FADING),
-                Stay::WhileFew | Stay::Always => 0,
+                Stay::Exactly(_) | Stay::WhileFew | Stay::Always => 0,
             };
             (&ghost.object, 1.0 - faded as f32 / FADING as f32)
         })
@@ -103,7 +106,7 @@ impl Ghosts {
     /// Whether the body of a creature lies there and stays for now. As long as it does, the bag with what it carried isn't
     /// to be seen.
     pub fn lies(&self, id: ObjectId) -> bool {
-        self.all.iter().any(|ghost| ghost.object.id() == id && !matches!(ghost.stay, Stay::Until(_)))
+        self.all.iter().any(|ghost| ghost.object.id() == id && matches!(ghost.stay, Stay::WhileFew | Stay::Always))
     }
 
     fn add(&mut self, object: Object, stay: Stay, now: Time) {
@@ -123,7 +126,11 @@ impl Ghosts {
 
     /// Forgets what has faded away.
     pub(crate) fn settle(&mut self, now: Time) {
-        self.all.retain(|ghost| !matches!(ghost.stay, Stay::Until(end) if now >= end + FADING));
+        self.all.retain(|ghost| match ghost.stay {
+            Stay::Until(end) => now < end + FADING,
+            Stay::Exactly(end) => now < end,
+            Stay::WhileFew | Stay::Always => true,
+        });
     }
 }
 
@@ -164,6 +171,8 @@ pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
         (ObjectType::Creature | ObjectType::Placeable, _) if !fade.is_sudden => {
             Some(Stay::Until(now + u64::from(fade.delay)))
         }
+        // A mine bursts or is folded up.
+        (ObjectType::Trigger, _) => trap::part(ctx, id).map(Stay::Exactly),
         _ => None,
     };
     item::let_go(ctx, id, end);

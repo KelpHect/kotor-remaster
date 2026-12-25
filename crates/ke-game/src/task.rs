@@ -19,6 +19,7 @@ use crate::movement::{self, Walk};
 use crate::object::handling;
 use crate::power;
 use crate::script::{Ctx, Table};
+use crate::trap;
 use crate::world::World;
 
 /// The tasks of an object, the next one first.
@@ -67,6 +68,8 @@ pub enum Task {
     Combat(combat::Order),
     /// Do something with a door or a placeable.
     Handle(handling::Task),
+    /// Do something with a mine.
+    Mine(trap::Order),
     /// Cast a power.
     Power(power::Order),
 }
@@ -188,6 +191,7 @@ impl Task {
             Self::Dialogue(order) => order.action(),
             Self::Power(order) => order.action(),
             Self::Handle(task) => Some(task.action()),
+            Self::Mine(order) => Some(order.action()),
             Self::Do(_) | Self::Sound(_) | Self::Animate(_) | Self::FaceObject(_) => None,
         }
     }
@@ -203,7 +207,7 @@ pub fn clear(world: &mut World, id: ObjectId) {
             Task::Dialogue(order) => dialogue::dropped(world, id, &order),
             Task::Do(_) | Task::Wait(_) | Task::Sound(_) | Task::Animate(_) | Task::Item(_) => {}
             Task::Walk(_) | Task::Move(_) | Task::FaceObject(_) => {}
-            Task::Combat(_) | Task::Handle(_) | Task::Power(_) => {}
+            Task::Combat(_) | Task::Handle(_) | Task::Power(_) | Task::Mine(_) => {}
         }
     }
     combat::forget_attacks(world, id);
@@ -271,6 +275,10 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
             Task::Combat(order) => combat::work(ctx, id, order),
             Task::Handle(task) => {
                 handling::work(ctx, id, *task);
+                Progress::Over
+            }
+            Task::Mine(order) => {
+                trap::work(ctx, id, *order);
                 Progress::Over
             }
             Task::Power(order) => power::work(ctx, id, order, begun),

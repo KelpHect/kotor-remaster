@@ -28,6 +28,7 @@ use crate::party::Membership;
 use crate::placeable::{Placeable, Pose};
 use crate::power;
 use crate::random::Random;
+use crate::trap::Watch;
 use crate::trigger::Trigger;
 
 /// The scripts of an object.
@@ -80,6 +81,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
             puppet: from.k2.puppet.and_then(|puppet| u8::try_from(puppet).ok()),
             ..Membership::default()
         },
+        watch: Watch::default(),
     };
     let mut object = Object::new(Kind::Creature(Box::new(part)), content.encode(&from.tag));
     let CreatureScripts {
@@ -313,6 +315,12 @@ pub(crate) fn trigger(from: &Utt, content: &Content) -> Object {
         (Hook::Disarm, on_disarm),
         (Hook::Click, on_click),
     ]);
+    // Most mines leave it to their kind what happens to whoever sets them off.
+    if object.hooks.get(Hook::MineTriggered).is_none()
+        && let Some(script) = object.trap().and_then(|trap| trap.script(content))
+    {
+        object.hooks.set(Hook::MineTriggered, script);
+    }
     object.faction = from.faction as i32;
     object
 }

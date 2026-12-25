@@ -16,6 +16,7 @@ use crate::movement;
 use crate::party::Membership;
 use crate::power;
 use crate::script::{Ctx, Table};
+use crate::trap::Watch;
 use crate::world::World;
 
 /// What only creatures have.
@@ -59,6 +60,8 @@ pub struct Creature {
     pub movement: movement::State,
     /// What it has to do with the party.
     pub membership: Membership,
+    /// When it looked for mines.
+    pub watch: Watch,
 }
 
 impl Default for Creature {
@@ -83,6 +86,7 @@ impl Default for Creature {
             goods: Goods::default(),
             movement: movement::State::default(),
             membership: Membership::default(),
+            watch: Watch::default(),
         }
     }
 }

@@ -133,7 +133,9 @@ fn gender(world: &World) -> Gender {
 /// A test of a skill that the player reads about.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Test {
-    /// The number of the text with the name of the skill.
+    /// The number of the text that names what was tried.
+    pub deed: u32,
+    /// That of the name of the skill.
     pub skill: u32,
     /// What the die shows. Whoever doesn't fight gets a 20.
     pub roll: i32,
@@ -156,6 +158,10 @@ pub(crate) enum Outcome {
     TooHard,
     /// It can't be done with this skill at all.
     Impossible,
+    /// It couldn't go wrong. Nothing stands in the place of the name then.
+    Certain,
+    /// The roll was so bad that something went wrong. Nothing stands in the place of the name either.
+    Disaster,
 }
 
 /// Tells the player how a test of a skill went that a creature made with an object. With a lock or a mine the result stands
@@ -170,14 +176,16 @@ pub(crate) fn tell_test(world: &mut World, content: &Content, creature: ObjectId
     const LOCK: u32 = 329;
     const MINES: [u32; 2] = [1529, 1531];
     let Some(tester) = world.objects.get(creature).filter(|_| world.party.leader() == creature) else { return };
-    let Test { skill: number, roll, rank, difficulty, outcome } = test;
-    let [name, skill] = [name(world, content, tester), words(world, content, number)];
+    let Test { deed: number, skill, roll, rank, difficulty, outcome } = test;
+    let [name, deed, skill] =
+        [name(world, content, tester), words(world, content, number), words(world, content, skill)];
     if outcome != Outcome::Impossible {
-        let result = words(world, content, if outcome == Outcome::Success { SUCCESS } else { FAILURE });
+        let is_good = matches!(outcome, Outcome::Success | Outcome::Certain);
+        let result = words(world, content, if is_good { SUCCESS } else { FAILURE });
         let sign = if rank < 0 { "-" } else { "+" };
         let [total, roll, rank, difficulty] =
             [roll + rank, roll, rank.abs(), difficulty].map(|number| number.to_string());
-        let tokens = [&name, &skill, &result, &total, &roll, sign, &skill, &rank, &difficulty];
+        let tokens = [&name, &deed, &result, &total, &roll, sign, &skill, &rank, &difficulty];
         tell(world, content, creature, LINE, &tokens);
     }
     let result = match outcome {
@@ -188,7 +196,7 @@ pub(crate) fn tell_test(world: &mut World, content: &Content, creature: ObjectId
         _ => return,
     };
     let result = words(world, content, result);
-    let whole = format!("{skill} *{result}*");
+    let whole = format!("{deed} *{result}*");
     // The place for the name isn't wide.
     remark(world, object, if whole.len() > 20 { format!("*{result}*") } else { whole });
 }

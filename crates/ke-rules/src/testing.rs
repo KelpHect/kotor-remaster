@@ -215,7 +215,7 @@ label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize 
             "goodcost evilcost\n0 1.75 0.5\n1 1.5 0.7\n2 1.5 0.8\n3 1.25 0.85\n4 1.25 0.9\n5 1 1\n6 0.9 1.25\n7 0.85 1.25\n8 0.8 1.5\n9 0.7 1.5\n10 0.5 1.75"
         }
         // Its other rows are for senses and weapons.
-        "ranges" => "primaryrange\n0 0\n1 2\n2 10\n3 16\n4 30\n5 0\n6 0\n7 0\n8 0\n9 0\n10 0\n11 0\n12 0\n13 0\n14 0\n15 0\n16 0\n17 0\n18 0\n19 12",
+        "ranges" => "primaryrange\n0 0\n1 2\n2 10\n3 16\n4 30\n5 0\n6 0\n7 0\n8 0\n9 0\n10 0\n11 0\n12 0\n13 0\n14 0\n15 0\n16 0\n17 1.5\n18 0\n19 12",
         "racialtypes" => {
             "
 label stradjust dexadjust intadjust chaadjust wisadjust conadjust
@@ -264,6 +264,10 @@ template shortmdlvar longmdlvar doublemdlvar\n0 c_blue short_blue long_blue doub
 tag percentxp\n0 Friend 80\n1 Robot 0\n2 c 80\n3 d 80\n4 e 80\n5 f 80\n6 g 80\n7 h 80\n8 i 80\n9 All 100\n10 Each 0"
         }
         "fractionalcr" => "min\n0 0.4\n1 0.3\n2 0.2\n3 0.15",
+        "traps" => {
+            "trapscript setdc detectdcmod disarmdcmod trapname resref model explosionsound
+0 goes_off 15 20 12 501 mine_kit v_mine mine_sound\n1 goes_off 25 40 30 502 **** v_mine2 ****"
+        }
         "encdifficulty" => "value\n0 0\n1 1\n2 2\n3 5\n4 9",
         "exptable" => {
             "level xp\n0 1 0\n1 2 1000\n2 3 3000\n3 4 6000\n4 5 10000\n5 6 15000\n6 7 21000\n7 8 28000\n8 9 0xFFFFFFFF"

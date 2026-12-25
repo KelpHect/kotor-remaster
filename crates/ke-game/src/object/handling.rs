@@ -20,6 +20,7 @@ use crate::party::stealth;
 use crate::placeable::Pose;
 use crate::script::{Ctx, Table};
 use crate::task;
+use crate::trap;
 use crate::world::World;
 
 /// Something that a creature does with a door or a placeable. Other objects can open and close doors, too, from where they
@@ -150,7 +151,7 @@ fn action_interact_object(ctx: &mut Ctx<'_>, placeable: ObjectId) {
 }
 
 /// Lets a creature use its skill on something (K1 0x0052d9b0, 0x004fbe40).
-fn action_use_skill(ctx: &mut Ctx<'_>, skill: i32, target: ObjectId, _: i32, tool: ObjectId) {
+fn action_use_skill(ctx: &mut Ctx<'_>, skill: i32, target: ObjectId, way: i32, tool: ObjectId) {
     let caller = ctx.caller();
     if !is_creature(ctx.world, caller) {
         return;
@@ -160,6 +161,7 @@ fn action_use_skill(ctx: &mut Ctx<'_>, skill: i32, target: ObjectId, _: i32, too
             order(ctx, caller, Deed::Unlock { tool: tool.is_valid().then_some((tool, 0)) }, target);
         }
         Some(Skill::Stealth) => stealth::toggle(ctx, caller),
+        Some(Skill::Demolitions) => trap::use_skill(ctx, caller, way, target),
         skill => ke_log::debug!("nobody uses {skill:?} yet"),
     }
 }
@@ -352,7 +354,8 @@ fn unlock(ctx: &mut Ctx<'_>, id: ObjectId, task: Task, tool: Option<(ObjectId, u
         touch(ctx.world, id, thing, Touch::FailedToOpen);
         tell(ctx.world, ctx.content, id, KEY_NEEDED, &[]);
         if is_creature {
-            let test = Test { skill: SECURITY, roll: 0, rank: 0, difficulty: 0, outcome: Outcome::Impossible };
+            let test =
+                Test { deed: SECURITY, skill: SECURITY, roll: 0, rank: 0, difficulty: 0, outcome: Outcome::Impossible };
             tell_test(ctx.world, ctx.content, id, thing, test);
             combat::call(ctx, id, Call::FailsToUnlock);
         }
@@ -491,7 +494,7 @@ fn security(ctx: &mut Ctx<'_>, id: ObjectId, difficulty: i32, bonus: i32, imposs
     } else {
         Outcome::TooHard
     };
-    Test { skill: SECURITY, roll, rank, difficulty, outcome }
+    Test { deed: SECURITY, skill: SECURITY, roll, rank, difficulty, outcome }
 }
 
 /// What a tool adds to the skill.
