@@ -3,7 +3,9 @@
 use ke_formats::gff::Value;
 use ke_frame::{DrawItem, Quad, Rect};
 use ke_math::{Vec2, Vec3};
-use ke_ui::{Ability, AbilityState, Input, Interface, ItemState, Look, Row, RowLook, Screen, Sound, Ui, color};
+use ke_ui::{
+    Ability, AbilityState, Input, Interface, ItemState, Learned, Look, Row, RowLook, Screen, Sound, Ui, color,
+};
 
 use crate::memory::{self, Memory, list, with};
 
@@ -195,4 +197,38 @@ fn an_ability_is_chosen_with_the_keys_and_the_pointer() {
     let at = |x, y| Input::PointerMoved(Vec2::new(x, y));
     assert_eq!(run(&[at(120.0, 100.0)]).0, "row 2, ability 1");
     assert_eq!(run(&[at(60.0, 100.0)]).0, "row 2, ability 0", "beside them it is the first one");
+}
+
+/// Shows two feats and a power as the tables describe them.
+struct Learning;
+
+impl Screen for Learning {
+    fn look(&self) -> Look {
+        Look { layout: "list", first: "LIST", ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        let row = ui.chain([(Learned::Feat(1), AbilityState::Known), (Learned::Feat(2), AbilityState::Available)]);
+        ui.list("LIST", &[row]);
+        let power = ui.about(Learned::Power(0));
+        ui.name("LIST", format!("{}: {}", power.name, power.description));
+    }
+}
+
+#[test]
+fn the_tables_say_what_can_be_learned() {
+    let mut files = Memory::with_layout("list", [640, 480], vec![list(0, "LIST", [0, 0, 250, 40], 6)]);
+    files.images.extend(PICTURES.map(|(name, size)| (name.to_owned(), size)));
+    files.tables.insert("feat", "name description icon\n0 **** **** ****\n1 10 11 sword\n2 12 13 persuade");
+    files.tables.insert("spells", "name spelldesc iconresref\n0 14 15 sword");
+    let texts = [(10, "Cut"), (12, "Cut deeper"), (14, "Push"), (15, "Away with it")];
+    files.texts.extend(texts.map(|(number, text)| (number, text.to_owned())));
+    let pictures = ["sword", "persuade"].map(|name| Some(files.id(name)));
+    let mut interface = Interface::new(files);
+    interface.open(Learning);
+    let (quads, _) = quads(&mut interface, &[], 0.0);
+    let names: Vec<String> = interface.describe().into_iter().map(|node| node.name).collect();
+    assert_eq!(names, ["Push: Away with it", "Cut", "Cut deeper"]);
+    let icons: Vec<_> = quads.iter().map(|quad| quad.image).filter(|image| pictures.contains(image)).collect();
+    assert_eq!(icons, pictures);
 }

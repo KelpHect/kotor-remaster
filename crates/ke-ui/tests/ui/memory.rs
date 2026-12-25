@@ -14,6 +14,8 @@ pub struct Memory {
     pub layouts: HashMap<String, Struct>,
     pub images: HashMap<String, [u32; 2]>,
     pub texts: HashMap<u32, String>,
+    /// The text of tables, from their columns on.
+    pub tables: HashMap<&'static str, &'static str>,
 }
 
 impl Memory {
@@ -65,8 +67,9 @@ impl Source for Memory {
         self.texts.get(&strref).cloned().unwrap_or_default()
     }
 
-    fn table(&mut self, _: &str) -> Option<TwoDa> {
-        None
+    fn table(&mut self, name: &str) -> Option<TwoDa> {
+        let text = self.tables.get(name)?;
+        Some(TwoDa::read(format!("2DA V2.0\n\n{text}").as_bytes()).expect("a table written by the test"))
     }
 }
 
