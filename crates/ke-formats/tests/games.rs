@@ -1,11 +1,49 @@
 //! Reads the tables and GFF files of whole games.
 
-mod install;
-
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::Path;
+use std::{env, fs};
 
 use ke_formats::gff::Gff;
-use ke_formats::{Lip, Ltr, Lyt, Pth, ResId, ResType, Ssf, TwoDa, Txi, Vis, Walkmesh};
+use ke_formats::{Archive, Install, Lip, Ltr, Lyt, Pth, ResType, Ssf, TwoDa, Txi, Vis, Walkmesh};
+
+/// Hands every resource of these types in the install that the environment variable names to `visit`, with its place.
+fn resources(variable: &str, kinds: &[ResType], mut visit: impl FnMut(&str, ResType, &[u8])) {
+    let install = Install::open(env::var_os(variable).expect("the variable names an install")).expect("an install");
+    for resource in install.every_resource().expect("whole archives") {
+        let kind = resource.id().kind;
+        if kinds.contains(&kind) {
+            let bytes = resource.read().expect("a readable file");
+            visit(&format!("{} {}", resource.place(), resource.id()), kind, &bytes);
+        }
+    }
+}
+
+/// The types that are GFF files.
+const GFF: [ResType; 21] = [
+    ResType::ARE,
+    ResType::BIC,
+    ResType::BTC,
+    ResType::BTI,
+    ResType::DLG,
+    ResType::FAC,
+    ResType::GIT,
+    ResType::GUI,
+    ResType::IFO,
+    ResType::ITP,
+    ResType::JRL,
+    ResType::PTH,
+    ResType::UTC,
+    ResType::UTD,
+    ResType::UTE,
+    ResType::UTI,
+    ResType::UTM,
+    ResType::UTP,
+    ResType::UTS,
+    ResType::UTT,
+    ResType::UTW,
+];
 
 /// What went wrong with which file.
 #[derive(Default)]
@@ -43,18 +81,14 @@ fn check_gff(bytes: &[u8]) -> Result<(), String> {
     same(&Gff::new(gff.kind, gff.root).write(), bytes).map_err(|problem| format!("{problem}, written anew"))
 }
 
-fn is_gff(bytes: &[u8]) -> bool {
-    bytes.get(4..8) == Some(b"V3.2")
-}
-
 /// Reads a file of one of the other formats, and compares how much is in it with a count that doesn't need the reader.
 /// `None` when it is of none of them.
-fn check_other(id: ResId, bytes: &[u8]) -> Option<Result<(), String>> {
+fn check_other(kind: ResType, bytes: &[u8]) -> Option<Result<(), String>> {
     let same = |read: usize, expected: usize| {
         if read == expected { Ok(()) } else { Err(format!("{read} items were read, {expected} are there")) }
     };
     let text = String::from_utf8_lossy(bytes);
-    let result = match id.kind {
+    let result = match kind {
         ResType::SSF => Ssf::read(bytes).map(|set| {
             let lines = bytes[12..].chunks(4).filter(|line| *line != [0xff; 4]).count();
             same((0..100).filter(|index| set.line(*index).is_some()).count(), lines)
@@ -101,11 +135,10 @@ fn check_other(id: ResId, bytes: &[u8]) -> Option<Result<(), String>> {
 fn every_file_can_be_read(install: &str, expected: &[(ResType, usize)]) {
     let mut failures = Failures::default();
     let mut counts = BTreeMap::new();
-    install::resources(install, &mut |name, id, bytes| {
-        if let Some(result) = check_other(id, bytes) {
-            *counts.entry(id.kind).or_insert(0) += 1;
-            failures.check(name, result);
-        }
+    let kinds: Vec<_> = expected.iter().map(|(kind, _)| *kind).collect();
+    resources(install, &kinds, |name, kind, bytes| {
+        *counts.entry(kind).or_insert(0) += 1;
+        failures.check(name, check_other(kind, bytes).expect("a reader for this type"));
     });
     failures.finish();
     assert_eq!(counts.into_iter().collect::<Vec<_>>(), expected);
@@ -150,18 +183,20 @@ fn k2_files_can_be_read() {
 fn tables_and_gff_files_come_back(install: &str, tables: usize, gff_files: usize) {
     let mut failures = Failures::default();
     let mut counts = (0, 0);
-    install::resources(install, &mut |name, id, bytes| {
-        if id.kind == ResType::TWO_DA {
+    let mut kinds = GFF.to_vec();
+    kinds.push(ResType::TWO_DA);
+    resources(install, &kinds, |name, kind, bytes| {
+        if kind == ResType::TWO_DA {
             counts.0 += 1;
             let written = TwoDa::read(bytes).and_then(|table| table.write());
             failures.check(name, written.map_err(|error| error.to_string()).and_then(|written| same(&written, bytes)));
-        } else if is_gff(bytes) {
+        } else {
             counts.1 += 1;
             failures.check(name, check_gff(bytes));
         }
     });
     failures.finish();
-    assert!(counts.0 >= tables && counts.1 >= gff_files, "only {counts:?} files were found");
+    assert_eq!(counts, (tables, gff_files));
 }
 
 #[test]
@@ -180,18 +215,43 @@ fn k2_tables_and_gff_files_come_back_byte_for_byte() {
 #[test]
 #[ignore = "needs KOTOR_SAVES"]
 fn saves_of_the_original_come_back_byte_for_byte() {
-    let Some(saves) = std::env::var_os("KOTOR_SAVES") else {
+    let Some(saves) = env::var_os("KOTOR_SAVES") else {
         eprintln!("KOTOR_SAVES isn't set, no saves were read");
         return;
     };
     let mut failures = Failures::default();
     let mut count = 0;
-    install::folder(saves.as_ref(), &mut |name, _, bytes| {
-        if is_gff(bytes) {
+    files_of_saves(Path::new(&saves), &mut |name, bytes| {
+        if bytes.get(4..8) == Some(b"V3.2") {
             count += 1;
             failures.check(name, check_gff(bytes));
         }
     });
     failures.finish();
     assert!(count > 0, "the folder has no saves");
+}
+
+/// Hands every file below a folder to `visit`, and those in archives instead of the archives.
+fn files_of_saves(folder: &Path, visit: &mut dyn FnMut(&str, &[u8])) {
+    for entry in fs::read_dir(folder).expect("a readable folder") {
+        let path = entry.expect("a readable entry").path();
+        if path.is_dir() {
+            files_of_saves(&path, visit);
+        } else if path.extension() == Some(OsStr::new("sav")) {
+            files_of_archive(&Archive::open(&path).expect("a whole archive"), &path.display().to_string(), visit);
+        } else {
+            visit(&path.display().to_string(), &fs::read(&path).expect("a readable file"));
+        }
+    }
+}
+
+fn files_of_archive(archive: &Archive, name: &str, visit: &mut dyn FnMut(&str, &[u8])) {
+    for entry in archive.entries() {
+        let name = format!("{name} {}", entry.id);
+        if entry.id.kind == ResType::SAV {
+            files_of_archive(&archive.open_inner(entry).expect("a whole archive"), &name, visit);
+        } else {
+            visit(&name, &archive.read(entry).expect("a readable file"));
+        }
+    }
 }

@@ -18,8 +18,8 @@ pub struct Txi {
     pub mipmap: bool,
     /// Smooth between its pixels.
     pub filter: bool,
-    /// Doesn't repeat: 1 sideways, 2 upwards, 3 neither way.
-    pub clamp: i32,
+    /// Whether it ends at its edge instead of repeating, sideways and upwards.
+    pub clamp: [bool; 2],
     /// The mean of its alpha, when the file says it.
     pub alpha_mean: Option<f32>,
     /// How opaque a surface with an environment map is.
@@ -138,7 +138,7 @@ impl Default for Txi {
             cube: false,
             mipmap: true,
             filter: true,
-            clamp: 0,
+            clamp: [false; 2],
             alpha_mean: None,
             water_alpha: 1.0,
             environment: None,
@@ -181,7 +181,7 @@ impl Txi {
             "cube" => set_flag(&mut self.cube, value),
             "mipmap" => set_flag(&mut self.mipmap, value),
             "filter" => set_flag(&mut self.filter, value),
-            "clamp" => self.clamp = scan::int(value),
+            "clamp" => self.clamp = [1, 2].map(|bit| scan::int(value) & bit != 0),
             "alphamean" => self.alpha_mean = Some(scan::float(value)),
             "wateralpha" => self.water_alpha = scan::float(value),
             "envmaptexture" => self.environment = ResRef::new(first_word(value)),
