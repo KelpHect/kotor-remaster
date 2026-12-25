@@ -5,7 +5,7 @@ mod made_up;
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
-use ke_anim::{ClipId, Layer, Moment, Play, Playlist, Pose, STEPS_PER_SECOND, Skeleton, Speech, attach, skin};
+use ke_anim::{ClipId, Layer, Look, Moment, Play, Playlist, Pose, STEPS_PER_SECOND, Skeleton, Speech, attach, skin};
 use ke_formats::model::{Animation, Keys, Property, Skin, SkinBone, Track};
 use ke_formats::{Lip, LipKey};
 use ke_math::{Affine3, Quat, Vec3};
@@ -444,6 +444,52 @@ fn a_clip_that_ends_leaves_the_model_as_it_is() {
     let neck = |play, step| places(&skeleton, &[play], None, at(step))[NECK].transform_vector3(Vec3::X);
     assert!(neck(hold, 20).distance(Quat::from_rotation_z(-0.5) * Vec3::X) < 1e-6);
     assert_eq!(neck(Play { looping: false, ..hold }, 20), Vec3::X);
+}
+
+/// The angle of a node's forward direction to the side of its body, and upwards.
+fn facing(place: &Affine3) -> [f32; 2] {
+    let ahead = place.transform_vector3(Vec3::Y);
+    [(-ahead.x).atan2(ahead.y), ahead.z.asin()]
+}
+
+#[test]
+fn a_head_follows_its_target_within_limits() {
+    let skeleton = figure();
+    // The clip holds the neck half a radian to the right.
+    let hold = Play { blend: 0.0, looping: true, ..skeleton.play(find(&skeleton, "hold"), 0) };
+    let pose = |step| Pose::new(&skeleton, std::slice::from_ref(&hold), None, at(step));
+    let neck = |look: &Look| {
+        let mut places = vec![Affine3::IDENTITY; skeleton.model().nodes.len()];
+        pose(20).with_look(*look).places(&mut places);
+        places[NECK]
+    };
+    let mut look = Look::new(&pose(20), NECK, 1.0, 0.4);
+    let start = neck(&look);
+    assert!((facing(&start)[0] + 0.5).abs() < 1e-5, "it begins where the clip left it");
+    // To the left and a little up. The first step goes a fifteenth of the way, the next a fifteenth of the rest.
+    let target = start.translation + Vec3::new(-3.0, 4.0, 1.0);
+    let goal = [(3.0_f32 / 4.0).atan(), (1.0 / 26_f32.sqrt()).asin()];
+    look.follow(&start, target);
+    assert!((facing(&neck(&look))[0] - (goal[0] + 0.5) / 15.0 + 0.5).abs() < 2e-3, "{:?}", facing(&neck(&look)));
+    for _ in 0..200 {
+        look.follow(&neck(&look), target);
+    }
+    let reached = facing(&neck(&look));
+    assert!((reached[0] - goal[0]).abs() < 1e-3 && (reached[1] - goal[1]).abs() < 1e-3, "{reached:?}, not {goal:?}");
+    // What is behind and above it is out of reach.
+    for _ in 0..200 {
+        look.follow(&neck(&look), start.translation + Vec3::new(-1.0, -5.0, 9.0));
+    }
+    let limit = facing(&neck(&look));
+    assert!((limit[0] - 1.0).abs() < 1e-3 && (limit[1] - 0.4).abs() < 1e-3, "{limit:?}");
+    // It lets go in 15 steps, and halfway to a step it is halfway.
+    let before = look;
+    assert!(look.let_go());
+    let half = facing(&neck(&before.between(&look, 0.5)))[0];
+    assert!((half * 2.0 - facing(&neck(&before))[0] - facing(&neck(&look))[0]).abs() < 1e-2, "{half}");
+    let steps = std::iter::from_fn(|| look.let_go().then_some(())).count();
+    assert_eq!(steps, 13, "with the first and the last it is 15");
+    assert!((facing(&neck(&look))[0] + 0.5).abs() < 1e-5, "back to the clip");
 }
 
 #[test]

@@ -30,12 +30,14 @@
 
 #![forbid(unsafe_code)]
 
+mod look;
 mod play;
 mod playlist;
 mod pose;
 mod sample;
 mod skeleton;
 
+pub use look::Look;
 pub use play::{Layer, Play, STEPS_PER_SECOND, Speech};
 pub use playlist::Playlist;
 pub use pose::{Moment, Pose, attach, skin};

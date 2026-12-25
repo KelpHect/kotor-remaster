@@ -267,15 +267,20 @@ Who starts them: `0069e420` plays talking and similar rows of `animations.2da` a
 them) and `0069e8d0` the others as base clips; `006993b0` starts every clip on the body and the head. Animations that
 take over the place in the world (rows 1200 to 1327, 1600 to 1727) start without a blend.
 
-**Following a target** (`00487020`, `00486140`, `00481dc0`) is a clip made on the fly, with one node, `hturn_g`, and two
-keys 0.25 s apart that change every frame: the turn it has and the one it wants, within the limits for both angles.
+**Following a target** (K1 `00487190`, `00481dc0`, K2 `004dca80`, `004dbac0`). Heads follow whom they talk to by a clip
+that the game makes on the fly, with one node, `hturn_g`, and two keys 0.25 s apart: the turn that the node has now and
+the one it wants. It sets out anew in every frame, so each frame goes `frame time / 0.25` of the way. The wanted turn is a
+yaw and a pitch: the node's forward direction turned level towards the target gives the yaw, the height of the target over
+the node the pitch. Both stay within the limits of the creature and within 89 degrees. The clip lies on top of everything
+else, spoken lines included. When the target stands farther away than 10 m, the turn stays and loses its weight in 0.25 s.
 
 `ke-anim` gives the same poses from a list of what plays since which step, without keeping a pose. It counts in steps of
 1/60 s. Checked by running the functions of both executables in an emulator, on their own files, with random starts,
 overlays, fades and spoken lines: 21,286 poses of 600 models of K1 and 21,375 of K2. All but 36 agree within 2 mm per
 metre and 0.002 radians. The 36 are 22 poses with a finger tip or a tongue up to 2.8 mm off (the turns that the original
 leaves out), 7 of a door lock exactly half a turn from its goal, where rounding picks the direction, and 7 after a clip
-that was started again in the very frame in which it had ended, which the original wakes up instead.
+that was started again in the very frame in which it had ended, which the original wakes up instead. A head that follows
+a moving target for 145 frames is never more than 0.00004 off in either game.
 
 ### Where the C++ engine differs
 

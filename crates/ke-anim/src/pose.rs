@@ -2,6 +2,7 @@ use ke_formats::Lip;
 use ke_formats::model::{Property, Skin, Track};
 use ke_math::{Affine3, Mat3, Vec3};
 
+use crate::look::Look;
 use crate::play::{Course, MOST_PLAYS, Play, Speech};
 use crate::sample::Value;
 use crate::skeleton::{BoundClip, Skeleton, at_rest};
@@ -20,10 +21,12 @@ pub struct Moment {
 /// Making one is cheap and takes no memory from the heap. The work is done by the functions that ask for values.
 #[derive(Clone, Debug)]
 pub struct Pose<'a> {
-    skeleton: &'a Skeleton,
+    pub(crate) skeleton: &'a Skeleton,
     moment: Moment,
     /// What moves it, in the order in which it is applied.
     running: [Option<Running<'a>>; MOST],
+    /// A head that follows something, on top of all that.
+    pub(crate) look: Option<Look>,
 }
 
 /// The most that moves a model: plays and a spoken line.
@@ -56,7 +59,7 @@ impl<'a> Pose<'a> {
             Running { clip, course: Course::new(play, clip.animation), lip: None }
         });
         running.iter_mut().zip(clips.chain(speech)).for_each(|(slot, one)| *slot = Some(one));
-        Self { skeleton, moment, running }
+        Self { skeleton, moment, running, look: None }
     }
 
     /// Fills in the place of every node in the space of the model.
@@ -69,7 +72,7 @@ impl<'a> Pose<'a> {
         for (node, bone) in self.skeleton.bones.iter().enumerate() {
             let local = Affine3::from_scale_rotation_translation(
                 Vec3::splat(self.value(node, Property::SCALE, bone.scale)),
-                self.value(node, Property::ORIENTATION, bone.orientation),
+                self.turn(node),
                 self.value(node, Property::POSITION, bone.position),
             );
             places[node] = bone.parent.map_or(local, |parent| places[usize::from(parent)] * local);
@@ -92,7 +95,7 @@ impl<'a> Pose<'a> {
         self.value(node, property, at_rest(model, &model.nodes[node], property).unwrap_or(default))
     }
 
-    fn value<V: Value>(&self, node: usize, property: Property, rest: V) -> V {
+    pub(crate) fn value<V: Value>(&self, node: usize, property: Property, rest: V) -> V {
         let Moment { step, fraction } = self.moment;
         // Most of the time one play has its full weight, or nothing moves the node at all.
         let mut moved = false;
