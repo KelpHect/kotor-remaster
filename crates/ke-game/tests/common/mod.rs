@@ -7,7 +7,7 @@ pub mod goods;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ke_formats::{Game, Install, ResId, ResRef, ResType, TwoDa};
+use ke_formats::{Game, Install, ResId, ResRef, ResType, TalkTable, TwoDa};
 use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::{self, Arrival, Destination};
 use ke_game::object::{Hook, Kind, Object};
@@ -66,6 +66,27 @@ impl Play {
     pub fn table(&mut self, name: &str, text: &str) {
         let table = TwoDa::read(text.as_bytes()).expect("a table");
         self.content.insert(ResId::new(resref(name), ResType::TWO_DA), table);
+    }
+
+    /// Adds texts by their numbers. The game has no others then.
+    pub fn texts(&mut self, texts: &[(u32, &str)]) {
+        const ENTRY: usize = 40;
+        let count = texts.iter().map(|(number, _)| *number as usize + 1).max().unwrap_or(0);
+        let mut file = b"TLK V3.0".to_vec();
+        for number in [0, count, 20 + count * ENTRY] {
+            file.extend((number as u32).to_le_bytes());
+        }
+        file.resize(20 + count * ENTRY, 0);
+        for (number, text) in texts {
+            let entry = 20 + *number as usize * ENTRY;
+            let offset = file.len() - (20 + count * ENTRY);
+            // It has a text, whose place and length follow behind the name of a sound and two numbers.
+            file[entry] = 1;
+            file[entry + 28..entry + 32].copy_from_slice(&(offset as u32).to_le_bytes());
+            file[entry + 32..entry + 36].copy_from_slice(&(text.len() as u32).to_le_bytes());
+            file.extend(text.as_bytes());
+        }
+        self.content.insert_texts(TalkTable::read(file).expect("a talk table"));
     }
 
     /// An object that has to be there, to change it.

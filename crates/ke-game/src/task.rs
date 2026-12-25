@@ -15,6 +15,7 @@ use crate::clock::Time;
 use crate::combat;
 use crate::item;
 use crate::movement::{self, Walk};
+use crate::object::handling;
 use crate::script::{Ctx, Table};
 
 /// The tasks of an object, the next one first.
@@ -44,6 +45,8 @@ pub enum Task {
     FaceObject(ObjectId),
     /// Do something in a fight.
     Combat(combat::Order),
+    /// Do something with a door or a placeable.
+    Handle(handling::Task),
 }
 
 /// How far a task got in one turn.
@@ -161,6 +164,10 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 Progress::Over
             }
             Task::Combat(order) => combat::work(ctx, id, order),
+            Task::Handle(task) => {
+                handling::work(ctx, id, *task);
+                Progress::Over
+            }
         };
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
         match progress {

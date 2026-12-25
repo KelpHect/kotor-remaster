@@ -121,6 +121,9 @@ pub(crate) fn linked(ctx: &Ctx<'_>, id: ObjectId) -> Option<ObjectId> {
     ctx.world.objects.get(other).filter(|other| other.object_type() == ObjectType::Door).map(Object::id)
 }
 
+/// How high above the ground a door is heard (K1 0x00684030).
+pub(crate) const EAR: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+
 /// Lets a door move until it stands as `leaf` says (K1 0x00589600).
 pub(crate) fn swing(ctx: &mut Ctx<'_>, id: ObjectId, leaf: Leaf) {
     let now = ctx.world.clock.now();
@@ -150,9 +153,7 @@ pub(crate) fn swing(ctx: &mut Ctx<'_>, id: ObjectId, leaf: Leaf) {
         Leaf::OpenFromFront | Leaf::OpenFromBehind => Noise::Opened,
         Leaf::Destroyed => Noise::Destroyed,
     };
-    /// How high above the ground a door is heard (K1 0x00684030).
-    const HEIGHT: Vec3 = Vec3::new(0.0, 0.0, 1.5);
-    noise.play(ctx.content, "genericdoors", door.appearance, place + HEIGHT, ctx.output);
+    noise.play(ctx.content, "genericdoors", door.appearance, place + EAR, ctx.output);
 }
 
 /// Leaves nothing of a door but the way through it (K1 0x0058b850).

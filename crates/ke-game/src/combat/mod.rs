@@ -34,6 +34,7 @@ pub use blow::{Blow, Outcome, Swing};
 pub(crate) use harm::recover;
 pub use harm::{Cause, Harm, Hurt, Recovery, blame, damage, heal, is_down, is_out, kill, resurrect};
 pub use round::{Duel, Purpose, Role, Round};
+pub(crate) use voice::{Call, call};
 
 use crate::animation::{self, Ambient};
 use crate::clock::Time;

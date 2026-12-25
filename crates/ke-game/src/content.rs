@@ -337,6 +337,11 @@ impl Content {
         self.shapes.get_or_init(|| Shapes::new(self.meshes()))
     }
 
+    /// Takes in the texts of the game.
+    pub fn insert_texts(&mut self, texts: TalkTable) {
+        self.texts = Some(Arc::new(texts));
+    }
+
     /// The page of the letters in the files. Without texts it is that of English.
     pub(crate) fn code_page(&self) -> CodePage {
         self.texts.as_ref().map_or(CodePage::Western, |texts| texts.code_page())

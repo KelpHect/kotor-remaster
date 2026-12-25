@@ -42,7 +42,9 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
     door::settle(&mut ctx);
-    ctx.world.ghosts.settle(ctx.world.clock.now());
+    let now = ctx.world.clock.now();
+    ctx.world.ghosts.settle(now);
+    ctx.world.messages.settle(now);
     module::finish_opening(ctx.world, content);
     animation::advance(&mut ctx);
     party::summary::tell(ctx.world);

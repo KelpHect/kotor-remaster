@@ -7,11 +7,17 @@ use crate::script::Ctx;
 
 /// What a creature calls out: an entry of its sound set, from 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Call {
+pub(crate) enum Call {
     /// It dies (K1 0x004e0ac0).
     Death = 15,
     /// It has hit somebody badly (K1 0x005bb440).
     CriticalHit = 16,
+    /// It begins to pick a lock (K1 0x0057d9d0).
+    Unlocks = 22,
+    /// The lock was too hard.
+    FailsToUnlock = 23,
+    /// The lock is open.
+    HasUnlocked = 24,
 }
 
 /// One of the five battle cries of a creature, which are the first entries of a sound set (K1 0x004ec8e0).
@@ -21,7 +27,7 @@ pub(super) fn battle_cry(ctx: &mut Ctx<'_>, id: ObjectId) {
 }
 
 /// Lets a creature call something.
-pub(super) fn call(ctx: &mut Ctx<'_>, id: ObjectId, what: Call) {
+pub(crate) fn call(ctx: &mut Ctx<'_>, id: ObjectId, what: Call) {
     play(ctx, id, what as u8);
 }
 

@@ -29,9 +29,11 @@
 
 pub(crate) mod creature;
 pub(crate) mod handlers;
+pub(crate) mod handling;
 mod hook;
 mod locals;
 pub(crate) mod lock;
+pub(crate) mod reach;
 pub(crate) mod remains;
 mod solid;
 mod sounds;

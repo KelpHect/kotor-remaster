@@ -7,7 +7,6 @@ use ke_math::{Vec2, Vec3};
 
 use super::faces::{Face, Faces};
 use super::sweep::{Contact, Sweep};
-use crate::door::Leaf;
 use crate::object::{Meshes, Object};
 
 /// The walkmeshes of all doors and placeables that the tables of a game know, by their rows.
@@ -51,11 +50,12 @@ impl Shapes {
         }
     }
 
-    /// How a door or placeable stands in the way. A destroyed door doesn't, nor does something without any mesh.
+    /// How a door or placeable stands in the way. The hole that a broken door leaves doesn't, nor does something without any
+    /// mesh.
     pub(super) fn thing(&self, object: &Object) -> Option<Thing<'_>> {
         let row = |appearance: i32| usize::try_from(appearance).ok();
         let (shapes, state, bearing) = if let Some(door) = object.door() {
-            let shapes = self.doors.get(row(door.appearance)?).filter(|_| door.leaf() != Leaf::Destroyed)?;
+            let shapes = self.doors.get(row(door.appearance)?).filter(|_| !door.is_hole())?;
             (shapes.as_slice(), door.leaf() as usize, door.bearing)
         } else {
             let placeable = object.placeable()?;

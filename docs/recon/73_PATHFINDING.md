@@ -352,12 +352,15 @@ what the game does.
 
 ## Doors that move
 
-OpenDoor (00589c70) picks state 1 when the opener stands on the side the door faces, else 2, and does the same with the
-door it is linked to. The walkmesh changes only when the clip has ended (00683f00): until then a door that opens still
-blocks, and one that closes still lets through. Then 00508180 looks at the creatures within 3 m of the door's box (on
-the side of low x it starts at the door's x less the box's own low x and 3): one that can no longer stand where it is
-goes to the safe place within 10 m, no line asked for, of the door's use point if the door closed, and of the point one
-metre further from the door if it opened.
+OpenDoor (00589c70) picks state 1 when the opener stands on the side the door faces, else 2, and does the same with
+the door it is linked to. The walkmesh changes only at the event "door" in the clip, or when a clip has ended whose
+name begins with "opening" or "closing" (00683f00): until then a door that opens still blocks, and one that closes
+still lets through. Some doors of K1 have that event after 40 to 80 percent of the clip that opens them. A broken door
+has no such clip, so it blocks as it did before, until it is gone two seconds later. If it leads somewhere it stays,
+but its box is taken out of the area then (0058fec0). Then 00508180 looks at the creatures within 3 m of the door's
+box (on the side of low x it starts at the door's x less the box's own low x and 3): one that can no longer stand
+where it is goes to the safe place within 10 m, no line asked for, of the door's use point if the door closed, and of
+the point one metre further from the door if it opened.
 
 At load, creatures are put on a safe place within 20 m, line asked for, before the doors and placeables exist
 (00504a70).

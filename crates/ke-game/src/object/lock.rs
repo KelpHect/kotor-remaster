@@ -1,11 +1,15 @@
+use ke_formats::Game;
 use ke_formats::objects::Lock as Written;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
+use ke_rules::LockGrade;
 use ke_script::{Action, Text};
 
 use super::Object;
 use crate::content::Content;
+use crate::globals::Global;
 use crate::script::{Ctx, Table};
+use crate::world::World;
 
 /// The lock of a door or placeable.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
@@ -28,6 +32,8 @@ pub struct Lock {
     pub step: u8,
     /// K2: what comes to the step.
     pub step_modifier: i8,
+    /// K2: the level of the player when the thing had its first heartbeat, for a lock that grows with the player.
+    pub level: u8,
 }
 
 impl Lock {
@@ -42,7 +48,31 @@ impl Lock {
             close_dc: from.close_dc,
             step: from.difficulty,
             step_modifier: from.difficulty_modifier,
+            level: 0,
         }
+    }
+
+    /// How much a roll needs to open it without the key. In K2 that depends on how hard the game is.
+    pub(crate) fn difficulty(&self, world: &World, content: &Content) -> u8 {
+        match content.game() {
+            Game::K1 => self.open_dc,
+            Game::K2 => {
+                let Self { step, step_modifier: modifier, open_dc: number, level, .. } = *self;
+                LockGrade { step, modifier, number, level }.difficulty(world.combat.difficulty)
+            }
+        }
+    }
+}
+
+/// Lets the lock of a thing in K2 grow with the player, once (K2 0x00617980, 0x005f4c00). Scripts keep the level in a global
+/// number.
+pub(crate) fn grow(world: &mut World, id: ObjectId) {
+    let level = match world.globals.get("G_PC_LEVEL") {
+        Some(Global::Number(level)) => *level as u8,
+        _ => 0,
+    };
+    if let Some(lock) = world.objects.get_mut(id).and_then(Object::lock_mut).filter(|lock| lock.level == 0) {
+        lock.level = level;
     }
 }
 
@@ -80,7 +110,7 @@ pub(crate) fn register(table: &mut Table) {
         of(ctx, target).is_some_and(|lock| lock.lockable)
     });
     table.add(Action::GetLockUnlockDC, |ctx: &mut Ctx<'_>, target: ObjectId| {
-        of(ctx, target).map_or(0, |lock| i32::from(lock.open_dc))
+        of(ctx, target).map_or(0, |lock| i32::from(lock.difficulty(ctx.world, ctx.content)))
     });
     table.add(Action::GetLockLockDC, |ctx: &mut Ctx<'_>, target: ObjectId| {
         of(ctx, target).map_or(0, |lock| i32::from(lock.close_dc))

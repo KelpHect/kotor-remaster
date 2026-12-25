@@ -11,6 +11,7 @@ use crate::event::Events;
 use crate::faction::Factions;
 use crate::globals::Globals;
 use crate::item::Supplies;
+use crate::messages::Messages;
 use crate::minigame;
 use crate::module::Visits;
 use crate::movement::Control;
@@ -35,6 +36,8 @@ pub struct World {
     pub objects: Objects,
     /// What is still to be seen of objects that are gone.
     pub ghosts: Ghosts,
+    /// What the player was told.
+    pub messages: Messages,
     /// Who has its turn when.
     pub turns: Turns,
     /// What happens later.
@@ -80,6 +83,7 @@ impl World {
             random: Streams::new(seed),
             objects: Objects::default(),
             ghosts: Ghosts::default(),
+            messages: Messages::default(),
             turns: Turns::default(),
             events: Events::default(),
             module: Module::default(),

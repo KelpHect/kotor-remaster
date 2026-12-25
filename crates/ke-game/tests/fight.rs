@@ -10,8 +10,9 @@ use ke_game::ai::Senses;
 use ke_game::animation::Animation;
 use ke_game::combat::{self, Role};
 use ke_game::faction::Factions;
-use ke_game::object::Hook;
+use ke_game::object::{Hook, Kind};
 use ke_game::step;
+use ke_rules::Skill;
 use ke_rules::testing::table;
 use ke_script::Action;
 
@@ -382,4 +383,32 @@ fn whoever_attacks_from_afar_runs_there_first() {
     fight.times(2 * SECOND, "", foe);
     let gap = place(&fight, foe) - place(&fight, hero);
     assert!((2.05..=2.2).contains(&gap), "it has stepped back to {gap} metres");
+}
+
+/// The hero has stopped, but the fight isn't over for him yet.
+#[test]
+fn whoever_fights_takes_a_chance_with_a_lock() {
+    let mut fight = Fight::new(Game::K1);
+    fight.play.texts(&[(329, "Security"), (1392, "Success"), (1408, "<CUSTOM2> <CUSTOM4>")]);
+    let (hero, foe) = (fight.hero, fight.foe("foe", 2.2));
+    let door = fight.play.place(Kind::Door(Box::default()), "door", 0.5);
+    let sheet = &mut fight.play.object(hero).creature_mut().expect("a creature").sheet;
+    sheet.skills.set(Skill::Security, 1);
+    fight.settle();
+    fight.attack(foe);
+    fight.times(31, "attacked", foe);
+    fight.command(Command::Disengage);
+    let pick = Code::new().int(0).string("door").call(Action::GetObjectByTag).call(Action::ActionUnlockObject);
+    fight.play.script("pick", pick.end());
+    let rolls: Vec<String> = (0..4)
+        .map(|_| {
+            fight.play.object(door).lock_mut().expect("a lock").locked = true;
+            fight.command(Command::RunScript { script: resref("pick"), object: hero });
+            fight.times(100, "", door);
+            fight.play.world.messages.view().pop().expect("a line").text
+        })
+        .collect();
+    assert!(fight.state(hero).is_alert());
+    assert!(rolls.iter().all(|line| line.starts_with("Success ")), "{rolls:?}");
+    assert!(rolls.iter().any(|line| line != "Success 20"), "{rolls:?}");
 }

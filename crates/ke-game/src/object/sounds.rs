@@ -13,6 +13,8 @@ pub(crate) enum Noise {
     Opened,
     Closed,
     Destroyed,
+    /// Somebody tries it, and it is locked.
+    Locked,
 }
 
 impl Noise {
@@ -21,6 +23,7 @@ impl Noise {
             Self::Opened => "opened",
             Self::Closed => "closed",
             Self::Destroyed => "destroyed",
+            Self::Locked => "locked",
         }
     }
 

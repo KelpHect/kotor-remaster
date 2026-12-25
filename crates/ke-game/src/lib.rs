@@ -21,6 +21,7 @@ pub mod faction;
 mod frame;
 mod globals;
 pub mod item;
+pub mod messages;
 pub mod minigame;
 pub mod module;
 pub mod movement;
@@ -57,6 +58,7 @@ fn register(table: &mut script::Table) {
     clock::register(table);
     object::handlers::register(table);
     object::creature::register(table);
+    object::handling::register(table);
     object::lock::register(table);
     object::touch::register(table);
     door::register(table);

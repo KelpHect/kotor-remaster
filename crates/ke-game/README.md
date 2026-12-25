@@ -25,7 +25,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 |---|---|---|
 | order of a step | `step.rs`, `turn.rs`, `event.rs`, `task.rs`, `clock.rs` | all of it; new tasks and signals come with their families |
 | scripts | `script/` | the host and the table of handlers |
-| objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs` | objects and their lists, variables, how doors and boxes stand, lock and block the way |
+| objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs`, `messages.rs` | objects and their lists, variables, how doors and boxes stand, lock, block the way and are used, how objects go and what stays of them, sides and who belongs to them, what the player is told |
 | areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `encounter.rs` | going from module to module, what is left behind there, who hears of whom, creatures that come when the party does |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party/` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character, the summary of gains and losses |
@@ -106,6 +106,18 @@ round of three seconds; `combat::enlist` does the same with any other task. Whoe
 `combat::begin_deed` when that begins: it takes the turn in the round and lets the other one wait. After something hostile
 that is no attack, `combat::announce` lets everybody near take sides. All damage goes through `combat::damage`, all death
 through `combat::kill`. `combat::stand_down` ends a fight for one creature.
+
+**Let a creature do something with a door or a box.** `object::handling::order(ctx, id, Deed::Open, thing)` adds the task; the
+creature walks there by itself. `object::reach` says from where an object is used and whether somebody is there.
+`door::open` and `door::close` move a door at once, for whoever has no hands. While it moves it is in the way as before:
+`Door::leaf` is what blocks and what scripts hear, `Door::goal` what one sees in the end.
+
+**Let an object go.** `area::destroy_later` lets an object disappear that is dead or broken. `object/remains.rs` knows who
+stays all the same, what is left of it, and how long it is still to be seen in `World::ghosts`.
+
+**Tell the player something.** `messages::tell` adds a line to the list in the menu, by the number of its text, if the
+creature it concerns is the one that the player controls. `messages::remark` puts words in the place of an object's name for
+five seconds. `messages::tell_test` does both for the test of a skill.
 
 **Cause something.** Where the original posts an event without delay, use `Events::signal` or `Events::post`: it happens in
 the same step, before the next object has its turn, and ends the round of the level. Where it runs a script directly, use

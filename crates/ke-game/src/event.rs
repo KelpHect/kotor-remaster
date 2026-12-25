@@ -17,7 +17,8 @@ use crate::encounter;
 use crate::item;
 use crate::module;
 use crate::object::remains::{self, End};
-use crate::object::{Hook, ObjectType, Touch};
+use crate::object::touch::{self, Touch};
+use crate::object::{Hook, ObjectType};
 use crate::script::{Ctx, Table};
 use crate::trigger;
 
@@ -250,10 +251,7 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
         Signal::Cross(creature, number) => return module::finish_crossing(ctx, target, creature, number),
         Signal::Exhausted => Hook::Exhausted,
         Signal::Combat(news) => return combat::hear(ctx, caller, target, news),
-        Signal::Touched(touch) => match touch.hear(object, caller) {
-            Some(hook) => hook,
-            None => return,
-        },
+        Signal::Touched(touch) => return touch::hear(ctx, caller, target, touch),
         Signal::Item(signal) => return item::hear(ctx, caller, target, signal),
     };
     ctx.run_hook(target, hook);

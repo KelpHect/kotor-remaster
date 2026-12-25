@@ -1,0 +1,168 @@
+//! What the game tells the player in words: lines for the list in the menu, and remarks that stand in the place of a name
+//! for a while.
+
+use std::collections::VecDeque;
+
+use ke_formats::gff::Gender;
+use ke_frame::{NoticeView, ObjectId};
+use ke_reflect::Reflect;
+
+use crate::clock::Time;
+use crate::content::Content;
+use crate::object::{Creature, Object};
+use crate::world::World;
+
+/// What the player was told.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct Messages {
+    lines: VecDeque<Line>,
+    remarks: Vec<Remark>,
+}
+
+/// A line of the list.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+#[reflect(name = "MessageLine")]
+struct Line {
+    text: String,
+    is_warning: bool,
+}
+
+/// Words that the display shows instead of the name of an object.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+struct Remark {
+    object: ObjectId,
+    text: String,
+    until: Time,
+}
+
+/// How many lines the list keeps (K1 0x0062b5c0, K2 0x007be090).
+const LINES: usize = 64;
+
+/// How long a remark is to be read, in milliseconds (K1 0x0063d2d0, K2 0x007f2200).
+const REMARK: u64 = 5000;
+
+impl Messages {
+    /// The list as the menu shows it.
+    pub fn view(&self) -> Vec<NoticeView> {
+        let notice = |Line { text, is_warning }: &Line| NoticeView { text: text.clone(), is_warning: *is_warning };
+        self.lines.iter().map(notice).collect()
+    }
+
+    /// What is to be read instead of the name of an object, if there is something.
+    pub fn remark(&self, object: ObjectId) -> Option<&str> {
+        self.remarks.iter().find(|remark| remark.object == object).map(|remark| remark.text.as_str())
+    }
+
+    /// Adds a line to the list. An empty one is left out.
+    fn add(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        if self.lines.len() == LINES {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(Line { text, is_warning: false });
+    }
+
+    /// Takes away the remarks that have been there long enough.
+    pub(crate) fn settle(&mut self, now: Time) {
+        self.remarks.retain(|remark| now < remark.until);
+    }
+}
+
+/// Tells the player what one of its creatures finds out, by the number of a text and the words for its tokens
+/// `<CUSTOM0>`, `<CUSTOM1>` and so on. The player only hears it from the leader of the party (K1 0x004ede10).
+pub(crate) fn tell(world: &mut World, content: &Content, creature: ObjectId, number: u32, tokens: &[&str]) {
+    if world.party.leader() == creature {
+        let mut text = words(world, content, number);
+        for (number, token) in tokens.iter().enumerate() {
+            text = text.replace(&format!("<CUSTOM{number}>"), token);
+        }
+        world.messages.add(text);
+    }
+}
+
+/// Lets some words stand in the place of the name of an object.
+pub(crate) fn remark(world: &mut World, object: ObjectId, text: String) {
+    world.messages.remarks.retain(|remark| remark.object != object);
+    world.messages.remarks.push(Remark { object, text, until: world.clock.now() + REMARK });
+}
+
+/// A text of the game in the words for the player.
+pub(crate) fn words(world: &World, content: &Content, number: u32) -> String {
+    content.code_page().decode(content.text(number, gender(world)).as_bytes())
+}
+
+/// What the player reads as the name of an object.
+pub(crate) fn name(world: &World, content: &Content, object: &Object) -> String {
+    content.code_page().decode(object.full_name(content, gender(world)).as_bytes())
+}
+
+/// Whether texts speak to the player as a woman or a man.
+fn gender(world: &World) -> Gender {
+    let player = world.objects.get(world.party.player).and_then(Object::creature);
+    if player.is_some_and(Creature::is_female) { Gender::Female } else { Gender::Male }
+}
+
+/// A test of a skill that the player reads about.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Test {
+    /// The number of the text with the name of the skill.
+    pub skill: u32,
+    /// What the die shows. Whoever doesn't fight gets a 20.
+    pub roll: i32,
+    /// The rank in the skill, with everything that adds to it.
+    pub rank: i32,
+    /// What it takes.
+    pub difficulty: i32,
+    /// How it ended.
+    pub outcome: Outcome,
+}
+
+/// How a test of a skill ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// The roll was enough.
+    Success,
+    /// The roll wasn't enough, but another one may be.
+    Failure,
+    /// Not even a 20 was enough.
+    TooHard,
+    /// It can't be done with this skill at all.
+    Impossible,
+}
+
+/// Tells the player how a test of a skill went that a creature made with an object. With a lock or a mine the result stands
+/// in the place of its name, too, except that an open lock speaks for itself (K1 0x00656d20, K2 0x0081d5e0).
+pub(crate) fn tell_test(world: &mut World, content: &Content, creature: ObjectId, object: ObjectId, test: Test) {
+    const LINE: u32 = 1408;
+    const SUCCESS: u32 = 1392;
+    const FAILURE: u32 = 1393;
+    const TOO_HARD: u32 = 1519;
+    const IMPOSSIBLE: u32 = 1370;
+    /// The names under which a lock is picked, and a mine is disabled or taken along.
+    const LOCK: u32 = 329;
+    const MINES: [u32; 2] = [1529, 1531];
+    let Some(tester) = world.objects.get(creature).filter(|_| world.party.leader() == creature) else { return };
+    let Test { skill: number, roll, rank, difficulty, outcome } = test;
+    let [name, skill] = [name(world, content, tester), words(world, content, number)];
+    if outcome != Outcome::Impossible {
+        let result = words(world, content, if outcome == Outcome::Success { SUCCESS } else { FAILURE });
+        let sign = if rank < 0 { "-" } else { "+" };
+        let [total, roll, rank, difficulty] =
+            [roll + rank, roll, rank.abs(), difficulty].map(|number| number.to_string());
+        let tokens = [&name, &skill, &result, &total, &roll, sign, &skill, &rank, &difficulty];
+        tell(world, content, creature, LINE, &tokens);
+    }
+    let result = match outcome {
+        Outcome::Success if MINES.contains(&number) => SUCCESS,
+        Outcome::Failure if number == LOCK || MINES.contains(&number) => FAILURE,
+        Outcome::TooHard if number == LOCK || MINES.contains(&number) => TOO_HARD,
+        Outcome::Impossible if number == LOCK => IMPOSSIBLE,
+        _ => return,
+    };
+    let result = words(world, content, result);
+    let whole = format!("{skill} *{result}*");
+    // The place for the name isn't wide.
+    remark(world, object, if whole.len() > 20 { format!("*{result}*") } else { whole });
+}

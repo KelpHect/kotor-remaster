@@ -36,8 +36,8 @@ fn seen(play: &Play) -> Vec<(String, f32)> {
 }
 
 fn wait(play: &mut Play, millis: u64) {
-    let end = play.world.clock.now() + millis;
-    while play.world.clock.now() < end {
+    // Not by the clock, which stands still while the player looks into a box.
+    for _ in 0..millis * 60 / 1000 {
         play.step();
     }
 }

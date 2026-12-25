@@ -1,5 +1,6 @@
 //! Whose turn it is: the order in which the objects of the world think and act within a step.
 
+use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 
@@ -9,7 +10,7 @@ use crate::effect;
 use crate::encounter;
 use crate::event;
 use crate::movement;
-use crate::object::{Hook, ObjectType};
+use crate::object::{Hook, ObjectType, lock};
 use crate::script::Ctx;
 use crate::task;
 
@@ -165,6 +166,9 @@ pub(crate) fn beat(ctx: &mut Ctx<'_>, id: ObjectId, first: First) {
     }
     let before = object.heartbeat.replace(now);
     if (before.is_some() || first == First::Kept) && !ctx.world.is_dead(id) {
+        if ctx.content.game() == Game::K2 {
+            lock::grow(ctx.world, id);
+        }
         ctx.run_hook(id, Hook::Heartbeat);
     }
 }
