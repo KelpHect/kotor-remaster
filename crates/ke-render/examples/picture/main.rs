@@ -27,7 +27,8 @@ const USAGE: &str = "\
 Draws pictures of modules without a window.
 
   --module <name>         the module, such as end_m01aa
-  --camera <view>         entry, or x,y,z,at_x,at_y,at_z[,degrees]; entry when left out
+  --camera <view>         x,y,z,at_x,at_y,at_z[,degrees], or entry, where the party arrives, as long as the game asks for no
+                          camera of its own; entry when left out
   --out <file.png>        where the picture goes
   --list <file>           takes many pictures instead: in every line a module, a camera and a file
   --size <w>x<h>          1280x720 when left out
@@ -250,12 +251,16 @@ impl Studio {
         module::begin(&mut world, &content);
         let player = module::add_player(&mut world, Object::new(Kind::Creature(Box::<Creature>::default()), "player"));
         module::open(&mut world, &content, &Destination::entry(wanted.module))?;
+        let camera = camera(&wanted.camera, &self.assets)?;
         let look = |world: &World| {
             let mut snapshot = ke_game::snapshot(world, &content);
             snapshot.instances.retain(|instance| !options.without_player || instance.object != player);
+            // A wanted camera goes first, but it sees as far as that of the game.
+            if wanted.camera != "entry" {
+                snapshot.camera = snapshot.camera.map(|own| Camera { range: own.range, ..camera });
+            }
             snapshot
         };
-        let camera = camera(&wanted.camera, &self.assets)?;
         let mut output = Output::default();
         let mut step = |world: &mut World| ke_game::step(world, &content, &StepInput::default(), &mut output);
         // The first step puts the player into the area.

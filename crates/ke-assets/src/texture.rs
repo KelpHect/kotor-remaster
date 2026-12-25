@@ -44,7 +44,8 @@ pub enum TextureFormat {
 pub enum Arrangement {
     /// One.
     Single,
-    /// The six sides of a cube, in the order of Direct3D: +X, -X, +Y, -Y, +Z, -Z.
+    /// The six sides of a cube, in the order of Direct3D: +X, -X, +Y, -Y, +Z, -Z. The files of the games have them so already
+    /// (K1 0x00424230); the original only swaps and turns those of a picture that nobody has prepared (0x00423f90).
     Cube,
     /// The pictures of an animation, in the order they are shown.
     Frames {

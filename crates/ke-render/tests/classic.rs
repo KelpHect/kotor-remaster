@@ -288,6 +288,22 @@ fn surfaces_reflect_their_surroundings_where_alpha_is_low() {
 }
 
 #[test]
+fn glass_adds_its_reflection_to_what_is_behind_it() {
+    let bright = |texture, height| Sheet { glow: Vec3::ONE, ..Sheet::floor(texture, Vec3::new(0.0, 0.0, height)) };
+    let pictures = [
+        ("floor.tga", plain([100, 0, 0, 255])),
+        ("glass.tga", plain([0; 4])),
+        ("glass.txi", b"blending additive\r\nenvmaptexture sky".to_vec()),
+        ("sky.tpc", cube(SIDES)),
+    ];
+    let mut studio = studio("glass", &[bright("floor", 0.0), bright("glass", 1.0)], &pictures);
+    let above = camera(Vec3::new(10.0, 20.0, 4.0), Vec3::new(10.0, 20.0, 0.0));
+    let picture = studio.picture(&in_room(), &in_room(), 1.0, above);
+    assert_eq!(color(&picture, MIDDLE, MIDDLE), [100, 200, 200], "the floor, and the top of the cube over it");
+    studio.assert_clean();
+}
+
+#[test]
 fn the_sides_of_a_reflected_cube_are_where_they_belong() {
     // A mirror that leans by 45 degrees reflects what comes from the side straight up.
     let turn = |way: Vec3| {

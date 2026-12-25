@@ -69,7 +69,8 @@ float4 main(Vertex vertex) : SV_Target
         color = texel.rgb * light + reflection * (1 - texel.a);
         cover = 1;
     } else if (reflects) {
-        // First the reflection, then the texture over it, both under the same light (K1 0x0046ff70).
+        // The texture over the reflection, both under the same light. The cards of the time did it in one pass, which leaves
+        // the mixing as the texture wants it (K1 0x0046ff70), so that one that is added takes its reflection along.
         color = light * (texel.rgb * alpha + reflection * part.alpha * (1 - alpha));
         cover = 1 - (1 - alpha) * (1 - part.alpha);
     } else if (is_bumpy) {
@@ -94,6 +95,6 @@ float4 main(Vertex vertex) : SV_Target
             color = lerp(color, view.fog_color * cover, fog);
         }
     }
-    const bool adds = (material.flags & MATERIAL_ADDS) != 0 && !has_lightmap && !reflects && !is_bumpy;
+    const bool adds = (material.flags & MATERIAL_ADDS) != 0 && !has_lightmap && !is_bumpy;
     return float4(color, adds ? 0 : cover);
 }
