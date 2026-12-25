@@ -1,5 +1,30 @@
 # Building and running the engine
 
+## Not the truth
+
+This engine gets no more fixes, and the Rust engine is tested against the original instead. Where the two differ the
+original's executable decides. Known to be wrong here:
+
+- **Walking:** doors, placeables and "Obscuring" faces stop bodies where they shouldn't or the other way round, ways
+  round creatures are too narrow, companions walk to slots beside the leader instead of along his trail
+  (`docs/recon/73_PATHFINDING.md`, last section). Nine walk tests and `kotor_family_pathfinding` fail for that.
+- **Using things and talking:** doors, placeables and people are used from a fixed distance, a scripted conversation
+  walks up first, and nothing is held back while a conversation is asked for (`73_PATHFINDING.md`,
+  `49_COMBAT_FORCE.md`).
+- **Numbers of creatures:** natural weapons and bare hands (0x004d3da0, 0x005a4d60), items a creature can't wear
+  (0x0051aa60), two and double weapons (0x005a7ea0, 0x004ed190), lightsabers with dexterity (0x005a54f0), dueling
+  (0x005a9f50), what items add to abilities, saves and hit points (0x004f3fe0), criticals with gloves (0x005a5130),
+  classes at level 0 (0x005bccd0), maximum Force points (0x004fd490, which `kotor_chargen_gui` fails for), the damage
+  shown on the screens (0x005a9e10), prices (0x00554000).
+- **Force shields:** a new one is added to the old one instead of taking its place (0x004df540).
+- **Scripts:** `AddPartyMember` with the object alone works here and ends the script in the original
+  (`docs/recon/09_SCRIPTS.md`); `GetGameDifficulty` answers the option instead of 2 (`49_COMBAT_FORCE.md`).
+- **Not settled:** `kotor_walk_taris_5` and `_hangar` lose their fights; `kotor_retail_differential` makes 44 choices in
+  the conversations of the Endar Spire where the record says 54; `kotor_quest_trace` and `kotor_conversation_flow` may
+  need more than 20 minutes.
+
+What this engine does wrong in KOTOR 2 is not listed: it doesn't know the rules of its own that game has.
+
 ## Prerequisites
 
 - Windows 10/11 x64 (Linux: see the Linux section below).
