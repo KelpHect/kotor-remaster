@@ -77,6 +77,8 @@ pub enum Signal {
     PlayerEnter(ObjectId),
     /// A creature clicked it, or walked up to it to go through.
     Click(ObjectId),
+    /// This closed door is in its way.
+    Blocked(ObjectId),
     /// The picture is dark, and the crossing that this creature began goes on.
     Cross(ObjectId, u8),
     /// The last creature that an encounter brought in is dead.
@@ -128,6 +130,8 @@ pub struct Last {
     pub used_by: ObjectId,
     /// The last change of what is in it.
     pub disturbance: Option<item::Disturbance>,
+    /// The closed door that was in its way last.
+    pub blocked_by: ObjectId,
 }
 
 impl Events {
@@ -232,6 +236,12 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
                 return module::cross(ctx, target, creature);
             }
             Hook::Click
+        }
+        // The leader opens doors by hand (K1 0x004fece0).
+        Signal::Blocked(_) if ctx.world.party.leader() == target => return,
+        Signal::Blocked(door) => {
+            last.blocked_by = door;
+            Hook::Blocked
         }
         Signal::Cross(creature, number) => return module::finish_crossing(ctx, target, creature, number),
         Signal::Exhausted => Hook::Exhausted,

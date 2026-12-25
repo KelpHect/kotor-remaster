@@ -9,6 +9,7 @@ use crate::door;
 use crate::globals::Global;
 use crate::item;
 use crate::module;
+use crate::movement;
 use crate::output::Output;
 use crate::script::Ctx;
 use crate::turn;
@@ -29,6 +30,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     for command in &input.commands {
         obey(&mut ctx, command);
     }
+    movement::steer(&mut ctx, input);
     combat::recover(&mut ctx);
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);

@@ -29,7 +29,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `encounter.rs` | going from module to module, what is left behind there, who hears of whom, creatures that come when the party does |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party.rs` | who is in the party |
-| movement, pathfinding | `ground.rs` | the walkmeshes of the rooms, and the view through them |
+| movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon; nobody uses items yet, and there are no benches |
 | combat | `combat/` | damage, healing, death and getting up again (`harm.rs`); rounds and attacks follow |
 | effects, Force powers | `effects/` | nothing yet |
@@ -89,6 +89,11 @@ containers of it as the original does; nothing else writes `Item::holder`. An it
 so go on with what the function gives back. `item::find`, `item::belongings` and `item::purse` look at what somebody has:
 members of the party have one inventory and one purse. Whoever makes an object from a template calls `Furnish::furnish` on
 the template between `World::add` and `area::enter`. What somebody wears works through `by_rules`.
+
+**Let a creature walk.** `Task::Walk(Walk::to(place))` is the task; `at`, `within`, `toward` and others of `Walk` say how. A task
+for which its creature has to be somewhere puts itself back with `Tasks::push_front`, then `Task::FaceObject` if it needs that,
+then the walk in front of both, and gives back `Progress::Over`. `movement::way` tells the way without going it, or what
+stands in it. `movement::safe_place` finds room for a body near a point.
 
 **Cause something.** Where the original posts an event without delay, use `Events::signal` or `Events::post`: it happens in
 the same step, before the next object has its turn, and ends the round of the level. Where it runs a script directly, use

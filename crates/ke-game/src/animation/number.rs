@@ -36,6 +36,8 @@ animations! {
     READY = 10001;
     /// Walking.
     WALK = 10002;
+    /// Walking backwards.
+    WALK_BACK = 10003;
     /// Running.
     RUN = 10004;
     /// Lying dead on the back.

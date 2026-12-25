@@ -7,6 +7,7 @@ use crate::ai;
 use crate::clock::Time;
 use crate::encounter;
 use crate::event;
+use crate::movement;
 use crate::object::{Hook, ObjectType};
 use crate::script::Ctx;
 use crate::task;
@@ -85,8 +86,9 @@ impl Turns {
         round.members.get(round.last as usize).copied()
     }
 
-    fn len(&self, level: Level) -> usize {
-        self.levels[level as usize].members.len()
+    /// The objects of a level, in the order of their turns.
+    pub(crate) fn members(&self, level: Level) -> &[ObjectId] {
+        &self.levels[level as usize].members
     }
 }
 
@@ -96,8 +98,9 @@ impl Turns {
 /// depend on the speed of the computer, so that rule is left out.
 pub(crate) fn run(ctx: &mut Ctx<'_>) {
     for level in Level::FIRST_TO_LAST {
+        movement::advance(ctx, level);
         let mut first = None;
-        let members = ctx.world.turns.len(level);
+        let members = ctx.world.turns.members(level).len();
         for taken in 0..=members {
             event::deliver_due(ctx);
             // The round ends when it comes back to its first object. That one counts as the last to have had a turn, so

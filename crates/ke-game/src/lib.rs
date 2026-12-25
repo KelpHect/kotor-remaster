@@ -18,9 +18,9 @@ pub mod event;
 pub mod faction;
 mod frame;
 mod globals;
-mod ground;
 pub mod item;
 pub mod module;
+pub mod movement;
 pub mod object;
 mod output;
 mod party;
@@ -38,7 +38,6 @@ pub use clock::{Clock, Time, TimeOfDay};
 pub use content::{Content, Resource};
 pub use frame::{snapshot, view};
 pub use globals::{Global, Globals};
-pub use ground::Ground;
 pub use output::{Happening, Output};
 pub use party::Party;
 pub use random::Streams;
@@ -67,4 +66,5 @@ fn register(table: &mut script::Table) {
     encounter::register(table);
     party::register(table);
     task::register(table);
+    movement::register(table);
 }

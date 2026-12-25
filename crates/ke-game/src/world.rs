@@ -10,6 +10,7 @@ use crate::faction::Factions;
 use crate::globals::Globals;
 use crate::item::Supplies;
 use crate::module::Visits;
+use crate::movement::Control;
 use crate::object::{Ghosts, Object, ObjectType, Objects};
 use crate::party::Party;
 use crate::random::Streams;
@@ -47,6 +48,8 @@ pub struct World {
     pub party: Party,
     /// What they have together.
     pub supplies: Supplies,
+    /// How the player steers the leader.
+    pub control: Control,
     /// What the factions think of each other.
     pub factions: Factions,
     /// What fights keep.
@@ -76,6 +79,7 @@ impl World {
             visits: Visits::default(),
             party: Party::default(),
             supplies: Supplies::default(),
+            control: Control::default(),
             factions: Factions::default(),
             combat: combat::Field::default(),
             globals: Globals::default(),

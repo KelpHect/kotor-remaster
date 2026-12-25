@@ -18,6 +18,7 @@ use crate::door::{Door, Leaf};
 use crate::encounter::Encounter;
 use crate::item::{Contents, Goods, Item, Store};
 use crate::module::Passage;
+use crate::movement;
 use crate::placeable::{Placeable, Pose};
 use crate::random::Random;
 use crate::trigger::Trigger;
@@ -58,6 +59,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         inside: Vec::new(),
         manner: Manner::stored(from.state.ambient_animation),
         goods: Goods { body_bag: from.body_bag, ..Goods::default() },
+        movement: movement::State::read(from, content),
     };
     let mut object = Object::new(Kind::Creature(Box::new(part)), content.encode(&from.tag));
     let CreatureScripts {

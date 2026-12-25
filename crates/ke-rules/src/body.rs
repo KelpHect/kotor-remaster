@@ -4,7 +4,7 @@ use ke_reflect::Reflect;
 use crate::table::{Source, TableError};
 
 /// How large the bodies of a game are and how fast they move: `appearance.2da` and `creaturespeed.2da`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Bodies {
     bodies: Vec<Body>,
     speeds: Vec<Speed>,

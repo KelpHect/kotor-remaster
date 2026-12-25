@@ -11,8 +11,8 @@ use crate::door::Leaf;
 #[derive(Debug)]
 pub(crate) struct Meshes {
     /// One for each way in which a door can stand but destroyed.
-    doors: Vec<[Option<Arc<Walkmesh>>; 3]>,
-    placeables: Vec<Option<Arc<Walkmesh>>>,
+    pub doors: Vec<[Option<Arc<Walkmesh>>; 3]>,
+    pub placeables: Vec<Option<Arc<Walkmesh>>>,
 }
 
 impl Meshes {

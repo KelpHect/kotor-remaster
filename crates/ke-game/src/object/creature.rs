@@ -9,6 +9,7 @@ use crate::ai::Routine;
 use crate::animation::Manner;
 use crate::content::Content;
 use crate::item::{Goods, wear};
+use crate::movement;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -39,6 +40,8 @@ pub struct Creature {
     pub manner: Manner,
     /// What it wears and carries, and its money.
     pub goods: Goods,
+    /// How it moves.
+    pub movement: movement::State,
 }
 
 impl Default for Creature {
@@ -56,6 +59,7 @@ impl Default for Creature {
             inside: Vec::new(),
             manner: Manner::default(),
             goods: Goods::default(),
+            movement: movement::State::default(),
         }
     }
 }

@@ -13,6 +13,7 @@ use ke_script::{Action, Continuation, Text};
 use crate::animation;
 use crate::clock::Time;
 use crate::item;
+use crate::movement::{self, Walk};
 use crate::script::{Ctx, Table};
 
 /// The tasks of an object, the next one first.
@@ -36,6 +37,10 @@ pub enum Task {
     Animate(animation::Task),
     /// Do something with an item.
     Item(item::Order),
+    /// Go somewhere.
+    Walk(Walk),
+    /// Turn to an object.
+    FaceObject(ObjectId),
 }
 
 /// How far a task got in one turn.
@@ -43,6 +48,8 @@ pub enum Task {
 pub(crate) enum Progress {
     /// It is over, done or not. The next one follows at once.
     Over,
+    /// It is over, and so is the turn (K1 0x0057f4a0 after walks and jumps).
+    Last,
     /// It goes on in the next turn.
     Going,
 }
@@ -68,9 +75,27 @@ impl Tasks {
         }
     }
 
+    /// Adds a task in front of the others. A task that needs something else done first puts itself back with this, and then
+    /// the other one before it.
+    pub fn push_front(&mut self, task: Task) {
+        self.waiting.push_front(task);
+        self.begun = None;
+    }
+
+    /// Takes the next task away, because it is over.
+    pub(crate) fn end_first(&mut self) {
+        self.waiting.pop_front();
+        self.begun = None;
+    }
+
     /// Takes all tasks away.
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Whether there is nothing to do.
+    pub fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
     }
 
     /// The tasks, the next one first.
@@ -87,7 +112,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
     loop {
         // The task is out of the queue while it runs. What its script adds or clears doesn't touch it.
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
-        let Some(mut task) = object.tasks.waiting.pop_front() else { return };
+        let Some(mut task) = object.tasks.waiting.pop_front() else { return movement::rest(object) };
         let (begun, place) = (*object.tasks.begun.get_or_insert(now), object.position());
         let progress = match &mut task {
             _ if ctx.world.is_dead(id) => Progress::Over,
@@ -115,10 +140,19 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
             }
             Task::Animate(own) => animation::work(ctx, id, own, begun),
             Task::Item(order) => item::work(ctx, id, order),
+            Task::Walk(walk) => movement::work(ctx, id, walk, begun),
+            Task::FaceObject(object) => {
+                movement::face(ctx.world, id, *object);
+                Progress::Over
+            }
         };
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
         match progress {
             Progress::Over => object.tasks.begun = None,
+            Progress::Last => {
+                object.tasks.begun = None;
+                return;
+            }
             Progress::Going => {
                 object.tasks.waiting.push_front(task);
                 return;

@@ -9,16 +9,16 @@ use ke_formats::ifo::Ifo;
 use ke_formats::model::ClipList;
 use ke_formats::objects::{Source, Utc, Utd, Ute, Uti, Utm, Utp, Uts, Utt};
 use ke_formats::{
-    CodePage, FormatError, Game, Lyt, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa, Walkmesh,
+    CodePage, FormatError, Game, Lyt, Pth, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa, Walkmesh,
 };
 use ke_frame::Words;
-use ke_rules::Rules;
+use ke_rules::{Bodies, Rules};
 use ke_script::{Program, Text};
 
 use crate::animation::{Models, Rows};
 use crate::appearance::Looks;
-use crate::ground::Ground;
 use crate::module;
+use crate::movement::{Ground, Shapes, Surfaces};
 use crate::object::Meshes;
 
 /// Everything a step may need to know from the files of the game.
@@ -31,11 +31,13 @@ pub struct Content {
     entries: BTreeMap<ResId, Entry>,
     texts: Option<Arc<TalkTable>>,
     rules: OnceLock<Option<Rules>>,
+    bodies: OnceLock<Bodies>,
     ground: OnceLock<Option<Ground>>,
     meshes: OnceLock<Meshes>,
     looks: OnceLock<Looks>,
     animations: OnceLock<Rows>,
     models: Models,
+    shapes: OnceLock<Shapes>,
 }
 
 struct Entry {
@@ -65,6 +67,12 @@ impl Resource for Arc<Program> {
 impl Resource for Lyt {
     fn read(_: ResId, file: &[u8], _: CodePage) -> Result<Self, FormatError> {
         Self::read(file)
+    }
+}
+
+impl Resource for Pth {
+    fn read(_: ResId, file: &[u8], _: CodePage) -> Result<Self, FormatError> {
+        Gff::read(file).map(|file| Self::read(&file.root))
     }
 }
 
@@ -141,11 +149,13 @@ impl Content {
             entries: BTreeMap::new(),
             texts: None,
             rules: OnceLock::new(),
+            bodies: OnceLock::new(),
             ground: OnceLock::new(),
             meshes: OnceLock::new(),
             looks: OnceLock::new(),
             animations: OnceLock::new(),
             models: Models::default(),
+            shapes: OnceLock::new(),
         }
     }
 
@@ -188,10 +198,14 @@ impl Content {
         Ok(())
     }
 
-    /// Reads the layout of the module's area and the walkmeshes of its rooms. The game has thousands of these files, and only
-    /// the layout says which belong to the area.
+    /// Reads the path points and the layout of the module's area, and the walkmeshes of its rooms. The game has thousands of
+    /// these files, and only the layout says which belong to the area.
     fn read_ground(&mut self, resources: &Resources) -> Result<(), ReadError> {
         let Some(area) = module::area_name(self) else { return Ok(()) };
+        let paths = ResId::new(area, ResType::PTH);
+        if resources.find(paths).is_some() {
+            self.add(paths, resources.read(paths)?);
+        }
         let layout = ResId::new(area, ResType::LYT);
         if resources.find(layout).is_none() {
             return Ok(());
@@ -265,17 +279,32 @@ impl Content {
         self.rules.get_or_init(|| load().inspect_err(|error| ke_log::error!("the rules: {error}")).ok()).as_ref()
     }
 
+    /// How large the creatures of the game are and how fast they move. When a table is missing, all are alike and can't walk.
+    pub fn bodies(&self) -> &Bodies {
+        let load = || Bodies::load(|name| self.table(name).cloned());
+        self.bodies
+            .get_or_init(|| load().inspect_err(|error| ke_log::error!("the bodies: {error}")).unwrap_or_default())
+    }
+
     /// The floors and walls of the module's area. `None` when nothing is known about its rooms.
     pub fn ground(&self) -> Option<&Ground> {
         let load = || {
-            let rooms: Vec<Arc<Walkmesh>> =
-                self.rooms().into_iter().filter_map(|room| self.get(room).cloned()).collect();
-            let surfaces = self.table("surfacemat")?;
-            let column = surfaces.column("lineofsight");
-            let opaque = (0..surfaces.rows()).filter(|row| surfaces.int(*row, column) == Some(1));
-            (!rooms.is_empty()).then(|| Ground::new(rooms, opaque.map(|row| row as u32)))
+            let table = self.table("surfacemat")?;
+            let marked = |column: &str| {
+                let column = table.column(column);
+                let rows = (0..table.rows().min(64)).filter(|row| table.int(*row, column) == Some(1));
+                rows.fold(0, |rows, row| rows | 1_u64 << row)
+            };
+            let surfaces = Surfaces { opaque: marked("lineofsight"), solid: marked("walkcheck") };
+            let ground = Ground::new(self.rooms().into_iter().map(|room| self.get(room).cloned()), surfaces);
+            (!ground.is_empty()).then_some(ground)
         };
         self.ground.get_or_init(load).as_ref()
+    }
+
+    /// The path points of the module's area.
+    pub fn paths(&self) -> Option<&Pth> {
+        self.get(ResId::new(module::area_name(self)?, ResType::PTH))
     }
 
     /// The walkmeshes of all kinds of doors and placeables.
@@ -301,6 +330,11 @@ impl Content {
     /// Takes in what a model says about its clips.
     pub fn insert_clips(&mut self, model: ResRef, clips: ClipList) {
         self.models.insert(model, clips);
+    }
+
+    /// The same meshes, in the form in which bodies run into them.
+    pub(crate) fn shapes(&self) -> &Shapes {
+        self.shapes.get_or_init(|| Shapes::new(self.meshes()))
     }
 
     /// The page of the letters in the files. Without texts it is that of English.
