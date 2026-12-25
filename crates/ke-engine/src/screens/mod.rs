@@ -25,7 +25,7 @@ use ke_frame::{
 use ke_jobs::Background;
 use ke_math::{Vec2, Vec3};
 use ke_movie::Picture;
-use ke_platform::{Event, Key, MouseButton, Pad};
+use ke_platform::{Event, MouseButton, Pad};
 use ke_reflect::CommandError;
 use ke_render::{Renderer, Shot};
 use ke_ui::creation::ClassSelection;
@@ -160,11 +160,11 @@ impl Screens {
         self.theater.close();
         self.scene = Scene::new(glance.moments, glance.now);
         if let Some(scene) = &mut self.scene {
-            let settings = &view.settings;
+            let (settings, game) = (&view.settings, open.game.game());
             let keys = open.keys(settings);
             let steering = match &moment.play.minigame {
-                Some(ride) => {
-                    let riding = keys.map(|keys| Riding::read(&self.controls, keys, settings, ride.kind));
+                Some(_) => {
+                    let riding = keys.map(|keys| Riding::read(&self.controls, keys, settings, game));
                     self.look.is_looking = riding.is_some() && !moment.play.paused;
                     let riding = riding.unwrap_or_default();
                     (wishes.steering, wishes.mouse) = (riding.steering, riding.mouse);
@@ -238,9 +238,9 @@ impl Screens {
         Ok(())
     }
 
-    /// Presses a key with the next picture, or lets go of it.
-    pub fn press_key(&mut self, code: u8, is_down: bool) {
-        self.made_up.push(if is_down { Event::KeyDown(Key(code)) } else { Event::KeyUp(Key(code)) });
+    /// Lets something happen with the next picture, as if the player had done it.
+    pub fn make_up(&mut self, event: Event) {
+        self.made_up.push(event);
     }
 
     /// The layouts of the open screens, the lowest first.

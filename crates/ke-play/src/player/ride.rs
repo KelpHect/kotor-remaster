@@ -3,11 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use ke_frame::{Command, MinigameButton, MinigameObstacle, MinigameRider, MinigameView, ObjectId};
-use ke_game::{Global, view};
+use ke_frame::{Command, MinigameButton, MinigameRider, MinigameView, ObjectId};
+use ke_game::{Clock, Global, view};
 use ke_math::{Vec2, Vec3};
 
 use super::{Hands, Progress, Sight, Work, wait};
+
+/// From which speed on the next gear can follow, from standing still up to the last one. The scripts of all races have the
+/// same numbers.
+const USED_UP: [f32; 5] = [-1.0, 60.0, 100.0, 150.0, 210.0];
 
 /// A line that lets the player ride a race to its end.
 #[derive(Debug)]
@@ -17,11 +21,20 @@ pub(super) struct Race {
     /// How many steps the race has gone on, and the highest speed so far.
     steps: u32,
     top_speed: f32,
+    /// How far the swoop was beside the track a step before.
+    offset: Vec3,
 }
 
 impl Race {
     pub(super) fn new(highest_gear: i32, timeout: f32) -> Self {
-        Self { highest_gear, timeout, steps: 0, top_speed: 0.0 }
+        Self { highest_gear, timeout, steps: 0, top_speed: 0.0, offset: Vec3::ZERO }
+    }
+
+    /// The track as it goes on from here.
+    fn track(&mut self, ride: &MinigameView) -> Track {
+        let own = (ride.offset - std::mem::replace(&mut self.offset, ride.offset)) * Clock::STEPS_PER_SECOND as f32;
+        let (place, velocity) = (ride.player.place.position, ride.player.velocity);
+        Track { middle: place - ride.offset, velocity: velocity - own, drift: own.x }
     }
 }
 
@@ -41,9 +54,10 @@ impl Work for Race {
             Some(Global::Number(gear)) => i32::from(*gear),
             _ => 0,
         };
-        steer(&ride, hands);
-        // Four presses a second. One that comes too early does nothing.
-        if gear < self.highest_gear && self.steps.is_multiple_of(16) {
+        steer(&ride, &self.track(&ride), hands);
+        // The display shows when a gear is used up. Whoever shifts earlier loses what the pads have given him.
+        let used_up = usize::try_from(gear).ok().and_then(|gear| USED_UP.get(gear));
+        if used_up.is_some_and(|speed| ride.speed > *speed) && gear < self.highest_gear {
             hands.give(Command::Minigame(MinigameButton::Fire));
         }
         self.steps += 1;
@@ -56,30 +70,148 @@ fn ride(sight: Sight<'_>) -> Option<MinigameView> {
     view(sight.world, sight.content, sight.output).minigame
 }
 
-/// Steers a swoop over the pads and around everything else.
-fn steer(ride: &MinigameView, hands: &mut Hands) {
-    /// How far the player looks ahead, in metres.
-    const SIGHT: f32 = 150.0;
-    let (here, middle) = (ride.player.place.position, ride.player.place.position.x - ride.offset.x);
-    let ahead = here.y..here.y + SIGHT;
-    let room = ride.player.radius + 2.0;
-    let hits_other = |x: f32| {
-        let others = ride.others.iter().filter(|other| !other.is_trigger && ahead.contains(&other.place.position.y));
-        others.into_iter().any(|other| (other.place.position.x - x).abs() < other.radius + room)
+/// The track under a swoop.
+#[derive(Clone, Copy, Debug)]
+struct Track {
+    /// Its middle where the swoop is now.
+    middle: Vec3,
+    /// How that goes on, in metres per second. Curves and slopes change it slowly.
+    velocity: Vec3,
+    /// How fast the swoop goes to the side of it.
+    drift: f32,
+}
+
+/// Something on the way of a swoop.
+#[derive(Clone, Copy, Debug)]
+struct Gate {
+    kind: GateKind,
+    /// In how many seconds the swoop is there.
+    time: f32,
+    /// How far its middle is beside that of the track then.
+    offset: f32,
+    /// How far from there the swoop still touches it, in metres.
+    reach: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GateKind {
+    /// It makes the swoop faster.
+    Pad,
+    /// A swoop of KOTOR 2 can jump over it.
+    Low,
+    /// The swoop has to pass beside it.
+    High,
+}
+
+impl Gate {
+    /// What it costs to pass it in a lane.
+    fn cost(&self, lane: f32) -> f32 {
+        let away = (lane - self.offset).abs();
+        let is_met = away < self.reach;
+        match self.kind {
+            // The nearer to its middle the better, because that is where it is surely met.
+            GateKind::Pad if is_met => -1.3 + 0.3 * away / self.reach,
+            GateKind::Pad => 0.0,
+            GateKind::Low if is_met => 1.5,
+            GateKind::High if is_met => 10.0,
+            GateKind::Low | GateKind::High => (self.reach + 2.0 - away).max(0.0) * 0.1,
+        }
+    }
+}
+
+/// What lies on the way in the next seconds, the nearest first.
+fn gates(ride: &MinigameView, track: &Track) -> Vec<Gate> {
+    /// How far the player looks ahead, in seconds.
+    const SIGHT: f32 = 2.5;
+    /// How much room he leaves beside things, in metres.
+    const ROOM: f32 = 1.2;
+    /// Barriers are lower than this, and masts are higher. A beam that is this high over the ground is no hindrance.
+    const JUMP: f32 = 10.0;
+    const BEAM: f32 = 2.5;
+    let here = ride.player.place.position.y;
+    let speed = track.velocity.y.max(20.0);
+    let gate = |kind, time: f32, middle: f32, reach| Gate {
+        kind,
+        time,
+        offset: middle - track.middle.x - track.velocity.x * time,
+        reach,
     };
-    let hits_obstacle = |x: f32| {
-        let near = ride.obstacles.iter().filter(|obstacle| obstacle.max.y > ahead.start && obstacle.min.y < ahead.end);
-        let is_low = |obstacle: &&MinigameObstacle| obstacle.min.z < here.z + 1.0 && obstacle.max.z > here.z - 1.0;
-        near.filter(is_low).any(|obstacle| (obstacle.min.x - room..obstacle.max.x + room).contains(&x))
-    };
-    let pads = ride.others.iter().filter(|other| other.is_trigger).map(|pad| pad.place.position);
-    let pad = pads.filter(|pad| pad.y > here.y + 10.0).min_by(|a, b| a.y.total_cmp(&b.y));
-    let pad = pad.map_or(here.x, |pad| pad.x);
-    let lanes = (-19..=19_i8).map(|lane| middle + f32::from(lane));
-    let free = lanes.filter(|lane| !hits_other(*lane) && !hits_obstacle(*lane));
-    let cost = |lane: &f32| (lane - pad).abs() + (lane - here.x).abs() * 0.2;
-    let lane = free.min_by(|a, b| cost(a).total_cmp(&cost(b))).unwrap_or(pad);
-    hands.input.steering = Vec2::new(((lane - here.x) * 0.25).clamp(-1.0, 1.0), 0.0);
+    let others = ride.others.iter().map(|other| {
+        let time = (other.place.position.y - here) / (speed - other.velocity.y).max(1.0);
+        let touch = other.radius + ride.player.radius;
+        let below = track.middle.z + track.velocity.z * time - other.place.position.z;
+        let (kind, reach) = if other.is_trigger {
+            // Pads lie below the swoop, in KOTOR 2 so far that only their middle is any good.
+            (GateKind::Pad, ((touch * touch - below * below).max(0.0).sqrt() * 0.6).max(0.8))
+        } else {
+            (GateKind::High, touch + ROOM)
+        };
+        // Some mines go from side to side, and may turn back at any time.
+        let way = other.velocity.x * time;
+        gate(kind, time, other.place.position.x + way, reach + way.abs() * 0.1)
+    });
+    let obstacles = ride.obstacles.iter().flat_map(|obstacle| {
+        let (min, max) = (obstacle.min, obstacle.max);
+        let [begin, end] = [min.y, max.y].map(|y| (y - here) / speed);
+        let above = min.z - (track.middle.z + track.velocity.z * begin.max(0.0));
+        let is_there = end > 0.0 && (-30.0..BEAM).contains(&above);
+        let kind = if max.z - min.z < JUMP { GateKind::Low } else { GateKind::High };
+        let (middle, reach) = ((min.x + max.x) / 2.0, (max.x - min.x) / 2.0 + ROOM);
+        [begin.max(0.0), end].map(|time| gate(kind, time, middle, reach)).into_iter().filter(move |_| is_there)
+    });
+    let mut gates: Vec<Gate> = others.chain(obstacles).filter(|gate| (0.0..SIGHT).contains(&gate.time)).collect();
+    gates.sort_by(|a, b| a.time.total_cmp(&b.time));
+    gates
+}
+
+/// Steers a swoop so that it meets the most pads and nothing else: from thing to thing it tries every lane that can still be
+/// reached, and goes for the first one of the best way. Where there is no way around something low, it jumps.
+fn steer(ride: &MinigameView, track: &Track, hands: &mut Hands) {
+    let (here, [least, most]) = (ride.offset.x, ride.limits.map(|limit| limit.x));
+    let lane = |number: usize| least + number as f32 * 0.5;
+    let lanes = 0..=((most - least).clamp(0.0, 100.0) * 2.0) as usize;
+    // How far a swoop gets to the side in a time, from standing still to standing still. It pulls with about 300 m/s².
+    let way = |time: f32| 75.0 * (time - 0.1).max(0.0).powi(2);
+    let gates = gates(ride, track);
+    // For every lane at the last gate: what the best way there costs, and the lane in which it passes the first one.
+    let mut ways: Vec<(f32, f32)> = Vec::new();
+    let mut before = 0.0;
+    for gate in &gates {
+        let next = lanes.clone().map(|number| {
+            let x = lane(number);
+            // Early and gentle ways are the best, because something can go wrong on the others.
+            let effort = |from: f32, farthest: f32| {
+                let share = (x - from).abs() / farthest;
+                (share <= 1.0).then_some(share * share * 0.4)
+            };
+            let best = if ways.is_empty() {
+                // It already goes to the side, which helps on one side and has to be stopped on the other.
+                let time = (gate.time - 0.05).max(0.0);
+                let pull = 75.0 * time * time - track.drift * track.drift / 1200.0;
+                effort(here + track.drift * time / 2.0, pull.max(0.0) + 0.5).map(|cost| (cost, x))
+            } else {
+                let reached = way(gate.time - before) + 0.25;
+                let last = ways.iter().enumerate();
+                let last = last.filter_map(|(from, (cost, first))| Some((cost + effort(lane(from), reached)?, *first)));
+                last.min_by(|a, b| a.0.total_cmp(&b.0))
+            };
+            best.map_or((f32::INFINITY, x), |(cost_before, first)| (cost_before + gate.cost(x), first))
+        });
+        ways = next.collect();
+        before = gate.time;
+    }
+    let best = ways.iter().min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(cost, _)| cost.is_finite());
+    let goal = best.map_or(here, |(_, first)| *first);
+    // It lets go in time, so that it comes to rest in its lane.
+    let pull = (goal - here) * 0.5 - track.drift * 0.07;
+    hands.input.steering = Vec2::new(pull.clamp(-1.0, 1.0), 0.0);
+    /// How long before something low it leaves the ground, in seconds.
+    const LEAP: f32 = 0.3;
+    let is_low =
+        |gate: &Gate| gate.kind == GateKind::Low && gate.time < LEAP && (here - gate.offset).abs() < gate.reach;
+    if ride.offset.z == ride.limits[0].z && gates.iter().any(is_low) {
+        hands.give(Command::Minigame(MinigameButton::Jump));
+    }
 }
 
 /// A line that lets the player shoot from a turret until the fight is over.

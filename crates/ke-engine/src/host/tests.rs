@@ -19,6 +19,8 @@ use super::*;
 use crate::made_up::Folder;
 use crate::program::Wanted;
 
+mod rides;
+
 const DISPLAY: [u32; 2] = [1280, 720];
 
 /// Starts the program with these installs. What it keeps goes into the folder of the test.

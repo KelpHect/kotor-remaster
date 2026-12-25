@@ -35,7 +35,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | effects, Force powers | `effect/`, `power/` | how effects come, last and end; states such as sleep; poison, shields, what the renderer shows; casting a power: range, cost, time, what the target hears of it; what creatures choose by themselves; what comes back by itself, what the lightest and the darkest gain. the player's choice of powers on the display. Not yet: areas of effect, leaps, thrown lightsabers, dispelling, what is seen and heard of casting |
 | dialogue | `dialogue/`, `cinema.rs`, `lengths.rs` | who walks up to whom and calls him (`call.rs`), the lines and replies (`talk.rs`, `line.rs`), tokens in texts (`words.rs`), bubbles and listening (`speech.rs`), gestures and looks (`stage.rs`), the picture (`camera.rs`); fades, video effects, movies, credits and the end of the game (`cinema.rs`) |
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, reading and writing saves of the original, when the game saves itself |
-| minigames | `minigames/` | nothing yet |
+| minigames | `minigame/` | Pazaak (`pazaak/`), swoop races and turrets (`ride/`): models on tracks, steering, guns, hits, and what the scripts of the areas make of it |
 | experience, levels | `growth.rs` | who gets how much experience, what follows a level, levels that companions take by themselves |
 | character creation, level-up by the player | `creation/`, `portrait.rs` | the choices for a new character and for a new level, as the pages for them show them |
 | bodies | `animation/`, `appearance.rs` | which clips play on creatures, doors and placeables, one after the other; bodies by clothes, faces, masks, weapons and lit blades; feet that keep up with the ground, and turning |

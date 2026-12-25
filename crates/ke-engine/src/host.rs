@@ -9,6 +9,7 @@ use ke_assets::AssetDesk;
 use ke_formats::ResRef;
 use ke_frame::ProgramCommand;
 use ke_graph::Picture;
+use ke_platform::{Event, Key};
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
 use ke_tools::{Server, Tools};
 
@@ -418,9 +419,9 @@ impl Host {
         steps: u32,
         deadline: Deadline,
     ) -> Result<ScreensNow, CommandError> {
-        self.ask(move |front| front.screens.press_key(code, true))?;
+        self.ask(move |front| front.screens.make_up(Event::KeyDown(Key(code))))?;
         self.go_on(steps, deadline);
-        self.ask(move |front| front.screens.press_key(code, false))?;
+        self.ask(move |front| front.screens.make_up(Event::KeyUp(Key(code))))?;
         self.screens(2, deadline)
     }
 

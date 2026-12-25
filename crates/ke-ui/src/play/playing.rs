@@ -410,10 +410,12 @@ impl Playing {
         const BUTTON: &str = "TB_PAUSE";
         explain(ui, BUTTON, 48019, actions::PAUSE[0]);
         let is_paused = ui.is_paused;
-        // The key that opens the options otherwise pauses a race, too (K1 0x00621210).
-        let of_race = ui.game.minigame.as_ref().map(|_| actions::PAUSE_RACE);
-        let by_key = actions::PAUSE.into_iter().chain(of_race).any(|action| ui.action(action));
-        let by_key = by_key || ui.pad_pressed(PadButton::X);
+        // In a race one of the usual keys shifts the gears, and the key that opens the options pauses (K1 0x00621210).
+        let (keys, button) = match ui.game.minigame {
+            Some(_) => ([actions::PAUSE[0], actions::PAUSE_RACE], PadButton::Start),
+            None => (actions::PAUSE, PadButton::X),
+        };
+        let by_key = keys.into_iter().any(|action| ui.action(action)) || ui.pad_pressed(button);
         if ui.toggle(BUTTON, is_paused).is_some() || by_key {
             if is_paused {
                 ui.command(Command::SetPaused(false));

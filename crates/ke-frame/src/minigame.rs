@@ -27,6 +27,8 @@ pub struct MinigameView {
     /// How far the player is beside the track, in metres. At a turret these are the angles by which it is turned, in
     /// degrees: about X up and down, about Z to the sides.
     pub offset: Vec3,
+    /// The least and the most that this can be.
+    pub limits: [Vec3; 2],
     /// The speed of the player. At 100 the track goes by as it was made.
     pub speed: f32,
     /// Everybody else on a track, in the order in which scripts count them.

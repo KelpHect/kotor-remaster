@@ -72,6 +72,7 @@ impl Ride {
             },
             player: rider(&self.player),
             offset: self.pilot.offset,
+            limits: self.pilot.limits(),
             speed: self.player.speed,
             others: self.enemies.iter().map(rider).collect(),
             obstacles: obstacles.collect(),

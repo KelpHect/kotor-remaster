@@ -1,5 +1,5 @@
-use ke_formats::TwoDa;
-use ke_frame::{MinigameButton, MinigameKind, Settings};
+use ke_formats::{Game, TwoDa};
+use ke_frame::{MinigameButton, Settings};
 use ke_math::Vec2;
 use ke_platform::{Pad, PadKey};
 use ke_ui::KeyMap;
@@ -26,8 +26,8 @@ const ACTIONS: [&str; 9] = [
     "WALKMODIFY",
 ];
 
-/// Those for races and turrets: two keys for each direction, and one that shoots or shifts the gears.
-const RIDING: [&str; 9] = [
+/// Those for races and turrets: two keys for each direction, one that shoots, and one that gives a race up.
+const RIDING: [&str; 10] = [
     "MGActionUp",
     "ArrowUp",
     "MGActionDown",
@@ -37,6 +37,7 @@ const RIDING: [&str; 9] = [
     "MGActionRight",
     "ArrowRight",
     "MGshoot",
+    "CancleCombat",
 ];
 
 /// What the player does in a race or at a turret.
@@ -77,10 +78,10 @@ impl Keys {
 }
 
 impl Riding {
-    /// What the keys, the mouse and the controller say (K1 0x006227e0).
-    pub fn read(controls: &Controls, keys: &Keys, settings: &Settings, kind: MinigameKind) -> Self {
+    /// What the keys, the mouse and the controller say (K1 0x006227e0, K2 0x007ac470).
+    pub fn read(controls: &Controls, keys: &Keys, settings: &Settings, game: Game) -> Self {
         let is_down = |key: Option<u8>| key.is_some_and(|key| controls.is_down(key));
-        let [up, up_too, back, back_too, left, left_too, right, right_too, shoot] = keys.riding;
+        let [up, up_too, back, back_too, left, left_too, right, right_too, shoot, give_up] = keys.riding;
         let axis = |more: [Option<u8>; 2], less: [Option<u8>; 2]| {
             let [more, less] = [more, less].map(|keys| i8::from(keys.into_iter().any(is_down)));
             f32::from(more - less)
@@ -89,18 +90,18 @@ impl Riding {
         let steering = (keys + Vec2::from_array(controls.pad().left_stick)).clamp(-Vec2::ONE, Vec2::ONE);
         let [x, y] = controls.mouse().map(|counts| counts as f32);
         let upright = Vec2::new(1.0, if settings.gameplay.reverse_minigames { -1.0 } else { 1.0 });
-        // A gun shoots as long as the button is down. A gear is shifted once.
-        let [fires, jumps] = match kind {
-            MinigameKind::Turret => {
-                [is_down(shoot) || controls.is_pressed() || controls.pad().is_down(PadKey::A), false]
-            }
-            MinigameKind::Race => {
-                let [main, other] = controls.is_clicked();
-                let key = shoot.is_some_and(|key| controls.went_down(key));
-                [key || main || controls.pad_went_down(PadKey::A), other || controls.pad_went_down(PadKey::X)]
-            }
+        // Every press counts once, at turrets too. In K2 the key and the other button of the mouse are for jumps.
+        let went_down = |key: Option<u8>| key.is_some_and(|key| controls.went_down(key));
+        let ([main, other], key) = (controls.is_clicked(), went_down(shoot));
+        let (key_fires, jumps, gives_up) = match game {
+            Game::K1 => (key, false, false),
+            Game::K2 => (false, key || other, went_down(give_up)),
         };
-        let pressed = [(fires, MinigameButton::Fire), (jumps, MinigameButton::Jump)];
+        let pressed = [
+            (main || key_fires || controls.pad_went_down(PadKey::A), MinigameButton::Fire),
+            (jumps || controls.pad_went_down(PadKey::X), MinigameButton::Jump),
+            (gives_up, MinigameButton::GiveUp),
+        ];
         Self {
             steering: steering * upright,
             mouse: Vec2::new(x, -y) * upright,
@@ -158,7 +159,8 @@ mod tests {
     use super::*;
 
     const TABLE: &str = "2DA V2.0\n\nname language0\n0 ActionUp 73\n1 ActionLeft 76\n2 CameraRotateLeft 51\n3 LeftLookabout 28\n\
-                         4 WALKMODIFY 52\n5 MGActionUp 73\n6 MGActionLeft 51\n7 ArrowLeft 76\n8 MGshoot 28\n";
+                         4 WALKMODIFY 52\n5 MGActionUp 73\n6 MGActionLeft 51\n7 ArrowLeft 76\n8 MGshoot 28\n\
+                         9 CancleCombat 52\n";
     const W: Key = Key(0x11);
     const A: Key = Key(0x1E);
     const B: Key = Key(0x30);
@@ -187,21 +189,37 @@ mod tests {
         let mut settings = Settings::default();
         let keys = Keys::new(&TwoDa::read(TABLE.as_bytes()).expect("a table"), &settings);
         let mut controls = Controls::default();
-        let mut ride = |events: &[Event], settings: &Settings, kind| {
+        let mut ride = |events: &[Event], settings: &Settings, game| {
             controls.take_in(events, None, settings, 0.0);
-            Riding::read(&controls, &keys, settings, kind)
+            Riding::read(&controls, &keys, settings, game)
         };
         let events = [Event::KeyDown(W), Event::MouseMoved([7, 3]), Event::KeyDown(CONTROL)];
-        let fire = || vec![MinigameButton::Fire];
-        let race = ride(&events, &settings, MinigameKind::Race);
-        assert_eq!(race, Riding { steering: Vec2::Y, mouse: Vec2::new(7.0, -3.0), buttons: fire() });
-        assert_eq!(ride(&[], &settings, MinigameKind::Race).buttons, [], "one gear for each time");
-        assert_eq!(ride(&[], &settings, MinigameKind::Turret).buttons, fire(), "it goes on shooting");
+        let rides = ride(&events, &settings, Game::K1);
+        assert_eq!(
+            rides,
+            Riding { steering: Vec2::Y, mouse: Vec2::new(7.0, -3.0), buttons: vec![MinigameButton::Fire] }
+        );
+        assert_eq!(ride(&[], &settings, Game::K1).buttons, [], "every press counts once");
         settings.gameplay.reverse_minigames = true;
         let events = [Event::KeyDown(A), Event::MouseMoved([7, 3]), Event::ButtonDown(MouseButton::Right)];
         let turned = Riding { steering: Vec2::new(-1.0, -1.0), mouse: Vec2::new(7.0, 3.0), buttons: Vec::new() };
-        let jumps = Riding { buttons: vec![MinigameButton::Jump], ..turned };
-        assert_eq!(ride(&events, &settings, MinigameKind::Race), jumps);
+        assert_eq!(ride(&events, &settings, Game::K1), turned);
+    }
+
+    #[test]
+    fn a_swoop_of_k2_jumps_with_the_key_and_the_other_button() {
+        let settings = Settings::default();
+        let keys = Keys::new(&TwoDa::read(TABLE.as_bytes()).expect("a table"), &settings);
+        for (event, button) in [
+            (Event::KeyDown(CONTROL), MinigameButton::Jump),
+            (Event::ButtonDown(MouseButton::Right), MinigameButton::Jump),
+            (Event::ButtonDown(MouseButton::Left), MinigameButton::Fire),
+            (Event::KeyDown(B), MinigameButton::GiveUp),
+        ] {
+            let mut controls = Controls::default();
+            controls.take_in(&[event], None, &settings, 0.0);
+            assert_eq!(Riding::read(&controls, &keys, &settings, Game::K2).buttons, [button], "{event:?}");
+        }
     }
 
     #[test]

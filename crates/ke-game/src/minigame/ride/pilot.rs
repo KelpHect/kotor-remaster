@@ -77,17 +77,24 @@ impl Pilot {
         }
     }
 
+    /// The least and the most that the offset can be.
+    pub(super) fn limits(&self) -> [Vec3; 2] {
+        let limit = |endless: f32, limit: f32| if endless == 0.0 { limit } else { f32::INFINITY };
+        let [least, most] = [-self.origin - self.tunnel_back, self.origin + self.tunnel]
+            .map(|limits| Vec3::from_array([0, 1, 2].map(|axis| limit(self.endless[axis], limits[axis]))));
+        [-least, most]
+    }
+
     /// Puts an offset between the limits of the tunnel. Angles without limits go round (K1 0x0066cb40).
     pub(super) fn held(&self, kind: RideKind, offset: Vec3) -> Vec3 {
+        let [least, most] = self.limits();
         let mut held = offset;
         for axis in 0..3 {
-            let (least, most) = (self.origin[axis] + self.tunnel_back[axis], self.origin[axis] + self.tunnel[axis]);
             held[axis] = match offset[axis] {
                 angle if self.endless[axis] != 0.0 && kind == RideKind::Turret && angle < 0.0 => angle + 360.0,
                 angle if self.endless[axis] != 0.0 && kind == RideKind::Turret && angle > 359.0 => angle - 360.0,
-                value if self.endless[axis] != 0.0 => value,
-                value if value > most => most,
-                value if value < least => least,
+                value if value > most[axis] => most[axis],
+                value if value < least[axis] => least[axis],
                 value => value,
             };
         }

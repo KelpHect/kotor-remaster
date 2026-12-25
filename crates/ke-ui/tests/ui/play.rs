@@ -873,6 +873,7 @@ fn a_race_leaves_only_the_pause() {
         kind: MinigameKind::Race,
         player: rider,
         offset: Vec3::ZERO,
+        limits: [Vec3::ZERO; 2],
         speed: 0.0,
         others: Vec::new(),
         obstacles: Vec::new(),
@@ -881,6 +882,9 @@ fn a_race_leaves_only_the_pause() {
     player.wait(0.0);
     let of_display = ["BTN_CHAR1", "BTN_EQU", "TB_PAUSE", "LBL_NAME", "BTN_ACTION0", "LBL_MAP", "LBL_CMBTMSG"];
     assert_eq!(of_display.map(|tag| player.find(tag).is_some()), [false; 7]);
+    // The space bar, which otherwise pauses the game, shifts the gears.
+    player.key(0x39);
+    assert_eq!(orders(&mut player), []);
     player.key(ESCAPE);
     assert_eq!(orders(&mut player), [Command::SetPaused(true)]);
     player.wait(0.0);
