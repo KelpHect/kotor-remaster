@@ -15,6 +15,7 @@ mod chain;
 mod class;
 mod combat;
 mod companion;
+mod crafting;
 mod creation;
 mod creature;
 mod damage;
@@ -29,6 +30,8 @@ mod form;
 mod ids;
 mod item;
 mod level_up;
+mod mastery;
+mod on_hit;
 mod power;
 mod profile;
 mod property;
@@ -45,6 +48,7 @@ mod table;
 mod template;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod upgrade;
 
 pub use ability::{Abilities, Ability, modifier};
 pub use aid::PartyAid;
@@ -57,6 +61,7 @@ pub use combat::{
     Attack, AttackResult, AttackRoll, Certainty, CombatMove, Deflection, Hand, Hit, SaveResult, SaveRoll, SneakView,
 };
 pub use companion::Companion;
+pub use crafting::{Recipe, Station};
 pub use creation::AbilityPurchase;
 pub use creature::{AttackBonus, Creature, Defence, Sight};
 pub use damage::{Damage, Protection, Wear, Weighting, take_damage};
@@ -74,6 +79,7 @@ pub use form::Form;
 pub use ids::{BaseItemId, ClassId, FeatId, PowerId, Race};
 pub use item::{Equipment, Grip, Item, ItemProperty, Person, WearError, item_price};
 pub use level_up::LevelUp;
+pub use on_hit::OnHitRoll;
 pub use power::{Power, PowerKind, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
 pub use recovery::Respite;
@@ -85,3 +91,4 @@ pub use slot::Slot;
 pub use stealth::{Attention, Hiding, SenseRolls, Watching, muffled_by_wall};
 pub use table::TableError;
 pub use template::SheetError;
+pub use upgrade::{Bench, ColorCrystal, Fitting, Part};

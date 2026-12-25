@@ -4,9 +4,9 @@ use ke_formats::gff::Gff;
 use ke_formats::objects::{Utc, Uti};
 use ke_formats::{CodePage, Install, ResId, ResRef, ResType, TwoDa};
 use ke_rules::{
-    Abilities, Ability, AbilityPurchase, Alignment, BaseItemId, Bodies, ClassId, Companion, Creature, Equipment,
-    FeatId, FeatOffer, Growth, ItemKey, LevelUp, PowerId, PowerKind, Rules, Save, Sheet, Skill, Slot, SpeedFactor,
-    Strike, Wield, modifier,
+    Abilities, Ability, AbilityPurchase, Alignment, BaseItemId, Bench, Bodies, ClassId, Companion, Creature, Equipment,
+    FeatId, FeatOffer, Fitting, Growth, ItemKey, LevelUp, PowerId, PowerKind, Recipe, Rules, Save, Sheet, Skill, Slot,
+    SpeedFactor, Strike, Wield, modifier,
 };
 
 fn open(variable: &str) -> Install {
@@ -75,6 +75,73 @@ fn every_template_of_k2_makes_sense() {
     let (count, refused) = read_templates(&open("KOTOR2_INSTALL"));
     assert_eq!(refused, [] as [String; 0]);
     assert!(count[0] > 1700 && count[1] > 1100, "{count:?}");
+}
+
+/// The template of an item, or `None` when the game has none with this name.
+fn item(install: &Install, name: ResRef) -> Option<Uti> {
+    let bytes = install.read(ResId { name, kind: ResType::UTI }).ok()?;
+    Some(Uti::read(&Gff::read(&bytes).expect("a whole template").root, CodePage::Western))
+}
+
+/// Checks the workbench of a game: every part has a place, and every crystal makes three lightsabers, which its colour is
+/// told from again. Gives how many items open each page, and the crystals that the game doesn't have.
+fn check_workbench(install: &Install) -> ([usize; 4], Vec<String>) {
+    let rules = load(install);
+    let benches = [Bench::Lightsaber, Bench::Ranged, Bench::Melee, Bench::Armor];
+    for part in rules.parts() {
+        let fits = |bench: &Bench| rules.places(*bench).iter().any(|(_, fitting)| *fitting == Fitting::Part(part.kind));
+        assert_eq!(benches.iter().filter(|bench| fits(bench)).count(), 1, "{}", part.template);
+    }
+    let mut missing = Vec::new();
+    for crystal in rules.color_crystals() {
+        if item(install, crystal.template).is_none() {
+            missing.push(crystal.template.to_string());
+            continue;
+        }
+        for base in [8, 9, 10].map(BaseItemId) {
+            let name = crystal.lightsaber(base).expect("a lightsaber");
+            let lightsaber = item(install, name).expect("its template");
+            assert_eq!(lightsaber.base_item, i32::from(base.0), "{name}");
+            let same = rules.crystal_in(base, &lightsaber.tag.to_string()).map(|same| same.template);
+            assert_eq!(same, Some(crystal.template), "{name}");
+        }
+    }
+    let mut count = [0; 4];
+    for resource in install.every_resource().expect("whole archives") {
+        if resource.id().kind == ResType::UTI {
+            let template = Gff::read(&resource.read().expect("a readable file")).expect("a whole template").root;
+            let item = Uti::read(&template, CodePage::Western);
+            let waiting_for = item.properties.iter().filter_map(|property| property.upgrade);
+            let base = BaseItemId(item.base_item as u16);
+            if let Some(bench) = rules.bench(base, waiting_for, item.upgrade_level) {
+                count[bench as usize] += 1;
+            }
+        }
+    }
+    (count, missing)
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_workbench_of_k1_knows_its_items() {
+    assert_eq!(check_workbench(&open("KOTOR_INSTALL")), ([29, 13, 8, 11], vec![]));
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_benches_of_k2_know_their_items() {
+    let install = open("KOTOR2_INSTALL");
+    let unused = ["u_l_colo_x01", "u_l_colo_x02"].map(str::to_owned).to_vec();
+    assert_eq!(check_workbench(&install), ([30, 42, 13, 69], unused), "two crystals were left out");
+    for (name, count) in [("itemcreate", 209), ("itemcreatemira", 214), ("tutitemcreate", 5), ("chemicalcreate", 73)] {
+        let recipes =
+            Recipe::read_all(name, table(&install, name).expect("a table of the game")).expect("whole recipes");
+        assert_eq!(recipes.len(), count, "{name}");
+        // Page 5 is never shown, and some things on it don't exist.
+        for recipe in recipes.iter().filter(|recipe| recipe.page < 5) {
+            assert!(item(&install, recipe.item).is_some(), "{name} makes {}", recipe.item);
+        }
+    }
 }
 
 /// Every feat that a rule names has to be the one it means. The tables say which feat follows which.

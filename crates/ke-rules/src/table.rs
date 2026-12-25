@@ -32,7 +32,7 @@ impl<F: FnMut(&str) -> Option<TwoDa>> Source<F> {
     pub fn table(&mut self, name: &str) -> Result<Table, TableError> {
         let name = name.to_ascii_lowercase();
         match (self.0)(&name) {
-            Some(data) => Ok(Table { name, data }),
+            Some(data) => Ok(Table::new(name, data)),
             None => Err(TableError { table: name, problem: "there is no such table".into() }),
         }
     }
@@ -46,6 +46,10 @@ pub(crate) struct Table {
 }
 
 impl Table {
+    pub fn new(name: String, data: TwoDa) -> Self {
+        Self { name, data }
+    }
+
     pub fn rows(&self) -> usize {
         self.data.rows()
     }

@@ -1,7 +1,7 @@
 use crate::bonus::Limit;
 use crate::combat::CombatMove;
 use crate::damage::Cut;
-use crate::{Ability, FeatId};
+use crate::{Ability, FeatId, Fitting};
 use ke_formats::Game;
 
 /// What the two games do differently although no table says so. Feats and powers that only one game has need no place here:
@@ -48,6 +48,16 @@ pub(crate) struct Profile {
     /// and not that of the class, intelligence counts without effects, and every power of the level is chosen. K1
     /// 0x005b27e0, K2 0x006bedf0.
     pub levels_all_alike: bool,
+    /// What being as light as possible raises for a consular. K1 0x004dee90, K2 0x005a9730.
+    pub light_consular_gains: Ability,
+    /// What being as dark as possible raises for a sentinel. In K1 poison can't harm him instead. K1 0x004df160, K2
+    /// 0x005a9ba0.
+    pub dark_sentinel_gains: Option<Ability>,
+    /// Whether the kind of an item says which page of the workbench it opens, or its properties. K1 0x005541c0, K2
+    /// 0x006076d0.
+    pub benches_by_item: bool,
+    /// The places on each page of the workbench, by the order of [`Bench`](crate::Bench).
+    pub places: [&'static [(usize, Fitting)]; 4],
 }
 
 /// The limits of effects on each kind of number.
@@ -118,6 +128,15 @@ static K1: Profile = Profile {
     costs_have_extras: false,
     halves_skill_points: true,
     levels_all_alike: false,
+    light_consular_gains: Ability::Charisma,
+    dark_sentinel_gains: None,
+    benches_by_item: false,
+    places: [
+        &[(0, Fitting::Part(0)), (1, Fitting::Color), (2, Fitting::Part(0))],
+        &[(0, Fitting::Part(4)), (1, Fitting::Part(5)), (2, Fitting::Part(6)), (3, Fitting::Part(7))],
+        &[(0, Fitting::Part(1)), (1, Fitting::Part(2)), (2, Fitting::Part(3))],
+        &[(1, Fitting::Part(8)), (2, Fitting::Part(9))],
+    ],
 };
 
 static K2: Profile = Profile {
@@ -169,6 +188,22 @@ static K2: Profile = Profile {
     costs_have_extras: true,
     halves_skill_points: false,
     levels_all_alike: true,
+    light_consular_gains: Ability::Wisdom,
+    dark_sentinel_gains: Some(Ability::Dexterity),
+    benches_by_item: true,
+    places: [
+        &[
+            (0, Fitting::Part(0)),
+            (1, Fitting::Color),
+            (2, Fitting::Part(0)),
+            (3, Fitting::Part(1)),
+            (4, Fitting::Part(2)),
+            (5, Fitting::Part(3)),
+        ],
+        &[(0, Fitting::Part(4)), (1, Fitting::Part(5)), (2, Fitting::Part(6))],
+        &[(0, Fitting::Part(7)), (1, Fitting::Part(8)), (2, Fitting::Part(9))],
+        &[(0, Fitting::Part(10)), (1, Fitting::Part(11))],
+    ],
 };
 
 /// Less exact, and more damage.

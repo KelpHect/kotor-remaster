@@ -11,6 +11,7 @@ use crate::scaling::{Balance, read_balances};
 use crate::shield::{EnergyShield, read_shields};
 use crate::skill::{SkillRule, read_skills};
 use crate::table::{Source, Table, TableError};
+use crate::upgrade::{ColorCrystal, Part, read_color_crystals, read_parts};
 use crate::{Abilities, Ability, AlignmentGroup, BaseItemId, ClassId, DamageBonus, FeatId, PowerId, Race, Skill};
 use ke_formats::{Game, TwoDa};
 
@@ -34,6 +35,8 @@ pub struct Rules {
     /// The rows of `autobalance.2da`, which only K2 has.
     pub(crate) balances: Vec<Balance>,
     pub(crate) shields: Vec<EnergyShield>,
+    pub(crate) parts: Vec<Part>,
+    pub(crate) color_crystals: Vec<ColorCrystal>,
     encounters: EncounterRules,
 }
 
@@ -79,6 +82,8 @@ impl Rules {
             recovery: Recovery::read(game, &mut source)?,
             balances: read_balances(&mut source)?,
             shields: read_shields(&mut source)?,
+            parts: read_parts(&mut source)?,
+            color_crystals: read_color_crystals(&mut source)?,
             encounters: EncounterRules::read(&mut source)?,
             classes,
             feats,

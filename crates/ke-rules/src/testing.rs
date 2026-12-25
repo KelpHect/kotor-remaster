@@ -240,7 +240,7 @@ name\n0 ****\n1 t_bonus\n2 t_melee\n3 ****\n4 iprp_damagecost\n5 t_immune\n6 t_s
         "iprp_damagecost" => {
             "
 numdice die rank\n0 **** **** ****\n1 **** **** 1\n2 **** **** 2\n3 **** **** 4\n4 **** **** 6\n5 **** **** 8\n6 1 4 3
-7 2 6 10"
+7 2 6 10\n8 1 6 5"
         }
         "iprp_monstcost" => "numdice die\n0 **** ****\n1 1 4\n2 2 6",
         "iprp_onhit" => {
@@ -248,6 +248,12 @@ numdice die rank\n0 **** **** ****\n1 **** **** 1\n2 **** **** 2\n3 **** **** 4\
         }
         "iprp_onhitdur" => "effectchance durationrounds\n0 25 2\n1 50 3",
         "regeneration" => "healthregen forceregen\n0 0 0\n1 0 2",
+        "upgrade" => "template upgradetype\n0 u_crystal 0\n1 u_alloy 2\n2 u_cell 5\n3 u_mesh 9",
+        "upcrystals" => {
+            "
+template shortmdlvar longmdlvar doublemdlvar\n0 c_blue short_blue long_blue double_blue
+1 c_red short_red long_red double_red"
+        }
         "forceshields" => "damageflags vulnerflags resistance amount\n0 4224 2048 300 50\n1 4352 2048 300 20",
         "xptable" => "level c0 c1 c2\n0 1 50 75 200\n1 2 25 60 150\n2 3 20 50 100",
         "npc" => {

@@ -203,6 +203,8 @@ pub enum OnHitKind {
     SlayRace,
     SlayAlignment,
     Death,
+    /// Only K2 has it.
+    Knockdown,
 }
 
 /// The tables behind the properties of items.
@@ -391,12 +393,14 @@ impl PropertyTables {
             8 => OnHitKind::SlayRace,
             9 => OnHitKind::SlayAlignment,
             10 => OnHitKind::Death,
+            11 => OnHitKind::Knockdown,
             _ => return None,
         };
         let has_duration = self.on_hit_has_duration.get(usize::from(raw.subtype)).copied().unwrap_or(false);
         let duration = self.on_hit_durations.get(usize::from(raw.param1_value)).filter(|_| has_duration);
-        // Without a duration three kinds always work, and slaying never does.
-        let always = matches!(kind, OnHitKind::AbilityDamage | OnHitKind::Poison | OnHitKind::Death);
+        // Without a duration four kinds always work, and slaying never does.
+        let always =
+            matches!(kind, OnHitKind::AbilityDamage | OnHitKind::Poison | OnHitKind::Death | OnHitKind::Knockdown);
         let (chance, rounds) = duration.copied().unwrap_or((if always { 100 } else { 0 }, 0));
         let difficulty = self.cost(25, raw.cost_value).unwrap_or(20);
         Some(OnHit { kind, difficulty, chance, rounds, parameter: raw.param1_value })
@@ -513,6 +517,7 @@ mod tests {
         };
         assert_eq!(on_hit(1, 1), (OnHitKind::Stun, 14, 50, 3));
         assert_eq!(on_hit(7, 1), (OnHitKind::Poison, 14, 100, 0));
+        assert_eq!(on_hit(11, 0), (OnHitKind::Knockdown, 14, 100, 0));
         assert_eq!(on_hit(8, 1), (OnHitKind::SlayRace, 14, 0, 0), "which never happens");
     }
 
