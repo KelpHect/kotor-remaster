@@ -133,13 +133,13 @@ label name description icon untrained keyability npccanuse droidcanuse fig_class
         "acbonus" => "fig mys\n0 0 2\n1 0 2\n2 0 2\n3 0 4",
         "spells" => {
             "
-label name spelldesc iconresref forcepoints goodevil usertype prerequisites masterspell guardian consular sentinel inate impactscript conjtime casttime catchtime forbiditemmask requireitemmask light_recom dark_recom
-0 Removed **** ****  ****   0  -    -2 ****  **** 0    0    0    0    ****   ****  **** **** 0x0000 0x0000 **** ****
-1 Heal    501  601  ip_hea 10 G    1  ****  **** 0    0    0    0    sp_hea 500   1000 0    0x0000 0x0000 2    ****
-2 Cure    502  602  ip_cur 25 G    1  1_3   **** 6    6    6    6    sp_cur 500   1000 0    0x0000 0x0000 1    ****
-3 Push    503  603  ip_psh 15 -    1  ****  **** 0    0    0    0    sp_psh 500   1000 0    0x003f 0x0040 **** 5
-4 Stance  504  604  ip_sta 0  -    2  ****  **** -1   **** **** 1    sp_sta 0     0    0    0x0000 0x0000 **** ****
-5 Fear    505  605  ip_fea 10 E    1  ****  **** 0    0    0    0    sp_fea 500   1000 0    0x0000 0x0000 9    3"
+label name spelldesc iconresref forcepoints goodevil usertype prerequisites masterspell guardian consular sentinel inate impactscript conjtime casttime catchtime forbiditemmask requireitemmask light_recom dark_recom forcefriendly forcehostile forcepassive forcepriority
+0 Removed **** ****  ****   0  -    -2 ****  **** 0    0    0    0    ****   ****  **** **** 0x0000 0x0000 **** **** **** **** **** 0
+1 Heal    501  601  ip_hea 10 G    1  ****  **** 0    0    0    0    sp_hea 500   1000 0    0x0000 0x0000 2    **** 7    1    **** 0
+2 Cure    502  602  ip_cur 25 G    1  1_3   **** 6    6    6    6    sp_cur 500   1000 0    0x0000 0x0000 1    **** 7    **** **** 1
+3 Push    503  603  ip_psh 15 -    1  ****  **** 0    0    0    0    sp_psh 500   1000 0    0x003f 0x0040 **** 5    **** 9    **** 0
+4 Stance  504  604  ip_sta 0  -    2  ****  **** -1   **** **** 1    sp_sta 0     0    0    0x0000 0x0000 **** **** **** **** **** 0
+5 Fear    505  605  ip_fea 10 E    1  ****  **** 0    0    0    0    sp_fea 500   1000 0    0x0000 0x0000 9    3    **** 7    **** 0"
         }
         "baseitems" => {
             "

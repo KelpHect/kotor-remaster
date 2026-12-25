@@ -220,6 +220,61 @@ fn k1_new_characters_start_like_those_of_the_original() {
     assert!([FeatId(43), FeatId::JEDI_DEFENSE].iter().all(|feat| guardian.sheet().feats.contains(feat)));
 }
 
+/// The rows of the screens for feats and powers. Every power needs the one before it in its chain.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn k1_feats_and_powers_stand_in_chains() {
+    let rules = k1();
+    let chains = rules.power_chains(|_| true);
+    assert_eq!((chains.len(), chains.iter().flatten().count()), (17, 44), "every power has a place");
+    for pair in chains.iter().flat_map(|chain| chain.windows(2)) {
+        let needed = &rules.power(pair[1]).expect("a power").prerequisites;
+        assert!(needed.contains(&pair[0]), "{pair:?}");
+    }
+    let firsts: Vec<u16> = chains.iter().map(|chain| chain[0].0).collect();
+    assert_eq!(firsts, [10, 18, 8, 22, 41, 42, 6, 46, 47, 50, 45, 16, 43, 23, 15, 48, 49]);
+
+    let feats: Vec<Vec<u16>> = first_level(&rules, ClassId::SOLDIER)
+        .feat_chains()
+        .into_iter()
+        .map(|chain| chain.into_iter().map(|feat| feat.0).collect())
+        .collect();
+    assert_eq!(feats[0], [3, 9, 85], "two weapons come first");
+    assert_eq!(feats[1], [5, 6, 4], "light, medium and heavy armor");
+    assert_eq!(feats.len(), 19);
+    assert!(feats.iter().all(|chain| chain.len() == 3));
+    let scoundrel = first_level(&rules, ClassId::SCOUNDREL).feat_chains();
+    assert!(scoundrel.contains(&vec![FeatId(39), FeatId(32)]), "scoundrels never master a weapon");
+}
+
+/// The screens have no way to show a chain with a gap in it.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_companions_of_k1_know_their_powers_in_order() {
+    let install = open("KOTOR_INSTALL");
+    let rules = load(&install);
+    let names = ["bastilla", "cand", "carth", "hk47", "jolee", "juhani", "mission", "t3m4", "zaalbar"];
+    let mut jedi = 0;
+    for name in names.map(|name| ResRef::new(&format!("p_{name}")).expect("a name")) {
+        let bytes = install.read(ResId { name, kind: ResType::UTC }).expect("a companion");
+        let template = Utc::read(&Gff::read(&bytes).expect("a whole template").root, CodePage::Western);
+        let sheet = rules.read_sheet(&template).expect("a sheet");
+        let shown = rules.power_chains(|power| sheet.knows(power));
+        let known = sheet.classes.iter().map(|class| class.powers.len()).sum::<usize>();
+        assert_eq!(shown.iter().flatten().count(), known, "{name} shows all powers");
+        jedi += u8::from(known > 0);
+        for chain in rules.power_chains(|_| true) {
+            let steps: Vec<bool> = chain.iter().map(|power| sheet.knows(*power)).collect();
+            assert!(steps.is_sorted_by(|before, after| before >= after), "{name}: {chain:?} {steps:?}");
+        }
+        for chain in rules.feat_chains(|_| true) {
+            let steps: Vec<bool> = chain.iter().map(|feat| sheet.feats.contains(feat)).collect();
+            assert!(steps.is_sorted_by(|before, after| before >= after), "{name}: {chain:?} {steps:?}");
+        }
+    }
+    assert_eq!(jedi, 3);
+}
+
 /// The rows of the screens for skills: a scout with 8 in intelligence, whose awareness is a class skill and whose
 /// persuasion isn't.
 #[test]

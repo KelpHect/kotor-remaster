@@ -11,6 +11,7 @@ mod alignment;
 mod base_item;
 mod body;
 mod bonus;
+mod chain;
 mod class;
 mod combat;
 mod creation;

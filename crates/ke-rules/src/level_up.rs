@@ -102,6 +102,14 @@ impl<'a> LevelUp<'a> {
         &self.sheet
     }
 
+    pub(crate) fn rules(&self) -> &'a Rules {
+        self.rules
+    }
+
+    pub(crate) fn class(&self) -> &'a Class {
+        self.class
+    }
+
     /// The level in the class.
     fn class_level(&self) -> u8 {
         self.start.current_class().map_or(0, |entry| entry.level)

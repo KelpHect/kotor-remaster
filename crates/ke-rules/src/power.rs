@@ -1,3 +1,4 @@
+use crate::chain::{ChainPlace, Purpose};
 use crate::class::{Rank, recommended};
 use crate::table::{Column, Table, TableError};
 use crate::{Alignment, AlignmentGroup, ClassId, PowerId};
@@ -32,6 +33,8 @@ pub struct Power {
     pub required_items: u32,
     pub light_rank: Rank,
     pub dark_rank: Rank,
+    /// Where the screens show it. Some powers of K2 have no place.
+    pub(crate) chain: Option<ChainPlace>,
     /// The character level that each class needs, by the number of the class.
     min_levels: Vec<Option<u8>>,
 }
@@ -120,6 +123,13 @@ pub(crate) fn read_powers(table: &Table, class_levels: &[Option<&str>]) -> Resul
     let required = table.column("requireitemmask")?;
     let light = table.column("light_recom")?;
     let dark = table.column("dark_recom")?;
+    // The first of them that isn't empty counts.
+    let purposes = [
+        (Purpose::Helping, table.column("forcefriendly")?),
+        (Purpose::Harming, table.column("forcehostile")?),
+        (Purpose::Passive, table.column("forcepassive")?),
+    ];
+    let step = table.column("forcepriority")?;
     let levels = class_levels.iter().map(|name| name.map(|name| table.column(name)).transpose());
     let levels = levels.collect::<Result<Vec<_>, _>>()?;
     let rank = |column: Column, row| {
@@ -162,6 +172,9 @@ pub(crate) fn read_powers(table: &Table, class_levels: &[Option<&str>]) -> Resul
             required_items: required.number(row)?,
             light_rank: rank(light, row)?,
             dark_rank: rank(dark, row)?,
+            chain: purposes.iter().find_map(|(purpose, column)| {
+                Some(ChainPlace { purpose: *purpose, line: column.find(row)?, step: step.int(row) })
+            }),
             // K2 writes -1 for a class that never learns the power.
             min_levels: levels
                 .iter()
