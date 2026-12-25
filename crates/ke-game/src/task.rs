@@ -139,8 +139,9 @@ pub fn clear(world: &mut World, id: ObjectId) {
 }
 
 /// How many tasks an object may end in one turn. The original gives each object a millisecond instead, and some scripts need
-/// that: they add a task again each time it ends, which it does at once when it can't be done.
-const LIMIT: usize = 1000;
+/// that: they add a task again each time it ends, which it does at once when it can't be done, or do nothing but add
+/// themselves again while somebody talks. No list that ends by itself is as long as this in the games.
+const LIMIT: usize = 32;
 
 /// Works on the tasks of an object until one of them takes longer than this turn (K1 0x0057f4a0).
 pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {

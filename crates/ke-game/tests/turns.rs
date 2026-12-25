@@ -122,3 +122,20 @@ fn an_event_brings_a_new_creature_to_life_first() {
     assert_eq!(play.step(), [ran("enter", area), ran("spawn", creature), ran("piece of enter", creature)]);
     assert_eq!(play.output.printed, ["7"]);
 }
+
+#[test]
+fn a_script_that_adds_itself_again_and_again_leaves_the_others_their_turns() {
+    let mut play = Play::new(Game::K1);
+    let again = Code::new().int(-1).object(0).string("again").call(Action::ExecuteScript);
+    play.script("again", Code::new().piece(again).call(Action::ActionDoCommand).end());
+    play.script("spawn", nothing());
+    let [restless, other] = ["restless", "other"].map(|tag| play.creature(tag, 0.0));
+    play.hook(other, Hook::Spawn, "spawn");
+    play.run("again", restless);
+    for _ in 0..3 {
+        let runs = play.step();
+        assert!(runs.iter().any(|(_, object)| *object == restless), "it goes on in every step");
+        assert!(runs.len() < 100, "{} runs in one step", runs.len());
+    }
+    assert!(play.world.objects.get(other).is_some_and(|other| other.creature().is_some_and(|it| it.routine.spawned)));
+}
