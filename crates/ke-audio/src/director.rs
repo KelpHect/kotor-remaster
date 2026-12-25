@@ -11,7 +11,7 @@ use crate::emitters::Emitters;
 use crate::groups::Volumes;
 use crate::library::{Library, Walls};
 use crate::mixer::{Mixer, MovieFeed, RATE};
-use crate::playing::{Key, Life, Pitch, Playing, Request};
+use crate::playing::{Hearing, Key, Life, Pitch, Playing, Request};
 use crate::score::Score;
 use crate::stage::{Stage, sample, stream};
 use crate::tables::Tables;
@@ -80,6 +80,10 @@ impl Director {
 
     pub fn set_listener(&mut self, listener: Listener) {
         self.stage.playing.set_listener(listener);
+    }
+
+    pub fn set_hearing(&mut self, hearing: Hearing) {
+        self.stage.playing.set_hearing(hearing);
     }
 
     pub fn set_echoes(&mut self, echoes: Echoes) {

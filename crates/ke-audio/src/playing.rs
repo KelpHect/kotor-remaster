@@ -22,6 +22,16 @@ const WALLS_EVERY: u64 = millis(175);
 /// Frames that are decoded in one go.
 const CHUNK: usize = 1024;
 
+/// How sounds with a place are shared between the ears.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Hearing {
+    /// As the original does it, for speakers and headphones alike.
+    #[default]
+    Original,
+    /// Only for headphones: as a head would hear it, so that ahead, behind and above can be told apart.
+    Headphones,
+}
+
 /// How many frames are mixed in this time.
 pub(crate) const fn millis(count: u32) -> u64 {
     count as u64 * (RATE / 1000) as u64
@@ -252,6 +262,7 @@ pub(crate) struct Playing {
     /// The room the listener is in, if it has an echo, and how rooms echo.
     room: u8,
     echoes: Echoes,
+    hearing: Hearing,
 }
 
 /// What came of trying to start a sound.
@@ -288,6 +299,7 @@ impl Playing {
             in_conversation: false,
             room: 0,
             echoes: Echoes::Original,
+            hearing: Hearing::Original,
         };
         (this, mixer)
     }
@@ -335,6 +347,10 @@ impl Playing {
         // The first row and the last one, "no reverb", mean no echo, and so do all numbers after them (K1 0x005d66d0).
         self.room = if (1..=22).contains(&environment) { environment } else { 0 };
         self.enter_room();
+    }
+
+    pub fn set_hearing(&mut self, hearing: Hearing) {
+        self.hearing = hearing;
     }
 
     pub fn set_echoes(&mut self, echoes: Echoes) {
@@ -397,7 +413,7 @@ impl Playing {
             fade: None,
             hidden: 0.0,
             measured: 0,
-            level: Level::default(),
+            level: Level::SILENT,
             is_complete: false,
         });
         let outcome = match kind {
@@ -434,7 +450,7 @@ impl Playing {
             if let State::Playing { voice, motion, .. } = sound.state {
                 // A voice can only end after it began.
                 if motion == Motion::Unstarted {
-                    self.desk.start(voice, sound.rate, Level::default());
+                    self.desk.start(voice, sound.rate, Level::SILENT);
                 }
                 self.desk.stop(voice);
             }
@@ -577,7 +593,7 @@ impl Playing {
         (sound.state, sound.since, sound.fade, sound.is_complete) = (State::Waiting, count, None, false);
         sound.decoder.rewind();
         if motion == Motion::Unstarted {
-            self.desk.start(voice, RATE, Level::default());
+            self.desk.start(voice, RATE, Level::SILENT);
         }
         self.desk.stop(voice);
     }
@@ -748,10 +764,16 @@ impl Playing {
         let heard = match (kind, sound.request.place) {
             (Kind::Placed, Some(place)) => (self.rules.place)(&self.listener, place, sound.reach, sound.hidden),
             (Kind::Stream, Some(place)) => place::stream(&self.listener, place, sound.reach, sound.hidden),
-            _ => Level { ears: [1.0; 2], room: 0.0 },
+            _ => Level { ears: [1.0; 2], ..Level::SILENT },
+        };
+        let heard = match sound.request.place {
+            Some(place) if self.hearing == Hearing::Headphones && heard.room > 0.0 => {
+                place::for_headphones(heard, &self.listener, place)
+            }
+            _ => heard,
         };
         let echo = if self.has_echo() && sound.request.echoes { ECHO } else { 0.0 };
-        Level { ears: heard.ears.map(|ear| ear * level), room: heard.room * level * echo }
+        Level { ears: heard.ears.map(|ear| ear * level), room: heard.room * level * echo, toward: heard.toward }
     }
 }
 
@@ -1108,6 +1130,27 @@ pub(crate) mod tests {
         assert_eq!(rooms(&mut test), [0.0]);
         test.playing.set_echoes(Echoes::Rich);
         assert_eq!(rooms(&mut test), [0.6]);
+    }
+
+    #[test]
+    fn headphones_hear_a_sound_from_the_right_earlier_on_the_right() {
+        for game in [Game::K1, Game::K2] {
+            let mut test = Test::new(game, &[]);
+            test.playing.set_hearing(Hearing::Headphones);
+            test.play(at(sound("half", SoundGroup::Spell, Life::Once), 2.0, 0.0)).expect("it plays");
+            let out = test.run(10);
+            let first = |ear: usize| out.iter().position(|frame| frame[ear].abs() > 1e-3).expect("it is heard");
+            assert_eq!(first(1), 0);
+            assert!((25..35).contains(&first(0)), "{} frames later", first(0));
+            // A steady level goes around the head, so both ears hear the same after a moment.
+            let [left, right] = test.run(200)[9000];
+            assert!((left - right).abs() < 1e-3 && left > 0.2, "{left} and {right}");
+            // Sounds without a place have no direction.
+            let mut test = Test::new(game, &[]);
+            test.playing.set_hearing(Hearing::Headphones);
+            test.play(sound("half", SoundGroup::Spell, Life::Once)).expect("it plays");
+            assert!(test.run(10).iter().all(|frame| frame[0] == frame[1] && frame[0] > 0.2));
+        }
     }
 
     #[test]

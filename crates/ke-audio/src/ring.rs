@@ -45,6 +45,13 @@ impl Ring {
         self.word(self.read.load(Ordering::Relaxed).wrapping_add(index)).load(Ordering::Relaxed)
     }
 
+    /// The oldest words that can be read, as many as asked for. There have to be so many.
+    pub fn oldest(&self, count: usize) -> impl Iterator<Item = u64> {
+        let start = self.read.load(Ordering::Relaxed) & (self.words.len() - 1);
+        let (wrapped, rest) = self.words.split_at(start);
+        rest.iter().chain(wrapped).take(count).map(|word| word.load(Ordering::Relaxed))
+    }
+
     /// Gives up the oldest words, which makes room for new ones.
     pub fn skip(&self, count: usize) {
         self.read.store(self.read.load(Ordering::Relaxed).wrapping_add(count), Ordering::Release);
@@ -73,6 +80,7 @@ mod tests {
         ring.write(4..=9);
         assert_eq!(ring.room(), 0);
         assert_eq!([0, 1, 2, 3].map(|index| ring.get(index)), [3, 4, 5, 6], "there was room for three more");
+        assert_eq!(ring.oldest(3).collect::<Vec<_>>(), [3, 4, 5]);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod adpcm;
+mod audio;
 mod decoder;
 mod director;
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod echo;
 mod emitters;
 mod file;
 mod groups;
+mod head;
 mod library;
 mod mixer;
 mod mp3;
@@ -21,16 +23,16 @@ mod playing;
 mod random;
 mod ring;
 mod score;
-mod sound;
 mod stage;
 mod tables;
 
+pub use audio::{Audio, MovieSound, Setting, Studio};
 pub use decoder::Decoder;
 pub use echo::Echoes;
 pub use file::{Channels, SoundInfo};
 pub use library::{Library, SoundFile, Walls};
 pub use mixer::{Mixer, RATE};
-pub use sound::{MovieSound, Setting, Sound, Studio};
+pub use playing::Hearing;
 pub use tables::Tables;
 
 #[cfg(test)]

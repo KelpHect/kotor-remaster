@@ -9,6 +9,7 @@ use crate::director::Director;
 use crate::echo::Echoes;
 use crate::library::{Library, Walls};
 use crate::mixer::{Mixer, MovieFeed, RATE};
+use crate::playing::Hearing;
 use crate::tables::Tables;
 
 /// How often it is looked what plays next and has to be decoded.
@@ -25,6 +26,8 @@ pub enum Setting {
     Player(SoundSettings),
     /// How rooms echo.
     Echoes(Echoes),
+    /// How sounds with a place are shared between the ears.
+    Hearing(Hearing),
     /// Where files are read from from now on, such as after another module was mounted.
     Library(Box<dyn Library + Send>),
     /// What stands between the listener and the sounds of the area.
@@ -37,6 +40,7 @@ impl Setting {
             Self::Listener(listener) => director.set_listener(listener),
             Self::Player(settings) => director.set_volumes(&settings),
             Self::Echoes(echoes) => director.set_echoes(echoes),
+            Self::Hearing(hearing) => director.set_hearing(hearing),
             Self::Library(library) => director.set_library(library),
             Self::Walls(walls) => director.set_walls(walls),
         }
@@ -55,14 +59,14 @@ enum Message {
 ///
 /// Nothing here waits for that thread or for a sound device, and nothing comes back.
 #[derive(Debug)]
-pub struct Sound {
+pub struct Audio {
     /// Prepared here, because only the director's thread has the desk.
     movie: MovieFeed,
     messages: Option<Sender<Message>>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl Sound {
+impl Audio {
     /// Starts the sound. The mixer that comes with it gives the samples to whoever plays them.
     ///
     /// # Errors
@@ -179,7 +183,7 @@ impl Drop for MovieSound {
     }
 }
 
-impl Drop for Sound {
+impl Drop for Audio {
     fn drop(&mut self) {
         self.messages = None;
         if let Some(thread) = self.thread.take() {
@@ -232,9 +236,9 @@ mod tests {
 
     #[test]
     fn a_sound_reaches_the_mixer_through_its_thread() {
-        let (sound, mut mixer) = Sound::start(tables(Game::K2), Box::new(library())).expect("a thread");
-        sound.set(Setting::Player(full()));
-        sound.step(1, vec![SoundEvent::Music(MusicChange::Menu(ResRef::new("day")))]);
+        let (audio, mut mixer) = Audio::start(tables(Game::K2), Box::new(library())).expect("a thread");
+        audio.set(Setting::Player(full()));
+        audio.step(1, vec![SoundEvent::Music(MusicChange::Menu(ResRef::new("day")))]);
         let start = Instant::now();
         let mut out = [[0.0; 2]; 480];
         while out[479] != [0.5; 2] {
@@ -242,7 +246,7 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
             mixer.mix(&mut out);
         }
-        drop(sound);
+        drop(audio);
         // The mixer needs nobody behind it.
         for _ in 0..100 {
             mixer.mix(&mut out);
@@ -252,9 +256,9 @@ mod tests {
 
     #[test]
     fn movies_bring_their_own_sound_and_clock() {
-        let (sound, mut mixer) = Sound::start(tables(Game::K1), Box::new(library())).expect("a thread");
-        sound.set(Setting::Player(SoundSettings { movies: 50, ..full() }));
-        let mut movie = sound.movie(24_000);
+        let (audio, mut mixer) = Audio::start(tables(Game::K1), Box::new(library())).expect("a thread");
+        audio.set(Setting::Player(SoundSettings { movies: 50, ..full() }));
+        let mut movie = audio.movie(24_000);
         assert_eq!(movie.played(), Duration::ZERO);
         // A quarter of a second, and a tone that shows whether anything is missing.
         let frames: Vec<[f32; 2]> = (0..6000).map(|time| [time as f32 / 6000.0; 2]).collect();
@@ -282,7 +286,7 @@ mod tests {
         assert_eq!(movie.played(), Duration::from_millis(250));
 
         // The end of an old movie doesn't touch the next one.
-        let mut next = sound.movie(48_000);
+        let mut next = audio.movie(48_000);
         next.write(&[[0.5; 2]; 10_000]);
         drop(movie);
         let mut out = [[0.0; 2]; 480];
@@ -293,7 +297,7 @@ mod tests {
         }
         assert_eq!(out[479], [0.25; 2]);
         // Another one waits until this one is silent.
-        let mut last = sound.movie(48_000);
+        let mut last = audio.movie(48_000);
         assert_eq!(last.room(), 0);
         drop(next);
         while last.room() == 0 {
@@ -337,12 +341,16 @@ mod tests {
     #[test]
     fn the_mixer_never_allocates_and_never_waits_for_the_other_thread() {
         assert_eq!(count_allocations(|| drop(std::hint::black_box(Box::new(1)))), 2, "allocations are counted");
-        let (sound, mut mixer) = Sound::start(tables(Game::K1), Box::new(library())).expect("a thread");
-        let thread = sound.thread.as_ref().expect("it runs");
+        let (audio, mut mixer) = Audio::start(tables(Game::K1), Box::new(library())).expect("a thread");
+        let thread = audio.thread.as_ref().expect("it runs");
         let mut block = [[0.0; 2]; 480];
         let mut is_heard = false;
         for step in 0..3000_u64 {
-            sound.step(step, busy_step(step));
+            if step == 1500 {
+                audio.set(Setting::Hearing(Hearing::Headphones));
+                audio.set(Setting::Echoes(Echoes::Rich));
+            }
+            audio.step(step, busy_step(step));
             // A different moment each time.
             let start = Instant::now();
             while start.elapsed() < Duration::from_micros(step * 37 % 400) {
@@ -359,10 +367,10 @@ mod tests {
 
     #[test]
     fn nobody_waits_for_a_device() {
-        let (sound, _mixer) = Sound::start(tables(Game::K1), Box::new(library())).expect("a thread");
+        let (audio, _mixer) = Audio::start(tables(Game::K1), Box::new(library())).expect("a thread");
         for step in 0..10_000 {
-            sound.step(step, vec![SoundEvent::Interface(0)]);
+            audio.step(step, vec![SoundEvent::Interface(0)]);
         }
-        drop(sound);
+        drop(audio);
     }
 }

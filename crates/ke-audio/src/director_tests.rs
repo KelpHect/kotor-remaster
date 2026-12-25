@@ -8,10 +8,10 @@ use ke_frame::{
 };
 use ke_math::Vec3;
 
+use crate::audio::{Setting, Studio};
 use crate::groups::tests::groups;
 use crate::mixer::RATE;
 use crate::playing::tests::MadeUp;
-use crate::sound::{Setting, Studio};
 use crate::tables::{Feet, Tables, Track};
 
 fn name(text: &str) -> ResRef {

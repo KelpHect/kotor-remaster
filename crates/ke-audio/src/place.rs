@@ -20,7 +20,7 @@ pub(crate) fn between_ears(listener: &Listener, place: Vec3, reach: Reach, hidde
     }
     let ears = [side * volume, (1.0 - side) * volume];
     // Walls don't keep away what the room echoes.
-    Level { ears: ears.map(|ear| ear * (1.0 - hidden)), room: loudness(ears) }
+    Level { ears: ears.map(|ear| ear * (1.0 - hidden)), room: loudness(ears), toward: None }
 }
 
 /// What is heard of a short sound of full level in K2, as Miles 9 does it (`Mss32.dll` 0x10015ec0).
@@ -41,7 +41,7 @@ pub(crate) fn between_speakers(listener: &Listener, place: Vec3, reach: Reach, h
     }
     // A sound in the middle of its own two channels has this much in each (0x10019280).
     let middle = 0.5_f32.powf(0.3);
-    Level { ears: ears.map(|ear| ear * middle * volume * (1.0 - hidden)), room: volume }
+    Level { ears: ears.map(|ear| ear * middle * volume * (1.0 - hidden)), room: volume, toward: None }
 }
 
 /// Where a place lies, and how far away it is.
@@ -69,7 +69,7 @@ fn falloff(distance: f32, reach: Reach) -> f32 {
 pub(crate) fn stream(listener: &Listener, place: Vec3, reach: Reach, hidden: f32) -> Level {
     // The games take these for sounds without a place.
     if place == Vec3::ZERO || reach.far <= 0.0 || reach.near >= reach.far {
-        return Level { ears: [1.0; 2], room: 0.0 };
+        return Level { ears: [1.0; 2], ..Level::SILENT };
     }
     let (direction, distance) = towards(listener, place);
     let mut volume = if distance > reach.near { (reach.far - distance) / (reach.far - reach.near) } else { 1.0 };
@@ -88,7 +88,17 @@ pub(crate) fn stream(listener: &Listener, place: Vec3, reach: Reach, hidden: f32
     }
     let volume = (volume * (1.0 - hidden)).clamp(0.0, 1.0);
     // Miles makes both ears this loud for a place between them (`Mss32.dll` 0x2112a940).
-    Level { ears: [volume * (1.0 - pan).powf(0.3), volume * pan.powf(0.3)], room: volume }
+    Level { ears: [volume * (1.0 - pan).powf(0.3), volume * pan.powf(0.3)], room: volume, toward: None }
+}
+
+/// The same sound for headphones: as strong as both ears together had it, and with its direction for the model of the head.
+pub(crate) fn for_headphones(level: Level, listener: &Listener, place: Vec3) -> Level {
+    let (direction, distance) = towards(listener, place);
+    let [left, right] = level.ears;
+    let axes = [listener.forward.cross(listener.up), listener.up, listener.forward];
+    let toward =
+        if distance > 1e-4 { axes.map(|axis| axis.normalize_or_zero().dot(direction)) } else { [0.0, 0.0, 1.0] };
+    Level { ears: [((left * left + right * right) / 2.0).sqrt(); 2], toward: Some(toward), ..level }
 }
 
 /// The volume from which the law above gives these two ears (`Mss32.dll` 0x2112a800).
@@ -134,7 +144,7 @@ mod tests {
         close(heard(5.0), [0.5, 0.5]);
         close(heard(10.0), [0.25, 0.25]);
         close(heard(20.0), [0.125, 0.125]);
-        assert_eq!(heard(20.01), Level::default());
+        assert_eq!(heard(20.01), Level::SILENT);
     }
 
     #[test]
@@ -165,7 +175,7 @@ mod tests {
         close(heard(0.0, -3.0), [back * middle; 2]);
         close(heard(0.0, 10.0), [ahead * middle / 2.0; 2]);
         close(heard(0.0, 0.0), [FRAC_1_SQRT_2 * middle; 2]);
-        assert_eq!(heard(0.0, 21.0), Level::default());
+        assert_eq!(heard(0.0, 21.0), Level::SILENT);
         close(between_speakers(&listener(), at(0.0, 3.0), REACH, 0.5), [ahead * middle / 2.0; 2]);
     }
 
@@ -202,6 +212,18 @@ mod tests {
                 assert!(level.ears[0] > level.ears[1], "turned by {angle}");
             }
         }
+    }
+
+    #[test]
+    fn headphones_get_the_strength_of_both_ears_and_a_direction() {
+        let place = at(3.0, 3.0);
+        let level = between_ears(&listener(), place, REACH, 0.2);
+        let headphones = for_headphones(level, &listener(), place);
+        let power = |level: Level| level.ears.map(|ear| ear * ear).iter().sum::<f32>();
+        assert!((power(headphones) - power(level)).abs() < 1e-6 && headphones.room == level.room);
+        let [right, up, ahead] = headphones.toward.expect("a direction");
+        assert!((right - FRAC_1_SQRT_2).abs() < 1e-6 && (ahead - FRAC_1_SQRT_2).abs() < 1e-6 && up == 0.0);
+        assert_eq!(for_headphones(level, &listener(), listener().place).toward, Some([0.0, 0.0, 1.0]));
     }
 
     #[test]

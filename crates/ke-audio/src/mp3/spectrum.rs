@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use super::bits::Bits;
 use super::header::Header;
 use super::side::{Bands, Granule, Shape};
@@ -118,9 +120,18 @@ fn gains(header: Header, granule: &Granule, bands: &Bands, scales: &Scales) -> [
     gains
 }
 
+/// The heights that stored numbers stand for: their power of 4/3.
+fn height(size: u32) -> f32 {
+    size as f32 * (size as f32).cbrt()
+}
+
+/// Those of the numbers that nearly all values have.
+static HEIGHTS: LazyLock<[f32; 15]> = LazyLock::new(|| std::array::from_fn(|size| height(size as u32)));
+
 fn read_pairs<'a>(book: usize, pairs: impl Iterator<Item = (&'a mut [f32; 2], f32)>, bits: &mut Bits<'_>) {
     let start = usize::from(BOOKS[book]);
     let long_value_bits = LONG_VALUE_BITS[book].into();
+    let heights = &*HEIGHTS;
     for (pair, gain) in pairs {
         let mut width = 5;
         let mut code = CODES[start + bits.peek(width) as usize];
@@ -131,13 +142,12 @@ fn read_pairs<'a>(book: usize, pairs: impl Iterator<Item = (&'a mut [f32; 2], f3
         }
         bits.skip((code >> 8) as u32);
         for (value, half) in pair.iter_mut().zip([code & 15, code >> 4 & 15]) {
-            let mut size = half as u32;
-            if size == 15 {
-                size += bits.take(long_value_bits);
-            }
-            if size != 0 {
-                *value = signed(size as f32 * (size as f32).cbrt() * gain, bits);
-            }
+            let height = match half {
+                0 => continue,
+                15 => height(15 + bits.take(long_value_bits)),
+                size => heights[size as usize],
+            };
+            *value = signed(height * gain, bits);
         }
     }
 }
