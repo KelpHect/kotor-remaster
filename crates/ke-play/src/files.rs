@@ -27,6 +27,13 @@ pub struct Files {
     last: Option<(ResRef, Content)>,
 }
 
+/// A copy shares the opened archives and has no module in memory.
+impl Clone for Files {
+    fn clone(&self) -> Self {
+        Self { install: self.install.clone(), texts: Arc::clone(&self.texts), last: None }
+    }
+}
+
 impl Files {
     /// Opens the game in a folder, which is only read.
     ///

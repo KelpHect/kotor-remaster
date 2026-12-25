@@ -10,9 +10,11 @@ use ke_reflect::{CommandError, Deadline, Reflect, commands};
 use crate::files::{Files, Library, make_step};
 use crate::player::{LineReport, Player, Sight};
 use crate::recording::{Recorder, Recording, Reload};
+use crate::results::Results;
 use crate::route::Route;
-use crate::start::{Routes, Start};
+use crate::start::{RouteStart, Routes, Start};
 use crate::troubles::{Trouble, Troubles};
+use crate::visit::{Visit, visit_all};
 
 /// A game that is played without hands, and the commands for it.
 ///
@@ -104,6 +106,27 @@ struct FirstDifference {
     changes: Vec<String>,
     /// How many parts were different.
     count: u32,
+}
+
+/// What visits of modules found.
+#[derive(Debug, Reflect)]
+struct Visits {
+    visits: Vec<Visit>,
+}
+
+/// How far the games can be played.
+#[derive(Debug, Reflect)]
+struct Checked {
+    /// The file with everything that was found.
+    page: String,
+    /// How many routes there are.
+    routes: u32,
+    /// How many of them can be played to their end.
+    passed: u32,
+    /// How many modules there are.
+    modules: u32,
+    /// In how many of them nothing went wrong.
+    without_trouble: u32,
 }
 
 #[commands]
@@ -254,6 +277,86 @@ impl Session {
             recorded: recording.steps(),
             first_difference: difference,
         })
+    }
+
+    /// Visits modules of an installed game: each opens in a new campaign, the player arrives, and some time passes.
+    fn visit(
+        &self,
+        /// The folder of the installed game.
+        folder: String,
+        /// The modules, with commas between them. All of them when none is given.
+        #[reflect(default)]
+        modules: String,
+        /// How many seconds of the game to stay in each.
+        #[reflect(default = 60, range = 3..=36_000)]
+        seconds: u32,
+    ) -> Result<Visits, CommandError> {
+        let files = Files::open(folder).map_err(refused)?;
+        let named = modules.split(',').filter(|name| !name.is_empty());
+        let named = named.map(|name| ResRef::new(name).ok_or_else(|| format!("{name} is no name of a module")));
+        let mut modules = named.collect::<Result<Vec<_>, _>>()?;
+        if modules.is_empty() {
+            modules = files.install().modules().map_err(refused)?;
+        }
+        Ok(Visits { visits: visit_all(&files, &modules, seconds) })
+    }
+
+    /// Plays every route and visits every module, and writes a page that says how far the games can be played.
+    fn check(
+        &self,
+        /// The page to write, a file in Markdown.
+        page: String,
+        /// The folder of the first game. Without it nothing of it is checked.
+        #[reflect(default)]
+        k1: Option<String>,
+        /// The folder of the second game.
+        #[reflect(default)]
+        k2: Option<String>,
+        /// The folder of the route files.
+        #[reflect(default = String::from("engine/tests/walk"))]
+        routes: String,
+        /// How many seconds of the game to stay in each module.
+        #[reflect(default = 60, range = 3..=36_000)]
+        seconds: u32,
+    ) -> Result<Checked, CommandError> {
+        let mut results = Results::default();
+        let mut visits = Vec::new();
+        for folder in [k1, k2].into_iter().flatten() {
+            let files = Files::open(folder).map_err(refused)?;
+            let game = files.game();
+            for route in Routes::of_the_repository().iter().filter(|route| route.game == game) {
+                let file = Path::new(&routes).join(format!("{}.walk", route.route));
+                match play_route(&mut files.clone(), route, &file) {
+                    Ok(player) => results.add_route(&route.route, &player),
+                    Err(problem) => results.add_broken_route(&route.route, problem),
+                }
+            }
+            visits.push((game, visit_all(&files, &files.install().modules().map_err(refused)?, seconds)));
+        }
+        visits.into_iter().for_each(|(game, visits)| results.add_visits(game, visits));
+        fs::write(&page, results.page()).map_err(|error| format!("{page}: {error}"))?;
+        let ((passed, routes), (quiet, modules)) = (results.routes(), results.modules());
+        let count = |number: usize| number as u32;
+        Ok(Checked {
+            page,
+            routes: count(routes),
+            passed: count(passed),
+            modules: count(modules),
+            without_trouble: count(quiet),
+        })
+    }
+}
+
+/// Plays a route from its start to its end.
+fn play_route(files: &mut Files, start: &RouteStart, file: &Path) -> Result<Player, String> {
+    let text = fs::read_to_string(file).map_err(|error| error.to_string())?;
+    let mut player = Player::new(Route::read(&text).map_err(|error| error.to_string())?);
+    let mut world = start.start.world(files, 1).map_err(|error| error.to_string())?;
+    let mut output = Output::default();
+    loop {
+        let content = files.module(world.module.name).map_err(|error| error.to_string())?;
+        let Some(input) = player.act(Sight { world: &world, content, output: &output }) else { return Ok(player) };
+        make_step(&mut world, files, &input, &mut output).map_err(|error| error.to_string())?;
     }
 }
 

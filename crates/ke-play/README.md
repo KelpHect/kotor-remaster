@@ -11,6 +11,8 @@ This crate plays the games the way a person does, only without hands and eyes: i
 | `route/` | route files, read and checked as a whole |
 | `player/` | the player who follows a route |
 | `start.rs`, `routes.json` | where each route of the repository begins |
+| `visit.rs` | a visit of every module: what goes wrong there, how long steps take, whether memory grows |
+| `results.rs` | the page that says how far the games can be played |
 | `troubles.rs` | what went wrong in scripts and files, each kind once |
 
 ## Play a route
@@ -41,6 +43,21 @@ is another one, it names the first such step, and the parts that are different a
 the whole world (every 30 seconds of the game, and at the end). With `reload_every` the game is saved and loaded on the way,
 which must change nothing. A recording belongs to the files of the game and to the program: it holds names and texts of the
 game, so it doesn't belong into the repository.
+
+## See how far the games can be played
+
+```bat
+cargo build --release -p ke-engine -p ke-tools
+target\release\ke --time-limit 3600 check page=results.md k1=C:\Games\swkotor k2=C:\Games\swkotor2
+```
+
+`check` plays all routes of `routes.json`, visits every module of both games, and writes a page with the routes that reach
+their end, the first line that fails in the others, the modules, and everything that went wrong, with what is in most places
+first. `visit` looks at single modules and answers in JSON.
+
+A module is visited three times. That has to lead to the same world each time, and the shortest time of each step is the one
+that counts, because other programs disturb every visit at another moment. "The first time" is the longest step of the first
+visit, which also decodes files that nothing needed before. Times only mean something in a release build.
 
 ## Teach the player something new
 

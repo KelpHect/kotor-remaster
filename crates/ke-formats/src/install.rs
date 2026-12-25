@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -86,6 +87,26 @@ impl Install {
             Err(ReadError::File { cause, .. }) if cause.kind() == io::ErrorKind::NotFound => Ok(table),
             Err(error) => Err(error),
         }
+    }
+
+    /// The names of all modules, in alphabetical order.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Windows can't list a folder.
+    pub fn modules(&self) -> Result<Vec<ResRef>, ReadError> {
+        let mut names = BTreeSet::new();
+        for folder in folders(&self.root, self.game)? {
+            for file in list(&self.root.join(folder).join("modules"))? {
+                let name = file.file_stem().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+                let extension = file.extension().unwrap_or_default().to_ascii_lowercase();
+                // A module of RIM files has a second one for its templates and scripts, called `_s`.
+                if extension == "mod" || extension == "rim" && !name.ends_with("_s") {
+                    names.extend(ResRef::new(&name));
+                }
+            }
+        }
+        Ok(names.into_iter().collect())
     }
 
     /// Every resource of every archive and folder, whether the game would ever use it or not.

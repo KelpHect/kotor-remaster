@@ -219,3 +219,15 @@ fn k2_streams_are_found_by_name() {
     let folders = [("streamvoice/", Stream::Voice), ("streammusic/", Stream::Music), ("streamsounds/", Stream::Effect)];
     assert_eq!(unreachable_streams(&install("KOTOR2_INSTALL"), &folders), 4);
 }
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL and KOTOR2_INSTALL"]
+fn every_module_of_both_games_is_listed_once() {
+    for (variable, count, first, last) in
+        [("KOTOR_INSTALL", 117, "danm13", "unk_m44ac"), ("KOTOR2_INSTALL", 82, "001ebo", "950cor")]
+    {
+        let modules = install(variable).modules().expect("the folder can be listed");
+        let ends = [modules.first(), modules.last()].map(|name| name.map(ResRef::as_str));
+        assert_eq!((modules.len(), ends), (count, [Some(first), Some(last)]), "{variable}");
+    }
+}
