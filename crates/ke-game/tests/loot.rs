@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::f32::consts::FRAC_PI_2;
+
 use common::goods::{CREDITS, MEDPAC, SWORD};
 use common::{Code, Play, nothing, ran};
 use ke_formats::gff::Value;
@@ -11,6 +13,7 @@ use ke_game::combat;
 use ke_game::item::{self, Screen};
 use ke_game::object::{Hook, Object, ObjectType};
 use ke_game::placeable::Pose;
+use ke_math::Vec3;
 use ke_script::Action;
 
 /// Some templates: a medpac, a sword, a relic that the story needs, and money.
@@ -168,6 +171,7 @@ fn some_beasts_stay_as_their_own_container() {
     play.utc("rancor", &[], &[], &[("Appearance_Type", Value::U16(1)), ("BodyBag", Value::U8(2))]);
     let rancor = play.open(&[("rancor", ResType::UTC)])[0];
     steps(&mut play, 2);
+    play.object(rancor).orientation = -Vec3::X;
     play.act(|ctx| combat::kill(ctx, rancor, hero));
     steps(&mut play, 220);
     let [body] = bags(&play)[..] else { panic!("a body") };
@@ -175,6 +179,7 @@ fn some_beasts_stay_as_their_own_container() {
     let placeable = object.placeable().expect("a placeable");
     assert_eq!((placeable.appearance, placeable.contents.is_corpse), (217, true));
     assert_eq!((placeable.contents.is_container, placeable.contents.vanishes, object.plot), (false, false, false));
+    assert_eq!((object.orientation, placeable.bearing), (-Vec3::X, FRAC_PI_2), "its walkmesh lies as the beast fell");
 }
 
 #[test]

@@ -6,7 +6,6 @@ use ke_formats::ResRef;
 use ke_formats::objects::{Source, Utc, Uti, Utm, Utp};
 use ke_frame::ObjectId;
 use ke_math::Vec3;
-use ke_math::real::atan2;
 use ke_script::{Action, Location, Text};
 
 use super::{Object, ObjectType, template};
@@ -46,7 +45,7 @@ fn create_object(ctx: &mut Ctx<'_>, kind: i32, template: Text, place: Arc<Locati
     let object = world.objects.get_mut(id)?;
     object.orientation = place.orientation;
     if let Some(placeable) = object.placeable_mut() {
-        placeable.bearing = atan2((-place.orientation.x).into(), place.orientation.y.into()) as f32;
+        placeable.bearing = template::angle(place.orientation);
     }
     let position = if kind == CREATURE { room(world, content, id, place.position) } else { place.position };
     world.objects.set_position(id, position);

@@ -8,6 +8,7 @@ use ke_formats::objects::{
 };
 use ke_formats::{Game, ResRef, TwoDa};
 use ke_frame::ObjectId;
+use ke_math::real::atan2;
 use ke_rules::{Alignment, Equipment, PowerId, Sheet};
 
 use super::{Balance, Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
@@ -371,4 +372,9 @@ pub(crate) fn store(from: &Utm, content: &Content) -> Object {
 /// 0x005853c0).
 pub(crate) fn bearing(angle: f32) -> ke_math::Vec3 {
     direction(f64::from(angle) + FRAC_PI_2)
+}
+
+/// The angle at which a placeable stands that looks this way (K1 0x004aa0f0).
+pub(crate) fn angle(direction: ke_math::Vec3) -> f32 {
+    atan2((-direction.x).into(), direction.y.into()) as f32
 }
