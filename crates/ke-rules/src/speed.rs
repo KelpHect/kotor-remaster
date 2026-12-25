@@ -1,4 +1,12 @@
-use crate::{Change, Effect, EffectKind, SpeedFactor};
+use crate::{Change, Creature, Effect, EffectKind, FeatId, SpeedFactor};
+
+impl Creature<'_> {
+    /// The factor of its speed, which K2's feat Mobility adds to. K1 0x004ec370, K2 0x00576610.
+    pub fn speed_factor(&self, of_effects: SpeedFactor) -> SpeedFactor {
+        let more = if self.has_feat(FeatId::MOBILITY) { 0.1 } else { 0.0 };
+        SpeedFactor::new(of_effects.value() + more)
+    }
+}
 
 /// The original changes the factor whenever an effect comes, by multiplying, but counts it anew by adding when one ends. So
 /// it depends on what has happened, and the game has to keep it.
@@ -38,6 +46,18 @@ fn share(percent: i32) -> f32 {
 mod tests {
     use super::*;
     use crate::Source;
+    use crate::testing::{creature, k2_rules, sheet};
+
+    #[test]
+    fn mobility_is_a_tenth_more() {
+        let (rules, mut sheet, equipment) = (k2_rules(), sheet(0, 1), crate::Equipment::default());
+        let factor = |sheet: &crate::Sheet, of_effects| {
+            creature(&rules, sheet, &equipment, &[]).speed_factor(SpeedFactor::new(of_effects)).value()
+        };
+        assert_eq!(factor(&sheet, 0.5), 0.5);
+        sheet.feats = vec![FeatId::MOBILITY];
+        assert_eq!([factor(&sheet, 0.5), factor(&sheet, 1.45)], [0.6, 1.5], "1.5 stays the limit");
+    }
 
     #[test]
     fn effects_multiply_when_they_come_and_add_up_when_one_goes() {

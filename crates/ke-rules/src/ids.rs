@@ -63,6 +63,7 @@ impl FeatId {
 
     // From here on only K2 has them. A name with a 1 is the first of a row of feats that build on each other.
 
+    pub const EVASION: Self = Self(125);
     /// The first of ten.
     pub const TARGETING_1: Self = Self(126);
     pub const CLOSE_COMBAT: Self = Self(139);
@@ -80,7 +81,10 @@ impl FeatId {
     pub const DUAL_STRIKE_1: Self = Self(190);
     pub const FINESSE_LIGHTSABERS: Self = Self(193);
     pub const FINESSE_MELEE_WEAPONS: Self = Self(194);
+    pub const MOBILITY: Self = Self(195);
     pub const REGENERATE_HIT_POINTS: Self = Self(196);
+    /// Without it somebody who hides walks. K2 0x00575df0.
+    pub const STEALTH_RUN: Self = Self(197);
     pub const SURVIVAL: Self = Self(199);
     pub const PERSONAL_CLOAKING_SHIELD: Self = Self(201);
     pub const MENTOR: Self = Self(202);
@@ -89,8 +93,11 @@ impl FeatId {
     pub const ECHANI_STRIKE_1: Self = Self(209);
     /// The first of eight.
     pub const UNARMED_SPECIALIST_1: Self = Self(212);
+    pub const SHIELD_BREAKER: Self = Self(220);
+    pub const REPULSOR_STRIKE_1: Self = Self(221);
     pub const WOOKIEE_TOUGHNESS_2: Self = Self(224);
     pub const WOOKIEE_TOUGHNESS_3: Self = Self(225);
+    pub const ASSASSIN_PROTOCOL_1: Self = Self(228);
     pub const MINE_IMMUNITY: Self = Self(238);
     /// The first of five.
     pub const PRECISE_SHOT_1: Self = Self(240);

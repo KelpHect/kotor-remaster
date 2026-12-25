@@ -29,6 +29,8 @@ pub struct CombatMove {
     pub knockdown: Option<Ability>,
     /// K2: whether it uses energy shields up faster. K2 0x00541fd0.
     pub breaks_shields: bool,
+    /// K2: whether a hit takes all energy shields away. K2 0x006df2a0.
+    pub drops_shields: bool,
 }
 
 impl CombatMove {
@@ -43,6 +45,7 @@ impl CombatMove {
         multiplier: 0,
         knockdown: None,
         breaks_shields: false,
+        drops_shields: false,
     };
 }
 
@@ -442,7 +445,7 @@ impl Creature<'_> {
         }
         let mut bonus = self.damage_strength(hit.strike) + self.damage_feats(self.is_shooting());
         bonus += self.weapon(hit.strike).map_or(0, |(_, base)| self.specialization(base));
-        bonus += hit.combat_move.map_or(0, |combat_move| combat_move.damage);
+        bonus += hit.combat_move.map_or(0, |combat_move| combat_move.damage) + self.fury;
         if self.active_form() == Some(Form::Makashi) {
             bonus += 3;
         }
@@ -1119,6 +1122,16 @@ mod tests {
         };
         assert_eq!([left(None), left(attacker.rules.combat_move(FeatId::POWER_BLAST))], [14, 11]);
         assert_eq!(left(combat_move), 2, "9 points, twice");
+    }
+
+    #[test]
+    fn a_fury_grows_with_every_kill() {
+        let fighter = k2_fighter(SWORD, &[], &[]);
+        let furious = Creature { fury: 4, ..fighter.as_creature() };
+        let total = |hit: &Hit, shown: &[u16]| {
+            furious.roll_damage(hit, &mut Protection::default(), &mut dice(shown.iter().copied())).total
+        };
+        assert_eq!([total(&hit(), &[5]), total(&Hit { is_critical: true, ..hit() }, &[5, 5])], [9, 18]);
     }
 
     #[test]

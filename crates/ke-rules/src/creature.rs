@@ -26,6 +26,8 @@ pub struct Creature<'a> {
     pub hit_points: Option<i32>,
     /// K2: the form it has taken on.
     pub form: Option<Form>,
+    /// K2: what its fury adds to damage: 1 for every enemy that it has killed since the fury began, up to 6. K2 0x006dea90.
+    pub fury: i32,
     /// K2: whether it only defends itself.
     pub is_in_total_defence: bool,
     /// K2: how strong the Force is in the room, from the area's list of rooms. It helps the light side and hinders the
@@ -131,6 +133,7 @@ impl<'a> Creature<'a> {
             is_in_party: false,
             hit_points: None,
             form: None,
+            fury: 0,
             is_in_total_defence: false,
             room_force: 0,
             scaling: Scaling::NONE,

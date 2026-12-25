@@ -163,6 +163,7 @@ static K2: Profile = Profile {
         (FeatId::FORCE_JUMP, jump(0)),
         (FeatId::ADVANCED_FORCE_JUMP, jump(2)),
         (FeatId::MASTER_FORCE_JUMP, jump(4)),
+        (FeatId::SHIELD_BREAKER, CombatMove { drops_shields: true, ..CombatMove::NONE }),
     ],
     limits: Limits {
         ability: Limit { gain: 60, loss: 90 },
