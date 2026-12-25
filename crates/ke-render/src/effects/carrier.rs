@@ -51,6 +51,7 @@ pub(super) struct Lamp {
     flares: Flares,
     /// Where it was after the step before and the last one. Nothing before the first.
     places: Option<[Vec3; 2]>,
+    /// Its own colour. The multiplier that rooms see it with doesn't count here (K1 0x00457ec0).
     color: Vec3,
 }
 
@@ -223,15 +224,20 @@ impl Carrier {
         nodes
     }
 
-    /// The faces of a room in the world, one part after the other.
+    /// The faces of a room's walkmesh in the world. What is drawn of a room stops nothing, such as the sky in front of the
+    /// sun: the original asks it only for clicks and for its camera (K1 0x0046b4c0, as long as 0x007fbf4c is 0).
     pub(super) fn faces(&self, shape: &Shape) -> Vec<Vec<[Vec3; 3]>> {
+        /// The row of `surfacemat.2da` for triggers, which let everything through (K1 0x00457ec0).
+        const TRIGGER: u32 = 30;
         let nodes = self.nodes(&[], Moment::default());
         let part = |part: &ShapePart| {
+            let ground = part.ground.as_ref()?;
             let place = self.place * nodes.get(part.node as usize).copied().unwrap_or(Affine3::IDENTITY);
             let positions: Vec<Vec3> = part.positions.iter().map(|at| place.transform_point3(*at)).collect();
-            part.triangles.iter().map(|corners| corners.map(|vertex| positions[usize::from(vertex)])).collect()
+            let faces = part.triangles.iter().zip(&ground.surfaces).filter(|(_, surface)| **surface != TRIGGER);
+            Some(faces.map(|(corners, _)| corners.map(|vertex| positions[usize::from(vertex)])).collect())
         };
-        shape.parts.iter().map(part).collect()
+        shape.parts.iter().filter_map(part).collect()
     }
 
     /// Lets a step go by. The model is at `place` at its end.

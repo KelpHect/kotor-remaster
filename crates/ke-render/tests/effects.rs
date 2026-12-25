@@ -171,11 +171,20 @@ fn a_flare_shines_through_the_picture_until_something_hides_its_light() {
         size: 10.0,
         along: 1.0,
     };
-    // A wall that lets the light through on the left half of the picture.
+    // A wall that lets the light through on the left half of the picture. Only its walkmesh hides anything, so a picture of
+    // the sky in front of the light does no harm.
     let wall = Sheet { glow: Vec3::ONE, ..Sheet::floor("gray", Vec3::new(1.1, 0.0, 1.0)) };
-    let files = model_with(&[wall], &[], &[lamp]);
+    let walkmesh = Sheet { ground: Some(7), ..wall };
+    let sky = Sheet::floor("black", Vec3::new(0.0, 0.0, -5.0));
+    // Nor does a trigger.
+    let trigger = Sheet { ground: Some(30), ..Sheet::floor("gray", Vec3::new(0.0, 0.0, 0.5)) };
+    let files = model_with(&[wall, walkmesh, sky, trigger], &[], &[lamp]);
     // Its alpha doesn't matter.
-    let pictures = [("gray.tga", plain([100, 100, 100, 255])), ("flare.tga", plain([200, 200, 200, 0]))];
+    let pictures = [
+        ("gray.tga", plain([100, 100, 100, 255])),
+        ("black.tga", plain([0, 0, 0, 255])),
+        ("flare.tga", plain([200, 200, 200, 0])),
+    ];
     let mut studio = studio_of("flare", files, &pictures);
     let above = camera(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO);
     let mut step = 0;

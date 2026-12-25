@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use ke_math::Vec3;
 
-/// The faces of an area's rooms, for what bounces off them and for what they hide.
+/// The faces of the walkmeshes of an area's rooms, for what bounces off them and for what they hide.
 ///
 /// Only the front of a face counts: a segment crosses it when it starts before the face and ends behind it (K1 0x004ab750).
 /// Particles don't bounce off creatures and other objects (K1 0x0049b380 makes the test for rooms alone).

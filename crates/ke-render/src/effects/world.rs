@@ -193,7 +193,8 @@ impl Effects {
         }
     }
 
-    /// Whether something stands between the camera and a light. As long as rooms are missing, they could.
+    /// Whether something stands between the camera and a light. As long as rooms are missing, they could. The original looks
+    /// from the camera too (K1 0x004580c8), so a roof hides the sun from those below it.
     fn hides(&self, eye: Vec3, light: Vec3, step: u64, figures: &[(&Figure, Affine3)]) -> bool {
         !self.has_rooms
             || self.surfaces.blocks(eye, light)
