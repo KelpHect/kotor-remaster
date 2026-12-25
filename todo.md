@@ -55,6 +55,7 @@ Most fail at the same step on the build from before the December clean-up; the t
 - [ ] `kotor_chargen_gui`: a new Jedi's maximum Force points differ from the test's rule (class die plus Wisdom and Charisma modifiers) for all three classes. Read which one the original does.
 - [ ] `kotor_p6_content`: `manm28aa`, `tar_m09aa` and `unk_m44aa` load one or two more meshes and textures than the recorded counts. Find out which are extra, then fix the load or the record.
 - [ ] `kotor_quest_trace` and `kotor_conversation_flow` don't finish within 15 to 20 minutes on a busy PC. The quest trace has no failing check in what it reached (22 of 117 modules). Split both into parts that run side by side.
+- [ ] `kotor_retail_differential`: every recording of the original matches except the four of the Endar Spire opening. No script action is missing there; the engine makes 44 dialogue choices where the record from November says 54. Find out which is right. Not compared with the older build.
 - [ ] `kotor_soak_ui` measures process memory and goes over its limit now and then under load. The engine's own heap grows the same small amount in every run, 18 KB per cycle.
 
 ## KOTOR I
