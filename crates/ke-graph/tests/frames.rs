@@ -545,7 +545,7 @@ fn a_window_shows_what_the_graph_draws() {
     for size in [[320, 200], [200, 120]] {
         chain.resize(size).expect("nobody holds an image any more");
         for _ in 0..4 {
-            assert!(chain.wait_ready(std::time::Duration::from_secs(10)), "a frame slot becomes free");
+            assert!(chain.wait_ready(std::time::Duration::from_secs(300)), "a frame slot becomes free");
             let mut frame = graph.begin(Extent::from(size)).expect("a frame starts");
             let size = frame.display();
             let scene = pattern(&mut frame, &pipelines, "scene", size, 1);

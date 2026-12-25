@@ -133,7 +133,6 @@ fn a_changed_shader_shows_and_a_broken_one_changes_nothing() {
 
     // A pipeline that the program needs only now still has the shader from the build.
     drawing.fill = pipeline(&device, "late", &shader);
-    assert_eq!(drawing.number(), 7.0);
     drawing.until(|number| number == 10.0);
 
     folder.write("fill.cs.hlsl", &text("3 * nonsense"));

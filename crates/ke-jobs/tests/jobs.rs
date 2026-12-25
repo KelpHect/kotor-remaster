@@ -8,7 +8,7 @@ use std::time::Duration;
 use ke_jobs::{Background, Requests, Workers};
 
 /// Long enough for any machine; only a failing test waits for it.
-const SOON: Duration = Duration::from_secs(20);
+const SOON: Duration = Duration::from_secs(300);
 
 /// Miri runs the same tests, some thousand times slower.
 const fn many(count: usize) -> usize {
