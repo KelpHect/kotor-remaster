@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use ke_formats::gff::{Struct, Value};
 use ke_formats::{CodePage, Font as Metrics, TwoDa};
-use ke_frame::{Blend, ImageId};
+use ke_frame::{Blend, DrawList, Filter, ImageId, InterfaceView, ProgramView};
 use ke_math::{Vec2, Vec3};
-use ke_ui::{Font, Image, Source};
+use ke_ui::{Font, Image, Input, Interface, Output, Source, View};
 
 /// A source that knows what a test puts into it, and a font whose letters are all 10 wide and 16 tall.
 #[derive(Default)]
@@ -31,6 +31,17 @@ impl Memory {
     }
 }
 
+impl Memory {
+    /// Moves a layout away from the corner of the page.
+    pub fn place_layout(&mut self, name: &str, [left, top]: [i32; 2]) {
+        let layout = self.layouts.get_mut(name).expect("a layout that was added");
+        let place = layout.structure("EXTENT").expect("a place");
+        let side = |label| place.i32(label).unwrap_or(0);
+        let moved = extent([left, top, side("WIDTH"), side("HEIGHT")]);
+        layout.set("EXTENT", moved);
+    }
+}
+
 impl Source for Memory {
     fn layout(&mut self, name: &str) -> Option<Struct> {
         self.layouts.get(name).cloned()
@@ -38,7 +49,7 @@ impl Source for Memory {
 
     fn image(&mut self, name: &str) -> Option<Image> {
         let size = *self.images.get(name)?;
-        Some(Image { id: ImageId(1), size, blend: Blend::Alpha, is_smooth: true })
+        Some(Image { id: ImageId(1), size, blend: Blend::Alpha, filter: Filter::Linear })
     }
 
     fn font(&mut self, name: &str) -> Option<Font> {
@@ -54,8 +65,14 @@ impl Source for Memory {
     }
 }
 
+/// One frame of an interface that has nothing to show but its layouts.
+pub fn frame(interface: &mut Interface, inputs: &[Input], seconds: f32, size: [u32; 2]) -> (DrawList, Output) {
+    let view = View { program: &ProgramView::default(), game: &InterfaceView::default() };
+    interface.frame(view, inputs, seconds, size)
+}
+
 fn letters_image() -> Image {
-    Image { id: ImageId(0), size: [256, 256], blend: Blend::Alpha, is_smooth: true }
+    Image { id: ImageId(0), size: [256, 256], blend: Blend::Alpha, filter: Filter::Linear }
 }
 
 /// Sixteen rows of sixteen letters.

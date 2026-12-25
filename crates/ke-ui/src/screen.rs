@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ke_formats::TwoDa;
-use ke_frame::{ProgramCommand, ProgramView, Stage};
+use ke_frame::{Command, InterfaceView, ProgramCommand, ProgramView, Stage};
 use ke_math::{Vec2, Vec3};
 
 use crate::control::{Control, Kind};
@@ -9,7 +9,7 @@ use crate::face::FaceKind;
 use crate::message_box::MessageBox;
 use crate::panel::{Event, Outcome, Panel};
 use crate::source::Library;
-use crate::{Alignment, Extent, Row, Sound};
+use crate::{Alignment, Extent, Placement, Row, Sound};
 
 /// One screen of a game: a layout, what its controls show, and what they do.
 ///
@@ -31,8 +31,11 @@ pub trait Screen {
 /// The fixed facts about a [`Screen`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
-    /// The name of the layout.
+    /// The name of the layout. K2 has the same names with `_p` behind them.
     pub layout: &'static str,
+    /// Layouts that are laid over it, such as the bar with the pages of a running game (`top`). Tags are looked for in all of
+    /// them.
+    pub parts: &'static [&'static str],
     /// The control that is lit when the screen opens.
     pub first: &'static str,
     /// Controls of the layout that the original never shows.
@@ -42,8 +45,10 @@ pub struct Look {
     /// The art around it, for a screen that covers the whole display: `back` for most of them. A screen without it leaves
     /// the ones below in sight.
     pub backdrop: Option<&'static str>,
-    /// Whether it is made as large as the display.
-    pub fills_display: bool,
+    /// Where it lies on the display.
+    pub placement: Placement,
+    /// Whether it only shows something, such as what somebody calls out. The pointer and the keys go to the screen below.
+    pub is_passive: bool,
 }
 
 /// Changes to a layout, for [`Screen::adjust`].
@@ -115,8 +120,10 @@ pub enum Answer {
 /// What the screens have to say to the program.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Output {
-    /// What the player asked for.
-    pub commands: Vec<ProgramCommand>,
+    /// What the player wants the game to do.
+    pub commands: Vec<Command>,
+    /// What the player wants the program to do.
+    pub program: Vec<ProgramCommand>,
     /// Sounds to play now.
     pub sounds: Vec<Sound>,
     /// Where on the display the pointer has to go. The original puts it on a button of every question it asks.
@@ -127,12 +134,16 @@ pub struct Output {
 ///
 /// Controls are named by their tags in the layout. A tag that isn't there does nothing and is reported once in the log.
 pub struct Ui<'a> {
-    /// The values the program shows.
-    pub view: &'a ProgramView,
+    /// What the program says: settings, saves, movies.
+    pub program: &'a ProgramView,
+    /// What the running game says. Without one everything in it is empty.
+    pub game: &'a InterfaceView,
     /// How much time has passed since the frame before, in seconds. It is 0 when the screen only answers an input.
     pub seconds: f32,
     /// Whether the screen has just been opened and is filled for the first time.
     pub is_first: bool,
+    /// Width and height of the display in the units of the layouts.
+    pub display: [i32; 2],
     pub(crate) panel: &'a mut Panel,
     pub(crate) library: &'a mut Library,
     pub(crate) outcome: &'a Outcome,
@@ -402,6 +413,13 @@ impl Ui<'_> {
         }
     }
 
+    /// Explains a control when the pointer rests on it.
+    pub fn tooltip(&mut self, tag: &str, text: impl Into<Arc<str>>) {
+        if let Some(wish) = self.wish(tag) {
+            wish.tooltip = Some(text.into());
+        }
+    }
+
     /// Shows a 3D picture in the place of a label.
     pub fn stage(&mut self, tag: &str, stage: Stage) {
         let Some(control) = self.control(tag) else { return };
@@ -418,9 +436,19 @@ impl Ui<'_> {
         self.panel.entered.map(|control| &*self.panel.controls[control].tag)
     }
 
+    /// Puts the upper left corner of the whole screen somewhere else on the display, in units.
+    pub fn put(&mut self, corner: [i32; 2]) {
+        self.panel.corner = Some(corner);
+    }
+
+    /// Asks the game for something.
+    pub fn command(&mut self, command: Command) {
+        self.output.commands.push(command);
+    }
+
     /// Asks the program for something.
     pub fn send(&mut self, command: ProgramCommand) {
-        self.output.commands.push(command);
+        self.output.program.push(command);
     }
 
     /// Plays a sound.

@@ -11,6 +11,7 @@ use ke_math::Vec3;
 
 use crate::control::{Control, Kind, List, Progress, Slider, Wish};
 use crate::face::{Face, FaceKind};
+use crate::fit::spread;
 use crate::list::ListBox;
 use crate::scroll_bar::ScrollBar;
 use crate::source::Library;
@@ -31,10 +32,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub(crate) fn load(library: &mut Library, name: &str) -> Option<Self> {
-        let Some(root) = library.layout(name) else {
-            ke_log::error!("the interface has no layout {name}");
-            return None;
-        };
+        let root = library.layout(name)?;
         let mut loader = Loader { library };
         let mut controls: Vec<Control> = Vec::new();
         for structure in root.list("CONTROLS") {
@@ -51,6 +49,32 @@ impl Layout {
             border: loader.border(&root, "BORDER"),
             controls,
         })
+    }
+}
+
+impl Layout {
+    /// Lays another layout over this one, at the place it gives for itself. Its numbers go on after those of this one.
+    pub(crate) fn join(&mut self, part: Self) {
+        let first = self.controls.iter().map(|control| control.id + 1).max().unwrap_or(0).max(0);
+        let renumber = |id: i32| if id < 0 { id } else { id + first };
+        let way = [part.extent.left - self.extent.left, part.extent.top - self.extent.top];
+        self.controls.extend(part.controls.into_iter().map(|control| Control {
+            id: renumber(control.id),
+            parent: renumber(control.parent),
+            links: control.links.map(renumber),
+            home: control.home.moved(way),
+            ..control
+        }));
+    }
+
+    /// Makes it as large as a display of so many units.
+    pub(crate) fn spread(&mut self, [width, height]: [i32; 2]) {
+        for control in &mut self.controls {
+            let home = &mut control.home;
+            (home.left, home.width) = spread(home.left, home.width, self.extent.width, width);
+            (home.top, home.height) = spread(home.top, home.height, self.extent.height, height);
+        }
+        self.extent = Extent::new(0, 0, width, height);
     }
 }
 

@@ -16,7 +16,9 @@ mod sound;
 mod view;
 
 pub use command::Command;
-pub use draw::{Blend, DrawItem, DrawList, ImageId, Quad, Rect, Stage, StageCamera, StageClip, StageModel, StageView};
+pub use draw::{
+    Blend, DrawItem, DrawList, Filter, ImageId, Quad, Rect, Stage, StageCamera, StageClip, StageModel, StageView,
+};
 pub use input::StepInput;
 pub use object::ObjectId;
 pub use program::{LoadingView, ProgramCommand, ProgramView, SaveView};

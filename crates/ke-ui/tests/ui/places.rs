@@ -1,32 +1,32 @@
 //! Where a panel and the art around it lie on displays of different sizes.
 
-use ke_frame::{DrawItem, DrawList, ImageId, ProgramView, Rect};
+use ke_frame::{DrawItem, DrawList, ImageId, Rect};
 use ke_math::Vec2;
-use ke_ui::{Interface, Look, Screen, Ui};
+use ke_ui::{Input, Interface, Look, Placement, Screen, Ui};
 
-use crate::memory::{Memory, control, with_text};
+use crate::memory::{self, Memory, control, linked, with_text};
 
 /// A page of 640 by 480 with a button.
 struct Page {
-    fills_display: bool,
+    placement: Placement,
 }
 
 impl Screen for Page {
     fn look(&self) -> Look {
-        Look { layout: "page", backdrop: Some("back"), fills_display: self.fills_display, ..Look::default() }
+        Look { layout: "page", backdrop: Some("back"), placement: self.placement, ..Look::default() }
     }
 
     fn update(&mut self, _: &mut Ui) {}
 }
 
-fn page(fills_display: bool) -> Interface {
+fn page(placement: Placement) -> Interface {
     let button = with_text(control(6, 0, "BUTTON", [100, 40, 80, 20]), "Button");
     let mut files = Memory::with_layout("page", [640, 480], vec![button]);
     for size in [[800, 600], [1024, 768], [1280, 960], [1280, 1024], [1600, 1200]] {
         files.images.insert(format!("{}x{}back", size[0], size[1]), size);
     }
     let mut interface = Interface::new(files);
-    interface.open(Page { fills_display });
+    interface.open(Page { placement });
     interface
 }
 
@@ -36,7 +36,7 @@ fn rect([left, top, right, bottom]: [f32; 4]) -> Rect {
 
 #[test]
 fn a_page_lies_in_the_middle_and_grows_with_the_display() {
-    let mut interface = page(false);
+    let mut interface = page(Placement::Middle);
     for (size, place) in [
         // The original's sizes: as large as the layout says.
         ([640, 480], [100.0, 40.0, 180.0, 60.0]),
@@ -50,12 +50,12 @@ fn a_page_lies_in_the_middle_and_grows_with_the_display() {
         // It never gets larger than the display.
         ([720, 1440], [112.5, 495.0, 202.5, 517.5]),
     ] {
-        interface.frame(&ProgramView::default(), &[], 0.0, size);
-        assert_eq!(interface.describe(size)[0].place, rect(place), "{size:?}");
+        memory::frame(&mut interface, &[], 0.0, size);
+        assert_eq!(interface.describe()[0].place, rect(place), "{size:?}");
     }
-    let mut interface = page(true);
-    interface.frame(&ProgramView::default(), &[], 0.0, [1600, 1200]);
-    assert_eq!(interface.describe([1600, 1200])[0].place, rect([250.0, 100.0, 450.0, 150.0]));
+    let mut interface = page(Placement::Fill);
+    memory::frame(&mut interface, &[], 0.0, [1600, 1200]);
+    assert_eq!(interface.describe()[0].place, rect([250.0, 100.0, 450.0, 150.0]));
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn the_art_around_a_page_covers_the_display() {
         });
         places.collect()
     };
-    let mut interface = page(false);
+    let mut interface = page(Placement::Middle);
     for (size, expected) in [
         ([1024, 768], vec![[0.0, 0.0, 1024.0, 768.0]]),
         // The smallest one that covers 1280 by 720 units is 1280 by 960.
@@ -78,7 +78,154 @@ fn the_art_around_a_page_covers_the_display() {
             vec![[120.0, -480.0, 3320.0, 1920.0], [-3080.0, -480.0, 120.0, 1920.0], [3320.0, -480.0, 6520.0, 1920.0]],
         ),
     ] {
-        let (list, _) = interface.frame(&ProgramView::default(), &[], 0.0, size);
+        let (list, _) = memory::frame(&mut interface, &[], 0.0, size);
         assert_eq!(art(&list), expected.into_iter().map(rect).collect::<Vec<Rect>>(), "{size:?}");
     }
+}
+
+/// Four controls at the edges and in the middle of a display, in a layout for each of two sizes.
+struct Edges;
+
+impl Screen for Edges {
+    fn look(&self) -> Look {
+        Look { layout: "hud", placement: Placement::Spread, ..Look::default() }
+    }
+
+    fn update(&mut self, _: &mut Ui) {}
+}
+
+#[test]
+fn a_screen_can_be_spread_over_the_display() {
+    let mut files = Memory::default();
+    for (name, size) in [("hud8x6", [800, 600]), ("hud10x7", [1024, 768])] {
+        let [width, height] = size;
+        let controls = [
+            [6, 6, 100, 20],
+            [width - 110, 6, 100, 20],
+            [width / 2 - 50, height - 26, 100, 20],
+            [200, 100, width - 400, 20],
+        ];
+        let control = |(id, place)| with_text(control(6, id, "BUTTON", place), "Button");
+        files.add_layout(name, size, (0..).zip(controls).map(control).collect());
+    }
+    let mut interface = Interface::new(files);
+    interface.open(Edges);
+    let mut places = |size: [u32; 2]| -> Vec<Rect> {
+        memory::frame(&mut interface, &[], 0.0, size);
+        interface.describe().into_iter().map(|node| node.place).collect()
+    };
+    for (size, expected) in [
+        (
+            [800, 600],
+            [
+                [6.0, 6.0, 106.0, 26.0],
+                [690.0, 6.0, 790.0, 26.0],
+                [200.0, 100.0, 600.0, 120.0],
+                [350.0, 574.0, 450.0, 594.0],
+            ],
+        ),
+        (
+            [1024, 768],
+            [
+                [6.0, 6.0, 106.0, 26.0],
+                [914.0, 6.0, 1014.0, 26.0],
+                [200.0, 100.0, 824.0, 120.0],
+                [462.0, 742.0, 562.0, 762.0],
+            ],
+        ),
+        // 1280 by 720 units of two pixels.
+        (
+            [2560, 1440],
+            [
+                [12.0, 12.0, 212.0, 52.0],
+                [2340.0, 12.0, 2540.0, 52.0],
+                [400.0, 200.0, 2160.0, 240.0],
+                [1180.0, 1388.0, 1380.0, 1428.0],
+            ],
+        ),
+    ] {
+        assert_eq!(places(size), expected.map(rect), "{size:?}");
+    }
+}
+
+/// A page with a bar laid over it.
+struct WithBar {
+    pressed: Option<&'static str>,
+}
+
+impl Screen for WithBar {
+    fn look(&self) -> Look {
+        Look { layout: "page", parts: &["bar"], first: "FIRST", ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        for tag in ["FIRST", "SECOND", "TAB"] {
+            if ui.pressed(tag) {
+                self.pressed = Some(tag);
+            }
+        }
+        ui.name("FIRST", format!("pressed {}", self.pressed.unwrap_or("nothing")));
+    }
+}
+
+#[test]
+fn a_page_can_consist_of_several_layouts() {
+    let first = linked(control(6, 0, "FIRST", [100, 100, 80, 20]), [-1, 1, -1, -1]);
+    let second = linked(control(6, 1, "SECOND", [100, 200, 80, 20]), [0, -1, -1, -1]);
+    let mut files = Memory::with_layout("page", [640, 480], vec![first, second]);
+    // Its own numbers begin at 0, too.
+    let tab = linked(control(6, 0, "TAB", [10, 5, 80, 20]), [-1, 1, -1, -1]);
+    let other = control(6, 1, "OTHER", [10, 55, 80, 20]);
+    files.add_layout("bar", [640, 80], vec![tab, other]);
+    files.place_layout("bar", [320, 90]);
+    let mut interface = Interface::new(files);
+    interface.open(WithBar { pressed: None });
+    let mut run = |inputs: &[Input]| {
+        memory::frame(&mut interface, inputs, 0.0, [640, 480]);
+        let nodes = interface.describe();
+        let active = nodes.iter().find(|node| node.is_active).map(|node| node.tag.clone());
+        (nodes.iter().find(|node| node.tag == "FIRST").map(|node| node.name.clone()), active)
+    };
+    let key = |key| Input::KeyDown { key, is_repeat: false };
+    let (down, enter) = (key(0xD0), key(0x1C));
+    assert_eq!(run(&[down, enter]), (Some("pressed SECOND".into()), Some("SECOND".into())));
+    // The tab lies at (330, 95) now, and below it in the bar is OTHER.
+    let click = [Input::PointerMoved(Vec2::new(335.0, 100.0)), Input::ButtonDown, Input::ButtonUp];
+    assert_eq!(run(&click), (Some("pressed TAB".into()), Some("TAB".into())));
+    assert_eq!(run(&[down]).1.as_deref(), Some("OTHER"));
+}
+
+/// A text that somebody calls out over the page.
+struct Bark;
+
+impl Screen for Bark {
+    fn look(&self) -> Look {
+        Look { layout: "bark", is_passive: true, ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        ui.put([10, ui.display[1] - 60]);
+        if ui.seconds > 0.0 {
+            ui.close();
+        }
+    }
+}
+
+#[test]
+fn a_screen_that_only_shows_something_leaves_the_input_to_the_one_below() {
+    let button = with_text(control(6, 0, "FIRST", [100, 400, 80, 20]), "");
+    let mut files = Memory::with_layout("page", [640, 480], vec![button]);
+    files.add_layout("bar", [640, 80], vec![]);
+    files.add_layout("bark", [500, 50], vec![with_text(control(4, 0, "TEXT", [0, 0, 500, 50]), "Hello")]);
+    let mut interface = Interface::new(files);
+    interface.open(WithBar { pressed: None });
+    interface.open(Bark);
+    let click = [Input::PointerMoved(Vec2::new(110.0, 410.0)), Input::ButtonDown, Input::ButtonUp];
+    memory::frame(&mut interface, &click, 0.0, [640, 480]);
+    let said: Vec<(String, Vec2)> = interface.describe().into_iter().map(|node| (node.name, node.place.min)).collect();
+    let expected = [("pressed FIRST", Vec2::new(100.0, 400.0)), ("Hello", Vec2::new(10.0, 420.0))];
+    assert_eq!(said, expected.map(|(name, place)| (name.to_owned(), place)));
+    // It closes itself, not the page.
+    memory::frame(&mut interface, &[], 0.1, [640, 480]);
+    assert_eq!(interface.open_layouts().collect::<Vec<&str>>(), ["page"]);
 }

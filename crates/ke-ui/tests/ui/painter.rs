@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use ke_frame::{Blend, DrawItem, DrawList, ImageId, Quad};
+use ke_frame::{Blend, DrawItem, DrawList, Filter, ImageId, Quad};
 use ke_math::Vec2;
 
 /// Pixels in rows from the top, four bytes each.
@@ -23,21 +23,50 @@ impl Picture {
         self.pixels[(y * self.size[0] + x) as usize]
     }
 
-    /// The color of a place, from 0 to 1. The edge goes on outside.
-    fn sample(&self, uv: Vec2, is_smooth: bool) -> [f32; 4] {
-        let place = uv * Vec2::new(self.size[0] as f32, self.size[1] as f32) - Vec2::splat(0.5);
-        let place = if is_smooth { place } else { Vec2::new((place.x + 0.5).floor(), (place.y + 0.5).floor()) };
-        let (left, top) = (place.x.floor(), place.y.floor());
-        let (right_part, lower_part) = (place.x - left, place.y - top);
-        let texel = |x: f32, y: f32| {
-            let x = x.clamp(0.0, self.size[0] as f32 - 1.0) as u32;
-            let y = y.clamp(0.0, self.size[1] as f32 - 1.0) as u32;
-            self.at(x, y).map(|part| f32::from(part) / 255.0)
+    /// The color of a place, given in pixels, from 0 to 1. Only the part from `min` to `max` is read, and its edge goes on
+    /// outside of it.
+    fn sample(&self, place: Vec2, [min, max]: [Vec2; 2], filter: Filter) -> [f32; 4] {
+        // The pixel before a place, and how much it and its neighbours count.
+        let along = |place: f32| {
+            let first = (place - 0.5).floor();
+            let t = place - 0.5 - first;
+            let weights = match filter {
+                Filter::Nearest if t < 0.5 => [0.0, 1.0, 0.0, 0.0],
+                Filter::Nearest => [0.0, 0.0, 1.0, 0.0],
+                Filter::Linear => [0.0, 1.0 - t, t, 0.0],
+                Filter::Sharp => [
+                    t * (-0.5 + t * (1.0 - 0.5 * t)),
+                    1.0 + t * t * (1.5 * t - 2.5),
+                    t * (0.5 + t * (2.0 - 1.5 * t)),
+                    t * t * (0.5 * t - 0.5),
+                ],
+            };
+            (-1..3).map(move |step| first as i32 + step).zip(weights).filter(|(_, weight)| *weight != 0.0)
         };
-        let mix = |a: [f32; 4], b: [f32; 4], part: f32| [0, 1, 2, 3].map(|i| a[i] + (b[i] - a[i]) * part);
-        let upper = mix(texel(left, top), texel(left + 1.0, top), right_part);
-        let lower = mix(texel(left, top + 1.0), texel(left + 1.0, top + 1.0), right_part);
-        mix(upper, lower, lower_part)
+        let [min, max] = [min, max].map(|corner| [corner.x.round() as i32, corner.y.round() as i32]);
+        let mut sum = [0.0; 4];
+        let mut all = 0.0;
+        for (y, down) in along(place.y) {
+            for (x, across) in along(place.x) {
+                let texel = self.at(x.clamp(min[0], max[0] - 1) as u32, y.clamp(min[1], max[1] - 1) as u32);
+                let alpha = f32::from(texel[3]) / 255.0;
+                let share = down * across * if filter == Filter::Sharp { alpha } else { 1.0 };
+                all += share;
+                for (sum, part) in sum.iter_mut().zip(texel) {
+                    *sum += share * f32::from(part) / 255.0;
+                }
+                if filter == Filter::Sharp {
+                    // The alpha itself isn't weighted by alpha.
+                    sum[3] += down * across * alpha - share * alpha;
+                }
+            }
+        }
+        if all > 0.0 {
+            for part in &mut sum[..3] {
+                *part = (*part / all).clamp(0.0, 1.0);
+            }
+        }
+        sum
     }
 
     /// Writes it as a PNG file.
@@ -102,7 +131,7 @@ pub fn paint<'a>(target: &mut Picture, list: &DrawList, picture_of: impl Fn(Imag
                     corners,
                     uv: corners,
                     image: None,
-                    is_smooth: false,
+                    filter: Filter::Linear,
                     color: [30, 40, 70, 255],
                     blend: Blend::Alpha,
                     clip: view.clip,
@@ -136,7 +165,17 @@ fn paint_quad(target: &mut Picture, quad: &Quad, image: Option<&Picture>) {
                 continue;
             }
             let uv = quad.uv[0] + (quad.uv[3] - quad.uv[0]) * s + (quad.uv[1] - quad.uv[0]) * t;
-            let texel = image.map_or([1.0; 4], |image| image.sample(uv, quad.is_smooth));
+            let texel = image.map_or([1.0; 4], |image| {
+                let size = Vec2::new(image.size[0] as f32, image.size[1] as f32);
+                if quad.filter != Filter::Sharp {
+                    return image.sample(uv * size, [Vec2::ZERO, size], quad.filter);
+                }
+                let part = [quad.uv[0] * size, quad.uv[2] * size];
+                let mut texel = image.sample(uv * size, part, Filter::Sharp);
+                let enlarged = along.length() / (part[1].y - part[0].y);
+                texel[3] = ((texel[3] - 0.5) * enlarged + 0.5).clamp(0.0, 1.0);
+                texel
+            });
             let color = [0, 1, 2, 3].map(|i| texel[i] * f32::from(quad.color[i]) / 255.0);
             let pixel = &mut target.pixels[(y * target.size[0] + x) as usize];
             for (part, new) in pixel.iter_mut().zip(&color[..3]) {

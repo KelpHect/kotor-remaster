@@ -28,14 +28,29 @@ pub struct Quad {
     pub uv: [Vec2; 4],
     /// The picture. Without one the quad has a single color.
     pub image: Option<ImageId>,
-    /// Whether the picture is smooth between its pixels. Otherwise the nearest one counts, as for the letters of the games.
-    pub is_smooth: bool,
+    /// How the picture is read between its pixels.
+    pub filter: Filter,
     /// Red, green, blue and alpha, multiplied with those of the picture.
     pub color: [u8; 4],
     /// How it is mixed with what is there.
     pub blend: Blend,
     /// Nothing is drawn outside of this.
     pub clip: Rect,
+}
+
+/// How a picture is read between its pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Filter {
+    /// Straight lines from pixel to pixel.
+    #[default]
+    Linear,
+    /// The nearest pixel counts.
+    Nearest,
+    /// For letters that are drawn larger than they are: a curve through the pixels (Catmull-Rom), in which colors count
+    /// by their alpha. The alpha then gets edges as sharp as the display can show: with `n` pixels of the display for one
+    /// of the picture it is `clamp((alpha - 0.5) * n + 0.5, 0, 1)`. Only the part of the picture that the quad shows is
+    /// read, since the next letter begins beside it.
+    Sharp,
 }
 
 /// The number of a picture, given out by whoever loads pictures for the interface.

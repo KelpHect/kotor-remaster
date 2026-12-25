@@ -18,6 +18,12 @@ fn main_menu() {
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn options() {
+    for size in [[1920, 1080], [3840, 2160]] {
+        let mut player = Player::k1(MainMenu::default(), size);
+        player.press("BTN_OPTIONS");
+        player.press("BTN_GAMEPLAY");
+        player.show("options-gameplay");
+    }
     let mut player = Player::k1(MainMenu::default(), SIZE);
     player.press("BTN_OPTIONS");
     player.show("options");

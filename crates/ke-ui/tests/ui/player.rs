@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::{env, mem};
 
-use ke_frame::{DrawList, ProgramCommand, ProgramView, SaveView};
-use ke_ui::{Input, Interface, Node, Output, Role, Screen, Sound, Source};
+use ke_frame::{DrawList, InterfaceView, ProgramCommand, ProgramView, SaveView};
+use ke_ui::{Input, Interface, Node, Output, Role, Screen, Sound, Source, View};
 
 use crate::painter::{Picture, paint};
 use crate::shipped::Shipped;
@@ -39,14 +39,19 @@ impl Player {
     }
 
     fn run(&mut self, inputs: &[Input], seconds: f32) {
-        let (_, output) = self.interface.frame(&self.view, inputs, seconds, self.size);
-        let has_answered = !output.commands.is_empty();
-        for command in &output.commands {
+        let (_, output) = self.interface.frame(
+            View { program: &self.view, game: &InterfaceView::default() },
+            inputs,
+            seconds,
+            self.size,
+        );
+        let has_answered = !output.program.is_empty();
+        for command in &output.program {
             if let ProgramCommand::ChangeSettings(settings) = command {
                 self.view.settings = (**settings).clone();
             }
         }
-        self.output.commands.extend(output.commands);
+        self.output.program.extend(output.program);
         self.output.sounds.extend(output.sounds);
         self.output.pointer = output.pointer.or(self.output.pointer);
         if has_answered {
@@ -55,7 +60,7 @@ impl Player {
     }
 
     pub fn find(&self, tag: &str) -> Option<Node> {
-        self.interface.describe(self.size).into_iter().find(|node| node.tag == tag)
+        self.interface.describe().into_iter().find(|node| node.tag == tag)
     }
 
     fn node(&self, tag: &str) -> Node {
@@ -64,7 +69,7 @@ impl Player {
 
     /// What the controls of the topmost screen are.
     pub fn nodes(&self) -> Vec<Node> {
-        self.interface.describe(self.size)
+        self.interface.describe()
     }
 
     fn move_to(&mut self, node: &Node) {
@@ -109,7 +114,7 @@ impl Player {
 
     /// What the screens have asked for since the last time.
     pub fn commands(&mut self) -> Vec<ProgramCommand> {
-        mem::take(&mut self.output.commands)
+        mem::take(&mut self.output.program)
     }
 
     pub fn sounds(&mut self) -> Vec<Sound> {
@@ -148,7 +153,7 @@ impl Player {
 
     /// What is drawn right now.
     pub fn drawing(&mut self) -> DrawList {
-        self.interface.frame(&self.view, &[], 0.0, self.size).0
+        self.interface.frame(View { program: &self.view, game: &InterfaceView::default() }, &[], 0.0, self.size).0
     }
 
     /// Writes the picture into the folder in `KE_UI_PICTURES`, if there is one.

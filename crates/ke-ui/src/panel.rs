@@ -1,15 +1,17 @@
 use std::collections::HashMap;
 use std::mem;
+use std::sync::Arc;
 
 use ke_math::Vec3;
 
 use crate::canvas::Canvas;
 use crate::control::{Control, Kind, SliderPart};
 use crate::face::FaceKind;
+use crate::fit::made_for;
 use crate::layout::Layout;
 use crate::scroll_bar::ScrollPart;
 use crate::source::Library;
-use crate::{Border, Extent, Pulse, Sound};
+use crate::{Border, Extent, Look, Placement, Pulse, Sound};
 
 /// A layout on the display, with everything the player can do to its controls.
 #[derive(Debug)]
@@ -28,6 +30,8 @@ pub(crate) struct Panel {
     pub entered: Option<usize>,
     /// The control that the pointer has to be put on.
     pub pointer_target: Option<usize>,
+    /// Where its screen wants it on the display in units, if not where it lies by itself.
+    pub corner: Option<[i32; 2]>,
     /// The control that has the mouse while its button is down.
     held: Option<Held>,
 }
@@ -99,8 +103,26 @@ const FIRST_WAIT: f32 = 0.5;
 const NEXT_WAIT: f32 = 0.1;
 
 impl Panel {
-    pub(crate) fn load(library: &mut Library, name: &str) -> Option<Self> {
-        let layout = Layout::load(library, name)?;
+    /// Loads the layouts that a screen consists of, for a display of so many units.
+    pub(crate) fn load(library: &mut Library, look: &Look, display: [i32; 2]) -> Option<Self> {
+        let mut load = |name: &str| {
+            let layout = if look.placement == Placement::Spread && name == look.layout {
+                made_for(display).find_map(|size| Layout::load(library, &format!("{name}{size}")))
+            } else {
+                Layout::load(library, name)
+            };
+            if layout.is_none() {
+                ke_log::error!("the interface has no layout {name}");
+            }
+            layout
+        };
+        let mut layout = load(look.layout)?;
+        if look.placement == Placement::Spread {
+            layout.spread(display);
+        }
+        for part in look.parts {
+            layout.join(load(part)?);
+        }
         let tags = layout.controls.iter().enumerate().map(|(index, control)| (control.tag.clone(), index)).collect();
         Some(Self {
             extent: layout.extent,
@@ -113,6 +135,7 @@ impl Panel {
             hovered: None,
             entered: None,
             pointer_target: None,
+            corner: None,
             held: None,
         })
     }
@@ -167,6 +190,12 @@ impl Panel {
                 }
                 _ => control.is_navigable(),
             }
+    }
+
+    /// The explanation of a control, or of the one it lies on (K1 0x00418a90).
+    pub(crate) fn tooltip(&self, index: usize) -> Option<&Arc<str>> {
+        let control = self.controls.get(index)?;
+        control.wish.tooltip.as_ref().or_else(|| self.controls[self.by_id(control.parent)?].wish.tooltip.as_ref())
     }
 
     /// The control that answers when the pointer is over this one: itself, or the one it lies on.

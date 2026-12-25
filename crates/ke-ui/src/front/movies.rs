@@ -14,10 +14,10 @@ const CREDITS: u32 = 47918;
 fn movies(ui: &mut Ui) -> Vec<(String, String)> {
     let Some(table) = ui.table("movies") else { return Vec::new() };
     let mut movies = Vec::new();
-    for name in &ui.view.movies {
+    for name in &ui.program.movies {
         let row = table.row(name);
         let cell = |column| row.and_then(|row| table.int(row, table.column(column)));
-        if cell("alwaysshow") != Some(1) && !ui.view.seen_movies.contains(name) {
+        if cell("alwaysshow") != Some(1) && !ui.program.seen_movies.contains(name) {
             continue;
         }
         let title = cell("strrefname").filter(|title| *title != 0);

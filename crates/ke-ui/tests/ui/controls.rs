@@ -2,11 +2,11 @@
 
 use std::ops::Range;
 
-use ke_frame::{DrawItem, ProgramView};
+use ke_frame::{DrawItem, ProgramCommand};
 use ke_math::Vec2;
 use ke_ui::{Input, Interface, Look, Screen, Sound, Ui};
 
-use crate::memory::{Memory, control, linked, with_text};
+use crate::memory::{self, Memory, control, linked, with_text};
 
 /// Two buttons beside each other.
 #[derive(Default)]
@@ -21,10 +21,10 @@ impl Screen for Buttons {
 
     fn update(&mut self, ui: &mut Ui) {
         if ui.pressed("ONE") {
-            ui.send(ke_frame::ProgramCommand::NewGame);
+            ui.send(ProgramCommand::NewGame);
         }
         if ui.goes_back("TWO") {
-            ui.send(ke_frame::ProgramCommand::Quit);
+            ui.send(ProgramCommand::Quit);
             ui.close();
         }
     }
@@ -44,7 +44,7 @@ fn two_buttons() -> Memory {
 
 /// Whether the texts of the two buttons have the color of a lit one.
 fn lit(interface: &mut Interface, inputs: &[Input]) -> [bool; 2] {
-    let (list, _) = interface.frame(&ProgramView::default(), inputs, 0.0, [640, 480]);
+    let (list, _) = memory::frame(interface, inputs, 0.0, [640, 480]);
     let lit = |side: Range<f32>| {
         list.items.iter().any(|item| {
             matches!(item, DrawItem::Quad(quad) if side.contains(&quad.corners[0].x) && quad.color[..3] == [250, 255, 0])
@@ -54,7 +54,7 @@ fn lit(interface: &mut Interface, inputs: &[Input]) -> [bool; 2] {
 }
 
 fn frame(interface: &mut Interface, inputs: &[Input]) -> ke_ui::Output {
-    interface.frame(&ProgramView::default(), inputs, 0.0, [640, 480]).1
+    memory::frame(interface, inputs, 0.0, [640, 480]).1
 }
 
 fn at(x: f32, y: f32) -> Input {
@@ -65,10 +65,10 @@ fn at(x: f32, y: f32) -> Input {
 fn a_click_presses_the_button_under_the_pointer() {
     let mut interface = buttons();
     let output = frame(&mut interface, &[at(110.0, 110.0), Input::ButtonDown, Input::ButtonUp]);
-    assert_eq!(output.commands, [ke_frame::ProgramCommand::NewGame]);
+    assert_eq!(output.program, [ProgramCommand::NewGame]);
     assert_eq!(output.sounds, [Sound::CLICK], "it was lit already when the screen opened");
     let output = frame(&mut interface, &[at(310.0, 110.0), Input::ButtonDown, at(500.0, 400.0), Input::ButtonUp]);
-    assert_eq!(output.commands, [], "the button came up somewhere else");
+    assert_eq!(output.program, [], "the button came up somewhere else");
     assert_eq!(output.sounds, [Sound::ENTER]);
 }
 
@@ -79,7 +79,7 @@ fn arrows_follow_the_links_and_enter_presses() {
     let mut interface = buttons();
     let key = |key| Input::KeyDown { key, is_repeat: false };
     let output = frame(&mut interface, &[key(RIGHT), key(RIGHT), key(ENTER)]);
-    assert_eq!(output.commands, [ke_frame::ProgramCommand::Quit]);
+    assert_eq!(output.program, [ProgramCommand::Quit]);
     assert_eq!(output.sounds, [Sound::ENTER, Sound::CLICK], "there is nothing to the right of the second button");
     assert!(!interface.is_open());
 }
@@ -88,7 +88,7 @@ fn arrows_follow_the_links_and_enter_presses() {
 fn escape_goes_back() {
     let mut interface = buttons();
     let output = frame(&mut interface, &[Input::KeyDown { key: 0x01, is_repeat: false }]);
-    assert_eq!(output.commands, [ke_frame::ProgramCommand::Quit]);
+    assert_eq!(output.program, [ProgramCommand::Quit]);
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn a_fleeting_button_is_lit_only_under_the_pointer() {
     assert_eq!(lit(&mut interface, &[at(310.0, 110.0)]), [true, true]);
     // The keys still act on the first one.
     let output = frame(&mut interface, &[Input::KeyDown { key: 0x1C, is_repeat: false }]);
-    assert_eq!(output.commands, [ke_frame::ProgramCommand::NewGame]);
+    assert_eq!(output.program, [ProgramCommand::NewGame]);
     assert_eq!(lit(&mut interface, &[at(500.0, 400.0)]), [true, false]);
 }
 

@@ -68,7 +68,13 @@ pub(crate) struct Text {
     lines: Vec<Line>,
     /// The width the lines are for.
     width: Option<i32>,
+    /// How large the letters are, and the box for which that was worked out.
+    size: f32,
+    fitted: Option<[i32; 2]>,
 }
+
+/// How large letters can be, from their own size down.
+const SIZES: [f32; 5] = [1.0, 0.9, 0.8, 0.7, 0.6];
 
 /// The original reads every letter this far to the left and above of where it is in the picture (K1 0x0045a850).
 const SHIFT: f32 = 0.0001;
@@ -84,7 +90,7 @@ impl Text {
             self.content.clear();
             self.content.push_str(content);
             self.letters = self.font.as_ref().map(|font| font.encode(content)).unwrap_or_default();
-            self.width = None;
+            (self.width, self.fitted) = (None, None);
         }
     }
 
@@ -92,7 +98,34 @@ impl Text {
     fn wrap(&mut self, width: i32) {
         if self.width != Some(width) {
             self.lines = self.font.as_ref().map(|font| font.wrap(&self.letters, width)).unwrap_or_default();
-            self.width = Some(width);
+            (self.width, self.fitted) = (Some(width), None);
+        }
+    }
+
+    /// Breaks the text into lines for a box, with smaller letters when it would lose lines otherwise.
+    ///
+    /// The original has one size only. Its own texts fit, but a longer translation would lose its beginning or its end.
+    fn fit(&mut self, [width, height]: [i32; 2]) {
+        if self.fitted == Some([width, height]) {
+            return;
+        }
+        for size in SIZES {
+            self.size = size;
+            self.wrap((width as f32 / size) as i32);
+            if !self.loses_lines(f64::from(height) / f64::from(size)) {
+                break;
+            }
+        }
+        self.fitted = Some([width, height]);
+    }
+
+    /// Whether some lines can't be seen in a box of this height.
+    fn loses_lines(&self, height: f64) -> bool {
+        let Some(font) = &self.font else { return false };
+        let count = self.lines.len() as f64;
+        match self.alignment.down {
+            Down::Top => (count - 1.0) * font.letter_height() > height,
+            Down::Center | Down::Bottom => count * font.letter_height() > height,
         }
     }
 
@@ -115,11 +148,12 @@ impl Text {
         if place.width == 0 || place.height == 0 {
             return;
         }
-        self.wrap(place.width);
+        self.fit([place.width, place.height]);
         let Some(font) = &self.font else { return };
+        let size = f64::from(self.size);
         let alpha = if self.pulses { pulse.lit } else { alpha };
         let [view_width, view_height] = canvas.size().map(f64::from);
-        let (scale, letter_height) = (font.scale(), font.letter_height());
+        let (scale, letter_height) = (font.scale() * size, font.letter_height() * size);
         // The spaces are divided by the size of the view on their way, so they all but vanish.
         let [space_right, space_below] = font.spacing();
         let pitch = |code: Option<&u8>| {
@@ -157,7 +191,7 @@ impl Text {
                 if f64::from(place.top + place.height) < top {
                     break;
                 }
-                let free = f64::from(place.width - line.width);
+                let free = f64::from(place.width) - f64::from(line.width) * size;
                 let mut left = f64::from(place.left)
                     + match self.alignment.across {
                         Across::Left => 0.0,
@@ -175,9 +209,9 @@ impl Text {
                         Vec2::new(lower_right.x - SHIFT, 1.0 - (lower_right.y - SHIFT)),
                     );
                     if width > 0.0 {
-                        let min = canvas.pixel([left as f32, top as f32]);
-                        let size = canvas.scale() * Vec2::new(width as f32, letter_height as f32);
-                        canvas.letter(&font.image, Rect::new(min, min + size), uv, color, alpha);
+                        let min = Vec2::new(left as f32, top as f32);
+                        let size = Vec2::new(width as f32, letter_height as f32);
+                        canvas.letter(&font.image, self.size, Rect::new(min, min + size), uv, color, alpha);
                     }
                     left += width + space_right / view_width * scale;
                 }

@@ -12,3 +12,5 @@ mod pictures;
 mod places;
 mod player;
 mod shipped;
+mod texts;
+mod tooltips;

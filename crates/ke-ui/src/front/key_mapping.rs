@@ -109,7 +109,7 @@ impl Screen for KeyMapping {
         if ui.is_first
             && let Some(table) = ui.table("keymap")
         {
-            self.actions = actions(&table, &ui.view.settings.keys);
+            self.actions = actions(&table, &ui.program.settings.keys);
         }
         if let (Some(action), Some(key)) = (self.waiting, ui.key()) {
             self.take_key(ui, action, key);
@@ -140,7 +140,7 @@ impl Screen for KeyMapping {
         if ui.pressed("BTN_Accept") {
             let changed = self.actions.iter().filter(|action| action.key != action.usual);
             let changed = changed.map(|action| KeySetting { action: action.row, key: action.key }).collect();
-            let mut settings = ui.view.settings.clone();
+            let mut settings = ui.program.settings.clone();
             if settings.keys != changed {
                 settings.keys = changed;
                 ui.send(ProgramCommand::ChangeSettings(Box::new(settings)));

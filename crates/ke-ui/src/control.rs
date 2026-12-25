@@ -63,6 +63,8 @@ pub(crate) struct Wish {
     pub alpha: Option<f32>,
     /// What it is called when it has no text of its own.
     pub name: Option<Arc<str>>,
+    /// What is said about it when the pointer rests on it.
+    pub tooltip: Option<Arc<str>>,
 }
 
 /// A thumb the player moves along a track.

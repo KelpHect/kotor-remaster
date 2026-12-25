@@ -1,4 +1,4 @@
-use ke_frame::{Blend, DrawItem, DrawList, Quad, Rect, Stage, StageView};
+use ke_frame::{Blend, DrawItem, DrawList, Filter, Quad, Rect, Stage, StageView};
 use ke_math::{Vec2, Vec3};
 
 use crate::{Extent, Image};
@@ -45,10 +45,10 @@ impl<'a> Canvas<'a> {
 
     /// A canvas for something that lies at `place` in this one.
     pub(crate) fn within(&mut self, place: Extent, alpha: f32) -> Canvas<'_> {
-        let (left, top) = (place.left as f32, place.top as f32);
-        let corner = self.pixel([left + place.width as f32, top + place.height as f32]);
+        let (left, top) = (place.left, place.top);
+        let corner = self.pixel([left + place.width, top + place.height]);
         Canvas {
-            origin: self.origin + self.scale * Vec2::new(left, top),
+            origin: self.origin + self.scale * Vec2::new(left as f32, top as f32),
             scale: self.scale,
             size: [place.width, place.height],
             clip: Rect::new(self.pixel([left, top]), corner),
@@ -62,17 +62,11 @@ impl<'a> Canvas<'a> {
         self.size
     }
 
-    /// How many pixels of the display a unit of the layout is.
-    pub(crate) fn scale(&self) -> f32 {
-        self.scale
-    }
-
-    /// The place on the display of a point given in units of the layout. Enlarged pictures and letters begin on a whole
-    /// pixel, so that neighbours touch without a gap. At the original's size a centred text may lie between two pixels,
-    /// as it does there.
-    pub(crate) fn pixel(&self, [x, y]: [f32; 2]) -> Vec2 {
-        let place = self.origin + self.scale * Vec2::new(x, y);
-        if self.scale == 1.0 { place } else { Vec2::new(place.x.round(), place.y.round()) }
+    /// The place on the display of a point given in units of the layout. Enlarged pictures begin on a whole pixel, so that
+    /// neighbours touch without a gap.
+    fn pixel(&self, [x, y]: [i32; 2]) -> Vec2 {
+        let place = self.origin + self.scale * Vec2::new(x as f32, y as f32);
+        Vec2::new(place.x.round(), place.y.round())
     }
 
     /// Fills all of it with one color.
@@ -85,8 +79,8 @@ impl<'a> Canvas<'a> {
         if place.width <= 0 || place.height <= 0 {
             return;
         }
-        let (left, top) = (place.left as f32, place.top as f32);
-        let (right, bottom) = (left + place.width as f32, top + place.height as f32);
+        let (left, top) = (place.left, place.top);
+        let (right, bottom) = (left + place.width, top + place.height);
         let mut places = corners(self.pixel([left, top]), self.pixel([right, bottom]));
         let angle = turn.angle.rem_euclid(360.0);
         // A quarter turn moves the picture's corners around inside the same rectangle (K1 0x004599b0).
@@ -104,15 +98,15 @@ impl<'a> Canvas<'a> {
             let corner = WHOLE[(corner + 4 - quarters) % 4];
             if turn.upside_down { Vec2::new(corner.x, 1.0 - corner.y) } else { corner }
         });
-        self.quad(places, uv, Some(image), color, alpha);
+        self.quad(places, uv, Some((image, image.filter)), color, alpha);
     }
 
     /// Draws a picture with left and right exchanged.
     pub(crate) fn mirrored(&mut self, image: &Image, place: Extent) {
-        let min = self.pixel([place.left as f32, place.top as f32]);
-        let max = self.pixel([(place.left + place.width) as f32, (place.top + place.height) as f32]);
-        let uv = Rect::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
-        self.letter(image, Rect::new(min, max), uv, Vec3::ONE, 1.0);
+        let min = self.pixel([place.left, place.top]);
+        let max = self.pixel([place.left + place.width, place.top + place.height]);
+        let uv = WHOLE.map(|corner| Vec2::new(1.0 - corner.x, corner.y));
+        self.quad(corners(min, max), uv, Some((image, image.filter)), Vec3::ONE, 1.0);
     }
 
     /// Draws a 3D picture.
@@ -122,12 +116,25 @@ impl<'a> Canvas<'a> {
         self.list.items.push(DrawItem::Stage(Box::new(StageView { place, clip, stage: stage.clone() })));
     }
 
-    /// Draws part of a picture between two points of the display.
-    pub(crate) fn letter(&mut self, image: &Image, place: Rect, uv: Rect, color: Vec3, alpha: f32) {
-        self.quad(corners(place.min, place.max), corners(uv.min, uv.max), Some(image), color, alpha);
+    /// Draws the part `uv` of a picture as a letter.
+    ///
+    /// `size` is how large it is on the layout, with 1 for a pixel of the picture. At the original's size a centred text may
+    /// lie between two pixels, as it does there. Otherwise letters keep their distances to each other exactly, and their
+    /// lines begin on a whole pixel.
+    pub(crate) fn letter(&mut self, image: &Image, size: f32, place: Rect, uv: Rect, color: Vec3, alpha: f32) {
+        let mut min = self.origin + self.scale * place.min;
+        let size = self.scale * size;
+        let filter = if size == 1.0 {
+            image.filter
+        } else {
+            min.y = min.y.round();
+            if size > 1.0 { Filter::Sharp } else { Filter::Linear }
+        };
+        let max = min + self.scale * (place.max - place.min);
+        self.quad(corners(min, max), corners(uv.min, uv.max), Some((image, filter)), color, alpha);
     }
 
-    fn quad(&mut self, corners: [Vec2; 4], uv: [Vec2; 4], image: Option<&Image>, color: Vec3, alpha: f32) {
+    fn quad(&mut self, corners: [Vec2; 4], uv: [Vec2; 4], image: Option<(&Image, Filter)>, color: Vec3, alpha: f32) {
         let clip = self.clip;
         let (min, max) = corners.iter().fold((corners[0], corners[0]), |(min, max), c| (min.min(*c), max.max(*c)));
         if clip.intersection(&Rect::new(min, max)).is_empty() {
@@ -138,10 +145,10 @@ impl<'a> Canvas<'a> {
         self.list.items.push(DrawItem::Quad(Quad {
             corners,
             uv,
-            image: image.map(|image| image.id),
-            is_smooth: image.is_some_and(|image| image.is_smooth),
+            image: image.map(|(image, _)| image.id),
+            filter: image.map_or(Filter::Linear, |(_, filter)| filter),
             color,
-            blend: image.map_or(Blend::Alpha, |image| image.blend),
+            blend: image.map_or(Blend::Alpha, |(image, _)| image.blend),
             clip,
         }));
     }

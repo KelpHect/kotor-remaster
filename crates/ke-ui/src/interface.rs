@@ -1,6 +1,6 @@
 use std::mem;
 
-use ke_frame::{DrawList, ProgramView};
+use ke_frame::{DrawList, InterfaceView, ProgramView};
 use ke_math::Vec2;
 
 use crate::backdrop::draw_backdrop;
@@ -10,12 +10,17 @@ use crate::keys;
 use crate::panel::{Direction, Event, Outcome, Panel};
 use crate::screen::Change;
 use crate::source::Library;
-use crate::{Adjust, Answer, Input, Look, Node, Output, Pulse, Screen, Source, Ui};
+use crate::tooltip::Tooltip;
+use crate::{Adjust, Answer, Input, Look, Node, Output, Placement, Pulse, Screen, Source, Ui};
 
 /// The open screens of a game, the topmost of which has the player's attention.
 pub struct Interface {
     library: Library,
+    /// The display of the last frame.
+    fit: Fit,
     layers: Vec<Layer>,
+    /// How many screens have been opened so far.
+    opened: u32,
     pointer: Option<Vec2>,
     /// When and where the button went down last, until that was part of a double click.
     last_click: Option<(f64, Vec2)>,
@@ -24,12 +29,24 @@ pub struct Interface {
     shift: bool,
     /// Parts of a notch that the wheel has turned.
     wheel: f32,
+    tooltip: Tooltip,
     /// A screen was opened that has never been filled.
     is_new: bool,
     unknown: Vec<String>,
 }
 
+/// What the screens show.
+#[derive(Clone, Copy, Debug)]
+pub struct View<'a> {
+    /// What the program says: settings, saves, movies.
+    pub program: &'a ProgramView,
+    /// What the running game says. Without one everything in it is empty.
+    pub game: &'a InterfaceView,
+}
+
 struct Layer {
+    /// Tells it from all others that were ever open.
+    id: u32,
     screen: Box<dyn Screen>,
     look: Look,
     panel: Panel,
@@ -44,8 +61,10 @@ struct Layer {
 impl Layer {
     /// The pixel of the display where the panel's upper left corner lies, and how many pixels its unit is.
     fn place(&self, fit: &Fit) -> (Vec2, f32) {
-        let extent = self.panel.extent();
-        if self.look.fills_display { fit.fill(extent) } else { fit.center(extent) }
+        if let Some([left, top]) = self.panel.corner {
+            return (fit.scale * Vec2::new(left as f32, top as f32), fit.scale);
+        }
+        fit.place(self.look.placement, self.panel.extent())
     }
 }
 
@@ -54,17 +73,34 @@ impl Layer {
 const DOUBLE_CLICK_SECONDS: f64 = 0.5;
 const DOUBLE_CLICK_WAY: f32 = 4.0;
 
+/// Loads the layouts of a screen for a display.
+fn load(library: &mut Library, fit: &Fit, screen: &dyn Screen) -> Option<Panel> {
+    let look = screen.look();
+    let mut panel = Panel::load(library, &look, fit.units())?;
+    for tag in look.fleeting {
+        if let Some(control) = panel.find(tag) {
+            panel.controls[control].is_fleeting = true;
+        }
+    }
+    screen.adjust(&mut Adjust { panel: &mut panel, library });
+    panel.activate(panel.find(look.first));
+    Some(panel)
+}
+
 impl Interface {
     /// An interface without any screen.
     pub fn new(source: impl Source + 'static) -> Self {
         Self {
             library: Library::new(Box::new(source)),
+            fit: Fit::new([1280, 720]),
             layers: Vec::new(),
+            opened: 0,
             pointer: None,
             last_click: None,
             seconds: 0.0,
             shift: false,
             wheel: 0.0,
+            tooltip: Tooltip::default(),
             is_new: false,
             unknown: Vec::new(),
         }
@@ -81,16 +117,10 @@ impl Interface {
     }
 
     fn push(&mut self, screen: Box<dyn Screen>) {
-        let look = screen.look();
-        let Some(mut panel) = Panel::load(&mut self.library, look.layout) else { return };
-        for tag in look.fleeting {
-            if let Some(control) = panel.find(tag) {
-                panel.controls[control].is_fleeting = true;
-            }
-        }
-        screen.adjust(&mut Adjust { panel: &mut panel, library: &mut self.library });
-        panel.activate(panel.find(look.first));
-        self.layers.push(Layer { screen, look, panel, answer: None, old_pointer: None, is_first: true });
+        let Some(panel) = load(&mut self.library, &self.fit, &*screen) else { return };
+        self.opened += 1;
+        let (id, look) = (self.opened, screen.look());
+        self.layers.push(Layer { id, screen, look, panel, answer: None, old_pointer: None, is_first: true });
         self.is_new = true;
     }
 
@@ -111,31 +141,57 @@ impl Interface {
 
     /// Shows the screens for one frame: hands them what the player did since the last one, and draws them on a display of
     /// `size` pixels.
-    pub fn frame(&mut self, view: &ProgramView, inputs: &[Input], seconds: f32, size: [u32; 2]) -> (DrawList, Output) {
-        let fit = Fit::new(size);
+    pub fn frame(&mut self, view: View, inputs: &[Input], seconds: f32, size: [u32; 2]) -> (DrawList, Output) {
+        self.resize(size);
         let mut output = Output::default();
         self.seconds += f64::from(seconds);
         if self.is_new {
-            self.update(view, &Outcome::default(), 0.0, &fit, &mut output);
+            self.update(view, &Outcome::default(), 0.0, &mut output);
         }
         // Each input meets the screens as the one before left them.
         for input in inputs {
-            let outcome = self.handle(*input, &fit);
-            self.update(view, &outcome, 0.0, &fit, &mut output);
+            let outcome = self.handle(*input);
+            self.update(view, &outcome, 0.0, &mut output);
         }
-        let point = self.point(&fit);
-        if let Some(layer) = self.layers.last_mut() {
-            layer.panel.tick(seconds, point);
+        let point = self.point();
+        if let Some(top) = self.top() {
+            self.layers[top].panel.tick(seconds, point);
         }
-        self.update(view, &Outcome::default(), seconds, &fit, &mut output);
-        (self.draw(&fit), output)
+        self.tooltip.tick(seconds, self.pointer);
+        self.update(view, &Outcome::default(), seconds, &mut output);
+        (self.draw(view), output)
     }
 
-    /// The topmost screen in words, from the top to the bottom, on a display of `size` pixels.
-    pub fn describe(&self, size: [u32; 2]) -> Vec<Node> {
+    /// Lays out anew what depends on the size of the display.
+    fn resize(&mut self, size: [u32; 2]) {
+        let fit = Fit::new(size);
+        if self.fit == fit {
+            return;
+        }
+        self.fit = fit;
+        for layer in self.layers.iter_mut().filter(|layer| layer.look.placement == Placement::Spread) {
+            if let Some(panel) = load(&mut self.library, &fit, &*layer.screen) {
+                layer.panel = panel;
+            }
+        }
+    }
+
+    /// The screen that the player works with: the topmost one, but for those that only show something.
+    fn top(&self) -> Option<usize> {
+        self.layers.iter().rposition(|layer| !layer.look.is_passive)
+    }
+
+    /// The lowest screen that isn't covered by another.
+    fn lowest_seen(&self) -> usize {
+        self.layers.iter().rposition(|layer| layer.look.backdrop.is_some()).unwrap_or(0)
+    }
+
+    /// The screen that the player works with in words, from the top to the bottom, and then those that only show something.
+    pub fn describe(&self) -> Vec<Node> {
         let mut nodes = Vec::new();
-        if let Some(layer) = self.layers.last() {
-            let (origin, scale) = layer.place(&Fit::new(size));
+        let passive = self.layers.iter().skip(self.lowest_seen()).filter(|layer| layer.look.is_passive);
+        for layer in self.top().map(|top| &self.layers[top]).into_iter().chain(passive) {
+            let (origin, scale) = layer.place(&self.fit);
             let panel = &layer.panel;
             for index in panel.reading_order() {
                 panel.controls[index].describe(panel.active == Some(index), origin, scale, &mut nodes);
@@ -144,9 +200,9 @@ impl Interface {
         nodes
     }
 
-    /// Where the pointer is on the topmost panel, in its own units.
-    fn point(&self, fit: &Fit) -> Option<[i32; 2]> {
-        let (origin, scale) = self.layers.last()?.place(fit);
+    /// Where the pointer is on the panel that the player works with, in its own units.
+    fn point(&self) -> Option<[i32; 2]> {
+        let (origin, scale) = self.layers[self.top()?].place(&self.fit);
         let point = (self.pointer? - origin) / scale;
         Some([point.x.floor() as i32, point.y.floor() as i32])
     }
@@ -163,20 +219,25 @@ impl Interface {
         is_double
     }
 
-    fn handle(&mut self, input: Input, fit: &Fit) -> Outcome {
+    fn handle(&mut self, input: Input) -> Outcome {
         let mut outcome = Outcome::default();
         match input {
             Input::PointerMoved(place) => self.pointer = Some(place),
             Input::PointerLeft => self.pointer = None,
             Input::KeyDown { key: keys::LEFT_SHIFT | keys::RIGHT_SHIFT, .. } => self.shift = true,
             Input::KeyUp(keys::LEFT_SHIFT | keys::RIGHT_SHIFT) => self.shift = false,
+            Input::ButtonDown | Input::Wheel(_) => self.tooltip.interrupt(),
             _ => {}
         }
         let is_double = input == Input::ButtonDown && self.is_double_click();
-        let point = self.point(fit);
-        let Some(Layer { panel, .. }) = self.layers.last_mut() else { return outcome };
+        let point = self.point();
+        let Some(top) = self.top() else { return outcome };
+        let panel = &mut self.layers[top].panel;
         match input {
-            Input::PointerMoved(_) | Input::PointerLeft => panel.pointer_moved(point, &mut outcome),
+            Input::PointerMoved(_) | Input::PointerLeft => {
+                panel.pointer_moved(point, &mut outcome);
+                self.tooltip.pointer_moved(panel.hovered);
+            }
             Input::ButtonDown => panel.button_down(point, is_double, &mut outcome),
             Input::ButtonUp => panel.button_up(point, &mut outcome),
             Input::Wheel(notches) => {
@@ -206,26 +267,28 @@ impl Interface {
     }
 
     /// Runs the screens that can be seen, and opens and closes screens as they ask for.
-    fn update(&mut self, view: &ProgramView, outcome: &Outcome, seconds: f32, fit: &Fit, output: &mut Output) {
+    fn update(&mut self, view: View, outcome: &Outcome, seconds: f32, output: &mut Output) {
         self.is_new = false;
         output.sounds.extend(&outcome.sounds);
         let nothing = Outcome::default();
-        let mut changes = Vec::new();
-        let top = self.layers.len().saturating_sub(1);
-        let lowest = self.lowest_seen();
+        let (mut asked, mut changes) = (Vec::new(), Vec::new());
+        let (top, lowest) = (self.top(), self.lowest_seen());
         for (number, layer) in self.layers.iter_mut().enumerate().skip(lowest) {
+            layer.panel.corner = None;
             for control in &mut layer.panel.controls {
                 control.reset();
             }
             let mut ui = Ui {
-                view,
+                program: view.program,
+                game: view.game,
                 seconds,
                 is_first: mem::take(&mut layer.is_first),
+                display: self.fit.units(),
                 panel: &mut layer.panel,
                 library: &mut self.library,
-                outcome: if number == top { outcome } else { &nothing },
+                outcome: if Some(number) == top { outcome } else { &nothing },
                 answer: layer.answer.take(),
-                changes: &mut changes,
+                changes: &mut asked,
                 output,
                 unknown: &mut self.unknown,
             };
@@ -233,9 +296,10 @@ impl Interface {
                 ui.hide(tag);
             }
             layer.screen.update(&mut ui);
+            changes.extend(asked.drain(..).map(|change| (layer.id, change)));
             layer.panel.entered = None;
             if let Some(target) = layer.panel.pointer_target.take() {
-                let (origin, scale) = layer.place(fit);
+                let (origin, scale) = layer.place(&self.fit);
                 let place = layer.panel.controls[target].extent();
                 let middle = Vec2::new((place.left + place.width / 2) as f32, (place.top + place.height / 2) as f32);
                 layer.old_pointer = self.pointer.replace(origin + middle * scale);
@@ -245,44 +309,51 @@ impl Interface {
         if changes.is_empty() {
             return;
         }
-        for change in changes {
+        for (id, change) in changes {
             match change {
                 Change::Open(screen) => self.push(screen),
-                Change::Close(answer) => {
-                    let closed = self.layers.pop();
-                    if let Some(place) = closed.and_then(|closed| closed.old_pointer) {
-                        self.pointer = Some(place);
-                        output.pointer = Some(place);
-                    }
-                    if let Some(below) = self.layers.last_mut() {
-                        below.answer = answer;
-                    }
-                }
+                Change::Close(answer) => self.close(id, answer, output),
             }
         }
         // The new screens need their contents before the pointer can find anything on them.
-        self.update(view, &nothing, 0.0, fit, output);
-        let point = self.point(fit);
-        if let Some(layer) = self.layers.last_mut() {
-            layer.panel.settle_pointer(point);
+        self.update(view, &nothing, 0.0, output);
+        let point = self.point();
+        if let Some(top) = self.top() {
+            let panel = &mut self.layers[top].panel;
+            panel.settle_pointer(point);
+            self.tooltip.pointer_moved(None);
+            self.tooltip.pointer_moved(panel.hovered);
         }
     }
 
-    /// The lowest screen that isn't covered by another.
-    fn lowest_seen(&self) -> usize {
-        self.layers.iter().rposition(|layer| layer.look.backdrop.is_some()).unwrap_or(0)
+    fn close(&mut self, id: u32, answer: Option<Answer>, output: &mut Output) {
+        let Some(number) = self.layers.iter().position(|layer| layer.id == id) else { return };
+        if let Some(place) = self.layers.remove(number).old_pointer {
+            self.pointer = Some(place);
+            output.pointer = Some(place);
+        }
+        if let Some(below) = number.checked_sub(1) {
+            self.layers[below].answer = answer;
+        }
     }
 
-    fn draw(&mut self, fit: &Fit) -> DrawList {
+    fn draw(&mut self, view: View) -> DrawList {
         let mut list = DrawList::default();
         let pulse = Pulse::at(self.seconds);
-        let lowest = self.lowest_seen();
+        let (fit, top, lowest) = (self.fit, self.top(), self.lowest_seen());
         if let Some(kind) = self.layers.get(lowest).and_then(|layer| layer.look.backdrop) {
-            draw_backdrop(&mut list, &mut self.library, fit, kind);
+            draw_backdrop(&mut list, &mut self.library, &fit, kind);
         }
         for layer in self.layers.iter_mut().skip(lowest) {
-            let (origin, scale) = layer.place(fit);
+            let (origin, scale) = layer.place(&fit);
             layer.panel.draw(&mut Canvas::new(&mut list, fit.size, origin, scale), &pulse);
+        }
+        if view.program.settings.feedback.tooltips
+            && let (Some(top), Some(control)) = (top, self.tooltip.shown())
+            && let Some(text) = self.layers[top].panel.tooltip(control)
+        {
+            let mut canvas = Canvas::new(&mut list, fit.size, Vec2::ZERO, fit.scale);
+            self.tooltip.draw(&mut self.library, &fit, text, &mut canvas, &pulse);
         }
         list
     }

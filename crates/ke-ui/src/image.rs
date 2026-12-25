@@ -1,4 +1,4 @@
-use ke_frame::{Blend, ImageId};
+use ke_frame::{Blend, Filter, ImageId};
 
 /// A picture the interface can draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,8 +9,8 @@ pub struct Image {
     pub size: [u32; 2],
     /// How the settings of the texture say it is mixed with what is there.
     pub blend: Blend,
-    /// Whether the settings of the texture leave it smooth between its pixels. Those of the fonts don't.
-    pub is_smooth: bool,
+    /// How the settings of the texture want it read. Those of the fonts take the nearest pixel.
+    pub filter: Filter,
 }
 
 impl Image {

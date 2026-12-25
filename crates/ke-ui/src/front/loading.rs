@@ -13,7 +13,7 @@ impl Screen for Loading {
     }
 
     fn update(&mut self, ui: &mut Ui) {
-        let Some(loading) = &ui.view.loading else {
+        let Some(loading) = &ui.program.loading else {
             ui.close();
             return;
         };

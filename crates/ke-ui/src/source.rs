@@ -46,8 +46,9 @@ impl Library {
         self.tables.get(name).cloned()
     }
 
+    /// A layout by the name it has in K1. K2 has the same names with `_p` behind them.
     pub(crate) fn layout(&mut self, name: &str) -> Option<gff::Struct> {
-        self.source.layout(name)
+        self.source.layout(&format!("{name}_p")).or_else(|| self.source.layout(name))
     }
 
     pub(crate) fn image(&mut self, name: &str) -> Option<Image> {

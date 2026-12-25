@@ -1,4 +1,4 @@
-use crate::{Adjust, Alignment, Extent, Look, Row, RowHeight, Screen, Ui, keys};
+use crate::{Adjust, Alignment, Extent, Look, Placement, Row, RowHeight, Screen, Ui, keys};
 
 /// The names of the people who made the game (K1 0x0068f8d0).
 ///
@@ -23,7 +23,7 @@ const ROLL: f32 = 305.0;
 impl Screen for Credits {
     fn look(&self) -> Look {
         // The original switches the display to 640 by 480.
-        Look { layout: "credits", first: LIST, backdrop: Some("back"), fills_display: true, ..Look::default() }
+        Look { layout: "credits", first: LIST, backdrop: Some("back"), placement: Placement::Fill, ..Look::default() }
     }
 
     fn adjust(&self, layout: &mut Adjust) {

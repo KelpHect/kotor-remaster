@@ -38,14 +38,16 @@ mod scroll_bar;
 mod sound;
 mod source;
 mod text;
+mod tooltip;
 
 pub use border::{Border, FillStyle};
 pub use describe::{Node, Role};
 pub use extent::Extent;
+pub use fit::Placement;
 pub use font::Font;
 pub use image::Image;
 pub use input::Input;
-pub use interface::Interface;
+pub use interface::{Interface, View};
 pub use panel::Direction;
 pub use pulse::Pulse;
 pub use row::{Row, RowHeight, RowLook};

@@ -15,6 +15,8 @@ pub struct Node {
     pub name: String,
     /// What it is set to.
     pub value: Option<String>,
+    /// More about it, which others see when the pointer rests on it.
+    pub help: Option<String>,
     /// Whether it is on, for things that can be.
     pub is_on: Option<bool>,
     /// Whether the keys act on it.
@@ -81,6 +83,7 @@ impl Control {
             role,
             name,
             value,
+            help: self.wish.tooltip.as_deref().map(str::to_owned),
             is_on: (role == Role::Toggle).then_some(self.wish.on),
             is_active,
             is_disabled: self.wish.disabled,
@@ -95,6 +98,7 @@ impl Control {
                 role: Role::Row,
                 name: content.text.clone(),
                 value: None,
+                help: None,
                 is_on: (list.face.kind.is_toggle()).then_some(content.on),
                 is_active: is_active && is_chosen,
                 is_disabled: self.wish.disabled,

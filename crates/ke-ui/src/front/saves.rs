@@ -56,7 +56,7 @@ impl Saves {
 
     /// The saves on the list. The quick and the automatic save can't be chosen to save into (K1 0x006cc160).
     fn shown<'v>(&self, ui: &Ui<'v>) -> Vec<&'v SaveView> {
-        ui.view.saves.iter().filter(|save| !self.is_saving || save.number > 1).collect()
+        ui.program.saves.iter().filter(|save| !self.is_saving || save.number > 1).collect()
     }
 
     fn act_on_answer(&mut self, ui: &mut Ui) {
@@ -86,7 +86,7 @@ impl Saves {
                 self.asked = Some(Asked::Name(None));
                 ui.open(SaveName { name: String::new() });
             }
-            (false, _, Some(folder)) if ui.view.is_playing => {
+            (false, _, Some(folder)) if ui.program.is_playing => {
                 self.asked = Some(Asked::Load(folder));
                 let question = ui.string(texts::END_GAME);
                 ui.ask(question);

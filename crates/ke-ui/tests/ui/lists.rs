@@ -1,10 +1,10 @@
 //! How lists spread, choose and scroll their rows, on a layout made in code.
 
-use ke_frame::{DrawItem, ImageId, ProgramView, Rect};
+use ke_frame::{DrawItem, ImageId, Rect};
 use ke_math::Vec2;
 use ke_ui::{Adjust, Input, Interface, Look, Row, Screen, Sound, Ui};
 
-use crate::memory::{Memory, list};
+use crate::memory::{self, Memory, list};
 
 /// Button and label, by their numbers in layouts.
 const BUTTON: i32 = 6;
@@ -55,7 +55,7 @@ fn open_with(kind: i32, height: i32, rows: Rows) -> Interface {
 }
 
 fn frame(interface: &mut Interface, inputs: &[Input], seconds: f32) -> (Vec<Rect>, Vec<Sound>) {
-    let (list, output) = interface.frame(&ProgramView::default(), inputs, seconds, [640, 480]);
+    let (list, output) = memory::frame(interface, inputs, seconds, [640, 480]);
     let place = |item: &DrawItem| {
         let DrawItem::Quad(quad) = item else { return None };
         // The last digits differ from letter to letter.
@@ -70,7 +70,7 @@ fn numbered(count: usize) -> Vec<Row> {
 }
 
 fn state(interface: &Interface) -> String {
-    interface.describe([640, 480])[0].name.clone()
+    interface.describe()[0].name.clone()
 }
 
 fn key(key: u8) -> Input {

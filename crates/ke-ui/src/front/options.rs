@@ -1,7 +1,7 @@
 use ke_frame::{MouseSettings, ProgramCommand, Settings};
 
 use crate::front::{KeyMapping, Resolution};
-use crate::{Adjust, Look, Row, RowLook, Screen, Ui};
+use crate::{Adjust, Look, Placement, Row, RowLook, Screen, Ui};
 
 /// A page of the options. All of them work the same way and differ only in their [`Page`].
 #[derive(Debug)]
@@ -91,7 +91,7 @@ impl Screen for Options {
             self.help = *help;
         }
 
-        let old = self.draft.take().unwrap_or_else(|| ui.view.settings.clone());
+        let old = self.draft.take().unwrap_or_else(|| ui.program.settings.clone());
         let mut new = old.clone();
         for (tag, setting) in page.checks {
             let setting = setting(&mut new);
@@ -144,7 +144,7 @@ impl Screen for Options {
         }
         if page.is_draft && !is_leaving {
             self.draft = Some(new);
-        } else if new != ui.view.settings {
+        } else if new != ui.program.settings {
             ui.send(ProgramCommand::ChangeSettings(Box::new(new)));
         }
     }
@@ -157,7 +157,9 @@ const NOTHING: Page = Page {
         unused: &[],
         fleeting: &["BTN_BACK", "BTN_DEFAULT"],
         backdrop: Some("back"),
-        fills_display: false,
+        placement: Placement::Middle,
+        parts: &[],
+        is_passive: false,
     },
     help_list: "LB_DESC",
     help: &[],
