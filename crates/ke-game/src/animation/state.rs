@@ -21,6 +21,8 @@ pub struct State {
     speed: f32,
     /// Whether it hasn't taken that up yet.
     is_new: bool,
+    /// Whether it has been in the picture before.
+    is_there: bool,
     /// What it does now.
     now: Animation,
     /// What it does for as long as nothing else is asked for.
@@ -57,6 +59,7 @@ impl Default for State {
             wanted: Animation::PAUSE,
             speed: 1.0,
             is_new: true,
+            is_there: false,
             now: Animation::PAUSE,
             base: Animation::PAUSE,
             queue: VecDeque::new(),
@@ -73,9 +76,14 @@ impl State {
         Self { wanted, ..Self::default() }
     }
 
-    /// Lets an object find its way from standing about again, because it comes into the picture anew.
+    /// Forgets what the object did, because it comes into the picture anew.
     pub(crate) fn begin_anew(&mut self) {
         *self = Self { wanted: self.wanted, speed: self.speed, ..Self::default() };
+    }
+
+    /// Whether it has been in the picture before.
+    pub(super) fn is_there(&self) -> bool {
+        self.is_there
     }
 
     /// What the rules want of it.
@@ -137,8 +145,10 @@ impl State {
     /// Takes up what the rules want (K1 0x0060c100), and goes on with what it does once (K1 0x0061a670).
     pub(super) fn advance(&mut self, now: Moment, body: &Body<'_>) {
         self.plays.forget(now.step);
-        if body.kind == Kind::Door && self.now == Animation::PAUSE {
-            // Doors are there as they stand. All others start from standing about (K1 0x0064cf30, 0x0064d500).
+        let was_there = std::mem::replace(&mut self.is_there, true);
+        if !was_there && body.kind != Kind::Placeable && body.traits(self.wanted).looping {
+            // Creatures and doors are there as they are, but placeables come from resting (K1 0x00655e40, 0x0064cf30,
+            // 0x0064d500).
             (self.base, self.now) = (self.wanted, self.wanted);
         }
         if std::mem::take(&mut self.is_new) && self.wanted != self.now && !is_told_otherwise(self.wanted) {

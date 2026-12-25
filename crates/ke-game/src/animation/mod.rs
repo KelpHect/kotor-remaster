@@ -146,7 +146,13 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
 }
 
 fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, random: &mut Random) {
-    let shown = things::shown(object).filter(|shown| *shown != object.animation.wanted());
+    let shown = match object.creature() {
+        Some(creature) if !object.animation.is_there() => {
+            Some(creature.manner.show(object.animation.wanted(), is_wounded(object, content)))
+        }
+        _ => things::shown(object),
+    };
+    let shown = shown.filter(|shown| *shown != object.animation.wanted());
     let is_due = object.creature().is_some_and(|creature| creature.manner.is_due(&object.animation, now.time));
     if shown.is_none() && !is_due && !object.animation.is_busy(now) {
         return;

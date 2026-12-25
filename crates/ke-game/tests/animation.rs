@@ -242,6 +242,14 @@ fn a_body_falls_before_it_lies_and_gets_up_before_it_stands() {
 }
 
 #[test]
+fn a_body_that_was_there_before_the_player_came_only_lies() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    animation::set_ambient(&mut play.world, &play.content, man, Ambient::Dead);
+    assert_eq!(play.course(man, 100), course(&[(1, "dead")]));
+}
+
+#[test]
 fn whoever_is_gone_still_falls_to_the_ground() {
     let mut play = world(Game::K1);
     let man = play.man();
