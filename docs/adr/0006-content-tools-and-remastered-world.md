@@ -90,7 +90,7 @@ later means converting everything again; the parts themselves are built in stage
    with distance. An original area is one place with one cell. A remastered planet joins several areas in one place:
    all of them can be seen, one is active, and crossing from one to the next runs their exit and entry scripts exactly
    once.
-4. **Geometry with continuous detail.** The converter builds a hierarchy of meshlets with meshoptimizer, and the
+4. **Geometry with continuous detail.** The converter builds a hierarchy of meshlets, and the
    graphics card picks the level by the error it would show on screen. Only meshes with enough triangles get one. The
    original's have a single level.
 5. **Physics:** rigid bodies, ragdolls, ropes and debris live in `ke-scene` and move only what is there for the eye. A
@@ -117,7 +117,7 @@ later means converting everything again; the parts themselves are built in stage
 | R1 | scene files and the live editor, `ke-scene` | a light placed by command, by panel and by file gives the same file and picture |
 | R3 | animation graphs and blending | the same fight has the same result in both looks |
 | G4 | saves, console and inspector from `ke-reflect` | a field that is not saved, and not marked so, fails the build |
-| G5 | screen reader support through AccessKit | every control of every screen has a name and a role |
+| G5 | screen reader support | every control of every screen has a name and a role |
 | R4 | node graphs for logic, open-world streaming, continuous detail, physics, crowds and wildlife | one remastered place that joins two original areas, played through without a loading screen, with the original's scripts passing their routes |
 
 R4 starts when K1 can be played from start to finish on the Rust engine.
@@ -130,5 +130,4 @@ commands and exact replays are what it would need first.
 ## Consequences
 
 - Five crates join: `ke-reflect`, `ke-assets`, `ke-anim`, `ke-scene`, `ke-tools`; `ke-physics` follows in R4.
-- meshoptimizer joins the C and C++ libraries of ADR 0004. Only the converter uses it.
 - A feature costs a little more, because it needs a command and a description. Testing it costs much less.

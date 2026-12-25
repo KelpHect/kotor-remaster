@@ -7,8 +7,8 @@ stands, above all: one simulation, two looks (Classic and Remaster), and no GPU 
 ## Decision
 
 1. **The engine is rewritten in Rust.** C and C++ remain only as thin interop for libraries that have no equal in Rust:
-   DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder and, in the asset converter, meshoptimizer. Direct3D 12 itself is
-   called from Rust through the `windows` crate.
+   DirectStorage, AMD's FSR SDK and FFmpeg's Bink decoder. Direct3D 12 itself is called from Rust through our fork of the
+   `windows` crate ([ADR 0007](0007-dependencies.md)).
 2. **The C++ engine in `engine/` is the reference the Rust engine is tested against.** It takes gameplay fixes, because
    they define what the port must do, and no new features. It is deleted when the Rust engine passes the same campaign
    routes and draws every scene at least as well.
@@ -52,8 +52,9 @@ One Cargo workspace at the repository root. An arrow of dependency points only d
 | `ke-jobs` | worker threads and frame-scoped tasks |
 | `ke-reflect` | one description of every type, for saves, replays, tools and file checks |
 
-`unsafe` is confined to `ke-gpu` and the interop crates (`*-sys`). HLSL lives beside `ke-render` and is compiled offline to
-signed DXIL.
+`unsafe` is confined to the crates that [ADR 0007](0007-dependencies.md) names. No outside crates are used: that ADR lists
+what we write instead, and adds `ke-math`, `ke-log` and `ke-platform` at the bottom of this table. HLSL lives beside
+`ke-render` and is compiled offline to signed DXIL.
 
 The game hands the renderer an immutable **frame snapshot** (camera, instances, bone palettes, lights, emitters, area
 settings). The renderer never reads or writes simulation state. K1 and K2 differ in data and in explicit profile types,

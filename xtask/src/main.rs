@@ -1,11 +1,13 @@
 //! Repository chores that need more than one command.
 
-use std::io::{Cursor, Read as _};
-use std::path::Path;
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 use std::{env, fs, thread};
 
-use anyhow::{Context as _, Result, bail, ensure};
-use sha2::{Digest as _, Sha256};
+use ke_formats::Sha256;
+
+type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 /// A NuGet package, pinned by version and by the hash of its file.
 struct Package {
@@ -37,16 +39,26 @@ const PACKAGES: [Package; 4] = [
     },
 ];
 
-fn main() -> Result<()> {
-    match env::args().nth(1).as_deref() {
+fn main() -> ExitCode {
+    let done = match env::args().nth(1).as_deref() {
         Some("sdk") => fetch_sdk(),
-        _ => bail!("usage: cargo xtask sdk    fetch the pinned DirectX packages into .cache/directx"),
+        _ => Err("usage: cargo xtask sdk    fetch the pinned DirectX packages into .cache/directx".into()),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
     }
 }
 
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask lies inside the repository")
+}
+
 fn fetch_sdk() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().context("xtask lies inside the repository")?;
-    let cache = root.join(".cache").join("directx");
+    let cache = root().join(".cache").join("directx");
     fs::create_dir_all(&cache)?;
     thread::scope(|scope| {
         let jobs: Vec<_> = PACKAGES.iter().map(|package| scope.spawn(|| fetch(package, &cache))).collect();
@@ -63,16 +75,84 @@ fn fetch(package: &Package, cache: &Path) -> Result<()> {
         return Ok(());
     }
     let url = format!("https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg");
-    let mut bytes = Vec::new();
-    ureq::get(&url).call().with_context(|| url.clone())?.into_body().into_reader().read_to_end(&mut bytes)?;
-    let hash: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
-    ensure!(hash == *sha256, "{url} has hash {hash}, expected {sha256}");
+    let archive = cache.join(format!("{name}.{version}.nupkg"));
+    let curl = ["--fail", "--silent", "--show-error", "--proto", "=https", "--retry", "3", "--output"];
+    run(system("curl.exe").args(curl).arg(&archive).arg(&url))?;
+    let hash = Sha256::of(&fs::read(&archive)?).to_string();
+    if hash != *sha256 {
+        fs::remove_file(&archive)?;
+        return Err(format!("{url} has hash {hash}, expected {sha256}").into());
+    }
     if folder.exists() {
         fs::remove_dir_all(&folder)?;
     }
-    // `extract` refuses entries that would land outside the folder.
-    zip::ZipArchive::new(Cursor::new(bytes))?.extract(&folder)?;
+    fs::create_dir(&folder)?;
+    // Only a package with the known hash gets this far, and tar refuses paths that lead out of the folder.
+    run(system("tar.exe").arg("-xf").arg(&archive).arg("-C").arg(&folder))?;
+    fs::remove_file(&archive)?;
     fs::write(stamp, version)?;
     println!("{name} {version} fetched");
     Ok(())
+}
+
+/// A program that comes with Windows, whatever else is on the path.
+fn system(program: &str) -> Command {
+    let windows = env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    Command::new(windows.join("System32").join(program))
+}
+
+fn run(command: &mut Command) -> Result<()> {
+    let output = command.output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!("{command:?}: {}\n{}", output.status, String::from_utf8_lossy(&output.stderr)).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Crates from crates.io that are still being replaced ([ADR 0007](../../docs/adr/0007-dependencies.md)).
+    const LEFT: [&str; 24] = [
+        "anyhow",
+        "bitflags",
+        "proc-macro2",
+        "quote",
+        "raw-window-handle",
+        "syn",
+        "thiserror",
+        "thiserror-impl",
+        "tracing",
+        "tracing-core",
+        "unicode-ident",
+        "once_cell",
+        "pin-project-lite",
+        "windows",
+        "windows-collections",
+        "windows-core",
+        "windows-future",
+        "windows-implement",
+        "windows-interface",
+        "windows-link",
+        "windows-numerics",
+        "windows-result",
+        "windows-strings",
+        "windows-threading",
+    ];
+
+    #[test]
+    fn the_lock_file_names_no_package_from_outside() {
+        let lock = fs::read_to_string(root().join("Cargo.lock")).expect("the lock file is committed");
+        let outside: Vec<&str> = lock
+            .split("[[package]]")
+            .filter(|package| package.contains("\nsource = "))
+            .filter_map(|package| package.split('"').nth(1))
+            .filter(|name| !LEFT.contains(name))
+            .collect();
+        assert!(
+            outside.is_empty(),
+            "write these ourselves or fork them, see docs/adr/0007-dependencies.md: {outside:?}"
+        );
+    }
 }

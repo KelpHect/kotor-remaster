@@ -6,11 +6,12 @@ Use the [campaign plan](plan.md) for acceptance criteria. Record the starting ch
 
 The engine is being rewritten in Rust on Direct3D 12, for the graphics card only and without ray tracing. [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) has the decisions, the crate layout, and the proof each stage needs; [ADR 0005](docs/adr/0005-game-architecture.md) has the game side: how the world is stored, threads, and the interface; [ADR 0006](docs/adr/0006-content-tools-and-remastered-world.md) has content, tools that agents can use, animation, and the remastered world. There are two tracks, renderer (F, R) and game (G). In each, a stage starts when the one before it is proven.
 
-To start: [crates/README.md](crates/README.md) has the commands and the rules for the code. C or C++ only where Rust has no equal: DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder, meshoptimizer in the converter.
+To start: [crates/README.md](crates/README.md) has the commands and the rules for the code. [ADR 0007](docs/adr/0007-dependencies.md): no crates from crates.io, we write what we need or fork it after reading and optimising it. C or C++ only where Rust has no equal: DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder.
 
 **Foundation**
 
 - [x] Automatic checks on GitHub for every push: format, lints, build and every Rust test that needs no game files. Graphics tests use the software adapter there.
+- [ ] Replace the last crates from crates.io (ADR 0007). The test in `xtask` lists what is left. The largest is Microsoft's `windows`: a fork in `forks/windows`, cut down to the calls we use and checked against Microsoft's headers.
 - [ ] F1, device layer (`crates/ke-gpu`). Written and tested: device, queues, memory, bindless heaps, uploads, HLSL build, pipeline cache on disk, swap chain. Left: open a window on the graphics card, clear and present; Agility SDK files beside the program; GPU upload heap checked on the card.
   - when the card fails or a driver resets: a clear message and a log with the driver's reason and the last work it did (DRED), never a black screen. The error is already detected. Add DirectX dump files where the driver has them
 - [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute.
@@ -113,6 +114,7 @@ Most fail at the same step on the build from before the December clean-up; the t
 ## After gameplay verification
 
 - [ ] Drive the remaster's time of day from the game clock. Only input scripts move it, so Dantooine's two exteriors disagree by 66 minutes.
+- [ ] The launcher uses GPUI and its many outside packages, against ADR 0007. Decide what replaces it.
 - [ ] Ship the scene settings with the engine and offer Classic or Remaster in the launcher.
 - [ ] Verify Dantooine time progression, moving clouds, water, grass, shadows, saber lighting and camera continuity during play.
 - [ ] Verify replacement cinematics and travel transitions, including cancellation, skipping and recovery from failed loads.
