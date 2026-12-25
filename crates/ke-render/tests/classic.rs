@@ -149,6 +149,11 @@ fn objects_move_between_two_steps() {
     assert_eq!(left_edge(&picture), Some(MIDDLE - 8));
     let picture = studio.picture(&at(1.0), &at(1.0), 1.0, above);
     assert_eq!(left_edge(&picture), Some(MIDDLE));
+    let mut large = at(0.0);
+    (large.instances[0].scale, large.instances[0].glow) = (3.0, Vec3::splat(-0.5));
+    let picture = studio.picture(&at(0.0), &large, 0.5, above);
+    assert_eq!(left_edge(&picture), Some(MIDDLE - 32), "it is twice as large on its way to three times");
+    assert_eq!(color(&picture, MIDDLE, MIDDLE), [191; 3], "and gives off a quarter less light");
     let picture = studio.picture(&at(1.0), &Snapshot::default(), 1.0, above);
     assert_eq!(left_edge(&picture), None, "it is gone");
     studio.assert_clean();
