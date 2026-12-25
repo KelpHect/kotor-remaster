@@ -45,6 +45,7 @@ pub struct Clock {
     thirds: u64,
     /// How many minutes an hour of the game has. A day has 24 hours.
     minutes_per_hour: u8,
+    paused: bool,
 }
 
 /// The time of day, as a clock on the wall shows it.
@@ -74,7 +75,7 @@ impl Clock {
     pub fn starting_at(hour: u8, minutes_per_hour: u8) -> Self {
         let minutes_per_hour = if minutes_per_hour == 0 { 5 } else { minutes_per_hour };
         let now = Time::from_millis(u64::from(hour) * u64::from(minutes_per_hour) * 60_000);
-        Self { step: 0, now, thirds: 0, minutes_per_hour }
+        Self { step: 0, now, thirds: 0, minutes_per_hour, paused: false }
     }
 
     /// The time of day (K1 0x004add90).
@@ -110,10 +111,24 @@ impl Clock {
         self.step
     }
 
+    /// Whether the time stands still. Objects have their turns all the same, and what is due without delay happens.
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Stops the time or lets it go on, for the player, a screen or a script. There is only one such switch, so whoever
+    /// turns it last decides: a script's pause ends when the player closes a container (K1 0x005f2e10).
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
     /// Goes on by one step.
     pub fn advance(&mut self) {
         const THIRDS_PER_STEP: u64 = 3000 / Clock::STEPS_PER_SECOND;
         self.step += 1;
+        if self.paused {
+            return;
+        }
         self.thirds += THIRDS_PER_STEP;
         self.now = self.now + self.thirds / 3;
         self.thirds %= 3;
@@ -125,6 +140,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetTimeMinute, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().minute);
     table.add(Action::GetTimeSecond, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().second);
     table.add(Action::GetTimeMillisecond, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().millisecond);
+    table.add(Action::PauseGame, |ctx: &mut Ctx<'_>, paused: bool| ctx.world.clock.set_paused(paused));
     table.add(Action::HoursToSeconds, |ctx: &mut Ctx<'_>, hours: i32| {
         hours_to_seconds(hours, ctx.world.clock.minutes_per_hour)
     });
@@ -148,6 +164,20 @@ mod tests {
             clock.advance();
         }
         assert_eq!((clock.now(), clock.step()), (Time::from_millis(7000), 420));
+    }
+
+    #[test]
+    fn a_pause_holds_the_time_but_not_the_steps() {
+        let mut clock = Clock::default();
+        clock.advance();
+        clock.set_paused(true);
+        for _ in 0..60 {
+            clock.advance();
+        }
+        assert_eq!((clock.now().millis(), clock.step()), (16, 61));
+        clock.set_paused(false);
+        clock.advance();
+        assert_eq!(clock.now().millis(), 33, "it goes on as if nothing had been");
     }
 
     #[test]

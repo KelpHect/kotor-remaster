@@ -53,6 +53,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::RunScript { script, object } => {
             ctx.run(*script, *object);
         }
+        Command::SetPaused(paused) => ctx.world.clock.set_paused(*paused),
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
         Command::Party(command) => ke_log::warn!("the game can't obey {command:?} yet"),
         Command::Item(command) => item::obey(ctx, *command),

@@ -7,6 +7,8 @@ use crate::{MapView, MenuView, ObjectId, PlayingView, VisitView, Words};
 /// The values the screens show, copied by the game after a step.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InterfaceView {
+    /// Whether the game's time stands still.
+    pub paused: bool,
     /// The party, its leader first.
     pub party: Vec<MemberView>,
     /// What the player sees while walking around and fighting.

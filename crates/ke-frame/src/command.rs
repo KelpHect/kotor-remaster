@@ -36,6 +36,8 @@ pub enum Command {
         /// The object it runs on.
         object: ObjectId,
     },
+    /// Stop the game's time, or let it go on.
+    SetPaused(bool),
     /// Make fights easier or harder: the row in `difficultyopt.2da`, which the player sets in the options.
     SetDifficulty(u8),
     /// Do something with the party.
