@@ -4,7 +4,7 @@
 #[expect(dead_code, reason = "not every test uses everything")]
 mod common;
 
-use common::model::{Sheet, model};
+use common::model::{Sheet, Skin, model, skin};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_frame::{AreaSettings, Attachment, Fog, Instance, ObjectId, Place, Snapshot};
@@ -381,5 +381,25 @@ fn rooms_draw_what_lets_light_through_after_what_does_not() {
     let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
     let picture = studio.picture(&in_room(), &in_room(), 1.0, above);
     assert_eq!(color(&picture, MIDDLE, MIDDLE), [100, 0, 100], "the wall is seen through the glass");
+    studio.assert_clean();
+}
+
+#[test]
+fn skins_follow_their_bones() {
+    // The left bone is where it was, the right one a metre higher. The corners go round from the one at the lower left.
+    let bones = Skin { bones: [Vec3::ZERO, Vec3::Z], weights: [[1.0, 0.0], [0.0, 1.0], [0.5, 0.5], [1.0, 0.0]] };
+    let [mdl, mdx] = skin(&Sheet { glow: Vec3::ONE, ..Sheet::floor("white", Vec3::ZERO) }, &bones);
+    let mut studio = Studio::new("skin", &[("thing.mdl", mdl), ("thing.mdx", mdx), ("white.tga", plain([255; 4]))]);
+    let snapshot = Snapshot {
+        instances: vec![Instance { object: ObjectId::new(7), model: name("thing"), ..Instance::default() }],
+        ..Snapshot::default()
+    };
+    let picture = studio.picture(&snapshot, &snapshot, 1.0, camera(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO));
+    // Seen from 3 m above, a metre is 64 / 3 pixels wide on the floor, 64 / 2 a metre higher, and 64 / 2.5 between them.
+    let is_white = |x: i32, y: i32| color(&picture, (64 + x) as u32, (64 - y) as u32) != [0; 3];
+    assert!(is_white(-20, -20) && !is_white(-23, -20), "the corners on the left stay");
+    assert!(is_white(-20, 20) && !is_white(-20, 23));
+    assert!(is_white(30, -29) && !is_white(34, -20), "one on the right goes up with its bone");
+    assert!(is_white(24, 23) && !is_white(27, 25), "the other halfway");
     studio.assert_clean();
 }

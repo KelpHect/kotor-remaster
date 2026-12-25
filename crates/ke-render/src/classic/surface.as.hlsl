@@ -38,8 +38,9 @@ void main(uint thread : SV_GroupIndex, uint group : SV_GroupID)
     const Mesh mesh = load_mesh(part.mesh);
     const float scale = scale_of(part.world);
 
-    is_seen[thread] = false;
-    if (thread < count && is_in_view(transform_point(part.world, mesh.sphere.xyz), mesh.sphere.w * scale)) {
+    is_seen[thread] = thread < count && is_in_view(part.sphere.xyz, part.sphere.w);
+    // The spheres and cones of meshlets hold for vertices that stay where they were made.
+    if (is_seen[thread] && part.moved == NONE) {
         ByteAddressBuffer geometry = ResourceDescriptorHeap[NonUniformResourceIndex(mesh.geometry)];
         const Meshlet meshlet = geometry.Load<Meshlet>(mesh.meshlets + (first + thread) * sizeof(Meshlet));
         const Material material = load_material(part.material);

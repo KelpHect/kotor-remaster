@@ -9,6 +9,7 @@ mod lamps;
 mod loader;
 mod materials;
 mod models;
+mod moved;
 mod plays;
 mod rigs;
 mod tasks;
@@ -19,9 +20,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ke_anim::Moment;
+use ke_anim::{Moment, Speech};
 use ke_assets::{AnyHandle, Assets, Layers};
 use ke_formats::model::ModelClass;
+use ke_formats::{Lip, ResRef, ResType};
 use ke_frame::{Instance, ObjectId, Snapshot};
 use ke_gpu::{Device, ViewIndex};
 use ke_graph::{BufferId, Frame, Pass, TextureId};
@@ -30,11 +32,12 @@ use ke_math::{Affine3, Vec3};
 use crate::rows::{Copies, Table};
 use crate::{RenderError, Shot};
 use area::Area;
-use figure::{Dress, Look, Stance};
+use figure::{Dress, Gaze, Shade, Stance};
 use lamps::{Lamp, LampId, LightsRow, Shine, Target};
 use loader::Loader;
 use materials::Materials;
 use models::Models;
+use moved::{MovedBuffers, MovedVertices};
 use rigs::Rigs;
 
 pub(crate) use figure::{Figure, FigureId, PartRow, Piece};
@@ -63,8 +66,17 @@ pub(crate) struct Scene {
 #[derive(Debug)]
 struct Object {
     figure: Figure,
+    line: Option<Line>,
     /// Where it is in the steps of the game before and after the frame.
     places: [Affine3; 2],
+}
+
+/// A line that somebody speaks.
+#[derive(Debug)]
+struct Line {
+    speech: ke_frame::Speech,
+    /// The shapes of the mouth, if there is a file with them.
+    lip: Option<Lip>,
 }
 
 /// What figures are made of, and the tables they write themselves into.
@@ -77,6 +89,7 @@ pub(crate) struct Stock {
     materials: Materials,
     parts: Table<PartRow>,
     lights: Table<LightsRow>,
+    moved: MovedVertices,
     /// The lights in the area, as they are in this frame.
     lamps: Vec<Lamp>,
     /// How many figures there have been.
@@ -88,6 +101,15 @@ pub(crate) struct Stock {
 impl Stock {
     /// The row of the light on all rooms.
     const ROOM_LIGHTS: u32 = 0;
+
+    /// Reads the shapes of the mouth for a line. Lines without them are spoken with a still face.
+    fn read_lip(&self, name: ResRef) -> Option<Lip> {
+        let content = self.assets.layers().find(name.as_str(), ResType::LIP)?.read();
+        let lip = content.map_err(|error| error.to_string());
+        lip.and_then(|bytes| Lip::read(&bytes).map_err(|error| error.to_string()))
+            .inspect_err(|error| ke_log::error!("{name}.lip: {error}"))
+            .ok()
+    }
 }
 
 /// What the passes that draw into one picture have in common.
@@ -108,6 +130,7 @@ pub(crate) struct SceneTables<'f> {
     meshes: BufferId<'f>,
     materials: BufferId<'f>,
     lights: BufferId<'f>,
+    moved: Option<MovedBuffers<'f>>,
 }
 
 ke_gpu::shader_data! {
@@ -118,6 +141,8 @@ ke_gpu::shader_data! {
         materials: ViewIndex,
         lights: ViewIndex,
         seconds: f32,
+        moved: ViewIndex,
+        moved_before: ViewIndex,
     }
 }
 
@@ -143,6 +168,7 @@ impl Scene {
                 materials: Materials::new(no_sampler),
                 parts: Table::new("parts"),
                 lights,
+                moved: MovedVertices::new(device)?,
                 lamps: Vec::new(),
                 figures: 0,
                 step: 0,
@@ -172,6 +198,7 @@ impl Scene {
             self.area.update(&mut self.stock);
             self.objects.values_mut().for_each(|object| object.figure.update(&mut self.stock));
         }
+        self.stock.moved.begin(&self.device)?;
         self.pose(shot);
         self.light(shot);
         Ok(())
@@ -213,9 +240,13 @@ impl Scene {
         for instance in &snapshot.instances {
             let object = objects.entry(instance.object).or_insert_with(|| Object {
                 figure: Figure::new(dress(instance), stock),
+                line: None,
                 places: [Affine3::IDENTITY; 2],
             });
             object.figure.wear(&instance.attachments, stock);
+            if object.line.as_ref().map(|line| line.speech) != instance.speech {
+                object.line = instance.speech.map(|speech| Line { speech, lip: stock.read_lip(speech.lip) });
+            }
         }
     }
 
@@ -228,18 +259,31 @@ impl Scene {
         area.pose(moment, &shot.after.rooms, stock);
         let before: BTreeMap<ObjectId, &Instance> =
             shot.before.instances.iter().map(|instance| (instance.object, instance)).collect();
+        let gaze = |instance: &Instance| {
+            let look = instance.look?;
+            let other = &objects.get(&look.at)?.figure;
+            let target = other.node_place("camerahook").unwrap_or(other.place()).translation;
+            Some((instance.object, Gaze { target, arcs: [look.sideways, look.upwards] }))
+        };
+        let gazes: BTreeMap<ObjectId, Gaze> = shot.after.instances.iter().filter_map(gaze).collect();
         for instance in &shot.after.instances {
             let Some(object) = objects.get_mut(&instance.object) else { continue };
             let before = before.get(&instance.object).copied().unwrap_or(instance);
-            let look = Look {
+            let shade = Shade {
                 opacity: before.opacity + (instance.opacity - before.opacity) * shot.fraction,
                 tint: before.tint.lerp(instance.tint, shot.fraction),
                 glow: before.glow.lerp(instance.glow, shot.fraction),
             };
             object.places = [blend(before, instance, 0.0), blend(before, instance, 1.0)];
             let place = blend(before, instance, shot.fraction);
+            let speech = object
+                .line
+                .as_ref()
+                .and_then(|line| Some(Speech { lip: line.lip.as_ref()?, since: line.speech.since }));
+            let gaze = gazes.get(&instance.object).copied();
             // The later list also has the clips of the earlier one, as long as something of them can be seen.
-            object.figure.pose(&Stance { place, moment, look, motions: &instance.motions, followed: &[] }, stock);
+            let motions = &instance.motions;
+            object.figure.pose(&Stance { shade, motions, speech, gaze, ..Stance::at(place, moment) }, stock);
         }
     }
 
@@ -363,21 +407,26 @@ impl Scene {
     pub(crate) fn send<'f>(&mut self, frame: &mut Frame<'f>, seconds: f32) -> Result<SceneTables<'f>, RenderError> {
         let mut copies = Copies::default();
         let device = &self.device;
-        let Stock { parts, models, materials, lights, .. } = &mut self.stock;
-        let tables = SceneTables {
+        let Stock { parts, models, materials, lights, moved, .. } = &mut self.stock;
+        let mut tables = SceneTables {
             parts: parts.send(device, frame, &mut copies)?,
             meshes: models.meshes.send(device, frame, &mut copies)?,
             materials: materials.table.send(device, frame, &mut copies)?,
             lights: lights.send(device, frame, &mut copies)?,
+            moved: None,
         };
         copies.add_pass(frame);
+        let [moved_now, moved_before] = moved.views();
         frame.constants(&FrameConstants {
             parts: parts.view(),
             meshes: models.meshes.view(),
             materials: materials.table.view(),
             lights: lights.view(),
             seconds,
+            moved: moved_now,
+            moved_before,
         });
+        tables.moved = moved.add_pass(frame, tables.meshes)?;
         Ok(tables)
     }
 }
@@ -387,6 +436,10 @@ impl<'f> SceneTables<'f> {
     pub(crate) fn read_in(&self, pass: &mut Pass<'_, 'f>) {
         for table in [self.parts, self.meshes, self.materials, self.lights] {
             pass.read(table);
+        }
+        if let Some(moved) = self.moved {
+            pass.read(moved.now);
+            pass.read(moved.before);
         }
     }
 }

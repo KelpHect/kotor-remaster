@@ -11,6 +11,9 @@ struct Frame {
     uint materials;
     uint lights;
     float seconds;
+    // The vertices that don't stay with their node: `MovedVertex` in vertex.hlsli, of this frame and the last one.
+    uint moved;
+    uint moved_before;
 };
 ConstantBuffer<Frame> frame : register(b1);
 
@@ -28,12 +31,18 @@ struct Part {
     uint mesh;
     uint material;
     uint lights;
+    // Its first vertex among those that were moved, or NONE.
+    uint moved;
+    // Around all of it in the world: middle and radius.
+    float4 sphere;
 };
 
 // The fog of the area doesn't cover it.
 static const uint PART_NO_FOG = 1;
 // It takes all the ambient light, whatever its material says.
 static const uint PART_PLAIN = 2;
+// Its moved vertices of the last frame are still there.
+static const uint PART_HAS_PAST = 4;
 
 // The triangles. `MeshRow` in models.rs; ke-assets describes the data.
 struct Mesh {
@@ -43,6 +52,8 @@ struct Mesh {
     uint surfaces;
     uint lightmap;
     uint tangents;
+    // Which bones pull at a vertex, and how much.
+    uint pulls;
     uint meshlets;
     uint triangles;
     // Around the vertices at rest: middle and radius.
@@ -139,10 +150,13 @@ float scale_of(float4 rows[3])
     return sqrt(max(dot(x, x), max(dot(y, y), dot(z, z))));
 }
 
-// A direction in 32 bits: an octahedron folded onto a square. Some have no length in the games' files.
+// Stands for a direction without a length. Some in the games' files have none.
+static const uint NO_DIRECTION = 0x80008000;
+
+// A direction in 32 bits: an octahedron folded onto a square.
 float3 unpack_direction(uint bits)
 {
-    if (bits == 0x80008000) {
+    if (bits == NO_DIRECTION) {
         return 0;
     }
     const float2 square = float2(int(bits << 16) >> 16, int(bits) >> 16) / 32767.0;
@@ -150,6 +164,19 @@ float3 unpack_direction(uint bits)
     const float fold = max(-way.z, 0);
     way.xy -= select(way.xy >= 0, fold, -fold);
     return normalize(way);
+}
+
+// It needs no certain length.
+uint direction_bits(float3 way)
+{
+    const float size = abs(way.x) + abs(way.y) + abs(way.z);
+    if (!(size > 0)) {
+        return NO_DIRECTION;
+    }
+    way /= size;
+    const float2 square = way.z >= 0 ? way.xy : (1 - abs(way.yx)) * select(way.xy >= 0, 1.0, -1.0);
+    const int2 steps = int2(round(square * 32767));
+    return (uint(steps.x) & 0xffff) | (uint(steps.y) << 16);
 }
 
 #endif

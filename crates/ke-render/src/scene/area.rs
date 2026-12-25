@@ -7,7 +7,7 @@ use ke_formats::{FormatError, Lyt, ResRef, ResType, Vis};
 use ke_math::{Affine3, Vec2, Vec3};
 
 use super::Stock;
-use super::figure::{Figure, FigureId, Look, Piece, Stance};
+use super::figure::{Figure, FigureId, Piece, Stance};
 
 /// The rooms of an area, and which of them can be seen.
 #[derive(Debug, Default)]
@@ -105,7 +105,7 @@ impl Area {
             let model = room.figure.dress().model;
             let motions = rooms.iter().find(|room| room.model == model).map_or(&[][..], |room| &room.motions);
             let before = stock.lamps.len();
-            room.figure.pose(&Stance { place, moment, look: Look::PLAIN, motions, followed: &[] }, stock);
+            room.figure.pose(&Stance { motions, ..Stance::at(place, moment) }, stock);
             // The lamps of rooms that are hidden are off.
             if !self.active.contains(&index) {
                 stock.lamps.truncate(before);

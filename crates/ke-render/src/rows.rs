@@ -50,46 +50,66 @@ pub(crate) use rows;
 pub(crate) struct Table<R> {
     name: &'static str,
     rows: Vec<R>,
-    /// Rows that were given back, in the order of their numbers.
-    free: Vec<Range<usize>>,
+    slots: Slots,
     /// What has to be sent, in the order it changed.
     changed: Vec<Range<usize>>,
     buffer: Option<Buffer>,
 }
 
+/// Hands out numbers from 0 up, neighbours to whoever wants several, and takes them back.
+#[derive(Debug, Default)]
+pub(crate) struct Slots {
+    end: usize,
+    /// Numbers that were given back, in order.
+    free: Vec<Range<usize>>,
+}
+
+impl Slots {
+    /// How many numbers there have been at the same time, at most.
+    pub(crate) fn len(&self) -> usize {
+        self.end
+    }
+
+    /// Returns the first of `count` numbers.
+    pub(crate) fn take(&mut self, count: usize) -> usize {
+        let first = match self.free.iter_mut().find(|free| free.len() >= count) {
+            Some(free) => {
+                free.start += count;
+                free.start - count
+            }
+            None => {
+                self.end += count;
+                self.end - count
+            }
+        };
+        self.free.retain(|free| !free.is_empty());
+        first
+    }
+
+    /// Lets others have these numbers.
+    pub(crate) fn give_back(&mut self, numbers: Range<usize>) {
+        self.free.push(numbers);
+        self.free = merged(&mut self.free, 0);
+    }
+}
+
 impl<R: Row> Table<R> {
     pub(crate) fn new(name: &'static str) -> Self {
-        Self { name, rows: Vec::new(), free: Vec::new(), changed: Vec::new(), buffer: None }
+        Self { name, rows: Vec::new(), slots: Slots::default(), changed: Vec::new(), buffer: None }
     }
 
     /// Puts rows next to each other into the table and returns the number of the first.
     pub(crate) fn take(&mut self, rows: impl ExactSizeIterator<Item = R>) -> u32 {
         let count = rows.len();
-        let first = match self.free.iter_mut().find(|free| free.len() >= count) {
-            Some(free) => {
-                let first = free.start;
-                free.start += count;
-                for (old, new) in self.rows[first..].iter_mut().zip(rows) {
-                    *old = new;
-                }
-                first
-            }
-            None => {
-                let first = self.rows.len();
-                self.rows.extend(rows);
-                first
-            }
-        };
-        self.free.retain(|free| !free.is_empty());
+        let first = self.slots.take(count);
+        self.rows.splice(first..self.rows.len().min(first + count), rows);
         self.mark(first..first + count);
         first as u32
     }
 
     /// Lets others have these rows.
     pub(crate) fn give_back(&mut self, first: u32, count: u32) {
-        let rows = first as usize..(first + count) as usize;
-        self.free.push(rows);
-        self.free = merged(&mut self.free, 0);
+        self.slots.give_back(first as usize..(first + count) as usize);
     }
 
     /// Changes a row. The same values again cost nothing.
@@ -257,8 +277,8 @@ mod tests {
         assert_eq!(first, [0, 4, 6]);
         table.give_back(4, 2);
         table.give_back(0, 4);
-        assert_eq!(ends(&table.free), [(0, 6)], "neighbours become one");
+        assert_eq!(ends(&table.slots.free), [(0, 6)], "neighbours become one");
         assert_eq!((table.take(rows(5)), table.take(rows(2)), table.take(rows(1))), (0, 7, 5));
-        assert_eq!(ends(&table.free), []);
+        assert_eq!(ends(&table.slots.free), []);
     }
 }

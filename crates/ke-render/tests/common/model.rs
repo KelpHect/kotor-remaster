@@ -70,6 +70,15 @@ pub struct Lamp {
     pub along: f32,
 }
 
+/// What pulls at the corners of a sheet: bones that all were at the origin when the sheet was made.
+#[derive(Clone, Copy, Debug)]
+pub struct Skin {
+    /// Where they are now.
+    pub bones: [Vec3; 2],
+    /// How much each of them pulls at each corner.
+    pub weights: [[f32; 2]; 4],
+}
+
 struct Writer {
     mdl: Vec<u8>,
     mdx: Vec<u8>,
@@ -119,11 +128,13 @@ impl Writer {
         node
     }
 
-    fn sheet(&mut self, sheet: &Sheet, number: u16, parent: u32) -> u32 {
-        let node = match sheet.ground {
-            Some(_) => self.node(0x221, number, sheet.position, parent, 336),
-            None => self.node(0x21, number, sheet.position, parent, 332),
+    fn sheet(&mut self, sheet: &Sheet, skin: Option<&Skin>, number: u16, parent: u32) -> u32 {
+        let (kind, header, stride) = match (skin, sheet.ground) {
+            (Some(_), _) => (0x61, 432, 72_u32),
+            (None, Some(_)) => (0x221, 336, 40),
+            (None, None) => (0x21, 332, 40),
         };
+        let node = self.node(kind, number, sheet.position, parent, header);
         let mesh = node + 80;
         let [a, b, c, _] = sheet.corners;
         let normal = (b - a).cross(c - a).normalize();
@@ -144,13 +155,25 @@ impl Writer {
         self.set(mesh, 88, &text(sheet.texture));
         self.set(mesh, 120, &text(if sheet.lightmap.is_empty() { "NULL" } else { sheet.lightmap }));
         let none = u32::MAX;
-        self.set(mesh, 252, &bytes![40_u32, 0x27_u32, 0_u32, 12_u32, none, 24_u32, 32_u32, none, none, none, none]);
+        self.set(mesh, 252, &bytes![stride, 0x27_u32, 0_u32, 12_u32, none, 24_u32, 32_u32, none, none, none, none]);
         self.set(mesh, 304, &bytes![4_u16, 2_u16, u8::from(!sheet.lightmap.is_empty())]);
         self.set(mesh, 313, &[1]);
         let first = self.mdx.len() as u32;
         self.set(mesh, 324, &bytes![first]);
-        for (corner, [u, v]) in sheet.corners.into_iter().zip(sheet.uv) {
+        for (index, (corner, [u, v])) in sheet.corners.into_iter().zip(sheet.uv).enumerate() {
             self.mdx.extend(floats([corner, normal].into_iter().flat_map(Vec3::to_array).chain([u, v, u, v])));
+            if let Some(skin) = skin {
+                let [first, second] = skin.weights[index];
+                self.mdx.extend(floats([first, second, 0.0, 0.0, 0.0, 1.0, -1.0, -1.0]));
+            }
+        }
+        if skin.is_some() {
+            let own = mesh + 332;
+            self.set(own, 12, &bytes![40_u32, 56_u32]);
+            // The root and the skin itself are no bones; the two nodes after them are.
+            self.list(own, 20, 4, &floats([-1.0, -1.0, 0.0, 1.0]));
+            self.list(own, 28, 4, &floats([1.0, 0.0, 0.0, 0.0].repeat(4)));
+            self.list(own, 40, 4, &floats([0.0; 12]));
         }
         self.constants(node, &[(100, &sheet.glow.to_array()), (132, &[sheet.alpha])]);
         node
@@ -201,6 +224,28 @@ pub fn model(sheets: &[Sheet]) -> [Vec<u8>; 2] {
 
 /// The two files of a model with these sheets, emitters and lights.
 pub fn model_with(sheets: &[Sheet], sources: &[Source], lamps: &[Lamp]) -> [Vec<u8>; 2] {
+    write(|w, root| {
+        let sheets = sheets.iter().zip(1..).map(|(sheet, number)| w.sheet(sheet, None, number, root));
+        let mut children: Vec<u32> = sheets.collect();
+        let first = children.len() as u16 + 1;
+        children.extend(sources.iter().zip(first..).map(|(source, number)| w.source(source, number, root)));
+        let first = children.len() as u16 + 1;
+        children.extend(lamps.iter().zip(first..).map(|(lamp, number)| w.lamp(lamp, number, root)));
+        children
+    })
+}
+
+/// The two files of a model with one sheet that follows two bones.
+pub fn skin(sheet: &Sheet, skin: &Skin) -> [Vec<u8>; 2] {
+    write(|w, root| {
+        let sheet = w.sheet(sheet, Some(skin), 1, root);
+        let [first, second] = skin.bones;
+        vec![sheet, w.node(1, 2, first, root, 0), w.node(1, 3, second, root, 0)]
+    })
+}
+
+/// The two files of a model. `children` writes the nodes below the root and returns the pointers to them.
+fn write(children: impl FnOnce(&mut Writer, u32) -> Vec<u32>) -> [Vec<u8>; 2] {
     let mut w = Writer { mdl: vec![0; 12], mdx: Vec::new() };
     let header = w.add(&[0; 196]);
     w.set(header, 0, &bytes![0x0041_3670_u32]);
@@ -209,11 +254,7 @@ pub fn model_with(sheets: &[Sheet], sources: &[Source], lamps: &[Lamp]) -> [Vec<
     w.set(header, 132, &floats([1.0]));
     w.set(header, 136, &text("NULL"));
     let root = w.node(1, 0, Vec3::ZERO, 0, 0);
-    let mut children: Vec<u32> = sheets.iter().zip(1..).map(|(sheet, number)| w.sheet(sheet, number, root)).collect();
-    let first = children.len() as u16 + 1;
-    children.extend(sources.iter().zip(first..).map(|(source, number)| w.source(source, number, root)));
-    let first = children.len() as u16 + 1;
-    children.extend(lamps.iter().zip(first..).map(|(lamp, number)| w.lamp(lamp, number, root)));
+    let children = children(&mut w, root);
     let pointers: Vec<u8> = children.iter().flat_map(|child| child.to_le_bytes()).collect();
     w.list(root, 44, children.len(), &pointers);
     w.set(header, 40, &bytes![root]);
