@@ -58,6 +58,11 @@ impl Table {
         }
     }
 
+    /// The row with this label, without regard to case.
+    pub fn row(&self, label: &str) -> Option<usize> {
+        self.data.row(label)
+    }
+
     /// The column at `index`, from 0.
     pub fn column_at(&self, index: usize) -> Option<Column<'_>> {
         let name = self.data.columns().get(index)?;

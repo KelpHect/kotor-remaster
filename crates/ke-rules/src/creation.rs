@@ -1,22 +1,10 @@
-use crate::{Abilities, Ability, Alignment, ClassId, ClassLevels, Growth, Race, SaveBonuses, Sheet, SkillRanks};
+use crate::{Abilities, Ability, ClassId, ClassLevels, Growth, Sheet};
 
 impl Sheet {
     /// A new character of `class` before its first level. [`LevelUp`](crate::LevelUp) makes that one.
     pub fn new(class: ClassId, abilities: Abilities) -> Self {
-        Self {
-            race: Race::HUMAN,
-            subrace: 0,
-            abilities,
-            classes: vec![ClassLevels { class, level: 0, drained: 0, powers: vec![] }],
-            feats: vec![],
-            skills: SkillRanks::default(),
-            skill_points: 0,
-            alignment: Alignment::NEUTRAL,
-            experience: 0,
-            natural_defence: 0,
-            save_bonuses: SaveBonuses::default(),
-            growth: Growth::Levels(vec![]),
-        }
+        let classes = vec![ClassLevels { class, level: 0, drained: 0, powers: vec![] }];
+        Self { abilities, classes, growth: Growth::Levels(vec![]), ..Self::default() }
     }
 }
 

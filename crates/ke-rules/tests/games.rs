@@ -1,7 +1,7 @@
 //! The rules of the installed games. These tests need the games, which are only read.
 
 use ke_formats::gff::Gff;
-use ke_formats::objects::Utc;
+use ke_formats::objects::{Utc, Uti};
 use ke_formats::{CodePage, Install, ResId, ResRef, ResType, TwoDa};
 use ke_rules::{
     Ability, AbilityPurchase, Alignment, BaseItemId, Bodies, ClassId, Creature, Equipment, FeatId, FeatOffer, ItemKey,
@@ -44,7 +44,7 @@ fn read_templates(install: &Install) -> ([usize; 2], Vec<String>) {
         let template = Gff::read(&resource.read().expect("a readable file")).expect("a whole template").root;
         if kind == ResType::UTI {
             count[1] += 1;
-            let item = rules.read_item(ItemKey(0), &template);
+            let item = rules.read_item(ItemKey(0), &Uti::read(&template, CodePage::Western));
             assert!(rules.base_item(item.base).is_some(), "{}: there is no {:?}", resource.id(), item.base);
             continue;
         }
@@ -182,8 +182,7 @@ fn first_level(rules: &Rules, class: ClassId) -> LevelUp<'_> {
 
 /// What `look` sees in someone who wears nothing.
 fn bare<T>(rules: &Rules, sheet: &Sheet, look: impl FnOnce(Creature) -> T) -> T {
-    let equipment = &Equipment::default();
-    look(Creature { rules, sheet, equipment, effects: &[], size: 3, is_helpless: false, is_blind: false })
+    look(Creature::new(rules, sheet, &Equipment::default(), &[]))
 }
 
 /// Values that the C++ engine's `kotor_rules`, `kotor_chargen` and `kotor_chargen_gui` check. The last one leaves out the

@@ -21,15 +21,19 @@ mod dice;
 mod effect;
 mod experience;
 mod feat;
+mod form;
 mod ids;
 mod item;
 mod level_up;
 mod power;
 mod property;
+mod recovery;
 mod rules;
 mod sheet;
 mod skill;
 mod slot;
+mod speed;
+mod stealth;
 mod table;
 mod template;
 #[cfg(any(test, feature = "testing"))]
@@ -57,14 +61,17 @@ pub use effect::{
     WeaponPlace, is_immune,
 };
 pub use feat::Feat;
+pub use form::Form;
 pub use ids::{BaseItemId, ClassId, FeatId, PowerId, Race};
 pub use item::{Equipment, Grip, Item, ItemProperty, Person, WearError, item_price};
 pub use level_up::LevelUp;
 pub use power::{ForceCosts, Power, PowerKind, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
+pub use recovery::Respite;
 pub use rules::Rules;
 pub use sheet::{ClassLevels, Growth, LevelDice, SaveBonuses, Sheet, SkillRanks};
 pub use skill::{Skill, SkillRule};
 pub use slot::Slot;
+pub use stealth::{Attention, Hiding, SenseRolls, Watching, muffled_by_wall};
 pub use table::TableError;
-pub use template::{SheetError, worn_templates};
+pub use template::SheetError;

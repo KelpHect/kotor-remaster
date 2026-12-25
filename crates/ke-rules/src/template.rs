@@ -3,11 +3,9 @@ use std::fmt;
 
 use crate::{
     Abilities, Alignment, BaseItemId, ClassId, ClassLevels, FeatId, Growth, Item, ItemKey, ItemProperty, LevelDice,
-    PowerId, RawProperty, Rules, SaveBonuses, Sheet, Skill, SkillRanks, Slot,
+    PowerId, RawProperty, Rules, SaveBonuses, Sheet, Skill, SkillRanks,
 };
-use ke_formats::ResRef;
-use ke_formats::gff::Struct;
-use ke_formats::objects::Utc;
+use ke_formats::objects::{Utc, Uti};
 
 /// Why nobody can be made from a template. The original leaves such a creature out. K1 0x005afce0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +31,7 @@ impl fmt::Display for SheetError {
 impl Error for SheetError {}
 
 impl Rules {
-    /// The sheet in the template of a creature, or in a creature of a saved game. K1 0x005afce0 and 0x005aeb30.
+    /// The sheet of a creature from its template or from a saved game. K1 0x005afce0.
     ///
     /// # Errors
     ///
@@ -58,9 +56,9 @@ impl Rules {
             skills.set(skill, *rank as i8);
         }
         let growth = if from.is_player {
-            let level = classes.iter().map(|entry| usize::from(entry.level)).sum();
-            let dice = from.levels.iter().take(level);
-            Growth::Levels(dice.map(|it| LevelDice { hit_die: it.hit_die, force_die: it.force_die }).collect())
+            let level = classes.iter().map(|entry| usize::from(entry.level)).sum::<usize>();
+            let dice = from.levels.iter().map(|level| LevelDice { hit_die: level.hit_die, force_die: level.force_die });
+            Growth::Levels(dice.take(level).collect())
         } else {
             Growth::Total { hit_points: from.hit_points.into(), force_points: from.force_points.into() }
         };
@@ -86,34 +84,25 @@ impl Rules {
         Ok(sheet)
     }
 
-    /// An item from its template or from a saved game. K1 0x0055fcd0.
-    pub fn read_item(&self, key: ItemKey, from: &Struct) -> Item {
-        let property = |entry: &Struct| {
+    /// An item from its template or from a saved game, without the properties that do nothing. K1 0x0055fcd0.
+    pub fn read_item(&self, key: ItemKey, from: &Uti) -> Item {
+        let properties = from.properties.iter().filter_map(|entry| {
             let raw = RawProperty {
-                name: entry.u16("PropertyName")?,
-                subtype: entry.u16("Subtype").unwrap_or(0),
-                cost_table: entry.u8("CostTable").unwrap_or(0),
-                cost_value: entry.u16("CostValue").unwrap_or(0),
-                param1_value: entry.u8("Param1Value").unwrap_or(0),
+                name: entry.property,
+                subtype: entry.subtype,
+                cost_table: entry.cost_table,
+                cost_value: entry.cost_value,
+                param1_value: entry.parameter_value,
             };
-            let upgrade = entry.u8("UpgradeType").filter(|row| *row != u8::MAX);
-            Some(ItemProperty { property: self.property(&raw)?, upgrade })
-        };
+            Some(ItemProperty { property: self.property(&raw)?, upgrade: entry.upgrade })
+        });
         Item {
             key,
-            base: BaseItemId(from.i32("BaseItem").and_then(|base| base.try_into().ok()).unwrap_or(u16::MAX)),
-            properties: from.list("PropertiesList").iter().filter_map(property).collect(),
-            upgrades: from.u32("Upgrades").unwrap_or(0),
+            base: BaseItemId(u16::try_from(from.base_item).unwrap_or(u16::MAX)),
+            properties: properties.collect(),
+            upgrades: from.upgrades,
         }
     }
-}
-
-/// The places and templates of what a creature wears, in the order in which it puts them on. What it can't wear goes into
-/// its inventory. K1 0x004ffda0.
-pub fn worn_templates(from: &Struct) -> impl Iterator<Item = (Slot, ResRef)> {
-    from.list("Equip_ItemList")
-        .iter()
-        .filter_map(|entry| Some((Slot::from_mask(entry.id)?, entry.resref("EquippedRes")?)))
 }
 
 #[cfg(test)]
@@ -122,48 +111,34 @@ mod tests {
     use crate::testing::rules;
     use crate::{Ability, DamageTypes, Property, Race};
     use ke_formats::CodePage;
-    use ke_formats::gff::Value;
+    use ke_formats::gff::Struct;
+    use ke_formats::objects::{self, CreatureClass, CreatureLevel};
 
-    fn read(rules: &Rules, from: &Struct) -> Result<Sheet, SheetError> {
-        rules.read_sheet(&Utc::read(from, CodePage::Western))
+    fn class(class: i32, level: i16, powers: &[u16]) -> CreatureClass {
+        CreatureClass { class, level, powers: powers.to_vec() }
     }
 
-    fn structure<const N: usize>(fields: [(&str, Value); N]) -> Struct {
-        let mut structure = Struct::new(0);
-        fields.into_iter().for_each(|(label, value)| structure.set(label, value));
-        structure
-    }
-
-    fn class(number: i32, level: i16, powers: &[u16]) -> Struct {
-        let powers = powers.iter().map(|power| structure([("Spell", Value::U16(*power))])).collect();
-        structure([
-            ("Class", Value::I32(number)),
-            ("ClassLevel", Value::I16(level)),
-            ("KnownList0", Value::List(powers)),
-        ])
-    }
-
-    fn template(classes: Vec<Struct>) -> Struct {
-        structure([
-            ("IsPC", Value::U8(0)),
-            ("Race", Value::U8(6)),
-            ("ClassList", Value::List(classes)),
-            ("Wis", Value::U8(15)),
-            ("GoodEvil", Value::U8(200)),
-            ("HitPoints", Value::I16(24)),
-            ("ForcePoints", Value::I16(8)),
-            ("refbonus", Value::I16(-2)),
-            ("FeatList", Value::List([4, 1, 4].map(|feat| structure([("Feat", Value::U16(feat))])).to_vec())),
-            ("SkillList", Value::List([3, 0, 5].map(|rank| structure([("Rank", Value::U8(rank))])).to_vec())),
-        ])
+    fn template(classes: Vec<CreatureClass>) -> Utc {
+        Utc {
+            is_player: false,
+            classes,
+            abilities: [10, 10, 10, 10, 15, 10],
+            good_evil: 100,
+            hit_points: 24,
+            force_points: 8,
+            reflex_bonus: -2,
+            feats: vec![4, 1, 4],
+            skills: vec![3, 0, 5],
+            ..Utc::read(&Struct::new(0), CodePage::Western)
+        }
     }
 
     #[test]
     fn a_template_has_what_is_stored_of_a_creature() {
-        let sheet = read(&rules(), &template(vec![class(3, 4, &[1, 3]), class(0, 2, &[])])).expect("a creature");
-        assert_eq!((sheet.level(), sheet.classes[0].powers.len()), (6, 2));
-        assert_eq!((sheet.abilities[Ability::Wisdom], sheet.abilities[Ability::Strength]), (15, 0));
-        assert_eq!((sheet.alignment.value(), sheet.save_bonuses.reflex), (100, -2));
+        let sheet = rules().read_sheet(&template(vec![class(3, 4, &[1, 3]), class(0, 2, &[])])).expect("a creature");
+        assert_eq!((sheet.level(), sheet.classes[0].powers.len(), sheet.race), (6, 2, Race::HUMAN));
+        assert_eq!((sheet.abilities[Ability::Wisdom], sheet.alignment.value()), (15, 100));
+        assert_eq!(sheet.save_bonuses, SaveBonuses { fortitude: 0, reflex: -2, will: 0 });
         assert_eq!(sheet.growth, Growth::Total { hit_points: 24, force_points: 8 });
         assert_eq!(sheet.feats, [FeatId(4), FeatId(1)], "nobody has a feat twice");
         assert_eq!([Skill::ComputerUse, Skill::Stealth].map(|skill| sheet.skills.get(skill)), [3, 5]);
@@ -171,12 +146,14 @@ mod tests {
 
     #[test]
     fn the_player_remembers_the_dice_of_each_level() {
-        let mut player = template(vec![class(3, 2, &[])]);
-        player.set("IsPC", Value::U8(1));
-        let level =
-            |hit_die, force| structure([("LvlStatHitDie", Value::U8(hit_die)), ("LvlStatForce", Value::U8(force))]);
-        player.set("LvlStatList", Value::List(vec![level(10, 0), level(6, 8), level(9, 9)]));
-        let sheet = read(&rules(), &player).expect("a player");
+        let level = |hit_die, force_die| CreatureLevel {
+            hit_die,
+            force_die,
+            ..CreatureLevel::read(&Struct::new(0), CodePage::Western)
+        };
+        let levels = vec![level(10, 0), level(6, 8), level(9, 9)];
+        let player = Utc { is_player: true, levels, ..template(vec![class(3, 2, &[])]) };
+        let sheet = rules().read_sheet(&player).expect("a player");
         let dice = |hit_die, force_die| LevelDice { hit_die, force_die };
         assert_eq!(sheet.growth, Growth::Levels(vec![dice(10, 0), dice(6, 8)]), "one for each level");
     }
@@ -184,56 +161,34 @@ mod tests {
     #[test]
     fn a_creature_needs_a_race_and_different_classes() {
         let rules = rules();
-        let error = |from: &Struct| read(&rules, from).expect_err("no creature");
+        let error = |from: &Utc| rules.read_sheet(from).expect_err("no creature");
         assert_eq!(error(&template(vec![])), SheetError::NoClass);
         assert_eq!(error(&template(vec![class(77, 1, &[])])), SheetError::UnknownClass(77));
         assert_eq!(error(&template(vec![class(1, 1, &[]), class(1, 1, &[])])), SheetError::SameClassTwice(ClassId(1)));
-        let mut alien = template(vec![class(0, 1, &[])]);
-        alien.set("Race", Value::U8(7));
-        assert_eq!(error(&alien), SheetError::UnknownRace(7));
-        alien.set("Race", Value::U8(2));
-        assert_eq!(read(&rules, &alien).map(|sheet| sheet.race), Ok(Race(2)), "an empty row will do");
-        let one = read(&rules, &template(vec![class(0, 1, &[]), class(-1, 9, &[])]));
-        assert_eq!(one.map(|sheet| sheet.level()), Ok(1), "-1 is no class");
-        let three = [0, 1, 2].map(|number| class(number, 1, &[])).to_vec();
-        assert_eq!(read(&rules, &template(three)).map(|sheet| sheet.level()), Ok(2), "there is room for two");
+        let alien = |race| Utc { race, ..template(vec![class(0, 1, &[])]) };
+        assert_eq!(error(&alien(7)), SheetError::UnknownRace(7));
+        assert_eq!(rules.read_sheet(&alien(2)).map(|sheet| sheet.race), Ok(Race(2)), "an empty row will do");
     }
 
     #[test]
     fn an_item_keeps_the_properties_that_do_something() {
-        let property = |name, upgrade: Option<u8>| {
-            let mut entry = structure([
-                ("PropertyName", Value::U16(name)),
-                ("Subtype", Value::U16(8)),
-                ("CostValue", Value::U16(1)),
-            ]);
-            upgrade.into_iter().for_each(|row| entry.set("UpgradeType", Value::U8(row)));
-            entry
+        let property = |property, upgrade| objects::ItemProperty {
+            property,
+            subtype: 8,
+            cost_value: 1,
+            upgrade,
+            ..objects::ItemProperty::read(&Struct::new(0), CodePage::Western)
         };
-        let list = vec![property(28, None), property(17, Some(5)), property(41, None), property(28, Some(255))];
-        let from = structure([
-            ("BaseItem", Value::I32(4)),
-            ("Upgrades", Value::U32(32)),
-            ("PropertiesList", Value::List(list)),
-        ]);
+        let from = Uti {
+            base_item: 4,
+            upgrades: 32,
+            properties: vec![property(28, None), property(17, Some(5)), property(41, None)],
+            ..Uti::read(&Struct::new(0), CodePage::Western)
+        };
         let item = rules().read_item(ItemKey(7), &from);
         assert_eq!((item.key, item.base, item.upgrades), (ItemKey(7), BaseItemId(4), 32));
         let resistance = Property::DamageResistance { types: DamageTypes::FIRE, amount: 5 };
-        let expected = [(Property::Keen, None), (resistance, Some(5)), (Property::Keen, None)];
         let read = item.properties.iter().map(|entry| (entry.property, entry.upgrade)).collect::<Vec<_>>();
-        assert_eq!(read, expected);
-    }
-
-    #[test]
-    fn what_a_creature_wears_has_its_place_in_the_number_of_the_entry() {
-        let worn = |mask, name: &str| {
-            let mut entry = structure([("EquippedRes", Value::ResRef(name.into()))]);
-            entry.id = mask;
-            entry
-        };
-        let list = vec![worn(16, "sword"), worn(2, "robe"), worn(3, "nowhere")];
-        let from = structure([("Equip_ItemList", Value::List(list))]);
-        let places = worn_templates(&from).map(|(slot, name)| (slot, name.to_string())).collect::<Vec<_>>();
-        assert_eq!(places, [(Slot::RightWeapon, "sword".into()), (Slot::Body, "robe".into())]);
+        assert_eq!(read, [(Property::Keen, None), (resistance, Some(5))]);
     }
 }

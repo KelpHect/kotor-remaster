@@ -102,6 +102,16 @@ pub enum EffectKind {
         /// The time between two gains, in milliseconds.
         interval: u32,
     },
+    /// Makes the creature faster or slower. See [`SpeedFactor`](crate::SpeedFactor).
+    Speed {
+        change: Change,
+        percent: i32,
+    },
+    /// K2: makes points come back faster by themselves.
+    RecoveryRate {
+        pool: Pool,
+        percent: i32,
+    },
     /// Raises the most Force points that the creature can have.
     MaxForcePoints(i32),
     /// Gives a feat as long as it lasts.
@@ -296,6 +306,10 @@ impl EffectKind {
             Self::Skill { change, amount, .. } => (change, amount < 0, Immunity::SkillDecrease),
             Self::DamageImmunity { change, percent, .. } => (change, percent < 0, Immunity::DamageImmunityDecrease),
             Self::ForceResistance { change, amount } => (change, amount < 0, Immunity::ForceResistanceDecrease),
+            // K1 0x004da990.
+            Self::Speed { change, percent } => {
+                (change, change == Change::Decrease && percent >= 100, Immunity::MovementSpeedDecrease)
+            }
             _ => return false,
         };
         does_nothing || change == Change::Decrease && (protected || immune(immunity))

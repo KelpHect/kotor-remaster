@@ -100,8 +100,7 @@ fn points(from: &Utc, sheet: &Sheet, content: &Content) -> Points {
     let (hits, force) = (from.current_hit_points.into(), from.current_force_points.into());
     let Some(rules) = content.rules() else { return Points { hits, most_hits: from.hit_points.into(), force } };
     let equipment = &Equipment::default();
-    let bare =
-        ke_rules::Creature { rules, sheet, equipment, effects: &[], size: 3, is_helpless: false, is_blind: false };
+    let bare = ke_rules::Creature::new(rules, sheet, equipment, &[]);
     let (hits, force) = bare.starting_points(hits, force);
     Points { hits, most_hits: bare.max_hit_points(), force }
 }

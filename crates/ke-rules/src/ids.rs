@@ -60,6 +60,9 @@ impl FeatId {
     pub const MASTER_EMPATHY: Self = Self(122);
     pub const IMPROVED_TOUGHNESS: Self = Self(123);
     pub const MASTER_TOUGHNESS: Self = Self(124);
+    /// The feats from here on are in K2 only.
+    pub const REGENERATE_FORCE_POINTS: Self = Self(143);
+    pub const REGENERATE_HIT_POINTS: Self = Self(196);
 }
 
 /// A race, by its row in `racialtypes.2da`. Only droids and humans have rules of their own. K1 also has over a hundred

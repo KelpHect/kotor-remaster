@@ -58,16 +58,7 @@ pub fn by_rules<T>(
     ask: impl FnOnce(&ke_rules::Creature<'_>) -> T,
 ) -> Option<T> {
     let sheet = &world.objects.get(id)?.creature()?.sheet;
-    let creature = ke_rules::Creature {
-        rules: content.rules()?,
-        sheet,
-        equipment: &Equipment::default(),
-        effects: &[],
-        size: 3,
-        is_helpless: false,
-        is_blind: false,
-    };
-    Some(ask(&creature))
+    Some(ask(&ke_rules::Creature::new(content.rules()?, sheet, &Equipment::default(), &[])))
 }
 
 pub(crate) fn register(table: &mut Table) {

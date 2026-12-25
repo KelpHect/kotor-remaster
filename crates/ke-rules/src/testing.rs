@@ -13,6 +13,24 @@ pub fn rules() -> Rules {
     Rules::load(Game::K1, tables).expect("the made-up tables are whole")
 }
 
+/// The made-up rules with what the tables of K2 have otherwise.
+pub fn k2_rules() -> Rules {
+    let find = |name: &str| {
+        match name {
+        "regeneration" => Some(table(
+            "label value\ntimeperhp x 4\noutofcombathpbase x 1\nincombathpbase x 0\nconmodbonus x 0.5\nskillrankbonus x 9
+fpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.25\nwismodbonus x 0",
+        )),
+        "npc" => {
+            let rows = (0..12).map(|row| format!("\n{row} Friend 80")).collect::<String>();
+            Some(table(&format!("tag percentxp{rows}\n12 Remote 0\n13 All 100\n14 Each 0")))
+        }
+        _ => tables(name),
+    }
+    };
+    Rules::load(Game::K2, find).expect("the made-up tables are whole")
+}
+
 /// Someone with 10 in every ability and one class.
 pub fn sheet(class: u8, level: u8) -> Sheet {
     let rules = rules();
@@ -41,7 +59,7 @@ pub fn creature<'a>(
     equipment: &'a Equipment,
     effects: &'a [Effect],
 ) -> Creature<'a> {
-    Creature { rules, sheet, equipment, effects, size: 3, is_helpless: false, is_blind: false }
+    Creature::new(rules, sheet, equipment, effects)
 }
 
 /// An item of the kind `base` that always has these properties.
@@ -176,6 +194,7 @@ numdice die rank\n0 **** **** ****\n1 **** **** 1\n2 **** **** 2\n3 **** **** 4\
             "param1resref\n0 1\n1 1\n2 1\n3 1\n4 1\n5 1\n6 2\n7 10\n8 5\n9 3\n10 ****"
         }
         "iprp_onhitdur" => "effectchance durationrounds\n0 25 2\n1 50 3",
+        "regeneration" => "healthregen forceregen\n0 0 0\n1 0 2",
         "xptable" => "level c0 c1 c2\n0 1 50 75 200\n1 2 25 60 150\n2 3 20 50 100",
         "npc" => {
             "

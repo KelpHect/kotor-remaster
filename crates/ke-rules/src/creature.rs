@@ -1,7 +1,7 @@
 use crate::bonus::{ability_bonus, attack_bonus, save_bonus, skill_bonus};
 use crate::damage::shown_damage;
 use crate::{
-    Ability, BaseItem, Change, DamageTypes, Danger, DefenceBonus, Effect, EffectKind, Equipment, FeatId, Growth,
+    Ability, BaseItem, Change, DamageTypes, Danger, DefenceBonus, Effect, EffectKind, Equipment, FeatId, Form, Growth,
     Immunity, Item, LevelDice, Opponent, Race, Rules, Save, Sheet, Skill, Slot, Strike, Wield, is_immune, modifier,
 };
 
@@ -18,6 +18,8 @@ pub struct Creature<'a> {
     /// Whether it can't defend itself, because it is stunned, paralysed, asleep or dying.
     pub is_helpless: bool,
     pub is_blind: bool,
+    /// The form it has taken on, which only K2 has.
+    pub form: Option<Form>,
 }
 
 /// Whether a creature sees who attacks it.
@@ -75,6 +77,17 @@ impl AttackBonus {
 }
 
 impl<'a> Creature<'a> {
+    /// A creature of human size that can see and move, without a form.
+    pub fn new(rules: &'a Rules, sheet: &'a Sheet, equipment: &'a Equipment, effects: &'a [Effect]) -> Self {
+        Self { rules, sheet, equipment, effects, size: 3, is_helpless: false, is_blind: false, form: None }
+    }
+
+    /// The form that works: one for lightsabers needs one in the right hand. K2 0x005763e0.
+    pub fn active_form(&self) -> Option<Form> {
+        let saber = self.equipment.get(Slot::RightWeapon).is_some_and(|item| item.base.is_lightsaber());
+        self.form.filter(|form| saber || !form.needs_lightsaber())
+    }
+
     /// Whether it has `feat`, learned or from an item. K1 0x005a6630.
     pub fn has_feat(&self, feat: FeatId) -> bool {
         self.sheet.feats.contains(&feat) || self.effects.iter().any(|effect| effect.kind == EffectKind::BonusFeat(feat))

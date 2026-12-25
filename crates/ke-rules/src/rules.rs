@@ -4,6 +4,7 @@ use crate::experience::Rewards;
 use crate::feat::{Feat, read_feats};
 use crate::power::{ForceCosts, Power, read_powers, recommended_power};
 use crate::property::{Property, PropertyTables, RawProperty};
+use crate::recovery::Recovery;
 use crate::skill::{SkillRule, read_skills};
 use crate::table::{Source, Table, TableError};
 use crate::{Abilities, Ability, AlignmentGroup, BaseItemId, ClassId, DamageBonus, FeatId, PowerId, Race, Skill};
@@ -24,6 +25,7 @@ pub struct Rules {
     /// The experience for the level after each one, from level 0.
     experience: Vec<u32>,
     pub(crate) rewards: Rewards,
+    pub(crate) recovery: Recovery,
 }
 
 impl Rules {
@@ -64,6 +66,7 @@ impl Rules {
             race_adjustments,
             force_costs: ForceCosts::read(&source.table("forceadjust")?)?,
             rewards: Rewards::read(game, &mut source)?,
+            recovery: Recovery::read(game, &mut source)?,
             classes,
             feats,
             experience,
