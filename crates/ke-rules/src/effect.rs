@@ -179,6 +179,15 @@ pub enum WeaponPlace {
     Hands = 7,
 }
 
+impl WeaponPlace {
+    /// The place with this number.
+    pub fn from_number(number: i32) -> Option<Self> {
+        let places =
+            [Self::MainHand, Self::OffHand, Self::CreatureLeft, Self::CreatureRight, Self::CreatureBite, Self::Hands];
+        places.into_iter().find(|place| *place as i32 == number)
+    }
+}
+
 /// What an attack is made with. K1 0x004d3da0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Strike {
@@ -230,6 +239,13 @@ pub enum Save {
     Fortitude = 1,
     Reflex = 2,
     Will = 3,
+}
+
+impl Save {
+    /// The saving throw with this number. 0 stands for all three and is none.
+    pub fn from_number(number: i32) -> Option<Self> {
+        [Self::Fortitude, Self::Reflex, Self::Will].into_iter().find(|save| *save as i32 == number)
+    }
 }
 
 /// What a saving throw is made against, with the numbers that scripts use.
@@ -319,6 +335,51 @@ pub enum Immunity {
     SneakAttack = 30,
     CriticalHit = 31,
     Death = 32,
+    /// K2.
+    DroidConfusion = 33,
+}
+
+impl Immunity {
+    /// The immunity with this number.
+    pub fn from_number(number: i32) -> Option<Self> {
+        let all = [
+            Self::All,
+            Self::MindAffecting,
+            Self::Poison,
+            Self::Disease,
+            Self::Fear,
+            Self::Trap,
+            Self::Paralysis,
+            Self::Blindness,
+            Self::Deafness,
+            Self::Slow,
+            Self::Entangle,
+            Self::Silence,
+            Self::Stun,
+            Self::Sleep,
+            Self::Charm,
+            Self::Domination,
+            Self::Confusion,
+            Self::Curse,
+            Self::Daze,
+            Self::AbilityDecrease,
+            Self::AttackDecrease,
+            Self::DamageDecrease,
+            Self::DamageImmunityDecrease,
+            Self::DefenceDecrease,
+            Self::MovementSpeedDecrease,
+            Self::SaveDecrease,
+            Self::ForceResistanceDecrease,
+            Self::SkillDecrease,
+            Self::Knockdown,
+            Self::NegativeLevel,
+            Self::SneakAttack,
+            Self::CriticalHit,
+            Self::Death,
+            Self::DroidConfusion,
+        ];
+        usize::try_from(number).ok().and_then(|index| all.get(index)).copied()
+    }
 }
 
 impl EffectKind {
@@ -389,6 +450,20 @@ mod tests {
         assert!(!ability(Change::Decrease).is_refused(false, |_| false));
         let nothing = EffectKind::Ability { change: Change::Increase, ability: Ability::Wisdom, amount: 0 };
         assert!(nothing.is_refused(false, |_| false));
+    }
+
+    #[test]
+    fn the_numbers_of_the_original_find_their_names() {
+        let immunities = (0..34).map(|number| Immunity::from_number(number).map(|immunity| immunity as i32));
+        assert!(immunities.eq((0..34).map(Some)), "in their order");
+        let dangers = (1..19).map(|number| Danger::from_number(number).map(|danger| danger as i32));
+        assert!(dangers.eq((1..19).map(Some)));
+        assert_eq!((Immunity::from_number(34), Danger::from_number(0)), (None, None));
+        assert_eq!(
+            [0, 2, 6, 7].map(WeaponPlace::from_number),
+            [None, Some(WeaponPlace::OffHand), None, Some(WeaponPlace::Hands)]
+        );
+        assert_eq!([0, 3].map(Save::from_number), [None, Some(Save::Will)]);
     }
 
     #[test]
