@@ -1,0 +1,31 @@
+name: Rust
+
+on:
+  push:
+    paths: ["crates/**", "xtask/**", "Cargo.*", "rust-toolchain.toml", "rustfmt.toml", ".cargo/**", ".github/workflows/rust.yml"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # The software graphics adapter and the Direct3D runtime come from pinned packages, so no graphics card is needed.
+    # Tests that need the games are marked `ignore` and don't run here.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: .cache/directx
+          key: directx-${{ hashFiles('xtask/src/main.rs') }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: cargo fmt --all --check
+      - run: cargo xtask sdk
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo nextest run --workspace --locked --no-fail-fast
+      - run: cargo test --workspace --doc --locked

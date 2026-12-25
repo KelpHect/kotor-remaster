@@ -1,0 +1,13 @@
+[package]
+name = "ke-reflect-derive"
+description = "The derive macro of ke-reflect."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true

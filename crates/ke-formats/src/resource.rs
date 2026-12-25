@@ -1,0 +1,261 @@
+use std::fmt;
+
+/// Which of the two games a file or an install belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Game {
+    /// Knights of the Old Republic.
+    K1,
+    /// Knights of the Old Republic II: The Sith Lords.
+    K2,
+}
+
+/// The name of a resource: up to 16 ASCII characters, without regard to case.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ResRef([u8; 16]);
+
+impl ResRef {
+    /// The name in `bytes`, which ends at a zero or at the end. `None` when it is longer than 16 bytes or not ASCII.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let length = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
+        let name = &bytes[..length];
+        let mut this = Self::default();
+        this.0.get_mut(..length)?.copy_from_slice(name);
+        this.0.make_ascii_lowercase();
+        name.is_ascii().then_some(this)
+    }
+
+    /// The name `text`. `None` when it is longer than 16 characters or not ASCII.
+    pub fn new(text: &str) -> Option<Self> {
+        Self::from_bytes(text.as_bytes())
+    }
+
+    /// The name in lower case.
+    pub fn as_str(&self) -> &str {
+        let length = self.0.iter().position(|byte| *byte == 0).unwrap_or(self.0.len());
+        std::str::from_utf8(&self.0[..length]).expect("only ASCII gets in")
+    }
+
+    /// Whether this names nothing.
+    pub fn is_empty(&self) -> bool {
+        self.0[0] == 0
+    }
+}
+
+impl fmt::Display for ResRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+impl fmt::Debug for ResRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+/// The kind of a resource, by the number that archives store.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ResType(pub u16);
+
+macro_rules! resource_types {
+    ($($(#[$doc:meta])* $name:ident = $number:literal, $extension:literal;)+) => {
+        impl ResType {
+            $($(#[$doc])* pub const $name: Self = Self($number);)+
+
+            const KNOWN: &[(Self, &str)] = &[$((Self::$name, $extension)),+];
+        }
+    };
+}
+
+resource_types! {
+    /// Settings or other data without a format of its own.
+    RES = 0, "res";
+    /// Targa picture.
+    TGA = 3, "tga";
+    /// Sound.
+    WAV = 4, "wav";
+    /// Settings text.
+    INI = 7, "ini";
+    /// MP3 with a prefix.
+    BMU = 8, "bmu";
+    /// Text.
+    TXT = 10, "txt";
+    /// Model.
+    MDL = 2002, "mdl";
+    /// Script source.
+    NSS = 2009, "nss";
+    /// Compiled script.
+    NCS = 2010, "ncs";
+    /// Module archive.
+    MOD = 2011, "mod";
+    /// Area.
+    ARE = 2012, "are";
+    /// Module information.
+    IFO = 2014, "ifo";
+    /// Player character.
+    BIC = 2015, "bic";
+    /// Walkmesh of a room.
+    WOK = 2016, "wok";
+    /// Data table.
+    TWO_DA = 2017, "2da";
+    /// Table of all texts.
+    TLK = 2018, "tlk";
+    /// Texture settings.
+    TXI = 2022, "txi";
+    /// The objects of an area.
+    GIT = 2023, "git";
+    /// Item template in an older format.
+    BTI = 2024, "bti";
+    /// Item template.
+    UTI = 2025, "uti";
+    /// Creature template in an older format.
+    BTC = 2026, "btc";
+    /// Creature template.
+    UTC = 2027, "utc";
+    /// Conversation.
+    DLG = 2029, "dlg";
+    /// Palette of templates for the area editor.
+    ITP = 2030, "itp";
+    /// Trigger template.
+    UTT = 2032, "utt";
+    /// DirectDraw texture.
+    DDS = 2033, "dds";
+    /// Sound emitter template.
+    UTS = 2035, "uts";
+    /// Letter table for random names.
+    LTR = 2036, "ltr";
+    /// Structured data without a name of its own.
+    GFF = 2037, "gff";
+    /// Factions.
+    FAC = 2038, "fac";
+    /// Encounter template.
+    UTE = 2040, "ute";
+    /// Door template.
+    UTD = 2042, "utd";
+    /// Placeable template.
+    UTP = 2044, "utp";
+    /// Interface layout.
+    GUI = 2047, "gui";
+    /// Merchant template.
+    UTM = 2051, "utm";
+    /// Walkmesh of a door.
+    DWK = 2052, "dwk";
+    /// Walkmesh of a placeable.
+    PWK = 2053, "pwk";
+    /// Journal.
+    JRL = 2056, "jrl";
+    /// Saved game or saved module.
+    SAV = 2057, "sav";
+    /// Waypoint template.
+    UTW = 2058, "utw";
+    /// Sound set of a creature.
+    SSF = 2060, "ssf";
+    /// Bink movie.
+    BIK = 2063, "bik";
+    /// Room layout.
+    LYT = 3000, "lyt";
+    /// Which rooms see which.
+    VIS = 3001, "vis";
+    /// Resource archive.
+    RIM = 3002, "rim";
+    /// Path points.
+    PTH = 3003, "pth";
+    /// Lip movements.
+    LIP = 3004, "lip";
+    /// Texture.
+    TPC = 3007, "tpc";
+    /// Vertices of a model.
+    MDX = 3008, "mdx";
+    /// Resource archive.
+    ERF = 9997, "erf";
+    /// Resources listed by the key file.
+    BIF = 9998, "bif";
+    /// List of the resources in all BIF files.
+    KEY = 9999, "key";
+}
+
+impl ResType {
+    /// The file extension in lower case, for types that have one.
+    pub fn extension(self) -> Option<&'static str> {
+        Self::KNOWN.iter().find(|(kind, _)| *kind == self).map(|(_, extension)| *extension)
+    }
+
+    /// The type with this file extension, without regard to case.
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        Self::KNOWN.iter().find(|(_, known)| known.eq_ignore_ascii_case(extension)).map(|(kind, _)| *kind)
+    }
+}
+
+impl fmt::Display for ResType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.extension() {
+            Some(extension) => f.pad(extension),
+            None => write!(f, "type{}", self.0),
+        }
+    }
+}
+
+impl fmt::Debug for ResType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+/// Names one resource: its name and its type.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ResId {
+    /// The name.
+    pub name: ResRef,
+    /// The type.
+    pub kind: ResType,
+}
+
+impl ResId {
+    /// Joins a name and a type.
+    pub fn new(name: ResRef, kind: ResType) -> Self {
+        Self { name, kind }
+    }
+}
+
+impl fmt::Display for ResId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.name, self.kind)
+    }
+}
+
+impl fmt::Debug for ResId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_ignore_case_and_end_at_a_zero() {
+        let name = ResRef::from_bytes(b"END_M01AA\0junk..").expect("ASCII");
+        assert_eq!(name.as_str(), "end_m01aa");
+        assert_eq!(Some(name), ResRef::new("End_M01aa"));
+        assert_eq!(ResRef::new("").map(|name| name.is_empty()), Some(true));
+    }
+
+    #[test]
+    fn refuses_names_the_archives_cannot_store() {
+        assert!(ResRef::new("sixteen_letters_").is_some());
+        assert_eq!(ResRef::new("seventeen_letters"), None);
+        assert_eq!(ResRef::new("ação"), None);
+    }
+
+    #[test]
+    fn types_and_extensions_map_both_ways() {
+        for (kind, extension) in ResType::KNOWN {
+            assert_eq!(ResType::from_extension(&extension.to_uppercase()), Some(*kind));
+            assert_eq!(kind.extension(), Some(*extension));
+        }
+        let id = ResId::new(ResRef::new("appearance").expect("short"), ResType::TWO_DA);
+        assert_eq!(id.to_string(), "appearance.2da");
+        assert_eq!(ResType(1234).to_string(), "type1234");
+    }
+}

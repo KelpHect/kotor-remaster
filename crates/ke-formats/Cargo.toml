@@ -1,0 +1,14 @@
+[package]
+name = "ke-formats"
+description = "The games' file formats and the order in which resources are searched."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

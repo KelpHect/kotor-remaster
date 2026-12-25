@@ -11,8 +11,26 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+ke-anim = { path = "crates/ke-anim" }
+ke-assets = { path = "crates/ke-assets" }
+ke-audio = { path = "crates/ke-audio" }
+ke-formats = { path = "crates/ke-formats" }
+ke-frame = { path = "crates/ke-frame" }
+ke-game = { path = "crates/ke-game" }
+ke-gpu = { path = "crates/ke-gpu" }
+ke-graph = { path = "crates/ke-graph" }
 ke-hlsl = { path = "crates/ke-hlsl" }
+ke-jobs = { path = "crates/ke-jobs" }
+ke-reflect = { path = "crates/ke-reflect" }
+ke-reflect-derive = { path = "crates/ke-reflect-derive" }
+ke-render = { path = "crates/ke-render" }
+ke-rules = { path = "crates/ke-rules" }
+ke-script = { path = "crates/ke-script" }
+ke-tools = { path = "crates/ke-tools" }
+ke-ui = { path = "crates/ke-ui" }
+anyhow = "1"
 bitflags = "2"
+glam = "0.34"
 raw-window-handle = "0.6"
 thiserror = "2"
 tracing = "0.1"

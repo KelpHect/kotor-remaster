@@ -186,6 +186,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.34.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -243,6 +249,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "ke-anim"
+version = "0.1.0"
+
+[[package]]
+name = "ke-assets"
+version = "0.1.0"
+
+[[package]]
+name = "ke-audio"
+version = "0.1.0"
+
+[[package]]
+name = "ke-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
+name = "ke-formats"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "thiserror",
+]
+
+[[package]]
+name = "ke-frame"
+version = "0.1.0"
+
+[[package]]
+name = "ke-game"
+version = "0.1.0"
+
+[[package]]
 name = "ke-gpu"
 version = "0.1.0"
 dependencies = [
@@ -255,7 +296,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "ke-graph"
+version = "0.1.0"
+
+[[package]]
 name = "ke-hlsl"
+version = "0.1.0"
+
+[[package]]
+name = "ke-jobs"
+version = "0.1.0"
+
+[[package]]
+name = "ke-reflect"
+version = "0.1.0"
+
+[[package]]
+name = "ke-reflect-derive"
+version = "0.1.0"
+
+[[package]]
+name = "ke-render"
+version = "0.1.0"
+
+[[package]]
+name = "ke-rules"
+version = "0.1.0"
+
+[[package]]
+name = "ke-script"
+version = "0.1.0"
+
+[[package]]
+name = "ke-tools"
+version = "0.1.0"
+
+[[package]]
+name = "ke-ui"
 version = "0.1.0"
 
 [[package]]

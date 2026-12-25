@@ -1,0 +1,10 @@
+[package]
+name = "ke-script"
+description = "The games' script virtual machine and action tables."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
