@@ -192,6 +192,28 @@ fn dropped_resources_outlive_the_work_that_uses_them() {
     assert_clean(&device);
 }
 
+/// Resources that don't fit into a pooled heap get one of their own.
+#[test]
+fn large_buffers_hold_data_to_their_end() {
+    const SIZE: u64 = 80 << 20;
+    let device = open(Validation::Calls);
+    let staging = buffer(&device, "staging", 16, MemoryKind::Upload, false);
+    staging.write_at(0, b"at the very end!");
+    for shader_writes in [false, true] {
+        let large = buffer(&device, "large", SIZE, MemoryKind::Gpu, shader_writes);
+        let readback = buffer(&device, "readback", 16, MemoryKind::Readback, false);
+        let mut list = device.command_list(QueueKind::Copy).expect("command list");
+        list.copy_buffer(&staging, 0, &large, SIZE - 16, 16);
+        list.barriers(&[Barrier::Buffer { buffer: &large, before: Use::CopyDest, after: Use::CopySource }]);
+        list.copy_buffer(&large, SIZE - 16, &readback, 0, 16);
+        let commands = list.finish().expect("valid commands");
+        let point = device.queue(QueueKind::Copy).submit(&device, vec![commands]).expect("submit");
+        device.wait(point).expect("the GPU finishes");
+        assert_eq!(readback.read_at(0, 16), b"at the very end!", "shader_writes: {shader_writes}");
+    }
+    assert_clean(&device);
+}
+
 /// Lists recorded on many threads at once give the same result as one thread.
 #[test]
 fn lists_record_in_parallel() {

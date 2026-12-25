@@ -343,18 +343,13 @@ impl Device {
             }
             Placement::Dedicated => {
                 let properties = kind.heap_properties();
+                // Direct3D refuses the flag for a resource that shaders can't write.
+                let written = desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS != D3D12_RESOURCE_FLAG_NONE;
+                let flags =
+                    if written { kind.heap_flags() } else { kind.heap_flags() & !D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS };
                 // SAFETY: both descriptions are valid for the call.
                 unsafe {
-                    device.CreateCommittedResource3(
-                        &properties,
-                        kind.heap_flags(),
-                        desc,
-                        layout,
-                        clear,
-                        None,
-                        None,
-                        &mut raw,
-                    )
+                    device.CreateCommittedResource3(&properties, flags, desc, layout, clear, None, None, &mut raw)
                 }
                 .during("ID3D12Device10::CreateCommittedResource3")?;
                 None
