@@ -36,6 +36,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 
 **Remaster look**
 
+- [ ] Water system for both games, brought forward (`crates/ke-render/src/water`): every sea, channel, pool, stream and waterfall is found from the games' files and drawn without a hand-made file; waves from a spectrum, colour by depth, reflections, foam and shore, caustics, wet ground, the view from below. The old engine had water in two areas only (`manm26ac`, `unk_m41aa`), and only with private scene files.
 - [ ] R1, materials and light:
   - metallic-roughness materials: albedo, normal, roughness, metallic, occlusion, height; procedural noise detail
   - image-based light with irradiance and prefiltered specular cubemaps
@@ -43,8 +44,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
   - scene files and the live editor: lights, fog, water, materials and effects placed and tuned while the game runs, by a person or by commands
   - GTAO, volumetric fog, emissive bloom, Fresnel rim light, TAA
 - [ ] R2, the full frame. Then the Vulkan renderer goes.
-  - screen-space global illumination and reflections, planar reflections for water
-  - advanced water: refraction, waves, foam, the existing caustics
+  - screen-space global illumination and reflections
   - subsurface scattering, decals, motion blur for camera and objects, depth of field
   - dynamic weather: sandstorms, rain, changing fog density; sky and clouds
   - FSR 4 upscaling, with FSR 3.1 where the card can't run it.
