@@ -23,6 +23,8 @@ pub struct Shipped {
     /// Pictures and fonts that were asked for and don't exist.
     pub missing: Rc<RefCell<Vec<String>>>,
     images: Rc<RefCell<HashMap<String, Image>>>,
+    /// Makes every text longer by this part of it, as a translation may.
+    longer: f32,
 }
 
 impl Shipped {
@@ -44,7 +46,13 @@ impl Shipped {
             pictures: Rc::default(),
             missing: Rc::default(),
             images: Rc::default(),
+            longer: 0.0,
         }
+    }
+
+    /// The same game with texts that are longer by this part of them.
+    pub fn with_longer_texts(self, longer: f32) -> Self {
+        Self { longer, ..self }
     }
 
     pub fn layouts(&self) -> Vec<ResRef> {
@@ -96,7 +104,10 @@ impl Source for Shipped {
     }
 
     fn text(&mut self, strref: u32) -> String {
-        self.texts.text(strref, Gender::Male).into_owned()
+        let text = self.texts.text(strref, Gender::Male).into_owned();
+        let more = (text.chars().count() as f32 * self.longer) as usize;
+        let more: String = text.chars().filter(|letter| letter.is_alphabetic()).take(more).collect();
+        if more.is_empty() { text } else { format!("{text} {more}") }
     }
 
     fn table(&mut self, name: &str) -> Option<TwoDa> {

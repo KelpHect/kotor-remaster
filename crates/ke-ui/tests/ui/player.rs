@@ -21,7 +21,10 @@ pub struct Player {
 
 impl Player {
     pub fn k1(screen: impl Screen + 'static, size: [u32; 2]) -> Self {
-        let shipped = Shipped::k1();
+        Self::of(Shipped::k1(), screen, size)
+    }
+
+    pub fn of(shipped: Shipped, screen: impl Screen + 'static, size: [u32; 2]) -> Self {
         let mut interface = Interface::new(shipped.clone());
         interface.open(screen);
         let mut this = Self { interface, view: view(), size, output: Output::default(), shipped };

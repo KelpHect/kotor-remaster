@@ -5,6 +5,7 @@ use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Options, Reso
 use ke_ui::{Ability, AbilityState, ItemState, Look, Row, RowLook, Screen, Ui};
 
 use crate::player::Player;
+use crate::shipped::Shipped;
 
 const SIZE: [u32; 2] = [1024, 768];
 
@@ -147,4 +148,28 @@ fn rows_with_pictures() {
         Row::new("A skill").looking(RowLook::Skill("isk_persuade".into())),
     ];
     Player::k1(Page { layout: "abilities", list: "LB_ABILITY", rows }, SIZE).show("rows-abilities");
+}
+
+/// Every text is two thirds longer than in English.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn long_translations() {
+    let long = || Shipped::k1().with_longer_texts(0.66);
+    Player::of(long(), MainMenu::default(), SIZE).show("long-main-menu");
+    let mut player = Player::of(long(), Options::main(), SIZE);
+    player.show("long-options");
+    player.press("BTN_GAMEPLAY");
+    player.show("long-options-gameplay");
+    let mut player = Player::of(long(), Saves::to_load(), SIZE);
+    player.press("BTN_DELETE");
+    player.show("long-saves-delete");
+}
+
+/// The screens of K1 with the layouts of K2, whose pages are 800 by 600.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn pages_of_k2() {
+    Player::of(Shipped::k2(), Options::main(), SIZE).show("k2-options");
+    Player::of(Shipped::k2(), Options::main(), [2560, 1440]).show("k2-options");
+    Player::of(Shipped::k2(), Saves::to_load(), SIZE).show("k2-saves");
 }

@@ -3,7 +3,7 @@ use ke_frame::{MouseSettings, ProgramCommand, Settings};
 use crate::front::{KeyMapping, Resolution};
 use crate::{Adjust, Look, Placement, Row, RowLook, Screen, Ui};
 
-/// A page of the options. All of them work the same way and differ only in their [`Page`].
+/// A page of the options. All of them work the same way and differ only in which control shows which setting.
 #[derive(Debug)]
 pub struct Options {
     page: &'static Page,

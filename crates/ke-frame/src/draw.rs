@@ -87,7 +87,8 @@ pub struct StageView {
     pub stage: Stage,
 }
 
-/// Models on an empty stage.
+/// Models on an empty stage. Only the lights that belong to the models light it: there is no sun and nothing around it (K1
+/// 0x004587a0).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stage {
     /// The models.

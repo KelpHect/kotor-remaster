@@ -141,7 +141,9 @@ functions in the executable; the front end is 1.
 its pages share one function that lights the tab, opens the other pages and answers the keys for them. The rows of things,
 skills and abilities that several parts need are there as `RowLook`; `pictures.rs` shows them on pages of the menu. A
 `Stage` only knows models by their names so far: whoever shows a character first adds what it wears. The part for K2 starts
-when the K1 screen it changes is done; until then K1's screen with K2's layout is the first picture to compare.
+when the K1 screen it changes is done; until then K1's screen with K2's layout is the first picture to compare. Two things
+have to come from K2's executable then: the numbers of texts, which mean other texts there, and the colors in `color.rs`.
+K1 has them in a table (0x007a23b4), K2 doesn't, and its interface is green.
 
 Left out: `debug` is the list of the cheats that make items and go to modules, which our console does. Nothing in the
 executable names `mipc8x6` and its other sizes, `mi8x6`, `maininterface`, `optkeyentry`, `startscreen`, `splashscreen` and
