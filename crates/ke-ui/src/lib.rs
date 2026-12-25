@@ -46,7 +46,7 @@ pub use extent::Extent;
 pub use fit::Placement;
 pub use font::Font;
 pub use image::Image;
-pub use input::Input;
+pub use input::{Input, PadButton};
 pub use interface::{Interface, View};
 pub use panel::Direction;
 pub use pulse::Pulse;

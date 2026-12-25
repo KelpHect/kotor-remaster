@@ -1,6 +1,6 @@
 use ke_frame::{ProgramCommand, SaveView};
 
-use crate::{Adjust, Answer, Look, Row, RowHeight, RowLook, Screen, Ui, color};
+use crate::{Adjust, Answer, Look, PadButton, Row, RowHeight, RowLook, Screen, Ui, color};
 
 /// The list of saved games, to load one or to save the running game (K1 0x006cc680).
 #[derive(Debug)]
@@ -181,7 +181,7 @@ impl Screen for Saves {
         if save.is_none() {
             ui.disable("BTN_DELETE");
         }
-        if let (true, Some(save)) = (ui.pressed("BTN_DELETE"), save) {
+        if let (true, Some(save)) = (ui.pressed("BTN_DELETE") || ui.pad_pressed(PadButton::X), save) {
             self.asked = Some(Asked::Delete(save.folder.clone()));
             let question = ui.string(texts::DELETE);
             ui.ask(question);

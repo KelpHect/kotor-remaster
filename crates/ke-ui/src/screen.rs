@@ -9,7 +9,7 @@ use crate::face::FaceKind;
 use crate::message_box::MessageBox;
 use crate::panel::{Event, Outcome, Panel};
 use crate::source::Library;
-use crate::{Alignment, Extent, Placement, Row, Sound};
+use crate::{Alignment, Extent, PadButton, Placement, Row, Sound};
 
 /// One screen of a game: a layout, what its controls show, and what they do.
 ///
@@ -193,6 +193,12 @@ impl Ui<'_> {
     /// The key that just went down, by its scan code.
     pub fn key(&self) -> Option<u8> {
         self.outcome.key
+    }
+
+    /// Whether a button of a controller just went down that has no meaning of its own: not the ones to accept, to go back
+    /// and to move.
+    pub fn pad_pressed(&self, button: PadButton) -> bool {
+        self.outcome.pad == Some(button)
     }
 
     /// Hides a control.

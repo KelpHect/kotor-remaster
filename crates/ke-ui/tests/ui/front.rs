@@ -2,7 +2,7 @@
 
 use ke_frame::{DrawItem, KeySetting, LoadingView, ProgramCommand, Settings};
 use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Options, Resolution, Saves};
-use ke_ui::{Input, Node, Role, Sound};
+use ke_ui::{Input, Node, PadButton, Role, Sound};
 
 use crate::player::Player;
 
@@ -324,7 +324,12 @@ fn the_size_of_the_window_is_chosen_from_a_list() {
 fn a_save_is_shown_and_loaded() {
     let mut player = Player::k1(Saves::to_load(), SIZE);
     assert_eq!(player.rows("LB_GAMES").len(), 3);
-    assert!(player.rows("LB_GAMES")[1].name.contains("First"));
+    // The first save of the player's own has the number 2 and is called 1.
+    let named = [("<CUSTOM0>", "1"), ("<CUSTOM1>", "2"), ("<CUSTOM2>", "1"), ("<CUSTOM3>", "First")];
+    let expected = named.iter().fold(player.string(48519), |text, (place, value)| text.replace(place, value));
+    assert_eq!(player.rows("LB_GAMES")[1].name, expected);
+    let expected = player.string(1593) + &player.string(48205).replace("<CUSTOM0>", "1").replace("<CUSTOM1>", "6");
+    assert_eq!(player.rows("LB_GAMES")[0].name, expected);
     assert_eq!((player.text("LBL_PLANETNAME"), player.text("LBL_AREANAME")), ("Manaan".into(), "East Central".into()));
     // Pointing at a row is not enough.
     player.point_at_row("LB_GAMES", 1);
@@ -576,4 +581,28 @@ fn the_loading_screen_stays_as_long_as_something_is_loaded() {
     player.view.loading = None;
     player.wait(0.0);
     assert_eq!(player.screen(), "mainmenu");
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_controller_is_enough() {
+    let mut player = Player::k1(MainMenu::default(), SIZE);
+    let press = |player: &mut Player, buttons: &[PadButton]| {
+        for button in buttons {
+            player.act(&[Input::PadDown { button: *button, is_repeat: false }]);
+        }
+    };
+    press(&mut player, &[PadButton::Down, PadButton::A, PadButton::Down, PadButton::X]);
+    assert_eq!((player.screen(), player.text("LB_MESSAGE")), ("confirm".into(), player.string(1592)));
+    press(&mut player, &[PadButton::A]);
+    assert_eq!(player.commands(), [ProgramCommand::DeleteSave { folder: "000002 - First".into() }]);
+    press(&mut player, &[PadButton::B, PadButton::Down, PadButton::Down, PadButton::A]);
+    assert_eq!(player.screen(), "optionsmain");
+    // The explanation of the samples is too long for its box.
+    press(&mut player, &[PadButton::Down, PadButton::Down, PadButton::Down, PadButton::A]);
+    player.press("BTN_ADVANCED");
+    let top = |player: &Player| player.rows("LB_DESC")[0].place.min.y;
+    let before = top(&player);
+    press(&mut player, &[PadButton::ScrollDown, PadButton::ScrollDown]);
+    assert!(top(&player) < before - 30.0);
 }

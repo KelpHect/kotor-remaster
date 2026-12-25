@@ -1,0 +1,147 @@
+# ke-ui
+
+The screens of both games: layout, focus, scaling. A screen gets a view of the values it shows and returns commands, sounds
+and a drawing list. The crate knows neither the game nor the graphics card nor the disk.
+
+- `Interface` holds the open screens and runs them once a frame, also while the game is paused.
+- `Screen` is what one screen has to say for itself. It works with a `Ui`.
+- `Source` is where layouts, fonts, pictures, tables and texts come from. The program answers from the asset system.
+- `front` has the screens outside of a running game. They are examples for everything below.
+
+Controls look and behave as in the original, whose rules are in the code with their addresses. At the original's sizes the
+picture is the original's; for all others `Placement` and the scale in `fit.rs` decide, once for all screens. Letters are
+sharp at every size, and a translation that is too long for its box gets smaller letters.
+
+## Add a screen
+
+Write what is different from the layout, and nothing else. Before every run all controls are as the layout has them, so
+there is nothing to undo.
+
+```rust
+impl Screen for Movies {
+    fn look(&self) -> Look {
+        Look {
+            layout: "titlemovie",
+            first: "LB_MOVIES",
+            fleeting: &["BTN_BACK"],
+            backdrop: Some("back"),
+            ..Look::default()
+        }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        let movies = movies(ui);
+        let rows: Vec<Row> = movies.iter().map(|movie| Row::new(&*movie.title)).collect();
+        if let Some(row) = ui.list("LB_MOVIES", &rows) {
+            ui.send(ProgramCommand::PlayMovie { name: movies[row].name.clone() });
+        }
+        if ui.goes_back("BTN_BACK") {
+            ui.close();
+        }
+    }
+}
+```
+
+That is `front/movies.rs`, but for its first row and the look of the rows.
+
+1. Read the constructor of the panel in the executable (`re_lookup.py find CSWGui`). It names the controls the program
+   touches. What it doesn't touch comes from the layout and needs no code.
+2. Fill in `Look`. `first` is the control that is lit at the start. Buttons whose flag 4 the constructor clears go into
+   `fleeting`: they are lit only while the pointer is over them. Controls it hides or never binds go into `unused`. A page
+   that covers everything has `backdrop: Some("back")`; without one the screens below stay in sight.
+3. In `update`, put values in and take presses out. `ui.program` and `ui.game` are the views; add what is missing there to
+   `ke-frame`, as plain values in the game's own terms. `ui.command` goes to the game, `ui.send` to the program.
+4. The state of the screen itself, such as which tab is open, belongs in its struct. Nothing the game knows does.
+5. Changes that the original makes to its layout once go into `adjust`.
+
+| To | use |
+|---|---|
+| show something else | `text`, `color`, `picture`, `alpha`, `place`, `hide`, `disable`, `progress`, `background` |
+| show a 3D picture | `stage` in the place of a label |
+| know what was pressed | `pressed`, `goes_back`, `toggle`, `check`, `choice`, `slider`, `edit`, `list`, `key`, `pad_pressed` |
+| work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `Adjust::choose_by_click` |
+| know what was just lit | `entered`, for explanations that follow the pointer and the keys |
+| use texts and tables | `string`, `phrase` (with values in the places `<CUSTOM0>` and so on), `table` |
+| ask or tell the player | `ask` and later `answer`; `tell` |
+| go to other screens | `open`, `close`, `close_with` |
+| lay a bar or a part over the page | `Look::parts`: `parts: &["top"]` joins `top.gui`; all tags work as if they were in one layout |
+| cover the display | `Placement::Spread` for layouts that exist per size (`layout: "mipc2"`) |
+| show without taking the input | `Look::is_passive`, for what somebody calls out, and `put` to move the whole panel |
+
+Don't write numbers of pixels: the layout has them. Don't write texts: the table of all texts has them, in every language.
+A control without a text needs `ui.name`, so that players who can't see it know what it is; sliders and choices have theirs
+already. K2 has the same layout names with `_p` behind them, and the library adds that.
+
+## Add a control
+
+A control is a `Kind` in `control.rs`: its state, where it is drawn, what the pointer hits. Then
+
+- `layout.rs` reads it,
+- `panel.rs` gives it the pointer and the keys, and an `Event` when something happened to it,
+- `describe.rs` says what it is for screen readers,
+- `screen.rs` gives screens one method for it that shows a value and returns what the player did.
+
+Usually none of it is needed. Rows of a list that look different are a `RowLook`, and a label that shows something else is
+filled by its screen.
+
+## Add a test
+
+| Where | for | needs a game |
+|---|---|---|
+| `tests/ui/controls.rs`, `lists.rs`, `texts.rs`, `places.rs`, `tooltips.rs` | the core, on layouts made in code | no |
+| `tests/ui/front.rs` | what the player does in a screen and what comes of it | yes |
+| `tests/ui/pictures.rs` | pictures for a person to look at | yes |
+
+`Player` in `player.rs` sees screens and uses their controls by name:
+
+```rust
+let mut player = Player::k1(MainMenu::default(), [1024, 768]);
+player.press("BTN_OPTIONS");
+assert_eq!(player.screen(), "optionsmain");
+```
+
+Add every new screen to `every_screen` in `front.rs`. Three tests go through that list: all controls and pictures exist,
+everything that can be used has a name, and everything lies on the display at every size.
+
+```sh
+KOTOR_INSTALL=... KOTOR2_INSTALL=... cargo nextest run -p ke-ui --run-ignored all
+KE_UI_PICTURES=<folder outside of the repository> KOTOR_INSTALL=... cargo nextest run -p ke-ui --run-ignored all pictures
+```
+
+`painter.rs` paints a drawing list as the graphics card would, but for 3D pictures, which are a plain area. Look at every
+picture you change.
+
+## What the program does
+
+- It implements `Source`. `Font::new` gets the picture and the metrics of a font (`Txi::font`); `Image::filter` and `blend`
+  come from the settings of the texture.
+- It hands over what the player did as `Input`. Keys are DirectInput scan codes, as in `ke-platform`.
+- It draws the list as `ke_frame::draw` describes it. `Filter::Sharp` is a shader of its own.
+- It moves the pointer when `Output::pointer` says so: the original puts it on a button of every question.
+- It plays `Output::sounds`, which are rows of `guisounds.2da`, and the music of the main menu, `mus_theme_cult` in K1
+  (0x005f9af0).
+- It keeps the settings. `KeySetting` holds only the keys that differ from `keymap.2da`.
+
+## The remaining screens
+
+Five parts that can be done side by side. Each gets a module beside `front`, its own test file, and its own struct as one
+field of `InterfaceView`, so that they don't meet in the same lines. Sizes are guesses from the number of layouts and of
+functions in the executable; the front end is 1.
+
+| Part | Module | Layouts of K1 | Needs from the game | Size |
+|---|---|---|---|---|
+| Playing | `play` | `mipc2*`, `dialog`, `computer`, `computercamera`, `barkbubble`, `pause`, `areatransition`, `statussummary`, `fade`, tutorials in `confirm` | target, actions and queue, party, conversation, map | 1.5 |
+| Menu of a running game | `menu` | `top` with `equip`, `inventory`, `character`, `abilities`, `journal`, `questitem`, `map`, `messages`, `partyselection`, `optionsingame`; `scriptselect` for how a companion fights | sheet, items, feats and powers, quests, log | 2 |
+| Characters | `creation` | `maincg` with `qorcpnl`, `quickpnl`, `custpnl`, `leveluppnl`; `classsel`, `portcust`, `name`, `abchrgen`, `skchrgen`, `ftchrgen`, `pwrlvlup`, `skillinfo` | a character in the making, from `ke-rules` | 1.5 |
+| Places and games | `places` | `store`, `container`, `upgrade`, `upgradesel`, `upgradeitems`, `galaxymap`, `pazaakwager`, `pazaaksetup`, `pazaakgame` | stock and prices, upgrades, planets, the card game | 1.5 |
+| What is different in K2 | `k2` | `component`, `chemical`, `swoopup`, `datapad`, `gameover`, `titlemusic`, and its own main menu, options, sheets and level-up | the same, and influence | 2 |
+
+"Playing" and "Menu of a running game" come first: nothing can be played without them. The bar `top` belongs to the menu;
+its pages share one function that lights the tab, opens the other pages and answers the keys for them. "Characters" and the
+page for feats and powers in the menu both need the rows of three icons (K1 0x006ce570): whoever comes first makes them a
+`RowLook`. The part for K2 starts when the K1 screen it changes is done; until then K1's screen with K2's layout is the
+first picture to compare.
+
+Left out: `debug` is the list of the cheats that make items and go to modules, which our console does. Nothing in the
+executable names `mipc8x6` and its other sizes, `mi8x6`, `maininterface`, `optkeyentry`, `startscreen`, `splashscreen` and
+`ntscpat`; they are left over from the console.

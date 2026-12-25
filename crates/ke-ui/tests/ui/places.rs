@@ -225,7 +225,8 @@ fn a_screen_that_only_shows_something_leaves_the_input_to_the_one_below() {
     let said: Vec<(String, Vec2)> = interface.describe().into_iter().map(|node| (node.name, node.place.min)).collect();
     let expected = [("pressed FIRST", Vec2::new(100.0, 400.0)), ("Hello", Vec2::new(10.0, 420.0))];
     assert_eq!(said, expected.map(|(name, place)| (name.to_owned(), place)));
-    // It closes itself, not the page.
+    // It closes itself, not the page that has been opened over it.
+    interface.open(WithBar { pressed: None });
     memory::frame(&mut interface, &[], 0.1, [640, 480]);
-    assert_eq!(interface.open_layouts().collect::<Vec<&str>>(), ["page"]);
+    assert_eq!(interface.open_layouts().collect::<Vec<&str>>(), ["page", "page"]);
 }

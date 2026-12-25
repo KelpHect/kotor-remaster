@@ -11,7 +11,7 @@ use crate::panel::{Direction, Event, Outcome, Panel};
 use crate::screen::Change;
 use crate::source::Library;
 use crate::tooltip::Tooltip;
-use crate::{Adjust, Answer, Input, Look, Node, Output, Placement, Pulse, Screen, Source, Ui};
+use crate::{Adjust, Answer, Input, Look, Node, Output, PadButton, Placement, Pulse, Screen, Source, Ui};
 
 /// The open screens of a game, the topmost of which has the player's attention.
 pub struct Interface {
@@ -260,6 +260,17 @@ impl Interface {
                     _ => {}
                 }
             }
+            Input::PadDown { button, is_repeat } => match button {
+                PadButton::A if !is_repeat => panel.accept(&mut outcome),
+                PadButton::B => outcome.goes_back = !is_repeat,
+                PadButton::Up => panel.go(Direction::Up, &mut outcome),
+                PadButton::Down => panel.go(Direction::Down, &mut outcome),
+                PadButton::Left => panel.go(Direction::Left, &mut outcome),
+                PadButton::Right => panel.go(Direction::Right, &mut outcome),
+                PadButton::ScrollUp => panel.scroll_text(-1),
+                PadButton::ScrollDown => panel.scroll_text(1),
+                button => outcome.pad = (!is_repeat).then_some(button),
+            },
             Input::Letter(letter) => panel.type_letter(Event::Typed(letter), &mut outcome),
             Input::KeyUp(_) => {}
         }

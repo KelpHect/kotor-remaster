@@ -11,7 +11,7 @@ use crate::fit::made_for;
 use crate::layout::Layout;
 use crate::scroll_bar::ScrollPart;
 use crate::source::Library;
-use crate::{Border, Extent, Look, Placement, Pulse, Sound};
+use crate::{Border, Extent, Look, PadButton, Placement, Pulse, Sound};
 
 /// A layout on the display, with everything the player can do to its controls.
 #[derive(Debug)]
@@ -86,6 +86,8 @@ pub(crate) struct Outcome {
     pub goes_back: bool,
     /// The key that went down.
     pub key: Option<u8>,
+    /// The button of a controller that went down and has no meaning of its own.
+    pub pad: Option<PadButton>,
 }
 
 /// A step from one control to the next.
@@ -384,6 +386,15 @@ impl Panel {
         if let Some(list) = self.controls[hovered].as_list_mut() {
             list.list.scroll(-notches);
             self.pointer_moved(point, outcome);
+        }
+    }
+
+    /// Scrolls the text that is too long for its box, wherever the player is.
+    pub(crate) fn scroll_text(&mut self, lines: i32) {
+        let mut lists =
+            self.controls.iter_mut().filter(|control| !control.wish.hidden).filter_map(Control::as_list_mut);
+        if let Some(list) = lists.find(|list| list.list.is_oversized()) {
+            list.list.scroll(lines);
         }
     }
 

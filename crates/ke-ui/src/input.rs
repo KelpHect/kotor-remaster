@@ -24,4 +24,34 @@ pub enum Input {
     KeyUp(u8),
     /// The player typed a letter.
     Letter(char),
+    /// A button of a game controller went down, or its stick was pushed that far. It comes again while it is held.
+    PadDown {
+        /// Which one.
+        button: PadButton,
+        /// Whether it was down already.
+        is_repeat: bool,
+    },
+}
+
+/// A button of a game controller. The original still answers to those of the console (such as K1 0x0041c4a0's events 39 to
+/// 64).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "nothing to add")]
+pub enum PadButton {
+    A,
+    B,
+    X,
+    Y,
+    Start,
+    Back,
+    LeftShoulder,
+    RightShoulder,
+    /// The directions of the cross and of the left stick.
+    Up,
+    Down,
+    Left,
+    Right,
+    /// The right stick, for texts that are too long.
+    ScrollUp,
+    ScrollDown,
 }

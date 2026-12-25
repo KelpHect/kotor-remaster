@@ -49,7 +49,8 @@ pub struct SaveView {
 pub struct LoadingView {
     /// The picture, such as `load_end_m01aa`. Without one the layout's own is shown.
     pub picture: Option<String>,
-    /// The advice, by its place in the table of all texts.
+    /// The advice, by its place in the table of all texts. The games take the next one from the column `gameplayhint` or
+    /// `storyhint` of `loadscreenhints.2da` each time, and save how far they are (K1 0x005f4760).
     pub hint: Option<u32>,
     /// How much is done, from 0 to 100.
     pub percent: u8,
