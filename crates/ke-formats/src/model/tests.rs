@@ -2,8 +2,8 @@ use ke_math::{Quat, Vec2, Vec3};
 
 use super::made_up::{self, ModelFiles};
 use super::{
-    Blend, Dirt, EmitterFlags, EmitterUpdate, Event, FaceBoxContent, Keys, Mesh, MeshKind, Model, ModelClass, NodeKind,
-    ParticleShape, Property, Track,
+    Blend, Clip, ClipList, Dirt, EmitterFlags, EmitterUpdate, Event, FaceBoxContent, Keys, Mesh, MeshKind, Model,
+    ModelClass, NodeKind, ParticleShape, Property, Track,
 };
 use crate::damage::damage;
 use crate::{Game, ResRef};
@@ -160,6 +160,28 @@ fn reads_clips_with_every_kind_of_key() {
     let curve = [[Vec3::new(0.0, 1.0, 2.0), Vec3::new(3.0, 4.0, 5.0), Vec3::new(6.0, 7.0, 8.0)]];
     assert_eq!(knee, [Keys::Curves(&curve), Keys::PackedRotations(&[0x7fff_fbff]), Keys::Scalars(&[1.0])]);
     assert_eq!(clip.node_tracks(&clip.nodes[0]).count(), 0);
+}
+
+#[test]
+fn reads_only_what_a_model_says_about_its_clips() {
+    for game in [Game::K1, Game::K2] {
+        let files = made_up::model(game);
+        let list = ClipList::read(&files.mdl).expect("a whole model");
+        let model = Model::read(&files.mdl, &files.mdx).expect("a whole model");
+        let clips = model.animations.into_iter().map(|clip| Clip {
+            name: clip.name,
+            length: clip.length,
+            transition: clip.transition,
+            events: clip.events,
+        });
+        assert_eq!(list, ClipList { supermodel: model.supermodel, clips: clips.collect() });
+        assert_eq!((list.clips.len(), list.clips[0].events.len()), (1, 2));
+        damage(&files.mdl, |bytes| {
+            let clips = ClipList::read(bytes).ok()?.clips;
+            Some(clips.iter().map(|clip| 60 + clip.name.len() + clip.events.len() * 40).sum())
+        });
+    }
+    assert!(ClipList::read(b"text of a model").is_err());
 }
 
 /// Changes the files of a model and says why it is refused then.

@@ -1,6 +1,30 @@
 use ke_reflect::Reflect;
 
 use super::{Track, TrackSpan, Tracks};
+use crate::ResRef;
+
+/// The clips of a model file without their key frames, for those who need to know how long a clip is and what happens in
+/// it, but not how it looks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClipList {
+    /// The model whose clips this one also plays.
+    pub supermodel: Option<ResRef>,
+    /// The clips that the file itself holds.
+    pub clips: Vec<Clip>,
+}
+
+/// A clip without its key frames.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    /// The name, as the file spells it. Look it up without regard to case.
+    pub name: Box<str>,
+    /// The length in seconds. Clips that hold one pose have a length of 0.
+    pub length: f32,
+    /// How many seconds the game takes to blend into the clip.
+    pub transition: f32,
+    /// What happens at which moment, in the order of the file.
+    pub events: Vec<Event>,
+}
 
 /// A clip: key frames for the nodes it moves.
 #[derive(Clone, Debug, PartialEq)]

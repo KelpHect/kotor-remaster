@@ -2,8 +2,8 @@ use ke_math::{Quat, Vec2, Vec3};
 
 use super::track::{KeyBytes, floats};
 use super::{
-    Animation, AnimationNode, Blend, Dangly, Dirt, Emitter, EmitterFlags, EmitterUpdate, Event, Face, FaceBox,
-    FaceBoxContent, Flare, Light, Mesh, MeshKind, Model, ModelClass, Node, NodeKind, ParticleShape, Property,
+    Animation, AnimationNode, Blend, Clip, ClipList, Dangly, Dirt, Emitter, EmitterFlags, EmitterUpdate, Event, Face,
+    FaceBox, FaceBoxContent, Flare, Light, Mesh, MeshKind, Model, ModelClass, Node, NodeKind, ParticleShape, Property,
     Reference, Skin, SkinBone, TangentFrame, TrackSpan, Tracks, UvScroll,
 };
 use crate::{FormatError, Game, Reader, ResRef, Result};
@@ -23,13 +23,22 @@ impl Model {
     ///
     /// Fails when a file is cut off or damaged, or has parts that neither game ships.
     pub fn read(mdl: &[u8], mdx: &[u8]) -> Result<Self> {
-        let mut source = Source {
-            mdl: Reader::new("MDL", mdl),
-            mdx: Reader::new("MDX", mdx),
-            unread: mdl.len() + mdx.len(),
-            names: Vec::new(),
-        };
-        source.model()
+        Source::open(mdl, mdx)?.model()
+    }
+}
+
+impl ClipList {
+    /// Reads what an MDL file says about its clips, and passes over everything else.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file is cut off or damaged in a place that this reads.
+    pub fn read(mdl: &[u8]) -> Result<Self> {
+        let mut source = Source::open(mdl, &[])?;
+        let header = source.header(0, MODEL_HEADER)?;
+        let clips = source.pointers(header.u32(88), header.u32(92))?.into_iter();
+        let clips = clips.map(|pointer| source.clip(pointer).map(|(_, clip)| clip)).collect::<Result<_>>()?;
+        Ok(Self { supermodel: header.name(136, 32)?, clips })
     }
 }
 
@@ -43,17 +52,22 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn model(&mut self) -> Result<Model> {
-        let start = self.mdl.clone();
-        if self.mdl.at(0)?.u32()? != 0 {
-            return Err(start.error("a compiled model starts with 0"));
+    fn open(mdl: &'a [u8], mdx: &'a [u8]) -> Result<Self> {
+        let unread = mdl.len() + mdx.len();
+        let (mdl, mdx) = (Reader::new("MDL", mdl), Reader::new("MDX", mdx));
+        if mdl.at(0)?.u32()? != 0 {
+            return Err(mdl.error("a compiled model starts with 0"));
         }
+        Ok(Self { mdl, mdx, unread, names: Vec::new() })
+    }
+
+    fn model(&mut self) -> Result<Model> {
         let header = self.header(0, MODEL_HEADER)?;
         // The first number is an address inside the program that wrote the file.
         let game = match header.u32(0) {
             0x0041_3670 => Game::K1,
             0x0041_6310 => Game::K2,
-            other => return Err(start.error(format!("the mark {other:#x} belongs to neither game"))),
+            other => return Err(self.mdl.error(format!("the mark {other:#x} belongs to neither game"))),
         };
         self.names = self.read_names(header.u32(184), header.u32(188))?;
         let mut rest = Tracks::default();
@@ -84,7 +98,7 @@ impl<'a> Source<'a> {
             animation_root: places
                 .iter()
                 .position(|place| *place == animation_root)
-                .ok_or_else(|| start.error("the root of the clips isn't one of the nodes"))?,
+                .ok_or_else(|| self.mdl.error("the root of the clips isn't one of the nodes"))?,
             nodes,
             animations,
             rest,
@@ -136,7 +150,7 @@ impl<'a> Source<'a> {
     }
 
     fn animation(&mut self, pointer: u32) -> Result<Animation> {
-        let header = self.header(pointer, ANIMATION_HEADER)?;
+        let (header, clip) = self.clip(pointer)?;
         let mut nodes = Vec::new();
         let mut tracks = Tracks::default();
         let mut open = vec![(header.u32(40), None)];
@@ -146,15 +160,21 @@ impl<'a> Source<'a> {
             open.extend(children.into_iter().rev().map(|child| (child, Some(nodes.len()))));
             nodes.push(AnimationNode { part: header.i16(2), parent, tracks: self.tracks(&header, &mut tracks)? });
         }
+        let Clip { name, length, transition, events } = clip;
+        Ok(Animation { name, length, transition, nodes, tracks, events })
+    }
+
+    /// What a clip says before its nodes.
+    fn clip(&mut self, pointer: u32) -> Result<(Header<'a>, Clip)> {
+        let header = self.header(pointer, ANIMATION_HEADER)?;
         let events = self.items(header.u32(120), header.u32(124), 36)?;
-        Ok(Animation {
+        let clip = Clip {
             name: header.text(8, 32),
             length: header.f32(80),
             transition: header.f32(84),
-            nodes,
-            tracks,
             events: events.map(|event| Event { time: event.f32(0), name: event.text(4, 32) }).collect(),
-        })
+        };
+        Ok((header, clip))
     }
 
     /// The controllers of a node, which become tracks.

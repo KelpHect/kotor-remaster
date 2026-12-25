@@ -12,7 +12,7 @@ mod read;
 mod tests;
 mod track;
 
-pub use animation::{Animation, AnimationNode, Event};
+pub use animation::{Animation, AnimationNode, Clip, ClipList, Event};
 pub use effect::{Blend, Emitter, EmitterFlags, EmitterUpdate, Flare, Light, ParticleShape};
 pub use mesh::{Dangly, Dirt, Face, FaceBox, FaceBoxContent, Mesh, MeshKind, Skin, SkinBone, TangentFrame, UvScroll};
 pub use track::{Keys, Property, Track, TrackSpan, Tracks};
