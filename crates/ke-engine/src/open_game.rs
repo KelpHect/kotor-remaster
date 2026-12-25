@@ -1,9 +1,10 @@
 use std::collections::{BTreeSet, HashMap};
-use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+use std::{env, fmt};
 
-use ke_assets::{Assets, Layers, Options};
+use ke_assets::{Assets, Layer, Layers, Options};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, Install, ReadError, ResId, ResRef, ResType, Screen, TalkTable};
 use ke_game::Lengths;
@@ -11,6 +12,7 @@ use ke_game::save::Saves;
 use ke_jobs::Background;
 use ke_platform::FolderWatch;
 use ke_play::Files;
+use ke_render::surfaces::SurfaceBook;
 
 use crate::catalogue::Catalogue;
 use crate::cursors::Cursors;
@@ -29,8 +31,18 @@ pub struct OpenGame {
     pub movies: Vec<String>,
     pub saves: Saves,
     pub cursors: Cursors,
+    /// Our own content for the Remaster. Without it the game looks as it always did.
+    pub own: Option<OwnContent>,
     /// Loads what somebody changes in the game's folder.
     _watch: Option<FolderWatch>,
+}
+
+/// What the Remaster has besides the files of the games.
+#[derive(Debug)]
+pub struct OwnContent {
+    /// The folder `content` of the repository, or its copy beside the program.
+    folder: PathBuf,
+    pub surfaces: SurfaceBook,
 }
 
 /// The files of the screens, all of them in memory: no screen waits for the disk.
@@ -50,7 +62,12 @@ impl OpenGame {
     }
 
     /// Reads what the program always needs. It takes a moment, so it is done in the background.
-    pub fn open(install: Install, folders: &Folders, workers: &Background) -> Result<Self, ReadError> {
+    pub fn open(
+        install: Install,
+        folders: &Folders,
+        workers: &Background,
+        is_remaster: bool,
+    ) -> Result<Self, ReadError> {
         let start = Instant::now();
         let texts = Arc::new(install.talk_table()?);
         let mut resources = install.resources().clone();
@@ -66,7 +83,12 @@ impl OpenGame {
             resources.names(ResType::BIK).into_iter().map(|name| name.as_str().to_owned()).collect();
         movies.sort_unstable();
         let lengths = Arc::new(Lengths::read(&resources)?);
-        let assets = Assets::new(Layers::new(resources), workers, &options);
+        let own = if is_remaster { OwnContent::find(&env::current_exe().unwrap_or_default()) } else { None };
+        let mut layers = Layers::new(resources);
+        if let Some(own) = &own {
+            layers = layers.with_folder(Layer::Remaster, &own.folder)?;
+        }
+        let assets = Assets::new(layers, workers, &options);
         let watch = assets.watch();
         ke_log::info!("{} is open after {:.2} s", install.game(), start.elapsed().as_secs_f32());
         Ok(Self {
@@ -81,12 +103,31 @@ impl OpenGame {
             sounds,
             interface: InterfaceFiles { layouts, tables, pictures },
             movies,
+            own,
             install,
         })
     }
 
     pub fn game(&self) -> Game {
         self.install.game()
+    }
+}
+
+impl OwnContent {
+    /// Looks for the folder beside the program, and in a checkout above it.
+    fn find(program: &Path) -> Option<Self> {
+        let folders = program.ancestors().skip(1).map(|folder| folder.join("content"));
+        let Some(folder) = folders.into_iter().find(|folder| folder.join("surfaces").is_dir()) else {
+            ke_log::error!("there is no folder `content`, so the games look as they always did");
+            return None;
+        };
+        match SurfaceBook::read(&folder.join("surfaces")) {
+            Ok(surfaces) => Some(Self { folder, surfaces }),
+            Err(error) => {
+                ke_log::error!("the games look as they always did: {error}");
+                None
+            }
+        }
     }
 }
 
@@ -127,5 +168,18 @@ fn named_in(layouts: &HashMap<ResRef, Vec<u8>>) -> BTreeSet<ResRef> {
 impl fmt::Debug for OpenGame {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "OpenGame({})", self.install.root().display())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_in_a_checkout_finds_our_own_content() {
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let own = OwnContent::find(&checkout.join("target/release/ke-engine.exe")).expect("the folder is there");
+        assert!(!own.surfaces.listed().is_empty());
+        assert!(OwnContent::find(Path::new("K:/nowhere/ke-engine.exe")).is_none());
     }
 }

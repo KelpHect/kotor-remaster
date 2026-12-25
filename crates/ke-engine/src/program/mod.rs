@@ -53,6 +53,8 @@ pub struct Wanted {
     pub skips_intro: bool,
     /// Play no sound.
     pub is_silent: bool,
+    /// Draw the games in the look of the Remaster.
+    pub is_remaster: bool,
     /// Somebody sits in front of the program.
     pub is_attended: bool,
 }
@@ -384,7 +386,8 @@ impl Program {
     fn open(&mut self, install: Install, all: Vec<Install>) {
         let mut opening = self.workers.requests();
         let (folders, workers) = (self.folders.clone(), self.workers.clone());
-        opening.ask(move || OpenGame::open(install, &folders, &workers));
+        let is_remaster = self.wanted.is_remaster;
+        opening.ask(move || OpenGame::open(install, &folders, &workers, is_remaster));
         self.stage = Stage::Opening(opening, all);
         self.show(|view| view.activity = Activity::Starting);
     }

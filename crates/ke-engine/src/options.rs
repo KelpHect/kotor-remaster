@@ -53,6 +53,7 @@ usage: ke-engine [options]
   --install DIR  the folder of an installed game; without it, it is looked for where Steam and GOG put it
   --skip-intro   go to the main menu at once
   --silent       play no sound
+  --remaster     draw with the lamps, materials and water of the Remaster
   --full-screen  cover the whole display; Alt+Enter switches at any time
   --window       don't cover the whole display
   --cap N        draw no more than N frames in a second
@@ -90,6 +91,7 @@ impl Options {
                 "--install" => options.wanted.installs.push(value()?.into()),
                 "--skip-intro" => options.wanted.skips_intro = true,
                 "--silent" => options.wanted.is_silent = true,
+                "--remaster" => options.wanted.is_remaster = true,
                 "--data" => options.data = Some(value()?.into()),
                 "--frames" => options.frames = Some(number(&argument, &value()?)?),
                 "--cap" => options.cap = Some(number(&argument, &value()?)?),
@@ -134,7 +136,8 @@ mod tests {
 
     #[test]
     fn options_are_read_in_any_order() {
-        let wanted = Wanted { installs: vec!["a".into(), "b".into()], game: Some(Game::K2), ..Wanted::default() };
+        let installs = vec!["a".into(), "b".into()];
+        let wanted = Wanted { installs, game: Some(Game::K2), is_remaster: true, ..Wanted::default() };
         let options = Options {
             wanted,
             frames: Some(30),
@@ -145,8 +148,7 @@ mod tests {
             tools: Some("two".into()),
             ..Options::default()
         };
-        let line =
-            "--software --tools=two --install a --frames 30 --game k2 --cap 60 --fail panic --install b --window";
+        let line = "--software --tools=two --install a --frames 30 --game k2 --cap 60 --fail panic --install b --window --remaster";
         assert_eq!(parse(line), Ok(options));
         assert_eq!(parse("--tools").map(|options| options.tools), Ok(Some("engine".into())));
     }

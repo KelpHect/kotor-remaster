@@ -4,7 +4,7 @@ use std::time::Duration;
 use ke_gpu::{Device, Format, Texture, TextureDesc, TextureUsage};
 use ke_graph::{Capture, Contents, Extent, Graph};
 use ke_jobs::{Background, Workers};
-use ke_render::Renderer;
+use ke_render::{Look, Renderer};
 
 use crate::failure::Failure;
 use crate::open_game::OpenGame;
@@ -112,7 +112,11 @@ impl Painter {
             // Two games together may be more than the graphics card can hold.
             self.renderer = None;
             if let Some(game) = game {
-                let renderer = Renderer::new(&self.device, game.assets.clone(), self.format)?;
+                let mut renderer = Renderer::new(&self.device, game.assets.clone(), self.format)?;
+                if let Some(own) = &game.own {
+                    renderer.set_surfaces(own.surfaces.clone());
+                    renderer.set_look(Look::Remaster)?;
+                }
                 self.renderer = Some((game.clone(), renderer));
                 if let Err(error) = self.device.save_pipelines() {
                     ke_log::warn!("the pipelines of the graphics driver aren't kept: {error}");
