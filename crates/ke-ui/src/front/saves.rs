@@ -1,4 +1,4 @@
-use ke_frame::{ProgramCommand, SaveView};
+use ke_frame::{Activity, ProgramCommand, SaveView};
 
 use crate::{Adjust, Answer, Look, PadButton, Row, RowHeight, RowLook, Screen, Ui, color};
 
@@ -86,7 +86,7 @@ impl Saves {
                 self.asked = Some(Asked::Name(None));
                 ui.open(SaveName { name: String::new() });
             }
-            (false, _, Some(folder)) if ui.program.is_playing => {
+            (false, _, Some(folder)) if ui.program.activity == Activity::Playing => {
                 self.asked = Some(Asked::Load(folder));
                 let question = ui.string(texts::END_GAME);
                 ui.ask(question);

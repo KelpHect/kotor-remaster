@@ -1,6 +1,6 @@
 //! What a player and Windows do to a window, for tests of programs that have one.
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -61,10 +61,6 @@ impl WindowHandle {
     /// Clicks the close button.
     pub fn click_close(self) {
         self.send(WM_CLOSE, 0, 0);
-    }
-
-    fn window(self) -> HWND {
-        HWND(self.raw() as *mut _)
     }
 
     fn send(self, message: u32, wparam: usize, lparam: isize) {

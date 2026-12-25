@@ -33,6 +33,11 @@ pub unsafe fn GetCurrentProcess() -> super::super::Foundation::HANDLE {
     unsafe { GetCurrentProcess() }
 }
 #[inline]
+pub unsafe fn GetCurrentProcessId() -> u32 {
+    windows_core::import!("kernel32.dll" "system" fn GetCurrentProcessId() -> u32);
+    unsafe { GetCurrentProcessId() }
+}
+#[inline]
 pub unsafe fn GetCurrentThread() -> super::super::Foundation::HANDLE {
     windows_core::import!("kernel32.dll" "system" fn GetCurrentThread() -> super::super::Foundation::HANDLE);
     unsafe { GetCurrentThread() }

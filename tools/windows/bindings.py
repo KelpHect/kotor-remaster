@@ -203,6 +203,8 @@ class Bindings:
                 return kind.name in {"BOOL", "GUID", "HRESULT", "NTSTATUS", "WIN32_ERROR", *STRINGS}
             case "item":
                 item = crate(kind.module).items[kind.name]
+                if item.kind == "reexport":
+                    return self.zero_is_valid(Type("core", kind.name))
                 if item.kind == "alias":
                     return self.zero_is_valid(
                         item.module.type(item.text.split(" = ", 1)[1].removesuffix(";"))

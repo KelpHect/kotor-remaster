@@ -5,6 +5,17 @@
 use crate::core as windows_core;
 
 #[inline]
+pub unsafe fn ClipCursor(lprect: Option<*const super::super::Foundation::RECT>) -> windows_core::Result<()> {
+    windows_core::import!("user32.dll" "system" fn ClipCursor(_: *const super::super::Foundation::RECT) -> windows_core::BOOL);
+    unsafe { ClipCursor(lprect.unwrap_or_default()) }.ok()
+}
+#[inline]
+pub unsafe fn CreateIconIndirect(piconinfo: *const ICONINFO) -> windows_core::Result<HICON> {
+    windows_core::import!("user32.dll" "system" fn CreateIconIndirect(_: *const ICONINFO) -> HICON);
+    let result__ = unsafe { CreateIconIndirect(piconinfo) };
+    if result__.is_invalid() { Err(windows_core::Error::from_thread()) } else { Ok(result__) }
+}
+#[inline]
 pub unsafe fn CreateWindowExW<P1, P2>(dwexstyle: WINDOW_EX_STYLE, lpclassname: P1, lpwindowname: P2, dwstyle: WINDOW_STYLE, x: i32, y: i32, nwidth: i32, nheight: i32, hwndparent: Option<super::super::Foundation::HWND>, hmenu: Option<HMENU>, hinstance: Option<super::super::Foundation::HINSTANCE>, lpparam: Option<*const core::ffi::c_void>) -> windows_core::Result<super::super::Foundation::HWND>
 where
     P1: windows_core::Param<windows_core::PCWSTR>,
@@ -20,6 +31,11 @@ pub unsafe fn DefWindowProcW(hwnd: super::super::Foundation::HWND, msg: u32, wpa
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 #[inline]
+pub unsafe fn DestroyIcon(hicon: HICON) -> windows_core::Result<()> {
+    windows_core::import!("user32.dll" "system" fn DestroyIcon(_: HICON) -> windows_core::BOOL);
+    unsafe { DestroyIcon(hicon) }.ok()
+}
+#[inline]
 pub unsafe fn DestroyWindow(hwnd: super::super::Foundation::HWND) -> windows_core::Result<()> {
     windows_core::import!("user32.dll" "system" fn DestroyWindow(_: super::super::Foundation::HWND) -> windows_core::BOOL);
     unsafe { DestroyWindow(hwnd) }.ok()
@@ -33,6 +49,21 @@ pub unsafe fn DispatchMessageW(lpmsg: *const MSG) -> super::super::Foundation::L
 pub unsafe fn GetClientRect(hwnd: super::super::Foundation::HWND, lprect: *mut super::super::Foundation::RECT) -> windows_core::Result<()> {
     windows_core::import!("user32.dll" "system" fn GetClientRect(_: super::super::Foundation::HWND, _: *mut super::super::Foundation::RECT) -> windows_core::BOOL);
     unsafe { GetClientRect(hwnd, lprect) }.ok()
+}
+#[inline]
+pub unsafe fn GetCursorPos(lppoint: *mut super::super::Foundation::POINT) -> windows_core::Result<()> {
+    windows_core::import!("user32.dll" "system" fn GetCursorPos(_: *mut super::super::Foundation::POINT) -> windows_core::BOOL);
+    unsafe { GetCursorPos(lppoint) }.ok()
+}
+#[inline]
+pub unsafe fn GetForegroundWindow() -> super::super::Foundation::HWND {
+    windows_core::import!("user32.dll" "system" fn GetForegroundWindow() -> super::super::Foundation::HWND);
+    unsafe { GetForegroundWindow() }
+}
+#[inline]
+pub unsafe fn GetIconInfo(hicon: HICON, piconinfo: *mut ICONINFO) -> windows_core::Result<()> {
+    windows_core::import!("user32.dll" "system" fn GetIconInfo(_: HICON, _: *mut ICONINFO) -> windows_core::BOOL);
+    unsafe { GetIconInfo(hicon, piconinfo) }.ok()
 }
 #[inline]
 pub unsafe fn GetMessageW(lpmsg: *mut MSG, hwnd: Option<super::super::Foundation::HWND>, wmsgfiltermin: u32, wmsgfiltermax: u32) -> windows_core::BOOL {
@@ -113,6 +144,16 @@ pub unsafe fn SendMessageW(hwnd: super::super::Foundation::HWND, msg: u32, wpara
     unsafe { SendMessageW(hwnd, msg, wparam.unwrap_or_default(), lparam.unwrap_or_default()) }
 }
 #[inline]
+pub unsafe fn SetCursor(hcursor: Option<HCURSOR>) -> HCURSOR {
+    windows_core::import!("user32.dll" "system" fn SetCursor(_: HCURSOR) -> HCURSOR);
+    unsafe { SetCursor(hcursor.unwrap_or_default()) }
+}
+#[inline]
+pub unsafe fn SetCursorPos(x: i32, y: i32) -> windows_core::Result<()> {
+    windows_core::import!("user32.dll" "system" fn SetCursorPos(_: i32, _: i32) -> windows_core::BOOL);
+    unsafe { SetCursorPos(x, y) }.ok()
+}
+#[inline]
 pub unsafe fn SetForegroundWindow(hwnd: super::super::Foundation::HWND) -> windows_core::BOOL {
     windows_core::import!("user32.dll" "system" fn SetForegroundWindow(_: super::super::Foundation::HWND) -> windows_core::BOOL);
     unsafe { SetForegroundWindow(hwnd) }
@@ -184,6 +225,16 @@ pub struct HMENU(pub *mut core::ffi::c_void);
 impl HMENU {
     #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
+}
+pub const HTCLIENT: u32 = 1;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ICONINFO {
+    pub fIcon: windows_core::BOOL,
+    pub xHotspot: u32,
+    pub yHotspot: u32,
+    pub hbmMask: super::super::Graphics::Gdi::HBITMAP,
+    pub hbmColor: super::super::Graphics::Gdi::HBITMAP,
 }
 pub const IDC_ARROW: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
 pub const MB_ICONERROR: MESSAGEBOX_STYLE = MESSAGEBOX_STYLE(16);
@@ -260,6 +311,7 @@ pub struct WINDOW_STYLE(pub u32);
 windows_core::flags!(WINDOW_STYLE);
 pub const WM_APP: u32 = 32768;
 pub const WM_CAPTURECHANGED: u32 = 533;
+pub const WM_CHAR: u32 = 258;
 pub const WM_CLOSE: u32 = 16;
 pub const WM_DISPLAYCHANGE: u32 = 126;
 pub const WM_DPICHANGED: u32 = 736;
@@ -280,6 +332,7 @@ pub const WM_NULL: u32 = 0;
 pub const WM_PAINT: u32 = 15;
 pub const WM_RBUTTONDOWN: u32 = 516;
 pub const WM_RBUTTONUP: u32 = 517;
+pub const WM_SETCURSOR: u32 = 32;
 pub const WM_SETFOCUS: u32 = 7;
 pub const WM_SIZE: u32 = 5;
 pub const WM_SYSCOMMAND: u32 = 274;

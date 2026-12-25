@@ -50,6 +50,19 @@ impl HRESULT {
     }
 }
 
+/// What calls for the registry return: 0 for success, or else the reason why not.
+#[expect(non_camel_case_types, reason = "the name in Microsoft's crate")]
+#[must_use]
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WIN32_ERROR(pub u32);
+
+/// The number for a failure inside of a program, such as 0xC0000005 for an access to memory that isn't there.
+#[must_use]
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NTSTATUS(pub i32);
+
 /// A result with the error of a Windows call.
 pub type Result<T> = std::result::Result<T, Error>;
 

@@ -23,8 +23,14 @@ SHA256 = "fa86febe1d5f623619e56067e9c6f84c368cf94f9f36df738875a0dc5affd752"
 
 CARGO = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
 
-# Records that our calls only take a pointer to, which is null. Their content has none of the shapes below and isn't written.
-OPAQUE = {"PROPVARIANT"}
+# Records that we only pass a pointer to, which is null or comes from Windows. We never look into them, so their content isn't
+# written.
+OPAQUE = {
+    "CONTEXT",
+    "MINIDUMP_CALLBACK_INFORMATION",
+    "MINIDUMP_USER_STREAM_INFORMATION",
+    "PROPVARIANT",
+}
 
 Path_ = tuple[str, ...]
 
@@ -311,7 +317,7 @@ class TypeReader:
         for part in path[:-1]:
             module = module[:-1] if part == "super" else (*module, part)
         item = crate(module).items.get(name)
-        if args or not item or item.kind not in ("record", "alias", "interface"):
+        if args or not item or item.kind not in ("record", "alias", "interface", "reexport"):
             raise Unsupported(f"{'::'.join(path)} in {self.text} of {'::'.join(self.module.path)}")
         return Type("item", name, module)
 

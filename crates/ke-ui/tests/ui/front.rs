@@ -1,6 +1,6 @@
 //! What the player does in the front end of K1, and what comes of it.
 
-use ke_frame::{DrawItem, KeySetting, LoadingView, ProgramCommand, Settings};
+use ke_frame::{Activity, DrawItem, KeySetting, LoadingView, ProgramCommand, Settings};
 use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Options, Resolution, Saves};
 use ke_ui::{Input, Node, PadButton, Role, Sound};
 
@@ -349,7 +349,7 @@ fn a_save_is_shown_and_loaded() {
 #[ignore = "needs KOTOR_INSTALL"]
 fn the_player_is_asked_before_a_game_is_lost() {
     let mut player = Player::k1(Saves::to_load(), SIZE);
-    player.view.is_playing = true;
+    player.view.activity = Activity::Playing;
     player.press("BTN_SAVELOAD");
     assert_eq!((player.screen(), player.text("LB_MESSAGE")), ("confirm".into(), player.string(32155)));
     player.press("BTN_CANCEL");
@@ -432,7 +432,7 @@ fn a_question_is_as_large_as_its_text() {
     let [short, buttons] = ["LB_MESSAGE", "BTN_OK"].map(|tag| player.find(tag).expect("a part").place);
     assert!(short.max.y <= buttons.min.y);
     player.key(ESCAPE);
-    player.view.is_playing = true;
+    player.view.activity = Activity::Playing;
     player.press("BTN_SAVELOAD");
     let long = player.find("LB_MESSAGE").expect("a text").place;
     assert!(long.max.y - long.min.y > short.max.y - short.min.y);

@@ -5,6 +5,7 @@
 use crate::core as windows_core;
 
 pub mod KeyboardAndMouse;
+pub mod XboxController;
 #[inline]
 pub unsafe fn GetRawInputData(hrawinput: HRAWINPUT, uicommand: RAW_INPUT_DATA_COMMAND_FLAGS, pdata: Option<*mut core::ffi::c_void>, pcbsize: *mut u32, cbsizeheader: u32) -> u32 {
     windows_core::import!("user32.dll" "system" fn GetRawInputData(_: HRAWINPUT, _: RAW_INPUT_DATA_COMMAND_FLAGS, _: *mut core::ffi::c_void, _: *mut u32, _: u32) -> u32);

@@ -17,13 +17,20 @@ pub mod Storage {
 }
 pub mod System {
     pub mod Com;
+    pub mod Diagnostics {
+        pub mod Debug;
+    }
     pub mod IO;
     pub mod LibraryLoader;
+    pub mod Memory;
     pub mod Performance;
     pub mod Pipes;
+    pub mod ProcessStatus;
+    pub mod Registry;
     pub mod Threading;
 }
 pub mod UI {
+    pub mod Controls;
     pub mod HiDpi;
     pub mod Input;
     pub mod WindowsAndMessaging;

@@ -19,10 +19,28 @@ pub unsafe fn SetCapture(hwnd: super::super::super::Foundation::HWND) -> super::
     windows_core::import!("user32.dll" "system" fn SetCapture(_: super::super::super::Foundation::HWND) -> super::super::super::Foundation::HWND);
     unsafe { SetCapture(hwnd) }
 }
+#[inline]
+pub unsafe fn TrackMouseEvent(lpeventtrack: *mut TRACKMOUSEEVENT) -> windows_core::Result<()> {
+    windows_core::import!("user32.dll" "system" fn TrackMouseEvent(_: *mut TRACKMOUSEEVENT) -> windows_core::BOOL);
+    unsafe { TrackMouseEvent(lpeventtrack) }.ok()
+}
 pub const MAPVK_VK_TO_VSC_EX: MAP_VIRTUAL_KEY_TYPE = MAP_VIRTUAL_KEY_TYPE(4);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MAP_VIRTUAL_KEY_TYPE(pub u32);
+pub const TME_LEAVE: TRACKMOUSEEVENT_FLAGS = TRACKMOUSEEVENT_FLAGS(2);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TRACKMOUSEEVENT {
+    pub cbSize: u32,
+    pub dwFlags: TRACKMOUSEEVENT_FLAGS,
+    pub hwndTrack: super::super::super::Foundation::HWND,
+    pub dwHoverTime: u32,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TRACKMOUSEEVENT_FLAGS(pub u32);
+windows_core::flags!(TRACKMOUSEEVENT_FLAGS);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VIRTUAL_KEY(pub u16);

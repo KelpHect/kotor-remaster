@@ -50,17 +50,20 @@ HEADERS = {
     "Win32/Security/Authorization": ["sddl.h"],
     "Win32/System/Com": ["objbase.h"],
     "Win32/System/Com/StructuredStorage": ["propidl.h"],
+    "Win32/System/Diagnostics/Debug": ["dbghelp.h"],
+    "Win32/System/ProcessStatus": ["psapi.h"],
     "Win32/System/Threading": ["avrt.h"],
     "Win32/UI/HiDpi": ["shellscalingapi.h"],
     "Win32/UI/Input/XboxController": ["xinput.h"],
     "Win32/UI/Shell": ["shlobj.h"],
 }
 
-# Fields that point to something constant here and not in C, where an annotation says that it is only read.
+# Fields and callbacks with a pointer to something constant here and not in C, where an annotation says that it is only read.
 READ_ONLY = {
     "D3D12_DXIL_SUBOBJECT_TO_EXPORTS_ASSOCIATION.pExports",
     "D3D12_GENERIC_PROGRAM_DESC.pExports",
     "D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION.pExports",
+    "LPTOP_LEVEL_EXCEPTION_FILTER",
 }
 
 # Names that the headers define as another name for something else.
@@ -236,7 +239,7 @@ def rust_program(found: Declared) -> str:
             add(module, f'fact_wide("const {plain}", {name});')
         elif kind in ("f32", "f64"):
             add(module, f'fact("const {plain}", {name}.to_bits());')
-        elif kind == "windows_core::HRESULT":
+        elif kind.split("::")[-1] in ("HRESULT", "NTSTATUS", "WIN32_ERROR"):
             add(module, f'fact("const {plain}", {name}.0);')
         elif kind.split("::")[-1] in ("PROPERTYKEY", "DEVPROPKEY"):
             add(module, f'fact_property("const {plain}", {name}.fmtid, {name}.pid);')
@@ -325,6 +328,7 @@ template <class R, class... A> struct Signature<R(A...)> {
         return out + ") -> " + type<R>();
     }
 };
+template <class R, class... A> struct Signature<R(A...) noexcept> : Signature<R(A...)> {};
 template <class P> std::string pointer() { return (std::is_const_v<P> ? "*const " : "*mut ") + type<std::remove_cv_t<P>>(); }
 template <class T> std::string type() {
     using U = std::remove_cv_t<T>;
@@ -626,6 +630,9 @@ class Declarations:
             if path.parent.name not in ("um", "shared", "include"):
                 continue
             text = path.read_text("utf-8", "replace")
+            # psapi.h declares its functions by old names, which the preprocessor turns into the new ones.
+            for old, new in re.findall(r"^#define\s+(\w+)\s+(K32\w+)", text, re.M):
+                text = re.sub(rf"\b{old}\s*\(", f"{new}(", text)
             blocks = [("", {name for name in functions if name in text}, text)]
             for owner, names in methods.items():
                 if body := re.search(
@@ -763,6 +770,9 @@ class Comparison:
                 if simple[ours].startswith("*")
                 else simple[ours] == theirs
             )
+        if ours in ("windows::core::error::NTSTATUS", "windows::core::error::WIN32_ERROR"):
+            # The headers write LSTATUS for the registry, and DWORD in the record of an exception.
+            return theirs in ("long", "ulong")
         if ours in ("i8", "u8") and theirs == "char":
             return True
         if ours in ("i32", "u32"):
@@ -893,6 +903,8 @@ def compare() -> None:
         if dll == "combase.dll" and exports(library.with_name("ole32.lib")).get(name):
             # It does the work for ole32.dll and has no import library of its own.
             its = dll
+        if dll == "xinput1_4.dll":
+            its = exports(library.with_name("xinput.lib")).get(name)
         counts["library"] += 1
         # The program would not start if the library of this Windows lacked the function.
         if (

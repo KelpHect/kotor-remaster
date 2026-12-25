@@ -3,17 +3,20 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ValidateRect,
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ValidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
     SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE,
     RegisterRawInputDevices,
@@ -21,6 +24,7 @@ use windows::Win32::UI::Input::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
+use crate::cursor::Cursor;
 use crate::error::Context;
 use crate::input::MouseTracker;
 use crate::{Error, Key, MouseButton, Result};
@@ -33,6 +37,11 @@ const PLAIN_DPI: u32 = 96;
 /// Requests of [`WindowHandle`], as messages.
 const SHOW: u32 = WM_APP;
 const CLOSE: u32 = WM_APP + 1;
+const COVER_DISPLAY: u32 = WM_APP + 2;
+const RESIZE: u32 = WM_APP + 3;
+const POINTER: u32 = WM_APP + 4;
+const MOVE_POINTER: u32 = WM_APP + 5;
+const CURSOR: u32 = WM_APP + 6;
 
 /// A window to open.
 #[derive(Clone, Debug)]
@@ -53,6 +62,8 @@ pub enum Event {
     Resized([u32; 2]),
     /// A 96th of an inch has this many pixels now: the window came to another display, or its setting changed.
     Rescaled(f32),
+    /// The window covers the whole display now, or is a window again.
+    CoversDisplay(bool),
     /// The keyboard belongs to this window now, or no longer does.
     Focused(bool),
     /// A key went down.
@@ -61,6 +72,8 @@ pub enum Event {
     KeyRepeat(Key),
     /// A key came up, or the window lost the keyboard while it was down.
     KeyUp(Key),
+    /// The player typed this letter, as the layout of the keyboard has it.
+    Letter(char),
     /// A mouse button went down over the picture.
     ButtonDown(MouseButton),
     /// A mouse button came up, or another window took the mouse while it was down.
@@ -69,6 +82,8 @@ pub enum Event {
     Wheel(f32),
     /// The pointer is over this pixel, counted from the top left corner of the picture.
     PointerMoved([i32; 2]),
+    /// The pointer is somewhere else now.
+    PointerLeft,
     /// The mouse moved by this much in its own unit, wherever the pointer is. Right and towards the player are positive.
     MouseMoved([i32; 2]),
     /// The player wants the window closed. It stays open until [`WindowHandle::close`].
@@ -84,6 +99,18 @@ pub struct Window {
     state: Rc<State>,
 }
 
+/// What the pointer does over the picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pointer {
+    /// It is seen and goes where the mouse goes.
+    #[default]
+    Free,
+    /// It isn't seen, and still goes where the mouse goes.
+    Hidden,
+    /// It isn't seen and stays where it is, for as long as the mouse turns a camera.
+    Held,
+}
+
 /// A way to a [`Window`] for every thread.
 ///
 /// A request returns at once, and the window's thread carries it out. When the window is gone nothing happens.
@@ -96,6 +123,46 @@ impl WindowHandle {
         self.post(SHOW);
     }
 
+    /// Lets the window cover the whole display, or makes it a window again.
+    pub fn cover_display(self, covers: bool) {
+        self.post_with(COVER_DISPLAY, covers.into(), 0);
+    }
+
+    /// Gives the picture another size, in the unit of [`WindowDesc::size`]. It counts for the time when the window doesn't
+    /// cover the display.
+    pub fn resize(self, size: [u32; 2]) {
+        self.post_with(RESIZE, size[0] as usize, size[1] as isize);
+    }
+
+    /// Says what the pointer does over the picture.
+    pub fn set_pointer(self, pointer: Pointer) {
+        self.post_with(POINTER, pointer as usize, 0);
+    }
+
+    /// Puts the pointer over this pixel of the picture.
+    pub fn move_pointer(self, place: [i32; 2]) {
+        self.post_with(MOVE_POINTER, place[0] as usize, place[1] as isize);
+    }
+
+    /// Gives the pointer this picture, until it gets another one.
+    pub fn set_cursor(self, cursor: &Cursor) {
+        let message = cursor.clone().into_message();
+        // SAFETY: plain values. The window's thread takes the cursor out of the message.
+        let sent = unsafe { PostMessageW(Some(self.window()), CURSOR, WPARAM(0), LPARAM(message as isize)) };
+        if sent.is_err() {
+            // SAFETY: the message wasn't sent, so nobody else takes the cursor out of it.
+            drop(unsafe { Cursor::from_message(message) });
+        }
+    }
+
+    /// Width and height of the display that the window is on, in the unit of [`WindowDesc::size`].
+    pub fn display_size(self) -> [u32; 2] {
+        let display = display_of(self.window()).rcMonitor;
+        // SAFETY: a window or a stale handle, for which the answer is 0.
+        let dpi = unsafe { GetDpiForWindow(self.window()) }.max(PLAIN_DPI);
+        [width(&display), height(&display)].map(|side| side as u32 * PLAIN_DPI / dpi)
+    }
+
     /// Closes the window, which ends [`Window::run`]. Whatever draws into it must have let go of it before.
     pub fn close(self) {
         self.post(CLOSE);
@@ -106,9 +173,17 @@ impl WindowHandle {
         self.0
     }
 
+    pub(crate) fn window(self) -> HWND {
+        HWND(self.0 as *mut _)
+    }
+
     fn post(self, request: u32) {
+        self.post_with(request, 0, 0);
+    }
+
+    fn post_with(self, request: u32, first: usize, second: isize) {
         // SAFETY: plain values; an old handle makes the call fail, which is the documented behaviour.
-        let _ = unsafe { PostMessageW(Some(HWND(self.0 as *mut _)), request, WPARAM(0), LPARAM(0)) };
+        let _ = unsafe { PostMessageW(Some(self.window()), request, WPARAM(first), LPARAM(second)) };
     }
 }
 
@@ -145,7 +220,7 @@ impl Window {
         }
         .during("CreateWindowExW")?;
         let window = Self { hwnd, state };
-        window.place(desc.size)?;
+        place(hwnd, desc.size)?;
         if desc.full_screen {
             window.state.toggle_full_screen(hwnd);
         }
@@ -169,25 +244,6 @@ impl Window {
                 DispatchMessageW(&message);
             }
         }
-    }
-
-    /// Gives the picture its size and puts the window in the middle of its display.
-    fn place(&self, size: [u32; 2]) -> Result<()> {
-        let room = display_of(self.hwnd).rcWork;
-        // SAFETY: a live window.
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
-        let pixels = size.map(|side| (side * dpi / PLAIN_DPI) as i32);
-        let mut frame = RECT { left: 0, top: 0, right: pixels[0], bottom: pixels[1] };
-        // SAFETY: `frame` is valid for the call.
-        unsafe { AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, false, WINDOW_EX_STYLE(0), dpi) }
-            .during("AdjustWindowRectExForDpi")?;
-        let width = width(&frame).min(width(&room));
-        let height = height(&frame).min(height(&room));
-        let left = (room.left + room.right - width) / 2;
-        let top = (room.top + room.bottom - height) / 2;
-        // SAFETY: a live window and plain values.
-        unsafe { SetWindowPos(self.hwnd, None, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE) }
-            .during("SetWindowPos")
     }
 
     /// Asks for the movement of the mouse itself, which goes on when the pointer has reached the edge of the display.
@@ -220,7 +276,12 @@ struct State {
     /// Mouse buttons that are down.
     buttons: RefCell<Vec<MouseButton>>,
     mouse: RefCell<MouseTracker>,
-    pointer: Cell<Option<[i32; 2]>>,
+    /// Where the pointer is, while it is over the picture.
+    place: Cell<Option<[i32; 2]>>,
+    pointer: Cell<Pointer>,
+    cursor: RefCell<Option<Cursor>>,
+    /// The first half of a letter that takes two.
+    half_letter: Cell<Option<u16>>,
     size: Cell<[u32; 2]>,
     /// Where the window goes when it stops covering the whole display. `None` while it is a normal window.
     windowed: Cell<Option<WINDOWPLACEMENT>>,
@@ -237,7 +298,10 @@ impl State {
             keys: Cell::default(),
             buttons: RefCell::default(),
             mouse: RefCell::default(),
+            place: Cell::default(),
             pointer: Cell::default(),
+            cursor: RefCell::default(),
+            half_letter: Cell::default(),
             size: Cell::default(),
             windowed: Cell::default(),
             covering: Cell::default(),
@@ -290,10 +354,12 @@ impl State {
                 DONE
             }
             WM_SETFOCUS => {
+                self.hold_pointer(self.pointer.get() == Pointer::Held);
                 self.emit(Event::Focused(true));
                 DONE
             }
             WM_KILLFOCUS => {
+                self.hold_pointer(false);
                 self.release_keys();
                 self.emit(Event::Focused(false));
                 DONE
@@ -305,6 +371,10 @@ impl State {
                     self.emit(Event::KeyUp(key));
                 }
                 (message == WM_KEYUP).then_some(LRESULT(0))
+            }
+            WM_CHAR => {
+                self.letter(wparam.0 as u16);
+                DONE
             }
             // Alt alone, or with a letter, would open the window's menu and stop the keyboard. Alt+Space may.
             WM_SYSCOMMAND if wparam.0 as u32 & 0xFFF0 == SC_KEYMENU && lparam.0 != ' ' as isize => DONE,
@@ -329,11 +399,25 @@ impl State {
             }
             WM_MOUSEMOVE => {
                 let place = [i32::from(low(lparam.0) as i16), i32::from(high(lparam.0) as i16)];
+                let before = self.place.replace(Some(place));
+                if before.is_none() {
+                    ask_when_pointer_leaves(hwnd);
+                }
                 // Windows repeats the message when anything on the display changes.
-                if self.pointer.replace(Some(place)) != Some(place) {
+                if before != Some(place) {
                     self.emit(Event::PointerMoved(place));
                 }
                 DONE
+            }
+            WM_MOUSELEAVE => {
+                self.place.set(None);
+                self.emit(Event::PointerLeft);
+                DONE
+            }
+            // Over the frame Windows shows its arrows for the edges.
+            WM_SETCURSOR if u32::from(low(lparam.0)) == HTCLIENT => {
+                self.show_cursor();
+                Some(LRESULT(1))
             }
             WM_INPUT => {
                 let movement = raw_input(HRAWINPUT(lparam.0 as *mut _))
@@ -359,6 +443,46 @@ impl State {
                     let _ = ShowWindow(hwnd, SW_SHOW);
                     let _ = SetForegroundWindow(hwnd);
                 }
+                DONE
+            }
+            COVER_DISPLAY => {
+                if self.windowed.get().is_some() != (wparam.0 != 0) {
+                    self.toggle_full_screen(hwnd);
+                }
+                DONE
+            }
+            RESIZE => {
+                self.resize(hwnd, [wparam.0 as u32, lparam.0 as u32]);
+                DONE
+            }
+            POINTER => {
+                let all = [Pointer::Free, Pointer::Hidden, Pointer::Held];
+                self.pointer.set(all[wparam.0]);
+                // SAFETY: a call without arguments.
+                let has_keyboard = unsafe { GetForegroundWindow() } == hwnd;
+                self.hold_pointer(all[wparam.0] == Pointer::Held && has_keyboard);
+                if self.place.get().is_some() {
+                    self.show_cursor();
+                }
+                DONE
+            }
+            MOVE_POINTER => {
+                let mut place = POINT { x: wparam.0 as i32, y: lparam.0 as i32 };
+                // SAFETY: a live window, and `place` is valid for the call. Failing leaves the pointer where it is.
+                unsafe {
+                    let _ = ClientToScreen(hwnd, &mut place);
+                    let _ = SetCursorPos(place.x, place.y);
+                }
+                DONE
+            }
+            CURSOR => {
+                // SAFETY: only `WindowHandle::set_cursor` sends this message, and each comes here once.
+                let cursor = unsafe { Cursor::from_message(lparam.0 as *const ()) };
+                let old = self.cursor.replace(Some(cursor));
+                if self.place.get().is_some() {
+                    self.show_cursor();
+                }
+                drop(old);
                 DONE
             }
             CLOSE => {
@@ -387,6 +511,50 @@ impl State {
         }
         // Windows acts on combinations with Alt, such as Alt+F4.
         (!with_alt).then_some(LRESULT(0))
+    }
+
+    /// Takes in one of the 16-bit units of a typed letter.
+    fn letter(&self, unit: u16) {
+        let units = self.half_letter.take().into_iter().chain([unit]);
+        match char::decode_utf16(units).last() {
+            Some(Ok(letter)) if !letter.is_control() => self.emit(Event::Letter(letter)),
+            Some(Err(half)) => self.half_letter.set(Some(half.unpaired_surrogate())),
+            _ => {}
+        }
+    }
+
+    fn show_cursor(&self) {
+        let cursor = match (self.pointer.get(), &*self.cursor.borrow()) {
+            (Pointer::Free, Some(cursor)) => Some(cursor.raw()),
+            // SAFETY: the arrow of Windows always exists.
+            (Pointer::Free, None) => unsafe { LoadCursorW(None, IDC_ARROW) }.ok(),
+            (Pointer::Hidden | Pointer::Held, _) => None,
+        };
+        // SAFETY: the window keeps the cursor until it shows another one.
+        unsafe { SetCursor(cursor) };
+    }
+
+    /// Keeps the pointer where it is, or lets it go.
+    fn hold_pointer(&self, holds: bool) {
+        let mut place = POINT::default();
+        // SAFETY: `place` is valid for the call.
+        let known = unsafe { GetCursorPos(&mut place) }.is_ok();
+        let room = RECT { left: place.x, top: place.y, right: place.x + 1, bottom: place.y + 1 };
+        // SAFETY: the room is valid for the call. Without one the pointer may go everywhere.
+        let _ = unsafe { ClipCursor((holds && known).then_some(&raw const room)) };
+    }
+
+    /// Gives the picture its size, now or for the time after covering the display.
+    fn resize(&self, hwnd: HWND, size: [u32; 2]) {
+        let covers = self.windowed.get().is_some();
+        if covers {
+            self.toggle_full_screen(hwnd);
+        }
+        // Failing leaves the window as it is.
+        let _ = place(hwnd, size);
+        if covers {
+            self.toggle_full_screen(hwnd);
+        }
     }
 
     fn is_down(&self, key: Key) -> bool {
@@ -458,6 +626,7 @@ impl State {
                 self.cover_display(hwnd);
             }
         }
+        self.emit(Event::CoversDisplay(self.windowed.get().is_some()));
     }
 
     /// Puts the window exactly over the display it is on. The picture then goes to the display directly, without a copy
@@ -523,6 +692,36 @@ fn register_class() -> Result<()> {
         Ok(())
     };
     REGISTERED.get_or_init(register).clone()
+}
+
+/// Gives the picture its size and puts the window in the middle of its display.
+fn place(hwnd: HWND, size: [u32; 2]) -> Result<()> {
+    let room = display_of(hwnd).rcWork;
+    // SAFETY: a live window.
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let pixels = size.map(|side| (side * dpi / PLAIN_DPI) as i32);
+    let mut frame = RECT { left: 0, top: 0, right: pixels[0], bottom: pixels[1] };
+    // SAFETY: `frame` is valid for the call.
+    unsafe { AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, false, WINDOW_EX_STYLE(0), dpi) }
+        .during("AdjustWindowRectExForDpi")?;
+    let width = width(&frame).min(width(&room));
+    let height = height(&frame).min(height(&room));
+    let left = (room.left + room.right - width) / 2;
+    let top = (room.top + room.bottom - height) / 2;
+    // SAFETY: a live window and plain values.
+    unsafe { SetWindowPos(hwnd, None, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE) }.during("SetWindowPos")
+}
+
+/// Has Windows say once when the pointer isn't over the picture any more.
+fn ask_when_pointer_leaves(hwnd: HWND) {
+    let mut request = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    // SAFETY: a live window, and `request` is valid for the call.
+    let _ = unsafe { TrackMouseEvent(&mut request) };
 }
 
 fn display_of(hwnd: HWND) -> MONITORINFO {
@@ -665,9 +864,9 @@ mod tests {
         assert_eq!((place(&window), picture(&window)), (before, size));
         // SAFETY: a live window.
         assert!(!unsafe { IsWindowVisible(window.hwnd) }.as_bool(), "a hidden window stays hidden");
-        let sizes_only = log.borrow().iter().all(|event| matches!(event, Event::Resized(_)));
-        assert!(sizes_only, "the switch is not a key press for the game: {:?}", log.borrow());
-        assert_eq!(log.borrow().last(), Some(&Event::Resized(size)));
+        let display_size = Event::Resized([width(&display) as u32, height(&display) as u32]);
+        let expected = [display_size, Event::CoversDisplay(true), Event::Resized(size), Event::CoversDisplay(false)];
+        assert_eq!(*log.borrow(), expected, "the switch is not a key press for the game");
     }
 
     /// A window that began over the whole display is a normal, visible one after Alt+Enter.
@@ -690,6 +889,35 @@ mod tests {
         // SAFETY: a live window.
         let dpi = unsafe { GetDpiForWindow(window.hwnd) };
         assert_eq!(picture(&window), [640 * dpi / 96, 360 * dpi / 96]);
+    }
+
+    /// The options change the window while the game runs.
+    #[test]
+    fn a_new_size_waits_until_the_window_is_one_again() {
+        let (window, _log) = open();
+        send(&window, RESIZE, 480, 270);
+        // SAFETY: a live window.
+        let dpi = unsafe { GetDpiForWindow(window.hwnd) };
+        assert_eq!(picture(&window), [480 * dpi / 96, 270 * dpi / 96]);
+        send(&window, COVER_DISPLAY, 1, 0);
+        send(&window, COVER_DISPLAY, 1, 0);
+        send(&window, RESIZE, 560, 320);
+        assert_eq!(place(&window), display_of(window.hwnd).rcMonitor, "it goes on covering the display");
+        send(&window, COVER_DISPLAY, 0, 0);
+        assert_eq!(picture(&window), [560 * dpi / 96, 320 * dpi / 96]);
+        let display = window.handle().display_size();
+        assert!(display[0] >= 560 && display[1] >= 320, "{display:?}");
+    }
+
+    #[test]
+    fn typed_letters_come_whole_and_without_control_characters() {
+        let (window, log) = open();
+        log.borrow_mut().clear();
+        // An accent, Escape, and one that takes two units.
+        for unit in [0xE9, 0x1B, 0xD83D, 0xDE00, 0x61] {
+            send(&window, WM_CHAR, unit, 0);
+        }
+        assert_eq!(*log.borrow(), [Event::Letter('\u{E9}'), Event::Letter('\u{1F600}'), Event::Letter('a')]);
     }
 
     #[test]
@@ -728,7 +956,10 @@ mod tests {
         send(&window, WM_MOUSEMOVE, 0, left_of_the_picture);
         send(&window, WM_MOUSEMOVE, 0, left_of_the_picture);
         send(&window, WM_MOUSEWHEEL, 0xFFC4 << 16, 0);
-        assert_eq!(*log.borrow(), [Event::PointerMoved([-10, 20]), Event::Wheel(-0.5)]);
+        send(&window, WM_MOUSELEAVE, 0, 0);
+        send(&window, WM_MOUSEMOVE, 0, left_of_the_picture);
+        let moved = Event::PointerMoved([-10, 20]);
+        assert_eq!(*log.borrow(), [moved, Event::Wheel(-0.5), Event::PointerLeft, moved]);
     }
 
     #[test]

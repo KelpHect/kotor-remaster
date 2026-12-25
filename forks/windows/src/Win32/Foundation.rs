@@ -15,6 +15,8 @@ pub unsafe fn LocalFree(hmem: Option<HLOCAL>) -> HLOCAL {
     unsafe { LocalFree(hmem.unwrap_or_default()) }
 }
 pub const DXGI_STATUS_OCCLUDED: windows_core::HRESULT = windows_core::HRESULT(0x87A0001_u32 as _);
+pub const ERROR_SUCCESS: WIN32_ERROR = WIN32_ERROR(0);
+pub const EXCEPTION_ACCESS_VIOLATION: NTSTATUS = NTSTATUS(0xC0000005_u32 as _);
 pub type FARPROC = Option<unsafe extern "system" fn() -> isize>;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -67,6 +69,7 @@ pub struct LUID {
     pub LowPart: u32,
     pub HighPart: i32,
 }
+pub use windows_core::NTSTATUS;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct POINT {
@@ -86,6 +89,7 @@ pub struct RECT {
 pub struct WAIT_EVENT(pub u32);
 pub const WAIT_OBJECT_0: WAIT_EVENT = WAIT_EVENT(0);
 pub const WAIT_TIMEOUT: WAIT_EVENT = WAIT_EVENT(258);
+pub use windows_core::WIN32_ERROR;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WPARAM(pub usize);

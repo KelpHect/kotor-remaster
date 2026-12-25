@@ -39,7 +39,7 @@ pub use playing::{
     ActionView, Alert, FightNews, FightView, Gain, Hindrance, Lesson, NearbyKind, NearbyView, Notice, PlayerAction,
     PlayingView, RisingText, TargetView, WayOutView,
 };
-pub use program::{LoadingView, ProgramCommand, ProgramView, SaveView};
+pub use program::{Activity, LoadingView, MovieView, ProgramCommand, ProgramView, SaveView};
 pub use settings::{
     AutoPauseSettings, FeedbackSettings, GameplaySettings, GraphicsSettings, KeySetting, MouseSettings, Settings,
     SoundSettings,

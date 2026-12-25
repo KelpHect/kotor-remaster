@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use ke_formats::Game;
+
 use crate::Settings;
 
 /// What the screens outside of a running game show, such as the main menu, the options and the list of saves.
@@ -7,6 +9,8 @@ use crate::Settings;
 /// The program fills it, not the game: there may be no game at all.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProgramView {
+    /// What it is doing.
+    pub activity: Activity,
     /// What the player has set.
     pub settings: Settings,
     /// The saved games in the order of their folders' names (K1 0x006cc160).
@@ -17,10 +21,33 @@ pub struct ProgramView {
     pub seen_movies: BTreeSet<String>,
     /// The sizes the window can have.
     pub window_sizes: Vec<[u32; 2]>,
-    /// Whether a game is running, which loading another one would end.
-    pub is_playing: bool,
     /// What is being loaded, while something is.
     pub loading: Option<LoadingView>,
+    /// The movie that covers the display, while there is one.
+    pub movie: Option<MovieView>,
+}
+
+/// What the program is doing. Movies and the loading screen lie over that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activity {
+    /// It looks for the installed games and reads what it always needs of one. There is nothing to show yet.
+    #[default]
+    Starting,
+    /// Both games are there, and the player says which one to play.
+    Choosing,
+    /// The main menu is open.
+    Menu,
+    /// A game runs, which loading another one would end.
+    Playing,
+}
+
+/// A movie that covers the display.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MovieView {
+    /// Its name in lower case.
+    pub name: String,
+    /// Another one each time that a movie begins, also when it is the same movie again.
+    pub number: u32,
 }
 
 /// A saved game.
@@ -78,11 +105,24 @@ pub enum ProgramCommand {
         /// Its folder.
         folder: String,
     },
+    /// Save the running game in the place for quick saves.
+    QuickSave,
+    /// Go on with the quick save.
+    QuickLoad,
+    /// Leave the running game for the main menu.
+    ToMainMenu,
     /// Show a movie of the game.
     PlayMovie {
         /// Its name.
         name: String,
     },
+    /// The movie is over, or the player has seen enough of it.
+    EndMovie {
+        /// The number of its view.
+        number: u32,
+    },
+    /// Play this one of the two installed games.
+    ChooseGame(Game),
     /// Use these settings from now on, and keep them.
     ChangeSettings(Box<Settings>),
     /// Close the program.
