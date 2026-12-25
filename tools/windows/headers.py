@@ -39,6 +39,7 @@ HEADERS = {
     "Win32/Media/Audio": ["mmdeviceapi.h", "audioclient.h", "audiopolicy.h"],
     "Win32/Media/KernelStreaming": ["mmreg.h", "ks.h", "ksmedia.h"],
     "Win32/Media/Multimedia": ["mmreg.h", "ks.h", "ksmedia.h"],
+    "Win32/Security/Authorization": ["sddl.h"],
     "Win32/System/Com": ["objbase.h"],
     "Win32/UI/HiDpi": ["shellscalingapi.h"],
     "Win32/UI/Input/XboxController": ["xinput.h"],
@@ -601,7 +602,7 @@ class Comparison:
             inner = self.found.newtypes[name][1]
             if inner.startswith("*"):
                 return theirs in (f"*mut struct {SAME_HANDLE.get(name, name)}__", "*mut void")
-            if theirs == f"enum {name}":
+            if is_enum(theirs, name):
                 return True
             number = simple.get(inner, inner)
             if theirs[0] in "iu" and theirs[1:] == number[1:]:
@@ -629,6 +630,11 @@ class Comparison:
         )
 
 
+def is_enum(theirs: str, name: str) -> bool:
+    """Whether a C type is the enum of this name. Older ones have a tag with an underscore and the name in a typedef."""
+    return theirs in (f"enum {name}", f"enum _{name}")
+
+
 def compare() -> None:
     """Raises Unsupported with every difference, or prints how much agrees."""
     WORK.mkdir(parents=True, exist_ok=True)
@@ -651,7 +657,7 @@ def compare() -> None:
         elif kind in ("callback", "function"):
             right = comparison.same(mine, its or "")
         elif kind == "constant type":
-            right = its is None or not its.startswith("enum ") or its == f"enum {mine}"
+            right = its is None or not its.startswith("enum ") or is_enum(its, mine)
         elif kind == "const" and re.fullmatch(r"-?\d+", mine) and re.fullmatch(r"-?\d+", its or ""):
             # Rust's number may be unsigned where C's is signed.
             right = (int(mine) - int(its)) % 2**32 == 0 and abs(int(mine) - int(its)) <= 2**32

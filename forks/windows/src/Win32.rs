@@ -8,8 +8,13 @@ pub mod Graphics {
     pub mod Gdi;
 }
 pub mod Security;
+pub mod Storage {
+    pub mod FileSystem;
+}
 pub mod System {
+    pub mod IO;
     pub mod LibraryLoader;
+    pub mod Pipes;
     pub mod Threading;
 }
 pub mod UI {

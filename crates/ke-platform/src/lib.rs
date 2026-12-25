@@ -5,6 +5,7 @@
 mod error;
 mod input;
 mod message;
+mod pipe;
 #[cfg(feature = "test-util")]
 mod player;
 mod window;
@@ -12,6 +13,7 @@ mod window;
 pub use error::Error;
 pub use input::{Key, MouseButton};
 pub use message::show_error;
+pub use pipe::{PipeListener, connect_pipe};
 pub use window::{Event, Window, WindowDesc, WindowHandle};
 
 /// Shorthand for results of this crate.

@@ -8,9 +8,10 @@ use std::time::Duration;
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
 use ke_tools::{Server, Tools};
 
-/// Answers calls until the program that started this one ends.
-pub fn run() -> io::Result<()> {
-    let server = Server::on_standard_streams()?;
+/// Answers the calls of the program that started this one until that ends, or for ever those of others, through a pipe with
+/// a label.
+pub fn run(label: Option<&str>) -> io::Result<()> {
+    let server = label.map_or_else(Server::on_standard_streams, Server::on_pipe)?;
     let mut engine = TestEngine { garden: Garden::default() };
     let mut tools = Tools::new()
         .with_commands(|engine: &mut TestEngine| engine)

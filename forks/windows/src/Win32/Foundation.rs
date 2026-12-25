@@ -8,6 +8,11 @@ pub unsafe fn CloseHandle(hobject: HANDLE) -> windows_core::Result<()> {
     windows_core::import!("kernel32.dll" "system" fn CloseHandle(_: HANDLE) -> windows_core::BOOL);
     unsafe { CloseHandle(hobject) }.ok()
 }
+#[inline]
+pub unsafe fn LocalFree(hmem: Option<HLOCAL>) -> HLOCAL {
+    windows_core::import!("kernel32.dll" "system" fn LocalFree(_: HLOCAL) -> HLOCAL);
+    unsafe { LocalFree(hmem.unwrap_or_default()) }
+}
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HANDLE(pub *mut core::ffi::c_void);
@@ -24,6 +29,12 @@ impl HINSTANCE {
 impl From<HMODULE> for HINSTANCE { fn from(value: HMODULE) -> Self { Self(value.0) } }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HLOCAL(pub *mut core::ffi::c_void);
+impl HLOCAL {
+    pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HMODULE(pub *mut core::ffi::c_void);
 impl HMODULE {
     pub fn is_invalid(&self) -> bool { self.0.is_null() }
@@ -35,6 +46,7 @@ pub struct HWND(pub *mut core::ffi::c_void);
 impl HWND {
     pub fn is_invalid(&self) -> bool { self.0.is_null() }
 }
+pub const INVALID_HANDLE_VALUE: HANDLE = HANDLE(-1 as _);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LPARAM(pub isize);

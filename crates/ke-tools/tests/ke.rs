@@ -1,7 +1,7 @@
 //! The program `ke` as people and scripts use it, with its small test engine.
 
 use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Runs `ke --engine test` and gives the exit code, standard output and standard error.
@@ -106,4 +106,42 @@ fn an_engine_that_hangs_ends_with_the_program_that_started_it() {
     let start = Instant::now();
     assert_eq!(engine.wait().expect("it can be waited for").code(), Some(1));
     assert!(start.elapsed() < Duration::from_secs(20), "it took {:?}", start.elapsed());
+}
+
+/// An engine that runs by itself, until the test ends.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.kill().and_then(|()| self.0.wait()).expect("it can be stopped");
+    }
+}
+
+#[test]
+fn a_running_engine_keeps_its_state_between_calls() {
+    let label = format!("test-{}", std::process::id());
+    let running = Command::new(env!("CARGO_BIN_EXE_ke")).args(["test-engine", &label]).spawn().expect("it starts");
+    let _running = Running(running);
+    let option = format!("--running={label}");
+    let start = Instant::now();
+    while ke(&[&option, "echo", "text=there?"]).0 != 0 {
+        assert!(start.elapsed() < Duration::from_secs(20), "nobody answers");
+    }
+    let water = || answer(&[&option, "read", "target=garden", "path=water"]);
+    assert_eq!(water(), r#"{"value": 5.0}"#);
+    answer(&[&option, "water"]);
+    assert_eq!(water(), r#"{"value": 3.0}"#);
+    answer(&[&option, "undo"]);
+    assert_eq!(water(), r#"{"value": 5.0}"#);
+
+    // It isn't stopped by a call that takes too long, and doesn't mind that nobody waits for the answer.
+    let (code, _, error) = ke(&[&option, "--time-limit", "0.1", "hang", "seconds=3"]);
+    assert_eq!((code, error.contains("may still be busy")), (4, true), "{error}");
+    assert_eq!(water(), r#"{"value": 5.0}"#);
+}
+
+#[test]
+fn without_a_running_engine_there_is_no_answer() {
+    let (code, _, error) = ke(&["--running=nobody", "describe"]);
+    assert_eq!((code, &*error), (3, r#"{"kind": "NoEngine", "message": "no engine is running with --tools=nobody"}"#));
 }

@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ke_platform::connect_pipe;
+
 use crate::{Failure, FailureKind, Request, Response};
 
 /// How much longer than its time limit a call may take. A command that keeps to the limit still has to send its answer.
@@ -70,6 +72,25 @@ impl Engine {
             }
         });
         Ok(Self::over(input, output, Some(Process { child, messages })))
+    }
+
+    /// Connects to a running engine that was started with `--tools=label` by the same Windows user.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is none.
+    pub fn connect(label: &str) -> Result<Self, Failure> {
+        let no_engine = |error: io::Error| {
+            let reason = if error.kind() == io::ErrorKind::NotFound {
+                format!("no engine is running with --tools={label}")
+            } else {
+                format!("the running engine can't be reached: {error}")
+            };
+            Failure::new(FailureKind::NoEngine, reason)
+        };
+        let pipe = connect_pipe(label).map_err(no_engine)?;
+        let input = pipe.try_clone().map_err(no_engine)?;
+        Ok(Self::over(input, pipe, None))
     }
 
     fn over(

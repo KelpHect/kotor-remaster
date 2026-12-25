@@ -3,6 +3,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 use std::{process, thread};
 
+use ke_platform::PipeListener;
 use ke_reflect::Deadline;
 use ke_reflect::json::AnyJson;
 
@@ -52,6 +53,29 @@ impl Server {
             process::exit(1);
         })?;
         thread::Builder::new().name("tools".into()).spawn(move || serve(lines.into_iter(), io::stdout(), &sender))?;
+        Ok(Self { calls })
+    }
+
+    /// Takes calls from other programs of the same Windows user, through a pipe that nobody else can open.
+    ///
+    /// `label` is what `ke --running=label` asks for. Several programs can be connected at once.
+    ///
+    /// # Errors
+    ///
+    /// Fails when another program has a pipe with this label, or when the system refuses a thread.
+    pub fn on_pipe(label: &str) -> io::Result<Self> {
+        let mut listener = PipeListener::open(label).map_err(io::Error::other)?;
+        let (sender, calls) = mpsc::channel();
+        thread::Builder::new().name("tools".into()).spawn(move || {
+            while let Ok(pipe) = listener.accept() {
+                let Ok(output) = pipe.try_clone() else { return };
+                let calls = sender.clone();
+                let serve = move || serve(Lines(BufReader::new(pipe)), output, &calls);
+                if thread::Builder::new().name("tools connection".into()).spawn(serve).is_err() {
+                    return;
+                }
+            }
+        })?;
         Ok(Self { calls })
     }
 

@@ -140,6 +140,7 @@ dependencies = [
 name = "ke-tools"
 version = "0.1.0"
 dependencies = [
+ "ke-platform",
  "ke-reflect",
 ]
 

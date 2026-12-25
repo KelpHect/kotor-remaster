@@ -16,8 +16,10 @@ pub enum Task {
         arguments: Vec<String>,
     },
     Mcp,
-    /// Be the engine that `--engine test` starts.
-    TestEngine,
+    /// Be the engine that `--engine test` starts, or one that others connect to with this label.
+    TestEngine {
+        label: Option<String>,
+    },
 }
 
 /// The engine to give commands to.
@@ -29,7 +31,12 @@ pub enum Which {
     Program(String),
     /// A small engine inside this program, for trying the tools out.
     Test,
+    /// The one that was started with `--tools` and this label.
+    Running(String),
 }
+
+/// The label of a pipe when none is given. The engine has the same.
+const LABEL: &str = "engine";
 
 pub const USAGE: &str = "\
 usage: ke [options] describe [name=COMMAND]
@@ -40,6 +47,7 @@ Gives a command to the engine and prints its answer as JSON. `describe` lists wh
 target or a type. Arguments can also be one JSON object, or `-` to read it from standard input. `mcp` serves the same
 commands to an agent over standard input and output.
 
+  --running          ask the engine that runs with --tools; with --running=LABEL the one with --tools=LABEL
   --engine PROGRAM   start this engine and not the one beside ke; `test` is a small one for trying the tools out
   --time-limit S     how long a call may take in seconds, 30 if not given
 
@@ -60,6 +68,7 @@ impl Options {
                         program => Which::Program(program),
                     };
                 }
+                "--running" => options.which = Which::Running(LABEL.to_owned()),
                 "--time-limit" => {
                     let seconds = value()?;
                     let limit = seconds.parse().ok().filter(|seconds| (0.0..=86_400.0).contains(seconds));
@@ -69,8 +78,11 @@ impl Options {
                 "--help" | "-h" => return Ok(Self { task: Task::Help, ..options }),
                 "--version" | "-V" => return Ok(Self { task: Task::Version, ..options }),
                 "mcp" => options.task = Task::Mcp,
-                "test-engine" => options.task = Task::TestEngine,
-                option if option.starts_with('-') => return Err(format!("unknown option {option}")),
+                "test-engine" => options.task = Task::TestEngine { label: arguments.next() },
+                option if option.starts_with('-') => match option.strip_prefix("--running=") {
+                    Some(label) => options.which = Which::Running(label.to_owned()),
+                    None => return Err(format!("unknown option {option}")),
+                },
                 _ => {
                     options.task = Task::Call { command: argument, arguments: arguments.collect() };
                     return Ok(options);
@@ -100,6 +112,9 @@ mod tests {
             Ok((Task::Mcp, Which::Program("a.exe".to_owned())))
         );
         assert_eq!(parse("").map(|options| options.task), Ok(Task::Help));
+        let which = |line| parse(line).map(|options| options.which);
+        assert_eq!(which("--running describe"), Ok(Which::Running("engine".to_owned())));
+        assert_eq!(which("--running=two describe"), Ok(Which::Running("two".to_owned())));
     }
 
     #[test]

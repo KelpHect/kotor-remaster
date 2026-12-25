@@ -13,9 +13,24 @@ where
     if result__.is_invalid() { Err(windows_core::Error::from_thread()) } else { Ok(result__) }
 }
 #[inline]
+pub unsafe fn GetCurrentProcess() -> super::super::Foundation::HANDLE {
+    windows_core::import!("kernel32.dll" "system" fn GetCurrentProcess() -> super::super::Foundation::HANDLE);
+    unsafe { GetCurrentProcess() }
+}
+#[inline]
+pub unsafe fn GetCurrentThread() -> super::super::Foundation::HANDLE {
+    windows_core::import!("kernel32.dll" "system" fn GetCurrentThread() -> super::super::Foundation::HANDLE);
+    unsafe { GetCurrentThread() }
+}
+#[inline]
 pub unsafe fn GetCurrentThreadId() -> u32 {
     windows_core::import!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     unsafe { GetCurrentThreadId() }
+}
+#[inline]
+pub unsafe fn OpenProcessToken(processhandle: super::super::Foundation::HANDLE, desiredaccess: super::super::Security::TOKEN_ACCESS_MASK, tokenhandle: *mut super::super::Foundation::HANDLE) -> windows_core::Result<()> {
+    windows_core::import!("advapi32.dll" "system" fn OpenProcessToken(_: super::super::Foundation::HANDLE, _: super::super::Security::TOKEN_ACCESS_MASK, _: *mut super::super::Foundation::HANDLE) -> windows_core::BOOL);
+    unsafe { OpenProcessToken(processhandle, desiredaccess, tokenhandle) }.ok()
 }
 #[inline]
 pub unsafe fn WaitForSingleObject(hhandle: super::super::Foundation::HANDLE, dwmilliseconds: u32) -> super::super::Foundation::WAIT_EVENT {

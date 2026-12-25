@@ -37,7 +37,9 @@ fn main() -> ExitCode {
             mcp::serve(io::stdin(), io::stdout(), move || open(&which), time_limit)
                 .map_err(|error| Failure::new(FailureKind::Refused, error.to_string()))
         }
-        Task::TestEngine => test_engine::run().map_err(|error| Failure::new(FailureKind::NoEngine, error.to_string())),
+        Task::TestEngine { label } => {
+            test_engine::run(label.as_deref()).map_err(|error| Failure::new(FailureKind::NoEngine, error.to_string()))
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -59,6 +61,7 @@ fn open(which: &Which) -> Result<Engine, Failure> {
         Which::Beside => Engine::start(program.with_file_name("ke-engine.exe").as_os_str(), &["--serve"]),
         Which::Program(program) => Engine::start(program.as_ref(), &["--serve"]),
         Which::Test => Engine::start(program.as_os_str(), &["test-engine"]),
+        Which::Running(label) => Engine::connect(label),
     }
 }
 
