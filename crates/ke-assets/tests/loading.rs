@@ -4,10 +4,9 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{BLUE, PLENTY, RED, TestInstall, finish, model, small_scene, tga};
-use ke_assets::{AnyHandle, AssetKind, Assets, Handle, Layer, Layers, Model, Options, Priority, Shape, State, Texture};
+use common::{BLUE, RED, TestInstall, finish, model, small_scene, tga, waiting_assets};
+use ke_assets::{AssetKind, Assets, Handle, Layer, Layers, Model, Priority, Shape, State, Texture};
 use ke_formats::{ResRef, ResType};
-use ke_jobs::Background;
 
 /// The first pixel of a loaded texture. Takes its data.
 fn first_pixel(assets: &Assets, handle: Handle<Texture>) -> [u8; 3] {
@@ -56,14 +55,19 @@ fn what_nobody_holds_goes_when_memory_is_short() {
     assert_eq!((assets.usage().loaded, assets.usage().bytes), (0, 0));
     let dropped = assets.changes(&mut seen);
     assert!(dropped.len() == 5 && dropped.contains(&hero) && dropped.contains(&wall));
+}
 
-    assets.set_budget(PLENTY);
-    let texture = assets.handle::<Texture>("wall");
-    drop(assets.hold(texture, Priority::Now));
-    assets.ask(assets.handle::<Texture>("shine"), Priority::Ahead);
+#[test]
+fn what_is_dropped_before_its_turn_is_not_loaded() {
+    let install = small_scene("dropped");
+    let (assets, thread) = waiting_assets(install.layers());
+    let [wall, shine] = ["wall", "shine"].map(|name| assets.handle::<Texture>(name));
+    drop(assets.hold(wall, Priority::Now));
+    assets.ask(shine, Priority::Ahead);
+    drop(thread);
     finish(&assets);
-    assert_eq!(assets.get(texture), State::Waiting, "dropped before it was loaded, so it wasn't");
-    assert!(matches!(assets.get(assets.handle::<Texture>("shine")), State::Ready(_)), "asked for, and there is room");
+    assert_eq!(assets.get(wall), State::Waiting);
+    assert!(matches!(assets.get(shine), State::Ready(_)), "asked for, and there is room");
 }
 
 #[test]
@@ -191,19 +195,16 @@ fn another_module_brings_its_own_files() {
 
 #[test]
 fn the_urgent_goes_first() {
-    let files: Vec<(String, Vec<u8>)> = (0..40).map(|i| (format!("t{i}.tga"), tga(64, [i, i, i]))).collect();
-    let files: Vec<(&str, Vec<u8>)> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.clone())).collect();
+    let files = ["t0.tga", "t1.tga", "t2.tga", "t3.tga"].map(|name| (name, tga(4, RED)));
     let install = TestInstall::new("urgent", &files);
-    let background = Background::new(1).expect("a thread starts");
-    let assets = Assets::new(install.layers(), &background, &Options { store: None, budget: PLENTY });
-    let handles: Vec<Handle<Texture>> = (0..40).map(|i| assets.handle(&format!("t{i}"))).collect();
+    let (assets, thread) = waiting_assets(install.layers());
+    let handles: Vec<Handle<Texture>> = (0..4).map(|i| assets.handle(&format!("t{i}"))).collect();
     let _ahead: Vec<_> = handles.iter().map(|handle| assets.hold(*handle, Priority::Ahead)).collect();
-    let _now = assets.hold(handles[39], Priority::Now);
+    let _soon = assets.hold(handles[2], Priority::Soon);
+    let _now = assets.hold(handles[3], Priority::Now);
+    drop(thread);
     finish(&assets);
-    let order = assets.changes(&mut 0);
-    let place = order.iter().position(|handle| *handle == AnyHandle::Texture(handles[39]));
-    // The thread may have started with the others before the urgent one was asked for.
-    assert!(place.is_some_and(|place| place < 20), "{place:?}");
+    assert_eq!(assets.changes(&mut 0), [3, 2, 0, 1].map(|i| handles[i].into_any()));
 }
 
 #[test]

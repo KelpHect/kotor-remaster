@@ -4,6 +4,7 @@
 
 mod audio;
 mod error;
+mod file;
 mod input;
 mod message;
 mod pipe;
@@ -16,6 +17,7 @@ mod window;
 
 pub use audio::{SoundOutput, SoundTarget};
 pub use error::Error;
+pub use file::FileStamp;
 pub use input::{Key, MouseButton};
 pub use message::show_error;
 pub use pipe::{PipeListener, connect_pipe};

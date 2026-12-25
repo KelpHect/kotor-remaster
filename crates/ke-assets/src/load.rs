@@ -52,6 +52,7 @@ pub(crate) fn load(
     if known == Some(key) {
         return Ok(None);
     }
+    let _claim = store.map(|store| store.claim(key));
     let origin = Origin {
         layer: sources.files[0].layer(),
         places: sources.files.iter().map(|file| file.place().into_owned()).collect(),
@@ -80,6 +81,7 @@ pub(crate) fn load(
 pub(crate) fn prepare(layers: &Layers, kind: AssetKind, name: &str, store: &Store) -> Result<bool, Fault> {
     let sources = Sources::find(layers, kind, name, Some(store))?;
     let key = sources.key(kind);
+    let _claim = store.claim(key);
     if store.has(key) {
         return Ok(false);
     }

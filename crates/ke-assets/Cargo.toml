@@ -11,6 +11,7 @@ ke-formats.workspace = true
 ke-jobs.workspace = true
 ke-log.workspace = true
 ke-math.workspace = true
+ke-platform.workspace = true
 ke-reflect.workspace = true
 
 [dev-dependencies]

@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use ke_assets::{Assets, Layers, Options};
@@ -26,8 +27,7 @@ impl Drop for TestInstall {
 impl TestInstall {
     /// A game whose base archive holds these files.
     pub fn new(test: &str, base: &[(&str, Vec<u8>)]) -> Self {
-        let this = Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(test));
-        let _ = fs::remove_dir_all(&this.0);
+        let this = Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{test} {}", std::process::id())));
         let (key, bif) = key_and_bif(base);
         this.write("chitin.key", &key);
         this.write("data/base.bif", &bif);
@@ -68,6 +68,22 @@ impl TestInstall {
 /// Assets loaded by two threads.
 pub fn assets(layers: Layers, store: Option<PathBuf>) -> Assets {
     Assets::new(layers, &Background::new(2).expect("threads start"), &Options { store, budget: PLENTY })
+}
+
+/// Assets loaded by one thread, which starts when the sender is dropped. Until then a test can ask for things in any order.
+pub fn waiting_assets(layers: Layers) -> (Assets, Sender<()>) {
+    let background = Background::new(1).expect("a thread starts");
+    let (is_busy, busy) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let mut requests = background.requests();
+    requests.ask(move || {
+        is_busy.send(()).expect("this function waits for it");
+        // Nothing is ever sent.
+        let _ = released.recv();
+    });
+    // Requests that are dropped before their work has begun skip it.
+    busy.recv().expect("the thread runs");
+    (Assets::new(layers, &background, &Options { store: None, budget: PLENTY }), release)
 }
 
 /// A key file that lists these files, and the archive that holds them.

@@ -7,20 +7,21 @@
 //!
 //! An asset is found by its [`Key`], the hash of the files it was made of and of the converter's version. So a changed file
 //! leads to another key, and whoever goes back to the old file finds the old asset. To know the hashes without reading the
-//! files, the index also has the hash of every file that was read, with the size and time that its file on the disk had.
+//! files, the index also has the hash of every file that was read, with the [`FileStamp`] that its file on the disk had.
 //!
 //! Blocks of 64 KB or more start at a multiple of 64 KB, others at one of 4 KB. That is how DirectStorage likes to read
 //! them, and it could unpack them on the graphics card when [`Packing`] says so. Neither is built yet.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write as _};
-use std::os::windows::fs::{FileExt as _, MetadataExt as _};
+use std::os::windows::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use ke_formats::{ResType, Sha256};
+use ke_platform::FileStamp;
 use ke_reflect::{Reflect, binary, hash_bytes};
 
 use crate::asset::{AssetKind, Converter, Entry};
@@ -28,7 +29,7 @@ use crate::asset::{AssetKind, Converter, Entry};
 const UNPOISONED: &str = "nothing panics while the store is locked";
 
 /// The first bytes of the index. The number counts up when the layout of the index or the packs changes.
-const MARK: &[u8; 16] = b"KE ASSETS     1\n";
+const MARK: &[u8; 16] = b"KE ASSETS     2\n";
 
 const SECTOR: u64 = 4 << 10;
 const TILE: u64 = 64 << 10;
@@ -41,12 +42,13 @@ pub(crate) struct Key([u8; 16]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
 pub(crate) struct ContentHash([u8; 16]);
 
-/// Tells whether a file on the disk was changed, without reading it.
+/// A [`FileStamp`] in the index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 struct Stamp {
+    drive: u64,
+    file: [u8; 16],
     size: u64,
-    /// When it was written and made, as Windows counts.
-    times: [u64; 2],
+    changed: u64,
 }
 
 /// A row of bytes in a pack.
@@ -101,6 +103,15 @@ pub(crate) struct Store {
     /// Off once a write has failed, so that a full disk is reported once.
     writes: AtomicBool,
     contents: Mutex<Contents>,
+    /// The assets that threads are converting right now.
+    claimed: Mutex<HashSet<Key>>,
+    claim_ended: Condvar,
+}
+
+/// Keeps other threads from converting the same asset. See [`Store::claim`].
+pub(crate) struct Claim<'store> {
+    store: &'store Store,
+    key: Key,
 }
 
 #[derive(Default)]
@@ -176,9 +187,9 @@ fn first_half(hash: Sha256) -> [u8; 16] {
 }
 
 impl Stamp {
-    fn of(path: &Path) -> io::Result<Self> {
-        let details = fs::metadata(path)?;
-        Ok(Self { size: details.len(), times: [details.last_write_time(), details.creation_time()] })
+    fn of(path: &Path) -> Option<Self> {
+        let FileStamp { drive, file, size, changed } = FileStamp::of(path)?;
+        Some(Self { drive, file, size, changed })
     }
 }
 
@@ -198,8 +209,24 @@ impl Store {
         } else {
             ke_log::info!("another program uses {}; what this one converts is not stored", folder.display());
         }
-        let writes = AtomicBool::new(lock.is_some());
-        Ok(Self { folder: folder.into(), _lock: lock, writes, contents: Mutex::new(contents) })
+        Ok(Self {
+            folder: folder.into(),
+            writes: AtomicBool::new(lock.is_some()),
+            _lock: lock,
+            contents: Mutex::new(contents),
+            claimed: Mutex::default(),
+            claim_ended: Condvar::new(),
+        })
+    }
+
+    /// Lets this thread alone convert an asset until the result is dropped. Waits while another one does, so that whoever
+    /// comes second finds it stored: an asset can be needed just when it is converted ahead of its use.
+    pub(crate) fn claim(&self, key: Key) -> Claim<'_> {
+        let mut claimed = self.claimed.lock().expect(UNPOISONED);
+        while !claimed.insert(key) {
+            claimed = self.claim_ended.wait(claimed).expect(UNPOISONED);
+        }
+        Claim { store: self, key }
     }
 
     pub(crate) fn has(&self, key: Key) -> bool {
@@ -267,14 +294,21 @@ impl Store {
     /// The outer file is looked at once in every epoch.
     pub(crate) fn known_hash(&self, path: &Path, name: &str, kind: ResType) -> Option<ContentHash> {
         let path_text = path.to_string_lossy();
-        let known = self.lock().stamps.get(&*path_text).copied();
+        let (known, epoch) = {
+            let contents = self.lock();
+            (contents.stamps.get(&*path_text).copied(), contents.epoch)
+        };
         let stamp = known.unwrap_or_else(|| {
-            let stamp = Stamp::of(path).ok();
-            self.lock().stamps.insert((*path_text).into(), stamp);
+            let stamp = Stamp::of(path);
+            let mut contents = self.lock();
+            // When a new epoch has begun meanwhile, the stamp can be from before the change that it began with.
+            if contents.epoch == epoch {
+                contents.stamps.insert((*path_text).into(), stamp);
+            }
             stamp
-        });
+        })?;
         let contents = self.lock();
-        let file = contents.files.get(&*path_text).filter(|file| Some(file.stamp) == stamp)?;
+        let file = contents.files.get(&*path_text).filter(|file| file.stamp == stamp)?;
         file.hashes.get(&(name.into(), kind)).copied()
     }
 
@@ -287,7 +321,7 @@ impl Store {
         }
     }
 
-    /// Reads a file with `read` and remembers its hash.
+    /// Reads a file with `read` and remembers its hash, if the file has a stamp.
     pub(crate) fn hash_while_reading<E>(
         &self,
         path: &Path,
@@ -298,10 +332,9 @@ impl Store {
         let stamp = Stamp::of(path);
         let bytes = read()?;
         let hash = ContentHash::of(&bytes);
-        if let Ok(stamp) = stamp {
+        if let Some(stamp) = stamp {
             let mut contents = self.lock();
             let path: Box<str> = path.to_string_lossy().into();
-            contents.stamps.insert(path.clone(), Some(stamp));
             let is_known = contents.files.get(&path).is_some_and(|file| file.stamp == stamp);
             let mut result = Ok(());
             if !is_known || contents.last_file.as_ref() != Some(&path) {
@@ -324,6 +357,13 @@ impl Store {
 
     fn lock(&self) -> MutexGuard<'_, Contents> {
         self.contents.lock().expect(UNPOISONED)
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.store.claimed.lock().expect(UNPOISONED).remove(&self.key);
+        self.store.claim_ended.notify_all();
     }
 }
 
@@ -574,6 +614,10 @@ impl Pack {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicU32;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     /// A store in a folder of its own, which is deleted at the end of the test.
@@ -673,20 +717,57 @@ mod tests {
     fn a_hash_counts_as_long_as_its_file_stays_the_same() {
         let folder = Folder::new("hashes");
         let store = folder.open();
-        let file = folder.0.join("game.bif");
-        fs::write(&file, b"archive").expect("the temporary folder can be written");
-        let id = ("wall", ResType::TGA);
-        assert_eq!(store.known_hash(&file, id.0, id.1), None);
+        let [file, other] = ["game.bif", "other.bif"].map(|name| folder.0.join(name));
+        let write =
+            |file: &Path, content: &[u8]| fs::write(file, content).expect("the temporary folder can be written");
+        write(&file, b"archive");
+        write(&other, b"archive");
+        let start = Instant::now();
+        while [&file, &other].iter().any(|file| Stamp::of(file).is_none()) {
+            assert!(start.elapsed() < Duration::from_secs(60), "the files never get a stamp");
+            thread::sleep(Duration::from_millis(50));
+        }
+        let known = |store: &Store, file: &Path, kind| store.known_hash(file, "wall", kind);
+        assert_eq!(known(&store, &file, ResType::TGA), None);
         let read = || io::Result::Ok(b"picture".to_vec());
-        let (hash, bytes) = store.hash_while_reading(&file, id, read).expect("nothing fails");
+        let (hash, bytes) = store.hash_while_reading(&file, ("wall", ResType::TGA), read).expect("nothing fails");
         assert_eq!((hash, &bytes[..]), (ContentHash::of(b"picture"), &b"picture"[..]));
-        assert_eq!(store.known_hash(&file, id.0, id.1), Some(hash));
-        assert_eq!(store.known_hash(&file, id.0, ResType::TXI), None);
+        assert_eq!(known(&store, &file, ResType::TGA), Some(hash));
+        assert_eq!(known(&store, &file, ResType::TXI), None);
         drop(store);
         let store = folder.open();
-        assert_eq!(store.known_hash(&file, id.0, id.1), Some(hash), "also at the next start");
-        fs::write(&file, b"another").expect("the temporary folder can be written");
+        assert_eq!(known(&store, &file, ResType::TGA), Some(hash), "also at the next start");
+        write(&file, b"another");
         store.look_again_in(1);
-        assert_eq!(store.known_hash(&file, id.0, id.1), None);
+        assert_eq!(known(&store, &file, ResType::TGA), None);
+
+        let result = store.hash_while_reading(&other, ("wall", ResType::TGA), || {
+            write(&other, b"another");
+            store.look_again_in(2);
+            read()
+        });
+        result.expect("nothing fails");
+        assert_eq!(known(&store, &other, ResType::TGA), None, "it changed while it was read");
+    }
+
+    #[test]
+    fn what_one_thread_converts_others_wait_for() {
+        let folder = Folder::new("claims");
+        let store = folder.open();
+        let conversions = AtomicU32::new(0);
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let _claim = store.claim(key(1));
+                    if !store.has(key(1)) {
+                        conversions.fetch_add(1, Ordering::Relaxed);
+                        // Long enough for the others to come.
+                        thread::sleep(Duration::from_millis(50));
+                        store.write(key(1), AssetKind::Texture, "wall", &entry(1, 10, 10));
+                    }
+                });
+            }
+        });
+        assert_eq!(conversions.into_inner(), 1);
     }
 }

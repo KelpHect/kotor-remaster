@@ -18,6 +18,7 @@ dependencies = [
  "ke-jobs",
  "ke-log",
  "ke-math",
+ "ke-platform",
  "ke-reflect",
 ]
 
