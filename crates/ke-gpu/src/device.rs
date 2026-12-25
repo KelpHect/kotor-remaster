@@ -7,10 +7,11 @@ use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_2;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::LibraryLoader::LoadLibraryW;
-use windows::core::{Interface, PCSTR, PCWSTR};
+use windows::core::{GUID, HSTRING, Interface, PCSTR, PCWSTR};
 
 use crate::command::ListPool;
 use crate::descriptor::Descriptors;
+use crate::dump::{self, DumpFiles};
 use crate::error::Context;
 use crate::memory::{Allocation, Memory};
 use crate::pipeline_cache::{self, PipelineCache};
@@ -24,9 +25,10 @@ const AGILITY_VERSION: u32 = 621;
 const ROOT_SIGNATURE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/root.rootsig"));
 
 /// Which graphics adapter to open.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AdapterChoice {
     /// The fastest card that meets the requirements.
+    #[default]
     Fastest,
     /// The software adapter, for tests: the one in this `d3d10warp.dll`, or the one of the Windows install, which may be
     /// too old to meet the requirements.
@@ -34,9 +36,10 @@ pub enum AdapterChoice {
 }
 
 /// How much checking the runtime does on every call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Validation {
     /// None.
+    #[default]
     Off,
     /// The debug layer checks each call.
     Calls,
@@ -45,7 +48,7 @@ pub enum Validation {
 }
 
 /// What to open and how.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct DeviceDesc {
     /// The adapter.
     pub adapter: AdapterChoice,
@@ -55,6 +58,8 @@ pub struct DeviceDesc {
     pub pipeline_cache: Option<PathBuf>,
     /// Folder with the Agility SDK's `D3D12Core.dll`. Without it the runtime of the Windows install is used.
     pub agility: Option<PathBuf>,
+    /// Folder for DirectX dump files, which are made when the GPU hangs.
+    pub dump_folder: Option<PathBuf>,
 }
 
 /// What the adapter can do beyond the required minimum.
@@ -62,12 +67,16 @@ pub struct DeviceDesc {
 pub struct Caps {
     /// The adapter's name.
     pub adapter: String,
+    /// Version of its driver.
+    pub driver: String,
     /// The CPU can write video memory directly (resizable BAR).
     pub gpu_upload_heap: bool,
     /// Tile size in pixels of a shading rate image.
     pub shading_rate_tile: u32,
     /// Video memory of the adapter in bytes.
     pub video_memory: u64,
+    /// What a DirectX dump file would hold.
+    pub dump_files: DumpFiles,
 }
 
 /// A message of the debug layer.
@@ -161,7 +170,11 @@ impl Device {
             Queue::new(&raw, QueueKind::Compute)?,
             Queue::new(&raw, QueueKind::Copy)?,
         ];
-        ke_log::info!("opened {}, GPU upload heap: {}", caps.adapter, caps.gpu_upload_heap);
+        if let Some(folder) = &desc.dump_folder {
+            dump::keep(&raw, folder);
+        }
+        ke_log::info!("opened {}, driver {}", caps.adapter, caps.driver);
+        ke_log::info!("GPU upload heap: {}, DirectX dump files: {:?}", caps.gpu_upload_heap, caps.dump_files);
         Ok(Self(Arc::new(Shared {
             descriptors: Descriptors::new(&raw)?,
             memory: Mutex::new(Memory::default()),
@@ -311,26 +324,39 @@ struct Runtime(Option<ID3D12DeviceFactory>);
 
 impl Runtime {
     fn load(agility: Option<&Path>, validation: Validation) -> Result<Self> {
-        let factory = agility.map(Self::factory).transpose()?;
+        let this = Self(agility.map(Self::factory).transpose()?);
         if validation != Validation::Off {
-            let debug: ID3D12Debug1 = match &factory {
-                // SAFETY: the class id names the debug interface that is asked for.
-                Some(factory) => unsafe { factory.GetConfigurationInterface(&CLSID_D3D12Debug) }
-                    .during("ID3D12DeviceFactory::GetConfigurationInterface")?,
-                None => {
-                    let mut debug = None;
-                    // SAFETY: `debug` receives an owned interface or stays empty.
-                    unsafe { D3D12GetDebugInterface(&mut debug) }.during("D3D12GetDebugInterface")?;
-                    debug.ok_or(GpuError::Unsupported("the Direct3D debug layer"))?
-                }
-            };
+            let debug: ID3D12Debug1 = this.settings(&CLSID_D3D12Debug, "the Direct3D debug layer")?;
             // SAFETY: both calls only set switches, before any device exists.
             unsafe {
                 debug.EnableDebugLayer();
                 debug.SetEnableGPUBasedValidation(validation == Validation::CallsAndShaders);
             }
         }
-        Ok(Self(factory))
+        let notes: ID3D12DeviceRemovedExtendedDataSettings1 =
+            this.settings(&CLSID_D3D12DeviceRemovedExtendedData, "notes about removed devices")?;
+        // SAFETY: as above.
+        unsafe {
+            notes.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            notes.SetBreadcrumbContextEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            notes.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+        }
+        Ok(this)
+    }
+
+    /// Switches of the runtime that count for devices opened later.
+    fn settings<T: Interface>(&self, class: &GUID, what: &'static str) -> Result<T> {
+        match &self.0 {
+            // SAFETY: the caller pairs the class with one of its interfaces.
+            Some(factory) => unsafe { factory.GetConfigurationInterface(class) }
+                .during("ID3D12DeviceFactory::GetConfigurationInterface"),
+            None => {
+                let mut settings = None;
+                // SAFETY: `settings` receives an owned interface or stays empty.
+                unsafe { D3D12GetDebugInterface(&mut settings) }.during("D3D12GetDebugInterface")?;
+                settings.ok_or(GpuError::Unsupported(what))
+            }
+        }
     }
 
     fn factory(folder: &Path) -> Result<ID3D12DeviceFactory> {
@@ -440,9 +466,11 @@ fn read_caps(device: &ID3D12Device10, adapter: &IDXGIAdapter4) -> Result<Caps> {
     let options16 = feature(device, D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS16::default());
     Ok(Caps {
         adapter: name_of(adapter),
+        driver: driver_of(adapter),
         gpu_upload_heap: options16.is_some_and(|o| o.GPUUploadHeapSupported.as_bool()),
         shading_rate_tile: options6.map_or(0, |o| o.ShadingRateImageTileSize),
         video_memory: desc.DedicatedVideoMemory as u64,
+        dump_files: dump::support(device),
     })
 }
 
@@ -452,6 +480,23 @@ fn name_of(adapter: &IDXGIAdapter4) -> String {
         Ok(desc) => String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_owned(),
         Err(_) => "unknown adapter".into(),
     }
+}
+
+fn driver_of(adapter: &IDXGIAdapter4) -> String {
+    // SAFETY: plain query. Its real purpose is to tell the version of the driver.
+    match unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) } {
+        Ok(version) => {
+            let [build, revision, minor, major] = std::array::from_fn(|part| (version >> (16 * part)) as u16);
+            format!("{major}.{minor}.{revision}.{build}")
+        }
+        Err(_) => "of unknown version".into(),
+    }
+}
+
+/// Names an object for the debug layer, for capture tools and for reports about a removed device.
+pub(crate) fn set_name(object: &ID3D12Object, name: &str) {
+    // SAFETY: the string is terminated and lives for the call. A failure only loses the name.
+    let _ = unsafe { object.SetName(&HSTRING::from(name)) };
 }
 
 type Listener = Option<(ID3D12InfoQueue1, u32, Arc<MessageSink>)>;

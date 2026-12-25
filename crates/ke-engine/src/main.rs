@@ -1,5 +1,6 @@
 //! The program: window, input, frame loop, command line and settings.
 
+mod crash;
 mod failure;
 mod options;
 mod render;
@@ -8,12 +9,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::{env, io};
+use std::{env, io, panic};
 
 use ke_platform::{Window, WindowDesc, WindowHandle};
 
 use failure::Failure;
 use options::{Options, USAGE};
+
+/// What the program calls itself to the player.
+const TITLE: &str = "KOTOR Remaster";
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned());
@@ -27,10 +31,18 @@ fn main() -> ExitCode {
     if let Err(error) = start_log() {
         ke_log::warn!("no log file: {error}");
     }
-    match Program::open(options).and_then(Program::run) {
+    crash::watch_panics();
+    let attended = options.is_attended();
+    let run = panic::catch_unwind(|| Program::open(options).and_then(Program::run));
+    match run.unwrap_or(Err(Failure::Panic)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             ke_log::error!("{failure}");
+            let record = crash::write(&failure.to_string(), None);
+            if attended {
+                let place = record.map(|folder| format!("\n\nA report is in this folder:\n{}", folder.display()));
+                ke_platform::show_error(TITLE, &(failure.message() + &place.unwrap_or_default()));
+            }
             ExitCode::from(failure.exit_code())
         }
     }
@@ -60,7 +72,7 @@ struct Program {
 impl Program {
     fn open(options: Options) -> Result<Self, Failure> {
         let (events, happened) = mpsc::channel();
-        let window = Window::open(&WindowDesc { title: "KOTOR Remaster", size: [1280, 720] }, move |event| {
+        let window = Window::open(&WindowDesc { title: TITLE, size: [1280, 720] }, move |event| {
             // The render thread may have ended. The window closes then, and nobody needs its last events.
             let _ = events.send(event);
         })?;
@@ -112,7 +124,7 @@ mod tests {
     fn frames_go_on_whatever_happens_to_the_window() {
         ke_log::start(&ke_log::Settings { level: ke_log::Level::Debug, file: None, console: true })
             .expect("no file to open");
-        let options = Options { frames: None, hidden: true, software: true, validate: true };
+        let options = Options { hidden: true, software: true, validate: true, ..Options::default() };
         let program = Program::open(options).expect("a window and a thread");
         let window = program.window.handle();
         let player = thread::spawn(move || {

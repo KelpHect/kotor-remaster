@@ -153,7 +153,8 @@ macro_rules! debug {
 }
 
 /// Shows a time as `2026-12-25 06:14:09 UTC`.
-struct Utc(SystemTime);
+#[derive(Clone, Copy, Debug)]
+pub struct Utc(pub SystemTime);
 
 impl fmt::Display for Utc {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

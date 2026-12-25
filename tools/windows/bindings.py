@@ -802,7 +802,8 @@ def record_fields(item: Item) -> dict[str, Type]:
         found = re.fullmatch(r"(?:pub )?((?:r#)?\w+): (.+),", " ".join(lines))
         if not found or attributes:
             raise Unsupported(f"unknown field {lines}")
-        fields[found[1]] = item.module.type(found[2])
+        # A node of a chain points to the next one as Self.
+        fields[found[1]] = item.module.type(re.sub(r"\bSelf\b", item.name, found[2]))
     return fields
 
 

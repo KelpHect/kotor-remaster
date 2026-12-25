@@ -27,6 +27,23 @@ impl Failure {
             Self::System(_) | Self::Gpu(_) | Self::Validation(_) => 1,
         }
     }
+
+    /// What the player reads: what happened, and what helps.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Gpu(GpuError::DeviceRemoved { .. }) => {
+                "The game had to close because the graphics card or its driver \
+                stopped working.\n\nIf this happens again, install the newest driver for your graphics card."
+                    .into()
+            }
+            Self::Gpu(GpuError::NoAdapter(reasons)) => format!(
+                "The game needs a graphics card with DirectX 12 Ultimate: GeForce RTX 20, Radeon RX 6000, Intel Arc, or \
+                 newer.\n\nThis PC has: {reasons}"
+            ),
+            Self::Panic => "The game had to close because of a fault in the program.".into(),
+            Self::System(_) | Self::Gpu(_) | Self::Validation(_) => format!("The game had to close: {self}"),
+        }
+    }
 }
 
 impl fmt::Display for Failure {

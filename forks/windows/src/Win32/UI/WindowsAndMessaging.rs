@@ -83,6 +83,15 @@ where
     if result__.is_invalid() { Err(windows_core::Error::from_thread()) } else { Ok(result__) }
 }
 #[inline]
+pub unsafe fn MessageBoxW<P1, P2>(hwnd: Option<super::super::Foundation::HWND>, lptext: P1, lpcaption: P2, utype: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+    P2: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::import!("user32.dll" "system" fn MessageBoxW(_: super::super::Foundation::HWND, _: windows_core::PCWSTR, _: windows_core::PCWSTR, _: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT);
+    unsafe { MessageBoxW(hwnd.unwrap_or_default(), lptext.abi(), lpcaption.abi(), utype) }
+}
+#[inline]
 pub unsafe fn PostMessageW(hwnd: Option<super::super::Foundation::HWND>, msg: u32, wparam: super::super::Foundation::WPARAM, lparam: super::super::Foundation::LPARAM) -> windows_core::Result<()> {
     windows_core::import!("user32.dll" "system" fn PostMessageW(_: super::super::Foundation::HWND, _: u32, _: super::super::Foundation::WPARAM, _: super::super::Foundation::LPARAM) -> windows_core::BOOL);
     unsafe { PostMessageW(hwnd.unwrap_or_default(), msg, wparam, lparam) }.ok()
@@ -172,6 +181,16 @@ impl HMENU {
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
 pub const IDC_ARROW: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);
+pub const MB_ICONERROR: MESSAGEBOX_STYLE = MESSAGEBOX_STYLE(16);
+pub const MB_OK: MESSAGEBOX_STYLE = MESSAGEBOX_STYLE(0);
+pub const MB_SETFOREGROUND: MESSAGEBOX_STYLE = MESSAGEBOX_STYLE(65536);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MESSAGEBOX_RESULT(pub i32);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MESSAGEBOX_STYLE(pub u32);
+windows_core::flags!(MESSAGEBOX_STYLE);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MSG {

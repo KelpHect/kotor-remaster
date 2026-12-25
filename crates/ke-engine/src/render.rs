@@ -10,18 +10,34 @@ use ke_gpu::{
 };
 use ke_platform::{Event, WindowHandle};
 
+use crate::crash;
 use crate::failure::Failure;
-use crate::options::Options;
+use crate::options::{Fault, Options};
 
 /// Draws until the player closes the window or the asked number of frames is done.
 pub fn run(window: WindowHandle, events: &Receiver<Event>, options: &Options) -> Result<(), Failure> {
     let device = open_device(options)?;
+    let _watched = crash::watch_device(&device);
+    let result = show_frames(&device, window, events, options);
+    if let Err(failure @ (Failure::Gpu(_) | Failure::System(_))) = &result {
+        // Here and now the device can still say why.
+        crash::write(&failure.to_string(), None);
+    }
+    result
+}
+
+fn show_frames(
+    device: &Device,
+    window: WindowHandle,
+    events: &Receiver<Event>,
+    options: &Options,
+) -> Result<(), Failure> {
     let mut view = View::default();
     view.update(events);
     if view.closing {
         return Ok(());
     }
-    let mut chain = SwapChain::new(&device, window, view.size, OutputMode::Sdr)?;
+    let mut chain = SwapChain::new(device, window, view.size, OutputMode::Sdr)?;
     let started = Instant::now();
     let (mut frames, mut drawn) = (0, [0, 0]);
     while options.frames.is_none_or(|limit| frames < limit) {
@@ -39,7 +55,10 @@ pub fn run(window: WindowHandle, events: &Receiver<Event>, options: &Options) ->
         if view.size != chain.size() {
             chain.resize(view.size)?;
         }
-        draw(&device, &chain)?;
+        if frames + 1 == options.frames.unwrap_or(1) {
+            provoke(options.fail, device);
+        }
+        draw(device, &chain)?;
         chain.present(Pacing::VSync)?;
         device.end_frame();
         frames += 1;
@@ -58,6 +77,15 @@ pub fn run(window: WindowHandle, events: &Receiver<Event>, options: &Options) ->
     if mistakes == 0 { Ok(()) } else { Err(Failure::Validation(mistakes)) }
 }
 
+/// Makes something fail, for whoever wants to see what happens then.
+fn provoke(fault: Option<Fault>, device: &Device) {
+    match fault {
+        Some(Fault::Device) => device.force_removal(),
+        Some(Fault::Panic) => panic!("asked for on the command line"),
+        None => {}
+    }
+}
+
 fn open_device(options: &Options) -> Result<Device, GpuError> {
     let runtime = runtime_folder();
     let software = || AdapterChoice::Software(Some(runtime.join("d3d10warp.dll")));
@@ -66,6 +94,7 @@ fn open_device(options: &Options) -> Result<Device, GpuError> {
         validation: if options.validate { Validation::CallsAndShaders } else { Validation::Off },
         pipeline_cache: None,
         agility: Some(runtime),
+        dump_folder: crash::folder().ok(),
     })
 }
 

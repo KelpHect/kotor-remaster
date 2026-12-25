@@ -15,6 +15,20 @@ where
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DXGI_ADAPTER_DESC {
+    pub Description: [u16; 128],
+    pub VendorId: u32,
+    pub DeviceId: u32,
+    pub SubSysId: u32,
+    pub Revision: u32,
+    pub DedicatedVideoMemory: usize,
+    pub DedicatedSystemMemory: usize,
+    pub SharedSystemMemory: usize,
+    pub AdapterLuid: super::super::Foundation::LUID,
+}
+windows_core::zeroed!(DXGI_ADAPTER_DESC);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DXGI_ADAPTER_DESC3 {
     pub Description: [u16; 128],
     pub VendorId: u32,
@@ -44,6 +58,8 @@ windows_core::flags!(DXGI_CREATE_FACTORY_FLAGS);
 pub const DXGI_ERROR_DEVICE_HUNG: windows_core::HRESULT = windows_core::HRESULT(0x887A0006_u32 as _);
 pub const DXGI_ERROR_DEVICE_REMOVED: windows_core::HRESULT = windows_core::HRESULT(0x887A0005_u32 as _);
 pub const DXGI_ERROR_DEVICE_RESET: windows_core::HRESULT = windows_core::HRESULT(0x887A0007_u32 as _);
+pub const DXGI_ERROR_DRIVER_INTERNAL_ERROR: windows_core::HRESULT = windows_core::HRESULT(0x887A0020_u32 as _);
+pub const DXGI_ERROR_INVALID_CALL: windows_core::HRESULT = windows_core::HRESULT(0x887A0001_u32 as _);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DXGI_FEATURE(pub i32);
@@ -60,6 +76,16 @@ pub struct DXGI_GRAPHICS_PREEMPTION_GRANULARITY(pub i32);
 pub struct DXGI_MWA_FLAGS(pub u32);
 windows_core::flags!(DXGI_MWA_FLAGS);
 pub const DXGI_MWA_NO_ALT_ENTER: DXGI_MWA_FLAGS = DXGI_MWA_FLAGS(2);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DXGI_OUTPUT_DESC {
+    pub DeviceName: [u16; 32],
+    pub DesktopCoordinates: super::super::Foundation::RECT,
+    pub AttachedToDesktop: windows_core::BOOL,
+    pub Rotation: Common::DXGI_MODE_ROTATION,
+    pub Monitor: super::Gdi::HMONITOR,
+}
+windows_core::zeroed!(DXGI_OUTPUT_DESC);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DXGI_PRESENT(pub u32);
@@ -69,6 +95,18 @@ pub const DXGI_PRESENT_ALLOW_TEARING: DXGI_PRESENT = DXGI_PRESENT(512);
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DXGI_SCALING(pub i32);
 pub const DXGI_SCALING_NONE: DXGI_SCALING = DXGI_SCALING(1);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DXGI_SWAP_CHAIN_DESC {
+    pub BufferDesc: Common::DXGI_MODE_DESC,
+    pub SampleDesc: Common::DXGI_SAMPLE_DESC,
+    pub BufferUsage: DXGI_USAGE,
+    pub BufferCount: u32,
+    pub OutputWindow: super::super::Foundation::HWND,
+    pub Windowed: windows_core::BOOL,
+    pub SwapEffect: DXGI_SWAP_EFFECT,
+    pub Flags: u32,
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DXGI_SWAP_CHAIN_DESC1 {
@@ -109,13 +147,25 @@ windows_core::flags!(DXGI_USAGE);
 pub const DXGI_USAGE_RENDER_TARGET_OUTPUT: DXGI_USAGE = DXGI_USAGE(32);
 windows_core::interface!(IDXGIAdapter, IDXGIAdapter_Vtbl, 0x2411e7e1_12ac_4ccf_bd14_9798e8534dc0, IDXGIObject);
 windows_core::free_threaded!(IDXGIAdapter);
+impl IDXGIAdapter {
+    #[inline]
+    pub unsafe fn GetDesc(&self) -> windows_core::Result<DXGI_ADAPTER_DESC> {
+        let mut result__ = Default::default();
+        unsafe { (windows_core::Interface::vtable(self).GetDesc)(windows_core::Interface::as_raw(self), &mut result__) }.map(|| result__)
+    }
+    #[inline]
+    pub unsafe fn CheckInterfaceSupport(&self, interfacename: *const windows_core::GUID) -> windows_core::Result<i64> {
+        let mut result__ = Default::default();
+        unsafe { (windows_core::Interface::vtable(self).CheckInterfaceSupport)(windows_core::Interface::as_raw(self), interfacename, &mut result__) }.map(|| result__)
+    }
+}
 #[repr(C)]
 #[doc(hidden)]
 pub struct IDXGIAdapter_Vtbl {
     pub base__: IDXGIObject_Vtbl,
     pub EnumOutputs: usize,
-    pub GetDesc: usize,
-    pub CheckInterfaceSupport: usize,
+    pub GetDesc: unsafe extern "system" fn(*mut core::ffi::c_void, *mut DXGI_ADAPTER_DESC) -> windows_core::HRESULT,
+    pub CheckInterfaceSupport: unsafe extern "system" fn(*mut core::ffi::c_void, *const windows_core::GUID, *mut i64) -> windows_core::HRESULT,
 }
 windows_core::interface!(IDXGIAdapter1, IDXGIAdapter1_Vtbl, 0x29038f61_3839_4626_91fd_086879011a05, IDXGIObject, IDXGIAdapter);
 windows_core::free_threaded!(IDXGIAdapter1);
@@ -160,6 +210,18 @@ impl IDXGIAdapter4 {
 pub struct IDXGIAdapter4_Vtbl {
     pub base__: IDXGIAdapter3_Vtbl,
     pub GetDesc3: unsafe extern "system" fn(*mut core::ffi::c_void, *mut DXGI_ADAPTER_DESC3) -> windows_core::HRESULT,
+}
+windows_core::interface!(IDXGIDevice, IDXGIDevice_Vtbl, 0x54ec77fa_1377_44e6_8c32_88fd5f44c84c, IDXGIObject);
+windows_core::free_threaded!(IDXGIDevice);
+#[repr(C)]
+#[doc(hidden)]
+pub struct IDXGIDevice_Vtbl {
+    pub base__: IDXGIObject_Vtbl,
+    pub GetAdapter: usize,
+    pub CreateSurface: usize,
+    pub QueryResourceResidency: usize,
+    pub SetGPUThreadPriority: usize,
+    pub GetGPUThreadPriority: usize,
 }
 windows_core::interface!(IDXGIDeviceSubObject, IDXGIDeviceSubObject_Vtbl, 0x3d3e0379_f9de_4d58_bb6c_18d62992f1a6, IDXGIObject);
 windows_core::free_threaded!(IDXGIDeviceSubObject);
@@ -306,11 +368,18 @@ pub struct IDXGIObject_Vtbl {
 }
 windows_core::interface!(IDXGIOutput, IDXGIOutput_Vtbl, 0xae02eedb_c735_4690_8d52_5a8dc20213aa, IDXGIObject);
 windows_core::free_threaded!(IDXGIOutput);
+impl IDXGIOutput {
+    #[inline]
+    pub unsafe fn GetDesc(&self) -> windows_core::Result<DXGI_OUTPUT_DESC> {
+        let mut result__ = Default::default();
+        unsafe { (windows_core::Interface::vtable(self).GetDesc)(windows_core::Interface::as_raw(self), &mut result__) }.map(|| result__)
+    }
+}
 #[repr(C)]
 #[doc(hidden)]
 pub struct IDXGIOutput_Vtbl {
     pub base__: IDXGIObject_Vtbl,
-    pub GetDesc: usize,
+    pub GetDesc: unsafe extern "system" fn(*mut core::ffi::c_void, *mut DXGI_OUTPUT_DESC) -> windows_core::HRESULT,
     pub GetDisplayModeList: usize,
     pub FindClosestMatchingMode: usize,
     pub WaitForVBlank: usize,
@@ -339,6 +408,11 @@ impl IDXGISwapChain {
         unsafe { (windows_core::Interface::vtable(self).GetBuffer)(windows_core::Interface::as_raw(self), buffer, &T::IID, &mut result__).and_then(|| windows_core::from_abi(result__)) }
     }
     #[inline]
+    pub unsafe fn GetDesc(&self) -> windows_core::Result<DXGI_SWAP_CHAIN_DESC> {
+        let mut result__ = Default::default();
+        unsafe { (windows_core::Interface::vtable(self).GetDesc)(windows_core::Interface::as_raw(self), &mut result__) }.map(|| result__)
+    }
+    #[inline]
     pub unsafe fn ResizeBuffers(&self, buffercount: u32, width: u32, height: u32, newformat: Common::DXGI_FORMAT, swapchainflags: DXGI_SWAP_CHAIN_FLAG) -> windows_core::Result<()> {
         unsafe { (windows_core::Interface::vtable(self).ResizeBuffers)(windows_core::Interface::as_raw(self), buffercount, width, height, newformat, swapchainflags.0 as u32) }.ok()
     }
@@ -351,7 +425,7 @@ pub struct IDXGISwapChain_Vtbl {
     pub GetBuffer: unsafe extern "system" fn(*mut core::ffi::c_void, u32, *const windows_core::GUID, *mut *mut core::ffi::c_void) -> windows_core::HRESULT,
     pub SetFullscreenState: usize,
     pub GetFullscreenState: usize,
-    pub GetDesc: usize,
+    pub GetDesc: unsafe extern "system" fn(*mut core::ffi::c_void, *mut DXGI_SWAP_CHAIN_DESC) -> windows_core::HRESULT,
     pub ResizeBuffers: unsafe extern "system" fn(*mut core::ffi::c_void, u32, u32, u32, Common::DXGI_FORMAT, u32) -> windows_core::HRESULT,
     pub ResizeTarget: usize,
     pub GetContainingOutput: usize,

@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use ke_gpu::{
     AdapterChoice, Attachment, Barrier, BlendMode, Buffer, BufferDesc, ComputeDesc, DepthAttachment, DepthTest, Device,
-    DeviceDesc, Filter, Format, LoadOp, MemoryKind, MeshDesc, OutputMode, Outside, Pacing, PipelineKind, QueueKind,
-    RecordedList, SamplerDesc, Sampling, Stages, SwapChain, TextureDesc, TextureUsage, UploadRing, Use, Validation,
+    DeviceDesc, Filter, Format, GpuError, LoadOp, MemoryKind, MeshDesc, OutputMode, Outside, Pacing, PipelineKind,
+    QueueKind, RecordedList, SamplerDesc, Sampling, Stages, SwapChain, TextureDesc, TextureUsage, UploadRing, Use,
+    Validation,
 };
 use ke_platform::{Window, WindowDesc};
 
@@ -25,6 +26,7 @@ fn open_with_cache(validation: Validation, pipeline_cache: Option<PathBuf>) -> D
         validation,
         pipeline_cache,
         agility: Some(sdk.join("microsoft.direct3d.d3d12/build/native/bin/x64")),
+        ..Default::default()
     })
     .expect("the software adapter meets the requirements")
 }
@@ -212,6 +214,31 @@ fn large_buffers_hold_data_to_their_end() {
         assert_eq!(readback.read_at(0, 16), b"at the very end!", "shader_writes: {shader_writes}");
     }
     assert_clean(&device);
+}
+
+/// After a removal every call fails instead of waiting forever, and the driver's reason is there to read.
+#[test]
+fn a_removed_device_says_why() {
+    let device = open(Validation::Calls);
+    assert_eq!(fill_and_read(&device, QueueKind::Direct, 8, 2)[7], 15);
+    assert_eq!(device.removal(), None, "it works");
+    let output = buffer(&device, "output", 1024, MemoryKind::Gpu, true);
+    device.force_removal();
+    for failure in [
+        device.wait_idle(),
+        device.check(),
+        device
+            .create_buffer(&BufferDesc { name: "late", size: 4, memory: MemoryKind::Gpu, shader_writes: false })
+            .map(drop),
+        device.command_list(QueueKind::Compute).map(drop),
+    ] {
+        let error = failure.expect_err("the device is gone");
+        assert!(matches!(error, GpuError::DeviceRemoved { .. }), "{error}");
+    }
+    let removal = device.removal().expect("a reason");
+    assert!(removal.to_string().starts_with("reason: DXGI_ERROR_DEVICE_REMOVED: "), "{removal}");
+    drop(output);
+    device.end_frame();
 }
 
 /// Lists recorded on many threads at once give the same result as one thread.

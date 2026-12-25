@@ -6,6 +6,7 @@ use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObj
 use windows::core::Interface;
 
 use crate::command::RecordedList;
+use crate::device::set_name;
 use crate::error::Context;
 use crate::{Device, Result};
 
@@ -26,6 +27,14 @@ impl QueueKind {
             Self::Direct => D3D12_COMMAND_LIST_TYPE_DIRECT,
             Self::Compute => D3D12_COMMAND_LIST_TYPE_COMPUTE,
             Self::Copy => D3D12_COMMAND_LIST_TYPE_COPY,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Compute => "compute",
+            Self::Copy => "copy",
         }
     }
 }
@@ -51,9 +60,13 @@ impl Queue {
     pub(crate) fn new(device: &ID3D12Device10, kind: QueueKind) -> Result<Self> {
         let desc = D3D12_COMMAND_QUEUE_DESC { Type: kind.native(), ..Default::default() };
         // SAFETY: the description is valid for the call; results own their references.
-        let raw = unsafe { device.CreateCommandQueue(&desc) }.during("ID3D12Device::CreateCommandQueue")?;
+        let raw: ID3D12CommandQueue =
+            unsafe { device.CreateCommandQueue(&desc) }.during("ID3D12Device::CreateCommandQueue")?;
         // SAFETY: as above.
-        let fence = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.during("ID3D12Device::CreateFence")?;
+        let fence: ID3D12Fence =
+            unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.during("ID3D12Device::CreateFence")?;
+        set_name(&raw, kind.name());
+        set_name(&fence, kind.name());
         Ok(Self { raw, kind, fence, last: Mutex::new(0) })
     }
 

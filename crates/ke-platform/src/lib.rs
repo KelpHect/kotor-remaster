@@ -4,12 +4,14 @@
 
 mod error;
 mod input;
+mod message;
 #[cfg(feature = "test-util")]
 mod player;
 mod window;
 
 pub use error::Error;
 pub use input::{Key, MouseButton};
+pub use message::show_error;
 pub use window::{Event, Window, WindowDesc, WindowHandle};
 
 /// Shorthand for results of this crate.

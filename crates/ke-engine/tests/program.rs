@@ -54,3 +54,48 @@ fn it_refuses_to_run_without_its_own_direct3d() {
     assert_eq!(output.status.code(), Some(1), "{console}");
     assert!(console.contains("CreateDeviceFactory"), "{console}");
 }
+
+/// The text of the only crash record in the folder.
+fn report(data: &Folder) -> String {
+    let records: Vec<PathBuf> = fs::read_dir(data.0.join("kotor-remaster/crashes"))
+        .expect("a folder for records")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    assert_eq!(records.len(), 1, "{records:?}");
+    fs::read_to_string(records[0].join("report.txt")).expect("a report")
+}
+
+#[test]
+fn a_lost_device_ends_the_program_with_a_report() {
+    let data = Folder::new("device");
+    let program = Path::new(env!("CARGO_BIN_EXE_ke-engine"));
+    let output = run(program, &data, &["--software", "--hidden", "--frames", "5", "--fail", "device"]);
+    let console = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(70), "{console}");
+    let report = report(&data);
+    for fact in
+        ["the graphics device was removed during", "DXGI_ERROR_DEVICE_REMOVED", "last GPU work", "driver", "opened"]
+    {
+        assert!(report.contains(fact), "no \"{fact}\" in:\n{report}");
+    }
+    assert!(console.contains("crash record: "), "{console}");
+}
+
+#[test]
+fn a_panic_ends_the_program_with_a_report() {
+    let data = Folder::new("panic");
+    let program = Path::new(env!("CARGO_BIN_EXE_ke-engine"));
+    let output = run(program, &data, &["--software", "--hidden", "--frames", "5", "--fail", "panic"]);
+    let console = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(101), "{console}");
+    let report = report(&data);
+    for fact in [
+        "the thread \"render\" panicked at",
+        "asked for on the command line",
+        "the device works",
+        "render::provoke",
+        "opened",
+    ] {
+        assert!(report.contains(fact), "no \"{fact}\" in:\n{report}");
+    }
+}

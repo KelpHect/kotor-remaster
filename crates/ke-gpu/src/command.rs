@@ -8,6 +8,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
 use crate::barrier::{NativeBarriers, borrowed};
+use crate::device::set_name;
 use crate::error::Context;
 use crate::pipeline::PipelineKind;
 use crate::queue::QueueKind;
@@ -113,9 +114,14 @@ impl CommandList {
         let idle = pool.lists[kind as usize].lock().expect("list pool lock is never poisoned").pop();
         let raw: ID3D12GraphicsCommandList7 = match idle {
             Some(list) => list,
-            // SAFETY: plain creation call; the list starts closed.
-            None => unsafe { shared.raw.CreateCommandList1(0, kind.native(), D3D12_COMMAND_LIST_FLAG_NONE) }
-                .during("ID3D12Device4::CreateCommandList1")?,
+            None => {
+                // SAFETY: plain creation call; the list starts closed.
+                let list: ID3D12GraphicsCommandList7 =
+                    unsafe { shared.raw.CreateCommandList1(0, kind.native(), D3D12_COMMAND_LIST_FLAG_NONE) }
+                        .during("ID3D12Device4::CreateCommandList1")?;
+                set_name(&list, kind.name());
+                list
+            }
         };
         // SAFETY: the list is closed, and the allocator is not in use by another list.
         unsafe { raw.Reset(&allocator, None) }.during("ID3D12GraphicsCommandList::Reset")?;

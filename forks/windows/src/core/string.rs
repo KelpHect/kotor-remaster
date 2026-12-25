@@ -12,6 +12,27 @@ impl PCWSTR {
     pub const fn null() -> Self {
         Self(std::ptr::null())
     }
+
+    /// Whether there is no string.
+    pub const fn is_null(&self) -> bool {
+        self.0.is_null()
+    }
+
+    /// The units before the zero.
+    ///
+    /// # Safety
+    ///
+    /// The pointer leads to units that end with zero. They stay there unchanged as long as the result is used.
+    pub unsafe fn as_wide(&self) -> &[u16] {
+        let mut length = 0;
+        // SAFETY: the caller promises that every unit up to the zero can be read.
+        unsafe {
+            while *self.0.add(length) != 0 {
+                length += 1;
+            }
+            std::slice::from_raw_parts(self.0, length)
+        }
+    }
 }
 
 /// A pointer to a string of bytes that ends with zero, or null.
@@ -147,5 +168,16 @@ mod tests {
     fn strings_end_with_zero() {
         assert_eq!(HSTRING::from("ab").0, [0x61, 0x62, 0]);
         assert_eq!(HSTRING::from(String::new()).0, [0]);
+    }
+
+    #[test]
+    fn a_pointer_gives_what_comes_before_the_zero() {
+        for text in [[0x61, 0x62, 0, 0x63], [0; 4]] {
+            let expected = text.split(|unit| *unit == 0).next().expect("a first part");
+            let pointer = PCWSTR(text.as_ptr());
+            // SAFETY: both strings have a zero.
+            assert_eq!(unsafe { pointer.as_wide() }, expected);
+        }
+        assert!(PCWSTR::null().is_null());
     }
 }

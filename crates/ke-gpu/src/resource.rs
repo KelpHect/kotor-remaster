@@ -5,7 +5,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
 use windows::core::Interface;
 
-use crate::device::Dropped;
+use crate::device::{Dropped, set_name};
 use crate::error::Context;
 use crate::flags::flags;
 use crate::memory::{Allocation, Placement};
@@ -356,9 +356,7 @@ impl Device {
             }
         };
         let raw = raw.ok_or(GpuError::Exhausted("video memory"))?;
-        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // SAFETY: `wide` is terminated and lives for the call. A failure only loses the debug name.
-        let _ = unsafe { raw.SetName(windows::core::PCWSTR(wide.as_ptr())) };
+        set_name(&raw, name);
         Ok((raw, allocation))
     }
 
