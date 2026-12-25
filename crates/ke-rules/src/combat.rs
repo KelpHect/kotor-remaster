@@ -704,6 +704,26 @@ mod tests {
     }
 
     #[test]
+    fn a_seed_of_the_original_gives_its_fight() {
+        // The numbers that the original's generator gives for the seed 1. Twice they come to a miss, and the last attack
+        // threatens, is confirmed and rolls two dice.
+        let numbers = [41, 18467, 6334, 26500, 19169, 15724, 11478, 29358, 26962, 24464];
+        let mut numbers = numbers.into_iter();
+        let mut random = || numbers.next().expect("a fight of ten numbers");
+        let (attacker, target) = (fighter(SWORD, &[]), target());
+        let mut blows = Vec::new();
+        for _ in 0..5 {
+            let roll = attacker.as_creature().roll_attack(&attack(), Some(&target.as_creature()), &mut random);
+            let hit = Hit { is_critical: roll.result == AttackResult::Critical, ..hit() };
+            let damage = roll.result.is_hit().then(|| {
+                attacker.as_creature().roll_damage(&hit, &mut target.as_creature().protection(), &mut random).total
+            });
+            blows.push((roll.roll, damage));
+        }
+        assert_eq!(blows, [(2, None), (8, Some(7)), (1, None), (10, Some(5)), (19, Some(4))]);
+    }
+
+    #[test]
     fn keen_weapons_and_critical_strikes_threaten_more_often() {
         let threat = |properties: &[Property], feat: Option<FeatId>| {
             let attacker = fighter(SWORD, properties);

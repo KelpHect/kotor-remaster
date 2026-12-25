@@ -1,12 +1,13 @@
 //! The rules of the installed games. These tests need the games, which are only read.
 
 use ke_formats::gff::Gff;
-use ke_formats::objects::{Utc, Uti};
+use ke_formats::objects::{Source, Utc, Uti};
 use ke_formats::{CodePage, Install, ResId, ResRef, ResType, TwoDa};
 use ke_rules::{
-    Abilities, Ability, AbilityPurchase, Alignment, BaseItemId, Bench, Bodies, ClassId, Companion, Creature, Equipment,
-    FeatId, FeatOffer, Fitting, Growth, ItemKey, LevelUp, PowerId, PowerKind, Recipe, Rules, Save, Sheet, Skill, Slot,
-    SpeedFactor, Strike, Wield, modifier,
+    Abilities, Ability, AbilityPurchase, Alignment, Attack, AttackResult, BaseItemId, Bench, Bodies, Certainty,
+    ClassId, Companion, Creature, Deflection, Effect, Equipment, FeatId, FeatOffer, Fitting, Growth, Hand, Hit,
+    ItemKey, LevelUp, PartyAid, PowerId, PowerKind, Recipe, Rules, Save, Sheet, Sight, Skill, Slot, SpeedFactor,
+    Strike, Weighting, Wield, modifier,
 };
 
 fn open(variable: &str) -> Install {
@@ -398,6 +399,106 @@ fn k2_companions_learn_their_own_feats() {
         .map(|level| usize::from(rules.class(ClassId::JEDI_CONSULAR).map_or(0, |it| it.power_gain(level))))
         .sum::<usize>();
     assert_eq!(powers.len(), learned + 4, "every power of every level, and the four forms");
+}
+
+/// Someone with a weapon.
+struct Fighter {
+    sheet: Sheet,
+    equipment: Equipment,
+    effects: Vec<Effect>,
+}
+
+impl Fighter {
+    fn new(rules: &Rules, sheet: Sheet, slot: Slot, thing: &Uti) -> Self {
+        let mut this = Self { sheet, equipment: Equipment::default(), effects: Vec::new() };
+        let thing = rules.read_item(ItemKey(0), thing);
+        this.effects.extend(rules.worn_effects(&thing, slot));
+        assert!(rules.put_on(&mut this.equipment, thing, slot).is_empty());
+        this
+    }
+
+    fn as_creature<'a>(&'a self, rules: &'a Rules) -> Creature<'a> {
+        Creature::new(rules, &self.sheet, &self.equipment, &self.effects)
+    }
+}
+
+/// Lets the two hit each other in turn until one has no hit points left. Gives who that is, and every roll.
+fn fight(rules: &Rules, fighters: [&Fighter; 2], seed: u32) -> (usize, Vec<i32>) {
+    let mut state = seed;
+    // The generator of the original's C runtime.
+    let mut random = move || {
+        state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
+        (state >> 16) as u16 & 0x7fff
+    };
+    let creatures = fighters.map(|fighter| fighter.as_creature(rules));
+    let mut lives = creatures.map(|creature| creature.max_hit_points());
+    let mut rolls = Vec::new();
+    for turn in 0..1000 {
+        let (attacker, target) = (turn % 2, 1 - turn % 2);
+        let (me, them) = (creatures[attacker], creatures[target]);
+        let strike = me.strike(Hand::Main, false);
+        let attack = Attack {
+            strike,
+            combat_move: None,
+            distance: 1.0,
+            sight: Sight::Seen,
+            certainty: Certainty::None,
+            deflection: Deflection::Impossible,
+            is_answered: true,
+            aid: PartyAid::default(),
+        };
+        let roll = me.roll_attack(&attack, Some(&them), &mut random);
+        rolls.push(roll.total());
+        if roll.result.is_hit() {
+            let hit = Hit {
+                strike,
+                is_critical: roll.result == AttackResult::Critical,
+                is_sneak_attack: false,
+                combat_move: None,
+                weighting: Weighting::None,
+                opponent: Some(them.as_opponent()),
+            };
+            let damage = me.roll_damage(&hit, &mut them.protection(), &mut random).total;
+            rolls.push(damage);
+            lives[target] -= damage;
+            if lives[target] <= 0 {
+                return (target, rolls);
+            }
+        }
+    }
+    panic!("nobody wins with the seed {seed}");
+}
+
+/// The C++ engine's `kotor_combat`: a new soldier fights the first enemies of the game to the end. The same seeds give the
+/// same fights.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_fight_on_the_endar_spire_ends() {
+    let install = open("KOTOR_INSTALL");
+    let rules = load(&install);
+    let resources = install.every_resource().expect("whole archives");
+    // The enemy and his sword are in the archives of the first module.
+    let read = |name: &str, kind| {
+        let id = ResId { name: ResRef::new(name).expect("a name"), kind };
+        let resource = resources.iter().find(|resource| resource.id() == id).expect("a template of the game");
+        Gff::read(&resource.read().expect("a readable file")).expect("a whole template").root
+    };
+    let sword = |name| Uti::read(&read(name, ResType::UTI), CodePage::Western);
+    let trooper = Utc::read(&read("n_sithsoldier003", ResType::UTC), CodePage::Western);
+    let held = trooper.equipment.iter().map(|held| (Slot::from_mask(held.slot), held.item.clone())).collect::<Vec<_>>();
+    let theirs = "g_w_vbroshort002";
+    assert_eq!(held, [(Some(Slot::RightWeapon), Source::Template(ResRef::new(theirs).expect("a name")))]);
+    let trooper = rules.read_sheet(&trooper).expect("a sheet");
+    let enemy = Fighter::new(&rules, trooper, Slot::RightWeapon, &sword(theirs));
+    let soldier = first_level(&rules, ClassId::SOLDIER).finish();
+    let soldier = Fighter::new(&rules, soldier, Slot::RightWeapon, &sword("g_w_shortswrd01"));
+    let fights =
+        |seeds: std::ops::Range<u32>| seeds.map(|seed| fight(&rules, [&soldier, &enemy], seed)).collect::<Vec<_>>();
+    let first = fights(0..50);
+    assert_eq!(first, fights(0..50));
+    assert!(first.iter().all(|(loser, _)| *loser == 1), "every player gets past the first enemies");
+    let different = first.iter().map(|(_, rolls)| rolls).collect::<std::collections::BTreeSet<_>>();
+    assert!(different.len() > 45, "only {} of 50 seeds give a fight of their own", different.len());
 }
 
 /// The rows of the screens for skills: a scout with 8 in intelligence, whose awareness is a class skill and whose
