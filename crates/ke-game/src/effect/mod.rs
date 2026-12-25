@@ -77,6 +77,8 @@ pub struct Field {
     sights: Vec<Sight>,
     /// How many of those there have been.
     sight_numbers: u32,
+    /// Where `GetNextObjectInShape` goes on among the objects of the area. All scripts share it.
+    pub(crate) shape_cursor: u32,
 }
 
 /// How long an effect lasts, in the lowest bits of its subtype.

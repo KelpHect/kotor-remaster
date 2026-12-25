@@ -11,8 +11,8 @@ use ke_game::faction::Factions;
 use ke_game::object::{self, Creature, Hook, Object};
 use ke_game::power::{self, Ability, Cast};
 use ke_math::Vec3;
-use ke_rules::PowerId;
 use ke_rules::testing::{sheet, table};
+use ke_rules::{FeatId, PowerId};
 use ke_script::Action;
 
 /// Rows of the made-up `spells.2da`. Each takes half a second to prepare and one to cast, except for the third.
@@ -291,6 +291,113 @@ fn powers_are_resisted_by_the_dice_and_by_effects() {
         play.printed(jedi, put(Code::new().int(FEAR).call(Action::EffectSpellImmunity), "foe"));
         assert_eq!(play.printed(jedi, resist()), ["2"]);
     }
+}
+
+/// The groups of the made-up powers and feats that help, that harm and that are feats.
+const HELPS: i32 = 0x1808;
+const HARMS: i32 = 0xF1FF;
+const FEATS: i32 = 0x1104;
+
+/// Code that chooses something for the creature that runs it: the strongest, or anything.
+fn best(group: i32, strength: i32, without: (i32, i32)) -> Code {
+    let arguments = Code::new().int(without.1).int(without.0).int(0).object(0).int(strength).int(group);
+    arguments.call(Action::GetCreatureTalentBest)
+}
+
+/// What a creature chooses in many tries, each thing once, by kind and number.
+fn choices(play: &mut Play, id: ObjectId, talent: &Code) -> Vec<(i32, i32)> {
+    let part = |action| print(talent.clone().call(action));
+    let mut found: Vec<(i32, i32)> = (0..40)
+        .map(|_| {
+            // The same talent is asked for its two parts, so chance has to choose alike both times.
+            let before = play.world.random.effects.clone();
+            let kind = play.printed(id, part(Action::GetTypeFromTalent))[0].parse().expect("a number");
+            let after = std::mem::replace(&mut play.world.random.effects, before);
+            let number = play.printed(id, part(Action::GetIdFromTalent))[0].parse().expect("a number");
+            assert_eq!(play.world.random.effects, after);
+            (kind, number)
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// Somebody who has learned four powers and two feats. He may wear what forbids nothing.
+fn learned(play: &mut Play, id: ObjectId) {
+    let creature = play.object(id).creature_mut().expect("a creature");
+    creature.sheet.classes[0].powers = [HEAL, 2, PUSH, FEAR].map(|power| PowerId(power as u16)).to_vec();
+    creature.sheet.feats = vec![FeatId(2), FeatId(3)];
+    creature.force_points = 200;
+}
+
+#[test]
+fn a_creature_chooses_among_what_it_can_do_and_afford() {
+    let (mut play, jedi, _) = play(Game::K1, 5.0);
+    assert_eq!(choices(&mut play, jedi, &best(-1, -1, (-1, -1))), [(-1, -1)], "it has learned nothing");
+    learned(&mut play, jedi);
+    assert_eq!(choices(&mut play, jedi, &best(HELPS, -1, (-1, -1))), [(0, HEAL), (0, 2)]);
+    assert_eq!(choices(&mut play, jedi, &best(HARMS, -1, (-1, -1))), [(0, FEAR), (1, 2), (1, 3)]);
+    assert_eq!(choices(&mut play, jedi, &best(HELPS, -1, (0, HEAL))), [(0, 2)], "it has just done that");
+    play.object(jedi).creature_mut().expect("a creature").force_points = 10;
+    assert_eq!(choices(&mut play, jedi, &best(HELPS, -1, (-1, -1))), [(0, HEAL)], "the other one costs 25");
+    play.act(|ctx| ke_game::combat::kill(ctx, jedi, jedi));
+    assert_eq!(choices(&mut play, jedi, &best(HELPS, -1, (-1, -1))), [(-1, -1)]);
+}
+
+#[test]
+fn the_strongest_feat_wins_but_of_the_powers_the_last_one() {
+    let (mut play, jedi, _) = play(Game::K1, 5.0);
+    learned(&mut play, jedi);
+    assert_eq!(choices(&mut play, jedi, &best(FEATS, 1, (-1, -1))), [(1, 3)]);
+    // The original forgets how strong the others were.
+    play.object(jedi).creature_mut().expect("a creature").sheet.classes[0].powers.reverse();
+    assert_eq!(choices(&mut play, jedi, &best(HELPS, 1, (-1, -1))), [(0, HEAL)], "although the other is stronger");
+}
+
+#[test]
+fn abilities_count_only_beside_a_class_without_the_force() {
+    let (mut play, jedi, _) = play(Game::K1, 5.0);
+    let ability = |power: i32| Ability { power: PowerId(power as u16), is_ready: true, level: 7 };
+    play.object(jedi).creature_mut().expect("a creature").abilities = vec![ability(HEAL), ability(STANCE)];
+    assert_eq!(choices(&mut play, jedi, &best(-1, -1, (-1, -1))), [(-1, -1)]);
+    play.object(jedi).creature_mut().expect("a creature").sheet = sheet(0, 5);
+    assert_eq!(choices(&mut play, jedi, &best(-1, -1, (-1, -1))), [(0, HEAL)], "nobody chooses the stance by itself");
+    let level = print(Code::new().object(0).call(Action::GetCasterLevel));
+    play.script("sp_hea", level.end());
+    let used = Code::new().object(0).with_call(best(-1, -1, (-1, -1))).call(Action::ActionUseTalentOnObject);
+    play.printed(jedi, used);
+    assert_eq!(until_told(&mut play).map(|(_, told)| told), Some(vec!["7".into()]));
+}
+
+#[test]
+fn a_talent_for_a_feat_becomes_an_attack() {
+    let (mut play, jedi, foe) = play(Game::K1, 2.0);
+    learned(&mut play, jedi);
+    let used = find("foe").with_call(best(FEATS, 1, (-1, -1))).call(Action::ActionUseTalentOnObject);
+    play.printed(jedi, used);
+    assert_eq!(creature(&play, jedi).combat.targets.chosen, foe);
+}
+
+#[test]
+fn the_objects_in_a_shape_come_from_west_to_east() {
+    let (mut play, jedi, _) = play(Game::K1, 5.0);
+    for (tag, x) in [("near", 7.0), ("far", 14.0)] {
+        play.creature(tag, x);
+    }
+    play.place(object::Kind::Waypoint(Box::default()), "mark", 6.0);
+    let search = |types: i32, action| {
+        let place = find("foe").call(Action::GetLocation);
+        let from = Code::new().float(0.0).float(0.0).float(0.0);
+        let shape = from.int(types).int(0).with_call(place).float(5.0).int(4).call(action);
+        shape.call(Action::GetTag).call(Action::PrintString)
+    };
+    let all = |types| {
+        let next = search(types, Action::GetNextObjectInShape);
+        search(types, Action::GetFirstObjectInShape).with_call(next.clone()).with_call(next.clone()).with_call(next)
+    };
+    assert_eq!(play.printed(jedi, all(1)), ["jedi", "foe", "near", ""], "creatures within five metres of the foe");
+    assert_eq!(play.printed(jedi, all(0x7FFF)), ["jedi", "foe", "mark", "near"]);
 }
 
 #[test]

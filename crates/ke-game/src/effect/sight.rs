@@ -5,6 +5,7 @@
 
 use ke_formats::{Game, ResRef};
 use ke_frame::{EffectLook, EffectTarget, MemberMark, ObjectId, Place, VisualEffect};
+use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::EffectKind;
 use ke_script::Effect;
@@ -69,6 +70,21 @@ pub(super) fn show(ctx: &mut Ctx<'_>, target: ObjectId, effect: &Effect) -> Fate
         world.show(picture, if shows_once { 0 } else { effect.id });
     }
     if shows_once { Fate::Gone } else { Fate::Stays }
+}
+
+/// Shows a picture at a place once. Which way the place faces doesn't matter (K1 0x00507e20).
+pub(super) fn show_at(world: &mut World, row: i32, position: Vec3) {
+    let Ok(row) = u16::try_from(row) else { return };
+    let picture = VisualEffect {
+        id: 0,
+        look: EffectLook::Row(row),
+        on: EffectTarget::Place(Place { position, ..Place::default() }),
+        source: None,
+        source_node: 0,
+        since: 0,
+        lasts: false,
+    };
+    world.show(picture, 0);
 }
 
 impl World {

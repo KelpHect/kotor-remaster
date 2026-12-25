@@ -4,7 +4,7 @@ mod common;
 
 use common::{Code, Play, nothing, ran};
 use ke_formats::Game;
-use ke_frame::{EffectLook, EffectTarget, MemberMark, ObjectId};
+use ke_frame::{EffectLook, EffectTarget, MemberMark, ObjectId, Place};
 use ke_game::combat::{self, Cause, Hurt};
 use ke_game::effect::{Effects, Kind, State};
 use ke_game::object::{Creature, Hook, Object, by_rules};
@@ -385,6 +385,19 @@ fn a_shield_takes_damage_until_it_is_used_up() {
     give(&mut play, hero, effect(Action::EffectForceShield, &[0]), For::Seconds(60.0), hero);
     give(&mut play, hero, effect(Action::EffectForceShield, &[0]), For::Seconds(60.0), hero);
     assert_eq!(picture(&play), [(EffectLook::Row(2032), EffectTarget::Object(hero), true)], "there is one at a time");
+}
+
+#[test]
+fn a_picture_at_a_place_belongs_to_nobody() {
+    let (mut play, hero) = play();
+    let place = find("hero").call(Action::GetLocation);
+    let picture = link(effect(Action::EffectVisualEffect, &[3003, 0]), effect(Action::EffectVisualEffect, &[1001, 0]));
+    let code = Code::new().float(5.0).with_call(place).with_call(picture).int(1).call(Action::ApplyEffectAtLocation);
+    play.printed(hero, code);
+    let seen: Vec<_> =
+        snapshot(&play.world, &play.content).effects.into_iter().map(|it| (it.look, it.on, it.lasts)).collect();
+    let here = EffectTarget::Place(Place::default());
+    assert_eq!(seen, [(EffectLook::Row(3003), here, false), (EffectLook::Row(1001), here, false)]);
 }
 
 #[test]

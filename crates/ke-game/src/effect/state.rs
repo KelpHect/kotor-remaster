@@ -49,6 +49,7 @@ impl Faculties {
 
     const LEGS: u16 = 0x02;
     const HANDS: u16 = 0x04;
+    const VOICE: u16 = 0x08;
     const WEAPON: u16 = 0x80;
 
     /// Whether it can walk (K1 0x0051f4f0).
@@ -59,6 +60,11 @@ impl Faculties {
     /// Whether it can attack (K1 0x005bbbf0).
     pub fn can_attack(self) -> bool {
         self.0 & Self::HANDS != 0 && self.0 & Self::WEAPON != 0
+    }
+
+    /// Whether it can use powers (K1 0x005aaa30).
+    pub fn can_use_powers(self) -> bool {
+        self.0 & Self::VOICE != 0
     }
 
     /// Those that an effect leaves. Its number has a 0 for each one that it takes away.

@@ -4,19 +4,24 @@ use std::sync::Arc;
 
 use ke_formats::Game;
 use ke_frame::ObjectId;
+use ke_math::Vec3;
 use ke_rules::Immunity;
-use ke_script::{Action, Effect};
+use ke_script::{Action, Effect, Location};
 
 use super::kind::script_type;
 use super::{
     Effects, Kind, LASTING, Lasting, NATURE, apply, clear, for_seconds, int, is_debilitated, is_immune, is_poisoned,
-    lasting, lasts, remove_later, state,
+    lasting, lasts, remove_later, sight, state,
 };
 use crate::object::{Creature, Object, ObjectType, by_rules};
 use crate::script::{Ctx, Table};
 
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::ApplyEffectToObject, apply_effect_to_object);
+    table.add(
+        Action::ApplyEffectAtLocation,
+        |ctx: &mut Ctx<'_>, _: i32, effect: Arc<Effect>, to: Arc<Location>, _: f32| apply_at(ctx, &effect, to.position),
+    );
     table.add(Action::GetFirstEffect, |ctx: &mut Ctx<'_>, object: ObjectId| {
         if let Some(object) = ctx.world.objects.get_mut(object) {
             object.effects.cursor = 0;
@@ -86,6 +91,16 @@ fn apply_effect_to_object(ctx: &mut Ctx<'_>, how: i32, effect: Arc<Effect>, targ
         _ => lasting(effect, Lasting::Permanent),
     };
     apply(ctx, target, effect);
+}
+
+/// Puts an effect on a place. Only a few kinds can be there, and how long a picture is seen is up to the picture (K1
+/// 0x0050c6b0).
+fn apply_at(ctx: &mut Ctx<'_>, effect: &Effect, place: Vec3) {
+    match Kind::from_number(effect.kind) {
+        Some(Kind::Visual) => sight::show_at(ctx.world, int(effect, 0), place),
+        Some(Kind::Link) => effect.links.iter().flatten().for_each(|part| apply_at(ctx, part, place)),
+        _ => {}
+    }
 }
 
 fn can_have(kind: ObjectType) -> bool {

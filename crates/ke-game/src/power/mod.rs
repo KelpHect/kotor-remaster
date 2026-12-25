@@ -3,6 +3,8 @@
 //! | File | What is there |
 //! |---|---|
 //! | `cast.rs` | the task of casting: going near enough, preparing, paying, letting go |
+//! | `talent.rs` | what a creature can do now, and which of it scripts choose in a fight |
+//! | `shape.rs` | the objects inside a ball, a cone and the like |
 //! | `handlers.rs` | what scripts ask and order |
 //!
 //! [`release`] lets a power go. When it arrives, the script of its row in `spells.2da` runs on the caster, and that script
@@ -10,6 +12,8 @@
 
 mod cast;
 mod handlers;
+mod shape;
+mod talent;
 
 use ke_formats::ResRef;
 use ke_formats::objects::SpecialAbility;

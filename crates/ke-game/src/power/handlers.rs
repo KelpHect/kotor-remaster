@@ -5,11 +5,13 @@ use std::sync::Arc;
 use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
-use ke_rules::{FlightPath, PowerId, PowerKind, force_resistance};
-use ke_script::{Action, Event, Location};
+use ke_rules::{FeatId, FlightPath, PowerId, PowerKind, force_resistance};
+use ke_script::{Action, Event, Location, Talent};
 
+use super::shape::Shape;
+use super::talent::{self, Wish};
 use super::{Cast, Casting, Heard, Means, Memory, Order, Stage, can_afford, caster_level, has_ability, order};
-use crate::combat;
+use crate::combat::{self, Assault};
 use crate::effect::{Kind, int};
 use crate::event::Signal;
 use crate::object::{Object, by_rules};
@@ -79,6 +81,88 @@ pub(crate) fn register(table: &mut Table) {
             if creature(ctx, id).is_some() { -1 } else { 0 }
         },
     );
+    register_talents(table);
+    for (action, goes_on) in [(Action::GetFirstObjectInShape, false), (Action::GetNextObjectInShape, true)] {
+        table.add(
+            action,
+            move |ctx: &mut Ctx<'_>, shape: i32, size: f32, to: Arc<Location>, _: i32, types: i32, from: Vec3| {
+                object_in_shape(ctx, (shape, size), [to.position, from], types, goes_on)
+            },
+        );
+    }
+}
+
+fn register_talents(table: &mut Table) {
+    // Dead creatures have their feats, too (K1 0x00539170).
+    table.add(Action::GetHasFeat, |ctx: &mut Ctx<'_>, feat: i32, creature: ObjectId| {
+        let feat = u16::try_from(feat).ok().map(FeatId);
+        feat.and_then(|feat| by_rules(ctx.world, ctx.content, creature, |it| it.has_feat(feat))).unwrap_or(false)
+    });
+    table.add(Action::GetCreatureHasTalent, |ctx: &mut Ctx<'_>, wanted: Arc<Talent>, creature: ObjectId| {
+        talent::has(ctx.world, ctx.content, creature, wanted.kind, wanted.id)
+    });
+    // The third number would keep some talents out, but the original keeps those out in any case.
+    table.add(Action::GetCreatureTalentRandom, |ctx: &mut Ctx<'_>, group: i32, creature: ObjectId, _: i32| {
+        talent::choose(ctx, creature, &Wish { group, is_strongest: false, without: (-1, -1) })
+    });
+    table.add(
+        Action::GetCreatureTalentBest,
+        |ctx: &mut Ctx<'_>, group: i32, strength: i32, creature: ObjectId, _: i32, kind: i32, number: i32| {
+            talent::choose(ctx, creature, &Wish { group, is_strongest: strength != -1, without: (kind, number) })
+        },
+    );
+    table.add(Action::GetCategoryFromTalent, |ctx: &mut Ctx<'_>, of: Arc<Talent>| talent::category(ctx.content, &of));
+    table.add(Action::ActionUseTalentOnObject, |ctx: &mut Ctx<'_>, talent: Arc<Talent>, target: ObjectId| {
+        let place = creature(ctx, target).and_then(|_| ctx.world.objects.get(target)).map(Object::position);
+        if let Some(place) = place {
+            use_talent(ctx, &talent, target, place);
+        }
+    });
+    table.add(Action::ActionUseTalentAtLocation, |ctx: &mut Ctx<'_>, talent: Arc<Talent>, to: Arc<Location>| {
+        if talent.kind == talent::POWER {
+            use_talent(ctx, &talent, ObjectId::INVALID, to.position);
+        }
+    });
+}
+
+/// Lets the object that runs the script do what it has chosen (K1 0x00500ca0, 0x004fd070).
+fn use_talent(ctx: &mut Ctx<'_>, talent: &Talent, target: ObjectId, place: Vec3) {
+    let (id, Ok(number)) = (ctx.caller(), u16::try_from(talent.id)) else { return };
+    let takes_orders =
+        ctx.world.objects.get(id).is_some_and(|object| object.commandable && object.creature().is_some());
+    if !takes_orders {
+        return;
+    }
+    match talent.kind {
+        talent::POWER => {
+            let what = Cast { power: PowerId(number), target, place, item: ObjectId::INVALID };
+            let means = match talent.multi_class {
+                talent::OWN_ABILITY => Means::Ability,
+                talent::NO_CLASS => Means::Free,
+                class => Means::Force(class),
+            };
+            order(ctx, id, Casting { what, means, path: None, is_fake: false });
+        }
+        talent::FEAT => combat::order_attack(ctx, id, Assault { feat: Some(FeatId(number)), ..Assault::on(target) }),
+        _ => {}
+    }
+}
+
+/// The first object in a shape, or the next one after the last that was found, whoever asked for that (K1 0x0054a260).
+fn object_in_shape(
+    ctx: &mut Ctx<'_>,
+    (shape, size): (i32, f32),
+    [to, from]: [Vec3; 2],
+    types: i32,
+    goes_on: bool,
+) -> ObjectId {
+    let caller = ctx.world.objects.get(ctx.caller()).map(Object::position);
+    let start = goes_on.then(|| ctx.world.effects.shape_cursor as usize + 1);
+    let Some((at, id)) = Shape::new(shape, size, to, from, caller).next(ctx.world, types, start) else {
+        return ObjectId::INVALID;
+    };
+    ctx.world.effects.shape_cursor = at as u32;
+    id
 }
 
 fn creature<'a>(ctx: &'a Ctx<'_>, id: ObjectId) -> Option<&'a crate::object::Creature> {
