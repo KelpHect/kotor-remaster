@@ -1,7 +1,7 @@
 //! Paints the screens of the front end for a person to look at.
 
 use ke_frame::LoadingView;
-use ke_ui::front::{Credits, Loading, MainMenu, Saves};
+use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Options, Resolution, Saves};
 
 use crate::player::Player;
 
@@ -72,4 +72,29 @@ fn movies_credits_and_loading() {
     player.view.loading = Some(LoadingView { picture: Some("load_end_m01aa".into()), hint: Some(38104), percent: 40 });
     player.interface.open(Loading);
     player.show("loading");
+}
+
+/// The screens at the smallest size of the original and without a pointer, to lay beside pictures of another engine.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn screens_without_a_pointer() {
+    const SMALL: [u32; 2] = [640, 480];
+    Player::k1(MainMenu::default(), SMALL).show("plain-mainmenu");
+    Player::k1(Options::main(), SMALL).show("plain-optionsmain");
+    for (steps, page) in ["optgameplay", "optfeedback", "optautopause", "optgraphics", "optsound"].iter().enumerate() {
+        let mut player = Player::k1(Options::main(), SMALL);
+        for _ in 0..steps {
+            player.key(0xD0);
+        }
+        player.key(0x1C);
+        assert_eq!(player.screen(), *page);
+        player.show(&format!("plain-{page}"));
+    }
+    Player::k1(KeyMapping::default(), SMALL).show("plain-optkeymapping");
+    Player::k1(Resolution, SMALL).show("plain-optresolution");
+    Player::k1(Saves::to_load(), SMALL).show("plain-saveload");
+    let mut player = Player::k1(Movies, SMALL);
+    player.view.seen_movies = player.view.movies.iter().cloned().collect();
+    player.wait(0.0);
+    player.show("plain-titlemovie");
 }
