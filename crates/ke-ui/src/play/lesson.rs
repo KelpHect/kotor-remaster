@@ -29,7 +29,9 @@ impl Ui<'_> {
     /// has gone. Says whether it came (K1 0x0062f420, 0x0062f4a0).
     pub fn teach(&mut self, lesson: Lesson) -> bool {
         let had = self.game.playing.lessons.checked_shr(lesson.0.into()).is_none_or(|lessons| lessons & 1 == 1);
-        if had || !self.program.settings.feedback.tutorials || page(self, lesson, 0).is_none() {
+        // The game knows of a lesson only after its next step.
+        let is_told = self.output.commands.contains(&Command::EndLesson(lesson));
+        if had || is_told || !self.program.settings.feedback.tutorials || page(self, lesson, 0).is_none() {
             return false;
         }
         self.command(Command::EndLesson(lesson));

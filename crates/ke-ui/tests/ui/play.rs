@@ -665,7 +665,8 @@ fn a_lesson_comes_once_and_the_game_waits_for_it() {
     assert_eq!(player.screen(), "mipc2");
 
     // Some have several pages, and whoever doesn't want lessons gets none.
-    player.notices.push(Notice::Lesson(Lesson(40)));
+    // Twice at once is once.
+    player.notices.extend([Notice::Lesson(Lesson(40)), Notice::Lesson(Lesson(40))]);
     player.wait(0.0);
     for text in [42622, 42623, 42624] {
         let text = player.string(text);

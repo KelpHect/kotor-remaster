@@ -42,7 +42,7 @@ mod actions {
 }
 
 /// What the screens explain when it comes up for the first time, by the rows of `tutorial.2da`. The callers of K1 0x005edf40
-/// know when.
+/// know when. The game asks for some others itself.
 mod lessons {
     use ke_frame::Lesson;
 
@@ -55,7 +55,6 @@ mod lessons {
     pub const PAUSE: Lesson = Lesson(6);
     pub const MENU: Lesson = Lesson(7);
     pub const ENTRY: Lesson = Lesson(14);
-    pub const ENEMY: Lesson = Lesson(21);
     pub const TAKE_BACK: Lesson = Lesson(32);
     pub const BASH: Lesson = Lesson(33);
     pub const ATTACK: Lesson = Lesson(34);

@@ -392,9 +392,6 @@ impl Playing {
         if is_wanted && self.by_itself.hear(reason) {
             self.pause(ui, reason);
         }
-        if alert == Alert::EnemySighted {
-            ui.teach(lessons::ENEMY);
-        }
     }
 
     fn pause(&mut self, ui: &mut Ui, reason: PauseReason) {
