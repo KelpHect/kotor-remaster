@@ -37,14 +37,7 @@ impl Solid {
                 amplification: Some(&SURFACE_AS),
                 mesh: &SURFACE_MS,
                 pixel: Some(if state.has_holes { &CUTOUT_PS } else { &SOLID_PS }),
-                colors: &[
-                    Targets::PICTURE,
-                    Targets::ALBEDO,
-                    Targets::NORMAL,
-                    Targets::MATTER,
-                    Targets::BAKED,
-                    Targets::MOTION,
-                ],
+                colors: &Targets::SOLID,
                 depth_format: Some(Targets::DEPTH),
                 depth: DepthTest::Write,
                 blend: BlendMode::Opaque,
@@ -61,16 +54,16 @@ impl Solid {
         pieces: &Tasks<SolidState>,
     ) -> Result<(), RenderError> {
         let tasks = pieces.send(frame)?;
-        let targets = stage.targets;
+        let [picture, others @ ..] = stage.targets.solid();
         let mut pass = frame.pass("solid");
         stage.tables.read_in(&mut pass);
         stage.read_in(&mut pass);
-        pass.color(targets.picture, Contents::Clear(stage.light.background().extend(1.0).to_array()));
+        pass.color(picture, Contents::Clear(stage.light.background().extend(1.0).to_array()));
         // Nobody reads these where nothing solid is, but pixels without a value would let the tests of the graph complain.
-        for target in [targets.albedo, targets.normal, targets.matter, targets.baked, targets.motion] {
+        for target in others {
             pass.color(target, Contents::Clear([0.0; 4]));
         }
-        pass.depth(targets.depth, Contents::Clear(()));
+        pass.depth(stage.targets.depth, Contents::Clear(()));
         let pipelines = self.pipelines.clone();
         pass.record(move |commands| tasks.draw(commands, |state| pipelines[state.number()].clone()));
         Ok(())

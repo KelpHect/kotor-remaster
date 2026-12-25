@@ -1,5 +1,8 @@
 // What the shaders of the grass hand to each other. The structs have the same members as those in pass.rs and grass.rs.
-#include "scene/view.hlsli"
+#ifndef KE_BLADES_HLSLI
+#define KE_BLADES_HLSLI
+
+#include "scene/scene.hlsli"
 
 struct Push {
     uint data;
@@ -7,10 +10,11 @@ struct Push {
 };
 ConstantBuffer<Push> push : register(b0);
 
-static const uint NONE = 0xffffffff;
-
 // How many blades a mesh shader group makes. The same in pass.rs.
 static const uint GROUP_BLADES = 64;
+
+// Less alpha than this isn't drawn, whatever the area says (K1 0x0078e3b0, K2 0x009f5d38).
+static const float LEAST_ALPHA = 0.4;
 
 struct Grass {
     // How often each quarter of the texture is used.
@@ -69,8 +73,7 @@ struct Vertex {
     float4 position : SV_Position;
     float2 uv : UV;
     float2 light_uv : LIGHT_UV;
-    // How far it is along the line of sight.
-    float distance : DISTANCE;
+    float3 world : WORLD;
     nointerpolation uint patch : PATCH;
 };
 
@@ -80,3 +83,40 @@ T load(uint place)
     ByteAddressBuffer data = ResourceDescriptorHeap[push.data];
     return data.Load<T>(push.first + place);
 }
+
+// A pixel of a blade: its texture and the light on it, both as they are stored, and how much it hides of what is behind it.
+struct Blade {
+    float3 texel;
+    float3 light;
+    bool has_lightmap;
+    float alpha;
+};
+
+float4 sample_blade(uint image, uint filter, float2 uv)
+{
+    Texture2D<float4> texels = ResourceDescriptorHeap[NonUniformResourceIndex(image)];
+    SamplerState how = SamplerDescriptorHeap[NonUniformResourceIndex(filter)];
+    return texels.Sample(how, uv);
+}
+
+// Leaves out the pixels that aren't drawn.
+Blade blade_at(Vertex vertex)
+{
+    const Grass grass = load<Grass>(0);
+    const Patch patch = load<Patch>(grass.patches + vertex.patch * sizeof(Patch));
+    const float4 texel = sample_blade(grass.texture, grass.texture_sampler, vertex.uv);
+    Blade blade;
+    blade.texel = texel.rgb;
+    blade.alpha = texel.a * patch.strength;
+    if (blade.alpha <= LEAST_ALPHA) {
+        discard;
+    }
+    blade.light = grass.light;
+    blade.has_lightmap = patch.lightmap != NONE;
+    if (blade.has_lightmap) {
+        blade.light = sample_blade(patch.lightmap, patch.lightmap_sampler, vertex.light_uv).rgb;
+    }
+    return blade;
+}
+
+#endif

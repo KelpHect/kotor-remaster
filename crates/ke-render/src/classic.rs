@@ -7,12 +7,13 @@ mod shadows;
 mod show;
 mod surface;
 
-use ke_gpu::{Device, Format};
-use ke_graph::{Extent, Frame, TextureId};
+use ke_gpu::{BlendMode, Device, Format};
+use ke_graph::{Extent, Frame, Pass, TextureId};
 use ke_math::{Vec3, Vec4};
 
-use crate::effects::Effects;
+use crate::effects::{Bent, Effects, GrassPass, Onto, Quads};
 use crate::scene::{Canvas, Piece, Scene, SceneTables, View};
+use crate::shaders::effects::{QUADS_PS, grass::BLADES_PS};
 use crate::{RenderError, Shot};
 use shadows::Shadows;
 use show::Show;
@@ -26,13 +27,23 @@ pub(crate) const DEPTH: Format = Format::D32Float;
 #[derive(Debug)]
 pub(crate) struct Classic {
     surfaces: Surfaces,
+    grass: GrassPass,
     shadows: Shadows,
+    quads: Quads,
+    bent: Bent,
     show: Show,
 }
 
 impl Classic {
     pub(crate) fn new(device: &Device, output: Format) -> Result<Self, RenderError> {
-        Ok(Self { surfaces: Surfaces::new(device)?, shadows: Shadows::new(device)?, show: Show::new(device, output)? })
+        Ok(Self {
+            surfaces: Surfaces::new(device)?,
+            grass: GrassPass::new(device, &BLADES_PS, &[COLOR], DEPTH, BlendMode::Premultiplied)?,
+            shadows: Shadows::new(device)?,
+            quads: Quads::new(device, &QUADS_PS, COLOR, DEPTH)?,
+            bent: Bent::new(device, COLOR, DEPTH)?,
+            show: Show::new(device, output)?,
+        })
     }
 
     /// Adds the passes that draw a shot into `output`, in the order of the original (K1 0x004514f0).
@@ -63,16 +74,16 @@ impl Classic {
             &draw(scene, scene.solid_pieces().iter().copied()),
             Some(background.extend(1.0)),
         )?;
-        effects.add_grass(frame, &canvas, scene)?;
+        let see = |pass: &mut Pass<'_, 'f>| pass.constants(&view.constants());
+        let onto = Onto { targets: &[color], depth, camera: view.camera, see: &see };
+        effects.add_grass(frame, &self.grass, &onto, scene)?;
         if let Some(shadows) = scene.shadows() {
             self.shadows.add(frame, &canvas, &shadows)?;
         }
         self.surfaces.add(frame, "objects", &canvas, &draw(scene, scene.moving_pieces(view.camera.eye)), None)?;
-        effects.add(frame, &canvas, scene.textures())?;
-        let bent = scene.bent_pieces();
-        if !bent.is_empty() {
-            self.surfaces.bend(frame, &canvas, &draw(scene, bent.into_iter()))?;
-        }
+        effects.list(&view.camera);
+        effects.add(frame, &self.quads, &onto, scene.textures())?;
+        self.bent.add(frame, &onto, scene, &tables)?;
         self.show.add(frame, color, output);
         Ok(())
     }
@@ -94,7 +105,10 @@ impl Classic {
         let depth = frame.texture("depth of the stage", DEPTH, size);
         let canvas = Canvas { tables, view: &view, color, depth };
         self.surfaces.add(frame, "stage", &canvas, &draw(scene, pieces.into_iter()), Some(Vec4::ZERO))?;
-        effects.add_stage(frame, &canvas, scene.textures(), stage)?;
+        effects.list_stage(stage, &camera);
+        let see = |pass: &mut Pass<'_, 'f>| pass.constants(&view.constants());
+        let onto = Onto { targets: &[color], depth, camera, see: &see };
+        effects.add(frame, &self.quads, &onto, scene.textures())?;
         Ok(Some(color))
     }
 }

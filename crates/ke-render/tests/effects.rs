@@ -11,7 +11,9 @@ use ke_frame::{
     AreaSettings, EffectLook, EffectTarget, Flight, FlightEnd, FlightStart, Fog, Instance, Leg, ObjectId, Place,
     Precipitation, Snapshot, VisualEffect, Weather,
 };
+use ke_gpu::Validation;
 use ke_math::{Vec2, Vec3};
+use ke_render::Look;
 
 const MIDDLE: u32 = SIZE / 2;
 
@@ -26,15 +28,16 @@ fn still(texture: &'static str, blend: &'static str, position: Vec3) -> Source {
 }
 
 fn studio(test: &str, sheets: &[Sheet], sources: &[Source], pictures: &[(&str, Vec<u8>)]) -> Studio {
-    studio_of(test, model_with(sheets, sources, &[]), pictures)
+    studio_of(Validation::CallsAndShaders, test, model_with(sheets, sources, &[]), pictures)
 }
 
-/// A world with one room, after everything is loaded and before the first step.
-fn studio_of(test: &str, [mdl, mdx]: [Vec<u8>; 2], pictures: &[(&str, Vec<u8>)]) -> Studio {
+/// A world with one room, after everything is loaded and before the first step. With the checks inside of shaders, pictures
+/// of the Remaster take a minute.
+fn studio_of(validation: Validation, test: &str, [mdl, mdx]: [Vec<u8>; 2], pictures: &[(&str, Vec<u8>)]) -> Studio {
     let layout = b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec();
     let mut files = vec![("area.lyt", layout), ("room.mdl", mdl), ("room.mdx", mdx)];
     files.extend(pictures.iter().cloned());
-    let mut studio = Studio::new(test, &files);
+    let mut studio = Studio::with(validation, test, &files);
     // Everything is there before the first step.
     studio.picture(&after(0), &after(0), 1.0, camera(Vec3::Z, Vec3::ZERO));
     studio
@@ -223,14 +226,14 @@ fn snow_falls_around_the_camera() {
     studio.assert_clean();
 }
 
-#[test]
-fn the_picture_bends_behind_who_hides() {
-    let name = |name| ResRef::new(name).expect("short");
+/// A red body before a floor that is white on the right and black on the left.
+fn studio_with_a_body(validation: Validation, test: &str) -> Studio {
     let shining = |texture, position| Sheet { glow: Vec3::ONE, ..Sheet::floor(texture, position) };
     let [room, room_mdx] = model_with(&[shining("white", Vec3::X)], &[], &[]);
     let [body, body_mdx] = model_with(&[shining("red", Vec3::Z)], &[], &[]);
-    let mut studio = Studio::new(
-        "bent",
+    Studio::with(
+        validation,
+        test,
         &[
             ("area.lyt", b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec()),
             ("room.mdl", room),
@@ -241,26 +244,33 @@ fn the_picture_bends_behind_who_hides() {
             ("red.tga", plain([255, 0, 0, 255])),
             ("visualeffects.2da", b"2DA V2.0\n\nProgFX_Duration\n8000 1800\n".to_vec()),
         ],
-    );
+    )
+}
+
+/// The world in which somebody with that body hides, or doesn't.
+fn with_a_body(step: u64, hides: bool) -> Snapshot {
     let somebody = ObjectId::new(5);
-    let world = |step: u64, hides: bool| {
-        let there = Instance { object: somebody, model: name("body"), ..Instance::default() };
-        let veil = VisualEffect {
-            id: 1,
-            look: EffectLook::Row(8000),
-            on: EffectTarget::Object(somebody),
-            source: None,
-            source_node: 0,
-            since: 1,
-            lasts: true,
-        };
-        let effects = if hides { vec![veil] } else { Vec::new() };
-        Snapshot { instances: vec![there], effects, ..after(step) }
+    let there = Instance { object: somebody, model: ResRef::new("body").expect("short"), ..Instance::default() };
+    let veil = VisualEffect {
+        id: 1,
+        look: EffectLook::Row(8000),
+        on: EffectTarget::Object(somebody),
+        source: None,
+        source_node: 0,
+        since: 1,
+        lasts: true,
     };
+    let effects = if hides { vec![veil] } else { Vec::new() };
+    Snapshot { instances: vec![there], effects, ..after(step) }
+}
+
+#[test]
+fn the_picture_bends_behind_who_hides() {
+    let mut studio = studio_with_a_body(Validation::CallsAndShaders, "bent");
     let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
     let mut around_edge = |step, hides, seconds| {
         studio.seconds = seconds;
-        let picture = studio.picture(&world(step, hides), &world(step, hides), 1.0, above);
+        let picture = studio.picture(&with_a_body(step, hides), &with_a_body(step, hides), 1.0, above);
         [-2, -1, 0, 1].map(|x| color(&picture, MIDDLE.wrapping_add_signed(x), MIDDLE))
     };
     assert_eq!(around_edge(1, false, 0.0), [[255, 0, 0]; 4]);
@@ -333,6 +343,21 @@ fn a_bolt_flies_from_somebody_to_a_place() {
 }
 
 #[test]
+fn who_hides_cannot_be_seen_in_the_remaster_either() {
+    let mut studio = studio_with_a_body(Validation::Calls, "bent_in_the_remaster");
+    studio.renderer.set_look(Look::Remaster).expect("the driver takes the shaders");
+    let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    let [seen, hidden] = [(1, false), (2, true)].map(|(step, hides)| {
+        let picture = studio.picture(&with_a_body(step, hides), &with_a_body(step, hides), 1.0, above);
+        color(&picture, MIDDLE - 1, MIDDLE)
+    });
+    assert!(seen[0] > 200 && seen[1] < 50, "{seen:?}");
+    let [red, green, blue] = hidden;
+    assert!(red == green && green == blue && (50..240).contains(&red), "a part of the white beside it: {hidden:?}");
+    studio.assert_clean();
+}
+
+#[test]
 fn waves_push_the_pixels_of_a_texture_about() {
     let floor = Sheet { glow: Vec3::ONE, ..Sheet::floor("beam", Vec3::ZERO) };
     let halves = tga(16, 16, |x, _| if x < 8 { [200, 0, 0, 255] } else { [0, 0, 200, 255] });
@@ -382,7 +407,7 @@ fn a_flare_shines_through_the_picture_until_something_hides_its_light() {
         ("black.tga", plain([0, 0, 0, 255])),
         ("flare.tga", plain([200, 200, 200, 0])),
     ];
-    let mut studio = studio_of("flare", files, &pictures);
+    let mut studio = studio_of(Validation::CallsAndShaders, "flare", files, &pictures);
     let above = camera(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO);
     let mut step = 0;
     let mut after_steps = |studio: &mut Studio, count, eye: Vec3| {
@@ -432,9 +457,27 @@ fn blades([a, b, c]: [Vec3; 3], density: f32, size: f32, grown: f32) -> Vec<[Vec
 }
 
 #[test]
-fn grass_grows_where_the_original_puts_it() {
-    const DENSITY: f32 = 6.0;
-    const SIZE_OF_BLADES: f32 = 0.5;
+fn the_remaster_has_the_same_effects_and_lets_light_glow() {
+    let sources = [still("grey", "Normal", Vec3::NEG_X), still("grey", "Lighten", Vec3::X)];
+    let pictures = [("grey.tga", plain([100, 100, 100, 255]))];
+    let mut studio = studio_of(Validation::Calls, "remaster_effects", model_with(&[], &sources, &[]), &pictures);
+    let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    let [classic, remaster] = [Look::Classic, Look::Remaster].map(|look| {
+        studio.renderer.set_look(look).expect("the driver takes the shaders");
+        let picture = studio.picture(&after(1), &after(1), 1.0, above);
+        [MIDDLE - 16, MIDDLE + 16].map(|x| i32::from(color(&picture, x, MIDDLE)[0]))
+    });
+    assert_eq!(classic, [100, 100]);
+    assert!((remaster[0] - 100).abs() <= 4, "what covers is as in Classic: {remaster:?}");
+    assert!((remaster[1] - 140).abs() <= 6, "what adds light is stronger: {remaster:?}");
+    studio.assert_clean();
+}
+
+const DENSITY: f32 = 6.0;
+const SIZE_OF_BLADES: f32 = 0.5;
+
+/// Four square metres of ground with grass, once everything is loaded. The pictures of blades have one colour.
+fn meadow(validation: Validation, test: &str, blade: [u8; 4], beside: ke_frame::Camera) -> Studio {
     let ground = Sheet { ground: Some(1), lightmap: "light", ..Sheet::floor("dirt", Vec3::ZERO) };
     let [mdl, mdx] = model_with(&[ground], &[], &[]);
     let mut grass = Struct::new(u32::MAX);
@@ -444,8 +487,9 @@ fn grass_grows_where_the_original_puts_it() {
     ["Grass_Prob_LL", "Grass_Prob_LR", "Grass_Prob_UL", "Grass_Prob_UR"]
         .into_iter()
         .for_each(|quarter| grass.set(quarter, Value::F32(0.25)));
-    let mut studio = Studio::new(
-        "grass",
+    let mut studio = Studio::with(
+        validation,
+        test,
         &[
             ("area.lyt", b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec()),
             ("area.are", Gff::new(*b"ARE ", grass).write()),
@@ -453,13 +497,40 @@ fn grass_grows_where_the_original_puts_it() {
             ("room.mdl", mdl),
             ("room.mdx", mdx),
             ("dirt.tga", plain([255; 4])),
-            ("blade.tga", plain([255; 4])),
+            ("blade.tga", plain(blade)),
             ("light.tga", plain([200, 100, 50, 255])),
         ],
     );
-    let beside = camera(Vec3::new(0.3, -2.0, 0.4), Vec3::new(0.0, 0.0, 0.3));
     // First the room is loaded, then its ground, then the light on it.
     (0..3).for_each(|_| drop(studio.picture(&after(0), &after(0), 1.0, beside)));
+    studio
+}
+
+#[test]
+fn grass_in_the_remaster_looks_as_in_classic() {
+    let beside = camera(Vec3::new(0.3, -2.0, 0.4), Vec3::new(0.0, 0.0, 0.3));
+    for (test, alpha) in [("solid_grass", 255), ("soft_grass", 150)] {
+        let mut studio = meadow(Validation::Calls, test, [255, 255, 255, alpha], beside);
+        let [classic, remaster] = [Look::Classic, Look::Remaster].map(|look| {
+            studio.renderer.set_look(look).expect("the driver takes the shaders");
+            studio.picture(&after(0), &after(0), 1.0, beside)
+        });
+        let mut blades = 0;
+        for (x, y) in (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y))) {
+            let [expected, seen] = [&classic, &remaster].map(|picture| color(picture, x, y));
+            let difference = expected.iter().zip(seen).map(|(a, b)| a.abs_diff(b)).max();
+            assert!(difference <= Some(6), "{test}: {seen:?} instead of {expected:?} at {x} {y}");
+            blades += u32::from(expected != [0; 3]);
+        }
+        assert!(blades > 1500, "{test}: {blades}");
+        studio.assert_clean();
+    }
+}
+
+#[test]
+fn grass_grows_where_the_original_puts_it() {
+    let beside = camera(Vec3::new(0.3, -2.0, 0.4), Vec3::new(0.0, 0.0, 0.3));
+    let mut studio = meadow(Validation::CallsAndShaders, "grass", [255; 4], beside);
     let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[x, y]| Vec3::new(x, y, 0.0));
     // Without wind they only lose the form they grew in: by the size of a blade in a second.
     for (step, grown) in [(0, 1.0), (30, (1.0 - SIZE_OF_BLADES / 60.0).powi(30))] {

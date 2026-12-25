@@ -32,12 +32,14 @@ mod tone;
 mod view;
 
 use ke_frame::AreaSettings;
-use ke_gpu::{Device, Filter, Format, Outside, SamplerDesc, SamplerIndex, Sampling};
+use ke_gpu::{BlendMode, Device, Filter, Format, Outside, SamplerDesc, SamplerIndex, Sampling};
 use ke_graph::{Extent, Frame, Pass, TextureId};
 use ke_math::Vec3;
 
+use crate::effects::{Bent, Effects, GrassPass, Onto, Quads};
 use crate::rows::Copies;
 use crate::scene::{MeshKey, Scene, SceneTables, Tasks};
+use crate::shaders::remaster::{GRASS_EDGES_PS, GRASS_PS, QUADS_PS};
 use crate::water::{Water, WaterFrame};
 use crate::{RenderError, Shot};
 use blended::Blended;
@@ -76,12 +78,16 @@ pub(crate) struct Remaster {
     probes: ProbePass,
     lamps: LampPass,
     solid: Solid,
+    grass: GrassPass,
     water: Water,
     lighting: Lighting,
     sky: Sky,
     fog: FogPass,
     mixing: Mixing,
     blended: Blended,
+    grass_edges: GrassPass,
+    quads: Quads,
+    bent: Bent,
     bloom: Bloom,
     tone: Tone,
 }
@@ -127,12 +133,22 @@ impl Remaster {
             probes: ProbePass::new(device)?,
             lamps: LampPass::new(device)?,
             solid: Solid::new(device)?,
+            grass: GrassPass::new(device, &GRASS_PS, &Targets::SOLID, Targets::DEPTH, BlendMode::Opaque)?,
             water: Water::new(device)?,
             lighting: Lighting::new(device)?,
             sky: Sky::new(device)?,
             fog: FogPass::new(device)?,
             mixing: Mixing::new(device)?,
             blended: Blended::new(device)?,
+            grass_edges: GrassPass::new(
+                device,
+                &GRASS_EDGES_PS,
+                &[Targets::PICTURE],
+                Targets::DEPTH,
+                BlendMode::Premultiplied,
+            )?,
+            quads: Quads::new(device, &QUADS_PS, Targets::PICTURE, Targets::DEPTH)?,
+            bent: Bent::new(device, Targets::PICTURE, Targets::DEPTH)?,
             bloom: Bloom::new(device)?,
             tone: Tone::new(device, output)?,
         })
@@ -144,11 +160,13 @@ impl Remaster {
     }
 
     /// Adds the passes that draw a shot into `output`.
+    #[expect(clippy::too_many_arguments, reason = "all of them make the picture")]
     pub(crate) fn add<'f>(
         &mut self,
         frame: &mut Frame<'f>,
         scene: &Scene,
         tables: SceneTables<'f>,
+        effects: &mut Effects,
         shot: &Shot<'_>,
         settings: &RemasterSettings,
         output: TextureId<'f>,
@@ -180,7 +198,7 @@ impl Remaster {
         let replaced = self.water.replaced().to_vec();
         let pieces = Pieces::sort(scene, view.eye(), &replaced);
 
-        self.add_solid_things(frame, &stage, &pieces, water.as_ref())?;
+        self.add_solid_things(frame, &stage, &pieces, water.as_ref(), Some((effects, scene)))?;
         self.fog.add(frame, &stage);
         if let Some(water) = &water {
             if scene.is_complete() {
@@ -193,13 +211,19 @@ impl Remaster {
             self.water.surfaces(frame, &stage, water, mirror)?;
         }
         let picture = stage.targets.picture;
-        if !pieces.blended.is_empty() {
+        let camera = shot.moment_camera();
+        let see = |pass: &mut Pass<'_, 'f>| stage.read_in(pass);
+        let onto = Onto { targets: &[picture], depth: stage.targets.depth, camera, see: &see };
+        let has_effects = effects.list(&camera) || effects.has_grass();
+        if has_effects || !pieces.blended.is_empty() {
             // In between, the picture holds colours as the games store them, for everything that is mixed with it.
             self.mixing.start(frame, picture);
+            effects.add_grass(frame, &self.grass_edges, &onto, scene)?;
             self.blended.add(frame, &stage, &pieces.blended)?;
-            // The place of particles, blades and flares.
+            effects.add(frame, &self.quads, &onto, scene.textures())?;
             self.mixing.end(frame, picture);
         }
+        self.bent.add(frame, &onto, scene, &tables)?;
         if let (Some(water), Some(depths)) = (&water, &depths) {
             self.water.below(frame, &stage, water, depths);
         }
@@ -209,17 +233,25 @@ impl Remaster {
         Ok(())
     }
 
-    /// Draws what hides everything behind it, with its light, and the sky. That is all there is in a mirror or a probe.
+    /// Draws what hides everything behind it, with its light, and the sky. That is all there is in a mirror or a probe. Water
+    /// and grass are for the player's picture alone.
     fn add_solid_things<'f>(
         &self,
         frame: &mut Frame<'f>,
         stage: &Stage<'_, 'f>,
         pieces: &Pieces,
         water: Option<&WaterFrame<'f>>,
+        grass: Option<(&mut Effects, &Scene)>,
     ) -> Result<(), RenderError> {
         self.solid.add(frame, stage, &pieces.solid)?;
         if let Some(water) = water {
             self.water.wet_ground(frame, stage, water);
+        }
+        if let Some((effects, scene)) = grass {
+            let see = |pass: &mut Pass<'_, 'f>| stage.read_in(pass);
+            let targets = stage.targets.solid();
+            let onto = Onto { targets: &targets, depth: stage.targets.depth, camera: stage.view.camera(), see: &see };
+            effects.add_grass(frame, &self.grass, &onto, scene)?;
         }
         // The place of decals, shadows, and of light that is worked out on the screen.
         self.lighting.add(frame, stage, water);
@@ -254,7 +286,7 @@ impl Remaster {
         let light = self.light(frame, scene, area, view, around)?;
         let stage = Stage { tables, view, light: &light, targets: Targets::of_a_part(frame, view.size()) };
         let pieces = Pieces::sort(scene, view.eye(), replaced);
-        self.add_solid_things(frame, &stage, &pieces, None)?;
+        self.add_solid_things(frame, &stage, &pieces, None, None)?;
         self.fog.add(frame, &stage);
         Ok(stage.targets.picture)
     }
@@ -275,7 +307,7 @@ impl Remaster {
         for view in &views {
             let light = self.light(frame, scene, area, view, (grid, None))?;
             let stage = Stage { tables, view, light: &light, targets: Targets::of_a_part(frame, view.size()) };
-            self.add_solid_things(frame, &stage, &pieces, None)?;
+            self.add_solid_things(frame, &stage, &pieces, None, None)?;
             sides.push(stage.targets.picture);
         }
         self.water.finish_sky(frame, &sides);
@@ -297,7 +329,7 @@ impl Remaster {
         for view in &views {
             let light = self.light(frame, scene, area, view, (grid, None))?;
             let stage = Stage { tables, view, light: &light, targets: Targets::of_a_part(frame, view.size()) };
-            self.add_solid_things(frame, &stage, &pieces, None)?;
+            self.add_solid_things(frame, &stage, &pieces, None, None)?;
             sides.push(stage.targets);
         }
         let sides = sides.try_into().unwrap_or_else(|_| unreachable!("a cube has six sides"));

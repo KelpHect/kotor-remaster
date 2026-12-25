@@ -1,5 +1,6 @@
 // Grows blades of grass on a face of the ground (K1 0x004a87c0). A face always has the same ones.
 #include "effects/grass/blades.hlsli"
+#include "scene/view.hlsli"
 
 // The random numbers of the original's C library.
 static const uint FACTOR = 214013;
@@ -109,7 +110,7 @@ void main(
         vertices[index].position = mul(view.clip_from_world, float4(places[vertex], 1));
         vertices[index].uv = corner + uvs[vertex];
         vertices[index].light_uv = light_uv;
-        vertices[index].distance = dot(places[vertex] - view.eye, view.forward);
+        vertices[index].world = places[vertex];
         vertices[index].patch = group.patch;
     }
     triangles[thread * 2] = thread * 4 + uint3(0, 1, 2);

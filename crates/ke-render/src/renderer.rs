@@ -54,7 +54,7 @@ impl Renderer {
         Ok(Self {
             device: device.clone(),
             output,
-            effects: Effects::new(device, assets.clone())?,
+            effects: Effects::new(device, assets.clone()),
             scene: Scene::new(device, assets)?,
             look: Look::default(),
             classic: Classic::new(device, output)?,
@@ -111,7 +111,9 @@ impl Renderer {
         let is_changed = Video::changes(shot);
         let picture = if is_changed { frame.texture("seen", self.output, frame.size_of(output)) } else { output };
         match (look, remaster) {
-            (Look::Remaster, Some(remaster)) => remaster.add(frame, scene, tables, shot, remaster_settings, picture)?,
+            (Look::Remaster, Some(remaster)) => {
+                remaster.add(frame, scene, tables, effects, shot, remaster_settings, picture)?;
+            }
             _ => classic.add(frame, scene, tables, effects, shot, picture)?,
         }
         if is_changed {

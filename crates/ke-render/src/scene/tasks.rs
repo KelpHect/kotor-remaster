@@ -28,6 +28,9 @@ shader_data! {
         /// The buffer with the tasks, and where they start in it.
         tasks: ViewIndex,
         first_task: u32,
+        /// What a pass has to tell its own shaders.
+        first_more: u32,
+        second_more: u32,
     }
 }
 
@@ -71,11 +74,22 @@ impl<S: Copy + PartialEq> Tasks<S> {
 impl<S: Copy> SentTasks<S> {
     /// Draws everything, each run with the pipeline for its state.
     pub(crate) fn draw(&self, commands: &mut Commands<'_>, pipeline: impl Fn(S) -> Pipeline) {
+        self.draw_with(commands, pipeline, [0; 2]);
+    }
+
+    /// The same for shaders that find two more numbers in `b0`, after the two that say where the tasks are.
+    pub(crate) fn draw_with(
+        &self,
+        commands: &mut Commands<'_>,
+        pipeline: impl Fn(S) -> Pipeline,
+        [first_more, second_more]: [u32; 2],
+    ) {
         for (state, run) in &self.runs {
             commands.pipeline(&pipeline(*state));
             for first in run.clone().step_by(MOST_GROUPS as usize) {
                 let first_task = self.tasks.offset() as u32 + first * 8;
-                commands.push(&Push { tasks: self.tasks.buffer().read_view(), first_task });
+                let tasks = self.tasks.buffer().read_view();
+                commands.push(&Push { tasks, first_task, first_more, second_more });
                 commands.dispatch_mesh([(run.end - first).min(MOST_GROUPS), 1, 1]);
             }
         }

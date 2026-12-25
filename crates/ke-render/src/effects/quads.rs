@@ -1,18 +1,17 @@
 use ke_assets::{Assets, Handle, State, Texture};
 use ke_formats::{Blending, ResRef};
 use ke_gpu::{
-    BlendMode, DepthTest, Device, Filter, MeshDesc, Outside, Pipeline, SamplerDesc, SamplerIndex, Sampling, ViewIndex,
-    shader_data,
+    BlendMode, DepthTest, Device, Filter, Format, MeshDesc, Outside, Pipeline, SamplerDesc, SamplerIndex, Sampling,
+    Shader, ViewIndex, shader_data,
 };
-use ke_graph::{Contents, Frame};
+use ke_graph::Frame;
 
-use super::{Mixing, QuadList, QuadRun};
+use super::{Mixing, Onto, QuadList, QuadRun};
 use crate::RenderError;
-use crate::classic::{COLOR, DEPTH};
-use crate::scene::{Canvas, Textures};
-use crate::shaders::effects::{QUADS_MS, QUADS_PS};
+use crate::scene::Textures;
+use crate::shaders::effects::QUADS_MS;
 
-/// Draws lists of quads into the picture.
+/// Draws lists of quads into the picture of a look.
 #[derive(Debug)]
 pub(crate) struct Quads {
     pipeline: Pipeline,
@@ -55,14 +54,15 @@ const MOST_GROUPS: u32 = 65_535;
 const PUNCH_THROUGH_LIMIT: f32 = 0.35;
 
 impl Quads {
-    pub(crate) fn new(device: &Device) -> Result<Self, RenderError> {
+    /// `pixel` gives them their colour.
+    pub(crate) fn new(device: &Device, pixel: &Shader, picture: Format, depth: Format) -> Result<Self, RenderError> {
         let pipeline = device.create_mesh_pipeline(&MeshDesc {
             name: "quads",
             amplification: None,
             mesh: &QUADS_MS,
-            pixel: Some(&QUADS_PS),
-            colors: &[COLOR],
-            depth_format: Some(DEPTH),
+            pixel: Some(pixel),
+            colors: &[picture],
+            depth_format: Some(depth),
             depth: DepthTest::ReadOnly,
             blend: BlendMode::Premultiplied,
             // Those that show their back were left out when the list was made.
@@ -80,7 +80,7 @@ impl Quads {
     pub(crate) fn add<'f>(
         &self,
         frame: &mut Frame<'f>,
-        canvas: &Canvas<'_, 'f>,
+        onto: &Onto<'_, 'f>,
         textures: &Textures,
         assets: &Assets,
         list: &QuadList,
@@ -117,9 +117,8 @@ impl Quads {
         let pushes: Vec<Push> = list.runs().iter().filter_map(push).collect();
         let pipeline = self.pipeline.clone();
         let mut pass = frame.pass("effects");
-        pass.constants(&canvas.view.constants());
-        pass.color(canvas.color, Contents::Keep);
-        pass.test_depth(canvas.depth);
+        onto.begin(&mut pass);
+        pass.test_depth(onto.depth);
         pass.record(move |commands| {
             commands.pipeline(&pipeline);
             for push in pushes {

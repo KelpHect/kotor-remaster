@@ -84,6 +84,10 @@ impl FrameView {
         Mat4::from_cols(x, y, w - cut * (w.dot(corner) / cut.dot(corner)), w).transpose()
     }
 
+    pub(crate) fn camera(&self) -> Camera {
+        self.view.camera
+    }
+
     pub(crate) fn eye(&self) -> Vec3 {
         self.view.camera.eye
     }

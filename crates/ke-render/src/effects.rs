@@ -9,6 +9,7 @@
 //! depends on that time: an emitter for 50 particles a second makes 30 at 60 pictures a second and 48 at 144. The steps
 //! here are those of the game, so every display shows what the original shows at 60 pictures a second.
 
+mod bent;
 mod blade;
 mod bolt;
 mod carrier;
@@ -46,12 +47,15 @@ pub use surfaces::{Hit, Surfaces};
 pub use view::View;
 pub use wind::{Gust, Wind};
 
+pub(crate) use bent::Bent;
 pub(crate) use grass::{Grass, GrassPass, GrassShow};
 pub(crate) use moving::MovingPicture;
 pub(crate) use obstacle::Obstacle;
 pub(crate) use quads::Quads;
 pub(crate) use world::Effects;
 
+use ke_frame::Camera;
+use ke_graph::{Contents, Pass, TextureId};
 use ke_math::{Vec3, Vec4};
 
 /// How many steps go by in a second.
@@ -82,5 +86,24 @@ impl Surroundings<'_> {
     /// Whether the camera sees something of a sphere.
     pub(crate) fn sees(&self, middle: Vec3, radius: f32) -> bool {
         self.sight.iter().all(|side| side.dot(middle.extend(1.0)) >= -radius)
+    }
+}
+
+/// What a look lets effects be drawn onto, and how their shaders see it.
+#[derive(Clone, Copy)]
+pub(crate) struct Onto<'a, 'f> {
+    /// Its colour targets, the picture first.
+    pub(crate) targets: &'a [TextureId<'f>],
+    pub(crate) depth: TextureId<'f>,
+    pub(crate) camera: Camera,
+    /// Gives a pass what its shaders find in `b2`: who looks, and what else the look needs there.
+    pub(crate) see: &'a dyn Fn(&mut Pass<'_, 'f>),
+}
+
+impl<'f> Onto<'_, 'f> {
+    /// Lets a pass draw over what is there.
+    fn begin(&self, pass: &mut Pass<'_, 'f>) {
+        (self.see)(pass);
+        self.targets.iter().for_each(|target| pass.color(*target, Contents::Keep));
     }
 }

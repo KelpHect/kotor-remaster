@@ -29,6 +29,14 @@ impl<'f> Targets<'f> {
     pub(crate) const MATTER: Format = Format::Rg8Unorm;
     pub(crate) const BAKED: Format = Format::Rgb10A2Unorm;
 
+    /// Those that solid surfaces fill, in the order of `Solid` in `solid.hlsli`: the formats of [`Self::solid`].
+    pub(crate) const SOLID: [Format; 6] =
+        [Self::PICTURE, Self::ALBEDO, Self::NORMAL, Self::MATTER, Self::BAKED, Self::MOTION];
+
+    pub(crate) fn solid(&self) -> [TextureId<'f>; 6] {
+        [self.picture, self.albedo, self.normal, self.matter, self.baked, self.motion]
+    }
+
     /// Those of the player's picture.
     pub(crate) fn new(frame: &mut Frame<'f>, size: Extent) -> Self {
         Self::named(frame, size, Name::from)

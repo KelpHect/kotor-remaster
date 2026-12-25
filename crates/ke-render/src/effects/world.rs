@@ -5,6 +5,7 @@ use ke_assets::{Assets, Hold, Priority, State, Texture};
 use ke_formats::area::Are;
 use ke_formats::gff::Gff;
 use ke_formats::{CodePage, ResRef, ResType, TwoDa};
+use ke_frame::Camera;
 use ke_gpu::Device;
 use ke_graph::Frame;
 use ke_math::{Affine3, Vec3, Vec4};
@@ -14,9 +15,9 @@ use super::flights::Flights;
 use super::sights::Sights;
 use super::weather::{Downfall, lightning};
 use super::{
-    Grass, GrassPass, GrassShow, Gust, Obstacle, Placement, QuadList, Quads, Surfaces, Surroundings, View, Wind,
+    Grass, GrassPass, GrassShow, Gust, Obstacle, Onto, Placement, QuadList, Quads, Surfaces, Surroundings, View, Wind,
 };
-use crate::scene::{self, Canvas, Extras, Figure, FigureId, Scene, Textures};
+use crate::scene::{self, Extras, Figure, FigureId, Scene, Textures};
 use crate::{RenderError, Shot};
 
 /// Everything that moves on its own, in a world and on the stages of the interface.
@@ -35,17 +36,16 @@ pub(crate) struct Effects {
     carriers: Carriers,
     /// For every stage what moves on its models.
     stages: Vec<Carriers>,
+    /// What was listed last.
     list: QuadList,
-    quads: Quads,
     grass: Option<Grass>,
     /// Keeps its textures loaded.
     grass_textures: Vec<Hold<Texture>>,
-    grass_pass: GrassPass,
 }
 
 impl Effects {
-    pub(crate) fn new(device: &Device, assets: Assets) -> Result<Self, RenderError> {
-        Ok(Self {
+    pub(crate) fn new(device: &Device, assets: Assets) -> Self {
+        Self {
             device: device.clone(),
             sights: Sights::new(assets.clone()),
             flights: Flights::default(),
@@ -58,11 +58,9 @@ impl Effects {
             carriers: Carriers::default(),
             stages: Vec::new(),
             list: QuadList::default(),
-            quads: Quads::new(device)?,
             grass: None,
             grass_textures: Vec::new(),
-            grass_pass: GrassPass::new(device)?,
-        })
+        }
     }
 
     /// The wind of the area.
@@ -234,11 +232,17 @@ impl Effects {
             })
     }
 
-    /// Adds the pass that draws the grass. The original does that after the rooms and before everything that stands in them.
+    /// Whether grass grows in the area.
+    pub(crate) fn has_grass(&self) -> bool {
+        self.grass.is_some()
+    }
+
+    /// Adds the pass that draws the grass.
     pub(crate) fn add_grass<'f>(
         &mut self,
         frame: &mut Frame<'f>,
-        canvas: &Canvas<'_, 'f>,
+        pass: &GrassPass,
+        onto: &Onto<'_, 'f>,
         scene: &Scene,
     ) -> Result<(), RenderError> {
         let Some(grass) = &mut self.grass else { return Ok(()) };
@@ -247,40 +251,33 @@ impl Effects {
             Some((texture.view, texture.sampler))
         };
         let show = GrassShow { share: self.carriers.share, shows: &|room| scene.shows_room(room), texture: &texture };
-        self.grass_pass.add(&self.device, frame, canvas, grass, &show)
+        pass.add(&self.device, frame, onto, grass, &show)
     }
 
-    /// Adds the pass that draws what moves in the world. Everything else is in the picture before.
-    pub(crate) fn add<'f>(
-        &mut self,
-        frame: &mut Frame<'f>,
-        canvas: &Canvas<'_, 'f>,
-        textures: &Textures,
-    ) -> Result<(), RenderError> {
+    /// Lists what moves in the world for a camera, and says whether there is anything.
+    pub(crate) fn list(&mut self, camera: &Camera) -> bool {
         self.list.clear();
         let falling = self.downfall.iter().flat_map(Downfall::sources);
-        self.carriers.draw(falling, &view(canvas), &mut self.list);
-        self.quads.add(frame, canvas, textures, &self.assets, &self.list)
+        self.carriers.draw(falling, &View::new(camera.eye, camera.forward, camera.up), &mut self.list);
+        !self.list.quads().is_empty()
     }
 
-    /// Adds the pass that draws what moves on a stage, after its models.
-    pub(crate) fn add_stage<'f>(
-        &mut self,
-        frame: &mut Frame<'f>,
-        canvas: &Canvas<'_, 'f>,
-        textures: &Textures,
-        stage: usize,
-    ) -> Result<(), RenderError> {
+    /// Lists what moves on a stage.
+    pub(crate) fn list_stage(&mut self, stage: usize, camera: &Camera) {
         self.list.clear();
         if let Some(stage) = self.stages.get(stage) {
-            stage.draw(std::iter::empty(), &view(canvas), &mut self.list);
+            stage.draw(std::iter::empty(), &View::new(camera.eye, camera.forward, camera.up), &mut self.list);
         }
-        self.quads.add(frame, canvas, textures, &self.assets, &self.list)
     }
-}
 
-/// From where a picture is taken.
-fn view(canvas: &Canvas<'_, '_>) -> View {
-    let camera = &canvas.view.camera;
-    View::new(camera.eye, camera.forward, camera.up)
+    /// Adds the pass that draws what was listed last. Everything else is in the picture before.
+    pub(crate) fn add<'f>(
+        &self,
+        frame: &mut Frame<'f>,
+        quads: &Quads,
+        onto: &Onto<'_, 'f>,
+        textures: &Textures,
+    ) -> Result<(), RenderError> {
+        quads.add(frame, onto, textures, &self.assets, &self.list)
+    }
 }

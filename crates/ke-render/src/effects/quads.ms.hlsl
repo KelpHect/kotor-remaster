@@ -1,5 +1,6 @@
 // Quads whose corners the processor has worked out.
 #include "effects/quads.hlsli"
+#include "scene/view.hlsli"
 
 // `Corner` in quad.rs.
 struct Corner {
@@ -34,7 +35,7 @@ void main(
         vertices[vertex].position = position;
         vertices[vertex].color = float4(uint4(corner.color, corner.color >> 8, corner.color >> 16, corner.color >> 24) & 0xff) / 255;
         vertices[vertex].uv = corner.uv;
-        vertices[vertex].distance = dot(corner.position - view.eye, view.forward);
+        vertices[vertex].world = corner.position;
     }
     triangles[thread * 2] = thread * 4 + uint3(0, 1, 2);
     triangles[thread * 2 + 1] = thread * 4 + uint3(0, 2, 3);

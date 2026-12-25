@@ -1,16 +1,18 @@
 use ke_formats::ResRef;
-use ke_gpu::{BlendMode, DepthTest, Device, MeshDesc, Pipeline, SamplerIndex, UploadSlice, ViewIndex, shader_data};
+use ke_gpu::{
+    BlendMode, DepthTest, Device, Format, MeshDesc, Pipeline, SamplerIndex, Shader, UploadSlice, ViewIndex, shader_data,
+};
 use ke_graph::{Contents, Frame};
 use ke_math::{Vec3, Vec4};
 
 use super::{FAR, Grass, Lightmaps, Sway, strength};
 use crate::RenderError;
-use crate::classic::{COLOR, DEPTH};
+use crate::effects::Onto;
 use crate::rows::{Copies, Row, rows};
-use crate::scene::{Canvas, FigureId};
-use crate::shaders::effects::grass::{BLADES_MS, BLADES_PS};
+use crate::scene::FigureId;
+use crate::shaders::effects::grass::BLADES_MS;
 
-/// Draws the grass around the camera.
+/// Draws the grass around the camera onto the targets of a look.
 #[derive(Debug)]
 pub(crate) struct GrassPass(Pipeline);
 
@@ -85,16 +87,23 @@ pub(crate) struct GrassShow<'a> {
 }
 
 impl GrassPass {
-    pub(crate) fn new(device: &Device) -> Result<Self, RenderError> {
+    /// `pixel` fills targets of these formats.
+    pub(crate) fn new(
+        device: &Device,
+        pixel: &Shader,
+        targets: &[Format],
+        depth: Format,
+        blend: BlendMode,
+    ) -> Result<Self, RenderError> {
         Ok(Self(device.create_mesh_pipeline(&MeshDesc {
             name: "grass",
             amplification: None,
             mesh: &BLADES_MS,
-            pixel: Some(&BLADES_PS),
-            colors: &[COLOR],
-            depth_format: Some(DEPTH),
+            pixel: Some(pixel),
+            colors: targets,
+            depth_format: Some(depth),
             depth: DepthTest::Write,
-            blend: BlendMode::Premultiplied,
+            blend,
             two_sided: true,
         })?))
     }
@@ -104,21 +113,20 @@ impl GrassPass {
         &self,
         device: &Device,
         frame: &mut Frame<'f>,
-        canvas: &Canvas<'_, 'f>,
+        onto: &Onto<'_, 'f>,
         grass: &mut Grass,
         show: &GrassShow<'_>,
     ) -> Result<(), RenderError> {
         let mut copies = Copies::default();
         let faces = grass.faces.send(device, frame, &mut copies)?;
         copies.add_pass(frame);
-        let Some((data, groups)) = lay_out(frame, canvas.view.camera.eye, grass, show)? else { return Ok(()) };
+        let Some((data, groups)) = lay_out(frame, onto.camera.eye, grass, show)? else { return Ok(()) };
         let pipeline = self.0.clone();
         let push = Push { data: data.buffer().read_view(), first: data.offset() as u32 };
         let mut pass = frame.pass("grass");
         pass.read(faces);
-        pass.constants(&canvas.view.constants());
-        pass.color(canvas.color, Contents::Keep);
-        pass.depth(canvas.depth, Contents::Keep);
+        onto.begin(&mut pass);
+        pass.depth(onto.depth, Contents::Keep);
         pass.record(move |commands| {
             commands.pipeline(&pipeline);
             commands.push(&push);
