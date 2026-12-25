@@ -489,6 +489,7 @@ impl Interface {
                 answer: layer.answer.take(),
                 changes: &mut asked,
                 output,
+                boxes: layer.look.boxes,
                 unknown: &mut self.unknown,
                 habits: &mut self.habits,
             };

@@ -4,9 +4,10 @@ use crate::common::goods::{BLADE, MEDPAC, SWORD};
 use crate::common::{Code, Play, nothing, ran};
 use ke_formats::gff::Value;
 use ke_formats::{Game, ResType};
-use ke_frame::{ItemCommand, ObjectId, SoundEvent};
+use ke_frame::{ItemCommand, ObjectId, SoundEvent, VisitView};
 use ke_game::item::{self, Screen, store};
 use ke_game::object::{Hook, Object};
+use ke_game::view;
 use ke_script::Action;
 
 fn goods(play: &Play, shop: ObjectId) -> Vec<(String, i32)> {
@@ -33,9 +34,13 @@ fn open(play: &mut Play, shop: ObjectId, up: i32, down: i32) {
     play.printed(hero, code.call(Action::OpenStore));
 }
 
-/// A shop with a sword for 100, medpacs for 10 that never run out and a stack of blades for 40, and a customer.
 fn market() -> (Play, ObjectId, ObjectId) {
-    let mut play = Play::with_rules(Game::K1);
+    market_of(Game::K1)
+}
+
+/// A shop with a sword for 100, medpacs for 10 that never run out and a stack of blades for 40, and a customer.
+fn market_of(game: Game) -> (Play, ObjectId, ObjectId) {
+    let mut play = Play::with_rules(game);
     play.uti("sword", SWORD, &[]);
     play.uti("medpac", MEDPAC, &[("AddCost", Value::U32(10))]);
     play.uti("blade", BLADE, &[("AddCost", Value::U32(40)), ("StackSize", Value::U16(3))]);
@@ -112,6 +117,24 @@ fn nobody_buys_on_credit_and_no_shop_wants_a_relic() {
     let sword = play.give(hero, "sword", 1);
     play.command(ItemCommand::Sell(sword));
     assert_eq!(play.inventory(hero).len(), 2, "this one only sells");
+}
+
+#[test]
+fn the_leader_of_k2_sells_what_it_wears() {
+    let (mut play, hero, shop) = market_of(Game::K2);
+    let [sword, knife] = ["sword", "knife"].map(|tag| play.give(hero, tag, 1));
+    play.put_on(hero, sword, 4);
+    play.put_on(hero, knife, 5);
+    open(&mut play, shop, 0, 0);
+    let worn = |play: &Play| match view(&play.world, &play.content, &play.output).visit.as_deref() {
+        Some(VisitView::Store(shop)) => shop.worn.iter().map(|goods| (goods.item.object, goods.price)).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(worn(&play), [(sword, 50), (knife, 20)]);
+    play.command(ItemCommand::Sell(sword));
+    assert_eq!((credits(&play, hero), worn(&play)), (50, vec![(knife, 20)]));
+    assert_eq!([4, 5].map(|slot| play.worn(hero, slot)), ["knife", ""], "the other weapon moves over");
+    assert_eq!(goods(&play, shop)[0], ("sword".into(), 2));
 }
 
 #[test]

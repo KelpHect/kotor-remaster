@@ -225,10 +225,11 @@ fn the_rows_of_k2_have_their_own_measures() {
         [color.x, color.y, color.z, alpha].map(|part| (part * 255.0).round_ties_even() as u8)
     };
 
+    // Their frames have the color that the layout gives its rows, which is white here.
     let things = drawn(108, vec![thing(1), thing(3), thing(400)], [800, 600]);
     assert_eq!(of(&things, "uibit_eqp_itm1"), [(rect([0.0, 0.0, 36.0, 36.0]), ink(color::LIT, 0.4))]);
-    assert_eq!(of(&things, "uibit_eqp_itm2"), [(rect([0.0, 36.0, 36.0, 72.0]), ink(color::FRAME, 1.0))]);
-    assert_eq!(of(&things, "uibit_eqp_itm3"), [(rect([0.0, 72.0, 36.0, 108.0]), ink(color::FRAME, 1.0))]);
+    assert_eq!(of(&things, "uibit_eqp_itm2"), [(rect([0.0, 36.0, 36.0, 72.0]), ink(color::WHITE, 1.0))]);
+    assert_eq!(of(&things, "uibit_eqp_itm3"), [(rect([0.0, 72.0, 36.0, 108.0]), ink(color::WHITE, 1.0))]);
     assert_eq!(of(&things, "sword")[1].0, rect([0.0, 36.0, 36.0, 72.0]));
 
     let skill = drawn(42, vec![Row::new("Persuade").looking(RowLook::Skill("persuade".into()))], [800, 600]);

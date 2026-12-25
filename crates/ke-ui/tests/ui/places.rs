@@ -27,10 +27,10 @@ const RIGHT: u8 = 0xCD;
 const DOWN: u8 = 0xD0;
 
 /// Rows of `baseitems.2da`.
-const LIGHTSABER: u16 = 8;
-const MASK: u16 = 44;
-const BELT: u16 = 47;
-const MEDICINE: u16 = 55;
+pub const LIGHTSABER: u16 = 8;
+pub const MASK: u16 = 44;
+pub const BELT: u16 = 47;
+pub const MEDICINE: u16 = 55;
 
 /// Somebody who has just come to a place.
 fn visit(game: InterfaceView) -> Player {
@@ -88,12 +88,12 @@ fn every_page_lies_on_the_display() {
 }
 
 /// The object with a number.
-fn id(number: u32) -> ObjectId {
+pub fn id(number: u32) -> ObjectId {
     ObjectId::new(number)
 }
 
 /// An item with the number of its object, a made-up name, its kind and how many there are.
-fn thing(number: u32, name: &str, base: u16, count: u32) -> ItemView {
+pub fn thing(number: u32, name: &str, base: u16, count: u32) -> ItemView {
     ItemView {
         object: id(number),
         name: Words::Own(name.into()),
@@ -106,7 +106,7 @@ fn thing(number: u32, name: &str, base: u16, count: u32) -> ItemView {
 }
 
 /// The party with what it carries: a belt, twelve packs and something that the story needs.
-fn party() -> MenuView {
+pub fn party() -> MenuView {
     let classes = vec![ClassView { class: 0, level: 3 }, ClassView { class: 1, level: 1 }];
     // It makes its wearer stronger by one.
     let strength = PropertyView { cost_table: 1, cost: 1, ..PropertyView::default() };
@@ -122,16 +122,16 @@ fn party() -> MenuView {
 }
 
 /// The game stops the time itself while the player is there.
-fn game(visit: VisitView) -> InterfaceView {
+pub fn game(visit: VisitView) -> InterfaceView {
     InterfaceView { menu: Arc::new(party()), visit: Some(Arc::new(visit)), paused: true, ..InterfaceView::default() }
 }
 
 fn container(items: Vec<ItemView>) -> Player {
-    visit(game(VisitView::Container(ContainerView { object: id(100), items })))
+    visit(game(VisitView::Container(ContainerView { object: id(100), items, ..ContainerView::default() })))
 }
 
 /// What the screens asked the game for since the last time, but for a pause.
-fn asked(player: &mut Player) -> Vec<Command> {
+pub fn asked(player: &mut Player) -> Vec<Command> {
     let mut commands = std::mem::take(&mut player.output.commands);
     commands.retain(|command| !matches!(command, Command::SetPaused(_)));
     commands
@@ -204,14 +204,15 @@ fn an_empty_container_takes_what_the_party_gives() {
     assert_eq!(asked(&mut player), given.map(Command::Item));
 
     // Another container begins with what is in it.
-    let other = ContainerView { object: id(101), items: vec![thing(30, "Mask", MASK, 1)] };
+    let items = vec![thing(30, "Mask", MASK, 1)];
+    let other = ContainerView { object: id(101), items, ..ContainerView::default() };
     player.game.visit = Some(Arc::new(VisitView::Container(other)));
     player.wait(0.0);
     assert_eq!((player.text("LBL_MESSAGE"), player.text("LB_ITEMS")), (player.string(393), "Mask".into()));
 }
 
 /// A shop with a cheap belt, a mask for much money, a lightsaber that nobody can pay and packs that never run out.
-fn shop() -> StoreView {
+pub fn shop() -> StoreView {
     let goods =
         |number, name, base, price, is_endless| GoodsView { item: thing(number, name, base, 1), price, is_endless };
     StoreView {
@@ -225,6 +226,7 @@ fn shop() -> StoreView {
             goods(44, "Pack", MEDICINE, 10, true),
         ],
         offers: vec![30, 5, 201],
+        ..StoreView::default()
     }
 }
 

@@ -257,7 +257,11 @@ pub(crate) fn visit(world: &World, content: &Content) -> Option<VisitView> {
     match world.supplies.screen? {
         Screen::Container(object) => {
             let items = carried(world, object)?.items().iter().filter_map(look).collect();
-            Some(VisitView::Container(ContainerView { object, items }))
+            let row = world.objects.get(object)?.placeable().and_then(|it| usize::try_from(it.appearance).ok());
+            let is_searched = row.zip(content.table("placeables")).is_some_and(|(row, table)| {
+                content.game() == Game::K2 && table.int(row, table.column("usesearch")).unwrap_or(0) != 0
+            });
+            Some(VisitView::Container(ContainerView { object, is_searched, items }))
         }
         Screen::Store(object) => {
             let shop = world.objects.get(object)?.store()?;
@@ -266,12 +270,16 @@ pub(crate) fn visit(world: &World, content: &Content) -> Option<VisitView> {
                 Some(GoodsView { item: look(id)?, price: store::price(world, object, *id), is_endless })
             });
             let offers = world.supplies.items.items().iter().map(|id| store::offer(world, object, *id));
+            let worn = store::worn(world, content).into_iter().filter_map(|id| {
+                Some(GoodsView { item: look(&id)?, price: store::offer(world, object, id), is_endless: false })
+            });
             Some(VisitView::Store(StoreView {
                 object,
                 sells: shop.sells,
                 buys: shop.buys,
                 goods: goods.collect(),
                 offers: offers.collect(),
+                worn: worn.collect(),
             }))
         }
         Screen::Workbench(open) => Some(VisitView::Workbench(WorkbenchView {

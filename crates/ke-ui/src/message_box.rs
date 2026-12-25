@@ -1,14 +1,18 @@
 use std::sync::Arc;
 
+use ke_formats::Game;
+
 use crate::control::{Kind, List};
 use crate::source::Library;
-use crate::{Answer, Extent, Look, Row, Screen, Sound, Ui};
+use crate::{Adjust, Answer, Color, Extent, Look, Row, Screen, Sound, Ui, color};
 
 /// A box with a text and one or two buttons that has to be answered first (K1 0x00626df0).
 #[derive(Debug)]
 pub(crate) struct MessageBox {
     message: Message,
     stops_game: bool,
+    /// K2: the color of its frames.
+    frame: Color,
 }
 
 /// What a box says, and where its parts go for that.
@@ -53,7 +57,7 @@ struct Places {
 
 /// How large the box can become, and the width of the scroll bar when that isn't enough.
 const MOST: [i32; 2] = [440, 280];
-const BAR: i32 = 16;
+pub(crate) const BAR: i32 = 16;
 
 /// The side of the picture over the text, for which the box has to be taller, and how far it is from the upper edge.
 const ICON: i32 = 32;
@@ -61,7 +65,12 @@ const ABOVE_ICON: i32 = 10;
 
 impl MessageBox {
     pub(crate) fn new(text: Arc<str>, can_decline: bool) -> Self {
-        Self { message: Message { can_decline, ..Message::new(text) }, stops_game: false }
+        Self { message: Message { can_decline, ..Message::new(text) }, stops_game: false, frame: color::FRAME }
+    }
+
+    /// The same box with frames of another color in K2.
+    pub(crate) fn framed(self, frame: Option<Color>) -> Self {
+        Self { frame: frame.unwrap_or(self.frame), ..self }
     }
 
     /// The same box, for which the game waits.
@@ -90,14 +99,8 @@ impl Message {
         }
     }
 
-    /// Fills the list at a place. Says whether the text is too tall for it (K1 0x006252f0).
     fn fill(&self, list: &mut List, library: &mut Library, place: Extent, bar_width: i32) -> bool {
-        list.list.place_with_bar(place, bar_width);
-        list.row_extent.width = list.list.inside().width - 2 * list.list.padding;
-        list.content.clear();
-        list.show(&[Row::fitting(&*self.text)], library);
-        list.list.select(Some(0));
-        list.list.is_oversized()
+        fill(list, library, &self.text, place, bar_width)
     }
 
     /// Makes the box as large as its text needs, first wider, then taller by whole lines (K1 0x006253a0).
@@ -187,6 +190,16 @@ impl Message {
     }
 }
 
+/// Fills a list at a place with a text. Says whether that is too tall for it (K1 0x006252f0).
+pub(crate) fn fill(list: &mut List, library: &mut Library, text: &str, place: Extent, bar_width: i32) -> bool {
+    list.list.place_with_bar(place, bar_width);
+    list.row_extent.width = list.list.inside().width - 2 * list.list.padding;
+    list.content.clear();
+    list.show(&[Row::fitting(text)], library);
+    list.list.select(Some(0));
+    list.list.is_oversized()
+}
+
 /// How wide a button is for its text in one line.
 fn button_width(ui: &mut Ui, tag: &str, own_text: Option<Arc<str>>) -> Option<i32> {
     let control = ui.panel.find(tag)?;
@@ -205,6 +218,13 @@ fn button_width(ui: &mut Ui, tag: &str, own_text: Option<Arc<str>>) -> Option<i3
 impl Screen for MessageBox {
     fn look(&self) -> Look {
         Look { layout: "confirm", first: "BTN_OK", stops_game: self.stops_game, ..Look::default() }
+    }
+
+    fn adjust(&self, layout: &mut Adjust) {
+        // K2 0x0075bbe0.
+        if layout.game() == Game::K2 {
+            layout.tint(self.frame, color::LIT);
+        }
     }
 
     fn update(&mut self, ui: &mut Ui) {

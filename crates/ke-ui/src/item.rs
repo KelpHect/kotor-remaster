@@ -23,6 +23,12 @@ pub(crate) fn worn_row(ui: &mut Ui, item: &ItemView, state: ItemState) -> Row {
     Row { text: format!("{} ({})", row.text, ui.string(WORN)), ..row }
 }
 
+/// Whether two items are of the same sort, so that they could lie on one stack.
+pub(crate) fn are_alike(one: &ItemView, other: &ItemView) -> bool {
+    let sort = |item: &ItemView| (item.base, item.charges);
+    sort(one) == sort(other) && (&one.name, &one.icon, &one.properties) == (&other.name, &other.icon, &other.properties)
+}
+
 /// What is told about an item: what it takes and does, and then its description (K1 0x0055f340).
 pub fn text(ui: &mut Ui, item: &ItemView) -> String {
     let description = ui.words(&item.description);

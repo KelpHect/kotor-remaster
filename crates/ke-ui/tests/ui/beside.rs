@@ -60,6 +60,7 @@ impl Screen for Probe {
 
 const MAIN: Look = Look { layout: "main", first: "BUTTON", takes_keys: true, ..NOTHING };
 const NOTHING: Look = Look {
+    boxes: None,
     layout: "",
     parts: &[],
     first: "",

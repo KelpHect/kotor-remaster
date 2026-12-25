@@ -202,6 +202,7 @@ const NOTHING: Page = Page {
         first: "",
         unused: &[],
         fleeting: &["BTN_BACK", "BTN_DEFAULT"],
+        boxes: None,
         backdrop: Some("back"),
         placement: Placement::Middle,
         parts: &[],

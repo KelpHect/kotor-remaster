@@ -1,5 +1,6 @@
 use ke_frame::{BenchItem, BenchKind, Command, ItemCommand, ItemView, VisitView, WorkbenchView};
 
+use super::k2_workbench::Upgradable;
 use super::leaves;
 use super::upgrade::Upgrade;
 use crate::{Adjust, ItemState, Look, Row, Screen, Ui, item};
@@ -75,6 +76,10 @@ impl Screen for Workbench {
         if leaves(ui, Some("BTN_BACK")) {
             ui.command(Command::Item(ItemCommand::Close));
         }
+    }
+
+    fn in_k2(self) -> Box<dyn Screen> {
+        Box::new(Upgradable::default())
     }
 }
 

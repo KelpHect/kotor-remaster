@@ -52,7 +52,7 @@ pub(crate) fn boxed(game: Game, screen: impl Screen + 'static) -> Box<dyn Screen
 }
 
 /// The fixed facts about a [`Screen`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Look {
     /// The name of the layout in K1. K2 has the same ones, and [`Source::layout`](crate::Source::layout) is asked for its
     /// names.
@@ -69,6 +69,8 @@ pub struct Look {
     /// The art around it, for a screen that covers the whole display: `back` for most of them. A screen without it leaves
     /// the ones below in sight.
     pub backdrop: Option<&'static str>,
+    /// K2: the color of the frames of boxes that this screen opens, if not the usual one (0x0075bbe0).
+    pub boxes: Option<Color>,
     /// Where it lies on the display.
     pub placement: Placement,
     /// Whether it only shows something, such as what somebody calls out. The pointer and the keys go to the screen below.
@@ -260,6 +262,17 @@ impl Adjust<'_> {
         }
     }
 
+    /// Gives the frames of the whole screen and of its buttons one color, and the texts of the buttons another.
+    pub(crate) fn tint(&mut self, frame: Color, text: Color) {
+        self.panel.border.color = frame;
+        for control in &mut self.panel.controls {
+            if let Kind::Face(face) = &mut control.kind {
+                face.plain.color = frame;
+                face.text.color = text;
+            }
+        }
+    }
+
     /// Lets the rows of a list be chosen by a click only, not by pointing at them.
     pub fn choose_by_click(&mut self, tag: &str) {
         if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
@@ -429,6 +442,8 @@ pub struct Ui<'a> {
     pub(crate) answer: Option<Answer>,
     pub(crate) changes: &'a mut Vec<Change>,
     pub(crate) output: &'a mut Output,
+    /// See [`Look::boxes`].
+    pub(crate) boxes: Option<Color>,
     pub(crate) unknown: &'a mut Vec<String>,
     /// What the player looked at last in the menu.
     pub(crate) habits: &'a mut Habits,
@@ -1142,22 +1157,22 @@ impl Ui<'_> {
 
     /// Tells the player something in a box with one button.
     pub fn tell(&mut self, text: impl Into<Arc<str>>) {
-        self.open(MessageBox::new(text.into(), false));
+        self.open(MessageBox::new(text.into(), false).framed(self.boxes));
     }
 
     /// Tells the player something while the game waits, with a picture over the text if there is one.
     pub fn tell_meanwhile(&mut self, text: impl Into<Arc<str>>, icon: Option<&str>) {
-        self.open(MessageBox::new(text.into(), false).stopping_game().with_icon(icon));
+        self.open(MessageBox::new(text.into(), false).framed(self.boxes).stopping_game().with_icon(icon));
     }
 
     /// Asks the player something in a box with two buttons. [`Ui::answer`] has the answer later.
     pub fn ask(&mut self, text: impl Into<Arc<str>>) {
-        self.open(MessageBox::new(text.into(), true));
+        self.open(MessageBox::new(text.into(), true).framed(self.boxes));
     }
 
     /// Asks the player something while the game waits.
     pub fn ask_meanwhile(&mut self, text: impl Into<Arc<str>>) {
-        self.open(MessageBox::new(text.into(), true).stopping_game());
+        self.open(MessageBox::new(text.into(), true).framed(self.boxes).stopping_game());
     }
 
     /// The answer that a screen opened by this one has just given.

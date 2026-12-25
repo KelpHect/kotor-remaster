@@ -3,7 +3,7 @@ use ke_frame::{Command, ItemCommand, ItemView, ObjectId, VisitView};
 use super::leaves;
 use crate::{Adjust, Direction, ItemState, Look, PadButton, Row, Screen, Sound, Ui, item};
 
-/// The inside of a container, or what somebody has left behind (K1 0x006b6dc0).
+/// The inside of a container, or what somebody has left behind (K1 0x006b6dc0, K2 0x008b1ea0).
 #[derive(Debug, Default)]
 pub struct Container {
     /// Whose inside it is.
@@ -18,6 +18,8 @@ const ITEMS: &str = "LB_ITEMS";
 const GIVING: u32 = 392;
 const TAKING: u32 = 393;
 const EMPTY: u32 = 394;
+/// K2: the same for a body.
+const EMPTY_BODY: u32 = 119_906;
 
 /// The words for taking and for giving on the buttons, and those before them on the button that leads to the other one.
 const TAKE: u32 = 38542;
@@ -55,7 +57,7 @@ impl Screen for Container {
         }
         self.gives ^= has_switched;
 
-        // K1 0x006b8130, 0x006b8410.
+        // K1 0x006b8130, 0x006b8410, K2 0x008b29e0, 0x008b2f70.
         let game = ui.game;
         let items: Vec<&ItemView> = if self.gives {
             game.menu.items.iter().filter(|item| !item.is_plot).collect()
@@ -65,6 +67,7 @@ impl Screen for Container {
         let [message, accept, other] = match (self.gives, items.is_empty()) {
             (true, _) => [GIVING, GIVE, TAKE],
             (false, false) => [TAKING, TAKE, GIVE],
+            (false, true) if container.is_searched => [EMPTY_BODY, TAKE, GIVE],
             (false, true) => [EMPTY, TAKE, GIVE],
         };
         for (tag, text) in [("LBL_MESSAGE", message), ("BTN_OK", accept)] {

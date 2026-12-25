@@ -1,3 +1,4 @@
+use ke_formats::Game;
 use ke_frame::{ItemView, PropertyView};
 
 use crate::Ui;
@@ -142,12 +143,29 @@ fn names(ui: &mut Ui, view: PropertyView) -> Names {
     }
 }
 
-/// What an upgrade adds to an item, one property in a line, in the order of their letters (K1 0x0055f510, 0x0055e180).
+/// What an upgrade adds to an item, one property in a line, in the order of their letters (K1 0x0055f510, 0x0055e180). K2 has
+/// a shorter list of the first five (0x00615ff0).
 pub(super) fn properties(ui: &mut Ui, properties: &[PropertyView]) -> String {
+    if ui.game() == Game::K2 {
+        return properties.iter().take(5).map(|view| short_line(ui, *view)).collect();
+    }
     let mut lines: Vec<String> = properties.iter().map(|view| property_line(ui, *view)).collect();
     lines.sort();
     let title = ui.string(texts::PROPERTIES);
     lines.into_iter().fold(format!("{title}:\n"), |text, line| text + &line + "\n")
+}
+
+fn short_line(ui: &mut Ui, view: PropertyView) -> String {
+    let Names { property: mut line, subject, cost, .. } = names(ui, view);
+    if !cost.is_empty() {
+        line += if line.ends_with('+') { "" } else { ": " };
+        line += &cost;
+    }
+    if !subject.is_empty() {
+        line += if cost.is_empty() { ": " } else { ", " };
+        line += &subject;
+    }
+    line + "\n"
 }
 
 fn property_line(ui: &mut Ui, view: PropertyView) -> String {

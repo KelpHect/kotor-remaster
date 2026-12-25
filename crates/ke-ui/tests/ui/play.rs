@@ -494,7 +494,8 @@ fn the_buttons_keys_and_portraits_open_the_menu() {
 #[ignore = "needs KOTOR_INSTALL"]
 fn places_and_the_choice_of_companions_open_when_the_game_says_so() {
     let mut player = fighter();
-    player.game.visit = Some(Arc::new(VisitView::Container(ContainerView { object: CRATE, items: Vec::new() })));
+    player.game.visit =
+        Some(Arc::new(VisitView::Container(ContainerView { object: CRATE, ..ContainerView::default() })));
     player.wait(0.0);
     assert_eq!(player.screen(), "container");
     player.game.visit = None;

@@ -30,6 +30,8 @@ pub enum VisitView {
 pub struct ContainerView {
     /// The placeable.
     pub object: ObjectId,
+    /// K2: whether it is searched instead of opened, as a body is (K2 0x008b29e0: `usesearch` of `placeables.2da`).
+    pub is_searched: bool,
     /// What is in it, in its own order.
     pub items: Vec<ItemView>,
 }
@@ -47,6 +49,8 @@ pub struct StoreView {
     pub goods: Vec<GoodsView>,
     /// What it pays for one of each of [`MenuView::items`](crate::MenuView::items), in their order.
     pub offers: Vec<u32>,
+    /// K2: what the leader wears and could sell, too, by its places, with what the shop pays for it (K2 0x008b5510).
+    pub worn: Vec<GoodsView>,
 }
 
 /// Something that a shop sells.

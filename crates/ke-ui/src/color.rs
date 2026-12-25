@@ -24,6 +24,11 @@ pub const LIT: Color = both([0.98, 1.0, 0.0], [0.7, 0.7, 0.6]);
 pub const PLAIN: Color = both([0.0, 0.66, 0.98], [0.1, 0.7, 0.55]);
 /// The frames of the key mappings (K1 0x007a2390, K2 0x00a7fde8).
 pub const FRAME: Color = both([0.0, 0.64, 0.96], [0.05, 0.35, 0.27]);
+/// The frames of the shops and of Pazaak in K2 (0x00a7fddc), and those of its workbenches and of the galaxy map (0x00a7fe3c).
+pub(crate) const GOLD_FRAME: Color = both([0.0, 0.64, 0.96], [0.31, 0.25, 0.09]);
+pub(crate) const BLUE_FRAME: Color = both([0.0, 0.64, 0.96], [0.0, 0.33, 0.5]);
+/// The text of a page with such frames (K2 0x00a7fd64).
+pub(crate) const BLUE: Color = both([0.0, 0.66, 0.98], [0.0, 0.66, 0.98]);
 /// Something that was changed or is new (K1 0x007a23fc, K2 0x00a7fe48).
 pub const CHANGED: Color = both([0.95, 0.0, 0.85], [0.95, 0.66, 0.3]);
 /// Something the character has or gets, and a number that something makes better (K1 0x007a23e4, K2 0x00a7fe48).

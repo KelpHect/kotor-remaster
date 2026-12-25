@@ -1,15 +1,18 @@
 //! Shops.
 
+use ke_formats::Game;
 use ke_formats::objects::Utm;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
+use ke_rules::Slot;
 
 use super::inventory::{
     Inventory, Stow, are_alike, carried, carried_mut, copy, discard, hand_over, item, item_mut, set_holder, split,
     stow, take_from, take_out,
 };
-use super::{Coin, cost, purse, purse_mut};
+use super::{Coin, cost, purse, purse_mut, wear};
 use crate::content::Content;
+use crate::object::Object;
 use crate::world::World;
 
 /// What only shops have.
@@ -127,13 +130,30 @@ pub(super) fn buy(world: &mut World, content: &Content, store: ObjectId, id: Obj
     true
 }
 
-/// The party sells one of an item (K1 0x006c0d80). Whether the shop took it.
+/// K2: what the leader wears and could sell without taking it off before, by its places (K2 0x008b5510).
+pub(super) fn worn(world: &World, content: &Content) -> Vec<ObjectId> {
+    use Slot::{CreatureBite, CreatureHide, CreatureLeft, CreatureRight};
+    let leader = world.objects.get(world.party.leader()).and_then(Object::creature);
+    let leader = leader.filter(|_| content.game() == Game::K2);
+    let worn = leader.into_iter().flat_map(|leader| leader.goods.worn.iter());
+    let goods = worn.filter(|(slot, _)| ![CreatureBite, CreatureHide, CreatureLeft, CreatureRight].contains(slot));
+    goods.map(|(_, id)| id).collect()
+}
+
+/// The party sells one of an item (K1 0x006c0d80, K2 0x008b61c0). Whether the shop took it.
 pub(super) fn sell(world: &mut World, content: &Content, store: ObjectId, id: ObjectId) -> bool {
     let seller = world.party.player;
-    let is_there = carried(world, seller).is_some_and(|items| items.contains(id));
+    let is_worn = worn(world, content).contains(&id);
+    let is_there = is_worn || carried(world, seller).is_some_and(|items| items.contains(id));
     let is_wanted = world.objects.get(store).and_then(|store| store.store()).is_some_and(|store| store.buys);
     let is_for_sale = world.objects.get(id).is_some_and(|item| is_there && is_wanted && !item.plot);
     let offer = offer(world, store, id);
+    let id = if is_worn && is_for_sale {
+        let leader = world.party.leader();
+        wear::take_off(world, content, leader, id, true).unwrap_or(id)
+    } else {
+        id
+    };
     let Some(count) = item(world, id).filter(|_| is_for_sale).map(|item| item.count) else { return false };
     let Some(one) = (if count > 1 { split(world, id, 1) } else { Some(id) }) else { return false };
     if let Some(purse) = purse_mut(world, seller) {

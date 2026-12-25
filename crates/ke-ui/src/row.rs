@@ -86,6 +86,8 @@ pub enum ItemState {
     Refused,
     /// The player hasn't seen it yet.
     New,
+    /// K2: there is nothing to be done with it here (0x008ce930, 0x008d3900).
+    Unfit,
 }
 
 /// A feat or power in a [`RowLook::Chain`].
@@ -190,7 +192,9 @@ impl Row {
                 if size > 0 {
                     let across = if size == 2 && game == Game::K2 { Across::Right } else { Across::Center };
                     let alignment = Alignment { across, down: Down::Bottom };
-                    state.second = Text::new(library.font("fnt_d16x16"), color::PLAIN, alignment, false);
+                    // In K2 it has the color of the name (0x008b3c00, 0x008d0780).
+                    let color = Both(color::PLAIN.0, face.text.color.1);
+                    state.second = Text::new(library.font("fnt_d16x16"), color, alignment, false);
                     state.second.set(&count.to_string());
                 }
             }
@@ -279,10 +283,13 @@ impl Row {
             }
             RowLook::Item { state: item, .. } => {
                 let frame = match item {
-                    ItemState::Usual => USUAL,
+                    // The lists of K2 have frames of different colors (0x008b38e0).
+                    ItemState::Usual => Frame { plain: Both(USUAL.plain.0, face.plain.color.1), ..USUAL },
                     ItemState::Refused => REFUSED,
                     ItemState::New => NEW,
+                    ItemState::Unfit => UNFIT,
                 };
+                let color = if *item == ItemState::Unfit && !lit { Some(color::DISABLED) } else { look.color };
                 let icon = IconLook { side: state.side, style: FillStyle::Stretched, frame };
                 // K1 0x006b7680.
                 let strength = if light.is_usable { frame.strength } else { 0.0 };
@@ -291,7 +298,7 @@ impl Row {
                 icon.draw(
                     state,
                     &face,
-                    &FaceState { frame: Some(Frame { strength, ..frame }), ..look },
+                    &FaceState { frame: Some(Frame { strength, ..frame }), color, ..look },
                     canvas,
                     place,
                     pulse,
@@ -391,6 +398,7 @@ pub(crate) struct RowLight {
 const USUAL: Frame = Frame { plain: Both(color::PLAIN.0, color::FRAME.1), strength: 1.0, lit: color::LIT };
 const REFUSED: Frame = Frame { plain: color::REFUSED, strength: 1.0, lit: color::REFUSED };
 const NEW: Frame = Frame { plain: color::CHANGED, strength: 0.5, lit: color::CHANGED };
+const UNFIT: Frame = Frame { plain: color::DISABLED, strength: 1.0, lit: color::LIT };
 const MARKED: Frame = Frame { plain: color::CHANGED, strength: 1.0, lit: color::LIT };
 
 /// How a row looks that has an icon in a hexagon at its left end.
@@ -422,12 +430,14 @@ impl IconLook {
         let icon = Border { fill: state.icons[0], ..Border::picture(self.style) };
         let way = (side - self.side) / 2;
         icon.draw(canvas, Extent::new(place.left + way, place.top + way, self.side, self.side), 1.0, pulse);
-        let text_place = Extent { left: place.left + side, width: place.width - side, ..place };
+        // However tall the list makes the row (K1 0x006b5270, 0x006ab8e0, K2 0x008b0c30).
+        let text_place = Extent { left: place.left + side, width: place.width - side, ..square };
         face.draw(&mut state.text, look, canvas, text_place, pulse);
         // The number of things lies in a box that is part of the hexagon's picture. In K2 it is a unit larger.
         let (width, more) = Both((42, 0), (55, 1)).of(canvas.game());
         let width = if state.second.len() <= 2 { 21 } else { width };
         let count_place = Extent::new(place.left + side - width, place.top + side - 19, width + more, 19 + more);
-        state.second.draw(canvas, count_place, color::PLAIN, 1.0, pulse);
+        let color = state.second.color;
+        state.second.draw(canvas, count_place, color, 1.0, pulse);
     }
 }
