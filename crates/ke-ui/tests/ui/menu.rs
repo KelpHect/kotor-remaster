@@ -470,9 +470,16 @@ fn the_abilities_are_shown_with_their_numbers() {
     player.press("BTN_MAP");
     player.press("BTN_ABI");
     assert_eq!(player.text("LBL_NAME"), player.string(151));
-    // Without powers there is no way to them.
+    // Each list remembers what was chosen in it.
+    player.press_row("LB_ABILITY", 1);
+    let chosen = player.text("LBL_NAME");
+    player.press("BTN_SKILLS");
+    assert_eq!(numbers(&player), ["0", "+1", "1"]);
+    player.press("BTN_FEATS");
+    assert_eq!((player.text("LBL_NAME"), chosen), (player.string(152), player.string(152)));
+    // Whoever doesn't use the Force has no way to powers.
     player.press("BTN_POWERS");
-    menu(&mut player).people[0].powers.clear();
+    menu(&mut player).people[0].force_points = None;
     player.wait(0.0);
     assert_eq!((player.find("BTN_POWERS"), player.rows("LB_ABILITY").len()), (None, 8));
 }

@@ -10,9 +10,11 @@ pub struct Abilities {
     people: People,
     /// What is shown, which changes with the person: not everybody has powers.
     shown: Option<Kind>,
+    /// The row and the ability in it that are chosen among the skills, the powers and the feats.
+    chosen: [(usize, usize); 3],
 }
 
-/// What the page can show, in the order in which K1 numbers it.
+/// What the page can show, in the order in which K1 numbers it, which is that of [`TABS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Skills,
@@ -82,17 +84,21 @@ fn show_power(ui: &mut Ui, person: &PersonView, power: PowerView) {
     show_numbers(ui, [cost, adjustment, total], values, -power.surcharge);
 }
 
+fn uses_the_force(person: &PersonView) -> bool {
+    person.force_points.is_some()
+}
+
 impl Abilities {
     /// What is shown for a person: what the player looked at last, if this one has it (K1 0x006adb00).
     fn kind(ui: &Ui, person: &PersonView) -> Kind {
         match TABS[ui.habits.abilities].1 {
-            Kind::Powers if person.powers.is_empty() => Kind::Skills,
+            Kind::Powers if !uses_the_force(person) => Kind::Skills,
             kind => kind,
         }
     }
 
     /// Fills the list, and shows the numbers of what is chosen in it. Returns what that is.
-    fn show_list(ui: &mut Ui, person: &PersonView, kind: Kind, is_fresh: bool) -> Option<About> {
+    fn show_list(&mut self, ui: &mut Ui, person: &PersonView, kind: Kind, is_fresh: bool) -> Option<About> {
         let rows: Vec<Row> = match kind {
             Kind::Skills => (0..person.skills.len())
                 .map(|row| {
@@ -110,10 +116,13 @@ impl Abilities {
             }
         };
         ui.list(LIST, &rows);
+        let remembered = &mut self.chosen[kind as usize];
         if is_fresh {
-            ui.choose(LIST, 0);
+            ui.choose(LIST, remembered.0);
+            ui.choose_column(LIST, remembered.1);
         }
         let (row, column) = (ui.chosen(LIST)?, ui.column(LIST));
+        *remembered = (row, column);
         let chosen = match kind {
             Kind::Skills => {
                 show_skill(ui, *person.skills.get(row)?);
@@ -149,6 +158,9 @@ impl Screen for Abilities {
     fn update(&mut self, ui: &mut Ui) {
         let game = ui.game;
         let mut is_fresh = self.people.choose(ui);
+        if is_fresh {
+            self.chosen = Default::default();
+        }
         for (number, (tag, _)) in TABS.into_iter().enumerate() {
             if ui.pressed(tag) {
                 ui.habits.abilities = number;
@@ -166,14 +178,14 @@ impl Screen for Abilities {
                     Kind::Feats => lessons::FEATS,
                 });
             }
-            if person.powers.is_empty() {
+            if !uses_the_force(person) {
                 ui.hide("BTN_POWERS");
             }
             if let Some((tag, _)) = TABS.into_iter().find(|(_, tab)| *tab == kind) {
                 ui.color(tag, color::LIT);
             }
             ui.picture("LBL_PORTRAIT", &person.portrait);
-            let about = Self::show_list(ui, person, kind, is_fresh);
+            let about = self.show_list(ui, person, kind, is_fresh);
             if kind == Kind::Feats || about.is_none() {
                 for tag in NUMBERS.as_flattened() {
                     ui.hide(tag);

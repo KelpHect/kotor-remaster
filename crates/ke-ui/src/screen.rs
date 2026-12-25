@@ -934,6 +934,16 @@ impl Ui<'_> {
         list.map_or(0, |list| list.column)
     }
 
+    /// Chooses an ability of the chosen row of a list.
+    pub fn choose_column(&mut self, tag: &str, column: usize) {
+        if let Some(control) = self.control(tag)
+            && let Some(list) = self.panel.controls[control].as_list_mut()
+        {
+            list.column = column;
+            list.keep_column();
+        }
+    }
+
     /// Shows a text of any length in a list box, which scrolls it when it is too long.
     pub fn description(&mut self, tag: &str, text: impl Into<String>) {
         let row = Row::fitting(text);
