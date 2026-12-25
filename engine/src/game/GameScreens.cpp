@@ -302,8 +302,10 @@ std::string GameScreens::stateKey() const
         key += "|c" + std::to_string(gui_.listCellValue("LB_ABILITY")); // a feat row's icon is picked inside its row
     }
     if (bound_ == "character") {
-        const CharacterSheet& points = game_.character();
-        key += "|p" + std::to_string(points.attributePoints) + "." + std::to_string(points.skillPoints) + "." + std::to_string(points.featPoints);
+        const CharacterSheet& points = viewedSheet();
+        key += "|p" + std::to_string(points.attributePoints) + "." + std::to_string(points.skillPoints)
+            + "." + std::to_string(points.featPoints) + "." + std::to_string(points.powerPoints)
+            + "." + std::to_string(game_.levelUpPending());
     }
     if (bound_ == "equip") {
         key += "|f" + std::to_string(game_.feedbackOptions()) + "." + std::to_string(game_.character().feats.size());

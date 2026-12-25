@@ -18,6 +18,7 @@ struct LanguageInfo {
 const std::vector<LanguageInfo>& supportedLanguages();
 const char* languageName(std::uint32_t id);
 int languageId(const std::string& nameOrId); // -1 when unknown
+std::filesystem::path k2VoiceFile(const std::filesystem::path& root, const std::string& resref);
 
 // KotOR 1 localization: TLK language selection and the localized voice/LIP
 // path conventions. The install's dialog.tlk is the language of record; a

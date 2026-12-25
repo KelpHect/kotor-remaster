@@ -97,9 +97,13 @@ use end_door10
 module end_m01ab timeout=60
 dialogue first timeout=20 optional
 idle 3
+# Fight from the doorway with the starting pistol and the armor from the first deck.
+equip g_a_class4001
+equip g_w_blstrpstl001
 goto end_door01 stop=2.5 timeout=90
 use end_door01
 fight range=14 timeout=90 heal=65
+equip g_w_lngswrd01
 idle 2
 autodialogue off
 use footlker

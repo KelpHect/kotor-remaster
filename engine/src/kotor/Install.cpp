@@ -1,5 +1,6 @@
 #include "kotor/Formats.h"
 #include "kotor/CaseFs.h"
+#include "kotor/Localization.h"
 #include "kotor/Mods.h"
 #include "kotor/ResourceMisses.h"
 
@@ -620,6 +621,20 @@ std::optional<std::vector<std::uint8_t>> Install::findUnpatched(const std::strin
             }
             missGuard.hit = true;
             return bytes;
+        }
+    }
+    if (type == 4 && profile_.kind == GameKind::KotOR2) {
+        if (const auto file = k2VoiceFile(root_, wanted); !file.empty()) {
+            if (auto bytes = readWholeFile(file); !bytes.empty()) {
+                if (source) {
+                    *source = file.string();
+                }
+                if (pack) {
+                    *pack = 0;
+                }
+                missGuard.hit = true;
+                return bytes;
+            }
         }
     }
     // Passes 2-4: ERF/RIM tables in precedence order.

@@ -816,8 +816,20 @@ int runScriptTest(GameSession& game)
         dismissDialogue(game);
         game.attackNearestHostile();
         int steps = 0;
+        bool interrupted = false;
         while (steps < 3600 && !game.playerDead() && !game.scene().entities[hostile].dead) {
-            updateFighting(game);
+            // end_cut04 interrupts the fight. Let its dialogue scripts run before clicking the soldier again.
+            if (game.dialogue().active) {
+                interrupted = true;
+                if (!game.dialoguePaused() && !game.dialogueLineSpeaking() && !game.dialogue().options.empty()) {
+                    game.chooseDialogueOption(0);
+                }
+            } else if (interrupted && !game.controlLocked() && !game.scriptPauseActive() && !game.moviePlaying()
+                       && game.controlledQueueSize() == 0 && game.scene().entities[hostile].hostile) {
+                game.attackEntity(hostile);
+                interrupted = false;
+            }
+            game.update(1.0f / 60.0f, InputState{});
             ++steps;
         }
         logInfo(concat("script test: fight steps=", steps, " player_dead=", game.playerDead() ? 1 : 0,

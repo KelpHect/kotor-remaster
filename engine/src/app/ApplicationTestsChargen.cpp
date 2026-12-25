@@ -1306,6 +1306,10 @@ int runK2Test(GameSession& game)
     const auto dialog = install.find("3cfd", 2029, &source);
     check(dialog.has_value(), "dlg_resource");
     check(source.find("001EBO_dlg.erf") != std::string::npos, "dlg_erf_layer");
+    const auto introVoice = install.find("001intro002", 4);
+    check(introVoice && !introVoice->empty(), "intro_stream_voice");
+    const auto controlsVoice = install.find("001CONTROLS002", 4);
+    check(controlsVoice && !controlsVoice->empty(), "controls_stream_voice");
     const auto intro = install.find("intro", 2029);
     check(intro.has_value(), "intro_dlg_resource");
     if (intro) {

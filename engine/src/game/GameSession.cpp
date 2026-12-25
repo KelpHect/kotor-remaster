@@ -2297,12 +2297,13 @@ void GameSession::updateParty(float dt)
     if (leader != scriptWorld_.pc && !playerDead_) {
         follow(scriptWorld_.pc);
     }
-    for (CompanionState& companion : companions_) {
-        const std::size_t index = findEntity(companion.tag);
+    // A cutscene actor can share the active companion's tag.
+    for (const int npc : party_.members) {
+        const std::uint32_t self = party_.npcs[static_cast<std::size_t>(npc)].object;
+        const std::size_t index = entityOfObject(self);
         if (index == static_cast<std::size_t>(-1) || scene_.entities[index].dead) {
             continue;
         }
-        const std::uint32_t self = objectForEntity(index);
         if (self == leader) {
             continue;
         }

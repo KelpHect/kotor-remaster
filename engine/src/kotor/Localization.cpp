@@ -258,6 +258,20 @@ std::size_t Localization::entryCount() const
     return tlk_.has_value() ? tlk_->size() : 0;
 }
 
+std::filesystem::path k2VoiceFile(const std::filesystem::path& root, const std::string& resref)
+{
+    // 001intro002 is stored in StreamVoice/001/INTRO. Only form paths from a single resource name.
+    const auto key = lower(resref);
+    if (key.size() < 7 || key.size() > 16 || key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos
+        || key.substr(0, 3).find_first_not_of("0123456789") != std::string::npos
+        || key.substr(key.size() - 3).find_first_not_of("0123456789") != std::string::npos) {
+        return {};
+    }
+    const auto file = caseResolve(root / "StreamVoice" / key.substr(0, 3) / key.substr(3, key.size() - 6) / (key + ".wav"));
+    std::error_code error;
+    return std::filesystem::is_regular_file(file, error) ? file : std::filesystem::path{};
+}
+
 std::filesystem::path Localization::voiceFile(const std::string& resref) const
 {
     const std::string key = lower(resref);
@@ -270,6 +284,9 @@ std::filesystem::path Localization::voiceFile(const std::string& resref) const
         const std::string module = key.substr(1, 5);
         const std::string speaker = key.substr(6, 6);
         candidates.push_back(root_ / "streamwaves" / module / speaker / (key + ".wav"));
+    }
+    if (const auto voice = k2VoiceFile(root_, key); !voice.empty()) {
+        return voice;
     }
     candidates.push_back(root_ / "streamwaves" / (key + ".wav"));
     candidates.push_back(root_ / "streamsounds" / (key + ".wav"));

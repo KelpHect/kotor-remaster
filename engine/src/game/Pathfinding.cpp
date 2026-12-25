@@ -2825,8 +2825,8 @@ void GameSession::placePartyAtEntry()
         syncPlayerToScriptWorld();
         ++slot;
     }
-    for (const CompanionState& companion : companions_) {
-        const std::size_t index = findEntity(companion.tag);
+    for (const int npc : party_.members) {
+        const std::size_t index = entityOfObject(party_.npcs[static_cast<std::size_t>(npc)].object);
         if (index == none || scene_.entities[index].dead || index == lead) {
             continue;
         }
@@ -3734,6 +3734,11 @@ int runPathfindingFamilyTest(GameSession& game)
         if (game.companions_.empty()) {
             check(game.addPartyMember("Carth"), tag + ".party_member_added");
         }
+        // On the Endar Spire a second Carth belongs to the scene, not the party.
+        const std::size_t firstCarth = game.findEntity("Carth");
+        const bool duplicateCarth = firstCarth != static_cast<std::size_t>(-1)
+            && game.objectForEntity(firstCarth) != game.party_.npcs[kNpcCarth].object;
+        const Vec3 sceneCarthStart = duplicateCarth ? game.scene_.entities[firstCarth].position : Vec3{};
         game.placePartyAtEntry();
         const std::size_t follower = game.companions_.empty()
             ? static_cast<std::size_t>(-1)
@@ -3741,6 +3746,10 @@ int runPathfindingFamilyTest(GameSession& game)
         game.placePartyAtEntry();
         check(follower != static_cast<std::size_t>(-1), tag + ".companion_present");
         if (follower != static_cast<std::size_t>(-1)) {
+            if (duplicateCarth) {
+                check(length2D(game.scene_.entities[firstCarth].position, sceneCarthStart) == 0.0f,
+                      tag + ".entry_leaves_scene_carth_in_place");
+            }
             nav::NavMesh* current = game.navMesh();
             const int startTriangle = current->locate(game.scene_.entities[follower].position);
             check(startTriangle >= 0, tag + ".entry_placement_on_floor");
@@ -3772,6 +3781,10 @@ int runPathfindingFamilyTest(GameSession& game)
             info(line);
             check(gap < 4.0f, tag + ".companion_caught_up");
             check(followed.rooms.size() >= 3, tag + ".companion_crossed_rooms");
+            if (duplicateCarth) {
+                check(length2D(game.scene_.entities[firstCarth].position, sceneCarthStart) == 0.0f,
+                      tag + ".scene_carth_does_not_follow");
+            }
             check(followed.jumps == 0, tag + ".companion_no_teleport(" + std::to_string(followed.jumps) + ")");
             check(followed.offFloor == 0, tag + ".companion_on_floor(" + std::to_string(followed.offFloor) + ")");
         }
