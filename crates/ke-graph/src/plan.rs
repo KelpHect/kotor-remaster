@@ -18,7 +18,7 @@ use crate::GraphError;
 use crate::declare::Declared;
 use barriers::Draft;
 use chains::Chains;
-use memory::Life;
+use memory::{Life, Owner};
 
 /// How a frame runs.
 #[derive(Debug, Default)]
@@ -131,12 +131,18 @@ pub(crate) struct Planner {
     seen_older: Vec<[u64; 3]>,
     /// Use of the shared memory by each resource.
     lives: Vec<Option<Life>>,
+    /// Those that have their place already.
+    placed: Vec<Life>,
+    /// The last users of the shared memory, piece by piece.
+    owners: Vec<Owner>,
+    /// The resources that lay in the memory of others just before them.
+    occupants: Vec<usize>,
+    /// Which of the `occupants` belong to each resource.
+    occupants_of: Vec<Range<usize>>,
     segment_of: Vec<usize>,
     /// Slot before each pass.
     slot_of: Vec<usize>,
     drafts: Vec<Draft>,
-    /// Transient resources that make room for others, in the order of those.
-    retired: Vec<usize>,
     /// Working memory of single steps.
     counts: Vec<usize>,
     indices: Vec<usize>,

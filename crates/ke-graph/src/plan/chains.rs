@@ -116,6 +116,16 @@ impl Chains {
         }
     }
 
+    /// All uses of a resource, in the order of the passes.
+    pub(super) fn links_of(&self, resource: usize) -> &[Link] {
+        let groups = &self.groups[self.groups_of(resource)];
+        match groups {
+            [] => &[],
+            [first, .., last] => &self.links[first.links.start..last.links.end],
+            [only] => self.links(only),
+        }
+    }
+
     /// The groups of a resource as positions for [`group`](Self::group).
     pub(super) fn groups_of(&self, resource: usize) -> Range<usize> {
         self.first_group[resource]..self.first_group[resource + 1]

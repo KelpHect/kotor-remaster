@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use ke_gpu::{Layout, QueueKind, Reach, Uses};
 
 use super::chains::{Group, arrival};
@@ -13,9 +11,7 @@ pub(super) struct Draft {
     low: usize,
     high: usize,
     slot: usize,
-    /// It takes over the memory of these entries of `Planner::retired`.
-    replaces: Range<usize>,
-    /// It gives its memory up.
+    /// It gives its memory up. Otherwise it may take over that of its occupants.
     gives_up: bool,
 }
 
@@ -24,8 +20,8 @@ const QUEUES: [QueueKind; 2] = [QueueKind::Direct, QueueKind::Compute];
 impl Planner {
     pub(super) fn write_barriers(&mut self, frame: &Declared) {
         self.drafts.clear();
-        self.retired.clear();
         self.plan.departures.clear();
+        self.find_occupants(frame);
         for (resource, declared) in frame.resources.iter().enumerate() {
             let groups = self.chains.groups_of(resource);
             if groups.is_empty() {
@@ -59,10 +55,8 @@ impl Planner {
     fn take_memory(&mut self, resource: usize, is_texture: bool, first: &Group) -> Option<usize> {
         let pass = self.chains.links(first)[0].pass;
         let (queue, segment) = (self.queues[pass], self.segment_of[pass]);
-        let start = self.retired.len();
-        self.find_occupants(resource);
         let (mut wait, mut low) = (Uses::NONE, self.start_of(segment));
-        for &occupant in &self.retired[start..] {
+        for &occupant in &self.occupants[self.occupants_of[resource].clone()] {
             let last = self.chains.group(self.chains.groups_of(occupant).end - 1);
             wait |= self.uses_in(last, queue, segment);
             low = low.max(self.after_last(last, queue, segment));
@@ -78,9 +72,6 @@ impl Planner {
                 to: first.layout,
             };
             self.draft(change, low, self.slot_of[pass]);
-            if let Some(draft) = self.drafts.last_mut() {
-                draft.replaces = start..self.retired.len();
-            }
         }
         Some(segment)
     }
@@ -184,10 +175,9 @@ impl Planner {
 
     /// Puts every draft into a slot, using as few slots as possible, and sorts them into the plan.
     fn fill_slots(&mut self, frame: &Declared) {
+        let count = self.plan.order.len() + self.plan.segments.len();
         // Going by the last slot that each can take, the last slot in use serves all that reach back to it.
-        self.indices.clear();
-        self.indices.extend(0..self.drafts.len());
-        self.indices.sort_by_key(|&index| self.drafts[index].high);
+        sort_by_count(self.drafts.iter().map(|draft| draft.high), count, &mut self.counts, &mut self.indices);
         let mut open = None;
         for &index in &self.indices {
             let draft = &mut self.drafts[index];
@@ -197,13 +187,13 @@ impl Planner {
         self.retire(frame);
 
         // Memory is given up before it is taken over, and neighbours of the same type go into one group.
-        self.drafts.sort_unstable_by_key(|draft| {
+        let place = |draft: &Draft| {
             let is_texture = frame.resources[draft.change.resource].is_texture;
-            (draft.slot, !draft.gives_up, draft.gives_up != is_texture, draft.change.resource)
-        });
+            4 * draft.slot + 2 * usize::from(!draft.gives_up) + usize::from(draft.gives_up != is_texture)
+        };
+        sort_by_count(self.drafts.iter().map(place), 4 * count, &mut self.counts, &mut self.indices);
         self.plan.changes.clear();
-        self.plan.changes.extend(self.drafts.iter().map(|draft| draft.change));
-        let count = self.plan.order.len() + self.plan.segments.len();
+        self.plan.changes.extend(self.indices.iter().map(|&index| self.drafts[index].change));
         self.plan.slots.clear();
         self.plan.slots.resize(count + 1, 0);
         for draft in &self.drafts {
@@ -220,9 +210,13 @@ impl Planner {
         self.counts.clear();
         self.counts.resize(frame.resources.len(), 0);
         for index in 0..self.drafts.len() {
-            let Draft { slot, change: Change { hold, .. }, ref replaces, .. } = self.drafts[index];
-            for at in replaces.clone() {
-                let resource = self.retired[at];
+            let Draft { slot, change: Change { resource: next, hold, .. }, .. } = self.drafts[index];
+            // Only the first barrier of a resource takes memory over.
+            if self.drafts[..index].last().is_some_and(|draft| draft.change.resource == next) {
+                continue;
+            }
+            for at in self.occupants_of[next].clone() {
+                let resource = self.occupants[at];
                 if let Some(known) = self.counts[resource].checked_sub(1) {
                     let known = &mut self.drafts[known];
                     if slot < known.slot {
@@ -240,7 +234,7 @@ impl Planner {
                 let from = if last.layout.can_change_on(queue) { last.layout } else { Layout::Undefined };
                 let to = Layout::Undefined;
                 let change = Change { resource, wait, flush: wait, hold, reveal: Uses::NONE, from, to };
-                self.drafts.push(Draft { change, low: slot, high: slot, slot, replaces: 0..0, gives_up: true });
+                self.drafts.push(Draft { change, low: slot, high: slot, slot, gives_up: true });
                 self.counts[resource] = self.drafts.len();
             }
         }
@@ -249,14 +243,14 @@ impl Planner {
     fn note_footprints(&mut self) {
         self.plan.footprints.clear();
         for life in self.lives.iter().flatten() {
-            for last in life.last.into_iter().flatten() {
+            for last in life.last() {
                 self.plan.footprints.push(Footprint { bytes: life.bytes(), segment: self.segment_of[last] });
             }
         }
     }
 
     fn draft(&mut self, change: Change, low: usize, high: usize) {
-        self.drafts.push(Draft { change, low, high, slot: 0, replaces: 0..0, gives_up: false });
+        self.drafts.push(Draft { change, low, high, slot: 0, gives_up: false });
     }
 
     /// The segment of the pass that writes the resource, if the group is one.
@@ -296,5 +290,30 @@ impl Planner {
 
     fn end_of(&self, segment: usize) -> usize {
         self.plan.segments[segment].passes.end + segment
+    }
+}
+
+/// Writes the positions of `keys` in rising order of the keys, which are below `limit`. Equal ones keep their order.
+fn sort_by_count(
+    keys: impl Iterator<Item = usize> + Clone,
+    limit: usize,
+    counts: &mut Vec<usize>,
+    sorted: &mut Vec<usize>,
+) {
+    counts.clear();
+    counts.resize(limit + 1, 0);
+    let mut length = 0;
+    for key in keys.clone() {
+        counts[key + 1] += 1;
+        length += 1;
+    }
+    for key in 1..=limit {
+        counts[key] += counts[key - 1];
+    }
+    sorted.clear();
+    sorted.resize(length, 0);
+    for (position, key) in keys.enumerate() {
+        sorted[counts[key]] = position;
+        counts[key] += 1;
     }
 }

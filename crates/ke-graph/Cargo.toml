@@ -17,5 +17,9 @@ ke-hlsl.workspace = true
 [dev-dependencies]
 ke-platform.workspace = true
 
+[[bench]]
+name = "overhead"
+harness = false
+
 [lints]
 workspace = true

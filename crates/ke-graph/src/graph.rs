@@ -1,5 +1,5 @@
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ke_gpu::{
     Device, QueueKind, RecordedList, Rest, SyncPoint, TextureUsage, Timestamps, UploadRing, Uses, View, ViewIndex,
@@ -27,7 +27,9 @@ pub struct Graph {
     /// What the resources of the frame are, in the order of `declared.resources`.
     pub(crate) sources: Vec<Source>,
     /// The views that shaders of the frame look through, by their place in the slot's `views`.
-    pub(crate) requests: Vec<(usize, ViewKind)>,
+    requests: Vec<(usize, ViewKind)>,
+    /// The places of the views that most resources have, one to read and one to write, counted from 1.
+    places: Vec<[usize; 2]>,
     pub(crate) slots: [Slot; FRAMES],
     /// The copies to the CPU that wait to hear when this frame is done.
     pub(crate) captures: Vec<Arc<OnceLock<SyncPoint>>>,
@@ -42,6 +44,7 @@ pub struct Graph {
     /// Shared memory that the last frames may still be using.
     older_memory: Vec<OlderUse>,
     times: Vec<PassTime>,
+    overhead: Overhead,
 }
 
 /// Frames that may be on their way at the same time, the one being recorded among them.
@@ -68,6 +71,19 @@ pub(crate) enum ViewKind {
     Read,
     /// One mip level. Buffers only have the first.
     Write(u16),
+}
+
+/// What the graph itself cost the processor in a frame, apart from putting the passes together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Overhead {
+    /// Working out what runs, where and with which barriers.
+    pub plan: Duration,
+    /// Finding the real resources and what shaders see of them.
+    pub bind: Duration,
+    /// Recording the commands, on all threads.
+    pub record: Duration,
+    /// Handing them to the queues.
+    pub submit: Duration,
 }
 
 /// How long a pass took.
@@ -99,6 +115,7 @@ impl Graph {
             declared: Declared::default(),
             sources: Vec::new(),
             requests: Vec::new(),
+            places: Vec::new(),
             captures: Vec::new(),
             slots: std::array::from_fn(|_| Slot::new(device)),
             frame: 0,
@@ -109,6 +126,7 @@ impl Graph {
             seen: [[0; 3]; 2],
             older_memory: Vec::new(),
             times: Vec::new(),
+            overhead: Overhead::default(),
         })
     }
 
@@ -134,6 +152,7 @@ impl Graph {
         self.declared.clear();
         self.sources.clear();
         self.requests.clear();
+        self.places.clear();
         Ok(Frame::new(self, size.into()))
     }
 
@@ -145,6 +164,11 @@ impl Graph {
     /// The times of the last frame that the GPU has finished, pass by pass.
     pub fn times(&self) -> &[PassTime] {
         &self.times
+    }
+
+    /// What the graph itself cost in the last frame that was drawn.
+    pub fn overhead(&self) -> Overhead {
+        self.overhead
     }
 
     /// The device it draws with.
@@ -164,11 +188,23 @@ impl Graph {
             // One that wasn't made for this has already been reported.
             return Ok(view.unwrap_or(ViewIndex::NONE));
         }
-        let known = self.requests.iter().position(|request| *request == (resource, kind));
+        self.places.resize(self.sources.len(), [0; 2]);
+        let usual = match kind {
+            ViewKind::Read => Some(0),
+            ViewKind::Write(0) => Some(1),
+            ViewKind::Write(_) => None,
+        };
+        let known = match usual {
+            Some(usual) => self.places[resource][usual].checked_sub(1),
+            None => self.requests.iter().position(|request| *request == (resource, kind)),
+        };
         let place = known.unwrap_or_else(|| {
             self.requests.push((resource, kind));
             self.requests.len() - 1
         });
+        if let Some(usual) = usual {
+            self.places[resource][usual] = place + 1;
+        }
         Ok(self.slots[self.frame % FRAMES].views.index(place)?)
     }
 
@@ -186,17 +222,20 @@ impl Graph {
         constants: Option<ke_gpu::UploadSlice>,
         workers: &Workers,
     ) -> Result<(), GraphError> {
+        let started = Instant::now();
         let descs = self.describe()?;
         let conditions =
             Conditions { async_compute: self.async_compute, seen: self.seen, older_memory: &self.older_memory };
         let plan = self.planner.plan(&self.declared, &conditions)?;
+        let planned = Instant::now();
         self.pool.start_frame(plan.memory)?;
         self.bound.clear();
         for (resource, source) in self.sources.iter().enumerate() {
             self.bound.push(match (source, plan.offsets[resource]) {
                 (Source::Imported(object), _) => Some(Bound { id: 0, object: object.clone() }),
                 (_, Some(offset)) => {
-                    Some(self.pool.place(self.declared.resources[resource].name, descs[resource], offset)?)
+                    let name = self.declared.resources[resource].name;
+                    Some(self.pool.place(resource, name, descs[resource], offset)?)
                 }
                 (_, None) => None,
             });
@@ -206,6 +245,7 @@ impl Graph {
         slot.make_room(&self.device, plan.order.len())?;
         let Some(stamps) = &slot.stamps else { unreachable!("there is room for the moments of every pass") };
 
+        let bound = Instant::now();
         let recording = Recording {
             device: &self.device,
             declared: &self.declared,
@@ -216,7 +256,15 @@ impl Graph {
         };
         slot.timed.clear();
         let lists = record(&recording, passes, workers, &mut slot.timed)?;
-        self.submit(lists)
+        let recorded = Instant::now();
+        self.submit(lists)?;
+        self.overhead = Overhead {
+            plan: planned - started,
+            bind: bound - planned,
+            record: recorded - bound,
+            submit: recorded.elapsed(),
+        };
+        Ok(())
     }
 
     /// The transient resources with everything their passes need. The entries of the others mean nothing.
@@ -226,7 +274,8 @@ impl Graph {
             uses[used.resource] |= used.uses;
         }
         let mut descs = Vec::with_capacity(uses.len());
-        for ((source, uses), declared) in self.sources.iter().zip(uses).zip(&mut self.declared.resources) {
+        let resources = self.sources.iter().zip(uses).zip(&mut self.declared.resources);
+        for (index, ((source, uses), declared)) in resources.enumerate() {
             let desc = match *source {
                 Source::Texture { format, shape, clear } => {
                     let usages = [
@@ -247,7 +296,7 @@ impl Graph {
             if let Origin::Transient(need) = &mut declared.origin
                 && !uses.is_empty()
             {
-                *need = self.pool.need(&desc)?;
+                *need = self.pool.need(index, &desc)?;
             }
             descs.push(desc);
         }

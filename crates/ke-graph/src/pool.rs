@@ -14,8 +14,14 @@ use crate::{GraphError, Name, Shape};
 pub(crate) struct Pool {
     device: Device,
     heap: Option<Heap>,
-    placed: HashMap<Key, Placed>,
+    placed: Vec<Placed>,
+    /// Where each resource lies in `placed`.
+    known: HashMap<Key, usize>,
     needs: HashMap<TransientDesc, MemoryNeed>,
+    /// What the resources of the last frame needed and which ones they were, by their number in the frame. Looked at first,
+    /// because that is a comparison and no search.
+    last_needs: Vec<(TransientDesc, MemoryNeed)>,
+    last_placed: Vec<usize>,
     frame: u64,
     next_id: u64,
 }
@@ -45,6 +51,7 @@ struct Key {
 
 #[derive(Debug)]
 struct Placed {
+    key: Key,
     bound: Bound,
     last_used: u64,
 }
@@ -71,19 +78,36 @@ const PATIENCE: u64 = 1000;
 
 impl Pool {
     pub(crate) fn new(device: &Device) -> Self {
-        Self { device: device.clone(), heap: None, placed: HashMap::new(), needs: HashMap::new(), frame: 0, next_id: 1 }
+        Self {
+            device: device.clone(),
+            heap: None,
+            placed: Vec::new(),
+            known: HashMap::new(),
+            needs: HashMap::new(),
+            last_needs: Vec::new(),
+            last_placed: Vec::new(),
+            frame: 0,
+            next_id: 1,
+        }
     }
 
-    /// The memory that a resource takes.
-    pub(crate) fn need(&mut self, desc: &TransientDesc) -> Result<MemoryNeed, GraphError> {
-        if let Some(need) = self.needs.get(desc) {
+    /// The memory that resource number `index` of the frame takes.
+    pub(crate) fn need(&mut self, index: usize, desc: &TransientDesc) -> Result<MemoryNeed, GraphError> {
+        if let Some((last, need)) = self.last_needs.get(index)
+            && last == desc
+        {
             return Ok(*need);
         }
-        let need = match desc.native("") {
-            Native::Texture(texture) => self.device.texture_memory(&texture)?,
-            Native::Buffer(buffer) => self.device.buffer_memory(&buffer)?,
+        let need = match self.needs.get(desc) {
+            Some(need) => *need,
+            None => match desc.native("") {
+                Native::Texture(texture) => self.device.texture_memory(&texture)?,
+                Native::Buffer(buffer) => self.device.buffer_memory(&buffer)?,
+            },
         };
         self.needs.insert(*desc, need);
+        self.last_needs.resize(self.last_needs.len().max(index + 1), (*desc, need));
+        self.last_needs[index] = (*desc, need);
         Ok(need)
     }
 
@@ -92,31 +116,56 @@ impl Pool {
         self.frame += 1;
         if size > self.heap.as_ref().map_or(0, Heap::size) {
             self.placed.clear();
+            self.find_positions();
             self.heap = Some(self.device.create_heap("transient resources", size.next_multiple_of(STEP))?);
         }
         if self.frame.is_multiple_of(PATIENCE) {
-            self.placed.retain(|_, placed| self.frame - placed.last_used < PATIENCE);
+            self.placed.retain(|placed| self.frame - placed.last_used < PATIENCE);
+            self.find_positions();
         }
         Ok(())
     }
 
-    /// The resource with this description at this place.
-    pub(crate) fn place(&mut self, name: Name, desc: TransientDesc, offset: u64) -> Result<Bound, GraphError> {
+    /// Resource number `index` of the frame, with this description at this place.
+    pub(crate) fn place(
+        &mut self,
+        index: usize,
+        name: Name,
+        desc: TransientDesc,
+        offset: u64,
+    ) -> Result<Bound, GraphError> {
         let key = Key { name, desc, offset };
-        if let Some(placed) = self.placed.get_mut(&key) {
-            placed.last_used = self.frame;
-            return Ok(placed.bound.clone());
-        }
+        let last = self.last_placed.get(index).copied();
+        let last = last.filter(|&at| self.placed.get(at).is_some_and(|placed| placed.key == key));
+        let at = match last.or_else(|| self.known.get(&key).copied()) {
+            Some(at) => at,
+            None => self.make(key)?,
+        };
+        self.last_placed.resize(self.last_placed.len().max(index + 1), at);
+        self.last_placed[index] = at;
+        let placed = &mut self.placed[at];
+        placed.last_used = self.frame;
+        Ok(placed.bound.clone())
+    }
+
+    fn make(&mut self, key: Key) -> Result<usize, GraphError> {
         let Some(heap) = &self.heap else { unreachable!("the frame started with room for its resources") };
-        let title = name.to_string();
-        let object = match desc.native(&title) {
-            Native::Texture(texture) => Object::Texture(self.device.place_texture(heap, offset, &texture)?),
-            Native::Buffer(buffer) => Object::Buffer(self.device.place_buffer(heap, offset, &buffer)?),
+        let title = key.name.to_string();
+        let object = match key.desc.native(&title) {
+            Native::Texture(texture) => Object::Texture(self.device.place_texture(heap, key.offset, &texture)?),
+            Native::Buffer(buffer) => Object::Buffer(self.device.place_buffer(heap, key.offset, &buffer)?),
         };
         let bound = Bound { id: self.next_id, object };
         self.next_id += 1;
-        self.placed.insert(key, Placed { bound: bound.clone(), last_used: self.frame });
-        Ok(bound)
+        self.known.insert(key, self.placed.len());
+        self.placed.push(Placed { key, bound, last_used: self.frame });
+        Ok(self.placed.len() - 1)
+    }
+
+    /// Finds out again where every resource lies in `placed`.
+    fn find_positions(&mut self) {
+        self.known = self.placed.iter().enumerate().map(|(at, placed)| (placed.key, at)).collect();
+        self.last_placed.clear();
     }
 }
 

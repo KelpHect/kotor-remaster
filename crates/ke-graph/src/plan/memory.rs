@@ -6,20 +6,41 @@ use super::{Planner, overlap};
 use crate::declare::{Declared, Origin};
 
 /// When and where a transient resource uses the shared memory.
-#[derive(Clone, Debug)]
+///
+/// Passes are given as counts for each queue: a queue that is past `end` passes doesn't use the resource any more.
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Life {
     need: MemoryNeed,
+    offset: u64,
     /// Its first pass, which writes it.
     pub(super) first: usize,
-    /// The last pass on each queue that uses it.
-    pub(super) last: [Option<usize>; 2],
-    offset: u64,
+    /// What is done on each queue when the first pass starts.
+    begin: [usize; 2],
+    /// One more than the last pass on each queue that uses it. 0 if none does.
+    end: [usize; 2],
 }
 
 impl Life {
     pub(super) fn bytes(&self) -> Range<u64> {
         self.offset..self.offset + self.need.size
     }
+
+    /// The last passes that use it, on the queues that do.
+    pub(super) fn last(&self) -> impl Iterator<Item = usize> {
+        self.end.into_iter().filter_map(|end| end.checked_sub(1))
+    }
+
+    /// Whether every pass that uses it is done when the first one that uses `other` starts.
+    fn is_over_before(&self, other: &Self) -> bool {
+        self.end[0] <= other.begin[0] && self.end[1] <= other.begin[1]
+    }
+}
+
+/// Who used a piece of memory last.
+#[derive(Clone, Debug)]
+pub(super) struct Owner {
+    bytes: Range<u64>,
+    resource: usize,
 }
 
 impl Planner {
@@ -31,87 +52,82 @@ impl Planner {
         for (resource, declared) in frame.resources.iter().enumerate() {
             let mut life: Option<Life> = None;
             if let Origin::Transient(need) = declared.origin {
-                for position in self.chains.groups_of(resource) {
-                    for link in self.chains.links(self.chains.group(position)) {
-                        let life = life.get_or_insert(Life { need, first: link.pass, last: [None; 2], offset: 0 });
-                        life.last[self.queues[link.pass] as usize] = Some(link.pass);
-                    }
+                for link in self.chains.links_of(resource) {
+                    let life = life.get_or_insert_with(|| {
+                        let mut begin = [self.seen[link.pass]; 2];
+                        begin[self.queues[link.pass] as usize] = link.pass;
+                        Life { need, offset: 0, first: link.pass, begin, end: [0; 2] }
+                    });
+                    life.end[self.queues[link.pass] as usize] = link.pass + 1;
                 }
             }
             self.lives.push(life);
         }
 
-        let size = |resource: usize| self.lives[resource].as_ref().map_or(0, |life| life.need.size);
         self.indices.clear();
         self.indices.extend((0..self.lives.len()).filter(|&resource| self.lives[resource].is_some()));
+        let size = |resource: usize| self.lives[resource].map_or(0, |life| life.need.size);
         self.indices.sort_unstable_by_key(|&resource| (std::cmp::Reverse(size(resource)), resource));
         self.plan.memory = 0;
-        let mut taken: Vec<Range<u64>> = Vec::with_capacity(self.indices.len());
-        for (at, &resource) in self.indices.iter().enumerate() {
-            let Some(life) = &self.lives[resource] else { continue };
-            taken.clear();
-            let placed = self.indices[..at].iter().filter_map(|&other| self.lives[other].as_ref());
-            taken.extend(placed.filter(|other| !self.take_turns(life, other)).map(Life::bytes));
-            taken.sort_unstable_by_key(|bytes| bytes.start);
-            let mut offset = 0_u64;
-            for bytes in &taken {
-                if offset + life.need.size <= bytes.start {
+        // Those that have their place, from the lowest up.
+        self.placed.clear();
+        for &resource in &self.indices {
+            let Some(life) = &mut self.lives[resource] else { continue };
+            for other in &self.placed {
+                if life.is_over_before(other) || other.is_over_before(life) {
+                    continue;
+                }
+                if life.offset + life.need.size <= other.offset {
                     break;
                 }
-                offset = offset.max(bytes.end.next_multiple_of(life.need.align));
+                life.offset = life.offset.max((other.offset + other.need.size).next_multiple_of(life.need.align));
             }
-            self.plan.memory = self.plan.memory.max(offset + life.need.size);
-            if let Some(life) = &mut self.lives[resource] {
-                life.offset = offset;
-            }
+            self.plan.memory = self.plan.memory.max(life.offset + life.need.size);
+            let at = self.placed.partition_point(|other| other.offset <= life.offset);
+            self.placed.insert(at, *life);
         }
         self.plan.offsets.clear();
-        self.plan.offsets.extend(self.lives.iter().map(|life| life.as_ref().map(|life| life.offset)));
+        self.plan.offsets.extend(self.lives.iter().map(|life| life.map(|life| life.offset)));
     }
 
-    fn take_turns(&self, a: &Life, b: &Life) -> bool {
-        self.is_over_before(a, b) || self.is_over_before(b, a)
-    }
-
-    /// Whether every pass that uses `a` is done when the first one that uses `b` starts.
-    fn is_over_before(&self, a: &Life, b: &Life) -> bool {
-        let mut done = [self.seen[b.first]; 2];
-        done[self.queues[b.first] as usize] = b.first;
-        a.last.iter().zip(done).all(|(last, done)| last.is_none_or(|last| last < done))
-    }
-
-    /// Adds the transient resources to `retired` that lay in the memory of `resource` just before it, and whose last use
-    /// is in the segment where `resource` starts. Work of other segments is finished by then.
-    pub(super) fn find_occupants(&mut self, resource: usize) {
-        let Some(life) = &self.lives[resource] else { return };
-        let (queue, segment, bytes) = (self.queues[life.first] as usize, self.segment_of[life.first], life.bytes());
-        // Whether `b` lay later than `a` in all that `a` shares with this resource.
-        let replaces = |b: &Life, a: &Life| {
-            let (a_bytes, b_bytes) = (a.bytes(), b.bytes());
-            let covers = b_bytes.start <= a_bytes.start.max(bytes.start) && a_bytes.end.min(bytes.end) <= b_bytes.end;
-            covers && a.last[queue].is_some_and(|last| last < b.first)
-        };
-        let start = self.retired.len();
-        for (index, other) in self.lives.iter().enumerate() {
-            let Some(other) = other else { continue };
-            let before = other.last[queue].is_some_and(|last| last < life.first && self.segment_of[last] == segment);
-            if !before || !overlap(&other.bytes(), &bytes) {
+    /// Notes for each transient resource which ones lay in its memory just before, and were last used in the segment where
+    /// it starts. Work of other segments is finished by then.
+    pub(super) fn find_occupants(&mut self, frame: &Declared) {
+        self.occupants.clear();
+        self.occupants_of.clear();
+        self.occupants_of.resize(frame.resources.len(), 0..0);
+        self.owners.clear();
+        for pass in 0..frame.passes.len() {
+            if !self.plan.kept[pass] {
                 continue;
             }
-            let known = |&known: &usize| self.lives[known].as_ref();
-            if self.retired[start..].iter().filter_map(known).any(|known| replaces(known, other)) {
-                continue;
-            }
-            let mut kept = start;
-            for at in start..self.retired.len() {
-                let earlier = self.retired[at];
-                if !self.lives[earlier].as_ref().is_some_and(|earlier| replaces(other, earlier)) {
-                    self.retired[kept] = earlier;
-                    kept += 1;
+            for used in frame.uses_of(pass) {
+                let Some(life) = self.lives[used.resource].filter(|life| life.first == pass) else { continue };
+                let (queue, segment, bytes) = (self.queues[pass], self.segment_of[pass], life.bytes());
+                let start = self.occupants.len();
+                let mut at = 0;
+                while at < self.owners.len() {
+                    let Owner { bytes: owned, resource } = self.owners[at].clone();
+                    if !overlap(&owned, &bytes) {
+                        at += 1;
+                        continue;
+                    }
+                    let last = self.lives[resource].and_then(|life| life.end[queue as usize].checked_sub(1));
+                    let is_here = last.is_some_and(|last| self.segment_of[last] == segment);
+                    if is_here && !self.occupants[start..].contains(&resource) {
+                        self.occupants.push(resource);
+                    }
+                    // It keeps what lies on either side.
+                    self.owners.swap_remove(at);
+                    for left in [owned.start..bytes.start, bytes.end..owned.end] {
+                        if left.start < left.end {
+                            self.owners.push(Owner { bytes: left, resource });
+                        }
+                    }
                 }
+                self.owners.push(Owner { bytes, resource: used.resource });
+                self.occupants_of[used.resource] = start..self.occupants.len();
             }
-            self.retired.truncate(kept);
-            self.retired.push(index);
         }
     }
 }

@@ -66,7 +66,7 @@ pub use commands::Commands;
 pub use error::GraphError;
 pub use frame::Frame;
 pub use fullscreen::fullscreen_pipeline;
-pub use graph::{Graph, PassTime};
+pub use graph::{Graph, Overhead, PassTime};
 pub use handle::{BufferId, ResourceId, TextureId};
 pub use name::Name;
 pub use pass::{Contents, Pass};
