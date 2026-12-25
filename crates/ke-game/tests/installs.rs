@@ -143,7 +143,9 @@ fn the_ebon_hawk_of_the_second_game_comes_to_life() {
     let content = load(&install("KOTOR2_INSTALL"), "001ebo");
     assert_eq!(content.game(), Game::K2);
     let course = play(&content, "001ebo", 600);
-    assert_eq!(course.count(&TYPES), [3, 11, 17, 0, 24, 78, 43, 0]);
+    // The player plays the droid from the first script on, and somebody who looks like his character lies in the medical bay.
+    assert_eq!(course.count(&TYPES), [4, 11, 17, 0, 24, 78, 43, 0]);
+    assert_eq!((course.world.party.played, course.world.party.members().len()), (Some(8), 1));
     let steps = course.steps[..2].iter().flatten();
     let first = steps.map(|(script, tag)| (script.as_str(), tag.as_str()));
     // The module hears of every item that a creature has, and twice of those that join others in a container.
