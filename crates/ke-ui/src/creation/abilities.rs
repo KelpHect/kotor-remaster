@@ -42,6 +42,14 @@ impl Abilities {
     }
 }
 
+/// What a score adds to rolls.
+fn modifier(score: &ScoreView) -> String {
+    match score.modifier {
+        0 => "-".to_owned(),
+        modifier => format!("{modifier:+}"),
+    }
+}
+
 impl Screen for Abilities {
     fn look(&self) -> Look {
         Look {
@@ -84,6 +92,11 @@ impl Screen for Abilities {
                 self.row = row;
             }
             ui.text(&value, score.score.to_string());
+            // K2 has one for each.
+            let bonus = format!("LBL_BONUS_{name}");
+            if ui.has(&bonus) {
+                ui.text(&bonus, modifier(score));
+            }
             for (tag, is_gone) in [(&minus, score.is_lowest), (&plus, score.is_highest)] {
                 ui.name(tag, format!("{} {}", if *tag == minus { "-" } else { "+" }, name));
                 if is_gone {
@@ -97,11 +110,9 @@ impl Screen for Abilities {
             }
             ui.mark(&label);
             ui.text("COST_POINTS_LBL", score.cost.to_string());
-            let modifier = match score.modifier {
-                0 => "-".to_owned(),
-                modifier => format!("{modifier:+}"),
-            };
-            ui.text("LBL_ABILITY_MOD", modifier);
+            if ui.has("LBL_ABILITY_MOD") {
+                ui.text("LBL_ABILITY_MOD", modifier(score));
+            }
             let about = ui.string(about);
             ui.description("LB_DESC", &*about);
             let key = ui.beyond(&value);

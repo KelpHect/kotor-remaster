@@ -23,6 +23,8 @@ pub(crate) struct Control {
     pub parent: i32,
     /// Where the layout puts it.
     pub home: Extent,
+    /// The part of the panel in which it is seen, when it comes from a layout that lies over another one.
+    pub window: Option<Extent>,
     /// How large it is in the file, before the layout was stretched to the display.
     pub shape: [i32; 2],
     /// Its text in the layout.

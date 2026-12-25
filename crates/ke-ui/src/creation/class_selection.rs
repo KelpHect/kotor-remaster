@@ -1,8 +1,8 @@
 use ke_formats::gff::Gender;
 use ke_frame::{CandidateView, CreationCommand, FigureView, ProgramCommand, Stage, StageCamera, StageModel};
 
-use super::MainPage;
 use super::idle::{Idle, STANDING};
+use super::main_page::MainPage;
 use crate::{Extent, Frame, Look, Screen, Ui, color, figure};
 
 /// The six figures from which a new character is made (K1 0x006dc3c0). It stays open below the other pages.

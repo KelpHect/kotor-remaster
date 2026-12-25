@@ -6,15 +6,17 @@ use std::sync::Arc;
 use ke_formats::Install;
 use ke_formats::gff::Gender;
 use ke_formats::objects::Portrait;
-use ke_frame::{Command, InterfaceView, ProgramCommand, Progress, StepInput, StepView, Way};
+use ke_frame::{Command, DrawItem, InterfaceView, ProgramCommand, Progress, Rect, Step, StepInput, StepView, Way};
 use ke_game::object::Object;
 use ke_game::{Content, Output, World, step, view};
+use ke_math::Vec2;
 use ke_rules::{Ability, ClassId, FeatId, Skill};
-use ke_ui::Screen;
 use ke_ui::creation::ClassSelection;
 use ke_ui::front::MainMenu;
+use ke_ui::menu::Character;
 
 use crate::player::Player;
+use crate::shipped::Shipped;
 
 /// A player whose screens show a game that goes on behind them.
 pub struct Making {
@@ -25,19 +27,19 @@ pub struct Making {
 }
 
 impl Making {
-    pub fn new(screen: impl Screen + 'static, size: [u32; 2]) -> Self {
-        let folder = env::var_os("KOTOR_INSTALL").expect("KOTOR_INSTALL names the folder of the game");
+    /// Before the choice between the six figures.
+    pub fn at_the_figures(size: [u32; 2]) -> Self {
+        Self::of("KOTOR_INSTALL", Shipped::k1(), size)
+    }
+
+    fn of(variable: &str, shipped: Shipped, size: [u32; 2]) -> Self {
+        let folder = env::var_os(variable).unwrap_or_else(|| panic!("{variable} names the folder of the game"));
         let install = Install::open(folder).expect("a whole install");
         let texts = Arc::new(install.talk_table().expect("a whole table of texts"));
         let content = Content::read(install.game(), texts, install.resources()).expect("readable files");
-        let mut player = Player::k1(screen, size);
+        let mut player = Player::of(shipped, MainMenu::default(), size);
         player.game.playing.lessons = u128::MAX;
-        Self { player, world: World::new(1), content, output: Output::default() }
-    }
-
-    /// Before the choice between the six figures.
-    pub fn at_the_figures(size: [u32; 2]) -> Self {
-        let mut making = Self::new(MainMenu::default(), size);
+        let mut making = Self { player, world: World::new(1), content, output: Output::default() };
         making.press("BTN_NEWGAME");
         making
     }
@@ -80,6 +82,14 @@ impl Making {
             self.player.game.playing.lessons |= lessons;
             self.player.wait(0.0);
         }
+    }
+
+    /// Shows the game as it is now.
+    fn look(&mut self) {
+        self.player.game = view(&self.world, &self.content, &self.output);
+        self.player.game.playing.lessons = u128::MAX;
+        self.player.wait(0.0);
+        self.settle();
     }
 
     pub fn press(&mut self, tag: &str) {
@@ -386,6 +396,20 @@ fn nothing_is_won_or_lost_on_the_way_back() {
     assert_eq!(making.screen(), "mainmenu");
 }
 
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_steps_leave_the_rest_of_the_page_in_sight() {
+    let mut making = Making::by_hand(1, [640, 480]);
+    let behind = making.player.picture("lbl_custpnl").expect("the picture behind the steps");
+    let items = making.player.drawing().items;
+    let seen = items.iter().find_map(|item| match item {
+        DrawItem::Quad(quad) if quad.image == Some(behind) => Some(quad.clip),
+        _ => None,
+    });
+    // It is larger than the panel, and black where the name of the class and the saving throws are.
+    assert_eq!(seen, Some(Rect::new(Vec2::new(322.0, 87.0), Vec2::new(589.0, 362.0))));
+}
+
 /// The whole way without a mouse.
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
@@ -444,4 +468,102 @@ fn the_keys_lead_through_all_pages() {
             making.key(DOWN);
         }
     }
+}
+
+/// From the page of the character to a new level and back. A Jedi learns a power with it.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_new_level_has_the_same_pages() {
+    for class in [ClassId::SOLDIER, ClassId(3)] {
+        let mut making = Making::at_the_figures(SIZE);
+        for button in ["BTN_SEL3", "QUICK_CHAR_BTN", "BTN_STEPNAME1", "BTN_ACCEPT", "BTN_STEPNAME2", "END_BTN"] {
+            making.press(button);
+        }
+        making.press("BTN_STEPNAME3");
+        let hero = making.world.party.player;
+        making.world.destination = None;
+        let object = making.world.objects.get_mut(hero).expect("the character is there");
+        let creature = object.creature_mut().expect("a creature");
+        (creature.sheet.experience, creature.sheet.classes[0].class) = (1000, class);
+        making.player.interface.close_all();
+        making.player.interface.open(Character::default());
+        making.look();
+
+        making.press("BTN_LEVELUP");
+        assert_eq!((making.screen().as_str(), making.text("LBL_LEVEL_VAL").as_str()), ("maincg", "2"));
+        assert_eq!(making.text("MAIN_TITLE_LBL"), making.player.string(1071));
+        making.key(ESCAPE);
+        assert_eq!(making.screen(), "maincg", "nobody gets out of a level");
+        let mut seen = Vec::new();
+        while let Some(draft) = making.player.game.creation.as_ref().and_then(|creation| creation.draft.clone()) {
+            let step = draft.steps[draft.next];
+            seen.push(step);
+            let row = [Step::Abilities, Step::Skills, Step::Feats, Step::Powers, Step::Finish].iter();
+            let row = row.clone().position(|other| *other == step).expect("a step of a level") + 1;
+            making.press(&format!("BTN_STEPNAME{row}"));
+            match step {
+                Step::Skills => {
+                    making.press("BTN_RECOMMENDED");
+                    making.press("BTN_ACCEPT");
+                }
+                Step::Feats | Step::Powers => {
+                    if making.screen() == "skillinfo" {
+                        making.press("BTN_OK");
+                    }
+                    let [recommend, accept] = match step {
+                        Step::Feats => ["BTN_RECOMMENDED", "BTN_ACCEPT"],
+                        _ => ["RECOMMENDED_BTN", "ACCEPT_BTN"],
+                    };
+                    making.press(recommend);
+                    making.press("BTN_OK");
+                    making.press(accept);
+                }
+                _ => {}
+            }
+        }
+        assert!(seen.starts_with(&[Step::Skills]) && seen.ends_with(&[Step::Finish]), "{seen:?}");
+        assert_eq!(seen.contains(&Step::Powers), class == ClassId(3), "{seen:?}");
+        let creature = making.world.objects.get(hero).and_then(Object::creature).expect("a creature");
+        assert_eq!((creature.sheet.level(), creature.sheet.classes[0].powers.is_empty()), (2, class != ClassId(3)));
+        assert_eq!(making.screen(), "character");
+        making.player.finds_everything_but(&[]);
+    }
+}
+
+/// The pages have looks of their own in K2, but the same controls.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_pages_work_in_k2() {
+    let mut making = Making::of("KOTOR2_INSTALL", Shipped::k2(), SIZE);
+    let steps = [
+        ("classsel", "BTN_SEL5"),
+        ("maincg", "CUST_CHAR_BTN"),
+        ("maincg", "BTN_STEPNAME1"),
+        ("portcust", "BTN_ARRR"),
+        ("portcust", "BTN_ACCEPT"),
+        ("maincg", "BTN_STEPNAME2"),
+        ("abchrgen", "STR_PLUS_BTN"),
+        ("abchrgen", "BTN_RECOMMENDED"),
+        ("abchrgen", "BTN_ACCEPT"),
+        ("maincg", "BTN_STEPNAME3"),
+        ("skchrgen", "COM_PLUS_BTN"),
+        ("skchrgen", "BTN_RECOMMENDED"),
+        ("skchrgen", "BTN_ACCEPT"),
+        ("maincg", "BTN_STEPNAME4"),
+        ("skillinfo", "BTN_OK"),
+        ("ftchrgen", "BTN_RECOMMENDED"),
+        ("skillinfo", "BTN_OK"),
+        ("ftchrgen", "BTN_ACCEPT"),
+        ("maincg", "BTN_STEPNAME5"),
+        ("name", "END_BTN"),
+        ("maincg", "BTN_STEPNAME6"),
+    ];
+    for (screen, button) in steps {
+        assert_eq!(making.screen(), screen);
+        making.press(button);
+    }
+    let way = making.world.destination.as_ref().expect("the game begins");
+    assert_eq!(way.module.as_str(), "001ebo");
+    // A place in the layout for the portrait.
+    making.player.finds_everything_but(&["po_pmha1"]);
 }

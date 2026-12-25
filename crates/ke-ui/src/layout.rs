@@ -69,6 +69,7 @@ impl Layout {
             parent: renumber(control.parent),
             links: control.links.map(renumber),
             home: control.home.moved(way),
+            window: Some(Extent { left: way[0], top: way[1], ..part.extent }),
             ..control
         }));
     }
@@ -224,6 +225,7 @@ impl Loader<'_> {
             links: [link("UP"), link("DOWN"), link("LEFT"), link("RIGHT")],
             parent: structure.i32("Obj_ParentID").unwrap_or(-1),
             home,
+            window: None,
             shape: [home.width, home.height],
             own_text,
             kind,

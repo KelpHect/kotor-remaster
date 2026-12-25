@@ -19,6 +19,7 @@ use super::slot::{Controls, Handled, Reason, Slot, title};
 use super::target::{self, Block};
 use super::way_out::WayOut;
 use super::{actions, lessons, map, party, veil};
+use crate::creation::follow_levels;
 use crate::menu::{self, Page, PartySelection};
 use crate::{
     Adjust, Answer, Color, Cursor, Extent, Look, PadButton, Placement, Screen, Sound, Ui, color, keys, places,
@@ -226,6 +227,7 @@ impl Screen for Playing {
         if ui.game.menu.choice.is_some() {
             ui.open_once(PartySelection::default());
         }
+        follow_levels(ui);
         if ui.game.playing.way_out.is_some() {
             ui.open_beside(WayOut::new(self.bark_end.clone()));
         }

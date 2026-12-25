@@ -199,7 +199,7 @@ impl Panel {
         if is_same {
             (self.home, self.extent, self.picture) = (other.home, other.extent, other.picture);
             for (control, other) in self.controls.iter_mut().zip(&other.controls) {
-                control.home = other.home;
+                (control.home, control.window) = (other.home, other.window);
                 if let (Some(list), Some(other)) = (control.as_list_mut(), other.as_list()) {
                     list.chain = other.chain;
                 }
@@ -720,7 +720,7 @@ impl Panel {
             let controls = self.controls.iter_mut();
             for control in controls.filter(|control| !control.wish.hidden && control.wish.level == level) {
                 control.settle();
-                control.draw(&mut canvas.moved(control.wish.shift), pulse);
+                control.draw(&mut canvas.through(control.window).moved(control.wish.shift), pulse);
             }
             for mark in self.marks.iter_mut().filter(|mark| mark.spot.level == level) {
                 mark.draw(&mut canvas, pulse);

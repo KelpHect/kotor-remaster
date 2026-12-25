@@ -14,6 +14,9 @@ and a drawing list. The crate knows neither the game nor the graphics card nor t
 - `places` has what the player visits while the world stands still: containers, shops, the workbench, the galaxy map and the
   table where Pazaak is played. `places::follow` opens the screen for the place that the view names. These screens never close
   by themselves: they ask the game with a command, and are gone as soon as the view says so.
+- `creation` has the pages on which a new character is made and somebody gets a new level. The program opens
+  `ClassSelection` for a new game; `follow_levels` opens the main page for a level. The game holds what the player has chosen
+  (`ke_game::creation`): the pages show it, ask for every change, and close when the game is at another step.
 - `item` and `figure` say what things and characters look like, for every screen that shows some.
 
 Controls look and behave as in the original, whose rules are in the code with their addresses. At the original's sizes the
@@ -172,7 +175,6 @@ functions in the executable; the front end is 1.
 
 | Part | Module | Layouts of K1 | Needs from the game | Size |
 |---|---|---|---|---|
-| Characters | `creation` | `maincg` with `qorcpnl`, `quickpnl`, `custpnl`, `leveluppnl`; `classsel`, `portcust`, `name`, `abchrgen`, `skchrgen`, `ftchrgen`, `pwrlvlup`, `skillinfo` | a character in the making, from `ke-rules` | 1.5 |
 | What is different in K2 | `k2` | `component`, `chemical`, `swoopup`, `datapad`, `gameover`, `titlemusic`, and its own main menu, options, sheets and level-up | the same, and influence | 2 |
 
 The part for K2 follows the K1 screens as they are done; until then K1's screen with K2's layout is the first picture to

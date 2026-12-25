@@ -14,7 +14,7 @@ use crate::{Adjust, Answer, Learned, Look, Screen, Ui, color, figure};
 /// The page from which a character is made step by step, with its figure and its numbers (K1 0x006eb420). A new level has the
 /// same one (0x006e8ef0).
 #[derive(Debug, Default)]
-pub struct MainPage {
+pub(super) struct MainPage {
     /// How the character is made. The panel at the right side follows from it.
     way: Way,
     /// For how long the page has been open.
@@ -58,13 +58,15 @@ const ABOUT_QUICK: u32 = 241;
 const ABOUT_CUSTOM: u32 = 242;
 const ASK_START_OVER: u32 = 48541;
 
-impl MainPage {
-    /// The page for somebody who gets a new level. The game has to know who: see
-    /// [`Command::LevelUp`](ke_frame::Command::LevelUp).
-    pub fn for_a_level() -> Self {
-        Self { way: Way::Level, ..Self::default() }
+/// Opens the page as soon as the player can choose what a new level brings. [`Command::LevelUp`](ke_frame::Command::LevelUp)
+/// asks the game for that, and some scripts do.
+pub(crate) fn follow_levels(ui: &mut Ui) {
+    if ui.draft().is_some_and(|draft| draft.way == Way::Level) {
+        ui.open_once(MainPage { way: Way::Level, ..MainPage::default() });
     }
+}
 
+impl MainPage {
     /// Shows who the character is and its numbers.
     fn show(&mut self, ui: &mut Ui, draft: &DraftView) {
         self.seconds += ui.seconds;
@@ -154,11 +156,11 @@ impl MainPage {
         if ui.cancels("BTN_BACK") {
             ui.create(CreationCommand::GoBack);
         }
-        if self.way == Way::Level {
-            // Nobody gets out of a level (K1 0x006e7b40).
-            ui.hide("BTN_CANCEL");
-        } else {
+        // Nobody gets out of a level (K1 0x006e7b40).
+        if self.way != Way::Level {
             self.cancel(ui, draft);
+        } else if ui.has("BTN_CANCEL") {
+            ui.hide("BTN_CANCEL");
         }
     }
 

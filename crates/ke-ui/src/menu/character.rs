@@ -2,6 +2,7 @@ use ke_frame::{Command, NumberView, PartyCommand, PersonView};
 
 use super::people::{self, People};
 use super::{Page, Style, bar};
+use crate::creation::follow_levels;
 use crate::{Adjust, Answer, Color, Look, Screen, Ui, color, figure};
 
 /// The character sheet (K1 0x006b0e40).
@@ -171,6 +172,7 @@ impl Screen for Character {
 
     fn update(&mut self, ui: &mut Ui) {
         let game = ui.game;
+        follow_levels(ui);
         self.people.choose(ui);
         if let Some(person) = self.people.person(&game.menu) {
             show_person(ui, person);

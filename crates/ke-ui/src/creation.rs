@@ -15,4 +15,4 @@ mod portrait;
 mod skills;
 
 pub use class_selection::ClassSelection;
-pub use main_page::MainPage;
+pub(crate) use main_page::follow_levels;
