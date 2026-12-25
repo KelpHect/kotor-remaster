@@ -55,6 +55,11 @@ impl Fallen {
         }
     }
 
+    /// Leaves out who has just fallen, because the line that is worked on counts them itself.
+    pub(super) fn skip_new(&mut self) {
+        self.new.clear();
+    }
+
     /// Where those with a tag died who are gone.
     pub(super) fn gone<'a>(&'a self, sight: Sight<'a>, tag: &'a str) -> impl Iterator<Item = Vec3> + 'a {
         let gone = self.dead.iter().filter(|(id, _)| !sight.world.objects.contains(**id));
@@ -162,10 +167,14 @@ impl Fighting {
         Self { how, module, met: BTreeSet::new(), fallen, calm: None, last_order: -10.0, healing, door: None, doors: 0 }
     }
 
-    fn result(&self, is_over: bool) -> Progress {
-        let detail = format!("{} fell, {} are left", self.fallen.len(), self.met.len());
+    /// How it went. Whoever is no enemy any more or is gone has given up, and counts like the fallen.
+    fn result(&self, sight: Sight<'_>, is_over: bool) -> Progress {
+        let is_left = |id: &&ObjectId| sight.world.objects.get(**id).is_some_and(|enemy| is_enemy(sight, enemy));
+        let (fell, left) = (self.fallen.len(), self.met.iter().filter(is_left).count());
+        let gave_up = self.met.len() - left;
+        let detail = format!("{fell} fell, {gave_up} gave up, {left} are left");
         let needed = self.how.kills.unwrap_or(u32::from(!self.how.optional)) as usize;
-        if is_over && self.fallen.len() >= needed { Progress::Done(detail) } else { Progress::Failed(detail) }
+        if is_over && fell + gave_up >= needed { Progress::Done(detail) } else { Progress::Failed(detail) }
     }
 }
 
@@ -215,7 +224,7 @@ impl Work for Fighting {
         self.met.extend(near.iter().map(|enemy| enemy.id()));
         let hindrance = hindrance(sight);
         if elapsed >= self.how.timeout {
-            return hindrance.map_or_else(|| self.result(false), Progress::Failed);
+            return hindrance.map_or_else(|| self.result(sight, false), Progress::Failed);
         }
         let is_busy = hindrance.is_some();
         if let Some(healing) = self.healing.as_mut().filter(|_| !is_busy)
@@ -232,7 +241,7 @@ impl Work for Fighting {
             if is_busy {
                 self.calm = None;
             } else if !self.how.through && elapsed >= 1.0 && elapsed - since >= CALM {
-                return self.result(true);
+                return self.result(sight, true);
             }
             return Progress::Going;
         };

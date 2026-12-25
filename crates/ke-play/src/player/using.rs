@@ -117,12 +117,17 @@ impl Using {
         match &self.goal {
             // The map of the galaxy or something else that the player has to answer.
             Goal::Use if self.asked.is_some() && sight.world.clock.is_paused() => Some("a screen is open".to_owned()),
-            // What a computer or a door has to say comes before anything else that it does.
-            Goal::Use if sight.world.dialogue.talk().is_some_and(|talk| talk.owner() == self.thing) => {
+            // What a computer or a door has to say comes before anything else that it does. The script of a star map lets
+            // somebody else talk.
+            Goal::Use
+                if sight.world.dialogue.talk().is_some_and(|talk| {
+                    talk.owner() == self.thing || self.asked.is_some() && was_used(thing, sight)
+                }) =>
+            {
                 Some("it talks".to_owned())
             }
             Goal::Unlock => (!is_locked).then(String::new),
-            Goal::Way => thing.door().is_some_and(|door| door.leaf() != Leaf::Closed).then(String::new),
+            Goal::Way => stands_open(thing).then(String::new),
             // A script often lets somebody say something about a door that doesn't open.
             Goal::Open(DoorResult::Any) if self.asked.is_some() && sight.world.dialogue.is_active() => {
                 Some("somebody talks about it".to_owned())
@@ -177,8 +182,21 @@ fn leads_away(thing: &Object) -> bool {
     passage.is_some_and(|passage| !passage.module.is_empty())
 }
 
+/// Whether a member of the party used a thing last and still stands beside it.
+fn was_used(thing: &Object, sight: Sight<'_>) -> bool {
+    let world = sight.world;
+    let user = world.objects.get(thing.last.used_by).filter(|user| world.party.contains(user.id()));
+    user.is_some_and(|user| (user.position() - thing.position()).truncate().length() <= REACH)
+}
+
+/// Whether a door is open or about to open.
 fn is_open(thing: &Object) -> bool {
     thing.door().is_some_and(|door| door.goal() != Leaf::Closed)
+}
+
+/// Whether somebody can walk through a door.
+fn stands_open(thing: &Object) -> bool {
+    thing.door().is_some_and(|door| door.leaf() != Leaf::Closed)
 }
 
 impl Work for Using {
@@ -202,12 +220,13 @@ impl Work for Using {
         if let Some(leaving) = &mut self.leaving {
             return leaving.go_on(sight, hands, elapsed);
         }
-        if matches!(self.goal, Goal::Use) && is_open(thing) && leads_away(thing) {
+        let is_leaving = matches!(self.goal, Goal::Use) && is_open(thing) && leads_away(thing);
+        if is_leaving && stands_open(thing) {
             let place = Place::Point(thing.position().truncate());
             self.leaving = Some(Box::new(Goto::new(place, None, false, true, self.timeout, sight)));
             return Progress::Going;
         }
-        if let Some(detail) = self.success(thing, sight) {
+        if !is_leaving && let Some(detail) = self.success(thing, sight) {
             return Progress::Done(detail);
         }
         let hindrance = hindrance(sight);
@@ -219,8 +238,8 @@ impl Work for Using {
             (self.asked, self.done) = (None, None);
             return Progress::Going;
         }
-        if matches!(self.goal, Goal::Way) && is_open(thing) {
-            // It is on its way.
+        if (is_leaving || matches!(self.goal, Goal::Way)) && is_open(thing) {
+            // It is on its way. Whoever walks on now runs into the leaf and past the doorway.
             return Progress::Going;
         }
         let is_busy = world.objects.get(sight.leader()).is_some_and(|leader| !leader.tasks.is_empty());

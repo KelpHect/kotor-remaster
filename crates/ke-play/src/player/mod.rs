@@ -154,6 +154,9 @@ impl Player {
     pub fn act(&mut self, sight: Sight<'_>) -> Option<StepInput> {
         self.troubles.collect(sight.content.game(), sight.world, sight.output);
         self.fallen.look(sight);
+        if self.work.is_some() && matches!(self.route.lines.get(self.at).map(|line| &line.step), Some(Step::Fight(_))) {
+            self.fallen.skip_new();
+        }
         let mut hands = Hands::default();
         if sight.world.module.stage == Stage::Opening && !self.is_over() {
             // Nobody can do anything before the party has arrived.
@@ -246,6 +249,13 @@ impl Player {
         &self.troubles
     }
 
+    /// Whether the line before let the leader use a door to another module. He goes through as soon as it is open.
+    fn has_used_a_way_out(&self) -> bool {
+        let before = self.at.checked_sub(1).and_then(|at| self.route.lines.get(at));
+        before.is_some_and(|line| matches!(line.step, Step::Use { .. }))
+            && matches!(&self.done[..], [.., before, last] if before.module != last.module)
+    }
+
     /// Works on a line.
     fn work(&mut self, line: &Line, sight: Sight<'_>, hands: &mut Hands) -> Progress {
         /// How long the player waits for somebody or something to appear, in seconds. A scene can play first, and the dead
@@ -285,6 +295,9 @@ impl Player {
             Step::Script { name } => {
                 hands.help(Command::RunScript { script: *name, object: sight.leader() });
                 return Progress::Done(String::new());
+            }
+            Step::Goto { through: true, .. } if self.has_used_a_way_out() => {
+                return Progress::Done("the leader went through already".to_owned());
             }
             Step::Goto { place, stop, slowly, through, timeout } => {
                 Box::new(walk::Goto::new(place.clone(), *stop, *slowly, *through, *timeout, sight))

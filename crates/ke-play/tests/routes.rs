@@ -8,10 +8,11 @@ use std::path::Path;
 use common::{Code, Shelf, resref};
 use ke_formats::dlg::{Dlg, DlgCondition, DlgLink, DlgNode};
 use ke_formats::gff::{LocString, Struct};
-use ke_formats::{CodePage, ResId, ResRef, ResType};
-use ke_frame::StepInput;
+use ke_formats::{CodePage, ResId, ResRef, ResType, TwoDa};
+use ke_frame::{ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::door::Door;
+use ke_game::faction::Factions;
 use ke_game::object::{Creature, Hook, Kind, Object};
 use ke_game::placeable::Placeable;
 use ke_game::{Output, World};
@@ -292,5 +293,93 @@ fn the_player_uses_doors_and_boxes() {
         (true, "it needs its key"),
         (false, "it is locked, key gate_key"),
     ];
+    assert_eq!(lines, expected);
+}
+
+/// A thing beside the party that runs a script when somebody uses it.
+fn usable(world: &mut World, tag: &str, script: &str) -> ObjectId {
+    let thing = Placeable { usable: true, ..Placeable::default() };
+    let mut thing = Object::new(Kind::Placeable(Box::new(thing)), tag).at(Vec3::new(-1.0, 0.0, 0.0));
+    thing.hooks.set(Hook::Used, resref(script));
+    let thing = world.add(thing);
+    area::enter(world, thing, Arrival::New);
+    thing
+}
+
+#[test]
+fn nobody_walks_once_more_through_what_he_has_used_to_leave() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    shelf.add("second", Code::default());
+    let mut world = shelf.begin("first");
+    let movies_and_waypoint = (0..7).fold(Code::default(), |code, _| code.string(""));
+    let leave = movies_and_waypoint.string("second").call(Action::StartNewModule);
+    shelf.content("first").insert(ResId::new(resref("leave"), ResType::NCS), leave.program("leave"));
+    usable(&mut world, "lift", "leave");
+    let route = "idle 1\nuse lift\ngoto 900,900 through timeout=5\ngoto 900,900 through timeout=5";
+    let (player, _) = follow_in(shelf, world, route);
+    let lines: Vec<(bool, &str)> = player.lines().iter().map(|line| (line.passed, line.detail.as_str())).collect();
+    let expected =
+        [(true, ""), (true, "into second"), (true, "the leader went through already"), (false, "it takes too long")];
+    assert_eq!(lines, expected);
+}
+
+#[test]
+fn a_thing_can_let_somebody_else_talk() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let mut world = shelf.begin("first");
+    talker(&mut shelf, &mut world);
+    let somebody = Code::default().int(-1).int(0).string("talker").call(Action::GetObjectByTag);
+    let call = somebody.string("greet").call(Action::ExecuteScript);
+    let greet = Code::default().call(Action::GetFirstPC).string("").call(Action::BeginConversation);
+    for (name, code) in [("call", call), ("greet", greet)] {
+        shelf.content("first").insert(ResId::new(resref(name), ResType::NCS), code.program(name));
+    }
+    let map = usable(&mut world, "map", "call");
+    let (player, world) = follow_in(shelf, world, "use map");
+    assert_eq!(player.lines()[0].detail, "it talks");
+    assert!(world.dialogue.talk().is_some_and(|talk| talk.owner() != map));
+}
+
+/// Somebody who hates the party, some metres beside it.
+fn raider(world: &mut World, x: f32) -> ObjectId {
+    let raider = Object::new(Kind::Creature(Box::<Creature>::default()), "raider");
+    let mut raider = raider.at(Vec3::new(x, 0.0, 0.0));
+    (raider.faction, raider.hit_points) = (1, 5);
+    let raider = world.add(raider);
+    area::enter(world, raider, Arrival::New);
+    raider
+}
+
+#[test]
+fn a_fight_counts_who_fell_before_it_and_who_gives_up() {
+    /// The faction that never fights.
+    const NEUTRAL: i32 = 5;
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let mut world = shelf.begin("first");
+    let row = |of: i32| format!("{of} f{of} {} 50 50 50 50\n", if of == 0 { 0 } else { 50 });
+    let table = format!("2DA V2.0\n\nlabel f1 f2 f3 f4 f5\n{}", (0..=NEUTRAL).map(row).collect::<String>());
+    world.factions = Factions::read(&TwoDa::read(table.as_bytes()).expect("a table"));
+    for guard in world.objects.by_tag(b"guard").to_vec() {
+        world.objects.get_mut(guard).expect("he is there").faction = NEUTRAL;
+    }
+    let raiders = [17.0, 18.0, 19.0].map(|x| raider(&mut world, x));
+    // One falls while the party waits, one in the fight, and one gives up. The game makes all of them neutral.
+    let ends = [(30, raiders[0], -11), (90, raiders[1], -11), (120, raiders[2], 5)];
+    let mut output = Output::default();
+    let mut player = Player::new(Route::read("idle 1\nfight\nfight").expect("a route"));
+    for step in 0..60 * 60 {
+        for (_, raider, hit_points) in ends.into_iter().filter(|(when, ..)| *when == step) {
+            let raider = world.objects.get_mut(raider).expect("he is there");
+            (raider.faction, raider.hit_points) = (NEUTRAL, hit_points);
+        }
+        let content = shelf.module(world.module.name).expect("the module is there");
+        let Some(input) = player.act(Sight { world: &world, content, output: &output }) else { break };
+        make_step(&mut world, &mut shelf, &input, &mut output).expect("the module is there");
+    }
+    let lines: Vec<(bool, &str)> = player.lines().iter().map(|line| (line.passed, line.detail.as_str())).collect();
+    let expected = [(true, ""), (true, "2 fell, 1 gave up, 0 are left"), (false, "0 fell, 0 gave up, 0 are left")];
     assert_eq!(lines, expected);
 }
