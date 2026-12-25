@@ -72,6 +72,15 @@ impl Slot {
         1 << self as u32
     }
 
+    /// The right and the left hand of the set of weapons to which this hand belongs.
+    pub const fn weapon_set(self) -> Option<(Self, Self)> {
+        match self {
+            Self::RightWeapon | Self::LeftWeapon => Some((Self::RightWeapon, Self::LeftWeapon)),
+            Self::RightWeapon2 | Self::LeftWeapon2 => Some((Self::RightWeapon2, Self::LeftWeapon2)),
+            _ => None,
+        }
+    }
+
     /// The weapon that an item worn here counts for. An effect of any other item counts for all weapons. K1 0x004e5e80.
     pub fn weapon_place(self) -> Option<WeaponPlace> {
         match self {

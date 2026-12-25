@@ -233,37 +233,39 @@ impl Rules {
     /// Puts `item` on, and gives back what has to make way for it. A weapon may go into the other hand, or push both weapons
     /// out. When it finds no hand it comes back itself.
     pub fn put_on(&self, equipment: &mut Equipment, item: Item, slot: Slot) -> Vec<Item> {
-        if !matches!(slot, Slot::RightWeapon | Slot::LeftWeapon) {
+        let Some((right, left)) = slot.weapon_set() else {
             return equipment.put(slot, item).into_iter().collect();
-        }
+        };
         match self.grip(equipment, item.base, slot) {
             None => vec![item],
             Some(Grip::Free(slot) | Grip::Swaps(slot)) => equipment.put(slot, item).into_iter().collect(),
             Some(Grip::SwapsBoth) => {
-                let left = equipment.take(Slot::LeftWeapon);
-                equipment.put(Slot::RightWeapon, item).into_iter().chain(left).collect()
+                let left = equipment.take(left);
+                equipment.put(right, item).into_iter().chain(left).collect()
             }
         }
     }
 
     /// Where a weapon goes that is taken in `hand`, and what it replaces. `None` when that isn't possible, which only
-    /// happens when the left hand holds something and the right one nothing.
+    /// happens when the left hand holds something and the right one nothing. The second set of K2 has the same rule for
+    /// itself (K2 0x005bd3e0).
     pub fn grip(&self, equipment: &Equipment, weapon: BaseItemId, hand: Slot) -> Option<Grip> {
         let held = |slot| equipment.get(slot);
         let new = self.base_item(weapon)?;
-        let Some(right) = held(Slot::RightWeapon) else {
-            return held(Slot::LeftWeapon).is_none().then_some(Grip::Free(Slot::RightWeapon));
+        let (right, left) = hand.weapon_set()?;
+        let Some(first) = held(right) else {
+            return held(left).is_none().then_some(Grip::Free(right));
         };
-        let right = self.base_item(right.base)?;
+        let first = self.base_item(first.base)?;
         if new.needs_both_hands() {
             return Some(Grip::SwapsBoth);
         }
-        let alike = right.is_ranged == new.is_ranged;
-        Some(match held(Slot::LeftWeapon) {
+        let alike = first.is_ranged == new.is_ranged;
+        Some(match held(left) {
             Some(_) if alike => Grip::Swaps(hand),
             Some(_) => Grip::SwapsBoth,
-            None if alike && right.can_be_paired() && hand == Slot::LeftWeapon => Grip::Free(Slot::LeftWeapon),
-            None => Grip::Swaps(Slot::RightWeapon),
+            None if alike && first.can_be_paired() && hand == left => Grip::Free(left),
+            None => Grip::Swaps(right),
         })
     }
 }
@@ -314,7 +316,13 @@ impl Creature<'_> {
                 }
             }
         }
-        if base.slots & slot.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
+        // What fits into a hand fits into the same hand of the second set. K2 0x005bd6a0.
+        let place = match slot {
+            Slot::RightWeapon2 => Slot::RightWeapon,
+            Slot::LeftWeapon2 => Slot::LeftWeapon,
+            slot => slot,
+        };
+        if base.slots & place.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
     }
 
     /// K1 0x005182f0, K2 0x005d3650.
@@ -552,6 +560,25 @@ mod tests {
         assert_eq!(grip(Some(SWORD), Some(SWORD), PISTOL, left), Some(Grip::SwapsBoth));
         assert_eq!(grip(Some(SWORD), None, STAFF, right), Some(Grip::SwapsBoth));
         assert_eq!(grip(None, Some(SWORD), SWORD, right), None);
+    }
+
+    #[test]
+    fn the_second_set_of_weapons_minds_only_itself() {
+        let rules = rules();
+        let mut equipment = Equipment::default();
+        equipment.put(Slot::RightWeapon, item(1, STAFF, &[]));
+        let mut take = |key, base, slot| {
+            let out = rules.put_on(&mut equipment, item(key, base, &[]), slot);
+            let held = [Slot::RightWeapon, Slot::RightWeapon2, Slot::LeftWeapon2];
+            let held = held.map(|slot| equipment.get(slot).map_or(0, |item| item.key.0));
+            (out.iter().map(|item| item.key.0).collect::<Vec<_>>(), held)
+        };
+        assert_eq!(take(2, SWORD, Slot::LeftWeapon2), (vec![], [1, 2, 0]), "the right hand comes first here, too");
+        assert_eq!(take(3, SWORD, Slot::LeftWeapon2), (vec![], [1, 2, 3]));
+        assert_eq!(take(4, STAFF, Slot::RightWeapon2), (vec![2, 3], [1, 4, 0]));
+        let trained = with_feats(&[FeatId(1)]);
+        assert_eq!(check(&trained, &item(5, SWORD, &[]), Slot::LeftWeapon2), Ok(()));
+        assert_eq!(check(&trained, &item(5, STAFF, &[]), Slot::LeftWeapon2), Err(WearError::WrongPlace));
     }
 
     #[test]
