@@ -125,6 +125,11 @@ impl BaseItem {
         matches!(self.wield, Some(Wield::StunBaton | Wield::OneHanded | Wield::Pistol))
     }
 
+    /// Whether it is a lightsaber of any kind. K2 0x0087bec0.
+    pub fn is_lightsaber(&self) -> bool {
+        matches!(self.item_type, 39..=41)
+    }
+
     /// Whether it is a gauntlet or a band for the forearm. A blow with one has the dice of the bare hand. K1 0x005a9050.
     pub fn is_worn_on_hands(&self) -> bool {
         matches!(self.item_type, 19 | 20)

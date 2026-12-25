@@ -27,7 +27,8 @@ use ke_reflect::Reflect;
 use ke_rules::SpeedFactor;
 
 use crate::content::Content;
-use crate::object::Object;
+use crate::door::Leaf;
+use crate::object::{Object, ObjectType};
 use crate::script::Ctx;
 use crate::world::World;
 use detour::Turn;
@@ -43,6 +44,10 @@ pub(crate) use order::obey;
 pub use order::{Order, Target};
 pub(crate) use shape::Shapes;
 pub use steer::Control;
+pub(crate) use terrain::EYES;
+pub use terrain::Line;
+pub use walk::{Gait, Search, Walk};
+pub(crate) use walk::{advance, work};
 
 /// Moves the leader as the player steers him, and looks whether his companions have to go on. This comes before anybody has
 /// a turn, as on the original's client.
@@ -50,9 +55,6 @@ pub(crate) fn before_turns(ctx: &mut Ctx<'_>, input: &StepInput) {
     follow::look_back(ctx.world, ctx.content);
     steer::steer(ctx, input);
 }
-pub use terrain::Line;
-pub use walk::{Gait, Search, Walk};
-pub(crate) use walk::{advance, work};
 
 /// What a creature remembers of how it moves.
 #[derive(Clone, Debug, PartialEq, Reflect)]
@@ -166,7 +168,34 @@ pub fn can_stand(world: &World, content: &Content, creature: ObjectId, place: Ve
 /// Whether one can see from one point to another. Walls, doors and placeables hide what is behind them, except for two of
 /// them (K1 0x0050c330).
 pub fn sees(world: &World, content: &Content, from: Vec3, to: Vec3, ignored: [ObjectId; 2]) -> bool {
-    Terrain::new(world, content).sees(from, to, ignored)
+    View::new(world, content).is_clear(from, to, ignored)
+}
+
+/// Everything that can hide something at the moment, for whoever looks more than once.
+#[derive(Clone, Debug)]
+pub(crate) struct View<'a> {
+    terrain: Terrain<'a>,
+    /// The doors that are shut.
+    shut: Vec<ObjectId>,
+}
+
+impl<'a> View<'a> {
+    pub fn new(world: &World, content: &'a Content) -> Self {
+        let is_shut = |object: &&Object| object.door().is_some_and(|door| door.leaf() == Leaf::Closed);
+        let shut = world.objects.of_type(ObjectType::Door).filter(is_shut).map(Object::id).collect();
+        Self { terrain: Terrain::new(world, content), shut }
+    }
+
+    /// The same as [`sees`].
+    pub fn is_clear(&self, from: Vec3, to: Vec3, ignored: [ObjectId; 2]) -> bool {
+        self.terrain.sees(from, to, ignored)
+    }
+
+    /// Whether the player sees an object from one point at another. Only walls and other doors that are shut hide it
+    /// (K1 0x00617ad0). The original looks through the picture of the area for this. Here its walkmeshes have to do.
+    pub fn shows(&self, from: Vec3, to: Vec3, object: ObjectId) -> bool {
+        self.terrain.sees_past(from, to, |id| id == object || !self.shut.contains(&id))
+    }
 }
 
 /// Turns a creature to an object.

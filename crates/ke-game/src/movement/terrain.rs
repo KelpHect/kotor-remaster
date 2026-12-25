@@ -88,7 +88,7 @@ pub(super) enum Crowd {
 }
 
 /// How far above its feet a creature looks from, whatever its size.
-pub(super) const EYES: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+pub(crate) const EYES: Vec3 = Vec3::new(0.0, 0.0, 1.5);
 
 impl Walker {
     /// A creature that stays where it is.
@@ -358,9 +358,14 @@ impl<'a> Terrain<'a> {
     /// Whether one can see from one point to another. Doors and placeables between the heights of the two points hide what is
     /// behind them, except for two of them; walls do so from their front (K1 0x0050c330).
     pub fn sees(&self, from: Vec3, to: Vec3, ignored: [ObjectId; 2]) -> bool {
+        self.sees_past(from, to, |id| ignored.contains(&id))
+    }
+
+    /// The same, but past all doors and placeables that `is_ignored` names.
+    pub fn sees_past(&self, from: Vec3, to: Vec3, is_ignored: impl Fn(ObjectId) -> bool) -> bool {
         let (low, high) = (from.z.min(to.z), from.z.max(to.z));
         let mut things = self.standing_on(from.truncate(), to, 0.001, low, high);
-        things.all(|standing| ignored.contains(&standing.id))
+        things.all(|standing| is_ignored(standing.id))
             && self.ground.is_none_or(|ground| ground.view_ends(from, to).is_none())
     }
 }

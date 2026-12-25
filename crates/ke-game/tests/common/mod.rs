@@ -14,7 +14,7 @@ pub mod talks;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ke_formats::{Game, Install, ResId, ResRef, ResType, TalkTable, TwoDa};
+use ke_formats::{Game, Install, ResId, ResRef, ResType, TalkTable, TwoDa, WalkFace, Walkmesh};
 use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::{self, Arrival, Destination};
 use ke_game::object::{Hook, Kind, Object};
@@ -215,6 +215,21 @@ pub fn begin(content: &Content, name: &str) -> World {
     module::add_player(&mut world, Object::new(Kind::Creature(Box::default()), "player"));
     module::open(&mut world, content, &Destination::entry(resref(name))).expect("the module opens");
     world
+}
+
+/// A mesh for a door or a placeable: a wall across the x axis, four metres wide and three high.
+pub fn wall() -> Arc<Walkmesh> {
+    let face = |vertices| WalkFace { vertices, surface: 0, normal: Vec3::X, distance: 0.0 };
+    Arc::new(Walkmesh {
+        in_area: false,
+        position: Vec3::ZERO,
+        use_points: [Vec3::ZERO; 2],
+        vertices: [(-2.0, 0.0), (2.0, 0.0), (2.0, 3.0), (-2.0, 3.0)].map(|(y, z)| Vec3::new(0.0, y, z)).to_vec(),
+        faces: vec![face([0, 1, 2]), face([0, 2, 3])],
+        neighbours: Vec::new(),
+        boxes: Vec::new(),
+        borders: Vec::new(),
+    })
 }
 
 pub fn resref(name: &str) -> ResRef {

@@ -4,11 +4,12 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{Code, Play, ran, resref};
+use common::{Code, Play, ran, resref, wall};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, Lyt, LytModel, ResId, ResType, TwoDa, WalkBox, WalkBoxContent, WalkFace, Walkmesh};
 use ke_frame::ObjectId;
 use ke_game::ai::Senses;
+use ke_game::event::{Event, What};
 use ke_game::faction::Factions;
 use ke_game::object::{Hook, Kind, Placeable};
 use ke_math::Vec3;
@@ -60,6 +61,24 @@ fn a_creature_notices_the_player_at_once_and_hears_before_it_sees() {
         play.step();
         assert_eq!(play.output.printed, if x == 8.0 { &SEEN[..] } else { &[] }, "{x} metres away");
     }
+}
+
+#[test]
+fn a_shut_door_hides_who_stands_behind_it() {
+    let mut play = Play::new(Game::K1);
+    play.table("genericdoors", "2DA V2.0\n\nmodelname\n0 dor\n");
+    let aside = Walkmesh { position: Vec3::new(0.0, 50.0, 0.0), ..Arc::unwrap_or_clone(wall()) };
+    for (state, mesh) in [("dor0", wall()), ("dor1", aside.clone().into()), ("dor2", aside.into())] {
+        play.content.insert(ResId::new(resref(state), ResType::DWK), mesh);
+    }
+    let door = play.place(Kind::Door(Box::default()), "door", 4.0);
+    watcher(&mut play, 0.0);
+    play.player(8.0);
+    assert_eq!(play.step(), []);
+    let due = play.world.clock.now();
+    play.world.events.post(Event { due, caller: door, target: door, what: What::Open });
+    let (_, runs) = play.until_something_runs();
+    assert_eq!((runs.len(), &play.output.printed[..]), (1, &SEEN.map(String::from)[..]));
 }
 
 #[test]

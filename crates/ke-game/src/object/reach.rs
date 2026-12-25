@@ -4,7 +4,7 @@ use ke_math::Vec3;
 use super::{Object, Solid};
 use crate::content::Content;
 use crate::door::Leaf;
-use crate::movement;
+use crate::movement::{self, EYES};
 use crate::world::World;
 
 /// Where a creature stands to use an object, and how near that place it has to come.
@@ -15,9 +15,6 @@ pub(crate) struct Reach {
     /// How near it has to come, in metres.
     pub range: f32,
 }
-
-/// How far above its feet a creature looks from, and how far above the ground it looks at a thing.
-const EYES: Vec3 = Vec3::new(0.0, 0.0, 1.5);
 
 impl Reach {
     /// From where a creature can use an object (K1 0x004ee440, K2 0x00585f10).

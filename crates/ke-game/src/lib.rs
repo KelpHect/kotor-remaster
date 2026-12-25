@@ -43,7 +43,7 @@ mod random;
 pub mod save;
 pub mod script;
 mod step;
-mod target;
+pub mod target;
 pub mod task;
 mod trace;
 pub mod trap;

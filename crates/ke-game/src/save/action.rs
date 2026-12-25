@@ -65,6 +65,8 @@ mod number {
     pub(super) const UNLOCK: u32 = 38;
     pub(super) const LOCK: u32 = 39;
     pub(super) const USE: u32 = 40;
+    /// Only in K2.
+    pub(super) const CUT_OPEN: u32 = 67;
     /// The same as `CHECK_FLIGHT`, for a place.
     pub(super) const CHECK_FLIGHT_FROM_PLACE: u32 = 44;
     pub(super) const WANDER: u32 = 45;
@@ -225,6 +227,7 @@ impl Entry {
                     (number::UNLOCK, vec![Object(task.thing), Object(tool), Int(property as i32)])
                 }
                 Deed::Use => (number::USE, vec![Object(task.thing)]),
+                Deed::CutOpen => (number::CUT_OPEN, vec![Object(task.thing)]),
             },
             Task::Mine(order) => {
                 let id = MINES.iter().find(|(_, work)| *work == order.work)?.0;
@@ -351,6 +354,7 @@ impl Entry {
                 handle(Deed::Unlock { tool: tool.zip(int(2).map(|property| property as u32)) })?
             }
             number::USE => handle(Deed::Use)?,
+            number::CUT_OPEN => handle(Deed::CutOpen)?,
             number::DISABLE_MINE | number::RECOVER_MINE | number::FLAG_MINE => {
                 let (_, work) = MINES.into_iter().find(|(number, _)| *number == self.id)?;
                 Task::Mine(trap::Order::new(work, object(0)?))

@@ -47,6 +47,8 @@ pub enum Deed {
         /// An item that helps and is used up, and the number of the property that does it.
         tool: Option<(ObjectId, u32)>,
     },
+    /// K2: cut a locked door open with a lightsaber.
+    CutOpen,
     /// Look into a placeable, or let its script do what it is there for: `ActionInteractObject`.
     Use,
 }
@@ -64,6 +66,7 @@ enum Stage {
 }
 
 /// The numbers of the texts that tell the player what is the matter with a lock (K1 0x005fcd10, K2 0x0078f160).
+const NOT_LOCKED: u32 = 1430;
 const NO_SKILL: u32 = 1435;
 const KEY_NEEDED: u32 = 1431;
 const KEY_USED: u32 = 1432;
@@ -226,6 +229,8 @@ impl Task {
             Deed::Unlock { .. } => 13,
             Deed::Lock => 14,
             Deed::Use => 15,
+            // K2 0x005d7220.
+            Deed::CutOpen => 40,
         }
     }
 }
@@ -240,6 +245,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId, task: Task) {
         Deed::Close => close(ctx, id, task),
         Deed::Lock => lock(ctx, id, task),
         Deed::Unlock { tool } => unlock(ctx, id, task, tool),
+        Deed::CutOpen => cut_open(ctx, id, task),
         Deed::Use => interact(ctx, id, task),
     }
 }
@@ -393,6 +399,38 @@ fn unlock(ctx: &mut Ctx<'_>, id: ObjectId, task: Task, tool: Option<(ObjectId, u
     if let Some((tool, _)) = tool.filter(|(tool, _)| item::belongings(ctx.world, id).any(|own| own == *tool)) {
         item::use_up(ctx.world, tool);
     }
+}
+
+/// K2 0x005dec20. It takes no skill, and any lock gives way.
+fn cut_open(ctx: &mut Ctx<'_>, id: ObjectId, task: Task) {
+    let thing = task.thing;
+    if !is_creature(ctx.world, id) || door(ctx.world, thing).is_none() {
+        return;
+    }
+    animation::set_ready(ctx.world, ctx.content, id, true);
+    if !reach::is_there(ctx.world, ctx.content, id, thing, 0.0) {
+        return approach(ctx, id, task, |walk| walk.at(Gait::Run).toward(thing), &[task::Task::FaceObject(thing)]);
+    }
+    match task.stage {
+        Stage::New => {
+            put_first(ctx.world, id, task.at(Stage::Ready));
+            return put_first(ctx.world, id, task::Task::FaceObject(thing));
+        }
+        Stage::Ready => {
+            movement::face(ctx.world, id, thing);
+            put_first(ctx.world, id, task.at(Stage::Done));
+            let cut = animation::Task { seconds: 2.0, ..animation::Task::new(Animation::CUT_DOOR) };
+            return put_first(ctx.world, id, task::Task::Animate(cut));
+        }
+        Stage::Done => {}
+    }
+    let Some(lock) = lock_mut(ctx.world, thing).filter(|lock| lock.locked) else {
+        return tell(ctx.world, ctx.content, id, NOT_LOCKED, &[]);
+    };
+    lock.locked = false;
+    door::open(ctx, thing, id);
+    touch(ctx.world, id, thing, Touch::Unlocked);
+    call_out(ctx, id, Call::HasUnlocked);
 }
 
 /// K1 0x0057e8c0.

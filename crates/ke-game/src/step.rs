@@ -57,6 +57,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     ctx.world.ghosts.settle(now);
     ctx.world.messages.settle(now);
     module::finish_opening(ctx.world, content, ctx.output);
+    target::choose(&mut ctx);
     animation::advance(&mut ctx);
     party::summary::tell(ctx.world);
     module::leave(&mut ctx);
@@ -96,6 +97,8 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::Planet(command) => party::galaxy::obey(ctx, command),
         Command::Item(command) => item::obey(ctx, command),
         Command::Act { action, target } => act(ctx, *action, *target),
+        Command::SetTarget(object) => ctx.world.target.set(*object),
+        Command::NextTarget { backwards } => target::go_on(ctx.world, ctx.content, *backwards),
         Command::TakeBackAction => combat::take_back(ctx.world),
         Command::Disengage => combat::disengage(ctx),
         Command::SetHiding(hides) => party::stealth::order(ctx, *hides),
@@ -104,7 +107,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::LevelUp(creature) => creation::begin_level(ctx, *creature),
         Command::Creation(command) => creation::obey(ctx, command),
         // These wait for the families that can do them.
-        Command::SetTarget(_) | Command::NextTarget { .. } | Command::ShowPage(_) => {
+        Command::ShowPage(_) => {
             ke_log::debug!("nobody obeys {command:?} yet")
         }
     }
@@ -119,6 +122,7 @@ fn act(ctx: &mut Ctx<'_>, action: PlayerAction, target: ObjectId) {
         PlayerAction::Open | PlayerAction::Use | PlayerAction::Unlock => target::act(ctx, action, target),
         PlayerAction::Item(item) => item::command_use(ctx, item, target),
         PlayerAction::DisableMine | PlayerAction::RecoverMine => trap::command(ctx, action, target),
+        PlayerAction::CutOpen => target::act(ctx, action, target),
         _ => ke_log::debug!("nobody does {action:?} yet"),
     }
 }

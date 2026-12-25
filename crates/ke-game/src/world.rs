@@ -21,6 +21,7 @@ use crate::object::{Ghosts, Object, ObjectType, Objects};
 use crate::party::Party;
 use crate::random::Streams;
 use crate::script::Parameters;
+use crate::target::Target;
 use crate::turn::{Level, Turns};
 
 /// The whole state of the game, in parts.
@@ -66,6 +67,8 @@ pub struct World {
     pub control: Control,
     /// Where he has gone, and how far his companions have followed.
     pub trail: Trail,
+    /// What the leader has before it.
+    pub target: Target,
     /// What the factions think of each other.
     pub factions: Factions,
     /// What fights keep.
@@ -109,6 +112,7 @@ impl World {
             supplies: Supplies::default(),
             control: Control::default(),
             trail: Trail::default(),
+            target: Target::default(),
             factions: Factions::default(),
             combat: combat::Field::default(),
             minigame: minigame::State::default(),

@@ -323,7 +323,7 @@ fn cursor_for(usual: Option<PlayerAction>) -> Cursor {
         Some(PlayerAction::Attack | PlayerAction::Feat(_) | PlayerAction::Power(_)) => Cursor::Attack,
         Some(PlayerAction::Open) => Cursor::Open,
         Some(PlayerAction::Use | PlayerAction::Unlock | PlayerAction::Item(_)) => Cursor::Use,
-        Some(PlayerAction::Bash) => Cursor::Bash,
+        Some(PlayerAction::Bash | PlayerAction::CutOpen) => Cursor::Bash,
         Some(PlayerAction::DisableMine) => Cursor::DisableMine,
         Some(PlayerAction::RecoverMine) => Cursor::RecoverMine,
         None => Cursor::Refused,

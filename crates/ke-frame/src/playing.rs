@@ -65,6 +65,8 @@ pub enum PlayerAction {
     Bash,
     /// Pick a lock.
     Unlock,
+    /// K2: cut a door open with a lightsaber (0x0087bec0).
+    CutOpen,
     /// Make a mine harmless.
     DisableMine,
     /// Pick a mine up.
@@ -97,7 +99,7 @@ pub struct NearbyView {
     pub object: ObjectId,
     /// What it is.
     pub kind: NearbyKind,
-    /// Whether it is marked in red. Locked doors that can be broken, mines and enemies are (K1 0x0068a310).
+    /// Whether it is marked in red: enemies, gun turrets among them, and their mines (K1 0x0068a310).
     pub is_hostile: bool,
     /// How far it is from the leader, in metres.
     pub distance: f32,

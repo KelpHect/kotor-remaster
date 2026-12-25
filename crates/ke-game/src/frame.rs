@@ -18,6 +18,7 @@ use crate::content::Content;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
 use crate::party;
+use crate::target;
 use crate::trap;
 use crate::world::World;
 use crate::{combat, creation, effect, item, map, messages, portrait, trigger};
@@ -61,6 +62,7 @@ fn rooms(world: &World, content: &Content) -> Vec<Room> {
 pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView {
     let members = world.party.members().iter().filter_map(|id| world.objects.get(*id));
     let party = members.map(|object| member(object, world, content));
+    let (nearby, target) = target::view(world, content);
     InterfaceView {
         pazaak: crate::minigame::pazaak::view(world, content),
         minigame: world.minigame.ride.as_ref().and_then(|ride| ride.view(content)),
@@ -80,6 +82,8 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         playing: PlayingView {
             fight: combat::fight(world, content),
             way_out: trigger::way_out(world, content),
+            nearby,
+            target,
             actions: [
                 Vec::new(),
                 item::view::uses(world, content, item::Use::Medicine),
