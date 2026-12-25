@@ -6,7 +6,7 @@ use ke_math::Vec3;
 
 use crate::Kind;
 
-/// A fixed value in the declaration of an action.
+/// The value of an argument that a script leaves out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Constant {
     /// A whole number.
@@ -21,16 +21,16 @@ pub enum Constant {
     Vector(Vec3),
 }
 
-/// An argument in the declaration of an action.
+/// An argument of an action.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parameter {
     /// Its type.
     pub kind: Kind,
-    /// What the compiler passes when the source of a script leaves the argument out.
+    /// Its value when a script leaves it out. An argument without one is always taken from the stack.
     pub default: Option<Constant>,
 }
 
-/// The declaration of an action in one of the games.
+/// What an action takes and gives in one of the games.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Signature {
     /// The action.
@@ -43,8 +43,10 @@ pub struct Signature {
 
 /// The actions of a game. The place in the list is the number that compiled scripts use.
 ///
-/// The names and numbers are the order of the declarations in the `nwscript.nss` of each game. K1's executable fills its
-/// table of 772 handlers at 0x0054c960.
+/// The names, types and fixed values are those that each game's `nwscript.nss` declares. They were compared with the
+/// handlers in both executables, whose tables are filled at K1 0x0054c960 and K2 0x00665f50. A few handlers don't do
+/// what is declared, and then the list says what they do. Of the arguments with a fixed value, many handlers take all
+/// even when a script passes fewer. That makes no difference to any script of the games.
 pub fn signatures(game: Game) -> &'static [Signature] {
     match game {
         Game::K1 => &K1,
@@ -62,7 +64,7 @@ const SELF: ObjectId = ObjectId::SELF;
 const NONE: ObjectId = ObjectId::INVALID;
 const ZERO: Vec3 = Vec3::ZERO;
 
-/// Puts declarations in the order of their numbers. Doesn't compile when a number is missing or given twice.
+/// Puts the actions in the order of their numbers. Doesn't compile when a number is missing or given twice.
 const fn table<const N: usize>(parts: &[&[(usize, Signature)]]) -> [Signature; N] {
     let mut table = [parts[0][0].1; N];
     let mut filled = [false; N];
@@ -103,8 +105,8 @@ macro_rules! signature {
     (@result $result:ident) => { Some(Kind::$result) };
 }
 
-/// Each line declares an action: `number name(arguments) -> result`. In `both`, arguments after a semicolon exist only in
-/// K2. In `moved`, the first number is K1's and the second K2's.
+/// Each line describes an action: `number name(arguments) -> result`. In `both`, arguments after a semicolon exist only
+/// in K2. In `moved`, the first number is K1's and the second K2's.
 macro_rules! actions {
     (
         both { $(
@@ -403,7 +405,8 @@ actions! {
         231 FloatToInt(Float) -> Int;
         232 StringToInt(String) -> Int;
         233 StringToFloat(String) -> Float;
-        234 ActionCastSpellAtLocation(Int, Location, Int = 0, Int = 0, Int = 0, Int = 0);
+        // Declared with one more `Int = 0`, which stays on the stack (K1 0x0052ee50).
+        234 ActionCastSpellAtLocation(Int, Location, Int = 0, Int = 0, Int = 0);
         235 GetIsEnemy(Object, Object = SELF) -> Int;
         236 GetIsFriend(Object, Object = SELF) -> Int;
         237 GetIsNeutral(Object, Object = SELF) -> Int;
@@ -490,13 +493,15 @@ actions! {
         318 GetLastAttackMode(Object = SELF) -> Int;
         319 GetDistanceBetween2D(Object, Object) -> Float;
         320 GetIsInCombat(Object = SELF; Int = 0) -> Int;
-        321 GetLastAssociateCommand(Object = SELF) -> Int;
+        // Declared as `(Object = SELF) -> Int`, but the handler, also that of 327 and 403, is empty (K1 0x00409eb0).
+        321 GetLastAssociateCommand();
         322 GiveGoldToCreature(Object, Int);
         323 SetIsDestroyable(Int, Int = 1, Int = 0);
         324 SetLocked(Object, Int);
         325 GetLocked(Object) -> Int;
         326 GetClickingObject() -> Object;
-        327 SetAssociateListenPatterns(Object = SELF);
+        // Declared with an `Object = SELF`.
+        327 SetAssociateListenPatterns();
         328 GetLastWeaponUsed(Object) -> Object;
         329 ActionInteractObject(Object);
         330 GetLastUsedBy() -> Object;
@@ -572,7 +577,8 @@ actions! {
         400 ActionEquipMostDamagingRanged(Object = NONE);
         401 GetItemACValue(Object) -> Int;
         402 EffectForceResisted(Object) -> Effect;
-        403 ExploreAreaForPlayer(Object, Object);
+        // Declared with two objects.
+        403 ExploreAreaForPlayer();
         404 ActionEquipMostEffectiveArmor();
         405 GetIsDay() -> Int;
         406 GetIsNight() -> Int;
@@ -689,7 +695,8 @@ actions! {
         515 RevealMap(Vector = ZERO, Int = -1);
         516 SetTutorialWindowsEnabled(Int);
         517 ShowTutorialWindow(Int);
-        518 StartCreditSequence(Int);
+        // Declared without the string. K1 takes it when it is passed (0x005473e0), K2 always (0x00698980).
+        518 StartCreditSequence(Int, String = "");
         519 IsCreditSequenceInProgress() -> Int;
         520 SWMG_SetLateralAccelerationPerSecond(Float);
         521 SWMG_GetLateralAccelerationPerSecond() -> Float;
@@ -709,7 +716,8 @@ actions! {
         535 GetTrapDisarmDC(Object) -> Int;
         536 GetTrapDetectDC(Object) -> Int;
         537 GetLockKeyRequired(Object) -> Int;
-        538 GetLockKeyTag(Object) -> Int;
+        // Declared to give a number.
+        538 GetLockKeyTag(Object) -> String;
         539 GetLockLockable(Object) -> Int;
         540 GetLockUnlockDC(Object) -> Int;
         541 GetLockLockDC(Object) -> Int;
@@ -761,7 +769,9 @@ actions! {
         587 SWMG_GetLastBulletHitDamage() -> Int;
         588 SWMG_GetLastBulletHitTarget() -> Int;
         589 SWMG_GetLastBulletHitShooter() -> Object;
-        590 SWMG_AdjustFollowerHitPoints(Object, Int, Int = 0) -> Int;
+        // Declared as `(Object, Int, Int = 0) -> Int`. The third argument stays on the stack, where scripts take it for
+        // the result (K1 0x005cb990).
+        590 SWMG_AdjustFollowerHitPoints(Object, Int);
         591 SWMG_OnBulletHit();
         592 SWMG_OnObstacleHit();
         593 SWMG_GetLastFollowerHit() -> Object;
@@ -813,13 +823,15 @@ actions! {
         639 SWMG_GetLastBulletHitPart() -> String;
         640 SWMG_IsGunBankTargetting(Object, Int) -> Int;
         641 SWMG_GetPlayerOffset() -> Vector;
-        642 SWMG_GetPlayerInvincibility() -> Float;
+        // Declared without an argument.
+        642 SWMG_GetPlayerInvincibility(Object) -> Float;
         643 SWMG_GetPlayerSpeed() -> Float;
         644 SWMG_GetPlayerMinSpeed() -> Float;
         645 SWMG_GetPlayerAccelerationPerSecond() -> Float;
         646 SWMG_GetPlayerTunnelPos() -> Vector;
         647 SWMG_SetPlayerOffset(Vector);
-        648 SWMG_SetPlayerInvincibility(Float);
+        // Declared without the object, so a call ends the script (K1 0x005cc3c0). Three scripts of K2 make one.
+        648 SWMG_SetPlayerInvincibility(Object, Float);
         649 SWMG_SetPlayerSpeed(Float);
         650 SWMG_SetPlayerMinSpeed(Float);
         651 SWMG_SetPlayerAccelerationPerSecond(Float);
@@ -882,6 +894,7 @@ actions! {
         708 SetNPCSelectability(Int, Int);
         709 GetNPCSelectability(Int) -> Int;
         710 ClearAllEffects();
+        // The handler mistakes its own success for a failure, so a call ends the script (K1 0x0053f010).
         711 GetLastConversation() -> String;
         712 ShowPartySelectionGUI(String = "", Int = -1, Int = -1; Int = 0);
         713 GetStandardFaction(Object) -> Int;
@@ -902,7 +915,8 @@ actions! {
         728 GetNextAttacker(Object = SELF) -> Object;
         729 SetFormation(Object, Object, Int, Int);
         730 ActionFollowLeader();
-        731 SetForcePowerUnsuccessful(Int, Object = SELF);
+        // Declared as `(Int, Object = SELF)`, so a call ends the script (K1 0x00543740).
+        731 SetForcePowerUnsuccessful(Object, Object);
         732 GetIsDebilitated(Object = SELF) -> Int;
         733 PlayMovie(String; Int = 0);
         734 SaveNPCState(Int);
@@ -952,11 +966,12 @@ actions! {
         768 GetScriptParameter(Int) -> Int;
         769 SetFadeUntilScript();
         770 EffectForceBody(Int) -> Effect;
-        771 GetItemComponent() -> Int;
-        772 GetItemComponentPieceValue() -> Int;
+        // Declared without an argument, like 772, 774 and 775 (K2 0x0067de50).
+        771 GetItemComponent(Object) -> Int;
+        772 GetItemComponentPieceValue(Object) -> Int;
         773 ShowChemicalUpgradeScreen(Object);
-        774 GetChemicals() -> Int;
-        775 GetChemicalPieceValue() -> Int;
+        774 GetChemicals(Object) -> Int;
+        775 GetChemicalPieceValue(Object) -> Int;
         776 GetSpellForcePointCost() -> Int;
         777 EffectFury() -> Effect;
         778 EffectBlind() -> Effect;
@@ -971,7 +986,8 @@ actions! {
         787 GrantSpell(Int, Object);
         788 SpawnMine(Int, Location, Int, Int, Object);
         789 SWMG_GetTrackPosition(Object) -> Vector;
-        790 SWMG_SetFollowerPosition(Vector) -> Vector;
+        // Declared to give a vector (K2 0x006f8b60).
+        790 SWMG_SetFollowerPosition(Vector);
         791 SetFakeCombatState(Object, Int);
         792 SWMG_DestroyMiniGameObject(Object);
         793 GetOwnerDemolitionsSkill(Object) -> Int;
@@ -984,7 +1000,8 @@ actions! {
         800 DecrementGlobalNumber(String, Int);
         801 SetBonusForcePoints(Object, Int);
         802 AddBonusForcePoints(Object, Int);
-        803 GetBonusForcePoints(Object);
+        // Declared to give nothing.
+        803 GetBonusForcePoints(Object) -> Int;
         804 SWMG_SetJumpSpeed(Float);
         808 YavinHackDoorClose(Object);
         809 EffectDroidConfused() -> Effect;
@@ -999,7 +1016,8 @@ actions! {
         818 GetSpellBaseForcePointCost(Int) -> Int;
         819 SetKeepStealthInDialog(Int);
         820 HasLineOfSight(Vector, Vector, Object = NONE, Object = NONE) -> Int;
-        821 ShowDemoScreen(String, Int, Int, Int, Int) -> Int;
+        // Declared to give a number (K2 0x0069aec0).
+        821 ShowDemoScreen(String, Int, Int, Int, Int);
         822 ForceHeartbeat(Object);
         823 EffectForceSight() -> Effect;
         824 IsRunning(Object) -> Int;

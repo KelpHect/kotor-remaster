@@ -69,7 +69,7 @@ impl Outcome {
 /// Scripts that start each other share one stack, one count of instructions and one limit of calls, as in the original.
 #[derive(Debug)]
 pub struct Machine {
-    signatures: &'static [Signature],
+    game: Game,
     stack: Vec<Value>,
     base: usize,
     returns: Vec<u32>,
@@ -101,7 +101,7 @@ impl Machine {
     /// A machine for scripts of this game.
     pub fn new(game: Game) -> Self {
         Self {
-            signatures: signatures(game),
+            game,
             stack: Vec::with_capacity(256),
             base: 0,
             returns: Vec::with_capacity(CALL_LIMIT),
@@ -189,7 +189,9 @@ impl Machine {
 
     fn error(&self, program: &Program, op: u32, fault: Fault) -> ScriptError {
         let action = match program.ops.get(op as usize) {
-            Some(Op::Action { number, .. }) => self.signatures.get(usize::from(*number)).map(|known| known.action),
+            Some(Op::Action { number, .. }) => {
+                signatures(self.game).get(usize::from(*number)).map(|known| known.action)
+            }
             _ => None,
         };
         ScriptError { script: program.name(), position: program.position(op), action, fault }
@@ -401,12 +403,23 @@ impl Machine {
                 match operator {
                     Operator::Multiply => self.push_vector(vector * scale),
                     Operator::Divide if scale == 0.0 => return Err(Fault::DivisionByZero),
-                    Operator::Divide => self.push_vector(divide(vector, scale)),
+                    Operator::Divide => self.push_vector(self.divide(vector, scale)),
                     Operator::Add | Operator::Subtract => {}
                 }
             }
         }
         Ok(())
+    }
+
+    /// Multiplies by the inverse. K1 rounds it for `x` and `y` but not for `z` (0x00437a90), K2 for all (0x0044b210).
+    fn divide(&self, vector: Vec3, by: f32) -> Vec3 {
+        let exact = 1.0 / f64::from(by);
+        let rounded = exact as f32;
+        let z = match self.game {
+            Game::K1 => (exact * f64::from(vector.z)) as f32,
+            Game::K2 => rounded * vector.z,
+        };
+        Vec3::new(rounded * vector.x, rounded * vector.y, z)
     }
 
     fn destruct(&mut self, size: isize, offset: isize, keep: isize) -> Result<(), Fault> {
@@ -424,7 +437,7 @@ impl Machine {
     }
 
     fn call(&mut self, host: &mut dyn Host, at: u32, number: u16, passed: u8) -> Result<(), Fault> {
-        let signature = self.signatures.get(usize::from(number)).ok_or(Fault::UnknownAction(number))?;
+        let signature = signatures(self.game).get(usize::from(number)).ok_or(Fault::UnknownAction(number))?;
         if let Some(script) = self.scripts.last_mut() {
             script.op = at;
         }
@@ -449,15 +462,14 @@ impl Machine {
     /// Takes the arguments of a call from the stack.
     fn collect(&mut self, signature: &Signature, passed: u8, args: &mut Args) -> Result<(), Fault> {
         for (index, parameter) in signature.parameters.iter().enumerate() {
-            let argument = if index >= usize::from(passed) {
-                parameter.missing(self.object()).ok_or(Fault::Arguments)?
-            } else if parameter.kind == Kind::Vector {
-                Argument::Vector(self.pop_vector().map_err(|_| Fault::Arguments)?)
-            } else if parameter.kind == Kind::Command {
-                Argument::Command(self.piece()?)
-            } else {
-                let value = self.stack.pop().filter(|value| value.kind() == parameter.kind);
-                Argument::Value(value.ok_or(Fault::Arguments)?)
+            let argument = match (parameter.default, parameter.kind) {
+                (Some(value), _) if index >= usize::from(passed) => value.argument(self.object()),
+                (_, Kind::Vector) => Argument::Vector(self.pop_vector().map_err(|_| Fault::Arguments)?),
+                (_, Kind::Command) => Argument::Command(self.piece()?),
+                (_, kind) => {
+                    let value = self.stack.pop().filter(|value| value.kind() == kind);
+                    Argument::Value(value.ok_or(Fault::Arguments)?)
+                }
             };
             args.list.push(argument);
         }
@@ -546,13 +558,6 @@ fn same(left: &Value, right: &Value) -> bool {
         (Value::Talent(a), Value::Talent(b)) => a == b,
         _ => bits(right).is_some() && bits(left) == bits(right),
     }
-}
-
-/// Multiplies by the inverse, which is rounded for `x` and `y` but not for `z` (K1 0x00437a90).
-fn divide(vector: Vec3, by: f32) -> Vec3 {
-    let inverse = 1.0 / f64::from(by);
-    let rounded = inverse as f32;
-    Vec3::new(rounded * vector.x, rounded * vector.y, (inverse * f64::from(vector.z)) as f32)
 }
 
 #[cfg(test)]

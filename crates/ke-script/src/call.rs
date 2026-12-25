@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
 
-use crate::{Constant, Continuation, Effect, Event, Fault, Kind, Location, Parameter, Talent, Text, Value};
+use crate::{Constant, Continuation, Effect, Event, Fault, Location, Talent, Text, Value};
 
 /// One argument of a call.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,18 +70,16 @@ readers! {
     command -> &Continuation: Argument::Command(value) => value;
 }
 
-impl Parameter {
-    /// What the game gets when an old script passes fewer arguments than the action has. `object` runs the script.
-    pub(crate) fn missing(&self, object: ObjectId) -> Option<Argument> {
-        Some(match (self.default, self.kind) {
-            (Some(Constant::Int(value)), _) => Argument::Value(value.into()),
-            (Some(Constant::Float(value)), _) => Argument::Value(value.into()),
-            (Some(Constant::String(value)), _) => Argument::Value(Text::from(value).into()),
-            (Some(Constant::Object(ObjectId::SELF)), _) => Argument::Value(object.into()),
-            (Some(Constant::Object(value)), _) => Argument::Value(value.into()),
-            (Some(Constant::Vector(value)), _) => Argument::Vector(value),
-            (None, Kind::Vector) => Argument::Vector(Vec3::ZERO),
-            (None, kind) => Argument::Value(Value::unset(kind)?),
+impl Constant {
+    /// The argument with this value. `object` runs the script.
+    pub(crate) fn argument(self, object: ObjectId) -> Argument {
+        Argument::Value(match self {
+            Self::Int(value) => value.into(),
+            Self::Float(value) => value.into(),
+            Self::String(value) => Text::from(value).into(),
+            Self::Object(ObjectId::SELF) => object.into(),
+            Self::Object(value) => value.into(),
+            Self::Vector(value) => return Argument::Vector(value),
         })
     }
 }

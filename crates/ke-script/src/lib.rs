@@ -1,7 +1,7 @@
 //! The virtual machine for the games' compiled scripts, and the tables of the actions they can call.
 //!
-//! The machine doesn't know the game world. It calls a [`Host`] with an action and its arguments, and gives the script what
-//! the host answers.
+//! The machine doesn't know the game world. It calls a [`Host`] with an action and its arguments, and gives the script
+//! what the host answers.
 //!
 //! ```
 //! use ke_formats::{Game, ResRef};

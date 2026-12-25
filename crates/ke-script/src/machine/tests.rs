@@ -1,5 +1,5 @@
-//! Small programs, each run on the machine and compared with what the original's interpreter does (K1 0x005d2bd0, unless
-//! another address is named).
+//! Small programs, each run on the machine and compared with what the original's interpreter does (K1 0x005d2bd0,
+//! unless another address is named).
 
 use ke_formats::ResRef;
 
@@ -142,7 +142,11 @@ impl Host for Nobody {
 
 /// Runs a program and gives the stack it leaves, which a caller of the machine never sees.
 fn stack_after(host: &mut dyn Host, code: &Code) -> Result<Vec<Value>, Fault> {
-    let mut machine = Machine::new(Game::K1);
+    stack_in(Game::K1, host, code)
+}
+
+fn stack_in(game: Game, host: &mut dyn Host, code: &Code) -> Result<Vec<Value>, Fault> {
+    let mut machine = Machine::new(game);
     let program = code.program();
     machine.returns.push(END);
     machine.scripts.push(Running { program: Arc::clone(&program), object: ObjectId::new(0x1234), op: 0 });
@@ -275,10 +279,13 @@ fn vectors_calculate_by_component() {
 }
 
 #[test]
-fn a_divided_vector_rounds_the_inverse_for_two_components() {
-    // K1 0x00437a90 keeps the inverse in a register for z: 7 / 3 through the rounded inverse is 2.333_333_5.
-    let divided = Code::new().vector(7.0, 7.0, 7.0).float(3.0).op(DIVIDE, VECTOR_FLOAT);
-    leaves(divided, &vector(2.333_333_5, 2.333_333_5, 2.333_333_3));
+fn k1_does_not_round_the_inverse_for_z() {
+    // K1 0x00437a90 keeps it in a register, K2 0x0044b210 doesn't: 7 / 3 through the rounded inverse is 2.333_333_5.
+    let divided = Code::new().vector(7.0, 7.0, 7.0).float(3.0).op(DIVIDE, VECTOR_FLOAT).end();
+    for (game, z) in [(Game::K1, 2.333_333_3), (Game::K2, 2.333_333_5)] {
+        let stack = stack_in(game, &mut Nobody, &divided);
+        assert_eq!(stack.as_deref(), Ok(&vector(2.333_333_5, 2.333_333_5, z)[..]));
+    }
 }
 
 #[test]
@@ -518,6 +525,43 @@ fn arguments_are_checked_before_the_action_runs() {
     leaves(Code::new().int(7).action(0, 1), &[int(0)]);
     // GetPosition answers with three cells.
     leaves(Code::new().object(0).action(27, 1), &vector(0.0, 0.0, 0.0));
+}
+
+/// Notes the arguments it gets.
+#[derive(Default)]
+struct Listener(Vec<Argument>);
+
+impl Host for Listener {
+    fn action(&mut self, _: &mut Machine, _: Action, args: &Args) -> Result<Answer, Fault> {
+        self.0.clone_from(&args.list);
+        Ok(Answer::Unset)
+    }
+}
+
+#[track_caller]
+fn hears(code: Code, arguments: &[Value], stack: &[Value]) {
+    let mut listener = Listener::default();
+    assert_eq!(stack_after(&mut listener, &code.end()).as_deref(), Ok(stack));
+    let arguments: Vec<_> = arguments.iter().cloned().map(Argument::Value).collect();
+    assert_eq!(listener.0, arguments);
+}
+
+#[test]
+fn an_action_takes_what_its_handler_takes() {
+    let nobody = Value::Object(ObjectId::INVALID);
+    let myself = Value::Object(ObjectId::new(0x1234));
+    // Scripts of K1 call these three with fewer arguments than nwscript.nss declares: BeginConversation, EndGame and
+    // DestroyObject.
+    hears(Code::new().action(255, 0), &[string(""), nobody.clone()], &[int(0)]);
+    hears(Code::new().action(564, 0), &[int(1)], &[]);
+    hears(Code::new().float(2.0).object(0).action(241, 2), &[myself.clone(), float(2.0), int(0), float(0.0)], &[]);
+    // And these with more: StartCreditSequence takes the string, ActionBarkString doesn't.
+    hears(Code::new().string(b"end").int(0).action(518, 2), &[int(0), string("end")], &[]);
+    hears(Code::new().object(0).int(5).action(700, 2), &[int(5)], std::slice::from_ref(&myself));
+    // SWMG_AdjustFollowerHitPoints leaves its third argument behind as the result.
+    hears(Code::new().int(8).int(-3).object(0).action(590, 3), &[myself, int(-3)], &[int(8)]);
+    // SWMG_SetPlayerInvincibility wants an object that no script passes.
+    fails(Code::new().float(1.0).action(648, 1), Fault::Arguments);
 }
 
 #[test]
