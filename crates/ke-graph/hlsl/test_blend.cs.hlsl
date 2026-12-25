@@ -8,7 +8,8 @@ void main(uint2 at : SV_DispatchThreadID)
     if (all(at < push.size)) {
         Texture2D<float4> source = ResourceDescriptorHeap[push.source];
         RWTexture2D<float4> target = ResourceDescriptorHeap[push.target];
-        const float4 old = target[at];
+        // A share of 1 starts anew: what is in the target then may be anything, even no number at all.
+        const float4 old = push.share < 1 ? target[at] : 0;
         precise float4 mixed = old + (source[at] - old) * push.share;
         target[at] = mixed;
     }
