@@ -10,7 +10,8 @@ BIFs and module RIMs of the owned install:
 | NSS (type 2009) | 1,774 | 1,731 | — |
 
 4,473 NCS occurrences are duplicates by content. 1,784 NCS come from `data/scripts.bif`, the rest
-from module `_s.rim` archives. NSS pairing is in `20_SCRIPT_CORPUS.md`.
+from module `_s.rim` archives. NSS pairing is in `20_SCRIPT_CORPUS.md`. K2 has 5,120 NCS occurrences,
+3,732 of them unique.
 
 ## Structure (verified)
 
@@ -18,7 +19,7 @@ All 8,666 unique payloads decode (`NCS V1.0`, 13-byte header, `0x42` size pseudo
 
 * 4,703,036 instructions; 37 of the 45 known opcodes occur in shipped code.
 * 285,015 `ACTION` instructions; **0 unknown action IDs** against the 772-entry table.
-* 5 files with operand/length warnings; 5 files with an action-arity anomaly (below).
+* 5 files with operand/length warnings; 5 files that call an action with other arguments than declared (below).
 * 6,061 files contain unreachable instructions after `RETN`/`JMP`.
 * 466 of 772 actions are used; 306 are never referenced by shipped scripts.
 
@@ -37,23 +38,27 @@ Top actions by occurrence: `GetIsObjectValid` 20,675, `GetHasSpell` 19,203,
 recompiles byte-identically with per-script historical prototype headers; the compiler behaviour that
 requires this is in `38_BODY_ORDER.md`.
 
-## Action-arity anomalies
+## Calls with other arguments than declared
 
-Arguments are pushed **right-to-left**, so `args[0]` is the last push. The `ACTION` instruction
-carries the pop count; extras are the deepest pushes (they never shift declared parameters), and a
-missing slot is an undefined/stale read, not zero.
+The machine only tells a handler how many arguments an `ACTION` instruction names. The handler takes them from the stack
+itself, the last one pushed first. A cell of another type ends the script, and what a handler doesn't take stays on the
+stack.
 
-| resref | action | argc | finding |
-|---|---|---:|---|
-| `k_act_carthjoin` | `AddPartyMember` (574) | 1 | legacy 1-arg `AddPartyMember(object)` form; engine must accept it |
-| `k_ptar_missjoin` | `AddPartyMember` (574) | 1 | same legacy form (`OBJECT_SELF`) |
-| `k_creditsplay` | `StartCreditSequence` (518) | 2 | extra trailing string is inert and deepest; declared int is unaffected |
-| `k_plev_corpse1` | `ActionBarkString` (700) | 2 | slot 1 object, slot 2 int 1075; whether the engine reads slot 2 is **open** |
-| `nw_s0_lghtnbolt` | `EffectBlasterDeflectionIncrease` (469) | 2 | slot 1 object, slot 2 0; slot-2 semantics **open** |
+| Script | Call | What the original does |
+|---|---|---|
+| `k_act_carthjoin`, `k_ptar_missjoin` | `AddPartyMember` (574) with the object alone | The handler (0x0052de70) takes a number first, so the script ends here. No dialogue, module, template or script names these two. |
+| `k_plev_corpse1`, used by `lev40_corpse.utp` | `ActionBarkString` (700) with an object and 1075 | The handler (0x0052c6a0) takes one number, so the script ends here and the corpse says nothing. |
+| `nw_s0_lghtnbolt` | `EffectBlasterDeflectionIncrease` (469) with an object and 0 | The same (0x00534cd0). |
+| `k_creditsplay` | `StartCreditSequence` (518) with a number and a string | The string isn't declared, but the handler takes it: K1 when it is passed (0x005473e0), K2 always (0x00698980). |
+| `mine` of K2, for hits in the races of `211tel`, `371nar` and `510ond` | `SWMG_SetPlayerInvincibility` (648) with the number alone | The handler (0x006f77a0) takes an object first, so the script ends here. `SWMG_StartInvulnerability`, which would protect from the next hits, comes after it and never runs. |
 
-The two 574 sites are content-critical join scripts, so the K1 engine must implement the older
-1-arg form although the shipped prototype declares two parameters. The 700/469 cases need
-dispatcher evidence.
+`crates/ke-script/src/action.rs` lists what the handlers of both games really take and give, found by running them in an
+emulator. A comment marks each one that differs from `nwscript.nss`.
+
+## Only in K2
+
+The player's input is ignored for a second after the start of a script whose name contains `a_createhk47`: 0x006fd8d0
+sets a countdown that `ProcessInput` (0x007ac470) reads.
 
 ## External decompiler
 

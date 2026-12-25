@@ -73,14 +73,19 @@ redistribute. The MIT Kaitai specs are the reusable baseline.
   binary and engine-struct pairs. Stack slots are 4 bytes; arguments are pushed in reverse; the
   callee pops them; non-void returns are pushed. Invalid object is `0x7F000000`. Every shipped
   `MOVSP` is negative. `DESTRUCT` operands are (size, offset, keep).
-- Limits: JSR depth 128 (`005d17f0`), nested script runs 8 (`005d226c`), 131,071 instructions per
-  run, shared across nested runs (`005d2bd0`, `005d45d0`). Retail stops a script on a divide by
-  zero or a failed typed pop (`005d2bd0`).
+- Limits: a return stack of 128 entries (`005d17f0`), 8 scripts inside each other (`005d226c`) and
+  131,071 instructions (`005d2bd0`, `005d45d0`). Scripts that start each other share all three, and
+  the stack. Division by zero or a cell of the wrong type ends a script (`005d2bd0`), but not the one
+  that started it. More rules are in `64_QUEST_TRACE.md` section 8.
+- Decimal numbers are calculated with 53 bits (K1 sets the x87 at its start, `007017a8`, and nothing
+  changes it) and rounded to 32 when they are stored. Random numbers come from `rand` of the C
+  library (`006fc447`).
 - There is no VM sleep. `DelayCommand` snapshots a script situation; `ActionWait`/`AssignCommand`
   use the action queue; `ExecuteScript` is nested and depth-limited. Hooks are ResRefs from IFO/ARE
   and object templates, not VM constructs.
-- K1 differs from NWN/K2 mainly in the action table and four engine structs; K1 NCS is not
-  compatible with K2. There are no array/GETREF opcodes in K1.
+- K2's machine (`006ff9f0`) runs the same byte code by the same rules. Two things differ: the action
+  table, and the division of a vector by a number, where K1 doesn't round the inverse for `z`
+  (`00437a90`) and K2 does (`0044b210`). There are no array/GETREF opcodes.
 - The `swkotor1-reconstruction` repository matching this binary is likely derived material: use it
   only as an address cross-check, never as source or spec text.
 

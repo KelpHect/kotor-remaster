@@ -197,11 +197,21 @@ there too. That is shipped behaviour, kept.
 oracle file by file; any other VM fault still fails the run. Under the corpus's typed-default mock 33 scripts divide by a
 mocked zero and 3 hit the type check.
 
-Not determined: a NaN compare (x87 `LEQ`); compare fields for effect and event types; `INT_MIN / -1` (an `idiv` trap in the
-handler); the stale return at +0x1c in a void conditional after a nested run; negative `MOVSP` and unchecked upper bounds;
-handler-specific uses of the argument count; retail decodes one instruction at a time while the engine decoder rejects a
-whole file on an unknown opcode; how far the return stack limit interacts with nesting; the link flag at +0x14 that lets
-005a3820 append failed replies to the list.
+Settled later, for `crates/ke-script`:
+
+- All four comparisons are false with a NaN.
+- Effects are equal when their 64-bit ids are (0052c510), events when their parameters are, whatever their kind (004d7270),
+  locations and talents when all their fields are.
+- `INT_MIN / -1` is a plain `idiv` and would crash the original. No run of the games' scripts came to it.
+- A run clears its return value at the start (005d4270). When it returns nothing, the value of the last script it started
+  can still be read (005d1820), but only dialogue conditions read it (0059ec90), and no condition script of either game
+  starts another. Without a value a condition is false.
+- The 128 return entries count over all scripts inside each other, and one always stays free.
+- What each handler does with the argument count is in `crates/ke-script/src/action.rs`.
+- An unknown instruction matters only when a script reaches it.
+
+Not determined: a `MOVSP` or copy that leaves the stack (no script of either game does it when the actions give made-up
+answers); the link flag at +0x14 that lets 005a3820 append failed replies to the list.
 
 ## 9. Sequence proofs
 

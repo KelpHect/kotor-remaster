@@ -1,6 +1,7 @@
 # Script corpus ledger
 
-Corpus totals, action usage, recompile status and the five arity anomalies are in `09_SCRIPTS.md`.
+Corpus totals, action usage, recompile status and the calls with other arguments than declared are in
+`09_SCRIPTS.md`.
 
 ## Tools
 
