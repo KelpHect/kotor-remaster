@@ -119,6 +119,7 @@ fn leave_for(host: &mut Host, to: &str, movies: &[&str]) {
 fn a_new_game_begins_in_the_first_module_and_goes_on_in_others() {
     let folder = Folder::new("new");
     let install = folder.with_game(Game::K1);
+    fs::write(install.join("modules").join("damaged.rim"), "no module").expect("the folder is there");
     let mut host = start(&folder, vec![install], |wanted| wanted.skips_intro = true);
     assert_eq!(after(&mut host, 6), showing(&["mainmenu"], None));
     host.press("BTN_NEWGAME".into(), None, soon()).expect("the menu has the button");
@@ -145,10 +146,17 @@ fn a_new_game_begins_in_the_first_module_and_goes_on_in_others() {
     assert_eq!(module(&host), "end_m01ab");
     assert!(host.program.session.world.clock.step() < steps + 60, "the game waits for the movie");
 
-    // Nobody can go where there is nothing, so everybody stays.
+    // Some scripts name modules that the game doesn't have. Everybody stays then.
     leave_for(&mut host, "nowhere", &[]);
+    let steps = host.program.session.world.clock.step();
     assert_eq!(after(&mut host, 10), showing(&[], None));
     assert_eq!((module(&host), &host.program.session.world.destination), ("end_m01ab", &None));
+    assert_eq!(host.program.session.world.clock.step(), steps + 10, "it runs");
+
+    // Nobody can go on in a module that can't be read.
+    leave_for(&mut host, "damaged", &[]);
+    assert_eq!(after(&mut host, 10), showing(&["mainmenu"], None));
+    assert_eq!(module(&host), "");
 }
 
 #[test]
