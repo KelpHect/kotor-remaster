@@ -278,10 +278,32 @@ impl Creature<'_> {
     /// Says what is in the way, the first thing that the original would name. K1 0x0051aa60.
     pub fn can_wear(&self, item: &Item, slot: Slot) -> Result<(), WearError> {
         let base = self.rules.base_item(item.base).filter(|base| base.slots != 0).ok_or(WearError::WrongPlace)?;
+        self.meets_limits(item, base)?;
+        // What fits into a hand fits into the same hand of the second set. K2 0x005bd6a0.
+        let place = match slot {
+            Slot::RightWeapon2 => Slot::RightWeapon,
+            Slot::LeftWeapon2 => Slot::LeftWeapon,
+            slot => slot,
+        };
+        if base.slots & place.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
+    }
+
+    /// Whether it can use `item` at all, also one that isn't worn. A weapon can be one size larger than its user. K1
+    /// 0x0051b440.
+    pub fn can_use(&self, item: &Item) -> bool {
+        self.rules.base_item(item.base).is_some_and(|base| {
+            let is_too_big = base.is_weapon && i32::from(base.size) - i32::from(self.size) > 1;
+            !is_too_big && self.meets_limits(item, base).is_ok()
+        })
+    }
+
+    /// Whether nothing speaks against it but the place. Only for what can be worn it needs to be trained.
+    fn meets_limits(&self, item: &Item, base: &BaseItem) -> Result<(), WearError> {
         // Someone who can use everything passes all limits but those of race. K1 0x005145a0, 0x00518210 and 0x00514650.
         let proficient = self.has_feat(FeatId::PROFICIENCY_ALL);
         if !proficient {
-            if let Some(feat) = base.required_feats.iter().find(|feat| !self.has_feat(**feat)) {
+            let mut required = base.required_feats.iter().filter(|_| base.slots != 0);
+            if let Some(feat) = required.find(|feat| !self.has_feat(**feat)) {
                 return Err(WearError::NeedsFeat(*feat));
             }
             let alignment = self.sheet.alignment.group();
@@ -316,13 +338,7 @@ impl Creature<'_> {
                 }
             }
         }
-        // What fits into a hand fits into the same hand of the second set. K2 0x005bd6a0.
-        let place = match slot {
-            Slot::RightWeapon2 => Slot::RightWeapon,
-            Slot::LeftWeapon2 => Slot::LeftWeapon,
-            slot => slot,
-        };
-        if base.slots & place.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
+        Ok(())
     }
 
     /// K1 0x005182f0, K2 0x005d3650.
@@ -464,6 +480,22 @@ mod tests {
         let master = with_feats(&[FeatId::PROFICIENCY_ALL]);
         assert_eq!(check(&master, &sword, Slot::RightWeapon), Ok(()));
         assert_eq!(check(&master, &item(1, 7, &[]), Slot::Head), Err(WearError::WrongPlace), "no clothing");
+    }
+
+    #[test]
+    fn who_can_use_an_item_needs_no_place_for_it() {
+        let rules = rules();
+        let equipment = Equipment::default();
+        let can_use = |sheet: &Sheet, size: u8, item: &Item| {
+            Creature { size, ..creature(&rules, sheet, &equipment, &[]) }.can_use(item)
+        };
+        let (medpac, sword) = (item(1, 7, &[]), item(2, SWORD, &[]));
+        let (peasant, trained) = (with_feats(&[]), with_feats(&[FeatId(1)]));
+        assert!(can_use(&peasant, 3, &medpac) && !can_use(&peasant, 3, &sword));
+        assert_eq!([3, 2, 1].map(|size| can_use(&trained, size, &sword)), [true, true, false]);
+        let for_the_dark = item(1, 7, &[Property::LimitAlignment(AlignmentGroup::Dark)]);
+        assert!(!can_use(&trained, 3, &for_the_dark));
+        assert!(!can_use(&Sheet { race: Race::DROID, ..trained }, 3, &medpac), "droids need other medicine");
     }
 
     #[test]

@@ -33,6 +33,18 @@ fn touch(world: &mut World, object: ObjectId, by: ObjectId, touch: Touch) {
     world.events.signal(world.clock.now(), by, object, Signal::Touched(touch));
 }
 
+/// Shows a screen to the player. The time stands still meanwhile, but what the player does there and what the scripts say
+/// about it goes on (K1 0x0062d4b0, 0x0062e310).
+fn show(world: &mut World, screen: Screen) {
+    world.supplies.screen = Some(screen);
+    world.clock.set_paused(true);
+}
+
+fn hide(world: &mut World) {
+    world.supplies.screen = None;
+    world.clock.set_paused(false);
+}
+
 fn set_pose(ctx: &mut Ctx<'_>, container: ObjectId, pose: Pose, noise: Noise) {
     let Some(object) = ctx.world.objects.get_mut(container) else { return };
     let place = object.position();
@@ -54,7 +66,7 @@ pub fn open(ctx: &mut Ctx<'_>, container: ObjectId, by: ObjectId) {
     }
     contents.is_open = true;
     if is_player {
-        ctx.world.supplies.screen = Some(Screen::Container(container));
+        show(ctx.world, Screen::Container(container));
     }
     touch(ctx.world, container, by, Touch::Opened);
     set_pose(ctx, container, Pose::Open, Noise::Opened);
@@ -63,7 +75,7 @@ pub fn open(ctx: &mut Ctx<'_>, container: ObjectId, by: ObjectId) {
 /// Somebody closes a container. One that was only there for its contents disappears when it is empty (K1 0x00587560).
 pub fn close(ctx: &mut Ctx<'_>, container: ObjectId, by: ObjectId) {
     if ctx.world.supplies.screen == Some(Screen::Container(container)) {
-        ctx.world.supplies.screen = None;
+        hide(ctx.world);
     }
     let contents =
         ctx.world.objects.get_mut(container).and_then(Object::placeable_mut).map(|thing| &mut thing.contents);
@@ -83,7 +95,7 @@ pub fn close(ctx: &mut Ctx<'_>, container: ObjectId, by: ObjectId) {
 /// Shows a shop to the player. Its script hears of it, whoever the customer is (K1 0x00540300).
 pub(super) fn open_store(ctx: &mut Ctx<'_>, store: ObjectId) {
     if ctx.world.supplies.screen.is_none() {
-        ctx.world.supplies.screen = Some(Screen::Store(store));
+        show(ctx.world, Screen::Store(store));
     }
     let customer = ctx.world.party.leader();
     touch(ctx.world, store, customer, Touch::Opened);
@@ -124,7 +136,7 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: ItemCommand) {
             }
         }
         (ItemCommand::Close, Some(Screen::Container(container))) => close(ctx, container, leader),
-        (ItemCommand::Close, Some(Screen::Store(_))) => ctx.world.supplies.screen = None,
+        (ItemCommand::Close, Some(Screen::Store(_))) => hide(ctx.world),
         (ItemCommand::See(item), _) => {
             if let Some(item) = item_mut(ctx.world, item) {
                 item.is_new = false;

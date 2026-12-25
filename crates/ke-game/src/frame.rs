@@ -3,12 +3,14 @@
 //! Both are copies, made only when somebody wants them, so a game without a window doesn't pay for them.
 
 use std::f32::consts::FRAC_PI_2;
+use std::sync::Arc;
 
 use ke_formats::area::Are;
 use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType, Rgb};
 use ke_frame::{
-    AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, Motion, Place, Room, Snapshot, Words,
+    AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, MenuView, Motion, ObjectId, PersonView, Place,
+    Room, Snapshot, Words,
 };
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};
@@ -16,6 +18,7 @@ use ke_math::{Quat, Vec3};
 use crate::animation::Play;
 use crate::appearance;
 use crate::content::Content;
+use crate::item;
 use crate::object::Object;
 use crate::output::Output;
 use crate::world::World;
@@ -57,7 +60,28 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         paused: world.clock.is_paused(),
         party: party.collect(),
         printed: output.printed.clone(),
+        menu: Arc::new(menu(world, content)),
+        visit: item::view::visit(world, content).map(Arc::new),
         ..InterfaceView::default()
+    }
+}
+
+fn menu(world: &World, content: &Content) -> MenuView {
+    let person = |id: &ObjectId| {
+        let (right_hand, left_hand) = item::view::hands(world, content, *id).unwrap_or_default();
+        PersonView {
+            object: *id,
+            places: item::view::places(world, content, *id),
+            right_hand,
+            left_hand,
+            ..PersonView::default()
+        }
+    };
+    MenuView {
+        people: world.party.members().iter().map(person).collect(),
+        credits: world.supplies.purse.credits,
+        items: item::view::pack(world, content),
+        ..MenuView::default()
     }
 }
 

@@ -51,6 +51,7 @@ fn the_player_empties_a_container() {
 
     play.act(|ctx| item::open(ctx, chest, hero));
     assert_eq!((play.world.supplies.screen, pose(&play, chest)), (Some(Screen::Container(chest)), Pose::Open));
+    assert!(play.world.clock.is_paused());
     assert_eq!(play.step(), [ran("opened", chest)]);
     play.act(|ctx| item::open(ctx, chest, hero));
     assert_eq!(play.step(), [], "it is open already");
@@ -60,6 +61,7 @@ fn the_player_empties_a_container() {
     let runs = play.command(ItemCommand::TakeAll);
     assert_eq!(runs, [ran("disturbed", chest), ran("disturbed", chest), ran("closed", chest)], "money makes no noise");
     assert_eq!((play.world.supplies.screen, pose(&play, chest)), (None, Pose::Closed));
+    assert!(!play.world.clock.is_paused());
     assert_eq!(play.inventory(hero), [("sword".to_owned(), 1), ("medpac".to_owned(), 2)]);
     assert_eq!(item::purse(&play.world, hero).expect("a purse").credits, 25);
     assert_eq!((play.inventory(chest).len(), play.world.objects.contains(chest)), (0, true));

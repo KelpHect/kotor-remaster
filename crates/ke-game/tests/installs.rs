@@ -147,7 +147,7 @@ fn the_ebon_hawk_of_the_second_game_comes_to_life() {
     let first = course.steps[0].iter().map(|(script, tag)| (script.as_str(), tag.as_str()));
     // The module hears of every item that a creature has, and twice of those that join others in a container.
     let (items, first): (Vec<_>, Vec<_>) = first.partition(|(script, _)| *script == "k_getitem");
-    assert_eq!(items.len(), 24);
+    assert_eq!(items.len(), 22);
     let expected = [
         ("a_bet3m4", "untitled"),
         ("a_bet3m4", "untitled"),

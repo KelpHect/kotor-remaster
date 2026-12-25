@@ -13,6 +13,8 @@ mod screen;
 mod signal;
 pub mod store;
 mod task;
+mod usage;
+pub(crate) mod view;
 pub mod wear;
 
 use std::collections::BTreeMap;
