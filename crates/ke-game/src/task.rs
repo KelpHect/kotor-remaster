@@ -13,10 +13,12 @@ use ke_script::{Action, Continuation, Text};
 use crate::animation;
 use crate::clock::Time;
 use crate::combat;
+use crate::dialogue;
 use crate::item;
 use crate::movement::{self, Walk};
 use crate::object::handling;
 use crate::script::{Ctx, Table};
+use crate::world::World;
 
 /// The tasks of an object, the next one first.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
@@ -43,6 +45,8 @@ pub enum Task {
     Walk(Walk),
     /// Turn to an object.
     FaceObject(ObjectId),
+    /// Do something for a conversation.
+    Dialogue(dialogue::Order),
     /// Do something in a fight.
     Combat(combat::Order),
     /// Do something with a door or a placeable.
@@ -96,7 +100,7 @@ impl Tasks {
         self.begun = None;
     }
 
-    /// Takes all tasks away.
+    /// Takes all tasks away. Whoever waits for them isn't told; [`clear`] does that.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
@@ -115,6 +119,20 @@ impl Tasks {
     pub fn waiting(&self) -> impl ExactSizeIterator<Item = &Task> {
         self.waiting.iter()
     }
+}
+
+/// Takes all tasks of an object away, and its attacks, unless it isn't commandable. What the tasks would have done for
+/// others counts as done (K1 0x004ccd80).
+pub fn clear(world: &mut World, id: ObjectId) {
+    let Some(object) = world.objects.get_mut(id).filter(|object| object.commandable) else { return };
+    for task in std::mem::take(&mut object.tasks).waiting {
+        match task {
+            Task::Dialogue(order) => dialogue::dropped(world, id, &order),
+            Task::Do(_) | Task::Wait(_) | Task::Sound(_) | Task::Animate(_) | Task::Item(_) => {}
+            Task::Walk(_) | Task::FaceObject(_) | Task::Combat(_) | Task::Handle(_) => {}
+        }
+    }
+    combat::forget_attacks(world, id);
 }
 
 /// Works on the tasks of an object until one of them takes longer than this turn (K1 0x0057f4a0).
@@ -163,6 +181,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 movement::face(ctx.world, id, *object);
                 Progress::Over
             }
+            Task::Dialogue(order) => dialogue::work(ctx, id, order),
             Task::Combat(order) => combat::work(ctx, id, order),
             Task::Handle(task) => {
                 handling::work(ctx, id, *task);
@@ -189,7 +208,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::ActionDoCommand, action_do_command);
     table.add(Action::ActionWait, action_wait);
     table.add(Action::PlaySound, play_sound);
-    table.add(Action::ClearAllActions, clear_all_actions);
+    table.add(Action::ClearAllActions, |ctx: &mut Ctx<'_>| clear(ctx.world, ctx.caller()));
     table.add(Action::SetCommandable, set_commandable);
     table.add(Action::GetCommandable, get_commandable);
 }
@@ -217,15 +236,6 @@ fn play_sound(ctx: &mut Ctx<'_>, name: Text) {
     let object = ctx.world.objects.get_mut(caller).filter(|object| object.commandable);
     if let (Some(object), Some(name)) = (object, ResRef::from_bytes(name.as_bytes())) {
         object.tasks.push(Task::Sound(name));
-    }
-}
-
-/// Does nothing to an object that isn't commandable (K1 0x004ccd80).
-fn clear_all_actions(ctx: &mut Ctx<'_>) {
-    let caller = ctx.caller();
-    if let Some(object) = ctx.world.objects.get_mut(caller).filter(|object| object.commandable) {
-        object.tasks.clear();
-        combat::forget_attacks(ctx.world, caller);
     }
 }
 

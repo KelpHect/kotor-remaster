@@ -12,25 +12,34 @@ pub enum Stream {
 }
 
 impl Stream {
+    /// The folder under which all sounds of the kind lie.
+    pub(crate) fn top_folder(self, game: Game) -> &'static str {
+        match (self, game) {
+            (Self::Music, _) => "streammusic",
+            (Self::Effect, _) => "streamsounds",
+            (Self::Voice, Game::K1) => "streamwaves",
+            (Self::Voice, Game::K2) => "streamvoice",
+        }
+    }
+
     /// The folder that holds the sound `name` (K1 0x005dca30, K2 0x0070c0c0).
     pub(crate) fn folder(self, game: Game, name: ResRef) -> String {
-        let name = name.as_str();
+        let (top, name) = (self.top_folder(game), name.as_str());
         match (self, game) {
-            (Self::Music, _) => "streammusic".into(),
-            (Self::Effect, _) => "streamsounds".into(),
+            (Self::Music | Self::Effect, _) => top.into(),
             (Self::Voice, Game::K1) => match name.as_bytes() {
                 // nm01aatras02000_ lies in m01aa/tras02.
                 [b'n', second, ..] if name.len() == 16 && *second != b'_' => {
-                    format!("streamwaves/{}/{}", &name[1..6], &name[6..12])
+                    format!("{top}/{}/{}", &name[1..6], &name[6..12])
                 }
-                _ => "streamwaves".into(),
+                _ => top.into(),
             },
             (Self::Voice, Game::K2) => match name.split_at_checked(3) {
                 // 001intro002 lies in 001/intro.
                 Some((place, rest)) if rest.len() >= 3 && is_place(place) => {
-                    format!("streamvoice/{place}/{}", &rest[..rest.len() - 3])
+                    format!("{top}/{place}/{}", &rest[..rest.len() - 3])
                 }
-                _ => "streamvoice".into(),
+                _ => top.into(),
             },
         }
     }

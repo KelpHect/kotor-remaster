@@ -16,6 +16,14 @@ pub struct InterfaceView {
     pub playing: PlayingView,
     /// What the player was told last about gains and losses.
     pub summary: SummaryView,
+    /// The conversation that runs.
+    pub conversation: Option<crate::ConversationView>,
+    /// A line in a bubble.
+    pub bark: Option<crate::BarkView>,
+    /// A colour over everything, the texts of a conversation too.
+    pub fade: Option<crate::FadeView>,
+    /// The movie that plays. The game waits for its end.
+    pub movie: Option<crate::MovieRequest>,
     /// Texts that scripts printed in this step, for the console.
     pub printed: Vec<String>,
     /// The map of the area.

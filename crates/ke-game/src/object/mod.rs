@@ -117,6 +117,8 @@ pub struct Object {
     pub remains: Remains,
     /// Whether it listens to what others say, and for what.
     pub ears: Ears,
+    /// What it brings into conversations.
+    pub talker: crate::dialogue::Talker,
     /// Whether scripts and players may give it actions or take them away.
     pub commandable: bool,
     /// What works on it for a time or for good.
@@ -153,6 +155,7 @@ impl Object {
             faction: 0,
             remains: Remains::default(),
             ears: Ears::default(),
+            talker: crate::dialogue::Talker::default(),
             commandable: true,
             effects: Effects::default(),
             tasks: Tasks::default(),

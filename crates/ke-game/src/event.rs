@@ -11,6 +11,7 @@ use ke_script::{Action, Continuation, Text};
 use crate::ai;
 use crate::clock::Time;
 use crate::combat;
+use crate::dialogue;
 use crate::door;
 use crate::effect;
 use crate::encounter;
@@ -93,6 +94,8 @@ pub enum Signal {
     Touched(Touch),
     /// Something happened to an item.
     Item(item::Signal),
+    /// Somebody calls it to talk, or says something that it listens for.
+    Call(dialogue::Call),
 }
 
 /// How a creature noticed or lost another.
@@ -253,6 +256,7 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
         Signal::Combat(news) => return combat::hear(ctx, caller, target, news),
         Signal::Touched(touch) => return touch::hear(ctx, caller, target, touch),
         Signal::Item(signal) => return item::hear(ctx, caller, target, signal),
+        Signal::Call(call) => return dialogue::hear(ctx, target, call),
     };
     ctx.run_hook(target, hook);
 }

@@ -41,6 +41,19 @@ impl Folder {
         Ok(Some(Self::new(path, true, outer.files)))
     }
 
+    /// Lists the files of the folder and of all folders in it. Each comes with its path in the first one, such as `a/b`.
+    pub(crate) fn open_all(path: &Path) -> Result<Vec<(String, Self)>, ReadError> {
+        let (mut waiting, mut found) = (vec![String::new()], Vec::new());
+        while let Some(name) = waiting.pop() {
+            let place = path.join(&name);
+            let Some(contents) = contents(&place)? else { continue };
+            let inner = |folder: String| if name.is_empty() { folder } else { format!("{name}/{folder}") };
+            waiting.extend(contents.folders.into_iter().map(inner));
+            found.push((name, Self::new(&place, false, contents.files)));
+        }
+        Ok(found)
+    }
+
     /// Lists the same folder again. It is empty when it is gone.
     pub(crate) fn reopen(&self) -> Result<Self, ReadError> {
         let open = if self.with_inner { Self::open_with_inner } else { Self::open };

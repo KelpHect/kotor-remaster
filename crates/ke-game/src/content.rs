@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use ke_formats::area::{Are, Git};
+use ke_formats::dlg::Dlg;
 use ke_formats::gff::{Gender, Gff, LocString};
 use ke_formats::ifo::Ifo;
 use ke_formats::model::ClipList;
@@ -17,6 +18,7 @@ use ke_script::{Program, Text};
 
 use crate::animation::{Models, Rows, hands};
 use crate::appearance::Looks;
+use crate::lengths::Lengths;
 use crate::module;
 use crate::movement::{Ground, Shapes, Surfaces};
 use crate::object::Meshes;
@@ -30,6 +32,7 @@ pub struct Content {
     game: Game,
     entries: BTreeMap<ResId, Entry>,
     texts: Option<Arc<TalkTable>>,
+    lengths: Arc<Lengths>,
     rules: OnceLock<Option<Rules>>,
     bodies: OnceLock<Bodies>,
     ground: OnceLock<Option<Ground>>,
@@ -103,7 +106,7 @@ macro_rules! views {
     };
 }
 
-views! { Are Git Ifo Utc Utd Ute Uti Utm Utp Uts Utt }
+views! { Are Dlg Git Ifo Utc Utd Ute Uti Utm Utp Uts Utt }
 
 /// What a template describes.
 pub trait Template: Resource {
@@ -125,8 +128,9 @@ templates! { Utc UTC Utd UTD Ute UTE Uti UTI Utm UTM Utp UTP Uts UTS Utt UTT }
 
 impl Content {
     /// The types of files that the simulation uses.
-    const KINDS: [ResType; 16] = [
+    const KINDS: [ResType; 17] = [
         ResType::NCS,
+        ResType::DLG,
         ResType::DWK,
         ResType::TWO_DA,
         ResType::IFO,
@@ -150,6 +154,7 @@ impl Content {
             game,
             entries: BTreeMap::new(),
             texts: None,
+            lengths: Arc::default(),
             rules: OnceLock::new(),
             bodies: OnceLock::new(),
             ground: OnceLock::new(),
@@ -163,7 +168,8 @@ impl Content {
     }
 
     /// Reads all files that the simulation uses from an install in which a module is mounted. This is the slow part of
-    /// loading. It needs no world and can run on any thread. The texts are the same for all modules.
+    /// loading. It needs no world and can run on any thread. The texts are the same for all modules, and so are the lengths
+    /// that [`Self::with_lengths`] adds.
     ///
     /// # Errors
     ///
@@ -230,6 +236,13 @@ impl Content {
         let layout = module::area_name(self).and_then(|area| self.get::<Lyt>(ResId::new(area, ResType::LYT)));
         let rooms = layout.map(|layout| layout.rooms.as_slice()).unwrap_or_default();
         rooms.iter().map(|room| ResId::new(room.model, ResType::WOK)).collect()
+    }
+
+    /// The same content, with the lengths of the recorded lines. Without them all lines go by as if nobody spoke them.
+    #[must_use]
+    pub fn with_lengths(mut self, lengths: Arc<Lengths>) -> Self {
+        self.lengths = lengths;
+        self
     }
 
     /// The game it belongs to.
@@ -367,6 +380,26 @@ impl Content {
     pub fn encode(&self, text: &str) -> Text {
         // The letters come from the same code page, so none can be missing.
         self.code_page().encode(text).map(|text| Text::new(&text)).unwrap_or_default()
+    }
+
+    /// The other way round, for screens.
+    pub fn decode(&self, text: &Text) -> String {
+        self.code_page().decode(text.as_bytes())
+    }
+
+    /// How long the recording of a line is, in milliseconds. `None` when there is none.
+    pub fn voice_length(&self, name: ResRef) -> Option<u32> {
+        self.lengths.voices.get(&name).copied()
+    }
+
+    /// Takes in the length of a recording, as tests make it.
+    pub fn insert_voice(&mut self, name: ResRef, millis: u32) {
+        Arc::make_mut(&mut self.lengths).voices.insert(name, millis);
+    }
+
+    /// The recording that belongs to a text of the game.
+    pub fn sound_of(&self, number: u32) -> Option<ResRef> {
+        self.texts.as_ref()?.line(number, Gender::Male)?.sound
     }
 
     /// A text of the game by its number, in the words for a man or a woman. Empty when there is none.

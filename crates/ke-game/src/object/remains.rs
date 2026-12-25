@@ -8,6 +8,7 @@ use super::{Noise, Object, ObjectType};
 use crate::area;
 use crate::clock::Time;
 use crate::content::Content;
+use crate::dialogue;
 use crate::door::{self, Leaf};
 use crate::encounter;
 use crate::event::{Event, What};
@@ -169,6 +170,7 @@ pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
     if let (Some(object), Some(stay)) = (ctx.world.objects.remove(id), stay) {
         ctx.world.ghosts.add(object, stay, now);
     }
+    dialogue::vanish(ctx, id);
 }
 
 /// How long the body of a dead creature stays. Few appearances say after which time it fades (K1 0x004fece0, 0x0064cc90).

@@ -21,6 +21,7 @@ use crate::animation::Scenery;
 use crate::area::{self, Area, Arrival, Destination, Module};
 use crate::clock::Clock;
 use crate::content::Content;
+use crate::dialogue;
 use crate::encounter::Spot;
 use crate::event::{Event, Events, Last, Signal, What};
 use crate::faction::Factions;
@@ -191,6 +192,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
 
     party::leave_module(world);
     leave_behind(world, content, destination.module);
+    dialogue::forget(world);
     (world.destination, world.campaign.is_loaded) = (None, false);
     world.clock.set_minutes_per_hour(information.minutes_per_hour);
     let visited = world.visits.modules.remove(&destination.module);
@@ -573,6 +575,7 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content) {
         return;
     }
     world.module.stage = Stage::Open;
+    dialogue::arrive(world);
     let (entry, direction) = (world.module.entry, world.module.entry_direction);
     let player = world.party.player;
     if world.objects.contains(player) {
@@ -608,7 +611,8 @@ pub(crate) fn cross(ctx: &mut Ctx<'_>, place: ObjectId, creature: ObjectId) {
         return;
     }
     let leads_somewhere = world.objects.get(place).and_then(Object::passage).is_some_and(|way| !way.module.is_empty());
-    if !leads_somewhere || world.area.crossing.is_some() || world.party.leader() != creature {
+    let may = !world.dialogue.is_active() && world.party.leader() == creature;
+    if !leads_somewhere || world.area.crossing.is_some() || !may {
         return;
     }
     if !is_together(world) {

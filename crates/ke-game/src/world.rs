@@ -50,6 +50,8 @@ pub struct World {
     pub destination: Option<Destination>,
     /// What is left of the modules where the party was before.
     pub visits: Visits,
+    /// Who talks with whom.
+    pub dialogue: crate::dialogue::Dialogue,
     /// The player's character and its companions.
     pub party: Party,
     /// What they have together.
@@ -90,6 +92,7 @@ impl World {
             area: Area::default(),
             destination: None,
             visits: Visits::default(),
+            dialogue: crate::dialogue::Dialogue::default(),
             party: Party::default(),
             supplies: Supplies::default(),
             control: Control::default(),

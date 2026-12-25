@@ -13,7 +13,7 @@ use ke_game::area::{self, Arrival, Destination};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::script::Ctx;
 use ke_game::trigger::Region;
-use ke_game::{Content, Happening, Output, World, module, step};
+use ke_game::{Content, Happening, Lengths, Output, World, module, step};
 use ke_math::Vec3;
 use ke_rules::{Rules, testing};
 use ke_script::{Action, Machine, Program, signatures};
@@ -146,7 +146,15 @@ impl Play {
         self.runs()
     }
 
-    fn runs(&self) -> Vec<(String, ObjectId)> {
+    /// Lets the player or a tool do something in one step, and gives back which scripts ran.
+    pub fn obey(&mut self, command: Command) -> Vec<(String, ObjectId)> {
+        let input = StepInput { commands: vec![command], ..StepInput::default() };
+        step(&mut self.world, &self.content, &input, &mut self.output);
+        self.runs()
+    }
+
+    /// Which scripts ran in the last step on which objects, pieces included.
+    pub fn runs(&self) -> Vec<(String, ObjectId)> {
         let runs = self.output.happenings().iter().filter_map(|happening| match happening {
             Happening::Script { script, object } => Some((script.to_string(), *object)),
             Happening::Piece { script, object } => Some((format!("piece of {script}"), *object)),
@@ -188,7 +196,9 @@ pub fn load(install: &Install, name: &str) -> Content {
     let mut resources = install.resources().clone();
     resources.mount_module(resref(name), None).expect("the module");
     let texts = install.talk_table().expect("the texts");
-    Content::read(install.game(), Arc::new(texts), &resources).expect("readable files")
+    let lengths = Lengths::read(&resources).expect("the recordings");
+    let content = Content::read(install.game(), Arc::new(texts), &resources).expect("readable files");
+    content.with_lengths(Arc::new(lengths))
 }
 
 /// A campaign that starts in a module, with a player's character of no particular kind.
@@ -233,6 +243,11 @@ impl Code {
 
     pub fn string(self, value: &str) -> Self {
         self.with(&[&[0x04, 0x05], &(value.len() as u16).to_be_bytes(), value.as_bytes()])
+    }
+
+    /// Whether the last two whole numbers are the same.
+    pub fn equal(self) -> Self {
+        self.with(&[&[0x0b, 0x20]])
     }
 
     /// This code with another behind it.

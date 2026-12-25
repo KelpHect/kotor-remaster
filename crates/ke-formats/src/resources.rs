@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -147,6 +148,34 @@ impl Resources {
                 })
             })
         })
+    }
+
+    /// Every streamed sound that [`Self::find_stream`] finds, by its name. To list the folders once is much quicker than to look
+    /// for thousands of names.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Windows can't list a folder.
+    pub fn streams(&self, stream: Stream) -> Result<HashMap<ResRef, Resource>, ReadError> {
+        let mut found: HashMap<ResRef, Resource> = HashMap::new();
+        for folder in &*self.folders {
+            let top = format!("{folder}{}", stream.top_folder(self.game));
+            for (inner, files) in Folder::open_all(&self.root.join(&top))? {
+                let place = if inner.is_empty() { top.clone() } else { format!("{top}/{inner}") };
+                let table = Arc::new(Table::new(self.game, place.clone(), Content::Folder(files)));
+                for file in Resource::all(&table) {
+                    let ResId { name, kind } = file.id();
+                    let is_here = place.eq_ignore_ascii_case(&format!("{folder}{}", stream.folder(self.game, name)));
+                    // MP3 comes first, but a file in the folder of the language before all others.
+                    let is_worse =
+                        kind == ResType::WAV && found.get(&name).is_some_and(|other| Arc::ptr_eq(&other.table, &table));
+                    if is_here && matches!(kind, ResType::MP3 | ResType::WAV) && !is_worse {
+                        found.insert(name, file);
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// The names of all resources of a type, in alphabetical order.

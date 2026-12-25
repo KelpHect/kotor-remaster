@@ -104,6 +104,8 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         (Hook::Blocked, on_blocked),
     ]);
     object.name = from.first_name.clone();
+    object.talker.conversation = from.conversation;
+    object.talker.with_anybody = from.party_interact;
     object.faction = faction(from.faction, content);
     object.plot = from.plot;
     object.immortal = from.min_1_hp;
@@ -206,6 +208,7 @@ pub(crate) fn door(from: &Utd, content: &Content) -> Object {
         (Hook::Dialogue, on_dialogue),
     ]);
     object.name = from.name.clone();
+    object.talker.conversation = from.conversation;
     object.faction = from.faction as i32;
     object.plot = from.plot;
     object.immortal = from.min_1_hp;
@@ -271,6 +274,8 @@ pub(crate) fn placeable(from: &Utp, content: &Content) -> Object {
         (Hook::FailToOpen, on_fail_to_open),
     ]);
     object.name = from.name.clone();
+    object.talker.conversation = from.conversation;
+    object.talker.with_anybody = from.party_interact;
     object.faction = from.faction as i32;
     object.plot = from.plot;
     object.immortal = from.min_1_hp;

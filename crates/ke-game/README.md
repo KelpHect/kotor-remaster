@@ -33,7 +33,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon; nobody uses items yet, and there are no benches |
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; what blows do besides damage, jumps to a target and the combat log are missing |
 | effects, Force powers | `effect/` | how effects come, last and end; states such as sleep; poison, shields, icons, what the renderer shows. Not yet: powers, talents, areas of effect, pushing, jumping, dispelling, disguises |
-| dialogue | `dialogue/` | nothing yet, apart from the parameters for scripts of K2 |
+| dialogue | `dialogue/`, `lengths.rs` | who calls whom (`call.rs`), the lines and replies (`talk.rs`, `line.rs`), tokens in texts (`words.rs`), bubbles and listening (`speech.rs`); cameras, fades and movies follow |
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, loading the saves of the original, when the game saves itself |
 | minigames | `minigames/` | nothing yet |
 | character creation, level-up | `growth/` | nothing yet, apart from `module::add_player` |
@@ -152,4 +152,3 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 - Closed doors and placeables don't block the view (K1 `0x005890f0`), and nobody hides.
 - Companions arrive on the player's spot, not around it (K1 `0x00565b00`), and nobody looks for a safe place first. Neither
   do the creatures of encounters (K1 `0x00591ca0`).
-- Nobody goes through a way out during a conversation (K1 `0x0058f140`); here a conversation doesn't matter yet.

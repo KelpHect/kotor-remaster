@@ -9,7 +9,7 @@ use super::Ctx;
 /// An ordinary function that does what a script action asks for.
 ///
 /// Its parameters after the context are the action's, in the order of the declaration, as Rust types. The macro below
-/// implements this for functions of up to twelve of them, so a handler never mentions it:
+/// implements this for functions of up to twelve of them and for the one with fifteen, so a handler never mentions it:
 ///
 /// ```
 /// use ke_frame::ObjectId;
@@ -179,3 +179,4 @@ handler! { A 0 B 1 C 2 D 3 E 4 G 5 H 6 I 7 J 8 }
 handler! { A 0 B 1 C 2 D 3 E 4 G 5 H 6 I 7 J 8 K 9 }
 handler! { A 0 B 1 C 2 D 3 E 4 G 5 H 6 I 7 J 8 K 9 L 10 }
 handler! { A 0 B 1 C 2 D 3 E 4 G 5 H 6 I 7 J 8 K 9 L 10 M 11 }
+handler! { A 0 B 1 C 2 D 3 E 4 G 5 H 6 I 7 J 8 K 9 L 10 M 11 N 12 O 13 P 14 }

@@ -37,6 +37,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
         obey(&mut ctx, command);
     }
     movement::steer(&mut ctx, input);
+    crate::dialogue::update(&mut ctx);
     pazaak::step(&mut ctx);
     combat::recover(&mut ctx);
     turn::run(&mut ctx);
@@ -65,6 +66,9 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::Lead { member } => party::lead(ctx, *member),
         Command::NextLeader => party::lead_next_living(ctx),
         Command::SetSolo { solo } => party::order_solo(ctx, *solo),
+        Command::ChooseReply { index } => crate::dialogue::answer(ctx.world, *index),
+        Command::SkipLine => crate::dialogue::skip(ctx.world),
+        Command::SkipMovie => ke_log::debug!("no movie plays yet"),
         Command::RunScript { script, object } => {
             ctx.run(*script, *object);
         }
@@ -91,6 +95,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
 /// The leader does what the player wants.
 fn act(ctx: &mut Ctx<'_>, action: PlayerAction, target: ObjectId) {
     match action {
+        PlayerAction::Talk => crate::dialogue::click(ctx.world, target),
         PlayerAction::Attack | PlayerAction::Bash => combat::command_attack(ctx, target, None),
         PlayerAction::Feat(feat) => combat::command_attack(ctx, target, Some(FeatId(feat))),
         _ => ke_log::debug!("nobody does {action:?} yet"),

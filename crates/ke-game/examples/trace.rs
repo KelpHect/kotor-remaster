@@ -10,7 +10,7 @@ use ke_formats::{Install, ResRef};
 use ke_frame::StepInput;
 use ke_game::area::Destination;
 use ke_game::object::{Creature, Kind, Object};
-use ke_game::{Content, Output, Trace, World, module, step};
+use ke_game::{Content, Lengths, Output, Trace, World, module, step};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -21,7 +21,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let name = ResRef::new(name).ok_or("a module has at most 16 letters")?;
     let mut resources = install.resources().clone();
     resources.mount_module(name, None)?;
-    let content = Content::read(install.game(), Arc::new(install.talk_table()?), &resources)?;
+    let (texts, lengths) = (Arc::new(install.talk_table()?), Arc::new(Lengths::read(&resources)?));
+    let content = Content::read(install.game(), texts, &resources)?.with_lengths(lengths);
 
     let mut world = World::new(1);
     module::begin(&mut world, &content);

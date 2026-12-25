@@ -39,6 +39,15 @@ pub enum Command {
         /// Whether they wait.
         solo: bool,
     },
+    /// Choose a reply of the conversation.
+    ChooseReply {
+        /// Its place in the list of replies, from 0.
+        index: u8,
+    },
+    /// Go on with the conversation before the line is over.
+    SkipLine,
+    /// End the movie that plays.
+    SkipMovie,
     /// Run a script as if `object` had called it.
     RunScript {
         /// The script.

@@ -78,6 +78,7 @@ dependencies = [
 name = "ke-game"
 version = "0.1.0"
 dependencies = [
+ "ke-audio",
  "ke-formats",
  "ke-frame",
  "ke-log",
