@@ -22,13 +22,23 @@ impl SubAllocator {
         self.free == self.size
     }
 
-    /// Returns the offset of a free range of `size` that starts on a multiple of `align` (a power of two).
-    pub(crate) fn allocate(&mut self, size: u64, align: u64) -> Option<u64> {
+    /// Whether [`allocate`](Self::allocate) would find a range.
+    pub(crate) fn has_room(&self, size: u64, align: u64) -> bool {
+        self.find(size, align).is_some()
+    }
+
+    /// The smallest free range that holds `size` bytes from a multiple of `align`: offset, length, and where they start.
+    fn find(&self, size: u64, align: u64) -> Option<(u64, u64, u64)> {
         debug_assert!(size > 0 && align.is_power_of_two(), "size {size}, align {align}");
-        let (offset, length, start) = self.by_size.range((size, 0)..).find_map(|&(length, offset)| {
+        self.by_size.range((size, 0)..).find_map(|&(length, offset)| {
             let start = offset.next_multiple_of(align);
             (start - offset + size <= length).then_some((offset, length, start))
-        })?;
+        })
+    }
+
+    /// Returns the offset of a free range of `size` that starts on a multiple of `align` (a power of two).
+    pub(crate) fn allocate(&mut self, size: u64, align: u64) -> Option<u64> {
+        let (offset, length, start) = self.find(size, align)?;
         self.remove(offset, length);
         if start > offset {
             self.insert(offset, start - offset);
@@ -91,6 +101,7 @@ mod tests {
         assert_eq!(heap.allocate(129, 1), None);
         assert_eq!(heap.allocate(100, 1), Some(0));
         assert_eq!(heap.allocate(28, 64), None, "28 bytes are free, but none start on a multiple of 64");
+        assert!(heap.has_room(28, 4) && !heap.has_room(28, 64));
         assert_eq!(heap.allocate(28, 4), Some(100));
     }
 

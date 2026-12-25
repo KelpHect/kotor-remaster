@@ -43,6 +43,7 @@ pub use dump::DumpFiles;
 pub use error::GpuError;
 pub use format::Format;
 pub use heap::{Heap, MemoryNeed};
+pub use memory::{MemoryStatus, MemoryUse, Segment};
 pub use pipeline::{BlendMode, ComputeDesc, DepthTest, MeshDesc, Pipeline, PipelineKind};
 pub use present::{OutputMode, Pacing, SwapChain};
 pub use queue::{Queue, QueueKind, SyncPoint};

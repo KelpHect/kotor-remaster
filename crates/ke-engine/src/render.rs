@@ -95,6 +95,7 @@ fn open_device(options: &Options) -> Result<Device, GpuError> {
         pipeline_cache: None,
         agility: Some(runtime),
         dump_folder: crash::folder().ok(),
+        ..Default::default()
     })
 }
 

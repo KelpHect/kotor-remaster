@@ -98,7 +98,7 @@ fn graphics(record: &Path) -> String {
         return "no device is open\n".into();
     };
     let caps = device.caps();
-    let mut text = format!("{}, driver {}\n", caps.adapter, caps.driver);
+    let mut text = format!("{}, driver {}\n{}\n", caps.adapter, caps.driver, device.memory());
     match device.removal() {
         None => text.push_str("the device works\n"),
         Some(mut removal) => {

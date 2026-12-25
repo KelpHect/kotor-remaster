@@ -73,6 +73,11 @@ pub const DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE: DXGI_GPU_PREFERENCE = DXGI_GPU_P
 pub struct DXGI_GRAPHICS_PREEMPTION_GRANULARITY(pub i32);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DXGI_MEMORY_SEGMENT_GROUP(pub i32);
+pub const DXGI_MEMORY_SEGMENT_GROUP_LOCAL: DXGI_MEMORY_SEGMENT_GROUP = DXGI_MEMORY_SEGMENT_GROUP(0);
+pub const DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL: DXGI_MEMORY_SEGMENT_GROUP = DXGI_MEMORY_SEGMENT_GROUP(1);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DXGI_MWA_FLAGS(pub u32);
 windows_core::flags!(DXGI_MWA_FLAGS);
 pub const DXGI_MWA_NO_ALT_ENTER: DXGI_MWA_FLAGS = DXGI_MWA_FLAGS(2);
@@ -91,6 +96,14 @@ windows_core::zeroed!(DXGI_OUTPUT_DESC);
 pub struct DXGI_PRESENT(pub u32);
 windows_core::flags!(DXGI_PRESENT);
 pub const DXGI_PRESENT_ALLOW_TEARING: DXGI_PRESENT = DXGI_PRESENT(512);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DXGI_QUERY_VIDEO_MEMORY_INFO {
+    pub Budget: u64,
+    pub CurrentUsage: u64,
+    pub AvailableForReservation: u64,
+    pub CurrentReservation: u64,
+}
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DXGI_SCALING(pub i32);
@@ -185,13 +198,19 @@ pub struct IDXGIAdapter2_Vtbl {
 }
 windows_core::interface!(IDXGIAdapter3, IDXGIAdapter3_Vtbl, 0x645967a4_1392_4310_a798_8053ce3e93fd, IDXGIObject, IDXGIAdapter, IDXGIAdapter1, IDXGIAdapter2);
 windows_core::free_threaded!(IDXGIAdapter3);
+impl IDXGIAdapter3 {
+    #[inline]
+    pub unsafe fn QueryVideoMemoryInfo(&self, nodeindex: u32, memorysegmentgroup: DXGI_MEMORY_SEGMENT_GROUP, pvideomemoryinfo: *mut DXGI_QUERY_VIDEO_MEMORY_INFO) -> windows_core::Result<()> {
+        unsafe { (windows_core::Interface::vtable(self).QueryVideoMemoryInfo)(windows_core::Interface::as_raw(self), nodeindex, memorysegmentgroup, pvideomemoryinfo) }.ok()
+    }
+}
 #[repr(C)]
 #[doc(hidden)]
 pub struct IDXGIAdapter3_Vtbl {
     pub base__: IDXGIAdapter2_Vtbl,
     pub RegisterHardwareContentProtectionTeardownStatusEvent: usize,
     pub UnregisterHardwareContentProtectionTeardownStatus: usize,
-    pub QueryVideoMemoryInfo: usize,
+    pub QueryVideoMemoryInfo: unsafe extern "system" fn(*mut core::ffi::c_void, u32, DXGI_MEMORY_SEGMENT_GROUP, *mut DXGI_QUERY_VIDEO_MEMORY_INFO) -> windows_core::HRESULT,
     pub SetVideoMemoryReservation: usize,
     pub RegisterVideoMemoryBudgetChangeNotificationEvent: usize,
     pub UnregisterVideoMemoryBudgetChangeNotification: usize,

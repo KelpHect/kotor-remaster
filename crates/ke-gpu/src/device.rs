@@ -60,6 +60,8 @@ pub struct DeviceDesc {
     pub agility: Option<PathBuf>,
     /// Folder for DirectX dump files, which are made when the GPU hangs.
     pub dump_folder: Option<PathBuf>,
+    /// Take no more than this many bytes for the budget of video memory, to see how the program does on a smaller card.
+    pub video_budget: Option<u64>,
 }
 
 /// What the adapter can do beyond the required minimum.
@@ -75,6 +77,8 @@ pub struct Caps {
     pub shading_rate_tile: u32,
     /// Video memory of the adapter in bytes.
     pub video_memory: u64,
+    /// The GPU has no memory of its own and uses the processor's.
+    pub unified_memory: bool,
     /// What a DirectX dump file would hold.
     pub dump_files: DumpFiles,
 }
@@ -107,7 +111,7 @@ pub(crate) struct Shared {
     pub(crate) dxgi: IDXGIFactory7,
     pub(crate) root_signature: ID3D12RootSignature,
     pub(crate) descriptors: Descriptors,
-    pub(crate) memory: Mutex<Memory>,
+    pub(crate) memory: Memory,
     pub(crate) lists: ListPool,
     pub(crate) pipelines: Option<PipelineCache>,
     queues: [Queue; 3],
@@ -174,11 +178,9 @@ impl Device {
         if let Some(folder) = &desc.dump_folder {
             dump::keep(&raw, folder);
         }
-        ke_log::info!("opened {}, driver {}", caps.adapter, caps.driver);
-        ke_log::info!("GPU upload heap: {}, DirectX dump files: {:?}", caps.gpu_upload_heap, caps.dump_files);
-        Ok(Self(Arc::new(Shared {
+        let this = Self(Arc::new(Shared {
             descriptors: Descriptors::new(&raw)?,
-            memory: Mutex::new(Memory::default()),
+            memory: Memory::new(adapter, caps.unified_memory, desc.video_budget),
             lists: ListPool::default(),
             pipelines,
             raw,
@@ -188,7 +190,12 @@ impl Device {
             caps,
             trash: Mutex::default(),
             messages,
-        })))
+        }));
+        let Caps { adapter, driver, gpu_upload_heap, dump_files, .. } = this.caps();
+        ke_log::info!("opened {adapter}, driver {driver}");
+        ke_log::info!("GPU upload heap: {gpu_upload_heap}, DirectX dump files: {dump_files:?}");
+        ke_log::info!("{}", this.memory());
+        Ok(this)
     }
 
     /// What the adapter can do.
@@ -248,6 +255,7 @@ impl Device {
             trash.waiting.extract_if(.., |(stamp, _)| passed(stamp)).flat_map(|(_, dropped)| dropped).collect()
         };
         self.0.free(done);
+        self.0.memory.trim();
         self.0.lists.collect(&completed);
     }
 
@@ -290,21 +298,20 @@ impl Device {
     }
 
     pub(crate) fn discard(&self, dropped: Dropped) {
+        if let Some(allocation) = &dropped.allocation {
+            self.0.memory.expect_back(allocation);
+        }
         self.0.trash.lock().expect("trash lock is never poisoned").fresh.push(dropped);
     }
 }
 
 impl Shared {
     fn free(&self, dropped: Vec<Dropped>) {
-        if dropped.is_empty() {
-            return;
-        }
-        let mut memory = self.memory.lock().expect("memory lock is never poisoned");
         for item in dropped {
             self.descriptors.release(&item);
             drop(item.object);
             if let Some(allocation) = item.allocation {
-                memory.release(allocation);
+                self.memory.release(&allocation);
             }
         }
     }
@@ -474,12 +481,14 @@ fn read_caps(device: &ID3D12Device10, adapter: &IDXGIAdapter4) -> Result<Caps> {
     let desc = unsafe { adapter.GetDesc3() }.during("IDXGIAdapter4::GetDesc3")?;
     let options6 = feature(device, D3D12_FEATURE_D3D12_OPTIONS6, D3D12_FEATURE_DATA_D3D12_OPTIONS6::default());
     let options16 = feature(device, D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS16::default());
+    let shape = feature(device, D3D12_FEATURE_ARCHITECTURE1, D3D12_FEATURE_DATA_ARCHITECTURE1::default());
     Ok(Caps {
         adapter: name_of(adapter),
         driver: driver_of(adapter),
         gpu_upload_heap: options16.is_some_and(|o| o.GPUUploadHeapSupported.as_bool()),
         shading_rate_tile: options6.map_or(0, |o| o.ShadingRateImageTileSize),
         video_memory: desc.DedicatedVideoMemory as u64,
+        unified_memory: shape.is_some_and(|shape| shape.UMA.as_bool()),
         dump_files: dump::support(device),
     })
 }

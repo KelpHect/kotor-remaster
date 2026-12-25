@@ -21,6 +21,7 @@ fn open(validation: Validation) -> Device {
         pipeline_cache: None,
         dump_folder: None,
         agility: Some(sdk.join("microsoft.direct3d.d3d12/build/native/bin/x64")),
+        ..Default::default()
     })
     .expect("the software adapter meets the requirements")
 }

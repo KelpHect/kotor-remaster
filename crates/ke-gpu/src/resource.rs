@@ -9,7 +9,7 @@ use crate::device::{Dropped, set_name};
 use crate::error::Context;
 use crate::flags::flags;
 use crate::heap::{Heap, MemoryNeed};
-use crate::memory::{Allocation, Placement};
+use crate::memory::{Allocation, MemoryUse, Request};
 use crate::rest::Rest;
 use crate::{Device, Format, GpuError, Result, ViewIndex};
 
@@ -163,11 +163,11 @@ struct TextureInner {
     rest: Mutex<Rest>,
 }
 
-/// The memory a resource lies in, unless it is its own or the swap chain's.
+/// The memory a resource lies in, unless it is the swap chain's.
 #[derive(Debug, Default)]
 struct Home {
-    /// Its part of a pooled heap.
-    pooled: Option<Allocation>,
+    /// Its part of our own heaps.
+    allocation: Option<Allocation>,
     /// A heap whose owner decides what lies where. It has to outlive the resource.
     _heap: Option<Heap>,
 }
@@ -175,7 +175,7 @@ struct Home {
 /// Where to put a new resource.
 #[derive(Clone, Copy)]
 enum Place<'a> {
-    Anywhere(MemoryKind),
+    Anywhere(MemoryKind, MemoryUse),
     In(&'a Heap, u64),
 }
 
@@ -195,7 +195,12 @@ impl Device {
     ///
     /// Fails when memory or descriptors run out, or the device was removed.
     pub fn create_buffer(&self, desc: &BufferDesc<'_>) -> Result<Buffer> {
-        self.make_buffer(desc, Place::Anywhere(desc.memory))
+        let what = match desc.memory {
+            MemoryKind::Gpu => MemoryUse::Buffers,
+            MemoryKind::Upload | MemoryKind::GpuUpload => MemoryUse::Upload,
+            MemoryKind::Readback => MemoryUse::Readback,
+        };
+        self.make_buffer(desc, Place::Anywhere(desc.memory, what))
     }
 
     /// Creates a texture. Its contents are undefined and its first [`Use`](crate::Use) is `Undefined`.
@@ -204,7 +209,9 @@ impl Device {
     ///
     /// Fails when memory or descriptors run out, or the device was removed.
     pub fn create_texture(&self, desc: &TextureDesc<'_>) -> Result<Texture> {
-        self.make_texture(desc, Place::Anywhere(MemoryKind::Gpu))
+        let written = desc.usage.intersects(TextureUsage::STORAGE | TextureUsage::RENDER_TARGET | TextureUsage::DEPTH);
+        let what = if written { MemoryUse::Targets } else { MemoryUse::Textures };
+        self.make_texture(desc, Place::Anywhere(MemoryKind::Gpu, what))
     }
 
     /// Creates a buffer at an offset of a heap. Other resources may lie in the same bytes; the one used last owns them.
@@ -248,7 +255,7 @@ impl Device {
         let native = native_buffer(desc);
         let size = native.Width;
         let (raw, home) = self.create_resource(desc.name, place, &native, None)?;
-        let mapped = matches!(place, Place::Anywhere(kind) if kind.is_mapped()).then(|| map(&raw)).transpose()?;
+        let mapped = matches!(place, Place::Anywhere(kind, _) if kind.is_mapped()).then(|| map(&raw)).transpose()?;
         let read = self.view(&raw, ViewOf::ReadBuffer(size))?;
         let write = desc.shader_writes.then(|| self.view(&raw, ViewOf::WriteBuffer(size))).transpose()?;
         // SAFETY: a query without arguments.
@@ -340,44 +347,15 @@ impl Device {
                 put(heap.raw(), offset)?;
                 Home { _heap: Some(heap.clone()), ..Default::default() }
             }
-            Place::Anywhere(kind) => {
+            Place::Anywhere(kind, what) => {
                 let MemoryNeed { size, align } = self.memory_need(desc)?;
-                let memory = || self.0.memory.lock().expect("memory lock is never poisoned");
-                let placement = memory().place(device, kind, size, align)?;
-                match placement {
-                    Placement::Pooled { heap, offset, allocation } => {
-                        if let Err(error) = put(&heap, offset) {
-                            memory().release(allocation);
-                            return Err(error);
-                        }
-                        Home { pooled: Some(allocation), ..Default::default() }
-                    }
-                    Placement::Dedicated => {
-                        let properties = kind.heap_properties();
-                        // Direct3D refuses the flag for a resource that shaders can't write.
-                        let written =
-                            desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS != D3D12_RESOURCE_FLAG_NONE;
-                        let mut flags = kind.heap_flags();
-                        if !written {
-                            flags &= !D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS;
-                        }
-                        // SAFETY: both descriptions are valid for the call.
-                        unsafe {
-                            device.CreateCommittedResource3(
-                                &properties,
-                                flags,
-                                desc,
-                                layout,
-                                clear,
-                                None,
-                                None,
-                                &mut raw,
-                            )
-                        }
-                        .during("ID3D12Device10::CreateCommittedResource3")?;
-                        Home::default()
-                    }
+                let (heap, allocation) = self.0.memory.place(device, Request { name, kind, what, size, align })?;
+                if let Err(error) = put(&heap, allocation.offset) {
+                    self.0.memory.expect_back(&allocation);
+                    self.0.memory.release(&allocation);
+                    return Err(error);
                 }
+                Home { allocation: Some(allocation), ..Default::default() }
             }
         };
         let raw = raw.ok_or(GpuError::Exhausted("video memory"))?;
@@ -696,7 +674,7 @@ impl Drop for BufferInner {
     fn drop(&mut self) {
         self.device.discard(Dropped {
             object: self.raw.cast().ok(),
-            allocation: self.home.pooled.take(),
+            allocation: self.home.allocation.take(),
             views: std::iter::once(self.read).chain(self.write).map(ViewIndex::raw).collect(),
             targets: Vec::new(),
             depths: Vec::new(),
@@ -708,7 +686,7 @@ impl Drop for TextureInner {
     fn drop(&mut self) {
         self.device.discard(Dropped {
             object: self.raw.cast().ok(),
-            allocation: self.home.pooled.take(),
+            allocation: self.home.allocation.take(),
             views: self.sampled.into_iter().chain(self.storage.drain(..)).map(ViewIndex::raw).collect(),
             targets: self.target.into_iter().collect(),
             depths: self.depth.into_iter().chain(self.depth_read_only).collect(),

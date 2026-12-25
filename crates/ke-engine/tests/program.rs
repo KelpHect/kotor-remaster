@@ -73,9 +73,13 @@ fn a_lost_device_ends_the_program_with_a_report() {
     let console = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(70), "{console}");
     let report = report(&data);
-    for fact in
-        ["the graphics device was removed during", "DXGI_ERROR_DEVICE_REMOVED", "last GPU work", "driver", "opened"]
-    {
+    for fact in [
+        "the graphics device was removed during",
+        "DXGI_ERROR_DEVICE_REMOVED",
+        "last GPU work",
+        "video memory",
+        "opened",
+    ] {
         assert!(report.contains(fact), "no \"{fact}\" in:\n{report}");
     }
     assert!(console.contains("crash record: "), "{console}");

@@ -455,11 +455,21 @@ pub const D3D12_DSV_FLAG_READ_ONLY_DEPTH: D3D12_DSV_FLAGS = D3D12_DSV_FLAGS(1);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_FEATURE(pub i32);
+pub const D3D12_FEATURE_ARCHITECTURE1: D3D12_FEATURE = D3D12_FEATURE(16);
 pub const D3D12_FEATURE_D3D12_OPTIONS: D3D12_FEATURE = D3D12_FEATURE(0);
 pub const D3D12_FEATURE_D3D12_OPTIONS12: D3D12_FEATURE = D3D12_FEATURE(41);
 pub const D3D12_FEATURE_D3D12_OPTIONS16: D3D12_FEATURE = D3D12_FEATURE(45);
 pub const D3D12_FEATURE_D3D12_OPTIONS6: D3D12_FEATURE = D3D12_FEATURE(30);
 pub const D3D12_FEATURE_D3D12_OPTIONS7: D3D12_FEATURE = D3D12_FEATURE(32);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_FEATURE_DATA_ARCHITECTURE1 {
+    pub NodeIndex: u32,
+    pub TileBasedRenderer: windows_core::BOOL,
+    pub UMA: windows_core::BOOL,
+    pub CacheCoherentUMA: windows_core::BOOL,
+    pub IsolatedMMU: windows_core::BOOL,
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_FEATURE_DATA_D3D12_OPTIONS {
@@ -635,16 +645,6 @@ pub struct D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
     pub Offset: u64,
     pub Footprint: D3D12_SUBRESOURCE_FOOTPRINT,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct D3D12_PROTECTED_RESOURCE_SESSION_DESC {
-    pub NodeMask: u32,
-    pub Flags: D3D12_PROTECTED_RESOURCE_SESSION_FLAGS,
-}
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct D3D12_PROTECTED_RESOURCE_SESSION_FLAGS(pub i32);
-windows_core::flags!(D3D12_PROTECTED_RESOURCE_SESSION_FLAGS);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_QUERY_HEAP_DESC {
@@ -1456,14 +1456,6 @@ windows_core::interface!(ID3D12Device10, ID3D12Device10_Vtbl, 0x517f8718_aa66_49
 windows_core::free_threaded!(ID3D12Device10);
 impl ID3D12Device10 {
     #[inline]
-    pub unsafe fn CreateCommittedResource3<P5, T>(&self, pheapproperties: *const D3D12_HEAP_PROPERTIES, heapflags: D3D12_HEAP_FLAGS, pdesc: *const D3D12_RESOURCE_DESC1, initiallayout: D3D12_BARRIER_LAYOUT, poptimizedclearvalue: Option<*const D3D12_CLEAR_VALUE>, pprotectedsession: P5, pcastableformats: Option<&[super::Dxgi::Common::DXGI_FORMAT]>, result__: *mut Option<T>) -> windows_core::Result<()>
-    where
-        P5: windows_core::Param<ID3D12ProtectedResourceSession>,
-        T: windows_core::Interface,
-    {
-        unsafe { (windows_core::Interface::vtable(self).CreateCommittedResource3)(windows_core::Interface::as_raw(self), pheapproperties, heapflags, pdesc, initiallayout, poptimizedclearvalue.unwrap_or_default(), pprotectedsession.abi(), windows_core::count(pcastableformats.as_deref().map_or(0, <[_]>::len)), pcastableformats.map_or(core::ptr::null(), |slice| slice.as_ptr()), &T::IID, result__.cast()) }.ok()
-    }
-    #[inline]
     pub unsafe fn CreatePlacedResource2<P0, T>(&self, pheap: P0, heapoffset: u64, pdesc: *const D3D12_RESOURCE_DESC1, initiallayout: D3D12_BARRIER_LAYOUT, poptimizedclearvalue: Option<*const D3D12_CLEAR_VALUE>, pcastableformats: Option<&[super::Dxgi::Common::DXGI_FORMAT]>, result__: *mut Option<T>) -> windows_core::Result<()>
     where
         P0: windows_core::Param<ID3D12Heap>,
@@ -1476,7 +1468,7 @@ impl ID3D12Device10 {
 #[doc(hidden)]
 pub struct ID3D12Device10_Vtbl {
     pub base__: ID3D12Device9_Vtbl,
-    pub CreateCommittedResource3: unsafe extern "system" fn(*mut core::ffi::c_void, *const D3D12_HEAP_PROPERTIES, D3D12_HEAP_FLAGS, *const D3D12_RESOURCE_DESC1, D3D12_BARRIER_LAYOUT, *const D3D12_CLEAR_VALUE, *mut core::ffi::c_void, u32, *const super::Dxgi::Common::DXGI_FORMAT, *const windows_core::GUID, *mut *mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub CreateCommittedResource3: usize,
     pub CreatePlacedResource2: unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void, u64, *const D3D12_RESOURCE_DESC1, D3D12_BARRIER_LAYOUT, *const D3D12_CLEAR_VALUE, u32, *const super::Dxgi::Common::DXGI_FORMAT, *const windows_core::GUID, *mut *mut core::ffi::c_void) -> windows_core::HRESULT,
     pub CreateReservedResource2: usize,
 }
@@ -2174,31 +2166,6 @@ windows_core::free_threaded!(ID3D12PipelineState);
 pub struct ID3D12PipelineState_Vtbl {
     pub base__: ID3D12Pageable_Vtbl,
     pub GetCachedBlob: usize,
-}
-windows_core::interface!(ID3D12ProtectedResourceSession, ID3D12ProtectedResourceSession_Vtbl, 0x6cd696f4_f289_40cc_8091_5a6c0a099c3d, ID3D12Object, ID3D12DeviceChild, ID3D12ProtectedSession);
-windows_core::free_threaded!(ID3D12ProtectedResourceSession);
-impl ID3D12ProtectedResourceSession {
-    #[inline]
-    pub unsafe fn GetDesc(&self) -> D3D12_PROTECTED_RESOURCE_SESSION_DESC {
-        let mut result__ = Default::default();
-        unsafe { (windows_core::Interface::vtable(self).GetDesc)(windows_core::Interface::as_raw(self), &mut result__) };
-        result__
-    }
-}
-#[repr(C)]
-#[doc(hidden)]
-pub struct ID3D12ProtectedResourceSession_Vtbl {
-    pub base__: ID3D12ProtectedSession_Vtbl,
-    pub GetDesc: unsafe extern "system" fn(*mut core::ffi::c_void, *mut D3D12_PROTECTED_RESOURCE_SESSION_DESC),
-}
-windows_core::interface!(ID3D12ProtectedSession, ID3D12ProtectedSession_Vtbl, 0xa1533d18_0ac1_4084_85b9_89a96116806b, ID3D12Object, ID3D12DeviceChild);
-windows_core::free_threaded!(ID3D12ProtectedSession);
-#[repr(C)]
-#[doc(hidden)]
-pub struct ID3D12ProtectedSession_Vtbl {
-    pub base__: ID3D12DeviceChild_Vtbl,
-    pub GetStatusFence: usize,
-    pub GetSessionStatus: usize,
 }
 windows_core::interface!(ID3D12QueryHeap, ID3D12QueryHeap_Vtbl, 0x0d9658ae_ed45_469e_a61d_970ec583cab4, ID3D12Object, ID3D12DeviceChild, ID3D12Pageable);
 windows_core::free_threaded!(ID3D12QueryHeap);
