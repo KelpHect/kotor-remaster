@@ -36,6 +36,7 @@ mod fault;
 mod machine;
 mod program;
 mod random;
+mod save;
 mod text;
 mod value;
 
