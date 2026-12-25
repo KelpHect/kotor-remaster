@@ -66,7 +66,7 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 | draw the eye to a control | `light`, `pulse` |
 | show a 3D picture | `stage` in the place of a label |
 | know what was pressed | `pressed`, `goes_back`, `toggle`, `check`, `choice`, `slider`, `edit`, `list`, `key`, `pad_pressed` |
-| know more of the mouse | `pressed_twice`, `right_pressed`, `is_held`, `turned` for the wheel over a control that isn't a list; `dropped` for buttons that `Adjust::loosen` lets the player drag |
+| know more of the mouse | `pressed_twice`, `right_pressed`, `is_held`, `is_right_held`, `turned` for the wheel over a control that isn't a list; `dropped` for buttons that `Adjust::loosen` lets the player drag |
 | change where the arrow keys lead | `Adjust::connect`, or `connect_all` for the nearest neighbours; `beyond` says that a key leads nowhere |
 | work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `scroll_to`, `Adjust::choose_by_click`, `uneven`, `stay`; `hovered_row` for a `tooltip` about a single row |
 | show things, skills or abilities in it | `RowLook::Item`, `Skill`, `Chain`; `column` says which ability of a row is chosen |

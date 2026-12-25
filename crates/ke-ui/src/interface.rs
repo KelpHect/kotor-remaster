@@ -385,6 +385,7 @@ impl Interface {
             Input::ButtonDown => layer.panel.button_down(point, is_double, &mut outcome),
             Input::ButtonUp => layer.panel.button_up(point, &mut outcome),
             Input::RightButtonDown => layer.panel.right_button_down(point, &mut outcome),
+            Input::RightButtonUp => layer.panel.right_button_up(),
             Input::Wheel(notches) => {
                 self.wheel += notches;
                 let whole = self.wheel.trunc();

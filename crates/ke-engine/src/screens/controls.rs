@@ -122,6 +122,7 @@ impl Controls {
                     deeds.skips = true;
                     Some(Input::ButtonUp)
                 }
+                Event::ButtonUp(button) if button == other => Some(Input::RightButtonUp),
                 Event::Wheel(notches) => Some(Input::Wheel(notches)),
                 Event::KeyDown(key) => {
                     self.keys[usize::from(key.0)] = true;
@@ -207,7 +208,7 @@ mod tests {
         let click = |button| [Event::ButtonDown(button), Event::ButtonUp(button)];
         let (mut controls, mut settings) = (Controls::default(), Settings::default());
         let main = Deeds { inputs: vec![Input::ButtonDown, Input::ButtonUp], skips: true, ..Deeds::default() };
-        let other = Deeds { inputs: vec![Input::RightButtonDown], ..Deeds::default() };
+        let other = Deeds { inputs: vec![Input::RightButtonDown, Input::RightButtonUp], ..Deeds::default() };
         assert_eq!(take_in(&mut controls, &click(MouseButton::Left), &settings), main);
         assert_eq!(take_in(&mut controls, &click(MouseButton::Right), &settings), other);
         settings.mouse.reverse_buttons = true;

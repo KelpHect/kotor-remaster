@@ -111,14 +111,18 @@ fn show_person(ui: &mut Ui, person: &PersonView) {
 impl Character {
     fn show_figure(&mut self, ui: &mut Ui, person: &PersonView) {
         self.seconds += ui.seconds;
-        if ui.is_held("BTN_3DCHAR") {
-            self.wait -= ui.seconds;
-            while self.wait <= 0.0 {
-                self.wait += TURN_SECONDS;
-                self.turn -= TURN;
-            }
+        // The right mouse button turns it the other way (K1 0x0067e830).
+        let step = if ui.is_held("BTN_3DCHAR") {
+            -TURN
+        } else if ui.is_right_held("BTN_3DCHAR") {
+            TURN
         } else {
-            self.wait = 0.0;
+            0.0
+        };
+        self.wait = if step == 0.0 { 0.0 } else { self.wait - ui.seconds };
+        while step != 0.0 && self.wait <= 0.0 {
+            self.wait += TURN_SECONDS;
+            self.turn += step;
         }
         let name = ui.words(&person.name);
         ui.name("BTN_3DCHAR", name);

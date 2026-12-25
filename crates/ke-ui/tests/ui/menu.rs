@@ -20,6 +20,8 @@ use crate::shipped::Shipped;
 
 const SIZE: [u32; 2] = [1024, 768];
 
+const OTHER_SWORD: ObjectId = ObjectId::new(0x400);
+
 /// Keys by their scan codes.
 const ESCAPE: u8 = 0x01;
 const TAB: u8 = 0x0F;
@@ -208,6 +210,15 @@ fn a_staff_takes_the_left_hand_and_gives_it_back() {
     party::wear(menu(&mut player), 4, None);
     player.press("BTN_BACK");
     assert_eq!(player.orders(), [put_on(SWORD, 4), put_on(SHORT_SWORD, 5)]);
+    party::wear(menu(&mut player), 4, Some(SWORD));
+    party::wear(menu(&mut player), 5, Some(SHORT_SWORD));
+    // A sword of the same size leaves the left hand alone.
+    menu(&mut player).people[0].places[3].choices[0].item = OTHER_SWORD;
+    menu(&mut player).items.push(party::item(OTHER_SWORD, "Another sword", "iw_lngswrd_001", 2));
+    player.press("BTN_INV_WEAP_R");
+    player.point_at_row("LB_ITEMS", 2);
+    player.key(ESCAPE);
+    assert_eq!(player.orders(), [put_on(OTHER_SWORD, 4), put_on(SWORD, 4)]);
 }
 
 #[test]
@@ -428,6 +439,12 @@ fn the_figure_turns_while_it_is_held() {
     player.act(&[Input::ButtonUp]);
     player.wait(1.0);
     assert_eq!(turn(&mut player), -110.0);
+    // The right button turns it back.
+    player.act(&[Input::RightButtonDown]);
+    player.wait(0.05);
+    player.act(&[Input::RightButtonUp]);
+    player.wait(1.0);
+    assert_eq!(turn(&mut player), -100.0);
 }
 
 #[test]

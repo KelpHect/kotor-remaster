@@ -773,6 +773,11 @@ impl Ui<'_> {
         self.control(tag).is_some_and(|control| self.panel.is_held(control))
     }
 
+    /// Whether the player holds the right mouse button down on a control.
+    pub fn is_right_held(&mut self, tag: &str) -> bool {
+        self.control(tag).is_some_and(|control| self.panel.is_right_held(control))
+    }
+
     /// Lets the keys act on a control from now on.
     pub fn activate(&mut self, tag: &str) {
         let control = self.control(tag);

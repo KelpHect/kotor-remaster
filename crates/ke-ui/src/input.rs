@@ -13,6 +13,8 @@ pub enum Input {
     ButtonUp,
     /// The right mouse button went down.
     RightButtonDown,
+    /// The right mouse button came up.
+    RightButtonUp,
     /// The wheel turned by so many notches; away from the player is positive.
     Wheel(f32),
     /// A key went down, or repeats because it is held. The number is its DirectInput scan code.

@@ -1,3 +1,5 @@
+use std::mem;
+
 use ke_frame::{Command, Fit, HandView, ItemCommand, ItemView, MenuView, ObjectId, PersonView, PlaceView};
 
 use super::people::{self, People};
@@ -25,8 +27,12 @@ struct Choice {
     left: Option<ItemView>,
     /// The rows stay as they were when the list was opened.
     rows: Vec<ListRow>,
+    /// The row that is lit.
+    lit: usize,
     /// The row whose item was put on last.
     tried: usize,
+    /// Whether the left hand had to let go of what it held.
+    has_left_off: bool,
 }
 
 /// A row of the list.
@@ -220,7 +226,9 @@ impl Equipment {
             before: place.worn.clone(),
             left: view(person, LEFT_WEAPON).and_then(|place| place.worn.clone()),
             rows,
+            lit: row,
             tried: row,
+            has_left_off: false,
         });
         ui.teach(lessons::EQUIP);
     }
@@ -261,6 +269,9 @@ impl Equipment {
             }
             None => ui.hide("LBL_CANTEQUIP"),
         }
+        if mem::replace(&mut choice.lit, chosen) != chosen {
+            ui.play(Sound::CLICK);
+        }
         if chosen != choice.tried && row.fit == Fit::Fits {
             choice.tried = chosen;
             choice.put_on(ui, row.item.as_ref());
@@ -270,6 +281,9 @@ impl Equipment {
             self.end(ui, &choice);
             None
         } else if ui.goes_back("BTN_BACK") {
+            if ui.wants_back() {
+                ui.play(Sound::CLICK);
+            }
             if choice.tried != usize::from(choice.before.is_some()) {
                 choice.restore(ui);
             }
@@ -307,7 +321,7 @@ fn find<'v>(menu: &'v MenuView, person: &'v PersonView, wanted: &ItemView) -> Op
 impl Choice {
     /// Puts something into the place, or empties it. A weapon for both hands takes the left one, too, and gives it back when
     /// a smaller one follows (K1 0x006b7920).
-    fn put_on(&self, ui: &mut Ui, item: Option<&ItemView>) {
+    fn put_on(&mut self, ui: &mut Ui, item: Option<&ItemView>) {
         let game = ui.game;
         let menu = &game.menu;
         let Some(person) = menu.people.iter().find(|person| person.object == self.person) else { return };
@@ -317,6 +331,7 @@ impl Choice {
             ui.play(Sound::DROP);
             if let Some(left) = worn(LEFT_WEAPON).filter(|_| self.slot == RIGHT_WEAPON) {
                 ui.command(Command::Item(ItemCommand::TakeOff { creature, item: left.object }));
+                self.has_left_off = true;
             }
             if let Some(worn) = worn(self.slot) {
                 ui.command(Command::Item(ItemCommand::TakeOff { creature, item: worn.object }));
@@ -327,23 +342,23 @@ impl Choice {
         if let Some(item) = find(menu, person, item) {
             ui.command(Command::Item(ItemCommand::PutOn { creature, item: item.object, slot: Some(self.slot) }));
         }
-        if let Some(left) = self.left.as_ref().filter(|_| self.slot == RIGHT_WEAPON)
-            && worn(LEFT_WEAPON).is_none()
-            && !needs_both_hands(ui, item)
-        {
-            self.put_left(ui, left, menu, person);
+        if self.slot == RIGHT_WEAPON && needs_both_hands(ui, item) {
+            self.has_left_off = self.left.is_some();
+        } else {
+            self.give_left_back(ui, menu, person);
         }
     }
 
-    fn put_left(&self, ui: &mut Ui, left: &ItemView, menu: &MenuView, person: &PersonView) {
-        if let Some(left) = find(menu, person, left) {
+    fn give_left_back(&mut self, ui: &mut Ui, menu: &MenuView, person: &PersonView) {
+        let left = self.left.as_ref().filter(|_| mem::take(&mut self.has_left_off));
+        if let Some(left) = left.and_then(|left| find(menu, person, left)) {
             let (creature, item) = (person.object, left.object);
             ui.command(Command::Item(ItemCommand::PutOn { creature, item, slot: Some(LEFT_WEAPON) }));
         }
     }
 
     /// Puts everything back as it was before (K1 0x006ba3f0).
-    fn restore(&self, ui: &mut Ui) {
+    fn restore(&mut self, ui: &mut Ui) {
         let game = ui.game;
         let menu = &game.menu;
         let Some(person) = menu.people.iter().find(|person| person.object == self.person) else { return };
@@ -364,9 +379,7 @@ impl Choice {
                 }
             }
         }
-        if let Some(left) = self.left.as_ref().filter(|_| self.slot == RIGHT_WEAPON) {
-            self.put_left(ui, left, menu, person);
-        }
+        self.give_left_back(ui, menu, person);
     }
 }
 

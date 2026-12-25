@@ -41,6 +41,8 @@ pub(crate) struct Panel {
     pub corner: Option<[i32; 2]>,
     /// The control that has the mouse while its button is down.
     held: Option<Held>,
+    /// The control on which the right button went down, while it is down.
+    right_held: Option<usize>,
     /// The button went down beside all controls.
     is_missed: bool,
 }
@@ -177,6 +179,7 @@ impl Panel {
             pointer_target: None,
             corner: None,
             held: None,
+            right_held: None,
             is_missed: false,
         })
     }
@@ -328,6 +331,11 @@ impl Panel {
     /// Whether the player holds the mouse button down on a control.
     pub(crate) fn is_held(&self, index: usize) -> bool {
         self.held.is_some_and(|held| held.control == index)
+    }
+
+    /// The same with the right mouse button.
+    pub(crate) fn is_right_held(&self, index: usize) -> bool {
+        self.right_held == Some(index)
     }
 
     /// Turns off a control that is lit only while the pointer is over it.
@@ -484,7 +492,12 @@ impl Panel {
         let (Some(point), Some(hovered)) = (point, self.hovered) else { return };
         if let Some(control) = self.answering(hovered, point) {
             outcome.events.push((control, Event::RightPressed));
+            self.right_held = Some(control);
         }
+    }
+
+    pub(crate) fn right_button_up(&mut self) {
+        self.right_held = None;
     }
 
     /// The left mouse button came up (K1 0x0040a170, 0x0041abd0, 0x0041a700).
