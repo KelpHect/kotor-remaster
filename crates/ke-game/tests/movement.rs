@@ -115,6 +115,28 @@ fn a_creature_runs_twice_as_fast_and_stops_in_range() {
 }
 
 #[test]
+fn effects_make_somebody_faster_or_slower() {
+    let way = |effect: Action| {
+        let mut play = play();
+        let runner = play.creature("runner", 0.0);
+        let effect = Code::new().int(50).call(effect);
+        let myself = Code::new().object(0);
+        let code = Code::new().float(0.0).with_call(myself).with_call(effect).int(2);
+        play.printed(runner, code.call(Action::ApplyEffectToObject));
+        play.object(runner).tasks.push(Task::Walk(Walk::to(Vec3::X * 100.0).at(Gait::Run)));
+        (0..120).for_each(|_| drop(play.step()));
+        let halfway = position(&play, runner).x;
+        (0..60).for_each(|_| drop(play.step()));
+        position(&play, runner).x - halfway
+    };
+    let [fast, slow] = [Action::EffectMovementSpeedIncrease, Action::EffectMovementSpeedDecrease].map(way);
+    assert!(
+        (fast - 6.0).abs() < 0.01 && (slow - 2.0).abs() < 0.01,
+        "one and a half and half of 4 metres: {fast}, {slow}"
+    );
+}
+
+#[test]
 fn a_creature_looks_for_a_way_around_others() {
     let mut play = play();
     let creature = play.creature("creature", 0.0);

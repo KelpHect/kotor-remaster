@@ -378,7 +378,7 @@ pub(crate) fn stance(creature: &Creature, content: &Content) -> Stance {
     /// Somebody whose run covers less than this share of the stride of its clip only walks fast (K1 0x006975d0).
     const RUNNING: f32 = 0.37;
     let look = content.looks().creature(creature.appearance);
-    let run = content.bodies().speed(creature.movement.speed).run(creature.movement.factor);
+    let run = content.bodies().speed(creature.movement.speed).run(creature.condition.speed);
     Stance {
         person: look.is_some_and(|look| look.kind.is_person()),
         slow: look.is_some_and(|look| run < look.strides[1] * RUNNING),

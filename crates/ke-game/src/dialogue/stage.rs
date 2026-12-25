@@ -238,7 +238,7 @@ fn turn(world: &mut World, content: &Content, id: ObjectId, other: ObjectId) {
     let (Some(object), Some(goal)) = (world.objects.get(id), world.objects.get(other)) else { return };
     let Some(creature) = object.creature() else { return };
     // Whoever can't walk can't turn either.
-    if still || content.bodies().speed(creature.movement.speed).walk(creature.movement.factor) <= 0.0 {
+    if still || content.bodies().speed(creature.movement.speed).walk(creature.condition.speed) <= 0.0 {
         return;
     }
     let way = goal.position() - object.position();

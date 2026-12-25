@@ -25,7 +25,6 @@ use ke_formats::objects::Utc;
 use ke_frame::{ObjectId, StepInput};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
-use ke_rules::SpeedFactor;
 
 use crate::content::Content;
 use crate::door::Leaf;
@@ -65,8 +64,6 @@ pub(crate) fn before_turns(ctx: &mut Ctx<'_>, input: &StepInput) {
 pub struct State {
     /// The row of `creaturespeed.2da` with its speeds.
     pub speed: i32,
-    /// How much faster or slower effects make it.
-    pub factor: SpeedFactor,
     /// Whether it looks for its way as if nobody else were there. Some templates of K2 say so.
     pub is_alone: bool,
     /// The object that its last walk led to.
@@ -106,7 +103,6 @@ impl Default for State {
     fn default() -> Self {
         Self {
             speed: 0,
-            factor: SpeedFactor::default(),
             is_alone: false,
             target: ObjectId::INVALID,
             bumped: None,

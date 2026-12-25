@@ -401,7 +401,8 @@ fn go_on<'a>(ctx: &mut Ctx<'a>, terrain: &mut Terrain<'a>, id: ObjectId, mut rou
     }
     let object = world.objects.get(id)?;
     let (from, facing) = (object.position(), object.orientation.truncate());
-    let speed = speed(content, object, route.walk.gait);
+    let gait = real_gait(object, route.walk.gait);
+    let speed = speed(content, object, gait);
     if speed == 0.0 {
         return Some(route);
     }
@@ -429,11 +430,11 @@ fn go_on<'a>(ctx: &mut Ctx<'a>, terrain: &mut Terrain<'a>, id: ObjectId, mut rou
             trigger::walk(world, id, to);
             terrain.set_position(id, to);
             // A short way back is walked backwards (K1 0x00516630).
-            let is_behind = route.walk.gait == Gait::Walk
+            let is_behind = gait == Gait::Walk
                 && matches!(route.points[..], [_, end] if end.distance(from.truncate()) <= 2.0)
                 && facing.dot(ahead) < -0.707;
             world.objects.get_mut(id)?.orientation = if is_behind { -ahead } else { ahead }.extend(0.0);
-            let animation = match route.walk.gait {
+            let animation = match gait {
                 Gait::Walk if is_behind => Animation::WALK_BACK,
                 Gait::Walk => Animation::WALK,
                 Gait::Run => Animation::RUN,
@@ -500,16 +501,23 @@ fn has_arrived(world: &World, terrain: &Terrain<'_>, walker: &Walker, route: &Ro
     is_in_range || end.is_some_and(is_at_end)
 }
 
+/// How a creature goes that wants to go like this. Effects can keep it from running.
+fn real_gait(object: &Object, wanted: Gait) -> Gait {
+    let cannot_run = object.creature().is_some_and(|creature| creature.condition.cannot_run);
+    if cannot_run { Gait::Walk } else { wanted }
+}
+
 /// How fast a creature goes, in metres per second. One that sneaks never runs, and each kind of body sneaks at a speed of
 /// its own (K1 0x004f1b20, 0x004f1be0).
 pub(super) fn speed(content: &Content, object: &Object, gait: Gait) -> f32 {
     let Some(creature) = object.creature() else { return 0.0 };
     let speed = content.bodies().speed(creature.movement.speed);
-    match gait {
-        Gait::Run if !creature.manner.sneaks => speed.run(creature.movement.factor),
-        _ if speed.walk(creature.movement.factor) == 0.0 => 0.0,
+    let factor = creature.condition.speed;
+    match real_gait(object, gait) {
+        Gait::Run if !creature.manner.sneaks => speed.run(factor),
+        _ if speed.walk(factor) == 0.0 => 0.0,
         _ if creature.manner.sneaks => content.bodies().body(creature.appearance).drive.sneaking_speed,
-        _ => speed.walk(creature.movement.factor),
+        _ => speed.walk(factor),
     }
 }
 
