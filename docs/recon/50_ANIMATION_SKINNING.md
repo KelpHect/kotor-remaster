@@ -260,7 +260,8 @@ A run holds the clip, speed, flags, previous time, time, weight, blend time, sca
   frame, is done when nothing is left, and else gains one part back. A done run leaves the list one frame later.
 - **Events** fire when their time lies after the last frame's and up to this one's (K1 `004826b0`, K2 `004dd380`).
 - Far from the camera, only the upper 12 or 8 levels of a creature's tree move (`00483d80`).
-- K2 can hold a pose while time goes on (object `+0x1f8`).
+- K2 can hold a pose while time goes on (object `+0x1f8`). A scale key on a mesh of one of its lightsabers also makes
+  the mesh visible (`004dea20`).
 
 Who starts them: `0069e420` plays talking and similar rows of `animations.2da` as overlays (flag 8, or 0x400 to end
 them) and `0069e8d0` the others as base clips; `006993b0` starts every clip on the body and the head. Animations that

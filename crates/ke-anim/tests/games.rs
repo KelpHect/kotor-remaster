@@ -165,3 +165,48 @@ fn every_clip_of_k1_gives_a_pose() {
 fn every_clip_of_k2_gives_a_pose() {
     assert_eq!(pose_all("KOTOR2_INSTALL"), (1487, 191_499));
 }
+
+/// Changes bytes in the models of creatures. What the reader still accepts must not stop a pose, whatever it looks like.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn damaged_models_give_poses_too() {
+    let install = install("KOTOR_INSTALL");
+    let files: Vec<(Vec<u8>, Vec<u8>)> = ["s_female02", "n_commm", "c_rancor", "dor_lma05", "w_dblsbr_001", "pfha01"]
+        .map(|name| {
+            let name = ResRef::new(name).expect("a name of a file");
+            let read = |kind| install.read(ResId::new(name, kind)).expect("a readable file");
+            (read(ResType::MDL), read(ResType::MDX))
+        })
+        .into();
+    let mut seed = 1_u64;
+    let mut random = |end: usize| {
+        // The generator of Knuth's MMIX. Its upper bits are the better ones.
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % end
+    };
+    let mut posed = 0;
+    for round in 0..1500 {
+        let (mdl, mdx) = &files[round % files.len()];
+        let mut mdl = mdl.clone();
+        for _ in 0..=random(12) {
+            let place = random(mdl.len());
+            let value = [0, 0x7f, 0x80, 0xff, random(256) as u8][random(5)];
+            mdl[place..].iter_mut().take(1 + 3 * random(2)).for_each(|byte| *byte = value);
+        }
+        let Ok(model) = Model::read(&mdl, mdx) else { continue };
+        posed += 1;
+        let skeleton = Skeleton::new(Arc::new(model), &[]);
+        let mut playlist = Playlist::default();
+        let lip =
+            Lip { length: 1.0, keys: JAW.iter().map(|(time, shape)| LipKey { time: *time, shape: *shape }).collect() };
+        let mut places = vec![Affine3::IDENTITY; skeleton.model().nodes.len()];
+        for (number, clip) in (0..).zip(skeleton.clips().take(20)) {
+            let layer = if number % 3 == 2 { Layer::Overlay } else { Layer::Base };
+            playlist.start(&skeleton, Play { looping: number % 2 == 0, layer, ..skeleton.play(clip, number * 9) });
+            let moment = Moment { step: number * 9 + 5, fraction: 0.5 };
+            Pose::new(&skeleton, playlist.plays(), Some(Speech { lip: &lip, since: 30 }), moment).places(&mut places);
+            assert!(playlist.plays().iter().flat_map(|play| skeleton.events(play, moment.step)).count() < 10_000);
+        }
+    }
+    assert!(posed > 500, "{posed} damaged models were still read");
+}

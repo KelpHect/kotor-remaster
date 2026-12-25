@@ -435,6 +435,9 @@ fn a_clip_that_ends_leaves_the_model_as_it_is() {
     }
     assert_eq!((skeleton.end(&sit), skeleton.end(&Play { speed: 0.0, ..sit })), (Some(31), None));
     assert_eq!(skeleton.end(&Play { looping: true, ..sit }), None);
+    let absurd = Play { speed: 1e-30, fade: Some(u64::MAX), cut: Some(u64::MAX), since: 5, ..sit };
+    let (end, time) = (skeleton.end(&absurd), skeleton.time(&absurd, 1 << 60));
+    assert!(end.is_none_or(|end| end > 1 << 60) && time < 1e-6, "no sum overflows: {end:?}, {time}");
     assert_eq!([15, 100].map(|step| skeleton.time(&sit, step)), [0.25, 0.5]);
     // A pose of no length is still blended in when it repeats, and does nothing at all when it plays once.
     let hold = Play { looping: true, ..skeleton.play(find(&skeleton, "hold"), 0) };

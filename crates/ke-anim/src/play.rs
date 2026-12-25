@@ -162,9 +162,9 @@ impl Course {
             over: u64::MAX,
         };
         let end = if play.looping { u64::MAX } else { course.end() };
-        course.falls_from(fade.map_or(end, |fade| end.min(fade + 1)));
+        course.falls_from(fade.map_or(end, |fade| end.min(fade.saturating_add(1))));
         if let Some(cut) = play.cut {
-            course.over = course.over.min(cut.saturating_sub(play.since) + 1);
+            course.over = course.over.min(cut.saturating_sub(play.since).saturating_add(1));
         }
         course
     }
@@ -182,7 +182,8 @@ impl Course {
     /// The first step in which the time has passed the end of the clip.
     fn end(&self) -> u64 {
         let left = if self.pace < 0.0 { self.from } else { self.length - self.from };
-        if self.pace == 0.0 { u64::MAX } else { ((left + ROUNDING) / self.pace.abs()).floor() as u64 + 1 }
+        // A speed of 0 never gets there: the division gives infinity, which becomes the largest number.
+        (((left + ROUNDING) / self.pace.abs()).floor() as u64).saturating_add(1)
     }
 
     /// In each step of its fall the original takes two parts of the weight away, ends when nothing is left, and else gives
