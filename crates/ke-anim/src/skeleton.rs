@@ -131,6 +131,12 @@ impl Skeleton {
         chains.flat_map(|chain| find(&chain.clips, name).or_else(|| find(&chain.last, "default"))).next()
     }
 
+    /// All clips: the model's own, then those of the models it builds on. Of several with one name [`find_clip`](Self::find_clip)
+    /// takes the first.
+    pub fn clips(&self) -> impl Iterator<Item = ClipId> {
+        (0..=u16::MAX).take(self.clips.len()).map(ClipId)
+    }
+
     /// The clip itself: its length, its events and its key frames.
     ///
     /// # Panics
