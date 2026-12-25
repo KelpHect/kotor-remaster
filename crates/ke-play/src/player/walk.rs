@@ -4,11 +4,13 @@ use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
 use ke_frame::ObjectId;
+use ke_game::door::Leaf;
 use ke_game::movement::{self, Obstacle};
 use ke_game::object::reach::Reach;
 use ke_game::object::{Object, ObjectType};
 use ke_math::{Vec2, Vec3};
 
+use super::fight::{self, Fighting};
 use super::using::Using;
 use super::{Hands, Progress, Sight, Work};
 use crate::route::Place;
@@ -39,6 +41,8 @@ pub(super) struct Walk {
     door: Option<Using>,
     /// What was in the way last, and how often the leader went up to it.
     met: (ObjectId, u32),
+    /// The doors that the leader opened because there was no way at all.
+    tried: Vec<ObjectId>,
 }
 
 /// How far a walk got.
@@ -65,6 +69,7 @@ impl Walk {
             is_partial: false,
             door: None,
             met: (ObjectId::INVALID, 0),
+            tried: Vec::new(),
         }
     }
 
@@ -154,7 +159,11 @@ impl Walk {
         const TRIES: u32 = 4;
         let object = match obstacle {
             Obstacle::Object(id) => sight.world.objects.get(id),
-            Obstacle::NoWay => None,
+            Obstacle::NoWay => {
+                let door = self.door_to_try(sight);
+                self.tried.extend(door.map(Object::id));
+                door
+            }
         };
         let Some(object) = object else { return Stride::Stuck(describe(obstacle, sight)) };
         self.met = if self.met.0 == object.id() { (object.id(), self.met.1 + 1) } else { (object.id(), 1) };
@@ -170,6 +179,27 @@ impl Walk {
             }
         }
         Stride::Going
+    }
+
+    /// The nearest shut door that isn't locked and that the leader hasn't opened yet. Somebody who sees no way looks behind
+    /// it.
+    fn door_to_try<'a>(&self, sight: Sight<'a>) -> Option<&'a Object> {
+        /// How far away the player looks for one, in metres.
+        const SIGHT: f32 = 25.0;
+        let Sight { world, content, .. } = sight;
+        let distance = |object: &Object| flat(object.position(), sight.place()).length();
+        let is_shut = |object: &&Object| {
+            let is_locked = object.lock().is_some_and(|lock| lock.locked);
+            !is_locked && object.door().is_some_and(|door| !door.fixed && door.goal() == Leaf::Closed)
+        };
+        let doors = world.objects.of_type(ObjectType::Door).filter(is_shut);
+        let doors = doors.filter(|door| !self.tried.contains(&door.id()) && distance(door) <= SIGHT);
+        let leads_there = |door: &&Object| {
+            let place = Reach::of(world, content, sight.leader(), door.id()).map(|reach| reach.place);
+            let way = place.map(|place| movement::way(world, content, sight.leader(), sight.place(), place));
+            matches!(way, Some(Ok(_))) || matches!(way, Some(Err(Obstacle::Object(id))) if id == door.id())
+        };
+        doors.filter(leads_there).min_by(|a, b| distance(a).total_cmp(&distance(b)))
     }
 
     /// Goes straight to the target, and on behind it, whatever is there.
@@ -276,6 +306,12 @@ pub(super) struct Goto {
     through: bool,
     timeout: f32,
     walk: Option<Walk>,
+    /// A fight that came in between, how long all of them took, and since when the leader has gone on.
+    fight: Option<Fighting>,
+    fought: f32,
+    calm_since: f32,
+    /// Where the goal was at the beginning. Somebody who falls on the way soon vanishes.
+    known: Option<Vec3>,
     /// The module object at the beginning. Another one means that the leader went through a door.
     module: ObjectId,
 }
@@ -290,7 +326,29 @@ impl Goto {
         sight: Sight<'_>,
     ) -> Self {
         let module = sight.world.module.object;
-        Self { place, stop, slowly, through, timeout, walk: None, module }
+        let (fight, fought, calm_since) = (None, 0.0, f32::NEG_INFINITY);
+        let known = match &place {
+            Place::Tag(tag) => find(sight, tag).map(Object::position),
+            Place::Point(_) => None,
+        };
+        Self { place, stop, slowly, through, timeout, walk: None, fight, fought, calm_since, known, module }
+    }
+
+    /// Lets the leader fight when somebody attacks the party. A person doesn't leave the others behind either.
+    fn turns_back(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> bool {
+        /// How long the leader goes on after a fight, in seconds, even when it wasn't won.
+        const PEACE: f32 = 10.0;
+        if self.fight.is_none() && elapsed - self.calm_since >= PEACE && fight::is_attacked(sight) {
+            self.fight = Some(Fighting::on_the_way(sight, elapsed));
+            self.calm_since = elapsed;
+        }
+        let Some(fight) = &mut self.fight else { return false };
+        if matches!(fight.go_on(sight, hands, elapsed), Progress::Going) {
+            return true;
+        }
+        self.fought += elapsed - self.calm_since;
+        (self.fight, self.walk, self.calm_since) = (None, None, elapsed);
+        false
     }
 
     /// Where to go.
@@ -299,7 +357,10 @@ impl Goto {
         let (place, usual) = match &self.place {
             Place::Point(point) => (point.extend(sight.place().z), 0.5),
             Place::Tag(tag) => {
-                let object = find(sight, tag).ok_or_else(|| format!("nothing here has the tag {tag}"))?;
+                let Some(object) = find(sight, tag) else {
+                    let known = self.known.ok_or_else(|| format!("nothing here has the tag {tag}"))?;
+                    return Ok(Walk::to(known, self.stop.unwrap_or(1.5)));
+                };
                 let usual = match object.object_type() {
                     ObjectType::Waypoint => 0.4,
                     ObjectType::Trigger => 0.3,
@@ -340,8 +401,11 @@ impl Work for Goto {
                 Progress::Failed(format!("the way led into {into}"))
             };
         }
+        if self.turns_back(sight, hands, elapsed) {
+            return Progress::Going;
+        }
         let hindrance = hindrance(sight);
-        if elapsed >= self.timeout {
+        if elapsed >= self.timeout + self.fought {
             return Progress::Failed(hindrance.unwrap_or_else(|| "it takes too long".to_owned()));
         }
         if hindrance.is_some() {

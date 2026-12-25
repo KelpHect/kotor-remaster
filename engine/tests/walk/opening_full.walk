@@ -55,7 +55,8 @@ use metalbox
 loot
 goto 44.2,65,-1.275 stop=0.6 timeout=60
 use end_door10_cut2
-dialogue first timeout=20 optional
+# The scene of the ambush takes 21 seconds: its scripts hold it up while the soldiers fall.
+dialogue first timeout=60 optional
 fight range=25 timeout=120 heal=65 optional
 goto end_door06 stop=2.5 timeout=60
 fight range=25 timeout=180 heal=65

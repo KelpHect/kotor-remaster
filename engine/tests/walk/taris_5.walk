@@ -1,23 +1,18 @@
 autodialogue first
+# Save 95 starts in solo mode with Mission leading. The party has to be together to leave.
+solo off
 goto 239.4,260.1 through timeout=200
 module tar_m05aa timeout=60
 idle 2
-# Save 95 starts in solo mode with Mission leading. Regroup before entering the cell block.
-solo off
 leader player
+# The guards of the cell come one after the other. When they are down and the leader steps on the trigger tar05_trigdoor,
+# Mission opens the door and Zaalbar asks to come along.
 goto 244,188 timeout=300
+fight timeout=200 heal=60 optional
 heal below=70
-fight timeout=200 heal=60
 expect dead tar04_gamraidleader range=30 count=1
-expect near Mission 8
-expect near Carth 8
-idle 3
-autodialogue off
-use tar05_celltalker timeout=100
-expect dialogue missdoor_dlg
-dialogue first timeout=200
-idle 3
-partyselect Zaalbar Mission
+goto 237.5,192.5 timeout=100
+partyselect Zaalbar Mission timeout=60
 expect party Zaalbar
 expect party Mission
 heal
@@ -26,7 +21,8 @@ goto 241.2,181 timeout=90
 goto 241,174 timeout=120
 goto 276,134 timeout=400
 use tar05_ffcontrol timeout=100
-expect dialogue tar05_ff_dlg
+# With Mission in the party she opens the field with her codes.
+expect dialogue tar05_ff_dlg2
 dialogue first timeout=100
 autodialogue first
 idle 5

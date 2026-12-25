@@ -152,6 +152,7 @@ dependencies = [
  "ke-log",
  "ke-math",
  "ke-reflect",
+ "ke-rules",
  "ke-script",
 ]
 

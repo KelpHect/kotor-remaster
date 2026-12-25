@@ -1,11 +1,11 @@
 //! What a person does on the way, whatever it is about: ends movies, leaves shops and workbenches that nobody asked for, and
 //! goes on with the same companions.
 
-use ke_frame::{Command, ItemCommand, PartyCommand};
+use ke_frame::{Command, ItemCommand};
 use ke_game::item::Screen;
 use ke_game::{Time, view};
 
-use super::{Hands, Sight, seconds};
+use super::{Hands, Progress, Sight, company, seconds};
 
 /// Clears away what holds the game up and what no line of a route is about.
 #[derive(Debug, Default)]
@@ -33,17 +33,10 @@ impl Habits {
         }
     }
 
-    /// Goes on with the same companions when the game has asked for a while who comes along.
-    pub(super) fn keep_company(&self, sight: Sight<'_>, hands: &mut Hands) {
+    /// Chooses companions when the game has asked for them for a while. Without any tags those stay who travel along
+    /// already. Whether it did.
+    pub(super) fn choose_company(&self, tags: &[String], sight: Sight<'_>, hands: &mut Hands) -> bool {
         const PATIENCE: f32 = 2.0;
-        if seconds(self.still) < PATIENCE {
-            return;
-        }
-        let Sight { world, content, output } = sight;
-        if let Some(choice) = &view(world, content, output).menu.choice {
-            let others = world.party.joined().iter().filter(|number| !choice.required.contains(number));
-            let company = choice.required.iter().chain(others).copied().take(2).collect();
-            hands.give(Command::Party(PartyCommand::Choose(company)));
-        }
+        seconds(self.still) >= PATIENCE && matches!(company::choose(tags, 0.0, sight, hands, 0.0), Progress::Done(_))
     }
 }

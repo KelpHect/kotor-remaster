@@ -195,6 +195,10 @@ impl Work for Using {
             let gone = "it is gone".to_owned();
             return if self.asked.is_some() { Progress::Done(gone) } else { Progress::Failed(gone) };
         };
+        if self.leaving.is_some() && !is_open(thing) {
+            // Some doors shut themselves after a while. The leader opens it once more.
+            (self.leaving, self.asked) = (None, None);
+        }
         if let Some(leaving) = &mut self.leaving {
             return leaving.go_on(sight, hands, elapsed);
         }

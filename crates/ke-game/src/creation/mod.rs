@@ -75,8 +75,8 @@ impl NewCharacter {
     }
 
     /// The creature that it becomes. It has nothing on and no tag (K1 0x006123e0), and one of two voices (K1 0x007a2684, K2
-    /// 0x00984b90).
-    fn into_object(self, content: &Content) -> Option<Object> {
+    /// 0x00984b90). `None` when a table is missing.
+    pub fn into_object(self, content: &Content) -> Option<Object> {
         let (hit_points, force_points) = {
             let nothing = Equipment::default();
             let creature = ke_rules::Creature::new(content.rules()?, &self.sheet, &nothing, &[]);

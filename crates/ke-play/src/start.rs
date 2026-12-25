@@ -1,12 +1,14 @@
 use std::path::Path;
 
+use ke_formats::gff::Gender;
 use ke_formats::{Game, ResRef};
-use ke_game::World;
 use ke_game::area::Destination;
 use ke_game::module;
 use ke_game::object::{Creature, Kind, Object};
 use ke_game::save::OriginalSave;
+use ke_game::{NewCharacter, World};
 use ke_reflect::{Reflect, json};
+use ke_rules::ClassId;
 
 use crate::files::{Library, PlayError, open_module};
 
@@ -30,7 +32,8 @@ pub struct RouteStart {
 /// A state of the game to begin with.
 #[derive(Clone, Debug, PartialEq, Reflect)]
 pub enum Start {
-    /// A new campaign, which begins in this module.
+    /// A new campaign, which begins in this module, with a scoundrel or in the second game a guardian. The game makes every
+    /// choice for him.
     Campaign(ResRef),
     /// A save of the original: its folder, below the one that holds all saves.
     Save(String),
@@ -67,8 +70,17 @@ impl Start {
             }
             Self::Campaign(name) => {
                 let mut world = World::new(seed);
-                module::begin(&mut world, library.module(*name)?);
-                module::add_player(&mut world, Object::new(Kind::Creature(Box::<Creature>::default()), "player"));
+                let content = library.module(*name)?;
+                module::begin(&mut world, content);
+                let class = match content.game() {
+                    Game::K1 => ClassId::SCOUNDREL,
+                    Game::K2 => ClassId::JEDI_GUARDIAN,
+                };
+                let character = NewCharacter::quick(content, class, Gender::Male);
+                // Without the tables of a game he can do nothing but walk.
+                let nobody = || Object::new(Kind::Creature(Box::<Creature>::default()), "player");
+                let character = character.and_then(|character| character.into_object(content)).unwrap_or_else(nobody);
+                module::add_player(&mut world, character);
                 open_module(&mut world, library, &Destination::entry(*name))?;
                 Ok(world)
             }

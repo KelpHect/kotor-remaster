@@ -42,6 +42,8 @@ pub struct Player {
     /// How to answer in conversations that no line waits for.
     answers: Option<talk::Answers>,
     habits: habits::Habits,
+    /// Whether the player has already done what the next line about companions says.
+    has_company: bool,
     fallen: fight::Fallen,
     done: Vec<LineReport>,
     helped: Vec<String>,
@@ -140,6 +142,7 @@ impl Player {
             begun: 0,
             answers: None,
             habits: habits::Habits::default(),
+            has_company: false,
             fallen: fight::Fallen::default(),
             done: Vec::new(),
             helped: Vec::new(),
@@ -165,7 +168,13 @@ impl Player {
         }
         self.habits.go_on(sight, &mut hands);
         if matches!(line, Some(Step::Goto { .. } | Step::Use { .. } | Step::Talk { .. } | Step::Fight(_))) {
-            self.habits.keep_company(sight, &mut hands);
+            // The next line about companions says who comes along.
+            let next = self.route.lines[self.at..].iter().find_map(|line| match &line.step {
+                Step::PartySelect { companions, .. } => Some(companions.as_slice()),
+                _ => None,
+            });
+            let has_chosen = self.habits.choose_company(next.unwrap_or_default(), sight, &mut hands);
+            self.has_company |= has_chosen && next.is_some();
         }
         Some(hands.input)
     }
@@ -298,6 +307,9 @@ impl Player {
                 Err(problem) => return Progress::Failed(problem),
             },
             Step::LevelUp { optional } => return company::level_up(*optional, sight, hands, elapsed),
+            Step::PartySelect { .. } if std::mem::take(&mut self.has_company) => {
+                return Progress::Done("chosen on the way".to_owned());
+            }
             Step::PartySelect { companions, timeout } => {
                 return company::choose(companions, *timeout, sight, hands, elapsed);
             }

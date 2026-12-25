@@ -106,6 +106,18 @@ pub(super) fn attack(sight: Sight<'_>, hands: &mut Hands) -> Progress {
     Progress::Done(enemy.tag().to_string())
 }
 
+/// Whether an enemy near by attacks somebody of the party.
+pub(super) fn is_attacked(sight: Sight<'_>) -> bool {
+    /// How near an enemy has to be to the party, in metres.
+    const NEAR: f32 = 20.0;
+    let party = &sight.world.party;
+    let is_after_us = |enemy: &Object| {
+        let targets = enemy.creature().map(|creature| creature.combat.targets).unwrap_or_default();
+        party.contains(targets.attacked) || party.contains(targets.chosen)
+    };
+    nearest(sight, NEAR, is_after_us).is_some()
+}
+
 /// A line that lets the player fight.
 #[derive(Debug)]
 pub(super) struct Fighting {
@@ -126,6 +138,23 @@ pub(super) struct Fighting {
 }
 
 impl Fighting {
+    /// A fight that comes in between, against whoever attacks the party. Its victims still count for the next line.
+    pub(super) fn on_the_way(sight: Sight<'_>, elapsed: f32) -> Self {
+        /// How long the player fights before he goes on, in seconds.
+        const PATIENCE: f32 = 60.0;
+        let how = Fight {
+            range: 20.0,
+            kills: None,
+            heal: Some(50.0),
+            powers: Vec::new(),
+            targets: Vec::new(),
+            through: false,
+            optional: true,
+            timeout: elapsed + PATIENCE,
+        };
+        Self::new(how, sight, &mut Fallen::default())
+    }
+
     pub(super) fn new(how: Fight, sight: Sight<'_>, before: &mut Fallen) -> Self {
         let counts = |id: &ObjectId| sight.world.objects.get(*id).is_none_or(|fallen| is_wanted(&how, fallen));
         let fallen = std::mem::take(&mut before.new).into_iter().filter(counts).collect();
