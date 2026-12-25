@@ -68,6 +68,8 @@ pub struct State {
     pub target: ObjectId,
     /// Whom it ran into last, and where that one stood.
     bumped: Option<(ObjectId, Vec3)>,
+    /// The enemy who last kept it from going on, for the script that hears of that.
+    pub enemy: ObjectId,
     /// How it tries first to get around the next one.
     turn: Turn,
     /// The share of its speed that it had in its last stride.
@@ -101,6 +103,7 @@ impl Default for State {
             is_alone: false,
             target: ObjectId::INVALID,
             bumped: None,
+            enemy: ObjectId::INVALID,
             turn: Turn::default(),
             pace: 1.0,
             route: None,

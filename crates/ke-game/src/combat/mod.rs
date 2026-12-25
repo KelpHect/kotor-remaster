@@ -10,6 +10,8 @@
 //! | `harm.rs` | losing hit points and getting them back, death, lying on the ground and getting up |
 //! | `alert.rs` | who counts as fighting, calling friends, giving up |
 //! | `screen.rs` | what the player sees of a fight, and what he can do to an enemy |
+//! | `log.rs` | the lines that say how an attack went |
+//! | `forfeit.rs` | what duels of K2 forbid |
 //!
 //! The numbers come from `ke-rules`. Everybody who causes damage, heals, kills or brings back to life goes through
 //! `harm.rs`, and everybody who does something in a round, such as casting a power, through [`begin_deed`].
@@ -18,8 +20,10 @@ mod alert;
 mod attack;
 mod blow;
 mod clips;
+mod forfeit;
 pub(crate) mod handlers;
 mod harm;
+mod log;
 mod mark;
 mod round;
 mod screen;
@@ -37,6 +41,8 @@ pub(crate) use alert::{alarm, announce};
 pub(crate) use attack::range;
 pub use attack::{Assault, Scripted, begin_deed, order_attack, use_feat};
 pub use blow::{Blow, Outcome, Swing};
+pub(crate) use forfeit::put_on;
+pub use forfeit::{Forbidden, Terms};
 pub use harm::{Cause, Harm, Hurt, Recovery, blame, damage, heal, is_down, is_out, kill, resurrect};
 pub(crate) use harm::{is_watched, recover};
 pub use round::{Duel, Purpose, Role, Round};
@@ -94,6 +100,8 @@ pub struct State {
     seen: Option<Time>,
     /// The attackers that a script goes through one by one.
     attackers: VecDeque<ObjectId>,
+    /// K2: whom it means to heal. Only scripts set and ask for it.
+    heals: ObjectId,
 }
 
 /// Whom a creature deals with in a fight. When a round ends, nobody dead stays in here.
@@ -152,11 +160,19 @@ pub struct Field {
     pub is_lost: bool,
     /// The member of the party that fell last.
     pub fallen: ObjectId,
+    /// K2: what the duel forbids that the party fights.
+    pub terms: Terms,
 }
 
 impl Default for Field {
     fn default() -> Self {
-        Self { difficulty: 1, recovery: Recovery::default(), is_lost: false, fallen: ObjectId::INVALID }
+        Self {
+            difficulty: 1,
+            recovery: Recovery::default(),
+            is_lost: false,
+            fallen: ObjectId::INVALID,
+            terms: Terms::default(),
+        }
     }
 }
 
@@ -451,7 +467,9 @@ pub(crate) fn calm_down(ctx: &mut Ctx<'_>, id: ObjectId, elapsed: i32) {
     }
     let Some(state) = state_mut(&mut ctx.world.objects, id) else { return };
     let Some(alert) = &mut state.alert else { return };
-    if alert.left > 0 {
+    if alert.is_fake {
+        // It doesn't end by itself.
+    } else if alert.left > 0 {
         alert.left -= elapsed;
     } else {
         stand_down(ctx, id);

@@ -314,6 +314,7 @@ pub(super) fn dress(world: &mut World, content: &Content, who: ObjectId, id: Obj
     if slot == Slot::Body {
         change_body(world, content, who, look);
     }
+    combat::put_on(world, content, who, id, slot);
     if !matches!(slot, Slot::RightWeapon2 | Slot::LeftWeapon2) {
         signal::send(world, who, world.module.object, Signal::PutOn { item: id });
     }

@@ -13,6 +13,8 @@ use crate::world::World;
 
 pub(crate) fn register(table: &mut Table) {
     super::unseen::register(table);
+    table.add(Action::SetCreatureAILevel, super::set_level);
+    table.add(Action::ResetCreatureAILevel, super::reset_level);
     table.add(Action::SetListening, |ctx: &mut Ctx<'_>, object: ObjectId, open: bool| {
         if let Some(object) = ctx.world.objects.get_mut(object) {
             object.ears.open = open;

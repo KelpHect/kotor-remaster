@@ -10,6 +10,7 @@ use super::{
     Deed, DeedKind, Order, Purpose, Role, alert, blow, close_round, end_round, face, is_helpless, is_out, state,
     state_mut, voice,
 };
+use crate::animation::{self, Animation};
 use crate::content::Content;
 use crate::faction::{FRIEND, reputation};
 use crate::movement::{self, Gait, Walk};
@@ -469,6 +470,8 @@ fn reach(world: &World, content: &Content, me: &Object, them: &Object) -> Reach 
     const BLOW: f32 = 1.6;
     /// The same in a duel, where the clips of both fit together.
     const DUEL: f32 = 0.7;
+    /// How near the two come in K2, whatever their size (K2 0x005716a0).
+    const DUEL_OF_K2: f32 = 1.4;
     /// How far from a door or a placeable somebody stands who strikes at it.
     const THING: f32 = 0.75;
     /// How much farther away an attack still starts.
@@ -478,8 +481,11 @@ fn reach(world: &World, content: &Content, me: &Object, them: &Object) -> Reach 
     let (mine, theirs) = (body(content, me), body(content, them));
     let best = if them.creature().is_none() {
         mine.radius + THING
-    } else if fighter(world, content, me).fences && fighter(world, content, them).fences {
-        mine.space + theirs.space + DUEL
+    } else if fighter(world, content, me).matches(fighter(world, content, them)) {
+        match content.game() {
+            Game::K1 => mine.space + theirs.space + DUEL,
+            Game::K2 => DUEL_OF_K2,
+        }
     } else {
         BLOW + mine.reach + theirs.reach
     };
@@ -525,6 +531,8 @@ pub(super) fn is_shooting(world: &World, content: &Content, object: &Object) -> 
 
 /// What decides the clips of a creature in a fight.
 pub(super) fn fighter(world: &World, content: &Content, object: &Object) -> Fighter {
+    /// The first clip that some beasts of K2 have for duels (K2 0x0076f300).
+    const BEAST_DUEL: u16 = 282;
     let wield = |slot| held(world, content, object, slot).and_then(|weapon| weapon.wield);
     // Models of the kinds S and L have the few clips of beasts (K1 0x005b47c0).
     let kind = || {
@@ -532,7 +540,16 @@ pub(super) fn fighter(world: &World, content: &Content, object: &Object) -> Figh
         table.text(usize::try_from(object.creature()?.appearance).ok()?, table.column("modeltype"))
     };
     let is_beast = kind().and_then(|kind| kind.chars().next()).is_some_and(|kind| "SLsl".contains(kind));
-    Fighter::new(!is_beast, wield(Slot::RightWeapon), wield(Slot::LeftWeapon))
+    let fighter = Fighter::new(!is_beast, wield(Slot::RightWeapon), wield(Slot::LeftWeapon));
+    match object.creature().filter(|_| content.game() == Game::K2) {
+        Some(_) if is_beast => {
+            Fighter { beast_duels: animation::millis(content, object, Animation(BEAST_DUEL)) > 0, ..fighter }
+        }
+        Some(creature) if creature.sheet.feats.contains(&FeatId::COMPLEX_UNARMED_ANIMATIONS) => {
+            fighter.echani(creature.sheet.level())
+        }
+        _ => fighter,
+    }
 }
 
 /// The best rank of a way of attacking that a creature knows, counted from the one that is named, which it has to know (K1

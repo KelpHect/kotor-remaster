@@ -34,7 +34,8 @@ pub struct CombatMove {
 }
 
 impl CombatMove {
-    pub(crate) const NONE: Self = Self {
+    /// An ordinary attack.
+    pub const NONE: Self = Self {
         attack: 0,
         damage: 0,
         threat: 0,
@@ -109,6 +110,8 @@ pub struct AttackRoll {
     pub defence: Option<Defence>,
     /// The target's roll to deflect the bolt, if there was one.
     pub deflection: Option<DeflectionRoll>,
+    /// The lowest roll that threatens a critical hit.
+    pub threat: i32,
     /// The second roll after a threat.
     pub confirmation: Option<i32>,
     pub result: AttackResult,
@@ -192,7 +195,10 @@ pub struct SaveRoll {
     pub save: Save,
     /// 1 to 20. Neither end decides anything by itself.
     pub roll: i32,
+    /// Everything that is added to it.
     pub bonus: i32,
+    /// What of that belongs to the creature itself and doesn't come from effects.
+    pub base: i32,
     pub difficulty: i32,
     pub result: SaveResult,
 }
@@ -316,8 +322,16 @@ impl Creature<'_> {
         let roll = dice.roll(1, 20);
         let bonus = self.attack_bonus_against(attack, target);
         let defence = target.map(|target| target.defence_against(self, attack));
-        let mut this =
-            AttackRoll { roll, bonus, defence, deflection: None, confirmation: None, result: AttackResult::Miss };
+        let threat = self.critical_threat(attack);
+        let mut this = AttackRoll {
+            roll,
+            bonus,
+            defence,
+            deflection: None,
+            threat,
+            confirmation: None,
+            result: AttackResult::Miss,
+        };
         match attack.certainty {
             Certainty::None => {}
             Certainty::Hit => return AttackRoll { result: AttackResult::Hit, ..this },
@@ -345,7 +359,7 @@ impl Creature<'_> {
             return this;
         }
         this.result = AttackResult::Hit;
-        if roll >= self.critical_threat(attack) {
+        if roll >= threat {
             let form = if self.active_form() == Some(Form::Juyo) { 4 } else { 0 };
             let confirmation = dice.roll(1, 20) + form;
             this.confirmation = Some(confirmation);
@@ -577,7 +591,7 @@ impl Creature<'_> {
         } else {
             SaveResult::Failed
         };
-        SaveRoll { save, roll, bonus, difficulty, result }
+        SaveRoll { save, roll, bonus, base: self.base_save(save), difficulty, result }
     }
 
     /// The protection it has from damage. K1 0x004d0e40, K2 0x00541fd0.

@@ -3,7 +3,7 @@ use ke_reflect::Reflect;
 use ke_rules::{Damage, DamageTypes, FeatId, take_damage};
 
 use super::voice::{self, Call};
-use super::{News, close_round, is_helpless, note_deed, state_mut};
+use super::{News, close_round, is_helpless, log, note_deed, state_mut};
 use crate::animation::{self, Ambient, Animation};
 use crate::area;
 use crate::clock::Time;
@@ -84,9 +84,13 @@ pub fn damage(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, hurt: &Hurt) {
             wound(ctx, id, by, damage);
             if hurt.cause != Cause::Blow {
                 flinch(ctx, id, by, &damage);
+                log::tell_damage(ctx, id, by, &damage);
             }
         }
-        ObjectType::Door | ObjectType::Placeable => batter(ctx, id, by, damage),
+        ObjectType::Door | ObjectType::Placeable => {
+            batter(ctx, id, by, damage);
+            log::tell_damage(ctx, id, by, &damage);
+        }
         _ => {}
     }
 }
@@ -234,6 +238,7 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
     object.remains.is_lying = true;
     object.hit_points = object.hit_points.min(0);
     if let Some(experience) = reward_kill(world, ctx.content, id) {
+        log::tell_kill(ctx, id, by, experience);
         rise(ctx, id, RisingText::Experience(experience));
     }
     let world = &mut *ctx.world;

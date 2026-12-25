@@ -5,11 +5,14 @@ use ke_frame::ObjectId;
 use ke_rules::{Damage, DamageTypes, Immunity, Wear};
 use ke_script::Effect;
 
-use super::{Fate, Kind, Lasting, MAGICAL, NATURE, at, effects_mut, int, is_immune, lasts, part_of, remove, sight};
+use super::{
+    Fate, Kind, Lasting, MAGICAL, NATURE, apply, at, effects_mut, int, is_immune, lasts, make, part_of, remove, sight,
+};
 use crate::combat::{self, Cause, Hurt};
 use crate::item;
 use crate::object::Object;
 use crate::script::Ctx;
+use crate::world::World;
 
 /// Where an effect of damage keeps its numbers. The first places have the damage of each kind, or -1.
 mod place {
@@ -54,6 +57,40 @@ pub(super) fn hurt(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect) -> Fate {
     combat::damage(ctx, id, effect.creator, &hurt);
     if let (Some(blamed), Some(object)) = (blamed.flatten(), ctx.world.objects.get_mut(id)) {
         object.harm.hostile = blamed;
+    }
+    Fate::Gone
+}
+
+/// Damage of an attack from which nothing protects any more.
+pub(crate) fn plain_damage(world: &mut World, maker: ObjectId, types: DamageTypes, amount: i32) -> Effect {
+    let mut ints = damage_ints(types, amount, 0);
+    (ints[place::STAGGER], ints[place::IS_RESOLVED]) = (0, 1);
+    make(world, maker, Kind::Damage, &ints)
+}
+
+/// Takes away all resistances that come from an energy shield (K2 0x00595690).
+pub(super) fn break_shields(ctx: &mut Ctx<'_>, id: ObjectId) -> Fate {
+    /// Where a resistance says that it does.
+    const IS_SHIELD: usize = 4;
+    let object = ctx.world.objects.get(id);
+    let resistances = object.into_iter().flat_map(|object| object.effects.of(Kind::DamageResistance));
+    let shields: Vec<u64> = resistances.filter(|effect| int(effect, IS_SHIELD) == 1).map(|effect| effect.id).collect();
+    for shield in shields {
+        remove(ctx, id, shield);
+    }
+    Fate::Gone
+}
+
+/// Takes a quarter, a third or half of the hit points as damage by acid (K2 0x005957b0).
+pub(super) fn burn(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect) -> Fate {
+    let Some(object) = ctx.world.objects.get(id).filter(|object| object.creature().is_some()) else {
+        return Fate::Gone;
+    };
+    let rank = int(effect, 0);
+    let amount = if (1..=3).contains(&rank) { object.all_hit_points() / (5 - rank) } else { 0 };
+    if amount > 0 {
+        let acid = plain_damage(ctx.world, effect.creator, DamageTypes::ACID, amount);
+        apply(ctx, id, acid);
     }
     Fate::Gone
 }

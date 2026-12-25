@@ -72,6 +72,9 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetBlockingCreature, |ctx: &mut Ctx<'_>, creature: ObjectId| {
         of(ctx, creature).map_or(ObjectId::INVALID, State::bumped_into)
     });
+    table.add(Action::GetFoundEnemyCreature, |ctx: &mut Ctx<'_>, creature: ObjectId| {
+        of(ctx, creature).map_or(ObjectId::INVALID, |movement| movement.enemy)
+    });
     // Both give the row of its speeds. They differ for objects that aren't creatures (K1 0x0053c010, 0x0053efa0).
     table.add(Action::GetMovementRate, |ctx: &mut Ctx<'_>, creature: ObjectId| {
         of(ctx, creature).map_or(0, |movement| movement.speed)

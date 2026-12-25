@@ -42,6 +42,31 @@ pub struct Routine {
     looked: Option<Time>,
     /// How many turns it has had since then, less a random number. Counts like `turns`.
     turns_since_look: i32,
+    /// K2: the level of its turns before a script chose another one.
+    level_before: Level,
+}
+
+/// A script of K2 chooses how often a creature has its turns (K2 0x0066b640).
+fn set_level(ctx: &mut Ctx<'_>, id: ObjectId, level: i32) {
+    let level = match level {
+        0 => Level::Idle,
+        1 => Level::Awake,
+        2 => Level::Alert,
+        _ => Level::Party,
+    };
+    let before = ctx.world.turns.level(id).unwrap_or_default();
+    if let Some(routine) = routine_of(&mut ctx.world.objects, id) {
+        routine.level_before = before;
+        ctx.world.turns.set(id, level);
+    }
+}
+
+/// A creature has its turns as often as before a script chose something else (K2 0x0066b800).
+fn reset_level(ctx: &mut Ctx<'_>, id: ObjectId) {
+    if let Some(routine) = routine_of(&mut ctx.world.objects, id) {
+        let level = routine.level_before;
+        ctx.world.turns.set(id, level);
+    }
 }
 
 impl Routine {

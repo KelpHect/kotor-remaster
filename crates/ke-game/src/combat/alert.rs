@@ -30,6 +30,8 @@ pub struct Alert {
     pub is_involved: bool,
     /// How much longer it counts, in milliseconds.
     pub(super) left: i32,
+    /// K2: whether it only looks as if it fought, because a script says so. That lasts until the script ends it.
+    pub is_fake: bool,
 }
 
 /// The creature counts as fighting from now on, or for longer (K1 0x004f2610).
@@ -43,11 +45,27 @@ pub(crate) fn alarm(ctx: &mut Ctx<'_>, id: ObjectId, is_involved: bool) {
     let Some(state) = state_mut(&mut world.objects, id) else { return };
     let before = state.alert;
     let is_involved_now = is_involved || before.is_some_and(|alert| alert.is_involved);
-    state.alert = Some(Alert { is_involved: is_involved_now, left: CALM });
+    state.alert = Some(Alert { is_involved: is_involved_now, left: CALM, is_fake: false });
     let is_strange = !world.party.contains(id);
     animation::set_ready(world, ctx.content, id, true);
     if before.is_none() && is_involved && is_strange && world.random.combat.below(10) < 3 {
         voice::battle_cry(ctx, id);
+    }
+}
+
+/// Lets a creature look as if it fought, or ends that (K2 0x00699e80, 0x0057a560). A real fight goes before.
+pub(super) fn pretend(ctx: &mut Ctx<'_>, id: ObjectId, fights: bool) {
+    let Some(object) = ctx.world.objects.get(id).filter(|object| object.creature().is_some()) else { return };
+    let can = fights && side(ctx.world, object) != NEUTRAL;
+    let Some(state) = state_mut(&mut ctx.world.objects, id) else { return };
+    match state.alert {
+        Some(alert) if !alert.is_fake => {}
+        _ if can => {
+            state.alert = Some(Alert { is_involved: false, left: CALM, is_fake: true });
+            animation::set_ready(ctx.world, ctx.content, id, true);
+        }
+        Some(_) => stand_down(ctx, id),
+        None => {}
     }
 }
 

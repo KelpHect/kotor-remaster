@@ -61,13 +61,22 @@ impl Messages {
 
     /// Adds a line to the list. An empty one is left out.
     pub(crate) fn add(&mut self, text: String) {
-        if text.is_empty() {
+        self.push(Line { text, is_warning: false });
+    }
+
+    /// Adds a line to the list that stands out from the others.
+    pub(crate) fn warn(&mut self, text: String) {
+        self.push(Line { text, is_warning: true });
+    }
+
+    fn push(&mut self, line: Line) {
+        if line.text.is_empty() {
             return;
         }
         if self.lines.len() == LINES {
             self.lines.pop_front();
         }
-        self.lines.push_back(Line { text, is_warning: false });
+        self.lines.push_back(line);
     }
 
     /// Takes away the remarks that have been there long enough.
@@ -80,12 +89,18 @@ impl Messages {
 /// `<CUSTOM0>`, `<CUSTOM1>` and so on. The player only hears it from the leader of the party (K1 0x004ede10).
 pub(crate) fn tell(world: &mut World, content: &Content, creature: ObjectId, number: u32, tokens: &[&str]) {
     if world.party.leader() == creature {
-        let mut text = words(world, content, number);
-        for (number, token) in tokens.iter().enumerate() {
-            text = text.replace(&format!("<CUSTOM{number}>"), token);
-        }
+        let text = fill(world, content, number, tokens);
         world.messages.add(text);
     }
+}
+
+/// A text of the game with the words for its tokens.
+pub(crate) fn fill(world: &World, content: &Content, number: u32, tokens: &[&str]) -> String {
+    let mut text = words(world, content, number);
+    for (number, token) in tokens.iter().enumerate() {
+        text = text.replace(&format!("<CUSTOM{number}>"), token);
+    }
+    text
 }
 
 /// Lets some words stand in the place of the name of an object.

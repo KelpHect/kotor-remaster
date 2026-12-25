@@ -16,9 +16,11 @@ use crate::script::Ctx;
 use crate::task;
 
 /// How much the game cares about an object. Higher ones have their turns first in every step (K1 0x004b0b70).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Reflect)]
+#[reflect(name = "TurnLevel")]
 pub enum Level {
     /// Nobody of the party is in the area.
+    #[default]
     Idle,
     /// The party is in the area.
     Awake,

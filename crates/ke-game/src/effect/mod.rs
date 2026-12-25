@@ -40,7 +40,7 @@ pub use points::moving_points;
 pub use sight::Sight;
 pub use state::{Condition, Faculties};
 
-pub(crate) use harm::{end_at_death, wear};
+pub(crate) use harm::{end_at_death, plain_damage, wear};
 pub(crate) use numbers::{ALL_DAMAGE, ALL_RACES};
 pub(crate) use points::absorb;
 pub(crate) use sight::{fade, icons, mark};
@@ -339,6 +339,8 @@ fn begin(ctx: &mut Ctx<'_>, target: ObjectId, kind: Kind, effect: &mut Effect, a
         Kind::SpeedIncrease | Kind::SpeedDecrease => state::change_speed(ctx, target, kind, effect),
         Kind::CannotRun => state::keep_from_running(ctx.world, target),
         Kind::Damage => harm::hurt(ctx, target, effect),
+        Kind::ShieldBreaker => harm::break_shields(ctx, target),
+        Kind::AssassinAcid => harm::burn(ctx, target, effect),
         Kind::Death => harm::die(ctx, target, effect),
         Kind::Resurrection => harm::revive(ctx, target, effect),
         Kind::Regenerate => points::start_regeneration(ctx.world, effect),

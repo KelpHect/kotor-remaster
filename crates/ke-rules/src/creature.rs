@@ -88,8 +88,12 @@ pub struct AttackBonus {
     pub base: i32,
     /// The penalty for fighting with two weapons, after what feats give back.
     pub two_weapons: i32,
+    /// What it gets back of that because the other weapon is small, or the other end of a staff.
+    pub small_weapon: i32,
     /// Strength, or dexterity for ranged weapons and light hands on lightsabers.
     pub ability: i32,
+    /// Whether that is dexterity.
+    pub uses_dexterity: bool,
     pub focus: i32,
     pub dueling: i32,
     pub effects: i32,
@@ -114,8 +118,8 @@ pub struct AttackBonus {
 impl AttackBonus {
     /// What comes to the roll.
     pub fn total(self) -> i32 {
-        let own = self.base + self.two_weapons + self.ability + self.focus + self.dueling + self.effects;
-        let situation = self.targeting + self.combat_move + self.distance + self.form;
+        let own = self.base + self.two_weapons + self.small_weapon + self.ability + self.focus + self.dueling;
+        let situation = self.effects + self.targeting + self.combat_move + self.distance + self.form;
         own + situation + self.shared_target + self.charisma + self.inspiration - self.dread
     }
 }
@@ -387,10 +391,14 @@ impl<'a> Creature<'a> {
         if weapon.is_some_and(|(item, _)| item.base.is_lightsaber()) {
             focus += self.rank_from(FeatId::SUPERIOR_FOCUS_LIGHTSABER_1, 3);
         }
+        let (two_weapons, small_weapon) = self.two_weapon_penalty(strike);
+        let (ability, uses_dexterity) = self.attack_ability(weapon);
         AttackBonus {
             base: self.base_attack(),
-            two_weapons: self.two_weapon_penalty(strike),
-            ability: self.attack_ability(weapon),
+            two_weapons,
+            small_weapon,
+            ability,
+            uses_dexterity,
             focus,
             dueling: self.dueling(),
             effects: self.attack_effects(strike, opponent),
@@ -403,13 +411,12 @@ impl<'a> Creature<'a> {
         attack_bonus(self.effects, strike, opponent, self.rules.profile.limits.attack)
     }
 
-    fn attack_ability(&self, weapon: Option<(&Item, &BaseItem)>) -> i32 {
+    /// The modifier for an attack, and whether it is that of dexterity.
+    fn attack_ability(&self, weapon: Option<(&Item, &BaseItem)>) -> (i32, bool) {
         let (strength, dexterity) = (self.modifier(Ability::Strength), self.dexterity());
-        match weapon {
-            Some((_, base)) if base.is_ranged => dexterity,
-            Some((item, base)) if self.has_finesse(item, base) => strength.max(dexterity),
-            _ => strength,
-        }
+        let uses_dexterity =
+            weapon.is_some_and(|(item, base)| base.is_ranged || dexterity > strength && self.has_finesse(item, base));
+        (if uses_dexterity { dexterity } else { strength }, uses_dexterity)
     }
 
     /// Whether its dexterity can take the place of its strength with this weapon. K1 0x005a54f0, K2 0x006b8da0.
@@ -419,13 +426,13 @@ impl<'a> Creature<'a> {
         saber && item.base.is_lightsaber() || melee && self.has_feat(FeatId::FINESSE_MELEE_WEAPONS)
     }
 
-    /// K1 0x005a7ea0, K2 0x006a93a0.
-    fn two_weapon_penalty(&self, strike: Strike) -> i32 {
+    /// The penalty for two weapons, and what a small one in the other hand gives back. K1 0x005a7ea0, K2 0x006a93a0.
+    fn two_weapon_penalty(&self, strike: Strike) -> (i32, i32) {
         let other = self.worn(Slot::LeftWeapon).or_else(|| {
             // The other end of a staff is a weapon of its own.
             self.worn(Slot::RightWeapon).filter(|(_, base)| base.wield == Some(Wield::TwoHanded))
         });
-        let Some((_, other)) = other else { return 0 };
+        let Some((_, other)) = other else { return (0, 0) };
         let rank = self.feat_rank([
             FeatId::TWO_WEAPON_FIGHTING,
             FeatId::ADVANCED_TWO_WEAPON_FIGHTING,
@@ -436,12 +443,11 @@ impl<'a> Creature<'a> {
             Strike::MainHand if other.is_weapon => {
                 // Only a weapon one size smaller is light. A stun baton is two sizes smaller. K1 0x004ed190.
                 let is_light = other.size + 1 == self.size || other.wield == Some(Wield::TwoHanded);
-                let penalty = if is_light { -4 } else { -6 };
                 // The first of the feats does nothing for the main hand.
-                penalty + [0, 0, 2, 4][rank as usize] + superior.min(2)
+                (-6 + [0, 0, 2, 4][rank as usize] + superior.min(2), if is_light { 2 } else { 0 })
             }
-            Strike::OffHand => [-10, -6, -4, -2][rank as usize] + superior / 3,
-            _ => 0,
+            Strike::OffHand => ([-10, -6, -4, -2][rank as usize] + superior / 3, 0),
+            _ => (0, 0),
         }
     }
 
@@ -808,8 +814,10 @@ mod tests {
         let (sword, pistol, staff) = (0, 4, 5);
         let penalties = |fighter: &Sheet, worn: &[(Slot, u16)]| {
             check(fighter, worn, &[], |it| {
-                [Strike::MainHand, Strike::OffHand, Strike::ExtraMainHand]
-                    .map(|strike| it.attack_bonus(strike, None).two_weapons)
+                [Strike::MainHand, Strike::OffHand, Strike::ExtraMainHand].map(|strike| {
+                    let bonus = it.attack_bonus(strike, None);
+                    bonus.two_weapons + bonus.small_weapon
+                })
             })
         };
         let swords = [(Slot::RightWeapon, sword), (Slot::LeftWeapon, sword)];

@@ -588,7 +588,7 @@ fn bump<'a>(
         faction::reputation(&world.objects, &world.party, &world.factions, id, other) <= faction::ENEMY
     };
     if is_enemy(ctx.world, obstacle) {
-        route = fail(ctx, terrain, id, route)?;
+        route = fail(ctx, terrain, id, route, obstacle)?;
         if ctx.world.objects.get(id)?.commandable {
             return None;
         }
@@ -597,7 +597,7 @@ fn bump<'a>(
     match detour::around(terrain, walker, facing, &blocker, way, first) {
         Detour::Elsewhere => return None,
         Detour::Blocked => {
-            fail(ctx, terrain, id, route);
+            fail(ctx, terrain, id, route, ObjectId::INVALID);
             return None;
         }
         Detour::Arrived => {
@@ -606,8 +606,8 @@ fn bump<'a>(
         }
         Detour::Around { points, next, meets } => {
             (route.points, route.next) = (points, next as u32);
-            if meets.is_some_and(|other| is_enemy(ctx.world, other)) {
-                route = fail(ctx, terrain, id, route)?;
+            if let Some(enemy) = meets.filter(|other| is_enemy(ctx.world, *other)) {
+                route = fail(ctx, terrain, id, route, enemy)?;
             }
             choose_sides(ctx.world, id, obstacle, facing);
         }
@@ -634,8 +634,15 @@ fn choose_sides(world: &mut World, walker: ObjectId, blocker: ObjectId, facing: 
 
 /// Tells a creature's scripts that it can't get past an enemy, or not past anybody. They may give it something else to do;
 /// then its way is gone.
-fn fail<'a>(ctx: &mut Ctx<'a>, terrain: &mut Terrain<'a>, id: ObjectId, route: Route) -> Option<Route> {
+fn fail<'a>(
+    ctx: &mut Ctx<'a>,
+    terrain: &mut Terrain<'a>,
+    id: ObjectId,
+    route: Route,
+    enemy: ObjectId,
+) -> Option<Route> {
     put_back(ctx.world, id, Some(route));
+    ctx.world.objects.get_mut(id)?.creature_mut()?.movement.enemy = enemy;
     if let Some(script) = ResRef::new("k_def_pathfail01") {
         ctx.run(script, id);
     }

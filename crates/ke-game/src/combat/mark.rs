@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use ke_frame::ObjectId;
-use ke_rules::{CombatMove, OnHit, OnHitKind};
+use ke_rules::{CombatMove, DamageTypes, OnHit, OnHitKind};
 use ke_script::Effect;
 
 use crate::effect::{self, ALL_DAMAGE, ALL_RACES, Kind, State};
@@ -20,6 +20,14 @@ pub(super) enum Mark {
     Stun,
     /// K2: a special attack throws him to the ground.
     Knockdown,
+    /// K2: a special attack takes his energy shields away.
+    BreakShields,
+    /// K2: a droid gives him a shock.
+    Shock(i32),
+    /// K2: he moves at half his speed for a while.
+    Slow,
+    /// K2: an assassin takes a part of his hit points, by the rank of the feat.
+    Acid(i32),
     /// The weapon does something to him.
     OnHit(OnHit),
 }
@@ -28,6 +36,8 @@ impl Mark {
     /// The effects that make it so (K1 0x005ba8e0, 0x005b9670 and those behind it).
     pub fn effects(self, world: &mut World, maker: ObjectId, target: ObjectId) -> Vec<Effect> {
         const STUNNED: f32 = 6.0;
+        /// The picture of a shield that breaks (K2 0x006df2a0).
+        const BROKEN_SHIELD: i32 = 8001;
         /// Weakness lasts as long, whatever the item says.
         const WEAKENED: f32 = 30.0;
         let on_hit = match self {
@@ -36,6 +46,15 @@ impl Mark {
                 return vec![effect::for_seconds(stun, STUNNED)];
             }
             Self::Knockdown => return vec![thrown_down(world, maker)],
+            Self::BreakShields => {
+                let kinds = [(Kind::Visual, BROKEN_SHIELD), (Kind::ShieldBreaker, 0)];
+                return kinds.map(|(kind, number)| effect::make(world, maker, kind, &[number])).to_vec();
+            }
+            Self::Shock(amount) => return vec![effect::plain_damage(world, maker, DamageTypes::ELECTRICAL, amount)],
+            Self::Slow => {
+                return vec![effect::for_seconds(effect::make(world, maker, Kind::SpeedDecrease, &[50]), ROUND)];
+            }
+            Self::Acid(rank) => return vec![effect::make(world, maker, Kind::AssassinAcid, &[rank])],
             Self::OnHit(on_hit) => on_hit,
         };
         let seconds = on_hit.rounds as f32 * ROUND;

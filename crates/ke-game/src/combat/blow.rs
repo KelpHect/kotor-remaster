@@ -1,11 +1,13 @@
 use std::collections::VecDeque;
 
+use ke_formats::Game;
 use ke_frame::{ObjectId, RisingText};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::{
-    Ability, Attack, AttackResult, AttackRoll, Certainty, CombatMove, Creature, Damage, Deflection, FeatId, Hand, Hit,
-    Immunity, PartyAid, Protection, Save, Sight, Slot, SneakView, Wear, Weighting,
+    Ability, Attack, AttackResult, AttackRoll, Certainty, CombatMove, Creature, Damage, DamageRoll, Deflection, FeatId,
+    Hand, Hit, Immunity, PartyAid, Protection, Save, Sight, Slot, SneakView, SpecialStrikeKind, Strike, Wear,
+    Weighting,
 };
 use ke_script::Effect;
 
@@ -15,7 +17,7 @@ use super::harm::rise;
 use super::mark::{self, Mark};
 use super::round::ATTACK;
 use super::voice::{self, Call};
-use super::{Cause, Hurt, News, is_helpless, kill, state, state_mut};
+use super::{Cause, Hurt, News, is_helpless, kill, log, state, state_mut};
 use crate::ai::unseen;
 use crate::animation::{self, Animation};
 use crate::dialogue;
@@ -62,8 +64,10 @@ pub struct Blow {
     pub roll: Option<AttackRoll>,
     /// Whether it is a sneak attack.
     pub is_sneak: bool,
+    /// Whether it stuns the target, if it is of a kind that can.
+    pub stuns: Option<bool>,
     /// What it does.
-    pub damage: Damage,
+    pub harm: DamageRoll,
     /// What else it does to the target.
     effects: Vec<Effect>,
 }
@@ -237,8 +241,9 @@ impl<'a> Bout<'a> {
     fn new(ctx: &'a Ctx<'a>, id: ObjectId, assault: Assault, is_duel: bool) -> Option<Self> {
         let me = ctx.world.objects.get(id)?;
         let them = ctx.world.objects.get(assault.target)?;
-        // Only somebody who holds something can do more than strike.
-        let has_weapon = held(ctx.world, ctx.content, me, Slot::RightWeapon).is_some();
+        // In K1 only somebody who holds something can do more than strike.
+        let has_weapon =
+            ctx.content.game() == Game::K2 || held(ctx.world, ctx.content, me, Slot::RightWeapon).is_some();
         let assault = Assault { feat: assault.feat.filter(|_| has_weapon), ..assault };
         let combat_move = assault.feat.and_then(|feat| ctx.content.rules()?.combat_move(feat));
         Some(Self { ctx, me, them, assault, combat_move, is_duel })
@@ -278,9 +283,10 @@ impl<'a> Bout<'a> {
     fn blows(&self, me: &Creature<'_>, them: Option<&Creature<'_>>, throw: &mut Throw<'_>) -> (Option<i32>, i32) {
         let (mine, theirs) = (self.fighter(self.me), self.fighter(self.them));
         let is_creature = self.them.creature().is_some();
+        let game = self.ctx.content.game();
         let moves = Move {
             feat: self.assault.feat,
-            is_duel: self.is_duel && (mine.fences && theirs.fences || !mine.is_person || !theirs.is_person),
+            is_duel: self.is_duel && (mine.matches(theirs) || !mine.is_person || !theirs.is_person),
             meets_beast: !mine.is_person || is_creature && !theirs.is_person,
         };
         let is_ours = self.ctx.world.party.contains(self.them.id());
@@ -293,7 +299,8 @@ impl<'a> Bout<'a> {
             let certainty = if is_at_mercy { Certainty::Kill } else { self.certainty() };
             let (result, roll) = self.roll_attack(me, them, hand, certainty, throw.random);
             variant = pick(moves, variant, throw.random);
-            clip = self.assault.script.map(|script| script.clip).or_else(|| moves.row(mine, variant));
+            let own = moves.row(game, mine, variant, |sides| throw.random.draw() % sides);
+            clip = self.assault.script.map(|script| script.clip).or(own);
             let at = clips::hit_time(self.ctx.content, clip, usize::from(number));
             let place = |_: &mut Random| (at, 0, self.them.position());
             self.finish(me, them, Aim { hand, result, roll, is_first: number == 0 }, throw, place);
@@ -390,13 +397,16 @@ impl<'a> Bout<'a> {
     ) {
         let Aim { hand, result, roll, is_first } = aim;
         let number = throw.blows.len();
-        if is_first && let Some(mark) = self.special_mark(me, them, result, throw.random) {
-            throw.marks.push((number, mark));
+        let mut stuns = None;
+        if let Some(them) = them.filter(|_| is_first && result.is_hit()) {
+            let special;
+            (special, stuns) = self.specials(me, them, me.strike(hand, false), result, throw.random);
+            throw.marks.extend(special.into_iter().map(|mark| (number, mark)));
         }
         let (at, flight, goal) = place(throw.random);
         let is_sneak = roll.is_some() && them.is_some_and(|them| self.is_sneak(me, them));
-        let is_felt = result.is_hit() || result == Outcome::Returned;
-        let damage = if is_felt { self.damage(me, them, &aim, is_sneak, throw) } else { Damage::default() };
+        let is_felt = (result.is_hit() || result == Outcome::Returned) && !self.is_spared();
+        let harm = if is_felt { self.harm(me, them, &aim, is_sneak, throw) } else { DamageRoll::default() };
         if let Some(them) = them.filter(|_| is_felt && roll.is_some()) {
             for on_hit in me.on_hits(me.strike(hand, false)) {
                 let mut dice = || throw.random.draw() as u16;
@@ -414,28 +424,28 @@ impl<'a> Bout<'a> {
             result,
             roll,
             is_sneak,
-            damage,
+            stuns,
+            harm,
             effects: Vec::new(),
         });
     }
 
-    fn damage(
+    fn harm(
         &self,
         me: &Creature<'_>,
         them: Option<&Creature<'_>>,
         aim: &Aim,
         is_sneak_attack: bool,
         throw: &mut Throw<'_>,
-    ) -> Damage {
+    ) -> DamageRoll {
         let strike = me.strike(aim.hand, false);
-        if self.them.plot {
-            return Damage::default();
-        }
+        let simple =
+            |amount: i32| DamageRoll { damage: Damage::new(me.attack_types(strike), amount), ..DamageRoll::default() };
         if let Some(script) = self.assault.script {
-            return Damage::new(me.attack_types(strike), script.damage);
+            return simple(script.damage);
         }
         if them.is_none() && me.cuts_doors(strike) {
-            return Damage::new(me.attack_types(strike), self.them.hit_points);
+            return simple(self.them.hit_points);
         }
         let hit = Hit {
             strike,
@@ -448,35 +458,74 @@ impl<'a> Bout<'a> {
         };
         // A bolt that comes back meets the protection of the one who has fired it.
         if aim.result == Outcome::Returned {
-            return me.roll_damage(&hit, &mut me.protection(), &mut || throw.random.draw() as u16).damage;
+            return me.roll_damage(&hit, &mut me.protection(), &mut || throw.random.draw() as u16);
         }
-        me.roll_damage(&hit, &mut throw.protection, &mut || throw.random.draw() as u16).damage
+        me.roll_damage(&hit, &mut throw.protection, &mut || throw.random.draw() as u16)
     }
 
-    /// What a special attack does when it hits, unless the target saves itself with its fortitude (K1 0x005ba540, 0x005ba8e0,
-    /// K2 0x006db4a0, 0x006df2a0).
-    fn special_mark(
+    /// Whether the attack can't hurt: the story protects the target, or a member of the party strikes while somebody talks
+    /// (K1 0x005bb440).
+    fn is_spared(&self) -> bool {
+        let world = &self.ctx.world;
+        self.them.plot
+            || self.assault.script.is_none() && world.dialogue.is_active() && world.party.contains(self.me.id())
+    }
+
+    /// What a special attack does when it hits, and in K2 the feats of droids, Echani and assassins. The target can save
+    /// itself with its fortitude. Also says whether it is stunned, if that could be (K1 0x005ba540, 0x005ba8e0, K2 0x006db4a0,
+    /// 0x006df2a0, 0x006dea90).
+    fn specials(
         &self,
         me: &Creature<'_>,
-        them: Option<&Creature<'_>>,
+        them: &Creature<'_>,
+        strike: Strike,
         result: Outcome,
         random: &mut Random,
-    ) -> Option<Mark> {
-        let (combat_move, them) = (self.combat_move?, them.filter(|_| result.is_hit())?);
-        let (mark, danger, difficulty) = match (combat_move.stun, combat_move.knockdown) {
-            (Some(ability), _) => (Mark::Stun, Immunity::Stun, me.modifier(ability)),
-            (_, Some(ability)) if result == Outcome::Critical => {
-                (Mark::Knockdown, Immunity::Knockdown, 2 * me.modifier(ability))
-            }
-            _ => return None,
-        };
+    ) -> (Vec<Mark>, Option<bool>) {
         let opponent = Some(me.as_opponent());
-        if them.is_immune(danger, opponent) {
-            return None;
+        let resists = |difficulty: i32, random: &mut Random| {
+            let save = them.roll_save(Save::Fortitude, difficulty, None, opponent, &mut || random.draw() as u16);
+            save.result.is_safe()
+        };
+        let (mut marks, mut stuns) = (Vec::new(), None);
+        let is_critical = result == Outcome::Critical;
+        let feats = me.special_strikes(strike, if is_critical { AttackResult::Critical } else { AttackResult::Hit });
+        for feat in &feats {
+            match feat.kind {
+                SpecialStrikeKind::Repulsor { dice } => {
+                    marks.push(Mark::Shock(random.dice(dice.into(), 6)));
+                    let is_slowed = !them.is_immune(Immunity::MovementSpeedDecrease, opponent)
+                        && random.below(100) < feat.chance
+                        && !resists(feat.difficulty, random);
+                    marks.extend(is_slowed.then_some(Mark::Slow));
+                }
+                SpecialStrikeKind::Assassin { parts } => {
+                    let is_burnt = random.below(100) < feat.chance && !resists(feat.difficulty, random);
+                    marks.extend(is_burnt.then_some(Mark::Acid(5 - parts)));
+                }
+                SpecialStrikeKind::Echani => {}
+            }
         }
-        let mut dice = || random.draw() as u16;
-        let save = them.roll_save(Save::Fortitude, me.level() + difficulty, None, opponent, &mut dice);
-        (!save.result.is_safe()).then_some(mark)
+        let combat_move = self.combat_move.unwrap_or(CombatMove::NONE);
+        marks.extend(combat_move.drops_shields.then_some(Mark::BreakShields));
+        let mut is_marked = false;
+        if let Some(ability) = combat_move.stun {
+            is_marked =
+                !them.is_immune(Immunity::Stun, opponent) && !resists(me.level() + me.modifier(ability), random);
+            marks.extend(is_marked.then_some(Mark::Stun));
+            stuns = Some(is_marked);
+        } else if let Some(ability) = combat_move.knockdown.filter(|_| is_critical) {
+            let difficulty = me.level() + 2 * me.modifier(ability);
+            is_marked = !them.is_immune(Immunity::Knockdown, opponent) && !resists(difficulty, random);
+            marks.extend(is_marked.then_some(Mark::Knockdown));
+        }
+        for feat in feats.iter().filter(|feat| feat.kind == SpecialStrikeKind::Echani && !is_marked) {
+            let falls = !them.is_immune(Immunity::Knockdown, opponent)
+                && !resists(feat.difficulty, random)
+                && random.below(100) < feat.chance;
+            marks.extend(falls.then_some(Mark::Knockdown));
+        }
+        (marks, stuns)
     }
 
     fn fighter(&self, object: &Object) -> Fighter {
@@ -588,6 +637,7 @@ pub(super) fn land_all(ctx: &mut Ctx<'_>, id: ObjectId) {
 
 /// A blow lands, or a bolt leaves the weapon (K1 0x005b8050, 0x005b75d0, 0x005b6f30).
 fn land(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, is_shot: bool, blow: &Blow) {
+    log::tell_blow(ctx, id, target, is_shot, blow);
     let world = &mut *ctx.world;
     let now = world.clock.now();
     if blow.roll.is_some() || !is_shot {
@@ -601,7 +651,7 @@ fn land(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, is_shot: bool, blow: 
         due: now + delay,
         caller,
         target,
-        what: What::Signal(Signal::Combat(News::Hurt(Hurt { damage: blow.damage, cause: Cause::Blow }))),
+        what: What::Signal(Signal::Combat(News::Hurt(Hurt { damage: blow.harm.damage, cause: Cause::Blow }))),
     };
     match blow.result {
         Outcome::Returned => world.events.post(hurt(id, target, u64::from(blow.flight) * 2)),

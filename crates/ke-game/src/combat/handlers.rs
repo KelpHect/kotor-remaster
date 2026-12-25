@@ -3,13 +3,16 @@
 use std::collections::VecDeque;
 
 use ke_frame::ObjectId;
+use ke_math::Vec3;
 use ke_rules::{Danger, FeatId, Save, SaveResult};
 use ke_script::Action;
 
 use super::harm::{damage_factor, set_hit_points, side};
-use super::{Assault, Deed, Order, Scripted, State, alert, is_out, order_attack, stand_down, state, state_mut};
+use super::{Assault, Deed, Order, Scripted, State, alert, is_out, log, order_attack, stand_down, state, state_mut};
 use crate::faction;
+use crate::movement;
 use crate::object::{Object, ObjectType, by_rules};
+use crate::party::stealth;
 use crate::script::{Ctx, Table};
 use crate::task::{self, Task};
 
@@ -31,11 +34,15 @@ pub(crate) fn register(table: &mut Table) {
     past(table);
     points(table);
     saving_throws(table);
+    second_game(table);
 }
 
 /// Whom creatures fight.
 fn targets(table: &mut Table) {
     table.k1(Action::GetIsInCombat, |ctx: &mut Ctx<'_>, id: ObjectId| of(ctx, id).is_some_and(State::is_alert));
+    table.k2(Action::GetIsInCombat, |ctx: &mut Ctx<'_>, id: ObjectId, is_real: bool| {
+        of(ctx, id).and_then(|state| state.alert).is_some_and(|alert| !is_real || !alert.is_fake)
+    });
     table.add(Action::GetAttackTarget, |ctx: &mut Ctx<'_>, id: ObjectId| {
         of(ctx, id).map(|state| state.targets.attacked).unwrap_or_default()
     });
@@ -92,6 +99,10 @@ fn past(table: &mut Table) {
     table.add(Action::GetLastAttackResult, |_: &mut Ctx<'_>, _: ObjectId| 0);
     // It is about orders to companions that these games don't have, and gives nothing back (K1 0x0053b550).
     table.add(Action::GetLastAssociateCommand, |_: &mut Ctx<'_>| ());
+    // The original has these for games of many players. Only the first is ever set (K1 0x0053f800).
+    table.add(Action::GetLastPlayerDied, |ctx: &mut Ctx<'_>| ctx.world.combat.fallen);
+    table.add(Action::GetLastPlayerDying, |_: &mut Ctx<'_>| ObjectId::INVALID);
+    table.add(Action::GetLastRespawnButtonPresser, |_: &mut Ctx<'_>| ObjectId::INVALID);
     table.add(Action::GetDamageDealtByType, damage_dealt_by_type);
     table.add(Action::GetTotalDamageDealt, |ctx: &mut Ctx<'_>| {
         let Some(object) = ctx.world.objects.get(ctx.caller()) else { return 0 };
@@ -172,6 +183,38 @@ fn saving_throws(table: &mut Table) {
             Some(SaveResult::Failed) | None => damage,
         },
     );
+}
+
+/// What only K2 has.
+fn second_game(table: &mut Table) {
+    table.add(Action::SetFakeCombatState, alert::pretend);
+    table.add(Action::IsStealthed, |ctx: &mut Ctx<'_>, id: ObjectId| stealth::is_hidden(ctx.world, id));
+    // The order for it exists, but no screen gives it (K2 0x0065be70).
+    table.add(Action::IsInTotalDefense, |_: &mut Ctx<'_>, _: ObjectId| false);
+    table.add(Action::SetHealTarget, |ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId| {
+        if let Some(state) = state_mut(&mut ctx.world.objects, id) {
+            state.heals = target;
+        }
+    });
+    table.add(Action::GetHealTarget, |ctx: &mut Ctx<'_>, id: ObjectId| {
+        of(ctx, id).map(|state| state.heals).unwrap_or_default()
+    });
+    table.add(Action::HasLineOfSight, |ctx: &mut Ctx<'_>, from: Vec3, to: Vec3, first: ObjectId, second: ObjectId| {
+        movement::sees(ctx.world, ctx.content, from, to, [first, second])
+    });
+    table.add(Action::SetForfeitConditions, |ctx: &mut Ctx<'_>, forbidden: i32| {
+        ctx.world.combat.terms.forbidden = forbidden;
+    });
+    table.add(Action::GetLastForfeitViolation, |ctx: &mut Ctx<'_>| ctx.world.combat.terms.broken);
+    table.add(Action::GetObjectPersonalSpace, |ctx: &mut Ctx<'_>, id: ObjectId| {
+        let creature = ctx.world.objects.get(id).and_then(Object::creature);
+        creature.map_or(0.0, |creature| ctx.content.bodies().body(creature.appearance).space)
+    });
+    // It asks for tasks of any kind (K2 0x0069c200).
+    table.add(Action::GetCombatActionsPending, |ctx: &mut Ctx<'_>, id: ObjectId| {
+        let creature = ctx.world.objects.get(id).filter(|object| object.creature().is_some());
+        creature.is_some_and(|creature| !creature.tasks.is_empty())
+    });
 }
 
 fn of<'a>(ctx: &'a Ctx<'_>, id: ObjectId) -> Option<&'a State> {
@@ -273,5 +316,8 @@ fn throw(
         it.roll_save(save, difficulty, danger, opponent, &mut || random.draw() as u16)
     });
     ctx.world.random.combat = random;
+    if let Some(roll) = &roll {
+        log::tell_save(ctx, id, from, roll);
+    }
     roll.map(|roll| roll.result)
 }

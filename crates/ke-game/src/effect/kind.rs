@@ -149,6 +149,10 @@ kinds! {
     ForceSight = 114,
     /// K2: belongs to another faction for a time.
     FactionChange = 115,
+    /// K2: takes energy shields away.
+    ShieldBreaker = 116,
+    /// K2: takes a part of the hit points that somebody has. The number is the rank of the feat behind it.
+    AssassinAcid = 117,
 }
 
 /// A state that keeps a creature from doing what it wants. Of several the last one in this list rules.

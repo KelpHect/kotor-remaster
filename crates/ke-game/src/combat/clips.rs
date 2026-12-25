@@ -1,3 +1,4 @@
+use ke_formats::Game;
 use ke_rules::{FeatId, Wield};
 
 use crate::content::Content;
@@ -12,8 +13,12 @@ pub(super) struct Fighter {
     /// What it holds, by the numbers that the tables use (K1 0x00613710): 1 a stun baton, 2 a blade, 3 a staff, 4 two blades,
     /// 5 a pistol, 6 two pistols, 7 a rifle, 8 nothing, 9 a heavy weapon, 0 what doesn't go together.
     pub arms: u8,
-    /// Whether it fights with a blade or a staff. Two who do have clips that fit together (K1 0x004d2b70).
+    /// Whether it fights with a blade or a staff. Two who do have clips that fit together.
     pub fences: bool,
+    /// K2: how many clips it knows for a duel with bare hands, when it fights in the way of the Echani.
+    pub echani: Option<i32>,
+    /// K2: whether it is no person and has clips of its own for duels.
+    pub beast_duels: bool,
 }
 
 impl Fighter {
@@ -30,7 +35,24 @@ impl Fighter {
             (Some(Wield::Heavy), None) => 9,
             _ => 0,
         };
-        Self { is_person, arms, fences: matches!(right, Some(Wield::OneHanded | Wield::TwoHanded)) }
+        let fences = matches!(right, Some(Wield::OneHanded | Wield::TwoHanded));
+        Self { is_person, arms, fences, echani: None, beast_duels: false }
+    }
+
+    /// The same for somebody of this level who knows how the Echani fight (K2 0x0076f300).
+    pub fn echani(self, level: u8) -> Self {
+        let clips = match level {
+            0..4 => 2,
+            4..7 => 3,
+            7..10 => 4,
+            _ => 5,
+        };
+        Self { echani: (self.arms == 8).then_some(clips), ..self }
+    }
+
+    /// Whether the clips of two fit together when they fight each other (K1 0x004d2b70, K2 0x00590de0).
+    pub fn matches(self, other: Self) -> bool {
+        self.fences && other.fences || self.echani.is_some() && other.echani.is_some()
     }
 }
 
@@ -45,13 +67,22 @@ pub(super) struct Move {
 }
 
 impl Move {
-    /// How many clips there are to choose from: five for a duel of two persons, otherwise two (K1 0x0060d0e0).
+    /// How many clips there are to choose from: five for a duel of two persons, otherwise two (K1 0x0060d0e0, K2 0x0076f250).
     pub fn variants(self) -> i32 {
         if self.is_duel && !self.meets_beast { 5 } else { 2 }
     }
 
-    /// The row of the clip (K1 0x00613da0). Some weapons have none for it.
-    pub fn row(self, me: Fighter, variant: i32) -> Option<i32> {
+    /// The row of the clip. Some weapons have none for it. In K2 chance has more to choose from; `draw` gives it a number
+    /// below another.
+    pub fn row(self, game: Game, me: Fighter, variant: i32, draw: impl FnMut(i32) -> i32) -> Option<i32> {
+        match game {
+            Game::K1 => self.first_row(me, variant),
+            Game::K2 => self.second_row(me, variant, draw),
+        }
+    }
+
+    /// K1 0x00613da0.
+    fn first_row(self, me: Fighter, variant: i32) -> Option<i32> {
         if let Some(feat) = self.feat.filter(|_| me.is_person) {
             let place = usize::from(me.arms).checked_sub(1)?;
             return special_rows(feat)?.get(place).copied().filter(|row| *row != 0);
@@ -93,6 +124,55 @@ impl Move {
             }
             _ => return None,
         })
+    }
+
+    /// K2 0x0076f300.
+    fn second_row(self, me: Fighter, variant: i32, mut draw: impl FnMut(i32) -> i32) -> Option<i32> {
+        if let Some(feat) = self.feat.filter(|_| me.is_person) {
+            return special_row(feat, me.arms, draw);
+        }
+        let single = draw(5);
+        let echani = me.echani.filter(|_| me.arms == 8);
+        match (self.is_duel, me.arms) {
+            _ if !me.is_person => Some(variant + if self.is_duel && me.beast_duels { 282 } else { 276 }),
+            (true, 8) if let Some(clips) = echani => {
+                Some(if self.meets_beast { 527 + variant } else { 477 + variant % clips })
+            }
+            (false, 8) if echani.is_some() => Some(521 + single),
+            // The first two are those of K1.
+            (false, 2..=4) if single > 1 => Some([410, 431, 452][usize::from(me.arms) - 2] + single - 2),
+            (false, 2..=4) => self.first_row(me, single),
+            _ => self.first_row(me, variant),
+        }
+    }
+}
+
+/// One of the clips of K2 for a special way of attacking (K2 0x0076f300).
+fn special_row(feat: FeatId, arms: u8, mut draw: impl FnMut(i32) -> i32) -> Option<i32> {
+    if feat == FeatId::SHIELD_BREAKER {
+        return Some(562);
+    }
+    let first = match arms {
+        8 => None,
+        _ => special_rows(feat)?.get(usize::from(arms).checked_sub(1)?).copied().filter(|row| *row != 0),
+    };
+    // The clips after the first one: of a blade, a staff, two blades and bare hands.
+    let others = match feat {
+        FeatId::CRITICAL_STRIKE | FeatId::IMPROVED_CRITICAL_STRIKE | FeatId::MASTER_CRITICAL_STRIKE => {
+            [392, 413, 434, 495]
+        }
+        FeatId::FLURRY | FeatId::IMPROVED_FLURRY | FeatId::MASTER_FLURRY => [394, 415, 436, 498],
+        FeatId::POWER_ATTACK | FeatId::IMPROVED_POWER_ATTACK | FeatId::MASTER_POWER_ATTACK => [396, 417, 438, 501],
+        _ => return first,
+    };
+    let other = match arms {
+        2..=4 => others[usize::from(arms) - 2],
+        8 => others[3],
+        _ => return first,
+    };
+    match draw(3) {
+        0 => first.or(Some(other - 1)),
+        number => Some(other + number - 1),
     }
 }
 
@@ -210,7 +290,13 @@ pub(super) fn shots(ctx: &Ctx<'_>, me: &Object, attack: Option<i32>) -> Vec<Shot
 mod tests {
     use super::*;
 
-    const PERSON: fn(u8) -> Fighter = |arms| Fighter { is_person: true, arms, fences: false };
+    const PERSON: fn(u8) -> Fighter =
+        |arms| Fighter { is_person: true, arms, fences: false, echani: None, beast_duels: false };
+
+    /// The row in K1, where chance has no say in it.
+    fn row(plan: Move, me: Fighter, variant: i32) -> Option<i32> {
+        plan.row(Game::K1, me, variant, |_| panic!("nothing is left to chance"))
+    }
 
     #[test]
     fn what_the_hands_hold_has_a_number() {
@@ -227,26 +313,63 @@ mod tests {
     #[test]
     fn duels_of_persons_have_clips_of_their_own() {
         let plain = Move { feat: None, is_duel: true, meets_beast: false };
-        assert_eq!((plain.variants(), plain.row(PERSON(2), 4)), (5, Some(98)));
+        assert_eq!((plain.variants(), row(plain, PERSON(2), 4)), (5, Some(98)));
         let single = Move { is_duel: false, ..plain };
-        assert_eq!((single.variants(), single.row(PERSON(2), 1)), (2, Some(123)));
+        assert_eq!((single.variants(), row(single, PERSON(2), 1)), (2, Some(123)));
         let beast = Move { meets_beast: true, ..plain };
-        assert_eq!((beast.variants(), beast.row(PERSON(4), 1)), (2, Some(208)));
-        assert_eq!(plain.row(Fighter { is_person: false, ..PERSON(8) }, 1), Some(277));
-        assert_eq!(plain.row(PERSON(8), 3), Some(248), "bare hands have two clips");
-        assert_eq!(plain.row(PERSON(5), 0), None, "a pistol is no club");
+        assert_eq!((beast.variants(), row(beast, PERSON(4), 1)), (2, Some(208)));
+        assert_eq!(row(plain, Fighter { is_person: false, ..PERSON(8) }, 1), Some(277));
+        assert_eq!(row(plain, PERSON(8), 3), Some(248), "bare hands have two clips");
+        assert_eq!(row(plain, PERSON(5), 0), None, "a pistol is no club");
     }
 
     #[test]
     fn a_special_attack_has_one_clip_for_each_weapon() {
         let jump = Move { feat: Some(FeatId::MASTER_FORCE_JUMP), is_duel: true, meets_beast: false };
         assert_eq!(
-            [1, 2, 3, 4, 8].map(|arms| jump.row(PERSON(arms), 0)),
+            [1, 2, 3, 4, 8].map(|arms| row(jump, PERSON(arms), 0)),
             [None, Some(386), Some(387), Some(388), None]
         );
         let flurry = Move { feat: Some(FeatId::FLURRY), ..jump };
-        assert_eq!(flurry.row(PERSON(3), 0), Some(155));
+        assert_eq!(row(flurry, PERSON(3), 0), Some(155));
         assert_eq!(shot_row(PERSON(7), Some(FeatId::RAPID_SHOT)), Some(240));
         assert_eq!([shot_row(PERSON(2), None), shot_row(PERSON(9), None)], [None, Some(352)]);
+    }
+
+    #[test]
+    fn the_second_game_leaves_more_to_chance() {
+        let row = |plan: Move, me: Fighter, variant, chance: i32| {
+            plan.row(Game::K2, me, variant, |sides| if chance < sides { chance } else { 0 })
+        };
+        let single = Move { feat: None, is_duel: false, meets_beast: false };
+        let singles = |arms| [0, 1, 2, 4].map(|chance| row(single, PERSON(arms), 0, chance));
+        assert_eq!(singles(2), [122, 123, 410, 412].map(Some));
+        assert_eq!([singles(3)[3], singles(4)[3], singles(1)[3]], [433, 454, 87].map(Some));
+        let strikes = |feat, arms| {
+            let strike = Move { feat: Some(feat), ..single };
+            [0, 1, 2].map(|chance| row(strike, PERSON(arms), 0, chance))
+        };
+        assert_eq!(strikes(FeatId::MASTER_FLURRY, 3), [155, 415, 416].map(Some));
+        assert_eq!(strikes(FeatId::CRITICAL_STRIKE, 8), [494, 495, 496].map(Some));
+        assert_eq!(strikes(FeatId::POWER_ATTACK, 1), [87; 3].map(Some), "a baton has only one");
+        assert_eq!(strikes(FeatId::FORCE_JUMP, 2), [386; 3].map(Some));
+        assert_eq!(strikes(FeatId::SHIELD_BREAKER, 4), [562; 3].map(Some));
+        assert_eq!(row(Move { is_duel: true, ..single }, PERSON(2), 4, 1), Some(98), "duels are those of K1");
+    }
+
+    #[test]
+    fn who_knows_how_the_echani_fight_has_clips_for_bare_hands() {
+        let echani = |level| PERSON(8).echani(level);
+        let duel = Move { feat: None, is_duel: true, meets_beast: false };
+        let rows = |level| [0, 1, 2, 3, 4].map(|variant| duel.row(Game::K2, echani(level), variant, |_| 0));
+        assert_eq!(rows(3), [477, 478, 477, 478, 477].map(Some));
+        assert_eq!(rows(10), [477, 478, 479, 480, 481].map(Some));
+        let single = Move { is_duel: false, ..duel };
+        assert_eq!(single.row(Game::K2, echani(1), 1, |_| 3), Some(524));
+        assert_eq!(Move { meets_beast: true, ..duel }.row(Game::K2, echani(1), 1, |_| 0), Some(528));
+        assert!(echani(1).matches(echani(9)) && !echani(1).matches(PERSON(8)));
+        assert_eq!(PERSON(2).echani(9).echani, None, "a blade is no hand");
+        let beast = Fighter { is_person: false, beast_duels: true, ..PERSON(8) };
+        assert_eq!([duel, single].map(|plan| plan.row(Game::K2, beast, 1, |_| 0)), [283, 277].map(Some));
     }
 }
