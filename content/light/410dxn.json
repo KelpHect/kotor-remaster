@@ -1,0 +1,6 @@
+{
+  "$type": "AreaLight",
+  "$versions": {"AreaLight": 1},
+  "sun": null,
+  "sky": [0.145, 0.262, 0.236]
+}

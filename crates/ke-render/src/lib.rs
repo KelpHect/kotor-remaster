@@ -40,6 +40,6 @@ mod shaders {
 }
 
 pub use error::RenderError;
-pub use remaster::RemasterSettings;
+pub use remaster::{AreaLight, RemasterSettings, Sun};
 pub use renderer::{Look, Renderer};
 pub use shot::Shot;

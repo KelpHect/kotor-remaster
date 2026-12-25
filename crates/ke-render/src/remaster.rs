@@ -8,6 +8,7 @@
 //! - Stages up to the anti-aliasing have the size of the drawing, those after it the size of the display.
 //! - A picture can be made for any [`FrameView`], not only for the player's.
 
+mod area_light;
 mod blended;
 mod fog;
 mod light;
@@ -36,12 +37,15 @@ use targets::Targets;
 use tone::Tone;
 use view::{Cameras, FrameView, ViewConstants};
 
+use area_light::LightFile;
+pub use area_light::{AreaLight, Sun};
 pub use settings::RemasterSettings;
 
 /// The stages of the Remaster frame.
 #[derive(Debug)]
 pub(crate) struct Remaster {
     cameras: Cameras,
+    light: LightFile,
     solid: Solid,
     lighting: Lighting,
     sky: Sky,
@@ -78,6 +82,7 @@ impl Remaster {
     pub(crate) fn new(device: &Device, output: Format) -> Result<Self, RenderError> {
         Ok(Self {
             cameras: Cameras::default(),
+            light: LightFile::default(),
             solid: Solid::new(device)?,
             lighting: Lighting::new(device)?,
             sky: Sky::new(device)?,
@@ -99,7 +104,8 @@ impl Remaster {
     ) -> Result<(), RenderError> {
         let size: Extent = frame.drawing();
         let view = self.cameras.next(shot, size);
-        let light = Light::of(&shot.after.area);
+        self.light.enter(&scene.layers(), shot.after.area.layout);
+        let light = Light::of(&shot.after.area, &self.light.now);
         let stage = Stage { tables, view: &view, light: &light, targets: Targets::new(frame, size) };
         let pieces = Pieces::sort(scene, view.eye());
 

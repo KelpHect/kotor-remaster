@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ke_assets::{Assets, Layers};
+use ke_assets::{Assets, Layer, Layers};
 use ke_formats::gff::Gff;
 use ke_formats::ifo::Ifo;
 use ke_formats::{CodePage, Install, ResRef, ResType, Resources};
@@ -195,7 +195,7 @@ impl Studio {
     fn open(options: &Options, resources: &Resources) -> Result<Self, Box<dyn Error>> {
         let device = open_device(options)?;
         let assets = Assets::new(
-            Layers::new(resources.clone()),
+            layers(options, resources)?,
             &Background::for_this_machine()?,
             &ke_assets::Options { store: options.store.clone(), budget: 4 << 30 },
         );
@@ -228,7 +228,7 @@ impl Studio {
     fn take(&mut self, wanted: &Wanted, options: &Options, install: &Install) -> Result<Picture, Box<dyn Error>> {
         let mut resources = install.resources().clone();
         resources.mount_module(wanted.module, None)?;
-        self.assets.mount(Layers::new(resources.clone()));
+        self.assets.mount(layers(options, &resources)?);
         let content = Content::read(install.game(), Arc::new(install.talk_table()?), &resources)?;
         let mut world = World::new(1);
         module::begin(&mut world, &content);
@@ -314,6 +314,13 @@ impl Studio {
 /// The time of the effects in a step.
 fn seconds(snapshot: &Snapshot) -> f32 {
     snapshot.step as f32 / 60.0
+}
+
+/// The game, and for the Remaster our own content over it.
+fn layers(options: &Options, resources: &Resources) -> Result<Layers, Box<dyn Error>> {
+    let layers = Layers::new(resources.clone());
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    Ok(if options.look == Look::Remaster { layers.with_folder(Layer::Remaster, content)? } else { layers })
 }
 
 fn ms(time: Duration) -> f64 {

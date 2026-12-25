@@ -4,14 +4,16 @@
 //!
 //! It takes the files in `content/water` where there are any, and searches the files of the game for the other areas.
 
+#[path = "shared/areas.rs"]
+mod areas;
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::Path;
 use std::{env, fs};
 
 use ke_assets::Layers;
-use ke_formats::gff::Gff;
-use ke_formats::{Install, ResId, ResRef, ResType, Resources};
+use ke_formats::{Install, ResRef, Resources};
 use ke_math::Vec3;
 use ke_render::water::{AreaWater, Kind, MeshName, Part, Scenery, survey};
 
@@ -27,11 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             _ => return Err(format!("`{argument}` is neither area=... nor write=yes").into()),
         }
     }
-    let mut seen = BTreeSet::new();
-    let mut visit = |resources: &Resources, module: &str, area: ResRef| -> Result<(), Box<dyn Error>> {
-        if !seen.insert(area) || wanted.is_some_and(|wanted| wanted != area) {
-            return Ok(());
-        }
+    areas::visit(&install, wanted, |resources: &Resources, module: &str, area: ResRef| {
         let scenery = Scenery::read(&Layers::new(resources.clone()), area)?;
         let file = folder.join(format!("{area}.json"));
         if !writes {
@@ -51,19 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Ok(())
-    };
-    for module in modules(&install)? {
-        let mut resources = install.resources().clone();
-        resources.mount_module(module, None)?;
-        for area in areas(&resources) {
-            visit(&resources, module.as_str(), area)?;
-        }
-    }
-    // Some areas belong to no module: they were cut from the game.
-    for area in install.resources().names(ResType::LYT) {
-        visit(install.resources(), "none", area)?;
-    }
-    Ok(())
+    })
 }
 
 /// The same area without any water.
@@ -129,23 +115,4 @@ fn drawn(scenery: &Scenery, meshes: &[MeshName]) -> String {
         lines.insert(line);
     }
     lines.into_iter().collect::<Vec<_>>().join("; ")
-}
-
-/// The names of all modules. Their files can have an ending that says what is in them.
-fn modules(install: &Install) -> Result<BTreeSet<ResRef>, Box<dyn Error>> {
-    let mut modules = BTreeSet::new();
-    for entry in fs::read_dir(install.root().join("modules"))? {
-        let path = entry?.path();
-        let name = path.file_stem().map(|name| name.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        modules.extend(ResRef::new(name.trim_end_matches("_s").trim_end_matches("_dlg")));
-    }
-    Ok(modules)
-}
-
-/// The areas of the mounted module.
-fn areas(resources: &Resources) -> Vec<ResRef> {
-    let info = ResRef::new("module").and_then(|name| resources.read(ResId::new(name, ResType::IFO)).ok());
-    let info = info.and_then(|file| Gff::read(&file).ok());
-    let areas = info.iter().flat_map(|info| info.root.list("Mod_Area_list"));
-    areas.filter_map(|area| area.resref("Area_Name")).collect()
 }

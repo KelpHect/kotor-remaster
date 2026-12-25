@@ -1,0 +1,10 @@
+{
+  "$type": "AreaLight",
+  "$versions": {"AreaLight": 1},
+  "sun": {
+    "direction": 9.0,
+    "height": 73.0,
+    "light": [0.473, 0.551, 0.445]
+  },
+  "sky": [0.396, 0.514, 0.413]
+}

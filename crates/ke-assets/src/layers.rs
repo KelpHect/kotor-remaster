@@ -144,6 +144,12 @@ impl Layers {
         if covered.kind == ResType::TPC { Some(covered) } else { below.find_settings(name, &covered) }
     }
 
+    /// The text of a file of ours that is of no type the games know, by its place in the folder, such as
+    /// `water/m26ac.json`.
+    pub fn text(&self, place: &str) -> Option<String> {
+        self.folders.iter().find_map(|folder| fs::read_to_string(folder.path.join(place)).ok())
+    }
+
     /// The names of all files of a type, in alphabetical order.
     pub fn names(&self, kind: ResType) -> BTreeSet<Box<str>> {
         let own = self.folders.iter().flat_map(|folder| folder.files.keys());

@@ -1,6 +1,8 @@
 use ke_frame::{AreaSettings, Fog};
 use ke_math::Vec3;
 
+use super::AreaLight;
+
 /// The light on everything in a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Light {
@@ -28,15 +30,13 @@ ke_gpu::shader_data! {
     }
 }
 
-/// Where the original has the sun, as seen from everywhere (K1 0x00607610).
-const SUN: Vec3 = Vec3::new(4000.0, 4500.0, 7000.0);
-
 impl Light {
-    pub(crate) fn of(area: &AreaSettings) -> Self {
+    /// The light of an area, with the fog that the game wants now.
+    pub(crate) fn of(area: &AreaSettings, light: &AreaLight) -> Self {
         Self {
-            sun_way: SUN.normalize(),
-            sun: to_light(area.sun),
-            sky: to_light(area.ambient),
+            sun_way: light.sun.map_or(Vec3::Z, |sun| sun.way()),
+            sun: light.sun.map_or(Vec3::ZERO, |sun| sun.light),
+            sky: light.sky,
             fog: area.fog.map(|fog| Fog { color: to_light(fog.color), ..fog }),
             fog_brightness: area.fog.map_or(0.0, |fog| (fog.color.max_element() * 1.5).min(1.0)),
         }

@@ -17,9 +17,10 @@ mod view;
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ke_anim::Moment;
-use ke_assets::{AnyHandle, Assets};
+use ke_assets::{AnyHandle, Assets, Layers};
 use ke_formats::model::ModelClass;
 use ke_frame::{Instance, ObjectId, Snapshot};
 use ke_gpu::{Device, ViewIndex};
@@ -343,6 +344,11 @@ impl Scene {
             ModelClass::Character => self.area.shows(figure.place().translation),
             _ => self.area.shows(figure.middle()),
         }
+    }
+
+    /// Where content comes from now.
+    pub(crate) fn layers(&self) -> Arc<Layers> {
+        self.stock.assets.layers()
     }
 
     pub(crate) fn part(&self, row: u32) -> &PartRow {
