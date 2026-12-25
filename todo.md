@@ -4,23 +4,58 @@ Use the [campaign plan](plan.md) for acceptance criteria. Record the starting ch
 
 ## Rust engine
 
-The stages and their proofs are in [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md). In each track a stage starts when the one before it is proven.
+The engine is being rewritten in Rust on Direct3D 12, for the graphics card only and without ray tracing. [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) has the decisions, the crate layout, and the proof each stage needs. There are two tracks, renderer (F, R) and game (G). In each, a stage starts when the one before it is proven.
 
-- [ ] F1: device, queues, memory, bindless heaps, uploads, HLSL build, pipeline cache, swap chain.
-- [ ] F2: job system, render graph, parallel recording, async compute, GPU timings.
-- [ ] F3: GPU scene, meshlets, GPU skinning, interface drawing, Classic frame.
-- [ ] F4: two-phase occlusion culling, variable rate shading, DirectStorage cache, sampler feedback.
-- [ ] R1: materials, image-based light, shadows, GTAO, contact shadows, fog, bloom, ACES, TAA.
-- [ ] R2: SSGI, SSR, planar water, sky, clouds, weather, decals, skin, motion blur, depth of field, upscalers.
-- [ ] R3: GPU particles, sabers, cloth, blend spaces, additive layers, foot and hand IK, morph targets, visemes.
+To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspace` runs what exists. C or C++ only where Rust has no equal: DirectStorage, the upscaler SDKs, FFmpeg's Bink decoder.
+
+**Foundation**
+
+- [ ] F1, device layer (`crates/ke-gpu`). Written and tested: device, queues, memory, bindless heaps, uploads, HLSL build, pipeline cache on disk, swap chain. Left: open a window on the graphics card, clear and present; Agility SDK files beside the program; GPU upload heap and device-removed handling checked on the card.
+- [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute, GPU timings.
+- [ ] F3: GPU scene, meshlets and mesh shaders, GPU skinning, interface drawing, Classic frame. Then the OpenGL renderer and the Linux builds go.
+- [ ] F4: GPU-driven rendering with two-phase hierarchical occlusion culling, variable rate shading, DirectStorage asset cache, sampler feedback streaming, pipeline precompilation at first start.
+
+**Remaster look**
+
+- [ ] R1, materials and light:
+  - metallic-roughness materials: albedo, normal, roughness, metallic, occlusion, height; procedural noise detail
+  - image-based light with irradiance and prefiltered specular cubemaps
+  - soft cascaded sun shadows, screen-space contact shadows, point and spot shadows
+  - GTAO, volumetric fog, emissive bloom, Fresnel rim light, ACES tone mapping, TAA
+- [ ] R2, the full frame. Then the Vulkan renderer goes.
+  - screen-space global illumination and reflections, planar reflections for water
+  - advanced water: refraction, waves, foam, the existing caustics
+  - subsurface scattering, decals, motion blur for camera and objects, depth of field
+  - dynamic weather: sandstorms, rain, changing fog density; sky and clouds
+  - upscalers behind one interface: FSR, DLSS, XeSS
+- [ ] R3, effects and animation:
+  - GPU particles: blaster bolts, Force powers, sparks, dust, smoke, saber trails and clashes
+  - cloth and wind for robes and banners
+  - blend spaces, additive layers, foot and hand IK
+  - facial rigs with better visemes, morph targets for expressions
+
+**Game**
+
 - [ ] G1: file formats and resource search order of both games.
 - [ ] G2: script virtual machine and action tables.
 - [ ] G3: rules, character sheets, items.
 - [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves.
-- [ ] G5: front end, interface screens, heads-up display, minigames, movies, audio.
-- [ ] G6: both campaigns from start to finish.
+- [ ] G5: front end, interface screens, heads-up display, minigames, movies, audio. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF and environment reverb belong here.
+- [ ] G6: both campaigns from start to finish, with all quests and minigames.
 
-The gameplay items below are fixed in the C++ engine as they are found, because it is what the port is tested against.
+The gameplay items below are fixed in the C++ engine as they are found, because it is what the port is tested against. Use Hydralysis on the user's own executables for questions the recon notes don't answer.
+
+## Failing tests of the C++ engine
+
+Each one fails the same way on the build from before the December clean-up. The port must not copy these faults, so settle each against the original first.
+
+- [ ] Walking stops 1 to 4 m short of the goal with nothing in the way. Probably one fault behind all of these: `kotor_family_pathfinding` (the long walk through `end_m01aa` covers 94 of 217 m), `kotor_walk_tatooine_anchorhead` (`tat_m17aa`), `kotor_walk_kashyyyk_a` and `_d` (`kas_m22ab`, `kas_m25aa`), `kotor_walk_korriban_a`, `_b` and `_c` (`korr_m33aa`, `korr_m35aa`, `korr_m39aa` at the Star Map door), `kotor_walk_unk_a` (`ebo_m41aa` at `newtransition001`).
+- [ ] `kotor_walk_kashyyyk_b` and `_c` expect a fight right after loading in `kas_m22ab` and `kas_m24aa`, but find no enemy.
+- [ ] `kotor_walk_taris_5` and `kotor_walk_taris_hangar`: the party is wiped out in Kandon's fight and in the hangar fight.
+- [ ] `kotor_chargen_gui`: a new Jedi's maximum Force points differ from the test's rule (class die plus Wisdom and Charisma modifiers) for all three classes. Read which one the original does.
+- [ ] `kotor_p6_content`: `manm28aa`, `tar_m09aa` and `unk_m44aa` load one or two more meshes and textures than the recorded counts. Find out which are extra, then fix the load or the record.
+- [ ] `kotor_quest_trace` and `kotor_conversation_flow` don't finish within 15 to 20 minutes on a busy PC. The quest trace has no failing check in what it reached (22 of 117 modules). Split both into parts that run side by side.
+- [ ] `kotor_soak_ui` measures process memory and goes over its limit now and then under load. The engine's own heap grows the same small amount in every run, 18 KB per cycle.
 
 ## KOTOR I
 
@@ -32,6 +67,9 @@ The gameplay items below are fixed in the C++ engine as they are found, because 
 - [ ] Reach the Unknown World and the Star Forge from that run. Verify both endings, credits and return to menu. Record rendered checks alongside script results.
 - [ ] Check `actionBarkString` (`engine/src/game/ScriptActions.cpp`): it reads argument 0 as the string reference, but `k_plev_corpse1` passes an object there and the reference second.
 - [ ] Compare Force powers with the original by eye and ear. Only the rules have been checked.
+- [ ] Settle when a creature counts as an enemy. `isEnemy` in `ScriptCombat.cpp` uses a standing of 10 or less, the script action `GetIsEnemy` uses below 50. Read both in the original.
+- [ ] `SetLightsaberPowered` stores a state nothing draws.
+- [ ] Mount order of module archives: `docs/recon/23_BINARY_P1.md` and `tools/resources/kotor_vfs.py` describe it differently (`_s`, `_a`, `_adx`).
 
 ## KOTOR II
 
@@ -43,12 +81,6 @@ The gameplay items below are fixed in the C++ engine as they are found, because 
 - [ ] Rules: classes and prestige classes, feats, powers, skills, character creation and level-up.
 - [ ] Companion influence, crafting and the upgrade workbench.
 - [ ] Run the prologue and Peragus from a new character. Test party changes, dialogue, script actions and save round trips, then extend through Telos and the rest of the campaign.
-
-## Interface and audio
-
-- [ ] Controller support, key rebinding and keyboard-only navigation.
-- [ ] Interface scaling for 4K and ultrawide.
-- [ ] HRTF and environment reverb.
 
 ## After gameplay verification
 

@@ -1412,6 +1412,8 @@ int runPartyTest(GameSession& game)
         return 9;
     }
     check(game.addPartyMember("Carth"), "join");
+    // The Endar Spire has a second Carth, an actor of its cutscenes. These checks are about the one in the party.
+    const auto partyCarth = [&] { return game.bodyOfObject(game.partyObjects().back()); };
     check(game.companions().size() == 1, "companion_sheet");
     if (!game.companions().empty()) {
         const CompanionState& companion = game.companions().front();
@@ -1438,7 +1440,7 @@ int runPartyTest(GameSession& game)
     game.setPartyLeader("PC");
     check(game.partyLeaderTag() == "PC", "leader_back_to_pc");
     {
-        const std::size_t carthEntity = game.findEntity("Carth");
+        const std::size_t carthEntity = partyCarth();
         const kotor::Vec3 start = game.scene().entities[carthEntity].position;
         game.setPositionForTest({start.x + 8.0f, start.y, start.z});
         for (int i = 0; i < 120; ++i) {
@@ -1460,7 +1462,7 @@ int runPartyTest(GameSession& game)
             target.damageMin = 0;
             target.damageMax = 0;
             target.attackBonus = -100;
-            const std::size_t carthEntity = game.findEntity("Carth");
+            const std::size_t carthEntity = partyCarth();
             if (carthEntity != static_cast<std::size_t>(-1)) {
                 game.scene().entities[carthEntity].position = {
                     target.position.x + 1.0f, target.position.y, target.position.z};

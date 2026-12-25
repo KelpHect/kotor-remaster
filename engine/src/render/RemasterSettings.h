@@ -148,7 +148,7 @@ struct RemasterSettings {
     bool debugMaterials = false;
 
     RayTracingSettings rayTracing;
-    // Image quality (docs/evidence/s16).
+    // Image quality.
     // These three change the world pass itself, so they also work in the Classic frame (enabled off);
     // each is opt-in on its own. MSAA applies to the Classic frame only: the remaster frame's
     // anti-aliasing is its upscaler (FSR native AA at scale 1).

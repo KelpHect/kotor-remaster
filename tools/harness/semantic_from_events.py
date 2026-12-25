@@ -8,7 +8,7 @@ this converter maps them one-to-one so a newly recorded session can be fed to
 
     python tools/harness/semantic_from_events.py \
         --events artifacts/lanes/s4-trace/runs/<run>/events.jsonl \
-        --out docs/evidence/s14/<run>-semantic.jsonl
+        --out engine/tests/fixtures/retail_traces/<run>-semantic.jsonl
 """
 from __future__ import annotations
 

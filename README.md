@@ -48,6 +48,17 @@ build\msvc-release\kotor_engine.exe --install "D:\path\to\swkotor" --new-game
 `--vulkan` / `--gl`, `--module <stem>`, `--third-person`, `--chargen`, `--playthrough`.
 Full build, test and flag reference: [`engine/docs/BUILD.md`](engine/docs/BUILD.md).
 
+### The Rust engine
+
+The engine is being rewritten in Rust on Direct3D 12 ([why and how](docs/adr/0004-rust-engine-direct3d12.md)). It lives in
+`crates/`, needs Rust and a DirectX 12 Ultimate graphics card, and doesn't run the game yet; everything below describes the
+C++ engine in `engine/`.
+
+```bat
+cargo xtask sdk
+cargo test --workspace
+```
+
 ## What it does
 
 - **Reads the real game data.** BIF/RIM/ERF archives, KEY index, TLK strings, GFF, 2DA,

@@ -22,9 +22,11 @@ stands, above all: one simulation, two looks (Classic and Remaster), and no GPU 
    view.
 6. **The foundation comes before features.** Nothing is drawn outside the render graph, no pass creates its own
    descriptors, pipelines, barriers or upload buffers, and every pass can be recorded on any thread.
-7. **WARP is the test device.** The software adapter supports the same feature level, so every pass has an automated test
-   with the debug layer and GPU-based validation on, and no unproven shader runs first on real hardware. A hung GPU on
-   the development machine takes the display down.
+7. **The game runs on the graphics card only.** There is no software rendering mode: without a card that meets the
+   requirements the program says so and stops. Automated tests alone use WARP, Microsoft's software adapter, because it
+   supports the same feature level: every pass is tested with the debug layer and GPU-based validation on, and no
+   unproven shader runs first on real hardware, where a hang can take the display down. Pictures and frame times are
+   judged on the graphics card.
 
 ## Crates
 

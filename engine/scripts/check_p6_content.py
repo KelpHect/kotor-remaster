@@ -10,7 +10,7 @@ verification-only: it never writes into the game install.
       --exe engine/build/msvc-release/kotor_engine.exe \
       --install E:/SteamLibrary/steamapps/common/swkotor \
       --baseline engine/tests/fixtures/p6_content_baseline.json \
-      --out docs/evidence/s13/p6-content.json
+      --out p6-content.json
 
 Use ``--write-baseline`` after an intentional engine/data change.
 """

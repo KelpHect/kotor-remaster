@@ -1,6 +1,6 @@
 # Remaster image quality (rm-post): textures, MSAA, anisotropy, AO, bloom, tone map
 
-See [frame setup](frame.md) and [validation evidence](../evidence/s16/README.md).
+See [frame setup](frame.md).
 
 ## The rule
 

@@ -9,13 +9,13 @@ actions the shipped module scripts actually use; menu/chargen-only action ids
 are reported separately.
 
     python engine/scripts/check_retail_differential.py \
-        --engine-trace docs/evidence/s14/engine-semantic-end_m01aa.jsonl \
+        --engine-trace engine-semantic-end_m01aa.jsonl \
         --retail-trace artifacts/lanes/s4-trace/live-05-semantic.jsonl \
-        --vm-coverage docs/evidence/s14/vm-actions.jsonl \
+        --vm-coverage vm-actions.jsonl \
         --module-usage artifacts/lanes/s1-04-scripts/module_action_usage.csv \
         --module end_m01aa \
         --action-table engine/src/script/ActionTable.inc \
-        --out docs/evidence/s14/retail-differential.json
+        --out retail-differential.json
 """
 from __future__ import annotations
 
