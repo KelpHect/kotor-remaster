@@ -75,14 +75,16 @@ When no place of its kind is free, it takes the first one with the largest prior
 own (005d8eb0, 005d8ff0). Here a one-shot is cut off, too. A one-shot whose listener walks away plays on silently and no
 longer counts for its group.
 
-Streams (005dca30, 005d8470) differ: with `Interrupt` the newest stream of the group is cut off in any case; over the limit
-only a stream that repeats gives way, and a new one that finds no place is lost even if it repeats. Only streams that repeat
-wait for the listener.
+Streams (005dca30, 005d8470, K2 0070c0c0) differ: with `Interrupt` the newest stream of the group gives way in any case, and
+that before it is looked whether anybody is near enough to hear the new one. If nobody is, both wait, the new one as the
+newer. Which ten looping objects of a large area are heard depends on this. Over the limit only a stream that repeats gives
+way, and a new one that finds no place is lost even if it repeats. Only streams that repeat wait for the listener.
 
 Samples with two channels and a position are never played (005db4d0).
 
 Pitch (005db3d0, samples only): half of the time the rate goes up by a random part of `variance * rate`, otherwise down by a
-random part of half of that. A fixed variance counts only from 0.5 to 2.0 and replaces the random one (005db980).
+random part of half of that. A fixed variance counts only from 0.5 to 2.0 and replaces the random one (005db980). Streams
+always keep their speed: neither game imports a call of Miles that would change it.
 
 Placed one-shots whose name begins with `C_`, `P_` or `N_` are streamed from `streamsounds`, one at a time (005d7680).
 

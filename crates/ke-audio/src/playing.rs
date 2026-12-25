@@ -289,9 +289,11 @@ pub(crate) struct Playing {
     hearing: Hearing,
 }
 
-/// A place for a sound to play in, and up to two others that have to go for it.
+/// What becomes of the others when a sound wants to play.
 struct Opening {
-    channel: usize,
+    /// Which of the places for sounds of its kind it gets, if there is one and somebody hears it.
+    channel: Option<usize>,
+    /// Who has to go, even if the new sound gets no place then.
     leaving: [Option<Key>; 2],
 }
 
@@ -403,25 +405,17 @@ impl Playing {
     /// Asks for a sound. Gives nothing when it isn't played and doesn't wait either.
     pub fn play(&mut self, request: Request, library: &dyn Library) -> Option<Key> {
         let group = self.groups.get(request.group);
-        self.count += 1;
-        let key = Key(self.count);
-        self.sounds.push(Sound {
-            key,
-            request,
-            reach: request.reach.unwrap_or(group.reach),
-            full: group.volume,
-            rate: None,
-            since: self.count,
-            playback: None,
-        });
-        match self.start(key, Attempt::First, library) {
-            Err(Refusal::Unheard) if request.life == Life::Repeating => Some(key),
-            Err(_) => {
-                self.sounds.retain(|sound| sound.key != key);
-                None
-            }
-            Ok(()) => Some(key),
+        let (reach, full) = (request.reach.unwrap_or(group.reach), group.volume);
+        let key = Key(self.next());
+        let mut sound = Sound { key, request, reach, full, rate: None, since: 0, playback: None };
+        match self.start(&mut sound, Attempt::First, library) {
+            Ok(()) => {}
+            // It waits from now on, and is newer than the one that has left for it.
+            Err(Refusal::Unheard) if request.life == Life::Repeating => sound.since = self.next(),
+            Err(_) => return None,
         }
+        self.sounds.push(sound);
+        Some(key)
     }
 
     /// Whether a sound plays or waits. One that played once isn't here any more when it is over.
@@ -469,9 +463,10 @@ impl Playing {
         }
     }
 
-    /// Plays a sound this many times as fast as it was recorded.
+    /// Plays a short sound this many times as fast as it was recorded. Streams keep their speed, as neither game calls
+    /// anything of Miles that would change it.
     pub fn set_pitch(&mut self, key: Key, times: f32) {
-        let Some(sound) = self.get(key) else { return };
+        let Some(sound) = self.get(key).filter(|sound| sound.kind() != Kind::Stream) else { return };
         (sound.request.pitch, sound.rate) = (Some(Pitch::Fixed(times)), None);
         if let Some(playback) = &sound.playback {
             let rate = (playback.decoder.info().rate as f32 * times) as u32;
@@ -500,11 +495,11 @@ impl Playing {
             self.follow(key);
         }
 
-        let mut waiting: Vec<&Sound> = self.sounds.iter().filter(|sound| sound.playback.is_none()).collect();
+        let mut waiting: Vec<Sound> = self.sounds.extract_if(.., |sound| sound.playback.is_none()).collect();
         waiting.sort_unstable_by_key(|sound| Reverse(sound.since));
-        for key in waiting.into_iter().map(|sound| sound.key).collect::<Vec<_>>() {
-            if self.start(key, Attempt::Again, library) == Err(Refusal::Lost) {
-                self.stop(key);
+        for mut sound in waiting {
+            if self.start(&mut sound, Attempt::Again, library) != Err(Refusal::Lost) {
+                self.sounds.push(sound);
             }
         }
 
@@ -562,8 +557,7 @@ impl Playing {
         }
         let (is_near, is_held) = (sound.is_near(&self.listener), self.is_held(&sound.request));
         match (sound.kind(), sound.request.life) {
-            // A stream stands still and goes on later.
-            (Kind::Stream, _) if is_held => {}
+            // One that is held only stands still.
             (Kind::Stream, Life::Repeating) if !is_near => self.rest(key),
             (Kind::Stream, _) => {}
             // The original forgets short sounds when it holds them (K1 0x005d9590).
@@ -579,10 +573,17 @@ impl Playing {
         }
     }
 
+    /// Ends a sound that makes room for another one. One that repeats waits.
+    fn give_way(&mut self, key: Key) {
+        match self.get(key) {
+            Some(sound) if sound.request.life == Life::Repeating => self.rest(key),
+            _ => self.stop(key),
+        }
+    }
+
     /// Lets a sound that repeats wait. It starts from its beginning later.
     fn rest(&mut self, key: Key) {
-        self.count += 1;
-        let since = self.count;
+        let since = self.next();
         if let Some(sound) = self.sounds.iter_mut().find(|sound| sound.key == key)
             && let Some(playback) = sound.playback.take()
         {
@@ -591,40 +592,39 @@ impl Playing {
         }
     }
 
-    /// Starts a sound that waits or has just been asked for.
-    fn start(&mut self, key: Key, attempt: Attempt, library: &dyn Library) -> Result<(), Refusal> {
-        let sound = self.sounds.iter().find(|sound| sound.key == key).ok_or(Refusal::Lost)?;
-        let opening = match sound.kind() {
+    /// Starts a sound, which is not in the list meanwhile.
+    fn start(&mut self, sound: &mut Sound, attempt: Attempt, library: &dyn Library) -> Result<(), Refusal> {
+        let Opening { channel, leaving } = match sound.kind() {
             Kind::Stream => self.opening_for_stream(sound, attempt)?,
             _ => self.opening_for_sample(sound, attempt)?,
         };
-        let decoder = sound.open(library).ok_or(Refusal::Lost)?;
-        let (request, hidden) = (sound.request, self.hidden(&sound.request));
-        let rate = sound.rate.unwrap_or_else(|| self.choose_rate(&request, decoder.info().rate));
-
-        for other in opening.leaving.into_iter().flatten() {
-            let repeats = |sound: &&mut Sound| sound.request.life == Life::Repeating;
-            if self.get(other).is_some_and(|sound| repeats(&sound)) { self.rest(other) } else { self.stop(other) }
+        // Nobody leaves for a sound that can't be played.
+        let ready = match channel {
+            Some(channel) => Some((channel, sound.open(library).ok_or(Refusal::Lost)?)),
+            None => None,
+        };
+        for other in leaving.into_iter().flatten() {
+            self.give_way(other);
         }
+        let (channel, decoder) = ready.ok_or(Refusal::Unheard)?;
         let voice = self.desk.take_voice().ok_or(Refusal::Unheard)?;
-        self.count += 1;
-        let (since, now) = (self.count, self.now);
-        let mut playback = Playback {
+        if sound.rate.is_none() {
+            sound.rate = Some(self.choose_rate(&sound.request, decoder.info().rate));
+        }
+        sound.since = self.next();
+        let playback = sound.playback.insert(Playback {
             decoder,
             is_complete: false,
             voice,
-            channel: opening.channel,
+            channel,
             counts: true,
             motion: Motion::Unstarted,
             fade: None,
-            hidden,
-            measured: now,
+            hidden: self.hidden(&sound.request),
+            measured: self.now,
             level: Level::SILENT,
-        };
-        playback.feed(request.life, &mut self.desk);
-        if let Some(sound) = self.get(key) {
-            (sound.rate, sound.since, sound.playback) = (Some(rate), since, Some(playback));
-        }
+        });
+        playback.feed(sound.request.life, &mut self.desk);
         Ok(())
     }
 
@@ -666,24 +666,19 @@ impl Playing {
         let count = if sound.kind() == Kind::Placed { self.rules.placed } else { self.rules.flat };
         let others = || samples().filter(|(other, _)| other.kind() == sound.kind() && Some(other.key) != first);
         if let Some(channel) = (0..count).find(|channel| others().all(|(_, playback)| playback.channel != *channel)) {
-            return Ok(Opening { channel, leaving: [first, None] });
+            return Ok(Opening { channel: Some(channel), leaving: [first, None] });
         }
         // The least important one gives way, if it is less important than this one (K1 0x005d8eb0, 0x005d8ff0).
         let least = others().max_by_key(|(other, playback)| (self.priority(other), Reverse(playback.channel)));
-        match least.filter(|(least, _)| self.priority(least) > group.priority) {
-            Some((least, playback)) => Ok(Opening { channel: playback.channel, leaving: [first, Some(least.key)] }),
-            None => Err(Refusal::Unheard),
-        }
+        let least = least.filter(|(least, _)| self.priority(least) > group.priority);
+        let (least, channel) = least.map(|(least, playback)| (least.key, playback.channel)).unzip();
+        Ok(Opening { channel, leaving: [first, least] })
     }
 
     /// K1 0x005dca30, K2 0x0070c0c0.
     fn opening_for_stream(&self, sound: &Sound, attempt: Attempt) -> Result<Opening, Refusal> {
-        let repeats = |sound: &Sound| sound.request.life == Life::Repeating;
-        // One that plays once starts even when nobody is near.
-        if repeats(sound) && !sound.is_near(&self.listener) {
-            return Err(Refusal::Unheard);
-        }
         let group = self.groups.get(sound.request.group);
+        let repeats = |sound: &Sound| sound.request.life == Life::Repeating;
         let streams = || self.playing().map(|(sound, _)| sound).filter(|sound| sound.kind() == Kind::Stream);
         let mut first = None;
         if self.is_full(sound.request.group) {
@@ -693,17 +688,26 @@ impl Playing {
             let same = streams().filter(|other| other.request.group == sound.request.group);
             first = same.max_by_key(|other| other.since).map(|other| other.key);
         }
-        let others = || streams().filter(|other| Some(other.key) != first);
-        if others().count() < self.rules.streams {
-            return Ok(Opening { channel: 0, leaving: [first, None] });
+        // One that plays once starts even when nobody is near. For one that repeats, the other has left in vain then.
+        if repeats(sound) && !sound.is_near(&self.listener) {
+            return Ok(Opening { channel: None, leaving: [first, None] });
+        }
+        if first.is_some() || streams().count() < self.rules.streams {
+            return Ok(Opening { channel: Some(0), leaving: [first, None] });
         }
         // Only a stream that repeats gives way to one of another group (K1 0x005d8470).
-        let least = others().filter(|other| repeats(other)).max_by_key(|other| (self.priority(other), other.since));
+        let least = streams().filter(|other| repeats(other)).max_by_key(|other| (self.priority(other), other.since));
         match least.filter(|least| self.priority(least) > group.priority) {
             _ if attempt == Attempt::Again => Err(Refusal::Unheard),
-            Some(least) => Ok(Opening { channel: 0, leaving: [first, Some(least.key)] }),
+            Some(least) => Ok(Opening { channel: Some(0), leaving: [Some(least.key), None] }),
             None => Err(Refusal::Lost),
         }
+    }
+
+    /// The next number of the counter that orders all sounds.
+    fn next(&mut self) -> u64 {
+        self.count += 1;
+        self.count
     }
 
     fn get(&mut self, key: Key) -> Option<&mut Sound> {
@@ -944,28 +948,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_refused_sound_leaves_the_others_alone() {
-        // Every place is taken by something more important, and the group of the new sound would have to give way.
+    fn a_group_gives_way_even_if_the_new_sound_finds_no_place() {
         let mut test = Test::new(Game::K1, &[(SoundGroup::Interface, [11, 127, 1, 1, 10, 20])]);
-        let button = test.play(sound("half", SoundGroup::Interface, Life::Held)).expect("it plays");
-        let calls: Vec<Key> = (0..11)
-            .map(|_| {
-                test.play(Request { volume: 0, ..sound("half", SoundGroup::Scripted, Life::Once) }).expect("it plays")
-            })
-            .collect();
-        test.play(sound("missing", SoundGroup::Interface, Life::Held));
-        assert!(test.playing.has(button), "nobody leaves for a sound that doesn't exist");
-        assert_eq!(test.play(sound("half", SoundGroup::Default, Life::Once)), None);
-        assert!(calls.iter().chain([&button]).all(|key| test.playing.has(*key)));
-        assert_eq!(test.playing.sounds.len(), 12);
-        assert_eq!(test.heard(), 0.25);
-        // Here the one that would give way has a place, which is of no use to one without.
-        test.playing.stop(button);
-        test.play(Request { volume: 0, ..sound("half", SoundGroup::Scripted, Life::Once) }).expect("it plays");
         let placed = test.play(at(sound("half", SoundGroup::Interface, Life::Held), 1.0, 0.0)).expect("it plays");
+        assert_eq!(test.play(sound("missing", SoundGroup::Interface, Life::Held)), None);
+        assert!(test.playing.has(placed), "nobody leaves for a sound that doesn't exist");
+        // Everything else without a position is more important, and what the first one leaves is of no use to the new one.
+        let important = Request { volume: 0, ..sound("half", SoundGroup::Scripted, Life::Once) };
+        let others: Vec<Key> = (0..12).map(|_| test.play(important).expect("it plays")).collect();
         assert_eq!(test.play(sound("half", SoundGroup::Interface, Life::Held)), None);
-        assert!(calls.iter().chain([&placed]).all(|key| test.playing.has(*key)));
-        assert_eq!(test.playing.sounds.len(), 13);
+        assert!(!test.playing.has(placed));
+        assert!(others.iter().all(|key| test.playing.has(*key)));
     }
 
     #[test]
@@ -1006,6 +999,24 @@ pub(crate) mod tests {
         test.play(stream("quarter", SoundGroup::PlayerVoice, Life::Once)).expect("it plays");
         assert!(!test.playing.has(first));
         assert_eq!(test.heard(), 0.25);
+    }
+
+    #[test]
+    fn a_full_group_of_streams_gives_way_even_if_nobody_hears_the_new_one() {
+        let mut test = Test::new(Game::K1, &[(SoundGroup::PlacedLoop, [5, 127, 1, 1, 3, 30])]);
+        let loop_at = |x| at(stream("steps", SoundGroup::PlacedLoop, Life::Repeating), x, 0.0);
+        test.play(loop_at(25.0)).expect("it plays");
+        let grown = test.run(500)[23_000][1];
+        test.play(loop_at(75.0)).expect("it waits");
+        let after = test.run(20)[900][1];
+        assert!(after > 0.0 && after < grown / 10.0, "the first one had to leave and starts over: {grown} to {after}");
+        // Now the first one leaves again. When all three are in reach, the last one is the newest that waits.
+        let last = test.play(loop_at(80.0)).expect("it waits");
+        test.walk_to(52.0, 0.0);
+        test.run(10);
+        let keys: Vec<Key> = test.playing.playing().map(|(sound, _)| sound.key).collect();
+        assert_eq!(keys, [last]);
+        assert_eq!(test.playing.sounds.len(), 3);
     }
 
     #[test]
@@ -1081,6 +1092,17 @@ pub(crate) mod tests {
         test.playing.set_pitch(key, 0.5);
         let out = test.run(100);
         assert!((out[4000][0] - (36_000.0 + 2000.0) / 48_000.0 / 2.0).abs() < 1e-3, "it goes on from its place");
+    }
+
+    #[test]
+    fn streams_keep_their_speed() {
+        let mut test = Test::new(Game::K2, &[]);
+        let fast = Request { pitch: Some(Pitch::Fixed(2.0)), ..stream("steps", SoundGroup::Speech, Life::Once) };
+        let key = test.play(fast).expect("it plays");
+        test.run(100);
+        test.playing.set_pitch(key, 2.0);
+        let out = test.run(100);
+        assert!((out[4000][0] - 8800.0 / 48_000.0 / 2.0).abs() < 1e-3);
     }
 
     #[test]
