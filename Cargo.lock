@@ -311,6 +311,9 @@ version = "0.1.0"
 [[package]]
 name = "ke-platform"
 version = "0.1.0"
+dependencies = [
+ "windows",
+]
 
 [[package]]
 name = "ke-reflect"
