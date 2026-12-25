@@ -293,9 +293,7 @@ fn the_turret_of_the_first_game_can_be_lost() {
             return;
         }
     }
-    // The script of the end calls an action that another family still has to write.
-    let is_cut_short = trip.failures.keys().any(|failure| failure.contains("DisableVideoEffect"));
-    assert!(last < 2000 && is_cut_short, "the ship still flies with {last} hit points in {}", trip.module());
+    panic!("the ship still flies with {last} hit points in {}", trip.module());
 }
 
 #[test]

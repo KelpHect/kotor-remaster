@@ -470,8 +470,8 @@ The minigame object is K1's, with the same movement, sideways steps and tunnel. 
 - An obstacle with a script of its own keeps the player's from running (0x008354c0). One that is hit by a bullet hears of it
   twice and is gone (0x0083a5b0).
 - A race counts as won against the rivals' times in the scripts of the module after it: 41.27, 44.73, 50.03 and 58.01 seconds on
-  Telos (`k_207tel_enter`), 43.04, 47.11, 51.64 and 55.01 on Onderon (`k_503_enter`). Without better parts the first one is out
-  of reach.
+  Telos (`k_207tel_enter`), 43.04, 47.11, 51.64 and 55.01 on Onderon (`k_503_enter`). A player made of code
+  needs 43.9 and 44.4 seconds with a swoop as it comes, and 30 on Telos with the best parts.
 
 - Upgrades: at the start the game takes the row in each of the three slots of the party table and looks up its `level`
   in `swoopupgrade.2da` (0x00839260). What a level changes is up to the scripts (SWMG_GetSwoopUpgrade).
