@@ -15,10 +15,36 @@ pub struct Corner {
     pub uv: Vec2,
 }
 
-/// A colour from 0 to 1 with the opacity as its fourth part. Sprites round to the next of 256 steps, streaks and strips cut
-/// off what is over one.
+impl Corner {
+    /// As the shader reads it.
+    pub(crate) fn to_bytes(self) -> [u8; 24] {
+        let Vec3 { x, y, z } = self.position;
+        let words = [
+            x.to_bits(),
+            y.to_bits(),
+            z.to_bits(),
+            u32::from_le_bytes(self.color),
+            self.uv.x.to_bits(),
+            self.uv.y.to_bits(),
+        ];
+        let mut bytes = [0; 24];
+        for (bytes, word) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
+            *bytes = word.to_le_bytes();
+        }
+        bytes
+    }
+}
+
+/// A colour from 0 to 1 with the opacity as its fourth part. Sprites round to the next of 256 steps, streaks and strips to
+/// the one below.
 pub(crate) fn color(color: Vec3, alpha: f32, rounding: fn(f32) -> f32) -> [u8; 4] {
     color.extend(alpha).to_array().map(|part| rounding(part * 255.0) as u8)
+}
+
+/// Whether an eye sees the front of a quad.
+pub(crate) fn faces(quad: &Quad, eye: Vec3) -> bool {
+    let [a, b, _, d] = quad.map(|corner| corner.position);
+    (b - a).cross(d - a).dot(eye - a) > 0.0
 }
 
 /// The left, lower, right and upper border of a picture in a texture with some of them beside and below each other.

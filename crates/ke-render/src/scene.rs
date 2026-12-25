@@ -62,6 +62,25 @@ struct Object {
     lights: u32,
 }
 
+/// Which figure of the world something belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum FigureId {
+    /// A room, by its place in the layout.
+    Room(u32),
+    /// An object.
+    Object(ObjectId),
+}
+
+impl FigureId {
+    /// A number to begin random numbers with, another one for every figure.
+    pub(crate) fn seed(self) -> u32 {
+        match self {
+            Self::Room(room) => room,
+            Self::Object(object) => object.raw() ^ 0x8000_0000,
+        }
+    }
+}
+
 /// What the passes that draw into one picture have in common.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Canvas<'a, 'f> {
@@ -196,6 +215,12 @@ impl Scene {
     /// The textures that are loaded.
     pub(crate) fn textures(&self) -> &Textures {
         &self.textures
+    }
+
+    /// Everything that is drawn, with a name for each that it keeps from frame to frame.
+    pub(crate) fn figures(&self) -> impl Iterator<Item = (FigureId, &Figure)> {
+        let rooms = self.area.figures().zip(0..).map(|(figure, room)| (FigureId::Room(room), figure));
+        rooms.chain(self.objects.iter().map(|(id, object)| (FigureId::Object(*id), &object.figure)))
     }
 
     /// The rooms of the area.

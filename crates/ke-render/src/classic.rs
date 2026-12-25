@@ -10,14 +10,15 @@ use ke_gpu::{Device, Format};
 use ke_graph::{Frame, TextureId};
 use ke_math::Vec3;
 
+use crate::effects::Effects;
 use crate::scene::{Canvas, Figure, Scene, SceneTables, View};
 use crate::{RenderError, Shot};
 use show::Show;
 use surface::{Draw, Surfaces};
 
 /// How the picture is stored while it is drawn.
-const COLOR: Format = Format::Rgba8Unorm;
-const DEPTH: Format = Format::D32Float;
+pub(crate) const COLOR: Format = Format::Rgba8Unorm;
+pub(crate) const DEPTH: Format = Format::D32Float;
 
 /// The passes of the Classic frame.
 #[derive(Debug)]
@@ -37,6 +38,7 @@ impl Classic {
         frame: &mut Frame<'f>,
         scene: &Scene,
         tables: SceneTables<'f>,
+        effects: &mut Effects,
         shot: &Shot<'_>,
         output: TextureId<'f>,
     ) -> Result<(), RenderError> {
@@ -60,7 +62,8 @@ impl Classic {
         self.surfaces.add(frame, "rooms", &canvas, &draw(&mut scene.rooms()), Some(background))?;
         // The place of grass and shadows.
         self.surfaces.add(frame, "objects", &canvas, &draw(&mut scene.objects_from_afar(view.camera.eye)), None)?;
-        // The place of particles, blades and flares.
+        effects.add_particles(frame, &canvas, scene.textures())?;
+        // The place of blades and flares.
         self.show.add(frame, color, output);
         Ok(())
     }

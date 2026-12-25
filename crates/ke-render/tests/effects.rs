@@ -1,0 +1,121 @@
+//! Pictures of made-up emitters in the Classic look, on the software adapter with every check of Direct3D.
+
+#[expect(dead_code, reason = "not every test uses everything")]
+mod common;
+
+use common::model::{Sheet, Source, model_with_sources};
+use common::{SIZE, Studio, camera, color, tga};
+use ke_formats::ResRef;
+use ke_frame::{AreaSettings, Fog, Snapshot};
+use ke_math::Vec3;
+
+const MIDDLE: u32 = SIZE / 2;
+
+/// A white particle of one metre that stays where it is.
+const STILL: &[(u32, &[f32])] = &[(88, &[1.0]), (120, &[-1.0]), (144, &[1.0]), (84, &[1.0]), (392, &[1.0, 1.0, 1.0])];
+
+/// The same with half its opacity.
+const HALF: &[(u32, &[f32])] = &[(88, &[1.0]), (120, &[-1.0]), (144, &[1.0]), (84, &[0.5]), (392, &[1.0, 1.0, 1.0])];
+
+fn still(texture: &'static str, blend: &'static str, position: Vec3) -> Source {
+    Source { texture, update: "Single", shape: "Normal", blend, position, numbers: STILL }
+}
+
+fn studio(test: &str, sheets: &[Sheet], sources: &[Source], pictures: &[(&str, Vec<u8>)]) -> Studio {
+    let [mdl, mdx] = model_with_sources(sheets, sources);
+    let layout = b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec();
+    let mut files = vec![("area.lyt", layout), ("room.mdl", mdl), ("room.mdx", mdx)];
+    files.extend(pictures.iter().cloned());
+    let mut studio = Studio::new(test, &files);
+    // Everything is there before the first step.
+    studio.picture(&after(0), &after(0), 1.0, camera(Vec3::Z, Vec3::ZERO));
+    studio
+}
+
+/// The world after a step.
+fn after(step: u64) -> Snapshot {
+    let layout = ResRef::new("area").expect("short");
+    Snapshot { step, area: AreaSettings { layout, ..AreaSettings::default() }, ..Snapshot::default() }
+}
+
+fn plain(color: [u8; 4]) -> Vec<u8> {
+    tga(4, 4, |_, _| color)
+}
+
+#[test]
+fn particles_cover_add_or_have_holes() {
+    let floor = Sheet { glow: Vec3::ONE, ..Sheet::floor("blue", Vec3::ZERO) };
+    let at = |x, y| Vec3::new(x, y, 0.5);
+    let sources = [
+        Source { numbers: HALF, ..still("red", "Normal", at(-0.6, 0.6)) },
+        Source { numbers: HALF, ..still("red", "Lighten", at(0.6, 0.6)) },
+        still("holes", "PunchThrough", at(-0.6, -0.6)),
+        still("", "Normal", at(0.6, -0.6)),
+    ];
+    let holes = tga(4, 4, |x, _| if x < 2 { [0, 200, 0, 80] } else { [0, 200, 0, 100] });
+    let pictures = [
+        ("blue.tga", plain([0, 0, 100, 255])),
+        ("red.tga", plain([200, 0, 0, 255])),
+        ("holes.tga", holes),
+        ("holes.txi", b"blending punchthrough".to_vec()),
+    ];
+    let mut studio = studio("mixing", &[floor], &sources, &pictures);
+    // Two metres above the floor, so that a metre there is a quarter of the picture.
+    let above = camera(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO);
+    let picture = studio.picture(&after(1), &after(1), 1.0, above);
+    // The particles are at one and a half metres, where a metre is a third of the picture.
+    let third = SIZE / 3;
+    let near = |x: f32, y: f32| {
+        let pixel = |way: f32| (MIDDLE as f32 + way * third as f32) as u32;
+        color(&picture, pixel(x), pixel(-y))
+    };
+    assert_eq!(near(-0.6, 0.6), [100, 0, 50], "half of the red covers half of the blue");
+    assert_eq!(near(0.6, 0.6), [100, 0, 100], "half of the red on top of the blue");
+    assert_eq!(near(-0.7, -0.6), [0, 0, 100], "a hole, because alpha is under the limit");
+    assert_eq!(near(-0.3, -0.6), [0, 200, 0], "all of the green, whatever its alpha is over the limit");
+    assert_eq!(near(0.6, -0.6), [255; 3], "white without a texture");
+    assert_eq!(near(0.0, 0.0), [0, 0, 100], "the floor in the middle");
+    studio.assert_clean();
+}
+
+#[test]
+fn walls_and_fog_hide_particles_and_fog_leaves_light() {
+    let wall = Sheet { glow: Vec3::ONE, ..Sheet::floor("black", Vec3::new(-1.0, 0.0, 1.0)) };
+    let sources =
+        [still("white", "Normal", Vec3::new(0.0, 0.6, 0.0)), still("white", "Lighten", Vec3::new(0.0, -0.6, 0.0))];
+    let pictures = [("black.tga", plain([0, 0, 0, 255])), ("white.tga", plain([200, 200, 200, 255]))];
+    let mut studio = studio("hiding", &[wall], &sources, &pictures);
+    let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    let mut snapshot = after(1);
+    snapshot.area.fog = Some(Fog { color: Vec3::ZERO, near: 2.0, far: 6.0 });
+    let picture = studio.picture(&snapshot, &snapshot, 1.0, above);
+    // An eighth of the picture is a metre at the particles.
+    let [upper, lower] = [MIDDLE - 10, MIDDLE + 10];
+    assert_eq!(color(&picture, MIDDLE + 4, upper), [100; 3], "half way into the fog");
+    assert_eq!(color(&picture, MIDDLE + 4, lower), [200; 3], "light goes through fog");
+    assert_eq!(color(&picture, MIDDLE - 4, upper), [0; 3], "behind the wall");
+    assert_eq!(color(&picture, MIDDLE - 4, lower), [0; 3], "behind the wall");
+    studio.assert_clean();
+}
+
+#[test]
+fn a_fountain_goes_on_with_the_steps_of_the_game() {
+    // One particle in every step, that rises by a tenth of a metre in each and never dies.
+    const RISING: &[(u32, &[f32])] =
+        &[(88, &[60.0]), (120, &[-1.0]), (144, &[0.1]), (84, &[1.0]), (392, &[1.0, 1.0, 1.0]), (168, &[6.0])];
+    let fountain = Source { update: "Fountain", numbers: RISING, ..still("", "Normal", Vec3::ZERO) };
+    let mut studio = studio("fountain", &[], &[fountain], &[]);
+    let beside = camera(Vec3::new(0.0, -4.0, 0.0), Vec3::ZERO);
+    // A metre is an eighth of the picture's height.
+    let highest = |picture: &ke_graph::Picture| (0..SIZE).find(|y| color(picture, MIDDLE, *y) != [0; 3]);
+    let heights: Vec<Option<u32>> = [(1, 1.0), (6, 1.0), (11, 0.0), (11, 1.0), (11, 1.0), (100, 1.0)]
+        .into_iter()
+        .map(|(step, fraction)| highest(&studio.picture(&after(step - 1), &after(step), fraction, beside)))
+        .collect();
+    // The highest particle is 0.1 m high for each step after the first, and has 5 cm above its middle. After the long
+    // break it goes on as if a tenth of a second had passed.
+    let expected =
+        [0.0, 0.5, 0.9, 1.0, 1.0, 1.6].map(|height: f32| Some(MIDDLE - ((height + 0.05) * 16.0).round() as u32));
+    assert_eq!(heights, expected);
+    studio.assert_clean();
+}

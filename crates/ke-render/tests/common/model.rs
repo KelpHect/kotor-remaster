@@ -1,4 +1,4 @@
-//! Made-up models of flat sheets, written byte by byte as the game has them.
+//! Made-up models of flat sheets and emitters, written byte by byte as the game has them.
 
 use ke_math::Vec3;
 
@@ -36,6 +36,22 @@ impl Sheet {
             alpha: 1.0,
         }
     }
+}
+
+/// A source of particles.
+#[derive(Clone, Copy, Debug)]
+pub struct Source {
+    pub texture: &'static str,
+    /// `Fountain`, `Single` or `Explosion`.
+    pub update: &'static str,
+    /// How a particle lies in space, such as `Normal`.
+    pub shape: &'static str,
+    /// `Normal`, `PunchThrough` or `Lighten`.
+    pub blend: &'static str,
+    /// Where its node stands in the model.
+    pub position: Vec3,
+    /// The numbers and colours that aren't 0, by the numbers of their properties.
+    pub numbers: &'static [(u32, &'static [f32])],
 }
 
 struct Writer {
@@ -110,20 +126,42 @@ impl Writer {
         for (corner, [u, v]) in sheet.corners.into_iter().zip(sheet.uv) {
             self.mdx.extend(floats([corner, normal].into_iter().flat_map(Vec3::to_array).chain([u, v, u, v])));
         }
-        // The light it gives off and its alpha are tracks with a single key.
-        let mut controllers = Vec::new();
-        for (property, first, columns) in [(100_u32, 0_u16, 3_u32), (132, 4, 1)] {
-            controllers.extend(bytes![property, -1_i16, 1_u16, first, first + 1, columns]);
+        self.constants(node, &[(100, &sheet.glow.to_array()), (132, &[sheet.alpha])]);
+        node
+    }
+
+    /// Gives a node values that never change: tracks with a single key.
+    fn constants(&mut self, node: u32, values: &[(u32, &[f32])]) {
+        let (mut controllers, mut data) = (Vec::new(), Vec::new());
+        for (property, value) in values {
+            let first = data.len() as u16;
+            controllers.extend(bytes![*property, -1_i16, 1_u16, first, first + 1, value.len() as u32]);
+            data.push(0.0);
+            data.extend_from_slice(value);
         }
-        self.list(node, 56, 2, &controllers);
-        let values = [0.0, sheet.glow.x, sheet.glow.y, sheet.glow.z, 0.0, sheet.alpha];
-        self.list(node, 68, values.len(), &floats(values));
+        self.list(node, 56, values.len(), &controllers);
+        self.list(node, 68, data.len(), &floats(data));
+    }
+
+    fn source(&mut self, source: &Source, number: u16, parent: u32) -> u32 {
+        let node = self.node(5, number, source.position, parent, 224);
+        let emitter = node + 80;
+        self.set(emitter, 20, &bytes![1_u32, 1_u32]);
+        for (field, word) in [(32, source.update), (64, source.shape), (96, source.blend), (128, source.texture)] {
+            self.set(emitter, field, &text(word));
+        }
+        self.constants(node, source.numbers);
         node
     }
 }
 
 /// The two files of a model with these sheets.
 pub fn model(sheets: &[Sheet]) -> [Vec<u8>; 2] {
+    model_with_sources(sheets, &[])
+}
+
+/// The two files of a model with these sheets and emitters.
+pub fn model_with_sources(sheets: &[Sheet], sources: &[Source]) -> [Vec<u8>; 2] {
     let mut w = Writer { mdl: vec![0; 12], mdx: Vec::new() };
     let header = w.add(&[0; 196]);
     w.set(header, 0, &bytes![0x0041_3670_u32]);
@@ -132,14 +170,16 @@ pub fn model(sheets: &[Sheet]) -> [Vec<u8>; 2] {
     w.set(header, 132, &floats([1.0]));
     w.set(header, 136, &text("NULL"));
     let root = w.node(1, 0, Vec3::ZERO, 0, 0);
-    let children: Vec<u32> = sheets.iter().zip(1..).map(|(sheet, number)| w.sheet(sheet, number, root)).collect();
+    let mut children: Vec<u32> = sheets.iter().zip(1..).map(|(sheet, number)| w.sheet(sheet, number, root)).collect();
+    let first = children.len() as u16 + 1;
+    children.extend(sources.iter().zip(first..).map(|(source, number)| w.source(source, number, root)));
     let pointers: Vec<u8> = children.iter().flat_map(|child| child.to_le_bytes()).collect();
     w.list(root, 44, children.len(), &pointers);
     w.set(header, 40, &bytes![root]);
     w.set(header, 168, &bytes![root]);
     let names: Vec<u8> =
-        (0..=sheets.len()).flat_map(|i| w.add(format!("node{i}\0").as_bytes()).to_le_bytes()).collect();
-    w.list(header, 184, sheets.len() + 1, &names);
+        (0..=children.len()).flat_map(|i| w.add(format!("node{i}\0").as_bytes()).to_le_bytes()).collect();
+    w.list(header, 184, children.len() + 1, &names);
     let sizes = bytes![0_u32, w.mdl.len() as u32 - 12, w.mdx.len() as u32];
     w.mdl[..12].copy_from_slice(&sizes);
     [w.mdl, w.mdx]

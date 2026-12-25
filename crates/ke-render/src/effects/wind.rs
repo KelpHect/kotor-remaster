@@ -92,7 +92,7 @@ impl Wind {
         if self.is_still() && push == Vec3::ZERO { Vec3::ZERO } else { self.blow(point, seconds, push) }
     }
 
-    /// Whether anything can move: there is wind or a gust somewhere.
+    /// Whether nothing moves anywhere: there is neither wind nor a gust.
     pub fn is_calm(&self) -> bool {
         self.is_still() && self.gusts.is_empty()
     }

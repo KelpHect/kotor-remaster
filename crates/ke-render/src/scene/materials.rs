@@ -19,7 +19,7 @@ pub(crate) struct Materials {
     /// What shiny surfaces reflect when their texture leaves it to the area.
     surroundings: Option<Handle<Texture>>,
     /// For textures that aren't there.
-    no_sampler: SamplerIndex,
+    pub(crate) no_sampler: SamplerIndex,
 }
 
 /// What a material is made from.

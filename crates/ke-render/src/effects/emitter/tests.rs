@@ -2,7 +2,7 @@ use ke_formats::ResRef;
 use ke_formats::model::Blend;
 
 use super::*;
-use crate::effects::{Surfaces, View, Wind};
+use crate::effects::{QuadList, Surfaces, View, Wind};
 
 /// White particles of 20 cm that live a second and leave at 1 m/s.
 pub(in crate::effects) fn values() -> EmitterValues {
@@ -290,10 +290,10 @@ fn pulled_particles_reach_their_target_and_die_there() {
     let before: Vec<Vec3> = alive.map(|particle| particle.now.position).collect();
     run(&mut emitter, 1, steady(EmitterValues { birth_rate: 0.0, ..values }));
     assert!(before.iter().copied().eq(emitter.particles().map(|particle| particle.now.position)));
-    let mut quads = Vec::new();
+    let mut list = QuadList::default();
     let show = EmitterShow { values: &values, share: 1.0, scale: 1.0, opacity: 1.0 };
-    emitter.draw(&show, &View::new(Vec3::ZERO, Vec3::Y, Vec3::Z), &mut quads);
-    assert!(quads.is_empty());
+    emitter.draw(&show, &View::new(Vec3::ZERO, Vec3::Y, Vec3::Z), &mut list);
+    assert!(list.quads().is_empty());
 }
 
 #[test]
@@ -386,9 +386,9 @@ fn broken_numbers_neither_panic_nor_fill_the_memory() {
                     }),
                 );
                 assert!(emitter.particles().count() <= MOST_PARTICLES);
-                let mut quads = Vec::new();
+                let mut list = QuadList::default();
                 let show = EmitterShow { values: &values, share: 0.5, scale: 1.0, opacity: 1.0 };
-                emitter.draw(&show, &View::new(Vec3::ZERO, Vec3::Y, Vec3::Z), &mut quads);
+                emitter.draw(&show, &View::new(Vec3::ZERO, Vec3::Y, Vec3::Z), &mut list);
             }
         }
     }

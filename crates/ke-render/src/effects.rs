@@ -11,21 +11,32 @@
 
 mod bolt;
 mod emitter;
+mod list;
+#[cfg(test)]
+mod made_up;
 mod place;
 mod quad;
+mod quads;
 mod random;
+mod source;
 mod surfaces;
 mod view;
 mod wind;
+mod world;
 
 pub use emitter::{
     Emitter, EmitterInput, EmitterShow, EmitterValues, Lightning, Particle, ParticleState, Phases, Piece,
 };
+pub use list::{Mixing, QuadList, QuadRun, QuadStyle};
 pub use place::Placement;
 pub use quad::{Corner, Quad};
+pub use source::{Source, SourceInput, SourceShow, draw_sources};
 pub use surfaces::{Hit, Surfaces};
 pub use view::View;
 pub use wind::{Gust, Wind};
+
+pub(crate) use quads::Quads;
+pub(crate) use world::Effects;
 
 /// How many steps go by in a second.
 pub const STEPS_PER_SECOND: u16 = ke_anim::STEPS_PER_SECOND;

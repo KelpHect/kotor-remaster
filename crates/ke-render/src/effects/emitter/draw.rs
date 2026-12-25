@@ -1,11 +1,11 @@
-use ke_formats::model::{EmitterFlags, ParticleShape};
+use ke_formats::model::{Blend, EmitterFlags, ParticleShape};
 use ke_math::{Quat, Vec2, Vec3};
 
 use super::look::{Kind, Look};
 use super::{Emitter, EmitterValues, Particle, ParticleState, Stage};
 use crate::effects::place::{sin_cos, x_axis, y_axis, z_axis};
-use crate::effects::quad::{color, picture_borders};
-use crate::effects::{Corner, Quad, View};
+use crate::effects::quad::{color, faces, picture_borders};
+use crate::effects::{Corner, Mixing, Quad, QuadList, QuadStyle, View};
 
 /// How an emitter is drawn at a moment.
 #[derive(Clone, Copy, Debug)]
@@ -29,13 +29,27 @@ struct Link {
 }
 
 impl Emitter {
-    /// Adds the quads that show the emitter to a list. They are drawn in this order.
+    /// Adds what shows the emitter to a list.
     ///
     /// Models that an emitter throws are [`pieces`](Self::pieces) instead.
-    pub fn draw(&self, show: &EmitterShow<'_>, view: &View, quads: &mut Vec<Quad>) {
+    pub fn draw(&self, show: &EmitterShow<'_>, view: &View, list: &mut QuadList) {
         if self.node.chunk.is_some() || self.is_idle() {
             return;
         }
+        let texture = self.node.texture.unwrap_or_default();
+        let mixing = match self.node.blend {
+            Blend::Normal => Mixing::Over,
+            Blend::Lighten => Mixing::Add,
+            Blend::PunchThrough => Mixing::Replace,
+        };
+        list.add(QuadStyle { texture, mixing, has_fog: mixing != Mixing::Add }, |quads| self.fill(show, view, quads));
+        if self.node.frame_blending {
+            let style = QuadStyle { texture, mixing: Mixing::Add, has_fog: false };
+            list.add(style, |quads| self.fill_blending(show, view, quads));
+        }
+    }
+
+    fn fill(&self, show: &EmitterShow<'_>, view: &View, quads: &mut Vec<Quad>) {
         if let Some(bolt) = &self.bolt {
             for strand in bolt.strands() {
                 let count = strand.points.len() as f32;
@@ -61,16 +75,19 @@ impl Emitter {
             }
             ParticleShape::MotionBlur => quads.extend(seen.map(|particle| self.streak(particle, show, view))),
             // The newest first, so that the old ones are on top.
-            _ => quads.extend(seen.rev().map(|particle| self.sprite(particle, show, view))),
+            _ => {
+                let sprites = seen.rev().map(|particle| self.sprite(particle, show, view));
+                quads.extend(sprites.filter(|sprite| self.node.two_sided || faces(sprite, view.eye)));
+            }
         }
     }
 
-    /// Adds what is drawn on top of an emitter whose pictures blend into each other, so as to add light. Only the breath
-    /// that KOTOR 2 shows in the cold does this.
-    pub fn draw_blending(&self, show: &EmitterShow<'_>, view: &View, quads: &mut Vec<Quad>) {
+    /// What is drawn on top of an emitter whose pictures blend into each other. Only the breath that KOTOR 2 shows in the
+    /// cold has this.
+    fn fill_blending(&self, show: &EmitterShow<'_>, view: &View, quads: &mut Vec<Quad>) {
         let values = show.values;
         let (first, last) = (values.first_picture, values.last_picture);
-        if !self.node.frame_blending || values.pictures_per_second <= 0.0 || first == last {
+        if values.pictures_per_second <= 0.0 || first == last {
             return;
         }
         let step = if last > first { 1 } else { -1 };
@@ -265,4 +282,186 @@ fn directions(way: Vec3, view: &View) -> (f32, Vec3, Vec3) {
     }
     let (x, y) = (x / length, y / length);
     (length, view.right * y - view.up * x, view.right * x + view.up * y)
+}
+
+#[cfg(test)]
+mod tests {
+    use ke_formats::model::EmitterUpdate;
+    use ke_formats::model::{self};
+
+    use super::*;
+    use crate::effects::emitter::tests::{input, node, values};
+    use crate::effects::{Phases, Placement, Surfaces, Surroundings, Wind};
+
+    /// A camera 5 m in front of the origin that looks along Y.
+    fn view() -> View {
+        View::new(Vec3::new(0.0, -5.0, 0.0), Vec3::Y, Vec3::Z)
+    }
+
+    /// Runs an emitter that moves from place to place, one in each step.
+    fn run(node: &model::Emitter, values: &EmitterValues, places: &[Placement]) -> Emitter {
+        let (wind, surfaces) = (Wind::new(0, 1), Surfaces::default());
+        let around = Surroundings { eye: view().eye, wind: &wind, surfaces: &surfaces };
+        let mut emitter = Emitter::new(node, 1);
+        for place in places {
+            emitter.step(&crate::effects::EmitterInput { place: *place, ..input(values) }, &around);
+        }
+        emitter
+    }
+
+    fn quads(emitter: &Emitter, values: &EmitterValues, share: f32, view: &View) -> Vec<Quad> {
+        let mut list = QuadList::default();
+        emitter.draw(&EmitterShow { values, share, scale: 1.0, opacity: 1.0 }, view, &mut list);
+        list.quads().to_vec()
+    }
+
+    #[track_caller]
+    fn assert_corners(quad: &Quad, corners: [[f32; 3]; 4]) {
+        for (corner, expected) in quad.iter().zip(corners) {
+            assert!(
+                corner.position.distance(expected.into()) < 1e-5,
+                "{:?} is not {corners:?}",
+                quad.map(|c| c.position)
+            );
+        }
+    }
+
+    fn still() -> EmitterValues {
+        EmitterValues { velocity: 0.0, life: -1.0, ..values() }
+    }
+
+    const HERE: Placement = Placement::ORIGIN;
+
+    #[test]
+    fn a_sprite_faces_the_camera_and_spins_against_the_clock() {
+        let node = node(EmitterUpdate::Single, ParticleShape::Normal, EmitterFlags::default());
+        let node = model::Emitter { grid: [2, 2], ..node };
+        let picture = EmitterValues { first_picture: 1.0, last_picture: 1.0, ..still() };
+        let quad = quads(&run(&node, &picture, &[HERE]), &picture, 1.0, &view())[0];
+        assert_corners(&quad, [[-0.1, 0.0, -0.1], [0.1, 0.0, -0.1], [0.1, 0.0, 0.1], [-0.1, 0.0, 0.1]]);
+        assert_eq!(quad.map(|corner| corner.uv.to_array()), [[0.5, 0.5], [1.0, 0.5], [1.0, 1.0], [0.5, 1.0]]);
+        assert!(quad.iter().all(|corner| corner.color == [255; 4]));
+        // A quarter of a turn in one step.
+        let spinning = EmitterValues { rotation: 60.0 * std::f32::consts::FRAC_PI_2, ..still() };
+        let quad = quads(&run(&node, &spinning, &[HERE; 2]), &spinning, 1.0, &view())[0];
+        assert_corners(&quad, [[0.1, 0.0, -0.1], [0.1, 0.0, 0.1], [-0.1, 0.0, 0.1], [-0.1, 0.0, -0.1]]);
+    }
+
+    #[test]
+    fn shapes_lie_as_their_names_say() {
+        let turned = Placement { turn: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), ..HERE };
+        let values = EmitterValues { size: Phases { start: [2.0, 4.0], ..still().size }, ..still() };
+        let above = View::new(Vec3::new(0.0, 0.0, 5.0), Vec3::NEG_Z, Vec3::Y);
+        let quads = |shape, view: &View| {
+            let node = node(EmitterUpdate::Single, shape, EmitterFlags::default());
+            quads(&run(&node, &values, &[turned]), &values, 1.0, view)
+        };
+        let flat = [[-1.0, -2.0, 0.0], [1.0, -2.0, 0.0], [1.0, 2.0, 0.0], [-1.0, 2.0, 0.0]];
+        assert_corners(&quads(ParticleShape::BillboardToWorldZ, &above)[0], flat);
+        let below = View { eye: Vec3::NEG_Z, ..above };
+        assert!(quads(ParticleShape::BillboardToWorldZ, &below).is_empty(), "only one side is drawn");
+        // The Z axis of the emitter goes along -Y, and its Y axis goes up.
+        let upright = [[-1.0, 0.0, -2.0], [1.0, 0.0, -2.0], [1.0, 0.0, 2.0], [-1.0, 0.0, 2.0]];
+        assert_corners(&quads(ParticleShape::BillboardToLocalZ, &view())[0], upright);
+        // One that is aligned with the way of its particles stands along it: its height goes where they fly.
+        let along = quads(ParticleShape::AlignedToParticleDirection, &below);
+        assert_corners(&along[0], [[-1.0, 2.0, 0.0], [1.0, 2.0, 0.0], [1.0, -2.0, 0.0], [-1.0, -2.0, 0.0]]);
+    }
+
+    #[test]
+    fn a_streak_goes_from_where_a_particle_is_to_where_it_was_and_fades() {
+        let node = node(EmitterUpdate::Fountain, ParticleShape::MotionBlur, EmitterFlags::default());
+        // 6 m/s to the right, with an end that never follows. A quarter has the brightness of a third.
+        let color = Phases { start: Vec3::splat(0.334), ..values().color };
+        let values = EmitterValues { velocity: 6.0, blur_length: 1e9, color, life: -1.0, birth_rate: 1.0, ..values() };
+        let right = Placement { turn: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), ..HERE };
+        // The first one is born when a second is over.
+        let emitter = run(&node, &values, &[right; 61 + 10]);
+        let quad = quads(&emitter, &values, 1.0, &view())[0];
+        // It is 1 m long and twice as wide as its size, and sticks out by a quarter of its height at each end.
+        assert_corners(&quad, [[1.05, 0.0, -0.2], [1.05, 0.0, 0.2], [-0.05, 0.0, 0.2], [-0.05, 0.0, -0.2]]);
+        assert_eq!(
+            quad.map(|corner| corner.color[3]),
+            [255, 255, 51, 51],
+            "a fifth, as it is five times as long as wide"
+        );
+        assert_eq!(quad[0].color[0], 85, "cut off and not rounded");
+        assert_eq!(quad.map(|corner| corner.uv.to_array()), [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]]);
+    }
+
+    #[test]
+    fn a_strip_joins_its_points() {
+        let node = node(EmitterUpdate::Fountain, ParticleShape::Linked, EmitterFlags::default());
+        let at = |x: f32| Placement { position: Vec3::new(x, 0.0, 0.0), ..HERE };
+        let values = still();
+        let quads = quads(&run(&node, &values, &[at(0.0), at(1.0), at(3.0)]), &values, 1.0, &view());
+        assert_eq!(quads.len(), 2, "three points");
+        assert_corners(&quads[0], [[-0.05, 0.0, -0.2], [1.05, 0.0, -0.2], [1.05, 0.0, 0.2], [-0.05, 0.0, 0.2]]);
+        assert_corners(&quads[1], [[1.05, 0.0, -0.2], [3.05, 0.0, -0.2], [3.05, 0.0, 0.2], [1.05, 0.0, 0.2]]);
+        assert_eq!(quads[1].map(|corner| corner.uv.to_array()), [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]);
+    }
+
+    #[test]
+    fn between_two_steps_things_are_on_their_way() {
+        let node = node(EmitterUpdate::Fountain, ParticleShape::Normal, EmitterFlags::default());
+        // One in every step, which lives for two.
+        let values = EmitterValues { life: 0.02, velocity: 6.0, birth_rate: 60.0, ..values() };
+        let emitter = run(&node, &values, &[HERE; 6]);
+        let heights = |share| {
+            let quads = quads(&emitter, &values, share, &view());
+            quads.iter().map(|quad| ((quad[0].position.z + quad[2].position.z) * 50.0).round()).collect::<Vec<f32>>()
+        };
+        let after_last = heights(1.0);
+        assert_eq!(after_last, [0.0, 10.0, 20.0], "the newest is drawn first");
+        // The one born in the last step isn't there before its end, and the one that died is on its place of before.
+        assert_eq!(heights(0.0), after_last);
+        assert_eq!(heights(0.5), [5.0, 15.0, 20.0]);
+    }
+
+    #[test]
+    fn drops_have_another_size_on_the_ground() {
+        let flags = EmitterFlags::SPLAT | EmitterFlags::BOUNCE;
+        let node = node(EmitterUpdate::Fountain, ParticleShape::Normal, flags);
+        let size = Phases { start: [0.5, 1.0], middle: [9.0, 9.0], end: [3.0, 0.0] };
+        let values = EmitterValues { size, ..still() };
+        let mut emitter = run(&node, &values, &[HERE]);
+        let above = View::new(Vec3::new(0.0, 0.0, 5.0), Vec3::NEG_Z, Vec3::Y);
+        let corners =
+            |emitter: &Emitter| quads(emitter, &values, 1.0, &above)[0].map(|corner| corner.position.to_array());
+        // They lie across the way they fly, here upwards.
+        assert_eq!(corners(&emitter), [[-0.5, -1.0, 0.0], [0.5, -1.0, 0.0], [0.5, 1.0, 0.0], [-0.5, 1.0, 0.0]]);
+        emitter.particles[0].rests = true;
+        assert_eq!(corners(&emitter), [[-3.0, -3.0, 0.0], [3.0, -3.0, 0.0], [3.0, 3.0, 0.0], [-3.0, 3.0, 0.0]]);
+    }
+
+    #[test]
+    fn pictures_that_blend_add_the_ones_around_them() {
+        let node = node(EmitterUpdate::Single, ParticleShape::Normal, EmitterFlags::default());
+        let node = model::Emitter { frame_blending: true, grid: [4, 4], ..node };
+        let values = EmitterValues { last_picture: 15.0, pictures_per_second: 6.0, life: 9.0, ..values() };
+        let values = EmitterValues { velocity: 0.0, ..values };
+        // 10 steps for a picture: picture 1 is half over.
+        let emitter = run(&node, &values, &[HERE; 16]);
+        let mut list = QuadList::default();
+        emitter.draw(&EmitterShow { values: &values, share: 1.0, scale: 1.0, opacity: 1.0 }, &view(), &mut list);
+        let looks: Vec<(f32, u8)> = list.quads().iter().map(|quad| (quad[0].uv.x * 4.0, quad[0].color[3])).collect();
+        assert_eq!(looks, [(1.0, 128), (2.0, 64), (0.0, 64), (3.0, 32), (1.0, 32)]);
+        let runs: Vec<_> =
+            list.runs().iter().map(|run| (run.style.mixing, run.style.has_fog, run.quads.len())).collect();
+        assert_eq!(runs, [(Mixing::Over, true, 1), (Mixing::Add, false, 4)]);
+    }
+
+    #[test]
+    fn thrown_models_fly_like_particles() {
+        let node = node(EmitterUpdate::Fountain, ParticleShape::Normal, EmitterFlags::default());
+        let node = model::Emitter { chunk: ke_formats::ResRef::new("rubble"), ..node };
+        let values = EmitterValues { velocity: 6.0, rotation: 6.0, ..values() };
+        let emitter = run(&node, &values, &[HERE; 3]);
+        assert!(quads(&emitter, &values, 1.0, &view()).is_empty());
+        let pieces: Vec<Piece> = emitter.pieces(1.0).collect();
+        assert_eq!(pieces.len(), 3);
+        assert!(pieces[0].position.distance(Vec3::new(0.0, 0.0, 0.2)) < 1e-6);
+        assert!((pieces[0].age - 2.0 / 60.0).abs() < 1e-6);
+        assert!(x_axis(pieces[0].turn).distance(Vec3::new(0.2_f32.cos(), 0.2_f32.sin(), 0.0)) < 1e-6);
+    }
 }

@@ -5,6 +5,7 @@ use ke_graph::{Contents, Frame, TextureId};
 use ke_movie::Picture;
 
 use crate::classic::Classic;
+use crate::effects::Effects;
 use crate::interface::Interface;
 use crate::scene::Scene;
 use crate::{RenderError, Shot};
@@ -13,6 +14,7 @@ use crate::{RenderError, Shot};
 #[derive(Debug)]
 pub struct Renderer {
     scene: Scene,
+    effects: Effects,
     classic: Classic,
     interface: Interface,
 }
@@ -29,6 +31,7 @@ impl Renderer {
     /// Fails when the driver rejects a shader, or memory runs out.
     pub fn new(device: &Device, assets: Assets, output: Format) -> Result<Self, RenderError> {
         Ok(Self {
+            effects: Effects::new(device, assets.clone())?,
             scene: Scene::new(device, assets)?,
             classic: Classic::new(device, output)?,
             interface: Interface::new(device, output)?,
@@ -49,8 +52,9 @@ impl Renderer {
         output: TextureId<'f>,
     ) -> Result<(), RenderError> {
         self.scene.update(shot)?;
+        self.effects.update(&self.scene, shot);
         let tables = self.scene.send(frame, shot.seconds)?;
-        self.classic.add(frame, &self.scene, tables, shot, output)
+        self.classic.add(frame, &self.scene, tables, &mut self.effects, shot, output)
     }
 
     /// Adds the pass that draws what the screens want over `output`, or over one colour when there is nothing else.

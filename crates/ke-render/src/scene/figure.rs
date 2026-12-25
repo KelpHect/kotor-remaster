@@ -62,6 +62,16 @@ impl Figure {
         Self { model, rig, body: None, place, place_before: place, lights }
     }
 
+    /// Its nodes and clips, once they are loaded.
+    pub(crate) fn skeleton(&self) -> Option<&Arc<Skeleton>> {
+        self.body.as_ref().map(|body| &body.skeleton)
+    }
+
+    /// Where it stands.
+    pub(crate) fn place(&self) -> Affine3 {
+        self.place
+    }
+
     /// Moves it. Has to be called for every frame, so that it knows where it was in the last one.
     pub(crate) fn put(&mut self, place: Affine3, parts: &mut Table<PartRow>) {
         self.place_before = std::mem::replace(&mut self.place, place);

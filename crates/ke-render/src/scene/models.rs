@@ -67,8 +67,13 @@ impl Models {
             self.forget(handle, materials);
             return Ok(());
         };
-        // Without data it is the one that is here already.
-        let Some(data) = assets.take_data(handle) else { return Ok(()) };
+        let data = match assets.take_data(handle) {
+            Some(data) => data,
+            // Without data it is the one that is here already, or a model that has no triangles, as many effects.
+            None if !asset.meshes.is_empty() => return Ok(()),
+            None if self.get(handle).is_some_and(|loaded| Arc::ptr_eq(&loaded.asset, &asset)) => return Ok(()),
+            None => Vec::new(),
+        };
         self.forget(handle, materials);
         // A model without triangles has no data, but every buffer has some bytes.
         let geometry = loader.buffer(&assets.name(handle), if data.is_empty() { &[0; 4] } else { &data })?;
