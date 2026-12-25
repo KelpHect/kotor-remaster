@@ -58,7 +58,7 @@ was observed; none is a conclusion that content infringes.
 | # | Finding | Evidence | Release effect |
 |---|---|---|---|
 | F1 | Save folders were in the history. | Three engine-written save folders under `docs/evidence/` (15 files), each with a module-state archive built from the user's game data and a rendered frame. Removed from the tree and, on 2026-12-25, from the history of `master`. | GitHub still keeps the commits of the closed pull requests 1 to 3, and a fork made on 2026-11-15 has its own copy. Blocker R1. |
-| F2 | Rendered game imagery was in the history, and dialogue text still is. | 44 PNG files under `docs/evidence/` showing game art, removed from the tree and, on 2026-12-25, from the history of `master`. Seven former evidence logs that quote game dialogue lines remain in old commits. | As F1 for the pictures. Short quotes are common in fan projects but are game-derived content. Blocker R1. |
+| F2 | Rendered game imagery and dialogue text were in the history. | 44 PNG files under `docs/evidence/` showing game art, and nine run logs quoting game dialogue lines. Removed from the tree and, on 2026-12-25, from the history of `master`. | As F1. Blocker R1. |
 | F3 | The optional Bink path links FFmpeg, and the documented build is a GPL one. | `docs/versions.md` pins BtbN `win64 gpl-shared`; `engine/CMakeLists.txt` links it into `kotor_data` and copies the DLLs beside `kotor_engine`. Configure builds without it when no FFmpeg is found at `KOTOR_FFMPEG_ROOT`. | A binary distributed with those DLLs must be offered under GPL terms. Interacts with the license choice; blocker R3. |
 | F4 | The windowed-patch tool writes inside the install. | `kotor_windowed_1280.py` writes `swkotor.exe.orig-1.0.3.0` beside the executable and replaces `swkotor.exe`; it checks the SHA-256 first and supports `--revert`. | Earlier text said backups go outside the install; corrected above. Keep the tool out of release packages (R6). |
 | F5 | Single-author history; the spec and implementation lanes cannot be told apart from git alone. | All commits are by one author; 7 engine sources cite original-binary addresses (`FUN_00...`, data addresses) in comments; Ghidra scripts live in `tools/ghidra/`. No taint log file is committed. | The repo documents a spec/implementation split, but a strict two-team clean room cannot be shown from the public record. Counsel should see this (R4, R5). |
@@ -73,7 +73,7 @@ was observed; none is a conclusion that content infringes.
 A public source release needs R1, R2, R4 and R5. A binary release needs all of them.
 
 - **R1 Evidence content.** Ask GitHub Support to delete the cached commits of pull requests 1 to 3, which still hold the
-  saves and screenshots. Decide whether the seven old logs that quote dialogue also leave the history.
+  saves, screenshots and logs.
 - **R2 License.** Owner picks from `LICENSE_PROPOSAL.md`; then add `LICENSE`, update the README
   badge and "Legal and scope" text, and add contribution terms (DCO sign-off or equivalent).
 - **R3 FFmpeg.** Ship binaries without FFmpeg, or switch to an LGPL shared build (confirm the

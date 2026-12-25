@@ -1,6 +1,6 @@
 # Engine and remaster readiness audit
 
-21 December 2026 · Engine revision `e6fe5da` · Windows x64, MSVC release preset
+21 December 2026 · Engine revision `471f246` · Windows x64, MSVC release preset
 
 ## Decision
 
