@@ -30,17 +30,21 @@
 #![forbid(unsafe_code)]
 
 mod action;
+mod calculate;
 mod call;
 mod fault;
 mod machine;
 mod program;
+mod random;
 mod text;
 mod value;
 
 pub use action::{Action, Constant, Parameter, Signature, signatures};
+pub use calculate::{CALCULATED, calculate, hours_to_seconds};
 pub use call::{Answer, Args, Argument};
 pub use fault::{Fault, ScriptError};
 pub use machine::{Continuation, Host, Machine, Outcome};
 pub use program::Program;
+pub use random::Random;
 pub use text::Text;
 pub use value::{Effect, Event, Kind, Location, Talent, Value};

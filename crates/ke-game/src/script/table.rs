@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use ke_formats::Game;
-use ke_script::{Action, Answer, Args, Fault, Signature, signatures};
+use ke_script::{Action, Answer, Args, CALCULATED, Fault, Signature, calculate, signatures};
 
 use super::{Ctx, Handler};
 
@@ -61,6 +61,18 @@ impl Table {
     pub fn k2<P>(&mut self, action: Action, handler: impl Handler<P>) {
         if self.game == Game::K2 {
             self.add(action, handler);
+        }
+    }
+
+    /// Adds the actions that the script crate answers itself, because they only calculate.
+    pub(super) fn add_calculated(&mut self) {
+        let game = self.game;
+        for action in CALCULATED {
+            let handler = move |ctx: &mut Ctx<'_>, args: &Args| {
+                let answer = calculate(game, action, args, &mut ctx.world.random.scripts)?;
+                Ok(answer.unwrap_or(Answer::Unset))
+            };
+            self.handlers.insert(action as u16, Box::new(handler));
         }
     }
 

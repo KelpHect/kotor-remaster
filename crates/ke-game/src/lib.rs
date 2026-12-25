@@ -29,7 +29,7 @@ pub use content::{Content, Resource};
 pub use globals::{Global, Globals};
 pub use output::{Happening, Output};
 pub use party::Party;
-pub use random::{Random, Streams};
+pub use random::Streams;
 pub use step::step;
 pub use trace::Trace;
 pub use turn::{Level, Turns};

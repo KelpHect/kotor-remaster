@@ -10,6 +10,7 @@ mod affine;
 mod mat3;
 mod mat4;
 mod quat;
+pub mod real;
 mod vector;
 
 pub use affine::Affine3;

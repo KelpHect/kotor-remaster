@@ -6,7 +6,7 @@ use ke_formats::ResRef;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
 use ke_reflect::{Reflect, binary, json};
-use ke_script::{Continuation, Effect, Event, Location, Program, Talent, Text, Value};
+use ke_script::{Continuation, Effect, Event, Location, Program, Random, Talent, Text, Value};
 
 fn piece() -> Continuation {
     let inner = Arc::new(Effect::new(8, 3));
@@ -32,6 +32,22 @@ fn a_piece_of_a_script_comes_back_as_it_was() {
     let piece = piece();
     let file = binary::to_document(&piece);
     assert_eq!(binary::from_document::<Continuation>(&file).as_ref(), Ok(&piece));
+}
+
+#[test]
+fn a_cut_off_piece_is_refused() {
+    let file = binary::to_bytes(&piece());
+    for length in 0..file.len() {
+        assert!(binary::from_bytes::<Continuation>(&file[..length]).is_err(), "{length} bytes");
+    }
+}
+
+#[test]
+fn a_stream_of_random_numbers_goes_on_after_a_save() {
+    let mut random = Random::new(5);
+    random.draw();
+    let mut loaded: Random = binary::from_bytes(&binary::to_bytes(&random)).expect("just written");
+    assert_eq!(loaded.draw(), random.draw());
 }
 
 /// Tools show strings in this form, so the letters of the western languages have to stay readable.
