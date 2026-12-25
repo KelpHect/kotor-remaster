@@ -19,33 +19,38 @@ pub type FARPROC = Option<unsafe extern "system" fn() -> isize>;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HANDLE(pub *mut core::ffi::c_void);
 impl HANDLE {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
-impl From<HWND> for HANDLE { fn from(value: HWND) -> Self { Self(value.0) } }
+impl From<HWND> for HANDLE { #[inline] fn from(value: HWND) -> Self { Self(value.0) } }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HINSTANCE(pub *mut core::ffi::c_void);
 impl HINSTANCE {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0.is_null() }
 }
-impl From<HMODULE> for HINSTANCE { fn from(value: HMODULE) -> Self { Self(value.0) } }
+impl From<HMODULE> for HINSTANCE { #[inline] fn from(value: HMODULE) -> Self { Self(value.0) } }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HLOCAL(pub *mut core::ffi::c_void);
 impl HLOCAL {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HMODULE(pub *mut core::ffi::c_void);
 impl HMODULE {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0.is_null() }
 }
-impl From<HINSTANCE> for HMODULE { fn from(value: HINSTANCE) -> Self { Self(value.0) } }
+impl From<HINSTANCE> for HMODULE { #[inline] fn from(value: HINSTANCE) -> Self { Self(value.0) } }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HWND(pub *mut core::ffi::c_void);
 impl HWND {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0.is_null() }
 }
 pub const INVALID_HANDLE_VALUE: HANDLE = HANDLE(-1 as _);

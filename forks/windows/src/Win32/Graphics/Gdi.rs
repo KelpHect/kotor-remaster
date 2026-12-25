@@ -22,12 +22,14 @@ pub unsafe fn ValidateRect(hwnd: Option<super::super::Foundation::HWND>, lprect:
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HBRUSH(pub *mut core::ffi::c_void);
 impl HBRUSH {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HMONITOR(pub *mut core::ffi::c_void);
 impl HMONITOR {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
 #[repr(C)]

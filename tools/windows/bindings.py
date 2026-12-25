@@ -167,12 +167,13 @@ class Bindings:
             elif found := INVALID.fullmatch(text):
                 after += [
                     f"impl {item.name} {{",
+                    "    #[inline]",
                     f"    pub fn is_invalid(&self) -> bool {{ {found[1]} }}",
                     "}",
                 ]
             elif found := FROM.fullmatch(text):
                 here = item.module.path
-                body = f"impl From<{found[1]}> for {item.name} {{ fn from(value: {found[1]}) -> Self {{ Self(value.0) }} }}"
+                body = f"impl From<{found[1]}> for {item.name} {{ #[inline] fn from(value: {found[1]}) -> Self {{ Self(value.0) }} }}"
                 self.conversions.append(((here, item.name), (here, found[1]), [body]))
             elif kind != "bits" and not UNUSED.match(text):
                 raise Unsupported(f"unknown implementation {text[:200]}")
@@ -221,13 +222,12 @@ class Bindings:
             raise Unsupported("an interface without an id, which isn't a COM interface")
         parents: list[Type] = []
         methods: list[list[str]] = []
-        threads = set()
         for lines in item.impls:
             text = " ".join(lines)
             if text.startswith("windows_core::imp::interface_hierarchy!("):
                 parents = [item.module.type(p) for p in split(text[:-2].split("(", 1)[1])[1:]]
-            elif found := re.fullmatch(rf"unsafe impl (Send|Sync) for {name} \{{\}}", text):
-                threads.add(found[1])
+            elif text in (f"unsafe impl Send for {name} {{}}", f"unsafe impl Sync for {name} {{}}"):
+                pass  # is_free_threaded looks at them
             elif text.startswith(f"impl {name} {{"):
                 methods = [lines for _, lines in pieces(lines[1:-1], "}")]
             elif not re.fullmatch(
@@ -255,10 +255,11 @@ class Bindings:
 
         ancestors = "".join(f", {p.text(here)}" for p in parents[1:])
         out = [f"windows_core::interface!({name}, {name}_Vtbl, {head[1]}{ancestors});"]
-        if threads == {"Send", "Sync"}:
+        if is_free_threaded(item):
+            # A reference to it is also one to each of its parents.
+            if not all(is_free_threaded(crate(p.module).items[p.name]) for p in parents[1:]):
+                raise Unsupported("it is free-threaded and one of its parents is not")
             out.append(f"windows_core::free_threaded!({name});")
-        elif threads:
-            raise Unsupported(f"only {threads}")
         if kept:
             out.append(f"impl {name} {{")
             out += [f"    {line}" for function in kept.values() for line in function.write()]
@@ -300,6 +301,13 @@ class Bindings:
         ]
         files[Path("Win32.rs")] = "\n".join(root) + "\n"
         return files
+
+
+def is_free_threaded(item: Item) -> bool:
+    """Whether the crate lets any thread hold the interface."""
+    return all(
+        [f"unsafe impl {trait} for {item.name} {{}}"] in item.impls for trait in ("Send", "Sync")
+    )
 
 
 def declarations(module: Path_, modules: Iterable[Path_]) -> list[str]:

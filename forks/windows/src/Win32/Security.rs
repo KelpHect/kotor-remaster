@@ -33,6 +33,7 @@ pub const OWNER_SECURITY_INFORMATION: OBJECT_SECURITY_INFORMATION = OBJECT_SECUR
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PSECURITY_DESCRIPTOR(pub *mut core::ffi::c_void);
 impl PSECURITY_DESCRIPTOR {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
 #[repr(C)]

@@ -165,19 +165,22 @@ pub const GWL_STYLE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(-16);
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HCURSOR(pub *mut core::ffi::c_void);
 impl HCURSOR {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HICON(pub *mut core::ffi::c_void);
 impl HICON {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
-impl From<HCURSOR> for HICON { fn from(value: HCURSOR) -> Self { Self(value.0) } }
+impl From<HCURSOR> for HICON { #[inline] fn from(value: HCURSOR) -> Self { Self(value.0) } }
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HMENU(pub *mut core::ffi::c_void);
 impl HMENU {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
 pub const IDC_ARROW: windows_core::PCWSTR = windows_core::PCWSTR(32512 as _);

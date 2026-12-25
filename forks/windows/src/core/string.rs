@@ -9,11 +9,13 @@ pub struct PCWSTR(pub *const u16);
 
 impl PCWSTR {
     /// No string.
+    #[inline]
     pub const fn null() -> Self {
         Self(std::ptr::null())
     }
 
     /// Whether there is no string.
+    #[inline]
     pub const fn is_null(&self) -> bool {
         self.0.is_null()
     }
@@ -59,6 +61,7 @@ pub struct PCSTR(pub *const u8);
 
 impl PCSTR {
     /// No string.
+    #[inline]
     pub const fn null() -> Self {
         Self(std::ptr::null())
     }

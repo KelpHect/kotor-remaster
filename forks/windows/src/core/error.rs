@@ -58,6 +58,7 @@ impl Error {
     const UNSPECIFIED: NonZeroI32 = NonZeroI32::new(0x8000_4005_u32 as i32).expect("E_FAIL is not zero");
 
     /// The error with this code. Success, which can't be one, becomes `E_FAIL`.
+    #[inline]
     pub const fn from_hresult(code: HRESULT) -> Self {
         match NonZeroI32::new(code.0) {
             Some(code) => Self(code),
@@ -73,6 +74,7 @@ impl Error {
     }
 
     /// The code the call returned.
+    #[inline]
     pub const fn code(&self) -> HRESULT {
         HRESULT(self.0.get())
     }

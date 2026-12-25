@@ -18,6 +18,7 @@ pub unsafe fn RegisterRawInputDevices(prawinputdevices: &[RAWINPUTDEVICE], cbsiz
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HRAWINPUT(pub *mut core::ffi::c_void);
 impl HRAWINPUT {
+    #[inline]
     pub fn is_invalid(&self) -> bool { self.0 == -1 as _ || self.0 == 0 as _ }
 }
 pub const MOUSE_MOVE_ABSOLUTE: MOUSE_STATE = MOUSE_STATE(1);

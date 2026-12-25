@@ -21,6 +21,7 @@ pub struct GUID {
 
 impl GUID {
     /// The id with these 32 hexadecimal digits.
+    #[inline]
     pub const fn from_u128(digits: u128) -> Self {
         Self {
             data1: (digits >> 96) as u32,
@@ -49,7 +50,8 @@ pub unsafe trait Interface: Clone {
     #[inline(always)]
     fn vtable(&self) -> &Self::Vtable {
         // SAFETY: a live object begins with the address of this table, which stays where it is as long as the object lives.
-        unsafe { &**self.as_raw().cast::<*const Self::Vtable>() }
+        // The object may lie at any address, even an odd one.
+        unsafe { self.as_raw().cast::<&Self::Vtable>().read_unaligned() }
     }
 
     /// The object's address. It adds no reference, so it is good for as long as this value lives.
@@ -70,7 +72,7 @@ pub unsafe trait Interface: Clone {
         // SAFETY: the table of every interface begins with that of `IUnknown`. The call reads the id and writes one pointer,
         // which on success is a new reference to the interface that was asked for.
         unsafe {
-            let table = &**self.as_raw().cast::<*const IUnknown_Vtbl>();
+            let table = self.as_raw().cast::<&IUnknown_Vtbl>().read_unaligned();
             (table.QueryInterface)(self.as_raw(), &T::IID, &mut result).and_then(|| from_abi(result))
         }
     }

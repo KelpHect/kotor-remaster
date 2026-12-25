@@ -30,6 +30,7 @@ macro_rules! interface {
         unsafe impl windows_core::Extends<windows_core::IUnknown> for $name {}
 
         impl ::std::fmt::Debug for $name {
+            #[inline]
             fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 f.debug_tuple(stringify!($name)).field(&self.0).finish()
             }
@@ -76,6 +77,7 @@ macro_rules! flags {
     ($name:ident) => {
         impl $name {
             /// Whether all of `other` is set.
+            #[inline]
             pub const fn contains(self, other: Self) -> bool {
                 self.0 & other.0 == other.0
             }
@@ -84,6 +86,7 @@ macro_rules! flags {
         impl ::std::ops::BitOr for $name {
             type Output = Self;
 
+            #[inline]
             fn bitor(self, other: Self) -> Self {
                 Self(self.0 | other.0)
             }
@@ -92,18 +95,21 @@ macro_rules! flags {
         impl ::std::ops::BitAnd for $name {
             type Output = Self;
 
+            #[inline]
             fn bitand(self, other: Self) -> Self {
                 Self(self.0 & other.0)
             }
         }
 
         impl ::std::ops::BitOrAssign for $name {
+            #[inline]
             fn bitor_assign(&mut self, other: Self) {
                 self.0 |= other.0;
             }
         }
 
         impl ::std::ops::BitAndAssign for $name {
+            #[inline]
             fn bitand_assign(&mut self, other: Self) {
                 self.0 &= other.0;
             }
@@ -112,6 +118,7 @@ macro_rules! flags {
         impl ::std::ops::Not for $name {
             type Output = Self;
 
+            #[inline]
             fn not(self) -> Self {
                 Self(!self.0)
             }
@@ -123,6 +130,7 @@ macro_rules! flags {
 macro_rules! zeroed {
     ($name:ident) => {
         impl Default for $name {
+            #[inline]
             fn default() -> Self {
                 // SAFETY: `tools/windows/bindings.py` writes this only for types whose fields all allow zero: numbers, raw
                 // pointers, optional interfaces and functions, and records of these.
