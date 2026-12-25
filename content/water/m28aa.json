@@ -1,0 +1,43 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 3.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "moon_pool",
+      "kind": "Pool",
+      "meshes": ["m28aa_01a/Box02"],
+      "level": 3.88,
+      "liquid": "manaan_sea",
+      "exposure": 0.03,
+      "depth": 1.5,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "puddles",
+      "kind": "Puddle",
+      "meshes": ["m28aa_02b/Puddles", "m28aa_02d/Puddles05", "m28aa_02f/Puddles04", "m28aa_02g/Puddles06", "m28aa_02h/Puddles09", "m28aa_11a/Puddles07", "m28aa_24a/Puddles08"],
+      "level": 5.27,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 0.05,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    }
+  ],
+  "falls": [],
+  "painted": ["m28aa_02b/caustics", "m28aa_10a/caustics02", "m28aa_11a/caustics03", "m28aa_01a/caustic09"],
+  "below": null
+}

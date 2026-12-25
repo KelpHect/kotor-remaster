@@ -1,0 +1,72 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 5.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "pool",
+      "kind": "Pool",
+      "meshes": ["401dxna/DXN_water07_a"],
+      "level": 42.99,
+      "liquid": "dxun_swamp",
+      "exposure": 0.03,
+      "depth": 1.18,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "pool_2",
+      "kind": "Pool",
+      "meshes": ["401dxnj/DXN_water07_j"],
+      "level": 119.13,
+      "liquid": "dxun_swamp",
+      "exposure": 0.03,
+      "depth": 0.63,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "pool_3",
+      "kind": "Pool",
+      "meshes": ["401dxnh/DXN_water07_h"],
+      "level": 87.78,
+      "liquid": "dxun_swamp",
+      "exposure": 0.03,
+      "depth": 0.94,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    }
+  ],
+  "falls": [
+    {
+      "name": "fall",
+      "meshes": ["401dxna/DXN_waterfalla", "401dxna/DXN_watrfal2"],
+      "liquid": "dxun_swamp",
+      "density": 0.9,
+      "mist": 1.0
+    },
+    {
+      "name": "fall_2",
+      "meshes": ["401dxnd/DXN_waterfalla01", "401dxnd/DXN_watrfal03"],
+      "liquid": "dxun_swamp",
+      "density": 0.9,
+      "mist": 1.0
+    }
+  ],
+  "painted": [],
+  "below": null
+}

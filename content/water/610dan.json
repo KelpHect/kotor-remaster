@@ -1,0 +1,37 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 3.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "fountain",
+      "kind": "Pool",
+      "meshes": ["610dan_01/MR_Watr1"],
+      "level": 1.33,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 0.65,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    }
+  ],
+  "falls": [
+    {
+      "name": "spout",
+      "meshes": ["610dan_01/MR_WatrF"],
+      "liquid": "clear",
+      "density": 0.5,
+      "mist": 0.17
+    }
+  ],
+  "painted": [],
+  "below": null
+}

@@ -1,0 +1,85 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 3.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "river",
+      "kind": "Pool",
+      "meshes": ["510ondd/OND_water_d"],
+      "level": 209.63,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 5.95,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "canal",
+      "kind": {"Stream": {"speed": 0.4}},
+      "meshes": ["510ondh/OND_water_h"],
+      "level": 214.63,
+      "liquid": "fresh",
+      "exposure": 0.1,
+      "depth": 9.75,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "reservoir",
+      "kind": "Sheltered",
+      "meshes": ["510ondf/OND_water01_fb1"],
+      "level": 308.41,
+      "liquid": "fresh",
+      "exposure": 0.25,
+      "depth": 1.25,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    },
+    {
+      "name": "statue_pool",
+      "kind": "Sheltered",
+      "meshes": ["510onda/OND_water_statue"],
+      "level": 111.26,
+      "liquid": "fresh",
+      "exposure": 0.25,
+      "depth": 0.43,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    },
+    {
+      "name": "statue_pool_2",
+      "kind": "Sheltered",
+      "meshes": ["510ondp/OND_water_statue01"],
+      "level": 112.33,
+      "liquid": "fresh",
+      "exposure": 0.25,
+      "depth": 0.45,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    }
+  ],
+  "falls": [],
+  "painted": [],
+  "below": null
+}

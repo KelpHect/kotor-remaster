@@ -1,0 +1,33 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 4.5,
+    "direction": 35.0,
+    "fetch": 400.0
+  },
+  "swell": {
+    "height": 0.5,
+    "length": 55.0,
+    "direction": 50.0
+  },
+  "bodies": [
+    {
+      "name": "ocean",
+      "kind": "Sea",
+      "meshes": ["m26mg_01a/Circle01", "m26mg_01a/Plane02", "m26mg_01a/Plane12", "m26mg_01a/Plane13", "m26mg_01a/Plane14", "m26mg_01a/Plane15", "m26mg_01a/Plane16", "m26mg_01a/Plane17", "m26mg_01a/Plane18", "m26mg_01a/Plane19", "m26mg_01a/Plane20", "m26mg_01a/Plane21", "m26mg_01a/Plane22", "m26mg_01a/Plane23", "m26mg_01a/Plane24", "m26mg_01a/Plane25", "m26mg_01a/Plane26", "m26mg_01a/Plane27", "m26mg_01a/Plane28", "m26mg_01a/Plane29", "m26mg_01a/Plane30"],
+      "level": 0.0,
+      "liquid": "manaan_sea",
+      "exposure": 1.0,
+      "depth": 600.0,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    }
+  ],
+  "falls": [],
+  "painted": ["m26mg_01a/Mesh09", "m26mg_01a/Mesh11", "m26mg_01a/Mesh13"],
+  "below": null
+}

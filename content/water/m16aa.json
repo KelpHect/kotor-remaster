@@ -1,0 +1,29 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 3.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "pool",
+      "kind": "Pool",
+      "meshes": ["m16aa_01a/Box10"],
+      "level": 7.35,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 0.38,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    }
+  ],
+  "falls": [],
+  "painted": [],
+  "below": null
+}

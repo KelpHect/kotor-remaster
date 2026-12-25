@@ -1,0 +1,47 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 5.5,
+    "direction": 0.0,
+    "fetch": 60.0
+  },
+  "swell": {
+    "height": 0.35,
+    "length": 38.0,
+    "direction": 10.0
+  },
+  "bodies": [
+    {
+      "name": "sea",
+      "kind": "Sea",
+      "meshes": ["m42aa_14a/OceanFloor"],
+      "level": 14.52,
+      "liquid": "lehon_sea",
+      "exposure": 1.0,
+      "depth": 40.0,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    },
+    {
+      "name": "well",
+      "kind": "Pool",
+      "meshes": ["m42aa_07a/WellWater"],
+      "level": 15.15,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 19.9,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    }
+  ],
+  "falls": [],
+  "painted": [],
+  "below": null
+}

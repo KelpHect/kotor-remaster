@@ -1,0 +1,29 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 5.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "swamp",
+      "kind": "Sheltered",
+      "meshes": ["410dxn02/Object05"],
+      "level": 41.54,
+      "liquid": "dxun_swamp",
+      "exposure": 0.25,
+      "depth": 3.0,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    }
+  ],
+  "falls": [],
+  "painted": [],
+  "below": null
+}

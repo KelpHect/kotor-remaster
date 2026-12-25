@@ -1,0 +1,93 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 3.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "channel",
+      "kind": {"Stream": {"speed": 0.15}},
+      "meshes": ["204telc/RWatr", "204teld/RWatr01"],
+      "level": -0.42,
+      "liquid": "clear",
+      "exposure": 0.1,
+      "depth": 0.64,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "fountain",
+      "kind": "Pool",
+      "meshes": ["204telc/Water"],
+      "level": 0.53,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 0.28,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "fountain_2",
+      "kind": "Pool",
+      "meshes": ["plc_fntnmrbl/Object76"],
+      "level": 0.36,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 0.14,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "fountain_3",
+      "kind": "Pool",
+      "meshes": ["plc_fntnmetl/Object75"],
+      "level": 0.14,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 0.12,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    },
+    {
+      "name": "fountain_4",
+      "kind": "Pool",
+      "meshes": ["plc_fntnmetl/Object75"],
+      "level": 0.14,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 0.12,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    }
+  ],
+  "falls": [
+    {
+      "name": "spout",
+      "meshes": ["204telc/MR_WatrF"],
+      "liquid": "clear",
+      "density": 0.4,
+      "mist": 0.0
+    }
+  ],
+  "painted": [],
+  "below": null
+}

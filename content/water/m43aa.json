@@ -1,0 +1,29 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 3.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "cistern",
+      "kind": "Pool",
+      "meshes": ["m43aa_07a/water"],
+      "level": 39.06,
+      "liquid": "clear",
+      "exposure": 0.04,
+      "depth": 3.0,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    }
+  ],
+  "falls": [],
+  "painted": [],
+  "below": null
+}

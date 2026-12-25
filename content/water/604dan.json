@@ -1,0 +1,43 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 3.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "cave_lake",
+      "kind": "Pool",
+      "meshes": ["604danj/DAN_Water2"],
+      "level": 8.21,
+      "liquid": "clear",
+      "exposure": 0.04,
+      "depth": 2.42,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    },
+    {
+      "name": "cave_lake_2",
+      "kind": "Pool",
+      "meshes": ["604danj/DAN_Water1"],
+      "level": 8.41,
+      "liquid": "clear",
+      "exposure": 0.04,
+      "depth": 1.87,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    }
+  ],
+  "falls": [],
+  "painted": [],
+  "below": null
+}

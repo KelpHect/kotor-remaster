@@ -1,0 +1,47 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 5.0,
+    "direction": -90.0,
+    "fetch": 60.0
+  },
+  "swell": {
+    "height": 0.4,
+    "length": 60.0,
+    "direction": 0.0
+  },
+  "bodies": [
+    {
+      "name": "sea",
+      "kind": "Sea",
+      "meshes": ["231telsb/Plane02new"],
+      "level": 93.53,
+      "liquid": "sea",
+      "exposure": 1.0,
+      "depth": 19.84,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    },
+    {
+      "name": "stream",
+      "kind": {"Stream": {"speed": 0.4}},
+      "meshes": ["231teld/runningwater"],
+      "level": 94.04,
+      "liquid": "fresh",
+      "exposure": 0.1,
+      "depth": 3.64,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    }
+  ],
+  "falls": [],
+  "painted": ["231teld/Object09"],
+  "below": null
+}

@@ -1,0 +1,29 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 5.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "puddles",
+      "kind": "Puddle",
+      "meshes": ["m28ac_22e/Puddles11", "m28ac_22h/Puddles10", "m28ac_22i/Puddles01"],
+      "level": 5.27,
+      "liquid": "clear",
+      "exposure": 0.03,
+      "depth": 0.05,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05
+      }
+    }
+  ],
+  "falls": [],
+  "painted": ["m28ac_23a/caustics02"],
+  "below": null
+}

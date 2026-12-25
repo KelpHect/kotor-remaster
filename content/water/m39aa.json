@@ -1,0 +1,29 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 3.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "acid_river",
+      "kind": {"Stream": {"speed": 0.4}},
+      "meshes": ["m39aa_05/AcidRiver"],
+      "level": 14.96,
+      "liquid": "acid",
+      "exposure": 0.1,
+      "depth": 0.33,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    }
+  ],
+  "falls": [],
+  "painted": [],
+  "below": null
+}

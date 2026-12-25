@@ -1,0 +1,37 @@
+{
+  "$type": "AreaWater",
+  "$versions": {"AreaWater": 1},
+  "wind": {
+    "speed": 5.0,
+    "direction": 0.0,
+    "fetch": 20.0
+  },
+  "swell": null,
+  "bodies": [
+    {
+      "name": "stream",
+      "kind": {"Stream": {"speed": 0.4}},
+      "meshes": ["601dana/river"],
+      "level": -7.99,
+      "liquid": "fresh",
+      "exposure": 0.1,
+      "depth": 2.94,
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.15
+      }
+    }
+  ],
+  "falls": [
+    {
+      "name": "fall",
+      "meshes": ["601dana/river"],
+      "liquid": "fresh",
+      "density": 0.6,
+      "mist": 0.48
+    }
+  ],
+  "painted": [],
+  "below": null
+}

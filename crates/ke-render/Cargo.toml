@@ -16,6 +16,7 @@ ke-graph.workspace = true
 ke-jobs.workspace = true
 ke-log.workspace = true
 ke-math.workspace = true
+ke-reflect.workspace = true
 
 [build-dependencies]
 ke-hlsl.workspace = true
