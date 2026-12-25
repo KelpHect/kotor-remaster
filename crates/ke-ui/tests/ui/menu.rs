@@ -223,6 +223,22 @@ fn a_staff_takes_the_left_hand_and_gives_it_back() {
 
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
+fn the_key_for_the_next_leader_leads_through_a_description() {
+    let mut player = open(Equipment::default());
+    let robe = menu(&mut player).items.iter_mut().find(|item| item.object == OTHER_ROBE).expect("a robe");
+    robe.description = Words::Own("word ".repeat(400));
+    player.press("BTN_INV_BODY");
+    player.point_at_row("LB_ITEMS", 2);
+    player.orders();
+    let top = |player: &Player| player.rows("LB_DESC")[0].place.min.y;
+    let before = top(&player);
+    player.key(TAB);
+    assert!(top(&player) < before);
+    assert_eq!(player.orders(), []);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
 fn a_place_says_why_nothing_goes_there() {
     let mut player = open(Equipment::default());
     player.press("BTN_INV_HEAD");

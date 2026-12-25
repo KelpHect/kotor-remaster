@@ -4,7 +4,7 @@ use ke_frame::{Command, Fit, HandView, ItemCommand, ItemView, MenuView, ObjectId
 
 use super::people::{self, People};
 use super::{Page, bar, lessons};
-use crate::{Adjust, ItemState, Look, Row, RowLook, Screen, Sound, Ui, color, item};
+use crate::{Adjust, ItemState, Look, Row, RowLook, Screen, Sound, Ui, color, item, keys};
 
 /// What somebody wears and holds, and what else would fit (K1 0x006ba980).
 #[derive(Debug, Default)]
@@ -253,6 +253,11 @@ impl Equipment {
         let row = choice.rows[chosen].clone();
         let text = row.item.as_ref().map(|item| item::text(ui, item)).unwrap_or_default();
         ui.description("LB_DESC", text);
+        if ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down {
+            // The key for the next leader leads through the description now (K1 0x006ba3f0).
+            let line = ui.scrolled("LB_DESC");
+            ui.scroll_to("LB_DESC", line + 1);
+        }
         let refusal = match row.fit {
             Fit::Fits => None,
             Fit::Refused => Some(texts::REFUSED),
