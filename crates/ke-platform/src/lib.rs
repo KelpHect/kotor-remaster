@@ -9,6 +9,8 @@ mod message;
 mod pipe;
 #[cfg(feature = "test-util")]
 mod player;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 mod thread;
 mod window;
 

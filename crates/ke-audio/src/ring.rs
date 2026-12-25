@@ -50,6 +50,11 @@ impl Ring {
         self.read.store(self.read.load(Ordering::Relaxed).wrapping_add(count), Ordering::Release);
     }
 
+    /// How many words the reader has given up until now.
+    pub fn skipped(&self) -> usize {
+        self.read.load(Ordering::Relaxed)
+    }
+
     fn word(&self, place: usize) -> &AtomicU64 {
         &self.words[place & (self.words.len() - 1)]
     }

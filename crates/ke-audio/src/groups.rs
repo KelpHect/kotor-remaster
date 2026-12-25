@@ -1,5 +1,5 @@
 use ke_formats::{Game, TwoDa};
-use ke_frame::{Reach, SoundGroup, SoundMode};
+use ke_frame::{Reach, SoundGroup, SoundMode, SoundSettings};
 
 /// How the sounds of a kind behave.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,21 +56,18 @@ impl Groups {
 
 /// How loud the player wants to hear each kind of sound, from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Volumes {
-    /// Music.
+pub(crate) struct Volumes {
     pub music: f32,
-    /// Conversations and calls.
     pub voice: f32,
-    /// Everything else in the game.
     pub effects: f32,
-    /// Movies.
     pub movie: f32,
 }
 
-impl Default for Volumes {
-    /// What the games are installed with.
-    fn default() -> Self {
-        Self { music: 0.85, voice: 0.85, effects: 0.85, movie: 1.0 }
+impl From<&SoundSettings> for Volumes {
+    fn from(settings: &SoundSettings) -> Self {
+        let [music, voice, effects, movie] = [settings.music, settings.voices, settings.effects, settings.movies]
+            .map(|percent| f32::from(percent) / 100.0);
+        Self { music, voice, effects, movie }
     }
 }
 

@@ -8,8 +8,8 @@ use crate::ring::Ring;
 /// Frames per second of what is mixed.
 pub const RATE: u32 = 48_000;
 
-/// How many sounds can be mixed at once: the 40 of the original, a movie, and some that are just dying away.
-pub(crate) const VOICES: usize = 64;
+/// The voice of movies, whose feed somebody else fills.
+const MOVIE: u8 = 0;
 
 /// The fastest playing speed, in frames per second.
 pub(crate) const TOP_RATE: u32 = 4 * RATE;
@@ -100,31 +100,43 @@ struct Feed {
     is_taken: AtomicBool,
 }
 
+impl Feed {
+    /// Prepares the feed of a silent voice for another sound. Returns false when the voice isn't silent.
+    fn take(&self) -> bool {
+        let is_silent = !self.is_taken.load(Ordering::Acquire);
+        if is_silent {
+            self.is_complete.store(false, Ordering::Relaxed);
+            self.is_taken.store(true, Ordering::Relaxed);
+        }
+        is_silent
+    }
+}
+
 /// What the two sides have in common.
 #[derive(Debug)]
 struct Shared {
     commands: Ring,
-    feeds: [Feed; VOICES],
+    feeds: Box<[Feed]>,
     /// How many frames were ever mixed.
     mixed: AtomicU64,
     /// How often a voice had to wait for its feed.
     starved: AtomicU64,
 }
 
-/// A mixer, and the desk that tells it what to play.
-pub(crate) fn mixer() -> (Desk, Mixer) {
+/// A mixer for this many sounds and a movie, and the desk that tells it what to play.
+pub(crate) fn mixer(voices: usize) -> (Desk, Mixer) {
+    let feed =
+        || Feed { frames: Ring::new(FEED), is_complete: AtomicBool::new(false), is_taken: AtomicBool::new(false) };
+    let voices = 1 + voices;
+    assert!(voices <= 256, "a voice has a number of one byte");
     let shared = Arc::new(Shared {
         commands: Ring::new(1 << 12),
-        feeds: std::array::from_fn(|_| Feed {
-            frames: Ring::new(FEED),
-            is_complete: AtomicBool::new(false),
-            is_taken: AtomicBool::new(false),
-        }),
+        feeds: std::iter::repeat_with(feed).take(voices).collect(),
         mixed: AtomicU64::new(0),
         starved: AtomicU64::new(0),
     });
     let desk = Desk { shared: shared.clone(), unsent: VecDeque::new() };
-    let voices = Box::new([const { Voice::SILENT }; VOICES]);
+    let voices = vec![Voice::SILENT; voices].into();
     (desk, Mixer { shared, voices, source: Box::new([[0.0; 2]; BLOCK_SOURCE]), echo: Echo::new() })
 }
 
@@ -139,11 +151,29 @@ pub(crate) struct Desk {
 impl Desk {
     /// Takes a silent voice, whose feed can be filled then.
     pub fn take_voice(&mut self) -> Option<u8> {
-        let voice = self.shared.feeds.iter().position(|feed| !feed.is_taken.load(Ordering::Acquire))?;
-        let feed = &self.shared.feeds[voice];
-        feed.is_taken.store(true, Ordering::Relaxed);
-        feed.is_complete.store(false, Ordering::Relaxed);
+        let mut others = 1..self.shared.feeds.len();
+        let voice = others.find(|voice| self.shared.feeds[*voice].take())?;
         Some(voice as u8)
+    }
+
+    /// The feed for the sound of movies.
+    pub fn movie(&self) -> MovieFeed {
+        MovieFeed { shared: self.shared.clone(), start: None }
+    }
+
+    /// Plays what comes through the feed of the movie, at this many frames per second.
+    pub fn start_movie(&mut self, rate: u32, volume: f32) {
+        self.start(MOVIE, rate, Level { ears: [volume; 2], room: 0.0 });
+    }
+
+    /// Changes how loud the movie is.
+    pub fn set_movie_volume(&mut self, volume: f32) {
+        self.set_level(MOVIE, Level { ears: [volume; 2], room: 0.0 });
+    }
+
+    /// Ends the sound of the movie.
+    pub fn stop_movie(&mut self) {
+        self.stop(MOVIE);
     }
 
     /// Whether the voice is still taken. It isn't any more when its sound is over.
@@ -231,6 +261,57 @@ impl Desk {
     }
 }
 
+/// The way of a movie's sound to the mixer, for a thread that has nothing to do with the desk.
+#[derive(Clone, Debug)]
+pub(crate) struct MovieFeed {
+    shared: Arc<Shared>,
+    /// How many frames had ever gone through the feed before the first of this movie. `None` until there is one.
+    start: Option<usize>,
+}
+
+impl MovieFeed {
+    /// For how many frames there is room now. There is none as long as the movie before is still heard.
+    pub fn room(&self) -> usize {
+        let feed = self.feed();
+        if self.start.is_none() && feed.is_taken.load(Ordering::Acquire) { 0 } else { feed.frames.room() }
+    }
+
+    /// Adds as many frames as there is room for, and returns whether they were the first ones.
+    pub fn write(&mut self, frames: &[[f32; 2]]) -> bool {
+        let feed = &self.shared.feeds[usize::from(MOVIE)];
+        let is_first = self.start.is_none();
+        if is_first {
+            if !feed.take() {
+                return false;
+            }
+            self.start = Some(feed.frames.skipped());
+        }
+        feed.frames.write(frames.iter().copied().map(pack));
+        is_first
+    }
+
+    /// What tells this movie from all others, once it has begun.
+    pub fn id(&self) -> Option<usize> {
+        self.start
+    }
+
+    /// Says that nothing comes after the last frames.
+    pub fn complete(&self) {
+        if self.start.is_some() {
+            self.feed().is_complete.store(true, Ordering::Release);
+        }
+    }
+
+    /// How many frames of the movie were heard by now.
+    pub fn played(&self) -> usize {
+        self.start.map_or(0, |start| self.feed().frames.skipped().wrapping_sub(start))
+    }
+
+    fn feed(&self) -> &Feed {
+        &self.shared.feeds[usize::from(MOVIE)]
+    }
+}
+
 /// Turns the sounds of all voices into one.
 ///
 /// It runs on the thread of the sound device: it takes no lock, allocates nothing and reads no file. The same commands
@@ -238,7 +319,7 @@ impl Desk {
 #[derive(Debug)]
 pub struct Mixer {
     shared: Arc<Shared>,
-    voices: Box<[Voice; VOICES]>,
+    voices: Box<[Voice]>,
     /// Frames of the voice that is being mixed.
     source: Box<[[f32; 2]; BLOCK_SOURCE]>,
     echo: Echo,
@@ -256,7 +337,7 @@ impl Mixer {
             block.fill([0.0; 2]);
             let mut in_room = [0.0; BLOCK];
             let in_room = &mut in_room[..block.len()];
-            for (voice, feed) in self.voices.iter_mut().zip(&self.shared.feeds) {
+            for (voice, feed) in self.voices.iter_mut().zip(&*self.shared.feeds) {
                 if voice.state == State::Silent {
                     continue;
                 }
@@ -437,7 +518,7 @@ mod tests {
 
     #[test]
     fn plays_a_sound_once_and_frees_its_voice() {
-        let (mut desk, mut mixer) = mixer();
+        let (mut desk, mut mixer) = mixer(64);
         let sound = noise(1000);
         let voice = play(&mut desk, RATE, Level { ears: [1.0, 0.5], room: 0.0 }, &sound);
         let out = mix(&mut mixer, 1000);
@@ -450,7 +531,7 @@ mod tests {
 
     #[test]
     fn slower_files_are_blended_between_their_frames() {
-        let (mut desk, mut mixer) = mixer();
+        let (mut desk, mut mixer) = mixer(64);
         play(&mut desk, RATE / 4, FULL, &[0.0, 0.4, -0.4]);
         let expected = [0.0, 0.1, 0.2, 0.3, 0.4, 0.2, 0.0, -0.2, -0.4, -0.4, -0.4, -0.4, 0.0, 0.0];
         for (sample, expected) in left(&mix(&mut mixer, 14)).into_iter().zip(expected) {
@@ -461,7 +542,7 @@ mod tests {
     #[test]
     fn length_and_pitch_are_exact_at_every_rate() {
         for rate in [8000, 11025, 22050, 32000, 44100, 48000, 57330, TOP_RATE] {
-            let (mut desk, mut mixer) = mixer();
+            let (mut desk, mut mixer) = mixer(64);
             let sound = noise(5000);
             play(&mut desk, rate, FULL, &sound);
             let length = (5000 * u64::from(RATE)).div_ceil(rate.into()) as usize;
@@ -478,7 +559,7 @@ mod tests {
 
     #[test]
     fn levels_change_in_a_straight_line_of_ten_milliseconds() {
-        let (mut desk, mut mixer) = mixer();
+        let (mut desk, mut mixer) = mixer(64);
         let voice = play(&mut desk, RATE, FULL, &[0.5; 4000]);
         assert_eq!(left(&mix(&mut mixer, 10)), [0.5; 10], "a sound begins with its full level");
         desk.set_level(voice, Level::default());
@@ -496,7 +577,7 @@ mod tests {
 
     #[test]
     fn a_paused_voice_goes_on_from_the_same_place() {
-        let (mut desk, mut mixer) = mixer();
+        let (mut desk, mut mixer) = mixer(64);
         let sound = noise(6000);
         let voice = play(&mut desk, RATE, FULL, &sound);
         mix(&mut mixer, 1000);
@@ -510,7 +591,7 @@ mod tests {
 
     #[test]
     fn a_stopped_voice_fades_and_is_free() {
-        let (mut desk, mut mixer) = mixer();
+        let (mut desk, mut mixer) = mixer(64);
         let voice = play(&mut desk, RATE, FULL, &[0.5; 4000]);
         mix(&mut mixer, 100);
         desk.stop(voice);
@@ -526,7 +607,7 @@ mod tests {
 
     #[test]
     fn a_voice_waits_for_its_feed_and_loses_nothing() {
-        let (mut desk, mut mixer) = mixer();
+        let (mut desk, mut mixer) = mixer(64);
         let sound = noise(3000);
         let frames: Vec<[f32; 2]> = sound.iter().map(|sample| [*sample; 2]).collect();
         let voice = desk.take_voice().expect("a free voice");
@@ -554,7 +635,7 @@ mod tests {
     #[test]
     fn blocks_of_any_size_give_the_same() {
         let render = |sizes: &[usize]| {
-            let (mut desk, mut mixer) = mixer();
+            let (mut desk, mut mixer) = mixer(64);
             let first = play(&mut desk, 22050, Level { ears: [0.5, 0.25], room: 0.0 }, &noise(9000));
             let second = play(&mut desk, 44100, Level { ears: [0.1, 0.7], room: 0.0 }, &noise(7000));
             let mut out = Vec::new();
@@ -584,8 +665,8 @@ mod tests {
 
     #[test]
     fn sounds_add_up_and_stay_in_range() {
-        let (mut desk, mut mixer) = mixer();
-        for _ in 0..VOICES {
+        let (mut desk, mut mixer) = mixer(64);
+        for _ in 0..64 {
             play(&mut desk, RATE, Level { ears: [0.25, 1.0 / 256.0], room: 0.0 }, &[0.5; 4]);
         }
         assert_eq!(desk.take_voice(), None);
@@ -596,7 +677,7 @@ mod tests {
 
     #[test]
     fn commands_wait_when_the_mixer_stands_still() {
-        let (mut desk, mut mixer) = mixer();
+        let (mut desk, mut mixer) = mixer(64);
         let voice = play(&mut desk, RATE, FULL, &[0.5; 9000]);
         for step in 0..5000 {
             desk.set_level(voice, Level { ears: [step as f32 / 5000.0; 2], room: 0.0 });

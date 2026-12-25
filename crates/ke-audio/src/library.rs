@@ -17,11 +17,11 @@ pub trait Library {
     /// # Errors
     ///
     /// Fails when the file can't be read.
-    fn read(&self, file: SoundFile) -> Result<Option<Vec<u8>>, ReadError>;
+    fn sound(&self, file: SoundFile) -> Result<Option<Vec<u8>>, ReadError>;
 }
 
 impl Library for Resources {
-    fn read(&self, SoundFile { name, stream }: SoundFile) -> Result<Option<Vec<u8>>, ReadError> {
+    fn sound(&self, SoundFile { name, stream }: SoundFile) -> Result<Option<Vec<u8>>, ReadError> {
         let found = match stream {
             Some(stream) => self.find_stream(stream, name),
             None => self.find(ResId::new(name, ResType::WAV)),
@@ -32,7 +32,7 @@ impl Library for Resources {
 
 /// The bytes of a file. What is wrong with it is said in the log.
 pub(crate) fn read(library: &dyn Library, file: SoundFile) -> Option<Vec<u8>> {
-    match library.read(file) {
+    match library.sound(file) {
         Ok(bytes) => {
             if bytes.is_none() {
                 ke_log::debug!("there is no sound {}", file.name);

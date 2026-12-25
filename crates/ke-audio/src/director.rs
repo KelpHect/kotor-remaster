@@ -3,14 +3,14 @@ use std::collections::HashMap;
 use ke_formats::{ResRef, Stream};
 use ke_frame::{
     Bark, Footstep, Listener, Maker, MusicChange, ObjectId, Role, Sound, SoundChange, SoundEvent, SoundGroup, SoundId,
-    TimeOfDay, Voice,
+    SoundSettings, TimeOfDay, Voice,
 };
 
 use crate::echo::Echoes;
 use crate::emitters::Emitters;
 use crate::groups::Volumes;
 use crate::library::{Library, Walls};
-use crate::mixer::{Mixer, RATE, mixer};
+use crate::mixer::{Mixer, MovieFeed, RATE};
 use crate::playing::{Key, Life, Pitch, Playing, Request};
 use crate::score::Score;
 use crate::stage::{Stage, sample, stream};
@@ -49,11 +49,10 @@ pub(crate) struct Director {
 impl Director {
     /// A director, and the mixer that does what it says.
     pub fn new(tables: Tables, library: Box<dyn Library + Send>) -> (Self, Mixer) {
-        let (desk, mixer) = mixer();
-        let playing = Playing::new(tables.game, tables.groups.clone(), desk);
+        let (playing, mixer) = Playing::new(tables.game, tables.groups.clone());
         let this = Self {
             stage: Stage::new(playing, tables, library),
-            volumes: Volumes::default(),
+            volumes: Volumes::from(&SoundSettings::default()),
             clock: 0,
             time: TimeOfDay { night: false, hour: 12 },
             score: Score::new(),
@@ -87,9 +86,23 @@ impl Director {
         self.stage.playing.set_echoes(echoes);
     }
 
-    pub fn set_volumes(&mut self, volumes: Volumes) {
-        self.volumes = volumes;
-        self.stage.playing.set_volumes(volumes);
+    pub fn set_volumes(&mut self, settings: &SoundSettings) {
+        self.volumes = settings.into();
+        self.stage.playing.set_volumes(self.volumes);
+    }
+
+    /// The feed for the sound of movies.
+    pub fn movie(&self) -> MovieFeed {
+        self.stage.playing.movie()
+    }
+
+    /// Plays what comes through the feed of the movie.
+    pub fn start_movie(&mut self, rate: u32) {
+        self.stage.playing.start_movie(rate);
+    }
+
+    pub fn stop_movie(&mut self) {
+        self.stage.playing.stop_movie();
     }
 
     /// The clock of the game has come to this step, in which these sounds were asked for.

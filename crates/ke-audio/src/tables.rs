@@ -1,7 +1,10 @@
 use ke_formats::gff::Gender;
-use ke_formats::{Column, FormatError, Game, ReadError, ResId, ResRef, ResType, Resources, Ssf, TalkTable, TwoDa};
+use ke_formats::{
+    Column, FormatError, Game, ReadError, ResId, ResRef, ResType, Resources, Ssf, Stream, TalkTable, TwoDa,
+};
 
 use crate::groups::Groups;
+use crate::library::SoundFile;
 
 /// A row of `ambientmusic.2da`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,6 +65,18 @@ impl Tables {
             feet: feet(&table("footstepsounds")?, &table("surfacemat")?),
             calls: calls.collect(),
         })
+    }
+
+    /// Every file that the tables name.
+    pub fn files(&self) -> Vec<SoundFile> {
+        let music = self.music.iter().filter_map(|track| track.file).chain(self.backgrounds.iter().copied().flatten());
+        let steps = self.feet.iter().flat_map(|feet| feet.steps.iter().flatten()).copied().flatten();
+        let stingers = self.music.iter().flat_map(|track| track.stingers.iter().copied());
+        let file = |stream| move |name| SoundFile { name, stream };
+        let streams = music.map(file(Some(Stream::Music)));
+        let effects = stingers.chain(self.calls.iter().flatten().copied().flatten()).map(file(Some(Stream::Effect)));
+        let resources = steps.chain(self.interface.iter().copied().flatten()).map(file(None));
+        streams.chain(effects).chain(resources).collect()
     }
 }
 

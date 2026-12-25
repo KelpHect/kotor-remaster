@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-# Lets tests of other crates treat a window as a player would.
+# Lets tests of other crates treat a window as a player would, stop threads and count allocations.
 test-util = []
 
 [dependencies]

@@ -2,7 +2,7 @@ use std::marker::PhantomData;
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW};
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use crate::Result;
 use crate::error::Context;
@@ -24,11 +24,18 @@ pub struct OnTime {
 ///
 /// Fails when the service is switched off.
 pub fn run_on_time() -> Result<OnTime> {
-    let mut group = 0;
-    // SAFETY: the name is a literal and `group` is valid for the call.
-    let task =
-        unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut group) }.during("AvSetMmThreadCharacteristicsW")?;
-    Ok(OnTime { task, _not_send: PhantomData })
+    OnTime::with(w!("Games"))
+}
+
+impl OnTime {
+    /// The names are those of the service. "Pro Audio" goes before "Games".
+    pub(crate) fn with(name: PCWSTR) -> Result<Self> {
+        let mut group = 0;
+        // SAFETY: the name is a literal and `group` is valid for the call.
+        let task =
+            unsafe { AvSetMmThreadCharacteristicsW(name, &mut group) }.during("AvSetMmThreadCharacteristicsW")?;
+        Ok(Self { task, _not_send: PhantomData })
+    }
 }
 
 impl Drop for OnTime {

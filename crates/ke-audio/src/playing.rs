@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 
 use ke_formats::Game;
-use ke_frame::{Listener, Reach, SoundGroup, SoundMode};
+use ke_frame::{Listener, Reach, SoundGroup, SoundMode, SoundSettings};
 use ke_math::Vec3;
 
 use crate::decoder::Decoder;
@@ -9,7 +9,7 @@ use crate::echo::Echoes;
 use crate::file::Channels;
 use crate::groups::{Groups, Volumes, is_held};
 use crate::library::{Library, SoundFile, Walls, read};
-use crate::mixer::{Desk, Level, RATE};
+use crate::mixer::{Desk, Level, Mixer, MovieFeed, RATE, mixer};
 use crate::place;
 use crate::random::Random;
 
@@ -40,6 +40,8 @@ struct Rules {
     conversation: f32,
     /// Whether rooms have an echo. K2 reads which one, but never uses it.
     echoes: bool,
+    /// How short sounds with a place are shared between the ears.
+    place: fn(&Listener, Vec3, Reach, f32) -> Level,
 }
 
 impl Rules {
@@ -47,9 +49,25 @@ impl Rules {
         match game {
             // 0x005da8a0. The last two come from "2D3D Bias=1.50", which takes from sounds without a place what goes
             // over 1 (0x005db800).
-            Game::K1 => Self { placed: 16, flat: 12, streams: 12, flat_volume: 0.5, conversation: 1.0, echoes: true },
+            Game::K1 => Self {
+                placed: 16,
+                flat: 12,
+                streams: 12,
+                flat_volume: 0.5,
+                conversation: 1.0,
+                echoes: true,
+                place: place::between_ears,
+            },
             // 0x00797c31 and 0x007051c0; 0x00704d30.
-            Game::K2 => Self { placed: 64, flat: 32, streams: 32, flat_volume: 1.0, conversation: 0.2, echoes: false },
+            Game::K2 => Self {
+                placed: 64,
+                flat: 32,
+                streams: 32,
+                flat_volume: 1.0,
+                conversation: 0.2,
+                echoes: false,
+                place: place::between_speakers,
+            },
         }
     }
 }
@@ -247,12 +265,16 @@ enum Outcome {
 }
 
 impl Playing {
-    pub fn new(game: Game, groups: Groups, desk: Desk) -> Self {
+    /// Nothing plays yet. The mixer does what is decided here.
+    pub fn new(game: Game, groups: Groups) -> (Self, Mixer) {
+        let rules = Rules::of(game);
+        // Some more are for sounds that are just dying away.
+        let (desk, mixer) = mixer(rules.placed + rules.flat + rules.streams + 16);
         let steady = |length| Slide { from: 1.0, to: 1.0, since: 0, length };
-        Self {
-            rules: Rules::of(game),
+        let this = Self {
+            rules,
             groups,
-            volumes: Volumes::default(),
+            volumes: Volumes::from(&SoundSettings::default()),
             desk,
             walls: None,
             sounds: Vec::new(),
@@ -266,11 +288,27 @@ impl Playing {
             in_conversation: false,
             room: 0,
             echoes: Echoes::Original,
-        }
+        };
+        (this, mixer)
+    }
+
+    /// The feed for the sound of movies.
+    pub fn movie(&self) -> MovieFeed {
+        self.desk.movie()
+    }
+
+    /// Plays what comes through the feed of the movie.
+    pub fn start_movie(&mut self, rate: u32) {
+        self.desk.start_movie(rate, self.volumes.movie);
+    }
+
+    pub fn stop_movie(&mut self) {
+        self.desk.stop_movie();
     }
 
     pub fn set_volumes(&mut self, volumes: Volumes) {
         self.volumes = volumes;
+        self.desk.set_movie_volume(volumes.movie);
     }
 
     /// Changes the full level of sounds of a group that are asked for from now on.
@@ -708,7 +746,7 @@ impl Playing {
             _ => level,
         };
         let heard = match (kind, sound.request.place) {
-            (Kind::Placed, Some(place)) => place::sample(&self.listener, place, sound.reach, sound.hidden),
+            (Kind::Placed, Some(place)) => (self.rules.place)(&self.listener, place, sound.reach, sound.hidden),
             (Kind::Stream, Some(place)) => place::stream(&self.listener, place, sound.reach, sound.hidden),
             _ => Level { ears: [1.0; 2], room: 0.0 },
         };
@@ -726,7 +764,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::file::tests::wave;
     use crate::groups::tests::groups;
-    use crate::mixer::{Mixer, mixer};
 
     /// Sounds made up by a test.
     #[derive(Default)]
@@ -741,7 +778,7 @@ pub(crate) mod tests {
     }
 
     impl Library for MadeUp {
-        fn read(&self, file: SoundFile) -> Result<Option<Vec<u8>>, ReadError> {
+        fn sound(&self, file: SoundFile) -> Result<Option<Vec<u8>>, ReadError> {
             Ok(self.0.get(&file.name).cloned())
         }
     }
@@ -779,8 +816,7 @@ pub(crate) mod tests {
 
     impl Test {
         fn new(game: Game, rows: &[(SoundGroup, [u32; 6])]) -> Self {
-            let (desk, mixer) = mixer();
-            let mut playing = Playing::new(game, groups(rows), desk);
+            let (mut playing, mixer) = Playing::new(game, groups(rows));
             playing.set_volumes(Volumes { music: 1.0, voice: 1.0, effects: 1.0, movie: 1.0 });
             Self { playing, mixer, library: library() }
         }

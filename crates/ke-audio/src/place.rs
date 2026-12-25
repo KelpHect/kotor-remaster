@@ -1,24 +1,20 @@
 //! How the original places sounds between the ears. Listener and sounds are in the space of the game: metres, Z up.
 
+use std::f32::consts::{FRAC_1_SQRT_2, PI};
+
 use ke_frame::{Listener, Reach};
 use ke_math::Vec3;
 
 use crate::mixer::Level;
 
-/// What is heard of a short sound of full level, as "Miles Fast 2D Positional Audio" does it (`msssoft.m3d` 0x22401060).
+/// What is heard of a short sound of full level in K1, as "Miles Fast 2D Positional Audio" does it (`msssoft.m3d` 0x22401060).
 ///
 /// `hidden` is how much of it walls keep away, from 0 to 1.
-pub(crate) fn sample(listener: &Listener, place: Vec3, reach: Reach, hidden: f32) -> Level {
-    let away = place - listener.place;
-    let distance = away.length();
-    if distance > reach.far {
-        return Level::default();
-    }
-    let near = reach.near.max(1e-4);
-    let mut volume = if distance > near + 1e-4 { near / distance } else { 1.0 };
-    let direction = away.normalize_or_zero();
+pub(crate) fn between_ears(listener: &Listener, place: Vec3, reach: Reach, hidden: f32) -> Level {
+    let (direction, distance) = towards(listener, place);
+    let mut volume = falloff(distance, reach);
     // 0 is right, 1 is left.
-    let side = listener.forward.cross(listener.up).dot(direction).clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
+    let side = angle(listener.forward.cross(listener.up), direction) / PI;
     if listener.forward.dot(direction) < 0.0 {
         volume *= 0.75;
     }
@@ -27,18 +23,59 @@ pub(crate) fn sample(listener: &Listener, place: Vec3, reach: Reach, hidden: f32
     Level { ears: ears.map(|ear| ear * (1.0 - hidden)), room: loudness(ears) }
 }
 
+/// What is heard of a short sound of full level in K2, as Miles 9 does it (`Mss32.dll` 0x10015ec0).
+///
+/// It imagines a speaker on each side in front of the listener, and one behind because nothing else would be there. Each
+/// one gets the more, the smaller the angle to the sound is. What the last one gets goes to the others.
+pub(crate) fn between_speakers(listener: &Listener, place: Vec3, reach: Reach, hidden: f32) -> Level {
+    let (direction, distance) = towards(listener, place);
+    let volume = falloff(distance, reach);
+    let (ahead, right) = (listener.forward, listener.forward.cross(listener.up));
+    // This one is only heard where no direction is left.
+    let mut ears = [FRAC_1_SQRT_2; 2];
+    if distance > 1e-4 {
+        let closeness = [ahead - right, ahead + right, -ahead].map(|speaker| PI - angle(speaker, direction));
+        let sum: f32 = closeness.iter().sum();
+        let [left, right, behind] = closeness.map(|closeness| (closeness.powi(3) / sum).sqrt());
+        ears = [left, right].map(|ear| ((ear + behind / 6.0) / 3.0_f32.sqrt()).min(1.0));
+    }
+    // A sound in the middle of its own two channels has this much in each (0x10019280).
+    let middle = 0.5_f32.powf(0.3);
+    Level { ears: ears.map(|ear| ear * middle * volume * (1.0 - hidden)), room: volume }
+}
+
+/// Where a place lies, and how far away it is.
+fn towards(listener: &Listener, place: Vec3) -> (Vec3, f32) {
+    let away = place - listener.place;
+    (away.normalize_or_zero(), away.length())
+}
+
+/// The angle between two directions, where the second one has the length 1 or is none.
+fn angle(a: Vec3, b: Vec3) -> f32 {
+    a.normalize_or_zero().dot(b).clamp(-1.0, 1.0).acos()
+}
+
+/// How loud Miles leaves a sound at this distance. Each doubling takes half of it.
+fn falloff(distance: f32, reach: Reach) -> f32 {
+    let near = reach.near.max(1e-4);
+    match distance {
+        _ if distance > reach.far => 0.0,
+        _ if distance > near + 1e-4 => near / distance,
+        _ => 1.0,
+    }
+}
+
 /// What is heard of a streamed sound of full level, as the games do it themselves (K1 0x005dc560, K2 0x0070e2e0).
 pub(crate) fn stream(listener: &Listener, place: Vec3, reach: Reach, hidden: f32) -> Level {
     // The games take these for sounds without a place.
     if place == Vec3::ZERO || reach.far <= 0.0 || reach.near >= reach.far {
         return Level { ears: [1.0; 2], room: 0.0 };
     }
-    let away = place - listener.place;
-    let distance = away.length();
+    let (direction, distance) = towards(listener, place);
     let mut volume = if distance > reach.near { (reach.far - distance) / (reach.far - reach.near) } else { 1.0 };
-    let (direction, forward) = (away.normalize_or_zero(), listener.forward.normalize_or_zero());
+    let forward = listener.forward.normalize_or_zero();
     let ahead = direction.x * forward.x + direction.y * forward.y;
-    let is_right = match (forward.y > 0.0, away.y > 0.0, away.y >= 0.0) {
+    let is_right = match (forward.y > 0.0, direction.y > 0.0, direction.y >= 0.0) {
         (true, true, _) => forward.x < direction.x,
         (true, false, _) => forward.x > -direction.x,
         (false, _, true) => forward.x < -direction.x,
@@ -82,7 +119,7 @@ mod tests {
 
     #[test]
     fn short_sounds_are_shared_between_the_ears_by_their_angle() {
-        let heard = |x, y| sample(&listener(), at(x, y), REACH, 0.0);
+        let heard = |x, y| between_ears(&listener(), at(x, y), REACH, 0.0);
         close(heard(0.0, 3.0), [0.5, 0.5]);
         close(heard(3.0, 0.0), [0.0, 1.0]);
         close(heard(-3.0, 0.0), [1.0, 0.0]);
@@ -93,7 +130,7 @@ mod tests {
 
     #[test]
     fn short_sounds_lose_half_with_each_doubling_of_the_distance() {
-        let heard = |y| sample(&listener(), at(0.0, y), REACH, 0.0);
+        let heard = |y| between_ears(&listener(), at(0.0, y), REACH, 0.0);
         close(heard(5.0), [0.5, 0.5]);
         close(heard(10.0), [0.25, 0.25]);
         close(heard(20.0), [0.125, 0.125]);
@@ -102,12 +139,34 @@ mod tests {
 
     #[test]
     fn walls_keep_away_the_sound_but_not_its_echo() {
-        let open = sample(&listener(), at(3.0, 0.0), REACH, 0.0);
-        let hidden = sample(&listener(), at(3.0, 0.0), REACH, 0.4);
+        let open = between_ears(&listener(), at(3.0, 0.0), REACH, 0.0);
+        let hidden = between_ears(&listener(), at(3.0, 0.0), REACH, 0.4);
         close(hidden, [0.0, 0.6]);
         assert!((hidden.room - 1.0).abs() < 1e-5 && hidden.room == open.room);
-        let ahead = sample(&listener(), at(0.0, 3.0), REACH, 0.0);
+        let ahead = between_ears(&listener(), at(0.0, 3.0), REACH, 0.0);
         assert!((ahead.room - 0.5 / 0.5_f32.powf(0.3)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_second_game_never_leaves_an_ear_either() {
+        let heard = |x, y| between_speakers(&listener(), at(x, y), REACH, 0.0);
+        let middle = 0.5_f32.powf(0.3);
+        // Ahead each speaker is 45 degrees away and the one behind as far as possible: of 3/4, 3/4 and 0 of half a circle
+        // the power of 3 and the sum give the square root of 27/96 times pi, over that of 3.
+        let ahead = (27.0 / 96.0 * PI * PI / 3.0).sqrt();
+        close(heard(0.0, 3.0), [ahead * middle; 2]);
+        // On the right it is 1/4, 3/4 and 1/2, which is too much for the right ear.
+        let [near, behind] = [1.0 / 96.0, 8.0 / 96.0].map(|part: f32| (part * PI * PI).sqrt());
+        close(heard(3.0, 0.0), [(near + behind / 6.0) / 3.0_f32.sqrt() * middle, middle]);
+        let [left, right] = [heard(-3.0, 0.0), heard(3.0, 0.0)].map(|level| level.ears);
+        close(heard(-3.0, 0.0), [right[1], right[0]]);
+        assert!(left[0] > left[1]);
+        let back = (near + (64.0 / 96.0 * PI * PI).sqrt() / 6.0) / 3.0_f32.sqrt();
+        close(heard(0.0, -3.0), [back * middle; 2]);
+        close(heard(0.0, 10.0), [ahead * middle / 2.0; 2]);
+        close(heard(0.0, 0.0), [FRAC_1_SQRT_2 * middle; 2]);
+        assert_eq!(heard(0.0, 21.0), Level::default());
+        close(between_speakers(&listener(), at(0.0, 3.0), REACH, 0.5), [ahead * middle / 2.0; 2]);
     }
 
     #[test]
@@ -119,7 +178,7 @@ mod tests {
         // Straight ahead and straight behind there is no side: both ears are the same.
         close(heard(0.0, 3.0, 0.0), ears(0.5));
         close(heard(0.0, -3.0, 0.0), ears(0.5).map(|ear| ear * 0.875));
-        let half = std::f32::consts::FRAC_1_SQRT_2 / 2.0;
+        let half = FRAC_1_SQRT_2 / 2.0;
         close(heard(2.0, 2.0, 0.0), ears(1.0 - half));
         close(heard(-2.0, 2.0, 0.0), ears(half));
         close(heard(2.0, -2.0, 0.0), ears(1.0 - half).map(|ear| ear * (1.0 - half / 4.0)));

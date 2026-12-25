@@ -14,12 +14,11 @@ use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
-use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, WaitForSingleObject,
-};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::w;
 
 use crate::error::Context;
+use crate::thread::OnTime;
 use crate::{Error, Result};
 
 /// How many frames a second is made of.
@@ -112,7 +111,8 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Plays on one device after the other.
 fn play(fill: &mut impl FnMut(&mut [[f32; 2]]), shared: &Shared) {
     let _com = Com::new();
-    let _priority = Priority::raise();
+    // Without it the sound may stutter when the machine is busy.
+    let _on_time = OnTime::with(w!("Pro Audio"));
     while !shared.is_over.load(Ordering::Relaxed) {
         shared.has_changed.store(false, Ordering::Relaxed);
         let result = default_device().and_then(|device| {
@@ -287,27 +287,6 @@ impl Drop for Com {
             // SAFETY: it was started by this value, whose thread holds no COM object any more: those live in calls that
             // have returned.
             unsafe { CoUninitialize() };
-        }
-    }
-}
-
-/// Lets Windows run this thread before all others that don't make sound.
-struct Priority(Option<HANDLE>);
-
-impl Priority {
-    fn raise() -> Self {
-        let mut task = 0;
-        // SAFETY: the name is a constant and the number lives until the call returns. If it fails, the thread has the usual
-        // priority.
-        Self(unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) }.ok())
-    }
-}
-
-impl Drop for Priority {
-    fn drop(&mut self) {
-        if let Some(handle) = self.0 {
-            // SAFETY: the handle is from this thread and is given back once.
-            let _ = unsafe { AvRevertMmThreadCharacteristics(handle) };
         }
     }
 }

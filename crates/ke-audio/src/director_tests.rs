@@ -4,11 +4,10 @@ use ke_formats::{Game, ResRef};
 use ke_frame::{
     AmbienceChange, AreaAmbience, AreaMusic, AreaSound, Bark, Footstep, Maker, MusicChange, ObjectId, Reach, Role,
     RoomSound, Sound, SoundChange, SoundEvent, SoundGroup, SoundId, SoundMode, SoundObject, SoundObjectChange,
-    SoundTimes, TimeOfDay, Voice,
+    SoundSettings, SoundTimes, TimeOfDay, Voice,
 };
 use ke_math::Vec3;
 
-use crate::groups::Volumes;
 use crate::groups::tests::groups;
 use crate::mixer::RATE;
 use crate::playing::tests::MadeUp;
@@ -63,6 +62,11 @@ pub(crate) fn library() -> MadeUp {
     library
 }
 
+/// Everything as loud as possible.
+pub(crate) fn full() -> SoundSettings {
+    SoundSettings { music: 100, voices: 100, effects: 100, movies: 100, ..SoundSettings::default() }
+}
+
 struct Test {
     studio: Studio,
     step: u64,
@@ -74,7 +78,7 @@ struct Test {
 impl Test {
     fn new(game: Game) -> Self {
         let mut studio = Studio::new(tables(game), Box::new(library()));
-        studio.set(Setting::Volumes(Volumes { music: 1.0, voice: 1.0, effects: 1.0, movie: 1.0 }));
+        studio.set(Setting::Player(full()));
         Self { studio, step: 0, events: Vec::new(), is_paused: false }
     }
 
