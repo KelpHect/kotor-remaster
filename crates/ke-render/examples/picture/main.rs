@@ -220,8 +220,7 @@ impl Studio {
         };
         let mut renderer = Renderer::new(&device, assets.clone(), Format::Rgba8Unorm)?;
         renderer.set_look(options.look)?;
-        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        renderer.set_surfaces(SurfaceBook::read(&content.join("surfaces"))?);
+        renderer.set_surfaces(SurfaceBook::read(&content()?.join("surfaces"))?);
         for (field, json) in &options.settings {
             ke_reflect::write_part(renderer.remaster_settings_mut(), field, &Json::parse(json)?)?;
         }
@@ -348,8 +347,13 @@ fn seconds(snapshot: &Snapshot) -> f32 {
 /// The game, and for the Remaster our own content over it.
 fn layers(options: &Options, resources: &Resources) -> Result<Layers, Box<dyn Error>> {
     let layers = Layers::new(resources.clone());
-    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-    Ok(if options.look == Look::Remaster { layers.with_folder(Layer::Remaster, content)? } else { layers })
+    Ok(if options.look == Look::Remaster { layers.with_folder(Layer::Remaster, content()?)? } else { layers })
+}
+
+/// The folder of our own content.
+fn content() -> Result<PathBuf, Box<dyn Error>> {
+    let here = std::env::var_os("CARGO_MANIFEST_DIR").ok_or("only `cargo run` knows where our own content is")?;
+    Ok(Path::new(&here).join("../../content"))
 }
 
 fn ms(time: Duration) -> f64 {
