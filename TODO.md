@@ -63,11 +63,13 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 
 - [x] G1: file formats and resource search order of both games. Every reader is also fed damaged and cut-off files, so that a broken mod can't crash the game. All 146,000 resources of both installs read; archives, 2DA and GFF files and the original's K1 saves are written back byte for byte. Not tried: an install in another language than English, and saves of K2.
 - [x] G2: script virtual machine and action tables, separate from the game world. Every script of both games runs as on the C++ engine.
-- [x] G3: rules, character sheets, items (`crates/ke-rules`), for both games, checked on all 3,700 creature templates. Open: K2's Force Body (powers paid with hit points) and its bonus to computer use.
-- [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id.
+- [x] G3: rules, character sheets, items (`crates/ke-rules`), for both games, checked on all 3,700 creature templates. Open: K2's bonus to computer use.
+- [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id. Every family is in place and tested with the files of both games. Of the script actions that shipped scripts call, 7 of K1 and 8 of K2 have no handler yet, nearly all of them small (`cargo test -p ke-game --test installs -- --ignored --nocapture` lists them). Saves of K1 made by the original load and go on.
+  - open: Force powers chosen from the display, casting and shots that are seen and heard, laying mines, the camera of a defeat
+  - open: comparing whole runs with the recordings of the original
   - developer console: go to any area, set a quest state, give an item, change the party
   - object inspector: click anything to see its state, action queue, effects and variables
-- [ ] G5: the interface crate `ke-ui` with the front end, all screens and the heads-up display, minigames, movies, audio. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF, environment reverb and screen reader support belong here.
+- [ ] G5: the interface crate `ke-ui` with the front end, all screens and the heads-up display, minigames, movies, audio. K1's are in the program and tested there without a window: main menu, character creation, new levels, display, conversations, menu pages, shops, boxes, workbench, galaxy map, Pazaak, races and turrets. Open: K2's own layouts and screens, and playing all of it in a window by hand. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF, environment reverb and screen reader support belong here.
 - [ ] G6: both campaigns from start to finish, with all quests and minigames.
 
 The C++ engine gets no more fixes. It is known to be wrong in many places and stays only as a help for comparing until the Rust engine replaces it. What the original does is read from its executables with Hydralysis; docs/recon has what was learned.
