@@ -25,6 +25,8 @@ pub struct Studio {
     target: Texture,
     /// The time of the next picture.
     pub seconds: f32,
+    /// The changes of the assets up to here are in the last picture.
+    seen: u64,
     folder: PathBuf,
 }
 
@@ -69,6 +71,7 @@ impl Studio {
             device,
             assets,
             seconds: 0.0,
+            seen: 0,
             folder,
         }
     }
@@ -76,17 +79,23 @@ impl Studio {
     /// The picture of a moment, once everything in it is loaded.
     pub fn picture(&mut self, before: &Snapshot, after: &Snapshot, fraction: f32, camera: Camera) -> Picture {
         let shot = Shot { before, after, fraction, camera, seconds: self.seconds };
-        // The first frame asks for the models, and the next ones for what those need, such as the ground under grass.
-        self.frame(&shot);
-        for _ in 0..10 {
+        let picture = self.complete(|studio| studio.frame(&shot));
+        assert!(self.renderer.is_complete());
+        picture
+    }
+
+    /// Draws until nothing is missing any more. The first picture asks for the models, and what is loaded may ask for more.
+    fn complete(&mut self, mut draw: impl FnMut(&mut Self) -> Picture) -> Picture {
+        loop {
+            // What is there by now will be in the picture.
+            self.assets.changes(&mut self.seen);
+            let picture = draw(self);
             assert!(self.assets.wait(Duration::from_secs(30)), "still loading: {:?}", self.assets);
             assert_eq!(self.assets.problems(), []);
-            let picture = self.frame(&shot);
-            if self.renderer.is_complete() {
+            if self.assets.changes(&mut self.seen).is_empty() {
                 return picture;
             }
         }
-        panic!("every frame asks for something else: {:?}", self.assets);
     }
 
     fn frame(&mut self, shot: &Shot<'_>) -> Picture {
@@ -115,11 +124,7 @@ impl Studio {
                 renderer.draw_interface(frame, list, &pictures, output, Contents::Clear([0.0; 4]))
             })
         };
-        // The first frame asks for the models.
-        draw(self);
-        assert!(self.assets.wait(Duration::from_secs(30)), "still loading: {:?}", self.assets);
-        assert_eq!(self.assets.problems(), []);
-        draw(self)
+        self.complete(draw)
     }
 
     /// The picture that some passes make.

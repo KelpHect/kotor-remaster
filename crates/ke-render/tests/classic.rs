@@ -579,7 +579,6 @@ fn with_blur_something_of_every_picture_is_left_in_the_next() {
         studio.seconds += steps / 60.0;
         color(&studio.picture(&snapshot, &snapshot, 1.0, away), MIDDLE, MIDDLE)[0]
     };
-    // The studio draws every picture twice, but the second one takes no time.
     // 0.9 * 255 = 229.5
     assert!((229..=230).contains(&brightness(1.0)), "a tenth goes in a sixtieth of a second");
     assert!((185..=186).contains(&brightness(2.0)), "and as much in the same time with fewer pictures");
