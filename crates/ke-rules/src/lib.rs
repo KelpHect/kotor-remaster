@@ -7,19 +7,37 @@
 
 mod ability;
 mod alignment;
+mod base_item;
 mod bonus;
+mod class;
 mod damage_type;
 mod dice;
 mod effect;
+mod feat;
+mod ids;
+mod power;
+mod rules;
+mod skill;
+mod table;
+#[cfg(test)]
+mod testing;
 
 pub use ability::{Abilities, Ability, modifier};
 pub use alignment::{Alignment, AlignmentGroup};
+pub use base_item::{BaseItem, Wearer, Wield};
 pub use bonus::{
     DefenceBonus, ability_bonus, attack_bonus, damage_immunity, force_resistance, save_bonus, skill_bonus,
 };
+pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
 pub use damage_type::DamageTypes;
 pub use dice::Dice;
 pub use effect::{
-    Change, Danger, DefencePart, Effect, EffectKind, Immunity, ItemKey, Opponent, Race, Save, Skill, Source, Strike,
-    Versus, WeaponPlace, is_immune,
+    Change, Danger, DefencePart, Effect, EffectKind, Immunity, ItemKey, Opponent, Race, Save, Source, Strike, Versus,
+    WeaponPlace, is_immune,
 };
+pub use feat::Feat;
+pub use ids::{BaseItemId, ClassId, FeatId, PowerId};
+pub use power::{ForceCosts, Power, PowerKind, Side};
+pub use rules::Rules;
+pub use skill::{Skill, SkillRule};
+pub use table::TableError;

@@ -1,4 +1,4 @@
-use crate::{Ability, AlignmentGroup, DamageTypes};
+use crate::{Ability, AlignmentGroup, DamageTypes, Skill};
 
 /// An effect on a creature that changes a number or keeps other effects away.
 ///
@@ -212,38 +212,6 @@ pub enum Danger {
     Ion = 16,
     Blaster = 17,
     Paralysis = 18,
-}
-
-/// The skills of both games, by their row in `skills.2da`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Skill {
-    ComputerUse,
-    Demolitions,
-    Stealth,
-    Awareness,
-    Persuade,
-    Repair,
-    Security,
-    TreatInjury,
-}
-
-impl Skill {
-    /// All of them, by number.
-    pub const ALL: [Self; 8] = [
-        Self::ComputerUse,
-        Self::Demolitions,
-        Self::Stealth,
-        Self::Awareness,
-        Self::Persuade,
-        Self::Repair,
-        Self::Security,
-        Self::TreatInjury,
-    ];
-
-    /// The skill with this number.
-    pub fn from_number(number: i32) -> Option<Self> {
-        usize::try_from(number).ok().and_then(|index| Self::ALL.get(index)).copied()
-    }
 }
 
 /// What a creature can be immune to, with the numbers that scripts use.

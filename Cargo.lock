@@ -108,6 +108,9 @@ version = "0.1.0"
 [[package]]
 name = "ke-rules"
 version = "0.1.0"
+dependencies = [
+ "ke-formats",
+]
 
 [[package]]
 name = "ke-script"
