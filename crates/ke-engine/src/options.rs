@@ -1,17 +1,26 @@
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::str::FromStr;
+
+use ke_formats::Game;
+
+use crate::program::Wanted;
 
 /// What the command line asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     /// Only tell what the options are.
     pub help: bool,
+    /// What the program shall do.
+    pub wanted: Wanted,
+    /// Keep settings, saved games and logs in this folder.
+    pub data: Option<PathBuf>,
     /// End the program after this many frames.
     pub frames: Option<u32>,
     /// Draw no more than this many frames in a second.
     pub cap: Option<NonZeroU32>,
-    /// Cover the whole display from the start.
-    pub full_screen: bool,
+    /// Cover the whole display from the start, or don't, whatever the settings say.
+    pub full_screen: Option<bool>,
     /// Never show the window.
     pub hidden: bool,
     /// Draw on the processor instead of the graphics card, for tests.
@@ -33,13 +42,21 @@ pub enum Fault {
     Device,
     /// The program finds a fault in itself.
     Panic,
+    /// Native code fails, such as a driver.
+    Native,
 }
 
 pub const USAGE: &str = "\
 usage: ke-engine [options]
 
+  --game GAME    play this game when both are installed: k1 or k2
+  --install DIR  the folder of an installed game; without it, it is looked for where Steam and GOG put it
+  --skip-intro   go to the main menu at once
+  --silent       play no sound
   --full-screen  cover the whole display; Alt+Enter switches at any time
+  --window       don't cover the whole display
   --cap N        draw no more than N frames in a second
+  --data DIR     keep settings, saved games and logs in this folder instead of %LOCALAPPDATA%\\kotor-remaster
 
 For tools:
   --tools        let the program ke of the same Windows user give commands: `ke --running describe`
@@ -52,32 +69,41 @@ For tests and measurements:
   --hidden       never show the window
   --software     draw on the processor; needs the files of a development build
   --validate     check every graphics call and shader, and fail when one was wrong; needs the same files
-  --fail WHAT    lose the graphics device (device) or panic (panic) in the last frame";
+  --fail WHAT    lose the graphics device (device), panic (panic) or fail in native code (native) in the last frame";
 
 impl Options {
-    /// Whether somebody sits in front of the program who can read and close a message.
-    pub fn is_attended(&self) -> bool {
-        !self.hidden && !self.serve && self.frames.is_none()
-    }
-
     /// Reads the arguments that follow the program's name.
     pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut options = Self::default();
         let mut arguments = arguments.into_iter();
         while let Some(argument) = arguments.next() {
+            let mut value = || arguments.next().ok_or_else(|| format!("{argument} needs a value"));
             match argument.as_str() {
                 "--help" => options.help = true,
-                "--frames" => options.frames = Some(number(&argument, arguments.next())?),
-                "--cap" => options.cap = Some(number(&argument, arguments.next())?),
-                "--full-screen" => options.full_screen = true,
+                "--game" => {
+                    options.wanted.game = match value()?.as_str() {
+                        "k1" => Some(Game::K1),
+                        "k2" => Some(Game::K2),
+                        _ => return Err("--game needs k1 or k2".into()),
+                    }
+                }
+                "--install" => options.wanted.installs.push(value()?.into()),
+                "--skip-intro" => options.wanted.skips_intro = true,
+                "--silent" => options.wanted.is_silent = true,
+                "--data" => options.data = Some(value()?.into()),
+                "--frames" => options.frames = Some(number(&argument, &value()?)?),
+                "--cap" => options.cap = Some(number(&argument, &value()?)?),
+                "--full-screen" => options.full_screen = Some(true),
+                "--window" => options.full_screen = Some(false),
                 "--hidden" => options.hidden = true,
                 "--software" => options.software = true,
                 "--validate" => options.validate = true,
                 "--fail" => {
-                    options.fail = match arguments.next().as_deref() {
-                        Some("device") => Some(Fault::Device),
-                        Some("panic") => Some(Fault::Panic),
-                        _ => return Err("--fail needs device or panic".into()),
+                    options.fail = match value()?.as_str() {
+                        "device" => Some(Fault::Device),
+                        "panic" => Some(Fault::Panic),
+                        "native" => Some(Fault::Native),
+                        _ => return Err("--fail needs device, panic or native".into()),
                     }
                 }
                 "--serve" => options.serve = true,
@@ -88,13 +114,13 @@ impl Options {
                 },
             }
         }
+        options.wanted.is_attended = !options.hidden && !options.serve && options.frames.is_none();
         Ok(options)
     }
 }
 
 /// Reads the number that follows an option.
-fn number<T: FromStr>(option: &str, text: Option<String>) -> Result<T, String> {
-    let text = text.ok_or_else(|| format!("{option} needs a number"))?;
+fn number<T: FromStr>(option: &str, text: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("{option} {text}: not a number that makes sense here"))
 }
 
@@ -108,25 +134,39 @@ mod tests {
 
     #[test]
     fn options_are_read_in_any_order() {
+        let wanted = Wanted { installs: vec!["a".into(), "b".into()], game: Some(Game::K2), ..Wanted::default() };
         let options = Options {
+            wanted,
             frames: Some(30),
             cap: NonZeroU32::new(60),
             software: true,
+            full_screen: Some(false),
             fail: Some(Fault::Panic),
             tools: Some("two".into()),
             ..Options::default()
         };
-        assert_eq!(parse("--software --tools=two --frames 30 --cap 60 --fail panic"), Ok(options));
+        let line =
+            "--software --tools=two --install a --frames 30 --game k2 --cap 60 --fail panic --install b --window";
+        assert_eq!(parse(line), Ok(options));
         assert_eq!(parse("--tools").map(|options| options.tools), Ok(Some("engine".into())));
-        assert_eq!(parse(""), Ok(Options::default()));
+    }
+
+    #[test]
+    fn nobody_reads_the_messages_of_a_test() {
+        let is_attended = |line| parse(line).map(|options| options.wanted.is_attended);
+        assert_eq!(is_attended("--skip-intro"), Ok(true));
+        for line in ["--hidden", "--serve", "--frames 1"] {
+            assert_eq!(is_attended(line), Ok(false), "{line}");
+        }
     }
 
     #[test]
     fn mistakes_are_named() {
-        assert_eq!(parse("--frames"), Err("--frames needs a number".into()));
+        assert_eq!(parse("--frames"), Err("--frames needs a value".into()));
         assert_eq!(parse("--frames many"), Err("--frames many: not a number that makes sense here".into()));
         assert_eq!(parse("--cap 0"), Err("--cap 0: not a number that makes sense here".into()));
-        assert_eq!(parse("--fail"), Err("--fail needs device or panic".into()));
+        assert_eq!(parse("--fail badly"), Err("--fail needs device, panic or native".into()));
+        assert_eq!(parse("--game k3"), Err("--game needs k1 or k2".into()));
         assert_eq!(parse("--hiden"), Err("unknown option --hiden".into()));
     }
 }

@@ -10,7 +10,7 @@ use std::time::Duration;
 use ke_assets::{Assets, Layers, Options};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::model::made_up;
-use ke_formats::{ArchiveWriter, Game, Install, ResId, ResRef, ResType, RimLayout, StoredName};
+use ke_formats::{ArchiveWriter, Game, Install, ResRef, ResType, RimLayout};
 use ke_jobs::Background;
 
 /// More memory than any made-up content takes.
@@ -29,10 +29,7 @@ impl TestInstall {
     /// A game whose base archive holds these files.
     pub fn new(test: &str, base: &[(&str, Vec<u8>)]) -> Self {
         let this = Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{test} {}", std::process::id())));
-        let (key, bif) = key_and_bif(base);
-        this.write("chitin.key", &key);
-        this.write("data/base.bif", &bif);
-        this.write("swkotor.exe", b"");
+        ke_formats::made_up::install(&this.0, Game::K1, base);
         this.write("Override/readme.txt", b"");
         this
     }
@@ -85,38 +82,6 @@ pub fn waiting_assets(layers: Layers) -> (Assets, Sender<()>) {
     // Requests that are dropped before their work has begun skip it.
     busy.recv().expect("the thread runs");
     (Assets::new(layers, &background, &Options { store: None, budget: PLENTY }), release)
-}
-
-/// A key file that lists these files, and the archive that holds them.
-fn key_and_bif(files: &[(&str, Vec<u8>)]) -> (Vec<u8>, Vec<u8>) {
-    let words = |values: &[u32]| values.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<u8>>();
-    let count = files.len() as u32;
-    let mut bif = b"BIFFV1  ".to_vec();
-    bif.extend(words(&[count, 0, 20]));
-    let mut offset = 20 + count * 16;
-    for (number, (_, content)) in (0..).zip(files) {
-        bif.extend(words(&[number, offset, content.len() as u32, 0]));
-        offset += content.len() as u32;
-    }
-    files.iter().for_each(|(_, content)| bif.extend(content));
-
-    let path = b"data\\base.bif\0";
-    let mut key = b"KEY V1  ".to_vec();
-    key.extend(words(&[1, count, 64, 76 + path.len() as u32]));
-    key.resize(64, 0);
-    key.extend(words(&[bif.len() as u32, 76]));
-    key.extend((path.len() as u16).to_le_bytes());
-    key.extend(1_u16.to_le_bytes());
-    key.extend(path);
-    for (number, (name, _)) in (0_u32..).zip(files) {
-        let (name, extension) = name.split_once('.').expect("a name with an extension");
-        let id =
-            ResId::new(ResRef::new(name).expect("short"), ResType::from_extension(extension).expect("a known type"));
-        key.extend(StoredName::from(id.name).to_bytes());
-        key.extend(id.kind.0.to_le_bytes());
-        key.extend(number.to_le_bytes());
-    }
-    (key, bif)
 }
 
 /// A TGA picture of one colour.

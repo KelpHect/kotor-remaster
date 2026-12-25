@@ -1,6 +1,6 @@
 [package]
 name = "ke-engine"
-description = "The program: window, input, frame loop, command line and settings."
+description = "The program: from its start over the main menu into a game and back."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,17 +8,29 @@ publish.workspace = true
 
 [dependencies]
 ke-assets.workspace = true
+ke-audio.workspace = true
+ke-formats.workspace = true
+ke-frame.workspace = true
+ke-game.workspace = true
 ke-gpu.workspace = true
+ke-graph.workspace = true
+ke-jobs.workspace = true
 ke-log.workspace = true
+ke-math.workspace = true
+ke-movie.workspace = true
 ke-platform.workspace = true
 ke-play.workspace = true
 ke-reflect.workspace = true
+ke-render.workspace = true
 ke-tools.workspace = true
+ke-ui.workspace = true
 
 [build-dependencies]
 ke-hlsl.workspace = true
 
 [dev-dependencies]
+ke-formats = { workspace = true, features = ["test-util"] }
+ke-movie = { workspace = true, features = ["test-util"] }
 ke-platform = { workspace = true, features = ["test-util"] }
 
 [lints]

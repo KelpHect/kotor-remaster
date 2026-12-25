@@ -99,10 +99,16 @@ impl Quads {
         output: TextureId<'f>,
         contents: Contents<[f32; 4]>,
     ) -> Result<(), RenderError> {
-        if rows.is_empty() && contents == Contents::Keep {
+        if rows.is_empty() {
+            if contents != Contents::Keep {
+                let mut pass = frame.pass("interface");
+                pass.color(output, contents);
+                // To Direct3D, starting no shaders at all is a mistake.
+                pass.record(|_| ());
+            }
             return Ok(());
         }
-        let mut bytes = vec![0; rows.len().max(1) * QuadRow::SIZE];
+        let mut bytes = vec![0; rows.len() * QuadRow::SIZE];
         for (row, bytes) in rows.iter().zip(bytes.as_chunks_mut::<{ QuadRow::SIZE }>().0) {
             row.write(bytes);
         }

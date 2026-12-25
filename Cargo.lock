@@ -38,13 +38,23 @@ name = "ke-engine"
 version = "0.1.0"
 dependencies = [
  "ke-assets",
+ "ke-audio",
+ "ke-formats",
+ "ke-frame",
+ "ke-game",
  "ke-gpu",
+ "ke-graph",
  "ke-hlsl",
+ "ke-jobs",
  "ke-log",
+ "ke-math",
+ "ke-movie",
  "ke-platform",
  "ke-play",
  "ke-reflect",
+ "ke-render",
  "ke-tools",
+ "ke-ui",
 ]
 
 [[package]]

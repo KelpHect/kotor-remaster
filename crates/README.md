@@ -22,9 +22,10 @@ cargo run -p ke-engine
 cargo run -p ke-engine -- --help
 ```
 
-So far it opens a window on the graphics card and clears it. The log is `engine.log` in `%LOCALAPPDATA%\kotor-remaster`. When
-the program fails, it leaves a folder in `crashes` beside the log: a report, and after a hang of the graphics card a
-DirectX dump file for PIX.
+So far it finds the installed games, plays their first movies and opens the main menu with its options. Settings, the log
+`engine.log` and everything else that it writes lie in `%LOCALAPPDATA%\kotor-remaster`, or in the folder of `--data`. When
+the program fails, it leaves a folder in `crashes` beside the log: a report, after a failure in native code a small dump, and
+after a hang of the graphics card a DirectX dump file for PIX.
 
 - `--software --validate --hidden --frames 100` draws on the processor with every check on. New GPU work runs like this first.
 - The last line of the log tells how evenly the frames came. With `--full-screen --cap 100 --frames 500` it also tells
@@ -45,6 +46,14 @@ target\debug\ke --running parts world objects.all
 target\debug\ke --running change world objects.all[30].hit_points 7
 target\debug\ke --running undo
 target\debug\ke --running quit
+```
+
+The screens work the same way, with a window (`ke-engine --tools`) or without one:
+
+```bat
+target\debug\ke --running screens
+target\debug\ke --running press BTN_OPTIONS
+target\debug\ke --running window_picture C:\Temp\options.png
 ```
 
 `ke describe NAME` describes a command, a target or a type with units and allowed values. `ke mcp` serves the same commands

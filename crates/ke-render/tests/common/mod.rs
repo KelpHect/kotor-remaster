@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ke_assets::{Assets, Hold, Layers, Priority};
-use ke_formats::{Install, ResId, ResRef, ResType, StoredName};
+use ke_formats::{Game, Install};
 use ke_frame::{Camera, DrawList, Snapshot};
 use ke_gpu::{AdapterChoice, Device, DeviceDesc, Format, Texture, TextureDesc, TextureUsage, Validation};
 use ke_graph::{Contents, Extent, Frame, Graph, Picture, TextureId};
@@ -34,12 +34,7 @@ impl Studio {
     pub fn new(test: &str, files: &[(&str, Vec<u8>)]) -> Self {
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
         let _ = fs::remove_dir_all(&folder);
-        let (key, bif) = key_and_bif(files);
-        for (place, bytes) in [("chitin.key", key), ("data/base.bif", bif), ("swkotor.exe", Vec::new())] {
-            let path = folder.join(place);
-            fs::create_dir_all(path.parent().expect("a folder")).expect("the folder for tests can be written");
-            fs::write(path, bytes).expect("the folder for tests can be written");
-        }
+        ke_formats::made_up::install(&folder, Game::K1, files);
         let install = Install::open(&folder).expect("the made-up install is complete");
         let background = Background::new(2).expect("threads start");
         let assets = Assets::new(
@@ -167,36 +162,4 @@ pub fn tga(width: u8, height: u8, pixel: impl Fn(u8, u8) -> [u8; 4]) -> Vec<u8> 
         file.extend([blue, green, red, alpha]);
     }
     file
-}
-
-/// A key file that lists these files, and the archive that holds them.
-fn key_and_bif(files: &[(&str, Vec<u8>)]) -> (Vec<u8>, Vec<u8>) {
-    let words = |values: &[u32]| values.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<u8>>();
-    let count = files.len() as u32;
-    let mut bif = b"BIFFV1  ".to_vec();
-    bif.extend(words(&[count, 0, 20]));
-    let mut offset = 20 + count * 16;
-    for (number, (_, content)) in (0..).zip(files) {
-        bif.extend(words(&[number, offset, content.len() as u32, 0]));
-        offset += content.len() as u32;
-    }
-    files.iter().for_each(|(_, content)| bif.extend(content));
-
-    let path = b"data\\base.bif\0";
-    let mut key = b"KEY V1  ".to_vec();
-    key.extend(words(&[1, count, 64, 76 + path.len() as u32]));
-    key.resize(64, 0);
-    key.extend(words(&[bif.len() as u32, 76]));
-    key.extend((path.len() as u16).to_le_bytes());
-    key.extend(1_u16.to_le_bytes());
-    key.extend(path);
-    for (number, (name, _)) in (0_u32..).zip(files) {
-        let (name, extension) = name.split_once('.').expect("a name with an extension");
-        let id =
-            ResId::new(ResRef::new(name).expect("short"), ResType::from_extension(extension).expect("a known type"));
-        key.extend(StoredName::from(id.name).to_bytes());
-        key.extend(id.kind.0.to_le_bytes());
-        key.extend(number.to_le_bytes());
-    }
-    (key, bif)
 }

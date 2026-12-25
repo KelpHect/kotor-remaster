@@ -1,105 +1,202 @@
 //! The render thread.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::thread;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use ke_gpu::{
-    AdapterChoice, AntiLag, Attachment, Barrier, Device, DeviceDesc, GpuError, LoadOp, OutputMode, Pacing, QueueKind,
-    SwapChain, Use, Validation,
-};
-use ke_platform::{Event, WindowHandle};
+use ke_gpu::{AdapterChoice, AntiLag, Device, DeviceDesc, Format, GpuError, OutputMode, Pacing, SwapChain, Validation};
+use ke_platform::{Event, Pads, WindowHandle};
 
 use crate::crash;
+use crate::exchange::{Exchange, Moment};
 use crate::failure::Failure;
+use crate::folders::Folders;
+use crate::front::Front;
 use crate::options::{Fault, Options};
-use crate::pacing::{Pacer, Timeline};
+use crate::pacing::Pacer;
+use crate::painter::Painter;
+use crate::screens::Glance;
 
-/// Draws until the player closes the window or the asked number of frames is done.
-pub fn run(window: WindowHandle, events: &Receiver<Event>, options: &Options) -> Result<(), Failure> {
-    let device = open_device(options)?;
+/// Runs the screens and draws until the program ends or the asked number of frames is done.
+pub fn run(
+    window: WindowHandle,
+    events: &Receiver<Event>,
+    exchange: &Arc<Exchange>,
+    front: Front,
+    options: &Options,
+    folders: &Folders,
+) -> Result<(), Failure> {
+    let device = open_device(options, Some(folders))?;
     let _watched = crash::watch_device(&device);
-    let result = show_frames(&device, window, events, options);
-    if let Err(failure @ (Failure::Gpu(_) | Failure::System(_))) = &result {
+    let result = Loop::new(&device, window, exchange, front, options).and_then(|mut this| this.run(events));
+    if let Err(failure @ (Failure::Gpu(_) | Failure::Render(_) | Failure::System(_))) = &result {
         // Here and now the device can still say why.
         crash::write(&failure.to_string(), None);
     }
-    result
-}
-
-fn show_frames(
-    device: &Device,
-    window: WindowHandle,
-    events: &Receiver<Event>,
-    options: &Options,
-) -> Result<(), Failure> {
-    let mut view = View::default();
-    view.update(events);
-    if view.closing {
-        return Ok(());
-    }
-    let mut chain = SwapChain::new(device, window, view.size, OutputMode::Sdr)?;
-    let anti_lag = AntiLag::new(device);
-    ke_log::info!("AMD Anti-Lag 2: {}", if anti_lag.is_some() { "on" } else { "not offered by the driver" });
-    let (mut pacer, mut timeline) = (Pacer::default(), Timeline::default());
-    let mut frames = 0;
-    while options.frames.is_none_or(|limit| frames < limit) {
-        if let Some(cap) = options.cap {
-            pacer.wait(Duration::from_secs(1) / cap.get());
-        }
-        let ready = chain.wait_ready(Duration::from_secs(1));
-        if let Some(anti_lag) = &anti_lag {
-            anti_lag.wait();
-        }
-        // What happened to the window is read after all waiting, so that the picture shows the newest.
-        let interrupted = view.update(events);
-        let input_read = Instant::now();
-        if view.closing {
-            break;
-        }
-        if !ready {
-            // A removed device never finishes the frames that are on their way.
-            device.check()?;
-            continue;
-        }
-        if interrupted {
-            timeline.pause();
-        }
-        if view.size != chain.size() {
-            chain.resize(view.size)?;
-        }
-        if frames + 1 == options.frames.unwrap_or(1) {
-            provoke(options.fail, device);
-        }
-        draw(device, &chain)?;
-        let presented = chain.present(Pacing::VSync)?;
-        device.end_frame();
-        frames += 1;
-        timeline.sent(presented.frame, input_read);
-        if let Some(shown) = chain.shown() {
-            timeline.saw(shown);
-        }
-        if frames == 1 {
-            ke_log::info!("the first frame is on its way");
-            if !options.hidden {
-                window.show();
-            }
-        }
-        if interrupted || frames == 1 {
-            ke_log::debug!("the picture is {} by {} pixels", view.size[0], view.size[1]);
-        }
-        if presented.unseen && !options.hidden {
-            // Windows doesn't hold back frames that nobody can see.
-            timeline.pause();
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-    drop(chain);
+    result?;
     device.wait_idle()?;
-    ke_log::info!("{frames} frames: {timeline}");
     let mistakes = device.take_messages().iter().filter(|message| message.is_problem).count();
     if mistakes == 0 { Ok(()) } else { Err(Failure::Validation(mistakes)) }
+}
+
+/// What the thread works with from one frame to the next.
+struct Loop<'a> {
+    device: &'a Device,
+    window: WindowHandle,
+    exchange: &'a Exchange,
+    options: &'a Options,
+    front: Front,
+    painter: Painter,
+    /// There is none before the window has a size.
+    chain: Option<SwapChain>,
+    anti_lag: Option<AntiLag>,
+    pacer: Pacer,
+    pads: Pads,
+    view: View,
+    /// When the last picture was.
+    last: Instant,
+    frames: u32,
+}
+
+/// The picture is dark for as long as this at most before the next look at the window, when nobody can see it.
+const UNSEEN: Duration = Duration::from_millis(50);
+
+/// No picture brings more time than this to the screens, whatever has held up the program.
+const LONGEST_FRAME: f32 = 0.25;
+
+impl<'a> Loop<'a> {
+    fn new(
+        device: &'a Device,
+        window: WindowHandle,
+        exchange: &'a Exchange,
+        front: Front,
+        options: &'a Options,
+    ) -> Result<Self, Failure> {
+        let anti_lag = AntiLag::new(device);
+        ke_log::info!("AMD Anti-Lag 2: {}", if anti_lag.is_some() { "on" } else { "not offered by the driver" });
+        Ok(Self {
+            device,
+            window,
+            exchange,
+            options,
+            front,
+            painter: Painter::new(device, Format::Bgra8Unorm)?,
+            chain: None,
+            anti_lag,
+            pacer: Pacer::default(),
+            pads: Pads::default(),
+            view: View::default(),
+            last: Instant::now(),
+            frames: 0,
+        })
+    }
+
+    fn run(&mut self, events: &Receiver<Event>) -> Result<(), Failure> {
+        while !self.exchange.is_over() && self.options.frames.is_none_or(|limit| self.frames < limit) {
+            if !self.wait_for_display()? {
+                continue;
+            }
+            // What happened to the window is read after all waiting, so that the picture shows the newest.
+            let news = self.view.update(events);
+            if self.view.is_closing {
+                break;
+            }
+            self.frame(&news)?;
+        }
+        ke_log::info!("{} frames: {}", self.frames, self.front.timeline);
+        Ok(())
+    }
+
+    /// Waits until the display can take another picture. Says whether it can.
+    fn wait_for_display(&mut self) -> Result<bool, Failure> {
+        let Some(chain) = self.chain.as_ref().filter(|_| !self.view.is_hidden()) else { return Ok(true) };
+        if let Some(cap) = self.options.cap {
+            self.pacer.wait(Duration::from_secs(1) / cap.get());
+        }
+        let is_ready = chain.wait_ready(Duration::from_secs(1));
+        if let Some(anti_lag) = &self.anti_lag {
+            anti_lag.wait();
+        }
+        if !is_ready {
+            // A removed device never finishes the frames that are on their way.
+            self.device.check()?;
+        }
+        Ok(is_ready)
+    }
+
+    fn frame(&mut self, news: &News) -> Result<(), Failure> {
+        let input_read = Instant::now();
+        let seconds = (input_read - std::mem::replace(&mut self.last, input_read)).as_secs_f32().min(LONGEST_FRAME);
+        if !self.view.is_hidden() {
+            self.front.size = self.view.size;
+        }
+        for question in self.exchange.take_questions() {
+            question(&mut self.front);
+        }
+        if let Some(moments) = self.exchange.moments() {
+            self.show(&moments, news, seconds);
+        }
+        if news.is_new_picture {
+            self.front.timeline.pause();
+        }
+        if self.view.is_hidden() {
+            return Ok(());
+        }
+        self.draw(news, input_read)
+    }
+
+    /// Lets the screens act on what the player did.
+    fn show(&mut self, moments: &[Moment; 2], news: &News, seconds: f32) {
+        let glance = Glance { events: &news.events, pad: self.pads.read(), seconds, size: self.front.size, moments };
+        let wishes = self.front.screens.frame(&glance);
+        self.exchange.wish(wishes);
+        if let Some(place) = self.front.screens.seen().pointer {
+            self.window.move_pointer([place.x as i32, place.y as i32]);
+        }
+    }
+
+    fn draw(&mut self, news: &News, input_read: Instant) -> Result<(), Failure> {
+        let chain = match &mut self.chain {
+            Some(chain) => {
+                if self.view.size != chain.size() {
+                    chain.resize(self.view.size)?;
+                }
+                chain
+            }
+            none => none.insert(SwapChain::new(self.device, self.window, self.view.size, OutputMode::Sdr)?),
+        };
+        if self.frames + 1 == self.options.frames.unwrap_or(1) {
+            provoke(self.options.fail, self.device);
+        }
+        let wants_picture = self.front.wants_picture.take();
+        let copy = self.painter.paint(&self.front.screens.seen(), chain.current(), wants_picture.is_some())?;
+        if let (Some(answer), Some(copy)) = (wants_picture, copy) {
+            // Whoever asked may have lost patience.
+            let _ = answer.try_send(copy);
+        }
+        let presented = chain.present(Pacing::VSync)?;
+        self.frames += 1;
+        self.front.timeline.sent(presented.frame, input_read);
+        if let Some(shown) = chain.shown() {
+            self.front.timeline.saw(shown);
+        }
+        if self.frames == 1 {
+            ke_log::info!("the first frame is on its way");
+            if !self.options.hidden {
+                self.window.show();
+            }
+        }
+        if news.is_new_picture || self.frames == 1 {
+            ke_log::debug!("the picture is {} by {} pixels", self.view.size[0], self.view.size[1]);
+        }
+        if presented.unseen && !self.options.hidden {
+            // Windows doesn't hold back frames that nobody can see.
+            self.front.timeline.pause();
+            std::thread::sleep(UNSEEN);
+        }
+        Ok(())
+    }
 }
 
 /// Makes something fail, for whoever wants to see what happens then.
@@ -107,19 +204,21 @@ fn provoke(fault: Option<Fault>, device: &Device) {
     match fault {
         Some(Fault::Device) => device.force_removal(),
         Some(Fault::Panic) => panic!("asked for on the command line"),
+        Some(Fault::Native) => ke_platform::provoke_fault(),
         None => {}
     }
 }
 
-fn open_device(options: &Options) -> Result<Device, GpuError> {
+/// Opens the graphics card, or the software adapter if the options say so. Without folders nothing is kept.
+pub fn open_device(options: &Options, folders: Option<&Folders>) -> Result<Device, GpuError> {
     let runtime = runtime_folder();
     let software = || AdapterChoice::Software(Some(runtime.join("d3d10warp.dll")));
     Device::new(&DeviceDesc {
         adapter: if options.software { software() } else { AdapterChoice::Fastest },
         validation: if options.validate { Validation::CallsAndShaders } else { Validation::Off },
-        pipeline_cache: None,
+        pipeline_cache: folders.filter(|_| !options.software).map(Folders::pipelines),
         agility: Some(runtime),
-        dump_folder: crash::folder().ok(),
+        dump_folder: folders.map(Folders::crashes),
         ..Default::default()
     })
 }
@@ -137,80 +236,86 @@ fn runtime_folder() -> PathBuf {
     env!("KE_RUNTIME").into()
 }
 
-fn draw(device: &Device, chain: &SwapChain) -> Result<(), GpuError> {
-    let image = chain.current();
-    let mut list = device.command_list(QueueKind::Direct)?;
-    list.barriers(&[Barrier::Texture { texture: image, before: Use::Undefined, after: Use::RenderTarget }]);
-    list.begin_drawing(&[Attachment { texture: image, load: LoadOp::Clear([0.0, 0.0, 0.0, 1.0]) }], None);
-    list.barriers(&[Barrier::Texture { texture: image, before: Use::RenderTarget, after: Use::Common }]);
-    device.queue(QueueKind::Direct).submit(device, vec![list.finish()?])?;
-    Ok(())
-}
-
 /// The window as the render thread knows it.
 #[derive(Debug, Default)]
 struct View {
     /// Pixels of the picture. One side is 0 while there is nothing to draw.
     size: [u32; 2],
     /// The player wants the window closed, or it is gone.
-    closing: bool,
+    is_closing: bool,
+}
+
+/// What happened to the window since the last frame.
+#[derive(Debug, Default)]
+struct News {
+    events: Vec<Event>,
+    /// The picture has another size, or was away.
+    is_new_picture: bool,
 }
 
 impl View {
-    /// Takes in what happened to the window. Waits as long as there is nothing to draw.
-    ///
-    /// Returns whether the picture changed its size or was away.
-    fn update(&mut self, events: &Receiver<Event>) -> bool {
-        let mut changed = false;
-        while !self.closing {
-            let event =
-                if self.size.contains(&0) { events.recv().map_err(TryRecvError::from) } else { events.try_recv() };
-            match event {
-                Ok(Event::Resized(size)) => {
-                    self.size = size;
-                    changed = true;
+    /// Whether the window is minimised, or has no size yet.
+    fn is_hidden(&self) -> bool {
+        self.size.contains(&0)
+    }
+
+    /// Takes in what happened to the window. When there is nothing to draw it waits a moment for the next event.
+    fn update(&mut self, events: &Receiver<Event>) -> News {
+        let mut news = News::default();
+        let mut patience = if self.is_hidden() { UNSEEN } else { Duration::ZERO };
+        while !self.is_closing {
+            match events.recv_timeout(patience) {
+                Ok(event) => {
+                    match event {
+                        Event::Resized(size) => (self.size, news.is_new_picture) = (size, true),
+                        Event::CloseRequested => self.is_closing = true,
+                        _ => {}
+                    }
+                    news.events.push(event);
                 }
-                Ok(Event::CloseRequested) | Err(TryRecvError::Disconnected) => self.closing = true,
-                Ok(_) => {}
-                Err(TryRecvError::Empty) => break,
+                Err(RecvTimeoutError::Disconnected) => self.is_closing = true,
+                Err(RecvTimeoutError::Timeout) => break,
             }
+            patience = Duration::ZERO;
         }
-        changed
+        news
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
+    use std::thread;
 
     use super::*;
 
     #[test]
-    fn the_last_size_counts() {
+    fn the_last_size_counts_and_no_event_gets_lost() {
         let (window, events) = mpsc::channel();
-        for size in [[10, 10], [20, 10], [30, 20]] {
-            window.send(Event::Resized(size)).expect("somebody listens");
-        }
+        let sent = [Event::Resized([10, 10]), Event::Wheel(1.0), Event::Resized([30, 20]), Event::Focused(true)];
+        sent.iter().for_each(|event| window.send(*event).expect("somebody listens"));
         let mut view = View::default();
-        assert!(view.update(&events), "it changed");
-        assert_eq!((view.size, view.closing), ([30, 20], false));
-        assert!(!view.update(&events), "and now it doesn't");
+        let news = view.update(&events);
+        assert_eq!((view.size, view.is_closing, news.is_new_picture), ([30, 20], false, true));
+        assert_eq!(news.events, sent);
+        let news = view.update(&events);
+        assert!(news.events.is_empty() && !news.is_new_picture, "and now nothing has changed");
     }
 
     #[test]
     fn a_minimised_window_makes_the_renderer_wait() {
         let (window, events) = mpsc::channel();
-        window.send(Event::Resized([0, 0])).expect("somebody listens");
+        let mut view = View { size: [64, 0], is_closing: false };
+        let started = Instant::now();
+        assert!(view.update(&events).events.is_empty());
+        assert!(started.elapsed() >= UNSEEN / 2, "it came back at once");
         let restore = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(30));
             window.send(Event::Resized([64, 64])).expect("somebody listens");
             window
         });
-        let mut view = View { size: [64, 64], closing: false };
-        let started = Instant::now();
-        view.update(&events);
-        assert!(started.elapsed() >= Duration::from_millis(30), "it came back at once");
-        assert_eq!(view.size, [64, 64]);
+        while view.is_hidden() {
+            view.update(&events);
+        }
         restore.join().expect("the window is still there");
     }
 
@@ -220,6 +325,6 @@ mod tests {
         drop(window);
         let mut view = View::default();
         view.update(&events);
-        assert!(view.closing);
+        assert!(view.is_closing);
     }
 }

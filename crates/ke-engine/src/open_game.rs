@@ -1,0 +1,106 @@
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+use std::sync::Arc;
+use std::time::Instant;
+
+use ke_assets::{Assets, Layers, Options};
+use ke_formats::gff::{Gff, Struct, Value};
+use ke_formats::{Game, Install, ReadError, ResId, ResRef, ResType, Screen, TalkTable};
+use ke_jobs::Background;
+
+use crate::catalogue::Catalogue;
+use crate::folders::Folders;
+
+/// An installed game that is open, with everything that the whole program needs of its files.
+pub struct OpenGame {
+    pub install: Install,
+    pub texts: Arc<TalkTable>,
+    pub assets: Assets,
+    pub sounds: ke_audio::Tables,
+    pub interface: InterfaceFiles,
+    /// The movies that are there, by their names.
+    pub movies: Vec<String>,
+}
+
+/// The files of the screens, all of them in memory: no screen waits for the disk.
+pub struct InterfaceFiles {
+    layouts: HashMap<ResRef, Vec<u8>>,
+    tables: HashMap<ResRef, Vec<u8>>,
+    pub pictures: Catalogue,
+}
+
+/// How many bytes textures and models may take before those are dropped that nobody shows any more.
+const BUDGET: u64 = 2 << 30;
+
+impl OpenGame {
+    /// Reads what the program always needs. It takes a moment, so it is done in the background.
+    pub fn open(install: Install, folders: &Folders, workers: &Background) -> Result<Self, ReadError> {
+        let start = Instant::now();
+        let texts = Arc::new(install.talk_table()?);
+        let mut resources = install.resources().clone();
+        resources.mount_screen(Screen::MainMenu)?;
+        let read = |kind| -> Result<HashMap<ResRef, Vec<u8>>, ReadError> {
+            resources.names(kind).into_iter().map(|name| Ok((name, resources.read(ResId::new(name, kind))?))).collect()
+        };
+        let (layouts, tables) = (read(ResType::GUI)?, read(ResType::TWO_DA)?);
+        let pictures = Catalogue::load(&resources, &named_in(&layouts), &folders.catalogue(install.game()));
+        let sounds = ke_audio::Tables::read(&resources, install.game(), &texts)?;
+        let options = Options { store: Some(folders.assets()), budget: BUDGET };
+        let mut movies: Vec<String> =
+            resources.names(ResType::BIK).into_iter().map(|name| name.as_str().to_owned()).collect();
+        movies.sort_unstable();
+        ke_log::info!("{} is open after {:.2} s", install.game(), start.elapsed().as_secs_f32());
+        Ok(Self {
+            texts,
+            assets: Assets::new(Layers::new(resources), workers, &options),
+            sounds,
+            interface: InterfaceFiles { layouts, tables, pictures },
+            movies,
+            install,
+        })
+    }
+
+    pub fn game(&self) -> Game {
+        self.install.game()
+    }
+}
+
+impl InterfaceFiles {
+    pub fn layout(&self, name: ResRef) -> Option<Struct> {
+        match Gff::read(self.layouts.get(&name)?) {
+            Ok(file) => Some(file.root),
+            Err(error) => {
+                ke_log::error!("the layout {name}: {error}");
+                None
+            }
+        }
+    }
+
+    /// The file of a table.
+    pub fn table(&self, name: ResRef) -> Option<&[u8]> {
+        self.tables.get(&name).map(Vec::as_slice)
+    }
+}
+
+/// Every name of a resource in some layouts. Most of them are pictures.
+fn named_in(layouts: &HashMap<ResRef, Vec<u8>>) -> BTreeSet<ResRef> {
+    fn collect(from: &Struct, names: &mut BTreeSet<ResRef>) {
+        for field in &from.fields {
+            match &field.value {
+                Value::ResRef(name) => names.extend(ResRef::from_bytes(name)),
+                Value::Struct(inner) => collect(inner, names),
+                Value::List(list) => list.iter().for_each(|inner| collect(inner, names)),
+                _ => {}
+            }
+        }
+    }
+    let mut names = BTreeSet::new();
+    layouts.values().filter_map(|file| Gff::read(file).ok()).for_each(|file| collect(&file.root, &mut names));
+    names
+}
+
+impl fmt::Debug for OpenGame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "OpenGame({})", self.install.root().display())
+    }
+}

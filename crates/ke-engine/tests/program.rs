@@ -6,31 +6,21 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
+use ke_formats::Game;
 use ke_reflect::json::AnyJson;
 use ke_tools::{Engine, Request, Response};
+use made_up::Folder;
+
+#[path = "../src/made_up.rs"]
+mod made_up;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_ke-engine");
 
-/// An empty folder that is deleted at the end.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(name: &str) -> Self {
-        let path = env::temp_dir().join(format!("ke-engine-{name}-{}", std::process::id()));
-        fs::create_dir_all(&path).expect("the folder for temporary files is writable");
-        Self(path)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
+/// Runs the program without a game.
 fn run(program: &Path, data: &Folder, options: &[&str]) -> Output {
     let mut command = Command::new(program);
-    command.args(options).env("LOCALAPPDATA", &data.0).output().expect("the program starts")
+    command.args(options).arg("--install").arg(&data.0).env("LOCALAPPDATA", &data.0);
+    command.output().expect("the program starts")
 }
 
 #[test]
@@ -147,15 +137,32 @@ fn it_answers_the_program_that_started_it_without_a_window() {
     assert_eq!(world, r#"{"value": {}}"#, "no game is open");
 }
 
+/// A tool in the place of the player: it looks at the menu behind the window, takes its picture, and leaves.
 #[test]
 fn tools_reach_a_program_that_was_started_for_them() {
     let data = Folder::new("tools");
     let label = format!("window-{}", std::process::id());
     let mut command = Command::new(PROGRAM);
-    command.args(["--software", "--hidden", &format!("--tools={label}")]);
-    let mut program = command.env("LOCALAPPDATA", &data.0).stderr(Stdio::null()).spawn().expect("the program starts");
-    assert!(ask(&mut connect(&label), "version", "{}").contains("ke-engine"));
-    program.kill().and_then(|()| program.wait()).expect("it can be stopped");
+    command.args(["--software", "--hidden", "--skip-intro", "--silent", &format!("--tools={label}"), "--install"]);
+    command.arg(data.with_game(Game::K1)).env("LOCALAPPDATA", &data.0);
+    let mut program = command.stderr(Stdio::null()).spawn().expect("the program starts");
+    let mut engine = connect(&label);
+    let started = Instant::now();
+    loop {
+        let screens = ask(&mut engine, "screens", "{}");
+        if screens.contains("mainmenu") {
+            assert!(screens.contains("BTN_EXIT"), "{screens}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "{screens}");
+    }
+    let picture = data.0.join("menu.png");
+    ask(&mut engine, "window_picture", &format!(r#"{{"file": {picture:?}}}"#));
+    assert!(fs::read(&picture).expect("the picture is there").starts_with(b"\x89PNG"));
+    let press = AnyJson::new(r#"{"tag": "BTN_EXIT"}"#).expect("valid JSON");
+    // The program may end before it answers.
+    engine.call(&Request { command: "press".into(), arguments: press, time_limit: 60.0 });
+    assert!(program.wait().expect("it can be waited for").success());
     assert!(Engine::connect(&label).is_err(), "it has gone");
 }
 

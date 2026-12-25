@@ -1,0 +1,188 @@
+use ke_frame::Settings;
+use ke_math::Vec2;
+use ke_platform::{Event, Key, MouseButton, Pad, PadKey};
+use ke_ui::{Input, PadButton};
+
+/// Turns what happens to the window and to the controller into what the screens understand.
+#[derive(Debug)]
+pub struct Controls {
+    /// The keys that are down, by their scan codes.
+    keys: [bool; 256],
+    /// The window has the keyboard.
+    is_focused: bool,
+    pad: Pad,
+    /// The buttons of the controller that are down, and when each of them repeats.
+    held: Vec<(PadButton, f32)>,
+}
+
+/// What the player did in a frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Deeds {
+    /// For the screens.
+    pub inputs: Vec<Input>,
+    /// The player wants to see no more of a movie.
+    pub skips: bool,
+    /// The window covers the display since now, or doesn't any more.
+    pub covers_display: Option<bool>,
+}
+
+/// How long a button of the controller is held until it repeats, and how long between two repetitions, in seconds.
+const FIRST_REPEAT: f32 = 0.4;
+const NEXT_REPEAT: f32 = 0.1;
+
+/// How far a stick is pushed to count as a button.
+const PUSHED: f32 = 0.5;
+
+const ESCAPE: Key = Key(0x01);
+
+/// The buttons of the controller by their names here and there.
+const BUTTONS: [(PadKey, PadButton); 12] = [
+    (PadKey::A, PadButton::A),
+    (PadKey::B, PadButton::B),
+    (PadKey::X, PadButton::X),
+    (PadKey::Y, PadButton::Y),
+    (PadKey::Start, PadButton::Start),
+    (PadKey::Back, PadButton::Back),
+    (PadKey::LeftShoulder, PadButton::LeftShoulder),
+    (PadKey::RightShoulder, PadButton::RightShoulder),
+    (PadKey::Up, PadButton::Up),
+    (PadKey::Down, PadButton::Down),
+    (PadKey::Left, PadButton::Left),
+    (PadKey::Right, PadButton::Right),
+];
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self { keys: [false; 256], is_focused: true, pad: Pad::default(), held: Vec::new() }
+    }
+}
+
+impl Controls {
+    /// Whether the player works with another window.
+    pub fn is_away(&self) -> bool {
+        !self.is_focused
+    }
+
+    /// Takes in what happened since the last frame, `seconds` ago.
+    pub fn take_in(&mut self, events: &[Event], pad: Option<Pad>, settings: &Settings, seconds: f32) -> Deeds {
+        let mut deeds = Deeds::default();
+        // The player may have exchanged the two main buttons.
+        let (main, other) = match settings.mouse.reverse_buttons {
+            true => (MouseButton::Right, MouseButton::Left),
+            false => (MouseButton::Left, MouseButton::Right),
+        };
+        for event in events {
+            let input = match *event {
+                Event::PointerMoved([x, y]) => Some(Input::PointerMoved(Vec2::new(x as f32, y as f32))),
+                Event::PointerLeft => Some(Input::PointerLeft),
+                Event::ButtonDown(button) if button == main => Some(Input::ButtonDown),
+                Event::ButtonDown(button) if button == other => Some(Input::RightButtonDown),
+                Event::ButtonUp(button) if button == main => {
+                    // K1 0x00405190: a movie ends when the button comes up.
+                    deeds.skips = true;
+                    Some(Input::ButtonUp)
+                }
+                Event::Wheel(notches) => Some(Input::Wheel(notches)),
+                Event::KeyDown(key) => {
+                    self.keys[usize::from(key.0)] = true;
+                    deeds.skips |= key == ESCAPE;
+                    Some(Input::KeyDown { key: key.0, is_repeat: false })
+                }
+                Event::KeyRepeat(key) => Some(Input::KeyDown { key: key.0, is_repeat: true }),
+                Event::KeyUp(key) => {
+                    self.keys[usize::from(key.0)] = false;
+                    Some(Input::KeyUp(key.0))
+                }
+                Event::Letter(letter) => Some(Input::Letter(letter)),
+                Event::Focused(is_focused) => {
+                    self.is_focused = is_focused;
+                    None
+                }
+                Event::CoversDisplay(covers) => {
+                    deeds.covers_display = Some(covers);
+                    None
+                }
+                Event::ButtonDown(_)
+                | Event::ButtonUp(_)
+                | Event::MouseMoved(_)
+                | Event::Resized(_)
+                | Event::Rescaled(_)
+                | Event::CloseRequested => None,
+            };
+            deeds.inputs.extend(input);
+        }
+        // A controller acts on this program alone while its window is in front.
+        self.pad = pad.filter(|_| self.is_focused).unwrap_or_default();
+        self.press_pad(seconds, &mut deeds);
+        deeds
+    }
+
+    /// The buttons and pushed sticks of the controller that are down now.
+    fn pad_buttons(&self) -> impl Iterator<Item = PadButton> {
+        let [x, y] = self.pad.left_stick;
+        let sticks = [
+            (y > PUSHED, PadButton::Up),
+            (y < -PUSHED, PadButton::Down),
+            (x < -PUSHED, PadButton::Left),
+            (x > PUSHED, PadButton::Right),
+            (self.pad.right_stick[1] > PUSHED, PadButton::ScrollUp),
+            (self.pad.right_stick[1] < -PUSHED, PadButton::ScrollDown),
+        ];
+        let buttons = BUTTONS.map(|(key, button)| (self.pad.is_down(key), button));
+        buttons.into_iter().chain(sticks).filter(|(is_down, _)| *is_down).map(|(_, button)| button)
+    }
+
+    fn press_pad(&mut self, seconds: f32, deeds: &mut Deeds) {
+        let down: Vec<PadButton> = self.pad_buttons().collect();
+        self.held.retain(|(button, _)| down.contains(button));
+        for button in down {
+            if let Some((_, wait)) = self.held.iter_mut().find(|(held, _)| *held == button) {
+                *wait -= seconds;
+                if *wait <= 0.0 {
+                    *wait = NEXT_REPEAT;
+                    deeds.inputs.push(Input::PadDown { button, is_repeat: true });
+                }
+            } else {
+                self.held.push((button, FIRST_REPEAT));
+                deeds.inputs.push(Input::PadDown { button, is_repeat: false });
+                deeds.skips |= matches!(button, PadButton::A | PadButton::B | PadButton::Start);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn take_in(controls: &mut Controls, events: &[Event], settings: &Settings) -> Deeds {
+        controls.take_in(events, None, settings, 0.0)
+    }
+
+    #[test]
+    fn the_buttons_of_the_mouse_can_change_places() {
+        let click = |button| [Event::ButtonDown(button), Event::ButtonUp(button)];
+        let (mut controls, mut settings) = (Controls::default(), Settings::default());
+        let main = Deeds { inputs: vec![Input::ButtonDown, Input::ButtonUp], skips: true, ..Deeds::default() };
+        let other = Deeds { inputs: vec![Input::RightButtonDown], ..Deeds::default() };
+        assert_eq!(take_in(&mut controls, &click(MouseButton::Left), &settings), main);
+        assert_eq!(take_in(&mut controls, &click(MouseButton::Right), &settings), other);
+        settings.mouse.reverse_buttons = true;
+        assert_eq!(take_in(&mut controls, &click(MouseButton::Right), &settings), main);
+        assert_eq!(take_in(&mut controls, &click(MouseButton::Left), &settings), other);
+    }
+
+    #[test]
+    fn a_held_stick_repeats_and_rests_while_another_window_is_in_front() {
+        let (mut controls, settings) = (Controls::default(), Settings::default());
+        let mut up = Pad::default();
+        up.left_stick = [0.1, 0.9];
+        let mut frame = |events: &[Event]| controls.take_in(events, Some(up), &settings, 0.05).inputs;
+        let press = |is_repeat| vec![Input::PadDown { button: PadButton::Up, is_repeat }];
+        assert_eq!(frame(&[]), press(false));
+        let later: Vec<Input> = (0..12).flat_map(|_| frame(&[])).collect();
+        assert_eq!(later, [press(true), press(true), press(true)].concat(), "after 0.4, 0.5 and 0.6 seconds");
+        assert_eq!(frame(&[Event::Focused(false)]), []);
+        assert_eq!(frame(&[Event::Focused(true)]), press(false), "it begins anew");
+    }
+}

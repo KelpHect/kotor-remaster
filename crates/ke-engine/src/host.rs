@@ -1,0 +1,402 @@
+//! The thread of the game: makes its steps when they are due, and does what tools ask for between two of them.
+
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ke_assets::AssetDesk;
+use ke_graph::Picture;
+use ke_reflect::{CommandError, Deadline, Reflect, commands};
+use ke_tools::{Server, Tools};
+
+use crate::exchange::{Exchange, Moment, Wishes};
+use crate::failure::Failure;
+use crate::folders::Folders;
+use crate::front::{Front, LONGEST_WAIT};
+use crate::options::Options;
+use crate::pace::Pace;
+use crate::painter::Painter;
+use crate::png;
+use crate::program::Program;
+use crate::render::open_device;
+use crate::screens::Glance;
+
+/// How long a step of the game is: 1/60 s.
+pub const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
+
+/// How many steps are made at once at most, to catch up. After a longer delay the game runs slower instead of standing still.
+const MOST_STEPS: u32 = 4;
+
+/// The program as tools see it. A part of the engine joins with its own commands in [`Host::tools`].
+pub struct Host {
+    pub program: Program,
+    assets: AssetDesk,
+    link: Link,
+    started: Instant,
+    /// When the next step is due.
+    due: Instant,
+    /// Why the program can't go on.
+    failure: Option<Failure>,
+    is_over: bool,
+}
+
+/// The way to the screens.
+enum Link {
+    /// They run in step with the game, because nobody looks at them.
+    Here(Box<Studio>),
+    /// The render thread runs them.
+    There(Arc<Exchange>),
+}
+
+/// The screens of a program without a window, and what it takes to make a picture of them all the same.
+struct Studio {
+    front: Front,
+    moments: [Moment; 2],
+    options: Options,
+    painter: Option<(ke_gpu::Device, Painter)>,
+}
+
+/// Which program this is.
+#[derive(Debug, Reflect)]
+struct About {
+    name: String,
+    version: String,
+    /// How long it has been running.
+    #[reflect(unit = "s")]
+    running: f32,
+}
+
+/// The end of the log.
+#[derive(Debug, Reflect)]
+struct Log {
+    /// The oldest first. Each starts with the seconds since the start of the program.
+    lines: Vec<String>,
+}
+
+/// What the player sees of the screens.
+#[derive(Debug, Reflect)]
+struct ScreensNow {
+    /// The layouts of the open screens, the lowest first.
+    open: Vec<String>,
+    /// The movie that covers them.
+    movie: Option<String>,
+    /// The controls of the topmost screen, from the top to the bottom.
+    controls: Vec<ControlNow>,
+}
+
+/// A control in words.
+#[derive(Debug, Reflect)]
+struct ControlNow {
+    /// Its name in the layout. The rows of a list have that of the list.
+    tag: String,
+    /// What it is, such as a button.
+    role: String,
+    /// What it is called.
+    name: String,
+    /// What it is set to.
+    value: Option<String>,
+    /// Whether it is on, for things that can be.
+    is_on: Option<bool>,
+    /// Whether the keys act on it.
+    is_active: bool,
+    /// Whether it can't be used now.
+    is_disabled: bool,
+    /// Its upper left corner on the display, its width and its height.
+    #[reflect(unit = "px")]
+    place: [f32; 4],
+}
+
+/// A picture in a file.
+#[derive(Debug, Reflect)]
+struct PictureFile {
+    file: String,
+    width: u32,
+    height: u32,
+}
+
+/// How evenly the pictures come.
+#[derive(Debug, Reflect)]
+struct FrameTimes {
+    text: String,
+}
+
+impl Host {
+    /// A program whose screens another thread runs.
+    pub fn beside_window(program: Program, exchange: Arc<Exchange>) -> Self {
+        Self::new(program, Link::There(exchange))
+    }
+
+    /// A program without a window, as large as `size`.
+    pub fn without_window(program: Program, options: Options, size: [u32; 2]) -> Self {
+        let front = Front::new(Pace::Stepped, program.workers().clone(), size);
+        let studio = Studio { front, moments: Default::default(), options, painter: None };
+        Self::new(program, Link::Here(Box::new(studio)))
+    }
+
+    fn new(program: Program, link: Link) -> Self {
+        let now = Instant::now();
+        let assets = AssetDesk::new(Some(program.folders().assets()));
+        Self { program, assets, link, started: now, due: now, failure: None, is_over: false }
+    }
+
+    fn tools() -> Tools<Self> {
+        Tools::new()
+            .with_commands(|host: &mut Self| host)
+            .with_commands(|host| &mut host.program.session)
+            .with_commands(|host| &mut host.assets)
+            .with_target("world", |host| &mut host.program.session.world, |world| world.objects.rebuild())
+    }
+
+    /// Runs beside a window until the player leaves the program or it can't go on.
+    pub fn run(mut self, server: Option<&Server>) -> Result<(), Failure> {
+        let mut tools = Self::tools();
+        while !self.is_over() {
+            self.catch_up();
+            if let Some(server) = server {
+                server.answer_waiting(&mut tools, &mut self);
+            }
+            thread::sleep(self.due.saturating_duration_since(Instant::now()));
+        }
+        self.failure.map_or(Ok(()), Err)
+    }
+
+    /// Runs without a window. Time goes on only when a command says so. Ends when nobody can give one any more.
+    pub fn serve(mut self, server: &Server) -> Result<(), Failure> {
+        let mut tools = Self::tools();
+        while !self.is_over() && server.answer_next(&mut tools, &mut self, Duration::from_secs(1)) {}
+        self.failure.map_or(Ok(()), Err)
+    }
+
+    fn is_over(&self) -> bool {
+        let has_no_window = matches!(&self.link, Link::There(exchange) if exchange.is_over());
+        self.is_over || self.failure.is_some() || self.program.is_ending() || has_no_window
+    }
+
+    /// Makes the steps that are due.
+    fn catch_up(&mut self) {
+        for _ in 0..MOST_STEPS {
+            if Instant::now() < self.due || self.is_over() {
+                return;
+            }
+            self.step();
+        }
+        self.due = self.due.max(Instant::now());
+    }
+
+    /// Makes one step of the program.
+    pub fn step(&mut self) {
+        let wishes = match &mut self.link {
+            Link::Here(studio) => studio.frame(),
+            Link::There(exchange) => exchange.take_wishes(),
+        };
+        match self.program.step(wishes) {
+            Ok(moment) => match &mut self.link {
+                Link::Here(studio) => {
+                    studio.moments.swap(0, 1);
+                    studio.moments[1] = moment;
+                }
+                Link::There(exchange) => exchange.publish(moment),
+            },
+            Err(failure) => self.failure = Some(failure),
+        }
+        self.due += STEP;
+    }
+
+    /// Lets time go on for some steps in a command: as fast as possible without a window, or else with the clock.
+    fn go_on(&mut self, steps: u32, deadline: Deadline) {
+        for _ in 0..steps {
+            if deadline.is_over() || self.is_over() {
+                return;
+            }
+            if matches!(self.link, Link::There(_)) {
+                self.due = self.due.max(Instant::now());
+                thread::sleep(self.due.saturating_duration_since(Instant::now()));
+            }
+            self.step();
+        }
+    }
+
+    /// Does something with the screens, on the thread that runs them, and gives the result.
+    fn ask<R: Send + 'static>(
+        &mut self,
+        question: impl FnOnce(&mut Front) -> R + Send + 'static,
+    ) -> Result<R, CommandError> {
+        match &mut self.link {
+            Link::Here(studio) => Ok(question(&mut studio.front)),
+            Link::There(exchange) => {
+                let (answer, answered) = mpsc::sync_channel(1);
+                exchange.ask(move |front| drop(answer.send(question(front))));
+                answered
+                    .recv_timeout(LONGEST_WAIT)
+                    .map_err(|_| CommandError::Refused("the render thread doesn't answer".into()))
+            }
+        }
+    }
+
+    fn take_picture(&mut self) -> Result<Picture, CommandError> {
+        let copy = match &mut self.link {
+            Link::Here(studio) => studio.paint().map_err(|failure| CommandError::Refused(failure.to_string()))?,
+            Link::There(exchange) => {
+                let (answer, answered) = mpsc::sync_channel(1);
+                exchange.ask(move |front| front.wants_picture = Some(answer));
+                answered
+                    .recv_timeout(LONGEST_WAIT)
+                    .map_err(|_| CommandError::Refused("the window draws nothing now".into()))?
+            }
+        };
+        copy.wait().map_err(|error| CommandError::Refused(error.to_string()))
+    }
+}
+
+impl Studio {
+    /// Runs the screens for a step.
+    fn frame(&mut self) -> Wishes {
+        let (seconds, size) = (STEP.as_secs_f32(), self.front.size);
+        self.front.screens.frame(&Glance { events: &[], pad: None, seconds, size, moments: &self.moments })
+    }
+
+    /// Draws what the window would show.
+    fn paint(&mut self) -> Result<ke_graph::Capture, Failure> {
+        let (device, painter) = match &mut self.painter {
+            Some(ready) => ready,
+            none => {
+                // The graphics card belongs to those who asked for it: a program without a window draws on the processor.
+                let device = open_device(&Options { software: true, ..self.options.clone() }, None)?;
+                let painter = Painter::new(&device, ke_gpu::Format::Bgra8Unorm)?;
+                none.insert((device, painter))
+            }
+        };
+        let [width, height] = self.front.size;
+        let desc = ke_gpu::TextureDesc {
+            name: "picture",
+            format: ke_gpu::Format::Bgra8Unorm,
+            width,
+            height,
+            clear: [0.0, 0.0, 0.0, 1.0],
+            usage: ke_gpu::TextureUsage::RENDER_TARGET,
+            ..Default::default()
+        };
+        let image = device.create_texture(&desc)?;
+        let seen = self.front.screens.seen();
+        // The first picture brings to the card what is loaded, and asks for the rest.
+        painter.paint(&seen, &image, false)?;
+        if let Some(game) = seen.game {
+            game.assets.wait(LONGEST_WAIT);
+        }
+        let copy = painter.paint(&seen, &image, true)?;
+        Ok(copy.expect("a copy was asked for"))
+    }
+}
+
+#[commands]
+impl Host {
+    /// Says which program this is, its version, and how long it has been running.
+    fn version(&self) -> About {
+        About {
+            name: env!("CARGO_PKG_NAME").to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            running: self.started.elapsed().as_secs_f32(),
+        }
+    }
+
+    /// Gives the last lines of the log.
+    fn log(
+        &self,
+        /// How many lines at most.
+        #[reflect(default = 50, range = 1..=200)]
+        limit: u32,
+    ) -> Log {
+        let mut lines = ke_log::recent();
+        let unwanted = lines.len().saturating_sub(limit as usize);
+        lines.drain(..unwanted);
+        Log { lines }
+    }
+
+    /// Ends the program.
+    fn quit(&mut self) {
+        self.is_over = true;
+    }
+
+    /// Lets time go on, and then says which screens are open, what is on the topmost one, and which movie covers them.
+    fn screens(
+        &mut self,
+        /// For how many steps of 1/60 s first.
+        #[reflect(default = 1, range = 0..=1_000_000)]
+        steps: u32,
+        deadline: Deadline,
+    ) -> Result<ScreensNow, CommandError> {
+        self.go_on(steps, deadline);
+        if let Some(failure) = &self.failure {
+            return Err(failure.to_string().into());
+        }
+        let movie = self.program.view().movie.as_ref().map(|movie| movie.name.clone());
+        let (open, nodes) = self.ask(|front| (front.screens.open_layouts(), front.screens.describe()))?;
+        let controls = nodes.into_iter().map(|node| {
+            let size = node.place.max - node.place.min;
+            ControlNow {
+                tag: node.tag,
+                role: format!("{:?}", node.role).to_ascii_lowercase(),
+                name: node.name,
+                value: node.value,
+                is_on: node.is_on,
+                is_active: node.is_active,
+                is_disabled: node.is_disabled,
+                place: [node.place.min.x, node.place.min.y, size.x, size.y],
+            }
+        });
+        Ok(ScreensNow { open, movie, controls: controls.collect() })
+    }
+
+    /// Clicks a control of the topmost screen, or a row of a list.
+    fn press(
+        &mut self,
+        /// The name of the control in the layout, such as `BTN_OPTIONS`. `screens` lists them.
+        tag: String,
+        /// The row, for a list. The first is 0.
+        #[reflect(default)]
+        row: Option<u32>,
+        deadline: Deadline,
+    ) -> Result<ScreensNow, CommandError> {
+        self.ask(move |front| front.screens.press(&tag, row))??;
+        self.screens(3, deadline)
+    }
+
+    /// Presses a key, by its DirectInput scan code: 1 is Escape, 28 Enter, 57 the space bar.
+    fn key(&mut self, code: u8, deadline: Deadline) -> Result<ScreensNow, CommandError> {
+        self.ask(move |front| front.screens.press_key(code))?;
+        self.screens(3, deadline)
+    }
+
+    /// Writes what the window shows to a PNG file. Without a window it is drawn on the processor.
+    fn window_picture(
+        &mut self,
+        /// The file. An existing one is replaced.
+        file: String,
+    ) -> Result<PictureFile, CommandError> {
+        let picture = self.take_picture()?;
+        let (width, height) = (picture.size.width, picture.size.height);
+        let rgb = picture.texels.as_chunks::<4>().0.iter().flat_map(|[blue, green, red, _]| [*red, *green, *blue]);
+        png::write(file.as_ref(), [width, height], &rgb.collect::<Vec<u8>>())
+            .map_err(|error| CommandError::Refused(format!("{file}: {error}")))?;
+        Ok(PictureFile { file, width, height })
+    }
+
+    /// Says how evenly the pictures came to the display since the start.
+    fn frame_times(&mut self) -> Result<FrameTimes, CommandError> {
+        Ok(FrameTimes { text: self.ask(|front| front.timeline.to_string())? })
+    }
+}
+
+/// Runs the program without a window. Answers the program that started this one until that ends, or, with a label, other
+/// programs of the same Windows user until one says `quit`.
+pub fn serve(options: &Options, folders: &Folders) -> Result<(), Failure> {
+    let server = options.tools.as_deref().map_or_else(Server::on_standard_streams, Server::on_pipe)?;
+    let workers = ke_jobs::Background::for_this_machine()?;
+    let program = Program::new(options.wanted.clone(), folders.clone(), Pace::Stepped, workers);
+    let size = program.first_settings().graphics.window;
+    Host::without_window(program, options.clone(), size).serve(&server)
+}
+
+#[cfg(test)]
+mod tests;

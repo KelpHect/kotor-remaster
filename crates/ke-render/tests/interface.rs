@@ -129,6 +129,12 @@ fn enlarged_letters_have_sharp_edges_and_nothing_of_their_neighbours() {
     check("letters", &DrawList { items }, &[atlas]);
 }
 
+/// A screen may have nothing to show, as while the game starts.
+#[test]
+fn without_anything_to_draw_the_display_is_only_cleared() {
+    check("nothing", &DrawList::default(), &[]);
+}
+
 /// Mesh shader groups run side by side. What they make has to lie in the order of the list all the same.
 #[test]
 fn the_last_of_many_lies_on_top() {

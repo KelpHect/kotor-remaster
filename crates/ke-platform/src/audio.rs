@@ -40,12 +40,13 @@ pub enum SoundTarget {
 ///
 /// The function runs on a thread that Windows prefers to all others, and has a few milliseconds for each call. Without a
 /// device it is called at the same pace and nobody hears it, so whoever is behind it doesn't have to know.
+#[derive(Debug)]
 pub struct SoundOutput {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Shared {
     is_over: AtomicBool,
     /// Windows uses another device now.

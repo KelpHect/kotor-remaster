@@ -24,6 +24,8 @@ mod jrl;
 mod lip;
 mod ltr;
 mod lyt;
+#[cfg(feature = "test-util")]
+pub mod made_up;
 pub mod model;
 mod mods;
 pub mod objects;

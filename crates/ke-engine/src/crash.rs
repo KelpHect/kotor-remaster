@@ -3,11 +3,15 @@
 use std::backtrace::Backtrace;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
-use std::{env, fs, io, panic, thread};
+use std::{env, fs, io, panic, process, thread};
 
 use ke_gpu::Device;
+use ke_platform::Fault;
+
+use crate::TITLE;
+use crate::folders::Folders;
 
 /// Records that are kept, the new one included. A dump file of the graphics driver can have hundreds of megabytes.
 const KEPT: usize = 5;
@@ -15,11 +19,51 @@ const KEPT: usize = 5;
 /// The open device, which knows most about its own failure and which any thread's panic may be about.
 static DEVICE: Mutex<Option<Device>> = Mutex::new(None);
 
+/// Where records go, and the dump files that Direct3D makes before there is a record.
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
 /// Folder of the record that this run has written.
 static RECORD: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Has a record written when a thread panics.
-pub fn watch_panics() {
+/// Has a record written when a thread panics and when native code fails. Tells the player about the latter, because the program
+/// can't go on after it.
+pub fn watch(folders: &Folders, attended: bool) -> io::Result<()> {
+    // Only the first call of a run counts.
+    let _ = FOLDER.set(folders.crashes());
+    watch_panics();
+    ke_platform::watch_faults(move |fault| {
+        let failure = fault.to_string();
+        ke_log::error!("{failure}");
+        let record = write(&failure, None);
+        if let Some(folder) = &record {
+            write_dump(fault, folder);
+        }
+        if attended {
+            let message = "The game had to close because the graphics driver or another part of Windows failed.\n\n\
+                           If this happens again, install the newest driver for your graphics card.";
+            tell(message, record.as_deref());
+        }
+        // The other threads don't know that one of them stands still, and would wait for it.
+        process::exit(NATIVE_FAILURE);
+    })
+}
+
+/// What the program returns after a failure of native code.
+const NATIVE_FAILURE: i32 = 71;
+
+/// Shows a message to the player, and where the record is.
+pub fn tell(message: &str, record: Option<&Path>) {
+    let place = record.map(|folder| format!("\n\nA report is in this folder:\n{}", folder.display()));
+    ke_platform::show_error(TITLE, &format!("{message}{}", place.unwrap_or_default()));
+}
+
+fn write_dump(fault: &Fault, folder: &Path) {
+    if let Err(error) = fault.write_dump(&folder.join("program.dmp")) {
+        ke_log::error!("no dump of the program: {error}");
+    }
+}
+
+fn watch_panics() {
     let print = panic::take_hook();
     panic::set_hook(Box::new(move |panic| {
         print(panic);
@@ -68,14 +112,9 @@ pub fn write(failure: &str, stack: Option<&Backtrace>) -> Option<PathBuf> {
     record.clone()
 }
 
-/// Where records go, and the dump files that Direct3D makes before there is a record.
-pub fn folder() -> io::Result<PathBuf> {
-    crate::data_folder().map(|data| data.join("crashes"))
-}
-
 fn create(failure: &str, stack: Option<&Backtrace>) -> io::Result<PathBuf> {
     let time = ke_log::Utc(SystemTime::now()).to_string();
-    let all = folder()?;
+    let all = FOLDER.get().ok_or_else(|| io::Error::other("nobody has said where it goes"))?;
     let folder = all.join(time.replace(':', "-"));
     fs::create_dir_all(&folder)?;
     let mut text = String::new();
@@ -88,7 +127,7 @@ fn create(failure: &str, stack: Option<&Backtrace>) -> io::Result<PathBuf> {
     }
     let _ = writeln!(text, "LOG\n{}", ke_log::recent().join("\n"));
     fs::write(folder.join("report.txt"), text)?;
-    remove_old(&all)?;
+    remove_old(all)?;
     Ok(folder)
 }
 
@@ -137,7 +176,7 @@ mod tests {
 
     #[test]
     fn only_the_newest_records_stay() {
-        let all = env::temp_dir().join(format!("ke-engine-records-{}", std::process::id()));
+        let all = env::temp_dir().join(format!("ke-engine-records-{}", process::id()));
         for day in 1..=8 {
             let record = all.join(format!("2026-12-{day:02} 06-14-09 UTC"));
             fs::create_dir_all(&record).expect("the folder for temporary files is writable");
