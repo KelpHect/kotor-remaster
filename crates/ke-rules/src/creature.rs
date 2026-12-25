@@ -17,7 +17,8 @@ pub struct Creature<'a> {
     pub effects: &'a [Effect],
     /// From 1, tiny, to 5, huge. A human is 3.
     pub size: u8,
-    /// Whether it can't defend itself, because it is stunned, paralysed, asleep or dying.
+    /// Whether it can't defend itself, because it is stunned, paralysed, asleep or dying. In K2 also while it meditates
+    /// (0x006daa00).
     pub is_helpless: bool,
     pub is_blind: bool,
     /// Whether it belongs to the party, for which powers cost more or less by alignment.

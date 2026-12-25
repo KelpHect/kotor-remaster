@@ -77,8 +77,9 @@ pub(crate) fn read_balances<F: FnMut(&str) -> Option<TwoDa>>(
 }
 
 impl Rules {
-    /// How a creature changes that appears when the player has `player_level`. `set` is the row of `autobalance.2da` that
-    /// its template names; row 0 changes nothing.
+    /// How a creature changes that appears when the player has `player_level`, which the original asks the global number
+    /// `G_PC_LEVEL` of the scripts for (K2 0x0058bce0). `set` is the row of `autobalance.2da` that its template names; row 0
+    /// changes nothing.
     pub fn scaling(&self, set: u8, player_level: u8) -> Scaling {
         let Some(balance) = self.balances.get(usize::from(set)).filter(|_| set != 0) else { return Scaling::NONE };
         let level = i32::from(player_level.max(1));
