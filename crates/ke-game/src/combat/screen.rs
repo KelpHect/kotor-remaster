@@ -8,6 +8,7 @@ use super::{DeedKind, Order, State, attack, hates, is_helpless, state};
 use crate::content::Content;
 use crate::item;
 use crate::object::by_rules;
+use crate::power;
 use crate::task::Task;
 use crate::world::World;
 
@@ -62,6 +63,9 @@ fn attack_icon(content: &Content, feat: Option<FeatId>) -> Option<ResRef> {
 fn task_icon(world: &World, content: &Content, task: &Task) -> Option<ResRef> {
     match task {
         Task::Combat(Order::Attack(assault)) => attack_icon(content, assault.feat),
+        Task::Power(power::Order::Begin(casting) | power::Order::Cast(casting, _)) => {
+            content.rules()?.power(casting.what.power).map(|power| power.icon)
+        }
         Task::Item(item::Order::PutOn { .. }) => ResRef::new("i_equip"),
         Task::Item(item::Order::TakeOff { .. }) => ResRef::new("i_unequip"),
         Task::Item(item::Order::Use(usage)) => item::icon(content, world.objects.get(usage.item)?.item()?),
@@ -70,7 +74,7 @@ fn task_icon(world: &World, content: &Content, task: &Task) -> Option<ResRef> {
 }
 
 /// What the leader can do to an enemy, in the three slots of the target menu: the special attacks for its weapon and an
-/// ordinary one, then Force powers, which are still missing here, then grenades (K1 0x00619950, 0x00619b10). Nothing for
+/// ordinary one, then Force powers, then grenades (K1 0x00619950, 0x00619b10). Nothing for
 /// somebody who isn't an enemy.
 pub fn offers(world: &World, content: &Content, target: ObjectId) -> [Vec<ActionView>; 3] {
     let id = world.party.leader();
@@ -106,5 +110,5 @@ pub fn offers(world: &World, content: &Content, target: ObjectId) -> [Vec<Action
         count: 1,
         hindrance: None,
     });
-    [known.chain(plain).collect(), Vec::new(), item::grenades(world, content)]
+    [known.chain(plain).collect(), power::hostile(world, content, target), item::grenades(world, content)]
 }

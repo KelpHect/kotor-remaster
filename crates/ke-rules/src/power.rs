@@ -31,6 +31,8 @@ pub struct Power {
     pub catch_time: u32,
     /// How far away the target can be, in metres. The bodies of the two come on top of that.
     pub range: f32,
+    /// The display doesn't offer it for a target that is nearer than that, in metres.
+    pub min_range: f32,
     /// What the body does while the power is prepared.
     pub conjure_gesture: Gesture,
     /// What the body does while the power is cast.
@@ -40,9 +42,8 @@ pub struct Power {
     /// What flies to the target, if something does.
     pub projectile: Option<Projectile>,
     pub talent: Talent,
-    /// Whether creatures never choose it by themselves. The table says from whom it is kept, but the original keeps it
-    /// from everybody. K1 0x005a5df0.
-    pub is_never_chosen: bool,
+    /// The kinds of targets, as a set of bits, for which the display doesn't offer it: see [`Excluded`].
+    pub excluded: u32,
     /// From which class of powers it is. An item casts it on this level: twice as much, less 1.
     pub innate_level: u8,
     /// The kinds of items, as a set of bits, that must not be worn. The restricted powers have all six kinds of armor.
@@ -66,6 +67,15 @@ pub enum Side {
     Dark,
 }
 
+/// The kinds of targets that a power can be of no use for, by their bits in the table. K1 0x006191f0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Excluded {
+    Human = 1,
+    Droid = 2,
+    /// Whatever is no creature.
+    Thing = 4,
+}
+
 /// Who can use a row of `spells.2da`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PowerKind {
@@ -83,6 +93,17 @@ impl Power {
     /// The character level from which `class` can learn it. `None` when it never can. K1 0x0059b650.
     pub fn min_level(&self, class: ClassId) -> Option<u8> {
         self.min_levels.get(usize::from(class.0)).copied().flatten()
+    }
+
+    /// Whether it is meant for an enemy.
+    pub fn is_harmful(&self) -> bool {
+        self.chain.is_some_and(|place| place.purpose == Purpose::Harming)
+    }
+
+    /// Whether creatures never choose it by themselves. The table says from whom it is kept, but the original keeps it
+    /// from everybody. K1 0x005a5df0.
+    pub fn is_never_chosen(&self) -> bool {
+        self.excluded != 0
     }
 }
 
@@ -157,17 +178,30 @@ impl Creature<'_> {
         cost
     }
 
-    /// Whether what it wears allows a power. Heavy armor forbids some of them, and others need a lightsaber. K1 0x004efa80,
-    /// 0x00514af0.
+    /// Whether what it wears allows a power. Heavy armor forbids some of them, and others need a lightsaber. K1 0x00514af0.
     pub fn is_dressed_for(&self, power: &Power) -> bool {
+        !self.wears_forbidden(power) && self.wears_required(power)
+    }
+
+    /// Whether it wears something in which it can't use a power.
+    pub fn wears_forbidden(&self, power: &Power) -> bool {
+        self.worn_kinds() & power.forbidden_items != 0
+    }
+
+    /// Whether it wears what a power needs.
+    pub fn wears_required(&self, power: &Power) -> bool {
+        self.worn_kinds() & power.required_items == power.required_items
+    }
+
+    /// The kinds of items that it wears, as the set of bits that powers ask for. K1 0x004efa80.
+    fn worn_kinds(&self) -> u32 {
         let bit = |base: &BaseItem| match base.item_type {
             kind @ 31..=36 => 1 << (kind - 31),
             39..=41 => 1 << 6,
             _ => 0,
         };
         let kinds = self.equipment.iter().filter_map(|(_, item)| self.rules.base_item(item.base));
-        let worn = kinds.fold(0, |worn, base| worn | bit(base));
-        worn & power.forbidden_items == 0 && worn & power.required_items == power.required_items
+        kinds.fold(0, |worn, base| worn | bit(base))
     }
 
     /// How much more than its cost the screens say that `power` takes, or how much less. K1 rounds that, unlike what the power
@@ -267,7 +301,8 @@ pub(crate) fn read_powers(
                 needed.push(PowerId(power));
             }
         }
-        let Delivery { range, gestures: [conjure_gesture, cast_gesture], is_caught, projectile } = delivery(row);
+        let Delivery { range, min_range, gestures: [conjure_gesture, cast_gesture], is_caught, projectile } =
+            delivery(row);
         Ok(Power {
             name: name.int(row) as u32,
             description: description.int(row) as u32,
@@ -290,12 +325,13 @@ pub(crate) fn read_powers(
             cast_time: cast_time.number(row)?,
             catch_time: catch_time.number(row)?,
             range,
+            min_range,
             conjure_gesture,
             cast_gesture,
             is_caught,
             projectile,
             talent: talent(row),
-            is_never_chosen: exclusion.int(row) != 0,
+            excluded: exclusion.int(row) as u32,
             innate_level: innate_level.find(row).map_or(u8::MAX, |level| level as u8),
             forbidden_items: forbidden.number(row)?,
             required_items: required.number(row)?,

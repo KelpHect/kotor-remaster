@@ -157,7 +157,7 @@ fn abilities(world: &World, content: &Content, id: ObjectId, wish: &Wish) -> Vec
     let Some(creature) = world.objects.get(id).and_then(Object::creature) else { return Vec::new() };
     let found = creature.abilities.iter().filter(|ability| ability.is_ready).filter_map(|ability| {
         let power = content.rules()?.power(ability.power)?;
-        let is_fitting = power.talent.is_in(wish.group) && !power.is_never_chosen;
+        let is_fitting = power.talent.is_in(wish.group) && !power.is_never_chosen();
         let (multi_class, caster_level) = (OWN_ABILITY, ability.level);
         let talent = Talent { multi_class, caster_level, ..new(POWER, ability.power.0) };
         (is_fitting && has(world, content, id, POWER, talent.id)).then_some((power.talent.max_challenge, talent))
@@ -204,7 +204,7 @@ fn item_powers(world: &World, content: &Content, id: ObjectId, wish: &Wish) -> V
         Some((power, talent))
     };
     let is_allowed = |(power, talent): &(&ke_rules::Power, Talent)| {
-        !power.is_never_chosen && wish.without != (POWER, talent.id) && has(world, content, id, POWER, talent.id)
+        !power.is_never_chosen() && wish.without != (POWER, talent.id) && has(world, content, id, POWER, talent.id)
     };
     let worn = worn(world, creature).filter_map(talent).filter(is_allowed);
     let found = worn.chain(carried(world, content, id).into_iter().filter_map(talent));

@@ -215,7 +215,7 @@ label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize 
             "goodcost evilcost\n0 1.75 0.5\n1 1.5 0.7\n2 1.5 0.8\n3 1.25 0.85\n4 1.25 0.9\n5 1 1\n6 0.9 1.25\n7 0.85 1.25\n8 0.8 1.5\n9 0.7 1.5\n10 0.5 1.75"
         }
         // Its other rows are for senses and weapons.
-        "ranges" => "primaryrange\n0 0\n1 2\n2 10\n3 16\n4 30\n5 0\n6 0\n7 0\n8 0\n9 0\n10 0\n11 0\n12 0\n13 0\n14 0\n15 0\n16 0\n17 1.5\n18 0\n19 12",
+        "ranges" => "primaryrange secondaryrange\n0 0 ****\n1 2 ****\n2 10 ****\n3 16 5\n4 30 ****\n5 0 ****\n6 0 ****\n7 0 ****\n8 0 ****\n9 0 ****\n10 0 ****\n11 0 ****\n12 0 ****\n13 0 ****\n14 0 ****\n15 0 ****\n16 0 ****\n17 1.5 ****\n18 0 ****\n19 12 5",
         "racialtypes" => {
             "
 label stradjust dexadjust intadjust chaadjust wisadjust conadjust

@@ -304,6 +304,23 @@ fn a_defeat_can_be_cut_short() {
     assert!(shown(&play).ending.is_some_and(|ending| ending.is_over));
 }
 
+#[test]
+fn scripts_put_words_in_a_box_and_over_somebody() {
+    let mut play = Play::new(Game::K2);
+    play.texts(&[(3, "Resisted")]);
+    play.rows("feedbacktext", "label strref\n0 Saved 2\n1 Resisted 3");
+    play.rows("rumble", "label\n0 Weak\n1 Strong");
+    let player = play.player(0.0);
+    let says = Code::new().string("lbl_icon").int(9).call_with(Action::DisplayMessageBox, 2);
+    play.printed(player, says);
+    let icon = Some(resref("lbl_icon"));
+    assert_eq!(play.output.notices, [Notice::Message { text: Words::Number(9), icon }]);
+    play.printed(player, Code::new().int(1).object(0).call(Action::DisplayFeedBackText));
+    assert_eq!(play.world.messages.remark(player), Some("Resisted"));
+    let has = |row: i32| Code::new().int(row).call(Action::PlayRumblePattern).call(Action::PrintInteger);
+    assert_eq!([1, 2, -1].map(|row| play.printed(player, has(row))), [["1"], ["0"], ["0"]]);
+}
+
 /// Movies that scripts of the games show.
 fn check_lengths(variable: &str, module: &str, names: &[&str]) {
     let content = load(&install(variable), module);

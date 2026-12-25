@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ke_formats::gff::Gender;
-use ke_formats::{Lyt, ResId, ResRef, ResType};
+use ke_formats::{Game, Lyt, ResId, ResRef, ResType};
 use ke_frame::{
     Attachment, FigureView, Follow, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, Place,
     PlayingView, Room, Snapshot, Speech, Words,
@@ -18,6 +18,7 @@ use crate::content::Content;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
 use crate::party;
+use crate::power;
 use crate::target;
 use crate::trap;
 use crate::world::World;
@@ -85,11 +86,12 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
             nearby,
             target,
             actions: [
-                Vec::new(),
+                power::own(world, content),
                 item::view::uses(world, content, item::Use::Medicine),
                 item::view::uses(world, content, item::Use::Other),
                 item::view::uses(world, content, item::Use::Mine),
             ],
+            forms: if content.game() == Game::K2 { power::forms(world, content) } else { Vec::new() },
             ..party::playing(world, content)
         },
         creation: creation::view(world, content).map(Arc::new),

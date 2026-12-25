@@ -3,6 +3,7 @@
 //! | File | What is there |
 //! |---|---|
 //! | `cast.rs` | the task of casting: going near enough, preparing, paying, letting go |
+//! | `menu.rs` | what the display offers of them, and what the player orders |
 //! | `talent.rs` | what a creature can do now, and which of it scripts choose in a fight |
 //! | `shape.rs` | the objects inside a ball, a cone and the like |
 //! | `handlers.rs` | what scripts ask and order |
@@ -12,6 +13,7 @@
 
 mod cast;
 mod handlers;
+mod menu;
 mod shape;
 mod talent;
 
@@ -26,6 +28,7 @@ pub use cast::{Casting, Order, Stage, approach, order};
 
 pub(crate) use cast::work;
 pub(crate) use handlers::{CAST_AT, register, signal};
+pub(crate) use menu::{command, forms, hostile, own, switch_implant};
 
 use crate::combat;
 use crate::content::Content;

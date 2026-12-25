@@ -44,6 +44,27 @@ impl Rules {
     }
 }
 
+impl Rules {
+    /// What a slot of the display offers of these powers: of each line with this purpose the strongest, by the number of the
+    /// line. K1 0x0064a870, K2 0x008495c0.
+    pub fn strongest_powers(&self, powers: impl IntoIterator<Item = PowerId>, purpose: Purpose) -> Vec<PowerId> {
+        let mut found: Vec<(ChainPlace, PowerId)> = Vec::new();
+        for id in powers {
+            let place = self.power(id).and_then(|power| power.chain).filter(|place| place.purpose == purpose);
+            let Some(place) = place else { continue };
+            // K2 has lines that go on in the next one.
+            let goes_on = |line: i32| self.profile.continued_lines.contains(&line) && line + 1 == place.line;
+            match found.iter().position(|(other, _)| goes_on(other.line) || other.line >= place.line) {
+                None => found.push((place, id)),
+                Some(at) if found[at].0.line > place.line => found.insert(at, (place, id)),
+                Some(at) if goes_on(found[at].0.line) || found[at].0.step < place.step => found[at] = (place, id),
+                Some(_) => {}
+            }
+        }
+        found.into_iter().map(|(_, id)| id).collect()
+    }
+}
+
 /// Where a power stands among the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ChainPlace {
@@ -56,7 +77,7 @@ pub(crate) struct ChainPlace {
 
 /// What a power is for. K1 0x0059ba20.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Purpose {
+pub enum Purpose {
     Harming,
     Passive,
     Helping,

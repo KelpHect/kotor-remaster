@@ -62,6 +62,7 @@ pub use base_item::{BaseItem, SwitchSounds, Wearer, Wield};
 pub use body::{Bodies, Body, Drive, Speed, SpeedFactor};
 pub use bonus::{DefenceBonus, damage_immunity, force_resistance};
 pub use casting::{FlightPath, Gesture, Projectile};
+pub use chain::Purpose;
 pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
 pub use combat::{
     Attack, AttackResult, AttackRoll, Certainty, CombatMove, DamageRoll, Deflection, DeflectionRoll, Hand, Hit,
@@ -88,7 +89,7 @@ pub use item::{Equipment, Grip, Item, ItemProperty, Person, WearError, item_pric
 pub use level_up::LevelUp;
 pub use lock::LockGrade;
 pub use on_hit::OnHitRoll;
-pub use power::{Power, PowerKind, Price, Side};
+pub use power::{Excluded, Power, PowerKind, Price, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
 pub use recovery::Respite;
 pub use rules::Rules;

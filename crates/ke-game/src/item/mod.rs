@@ -43,7 +43,7 @@ pub use store::Store;
 pub use task::Order;
 pub(crate) use task::work;
 pub use usage::{Usage, order_use};
-pub(crate) use usage::{Use, command_use, has_used};
+pub(crate) use usage::{Use, command_use, has_used, is_used_up};
 pub(crate) use view::icon;
 pub use view::{action, grenades};
 pub(crate) use wear::restore;

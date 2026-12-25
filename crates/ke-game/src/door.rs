@@ -181,8 +181,17 @@ pub(crate) fn settle(ctx: &mut Ctx<'_>) {
     }
 }
 
+/// Shuts a door at once, without a sound or a clip, and nobody hears of it (K1 0x00548310, K2 0x0069a520).
+fn shut(ctx: &mut Ctx<'_>, id: ObjectId) {
+    if let Some(door) = ctx.world.objects.get_mut(id).and_then(Object::door_mut) {
+        (door.leaf, door.goal, door.arrives) = (Leaf::Closed, Leaf::Closed, None);
+    }
+}
+
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetIsOpen, get_is_open);
+    table.k1(Action::YavinHackCloseDoor, shut);
+    table.k2(Action::YavinHackDoorClose, shut);
 }
 
 /// A door that still opens counts as closed, and so does one that broke while it was shut (K1 0x00539e20).

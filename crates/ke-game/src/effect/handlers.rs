@@ -22,6 +22,7 @@ pub(crate) fn register(table: &mut Table) {
         Action::ApplyEffectAtLocation,
         |ctx: &mut Ctx<'_>, _: i32, effect: Arc<Effect>, to: Arc<Location>, _: f32| apply_at(ctx, &effect, to.position),
     );
+    table.add(Action::PlayVisualAreaEffect, play_visual_area_effect);
     table.add(Action::GetFirstEffect, |ctx: &mut Ctx<'_>, object: ObjectId| {
         if let Some(object) = ctx.world.objects.get_mut(object) {
             object.effects.cursor = 0;
@@ -101,6 +102,11 @@ fn apply_at(ctx: &mut Ctx<'_>, effect: &Effect, place: Vec3) {
         Some(Kind::Link) => effect.links.iter().flatten().for_each(|part| apply_at(ctx, part, place)),
         _ => {}
     }
+}
+
+/// Shows a picture at a place once (K1 0x00541280).
+fn play_visual_area_effect(ctx: &mut Ctx<'_>, row: i32, place: Arc<Location>) {
+    sight::show_at(ctx.world, row, place.position);
 }
 
 fn can_have(kind: ObjectType) -> bool {

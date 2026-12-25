@@ -366,3 +366,17 @@ fn the_player_sends_the_leader_to_doors_and_boxes() {
     order(&mut play, PlayerAction::Unlock, door);
     assert_eq!(wait(&mut play, 1700), [ran("open", door)]);
 }
+
+#[test]
+fn a_script_shuts_a_door_at_once() {
+    for (game, shut) in [(Game::K1, Action::YavinHackCloseDoor), (Game::K2, Action::YavinHackDoorClose)] {
+        let (mut play, hero) = play(game);
+        let id = door(&mut play, 3.0);
+        tell(&mut play, hero, Action::ActionOpenDoor, id);
+        wait(&mut play, 3000);
+        assert_ne!(leaf(&play, id), Leaf::Closed);
+        let runs = tell(&mut play, hero, shut, id);
+        assert_eq!(leaf(&play, id), Leaf::Closed);
+        assert!(runs.iter().all(|(_, object)| *object != id), "the door hears nothing of it: {runs:?}");
+    }
+}

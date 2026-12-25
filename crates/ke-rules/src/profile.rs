@@ -42,6 +42,9 @@ pub(crate) struct Profile {
     pub most_extra_attacks: i32,
     /// Whether charisma, the room and two forms change what powers cost, and none is free. K2 0x006c4120.
     pub costs_have_extras: bool,
+    /// The lines of powers whose stronger ones have the next number. On the display only those are to be seen then. K2
+    /// 0x008495c0.
+    pub continued_lines: &'static [i32],
     /// Whether half of a class's skill points count, or all. K1 0x00648a00, K2 0x00846200.
     pub halves_skill_points: bool,
     /// Whether the levels that the game takes for companions follow the rules of the player's: the character level counts
@@ -133,6 +136,7 @@ static K1: Profile = Profile {
     deflection_can_fall: false,
     most_extra_attacks: i32::MAX,
     costs_have_extras: false,
+    continued_lines: &[],
     halves_skill_points: true,
     levels_all_alike: false,
     unseen_behind: 5,
@@ -197,6 +201,7 @@ static K2: Profile = Profile {
     deflection_can_fall: true,
     most_extra_attacks: 2,
     costs_have_extras: true,
+    continued_lines: &[16, 20],
     halves_skill_points: false,
     levels_all_alike: true,
     unseen_behind: 10,

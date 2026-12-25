@@ -12,6 +12,8 @@ pub struct PlayingView {
     /// What the leader can do without a target, in four slots: Force powers for itself, medicine, other things to use, mines
     /// (K1 0x00619db0).
     pub actions: [Vec<ActionView>; 4],
+    /// K2: the forms of fighting and of the Force that the leader can take on, for a slot of their own (K2 0x0077aeb0).
+    pub forms: Vec<ActionView>,
     /// Everything near the leader that can become its target and that it sees, in the order in which the keys go through it
     /// (K1 0x005fa5a0).
     pub nearby: Vec<NearbyView>,
@@ -55,6 +57,8 @@ pub enum PlayerAction {
     Feat(u16),
     /// Use a Force power, by its row in `spells.2da`.
     Power(u16),
+    /// K2: let Mandalore's implant do something else, by its number from 1 to 4 (0x0077a280).
+    Implant(u8),
     /// Use a thing that the party has.
     Item(ObjectId),
     /// Open or close a door.

@@ -452,6 +452,34 @@ pub(crate) fn register(table: &mut Table) {
     table.k2(Action::StartCreditSequence, |_: &mut Ctx<'_>, _: bool, _: Text| {});
     table.add(Action::IsCreditSequenceInProgress, |ctx: &mut Ctx<'_>| ctx.world.cinema.credits.is_some());
     table.add(Action::EndGame, end_game);
+    table.add(Action::DisplayFeedBackText, display_feedback_text);
+    table.k2(Action::DisplayMessageBox, |ctx: &mut Ctx<'_>, text: i32, icon: Text| {
+        let icon = ResRef::from_bytes(icon.as_bytes()).filter(|icon| !icon.is_empty());
+        ctx.output.notices.push(Notice::Message { text: Words::Number(text as u32), icon });
+    });
+    // On a PC nothing shakes. The scripts only hear whether there is such a pattern (K1 0x00401590).
+    let has_pattern = |ctx: &mut Ctx<'_>, row: i32| {
+        ctx.content.table("rumble").is_some_and(|table| usize::try_from(row).is_ok_and(|row| row < table.rows()))
+    };
+    table.add(Action::PlayRumblePattern, has_pattern);
+    table.add(Action::StopRumblePattern, has_pattern);
+    // Nothing asks for what the only script that calls it says (K1 0x00546a40).
+    table.add(Action::SetButtonMashCheck, |_: &mut Ctx<'_>, _: i32| {});
+    // K1 0x00547e90, K2 0x006997b0.
+    table.add(Action::GetCheatCode, |_: &mut Ctx<'_>, _: i32| 0);
+    // Scripts only give the player back what he can do on foot. Here he can whenever no screen and nobody's talk keeps him
+    // from it (K2 0x0069bcf0).
+    table.k2(Action::SetInputClass, |_: &mut Ctx<'_>, _: i32| {});
+}
+
+/// Lets a line of `feedbacktext.2da` stand in the place of an object's name for a while (K1 0x00530170, K2 0x00670ae0).
+fn display_feedback_text(ctx: &mut Ctx<'_>, object: ObjectId, row: i32) {
+    let table = ctx.content.table("feedbacktext");
+    let text = table.and_then(|table| table.int(usize::try_from(row).ok()?, table.column("strref")));
+    if let Some(text) = text.filter(|_| ctx.world.objects.contains(object)) {
+        let text = messages::words(ctx.world, ctx.content, text as u32);
+        messages::remark(ctx.world, object, text);
+    }
 }
 
 /// Explains something that comes up for the first time. Scripts of K1 know three lessons, those of K2 all rows of

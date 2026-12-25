@@ -152,6 +152,15 @@ pub(super) fn uses(item: &Item, property: &Property) -> [u16; 2] {
     [if property.ready { left } else { 0 }, most]
 }
 
+/// Whether a power of an item can't be used now because nothing is left of it.
+pub(crate) fn is_used_up(item: &Item, property: &Property) -> bool {
+    match property.what.cost_value {
+        1 => !property.ready,
+        7 | 13 => false,
+        _ => uses(item, property)[0] == 0,
+    }
+}
+
 /// The use of a power of an item, as a task (K1 0x0050f170, K2 0x005b8000).
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(name = "ItemUsage")]
@@ -235,11 +244,12 @@ pub fn order_use(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, number: u32, ta
 }
 
 /// The leader uses an item because the player wants it. In K1 one that isn't for himself goes to the place where the other
-/// one stands (K1 0x0060f590, K2 0x0077cc80).
+/// one stands, unless it is what a droid wears (K1 0x0060f590, 0x0060f330, K2 0x0077cc80).
 pub(crate) fn command_use(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId) {
     let who = ctx.world.party.leader();
     let Some(place) = ctx.world.objects.get(target).map(Object::position) else { return };
-    let target = if target == who || ctx.content.game() == Game::K2 { target } else { ObjectId::INVALID };
+    let knows_target = target == who || ctx.content.game() == Game::K2 || wear::is_worn(ctx.world, who, id);
+    let target = if knows_target { target } else { ObjectId::INVALID };
     order_use(ctx, who, id, 0, target, place);
 }
 
@@ -341,13 +351,7 @@ pub(super) fn work(ctx: &mut Ctx<'_>, who: ObjectId, usage: &mut Usage, begun: T
 
 fn begin(ctx: &mut Ctx<'_>, who: ObjectId, usage: &mut Usage, cast: &Cast) -> Progress {
     let Some(part) = item(ctx.world, usage.item) else { return Progress::Over };
-    let left = part.properties.get(usage.property as usize).map(|property| (uses(part, property), property));
-    let is_empty = left.is_none_or(|([now, _], property)| match property.what.cost_value {
-        1 => !property.ready,
-        7 | 13 => false,
-        _ => now == 0,
-    });
-    if is_empty {
+    if part.properties.get(usage.property as usize).is_none_or(|property| is_used_up(part, property)) {
         tell(ctx.world, ctx.content, who, EMPTY, &[]);
         return rest(ctx, who);
     }

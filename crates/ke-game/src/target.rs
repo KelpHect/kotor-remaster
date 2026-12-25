@@ -26,6 +26,7 @@ use crate::messages;
 use crate::movement::{EYES, View};
 use crate::object::handling::{self, Deed};
 use crate::object::{Object, by_rules};
+use crate::power;
 use crate::script::Ctx;
 use crate::task::{self, Task};
 use crate::trap;
@@ -329,6 +330,14 @@ impl Near<'_> {
             return combat::offers(world, content, self.object.id());
         }
         let mut slots = [const { Vec::new() }; 3];
+        if self.kind == NearbyKind::Placeable && self.is_hostile {
+            // A gun turret. K2 also lets the leader throw something at it (K1 0x00619c20, K2 0x0077e370).
+            slots[1] = power::hostile(world, content, self.object.id());
+            if content.game() == Game::K2 {
+                slots[2] = item::grenades(world, content);
+            }
+            return slots;
+        }
         let offer = |action, name, icon| ActionView { action, name, icon, count: 1, hindrance: None };
         let icon = |name| ResRef::new(name).unwrap_or_default();
         if self.kind == NearbyKind::Mine {

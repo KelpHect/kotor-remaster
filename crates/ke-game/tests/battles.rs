@@ -6,13 +6,15 @@ use common::{begin, install, load};
 use ke_frame::{Command, ObjectId, PlayerAction, StepInput};
 use ke_game::ai::Senses;
 use ke_game::object::{Object, ObjectType};
-use ke_game::{Output, combat, step};
+use ke_game::{Output, combat, step, view};
 use ke_math::Vec3;
+use ke_rules::testing::sheet;
+use ke_rules::{ClassId, PowerId};
 
 const SECOND: u32 = 60;
 
 /// Puts the player's character beside some of the enemies in a module, one after the other, and lets it fight for a minute.
-/// It has just begun to play, so the enemy is nearly dead already. No script may fail, nearly every enemy has to strike by
+/// It has nothing but its hands, so the enemy is nearly dead already. No script may fail, nearly every enemy has to strike by
 /// itself, and some have to fall.
 fn fight(variable: &str, module: &str) {
     const FIGHTS: usize = 4;
@@ -38,7 +40,8 @@ fn fight(variable: &str, module: &str) {
         let place = object.position();
         let object = world.objects.get_mut(hero).expect("the player's character");
         (object.hit_points, object.max_hit_points) = (5000, 5000);
-        object.creature_mut().expect("a creature").routine.senses = Senses::new(20.0, 20.0);
+        let creature = object.creature_mut().expect("a creature");
+        (creature.sheet, creature.routine.senses) = (sheet(0, 10), Senses::new(20.0, 20.0));
         ke_game::trigger::jump(&mut world, hero, place + Vec3::new(3.0, 0.0, 0.0));
         for number in 0..60 * SECOND {
             let is_time = number % (5 * SECOND) == SECOND && !combat::is_out(&world, foe);
@@ -66,4 +69,66 @@ fn the_enemies_of_the_first_game_fight_by_themselves() {
 fn the_enemies_of_the_second_game_fight_by_themselves() {
     fight("KOTOR2_INSTALL", "102per");
     fight("KOTOR2_INSTALL", "231tel");
+}
+
+/// Lets the player's character beat an enemy of a module with nothing but the powers that the display offers for it, which
+/// have to be more than one. All of them come from the script of the power, so that has to work as well.
+fn win_by_force(variable: &str, module: &str) {
+    let install = install(variable);
+    let content = load(&install, module);
+    let mut world = begin(&content, module);
+    let mut output = Output::default();
+    let hero = world.party.leader();
+    let object = world.objects.get_mut(hero).expect("the player's character");
+    (object.hit_points, object.max_hit_points) = (5000, 5000);
+    let creature = object.creature_mut().expect("a creature");
+    creature.sheet = sheet(3, 10);
+    creature.sheet.classes[0].class = ClassId(4);
+    // Shock, wound, fear and, for himself, a cure.
+    creature.sheet.classes[0].powers = [43, 50, 16, 10].map(PowerId).to_vec();
+    creature.routine.senses = Senses::new(20.0, 20.0);
+    for _ in 0..5 * SECOND {
+        step(&mut world, &content, &StepInput::default(), &mut output);
+    }
+    let is_foe = |other: &&Object| other.id() != hero && combat::hates(&world, other.id(), hero);
+    let foe = world.objects.of_type(ObjectType::Creature).find(is_foe).expect("an enemy");
+    let (foe, place) = (foe.id(), foe.position());
+    ke_game::trigger::jump(&mut world, hero, place + Vec3::new(6.0, 0.0, 0.0));
+    let mut chosen = Vec::new();
+    for number in 0..120 * SECOND {
+        let mut commands = vec![Command::SetTarget(foe)];
+        let creature = world.objects.get_mut(hero).and_then(Object::creature_mut).expect("a creature");
+        creature.force_points = 200;
+        let playing = view(&world, &content, &output).playing;
+        if number % (3 * SECOND) == SECOND
+            && let Some(target) = playing.target.filter(|target| target.object == foe)
+        {
+            let able: Vec<_> = target.actions[1].iter().filter(|offer| offer.hindrance.is_none()).collect();
+            assert!(able.len() > 1, "{module}: {:?}", target.actions[1]);
+            let action = able[chosen.len() % able.len()].action;
+            commands.push(Command::Act { action, target: foe });
+            chosen.push(action);
+        }
+        step(&mut world, &content, &StepInput { commands, ..StepInput::default() }, &mut output);
+        assert!(output.failed.is_empty(), "{module}: {:?}", output.failed);
+        if combat::is_out(&world, foe) {
+            let killer = world.objects.get(foe).map(|foe| foe.harm.hostile);
+            assert_eq!(killer, Some(hero), "{module}: somebody else did it");
+            println!("{module}: {} powers in {} seconds", chosen.len(), number / SECOND);
+            return;
+        }
+    }
+    panic!("{module}: the enemy has {:?} hit points", world.objects.get(foe).map(|foe| foe.hit_points));
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn powers_from_the_display_beat_an_enemy_of_the_first_game() {
+    win_by_force("KOTOR_INSTALL", "tar_m05aa");
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn powers_from_the_display_beat_an_enemy_of_the_second_game() {
+    win_by_force("KOTOR2_INSTALL", "231tel");
 }

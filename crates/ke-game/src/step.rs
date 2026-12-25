@@ -1,5 +1,5 @@
 use ke_frame::{Command, ObjectId, PlayerAction, StepInput};
-use ke_rules::FeatId;
+use ke_rules::{FeatId, PowerId};
 use ke_script::Machine;
 
 use crate::animation;
@@ -19,6 +19,7 @@ use crate::module;
 use crate::movement;
 use crate::output::Output;
 use crate::party;
+use crate::power;
 use crate::script::Ctx;
 use crate::target;
 use crate::trap;
@@ -121,6 +122,7 @@ fn act(ctx: &mut Ctx<'_>, action: PlayerAction, target: ObjectId) {
         PlayerAction::Item(item) => item::command_use(ctx, item, target),
         PlayerAction::DisableMine | PlayerAction::RecoverMine => trap::command(ctx, action, target),
         PlayerAction::CutOpen => target::act(ctx, action, target),
-        _ => ke_log::debug!("nobody does {action:?} yet"),
+        PlayerAction::Power(id) => power::command(ctx, PowerId(id), target),
+        PlayerAction::Implant(number) => power::switch_implant(ctx, number),
     }
 }

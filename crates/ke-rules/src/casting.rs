@@ -136,6 +136,7 @@ impl Power {
 /// The part of a power that says how it reaches its target.
 pub(crate) struct Delivery {
     pub range: f32,
+    pub min_range: f32,
     pub gestures: [Gesture; 2],
     pub is_caught: bool,
     pub projectile: Option<Projectile>,
@@ -143,8 +144,11 @@ pub(crate) struct Delivery {
 
 /// Reads the columns of `spells.2da`. The ranges are rows of `ranges.2da`. K1 0x0059ba20, 0x004eb3a0.
 pub(crate) fn read_deliveries(powers: &Table, ranges: &Table) -> Result<impl Fn(usize) -> Delivery, TableError> {
-    let metres = ranges.column("primaryrange")?;
-    let metres: Vec<f32> = (0..ranges.rows()).map(|row| metres.float(row)).collect();
+    let column = |name| -> Result<Vec<f32>, TableError> {
+        let metres = ranges.column(name)?;
+        Ok((0..ranges.rows()).map(|row| metres.float(row)).collect())
+    };
+    let (most, least) = (column("primaryrange")?, column("secondaryrange")?);
     let (range, projectile) = (powers.column("range")?, powers.column("proj")?);
     let [conjuring, casting] = [powers.column("conjanim")?, powers.column("castanim")?];
     let (catching, model, path) =
@@ -159,8 +163,10 @@ pub(crate) fn read_deliveries(powers: &Table, ranges: &Table) -> Result<impl Fn(
             Some("W") => 19,
             _ => 0,
         };
+        let metres = |column: &[f32]| if range == 0 { 0.0 } else { column.get(range).copied().unwrap_or(0.0) };
         Delivery {
-            range: if range == 0 { 0.0 } else { metres.get(range).copied().unwrap_or(0.0) },
+            range: metres(&most),
+            min_range: metres(&least),
             gestures: [conjuring, casting].map(|column| Gesture::read(column.text(row))),
             is_caught: catching.text(row).is_some_and(|text| text.eq_ignore_ascii_case("catch")),
             projectile: (projectile.int(row) != 0).then(|| Projectile {
