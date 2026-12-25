@@ -1,4 +1,5 @@
 use std::ffi::CStr;
+use std::fmt;
 
 use super::Param;
 
@@ -77,14 +78,16 @@ impl PCSTR {
     }
 }
 
-impl Param<Self> for PCWSTR {
+// SAFETY: the pointer itself. Whoever makes the call vouches for what it points to.
+unsafe impl Param<Self> for PCWSTR {
     #[inline(always)]
     fn abi(&self) -> Self {
         *self
     }
 }
 
-impl Param<Self> for PCSTR {
+// SAFETY: as above.
+unsafe impl Param<Self> for PCSTR {
     #[inline(always)]
     fn abi(&self) -> Self {
         *self
@@ -92,8 +95,14 @@ impl Param<Self> for PCSTR {
 }
 
 /// An owned string for calls that take a [`PCWSTR`]. Not the string handle of the Windows Runtime, in spite of the name.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct HSTRING(Vec<u16>);
+
+impl fmt::Debug for HSTRING {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        String::from_utf16_lossy(&self.0).trim_end_matches('\0').fmt(f)
+    }
+}
 
 impl<T: AsRef<str>> From<T> for HSTRING {
     fn from(text: T) -> Self {
@@ -101,7 +110,8 @@ impl<T: AsRef<str>> From<T> for HSTRING {
     }
 }
 
-impl Param<PCWSTR> for &HSTRING {
+// SAFETY: a string that ends with zero, which this reference keeps alive.
+unsafe impl Param<PCWSTR> for &HSTRING {
     #[inline]
     fn abi(&self) -> PCWSTR {
         PCWSTR(self.0.as_ptr())

@@ -36,8 +36,11 @@ impl GUID {
 ///
 /// # Safety
 ///
-/// The type has the layout of one pointer that is never null, to a live object that implements the interface `IID`. The
-/// object begins with a pointer to a table that begins with `Vtable`. Cloning adds a reference and dropping gives it back.
+/// - The type is a transparent wrapper of a [`NonNull`], perhaps through other wrappers such as [`IUnknown`], so `Option` of it
+///   is a pointer that may be null.
+/// - It points to a live object with the interface `IID`. Every object with that interface begins with a pointer to a table
+///   that begins with `Vtable`, and that table begins with the one of `IUnknown`.
+/// - Cloning adds a reference and dropping gives it back.
 pub unsafe trait Interface: Clone {
     #[doc(hidden)]
     type Vtable;
@@ -90,9 +93,29 @@ pub unsafe trait Interface: Clone {
 #[inline]
 pub unsafe fn from_abi<T: Interface>(raw: *mut c_void) -> Result<T> {
     const E_POINTER: HRESULT = HRESULT(0x8000_4003_u32 as i32);
-    // SAFETY: `T` has the layout of a pointer that is not null, so `Option<T>` has that of one that may be. The caller hands
-    // over the reference.
+    const { assert!(size_of::<Option<T>>() == size_of::<*mut c_void>(), "an interface wraps a NonNull") };
+    // SAFETY: `T` wraps a pointer that is not null, so `Option<T>` is one that may be. The caller hands over the reference.
     unsafe { transmute_copy::<*mut c_void, Option<T>>(&raw) }.ok_or(Error::from_hresult(E_POINTER))
+}
+
+/// Ends a call that writes an interface to `result`.
+///
+/// What a failed call leaves there is no reference, so it is overwritten and not released.
+///
+/// # Errors
+///
+/// Fails when the call did.
+///
+/// # Safety
+///
+/// `result` is null or can be written.
+#[inline]
+pub unsafe fn written<T: Interface>(code: HRESULT, result: *mut Option<T>) -> Result<()> {
+    if !code.is_ok() && !result.is_null() {
+        // SAFETY: the caller promises it.
+        unsafe { result.write(None) };
+    }
+    code.ok()
 }
 
 /// What every COM object has: a count of its references and a way to its other interfaces.
@@ -149,7 +172,11 @@ pub unsafe trait Extends<T: Interface>: Interface {}
 unsafe impl<T: Interface> Extends<T> for T {}
 
 /// The types a call takes through [`Param`]: interfaces and strings.
-pub trait Pass {
+///
+/// # Safety
+///
+/// `NULL` is null, and `abi` gives what `self` points to, for as long as `self` lives.
+pub unsafe trait Pass {
     /// How Windows takes the value.
     type Abi;
     /// None at all.
@@ -158,7 +185,8 @@ pub trait Pass {
     fn abi(&self) -> Self::Abi;
 }
 
-impl<T: Interface> Pass for T {
+// SAFETY: the address of the object, which this reference keeps alive.
+unsafe impl<T: Interface> Pass for T {
     type Abi = *mut c_void;
     const NULL: *mut c_void = null_mut();
 
@@ -168,7 +196,8 @@ impl<T: Interface> Pass for T {
     }
 }
 
-impl Pass for PCWSTR {
+// SAFETY: the pointer itself.
+unsafe impl Pass for PCWSTR {
     type Abi = Self;
     const NULL: Self = Self::null();
 
@@ -178,7 +207,8 @@ impl Pass for PCWSTR {
     }
 }
 
-impl Pass for PCSTR {
+// SAFETY: as above.
+unsafe impl Pass for PCSTR {
     type Abi = Self;
     const NULL: Self = Self::null();
 
@@ -189,19 +219,25 @@ impl Pass for PCSTR {
 }
 
 /// What can be given where a call wants a `T`: a reference to it or to something that extends it, or `None`.
-pub trait Param<T: Pass> {
+///
+/// # Safety
+///
+/// `abi` gives null or a `T` that is good for as long as `self` lives.
+pub unsafe trait Param<T: Pass> {
     /// The value for the time of a call.
     fn abi(&self) -> T::Abi;
 }
 
-impl<T: Pass> Param<T> for Option<&T> {
+// SAFETY: null, or what the reference inside gives.
+unsafe impl<T: Pass> Param<T> for Option<&T> {
     #[inline(always)]
     fn abi(&self) -> T::Abi {
         self.map_or(T::NULL, T::abi)
     }
 }
 
-impl<T: Interface, U: Extends<T>> Param<T> for &U {
+// SAFETY: `U` extends `T`, so its object is a `T` at the same address, and the reference keeps it alive.
+unsafe impl<T: Interface, U: Extends<T>> Param<T> for &U {
     #[inline(always)]
     fn abi(&self) -> *mut c_void {
         self.as_raw()

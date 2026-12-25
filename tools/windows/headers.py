@@ -15,6 +15,7 @@ Needs the Windows SDK, a Visual Studio with the C++ tools, and the packages of "
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import hashlib
 import os
@@ -28,12 +29,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from published import FORK, ROOT, Path_, Unsupported, bracket, split
+from published import CARGO, FORK, OPAQUE, ROOT, Path_, Unsupported, bracket, split
 
 WORK = ROOT / "target" / "windows-headers"
 VSWHERE = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
 KITS = Path(r"C:\Program Files (x86)\Windows Kits\10")
 DIRECT3D = "microsoft.direct3d.d3d12/build/native/include"
+SYSTEM32 = 0x800  # LOAD_LIBRARY_SEARCH_SYSTEM32
 
 # Constants that are the id of a class, which the headers give to the class itself.
 CLASSES = {"MMDeviceEnumerator"}
@@ -54,11 +56,28 @@ HEADERS = {
     "Win32/UI/Shell": ["shlobj.h"],
 }
 
+# Fields that point to something constant here and not in C, which only reads it.
+READ_ONLY: set[str] = set()
+
 # Names that the headers define as another name for something else.
 ALIASES = {"HMODULE": "HINSTANCE", "HCURSOR": "HICON", "ID3DBlob": "ID3D10Blob"}
 
 
 # ---- What the bindings declare ----------------------------------------------------------------------------------------
+
+
+@dataclass
+class Call:
+    """A wrapper: what it takes, passes on and returns."""
+
+    name: str
+    owner: str  # the interface, for a method
+    given: dict[str, str]
+    passed: list[str]
+    result: str
+
+    def fact(self) -> str:
+        return f"slot {self.owner}.{self.name}" if self.owner else f"function {self.name}"
 
 
 @dataclass
@@ -71,8 +90,9 @@ class Declared:
     callbacks: dict[str, Path_] = field(default_factory=dict)
     interfaces: dict[str, Path_] = field(default_factory=dict)
     tables: dict[str, tuple[Path_, dict[str, str]]] = field(default_factory=dict)
+    parents: dict[str, list[str]] = field(default_factory=dict)
     imports: dict[str, tuple[Path_, str, str]] = field(default_factory=dict)
-    calls: list[tuple[str, dict[str, str], list[str]]] = field(default_factory=list)
+    calls: list[Call] = field(default_factory=list)
 
 
 def declared() -> Declared:
@@ -94,24 +114,18 @@ def declared() -> Declared:
                 found.records[name] = module, fields
         for name in re.findall(r"^pub type (\w+) = ", text, re.M):
             found.callbacks[name] = module
-        for name in re.findall(r"^windows_core::interface!\((\w+),", text, re.M):
+        for name, parents in re.findall(
+            r"^windows_core::interface!\((\w+), \w+, \w+(.*)\);", text, re.M
+        ):
             found.interfaces[name] = module
+            found.parents[name] = [p.split("::")[-1] for p in split(parents)]
         for dll, abi, name, rest in re.findall(
             r'windows_core::import!\("([\w.-]+)" "(\w+)" fn (\w+)(\(.*\).*)\);', text
         ):
             found.imports[name] = module, dll, f'unsafe extern "{abi}" fn{rest.replace("_: ", "")}'
-        for start in re.finditer(r"^ *pub unsafe fn ((?:r#)?\w+)(?:<[^>]*>)?\(", text, re.M):
-            name = start[1]
-            end = bracket(text, start.end() - 1)
-            given = split(text[start.end() : end - 1])
-            given = dict(p.removeprefix("mut ").split(": ", 1) for p in given if p != "&self")
-            call = re.compile(
-                rf"unsafe \{{ (?:\(windows_core::Interface::vtable\(self\)\.{name}\)|{name})\("
-            ).search(text, end)
-            passed = split(text[call.end() : bracket(text, call.end() - 1) - 1])
-            found.calls.append(
-                (name, given, [a for a in passed if a != "windows_core::Interface::as_raw(self)"])
-            )
+        blocks = [("", re.sub(r"^impl \w+ \{\n.*?^\}", "", text, flags=re.M | re.S))]
+        blocks += re.findall(r"^impl (\w+) \{\n(.*?)^\}", text, re.M | re.S)
+        found.calls += [call for owner, block in blocks for call in calls(owner, block)]
         items = len(re.findall(r"^pub (?:const|struct|union|type|unsafe fn) ", text, re.M))
         known = [
             found.consts,
@@ -129,6 +143,35 @@ def declared() -> Declared:
         ):
             raise Unsupported(f"{path.relative_to(ROOT)} has items this check doesn't see")
     return found
+
+
+def calls(owner: str, text: str) -> Iterator[Call]:
+    """The wrappers in a block of functions."""
+    for start in re.finditer(r"^ *pub unsafe fn ((?:r#)?\w+)(?:<[^>]*>)?\(", text, re.M):
+        name = start[1]
+        end = bracket(text, start.end() - 1)
+        target = (
+            rf"\(windows_core::Interface::vtable\(self\)\.{name}\)\("
+            if owner
+            else rf"(?<=[ (]){name}\("
+        )
+        call = re.compile(target).search(text, text.index("unsafe {", end)).end()
+        head = text[end : text.index("{", end)]
+        bounds = dict(re.findall(r"(\w+): windows_core::Param<([\w:]+)>", head))
+        given = [
+            p.removeprefix("mut ").split(": ", 1)
+            for p in split(text[start.end() : end - 1])
+            if p != "&self"
+        ]
+        passed = split(text[call : bracket(text, call - 1) - 1])
+        result = re.match(r" -> (.+?)(?:\n| $)", head)
+        yield Call(
+            name.removeprefix("r#"),
+            owner,
+            {n: bounds.get(kind, kind) for n, kind in given},
+            passed[1:] if owner else passed,
+            result[1] if result else "()",
+        )
 
 
 def leaves(found: Declared, record: str, ours: str = "", theirs: str = "") -> list[tuple[str, str]]:
@@ -203,7 +246,7 @@ def rust_program(found: Declared) -> str:
             if inner and not inner[1].startswith("*"):
                 add(module, f'fact("constant type {plain}", "{last}");')
     for name, (module, _) in found.records.items():
-        if is_unnamed(found, name) or is_opaque(found, name):
+        if is_unnamed(found, name) or name in OPAQUE:
             continue
         add(module, f'fact_record::<{name}>("{name}");')
         for ours, theirs in leaves(found, name):
@@ -217,6 +260,8 @@ def rust_program(found: Declared) -> str:
     for name, module in found.interfaces.items():
         add(module, f'fact_guid("id {name}", <{name} as Interface>::IID);')
         add(module, f'fact("table {name}", size_of::<{name}_Vtbl>());')
+        for parent in found.parents[name]:
+            add(module, f'fact("extends {name}:{parent}", "yes");')
         for slot in found.tables[name][1]:
             if slot != "base__":
                 get = f"|r: *const {name}_Vtbl| unsafe {{ &raw const (*r).{slot} }}"
@@ -289,6 +334,9 @@ template <class T> std::string type() {
     else if constexpr (std::is_floating_point_v<U>) return "f" + std::to_string(sizeof(U) * 8);
     else if constexpr (std::is_same_v<U, bool>) return "bool";
     else if constexpr (std::is_same_v<U, char>) return "char";
+    // As large as int, and the type of HRESULT, where BOOL is an int.
+    else if constexpr (std::is_same_v<U, long>) return "long";
+    else if constexpr (std::is_same_v<U, unsigned long>) return "ulong";
     else if constexpr (std::is_integral_v<U>) return (std::is_signed_v<U> ? "i" : "u") + std::to_string(sizeof(U) * 8);
     else if (Known<U>::name) return Known<U>::name;
     else if constexpr (requires(U& object) { object.lpVtbl; }) return "interface " + raw<U>().substr(7);
@@ -360,7 +408,7 @@ def cpp_programs(found: Declared) -> dict[str, str]:
 
     facts = []
     for name in records:
-        if is_opaque(found, name):
+        if name in OPAQUE:
             continue
         facts.append(f'record<{name}>("{name}");')
         facts.append(f'fact("class {name}", raw<{name}>());')
@@ -375,6 +423,11 @@ def cpp_programs(found: Declared) -> dict[str, str]:
             facts.append(f'constant("{name}", {name});')
     facts += [f'fact("callback {name}", type<{name}>());' for name in found.callbacks]
     facts += [f'fact("id {name}", digits(__uuidof({name})));' for name in found.interfaces]
+    facts += [
+        f'fact("extends {name}:{parent}", std::is_base_of_v<{parent}, {name}> ? "yes" : "no");'
+        for name, parents in found.parents.items()
+        for parent in parents
+    ]
     facts += [f'fact("function {name}", type<decltype(&{name})>());' for name in found.imports]
     main = [
         target,
@@ -476,7 +529,15 @@ def fingerprint() -> str:
 def rust_facts(found: Declared) -> dict[str, str]:
     (WORK / "facts.rs").write_text(rust_program(found), "utf-8")
     # The crate has no dependencies, features or build script, so the compiler alone can build it.
-    rustc = ["rustc", "--edition", "2024", "--out-dir", WORK, "--cap-lints", "allow"]
+    rustc = [
+        CARGO / "bin/rustc.exe",
+        "--edition",
+        "2024",
+        "--out-dir",
+        WORK,
+        "--cap-lints",
+        "allow",
+    ]
     run([*rustc, "--crate-name", "windows", "--crate-type", "rlib", FORK / "src/lib.rs"], cwd=ROOT)
     run([*rustc, "--extern", f"windows={WORK / 'libwindows.rlib'}", WORK / "facts.rs"], cwd=ROOT)
     return facts(run([WORK / "facts.exe"]))
@@ -533,61 +594,123 @@ def exports(library: Path) -> dict[str, str]:
     return found
 
 
-def misplaced(calls: list[tuple[str, dict[str, str], list[str]]], report: str) -> Iterator[str]:
-    """The slices whose address or count, and the ids that don't, go where the headers want them."""
-    names = {
-        name
-        for name, _, passed in calls
-        if any("count(" in a or "IID" in a or "as_ptr" in a for a in passed)
-    }
-    headers = {Path(path) for path in re.findall(r": +([A-Za-z]:.*\.h)\s*$", report, re.M)}
-    # Annotations of parameters have parentheses of their own, up to three inside each other.
-    inside = r"[^()]"
-    for _ in range(3):
-        inside = rf"(?:[^()]|\({inside}*\))"
-    pattern = re.compile(rf"\b({'|'.join(names)})\s*\(({inside}*)\)")
-    declared = defaultdict(list)
-    for path in headers:
-        text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text("utf-8", "replace"), flags=re.S)
-        for name, parameters in pattern.findall(text):
-            declared[name].append([" ".join(p.split()) for p in split(parameters)])
-    for name, given, passed in calls:
-        if name in names and not any(fits(given, passed, theirs) for theirs in declared[name]):
-            yield f"slices of {name}({', '.join(passed)})\n    header:  {declared[name][:2]}"
+# What a wrapper may write for an argument.
+PASSED = re.compile(
+    r"(?:windows_core::(?:count|Interface::as_raw|PC?W?STR)\()?(?P<name>(?:r#)?\w+)(?:"
+    r"(?P<length>\.len\(\)|\.as_deref\(\)\.map_or\(0, <\[_\]>::len\))"
+    r"|(?P<address>\.as_(?:mut_)?ptr\(\)"
+    r"|\.(?:as_deref_mut\(\)\.)?map_or\(core::ptr::null(?:_mut)?\(\), \|slice\| slice\.as_(?:mut_)?ptr\(\)\))"
+    r"|\.0 as \w+|\.abi\(\)|\.into\(\)|\.unwrap_or_default\(\))?(?:\.cast\(\))?\)?"
+)
 
 
-def fits(given: dict[str, str], passed: list[str], theirs: list[str]) -> bool:
-    if len(passed) != len(theirs):
-        return False
-    named = [re.search(r"(\w+)(?: ?\[[^]]*\])?$", parameter) for parameter in theirs]
-    for argument, parameter, name in zip(passed, theirs, named):
-        if argument == "&T::IID" and not (name and "iid" in name[1].lower()):
+class Declarations:
+    """What the compiler forgets of a declaration and the headers' text has: names and annotations of parameters."""
+
+    def __init__(self, found: Declared, report: str):
+        self.interfaces = {"IUnknown", *found.interfaces}
+        self.parameters = defaultdict(list)
+        # Annotations have parentheses of their own, up to three inside each other.
+        inside = r"[^()]"
+        for _ in range(3):
+            inside = rf"(?:[^()]|\({inside}*\))"
+        methods = defaultdict(set)
+        for call in found.calls:
+            methods[ALIASES.get(call.owner, call.owner)].add(call.name)
+        functions = methods.pop("", set())
+        for path in {Path(p) for p in re.findall(r": +([A-Za-z]:.*\.h)\s*$", report, re.M)}:
+            if path.parent.name not in ("um", "shared", "include"):
+                continue
+            text = path.read_text("utf-8", "replace")
+            blocks = [("", {name for name in functions if name in text}, text)]
+            for owner, names in methods.items():
+                if body := re.search(
+                    rf"\b{owner}\s*:\s*public\s+\w+\s*\{{(.*?)\n\s*\}};", text, re.S
+                ):
+                    blocks.append((owner, names, body[1]))
+            for owner, names, block in blocks:
+                block = re.sub(r"/\*.*?\*/|//[^\n]*", "", block, flags=re.S) if names else ""
+                for name, parameters in re.findall(
+                    rf"\b({'|'.join(names)})\s*\(({inside}*)\)", block
+                ):
+                    parameters = [" ".join(p.split()) for p in split(parameters)]
+                    parameters = [] if parameters in (["void"], ["VOID"]) else parameters
+                    self.parameters[owner, name].append(parameters)
+
+    def wrong(self, call: Call, theirs: str) -> str | None:
+        """The first declaration, if a wrapper fits none."""
+        kinds = split(call_parts(theirs)[0])
+        kinds = kinds[1:] if call.owner else kinds
+        declared = self.parameters[ALIASES.get(call.owner, call.owner), call.name]
+        if any(self.fits(call, kinds, parameters) for parameters in declared):
+            return None
+        return str(declared[:1])
+
+    def fits(self, call: Call, kinds: list[str], parameters: list[str]) -> bool:
+        """Whether every argument goes where one declaration wants it."""
+        if not len(call.passed) == len(kinds) == len(parameters):
             return False
-        if not (
-            start := re.match(
-                r"(?:windows_core::\w+\()?((?:r#)?\w+)\.(?:as_(?:mut_)?ptr\(|map_or\(core::ptr)",
-                argument,
-            )
-        ):
-            continue
-        kind = given[start[1]]
-        if array := re.search(r"; (\d+)\]", kind):
-            if not re.search(rf"\[ ?{array[1]} ?\]$", parameter):
+        named = [re.search(r"(\w+)(?: ?\[[^]]*\])?$", parameter) for parameter in parameters]
+        named = [found[1].lower() if found else "" for found in named]
+        lengths = {}
+        for argument, name in zip(call.passed, named):
+            if (length := PASSED.fullmatch(argument)) and length["length"]:
+                lengths[length["name"]] = name
+        for argument, kind, parameter, name in zip(call.passed, kinds, parameters, named):
+            if argument == "&T::IID":
+                if "iid" not in name or kind != "*const GUID":
+                    return False
+                continue
+            if argument == "&mut result__":
+                given = call.result
+            elif not (passed := PASSED.fullmatch(argument)):
                 return False
-            continue
+            elif passed["length"]:
+                continue
+            else:
+                given = call.given[passed["name"]]
+                plain = passed["name"].removeprefix("r#").lower()
+                # Some declarations have no names. The crate counts those parameters.
+                if plain not in (name, "result__") and not re.fullmatch(r"param\d+", plain):
+                    return False
+                if passed["address"] and not self.slice_fits(
+                    given, parameter, lengths.pop(passed["name"], None)
+                ):
+                    return False
+            ours = {
+                ALIASES.get(word, word)
+                for word in re.findall(r"\w+", given)
+                if word in self.interfaces
+            }
+            if ours != set(re.findall(r"interface (\w+)", kind)):
+                return False
+            if (
+                re.match(r"(?:Option<)?\*const ", given)
+                and kind.startswith("*mut ")
+                and not parameter.startswith(("_In_", "_Frees_"))
+            ):
+                return False
+        # A length whose slice goes nowhere is as wrong as a slice without its length.
+        return not lengths
+
+    def slice_fits(self, given: str, parameter: str, length: str | None) -> bool:
+        """Whether an address belongs to a parameter whose annotation names the one that got the length."""
+        if array := re.search(r"; (\d+)\]", given):
+            return re.search(rf"\[ ?{array[1]} ?\]$", parameter) is not None
         counted = re.search(r"_\w*(?:reads|writes|updates|count)\w*_\( ?\*?(\w+) ?\)", parameter)
-        counts = [
-            i for i, a in enumerate(passed) if a.startswith(f"windows_core::count({start[1]}.")
-        ]
-        if not counted or not all(named[i] and named[i][1] == counted[1] for i in counts):
+        if not counted or counted[1].lower() != length:
             return False
         in_bytes = "bytes" in counted[0] or re.search(r"\bvoid\b", parameter) is not None
-        if in_bytes and "[u8]" not in kind:
-            return False
-    return True
+        return "[u8]" in given or not in_bytes
 
 
 # ---- Comparing ---------------------------------------------------------------------------------------------------------
+
+
+WIDTHS = {f"{sign}{bits}": bits for sign in "iu" for bits in (8, 16, 32, 64)} | {
+    "long": 32,
+    "ulong": 32,
+}
 
 
 class Comparison:
@@ -596,6 +719,7 @@ class Comparison:
     def __init__(self, found: Declared):
         self.found = found
         self.loose = Counter()
+        self.differs_in_const = False
 
     def same(self, ours: str, theirs: str) -> bool:
         ours = ours.strip()
@@ -608,8 +732,8 @@ class Comparison:
             if inner == "core::ffi::c_void" and not target.startswith("*"):
                 # Interfaces cross as plain addresses.
                 return target == "void" or target.startswith("interface ")
-            if mine != its:
-                self.loose["pointers that differ only in const"] += 1
+            # Taking a constant where C wants to write needs a reason. The other way round only asks more of our side.
+            self.differs_in_const |= mine == "*const" and its == "*mut"
             return self.same(inner, target)
         if ours.startswith("[") and theirs.startswith("["):
             (element, count), (its, length) = flat(ours), flat(theirs)
@@ -620,7 +744,7 @@ class Comparison:
         simple = {
             "()": "void",
             "core::ffi::c_void": "void",
-            "windows::core::error::HRESULT": "i32",
+            "windows::core::error::HRESULT": "long",
             "windows::core::error::BOOL": "i32",
             "windows::core::interface::GUID": "GUID",
             "windows::core::string::PCWSTR": "*const u16",
@@ -637,15 +761,16 @@ class Comparison:
             )
         if ours in ("i8", "u8") and theirs == "char":
             return True
+        if ours in ("i32", "u32"):
+            return theirs in (ours, "long" if ours == "i32" else "ulong")
         name = ours.split("::")[-1]
         if name in self.found.newtypes:
             inner = self.found.newtypes[name][1]
             if inner.startswith("*"):
                 return theirs in (f"*mut struct {ALIASES.get(name, name)}__", "*mut void")
             if is_enum(theirs, name):
-                return True
-            number = simple.get(inner, inner)
-            if theirs[0] in "iu" and theirs[1:] == number[1:]:
+                return inner in ("i32", "u32")
+            if WIDTHS.get(theirs, 0) == WIDTHS[simple.get(inner, inner)]:
                 self.loose["numbers in C that have a type of their own here"] += 1
                 return True
             return False
@@ -694,11 +819,6 @@ def flat(array: str) -> tuple[str, int]:
     return array, count
 
 
-def is_opaque(found: Declared, name: str) -> bool:
-    """Whether only the name of a record was written, because we have nothing but null pointers to it."""
-    return not found.records[name][1]
-
-
 def compare() -> None:
     """Raises Unsupported with every difference, or prints how much agrees."""
     WORK.mkdir(parents=True, exist_ok=True)
@@ -712,11 +832,17 @@ def compare() -> None:
         ours, theirs = pool.submit(rust_facts, found), pool.submit(cpp_facts, found)
         ours, (theirs, layouts) = ours.result(), theirs.result()
     comparison = Comparison(found)
-    wrong = []
+    declarations = Declarations(found, layouts)
+    wrong = [
+        f"{name} has no fields"
+        for name, (_, fields) in found.records.items()
+        if not fields and name not in OPAQUE
+    ]
     counts = Counter()
     for key, mine in ours.items():
         kind, name = key.rsplit(" ", 1)
         its = theirs.get(key)
+        comparison.differs_in_const = False
         if kind in ("field", "slot"):
             if its is None and "._bitfield" in name:
                 continue
@@ -729,16 +855,23 @@ def compare() -> None:
             right = comparison.same(mine, its or "")
         elif kind == "constant type":
             right = its is None or not its.startswith("enum ") or is_enum(its, mine)
-        elif kind == "const" and re.fullmatch(r"-?\d+", mine) and re.fullmatch(r"-?\d+", its or ""):
-            # Rust's number may be unsigned where C's is signed.
-            right = (int(mine) - int(its)) % 2**32 == 0 and abs(int(mine) - int(its)) <= 2**32
+        elif kind == "const" and theirs.get(f"constant type {name}", "") in (
+            "i32",
+            "u32",
+            "long",
+            "ulong",
+        ):
+            # The same 32 bits may be a signed number on one side and an unsigned one on the other.
+            right = its is not None and (int(mine) - int(its)) % 2**32 == 0
         else:
             right = mine == its
+        if kind in ("field", "callback") and comparison.differs_in_const and name not in READ_ONLY:
+            right = False
         counts[kind] += 1
         if not right:
             wrong.append(f"{key}\n    ours:    {mine}\n    header:  {its}")
     for name in found.records:
-        if is_unnamed(found, name) or is_opaque(found, name):
+        if is_unnamed(found, name) or name in OPAQUE:
             continue
         # Every byte of ours that starts a field, so that a field we lack can't hide in what looks like padding.
         places = {ours[f"field {name}.{path}"].split(" ")[0] for _, path in leaves(found, name)}
@@ -757,10 +890,21 @@ def compare() -> None:
             # It does the work for ole32.dll and has no import library of its own.
             its = dll
         counts["library"] += 1
-        if not its or its.lower() != dll.lower():
+        # The program would not start if the library of this Windows lacked the function.
+        if (
+            not its
+            or its.lower() != dll.lower()
+            or not hasattr(ctypes.WinDLL(dll, winmode=SYSTEM32), name)
+        ):
             wrong.append(f"library of {name}\n    ours:    {dll}\n    import library:  {its}")
-    wrong += misplaced(found.calls, layouts)
-    counts["call"] = len(found.calls)
+    for call in found.calls:
+        counts["call"] += 1
+        if (
+            its := declarations.wrong(call, theirs[call.fact()].split(" ", bool(call.owner))[-1])
+        ) is not None:
+            wrong.append(
+                f"call of {call.owner}.{call.name}({', '.join(call.passed)}) -> {call.result}\n    header:  {its}"
+            )
     if wrong:
         raise Unsupported("the bindings differ from the headers:\n" + "\n".join(wrong))
     agreed = [

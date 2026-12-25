@@ -48,3 +48,27 @@ impl Default for D3D12_DRED_ALLOCATION_NODE1 {
         unsafe { core::mem::zeroed() }
     }
 }
+
+// The crate gives `pCommandList` and `pCommandQueue` the type of owned interfaces, which safe code can clone. The program may
+// have released both by the time it reads this.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct D3D12_AUTO_BREADCRUMB_NODE1 {
+    pub pCommandListDebugNameA: *const u8,
+    pub pCommandListDebugNameW: windows_core::PCWSTR,
+    pub pCommandQueueDebugNameA: *const u8,
+    pub pCommandQueueDebugNameW: windows_core::PCWSTR,
+    pub pCommandList: *mut core::ffi::c_void,
+    pub pCommandQueue: *mut core::ffi::c_void,
+    pub BreadcrumbCount: u32,
+    pub pLastBreadcrumbValue: *const u32,
+    pub pCommandHistory: *const D3D12_AUTO_BREADCRUMB_OP,
+    pub pNext: *const Self,
+    pub BreadcrumbContextsCount: u32,
+    pub pBreadcrumbContexts: *mut D3D12_DRED_BREADCRUMB_CONTEXT,
+}
+impl Default for D3D12_AUTO_BREADCRUMB_NODE1 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}

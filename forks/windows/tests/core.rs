@@ -5,7 +5,8 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, Param, Result, from_abi};
+use windows::core::{BOOL, Error, GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface, Param, Result};
+use windows::core::{from_abi, written};
 
 const E_NOINTERFACE: HRESULT = HRESULT(0x8000_4002_u32 as i32);
 
@@ -113,6 +114,22 @@ fn success_without_an_object_is_an_error() {
 }
 
 #[test]
+fn what_a_failed_call_leaves_is_not_released() {
+    let object = Object::new();
+    // SAFETY: as above.
+    let mut result: Option<IUnknown> = unsafe { from_abi(object.raw()) }.ok();
+    // SAFETY: `result` can be written.
+    assert!(unsafe { written(HRESULT(1), &mut result) }.is_ok());
+    assert!(result.is_some(), "a success keeps what the call wrote");
+    // SAFETY: as above.
+    assert!(unsafe { written(E_NOINTERFACE, &mut result) }.is_err());
+    assert!(result.is_none());
+    assert_eq!(object.references(), 1, "nobody owns what was left there");
+    // SAFETY: null is allowed: the caller only wanted to know whether the call works.
+    assert!(unsafe { written::<IUnknown>(E_NOINTERFACE, null_mut()) }.is_err());
+}
+
+#[test]
 fn a_parameter_is_the_address_or_null() {
     let object = Object::new();
     // SAFETY: as above.
@@ -130,6 +147,8 @@ fn errors_print_what_windows_says_and_the_code() {
     assert_eq!(denied.to_string(), format!("{} (0x80070005)", denied.message()));
     let unknown = Error::from_hresult(HRESULT(0x8f12_3456_u32 as i32));
     assert_eq!(unknown.to_string(), "(0x8F123456)");
+    assert_eq!(format!("{:?}", unknown.code()), "HRESULT(0x8F123456)");
+    assert_eq!(format!("{:?}", HSTRING::from("a\"b")), r#""a\"b""#);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 // Written by tools/windows/bindings.py from Microsoft's crate windows 0.101.0 (MIT or Apache-2.0).
 // Don't edit: use a new name in a crate and run the tool again.
+// Each `unsafe` block is the call itself: the caller promises what Microsoft's documentation of it asks for.
 
 use crate::core as windows_core;
 
@@ -10,7 +11,7 @@ where
     T: windows_core::Interface,
 {
     windows_core::import!("d3d12.dll" "system" fn D3D12CreateDevice(_: *mut core::ffi::c_void, _: super::Direct3D::D3D_FEATURE_LEVEL, _: *const windows_core::GUID, _: *mut *mut core::ffi::c_void) -> windows_core::HRESULT);
-    unsafe { D3D12CreateDevice(padapter.abi(), minimumfeaturelevel, &T::IID, result__.cast()) }.ok()
+    unsafe { windows_core::written(D3D12CreateDevice(padapter.abi(), minimumfeaturelevel, &T::IID, result__.cast()), result__) }
 }
 #[inline]
 pub unsafe fn D3D12GetDebugInterface<T>(result__: *mut Option<T>) -> windows_core::Result<()>
@@ -18,7 +19,7 @@ where
     T: windows_core::Interface,
 {
     windows_core::import!("d3d12.dll" "system" fn D3D12GetDebugInterface(_: *const windows_core::GUID, _: *mut *mut core::ffi::c_void) -> windows_core::HRESULT);
-    unsafe { D3D12GetDebugInterface(&T::IID, result__.cast()) }.ok()
+    unsafe { windows_core::written(D3D12GetDebugInterface(&T::IID, result__.cast()), result__) }
 }
 #[inline]
 pub unsafe fn D3D12GetInterface<T>(rclsid: *const windows_core::GUID, result__: *mut Option<T>) -> windows_core::Result<()>
@@ -26,21 +27,21 @@ where
     T: windows_core::Interface,
 {
     windows_core::import!("d3d12.dll" "system" fn D3D12GetInterface(_: *const windows_core::GUID, _: *const windows_core::GUID, _: *mut *mut core::ffi::c_void) -> windows_core::HRESULT);
-    unsafe { D3D12GetInterface(rclsid, &T::IID, result__.cast()) }.ok()
+    unsafe { windows_core::written(D3D12GetInterface(rclsid, &T::IID, result__.cast()), result__) }
 }
 pub const CLSID_D3D12Debug: windows_core::GUID = windows_core::GUID::from_u128(0xf2352aeb_dd84_49fe_b97b_a9dcfdcc1b4f);
 pub const CLSID_D3D12DeviceRemovedExtendedData: windows_core::GUID = windows_core::GUID::from_u128(0x4a75bbc4_9ff4_4ad8_9f18_abae84dc5ff2);
 pub const CLSID_D3D12SDKConfiguration: windows_core::GUID = windows_core::GUID::from_u128(0x7cda6aca_a03e_49c8_9458_0334d20e07ce);
 pub type D3D12MessageFunc = Option<unsafe extern "system" fn(category: D3D12_MESSAGE_CATEGORY, severity: D3D12_MESSAGE_SEVERITY, id: D3D12_MESSAGE_ID, pdescription: windows_core::PCSTR, pcontext: *mut core::ffi::c_void)>;
 #[repr(C)]
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct D3D12_AUTO_BREADCRUMB_NODE1 {
     pub pCommandListDebugNameA: *const u8,
     pub pCommandListDebugNameW: windows_core::PCWSTR,
     pub pCommandQueueDebugNameA: *const u8,
     pub pCommandQueueDebugNameW: windows_core::PCWSTR,
-    pub pCommandList: core::mem::ManuallyDrop<Option<ID3D12GraphicsCommandList>>,
-    pub pCommandQueue: core::mem::ManuallyDrop<Option<ID3D12CommandQueue>>,
+    pub pCommandList: *mut core::ffi::c_void,
+    pub pCommandQueue: *mut core::ffi::c_void,
     pub BreadcrumbCount: u32,
     pub pLastBreadcrumbValue: *const u32,
     pub pCommandHistory: *const D3D12_AUTO_BREADCRUMB_OP,
@@ -1368,7 +1369,7 @@ impl ID3D12Device {
     where
         T: windows_core::Interface,
     {
-        unsafe { (windows_core::Interface::vtable(self).CreateHeap)(windows_core::Interface::as_raw(self), pdesc, &T::IID, result__.cast()) }.ok()
+        unsafe { windows_core::written((windows_core::Interface::vtable(self).CreateHeap)(windows_core::Interface::as_raw(self), pdesc, &T::IID, result__.cast()), result__) }
     }
     #[inline]
     pub unsafe fn CreateFence<T>(&self, initialvalue: u64, flags: D3D12_FENCE_FLAGS) -> windows_core::Result<T>
@@ -1387,7 +1388,7 @@ impl ID3D12Device {
     where
         T: windows_core::Interface,
     {
-        unsafe { (windows_core::Interface::vtable(self).CreateQueryHeap)(windows_core::Interface::as_raw(self), pdesc, &T::IID, result__.cast()) }.ok()
+        unsafe { windows_core::written((windows_core::Interface::vtable(self).CreateQueryHeap)(windows_core::Interface::as_raw(self), pdesc, &T::IID, result__.cast()), result__) }
     }
 }
 #[repr(C)]
@@ -1461,7 +1462,7 @@ impl ID3D12Device10 {
         P0: windows_core::Param<ID3D12Heap>,
         T: windows_core::Interface,
     {
-        unsafe { (windows_core::Interface::vtable(self).CreatePlacedResource2)(windows_core::Interface::as_raw(self), pheap.abi(), heapoffset, pdesc, initiallayout, poptimizedclearvalue.unwrap_or_default(), windows_core::count(pcastableformats.as_deref().map_or(0, <[_]>::len)), pcastableformats.map_or(core::ptr::null(), |slice| slice.as_ptr()), &T::IID, result__.cast()) }.ok()
+        unsafe { windows_core::written((windows_core::Interface::vtable(self).CreatePlacedResource2)(windows_core::Interface::as_raw(self), pheap.abi(), heapoffset, pdesc, initiallayout, poptimizedclearvalue.unwrap_or_default(), windows_core::count(pcastableformats.as_deref().map_or(0, <[_]>::len)), pcastableformats.map_or(core::ptr::null(), |slice| slice.as_ptr()), &T::IID, result__.cast()), result__) }
     }
 }
 #[repr(C)]
@@ -1635,7 +1636,7 @@ impl ID3D12DeviceFactory {
         P0: windows_core::Param<windows_core::IUnknown>,
         T: windows_core::Interface,
     {
-        unsafe { (windows_core::Interface::vtable(self).CreateDevice)(windows_core::Interface::as_raw(self), adapter.abi(), featurelevel, &T::IID, result__.cast()) }.ok()
+        unsafe { windows_core::written((windows_core::Interface::vtable(self).CreateDevice)(windows_core::Interface::as_raw(self), adapter.abi(), featurelevel, &T::IID, result__.cast()), result__) }
     }
 }
 #[repr(C)]

@@ -21,6 +21,11 @@ VERSION = "0.101.0"
 # From the last Cargo.lock that named the crate; crates.io computes it over the .crate file.
 SHA256 = "fa86febe1d5f623619e56067e9c6f84c368cf94f9f36df738875a0dc5affd752"
 
+CARGO = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+
+# Records that our calls only take a pointer to, which is null. Their content has none of the shapes below and isn't written.
+OPAQUE = {"PROPVARIANT"}
+
 Path_ = tuple[str, ...]
 
 
@@ -35,26 +40,17 @@ class Unsupported(Exception):
 def package() -> dict[str, str]:
     """Every file below src/Windows of the published crate, from cargo's download folder or fetched again."""
     name = f"windows-{VERSION}.crate"
-    cargo = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
     ours = ROOT / ".cache" / name
-    for path in [*cargo.glob(f"registry/cache/*/{name}"), ours]:
+    for path in [*CARGO.glob(f"registry/cache/*/{name}"), ours]:
         if path.is_file() and hashlib.sha256(data := path.read_bytes()).hexdigest() == SHA256:
             break
     else:
         ours.parent.mkdir(exist_ok=True)
         url = f"https://static.crates.io/crates/windows/{name}"
-        command = [
-            "curl",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--proto",
-            "=https",
-            "-o",
-            ours,
-            url,
-        ]
-        subprocess.run(command, check=True)
+        # The one that comes with Windows, whatever else lies in this folder or on the path.
+        curl = Path(os.environ["SystemRoot"], "System32", "curl.exe")
+        options = ["--fail", "--silent", "--show-error", "--proto", "=https", "--output"]
+        subprocess.run([curl, *options, ours, url], check=True)
         data = ours.read_bytes()
         if hashlib.sha256(data).hexdigest() != SHA256:
             ours.unlink()
@@ -607,6 +603,8 @@ class Function:
         match self.shape:
             case "value":
                 body.append(f"unsafe {{ {call} }}")
+            case "check" if ("query", "result__") in self.arguments:
+                body.append(f"unsafe {{ windows_core::written({call}, result__) }}")
             case "check":
                 body.append(f"unsafe {{ {call} }}.ok()")
             case "out":

@@ -30,5 +30,6 @@ jobs:
       - run: cargo xtask sdk
       # The bindings are what the tool writes for our crates, and agree with Microsoft's headers.
       - run: python tools/windows/bindings.py --check
+      - run: python tools/windows/test_headers.py
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast

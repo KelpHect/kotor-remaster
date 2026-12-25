@@ -8,8 +8,14 @@ use super::import;
 /// What a Windows call returns: negative numbers are failures, the others are kinds of success.
 #[must_use]
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 pub struct HRESULT(pub i32);
+
+impl fmt::Debug for HRESULT {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HRESULT({:#010X})", self.0)
+    }
+}
 
 impl HRESULT {
     /// Whether the call did what it was asked for.
@@ -79,17 +85,18 @@ impl Error {
         HRESULT(self.0.get())
     }
 
-    /// The text Windows has for the code, in the system's language. Empty when it has none.
+    /// The text Windows has for the code, in the system's language. Empty when it has none, as for the codes of drivers and
+    /// of the sound system.
     pub fn message(&self) -> String {
-        import!("kernel32.dll" "system" fn FormatMessageW(_: u32, _: *const c_void, _: i32, _: u32, _: *mut u16, _: u32, _: *const c_void) -> u32);
+        import!("kernel32.dll" "system" fn FormatMessageW(_: u32, _: *const c_void, _: u32, _: u32, _: *mut u16, _: u32, _: *const c_void) -> u32);
         const FROM_SYSTEM: u32 = 0x1000;
         const IGNORE_INSERTS: u32 = 0x200;
-        let mut text = [0; 512];
+        let mut text = [0; 2048];
         // SAFETY: the call writes at most as many units as it is told, which is the length of `text`. It reads no arguments
         // for the text's placeholders because it is told to ignore them.
         let length = unsafe {
             let flags = FROM_SYSTEM | IGNORE_INSERTS;
-            FormatMessageW(flags, null(), self.0.get(), 0, text.as_mut_ptr(), text.len() as u32, null())
+            FormatMessageW(flags, null(), self.0.get() as u32, 0, text.as_mut_ptr(), text.len() as u32, null())
         };
         String::from_utf16_lossy(&text[..length as usize]).trim_end().to_owned()
     }

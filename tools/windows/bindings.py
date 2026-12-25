@@ -2,7 +2,7 @@
 """Cuts the Windows bindings that our crates use out of Microsoft's published crate "windows".
 
     python tools/windows/bindings.py           scan the crates, write forks/windows/src/Win32, compare with the headers
-    python tools/windows/bindings.py --check   write nothing; fail when those files are out of date or differ from them
+    python tools/windows/bindings.py --check   change no source file; fail when they are out of date or differ from them
 
 No code of the published crate is copied. Each item is taken apart into names, types and numbers and written again from
 the few shapes in published.py and below. Anything of another shape stops the tool, so nothing can hide in 87 MB of
@@ -23,6 +23,7 @@ from pathlib import Path
 import headers
 from published import (
     FORK,
+    OPAQUE,
     ROOT,
     STRINGS,
     VERSION,
@@ -66,8 +67,8 @@ INVALID = re.compile(
 FROM = re.compile(
     r"impl From<(\w+)> for X \{ fn from\(value: \w+\) -> Self \{ Self\(value\.0\) \} \}"
 )
-# Records that our calls only take a pointer to, which is null. Their content has none of the shapes above and isn't written.
-OPAQUE = {"PROPVARIANT"}
+# The modules whose interfaces may be used by any thread. The reason is in `free_threaded!` in src/core/macros.rs.
+FREE_THREADED = (("Win32", "Graphics", "Direct3D12"), ("Win32", "Graphics", "Dxgi"))
 UNUSED = re.compile(r"impl windows_core::(?:Free for X |imp::CanInto<\w+> for X \{\})")
 
 
@@ -255,7 +256,7 @@ class Bindings:
 
         ancestors = "".join(f", {p.text(here)}" for p in parents[1:])
         out = [f"windows_core::interface!({name}, {name}_Vtbl, {head[1]}{ancestors});"]
-        if is_free_threaded(item):
+        if here[:3] in FREE_THREADED and is_free_threaded(item):
             # A reference to it is also one to each of its parents.
             if not all(is_free_threaded(crate(p.module).items[p.name]) for p in parents[1:]):
                 raise Unsupported("it is free-threaded and one of its parents is not")
@@ -287,6 +288,7 @@ class Bindings:
             lines = [
                 f"// Written by tools/windows/bindings.py from Microsoft's crate windows {VERSION} (MIT or Apache-2.0).",
                 "// Don't edit: use a new name in a crate and run the tool again.",
+                "// Each `unsafe` block is the call itself: the caller promises what Microsoft's documentation of it asks for.",
                 "",
                 "use crate::core as windows_core;",
                 "",
@@ -449,7 +451,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "--check", action="store_true", help="write nothing; fail when the files are out of date"
+        "--check", action="store_true", help="change no source file; fail when they are out of date"
     )
     options = parser.parse_args()
     uses = scan()

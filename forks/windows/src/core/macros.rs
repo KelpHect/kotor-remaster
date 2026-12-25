@@ -13,6 +13,8 @@ macro_rules! import {
 }
 
 /// Declares a COM interface with its table, its id and what it extends, from the root down to its parent.
+///
+/// The compiler checks here that the table begins with the parent's and that the ancestors belong to each other.
 macro_rules! interface {
     ($name:ident, $table:ident, $id:literal $(, $($parents:ty),+)?) => {
         #[repr(transparent)]
@@ -26,7 +28,7 @@ macro_rules! interface {
             const IID: windows_core::GUID = windows_core::GUID::from_u128($id);
         }
 
-        // SAFETY: every table begins with that of `IUnknown`, through the field `base__`.
+        // SAFETY: its table begins with the parent's, and that of the first ancestor with that of `IUnknown`; see below.
         unsafe impl windows_core::Extends<windows_core::IUnknown> for $name {}
 
         impl ::std::fmt::Debug for $name {
@@ -35,9 +37,16 @@ macro_rules! interface {
                 f.debug_tuple(stringify!($name)).field(&self.0).finish()
             }
         }
-        $(windows_core::interface!(@extends $name, $($parents),+);)?
+        windows_core::interface!(@extends $name, windows_core::IUnknown $(, $($parents),+)?);
+    };
+    (@extends $name:ident, windows_core::IUnknown) => {
+        windows_core::interface!(@begins $name, windows_core::IUnknown);
+    };
+    (@extends $name:ident, windows_core::IUnknown, $($parents:ty),+) => {
+        windows_core::interface!(@extends $name, $($parents),+);
     };
     (@extends $name:ident, $parent:ty) => {
+        windows_core::interface!(@begins $name, $parent);
         windows_core::interface!(@one $name, $parent);
 
         impl ::std::ops::Deref for $name {
@@ -50,13 +59,22 @@ macro_rules! interface {
             }
         }
     };
-    (@extends $name:ident, $grandparent:ty, $($parents:ty),+) => {
-        windows_core::interface!(@one $name, $grandparent);
-        windows_core::interface!(@extends $name, $($parents),+);
+    (@extends $name:ident, $older:ty, $younger:ty $(, $parents:ty)*) => {
+        const _: () = {
+            const fn extends<T: windows_core::Extends<$older>>() {}
+            extends::<$younger>();
+        };
+        windows_core::interface!(@one $name, $older);
+        windows_core::interface!(@extends $name, $younger $(, $parents)*);
     };
-    (@one $name:ident, $parent:ty) => {
-        // SAFETY: the table begins with the field `base__`, which is the parent's table and begins with those of its parents.
-        unsafe impl windows_core::Extends<$parent> for $name {}
+    (@begins $name:ident, $parent:ty) => {
+        const _: fn(&<$name as windows_core::Interface>::Vtable) -> &<$parent as windows_core::Interface>::Vtable =
+            |table| &table.base__;
+    };
+    (@one $name:ident, $ancestor:ty) => {
+        // SAFETY: the table begins with the parent's (`@begins`), and each ancestor extends the one before it, so its table
+        // begins with that of every ancestor.
+        unsafe impl windows_core::Extends<$ancestor> for $name {}
     };
 }
 
