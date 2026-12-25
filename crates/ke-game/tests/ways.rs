@@ -14,7 +14,7 @@ use ke_game::movement::{self, Gait, Walk};
 use ke_game::object::{Creature, Kind, Object, ObjectType};
 use ke_game::task::Task;
 use ke_game::{Content, Output, World, module, step};
-use ke_math::Vec3;
+use ke_math::{Vec2, Vec3};
 
 fn load(variable: &str, name: &str) -> Content {
     let root = PathBuf::from(std::env::var_os(variable).unwrap_or_else(|| panic!("{variable} isn't set")));
@@ -145,4 +145,18 @@ fn k1_every_path_point_can_be_reached() {
 fn k2_every_path_point_can_be_reached() {
     let without = [ObjectType::Creature, ObjectType::Door, ObjectType::Placeable, ObjectType::Trigger];
     ["101per", "202tel", "301nar", "401dxn"].iter().for_each(|name| check("KOTOR2_INSTALL", name, &without));
+}
+
+/// Walls beside the door from the elevator are in line with the seam between two rooms.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_leader_gets_into_the_south_of_the_upper_city() {
+    let content = load("KOTOR_INSTALL", "tar_m02ab");
+    let (mut world, player) =
+        empty(&content, "tar_m02ab", &[ObjectType::Creature, ObjectType::Door, ObjectType::Trigger]);
+    world.objects.set_position(player, Vec3::new(220.874, 130.549, 0.0));
+    let south = StepInput { movement: Vec2::Y, heading: -std::f32::consts::FRAC_PI_2, ..StepInput::default() };
+    (0..60).for_each(|_| step(&mut world, &content, &south, &mut Output::default()));
+    let place = world.objects.get(player).expect("the player").position();
+    assert!(place.y < 126.0, "he stands at {place:?}");
 }

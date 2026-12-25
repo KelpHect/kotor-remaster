@@ -377,6 +377,18 @@ mod tests {
         assert_eq!(last, Some((1000, 2000, 200, Next::Nothing)));
     }
 
+    /// As between the elevator and the south of the Upper City on Taris.
+    #[test]
+    fn a_wall_beside_a_passage_stops_nobody_who_steps_over_its_line() {
+        let upright = |from: f32, to: f32| {
+            let [a, b] = [from, to].map(|x| Vec3::new(x, 0.0, 0.0));
+            Face { number: 0, corners: [a, b, b + Vec3::Z * 3.0] }
+        };
+        let walls = Faces::new(vec![upright(-6.0, -4.0), upright(4.0, 6.0)]);
+        let steps = |x: f32| Sweep::new(Vec2::new(x, 0.0), Vec3::new(x, -0.1, 0.0), 0.3, -0.1, 1.9).expect("a way");
+        assert_eq!([0.0, 5.0].map(|x| steps(x).is_stopped(&walls)), [false, true]);
+    }
+
     #[test]
     fn walls_stop_bodies_also_those_one_can_see_through() {
         let ground = Ground::new([room(0.0, 0.0, None)], SURFACES);

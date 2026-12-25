@@ -102,7 +102,9 @@ impl Faces {
         self.nodes.first().map(|node| (node.min, node.max))
     }
 
-    /// The triangles in all boxes for which `touches` holds, given their corners. The order is that of the tree.
+    /// The triangles for whose boxes `touches` holds, given two corners. The order is that of the tree.
+    ///
+    /// Each triangle has to be asked for itself: an upright one is "under" every point that is in line with it, also far away.
     pub fn near(&self, touches: impl Fn(Vec3, Vec3) -> bool) -> impl Iterator<Item = &Face> {
         // Every level adds one box at most.
         let mut open = [0_u32; 40];
@@ -112,7 +114,10 @@ impl Faces {
             loop {
                 if let Some((face, rest)) = found.split_first() {
                     found = rest;
-                    return Some(face);
+                    if touches(face.min(), face.max()) {
+                        return Some(face);
+                    }
+                    continue;
                 }
                 count = count.checked_sub(1)?;
                 let node = &self.nodes[open[count] as usize];
