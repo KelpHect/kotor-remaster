@@ -192,6 +192,8 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetModuleFileName, |ctx: &mut Ctx<'_>| Text::from(ctx.world.module.name.as_str()));
     table.add(Action::GetModuleName, |ctx: &mut Ctx<'_>| ctx.world.module.title.clone());
     table.add(Action::StartNewModule, start_new_module);
+    // No script of the games calls it. The picture while a module loads goes by the module (K1 0x00560cd0, 0x005f3480).
+    table.add(Action::SetAreaTransitionBMP, |_: &mut Ctx<'_>, _: i32, _: Text| {});
     table.add(Action::GetArea, get_area);
     table.add(Action::DestroyObject, remains::destroy_object);
     // Nobody can hide any more then (K1 0x00506b90).

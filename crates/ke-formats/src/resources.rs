@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::base_game::BaseGame;
 use crate::checkup::is_shipped;
 use crate::folder::Folder;
+use crate::install::list;
 use crate::{Archive, ArchiveKind, Game, ReadError, ResId, ResRef, ResType, Stream};
 
 /// Everything that is mounted, in the order the game searches it.
@@ -309,6 +310,26 @@ impl Resources {
         }
         self.groups[Group::Folders as usize] = folders;
         Ok(())
+    }
+
+    /// The names of all modules, in alphabetical order.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Windows can't list a folder.
+    pub fn modules(&self) -> Result<Vec<ResRef>, ReadError> {
+        let mut names = BTreeSet::new();
+        for folder in &*self.folders {
+            for file in list(&self.root.join(folder).join("modules"))? {
+                let name = file.file_stem().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+                let extension = file.extension().unwrap_or_default().to_ascii_lowercase();
+                // A module of RIM files has a second one for its templates and scripts, called `_s`.
+                if extension == "mod" || extension == "rim" && !name.ends_with("_s") {
+                    names.extend(ResRef::new(&name));
+                }
+            }
+        }
+        Ok(names.into_iter().collect())
     }
 
     /// The names of everything that is mounted, in the order it is searched.

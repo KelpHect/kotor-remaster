@@ -51,6 +51,8 @@ pub struct Content {
     shapes: OnceLock<Shapes>,
     /// The names of all textures.
     textures: BTreeSet<ResRef>,
+    /// The names of all modules. Without any, nobody knows them.
+    modules: BTreeSet<ResRef>,
 }
 
 struct Entry {
@@ -183,6 +185,7 @@ impl Content {
             camera_hooks: BTreeMap::new(),
             shapes: OnceLock::new(),
             textures: BTreeSet::new(),
+            modules: BTreeSet::new(),
         }
     }
 
@@ -201,6 +204,7 @@ impl Content {
                 content.add(id, resources.read(id)?);
             }
         }
+        content.modules = resources.modules()?.into_iter().collect();
         content.read_ground(resources)?;
         content.read_models(resources)?;
         content.ride = ride::Files::read(&content, resources)?;
@@ -427,6 +431,16 @@ impl Content {
     /// Whether the game has a texture with this name.
     pub(crate) fn has_texture(&self, name: ResRef) -> bool {
         self.textures.contains(&name)
+    }
+
+    /// Whether the party can go to a module.
+    pub(crate) fn has_module(&self, name: ResRef) -> bool {
+        self.modules.is_empty() || self.modules.contains(&name)
+    }
+
+    /// Takes in the name of a module. As soon as there is one, there are no others than these.
+    pub fn insert_module(&mut self, name: ResRef) {
+        self.modules.insert(name);
     }
 
     /// Takes in the name of a texture.

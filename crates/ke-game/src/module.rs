@@ -721,7 +721,14 @@ pub(crate) fn is_together(world: &World) -> bool {
 /// Lets the area hear that the party leaves it, once it has somewhere to go (K1 0x004b4f50).
 pub(crate) fn leave(ctx: &mut Ctx<'_>) {
     let (player, area) = (ctx.world.party.player, ctx.world.area.object);
-    if ctx.world.destination.is_none() || ctx.world.module.stage == Stage::Left {
+    let Some(destination) = &ctx.world.destination else { return };
+    if !ctx.content.has_module(destination.module) {
+        // Some scripts name modules that the game doesn't have. Nothing happens then (K1 0x004ba920).
+        ke_log::warn!("there is no module {}", destination.module);
+        ctx.world.destination = None;
+        return;
+    }
+    if ctx.world.module.stage == Stage::Left {
         return;
     }
     ctx.world.module.stage = Stage::Left;

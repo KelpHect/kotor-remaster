@@ -317,7 +317,9 @@ fn the_bridge_of_the_endar_spire_is_heard_room_by_room() {
     let mut rooms = vec![room];
     for door in doors {
         trigger::jump(&mut world, leader, door);
-        step(&mut world, &content, &StepInput::default(), &mut Output::default());
+        // The ship is under fire in a movie.
+        let input = StepInput { commands: vec![Command::SkipMovie], ..StepInput::default() };
+        step(&mut world, &content, &input, &mut Output::default());
         rooms.push(snapshot(&world, &content).room);
     }
     rooms.dedup();

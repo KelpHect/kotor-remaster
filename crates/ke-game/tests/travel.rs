@@ -71,6 +71,21 @@ fn a_module_without_its_files_changes_nothing() {
     assert_eq!(play.world, before);
 }
 
+#[test]
+fn nothing_happens_when_a_script_names_a_module_that_does_not_exist() {
+    let (mut play, player) = play_with_player();
+    arrive(&mut play, &Destination::entry(resref("first")));
+    play.content.insert_module(resref("second"));
+    let go = |name: &str| {
+        let movies = (0..6).fold(Code::new(), |code, _| code.string(""));
+        movies.string("").string(name).call(Action::StartNewModule)
+    };
+    assert_eq!(play.printed(player, go("third")), Vec::<String>::new(), "nobody hears that he leaves");
+    assert_eq!(play.world.destination, None);
+    assert_eq!(play.printed(player, go("second")), ["player"]);
+    assert_eq!(play.world.destination, Some(Destination::entry(resref("second"))));
+}
+
 /// Makes steps until the party leaves, and gives back how many there were and what was printed.
 fn until_the_party_leaves(play: &mut Play) -> (u32, Vec<String>) {
     let mut printed = Vec::new();
