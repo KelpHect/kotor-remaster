@@ -7,6 +7,7 @@ use ke_assets::{Handle, Hold, Priority, Texture};
 use ke_formats::gff::{Gender, Struct};
 use ke_formats::{Game, ResRef, TwoDa};
 use ke_frame::{Blend, Filter, ImageId};
+use ke_jobs::{Background, Requests};
 use ke_ui::{Font, Image, Source};
 
 use super::choice;
@@ -18,6 +19,8 @@ use crate::open_game::OpenGame;
 pub struct GameSource {
     game: Arc<OpenGame>,
     pictures: Pictures,
+    /// Pictures of saved games on their way.
+    reading: Requests<()>,
 }
 
 /// The pictures that the screens have asked for, by their numbers. They stay loaded.
@@ -38,8 +41,8 @@ impl Pictures {
 }
 
 impl GameSource {
-    pub fn new(game: Arc<OpenGame>, pictures: Pictures) -> Self {
-        Self { game, pictures }
+    pub fn new(game: Arc<OpenGame>, pictures: Pictures, workers: &Background) -> Self {
+        Self { game, pictures, reading: workers.requests() }
     }
 
     /// What is known of a picture before it is loaded. One that isn't in the catalogue is looked at now, which the disk may
@@ -65,6 +68,32 @@ impl GameSource {
     }
 }
 
+impl GameSource {
+    /// The picture of a saved game, which a background thread reads. The program changes it when the player saves another one
+    /// in its place.
+    fn picture_of_save(&mut self, name: &str, folder: &str) -> Image {
+        /// A dark pixel, until the picture is there.
+        const NOTHING: [u8; 21] = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0, 0, 0, 0];
+        let (game, name, folder) = (self.game.clone(), name.to_owned(), folder.to_owned());
+        let add = |game: &OpenGame, name: &str, picture: Vec<u8>| {
+            game.assets.change_layers(|layers| layers.add_picture(name, picture));
+        };
+        if game.assets.layers().find_texture(&name.to_ascii_lowercase()).is_none() {
+            add(&game, &name, NOTHING.to_vec());
+            while self.reading.take_ready().is_some() {}
+            let (game, name) = (game.clone(), name.clone());
+            self.reading.ask(move || {
+                if let Some(picture) = game.saves.picture(&folder) {
+                    add(&game, &name, picture);
+                }
+            });
+        }
+        let id = self.pictures.add(&game, &name);
+        // All of them are as large as those of the original.
+        Image { id, size: [256; 2], blend: Blend::Alpha, filter: Filter::Linear }
+    }
+}
+
 impl Source for GameSource {
     fn game(&self) -> Game {
         self.game.game()
@@ -78,6 +107,9 @@ impl Source for GameSource {
     }
 
     fn image(&mut self, name: &str) -> Option<Image> {
+        if let Some(folder) = name.strip_prefix("save:") {
+            return Some(self.picture_of_save(name, folder));
+        }
         let info = self.info(ResRef::new(name)?)?;
         Some(self.picture(name, &info))
     }

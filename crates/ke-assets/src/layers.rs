@@ -32,6 +32,8 @@ pub struct Layers {
     game: Resources,
     /// The one that covers the others comes first.
     folders: Vec<Arc<Folder>>,
+    /// Pictures that are no files of their own, by their names.
+    pictures: Arc<BTreeMap<Box<str>, Arc<[u8]>>>,
 }
 
 /// A folder of ours with all its files.
@@ -59,6 +61,7 @@ pub struct Found {
 enum Source {
     Game(Resource),
     Own(Arc<Folder>, Box<str>),
+    Picture(Arc<[u8]>),
 }
 
 /// The types a picture can have, the one the games prefer first (K1 0x0070d510).
@@ -67,7 +70,7 @@ pub(crate) const PICTURES: [ResType; 3] = [ResType::TPC, ResType::DDS, ResType::
 impl Layers {
     /// The game and its mods alone, with what is mounted now.
     pub fn new(game: Resources) -> Self {
-        Self { game, folders: Vec::new() }
+        Self { game, folders: Vec::new(), pictures: Arc::default() }
     }
 
     /// Adds a folder of ours over all that is there. A folder that doesn't exist is empty.
@@ -85,13 +88,14 @@ impl Layers {
         &self.game
     }
 
-    /// Takes the files of a module in place of those of the module before.
-    ///
-    /// # Errors
-    ///
-    /// Fails when there is no such module or one of its archives is damaged. Then nothing changes.
-    pub fn mount_module(&mut self, module: ResRef) -> Result<(), ReadError> {
-        self.game.mount_module(module, None)
+    /// Takes these files of the game in place of those before, such as with another module.
+    pub fn set_game(&mut self, game: Resources) {
+        self.game = game;
+    }
+
+    /// Adds a picture that is no file of its own, such as that of a saved game: a TGA. It covers all others with this name.
+    pub fn add_picture(&mut self, name: &str, picture: impl Into<Arc<[u8]>>) {
+        Arc::make_mut(&mut self.pictures).insert(name.to_ascii_lowercase().into(), picture.into());
     }
 
     /// The same places after looking again for loose files, because some came, went or changed.
@@ -103,7 +107,8 @@ impl Layers {
         let mut game = self.game.clone();
         game.reread_folders()?;
         let again = |folder: &Arc<Folder>| Folder::open(folder.layer, folder.path.clone()).map(Arc::new);
-        Ok(Self { game, folders: self.folders.iter().map(again).collect::<Result<_, _>>()? })
+        let folders = self.folders.iter().map(again).collect::<Result<_, _>>()?;
+        Ok(Self { game, folders, pictures: self.pictures.clone() })
     }
 
     /// The folders with loose files, on the disk.
@@ -128,6 +133,9 @@ impl Layers {
 
     /// The picture of a texture: a TPC, DDS or TGA file.
     pub fn find_texture(&self, name: &str) -> Option<Found> {
+        if let Some(picture) = self.pictures.get(name) {
+            return Some(Found { kind: ResType::TGA, source: Source::Picture(picture.clone()) });
+        }
         let own = |folder: &Arc<Folder>| PICTURES.into_iter().find_map(|kind| Found::own(folder, name, kind));
         self.folders.iter().find_map(own).or_else(|| {
             let resource = self.game.find_texture(ResRef::new(name)?)?;
@@ -148,7 +156,8 @@ impl Layers {
             return Some(beside);
         }
         let covering = self.folders.iter().position(|other| Arc::ptr_eq(other, folder))?;
-        let below = Self { game: self.game.clone(), folders: self.folders[covering + 1..].to_vec() };
+        let folders = self.folders[covering + 1..].to_vec();
+        let below = Self { game: self.game.clone(), folders, pictures: Arc::default() };
         let covered = below.find_texture(name)?;
         if covered.kind == ResType::TPC { Some(covered) } else { below.find_settings(name, &covered) }
     }
@@ -228,7 +237,13 @@ impl Found {
             Source::Game(resource) if resource.is_shipped() => Layer::Game,
             Source::Game(_) => Layer::Mods,
             Source::Own(folder, _) => folder.layer,
+            Source::Picture(_) => Layer::Remaster,
         }
+    }
+
+    /// Whether it lies on the disk, by itself or in an archive.
+    pub(crate) fn is_file(&self) -> bool {
+        !matches!(self.source, Source::Picture(_))
     }
 
     /// Its type.
@@ -241,6 +256,7 @@ impl Found {
         match &self.source {
             Source::Game(resource) => resource.size(),
             Source::Own(folder, name) => folder.files[&(self.kind, name.clone())].size,
+            Source::Picture(bytes) => bytes.len() as u64,
         }
     }
 
@@ -253,14 +269,16 @@ impl Found {
                 let inner = path.strip_prefix(&folder.path).unwrap_or(&path);
                 inner.to_string_lossy().replace('\\', "/").into()
             }
+            Source::Picture(_) => "the program".into(),
         }
     }
 
-    /// That file on the disk.
+    /// That file on the disk. Empty for a picture that is none.
     pub fn path(&self) -> PathBuf {
         match &self.source {
             Source::Game(resource) => resource.file(),
             Source::Own(folder, name) => folder.files[&(self.kind, name.clone())].path.clone(),
+            Source::Picture(_) => PathBuf::new(),
         }
     }
 
@@ -276,6 +294,7 @@ impl Found {
                 let path = self.path();
                 fs::read(&path).map_err(|cause| ReadError::File { path, cause })
             }
+            Source::Picture(bytes) => Ok(bytes.to_vec()),
         }
     }
 }

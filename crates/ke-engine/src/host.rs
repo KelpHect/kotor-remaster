@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ke_assets::AssetDesk;
 use ke_formats::ResRef;
+use ke_frame::ProgramCommand;
 use ke_graph::Picture;
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
 use ke_tools::{Server, Tools};
@@ -110,6 +111,27 @@ struct ControlNow {
     #[reflect(unit = "px")]
     place: [f32; 4],
 }
+
+/// The saved games of the open game.
+#[derive(Debug, Reflect)]
+struct SavedGames {
+    games: Vec<SavedGame>,
+}
+
+#[derive(Debug, Reflect)]
+struct SavedGame {
+    folder: String,
+    /// What the player calls it.
+    name: String,
+    /// The planet and the place.
+    area: String,
+    /// How long it has been played.
+    #[reflect(unit = "s")]
+    played: u32,
+}
+
+/// How many steps it takes until a module is there, when nothing waits for a clock.
+const ARRIVAL: u32 = 30;
 
 /// A picture in a file.
 #[derive(Debug, Reflect)]
@@ -265,7 +287,18 @@ impl Studio {
     /// Runs the screens for a step.
     fn frame(&mut self) -> Wishes {
         let (seconds, size, moments) = (STEP.as_secs_f32(), self.front.size, self.moments.take());
-        self.front.screens.frame(&Glance { events: &[], pad: None, now: None, seconds, size, moments: &moments })
+        let glance = Glance { events: &[], pad: None, now: None, seconds, size, moments: &moments };
+        let wishes = self.front.screens.frame(&glance);
+        // Without a painter saved games have no pictures. It takes a while to get one, so nobody does it for that.
+        if let Some((_, painter)) = &mut self.painter {
+            for photo in moments.photos {
+                match painter.photograph(&self.front.screens.seen(), size) {
+                    Ok(copy) => copy.into_iter().for_each(|copy| drop(photo.try_send(copy))),
+                    Err(failure) => ke_log::error!("no picture for a saved game: {failure}"),
+                }
+            }
+        }
+        wishes
     }
 
     /// Draws what the window would show.
@@ -388,6 +421,58 @@ impl Host {
         self.go_on(steps, deadline);
         self.ask(move |front| front.screens.press_key(code, false))?;
         self.screens(2, deadline)
+    }
+
+    /// Goes to a module: with the running game, or else with a new one. Without a window it is there when the answer comes.
+    fn enter(
+        &mut self,
+        /// The module, such as `tar_m02aa`.
+        module: ResRef,
+        /// The tag of the waypoint to arrive at. Without one it is the entry of the module.
+        #[reflect(default)]
+        waypoint: String,
+        deadline: Deadline,
+    ) -> Result<ScreensNow, CommandError> {
+        self.program.enter_module(module, waypoint);
+        self.screens(ARRIVAL, deadline)
+    }
+
+    /// Saves the running game, and lists all saved games.
+    fn save_game(
+        &mut self,
+        /// What to call it.
+        #[reflect(default)]
+        name: String,
+        /// The folder of a saved game to replace. Without one it is a new one.
+        #[reflect(default)]
+        folder: Option<String>,
+        deadline: Deadline,
+    ) -> Result<SavedGames, CommandError> {
+        self.program.ask(ProgramCommand::Save { folder, name });
+        self.saved_games(deadline)
+    }
+
+    /// Goes on with a saved game.
+    fn load_game(
+        &mut self,
+        /// Its folder, as `saved_games` lists it.
+        folder: String,
+        deadline: Deadline,
+    ) -> Result<ScreensNow, CommandError> {
+        self.program.ask(ProgramCommand::Load { folder });
+        self.screens(ARRIVAL, deadline)
+    }
+
+    /// Lists the saved games.
+    fn saved_games(&mut self, deadline: Deadline) -> Result<SavedGames, CommandError> {
+        self.go_on(ARRIVAL, deadline);
+        let games = self.program.view().saves.iter().map(|save| SavedGame {
+            folder: save.folder.clone(),
+            name: save.name.clone(),
+            area: save.area.clone(),
+            played: save.played,
+        });
+        Ok(SavedGames { games: games.collect() })
     }
 
     /// Writes what the window shows to a PNG file. Without a window it is drawn on the processor.

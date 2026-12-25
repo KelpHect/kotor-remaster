@@ -221,6 +221,26 @@ fn another_module_brings_its_own_files() {
     );
 }
 
+/// The picture of a saved game, in whose place the player saves another one.
+#[test]
+fn the_program_shows_pictures_that_are_no_files() {
+    const NAME: &str = "save:000002 - Game1";
+    let install = small_scene("made");
+    let assets = install.stored_assets();
+    let hold = assets.hold(assets.handle::<Texture>(NAME), Priority::Now);
+    finish(&assets);
+    assert!(matches!(hold.get(), State::StandIn(_)), "nobody has made it yet");
+    for side in [4, 8] {
+        assets.change_layers(|layers| layers.add_picture(NAME, tga(side, RED)));
+        finish(&assets);
+        assert!(matches!(hold.get(), State::Ready(texture) if texture.width == u32::from(side)));
+    }
+    // It has nothing to do with the module.
+    assets.change_layers(|layers| layers.set_game(install.layers().game().clone()));
+    finish(&assets);
+    assert!(matches!(hold.get(), State::Ready(texture) if texture.width == 8));
+}
+
 #[test]
 fn the_urgent_goes_first() {
     let files = ["t0.tga", "t1.tga", "t2.tga", "t3.tga"].map(|name| (name, tga(4, RED)));

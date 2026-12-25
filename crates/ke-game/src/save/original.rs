@@ -29,6 +29,7 @@ use crate::world::World;
 ///
 /// The world needs the content of the module to which the save belongs, so there are two steps: read the files, then ask
 /// for the [module](Self::module) and make the [world](Self::world).
+#[derive(Debug)]
 pub struct OriginalSave {
     information: SaveInfo,
     /// Where the party is, or where it goes in an automatic save.

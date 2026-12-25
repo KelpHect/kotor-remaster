@@ -5,11 +5,13 @@
 use std::fmt;
 use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use ke_frame::{Command, InterfaceView, Notice, ProgramCommand, ProgramView, Snapshot};
 use ke_game::Content;
+use ke_graph::Capture;
 use ke_math::Vec2;
 use ke_ui::Sound;
 
@@ -33,6 +35,8 @@ pub struct Moment {
     pub world: Option<WorldNow>,
     /// What the player is told of this step.
     pub notices: Vec<Notice>,
+    /// Somebody wants a picture of the world as it is now, without the screens over it.
+    pub photo: Option<SyncSender<Capture>>,
 }
 
 /// The world after a step.
@@ -51,6 +55,8 @@ pub struct Moments {
     pub now: Moment,
     /// What the player is told of all steps since the last picture.
     pub notices: Vec<Notice>,
+    /// Those who want a picture of the world.
+    pub photos: Vec<SyncSender<Capture>>,
 }
 
 /// What the player and the screens want since the last step.
@@ -94,6 +100,7 @@ impl Moment {
             play: Arc::default(),
             world: None,
             notices: Vec::new(),
+            photo: None,
         }
     }
 }
@@ -101,19 +108,20 @@ impl Moment {
 impl Moments {
     /// The start of the program.
     pub fn first(due: Instant) -> Self {
-        Self { before: Moment::first(due), now: Moment::first(due), notices: Vec::new() }
+        Self { before: Moment::first(due), now: Moment::first(due), notices: Vec::new(), photos: Vec::new() }
     }
 
     /// Goes on to the next moment.
     pub fn push(&mut self, mut next: Moment) {
         self.notices.append(&mut next.notices);
+        self.photos.extend(next.photo.take());
         self.before = mem::replace(&mut self.now, next);
     }
 
     /// Takes them out for a picture. What the player is told now isn't told again.
     pub fn take(&mut self) -> Self {
-        let notices = mem::take(&mut self.notices);
-        Self { notices, ..self.clone() }
+        let (notices, photos) = (mem::take(&mut self.notices), mem::take(&mut self.photos));
+        Self { notices, photos, ..self.clone() }
     }
 }
 

@@ -137,6 +137,46 @@ fn a_new_game_begins_in_the_first_module_and_goes_on_in_others() {
 }
 
 #[test]
+fn a_saved_game_goes_on_where_it_was() {
+    let folder = Folder::new("saves");
+    let install = folder.with_game(Game::K1);
+    let begin = |folder: &Folder| {
+        let mut host = start(folder, vec![install.clone()], |wanted| wanted.skips_intro = true);
+        after(&mut host, 6);
+        host
+    };
+    let list = |saves: SavedGames| saves.games.into_iter().map(|save| (save.folder, save.name)).collect::<Vec<_>>();
+    let name = |name: &str| ResRef::new(name).expect("short");
+    let mut host = begin(&folder);
+    assert_eq!(list(host.saved_games(soon()).expect("a list")), []);
+    host.enter(name("end_m01ab"), String::new(), soon()).expect("the module is there");
+    assert_eq!(module(&host), "end_m01ab");
+    let saved = [("000002 - Game1".to_owned(), "Before the door".to_owned())];
+    assert_eq!(list(host.save_game("Before the door".into(), None, soon()).expect("it is saved")), saved);
+    after(&mut host, 200);
+    let steps = host.program.session.world.clock.step();
+    // The game saves itself on its way to another module.
+    host.enter(name("end_m01aa"), String::new(), soon()).expect("the module is there");
+    host.program.ask(ProgramCommand::QuickSave);
+    let all = [("000000 - QUICKSAVE".to_owned(), String::new()), ("000001 - AUTOSAVE".to_owned(), String::new())];
+    assert_eq!(list(host.saved_games(soon()).expect("a list")), [&all[..], &saved].concat());
+
+    // Another run of the program.
+    drop(host);
+    let mut host = begin(&folder);
+    host.load_game("000002 - Game1".into(), soon()).expect("it goes on");
+    assert_eq!(module(&host), "end_m01ab");
+    assert!(host.program.session.world.clock.step() < steps, "what came later never happened");
+    host.load_game("000001 - AUTOSAVE".into(), soon()).expect("it goes on");
+    assert_eq!(module(&host), "end_m01aa");
+    host.program.ask(ProgramCommand::DeleteSave { folder: "000002 - Game1".into() });
+    assert_eq!(list(host.saved_games(soon()).expect("a list")), all);
+    let now = module(&host).to_owned();
+    host.load_game("000002 - Game1".into(), soon()).expect("the program goes on");
+    assert_eq!(module(&host), now, "a save that is gone changes nothing");
+}
+
+#[test]
 fn a_picture_of_a_program_without_a_window_shows_the_screen() {
     let folder = Folder::new("picture");
     let install = folder.with_game(Game::K1);
@@ -244,9 +284,15 @@ fn play_from_the_main_menu(game: Game, first: &str, second: &str) {
     let late = memory();
     assert!(late < early + 20, "{early} MB became {late} MB");
 
+    let before = place(&host);
+    host.save_game("Here".into(), None, soon()).expect("it is saved");
     leave_for(&mut host, second, &[]);
     after(&mut host, 120);
     assert_eq!(module(&host), second);
+    host.load_game("000002 - Game1".into(), soon()).expect("it goes on");
+    assert_eq!(module(&host), first);
+    let way = place(&host).distance(before);
+    assert!(way < 0.1, "the leader is {way} metres from where it was");
 }
 
 #[test]

@@ -5,9 +5,11 @@
 
 mod loading;
 mod playlist;
+mod saving;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ke_assets::{Priority, module_assets};
@@ -17,7 +19,10 @@ use ke_frame::{
     Activity, Command, InterfaceView, LoadingView, MusicChange, Notice, PartyCommand, ProgramCommand, ProgramView,
     Settings, SoundEvent, SoundMode, StepInput,
 };
-use ke_game::{module, snapshot, view};
+use ke_game::ambience::heard;
+use ke_game::save::{Header, LoadError, Save, Slot};
+use ke_game::{module, saves_itself, snapshot, view};
+use ke_graph::Capture;
 use ke_jobs::{Background, Requests};
 use ke_platform::WindowHandle;
 use ke_play::{Files, Journey, PlayError, Session};
@@ -32,6 +37,7 @@ use crate::pace::Pace;
 use crate::speakers::Speakers;
 use loading::Hints;
 use playlist::Playlist;
+use saving::{Place, Shelf};
 
 /// What the command line wants of the program.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -63,15 +69,21 @@ pub struct Program {
     game: Option<Arc<OpenGame>>,
     speakers: Option<Arc<Speakers>>,
     playlist: Playlist,
+    /// The saved games of the open game.
+    shelf: Option<Shelf>,
     hints: Hints,
     /// What the program wants the game to do in the next step.
     commands: Vec<Command>,
+    /// What tools want the program to do in the next step.
+    asked: Vec<ProgramCommand>,
     /// How many steps it has made.
     steps: u64,
     view: Arc<ProgramView>,
     play: Arc<InterfaceView>,
     world: Option<WorldNow>,
     notices: Vec<Notice>,
+    /// A saved game waits for the picture of the world.
+    photo: Option<SyncSender<Capture>>,
     /// What the speakers were told last.
     mode: SoundMode,
     /// What the next step tells the speakers.
@@ -93,6 +105,8 @@ enum Stage {
     /// The player chooses one of these.
     Choosing(Vec<Install>),
     Menu,
+    /// A saved game is read. What was there before stays until it is known to be whole.
+    Restoring(Requests<Result<Save, LoadError>>, Box<Stage>),
     /// A module is opened.
     Travelling(Requests<Result<Journey, PlayError>>),
     /// The module comes to life behind the loading screen.
@@ -131,13 +145,16 @@ impl Program {
             game: None,
             speakers: None,
             playlist: Playlist::default(),
+            shelf: None,
             hints: Hints::default(),
             commands: Vec::new(),
+            asked: Vec::new(),
             steps: 0,
             view: Arc::default(),
             play: Arc::default(),
             world: None,
             notices: Vec::new(),
+            photo: None,
             mode: SoundMode::default(),
             sounds: Vec::new(),
             is_ending: false,
@@ -180,11 +197,29 @@ impl Program {
         self.is_ending
     }
 
+    /// Has the next step do something, as if the player had asked for it.
+    pub fn ask(&mut self, command: ProgramCommand) {
+        self.asked.push(command);
+    }
+
+    /// Goes to a module: with the running game, or else with a new one.
+    pub fn enter_module(&mut self, module: ResRef, waypoint: String) {
+        match self.stage {
+            Stage::Playing => self.commands.push(Command::GoToModule { module, waypoint }),
+            Stage::Menu => self.begin_game(module),
+            _ => {}
+        }
+    }
+
     /// Does what a sixtieth of a second brings, and gives what can be seen after it.
     pub fn step(&mut self, wishes: Wishes, due: Instant) -> Result<Moment, Failure> {
         let Wishes { movement, heading, commands, program, sounds, is_away, is_covered, drawn } = wishes;
         self.steps += 1;
-        for command in program {
+        // Those who asked for it in an earlier step have handed over the picture of the world by now.
+        if let Some(list) = self.shelf.as_mut().and_then(|shelf| shelf.take_list(self.pace)) {
+            self.show(|view| view.saves = list);
+        }
+        for command in std::mem::take(&mut self.asked).into_iter().chain(program) {
             self.obey(command);
         }
         self.go_on(StepInput { movement, heading, commands }, drawn)?;
@@ -208,19 +243,41 @@ impl Program {
             play: self.play.clone(),
             world: self.world.clone(),
             notices: std::mem::take(&mut self.notices),
+            photo: self.photo.take(),
         })
     }
 
     fn obey(&mut self, command: ProgramCommand) {
         match command {
             ProgramCommand::ChooseGame(game) => self.choose(game),
-            ProgramCommand::NewGame => self.begin_game(),
+            ProgramCommand::NewGame => {
+                let first = match self.game.as_ref().map(|game| game.game()) {
+                    Some(Game::K1) => "end_m01aa",
+                    Some(Game::K2) => "001ebo",
+                    None => return,
+                };
+                if let Some(module) = ResRef::new(first) {
+                    self.begin_game(module);
+                }
+            }
+            ProgramCommand::Load { folder } => self.load(folder),
+            ProgramCommand::QuickLoad => {
+                if let Some(quick) = self.view.saves.iter().find(|save| save.number == 0) {
+                    self.load(quick.folder.clone());
+                }
+            }
+            ProgramCommand::Save { folder, name } => self.save(folder.map_or(Place::New, Place::Old), &name),
+            ProgramCommand::QuickSave => self.save(Place::Quick, ""),
+            ProgramCommand::DeleteSave { folder } => {
+                if let Some(shelf) = &mut self.shelf {
+                    shelf.delete(folder);
+                }
+            }
             ProgramCommand::ToMainMenu => self.enter_menu(false),
             ProgramCommand::ChangeSettings(settings) => self.change_settings(*settings),
             ProgramCommand::PlayMovie { name } => self.playlist.add(&name),
             ProgramCommand::EndMovie { number } => self.playlist.end(number),
             ProgramCommand::Quit => self.is_ending = true,
-            other => ke_log::warn!("nobody has written {other:?} yet"),
         }
     }
 
@@ -237,6 +294,12 @@ impl Program {
                 if let Some(opened) = self.pace.collect(request) {
                     let all = std::mem::take(all);
                     self.enter(opened?, all)?;
+                }
+            }
+            Stage::Restoring(request, before) => {
+                if let Some(save) = self.pace.collect(request) {
+                    self.stage = std::mem::replace(&mut **before, Stage::Empty);
+                    self.restore(save);
                 }
             }
             Stage::Travelling(request) => {
@@ -322,6 +385,7 @@ impl Program {
             (view.settings, view.seen_movies, view.movies) = (kept.settings, kept.seen_movies, movies);
             view.window_sizes = window_sizes;
         });
+        self.shelf = Some(Shelf::new(&game, &self.workers));
         self.game = Some(Arc::new(game));
         if all.is_empty() {
             self.enter_menu(true);
@@ -358,20 +422,43 @@ impl Program {
         self.show(|view| (view.activity, view.loading) = (Activity::Menu, None));
     }
 
-    /// Starts a new game in the first module.
-    fn begin_game(&mut self) {
+    /// Starts a new game in a module.
+    fn begin_game(&mut self, module: ResRef) {
         let Some(game) = &self.game else { return };
-        let first = match game.game() {
-            Game::K1 => "end_m01aa",
-            Game::K2 => "001ebo",
-        };
-        let Some(module) = ResRef::new(first) else { return };
         let files = Files::with_texts(game.install.clone(), game.texts.clone());
         let seed = match self.pace {
             Pace::Live => SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |time| time.subsec_nanos()),
             Pace::Stepped => 1,
         };
         self.travel(module, move || Journey::begin(files, module, seed));
+    }
+
+    /// Saves the game as it is now. Nothing waits for the disk.
+    fn save(&mut self, place: Place, name: &str) {
+        let (Stage::Playing, Some(shelf), Some(now)) = (&self.stage, &mut self.shelf, &self.world) else { return };
+        self.photo = Some(shelf.save(place, name, &self.session.world, &now.content));
+        self.session.world.campaign.note_save();
+    }
+
+    /// Goes on with a saved game, when it can be read.
+    fn load(&mut self, folder: String) {
+        let (Stage::Playing | Stage::Menu, Some(game)) = (&self.stage, &self.game) else { return };
+        let saves = game.saves.clone();
+        let mut reading = self.workers.requests();
+        reading.ask(move || saves.load(&folder));
+        let before = std::mem::replace(&mut self.stage, Stage::Empty);
+        self.stage = Stage::Restoring(reading, Box::new(before));
+    }
+
+    fn restore(&mut self, save: Result<Save, LoadError>) {
+        match (save, &self.game) {
+            (Ok(save), Some(game)) => {
+                let files = Files::with_texts(game.install.clone(), game.texts.clone());
+                self.travel(saving::module(&save), move || saving::resume(save, files));
+            }
+            (Err(error), _) => ke_log::error!("the saved game can't be loaded: {error}"),
+            (Ok(_), None) => {}
+        }
     }
 
     /// Has a background thread open a module, behind the loading screen.
@@ -388,10 +475,10 @@ impl Program {
         self.workers.hurry();
         opening.ask(move || {
             // Models and textures load while the rest of the module is read.
-            let mut layers = (*assets.layers()).clone();
-            layers.mount_module(module)?;
-            let wanted = module_assets(layers.game()).unwrap_or_default();
-            assets.mount(layers);
+            let mut resources = assets.layers().game().clone();
+            resources.mount_module(module, None)?;
+            let wanted = module_assets(&resources).unwrap_or_default();
+            assets.change_layers(|layers| layers.set_game(resources));
             assets.ask_all(&wanted, Priority::Soon);
             journey()
         });
@@ -406,6 +493,11 @@ impl Program {
                 if let (Some(speakers), Some(game)) = (&self.speakers, &self.game) {
                     speakers.audio.set(Setting::Library(Box::new(game.assets.layers().game().clone())));
                 }
+                if self.session.world.module.stage == module::Stage::Open {
+                    // A saved world is in the middle of a visit, so nothing tells the speakers where they are.
+                    self.sounds.push(SoundEvent::EnterArea(Box::new(heard(&self.session.world))));
+                }
+                self.observe();
                 self.stage = Stage::Arriving(Arrival { opened: Instant::now(), complete: None, most: 0 });
                 self.show(|view| view.activity = Activity::Playing);
             }
@@ -457,12 +549,27 @@ impl Program {
     fn play(&mut self, mut input: StepInput) -> Result<(), Failure> {
         input.commands.append(&mut self.commands);
         self.step_world(&input)?;
+        if self.session.output().save {
+            self.save(Place::Automatic, "");
+        }
         let Some(destination) = &self.session.world.destination else { return Ok(()) };
         let (module, movies) = (destination.module, destination.movies.clone());
-        if let Some(mut journey) = self.session.depart(input) {
-            movies.iter().for_each(|movie| self.playlist.add(movie.as_str()));
-            self.travel(module, move || journey.go_on().map(|()| journey));
-        }
+        let header = self.session.files().and_then(Files::content).and_then(|content| {
+            let (world, wants) = (&self.session.world, self.view.settings.gameplay.auto_save);
+            saves_itself(world, content, wants).then(|| Header::of(world, content, ""))
+        });
+        let (Some(mut journey), Some(game)) = (self.session.depart(input), &self.game) else { return Ok(()) };
+        let saves = game.saves.clone();
+        movies.iter().for_each(|movie| self.playlist.add(movie.as_str()));
+        self.travel(module, move || {
+            // The world still knows where it goes, so whoever loads it arrives there.
+            if let Some(header) = header
+                && let Err(error) = saves.save(Slot::Automatic, &header, &[], journey.world())
+            {
+                ke_log::error!("the game hasn't saved itself: {error}");
+            }
+            journey.go_on().map(|()| journey)
+        });
         Ok(())
     }
 
@@ -471,12 +578,18 @@ impl Program {
         let output = self.session.output();
         self.sounds.extend(output.sounds.iter().cloned());
         self.notices.extend(output.notices.iter().cloned());
+        self.observe();
+        Ok(())
+    }
+
+    /// Notes what can be seen of the world now.
+    fn observe(&mut self) {
+        let output = self.session.output();
         if let Some(content) = self.session.files().and_then(Files::content) {
             let world = &self.session.world;
             self.play = Arc::new(view(world, content, output));
             self.world = Some(WorldNow { snapshot: Arc::new(snapshot(world, content)), content: Arc::clone(content) });
         }
-        Ok(())
     }
 
     /// Lets the settings take effect at once and keeps them.

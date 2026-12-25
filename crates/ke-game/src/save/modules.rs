@@ -34,6 +34,7 @@ const LISTS: [&str; 10] = [
 ];
 
 /// A module as a save has it.
+#[derive(Debug)]
 pub(super) struct SavedModule {
     pub(super) name: ResRef,
     /// The whole archive.

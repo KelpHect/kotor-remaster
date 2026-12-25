@@ -49,6 +49,7 @@ pub enum Slot<'a> {
 }
 
 /// A saved game that was read.
+#[derive(Debug)]
 pub enum Save {
     /// One of ours: the game goes on with the next step. When [`World::destination`] is set, the party was on its way, and
     /// that module has to be opened first.

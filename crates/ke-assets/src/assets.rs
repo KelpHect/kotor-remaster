@@ -276,6 +276,16 @@ impl Assets {
         self.change(|shelf| shelf.mount(layers));
     }
 
+    /// Changes something about the layers that are searched, as [`mount`](Self::mount) does with all of them. Changes from
+    /// several threads don't get lost. `change` must not read files, because everybody else waits for it.
+    pub fn change_layers(&self, change: impl FnOnce(&mut Layers)) {
+        self.change(|shelf| {
+            let mut layers = (*shelf.layers()).clone();
+            change(&mut layers);
+            shelf.mount(layers);
+        });
+    }
+
     /// Looks for loose files that came, went or changed, and loads what depends on them again.
     ///
     /// It lists folders, so it doesn't belong on the thread of the game or the renderer.

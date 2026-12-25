@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_frame::StepInput;
+use ke_game::save::OriginalSave;
 use ke_game::{Content, Output, World, step};
 
 use super::Session;
@@ -77,6 +78,28 @@ impl Journey {
     /// Fails when the first module can't be opened.
     pub fn begin(mut files: Files, module: ResRef, seed: u32) -> Result<Self, PlayError> {
         let world = Start::Campaign(module).world(&mut files, Path::new(""), seed)?;
+        Ok(Self { files, world, input: None })
+    }
+
+    /// Goes on with a saved world, which takes the place of the open game. It reads files.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the module of the world can't be opened.
+    pub fn resume(files: Files, world: World) -> Result<Self, PlayError> {
+        let mut this = Self { files, world, input: None };
+        this.files.module(this.world.module.name)?;
+        this.go_on()?;
+        Ok(this)
+    }
+
+    /// Goes on with a saved game of the original, which takes the place of the open one. It reads files.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the module can't be opened or the save makes no sense.
+    pub fn restore(mut files: Files, save: &OriginalSave) -> Result<Self, PlayError> {
+        let world = save.world(files.module(save.module())?)?;
         Ok(Self { files, world, input: None })
     }
 

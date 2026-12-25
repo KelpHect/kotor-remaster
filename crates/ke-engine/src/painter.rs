@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ke_gpu::{Device, Format, Texture};
+use ke_gpu::{Device, Format, Texture, TextureDesc, TextureUsage};
 use ke_graph::{Capture, Contents, Extent, Graph};
 use ke_jobs::{Background, Workers};
 use ke_render::Renderer;
@@ -68,6 +68,26 @@ impl Painter {
         let copy = if wants_copy { Some(frame.capture(output)?) } else { None };
         frame.run(&self.workers)?;
         Ok(copy)
+    }
+
+    /// Draws the world alone, without the screens over it, and hands out a copy. `None` without a world.
+    pub fn photograph(&mut self, seen: &Seen, [width, height]: [u32; 2]) -> Result<Option<Capture>, Failure> {
+        let (Some((_, renderer)), Some(shot)) = (&mut self.renderer, &seen.world) else { return Ok(None) };
+        let image = self.device.create_texture(&TextureDesc {
+            name: "photo",
+            format: self.format,
+            width,
+            height,
+            clear: BLACK,
+            usage: TextureUsage::RENDER_TARGET,
+            ..Default::default()
+        })?;
+        let mut frame = self.graph.begin(Extent::new(width, height))?;
+        let output = frame.output(&image);
+        renderer.draw(&mut frame, shot, output)?;
+        let copy = frame.capture(output)?;
+        frame.run(&self.workers)?;
+        Ok(Some(copy))
     }
 
     /// Gets a new renderer when another game was opened.

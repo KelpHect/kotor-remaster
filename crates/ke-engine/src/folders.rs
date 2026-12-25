@@ -29,6 +29,11 @@ impl Folders {
         self.0.join("settings.json")
     }
 
+    /// Saved games. A game can't read those of the other one.
+    pub fn saves(&self, game: Game) -> PathBuf {
+        self.0.join("saves").join(short_name(game))
+    }
+
     /// What is known about the pictures of the interface.
     pub fn catalogue(&self, game: Game) -> PathBuf {
         self.0.join(format!("pictures-{}.bin", short_name(game)))

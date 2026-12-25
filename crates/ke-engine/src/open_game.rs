@@ -6,6 +6,7 @@ use std::time::Instant;
 use ke_assets::{Assets, Layers, Options};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, Install, ReadError, ResId, ResRef, ResType, Screen, TalkTable};
+use ke_game::save::Saves;
 use ke_jobs::Background;
 use ke_platform::FolderWatch;
 
@@ -21,6 +22,7 @@ pub struct OpenGame {
     pub interface: InterfaceFiles,
     /// The movies that are there, by their names.
     pub movies: Vec<String>,
+    pub saves: Saves,
     /// Loads what somebody changes in the game's folder.
     _watch: Option<FolderWatch>,
 }
@@ -61,6 +63,7 @@ impl OpenGame {
                 .ok(),
             texts,
             assets,
+            saves: Saves::new(folders.saves(install.game())),
             sounds,
             interface: InterfaceFiles { layouts, tables, pictures },
             movies,

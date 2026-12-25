@@ -52,6 +52,8 @@ pub(crate) fn load(
     if known == Some(key) {
         return Ok(None);
     }
+    // What the program has made is soon out of date.
+    let store = store.filter(|_| sources.files.iter().all(Found::is_file));
     let _claim = store.map(|store| store.claim(key));
     let mut places: Vec<String> = sources.files.iter().map(|file| file.place().into_owned()).collect();
     places.dedup();
@@ -100,6 +102,7 @@ impl Sources {
         let mut this = Self { hashes: Vec::new(), contents: Vec::new(), files };
         for file in &this.files {
             let (path, kind) = (file.path(), file.kind());
+            let store = store.filter(|_| file.is_file());
             let known = store.and_then(|store| store.known_hash(&path, name, kind));
             let (hash, content) = match (known, store) {
                 (Some(hash), _) => (hash, None),

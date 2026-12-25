@@ -2,10 +2,11 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 use ke_gpu::{AdapterChoice, AntiLag, Device, DeviceDesc, Format, GpuError, OutputMode, Pacing, SwapChain, Validation};
+use ke_graph::Capture;
 use ke_jobs::Background;
 use ke_platform::{Event, Pads, Pointer, WindowHandle};
 
@@ -66,6 +67,8 @@ struct Loop<'a> {
     step: u64,
     /// The last step whose picture had nothing missing.
     drawn: Option<u64>,
+    /// Those who want a picture of the world.
+    photos: Vec<SyncSender<Capture>>,
     view: View,
     /// When the last picture was.
     last: Instant,
@@ -102,6 +105,7 @@ impl<'a> Loop<'a> {
             is_looking: false,
             step: 0,
             drawn: None,
+            photos: Vec::new(),
             view: View::default(),
             last: Instant::now(),
             frames: 0,
@@ -152,6 +156,7 @@ impl<'a> Loop<'a> {
         }
         if let Some(moments) = self.exchange.moments() {
             self.show(&moments, news, seconds);
+            self.photos.extend(moments.photos);
         }
         if news.is_new_picture {
             self.front.timeline.pause();
@@ -199,13 +204,18 @@ impl<'a> Loop<'a> {
         if self.frames + 1 == self.options.frames.unwrap_or(1) {
             provoke(self.options.fail, self.device);
         }
+        for photo in std::mem::take(&mut self.photos) {
+            if let Some(copy) = self.painter.photograph(&self.front.screens.seen(), self.view.size)? {
+                // Whoever asked may have lost patience.
+                let _ = photo.try_send(copy);
+            }
+        }
         let wants_picture = self.front.wants_picture.take();
         let copy = self.painter.paint(&self.front.screens.seen(), chain.current(), wants_picture.is_some())?;
         if self.painter.is_complete() {
             self.drawn = Some(self.step);
         }
         if let (Some(answer), Some(copy)) = (wants_picture, copy) {
-            // Whoever asked may have lost patience.
             let _ = answer.try_send(copy);
         }
         let presented = chain.present(Pacing::VSync)?;

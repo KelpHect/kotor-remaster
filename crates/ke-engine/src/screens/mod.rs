@@ -44,6 +44,7 @@ use theater::Theater;
 pub struct Screens {
     /// The game whose screens are open. Without one there is nothing to show.
     open: Option<Open>,
+    workers: Background,
     controls: Controls,
     theater: Theater,
     camera: FreeCamera,
@@ -104,7 +105,8 @@ impl Screens {
         Self {
             open: None,
             controls: Controls::default(),
-            theater: Theater::new(pace, workers),
+            theater: Theater::new(pace, workers.clone()),
+            workers,
             camera: FreeCamera::default(),
             scene: None,
             is_looking: false,
@@ -129,7 +131,7 @@ impl Screens {
         }
         self.list.items.clear();
         (self.pointer, self.scene, self.is_looking) = (None, None, false);
-        let Some(open) = Open::of(&mut self.open, moment) else { return wishes };
+        let Some(open) = Open::of(&mut self.open, moment, &self.workers) else { return wishes };
         // The pictures of the next screen load while a movie is on.
         open.follow(view);
         if let Some(movie) = &view.movie {
@@ -213,12 +215,12 @@ impl Screens {
 
 impl Open {
     /// The screens of the game that is open now.
-    fn of<'a>(this: &'a mut Option<Self>, moment: &Moment) -> Option<&'a mut Self> {
+    fn of<'a>(this: &'a mut Option<Self>, moment: &Moment, workers: &Background) -> Option<&'a mut Self> {
         let is_same = |game: &Arc<OpenGame>| this.as_ref().is_some_and(|open| Arc::ptr_eq(&open.game, game));
         if !moment.game.as_ref().is_some_and(is_same) {
             *this = moment.game.as_ref().map(|game| {
                 let pictures = Pictures::default();
-                let interface = Interface::new(GameSource::new(game.clone(), pictures.clone()));
+                let interface = Interface::new(GameSource::new(game.clone(), pictures.clone(), workers));
                 Self {
                     game: game.clone(),
                     interface,
