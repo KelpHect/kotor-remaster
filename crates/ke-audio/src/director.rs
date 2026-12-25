@@ -130,7 +130,7 @@ impl Director {
         if let Some(emitters) = &mut self.emitters {
             emitters.update(self.clock, self.time, &mut self.stage);
         }
-        self.stage.playing.update();
+        self.stage.update_playing();
         let playing = &self.stage.playing;
         self.started.retain(|_, key| playing.has(*key));
         self.calls.retain(|_, key| playing.has(*key));

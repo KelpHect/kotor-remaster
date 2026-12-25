@@ -38,6 +38,10 @@ impl Stage {
         self.playing.play(request, &*self.library)
     }
 
+    pub fn update_playing(&mut self) {
+        self.playing.update(&*self.library);
+    }
+
     /// How long a sound lasts, in frames of the mixer. `None` when there is no such sound.
     pub fn length(&mut self, file: SoundFile) -> Option<u64> {
         let library = &self.library;

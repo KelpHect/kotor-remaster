@@ -101,7 +101,9 @@ ships 1.50, so everything without a position is half as loud. In K2 it stays 1.0
 
 K2 only: while a conversation exists, streams of the groups 1, 2, 4 and 5 have a fifth of their level (00704d30).
 
-A fade takes away `trunc(volume * share)` of the volume and then ends the stream (005d9590). Samples can't fade. Turning the
+A fade takes away `trunc(volume * share)` of the volume and then ends the stream (005d9590). While it lasts, the room's
+`scale` isn't used, so in a room with a scale below 1 the background gets louder for a moment when it begins to fade. The
+Rust engine leaves that out. Samples can't fade. Turning the
 sound off and on takes 500 ms (005d6a10, 005d6a50).
 
 The script action 765 sets the music setting to a value and the volume of group 2 to 127 times that value (00547ef0), so for
