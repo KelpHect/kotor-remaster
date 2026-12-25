@@ -8,10 +8,10 @@ use std::{env, io};
 
 use common::{Code, Play, resref};
 use ke_formats::gff::{Gff, LocString, Struct, Value};
-use ke_formats::{ArchiveKind, ArchiveWriter, ErfStamp, Game, Install, ReadError, ResId, ResType};
+use ke_formats::{Archive, ArchiveKind, ArchiveWriter, ErfStamp, Game, Install, ReadError, ResId, ResType};
 use ke_frame::StepInput;
 use ke_game::object::{Object, ObjectType};
-use ke_game::save::{LoadError, OriginalSave};
+use ke_game::save::{Export, Header, LoadError, OriginalSave};
 use ke_game::{Content, Output, World, module, step};
 use ke_math::Vec3;
 use ke_script::{Action, Fault};
@@ -406,4 +406,160 @@ fn the_player_s_own_saves_go_on() {
         assert_eq!(same.hash(), world.hash());
     }
     println!("{} of {} saves went on", folders.len().div_ceil(few), folders.len());
+}
+
+/// The fields in which structs differ, by their labels: how often, and the first time.
+#[derive(Default)]
+struct Differences(BTreeMap<String, (u32, String)>);
+
+impl Differences {
+    fn note(&mut self, place: String, example: String) {
+        self.0.entry(place).or_insert((0, example.chars().take(160).collect())).0 += 1;
+    }
+
+    fn compare(&mut self, place: &str, old: &Struct, new: &Struct) {
+        if old.id != new.id {
+            self.note(format!("{place} (id)"), format!("{} {}", old.id, new.id));
+        }
+        let labels = |of: &Struct, other: &Struct| {
+            let shared = of.fields.iter().filter(|field| other.fields.iter().any(|other| other.label == field.label));
+            shared.map(|field| field.label).collect::<Vec<_>>()
+        };
+        if labels(old, new) != labels(new, old) {
+            self.note(format!("{place} (order)"), String::new());
+        }
+        for field in new.fields.iter().filter(|field| old.get(&field.label.to_string()).is_none()) {
+            self.note(format!("{place}/{} (new)", field.label), format!("{:?}", field.value));
+        }
+        // The original stores all effects, but never reads those that something else brings back.
+        let is_read = |effect: &&Struct| {
+            effect.u8("SkipOnLoad") != Some(1) && effect.u16("SubType").is_none_or(|lasting| lasting & 7 != 3)
+        };
+        for field in &old.fields {
+            let place = format!("{place}/{}", field.label);
+            match (&field.value, new.get(&field.label.to_string())) {
+                (Value::List(old), None) if !old.iter().any(|effect| is_read(&effect)) => {}
+                (old, None) => self.note(format!("{place} (gone)"), format!("{old:?}")),
+                (Value::Struct(old), Some(Value::Struct(new))) => self.compare(&place, old, new),
+                (Value::List(old), Some(Value::List(new))) => {
+                    let [old, new] = [old, new].map(|list| list.iter().filter(is_read).collect::<Vec<_>>());
+                    if old.len() != new.len() {
+                        self.note(format!("{place} (length)"), format!("{} {}", old.len(), new.len()));
+                    }
+                    // Objects with the same x change places whenever they are read.
+                    let number = |of: &Struct| of.u32("ObjectId").filter(|_| of.fields.len() > 6);
+                    for (at, old) in old.iter().enumerate() {
+                        let same = new.iter().find(|new| number(old).is_some() && number(new) == number(old));
+                        if let Some(new) = same.or(new.get(at)) {
+                            self.compare(&place, old, new);
+                        }
+                    }
+                }
+                (old, Some(new)) if old != new => self.note(place, format!("{old:?} {new:?}")),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Every save of the original is written again right after it was read. Whatever isn't the same then is a gap.
+#[test]
+#[ignore = "needs KOTOR_INSTALL and KOTOR_SAVES"]
+fn a_save_that_is_written_again_is_the_same() {
+    let (Some(folder), Some(install)) = (env::var_os("KOTOR_SAVES"), env::var_os("KOTOR_INSTALL")) else {
+        eprintln!("KOTOR_SAVES or KOTOR_INSTALL isn't set, no saves were read");
+        return;
+    };
+    let install = Install::open(PathBuf::from(install)).expect("the game");
+    let texts = std::sync::Arc::new(install.talk_table().expect("the texts"));
+    let mut folders = Vec::new();
+    saves(Path::new(&folder), &mut folders);
+    let few = folders.len().div_ceil(40);
+    let mut found = Differences::default();
+    for folder in folders.iter().step_by(few) {
+        let save = OriginalSave::read(folder).expect("a whole save");
+        let mut resources = install.resources().clone();
+        resources.mount_module(save.module(), None).expect("the module");
+        let content = Content::read(Game::K1, std::sync::Arc::clone(&texts), &resources).expect("readable files");
+        let world = save.world(&content).expect("a whole world");
+        let header = Header::of(&world, &content, "a name");
+        let export = Export {
+            world: &world,
+            content: &content,
+            install: &install,
+            source: Some(&save),
+            header: &header,
+            picture: &[],
+            date: [0, 0],
+        };
+        let files = export.files().expect("the files of a save");
+        let old = |name: &str| std::fs::read(folder.join(name)).expect("a file");
+        let gff = |bytes: &[u8]| Gff::read(bytes).expect("a GFF file").root;
+        for name in ["PARTYTABLE.res", "GLOBALVARS.res"] {
+            found.compare(name, &gff(&old(name)), &gff(&files[name]));
+        }
+        let [old, new] = [old("SAVEGAME.sav"), files["SAVEGAME.sav"].clone()]
+            .map(|bytes| Archive::from_bytes("SAVEGAME.sav", bytes).expect("an archive"));
+        // An automatic save is written on the way into a module, which can be one that nobody has seen yet.
+        let here = ResId::new(save.module(), ResType::SAV);
+        let is_new = old.find(here).is_none();
+        let ids = |archive: &Archive| archive.entries().iter().map(|entry| entry.id).collect::<Vec<_>>();
+        let known: Vec<ResId> = ids(&new).into_iter().filter(|id| !is_new || *id != here).collect();
+        assert_eq!(ids(&old), known, "{}", folder.display());
+        for old_entry in old.entries() {
+            let new_entry = new.find(old_entry.id).expect("an entry");
+            let (before, after) = (old.read(old_entry).expect("a file"), new.read(new_entry).expect("a file"));
+            if before == after {
+                continue;
+            }
+            if old_entry.id.kind != ResType::SAV {
+                found.compare(&old_entry.id.to_string(), &gff(&before), &gff(&after));
+                continue;
+            }
+            assert_eq!(old_entry.id.name, save.module(), "{}: nobody has touched it", folder.display());
+            let [before, after] =
+                [old.open_inner(old_entry), new.open_inner(new_entry)].map(|it| it.expect("an archive"));
+            for (old_entry, new_entry) in before.entries().iter().zip(after.entries()) {
+                assert_eq!(old_entry.id, new_entry.id);
+                let (old, mut new) = (before.read(old_entry).expect("a file"), after.read(new_entry).expect("a file"));
+                if old_entry.id.kind == ResType::ARE {
+                    assert_eq!(old, new);
+                    continue;
+                }
+                let mut file = gff(&new);
+                if let Some(Value::List(events)) = file.get_mut("EventQueue") {
+                    // Opening the module has caused this one.
+                    let is_load = |event: &Struct| {
+                        event.structure("EventData").and_then(|data| data.u16("EventType")) == Some(17)
+                    };
+                    events.retain(|event| !is_load(event));
+                }
+                new.clear();
+                found.compare(old_entry.id.kind.extension().unwrap_or_default(), &gff(&old), &file);
+            }
+        }
+    }
+    // What this engine says in another way, and what still has no place in it.
+    let known = |what: &str| {
+        let parts = [
+            // A walk to an object needs no second action that looks whether it is there.
+            "/ActionList",
+            // Nobody reads it: see Continuation::to_save.
+            "/StackSize",
+            // Numbers go on through all modules.
+            "/Mod_NextObjId0",
+            "/Mod_Effect_NxtId",
+            // The player's character had this number in an earlier module.
+            "/EffectList/CreatorId",
+            // Somebody has given the character another name. The original then takes the one before it for another player.
+            "ifo/Mod_PlayerList (length)",
+            // Bags that appear half a second later, whose object the original has lost by then.
+            "ifo/EventQueue",
+            // The game has mods that declare more variables than when the game was saved.
+            "GLOBALVARS.res/",
+        ];
+        parts.iter().any(|part| what.contains(part))
+    };
+    found.0.retain(|what, _| !known(what));
+    assert!(found.0.is_empty(), "{:#?}", found.0);
 }

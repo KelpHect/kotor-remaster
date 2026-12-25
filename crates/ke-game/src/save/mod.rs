@@ -7,15 +7,20 @@
 //! archive for every module where the party has been. Those are read all at once, so that a world from a save is like any
 //! other: it knows the modules that the party has left, and they need nothing of the save any more.
 //!
+//! [`Export`] writes a world as such a save again. `action.rs`, `state.rs` and `numbers.rs` have both directions side by side,
+//! `modules.rs` and `original.rs` read, `write/` writes.
+//!
 //! What a save can't say is as in the original after loading: a creature starts its rhythm anew, nobody remembers the last
 //! events, and the module runs its scripts for the party's arrival once more (K1 0x004b5c50).
 
+mod action;
 mod folder;
 mod header;
 mod modules;
 mod numbers;
 mod original;
 mod state;
+mod write;
 
 use std::error::Error;
 use std::fmt;
@@ -31,6 +36,7 @@ pub use folder::{Save, SaveError, Saves, Slot};
 pub use header::Header;
 pub(crate) use numbers::Numbers;
 pub use original::OriginalSave;
+pub use write::Export;
 
 /// Why a saved game can't be loaded.
 #[derive(Debug)]

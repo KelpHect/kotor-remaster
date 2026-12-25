@@ -34,6 +34,11 @@ impl Senses {
         Self { sight, hearing, noticed: Vec::new() }
     }
 
+    /// Everybody that it notices, in the order in which it did.
+    pub(crate) fn noticed(&self) -> &[Noticed] {
+        &self.noticed
+    }
+
     /// Lets it know somebody from before.
     pub(crate) fn remember(&mut self, noticed: Noticed) {
         self.noticed.push(noticed);

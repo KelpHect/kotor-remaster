@@ -132,6 +132,11 @@ impl Objects {
         &self.placed
     }
 
+    /// Puts these objects into the area, in the order in which they stood there before.
+    pub(crate) fn stand(&mut self, placed: Vec<ObjectId>) {
+        self.placed = placed;
+    }
+
     /// Puts an object into the area, at the position it has. Among objects with the same x it comes first.
     pub fn place(&mut self, id: ObjectId) {
         self.unplace(id);

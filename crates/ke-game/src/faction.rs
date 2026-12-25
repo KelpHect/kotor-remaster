@@ -48,6 +48,11 @@ impl Factions {
         Self { standings: standings.collect(), others: others as u32, newcomers: Vec::new(), cursor: 0 }
     }
 
+    /// How many factions there are besides the player's.
+    pub(crate) fn others(&self) -> u32 {
+        self.others
+    }
+
     /// Whether this is a faction besides the player's.
     fn is_other(&self, faction: i32) -> bool {
         u32::try_from(faction).is_ok_and(|faction| (1..=self.others).contains(&faction))

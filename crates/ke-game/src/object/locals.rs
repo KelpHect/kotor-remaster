@@ -1,3 +1,4 @@
+use ke_formats::Game;
 use ke_reflect::Reflect;
 
 /// The variables that scripts keep on an object: switches and small numbers.
@@ -11,6 +12,14 @@ pub struct Locals {
 }
 
 impl Locals {
+    /// The switches in words of 32 and the numbers, as many as the game has.
+    pub(crate) fn parts(&self, game: Game) -> (&[u32], &[u8]) {
+        match game {
+            Game::K1 => (&self.switches[..3], &self.numbers[..8]),
+            Game::K2 => (&self.switches, &self.numbers),
+        }
+    }
+
     /// The variables with these switches, 32 in a word, and these numbers. What there is no room for is left out.
     pub(crate) fn from_parts(switches: impl Iterator<Item = u32>, numbers: impl Iterator<Item = u8>) -> Self {
         let mut locals = Self::default();

@@ -39,6 +39,7 @@ pub use number::{Animation, Wield};
 pub use plays::{Play, Plays};
 pub use scenery::Scenery;
 pub use state::State;
+pub(crate) use things::{pose, shown};
 
 pub(crate) use clips::{Models, Rows};
 pub(crate) use handlers::{Task, work};
@@ -69,7 +70,7 @@ pub fn set(world: &mut World, content: &Content, id: ObjectId, animation: Animat
     let Some(body) = Body::of(object, content) else { return };
     let is_wounded = is_wounded(object, content);
     let animation = object.creature().map_or(animation, |creature| creature.manner.show(animation, is_wounded));
-    if let (Some(placeable), Some(pose)) = (object.placeable_mut(), things::pose(animation)) {
+    if let (Some(placeable), Some(pose)) = (object.placeable_mut(), pose(animation)) {
         placeable.pose = pose;
     }
     if is_down && !matches!(animation, Animation::DEAD | Animation::DEAD_ON_FACE | Animation::DEAD_PRONE) {
@@ -308,7 +309,7 @@ fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, ran
         Some(creature) if !object.animation.is_there() => {
             Some(creature.manner.show(object.animation.wanted(), is_wounded(object, content)))
         }
-        _ => things::shown(object),
+        _ => shown(object),
     };
     let shown = shown.filter(|shown| *shown != object.animation.wanted());
     let place = object.position();

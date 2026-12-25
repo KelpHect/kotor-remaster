@@ -25,11 +25,11 @@ use crate::world::World;
 /// change one thing each.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub struct Walk {
-    goal: Vec3,
-    object: ObjectId,
-    gait: Gait,
-    range: f32,
-    limit: Option<u64>,
+    pub(crate) goal: Vec3,
+    pub(crate) object: ObjectId,
+    pub(crate) gait: Gait,
+    pub(crate) range: f32,
+    pub(crate) limit: Option<u64>,
     search: Search,
     ends_in_sight: bool,
 }

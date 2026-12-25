@@ -7,7 +7,7 @@ use ke_formats::Game;
 use ke_frame::{EffectLook, EffectTarget, MemberMark, ObjectId};
 use ke_game::combat::{self, Cause, Hurt};
 use ke_game::effect::{Effects, Kind, State};
-use ke_game::object::{Creature, Hook, Object};
+use ke_game::object::{Creature, Hook, Object, by_rules};
 use ke_game::{Clock, World, snapshot, view};
 use ke_rules::testing::sheet;
 use ke_rules::{Damage, DamageTypes};
@@ -136,6 +136,17 @@ fn an_effect_ends_in_the_first_step_after_its_time() {
         play.step();
     }
     assert!(object(&play, hero).effects.has(Kind::AttackIncrease));
+}
+
+#[test]
+fn both_numbers_for_all_damage_give_defence_against_everything() {
+    let (mut play, hero) = play();
+    let defence = |play: &Play| by_rules(&play.world, &play.content, hero, |it| it.defence().total());
+    let before = defence(&play).expect("a creature");
+    for (all, more) in [(8199, 4), (16391, 8)] {
+        give(&mut play, hero, effect(Action::EffectACIncrease, &[4, 0, all]), For::Good, hero);
+        assert_eq!(defence(&play), Some(before + more));
+    }
 }
 
 #[test]

@@ -180,9 +180,14 @@ impl Field {
         self.names
     }
 
-    /// Never gives this name to a new effect. For effects from a save.
-    pub fn keep_name(&mut self, name: u64) {
-        self.names = self.names.max(name);
+    /// The name that the next effect gets.
+    pub(crate) fn next_name(&self) -> u64 {
+        self.names + 1
+    }
+
+    /// Gives new effects this name or later ones. Effects from a save have the names before it.
+    pub(crate) fn begin_with(&mut self, name: u64) {
+        self.names = self.names.max(name.saturating_sub(1));
     }
 }
 
@@ -254,6 +259,15 @@ pub(crate) fn apply(ctx: &mut Ctx<'_>, target: ObjectId, effect: Effect) {
     let object = ctx.world.objects.get(target);
     if is_link && !object.is_some_and(|object| object.effects.iter().any(|effect| effect.id == name && stays(effect))) {
         remove(ctx, target, name);
+    }
+}
+
+/// Puts an effect from a save of the original on an object. Its time goes on, and nobody is immune to it any more. What
+/// something else brings back is left out: items those that they have on whoever wears them, and other effects their parts
+/// (K1 0x004d1be0).
+pub(crate) fn restore(ctx: &mut Ctx<'_>, target: ObjectId, effect: Effect) {
+    if !effect.skip_on_load && !lasts(&effect, Lasting::Worn) {
+        add(ctx, target, effect, Arrival::Restored);
     }
 }
 

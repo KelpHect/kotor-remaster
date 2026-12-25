@@ -34,7 +34,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; what blows do besides damage, jumps to a target and the combat log are missing |
 | effects, Force powers | `effect/` | how effects come, last and end; states such as sleep; poison, shields, icons, what the renderer shows. Not yet: powers, talents, areas of effect, pushing, jumping, dispelling, disguises |
 | dialogue | `dialogue/`, `lengths.rs` | who calls whom (`call.rs`), the lines and replies (`talk.rs`, `line.rs`), tokens in texts (`words.rs`), bubbles and listening (`speech.rs`); cameras, fades and movies follow |
-| saves | `save/`, `campaign.rs` | the folder with our saves and its list, loading the saves of the original, when the game saves itself |
+| saves | `save/`, `campaign.rs` | the folder with our saves and its list, reading and writing saves of the original, when the game saves itself |
 | minigames | `minigames/` | nothing yet |
 | experience, levels | `growth.rs` | who gets how much experience, what follows a level, levels that companions take by themselves |
 | character creation, level-up by the player | `creation/` | nothing yet |

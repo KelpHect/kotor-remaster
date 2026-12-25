@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -32,13 +33,22 @@ pub struct OriginalSave {
     information: SaveInfo,
     /// Where the party is, or where it goes in an automatic save.
     module: ResRef,
-    party: Struct,
-    globals: Struct,
-    factions: Option<Struct>,
+    pub(super) party: Struct,
+    pub(super) globals: Struct,
+    pub(super) factions: Option<Struct>,
     inventory: Option<Struct>,
-    modules: Vec<SavedModule>,
+    pub(super) modules: Vec<SavedModule>,
+    /// Everything else in the archive, such as the companions, as it is there.
+    pub(super) others: Vec<(ResId, Vec<u8>)>,
     /// The player's character on the way to the module. Only automatic saves have it.
     traveller: Option<Struct>,
+}
+
+/// A world that was made from a save.
+pub(super) struct Unpacked {
+    pub(super) world: World,
+    /// The numbers of the objects in each of its modules.
+    pub(super) numbers: BTreeMap<ResRef, Numbers>,
 }
 
 impl OriginalSave {
@@ -68,9 +78,14 @@ impl OriginalSave {
         let traveller = if information.is_autosave { Some(file("pifo.ifo")?) } else { None };
 
         let archive = Archive::from_bytes("SAVEGAME.sav", bytes("SAVEGAME.sav")?)?;
-        let mut modules = Vec::new();
-        for entry in archive.entries().iter().filter(|entry| entry.id.kind == ResType::SAV) {
-            modules.push(SavedModule::read(entry.id.name, &archive.open_inner(entry)?)?);
+        let (mut modules, mut others) = (Vec::new(), Vec::new());
+        for entry in archive.entries() {
+            let bytes = archive.read(entry)?;
+            if entry.id.kind == ResType::SAV {
+                modules.push(SavedModule::read(entry.id.name, bytes)?);
+            } else {
+                others.push((entry.id, bytes));
+            }
         }
         let inside = |name: &str, kind: ResType| -> Result<Option<Struct>, ReadError> {
             let entry = archive.find(ResId::new(ResRef::new(name).unwrap_or_default(), kind));
@@ -78,7 +93,7 @@ impl OriginalSave {
         };
         let (factions, inventory) = (inside("repute", ResType::FAC)?, inside("inventory", ResType::RES)?);
         let (party, globals) = (file("PARTYTABLE.res")?, file("GLOBALVARS.res")?);
-        Ok(Self { information, module, party, globals, factions, inventory, modules, traveller })
+        Ok(Self { information, module, party, globals, factions, inventory, modules, others, traveller })
     }
 
     /// The module in which the party is, or to which it goes in an automatic save.
@@ -86,7 +101,7 @@ impl OriginalSave {
         self.module
     }
 
-    /// Makes the world. `content` is that of the [module](Self::module), as if the party had never been there.
+    /// Makes the world. §content§ is that of the [module](Self::module), as if the party had never been there.
     ///
     /// The party arrives within the first steps, at the place where it was.
     ///
@@ -94,6 +109,42 @@ impl OriginalSave {
     ///
     /// Fails when the player's character makes no sense or the module can't be opened.
     pub fn world(&self, content: &Content) -> Result<World, LoadError> {
+        let Unpacked { mut world, numbers } = self.unpack(content)?;
+        let mut destination = Destination::entry(self.module);
+        if let Some(journey) = &self.information.autosave {
+            destination.waypoint = Text::new(journey.start_waypoint.as_bytes());
+        }
+        module::open(&mut world, content, &destination)?;
+        self.set_clock(&mut world, content);
+        if let (Some(player), Some(numbers), None) = (self.player(), numbers.get(&self.module), &self.traveller) {
+            world.campaign.is_loaded = true;
+            let (id, place) = (world.party.player, vector(player, ["XPosition", "YPosition", "ZPosition"]));
+            let direction = vector(player, ["XOrientation", "YOrientation", "ZOrientation"]);
+            (world.module.entry, world.module.entry_direction) = (place, direction);
+            world.objects.set_position(id, place);
+            if let Some(player) = world.objects.get_mut(id) {
+                player.orientation = direction;
+            }
+            // On an ordinary way into a module the character forgets all of this.
+            give_state(&mut world, id, player, content, numbers);
+        }
+        Ok(world)
+    }
+
+    /// The module in the archive in which the party is.
+    fn here(&self) -> Option<&SavedModule> {
+        self.modules.iter().find(|module| module.name == self.module)
+    }
+
+    /// The player's character. It is in the module where the save was made, or on the way in an automatic save.
+    pub(super) fn player(&self) -> Option<&Struct> {
+        let information = self.traveller.as_ref().or(self.here().map(|module| &module.information))?;
+        information.list("Mod_PlayerList").first()
+    }
+
+    /// Makes a world with everything in it that the save has. No module is open yet. The same save gives the same world with
+    /// the same numbers every time.
+    pub(super) fn unpack(&self, content: &Content) -> Result<Unpacked, LoadError> {
         let mut world = World::new(self.information.time_played);
         module::begin(&mut world, content);
         world.campaign.go_on(self.information.time_played, self.information.cheat_used);
@@ -103,12 +154,7 @@ impl OriginalSave {
             world.visits.keep_factions(world.factions.clone());
         }
 
-        // The player's character is in the module where the save was made, or on the way in an automatic save. What
-        // others know of it counts only there.
-        let here = self.modules.iter().find(|module| module.name == self.module);
-        let information = self.traveller.as_ref().or(here.map(|module| &module.information));
-        let player = information.and_then(|information| information.list("Mod_PlayerList").first());
-        let player = player.ok_or(LoadError::Lacks("player"))?;
+        let player = self.player().ok_or(LoadError::Lacks("player"))?;
         let mut form = Utc::read(player, content.code_page());
         // A companion who is played instead has no levels of its own (K1 0x005b1b90).
         form.is_player &= self.party.i32("PT_CONTROLLED_NPC").is_none_or(|companion| companion == -1);
@@ -116,7 +162,9 @@ impl OriginalSave {
         if self.traveller.is_some() {
             form.furnish(&mut world, content, id);
         }
+        let mut all_numbers = BTreeMap::new();
         for module in &self.modules {
+            // What others know of the player counts only where the player is.
             let is_here = self.traveller.is_none() && module.name == self.module;
             let number = player.u32("ObjectId").filter(|_| is_here).map(ObjectId::new);
             let first = world.objects.next_number();
@@ -132,25 +180,12 @@ impl OriginalSave {
                 world.visits.modules.insert(module.name, Arc::new(visited));
             }
             world.objects.keep_free(free);
-            if is_here {
-                give_state(&mut world, id, player, content, &numbers);
-            }
+            all_numbers.insert(module.name, numbers);
         }
-
+        let next_effect = self.modules.iter().filter_map(|module| module.information.u64("Mod_Effect_NxtId")).max();
+        world.effects.begin_with(next_effect.unwrap_or_default());
         self.read_supplies(&mut world, content);
-
-        let mut destination = Destination::entry(self.module);
-        if let Some(journey) = &self.information.autosave {
-            destination.waypoint = Text::new(journey.start_waypoint.as_bytes());
-        }
-        module::open(&mut world, content, &destination)?;
-        self.set_clock(&mut world, content, here);
-        if self.traveller.is_none() {
-            world.campaign.is_loaded = true;
-            world.module.entry = vector(player, ["XPosition", "YPosition", "ZPosition"]);
-            world.module.entry_direction = vector(player, ["XOrientation", "YOrientation", "ZOrientation"]);
-        }
-        Ok(world)
+        Ok(Unpacked { world, numbers: all_numbers })
     }
 
     /// What the party has together (K1 0x00565d20, K2 0x005fbf60).
@@ -171,12 +206,12 @@ impl OriginalSave {
     }
 
     /// The clock goes on where it was. An automatic save has the time in another file.
-    fn set_clock(&self, world: &mut World, content: &Content, here: Option<&SavedModule>) {
+    fn set_clock(&self, world: &mut World, content: &Content) {
         if let Some(AutosaveInfo { time_year, time_date: [month, day, hour], time, .. }) = &self.information.autosave {
             let [minute, second, millisecond] = time.map(u32::from);
             let date = [*time_year, (*month).into(), (*day).into()];
             world.clock.set(date, [(*hour).into(), minute, second, millisecond]);
-        } else if let Some(here) = here {
+        } else if let Some(here) = self.here() {
             let time = ModuleTime::read(&here.information, content.code_page());
             let date = [time.year, time.month.into(), time.day.into()];
             world.clock.set(date, [time.hour.into(), time.minute.into(), time.second.into(), time.millisecond.into()]);

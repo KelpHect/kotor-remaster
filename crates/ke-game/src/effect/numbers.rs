@@ -20,6 +20,9 @@ pub(super) const ALL_SKILLS: i32 = 255;
 /// The number that stands for all damage (K1 0x00530b20). Defence against it counts against everything.
 pub(super) const ALL_DAMAGE: i32 = 16391;
 
+/// The number that scripts have for the same (K2 0x00599f00).
+const ALL_DAMAGE_OF_SCRIPTS: i32 = 8199;
+
 /// In an effect that gives points back: that they are Force points.
 pub(super) const FORCE_POINTS: i32 = 54;
 
@@ -60,7 +63,7 @@ fn change(effect: &Effect, rules: &Rules) -> Option<EffectKind> {
             part: DefencePart::from_number(ints(0))?,
             amount: ints(1),
             versus: versus(2, 4),
-            against: (ints(5) != ALL_DAMAGE).then(|| types(5)),
+            against: (!matches!(ints(5), ALL_DAMAGE | ALL_DAMAGE_OF_SCRIPTS)).then(|| types(5)),
         })
     };
     let save = |change| EffectKind::Save {

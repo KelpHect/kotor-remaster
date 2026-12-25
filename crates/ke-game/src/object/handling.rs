@@ -26,8 +26,8 @@ use crate::world::World;
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(name = "ThingTask")]
 pub struct Task {
-    deed: Deed,
-    thing: ObjectId,
+    pub(crate) deed: Deed,
+    pub(crate) thing: ObjectId,
     stage: Stage,
 }
 

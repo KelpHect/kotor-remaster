@@ -1,16 +1,20 @@
-//! What goes on in the world, in the form of the original's saves: variables, tasks and events.
+//! What goes on in the world, in the form of the original's saves: variables and events.
 
-use ke_formats::ResRef;
-use ke_formats::gff::Struct;
+use std::sync::Arc;
+
+use ke_formats::Game;
+use ke_formats::gff::{Struct, Value};
 use ke_frame::ObjectId;
-use ke_script::Continuation;
+use ke_script::{Continuation, Effect};
 
-use super::numbers::Numbers;
+use super::numbers::{Numbers, change_effect, change_script};
+use super::write::list_of;
 use crate::clock::Clock;
 use crate::content::Content;
+use crate::effect::Change;
 use crate::event::{Event, Sense, Signal, What};
 use crate::object::Locals;
-use crate::task::{Task, Tasks};
+use crate::world::World;
 
 /// The variables that scripts keep on an object, the area or the module (K1 0x0059b250, K2 0x005e9510).
 pub(super) fn read_variables(from: &Struct) -> Locals {
@@ -21,52 +25,22 @@ pub(super) fn read_variables(from: &Struct) -> Locals {
     )
 }
 
-/// What an object is about to do, as the original numbers it (K1 0x0057f4a0).
-mod action {
-    pub(super) const PLAY_SOUND: u32 = 23;
-    pub(super) const WAIT: u32 = 30;
-    pub(super) const DO_COMMAND: u32 = 37;
-}
-
-/// The tasks of an object (K1 0x004cc7e0, K2 0x00540410). What this engine can't do yet is left out. How long it has been at
-/// the first one isn't saved.
-pub(super) fn read_tasks(from: &Struct, content: &Content, numbers: &Numbers) -> Tasks {
-    let mut tasks = Tasks::default();
-    for entry in from.list("ActionList") {
-        let id = entry.u32("ActionId");
-        // Both games misspell the label.
-        let first = entry.list("Paramaters").first();
-        let task = match id {
-            Some(action::DO_COMMAND) => {
-                first.and_then(|first| read_script(first.structure("Value")?, content, numbers)).map(Task::Do)
-            }
-            Some(action::WAIT) => {
-                first.and_then(|first| first.f32("Value")).map(|seconds| Task::Wait((seconds * 1000.0) as u64))
-            }
-            Some(action::PLAY_SOUND) => {
-                first.and_then(|first| ResRef::from_bytes(first.string("Value")?)).map(Task::Sound)
-            }
-            _ => None,
-        };
-        match task {
-            Some(task) => tasks.push(task),
-            None => ke_log::debug!("a task with the number {id:?} is left out"),
-        }
-    }
-    tasks
-}
-
-/// A piece of a script that waits. Its code is in the save as well.
-fn read_script(from: &Struct, content: &Content, numbers: &Numbers) -> Option<Continuation> {
-    let piece = Continuation::from_save(from, |name| content.script(name).cloned())?;
-    Some(numbers.find_in_script(piece))
+/// The struct that [`read_variables`] reads.
+pub(super) fn write_variables(locals: &Locals, game: Game) -> Struct {
+    let (switches, numbers) = locals.parts(game);
+    let mut table = Struct::new(0);
+    table.set("BitArray", Value::List(list_of(0, "Variable", switches, |word| Value::U32(*word))));
+    table.set("ByteArray", Value::List(list_of(0, "Variable", numbers, |number| Value::U8(*number))));
+    table
 }
 
 /// The kinds of events (K1 0x004afea0).
 mod event {
     pub(super) const RUN: u32 = 1;
+    pub(super) const APPLY_EFFECT: u32 = 5;
     pub(super) const SIGNAL: u32 = 10;
     pub(super) const DESTROY: u32 = 11;
+    pub(super) const REMOVE_EFFECT: u32 = 14;
 }
 
 /// What an object can hear of, as scripts and the original number it (K1 0x004fece0, 0x0050d6c0).
@@ -78,6 +52,7 @@ mod signal {
     pub(super) const EXIT: u16 = 13;
     pub(super) const PLAYER_ENTER: u16 = 14;
     pub(super) const MODULE_LOAD: u16 = 17;
+    pub(super) const EXHAUSTED: u16 = 21;
 }
 
 /// How a creature noticed another or lost it, in the order of the original's numbers (K1 0x00502ac0).
@@ -90,8 +65,13 @@ pub(super) fn read_events(from: &Struct, content: &Content, clock: &Clock, numbe
         let (caller, target) = (object(from, "CallerId"), object(from, "ObjectId"));
         let data = from.structure("EventData");
         let what = match from.u32("EventId") {
-            Some(event::RUN) => What::Run(read_script(data?, content, numbers)?),
+            Some(event::RUN) => {
+                let piece = Continuation::from_save(data?, |name| content.script(name).cloned())?;
+                What::Run(change_script(piece, &|id| numbers.find(id)))
+            }
             Some(event::SIGNAL) => What::Signal(read_signal(&ke_script::Event::from_save(data?), caller, numbers)?),
+            Some(event::APPLY_EFFECT) => What::Effect(Change::Apply(Arc::new(read_effect(data?, numbers)))),
+            Some(event::REMOVE_EFFECT) => What::Effect(Change::Remove(Effect::from_save(data?).id)),
             Some(event::DESTROY) => What::Destroy,
             _ => return None,
         };
@@ -108,6 +88,20 @@ pub(super) fn read_events(from: &Struct, content: &Content, clock: &Clock, numbe
     from.list("EventQueue").iter().filter_map(read).collect()
 }
 
+/// An effect with the numbers that objects have here.
+pub(super) fn read_effect(from: &Struct, numbers: &Numbers) -> Effect {
+    let mut effect = Effect::from_save(from);
+    change_effect(&mut effect, &|id| numbers.find(id));
+    effect
+}
+
+/// The struct that [`read_effect`] reads.
+pub(super) fn write_effect(effect: &Effect, numbers: &Numbers) -> Struct {
+    let mut effect = effect.clone();
+    change_effect(&mut effect, &|id| numbers.in_file(id));
+    effect.to_save()
+}
+
 fn read_signal(from: &ke_script::Event, caller: ObjectId, numbers: &Numbers) -> Option<Signal> {
     let int = from.ints.first().copied();
     let object = || from.objects.first().map(|object| numbers.find(*object));
@@ -119,6 +113,67 @@ fn read_signal(from: &ke_script::Event, caller: ObjectId, numbers: &Numbers) -> 
         signal::EXIT => Signal::Exit(caller),
         signal::PLAYER_ENTER => Signal::PlayerEnter(object()?),
         signal::MODULE_LOAD => Signal::ModuleLoad,
+        signal::EXHAUSTED => Signal::Exhausted,
         _ => return None,
     })
+}
+
+/// The events of a world in the form in which [`read_events`] reads them. What the original has no event for is left out:
+/// nearly all of it happens within the same step.
+pub(super) fn write_events(world: &World, numbers: &Numbers) -> Vec<Struct> {
+    let number = |id: ObjectId| Value::U32(numbers.in_file(id).raw());
+    let entry = |event: &Event| {
+        let (id, data) = match &event.what {
+            What::Run(piece) => {
+                let piece = change_script(piece.clone(), &|id| numbers.in_file(id)).to_save();
+                (event::RUN, Some(Struct { id: 30_583, ..piece }))
+            }
+            What::Signal(signal) => {
+                let heard = write_signal(world, signal, numbers)?;
+                (event::SIGNAL, Some(Struct { id: 17_476, ..heard.to_save() }))
+            }
+            What::Effect(Change::Apply(effect)) => {
+                let data = write_effect(effect, numbers);
+                (event::APPLY_EFFECT, Some(Struct { id: 4369, ..data }))
+            }
+            What::Effect(Change::Remove(name)) => {
+                let data = Effect::new(*name, 0).to_save();
+                (event::REMOVE_EFFECT, Some(Struct { id: 4369, ..data }))
+            }
+            What::Destroy | What::Vanish => (event::DESTROY, None),
+            What::Open | What::Close => return None,
+        };
+        let [day, time] = world.clock.day_and_time(event.due);
+        let mut entry = Struct::new(43_981);
+        entry.set("Day", Value::U32(day));
+        entry.set("Time", Value::U32(time));
+        entry.set("ObjectId", number(event.target));
+        entry.set("CallerId", number(event.caller));
+        entry.set("EventId", Value::U32(id));
+        if let Some(data) = data {
+            entry.set("EventData", Value::Struct(data));
+        }
+        Some(entry)
+    };
+    world.events.waiting().filter_map(entry).collect()
+}
+
+/// A signal as an event of scripts.
+fn write_signal(world: &World, signal: &Signal, numbers: &Numbers) -> Option<ke_script::Event> {
+    let (kind, ints, objects) = match signal {
+        Signal::Heartbeat => (signal::HEARTBEAT, vec![], vec![]),
+        Signal::Noticed(creature, sense) => {
+            let sense = SENSES.iter().position(|other| other == sense)?;
+            (signal::NOTICED, vec![sense as i32], vec![*creature])
+        }
+        Signal::UserDefined(number) => (signal::USER_DEFINED, vec![*number], vec![]),
+        Signal::Enter(_) => (signal::ENTER, vec![world.campaign.is_loaded.into()], vec![]),
+        Signal::Exit(_) => (signal::EXIT, vec![], vec![]),
+        Signal::ModuleLoad => (signal::MODULE_LOAD, vec![], vec![]),
+        Signal::PlayerEnter(player) => (signal::PLAYER_ENTER, vec![], vec![*player]),
+        Signal::Exhausted => (signal::EXHAUSTED, vec![], vec![]),
+        _ => return None,
+    };
+    let objects = objects.into_iter().map(|object| numbers.in_file(object)).collect();
+    Some(ke_script::Event { kind, ints, objects, ..Default::default() })
 }

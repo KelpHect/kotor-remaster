@@ -28,6 +28,16 @@ impl Numbers {
         Self { first: first.raw(), count, player, items: BTreeMap::new() }
     }
 
+    /// The number of the player's character in the file.
+    pub(super) fn player_in_file(&self) -> Option<ObjectId> {
+        self.player.map(|(in_file, _)| in_file)
+    }
+
+    /// The same numbers for a file in which the player's character has this number.
+    pub(super) fn with_player(self, in_file: ObjectId, here: ObjectId) -> Self {
+        Self { player: Some((in_file, here)), ..self }
+    }
+
     /// Notes the numbers that somebody's items have in the file. Here they were made one after the other, from `first` on.
     pub(crate) fn note_items(&mut self, first: ObjectId, numbers: &[u32]) {
         let here = (first.raw()..).map(ObjectId::new);
@@ -43,30 +53,47 @@ impl Numbers {
         }
     }
 
-    /// Finds the objects that a piece of a script knows.
-    pub(super) fn find_in_script(&self, mut piece: Continuation) -> Continuation {
-        for value in &mut piece.stack {
-            match value {
-                Value::Object(id) => *id = self.find(*id),
-                Value::Effect(effect) => self.find_in_effect(Arc::make_mut(effect)),
-                Value::Event(event) => self.find_all(&mut Arc::make_mut(event).objects),
-                Value::Talent(talent) => {
-                    let item = &mut Arc::make_mut(talent).item;
-                    *item = self.find(*item);
-                }
-                Value::Int(_) | Value::Float(_) | Value::String(_) | Value::Location(_) => {}
-            }
+    /// The number that an object gets when the module is written. Those that came from a file get theirs again, and all
+    /// others lie above them.
+    pub(super) fn in_file(&self, id: ObjectId) -> ObjectId {
+        match self.player {
+            Some((in_file, here)) if id == here => return in_file,
+            _ if !id.is_valid() => return id,
+            _ => {}
         }
-        piece
+        if let Some((in_file, _)) = self.items.iter().find(|(_, here)| **here == id) {
+            return *in_file;
+        }
+        match id.raw().checked_sub(self.first).filter(|number| *number < self.count) {
+            Some(number) => ObjectId::new(number),
+            None => ObjectId::new(id.raw() + self.count),
+        }
     }
+}
 
-    /// Finds the objects that an effect knows.
-    fn find_in_effect(&self, effect: &mut Effect) {
-        effect.creator = self.find(effect.creator);
-        self.find_all(&mut effect.objects);
+/// Changes the numbers of all objects that a piece of a script knows.
+pub(super) fn change_script(mut piece: Continuation, change: &dyn Fn(ObjectId) -> ObjectId) -> Continuation {
+    for value in &mut piece.stack {
+        match value {
+            Value::Object(id) => *id = change(*id),
+            Value::Effect(effect) => change_effect(Arc::make_mut(effect), change),
+            Value::Event(event) => change_all(&mut Arc::make_mut(event).objects, change),
+            Value::Talent(talent) => {
+                let item = &mut Arc::make_mut(talent).item;
+                *item = change(*item);
+            }
+            Value::Int(_) | Value::Float(_) | Value::String(_) | Value::Location(_) => {}
+        }
     }
+    piece
+}
 
-    fn find_all(&self, ids: &mut [ObjectId]) {
-        ids.iter_mut().for_each(|id| *id = self.find(*id));
-    }
+/// Changes the numbers of all objects that an effect knows.
+pub(super) fn change_effect(effect: &mut Effect, change: &dyn Fn(ObjectId) -> ObjectId) {
+    effect.creator = change(effect.creator);
+    change_all(&mut effect.objects, change);
+}
+
+fn change_all(ids: &mut [ObjectId], change: &dyn Fn(ObjectId) -> ObjectId) {
+    ids.iter_mut().for_each(|id| *id = change(*id));
 }

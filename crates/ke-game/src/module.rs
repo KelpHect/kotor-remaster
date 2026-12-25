@@ -111,6 +111,19 @@ pub struct Visited {
     events: Events,
 }
 
+impl Visited {
+    /// A world in which there is nothing but this module, as the party left it.
+    pub(crate) fn alone(&self) -> World {
+        let Self { area, objects, placed, events } = self.clone();
+        let mut world = World::new(0);
+        world.module.object = objects.first().map(Object::id).unwrap_or_default();
+        objects.into_iter().for_each(|object| world.objects.put_back(object));
+        world.objects.stand(placed);
+        (world.area, world.events) = (area, events);
+        world
+    }
+}
+
 /// Why a module can't be opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenError {
@@ -573,7 +586,12 @@ fn come_back(world: &mut World, visited: Visited) -> ObjectId {
 /// Lets an object forget what the original doesn't store (K1 0x00500610, 0x004cec50): the rhythm of its heartbeat, its last
 /// events and whose ground it stands on. Members of the party even run their scripts for coming to life again.
 pub(crate) fn start_anew(object: &mut Object, random: &mut Random) {
+    let Last { entering, exiting, .. } = object.last;
     (object.heartbeat, object.last) = (None, Last::default());
+    if object.encounter().is_some() {
+        // Of these it does store who came and went last (K1 0x00591350).
+        (object.last.entering, object.last.exiting) = (entering, exiting);
+    }
     if let Some(creature) = object.creature_mut() {
         creature.inside.clear();
         let senses = std::mem::take(&mut creature.routine.senses);

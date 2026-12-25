@@ -4,7 +4,7 @@ use crate::object::Object;
 use crate::placeable::Pose;
 
 /// What a door or a placeable shows of how it stands. Nothing for all others, which show what the rules ask of them.
-pub(super) fn shown(object: &Object) -> Option<Animation> {
+pub(crate) fn shown(object: &Object) -> Option<Animation> {
     if let Some(door) = object.door() {
         return Some(match door.goal() {
             Leaf::Closed => Animation::CLOSED,
@@ -27,7 +27,7 @@ pub(super) fn shown(object: &Object) -> Option<Animation> {
 }
 
 /// How a placeable stands when it does this.
-pub(super) fn pose(animation: Animation) -> Option<Pose> {
+pub(crate) fn pose(animation: Animation) -> Option<Pose> {
     Some(match animation {
         Animation::PAUSE => Pose::Resting,
         Animation::OPEN => Pose::Open,

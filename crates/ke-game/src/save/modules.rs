@@ -1,18 +1,22 @@
 //! The modules in a save: each is an archive with the module itself, its area, and what is in the area.
 
 use ke_formats::area::{Are, Git};
-use ke_formats::gff::Struct;
+use ke_formats::gff::{Gff, Struct};
 use ke_formats::ifo::Ifo;
 use ke_formats::{Archive, ReadError, ResId, ResRef, ResType};
 use ke_frame::ObjectId;
-use ke_script::Text;
+use ke_script::{Machine, Text};
 
 use super::numbers::Numbers;
-use super::state;
+use super::{action, state};
 use crate::ai::Noticed;
+use crate::animation::{self, Animation};
 use crate::content::Content;
+use crate::effect;
 use crate::module::{Saved, Visited, pack};
-use crate::object::by_rules;
+use crate::object::{Object, by_rules};
+use crate::output::Output;
+use crate::script::Ctx;
 use crate::world::World;
 
 /// The lists of objects in the file of an area.
@@ -32,22 +36,31 @@ const LISTS: [&str; 10] = [
 /// A module as a save has it.
 pub(super) struct SavedModule {
     pub(super) name: ResRef,
+    /// The whole archive.
+    pub(super) archive: Vec<u8>,
     pub(super) information: Struct,
-    header: Struct,
-    objects: Struct,
+    /// The file of the area's header.
+    pub(super) header: Vec<u8>,
+    pub(super) objects: Struct,
 }
 
 impl SavedModule {
     /// Reads the files in the archive of a module. One that is missing is empty.
-    pub(super) fn read(name: ResRef, archive: &Archive) -> Result<Self, ReadError> {
-        let file = |name: ResRef, kind: ResType| -> Result<Struct, ReadError> {
-            let Some(entry) = archive.find(ResId::new(name, kind)) else { return Ok(Struct::default()) };
-            super::parse(archive.path().join(entry.id.to_string()), &archive.read(entry)?)
+    pub(super) fn read(name: ResRef, archive: Vec<u8>) -> Result<Self, ReadError> {
+        let files = Archive::from_bytes(format!("{name}.sav"), archive.clone())?;
+        let file = |name: ResRef, kind: ResType| {
+            let entry = files.find(ResId::new(name, kind));
+            entry.map(|entry| files.read(entry)).transpose()
         };
-        let information = file(ResRef::new("module").unwrap_or_default(), ResType::IFO)?;
+        let gff = |name: ResRef, kind: ResType| -> Result<Struct, ReadError> {
+            let Some(bytes) = file(name, kind)? else { return Ok(Struct::default()) };
+            super::parse(files.path().join(ResId::new(name, kind).to_string()), &bytes)
+        };
+        let information = gff(ResRef::new("module").unwrap_or_default(), ResType::IFO)?;
         let area = information.list("Mod_Area_list").first().and_then(|area| area.resref("Area_Name"));
         let area = area.unwrap_or(name);
-        Ok(Self { name, header: file(area, ResType::ARE)?, objects: file(area, ResType::GIT)?, information })
+        let header = file(area, ResType::ARE)?.unwrap_or_default();
+        Ok(Self { name, header, objects: gff(area, ResType::GIT)?, information, archive })
     }
 
     /// How many numbers its objects have used up.
@@ -60,9 +73,10 @@ impl SavedModule {
     /// `free` is a number from which on nobody has one, before and after.
     pub(super) fn unpack(&self, content: &Content, numbers: &mut Numbers, free: &mut ObjectId) -> Option<Visited> {
         let page = content.code_page();
+        let header = Gff::read(&self.header).map(|header| header.root).unwrap_or_default();
         let saved = Saved {
             information: Ifo::read(&self.information, page),
-            header: Are::read(&self.header, page),
+            header: Are::read(&header, page),
             objects: Git::read(&self.objects, page),
         };
         let mut world = World::new(0);
@@ -97,15 +111,54 @@ impl SavedModule {
 
 /// What a save says about an object beyond its template (K1 0x004d1cf0, 0x00500350).
 pub(super) fn give_state(world: &mut World, id: ObjectId, from: &Struct, content: &Content, numbers: &Numbers) {
+    let effects = from.list("EffectList");
+    if !effects.is_empty() {
+        // What comes of it for eyes and ears was over long ago.
+        let (mut output, mut machine) = (Output::default(), Machine::new(content.game()));
+        let mut ctx = Ctx::new(world, content, &mut output, &mut machine);
+        effects.iter().for_each(|effect| effect::restore(&mut ctx, id, state::read_effect(effect, numbers)));
+    }
     let most = by_rules(world, content, id, |creature| (creature.max_hit_points(), creature.max_force_points()));
+    let clock = world.clock.clone();
     let Some(object) = world.objects.get_mut(id) else { return };
     let flag = |label: &str, without: bool| from.u8(label).map_or(without, |flag| flag != 0);
+    let other = |label: &str| numbers.find(from.u32(label).map_or(ObjectId::INVALID, ObjectId::new));
     object.locals = state::read_variables(from);
     object.commandable = flag("Commandable", true);
-    object.tasks = state::read_tasks(from, content, numbers);
-    if object.creature().is_none() {
-        return;
+    object.tasks = action::read(from, content, numbers);
+    if let Some(placeable) = object.placeable_mut()
+        && let Some(pose) = from.i32("Animation").and_then(|number| animation::pose(Animation(number as u16)))
+    {
+        placeable.pose = pose;
     }
+    if object.encounter().is_some() {
+        (object.last.entering, object.last.exiting) = (other("LastEntered"), other("LastLeft"));
+    }
+    if let Some(encounter) = object.encounter_mut() {
+        encounter.started = flag("Started", false);
+        encounter.alive = from.i32("NumberSpawned").unwrap_or_default();
+        encounter.resets = from.i32("CurrentSpawns").unwrap_or_default();
+        let waiting = from.list("SpawnList").iter();
+        encounter.waiting = waiting.filter_map(|entry| entry.resref("SpawnResRef")).collect();
+        // It has a time also before anything has happened.
+        let ended = clock.moment(["LastSpawnDay", "LastSpawnTime"].map(|label| from.u32(label).unwrap_or_default()));
+        let is_waiting = !encounter.active && !encounter.started && encounter.reset_after.is_some();
+        encounter.ended = is_waiting.then_some(ended);
+    }
+    if object.creature().is_some() {
+        give_creature_state(object, from, numbers, most);
+    }
+    for item in ["Equip_ItemList", "ItemList"].iter().flat_map(|list| from.list(list)) {
+        let id = numbers.find(item.u32("ObjectId").map_or(ObjectId::INVALID, ObjectId::new));
+        if let Some(item_here) = world.objects.get_mut(id).and_then(Object::item_mut) {
+            // Whoever gets something finds it new, but this was there before.
+            item_here.is_new = item.u8("NewItem").is_some_and(|flag| flag != 0);
+        }
+    }
+}
+
+fn give_creature_state(object: &mut Object, from: &Struct, numbers: &Numbers, most: Option<(i32, i32)>) {
+    let flag = |label: &str, without: bool| from.u8(label).map_or(without, |flag| flag != 0);
     object.remains.destroyable = flag("IsDestroyable", true);
     object.remains.raiseable = flag("IsRaiseable", true);
     object.remains.selectable = flag("DeadSelectable", true);
