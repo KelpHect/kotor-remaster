@@ -84,6 +84,54 @@ fn searches_the_five_groups_and_the_newest_first() {
 }
 
 #[test]
+fn says_which_files_came_with_the_game() {
+    let files: &[(&str, &[&str])] = &[
+        ("Override/x.tga", &[]),
+        ("Override/Custom.txt", &[]),
+        ("patch.erf", X),
+        ("modules/end_m01aa.rim", X),
+        ("modules/end_m01aa_s.rim", X),
+        ("modules/my_module.mod", X),
+        ("lips/localization.mod", X),
+    ];
+    let shipped = |install: &TestInstall| -> Vec<(String, bool)> {
+        let resources = install.open().every_resource().expect("undamaged");
+        let mut places: Vec<_> = resources.iter().map(|file| (file.place().into_owned(), file.is_shipped())).collect();
+        for resource in resources {
+            assert_eq!(resource.file(), install.0.join(&*resource.place()));
+        }
+        places.sort();
+        places.into_iter().filter(|(_, is_shipped)| !is_shipped).collect()
+    };
+    let mods = |names: &[&str]| -> Vec<(String, bool)> { names.iter().map(|name| ((*name).into(), false)).collect() };
+    let install = TestInstall::new("shipped1", X, files);
+    assert_eq!(shipped(&install), mods(&["Override/Custom.txt", "Override/x.tga", "modules/my_module.mod"]));
+    let install = TestInstall::new("shipped2", X, &[files, &[("swkotor2.exe", &[])]].concat());
+    // K2 has some loose files of its own, no patch.erf, and other modules.
+    let modules = ["modules/end_m01aa.rim", "modules/end_m01aa_s.rim", "modules/my_module.mod"];
+    assert_eq!(shipped(&install), mods(&[&["Override/x.tga"][..], &modules, &["patch.erf"]].concat()));
+}
+
+#[test]
+fn new_loose_files_are_found_after_looking_again() {
+    let install = TestInstall::new("again", X, &[("swkotor2.exe", &[]), ("Override/x.tga", &[]), ("patch.erf", X)]);
+    let mut resources = install.open().resources().clone();
+    install.write("Override/inner/y.tga", b"Override/inner/y.tga");
+    fs::remove_file(install.0.join("Override/x.tga")).expect("it was just written");
+    assert_eq!(places_of_ids(&resources, "y.tga"), 0);
+    resources.reread_folders().expect("the folders can be listed");
+    assert_eq!(places(&resources, "y.tga"), ["Override/inner/y.tga"]);
+    assert_eq!(places(&resources, "x.tga"), ["patch.erf", "data/base.bif"]);
+    fs::remove_dir_all(install.0.join("Override")).expect("it was just written");
+    resources.reread_folders().expect("a folder may go");
+    assert_eq!(places_of_ids(&resources, "y.tga"), 0);
+}
+
+fn places_of_ids(resources: &Resources, name: &str) -> usize {
+    resources.find_all(id(name)).count()
+}
+
+#[test]
 fn a_mod_file_replaces_both_module_archives() {
     let install = TestInstall::new(
         "mod",

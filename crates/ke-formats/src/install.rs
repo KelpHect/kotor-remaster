@@ -94,10 +94,10 @@ impl Install {
     ///
     /// Fails when an archive is damaged.
     pub fn every_resource(&self) -> Result<Vec<Resource>, ReadError> {
-        let mut tables = vec![Table::new("chitin.key".into(), Content::Base(BaseGame::open(&self.root)?))];
+        let mut tables = vec![Table::new(self.game, "chitin.key".into(), Content::Base(BaseGame::open(&self.root)?))];
         for name in archives(&self.root, self.game)? {
             let archive = Archive::open(self.root.join(&name))?;
-            tables.push(Table::new(name, Content::Archive(archive)));
+            tables.push(Table::new(self.game, name, Content::Archive(archive)));
         }
         for outer in folders(&self.root, self.game)? {
             for folder in ["Override", "movies", "streammusic", "streamsounds", "streamwaves", "streamvoice"] {
@@ -111,7 +111,7 @@ impl Install {
     fn add_folders(&self, name: &str, tables: &mut Vec<Table>) -> Result<(), ReadError> {
         let path = self.root.join(name);
         if let Some(folder) = Folder::open(&path)? {
-            tables.push(Table::new(name.into(), Content::Folder(folder)));
+            tables.push(Table::new(self.game, name.into(), Content::Folder(folder)));
             for inner in list(&path)? {
                 if inner.is_dir() {
                     self.add_folders(&format!("{name}/{}", file_name(&inner)), tables)?;

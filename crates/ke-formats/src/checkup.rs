@@ -191,6 +191,20 @@ impl Checkup {
     }
 }
 
+/// Whether a file came with the game, by its path in the install. Changes inside a file don't show.
+pub(crate) fn is_shipped(game: Game, place: &str) -> bool {
+    let place = place.to_ascii_lowercase();
+    match place.split_once('/') {
+        Some(("override", file)) => game == Game::K2 && K2_OVERRIDE.split(' ').any(|known| known == file),
+        Some(("modules" | "lips", _)) | None => {
+            expected_files(game).iter().any(|known| known.eq_ignore_ascii_case(&place))
+        }
+        // Folders of mods outside of the install.
+        Some(("mods", _)) => false,
+        _ => true,
+    }
+}
+
 /// The files a complete install has besides the BIF files, which `chitin.key` lists.
 fn expected_files(game: Game) -> Vec<String> {
     let (modules, others) = match game {

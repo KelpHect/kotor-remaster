@@ -1,11 +1,12 @@
 use std::ops::BitOr;
 
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 
 use crate::ResRef;
 
 /// A light. Its colour, radius and strength are among the node's [rest values](super::Model::rest_tracks).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Light {
     /// When there are too many lights, those with a low number are kept.
     pub priority: u32,
@@ -26,7 +27,7 @@ pub struct Light {
 }
 
 /// One picture of a lens flare.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Flare {
     /// The texture.
     pub texture: Option<ResRef>,
@@ -39,7 +40,7 @@ pub struct Flare {
 }
 
 /// A source of particles. Its numbers are among the node's [rest values](super::Model::rest_tracks).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Emitter {
     /// When particles appear.
     pub update: EmitterUpdate,
@@ -80,7 +81,7 @@ pub struct Emitter {
 }
 
 /// When an emitter makes particles.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
 pub enum EmitterUpdate {
     /// All the time.
     Fountain,
@@ -93,7 +94,7 @@ pub enum EmitterUpdate {
 }
 
 /// How a particle is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
 pub enum ParticleShape {
     /// It faces the camera.
     Normal,
@@ -112,7 +113,7 @@ pub enum ParticleShape {
 }
 
 /// How a picture mixes with what is behind it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
 pub enum Blend {
     /// It covers, as much as its alpha says.
     Normal,
@@ -123,7 +124,7 @@ pub enum Blend {
 }
 
 /// The switches of an [`Emitter`] (K1 0x0048d780 to 0x0048d850).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub struct EmitterFlags(pub u32);
 
 impl EmitterFlags {

@@ -1,3 +1,5 @@
+use ke_reflect::Reflect;
+
 use super::{Track, TrackSpan, Tracks};
 
 /// A clip: key frames for the nodes it moves.
@@ -29,7 +31,7 @@ pub struct AnimationNode {
 }
 
 /// A moment of a clip with a name, such as a foot touching the ground.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Event {
     /// Seconds from the start of the clip.
     pub time: f32,

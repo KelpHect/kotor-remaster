@@ -10,6 +10,8 @@ use crate::{ReadError, ResId, ResRef, ResType};
 #[derive(Debug)]
 pub(crate) struct Folder {
     path: PathBuf,
+    /// Whether the folders right below it count as well.
+    with_inner: bool,
     pub(crate) files: Vec<LooseFile>,
     index: HashMap<ResId, u32>,
 }
@@ -25,7 +27,7 @@ pub(crate) struct LooseFile {
 impl Folder {
     /// Lists the files that are resources. `None` when there is no such folder.
     pub(crate) fn open(path: &Path) -> Result<Option<Self>, ReadError> {
-        Ok(contents(path)?.map(|contents| Self::new(path, contents.files)))
+        Ok(contents(path)?.map(|contents| Self::new(path, false, contents.files)))
     }
 
     /// Lists the files in the folder and, behind them, those in the folders right below it.
@@ -36,26 +38,36 @@ impl Folder {
             let files = inner.files.into_iter();
             outer.files.extend(files.map(|file| LooseFile { name: format!("{folder}/{}", file.name), ..file }));
         }
-        Ok(Some(Self::new(path, outer.files)))
+        Ok(Some(Self::new(path, true, outer.files)))
+    }
+
+    /// Lists the same folder again. It is empty when it is gone.
+    pub(crate) fn reopen(&self) -> Result<Self, ReadError> {
+        let open = if self.with_inner { Self::open_with_inner } else { Self::open };
+        Ok(open(&self.path)?.unwrap_or_else(|| Self::new(&self.path, self.with_inner, Vec::new())))
     }
 
     /// The file `name` alone. `None` when there is no such file.
     pub(crate) fn one_file(path: &Path, id: ResId, name: String) -> Option<Self> {
         let details = fs::metadata(path.join(&name)).ok().filter(|details| details.is_file())?;
-        Some(Self::new(path, vec![LooseFile { id, name, size: details.len() }]))
+        Some(Self::new(path, false, vec![LooseFile { id, name, size: details.len() }]))
     }
 
-    fn new(path: &Path, files: Vec<LooseFile>) -> Self {
+    fn new(path: &Path, with_inner: bool, files: Vec<LooseFile>) -> Self {
         let index = first_of_each(files.iter().map(|file| file.id));
-        Self { path: path.into(), files, index }
+        Self { path: path.into(), with_inner, files, index }
     }
 
     pub(crate) fn position(&self, id: ResId) -> Option<u32> {
         self.index.get(&id).copied()
     }
 
+    pub(crate) fn path_of(&self, file: &LooseFile) -> PathBuf {
+        self.path.join(&file.name)
+    }
+
     pub(crate) fn read(&self, file: &LooseFile) -> Result<Vec<u8>, ReadError> {
-        let path = self.path.join(&file.name);
+        let path = self.path_of(file);
         fs::read(&path).map_err(|cause| ReadError::File { path, cause })
     }
 }

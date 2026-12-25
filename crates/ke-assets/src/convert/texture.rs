@@ -1,0 +1,247 @@
+use ke_formats::texture::{self, PixelFormat};
+use ke_formats::{FormatError, Txi};
+
+use super::normal_map;
+use crate::{Arrangement, Texture, TextureFormat};
+
+/// Turns a picture and its settings into a texture and its data.
+///
+/// Compressed pictures keep their bytes. The others get what the original has the driver make when it loads them (K1
+/// 0x00424980): smaller levels, each pixel the mean of four; and for heights the directions of a bump map with its own
+/// smaller levels.
+///
+/// # Errors
+///
+/// Fails for heights whose sides aren't powers of two. The original shows no bump map then.
+pub(crate) fn convert(picture: texture::Texture, settings: Txi) -> Result<(Texture, Vec<u8>), FormatError> {
+    let is_height_map = settings.is_bump_map && picture.format == PixelFormat::Gray8;
+    let is_packed = matches!(picture.format, PixelFormat::Bc1 | PixelFormat::Bc3);
+    let pictures: Vec<Picture> = if is_packed || picture.arrangement != texture::Arrangement::Single {
+        (0..picture.arrangement.count()).map(|image| Picture::of(&picture, image)).collect()
+    } else {
+        cut_out_frames(Picture::of(&picture, 0), &settings)
+    };
+    let wanted = if settings.mipmap { Wanted::All } else { Wanted::First };
+    let finish = |picture: Picture| {
+        let picture = if is_height_map { picture.with_directions(settings.bump_scale)? } else { picture };
+        Ok(picture.with_levels(wanted))
+    };
+    let pictures: Vec<Picture> = pictures.into_iter().map(finish).collect::<Result<_, FormatError>>()?;
+    let first = &pictures[0];
+    let (format, [width, height]) = (first.format, first.size.map(|side| side as u32));
+    let (levels, layer_bytes) = Texture::lay_out(format, width, height, first.levels.len() as u32);
+    let mut data = Vec::with_capacity(layer_bytes as usize * pictures.len());
+    for (layer, picture) in pictures.iter().enumerate() {
+        for (level, place) in picture.levels.iter().zip(&levels) {
+            data.resize(layer * layer_bytes as usize + place.offset as usize, 0);
+            for row in level.chunks_exact(level.len() / place.rows as usize) {
+                let start = data.len();
+                data.extend_from_slice(row);
+                data.resize(start + place.row_pitch as usize, 0);
+            }
+        }
+    }
+    data.resize(layer_bytes as usize * pictures.len(), 0);
+    let texture = Texture {
+        format,
+        width,
+        height,
+        arrangement: match (picture.arrangement, pictures.len()) {
+            (texture::Arrangement::Cube, _) => Arrangement::Cube,
+            (_, 1) => Arrangement::Single,
+            (_, count) => Arrangement::Frames { count: count as u32 },
+        },
+        levels,
+        layer_bytes,
+        alpha_mean: settings.alpha_mean.unwrap_or(picture.alpha_mean),
+        settings,
+    };
+    Ok((texture, data))
+}
+
+/// One picture with its levels, each without gaps between the rows.
+struct Picture {
+    format: TextureFormat,
+    size: [usize; 2],
+    levels: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+    First,
+    All,
+}
+
+impl Picture {
+    fn of(file: &texture::Texture, image: u32) -> Self {
+        Self {
+            format: match file.format {
+                PixelFormat::Gray8 => TextureFormat::Gray8,
+                PixelFormat::Rgba8 => TextureFormat::Rgba8,
+                PixelFormat::Bc1 => TextureFormat::Bc1,
+                PixelFormat::Bc3 => TextureFormat::Bc3,
+            },
+            size: [file.width as usize, file.height as usize],
+            levels: (0..file.levels).map(|level| file.level(image, level).to_vec()).collect(),
+        }
+    }
+
+    /// Replaces heights by directions, and makes the smaller levels of those.
+    fn with_directions(self, scale: f32) -> Result<Self, FormatError> {
+        let [width, height] = self.size;
+        let (mut size, normals) = normal_map::from_heights(&self.levels[0], self.size, scale).ok_or_else(|| {
+            let problem = format!("heights in {width} by {height} pixels; both have to be powers of two").into();
+            FormatError { format: "texture", offset: 0, problem }
+        })?;
+        let mut picture = Self { format: TextureFormat::Rgba8, size, levels: vec![normals.as_flattened().to_vec()] };
+        let mut level = normals;
+        while size != [1, 1] {
+            level = normal_map::halve(&level, size);
+            size = size.map(|side| (side / 2).max(1));
+            picture.levels.push(level.as_flattened().to_vec());
+        }
+        Ok(picture)
+    }
+
+    /// Makes the levels that are missing, or leaves out those that the settings don't want.
+    ///
+    /// Compressed pictures stay as they are. In both games they have all levels or need only one.
+    fn with_levels(mut self, wanted: Wanted) -> Self {
+        if wanted == Wanted::First {
+            self.levels.truncate(1);
+            return self;
+        }
+        if self.format.block_side() > 1 {
+            return self;
+        }
+        let bytes = self.format.block_bytes() as usize;
+        loop {
+            let level = self.levels.len();
+            let [width, height] = self.size.map(|side| (side >> (level - 1)).max(1));
+            if width == 1 && height == 1 {
+                return self;
+            }
+            let smaller = halve(&self.levels[level - 1], width, height, bytes);
+            self.levels.push(smaller);
+        }
+    }
+}
+
+/// Every pixel becomes the rounded mean of four, or of two where a side is a single pixel.
+fn halve(pixels: &[u8], width: usize, height: usize, bytes: usize) -> Vec<u8> {
+    let mut smaller = Vec::with_capacity((width / 2).max(1) * (height / 2).max(1) * bytes);
+    for y in 0..(height / 2).max(1) {
+        for x in 0..(width / 2).max(1) {
+            for part in 0..bytes {
+                let at = |x: usize, y: usize| {
+                    u32::from(pixels[(y.min(height - 1) * width + x.min(width - 1)) * bytes + part])
+                };
+                let sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                smaller.push(((sum + 2) / 4) as u8);
+            }
+        }
+    }
+    smaller
+}
+
+/// Cuts the pictures of an animation out of the sheet they lie on (K1 0x0045f000), row after row.
+fn cut_out_frames(sheet: Picture, settings: &Txi) -> Vec<Picture> {
+    let [columns, rows] = settings.frames.map(|count| usize::try_from(count).unwrap_or(0));
+    let [width, height] = sheet.size;
+    if columns == 0 || rows == 0 || columns * rows == 1 || columns > width || rows > height {
+        return vec![sheet];
+    }
+    let (size, bytes) = ([width / columns, height / rows], sheet.format.block_bytes() as usize);
+    let frame = |index: usize| {
+        let (left, top) = (index % columns * size[0], index / columns * size[1]);
+        let row = |y: usize| &sheet.levels[0][((top + y) * width + left) * bytes..][..size[0] * bytes];
+        Picture { format: sheet.format, size, levels: vec![(0..size[1]).flat_map(row).copied().collect()] }
+    };
+    (0..columns * rows).map(frame).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(format: PixelFormat, width: u32, height: u32, levels: u32, data: Vec<u8>) -> texture::Texture {
+        let arrangement = texture::Arrangement::Single;
+        texture::Texture { format, width, height, arrangement, levels, data, alpha_mean: 0.5, settings: None }
+    }
+
+    fn converted(picture: texture::Texture, settings: &str) -> (Texture, Vec<u8>) {
+        convert(picture, Txi::read(settings.as_bytes())).expect("a usable picture")
+    }
+
+    /// The pixels or blocks of a level without the gaps between its rows.
+    fn level(texture: &Texture, data: &[u8], layer: u32, level: usize) -> Vec<u8> {
+        let side = texture.format.block_side();
+        let row = texture.level_size(level)[0].div_ceil(side) * texture.format.block_bytes();
+        let rows = data[texture.place(layer, level)].chunks_exact(texture.levels[level].row_pitch as usize);
+        rows.flat_map(|bytes| &bytes[..row as usize]).copied().collect()
+    }
+
+    #[test]
+    fn packed_pictures_keep_their_blocks() {
+        let blocks: Vec<u8> = (0..7 * 8).collect();
+        let (texture, data) = converted(picture(PixelFormat::Bc1, 8, 8, 4, blocks.clone()), "");
+        assert_eq!((texture.format, texture.levels.len(), data.len()), (TextureFormat::Bc1, 4, texture.data_bytes()));
+        let levels: Vec<u8> = (0..4).flat_map(|i| level(&texture, &data, 0, i)).collect();
+        assert_eq!(levels, blocks);
+        let (first, data) = converted(picture(PixelFormat::Bc1, 8, 8, 4, blocks.clone()), "mipmap 0");
+        assert_eq!((first.levels.len(), level(&first, &data, 0, 0)), (1, blocks[..32].to_vec()));
+    }
+
+    #[test]
+    fn smaller_levels_are_means_of_four_pixels() {
+        let gray = vec![10, 20, 0, 0, 30, 41, 0, 0, 1, 1, 100, 100, 1, 2, 100, 100];
+        let (texture, data) = converted(picture(PixelFormat::Gray8, 4, 4, 1, gray), "");
+        assert_eq!(texture.levels.len(), 3);
+        assert_eq!(level(&texture, &data, 0, 1), [25, 0, 1, 100], "25.25 and 1.25 are rounded");
+        assert_eq!(level(&texture, &data, 0, 2), [32]);
+        let colors = [[8, 0, 0, 255], [0, 8, 0, 255], [0, 0, 8, 0], [0, 0, 0, 0]].concat();
+        let (texture, data) = converted(picture(PixelFormat::Rgba8, 4, 1, 1, colors), "");
+        assert_eq!(level(&texture, &data, 0, 1), [4, 4, 0, 255, 0, 0, 4, 0], "one row has no second to mix with");
+        let (texture, _) = converted(picture(PixelFormat::Rgba8, 5, 3, 1, vec![0; 60]), "");
+        assert_eq!((0..3).map(|i| texture.level_size(i)).collect::<Vec<_>>(), [[5, 3], [2, 1], [1, 1]]);
+    }
+
+    #[test]
+    fn heights_become_directions() {
+        let (texture, data) = converted(picture(PixelFormat::Gray8, 4, 4, 1, vec![7; 16]), "isbumpmap 1");
+        assert_eq!((texture.format, texture.levels.len()), (TextureFormat::Rgba8, 3));
+        assert_eq!(level(&texture, &data, 0, 0), [128, 128, 255, 255].repeat(16));
+        assert_eq!(level(&texture, &data, 0, 2), [128, 128, 255, 63]);
+        let ready = [[1, 2, 3, 4]; 21].concat();
+        let (texture, data) = converted(picture(PixelFormat::Rgba8, 4, 4, 3, ready), "isbumpmap 1");
+        assert_eq!(level(&texture, &data, 0, 2), [1, 2, 3, 4], "directions are taken as they are");
+        let error = convert(picture(PixelFormat::Gray8, 6, 4, 1, vec![0; 24]), Txi::read(b"isbumpmap 1"));
+        assert!(error.is_err_and(|error| error.to_string().contains("6 by 4")));
+    }
+
+    #[test]
+    fn frames_are_cut_out_of_their_sheet() {
+        // Two rows of two pictures, each of 2 by 1 pixels.
+        let sheet = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        let settings = "proceduretype cycle\nnumx 2\nnumy 2\nfps 5\nmipmap 0";
+        let (texture, data) = converted(picture(PixelFormat::Gray8, 4, 2, 1, sheet), settings);
+        assert_eq!((texture.arrangement, texture.width, texture.height), (Arrangement::Frames { count: 4 }, 2, 1));
+        let frames: Vec<Vec<u8>> = (0..4).map(|layer| level(&texture, &data, layer, 0)).collect();
+        assert_eq!(frames, [[1, 2], [3, 4], [5, 6], [7, 8]]);
+        let (whole, _) = converted(picture(PixelFormat::Gray8, 4, 2, 1, vec![0; 8]), "numx 0\nnumy 9");
+        assert_eq!(whole.arrangement, Arrangement::Single, "an impossible sheet is one picture");
+        let mut film = picture(PixelFormat::Bc1, 4, 4, 1, (0..16).collect());
+        film.arrangement = texture::Arrangement::Frames { columns: 1, rows: 2 };
+        let (texture, data) = converted(film, "numx 1\nnumy 2");
+        assert_eq!(level(&texture, &data, 1, 0), (8..16).collect::<Vec<u8>>(), "packed frames lie one after the other");
+    }
+
+    #[test]
+    fn a_cube_has_six_layers() {
+        let mut cube = picture(PixelFormat::Rgba8, 1, 1, 1, (0..24).collect());
+        cube.arrangement = texture::Arrangement::Cube;
+        let (texture, data) = converted(cube, "cube 1");
+        assert_eq!((texture.arrangement, data.len()), (Arrangement::Cube, 6 * 512));
+        assert_eq!(level(&texture, &data, 5, 0), [20, 21, 22, 23]);
+    }
+}

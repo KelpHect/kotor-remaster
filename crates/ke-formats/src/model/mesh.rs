@@ -1,4 +1,5 @@
 use ke_math::{Quat, Vec2, Vec3};
+use ke_reflect::Reflect;
 
 use crate::ResRef;
 
@@ -100,7 +101,7 @@ pub struct Face {
 }
 
 /// How a texture moves over a mesh.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub struct UvScroll {
     /// How far it moves.
     pub direction: Vec2,
@@ -111,7 +112,7 @@ pub struct UvScroll {
 }
 
 /// The layer of dirt that K2 can put over a mesh.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub struct Dirt {
     /// Which of the three dirt textures.
     pub texture: u16,
@@ -158,7 +159,7 @@ pub struct Dangly {
 }
 
 /// A box around some triangles of a walkmesh.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub struct FaceBox {
     /// The smallest coordinates.
     pub min: Vec3,
@@ -169,7 +170,7 @@ pub struct FaceBox {
 }
 
 /// What a box of a walkmesh holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub enum FaceBoxContent {
     /// One triangle, by its place in the mesh.
     Triangle(u32),

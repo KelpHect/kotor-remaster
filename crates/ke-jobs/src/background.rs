@@ -80,6 +80,11 @@ impl Background {
         Self::new(hardware_threads() / 2)
     }
 
+    /// How many threads there are.
+    pub fn threads(&self) -> usize {
+        self.0.handles.len()
+    }
+
     /// An empty list of requests for these threads.
     pub fn requests<T: Send + 'static>(&self) -> Requests<T> {
         Requests { threads: self.clone(), asked: VecDeque::new() }

@@ -13,6 +13,13 @@ dependencies = [
 [[package]]
 name = "ke-assets"
 version = "0.1.0"
+dependencies = [
+ "ke-formats",
+ "ke-jobs",
+ "ke-log",
+ "ke-math",
+ "ke-reflect",
+]
 
 [[package]]
 name = "ke-audio"

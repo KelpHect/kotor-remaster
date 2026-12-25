@@ -4,8 +4,8 @@
 
 mod animation;
 mod effect;
-#[cfg(test)]
-mod made_up;
+#[cfg(any(test, feature = "test-util"))]
+pub mod made_up;
 mod mesh;
 mod read;
 #[cfg(test)]
@@ -18,6 +18,7 @@ pub use mesh::{Dangly, Dirt, Face, FaceBox, FaceBoxContent, Mesh, MeshKind, Skin
 pub use track::{Keys, Property, Track, TrackSpan, Tracks};
 
 use ke_math::{Quat, Vec3};
+use ke_reflect::Reflect;
 
 use crate::{Game, ResRef};
 
@@ -49,7 +50,7 @@ pub struct Model {
 }
 
 /// What a model is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
 #[non_exhaustive]
 pub enum ModelClass {
     /// Rooms and everything without a class of its own.
@@ -107,7 +108,7 @@ pub enum NodeKind {
 }
 
 /// Another model that stands at a node.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Reference {
     /// The model. Empty names stand under emitters and only mark where a bolt ends.
     pub model: Option<ResRef>,

@@ -1,9 +1,10 @@
 use std::borrow::Cow;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::base_game::BaseGame;
+use crate::checkup::is_shipped;
 use crate::folder::Folder;
 use crate::{Archive, ArchiveKind, Game, ReadError, ResId, ResRef, ResType, Stream};
 
@@ -140,7 +141,10 @@ impl Resources {
             [ResType::MP3, ResType::WAV].into_iter().find_map(|kind| {
                 let id = ResId::new(name, kind);
                 let file = Folder::one_file(&self.root.join(&place), id, id.to_string())?;
-                Some(Resource { table: Arc::new(Table::new(place.clone(), Content::Folder(file))), entry: 0 })
+                Some(Resource {
+                    table: Arc::new(Table::new(self.game, place.clone(), Content::Folder(file))),
+                    entry: 0,
+                })
             })
         })
     }
@@ -255,6 +259,23 @@ impl Resources {
         folders.for_each(|folder| self.groups[Group::Folders as usize].insert(0, folder));
     }
 
+    /// Lists the folders with loose files again, because files came, went or changed. Archives stay as they were opened.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Windows can't list a folder. Then nothing changes.
+    pub fn reread_folders(&mut self) -> Result<(), ReadError> {
+        let mut folders = self.groups[Group::Folders as usize].clone();
+        for mounted in &mut folders {
+            if let Content::Folder(folder) = &mounted.table.content {
+                let again = Content::Folder(folder.reopen()?);
+                mounted.table = Arc::new(Table::new(self.game, mounted.table.name.clone(), again));
+            }
+        }
+        self.groups[Group::Folders as usize] = folders;
+        Ok(())
+    }
+
     /// The names of everything that is mounted, in the order it is searched.
     pub fn mounted(&self) -> impl Iterator<Item = &str> {
         self.tables().map(|table| table.name.as_str())
@@ -265,7 +286,7 @@ impl Resources {
     }
 
     fn mount(&mut self, group: Group, owner: Owner, name: &str, content: Content) {
-        let table = Arc::new(Table { name: name.into(), content });
+        let table = Arc::new(Table::new(self.game, name.into(), content));
         self.groups[group as usize].insert(0, Mounted { owner, table });
     }
 
@@ -309,6 +330,7 @@ impl Resources {
 /// An archive or a folder of an install.
 #[derive(Debug)]
 pub(crate) struct Table {
+    game: Game,
     /// Its path in the install.
     name: String,
     content: Content,
@@ -334,8 +356,8 @@ impl Content {
 }
 
 impl Table {
-    pub(crate) fn new(name: String, content: Content) -> Self {
-        Self { name, content }
+    pub(crate) fn new(game: Game, name: String, content: Content) -> Self {
+        Self { game, name, content }
     }
 
     fn position(&self, id: ResId) -> Option<u32> {
@@ -394,6 +416,20 @@ impl Resource {
             Content::Archive(_) => self.table.name.as_str().into(),
             Content::Base(base) => base.bif_name(&base.entries[self.entry as usize]).into(),
         }
+    }
+
+    /// That file on the disk.
+    pub fn file(&self) -> PathBuf {
+        match &self.table.content {
+            Content::Folder(folder) => folder.path_of(&folder.files[self.entry as usize]),
+            Content::Archive(archive) => archive.path().into(),
+            Content::Base(base) => base.bif_path(&base.entries[self.entry as usize]).into(),
+        }
+    }
+
+    /// Whether that file came with the game. The others are from mods.
+    pub fn is_shipped(&self) -> bool {
+        is_shipped(self.table.game, &self.place())
     }
 
     /// Its bytes.

@@ -207,7 +207,8 @@ impl Mods {
             );
         }
         let files = Folder::open(&files).map_err(shown)?;
-        one.files = files.map(|files| Arc::new(Table::new(format!("mods/{folder}/override"), Content::Folder(files))));
+        let table = |files| Arc::new(Table::new(game, format!("mods/{folder}/override"), Content::Folder(files)));
+        one.files = files.map(table);
         for file in list(&path.join("2da")).map_err(shown)? {
             let name = file_name(&file);
             let table = name.to_lowercase().strip_suffix(".2da").and_then(ResRef::new);

@@ -1,4 +1,5 @@
 use ke_math::{Vec2, Vec3};
+use ke_reflect::Reflect;
 
 use crate::{CodePage, ResRef, scan};
 
@@ -6,7 +7,7 @@ use crate::{CodePage, ResRef, scan};
 ///
 /// Every line is a name and a value. The defaults are those of the original (K1 0x00423150, 0x0047b290); it skips names it
 /// doesn't know, and so does this.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Txi {
     /// How it is mixed with what is behind it.
     pub blending: Blending,
@@ -51,7 +52,7 @@ pub struct Txi {
 }
 
 /// How a surface is mixed with what is behind it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub enum Blending {
     /// By its alpha.
     #[default]
@@ -63,7 +64,7 @@ pub enum Blending {
 }
 
 /// How a texture changes with time (K1 0x00462b00, defaults 0x00462a70).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Procedure {
     /// What happens.
     pub kind: ProcedureKind,
@@ -82,7 +83,7 @@ pub struct Procedure {
 }
 
 /// What a texture that changes with time does.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub enum ProcedureKind {
     /// Shows its frames in turn.
     Cycle {
@@ -112,7 +113,7 @@ pub enum ProcedureKind {
 }
 
 /// Where the letters of a font are (K1 0x00422210).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Font {
     /// The height of a letter.
     pub height: f32,

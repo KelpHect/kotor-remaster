@@ -64,6 +64,11 @@ impl BaseGame {
         &self.bifs[usize::from(entry.bif)].name
     }
 
+    /// That BIF on the disk.
+    pub(crate) fn bif_path(&self, entry: &BaseEntry) -> &Path {
+        self.bifs[usize::from(entry.bif)].storage.path()
+    }
+
     pub(crate) fn read(&self, entry: &BaseEntry) -> Result<Vec<u8>, ReadError> {
         self.bifs[usize::from(entry.bif)].storage.read(entry.offset, entry.size.into())
     }

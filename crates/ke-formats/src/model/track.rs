@@ -1,12 +1,13 @@
 use std::fmt;
 
 use ke_math::{Quat, Vec3};
+use ke_reflect::Reflect;
 
 /// What a track changes, by the number the files use.
 ///
 /// The number is a place in the original's memory of a node, so its meaning depends on the kind of node: 88 is the
 /// radius of a light and the birth rate of an emitter.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct Property(pub u16);
 
 macro_rules! properties {
@@ -195,7 +196,7 @@ impl Keys<'_> {
 }
 
 /// Which tracks of a [`Tracks`] belong to a node.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct TrackSpan {
     pub(super) first: u32,
     pub(super) count: u32,
@@ -205,7 +206,7 @@ pub struct TrackSpan {
 ///
 /// They lie together in a few arrays: a room can have 58,000 tracks, and an allocation for each would take longer than
 /// reading them.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Tracks {
     entries: Vec<Entry>,
     times: Vec<f32>,
@@ -216,7 +217,8 @@ pub struct Tracks {
     packed: Vec<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(name = "Track")]
 struct Entry {
     property: Property,
     additive: bool,
@@ -227,7 +229,8 @@ struct Entry {
 }
 
 /// Which array holds the values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(name = "TrackShape")]
 enum Shape {
     Scalars,
     Vectors,

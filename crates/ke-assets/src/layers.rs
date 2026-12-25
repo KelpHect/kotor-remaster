@@ -1,0 +1,254 @@
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::{fs, io};
+
+use ke_formats::{ReadError, ResId, ResRef, ResType, Resource, Resources};
+use ke_reflect::Reflect;
+
+/// Where content comes from. A layer covers those before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+pub enum Layer {
+    /// The files that came with the game.
+    Game,
+    /// Files that others have added to the game, in the places where the original looks for them.
+    Mods,
+    /// The remaster's own content.
+    Remaster,
+    /// What the player has chosen.
+    Settings,
+}
+
+/// All places that hold content, in the order they are searched.
+///
+/// The game and its mods are searched as the original does it. Folders of ours lie over them: a file there covers every
+/// file of the same name and type below, wherever it lies in the folder. Classic is drawn without such folders.
+///
+/// A copy costs little, so the next module can be mounted in a copy while the game goes on with the old one.
+#[derive(Clone, Debug)]
+pub struct Layers {
+    game: Resources,
+    /// The one that covers the others comes first.
+    folders: Vec<Arc<Folder>>,
+}
+
+/// A folder of ours with all its files.
+#[derive(Debug)]
+struct Folder {
+    layer: Layer,
+    path: PathBuf,
+    files: BTreeMap<(ResType, Box<str>), OwnFile>,
+}
+
+#[derive(Debug)]
+struct OwnFile {
+    path: PathBuf,
+    size: u64,
+}
+
+/// A file that was found.
+#[derive(Clone, Debug)]
+pub struct Found {
+    kind: ResType,
+    source: Source,
+}
+
+#[derive(Clone, Debug)]
+enum Source {
+    Game(Resource),
+    Own(Arc<Folder>, Box<str>),
+}
+
+/// The types a picture can have, the one the games prefer first (K1 0x0070d510).
+const PICTURES: [ResType; 3] = [ResType::TPC, ResType::DDS, ResType::TGA];
+
+impl Layers {
+    /// The game and its mods alone, with what is mounted now.
+    pub fn new(game: Resources) -> Self {
+        Self { game, folders: Vec::new() }
+    }
+
+    /// Adds a folder of ours over all that is there. A folder that doesn't exist is empty.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Windows can't list the folder.
+    pub fn with_folder(mut self, layer: Layer, path: impl Into<PathBuf>) -> Result<Self, ReadError> {
+        self.folders.insert(0, Arc::new(Folder::open(layer, path.into())?));
+        Ok(self)
+    }
+
+    /// The game and its mods.
+    pub fn game(&self) -> &Resources {
+        &self.game
+    }
+
+    /// The same places after looking again for loose files, because some came, went or changed.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Windows can't list a folder.
+    pub fn reread(&self) -> Result<Self, ReadError> {
+        let mut game = self.game.clone();
+        game.reread_folders()?;
+        let again = |folder: &Arc<Folder>| Folder::open(folder.layer, folder.path.clone()).map(Arc::new);
+        Ok(Self { game, folders: self.folders.iter().map(again).collect::<Result<_, _>>()? })
+    }
+
+    /// The file with this name and type that counts. The name has no capitals.
+    pub fn find(&self, name: &str, kind: ResType) -> Option<Found> {
+        self.own(name, kind).next().or_else(|| {
+            let resource = self.game.find(ResId::new(ResRef::new(name)?, kind))?;
+            Some(Found { kind, source: Source::Game(resource) })
+        })
+    }
+
+    /// Every file with this name and type. The first counts, and it hides the others.
+    pub fn find_all(&self, name: &str, kind: ResType) -> Vec<Found> {
+        let game = ResRef::new(name).into_iter().flat_map(|name| self.game.find_all(ResId::new(name, kind)));
+        self.own(name, kind).chain(game.map(|resource| Found { kind, source: Source::Game(resource) })).collect()
+    }
+
+    /// The picture of a texture: a TPC, DDS or TGA file.
+    pub fn find_texture(&self, name: &str) -> Option<Found> {
+        let own = |folder: &Arc<Folder>| PICTURES.into_iter().find_map(|kind| Found::own(folder, name, kind));
+        self.folders.iter().find_map(own).or_else(|| {
+            let resource = self.game.find_texture(ResRef::new(name)?)?;
+            Some(Found { kind: resource.id().kind, source: Source::Game(resource) })
+        })
+    }
+
+    /// The file that says how the texture `name` with this picture is used, unless the picture says it itself.
+    ///
+    /// In the games that is the TXI file with the name of the texture. A picture of ours without such a file beside it is
+    /// used like the picture it covers.
+    pub(crate) fn find_settings(&self, name: &str, picture: &Found) -> Option<Found> {
+        if picture.kind == ResType::TPC {
+            return None;
+        }
+        let Source::Own(folder, _) = &picture.source else { return self.find_in_game(name, ResType::TXI) };
+        if let Some(beside) = Found::own(folder, name, ResType::TXI) {
+            return Some(beside);
+        }
+        let covering = self.folders.iter().position(|other| Arc::ptr_eq(other, folder))?;
+        let below = Self { game: self.game.clone(), folders: self.folders[covering + 1..].to_vec() };
+        let covered = below.find_texture(name)?;
+        if covered.kind == ResType::TPC { Some(covered) } else { below.find_settings(name, &covered) }
+    }
+
+    /// The names of all files of a type, in alphabetical order.
+    pub fn names(&self, kind: ResType) -> BTreeSet<Box<str>> {
+        let own = self.folders.iter().flat_map(|folder| folder.files.keys());
+        let own = own.filter(|(file_kind, _)| *file_kind == kind).map(|(_, name)| name.clone());
+        own.chain(self.game.names(kind).into_iter().map(|name| name.as_str().into())).collect()
+    }
+
+    fn own<'a>(&'a self, name: &'a str, kind: ResType) -> impl Iterator<Item = Found> + 'a {
+        self.folders.iter().filter_map(move |folder| Found::own(folder, name, kind))
+    }
+
+    fn find_in_game(&self, name: &str, kind: ResType) -> Option<Found> {
+        let resource = self.game.find(ResId::new(ResRef::new(name)?, kind))?;
+        Some(Found { kind, source: Source::Game(resource) })
+    }
+}
+
+impl Folder {
+    fn open(layer: Layer, path: PathBuf) -> Result<Self, ReadError> {
+        let mut files = BTreeMap::new();
+        let mut open = vec![path.clone()];
+        while let Some(folder) = open.pop() {
+            let failed = |cause| ReadError::File { path: folder.clone(), cause };
+            let list = match fs::read_dir(&folder) {
+                Ok(list) => list,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(failed(error)),
+            };
+            for entry in list {
+                let entry = entry.map_err(failed)?;
+                let details = entry.metadata().map_err(failed)?;
+                if details.is_dir() {
+                    open.push(entry.path());
+                } else if let Some(id) = name_and_kind(&entry.path()) {
+                    let file = OwnFile { path: entry.path(), size: details.len() };
+                    if let Some(other) = files.insert(id, file) {
+                        ke_log::warn!("two files are called the same: {}; {}", other.path.display(), path.display());
+                    }
+                }
+            }
+        }
+        Ok(Self { layer, path, files })
+    }
+}
+
+/// The name in small letters and the type of a file, if it is content.
+fn name_and_kind(path: &Path) -> Option<(ResType, Box<str>)> {
+    let kind = ResType::from_extension(path.extension().and_then(OsStr::to_str)?)?;
+    Some((kind, path.file_stem()?.to_str()?.to_ascii_lowercase().into()))
+}
+
+impl Found {
+    fn own(folder: &Arc<Folder>, name: &str, kind: ResType) -> Option<Self> {
+        let key = (kind, Box::from(name));
+        folder.files.contains_key(&key).then(|| Self { kind, source: Source::Own(folder.clone(), key.1) })
+    }
+
+    /// The layer it lies in.
+    pub fn layer(&self) -> Layer {
+        match &self.source {
+            Source::Game(resource) if resource.is_shipped() => Layer::Game,
+            Source::Game(_) => Layer::Mods,
+            Source::Own(folder, _) => folder.layer,
+        }
+    }
+
+    /// Its type.
+    pub fn kind(&self) -> ResType {
+        self.kind
+    }
+
+    /// Its size in bytes, when its folder or archive was opened.
+    pub fn size(&self) -> u64 {
+        match &self.source {
+            Source::Game(resource) => resource.size(),
+            Source::Own(folder, name) => folder.files[&(self.kind, name.clone())].size,
+        }
+    }
+
+    /// The file it lies in, as a path in the game's folder or in ours: the loose file itself, or the archive.
+    pub fn place(&self) -> Cow<'_, str> {
+        match &self.source {
+            Source::Game(resource) => resource.place(),
+            Source::Own(folder, _) => {
+                let path = self.path();
+                let inner = path.strip_prefix(&folder.path).unwrap_or(&path);
+                inner.to_string_lossy().replace('\\', "/").into()
+            }
+        }
+    }
+
+    /// That file on the disk.
+    pub fn path(&self) -> PathBuf {
+        match &self.source {
+            Source::Game(resource) => resource.file(),
+            Source::Own(folder, name) => folder.files[&(self.kind, name.clone())].path.clone(),
+        }
+    }
+
+    /// Its bytes.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Windows can't read the file.
+    pub fn read(&self) -> Result<Vec<u8>, ReadError> {
+        match &self.source {
+            Source::Game(resource) => resource.read(),
+            Source::Own(..) => {
+                let path = self.path();
+                fs::read(&path).map_err(|cause| ReadError::File { path, cause })
+            }
+        }
+    }
+}
