@@ -10,14 +10,22 @@ mod alignment;
 mod base_item;
 mod bonus;
 mod class;
+mod combat;
+mod creature;
+mod damage;
+mod damage_bonus;
 mod damage_type;
 mod dice;
 mod effect;
 mod feat;
 mod ids;
+mod item;
 mod power;
+mod property;
 mod rules;
+mod sheet;
 mod skill;
+mod slot;
 mod table;
 #[cfg(test)]
 mod testing;
@@ -29,15 +37,25 @@ pub use bonus::{
     DefenceBonus, ability_bonus, attack_bonus, damage_immunity, force_resistance, save_bonus, skill_bonus,
 };
 pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
+pub use combat::{
+    Attack, AttackResult, AttackRoll, Certainty, CombatMove, Deflection, Hand, Hit, SaveResult, SaveRoll, SneakView,
+};
+pub use creature::{AttackBonus, Creature, Defence, Sight};
+pub use damage::{Damage, Protection, Wear, Weighting, take_damage};
+pub use damage_bonus::DamageBonus;
 pub use damage_type::DamageTypes;
 pub use dice::Dice;
 pub use effect::{
-    Change, Danger, DefencePart, Effect, EffectKind, Immunity, ItemKey, Opponent, Race, Save, Source, Strike, Versus,
-    WeaponPlace, is_immune,
+    Change, Danger, DefencePart, Effect, EffectKind, Immunity, ItemKey, Opponent, Pool, Race, Save, Source, Strike,
+    Versus, WeaponPlace, is_immune,
 };
 pub use feat::Feat;
 pub use ids::{BaseItemId, ClassId, FeatId, PowerId};
+pub use item::{Equipment, Grip, Item, ItemProperty, WearError, WearerTraits, item_price};
 pub use power::{ForceCosts, Power, PowerKind, Side};
+pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
 pub use rules::Rules;
+pub use sheet::{ClassLevels, Growth, LevelDice, SaveBonuses, Sheet, SkillRanks};
 pub use skill::{Skill, SkillRule};
+pub use slot::Slot;
 pub use table::TableError;

@@ -1,4 +1,4 @@
-use crate::{Ability, AlignmentGroup, DamageTypes, Skill};
+use crate::{Ability, AlignmentGroup, DamageBonus, DamageTypes, FeatId, Skill};
 
 /// An effect on a creature that changes a number or keeps other effects away.
 ///
@@ -40,8 +40,7 @@ pub enum EffectKind {
     },
     Damage {
         change: Change,
-        /// A row of `iprp_damagecost.2da`: up to 5 that many points, above it dice.
-        amount: i32,
+        bonus: DamageBonus,
         types: DamageTypes,
         weapon: Option<WeaponPlace>,
         versus: Versus,
@@ -76,10 +75,37 @@ pub enum EffectKind {
         /// The share of the damage in percent.
         percent: i32,
     },
+    /// Takes `amount` from the damage of attacks whose bonus is below `power`.
+    DamageReduction {
+        amount: i32,
+        power: i32,
+        /// How much damage it can still take before it is used up. `None` for any amount.
+        left: Option<i32>,
+    },
+    /// Takes `amount` from damage of these types.
+    DamageResistance {
+        types: DamageTypes,
+        amount: i32,
+        /// How much damage it can still take before it is used up. `None` for any amount.
+        left: Option<i32>,
+        /// The types that use it up twice as fast.
+        weak_to: DamageTypes,
+    },
     ForceResistance {
         change: Change,
         amount: i32,
     },
+    /// Gives points back again and again.
+    Regeneration {
+        pool: Pool,
+        amount: i32,
+        /// The time between two gains, in milliseconds.
+        interval: u32,
+    },
+    /// Raises the most Force points that the creature can have.
+    MaxForcePoints(i32),
+    /// Gives a feat as long as it lasts.
+    BonusFeat(FeatId),
     /// Changes the roll to deflect bolts.
     BoltDeflection {
         change: Change,
@@ -89,6 +115,13 @@ pub enum EffectKind {
         to: Immunity,
         versus: Versus,
     },
+}
+
+/// What a creature spends and gets back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pool {
+    HitPoints,
+    ForcePoints,
 }
 
 /// Whether an effect adds or takes away. The original counts the two apart, each under rules of its own.
@@ -183,6 +216,14 @@ pub enum DefencePart {
     Deflection,
 }
 
+impl DefencePart {
+    /// The part with the original's number.
+    pub fn from_number(number: i32) -> Option<Self> {
+        let parts = [Self::Dodge, Self::Natural, Self::Armor, Self::Shield, Self::Deflection];
+        parts.get(usize::try_from(number).ok()?).copied()
+    }
+}
+
 /// The three saving throws, with the original's numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Save {
@@ -269,7 +310,7 @@ impl EffectKind {
             Self::Skill { change, amount, .. } => (change, amount < 0, Immunity::SkillDecrease),
             Self::DamageImmunity { change, percent, .. } => (change, percent < 0, Immunity::DamageImmunityDecrease),
             Self::ForceResistance { change, amount } => (change, amount < 0, Immunity::ForceResistanceDecrease),
-            Self::BoltDeflection { .. } | Self::Immunity { .. } => return false,
+            _ => return false,
         };
         does_nothing || change == Change::Decrease && (protected || immune(immunity))
     }

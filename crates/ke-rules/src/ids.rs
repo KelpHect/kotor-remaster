@@ -30,8 +30,6 @@ impl FeatId {
     pub const SNIPER_SHOT: Self = Self(31);
     pub const MASTER_FLURRY: Self = Self(53);
     pub const JEDI_DEFENSE: Self = Self(55);
-    pub const UNCANNY_DODGE: Self = Self(56);
-    pub const IMPROVED_UNCANNY_DODGE: Self = Self(57);
     /// The first of ten, one for each die of sneak attack damage.
     pub const SNEAK_ATTACK_1: Self = Self(60);
     pub const MASTER_SNIPER_SHOT: Self = Self(77);
@@ -47,6 +45,9 @@ impl FeatId {
     pub const IMPROVED_RAPID_SHOT: Self = Self(92);
     pub const PROFICIENCY_ALL: Self = Self(93);
     pub const WOOKIEE_TOUGHNESS: Self = Self(95);
+    pub const FORCE_JUMP: Self = Self(101);
+    pub const ADVANCED_FORCE_JUMP: Self = Self(102);
+    pub const MASTER_FORCE_JUMP: Self = Self(103);
     pub const DUELING: Self = Self(113);
     pub const ADVANCED_DUELING: Self = Self(114);
     pub const MASTER_DUELING: Self = Self(115);

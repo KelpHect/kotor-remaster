@@ -1,0 +1,113 @@
+use crate::{Abilities, Alignment, ClassId, FeatId, PowerId, Race, Save, Skill};
+
+/// What a creature is by itself: everything about it that is stored and not worked out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sheet {
+    pub race: Race,
+    pub subrace: u8,
+    /// The scores without race, items and effects.
+    pub abilities: Abilities,
+    /// In the order in which they were taken. The last one is the class that gains levels.
+    pub classes: Vec<ClassLevels>,
+    /// The feats that were learned, without those that items give.
+    pub feats: Vec<FeatId>,
+    pub skills: SkillRanks,
+    /// Skill points that are left over.
+    pub skill_points: u16,
+    pub alignment: Alignment,
+    pub experience: u32,
+    /// The part of the defence that is skin.
+    pub natural_defence: u8,
+    pub save_bonuses: SaveBonuses,
+    pub growth: Growth,
+}
+
+/// The levels in one class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassLevels {
+    pub class: ClassId,
+    pub level: u8,
+    /// Levels that an enemy has drained.
+    pub drained: u8,
+    /// The powers that were learned with the class.
+    pub powers: Vec<PowerId>,
+}
+
+/// The ranks of all skills.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkillRanks([i8; Skill::ALL.len()]);
+
+/// What the template of a creature adds to its saving throws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaveBonuses {
+    pub fortitude: i8,
+    pub reflex: i8,
+    pub will: i8,
+}
+
+/// Where the hit points and Force points of a creature come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Growth {
+    /// The main character remembers the dice of every level, and each level gives at least one point.
+    Levels(Vec<LevelDice>),
+    /// Everyone else has a total from the template, to which every level gained later adds its dice.
+    Total { hit_points: i32, force_points: i32 },
+}
+
+/// The dice of one level. They are never rolled, but they stay what they were when the class changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelDice {
+    pub hit_die: u8,
+    /// 0 for a class without the Force.
+    pub force_die: u8,
+}
+
+impl Sheet {
+    /// The character level: the levels of all classes. K1 0x005a5fd0.
+    pub fn level(&self) -> u8 {
+        self.classes.iter().map(|entry| entry.level).sum()
+    }
+
+    /// The character level without the levels that were drained.
+    pub fn level_after_drain(&self) -> u8 {
+        self.classes.iter().map(|entry| entry.level.saturating_sub(entry.drained)).sum()
+    }
+
+    /// The class that gains levels.
+    pub fn current_class(&self) -> Option<&ClassLevels> {
+        self.classes.last()
+    }
+
+    /// Whether `power` was learned, with any class.
+    pub fn knows(&self, power: PowerId) -> bool {
+        self.classes.iter().any(|entry| entry.powers.contains(&power))
+    }
+}
+
+impl SkillRanks {
+    /// From the ranks in the order of the skills.
+    pub const fn new(ranks: [i8; Skill::ALL.len()]) -> Self {
+        Self(ranks)
+    }
+
+    /// The rank of `skill`.
+    pub fn get(&self, skill: Skill) -> i8 {
+        self.0[skill as usize]
+    }
+
+    /// Sets the rank of `skill`.
+    pub fn set(&mut self, skill: Skill, rank: i8) {
+        self.0[skill as usize] = rank;
+    }
+}
+
+impl SaveBonuses {
+    /// The bonus to `save`.
+    pub fn get(self, save: Save) -> i32 {
+        match save {
+            Save::Fortitude => self.fortitude.into(),
+            Save::Reflex => self.reflex.into(),
+            Save::Will => self.will.into(),
+        }
+    }
+}

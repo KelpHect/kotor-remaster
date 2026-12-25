@@ -2,9 +2,10 @@ use crate::base_item::{BaseItem, read_base_items};
 use crate::class::{Class, SharedTables, read_classes};
 use crate::feat::{Feat, read_feats};
 use crate::power::{ForceCosts, Power, read_powers, recommended_power};
+use crate::property::{Property, PropertyTables, RawProperty};
 use crate::skill::{SkillRule, read_skills};
-use crate::table::{Source, TableError};
-use crate::{AlignmentGroup, BaseItemId, ClassId, FeatId, PowerId, Skill};
+use crate::table::{Source, Table, TableError};
+use crate::{Abilities, Ability, AlignmentGroup, BaseItemId, ClassId, DamageBonus, FeatId, PowerId, Race, Skill};
 use ke_formats::{Game, TwoDa};
 
 /// The rules of one game, read from its tables.
@@ -15,6 +16,9 @@ pub struct Rules {
     skills: [SkillRule; Skill::ALL.len()],
     powers: Vec<Power>,
     base_items: Vec<BaseItem>,
+    properties: PropertyTables,
+    /// What the race adds to the scores of a droid and of a human.
+    race_adjustments: [Abilities<i32>; 2],
     force_costs: ForceCosts,
     /// The experience for the level after each one, from level 0.
     experience: Vec<u32>,
@@ -53,6 +57,8 @@ impl Rules {
             skills: read_skills(&skill_table)?,
             powers: read_powers(&source.table("spells")?, &levels)?,
             base_items: read_base_items(&source.table("baseitems")?)?,
+            properties: PropertyTables::read(&mut source)?,
+            race_adjustments: read_race_adjustments(&source.table("racialtypes")?)?,
             force_costs: ForceCosts::read(&source.table("forceadjust")?)?,
             classes,
             feats,
@@ -95,6 +101,21 @@ impl Rules {
         self.base_items.get(usize::from(item.0))
     }
 
+    /// What a property of an item does. `None` when the game does nothing with it.
+    pub fn property(&self, property: &RawProperty) -> Option<Property> {
+        self.properties.property(property)
+    }
+
+    /// The extra damage of a row of `iprp_damagecost.2da`, which is the number that scripts give.
+    pub fn damage_bonus(&self, row: i32) -> DamageBonus {
+        self.properties.damage_bonus(row)
+    }
+
+    /// What `race` adds to the score of `ability`. Nothing in both games.
+    pub fn race_adjustment(&self, race: Race, ability: Ability) -> i32 {
+        self.race_adjustments[race as usize - Race::Droid as usize][ability]
+    }
+
     /// How alignment changes the cost of Force powers.
     pub fn force_costs(&self) -> &ForceCosts {
         &self.force_costs
@@ -114,6 +135,19 @@ impl Rules {
     pub fn experience_after(&self, level: u8) -> u32 {
         self.experience.get(usize::from(level)).copied().unwrap_or(u32::MAX)
     }
+}
+
+/// K1 0x0054fec0.
+fn read_race_adjustments(table: &Table) -> Result<[Abilities<i32>; 2], TableError> {
+    let columns = ["stradjust", "dexadjust", "conadjust", "intadjust", "wisadjust", "chaadjust"];
+    let mut races = [Abilities::default(); 2];
+    for (ability, column) in Ability::ALL.into_iter().zip(columns) {
+        let column = table.column(column)?;
+        for (scores, race) in races.iter_mut().zip([Race::Droid, Race::Human]) {
+            scores[ability] = column.int(race as usize);
+        }
+    }
+    Ok(races)
 }
 
 /// The column of `spells.2da` that says from which level a class can learn a power. K1 0x0059b650.
@@ -137,12 +171,8 @@ fn power_level_column(game: Game, class: usize) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::class::{FeatGain, FeatOffer};
-    use crate::testing::{table_text, tables};
+    use crate::testing::{rules, table_text};
     use crate::{Ability, Alignment, DamageTypes, DefencePart, Save, Side, Wield};
-
-    fn rules() -> Rules {
-        Rules::load(Game::K1, tables).expect("the made-up tables are whole")
-    }
 
     #[test]
     fn a_class_gathers_what_all_tables_say_about_it() {
@@ -236,7 +266,7 @@ mod tests {
         assert_eq!((item(1).defence, item(1).max_dexterity), (5, Some(3)));
         assert_eq!((item(2).defence, item(2).max_dexterity), (4, None), "a droid's plating");
         assert_eq!((item(3).defence, item(3).max_dexterity), (0, None), "a robe");
-        assert_eq!(item(1).defence_part, Some(DefencePart::Dodge));
+        assert_eq!(item(1).defence_part, DefencePart::Dodge);
     }
 
     #[test]

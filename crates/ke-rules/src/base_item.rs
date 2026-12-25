@@ -31,7 +31,7 @@ pub struct BaseItem {
     /// The largest dexterity bonus to defence that it leaves its wearer.
     pub max_dexterity: Option<u8>,
     /// Which part of the defence its armor bonuses add to. In both games all items add to dodge.
-    pub defence_part: Option<DefencePart>,
+    pub defence_part: DefencePart,
     /// The kind of item for the purposes of upgrades and powers.
     pub item_type: u8,
     /// The feats needed to wear it.
@@ -68,6 +68,16 @@ pub enum Wearer {
 }
 
 impl BaseItem {
+    /// Whether it leaves no hand free. K1 0x005b3150.
+    pub fn needs_both_hands(&self) -> bool {
+        matches!(self.wield, Some(Wield::TwoHanded | Wield::Rifle | Wield::Heavy))
+    }
+
+    /// Whether another weapon fits in the other hand. K1 0x005b3170.
+    pub fn can_be_paired(&self) -> bool {
+        matches!(self.wield, Some(Wield::StunBaton | Wield::OneHanded | Wield::Pistol))
+    }
+
     /// Whether it is a gauntlet or a band for the forearm. A blow with one has the dice of the bare hand. K1 0x005a9050.
     pub fn is_worn_on_hands(&self) -> bool {
         matches!(self.item_type, 19 | 20)
@@ -141,15 +151,8 @@ pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError
                 Some(_) => Some(dexterity.number(row)?),
                 None => None,
             },
-            defence_part: match part.find(row) {
-                Some(0) => Some(DefencePart::Dodge),
-                Some(1) => Some(DefencePart::Natural),
-                Some(2) => Some(DefencePart::Armor),
-                Some(3) => Some(DefencePart::Shield),
-                Some(4) => Some(DefencePart::Deflection),
-                None => None,
-                Some(other) => return Err(part.error(row, format!("{other} is out of range"))),
-            },
+            defence_part: DefencePart::from_number(part.int(row))
+                .ok_or_else(|| part.error(row, format!("{} is out of range", part.int(row))))?,
             item_type: item_type.number(row)?,
             required_feats: feats_in(&required, row)?,
             focus_feat: feat(focus)?,

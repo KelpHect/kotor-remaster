@@ -1,6 +1,48 @@
 //! A small set of made-up tables, so that the rules can be tested without the games.
 
-use ke_formats::TwoDa;
+use crate::{
+    Abilities, Alignment, BaseItemId, ClassId, ClassLevels, Growth, Item, ItemKey, ItemProperty, LevelDice, Property,
+    Race, Rules, SaveBonuses, Sheet, SkillRanks,
+};
+use ke_formats::{Game, TwoDa};
+
+/// The made-up rules.
+pub fn rules() -> Rules {
+    Rules::load(Game::K1, tables).expect("the made-up tables are whole")
+}
+
+/// Someone with 10 in every ability and one class.
+pub fn sheet(class: u8, level: u8) -> Sheet {
+    let rules = rules();
+    let rule = rules.class(ClassId(class)).expect("a made-up class");
+    let dice = LevelDice { hit_die: rule.hit_die, force_die: rule.force_die };
+    Sheet {
+        race: Race::Human,
+        subrace: 0,
+        abilities: Abilities::new([10; 6]),
+        classes: vec![ClassLevels { class: ClassId(class), level, drained: 0, powers: vec![] }],
+        feats: vec![],
+        skills: SkillRanks::default(),
+        skill_points: 0,
+        alignment: Alignment::NEUTRAL,
+        experience: 0,
+        natural_defence: 0,
+        save_bonuses: SaveBonuses::default(),
+        growth: Growth::Levels(vec![dice; level.into()]),
+    }
+}
+
+/// An item of the kind `base` that always has these properties.
+pub fn item(key: u32, base: u16, properties: &[Property]) -> Item {
+    let properties = properties.iter().map(|property| ItemProperty { property: *property, upgrade: None }).collect();
+    Item { key: ItemKey(key), base: BaseItemId(base), properties, upgrades: 0 }
+}
+
+/// Dice that show these numbers, one after the other, and then stop the test.
+pub fn dice(shown: impl IntoIterator<Item = u16>) -> impl FnMut() -> u16 {
+    let mut shown = shown.into_iter();
+    move || shown.next().expect("the rule draws more often than the test expects") - 1
+}
 
 /// The table with this name.
 pub fn tables(name: &str) -> Option<TwoDa> {
@@ -65,11 +107,45 @@ label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize 
 4 Pistol  0x00030 4    4    1    4096 2    1    6    1    2    28   1  0 0 -1 0 3  1    **** **** **** **** 2    3    0 0x0 0
 5 Staff   0x00010 3    1    **** 1    4    2    6    1    2    **** 1  0 0 -1 0 0  1    **** **** **** **** 2    3    1 0x0 0
 6 Gloves  0x00008 **** **** **** **** **** **** **** **** **** **** 1  0 0 -1 0 19 **** **** **** **** **** **** **** 1 0x0 0
-7 Medpac  ****    **** **** **** **** **** **** **** **** **** **** 99 0 0 -1 0 45 **** **** **** **** **** **** **** 1 0x0 0"
+7 Medpac  ****    **** **** **** **** **** **** **** **** **** **** 99 0 0 -1 0 45 **** **** **** **** **** **** **** 1 0x0 0
+8 Saber   0x00030 2    3    **** 4    2    2    8    1    2    **** 1  0 0 -1 0 1  1    **** **** **** **** **** **** 1 0x0 0"
         }
         "forceadjust" => {
             "goodcost evilcost\n0 1.75 0.5\n1 1.5 0.7\n2 1.5 0.8\n3 1.25 0.85\n4 1.25 0.9\n5 1 1\n6 0.9 1.25\n7 0.85 1.25\n8 0.8 1.5\n9 0.7 1.5\n10 0.5 1.75"
         }
+        "racialtypes" => {
+            "
+label stradjust dexadjust intadjust chaadjust wisadjust conadjust
+0 **** **** **** **** **** **** ****
+1 **** **** **** **** **** **** ****
+2 **** **** **** **** **** **** ****
+3 **** **** **** **** **** **** ****
+4 **** **** **** **** **** **** ****
+5 Droid 0 0 0 -2 0 0
+6 Human 0 0 0 0 0 0"
+        }
+        "iprp_costtable" => {
+            "
+name\n0 ****\n1 t_bonus\n2 t_melee\n3 ****\n4 iprp_damagecost\n5 t_immune\n6 t_soak\n7 t_resist\n8 ****
+9 ****\n10 ****\n11 t_force\n12 ****\n13 ****\n14 ****\n15 ****\n16 ****\n17 ****\n18 ****\n19 iprp_monstcost
+20 t_minus\n21 t_minus10\n22 t_weak\n23 ****\n24 t_gone\n25 t_onhit"
+        }
+        "t_bonus" | "t_melee" => "value\n0 0\n1 1\n2 2\n3 3\n4 4\n5 5\n6 6",
+        "t_minus" | "t_minus10" => "value\n0 0\n1 -1\n2 -2\n3 -3",
+        "t_immune" | "t_weak" => "value\n0 0\n1 10\n2 50",
+        "t_soak" | "t_resist" => "amount\n0 ****\n1 5\n2 10",
+        "t_force" => "value\n0 10\n1 12",
+        "t_onhit" => "value\n0 10\n1 14",
+        "iprp_damagecost" => {
+            "
+numdice die rank\n0 **** **** ****\n1 **** **** 1\n2 **** **** 2\n3 **** **** 4\n4 **** **** 6\n5 **** **** 8\n6 1 4 3
+7 2 6 10"
+        }
+        "iprp_monstcost" => "numdice die\n0 **** ****\n1 1 4\n2 2 6",
+        "iprp_onhit" => {
+            "param1resref\n0 1\n1 1\n2 1\n3 1\n4 1\n5 1\n6 2\n7 10\n8 5\n9 3\n10 ****"
+        }
+        "iprp_onhitdur" => "effectchance durationrounds\n0 25 2\n1 50 3",
         "exptable" => "level xp\n0 1 0\n1 2 1000\n2 3 3000\n3 4 0xFFFFFFFF",
         _ => return None,
     })

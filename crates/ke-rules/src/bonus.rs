@@ -162,7 +162,11 @@ fn defence_effects<'a>(
 /// The immunity to one kind of damage in percent, from -100 to 100. Effects add up in the order in which they came.
 /// K1 0x004d9620, 0x004d9680 and 0x004caf20.
 pub fn damage_immunity<'a>(effects: impl IntoIterator<Item = &'a Effect>, kind: usize) -> i32 {
-    effects.into_iter().fold(0, |total: i32, effect| match effect.kind {
+    damage_immunity_of(effects.into_iter().map(|effect| &effect.kind), kind)
+}
+
+pub(crate) fn damage_immunity_of<'a>(effects: impl Iterator<Item = &'a EffectKind>, kind: usize) -> i32 {
+    effects.fold(0, |total: i32, effect| match *effect {
         // An effect for several kinds changes only the first of them.
         EffectKind::DamageImmunity { change, types, percent } if types.iter().next() == Some(kind) => {
             let percent = if change == Change::Increase { percent } else { -percent };

@@ -1,0 +1,485 @@
+use crate::property::{Property, RawProperty};
+use crate::{
+    AlignmentGroup, BaseItemId, Change, ClassId, DamageTypes, Effect, EffectKind, FeatId, Immunity, ItemKey, Pool,
+    PowerId, Race, Rules, Slot, Source, Versus, WeaponPlace, Wearer, Wield,
+};
+
+/// An item as far as the rules go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub key: ItemKey,
+    pub base: BaseItemId,
+    pub properties: Vec<ItemProperty>,
+    /// The rows of `upgrade.2da` that are built in, as a set of bits.
+    pub upgrades: u32,
+}
+
+/// A property of an item, and what it needs to work.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemProperty {
+    pub property: Property,
+    /// The row of `upgrade.2da` that has to be built in. `None` for a property that the item always has.
+    pub upgrade: Option<u8>,
+}
+
+impl Item {
+    /// The properties at work: the item's own, and those of the upgrades that are built in. K1 0x00553bb0.
+    pub fn active(&self) -> impl Iterator<Item = &Property> {
+        let works = |upgrade: u8| self.upgrades.checked_shr(upgrade.into()).is_some_and(|bits| bits & 1 != 0);
+        self.properties.iter().filter(move |entry| entry.upgrade.is_none_or(works)).map(|entry| &entry.property)
+    }
+
+    /// Whether a property that `matches` is at work.
+    pub fn has(&self, matches: impl FnMut(&Property) -> bool) -> bool {
+        self.active().any(matches)
+    }
+}
+
+/// What a creature wears.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Equipment(Vec<(Slot, Item)>);
+
+impl Equipment {
+    /// What is worn in `slot`.
+    pub fn get(&self, slot: Slot) -> Option<&Item> {
+        self.0.iter().find(|(worn, _)| *worn == slot).map(|(_, item)| item)
+    }
+
+    /// Puts an item into `slot` and gives back what was there.
+    pub fn put(&mut self, slot: Slot, item: Item) -> Option<Item> {
+        let old = self.take(slot);
+        let place = self.0.partition_point(|(worn, _)| *worn < slot);
+        self.0.insert(place, (slot, item));
+        old
+    }
+
+    /// Takes off what is worn in `slot`.
+    pub fn take(&mut self, slot: Slot) -> Option<Item> {
+        let place = self.0.iter().position(|(worn, _)| *worn == slot)?;
+        Some(self.0.remove(place).1)
+    }
+
+    /// Everything that is worn, by the number of the slot.
+    pub fn iter(&self) -> impl Iterator<Item = (Slot, &Item)> {
+        self.0.iter().map(|(slot, item)| (*slot, item))
+    }
+}
+
+/// Why someone can't wear an item. K1 0x0051aa60.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WearError {
+    /// The item isn't made for this place.
+    WrongPlace,
+    /// This feat is missing, which the kind of item needs.
+    NeedsFeat(FeatId),
+    /// The item is for another side of the Force.
+    WrongAlignment,
+    /// The item is for other classes.
+    WrongClass,
+    /// The item is for droids and not for humans, or the other way round.
+    WrongRace,
+    /// This feat is missing, which the item itself needs.
+    LimitedToFeat(FeatId),
+}
+
+/// What the rules for wearing items ask about the wearer.
+#[derive(Clone, Copy, Debug)]
+pub struct WearerTraits<'a> {
+    pub race: Race,
+    pub subrace: u8,
+    pub alignment: AlignmentGroup,
+    pub classes: &'a [ClassId],
+    pub feats: &'a [FeatId],
+}
+
+/// What happens to the weapons that are held when another one is taken in hand. K1 0x00510cd0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Grip {
+    /// It goes into this hand, which is free.
+    Free(Slot),
+    /// It takes the place of what is in this hand.
+    Swaps(Slot),
+    /// It goes into the right hand, and both hands have to be free for it.
+    SwapsBoth,
+}
+
+impl Rules {
+    /// The properties of an item, from those of its template. A property that does nothing is left out.
+    pub fn item_properties<'a>(
+        &self,
+        properties: impl IntoIterator<Item = (&'a RawProperty, Option<u8>)>,
+    ) -> Vec<ItemProperty> {
+        let read = |(raw, upgrade)| Some(ItemProperty { property: self.property(raw)?, upgrade });
+        properties.into_iter().filter_map(read).collect()
+    }
+
+    /// The effects of `item` on whoever wears it in `slot`, in the order in which the original applies them.
+    ///
+    /// K1 0x004ea9f0 has the list of the functions that do it.
+    pub fn worn_effects(&self, item: &Item, slot: Slot) -> Vec<Effect> {
+        let Some(base) = self.base_item(item.base) else { return vec![] };
+        let weapon = slot.weapon_place();
+        let two_ends = base.wield == Some(Wield::TwoHanded);
+        let mut kinds = Vec::new();
+        // The other end of a staff counts as the weapon of the other hand, and gets its effect first.
+        let for_weapon = |kind: &dyn Fn(Option<WeaponPlace>) -> EffectKind| {
+            let ends = two_ends.then_some(Some(WeaponPlace::OffHand)).into_iter().chain([weapon]);
+            ends.map(kind).collect::<Vec<_>>()
+        };
+        for property in item.active() {
+            let attack = |change, amount, versus| move |weapon| EffectKind::Attack { change, amount, weapon, versus };
+            let damage = |change, bonus, types, versus| {
+                move |weapon| EffectKind::Damage { change, bonus, types, weapon, versus }
+            };
+            let everyone = Versus::default();
+            let (up, down) = (Change::Increase, Change::Decrease);
+            match *property {
+                Property::Ability { ability, amount } => {
+                    kinds.push(EffectKind::Ability { change: up, ability, amount });
+                }
+                Property::AbilityPenalty { ability, amount } => {
+                    kinds.push(EffectKind::Ability { change: down, ability, amount });
+                }
+                Property::Defence { amount, versus, against } => {
+                    let part = base.defence_part;
+                    kinds.push(EffectKind::Defence { change: up, part, amount, versus, against });
+                }
+                Property::DefencePenalty { part, amount } => {
+                    kinds.push(EffectKind::Defence { change: down, part, amount, versus: everyone, against: None });
+                }
+                Property::Enhancement { amount, damage: bonus, versus } if amount != 0 => {
+                    kinds.extend(for_weapon(&attack(up, amount, versus)));
+                    kinds.extend(for_weapon(&damage(up, bonus, base.damage, versus)));
+                }
+                Property::Attack { amount, versus } => kinds.extend(for_weapon(&attack(up, amount, versus))),
+                Property::AttackPenalty { amount } => kinds.extend(for_weapon(&attack(down, amount, everyone))),
+                Property::Damage { bonus, types, versus } => {
+                    kinds.extend(for_weapon(&damage(up, bonus, types, versus)));
+                }
+                Property::DamagePenalty { bonus } => {
+                    kinds.extend(for_weapon(&damage(down, bonus, base.damage, everyone)));
+                }
+                Property::DamageImmunity { types, percent } => {
+                    kinds.push(EffectKind::DamageImmunity { change: up, types, percent });
+                }
+                Property::DamageVulnerability { types, percent } => {
+                    kinds.push(EffectKind::DamageImmunity { change: down, types, percent });
+                }
+                Property::DamageReduction { amount, power } => {
+                    kinds.push(EffectKind::DamageReduction { amount, power, left: None });
+                }
+                Property::DamageResistance { types, amount } => {
+                    let weak_to = DamageTypes::NONE;
+                    kinds.push(EffectKind::DamageResistance { types, amount, left: None, weak_to });
+                }
+                Property::BonusFeat(feat) => kinds.push(EffectKind::BonusFeat(feat)),
+                Property::Save { save, amount } => {
+                    kinds.push(EffectKind::Save { change: up, save, amount, against: None, versus: everyone });
+                }
+                Property::SavePenalty { save, amount } => {
+                    kinds.push(EffectKind::Save { change: down, save, amount, against: None, versus: everyone });
+                }
+                Property::Skill { skill, amount } => {
+                    kinds.push(EffectKind::Skill { change: up, skill: Some(skill), amount, versus: everyone });
+                }
+                Property::SkillPenalty { skill, amount } => {
+                    kinds.push(EffectKind::Skill { change: down, skill: Some(skill), amount, versus: everyone });
+                }
+                Property::Immunity(to) => kinds.push(EffectKind::Immunity { to, versus: everyone }),
+                Property::DrainImmunity => {
+                    kinds.extend(immunities([Immunity::NegativeLevel, Immunity::AbilityDecrease]))
+                }
+                // K1 0x004e6ad0.
+                Property::FreedomOfMovement => kinds.extend(immunities([
+                    Immunity::Paralysis,
+                    Immunity::Slow,
+                    Immunity::Entangle,
+                    Immunity::MovementSpeedDecrease,
+                ])),
+                Property::ForceResistance(amount) => {
+                    kinds.push(EffectKind::ForceResistance { change: up, amount });
+                }
+                Property::Regeneration(amount) => {
+                    kinds.push(EffectKind::Regeneration { pool: Pool::HitPoints, amount, interval: 6000 });
+                }
+                Property::ForceRegeneration(amount) => {
+                    kinds.push(EffectKind::Regeneration { pool: Pool::ForcePoints, amount, interval: 6000 });
+                }
+                Property::BoltDeflection(amount) => kinds.push(EffectKind::BoltDeflection { change: up, amount }),
+                Property::BoltDeflectionPenalty(amount) => {
+                    kinds.push(EffectKind::BoltDeflection { change: down, amount });
+                }
+                _ => {}
+            }
+        }
+        // An amount of 0 makes no effect.
+        kinds.retain(|kind| !kind.is_refused(false, |_| false) && !does_nothing(kind));
+        let source = Source { item: Some(item.key), spell: None };
+        kinds.into_iter().map(|kind| Effect { kind, source }).collect()
+    }
+
+    /// Whether someone can wear `item` in `slot`. What else is worn there doesn't matter; see [`Rules::grip`].
+    ///
+    /// # Errors
+    ///
+    /// Says what is in the way, the first thing that the original would name. K1 0x0051aa60.
+    pub fn can_wear(&self, item: &Item, slot: Slot, wearer: &WearerTraits) -> Result<(), WearError> {
+        let base = self.base_item(item.base).filter(|base| base.slots != 0).ok_or(WearError::WrongPlace)?;
+        let has = |feat| wearer.feats.contains(&feat);
+        // Someone who can use everything passes all limits but those of race. K1 0x005145a0, 0x00518210 and 0x00514650.
+        let proficient = has(FeatId::PROFICIENCY_ALL);
+        if !proficient {
+            if let Some(feat) = base.required_feats.iter().find(|feat| !has(**feat)) {
+                return Err(WearError::NeedsFeat(*feat));
+            }
+            if item.has(|property| matches!(property, Property::LimitAlignment(group) if *group != wearer.alignment)) {
+                return Err(WearError::WrongAlignment);
+            }
+            let mut classes = item.active().filter_map(|property| match property {
+                Property::LimitClass(class) => Some(class),
+                _ => None,
+            });
+            let limited = item.has(|property| matches!(property, Property::LimitClass(_)));
+            if limited && !classes.any(|class| wearer.classes.contains(class)) {
+                return Err(WearError::WrongClass);
+            }
+        }
+        self.check_race(item, wearer)?;
+        if !proficient {
+            for property in item.active() {
+                if let Property::LimitFeat(feat) = property
+                    && !has(*feat)
+                {
+                    return Err(WearError::LimitedToFeat(*feat));
+                }
+            }
+        }
+        if base.slots & slot.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
+    }
+
+    /// K1 0x005182f0.
+    fn check_race(&self, item: &Item, wearer: &WearerTraits) -> Result<(), WearError> {
+        let base = self.base_item(item.base).ok_or(WearError::WrongPlace)?;
+        // An item with this power is for droids and humans, whatever its kind says.
+        let for_all = item.has(|property| matches!(property, Property::Power { power: PowerId(129), .. }));
+        let right_kind = match base.wearer {
+            Wearer::Anyone => true,
+            Wearer::Humans => wearer.race == Race::Human,
+            Wearer::Droids => wearer.race == Race::Droid,
+        };
+        let denied = base.denied_subraces.checked_shr(wearer.subrace.into()).is_some_and(|bits| bits & 1 != 0);
+        let limited = item.has(|property| matches!(property, Property::LimitRace(_)));
+        let named = item.has(|property| *property == Property::LimitRace(wearer.race));
+        if (right_kind || for_all) && !denied && (!limited || named) { Ok(()) } else { Err(WearError::WrongRace) }
+    }
+
+    /// Where a weapon goes that is taken in `hand`, and what it replaces. `None` when that isn't possible, which only
+    /// happens when the left hand holds something and the right one nothing.
+    pub fn grip(&self, equipment: &Equipment, weapon: BaseItemId, hand: Slot) -> Option<Grip> {
+        let held = |slot| equipment.get(slot);
+        let new = self.base_item(weapon)?;
+        let Some(right) = held(Slot::RightWeapon) else {
+            return held(Slot::LeftWeapon).is_none().then_some(Grip::Free(Slot::RightWeapon));
+        };
+        let right = self.base_item(right.base)?;
+        if new.needs_both_hands() {
+            return Some(Grip::SwapsBoth);
+        }
+        let alike = right.is_ranged == new.is_ranged;
+        Some(match held(Slot::LeftWeapon) {
+            Some(_) if alike => Grip::Swaps(hand),
+            Some(_) => Grip::SwapsBoth,
+            None if alike && right.can_be_paired() && hand == Slot::LeftWeapon => Grip::Free(Slot::LeftWeapon),
+            None => Grip::Swaps(Slot::RightWeapon),
+        })
+    }
+}
+
+/// What an item costs before a shop changes the price: nothing for a plot item, and at least 1 for any other. `cost` is
+/// the `AddCost` of the template, `factor` what a script has set for this kind of item. K1 0x00554000.
+pub fn item_price(cost: u32, factor: f32, is_plot: bool) -> u32 {
+    if is_plot { 0 } else { ((f64::from(factor) * f64::from(cost)) as u32).max(1) }
+}
+
+fn immunities<const N: usize>(immunities: [Immunity; N]) -> [EffectKind; N] {
+    immunities.map(|to| EffectKind::Immunity { to, versus: Versus::default() })
+}
+
+/// The amounts that the original leaves out when it reads a property.
+fn does_nothing(kind: &EffectKind) -> bool {
+    match kind {
+        EffectKind::Skill { amount, .. }
+        | EffectKind::ForceResistance { amount, .. }
+        | EffectKind::Regeneration { amount, .. }
+        | EffectKind::BoltDeflection { amount, .. } => *amount == 0,
+        EffectKind::Damage { bonus, .. } => bonus.max() == 0,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{item, rules};
+    use crate::{Ability, DamageBonus, DefencePart, Skill};
+
+    const SWORD: u16 = 0;
+    const ARMOR: u16 = 1;
+    const PLATING: u16 = 2;
+    const PISTOL: u16 = 4;
+    const STAFF: u16 = 5;
+
+    fn wearer<'a>(feats: &'a [FeatId], classes: &'a [ClassId]) -> WearerTraits<'a> {
+        WearerTraits { race: Race::Human, subrace: 0, alignment: AlignmentGroup::Light, classes, feats }
+    }
+
+    #[test]
+    fn a_property_of_an_upgrade_works_once_it_is_built_in() {
+        let keen = |upgrade| ItemProperty { property: Property::Keen, upgrade };
+        let mut sword = Item { properties: vec![keen(Some(13))], ..item(1, SWORD, &[]) };
+        assert_eq!(sword.active().count(), 0);
+        sword.upgrades = 1 << 13;
+        assert_eq!(sword.active().count(), 1);
+        sword.properties = vec![keen(None), keen(Some(40))];
+        assert_eq!(sword.active().count(), 1, "there are only 32 places for upgrades");
+    }
+
+    #[test]
+    fn a_staff_gives_its_bonus_to_both_ends() {
+        let rules = rules();
+        let bonus = Property::Attack { amount: 2, versus: Versus::default() };
+        let places = |base| {
+            let effects = rules.worn_effects(&item(1, base, &[bonus]), Slot::RightWeapon);
+            let place = |effect: &Effect| match effect.kind {
+                EffectKind::Attack { weapon, amount: 2, .. } => weapon,
+                _ => None,
+            };
+            effects.iter().map(place).collect::<Vec<_>>()
+        };
+        assert_eq!(places(SWORD), [Some(WeaponPlace::MainHand)]);
+        assert_eq!(places(STAFF), [Some(WeaponPlace::OffHand), Some(WeaponPlace::MainHand)]);
+    }
+
+    #[test]
+    fn armor_bonuses_are_dodge_and_gloves_only_help_bare_hands() {
+        let rules = rules();
+        let defence = Property::Defence { amount: 3, versus: Versus::default(), against: None };
+        let effects = rules.worn_effects(&item(1, ARMOR, &[defence]), Slot::Body);
+        assert!(matches!(effects[0].kind, EffectKind::Defence { part: DefencePart::Dodge, amount: 3, .. }));
+        let attack = Property::Attack { amount: 1, versus: Versus::default() };
+        let place = |slot| match rules.worn_effects(&item(1, 6, &[attack]), slot)[0].kind {
+            EffectKind::Attack { weapon, .. } => weapon,
+            _ => None,
+        };
+        assert_eq!([place(Slot::Hands), place(Slot::Head)], [Some(WeaponPlace::Hands), None]);
+    }
+
+    #[test]
+    fn enhancement_does_the_damage_of_the_weapon() {
+        let rules = rules();
+        let damage = rules.damage_bonus(2);
+        let enhancement = Property::Enhancement { amount: 2, damage, versus: Versus::default() };
+        let effects = rules.worn_effects(&item(1, SWORD, &[enhancement]), Slot::RightWeapon);
+        assert_eq!(effects.len(), 2);
+        assert!(
+            matches!(effects[1].kind, EffectKind::Damage { types: DamageTypes::SLASHING, bonus, .. } if bonus == damage)
+        );
+    }
+
+    #[test]
+    fn an_amount_of_nothing_makes_no_effect() {
+        let nothing = [
+            Property::Ability { ability: Ability::Wisdom, amount: 0 },
+            Property::Skill { skill: Skill::Repair, amount: 0 },
+            Property::Regeneration(0),
+            Property::Damage { bonus: DamageBonus::default(), types: DamageTypes::FIRE, versus: Versus::default() },
+        ];
+        assert_eq!(rules().worn_effects(&item(1, ARMOR, &nothing), Slot::Body), []);
+    }
+
+    #[test]
+    fn an_item_asks_for_feats_and_a_place() {
+        let rules = rules();
+        let sword = item(1, SWORD, &[]);
+        let trained = wearer(&[FeatId(1)], &[]);
+        assert_eq!(rules.can_wear(&sword, Slot::RightWeapon, &trained), Ok(()));
+        assert_eq!(rules.can_wear(&sword, Slot::Head, &trained), Err(WearError::WrongPlace));
+        assert_eq!(rules.can_wear(&sword, Slot::RightWeapon, &wearer(&[], &[])), Err(WearError::NeedsFeat(FeatId(1))));
+        let master = wearer(&[FeatId::PROFICIENCY_ALL], &[]);
+        assert_eq!(rules.can_wear(&sword, Slot::RightWeapon, &master), Ok(()));
+        assert_eq!(rules.can_wear(&item(1, 7, &[]), Slot::Head, &master), Err(WearError::WrongPlace), "no clothing");
+    }
+
+    #[test]
+    fn limits_name_who_may_wear_an_item() {
+        let rules = rules();
+        let feats = [FeatId(1)];
+        let check = |property: &[Property], classes: &[ClassId]| {
+            rules.can_wear(&item(1, SWORD, property), Slot::RightWeapon, &wearer(&feats, classes))
+        };
+        let (scout, rogue) = (ClassId(1), ClassId(2));
+        assert_eq!(check(&[Property::LimitAlignment(AlignmentGroup::Dark)], &[]), Err(WearError::WrongAlignment));
+        assert_eq!(check(&[Property::LimitAlignment(AlignmentGroup::Light)], &[]), Ok(()));
+        let both = [Property::LimitClass(scout), Property::LimitClass(rogue)];
+        assert_eq!(check(&both, &[ClassId(0), rogue]), Ok(()), "one of the classes is enough");
+        assert_eq!(check(&both, &[ClassId(0)]), Err(WearError::WrongClass));
+        assert_eq!(check(&[Property::LimitFeat(FeatId(3))], &[]), Err(WearError::LimitedToFeat(FeatId(3))));
+        assert_eq!(check(&[Property::LimitRace(Race::Droid)], &[]), Err(WearError::WrongRace));
+    }
+
+    #[test]
+    fn droids_and_humans_have_their_own_armor() {
+        let rules = rules();
+        let human = wearer(&[FeatId(1)], &[]);
+        let droid = WearerTraits { race: Race::Droid, ..human };
+        let check = |base, wearer: &WearerTraits| rules.can_wear(&item(1, base, &[]), Slot::Body, wearer);
+        assert_eq!([check(ARMOR, &human), check(PLATING, &droid)], [Ok(()), Ok(())]);
+        assert_eq!([check(ARMOR, &droid), check(PLATING, &human)], [Err(WearError::WrongRace); 2]);
+        let wookiee = WearerTraits { subrace: 1, ..human };
+        assert_eq!(check(ARMOR, &wookiee), Err(WearError::WrongRace), "denied to the subrace with bit 1");
+        let shared = item(1, PLATING, &[Property::Power { power: PowerId(129), uses: crate::Uses::Unlimited }]);
+        assert_eq!(rules.can_wear(&shared, Slot::Body, &human), Ok(()));
+    }
+
+    #[test]
+    fn a_weapon_finds_its_hand() {
+        let rules = rules();
+        let holding = |right: Option<u16>, left: Option<u16>| {
+            let mut equipment = Equipment::default();
+            right.map(|base| equipment.put(Slot::RightWeapon, item(1, base, &[])));
+            left.map(|base| equipment.put(Slot::LeftWeapon, item(2, base, &[])));
+            equipment
+        };
+        let grip = |right, left, new, hand| rules.grip(&holding(right, left), BaseItemId(new), hand);
+        let (right, left) = (Slot::RightWeapon, Slot::LeftWeapon);
+        assert_eq!(grip(None, None, SWORD, left), Some(Grip::Free(right)), "the right hand comes first");
+        assert_eq!(grip(Some(SWORD), None, SWORD, left), Some(Grip::Free(left)));
+        assert_eq!(grip(Some(SWORD), None, PISTOL, left), Some(Grip::Swaps(right)), "no blade beside a blaster");
+        assert_eq!(grip(Some(STAFF), None, SWORD, left), Some(Grip::Swaps(right)), "a staff needs both hands");
+        assert_eq!(grip(Some(SWORD), Some(SWORD), SWORD, left), Some(Grip::Swaps(left)));
+        assert_eq!(grip(Some(SWORD), Some(SWORD), PISTOL, left), Some(Grip::SwapsBoth));
+        assert_eq!(grip(Some(SWORD), None, STAFF, right), Some(Grip::SwapsBoth));
+        assert_eq!(grip(None, Some(SWORD), SWORD, right), None);
+    }
+
+    #[test]
+    fn equipment_keeps_one_item_in_each_place() {
+        let mut equipment = Equipment::default();
+        assert_eq!(equipment.put(Slot::Belt, item(1, ARMOR, &[])), None);
+        equipment.put(Slot::Head, item(2, ARMOR, &[]));
+        let old = equipment.put(Slot::Belt, item(3, ARMOR, &[]));
+        assert_eq!(old.map(|item| item.key), Some(ItemKey(1)));
+        assert_eq!(
+            equipment.iter().map(|(slot, item)| (slot, item.key.0)).collect::<Vec<_>>(),
+            [(Slot::Head, 2), (Slot::Belt, 3)]
+        );
+        assert_eq!(equipment.take(Slot::Head).map(|item| item.key), Some(ItemKey(2)));
+        assert!(equipment.get(Slot::Head).is_none());
+    }
+
+    #[test]
+    fn a_plot_item_is_worth_nothing_and_any_other_something() {
+        assert_eq!([item_price(100, 1.0, true), item_price(100, 1.0, false), item_price(0, 1.0, false)], [0, 100, 1]);
+        assert_eq!(item_price(10, 0.7, false), 6, "0.7 is stored a little too small");
+    }
+}
