@@ -4,6 +4,7 @@ mod crash;
 mod failure;
 mod options;
 mod render;
+mod tools;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -28,12 +29,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if let Err(error) = start_log() {
+    if let Err(error) = start_log(&options) {
         ke_log::warn!("no log file: {error}");
     }
     crash::watch_panics();
     let attended = options.is_attended();
-    let run = panic::catch_unwind(|| Program::open(options).and_then(Program::run));
+    let run = panic::catch_unwind(|| match options.serve {
+        true => Ok(tools::serve()?),
+        false => Program::open(options).and_then(Program::run),
+    });
     match run.unwrap_or(Err(Failure::Panic)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
@@ -54,7 +58,11 @@ fn data_folder() -> io::Result<PathBuf> {
     Ok(PathBuf::from(local).join("kotor-remaster"))
 }
 
-fn start_log() -> io::Result<()> {
+/// Several programs may run without a window at once, so they leave the log file to the one with a window.
+fn start_log(options: &Options) -> io::Result<()> {
+    if options.serve {
+        return ke_log::start(&ke_log::Settings { level: ke_log::Level::Info, file: None, console: true });
+    }
     let file = data_folder().map(|folder| folder.join("engine.log"));
     ke_log::start(&ke_log::Settings { level: ke_log::Level::Info, file: file.as_deref().ok(), console: true })?;
     file.map(|_| ())
@@ -77,6 +85,9 @@ impl Program {
             let _ = events.send(event);
         })?;
         let handle = window.handle();
+        if let Some(label) = &options.tools {
+            tools::listen(label)?;
+        }
         let renderer = thread::Builder::new().name("render".into()).spawn(move || {
             let _closes = ClosesWindow(handle);
             render::run(handle, &happened, &options)

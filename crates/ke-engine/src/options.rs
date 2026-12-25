@@ -11,6 +11,10 @@ pub struct Options {
     pub validate: bool,
     /// Fail in the last frame, or in the first when there is no last one, to see what happens then.
     pub fail: Option<Fault>,
+    /// Run without a window and take commands from standard input.
+    pub serve: bool,
+    /// Take commands from other programs of the same user, who ask for this label.
+    pub tools: Option<String>,
 }
 
 /// A failure to provoke.
@@ -23,18 +27,21 @@ pub enum Fault {
 }
 
 pub const USAGE: &str = "\
-usage: ke-engine [--frames N] [--hidden] [--software] [--validate] [--fail device|panic]
+usage: ke-engine [--frames N] [--hidden] [--software] [--validate] [--fail device|panic] [--tools[=LABEL]]
+       ke-engine --serve
 
   --frames N   end after N frames
   --hidden     never show the window
   --software   draw on the processor, for tests; needs the files of a development build
   --validate   check every graphics call and shader, and fail when one was wrong; needs the same files
-  --fail WHAT  lose the graphics device, or panic, in the last frame";
+  --fail WHAT  lose the graphics device, or panic, in the last frame
+  --tools      let the program ke of the same Windows user give commands: `ke --running describe`
+  --serve      run without a window for the program ke, which starts the engine so by itself";
 
 impl Options {
     /// Whether somebody sits in front of the program who can read and close a message.
     pub fn is_attended(&self) -> bool {
-        !self.hidden && self.frames.is_none()
+        !self.hidden && !self.serve && self.frames.is_none()
     }
 
     /// Reads the arguments that follow the program's name.
@@ -57,7 +64,12 @@ impl Options {
                         _ => return Err("--fail needs device or panic".into()),
                     }
                 }
-                other => return Err(format!("unknown option {other}")),
+                "--serve" => options.serve = true,
+                "--tools" => options.tools = Some("engine".into()),
+                other => match other.strip_prefix("--tools=") {
+                    Some(label) => options.tools = Some(label.into()),
+                    None => return Err(format!("unknown option {other}")),
+                },
             }
         }
         Ok(options)
@@ -74,9 +86,17 @@ mod tests {
 
     #[test]
     fn options_are_read_in_any_order() {
-        let options =
-            Options { frames: Some(30), hidden: true, software: true, validate: false, fail: Some(Fault::Panic) };
-        assert_eq!(parse("--software --frames 30 --hidden --fail panic"), Ok(options));
+        let options = Options {
+            frames: Some(30),
+            hidden: true,
+            software: true,
+            validate: false,
+            fail: Some(Fault::Panic),
+            serve: false,
+            tools: Some("two".into()),
+        };
+        assert_eq!(parse("--software --tools=two --frames 30 --hidden --fail panic"), Ok(options));
+        assert_eq!(parse("--tools").map(|options| options.tools), Ok(Some("engine".into())));
         assert_eq!(parse(""), Ok(Options::default()));
     }
 

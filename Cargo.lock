@@ -25,6 +25,8 @@ dependencies = [
  "ke-hlsl",
  "ke-log",
  "ke-platform",
+ "ke-reflect",
+ "ke-tools",
 ]
 
 [[package]]

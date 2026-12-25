@@ -10,6 +10,8 @@ publish.workspace = true
 ke-gpu.workspace = true
 ke-log.workspace = true
 ke-platform.workspace = true
+ke-reflect.workspace = true
+ke-tools.workspace = true
 
 [build-dependencies]
 ke-hlsl.workspace = true

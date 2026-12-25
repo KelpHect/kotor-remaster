@@ -1,8 +1,13 @@
 //! Starts the built program the way a player's PC does.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::{env, fs};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
+
+use ke_reflect::json::AnyJson;
+use ke_tools::{Engine, Request, Response};
 
 /// An empty folder that is deleted at the end.
 struct Folder(PathBuf);
@@ -102,4 +107,44 @@ fn a_panic_ends_the_program_with_a_report() {
     ] {
         assert!(report.contains(fact), "no \"{fact}\" in:\n{report}");
     }
+}
+
+/// Asks for the version and gives the answer as text.
+fn version(engine: &mut Engine) -> String {
+    let request = Request { command: "version".to_owned(), arguments: AnyJson::default(), time_limit: 20.0 };
+    match engine.call(&request) {
+        Response::Answer(answer) => answer.to_string(),
+        Response::Failure(failure) => panic!("{failure}"),
+    }
+}
+
+#[test]
+fn it_answers_the_program_that_started_it_without_a_window() {
+    let program = OsStr::new(env!("CARGO_BIN_EXE_ke-engine"));
+    let mut engine = Engine::start(program, &["--serve"]).expect("the program starts");
+    let answer = version(&mut engine);
+    assert!(answer.starts_with(r#"{"name": "ke-engine", "version": ""#), "{answer}");
+}
+
+#[test]
+fn tools_reach_a_program_that_was_started_for_them() {
+    let data = Folder::new("tools");
+    let label = format!("test-{}", std::process::id());
+    let start = |options: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ke-engine"));
+        command.args(["--software", "--hidden"]).args(options).env("LOCALAPPDATA", &data.0).stderr(Stdio::null());
+        command.spawn().expect("the program starts")
+    };
+    let mut program = start(&[&format!("--tools={label}")]);
+    let started = Instant::now();
+    let mut engine = loop {
+        match Engine::connect(&label) {
+            Ok(engine) => break engine,
+            Err(failure) => assert!(started.elapsed() < Duration::from_secs(30), "{failure}"),
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(version(&mut engine).contains("ke-engine"));
+    program.kill().and_then(|()| program.wait()).expect("it can be stopped");
+    assert!(Engine::connect(&label).is_err(), "it has gone");
 }
