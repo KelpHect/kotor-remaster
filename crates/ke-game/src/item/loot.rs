@@ -107,7 +107,7 @@ pub(crate) fn leave_remains(world: &mut World, content: &Content, who: ObjectId)
     let is_creature = object.creature().is_some();
     let (place, direction) = (object.position(), object.orientation);
     // The original keeps only the lowest byte of the appearance.
-    let part = Placeable { appearance: look.unwrap_or(3) as u8 as i32, ..Placeable::default() };
+    let part = Placeable { appearance: look.unwrap_or(3) as u8 as i32, usable: true, ..Placeable::default() };
     let mut remains = Object::new(Kind::Placeable(Box::new(part)), "Body Bag").at(place);
     remains.orientation = direction;
     remains.faction = 1;

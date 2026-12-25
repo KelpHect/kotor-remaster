@@ -6,7 +6,7 @@ use common::goods::{CREDITS, MEDPAC, SWORD};
 use common::{Code, Play, nothing, ran};
 use ke_formats::gff::Value;
 use ke_formats::{Game, ResType};
-use ke_frame::{ItemCommand, ObjectId};
+use ke_frame::{Command, ItemCommand, ObjectId, PlayerAction};
 use ke_game::combat;
 use ke_game::item::{self, Screen};
 use ke_game::object::{Hook, Object, ObjectType};
@@ -151,6 +151,11 @@ fn the_dead_leave_behind_what_their_template_says() {
     let placeable = play.world.objects.get(bag).and_then(Object::placeable).expect("a placeable");
     assert_eq!((placeable.appearance, placeable.contents.vanishes, placeable.contents.owner), (3, true, guard));
     assert_eq!(play.world.objects.by_tag(b"relic").len(), 0, "the rest is gone with them");
+    let place = play.world.objects.get(bag).expect("a bag").position();
+    play.world.objects.set_position(hero, place);
+    play.obey(Command::Act { action: PlayerAction::Use, target: bag });
+    steps(&mut play, 60);
+    assert_eq!(play.world.supplies.screen, Some(Screen::Container(bag)), "the player looks into it");
 }
 
 #[test]
