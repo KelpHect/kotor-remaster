@@ -857,9 +857,15 @@ Cells actionFollowLeader(ActionCall& call)
     return ActionCall::none();
 }
 
-// ACT_700 ActionBarkString(strRef) 0052c6a0: queued, so it waits its turn.
+// ACT_700 ActionBarkString(strRef) 0052c6a0: queued, so it waits its turn; asked for by anything but a creature, or while a
+// conversation is on, it does nothing. It takes one integer off the stack and fails on any other type (005d24c0), which ends
+// the script: k_plev_corpse1 passes a speaker in front of its text, and the game shows nothing there.
 Cells actionBarkString(ActionCall& call)
 {
+    if (!call.hasArg(0) || call.args[0].front().type != script::ValueType::Int || !call.api().isCreature(call.self())
+        || call.api().dialogueActive()) {
+        return ActionCall::none();
+    }
     ActorAction action;
     action.kind = ActorActionKind::BarkString;
     action.animation = static_cast<std::int32_t>(call.intArg(0));

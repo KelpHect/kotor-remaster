@@ -3818,6 +3818,10 @@ int runRemainingActionsFamilyTest(GameSession& game)
         tickFor(game, 0.2f);
         check(api.sim().presentation.lastBarkStrref == 10242, "bark_shown");
         check(api.sim().presentation.lastBarkSpeaker == trask, "bark_speaker");
+        // An object on top of the stack ends the script (k_plev_corpse1): its text is not shown.
+        as(trask, 700, {obj(trask), num(1075)});
+        tickFor(game, 0.2f);
+        check(api.sim().presentation.lastBarkStrref == 10242, "bark_takes_one_integer");
     }
 
     // ActionEquipMostDamagingMelee/Ranged (399, 400): the blaster above is the player's.
