@@ -361,3 +361,25 @@ fn animations_show_one_picture_after_the_other() {
     assert_eq!(shown, [red, red, blue, blue, red], "four steps for each");
     studio.assert_clean();
 }
+
+#[test]
+fn rooms_draw_what_lets_light_through_after_what_does_not() {
+    let sheet =
+        |texture, height| model(&[Sheet { glow: Vec3::ONE, ..Sheet::floor(texture, Vec3::new(0.0, 0.0, height)) }]);
+    let ([glass_mdl, glass_mdx], [wall_mdl, wall_mdx]) = (sheet("glass", 0.5), sheet("wall", 0.0));
+    let files = [
+        // The texture of the glass is made first, because its room is the first one.
+        ("area.lyt", b"beginlayout\nroomcount 2\n front 0 0 0\n back 0 0 0\ndonelayout\n".to_vec()),
+        ("front.mdl", glass_mdl),
+        ("front.mdx", glass_mdx),
+        ("back.mdl", wall_mdl),
+        ("back.mdx", wall_mdx),
+        ("glass.tga", plain([200, 0, 0, 128])),
+        ("wall.tga", plain([0, 0, 200, 255])),
+    ];
+    let mut studio = Studio::new("order", &files);
+    let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    let picture = studio.picture(&in_room(), &in_room(), 1.0, above);
+    assert_eq!(color(&picture, MIDDLE, MIDDLE), [100, 0, 100], "the wall is seen through the glass");
+    studio.assert_clean();
+}

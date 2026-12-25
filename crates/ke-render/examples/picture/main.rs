@@ -240,10 +240,16 @@ impl Studio {
             snapshot
         };
         let camera = camera(&wanted.camera, &self.assets)?;
+        let mut output = Output::default();
+        let mut step = |world: &mut World| ke_game::step(world, &content, &StepInput::default(), &mut output);
+        // The first step puts the player into the area.
+        if options.steps > 0 {
+            step(&mut world);
+        }
         let mut before = look(&world);
         // The first frames ask for what they need, until everything is there.
         loop {
-            self.draw(&before, &before, camera, None)?;
+            self.draw(&before, &before, -2.0, camera, None)?;
             if self.renderer.is_complete() {
                 break;
             }
@@ -251,21 +257,25 @@ impl Studio {
                 return Err("loading takes too long".into());
             }
         }
-        let mut output = Output::default();
-        for _ in 0..options.steps {
-            ke_game::step(&mut world, &content, &StepInput::default(), &mut output);
+        // Lamps need up to a second until they shine with all their light.
+        for seconds in [-1.0, 0.0] {
+            self.draw(&before, &before, seconds, camera, None)?;
+        }
+        for _ in 1..options.steps {
+            step(&mut world);
             let after = look(&world);
-            self.draw(&before, &after, camera, None)?;
+            self.draw(&before, &after, seconds(&after), camera, None)?;
             before = after;
         }
         for _ in 0..options.frames {
-            self.draw(&before, &before, camera, Some(options))?;
+            self.draw(&before, &before, seconds(&before), camera, Some(options))?;
         }
-        let picture = self.draw(&before, &before, camera, Some(options))?.ok_or("there is no picture")?;
+        let picture =
+            self.draw(&before, &before, seconds(&before), camera, Some(options))?.ok_or("there is no picture")?;
         if options.times {
             // The graph knows the times of a frame when the third one after it starts.
             for _ in 0..3 {
-                self.draw(&before, &before, camera, Some(options))?;
+                self.draw(&before, &before, seconds(&before), camera, Some(options))?;
             }
             for time in self.graph.times() {
                 println!("{:>8.3} ms GPU {:>8.3} ms CPU  {}", ms(time.gpu), ms(time.cpu), time.name);
@@ -282,13 +292,14 @@ impl Studio {
         &mut self,
         before: &Snapshot,
         after: &Snapshot,
+        seconds: f32,
         camera: Camera,
         last: Option<&Options>,
     ) -> Result<Option<Picture>, Box<dyn Error>> {
         let target = if last.is_some() { &self.target } else { &self.preview };
         let mut frame = self.graph.begin(last.map_or(Extent::new(64, 36), |options| options.size))?;
         let output = frame.output(target);
-        let shot = Shot { before, after, fraction: 1.0, camera, seconds: after.step as f32 / 60.0 };
+        let shot = Shot { before, after, fraction: 1.0, camera, seconds };
         self.renderer.draw(&mut frame, &shot, output)?;
         if let Some(name) = last.and_then(|options| options.buffer.as_deref()) {
             let texture = frame.find_texture(name).ok_or(format!("the frame has no texture {name}"))?;
@@ -298,6 +309,11 @@ impl Studio {
         frame.run(&self.workers)?;
         Ok(capture.map(|capture| capture.wait()).transpose()?)
     }
+}
+
+/// The time of the effects in a step.
+fn seconds(snapshot: &Snapshot) -> f32 {
+    snapshot.step as f32 / 60.0
 }
 
 fn ms(time: Duration) -> f64 {

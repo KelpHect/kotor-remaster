@@ -1,7 +1,8 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use ke_anim::Moment;
-use ke_assets::{Handle, Hold, Priority, Texture};
+use ke_assets::{Handle, Hold, Material, Priority, Texture};
 use ke_formats::{FormatError, Lyt, ResRef, ResType, Vis};
 use ke_math::{Affine3, Vec2, Vec3};
 
@@ -140,17 +141,31 @@ impl Area {
         self.rooms.iter_mut().for_each(|room| room.figure.leave(stock));
     }
 
-    /// Puts the solid parts into the order of the original: first the background, then by texture in the order in which
-    /// the textures were loaded, and what has no texture last (K1 0x0046bdf0, 0x00455710). It counts, because surfaces that
-    /// let something shine through hide what is drawn behind them later.
+    /// Puts the solid parts into the order of the original: first the background, then by the mean alpha of their textures, solid
+    /// ones first, and last what has no texture (K1 0x0046bdf0, 0x00455710, 0x0041e9c0). Textures with the same mean follow
+    /// each other as they were made. It counts, because surfaces that let something shine through hide what is drawn behind them
+    /// later.
     fn sort(&mut self, stock: &Stock) {
-        let mut ranks = HashMap::new();
+        let handle = |name: ResRef| stock.assets.handle::<Texture>(name.as_str());
+        let mut made = HashMap::new();
         for (model, _) in self.rooms.iter().filter_map(|room| room.figure.loaded()) {
             for texture in model.asset.meshes.iter().filter_map(|mesh| mesh.material.texture) {
-                let next = ranks.len();
-                ranks.entry(texture).or_insert(next);
+                let next = made.len();
+                made.entry(handle(texture)).or_insert(next);
             }
         }
+        let turn = |look: &Material| {
+            let texture = look.texture.map(handle).and_then(|handle| Some((handle, stock.textures.get(handle)?)));
+            match texture {
+                _ if look.background => Turn::Background,
+                Some((handle, texture)) => Turn::Textured {
+                    // The bits of numbers from 0 up are in the order of the numbers.
+                    alpha: Reverse(texture.asset.alpha_mean.max(0.0).to_bits()),
+                    made: made[&handle],
+                },
+                None => Turn::Plain,
+            }
+        };
         let mut solid = Vec::new();
         for room in self.active.iter().map(|room| &self.rooms[*room]) {
             let Some((model, skeleton)) = room.figure.loaded() else { continue };
@@ -160,17 +175,23 @@ impl Area {
                 room.figure.solid_pieces().map(|(mesh, piece)| (&model.asset.meshes[mesh], piece)).collect();
             // Within a room the original goes from one level of the tree to the next (K1 0x00453f10).
             pieces.sort_by_key(|(mesh, _)| depth(mesh.node));
-            solid.extend(pieces.into_iter().map(|(mesh, piece)| {
-                let look = &mesh.material;
-                let is_there = |name: &ResRef| stock.textures.get(stock.assets.handle(name.as_str())).is_some();
-                let rank = look.texture.filter(is_there).and_then(|name| ranks.get(&name).copied());
-                let place = if look.background { (0, 0) } else { rank.map_or((2, 0), |rank| (1, rank)) };
-                (place, piece)
-            }));
+            solid.extend(pieces.into_iter().map(|(mesh, piece)| (turn(&mesh.material), piece)));
         }
-        solid.sort_by_key(|(place, _)| *place);
+        solid.sort_by_key(|(turn, _)| *turn);
         self.solid = solid.into_iter().map(|(_, piece)| piece).collect();
     }
+}
+
+/// When a solid part of a room is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Turn {
+    Background,
+    Textured {
+        alpha: Reverse<u32>,
+        made: usize,
+    },
+    /// Without a texture.
+    Plain,
 }
 
 impl Room {
