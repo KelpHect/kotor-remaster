@@ -10,10 +10,12 @@ use ke_formats::objects::{
 use ke_frame::ObjectId;
 use ke_rules::{Equipment, Sheet};
 
-use super::{Creature, Door, Hook, Hooks, Item, Kind, Object, Placeable, direction};
+use super::{Creature, Hook, Hooks, Item, Kind, Lock, Object, direction};
 use crate::ai::{Routine, Senses};
 use crate::content::Content;
+use crate::door::{Door, Leaf};
 use crate::module::Passage;
+use crate::placeable::{Placeable, Pose};
 use crate::random::Random;
 use crate::trigger::Trigger;
 
@@ -43,7 +45,10 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
     routine.senses = senses(from, content);
     let part = Creature {
         appearance: from.appearance.into(),
+        last_name: from.last_name.clone(),
         gender: from.gender.into(),
+        size: from.state.size,
+        challenge_rating: from.challenge_rating,
         sheet,
         force_points: points.force,
         encounter: ObjectId::INVALID,
@@ -83,9 +88,10 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         (Hook::UserDefined, on_user_defined),
         (Hook::Blocked, on_blocked),
     ]);
+    object.name = from.first_name.clone();
     object.faction = from.faction.unwrap_or(u16::MAX).into();
-    object.immortal = from.min_1_hp;
     object.plot = from.plot;
+    object.immortal = from.min_1_hp;
     (object.hit_points, object.max_hit_points) = (points.hits, points.most_hits);
     Some(object)
 }
@@ -127,13 +133,20 @@ fn senses(from: &Utc, content: &Content) -> Senses {
 
 /// An item.
 pub(crate) fn item(from: &Uti, content: &Content) -> Object {
-    Object::new(Kind::Item(Box::new(Item { base: from.base_item, ..Item::default() })), content.encode(&from.tag))
+    let part = Item { base: from.base_item, ..Item::default() };
+    let mut object = Object::new(Kind::Item(Box::new(part)), content.encode(&from.tag));
+    object.name = from.name.clone();
+    object.plot = from.plot;
+    object
 }
 
 /// A door.
 pub(crate) fn door(from: &Utd, content: &Content) -> Object {
-    let passage = Passage::of_door(&from.link, content);
-    let part = Door { appearance: from.generic_type.into(), fixed: from.is_static, passage };
+    let mut part = Door::standing(Leaf::from_file(from.open_state));
+    part.appearance = from.generic_type.into();
+    part.fixed = from.is_static;
+    part.lock = Lock::new(&from.lock, content);
+    part.passage = Passage::of_door(&from.link, content);
     let mut object = Object::new(Kind::Door(Box::new(part)), content.encode(&from.tag));
     let DoorScripts {
         on_closed,
@@ -169,9 +182,10 @@ pub(crate) fn door(from: &Utd, content: &Content) -> Object {
         (Hook::FailToOpen, on_fail_to_open),
         (Hook::Dialogue, on_dialogue),
     ]);
+    object.name = from.name.clone();
     object.faction = from.faction as i32;
-    object.immortal = from.min_1_hp;
     object.plot = from.plot;
+    object.immortal = from.min_1_hp;
     // It has at most as many hit points as when it is whole (K1 0x0058a1f0).
     let points = from.current_hit_points.min(from.hit_points);
     (object.hit_points, object.max_hit_points) = (points.into(), from.hit_points.into());
@@ -183,7 +197,16 @@ pub(crate) fn placeable(from: &Utp, content: &Content) -> Object {
     let hostile = content
         .table("placeables")
         .and_then(|table| table.int(usize::try_from(from.appearance).ok()?, table.column("Hostile")));
-    let part = Placeable { appearance: from.appearance as i32, fixed: from.is_static, hostile: hostile == Some(1) };
+    let part = Placeable {
+        appearance: from.appearance as i32,
+        bearing: 0.0,
+        usable: from.is_usable,
+        hostile: hostile == Some(1),
+        // One that is open says so in a saved game.
+        pose: if from.is_open { Pose::Open } else { Pose::from_file(from.animation_state) },
+        lock: Lock::new(&from.lock, content),
+        lit: from.light_is_on.unwrap_or_default(),
+    };
     let mut object = Object::new(Kind::Placeable(Box::new(part)), content.encode(&from.tag));
     let PlaceableScripts {
         on_closed,
@@ -223,9 +246,10 @@ pub(crate) fn placeable(from: &Utp, content: &Content) -> Object {
         (Hook::MineTriggered, on_trap_triggered),
         (Hook::FailToOpen, on_fail_to_open),
     ]);
+    object.name = from.name.clone();
     object.faction = from.faction as i32;
-    object.immortal = from.min_1_hp;
     object.plot = from.plot;
+    object.immortal = from.min_1_hp;
     (object.hit_points, object.max_hit_points) = (from.current_hit_points.into(), from.hit_points.into());
     object
 }
@@ -233,6 +257,7 @@ pub(crate) fn placeable(from: &Utp, content: &Content) -> Object {
 /// A trigger. Its ground comes from the area.
 pub(crate) fn trigger(from: &Utt, content: &Content) -> Object {
     let mut object = Object::new(Kind::Trigger(Box::new(Trigger::read(from, content))), content.encode(&from.tag));
+    object.name = from.name.clone();
     let TriggerScripts { on_heartbeat, on_enter, on_exit, on_user_defined, on_trap_triggered, on_disarm, on_click } =
         from.scripts;
     object.hooks = hooks([
@@ -251,6 +276,7 @@ pub(crate) fn trigger(from: &Utt, content: &Content) -> Object {
 /// An encounter.
 pub(crate) fn encounter(from: &Ute, content: &Content) -> Object {
     let mut object = Object::new(Kind::Encounter, content.encode(&from.tag));
+    object.name = from.name.clone();
     let EncounterScripts { on_entered, on_exit, on_heartbeat, on_exhausted, on_user_defined } = from.scripts;
     object.hooks = hooks([
         (Hook::Enter, on_entered),
@@ -266,6 +292,7 @@ pub(crate) fn encounter(from: &Ute, content: &Content) -> Object {
 /// A waypoint, at its place.
 pub(crate) fn waypoint(from: &Utw, content: &Content) -> Object {
     let mut object = Object::new(Kind::Waypoint, content.encode(&from.tag)).at(from.position);
+    object.name = from.name.clone();
     object.orientation = from.orientation;
     object
 }
@@ -278,6 +305,7 @@ pub(crate) fn sound(from: &Uts, content: &Content) -> Object {
 /// A shop.
 pub(crate) fn store(from: &Utm, content: &Content) -> Object {
     let mut object = Object::new(Kind::Store, content.encode(&from.tag));
+    object.name = from.name.clone();
     object.hooks = hooks([(Hook::Open, from.on_open)]);
     object
 }

@@ -31,22 +31,35 @@ pub(crate) mod creature;
 pub(crate) mod handlers;
 mod hook;
 mod locals;
+pub(crate) mod lock;
+mod solid;
+mod sounds;
 mod store;
 pub(crate) mod template;
+pub(crate) mod touch;
 
 use ke_formats::ResRef;
+use ke_formats::gff::{Gender, LocString};
 use ke_frame::ObjectId;
 use ke_math::{Vec3, real};
 use ke_reflect::Reflect;
 use ke_script::Text;
 
+pub use crate::door::Door;
+pub use crate::placeable::Placeable;
 pub use creature::{Creature, by_rules};
 pub use hook::{Hook, Hooks};
 pub use locals::Locals;
+pub use lock::Lock;
+pub(crate) use solid::Meshes;
+pub use solid::Solid;
+pub(crate) use sounds::Noise;
 pub use store::{Objects, Origin};
+pub use touch::Touch;
 
 use crate::clock::Time;
 use crate::combat::Harm;
+use crate::content::Content;
 use crate::event::Last;
 use crate::module::Passage;
 use crate::task::Tasks;
@@ -71,6 +84,8 @@ pub struct Object {
     pub orientation: Vec3,
     /// The template it was made from.
     pub template: ResRef,
+    /// What the player reads as its name, or as the first name of a creature.
+    pub name: LocString,
     /// Its scripts.
     pub hooks: Hooks,
     /// The variables scripts keep on it.
@@ -79,12 +94,14 @@ pub struct Object {
     pub hit_points: i32,
     /// Its hit points when it is whole.
     pub max_hit_points: i32,
+    /// Whether nothing can hurt it.
+    pub plot: bool,
     /// Whether it always keeps one hit point.
     pub immortal: bool,
-    /// Whether the story protects it: nothing hurts it.
-    pub plot: bool,
     /// Who did what to it last.
     pub harm: Harm,
+    /// K2: whether creatures notice it from any distance, when nothing is in between.
+    pub always_noticed: bool,
     /// The row of its faction in `repute.2da`.
     pub faction: i32,
     /// What becomes of it when it dies.
@@ -111,13 +128,15 @@ impl Object {
             kind,
             orientation: Vec3::X,
             template: ResRef::default(),
+            name: LocString::default(),
             hooks: Hooks::default(),
             locals: Locals::default(),
             hit_points: 1,
             max_hit_points: 1,
-            immortal: false,
             plot: false,
+            immortal: false,
             harm: Harm::default(),
+            always_noticed: false,
             faction: 0,
             remains: Remains::default(),
             ears: Ears::default(),
@@ -160,6 +179,13 @@ impl Object {
     /// Its type.
     pub fn object_type(&self) -> ObjectType {
         self.kind.object_type()
+    }
+
+    /// What the player reads as its name: for a creature the first and the last name (K1 0x00578870).
+    pub fn full_name(&self, content: &Content, gender: Gender) -> Text {
+        let first = content.words(&self.name, gender);
+        let last = self.creature().map(|creature| content.words(&creature.last_name, gender)).unwrap_or_default();
+        if first.is_empty() || last.is_empty() { first.join(&last) } else { first.join(&" ".into()).join(&last) }
     }
 
     /// Where it leads, when it is a door or a trigger that is a way out of the area.
@@ -276,6 +302,8 @@ pub struct Ears {
     pub open: bool,
     /// The patterns, and the numbers that its script gets when one of them is said.
     pub patterns: Vec<(i32, Text)>,
+    /// The parts of what was said last that stood in the place of a wild card.
+    pub matched: Vec<Text>,
 }
 
 impl Ears {
@@ -295,26 +323,4 @@ pub struct Item {
     pub base: i32,
     /// Who has it. Nobody has an item that lies in the area.
     pub holder: ObjectId,
-}
-
-/// What only doors have.
-#[derive(Clone, Debug, Default, PartialEq, Reflect)]
-pub struct Door {
-    /// The row in `genericdoors.2da`.
-    pub appearance: i32,
-    /// Whether it never changes. The original doesn't update such doors.
-    pub fixed: bool,
-    /// Where it leads, when it is a way out of the area.
-    pub passage: Option<Passage>,
-}
-
-/// What only placeables have.
-#[derive(Clone, Debug, Default, PartialEq, Reflect)]
-pub struct Placeable {
-    /// The row in `placeables.2da`.
-    pub appearance: i32,
-    /// Whether it is only scenery. The original doesn't update such placeables.
-    pub fixed: bool,
-    /// Whether it can be anybody's enemy. Its appearance says so (K1 0x00587170).
-    pub hostile: bool,
 }

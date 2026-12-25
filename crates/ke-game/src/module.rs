@@ -133,6 +133,11 @@ fn information(content: &Content) -> Option<&Ifo> {
     content.get(ResId::new(ResRef::new("module")?, ResType::IFO))
 }
 
+/// Where the module begins for a party that comes from nowhere in particular, and which way it looks then.
+pub(crate) fn start(content: &Content) -> Option<(Vec3, Vec3)> {
+    information(content).map(|information| (information.entry_position, information.entry_direction.extend(0.0)))
+}
+
 /// The name of the area's files. A module has one area.
 pub(crate) fn area_name(content: &Content) -> Option<ResRef> {
     information(content)?.areas.first().map(|area| area.name).filter(|name| !name.is_empty())
@@ -268,7 +273,7 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
         let mut door = template::door(from, content).at(place.position);
         door.orientation = template::bearing(place.bearing);
         if let Some(part) = door.door_mut() {
-            part.passage = Passage::of_door(&place.link, content);
+            (part.bearing, part.passage) = (place.bearing, Passage::of_door(&place.link, content));
         }
         // K2 can give each its own name (K2 0x00619e60).
         match &place.k2_tag {
@@ -303,6 +308,9 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
     add_all(world, content, &area.placeables, |from, place, _| {
         let mut placeable = template::placeable(from, content).at(place.position);
         placeable.orientation = template::bearing(place.bearing);
+        if let Some(part) = placeable.placeable_mut() {
+            part.bearing = place.bearing;
+        }
         placeable
     });
     add_all(world, content, &area.stores, |from, place, _| {

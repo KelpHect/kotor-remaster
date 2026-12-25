@@ -2,7 +2,7 @@
 
 #![allow(dead_code, reason = "each test program uses a part of it")]
 
-use ke_formats::{Game, ResId, ResRef, ResType};
+use ke_formats::{Game, ResId, ResRef, ResType, TwoDa};
 use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::object::{Hook, Kind, Object};
@@ -39,6 +39,17 @@ impl Play {
         self.world.objects.get_mut(id).expect("it is there").hooks.set(hook, resref(script));
     }
 
+    /// Adds a table, from its text.
+    pub fn table(&mut self, name: &str, text: &str) {
+        let table = TwoDa::read(text.as_bytes()).expect("a table");
+        self.content.insert(ResId::new(resref(name), ResType::TWO_DA), table);
+    }
+
+    /// An object that has to be there, to change it.
+    pub fn object(&mut self, id: ObjectId) -> &mut Object {
+        self.world.objects.get_mut(id).expect("it is there")
+    }
+
     /// Adds an object to the area.
     pub fn place(&mut self, kind: Kind, tag: &str, x: f32) -> ObjectId {
         let id = self.world.add(Object::new(kind, tag).at(Vec3::new(x, 0.0, 0.0)));
@@ -69,7 +80,17 @@ impl Play {
 
     /// Makes one step and gives back which scripts ran on which objects, pieces included.
     pub fn step(&mut self) -> Vec<(String, ObjectId)> {
-        step(&mut self.world, &self.content, &StepInput::default(), &mut self.output);
+        self.step_with(Vec::new())
+    }
+
+    /// Runs a script on an object and makes a step. Gives back the same.
+    pub fn run(&mut self, script: &str, object: ObjectId) -> Vec<(String, ObjectId)> {
+        self.step_with(vec![Command::RunScript { script: resref(script), object }])
+    }
+
+    /// Makes one step with these commands. Gives back the same.
+    pub fn step_with(&mut self, commands: Vec<Command>) -> Vec<(String, ObjectId)> {
+        step(&mut self.world, &self.content, &StepInput { commands, ..StepInput::default() }, &mut self.output);
         self.runs()
     }
 

@@ -47,6 +47,18 @@ impl Routine {
     }
 }
 
+/// Runs the heartbeat script of a creature now. The next one is due as long after that as it would have been after the
+/// last (K2 0x00679810).
+fn force_heartbeat(ctx: &mut Ctx<'_>, id: ObjectId) {
+    if ctx.world.objects.get(id).is_some_and(|object| object.creature().is_some()) {
+        ctx.run_hook(id, Hook::Heartbeat);
+        let now = ctx.world.clock.now();
+        if let Some(routine) = routine_of(&mut ctx.world.objects, id) {
+            routine.beat = Some(now);
+        }
+    }
+}
+
 /// Three seconds and a random part of 1.2 more (K1 0x004eb6e0).
 fn next_interval(random: &mut Random) -> u32 {
     3000 + random.below(1200) as u32

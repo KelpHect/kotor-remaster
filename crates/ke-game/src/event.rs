@@ -12,8 +12,9 @@ use crate::ai;
 use crate::area;
 use crate::clock::Time;
 use crate::combat;
+use crate::door;
 use crate::module;
-use crate::object::{Hook, ObjectType};
+use crate::object::{Hook, ObjectType, Touch};
 use crate::script::{Ctx, Table};
 use crate::trigger;
 
@@ -47,6 +48,10 @@ pub enum What {
     Signal(Signal),
     /// It is taken out of the world.
     Destroy,
+    /// It is opened, when it is a door. A lock doesn't matter any more.
+    Open,
+    /// It is closed, when it is a door.
+    Close,
 }
 
 /// Something an object hears of.
@@ -72,6 +77,8 @@ pub enum Signal {
     Cross(ObjectId, u8),
     /// Something of a fight happens to it.
     Combat(combat::News),
+    /// Somebody did something to it, as one does with doors and boxes.
+    Touched(Touch),
 }
 
 /// How a creature noticed or lost another.
@@ -91,7 +98,7 @@ pub enum Sense {
 /// also from scripts that another event started later.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Last {
-    /// Who came in last.
+    /// Who came in last. For a door it is who last clicked it or failed to open it.
     pub entering: ObjectId,
     /// Who left last.
     pub exiting: ObjectId,
@@ -101,6 +108,16 @@ pub struct Last {
     pub perceived: ObjectId,
     /// How.
     pub sense: Option<Sense>,
+    /// Who opened it last. For a door it is also who used it last.
+    pub opened_by: ObjectId,
+    /// Who closed it last.
+    pub closed_by: ObjectId,
+    /// Who locked it last.
+    pub locked_by: ObjectId,
+    /// Who unlocked it last.
+    pub unlocked_by: ObjectId,
+    /// Who used it last.
+    pub used_by: ObjectId,
 }
 
 impl Events {
@@ -161,6 +178,8 @@ fn deliver(ctx: &mut Ctx<'_>, event: Event) {
         What::Run(piece) => ctx.resume(piece, target),
         What::Signal(signal) => hear(ctx, caller, target, signal),
         What::Destroy => area::destroy(ctx, target),
+        What::Open => door::open(ctx, target, caller),
+        What::Close => door::close(ctx, target, caller),
     }
 }
 
@@ -204,6 +223,10 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
         }
         Signal::Cross(creature, number) => return module::finish_crossing(ctx, target, creature, number),
         Signal::Combat(news) => return combat::hear(ctx, caller, target, news),
+        Signal::Touched(touch) => match touch.hear(object, caller) {
+            Some(hook) => hook,
+            None => return,
+        },
     };
     ctx.run_hook(target, hook);
 }
@@ -223,6 +246,8 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::SignalEvent, signal_event);
     table.add(Action::GetUserDefinedEventNumber, |ctx: &mut Ctx<'_>| last(ctx).user_defined);
     table.add(Action::GetEnteringObject, |ctx: &mut Ctx<'_>| last(ctx).entering);
+    // The original has one function for both (K1 0x00537ee0).
+    table.add(Action::GetClickingObject, |ctx: &mut Ctx<'_>| last(ctx).entering);
     table.add(Action::GetExitingObject, |ctx: &mut Ctx<'_>| last(ctx).exiting);
     table.add(Action::GetLastPerceived, |ctx: &mut Ctx<'_>| last(ctx).perceived);
     table.add(Action::GetLastPerceptionSeen, |ctx: &mut Ctx<'_>| last(ctx).sense == Some(Sense::Seen));

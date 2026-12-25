@@ -16,6 +16,7 @@ use ke_script::{Program, Text};
 
 use crate::ground::Ground;
 use crate::module;
+use crate::object::Meshes;
 
 /// Everything a step may need to know from the files of the game.
 ///
@@ -28,6 +29,7 @@ pub struct Content {
     texts: Option<Arc<TalkTable>>,
     rules: OnceLock<Option<Rules>>,
     ground: OnceLock<Option<Ground>>,
+    meshes: OnceLock<Meshes>,
 }
 
 struct Entry {
@@ -107,7 +109,7 @@ templates! { Utc UTC Utd UTD Ute UTE Uti UTI Utm UTM Utp UTP Uts UTS Utt UTT }
 
 impl Content {
     /// The types of files that the simulation uses.
-    const KINDS: [ResType; 15] = [
+    const KINDS: [ResType; 16] = [
         ResType::NCS,
         ResType::DWK,
         ResType::TWO_DA,
@@ -123,11 +125,19 @@ impl Content {
         ResType::UTS,
         ResType::UTT,
         ResType::UTW,
+        ResType::PWK,
     ];
 
     /// Content of a game that has nothing in it yet.
     pub fn new(game: Game) -> Self {
-        Self { game, entries: BTreeMap::new(), texts: None, rules: OnceLock::new(), ground: OnceLock::new() }
+        Self {
+            game,
+            entries: BTreeMap::new(),
+            texts: None,
+            rules: OnceLock::new(),
+            ground: OnceLock::new(),
+            meshes: OnceLock::new(),
+        }
     }
 
     /// Reads all files that the simulation uses from an install in which a module is mounted. This is the slow part of
@@ -236,6 +246,11 @@ impl Content {
             (!rooms.is_empty()).then(|| Ground::new(rooms, opaque.map(|row| row as u32)))
         };
         self.ground.get_or_init(load).as_ref()
+    }
+
+    /// The walkmeshes of all kinds of doors and placeables.
+    pub(crate) fn meshes(&self) -> &Meshes {
+        self.meshes.get_or_init(|| Meshes::new(self))
     }
 
     /// The page of the letters in the files. Without texts it is that of English.

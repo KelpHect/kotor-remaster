@@ -25,11 +25,11 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 |---|---|---|
 | order of a step | `step.rs`, `turn.rs`, `event.rs`, `task.rs`, `clock.rs` | all of it; new tasks and signals come with their families |
 | scripts | `script/` | the host and the table of handlers |
-| objects and world state | `object/`, `globals.rs`, `faction.rs` | objects and their lists, variables |
+| objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs` | objects and their lists, variables, how doors and boxes stand, lock and block the way |
 | areas and modules | `area.rs`, `module.rs`, `trigger.rs` | going from module to module, what is left behind there, who hears of whom |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party.rs` | who is in the party |
-| movement, pathfinding, doors | `ground.rs` | the walkmeshes of the rooms, and the view through them |
+| movement, pathfinding | `ground.rs` | the walkmeshes of the rooms, and the view through them |
 | items, inventory, stores | `items/` | nothing yet |
 | combat | `combat/` | damage, healing, death and getting up again (`harm.rs`); rounds and attacks follow |
 | effects, Force powers | `effects/` | nothing yet |

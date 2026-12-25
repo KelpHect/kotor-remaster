@@ -4,6 +4,7 @@ use ke_script::Machine;
 use crate::area::Destination;
 use crate::combat;
 use crate::content::Content;
+use crate::door;
 use crate::globals::Global;
 use crate::module;
 use crate::output::Output;
@@ -29,6 +30,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     combat::recover(&mut ctx);
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
+    door::settle(&mut ctx);
     module::finish_opening(ctx.world, content);
     module::leave(&mut ctx);
 }

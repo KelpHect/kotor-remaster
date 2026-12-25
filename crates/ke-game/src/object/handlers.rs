@@ -1,11 +1,13 @@
 //! Script actions that look at objects: tags, places, distances, lists and variables.
 
+use ke_formats::gff::Gender;
 use ke_frame::ObjectId;
 use ke_math::{Vec3, real};
 use ke_script::{Action, Location, Text};
 
 use super::{Object, ObjectType, Origin, Remains, direction};
 use crate::area;
+use crate::module;
 use crate::script::{Ctx, Table};
 
 pub(crate) fn register(table: &mut Table) {
@@ -38,6 +40,37 @@ pub(crate) fn register(table: &mut Table) {
     table.k2(Action::GetLocalNumber, get_local_number::<32>);
     table.k1(Action::SetLocalNumber, set_local_number::<8>);
     table.k2(Action::SetLocalNumber, set_local_number::<32>);
+    table.add(Action::GetPlotFlag, |ctx: &mut Ctx<'_>, target: ObjectId| {
+        ctx.world.objects.get(target).is_some_and(|object| object.plot)
+    });
+    table.add(Action::SetPlotFlag, |ctx: &mut Ctx<'_>, target: ObjectId, plot: bool| {
+        if let Some(object) = ctx.world.objects.get_mut(target) {
+            object.plot = plot;
+        }
+    });
+    table.add(Action::GetName, get_name);
+    table.add(Action::GetStartingLocation, get_starting_location);
+    table.add(Action::GetMatchedSubstring, |ctx: &mut Ctx<'_>, index: i32| {
+        let object = ctx.world.objects.get(ctx.caller())?;
+        object.ears.matched.get(usize::try_from(index).ok()?).cloned()
+    });
+    table.add(Action::GetMatchedSubstringsCount, |ctx: &mut Ctx<'_>| {
+        ctx.world.objects.get(ctx.caller()).map_or(0, |object| object.ears.matched.len() as i32)
+    });
+    table.add(Action::PrintVector, |ctx: &mut Ctx<'_>, vector: Vec3, _: bool| {
+        ctx.output.printed.push(format!("{} {} {}", vector.x, vector.y, vector.z));
+    });
+    table.add(Action::WriteTimestampedLogEntry, |ctx: &mut Ctx<'_>, text: Text| {
+        ctx.output.printed.push(text.to_string());
+    });
+    // Scripts ask whether this is the game as it was sold, and leave out what helped its makers (K1 0x00543840).
+    table.add(Action::ShipBuild, |_: &mut Ctx<'_>| true);
+    table.k2(Action::GetIsXBox, |_: &mut Ctx<'_>| false);
+    table.k2(Action::SetForceAlwaysUpdate, |ctx: &mut Ctx<'_>, target: ObjectId, always: bool| {
+        if let Some(object) = ctx.world.objects.get_mut(target) {
+            object.always_noticed = always;
+        }
+    });
     table.add(Action::GetCurrentHitPoints, get_current_hit_points);
     table.add(Action::GetMaxHitPoints, get_max_hit_points);
     table.add(Action::GetIsDead, get_is_dead);
@@ -69,6 +102,17 @@ fn get_tag(ctx: &mut Ctx<'_>, object: ObjectId) -> Text {
 /// The number in hexadecimal (K1 0x00540170).
 fn object_to_string(_: &mut Ctx<'_>, object: ObjectId) -> Text {
     format!("{:x}", object.raw()).as_str().into()
+}
+
+/// In the words for a man. The module and the area have none (K1 0x0053c080).
+fn get_name(ctx: &mut Ctx<'_>, target: ObjectId) -> Text {
+    placed(ctx, target).map(|object| object.full_name(ctx.content, Gender::Male)).unwrap_or_default()
+}
+
+/// Where the module begins, wherever the party has come in (K1 0x0053f800).
+fn get_starting_location(ctx: &mut Ctx<'_>) -> Location {
+    let start = module::start(ctx.content);
+    start.map(|(position, orientation)| Location { position, orientation }).unwrap_or_default()
 }
 
 /// K1 0x0053c280. Counts from 0, among all objects of the module.

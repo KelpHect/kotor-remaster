@@ -1,3 +1,4 @@
+use ke_formats::gff::LocString;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{ClassLevels, Equipment, PowerId, Sheet};
@@ -14,8 +15,14 @@ use crate::world::World;
 pub struct Creature {
     /// The row in `appearance.2da`.
     pub appearance: i32,
+    /// What the player reads behind its first name.
+    pub last_name: LocString,
     /// 0 male, 1 female, 2 both, 3 other, 4 none.
     pub gender: i32,
+    /// How large it is: a row of `creaturesize.2da`. A human has 3.
+    pub size: i32,
+    /// How hard it is to beat.
+    pub challenge_rating: f32,
     /// What it is by itself: race, classes, abilities, skills, feats, powers, alignment and experience.
     pub sheet: Sheet,
     /// Its Force points now.
@@ -32,7 +39,10 @@ impl Default for Creature {
     fn default() -> Self {
         Self {
             appearance: 0,
+            last_name: LocString::default(),
             gender: 0,
+            size: 3,
+            challenge_rating: 0.0,
             sheet: Sheet::default(),
             force_points: 0,
             encounter: ObjectId::INVALID,
@@ -70,6 +80,15 @@ pub(crate) fn register(table: &mut Table) {
         of(ctx, id).map_or(id.raw() as i32, |creature| creature.sheet.subrace.into())
     });
     table.add(Action::GetGender, |ctx: &mut Ctx<'_>, id: ObjectId| of(ctx, id).map_or(-1, |creature| creature.gender));
+    table.add(Action::GetAppearanceType, |ctx: &mut Ctx<'_>, id: ObjectId| {
+        of(ctx, id).map_or(0, |creature| creature.appearance)
+    });
+    table.add(Action::GetCreatureSize, |ctx: &mut Ctx<'_>, id: ObjectId| {
+        of(ctx, id).map_or(0, |creature| creature.size)
+    });
+    table.add(Action::GetChallengeRating, |ctx: &mut Ctx<'_>, id: ObjectId| {
+        of(ctx, id).map_or(0.0, |creature| creature.challenge_rating)
+    });
     table.add(Action::GetHitDice, |ctx: &mut Ctx<'_>, id: ObjectId| {
         of(ctx, id).map_or(0, |creature| i32::from(creature.sheet.level()))
     });

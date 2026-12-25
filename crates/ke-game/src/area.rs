@@ -119,8 +119,8 @@ fn wake(world: &mut World) {
     for id in world.objects.placed() {
         let Some(object) = world.objects.get(*id) else { continue };
         let wakes = match object.object_type() {
-            ObjectType::Creature | ObjectType::AreaOfEffect | ObjectType::Trigger => true,
-            ObjectType::Placeable => object.placeable().is_some_and(|placeable| !placeable.fixed),
+            // The original leaves static placeables out, but none is: see their template.
+            ObjectType::Creature | ObjectType::AreaOfEffect | ObjectType::Trigger | ObjectType::Placeable => true,
             // A door without a heartbeat script has nothing to do.
             ObjectType::Door => object.door().is_some_and(|door| !door.fixed) && object.hooks.has_heartbeat(),
             _ => false,

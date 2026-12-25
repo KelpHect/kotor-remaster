@@ -467,8 +467,9 @@ view! {
         hardness: u8 = field("Hardness"),
         /// The saving throws: fortitude, reflex and will.
         saves: [u8; 3] = fields(["Fort", "Ref", "Will"]),
-        /// It can't be hurt. That is also true of one that is static.
-        plot: bool = |from: &Struct, page| plot(from, page) || is_static(from, page),
+        /// It can't be hurt. The original protects a static one, too, but only one that has its number from a saved game.
+        /// A new one is never static (K1 0x00585670, 0x005877e0).
+        plot: bool = plot,
         /// It is part of the scenery and can't be used.
         is_static: bool = is_static,
         is_usable: bool = field("Useable"),

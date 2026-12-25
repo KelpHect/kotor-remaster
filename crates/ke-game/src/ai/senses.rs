@@ -72,7 +72,7 @@ pub(super) fn look(world: &mut World, content: &Content, id: ObjectId, whom: Loo
     if whom == Look::Party {
         let members = world.party.members().to_vec();
         for member in members {
-            let near = world.objects.get(member).is_some_and(in_range);
+            let near = world.objects.get(member).is_some_and(|member| in_range(member) || member.always_noticed);
             if near || noticed(world, id, member).is_some() {
                 compare(world, content, id, member);
             }
@@ -95,7 +95,9 @@ pub(super) fn look(world: &mut World, content: &Content, id: ObjectId, whom: Loo
         .placed()
         .iter()
         .filter_map(|other| world.objects.get(*other))
-        .filter(|other| other.creature().is_some() && other.id() != id && in_range(other))
+        .filter(|other| other.creature().is_some() && other.id() != id)
+        // From west to east the search goes no farther than the range, also for those (K2 0x005d0f30).
+        .filter(|other| in_range(other) || other.always_noticed && (other.position().x - from.x).abs() <= range)
         .map(Object::id)
         .collect();
     for other in near {
@@ -133,7 +135,8 @@ fn compare(world: &mut World, content: &Content, id: ObjectId, other: ObjectId) 
         let (from, to) = (observer.position() + EYES, target.position() + EYES);
         world.party.player == id || content.ground().is_none_or(|ground| ground.view_ends(from, to).is_none())
     };
-    let seen = together || distance <= senses.sight * senses.sight && is_clear();
+    let is_near = distance <= senses.sight * senses.sight || target.always_noticed;
+    let seen = together || is_near && is_clear();
     let heard = together || distance <= senses.hearing * senses.hearing;
 
     let before = senses.of(other);

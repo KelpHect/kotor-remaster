@@ -30,6 +30,7 @@ pub(crate) fn register(table: &mut Table) {
         noticed(ctx.world, source, target).is_some_and(|noticed| noticed.heard)
     });
     table.add(Action::GetNearestCreature, get_nearest_creature);
+    table.k2(Action::ForceHeartbeat, super::force_heartbeat);
 }
 
 fn noticed(world: &World, observer: ObjectId, creature: ObjectId) -> Option<Noticed> {
