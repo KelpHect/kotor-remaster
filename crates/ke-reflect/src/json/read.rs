@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use super::parse::is_number;
-use super::{Json, JsonError, JsonValue, Problem};
+use super::{Json, JsonError, JsonValue, JsonWriter, Problem};
 use crate::path::Step;
 use crate::versions::Versions;
 use crate::{Decoder, Encoder, Field, Fields, Kind, Limits, Reflect, Type, Variant};
@@ -154,12 +154,17 @@ impl<'a> Reader<'a> {
                 None => self.expected("a number", json),
             },
             (Kind::Text, JsonValue::Text(text)) => out.text(text),
+            (Kind::Json, _) => {
+                let mut writer = JsonWriter::one_line();
+                writer.json(json);
+                out.text(&writer.finish());
+            }
             (Kind::Option(_), JsonValue::Null) => out.byte(0),
             (Kind::Option(item), _) => {
                 out.byte(1);
                 self.value(item(), limited, json, out);
             }
-            (Kind::List(item), JsonValue::List(items)) => {
+            (Kind::List(item) | Kind::Set(item), JsonValue::List(items)) => {
                 out.count(items.len());
                 self.items(item(), limited, items, out);
             }
@@ -186,7 +191,7 @@ impl<'a> Reader<'a> {
             (Kind::Unsigned { .. } | Kind::Signed { .. }, _) => self.expected("a whole number", json),
             (Kind::F32 | Kind::F64, _) => self.expected("a number", json),
             (Kind::Text, _) => self.expected("a text", json),
-            (Kind::List(_) | Kind::Array { .. }, _) => self.expected("a list in square brackets", json),
+            (Kind::List(_) | Kind::Set(_) | Kind::Array { .. }, _) => self.expected("a list in square brackets", json),
         }
     }
 

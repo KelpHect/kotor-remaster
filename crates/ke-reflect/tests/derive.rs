@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use ke_math::{Quat, Vec3};
-use ke_reflect::{Decoder, Encoder, Kind, Limits, Reflect, Type, hash};
+use ke_reflect::{Decoder, Edit, Encoder, Kind, Limits, Reflect, Type, hash};
 
 fn encode<T: Reflect>(value: &T) -> Vec<u8> {
     let mut out = Encoder::new();
@@ -116,7 +116,7 @@ fn a_vector_is_an_array_of_its_parts() {
     assert_eq!(bytes, encode(&([1.0_f32, -2.0, 0.5], [0.0_f32, 0.6, 0.0, 0.8])));
     assert_eq!(decode::<(Vec3, Quat)>(&bytes), place);
     let mut moved = place;
-    moved.replace(&[0, 2], &mut Decoder::new(&encode(&7.0_f32))).expect("z");
+    moved.edit(&[0, 2], Edit::Replace, &mut Decoder::new(&encode(&7.0_f32))).expect("z");
     assert_eq!(moved, (Vec3::new(1.0, -2.0, 7.0), place.1));
 }
 
@@ -228,7 +228,7 @@ fn the_default_of_a_type_gives_the_defaults_of_its_fields() {
 #[test]
 fn a_part_is_replaced_in_place() {
     let mut value = creature();
-    let mut replace = |path: &[usize], bytes: &[u8]| value.replace(path, &mut Decoder::new(bytes));
+    let mut replace = |path: &[usize], bytes: &[u8]| value.edit(path, Edit::Replace, &mut Decoder::new(bytes));
     replace(&[0], &encode(&77_i32)).expect("hit_points");
     replace(&[2, 0], &encode(&9_u32)).expect("the number inside the option");
     replace(&[4, 1, 1, 0], &encode(&2.5_f32)).expect("the damage of the second part of the second effect");

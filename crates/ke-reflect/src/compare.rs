@@ -1,50 +1,28 @@
 use std::collections::BTreeMap;
-use std::fmt;
 
-use crate::json::{JsonWriter, key_name};
+use crate::json::key_name;
 use crate::path::Step;
 use crate::walk::skip;
-use crate::{DecodeError, Decoder, Encoder, Fields, Kind, Reflect, Type};
+use crate::{Change, DecodeError, Decoder, Fields, Kind, Reflect, Type, Value};
 
-/// A part in which two values differ, both as JSON on one line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Difference {
-    /// The path to the part. Empty when the whole values differ.
-    pub path: String,
-    /// What the first value has there, if it has anything.
-    pub first: Option<String>,
-    /// What the second value has there.
-    pub second: Option<String>,
-}
-
-impl fmt::Display for Difference {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let side = |value: &'_ Option<String>| value.clone().unwrap_or_else(|| "nothing".to_owned());
-        write!(f, "{}: {} -> {}", self.path, side(&self.first), side(&self.second))
-    }
-}
-
-/// Every part in which two values differ, in the order of their fields.
+/// The changes that turn one value into another, in the order of the fields.
 ///
-/// It goes down to single numbers and texts. Lists are compared position by position, maps key by key. Values are equal
-/// when their stored form is, as for [`hash`](crate::hash()), so `0.0` and `-0.0` differ.
-pub fn compare<T: Reflect>(first: &T, second: &T) -> Vec<Difference> {
-    let [mut left, mut right] = [Encoder::new(), Encoder::new()];
-    first.encode(&mut left);
-    second.encode(&mut right);
+/// They go down to single numbers and texts. Lists are compared position by position, maps and sets key by key. Values are
+/// equal when their stored form is, as for [`hash`](crate::hash()), so `0.0` and `-0.0` differ.
+pub fn compare<T: Reflect>(before: &T, after: &T) -> Vec<Change> {
+    let (left, right) = (crate::binary::to_bytes(before), crate::binary::to_bytes(after));
     let mut comparison = Comparison { path: Vec::new(), found: Vec::new() };
-    if left.as_bytes() != right.as_bytes() {
-        let sides = (&mut Decoder::new(left.as_bytes()), &mut Decoder::new(right.as_bytes()));
-        if let Err(error) = comparison.value(T::describe(), sides.0, sides.1) {
-            panic!("the description of a type in `{}` doesn't fit what it stores: {error}", T::describe().name);
-        }
+    if left != right
+        && let Err(error) = comparison.value(T::describe(), &mut Decoder::new(&left), &mut Decoder::new(&right))
+    {
+        panic!("the description of a type in `{}` doesn't fit what it stores: {error}", T::describe().name);
     }
     comparison.found
 }
 
 struct Comparison {
     path: Vec<Step>,
-    found: Vec<Difference>,
+    found: Vec<Change>,
 }
 
 impl Comparison {
@@ -62,7 +40,8 @@ impl Comparison {
                 return self.items(item(), left, right, a, b);
             }
             Kind::Array { item, length } => return self.items(item(), *length, *length, a, b),
-            Kind::Map { key, value } => return self.map(key(), value(), a, b),
+            Kind::Map { key, value } => return self.map(key(), Some(value()), a, b),
+            Kind::Set(key) => return self.map(key(), None, a, b),
             Kind::Struct(fields) => return self.fields(fields, a, b),
             Kind::Enum(variants) => {
                 let (left, right) = (a.unsigned()?, b.unsigned()?);
@@ -118,37 +97,41 @@ impl Comparison {
             }
             self.path.pop();
         }
+        // The last item goes first, so that the others keep their positions until it is their turn.
+        let removed = self.found.len() - left.saturating_sub(right);
+        self.found[removed..].reverse();
         Ok(())
     }
 
+    /// Compares two maps, or two sets when there is no type for values.
     fn map(
         &mut self,
         key: &'static Type,
-        value: &'static Type,
+        value: Option<&'static Type>,
         a: &mut Decoder<'_>,
         b: &mut Decoder<'_>,
     ) -> Result<(), DecodeError> {
+        let ty = value.unwrap_or(key);
         let (left, right) = (a.count()?, b.count()?);
         let mut others = BTreeMap::new();
         for _ in 0..right {
-            let start = b.clone();
-            skip(key, b)?;
-            others.insert(start.until(b), b.clone());
-            skip(value, b)?;
+            let (name, start) = entry(key, value, b)?;
+            others.insert(name, start);
+            value.map_or(Ok(()), |value| skip(value, b))?;
         }
         for _ in 0..left {
-            let start = a.clone();
-            skip(key, a)?;
-            self.path.push(Step::Key(key_name(key, &mut start.clone())));
-            match others.remove(start.until(a)) {
-                Some(mut other) => self.value(value, a, &mut other)?,
-                None => self.only_one(value, a, true)?,
+            let (name, mut start) = entry(key, value, a)?;
+            self.path.push(Step::Key(key_name(key, &mut Decoder::new(name))));
+            match others.remove(name) {
+                Some(mut other) => self.value(ty, &mut start, &mut other)?,
+                None => self.only_one(ty, &mut start, true)?,
             }
             self.path.pop();
+            value.map_or(Ok(()), |value| skip(value, a))?;
         }
-        for (name, mut other) in others {
+        for (name, mut start) in others {
             self.path.push(Step::Key(key_name(key, &mut Decoder::new(name))));
-            self.only_one(value, &mut other, false)?;
+            self.only_one(ty, &mut start, false)?;
             self.path.pop();
         }
         Ok(())
@@ -163,14 +146,25 @@ impl Comparison {
         Ok(())
     }
 
-    fn report(&mut self, ty: &'static Type, first: Option<Decoder<'_>>, second: Option<Decoder<'_>>) {
-        let json = |side: Option<Decoder<'_>>| {
-            side.map(|mut side| {
-                let mut writer = JsonWriter::one_line();
-                writer.encoded(ty, &mut side);
-                writer.finish()
+    fn report(&mut self, ty: &'static Type, before: Option<Decoder<'_>>, after: Option<Decoder<'_>>) {
+        let value = |side: Option<Decoder<'_>>| {
+            side.map(|start| {
+                let mut end = start.clone();
+                skip(ty, &mut end).expect("the value was read before");
+                Value::new(ty, start.until(&end).to_vec())
             })
         };
-        self.found.push(Difference { path: Step::join(&self.path), first: json(first), second: json(second) });
+        self.found.push(Change { path: Step::join(&self.path), before: value(before), after: value(after) });
     }
+}
+
+/// Moves behind a key, and gives it and where its value starts. The member of a set is both.
+fn entry<'a>(
+    key: &'static Type,
+    value: Option<&'static Type>,
+    input: &mut Decoder<'a>,
+) -> Result<(&'a [u8], Decoder<'a>), DecodeError> {
+    let start = input.clone();
+    skip(key, input)?;
+    Ok((start.until(input), if value.is_some() { input.clone() } else { start }))
 }

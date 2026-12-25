@@ -1,6 +1,6 @@
 //! The description of a type for tools and agents.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ke_reflect::json::{Json, document_schema, schema};
 use ke_reflect::{Kind, Reflect, Type};
@@ -230,6 +230,10 @@ fn simple_types_have_a_schema_too() {
         r#"{"type": "object", "properties": {}, "required": [], "additionalProperties": false}"#
     );
     assert_eq!(schema(i8::describe()), r#"{"type": "integer", "minimum": -128, "maximum": 127}"#);
+    assert_eq!(
+        schema(<BTreeSet<bool>>::describe()),
+        r#"{"type": "array", "items": {"type": "boolean"}, "uniqueItems": true}"#
+    );
     static NAME: Type = Type { name: "Name", docs: "At most 16 letters.", ..Type::unnamed(Kind::Text) };
     assert_eq!(schema(&NAME), r#"{"title": "Name", "description": "At most 16 letters.", "type": "string"}"#);
 }

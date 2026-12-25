@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use super::read::has_text_form;
+use super::{Json, JsonValue};
 use crate::versions::{Reach, definitions};
 use crate::{DecodeError, Decoder, Encoder, Fields, Kind, Reflect, Type};
 
@@ -82,6 +83,29 @@ impl JsonWriter {
         self.text.push_str(json);
     }
 
+    /// Adds a piece that was read from another text.
+    pub fn json(&mut self, json: &Json) {
+        match &json.value {
+            JsonValue::Null => self.raw("null"),
+            JsonValue::Bool(value) => self.raw(if *value { "true" } else { "false" }),
+            JsonValue::Number(number) => self.raw(number),
+            JsonValue::Text(text) => self.text(text),
+            JsonValue::List(items) => {
+                self.list();
+                items.iter().for_each(|item| self.json(item));
+                self.end();
+            }
+            JsonValue::Object(members) => {
+                self.object();
+                for (name, member) in members {
+                    self.name(name);
+                    self.json(member);
+                }
+                self.end();
+            }
+        }
+    }
+
     /// Adds a value of a described type.
     ///
     /// # Panics
@@ -121,6 +145,7 @@ impl JsonWriter {
                 self.float(value.is_finite(), value.is_nan(), value > 0.0, format_args!("{value:?}"));
             }
             Kind::Text => self.text(input.text()?),
+            Kind::Json => self.raw(input.text()?),
             Kind::Option(item) => {
                 if bool::decode(input)? {
                     self.any(item(), input)?;
@@ -128,7 +153,7 @@ impl JsonWriter {
                     self.raw("null");
                 }
             }
-            Kind::List(item) => {
+            Kind::List(item) | Kind::Set(item) => {
                 let count = input.count()?;
                 self.items(item(), count, input)?;
             }
@@ -293,7 +318,7 @@ pub(crate) fn key_name(ty: &'static Type, input: &mut Decoder<'_>) -> String {
     let mut out = JsonWriter::one_line();
     out.encoded(ty, input);
     let json = out.finish();
-    let text = super::Json::parse(&json).ok().and_then(|json| json.as_text().map(str::to_owned));
+    let text = Json::parse(&json).ok().and_then(|json| json.as_text().map(str::to_owned));
     text.unwrap_or(json)
 }
 
@@ -352,7 +377,7 @@ pub(super) fn is_simple(ty: &'static Type) -> bool {
     match &ty.kind {
         Kind::Bool | Kind::Unsigned { .. } | Kind::Signed { .. } | Kind::F32 | Kind::F64 | Kind::Text => true,
         Kind::Option(item) => is_simple(item()),
-        Kind::List(_) | Kind::Array { .. } | Kind::Map { .. } => false,
+        Kind::List(_) | Kind::Set(_) | Kind::Array { .. } | Kind::Map { .. } | Kind::Json => false,
         Kind::Struct(fields) => fields.transparent().is_some_and(|field| is_simple((field.describe)())),
         Kind::Enum(variants) => variants.iter().all(|variant| variant.fields.stored.is_empty()),
     }

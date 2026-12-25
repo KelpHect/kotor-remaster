@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 use ke_reflect::json::{self, Json};
-use ke_reflect::{Reflect, compare};
 
 /// A place with its lights.
 #[derive(Clone, Debug, PartialEq, Reflect)]
@@ -238,33 +238,4 @@ fn text_that_is_not_json_is_refused() {
     assert!(refused(&"[".repeat(1 << 20)).contains("levels deep"));
     let text = Json::parse("\u{feff} \"\\ud83d\\ude00 \\u00e7\\/\\b\" \n").expect("a mark, a pair and escapes");
     assert_eq!(text.as_text(), Some("\u{1f600} ç/\u{8}"));
-}
-
-#[test]
-fn a_comparison_names_every_difference() {
-    let first = scene();
-    let mut second = scene();
-    second.visible = 7;
-    assert_eq!(compare(&first, &second), [], "what is rebuilt doesn't count");
-    second.name = "b".to_owned();
-    second.lights[1].color[2] = 0.25;
-    second.lights[2].shape = Shape::Tube { length: 2.0, bent: true };
-    second.lights[3].shape = Shape::Point;
-    second.corners.pop();
-    second.fog = None;
-    second.counts = BTreeMap::from([(Room(10), 5), (Room(11), 6)]);
-    second.tags.insert("y z".to_owned());
-    let expected = r#"
-name: "a \"b\"\n\u0001ç" -> "b"
-lights[1].color[2]: 0.0 -> 0.25
-lights[2].shape.Tube.length: 1e300 -> 2.0
-lights[3].shape: {"Cone": [1.0, -0.0]} -> "Point"
-corners[1]: [0.0, 0.0, 0.0] -> nothing
-fog: {"density": 1.1754944e-38} -> null
-counts[9]: 2 -> nothing
-counts[10]: 1 -> 5
-counts[11]: nothing -> 6
-tags[1]: nothing -> "y z""#;
-    let found: String = compare(&first, &second).iter().map(|difference| format!("\n{difference}")).collect();
-    assert_eq!(found, expected);
 }

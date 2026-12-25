@@ -7,7 +7,8 @@
 //! | saves and replays | [`binary::to_document`], [`binary::from_document`] |
 //! | files of people and agents | [`json::to_document`], [`json::from_document`], [`json::document_schema`] |
 //! | the check of a replay | [`hash()`], and [`compare()`] to see what went another way |
-//! | the console, the inspector and the editor | [`read_part`], [`write_part`], [`restore_part`] |
+//! | the console, the inspector and the editor | [`read_part`], [`write_part`], [`remove_part`] |
+//! | undo | the [`Change`] that these and [`compare()`] give |
 //! | answers of tools | [`json::to_line`], [`json::schema`] |
 //!
 //! ```
@@ -64,6 +65,7 @@
 
 mod basic;
 pub mod binary;
+mod change;
 mod compare;
 mod compress;
 mod decode;
@@ -76,11 +78,11 @@ mod reflect;
 mod versions;
 mod walk;
 
-pub use compare::{Difference, compare};
+pub use change::{Change, PartError, Value, read_part, remove_part, write_part};
+pub use compare::compare;
 pub use decode::{DecodeError, Decoder};
 pub use describe::{Describe, Field, Fields, Kind, Limits, Type, Variant};
 pub use encode::Encoder;
 pub use hash::hash;
 pub use ke_reflect_derive::Reflect;
-pub use path::{Change, PartError, read_part, restore_part, write_part};
-pub use reflect::Reflect;
+pub use reflect::{Edit, Reflect};

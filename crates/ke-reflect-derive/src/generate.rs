@@ -15,7 +15,7 @@ pub fn reflect(item: &Item) -> TokenStream {
     let name = code.hole(TokenStream::from(TokenTree::from(item.name.clone())));
     let version = item.options.version.unwrap_or(1);
     let previous = item.options.from.clone().map(|old| code.hole(old));
-    let (kind, encode, decode, replace) = match &item.body {
+    let (kind, encode, decode, edit) = match &item.body {
         Body::Struct(fields) => structure(&mut code, item, fields),
         Body::Enum(_) => enumeration(&mut code, item),
     };
@@ -69,22 +69,26 @@ pub fn reflect(item: &Item) -> TokenStream {
                 {decode}
             }}
 
-            fn replace(
+            fn edit(
                 &mut self,
                 path: &[usize],
+                edit: ::ke_reflect::Edit,
                 input: &mut ::ke_reflect::Decoder<'_>,
             ) -> {RESULT}<(), ::ke_reflect::DecodeError> {{
                 let [first, rest @ ..] = path else {{
+                    if edit != ::ke_reflect::Edit::Replace {{
+                        return {RESULT}::Err(input.no_part());
+                    }}
                     *self = {TRAIT}::decode(input)?;
                     return {RESULT}::Ok(());
                 }};
-                {replace}
+                {edit}
             }}
         }}"
     ))
 }
 
-/// The kind and the bodies of `encode`, `decode` and `replace`.
+/// The kind and the bodies of `encode`, `decode` and `edit`.
 type Parts = (String, String, String, String);
 
 fn structure(code: &mut Code, item: &Item, fields: &Fields) -> Parts {
@@ -95,17 +99,17 @@ fn structure(code: &mut Code, item: &Item, fields: &Fields) -> Parts {
     for (index, field) in stored(fields).enumerate() {
         let (member, ty) = (&field.member, code.hole(field.ty.clone()));
         write!(encode, "<{ty} as {TRAIT}>::encode(&self.{member}, out);").expect("writing to a string");
-        write!(arms, "{index} => <{ty} as {TRAIT}>::replace(&mut self.{member}, rest, input),")
+        write!(arms, "{index} => <{ty} as {TRAIT}>::edit(&mut self.{member}, rest, edit, input),")
             .expect("writing to a string");
     }
     let decode = format!("{RESULT}::Ok(Self {{ {} }})", decode_fields(code, fields, whole));
-    let replace = format!("match *first {{ {arms} _ => {RESULT}::Err(input.no_part()) }}");
-    (format!("::ke_reflect::Kind::Struct({described})"), encode, decode, replace)
+    let edit = format!("match *first {{ {arms} _ => {RESULT}::Err(input.no_part()) }}");
+    (format!("::ke_reflect::Kind::Struct({described})"), encode, decode, edit)
 }
 
 fn enumeration(code: &mut Code, item: &Item) -> Parts {
     let Body::Enum(variants) = &item.body else { unreachable!("only called for enums") };
-    let [mut kind, mut encode, mut decode, mut replace] = [const { String::new() }; 4];
+    let [mut kind, mut encode, mut decode, mut edit] = [const { String::new() }; 4];
     for (number, variant) in variants.iter().enumerate() {
         let name = variant.name.to_string();
         let plain = plain(&name);
@@ -118,8 +122,8 @@ fn enumeration(code: &mut Code, item: &Item) -> Parts {
             write!(bindings, "{member}: part{index},").expect("writing to a string");
             write!(writes, "<{ty} as {TRAIT}>::encode(part{index}, out);").expect("writing to a string");
             write!(
-                replace,
-                "(Self::{name} {{ {member}: part, .. }}, {index}) => <{ty} as {TRAIT}>::replace(part, rest, input),"
+                edit,
+                "(Self::{name} {{ {member}: part, .. }}, {index}) => <{ty} as {TRAIT}>::edit(part, rest, edit, input),"
             )
             .expect("writing to a string");
         }
@@ -142,7 +146,7 @@ fn enumeration(code: &mut Code, item: &Item) -> Parts {
                 number => return {RESULT}::Err(input.no_variant(start, number)),
             }})"
         ),
-        format!("match (self, *first) {{ {replace} _ => {RESULT}::Err(input.no_part()) }}"),
+        format!("match (self, *first) {{ {edit} _ => {RESULT}::Err(input.no_part()) }}"),
     )
 }
 

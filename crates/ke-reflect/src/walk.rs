@@ -7,7 +7,7 @@ pub(crate) fn skip(ty: &'static Type, input: &mut Decoder<'_>) -> Result<(), Dec
         Kind::Unsigned { .. } | Kind::Signed { .. } => input.unsigned().map(drop),
         Kind::F32 => input.bytes(4).map(drop),
         Kind::F64 => input.bytes(8).map(drop),
-        Kind::Text => {
+        Kind::Text | Kind::Json => {
             let length = input.count()?;
             input.bytes(length).map(drop)
         }
@@ -18,7 +18,7 @@ pub(crate) fn skip(ty: &'static Type, input: &mut Decoder<'_>) -> Result<(), Dec
                 skip(item(), input)
             }
         }
-        Kind::List(item) => {
+        Kind::List(item) | Kind::Set(item) => {
             let count = input.count()?;
             (0..count).try_for_each(|_| skip(item(), input))
         }

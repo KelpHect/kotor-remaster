@@ -118,12 +118,12 @@ fn visit_parts(ty: &'static Type, found: &mut Vec<&'static Type>) {
     match &ty.kind {
         Kind::Struct(fields) => visit_fields(fields),
         Kind::Enum(variants) => variants.iter().for_each(|variant| visit_fields(&variant.fields)),
-        Kind::Option(item) | Kind::List(item) | Kind::Array { item, .. } => visit(item(), found),
+        Kind::Option(item) | Kind::List(item) | Kind::Set(item) | Kind::Array { item, .. } => visit(item(), found),
         Kind::Map { key, value } => {
             visit(key(), found);
             visit(value(), found);
         }
-        Kind::Bool | Kind::Unsigned { .. } | Kind::Signed { .. } | Kind::F32 | Kind::F64 | Kind::Text => {}
+        Kind::Bool | Kind::Unsigned { .. } | Kind::Signed { .. } | Kind::F32 | Kind::F64 | Kind::Text | Kind::Json => {}
     }
 }
 
@@ -181,6 +181,8 @@ fn add_reference(ty: &'static Type, out: &mut Encoder) {
         Kind::List(item) => add(7, 0, &[*item]),
         Kind::Array { item, length } => add(8, *length, &[*item]),
         Kind::Map { key, value } => add(9, 0, &[*key, *value]),
+        Kind::Set(item) => add(10, 0, &[*item]),
+        Kind::Json => add(11, 0, &[]),
         // Tuples are the only structs without a name.
         Kind::Struct(fields) => add_fields(fields, u32::MAX, out),
         Kind::Enum(_) => unreachable!("every enum has a name"),

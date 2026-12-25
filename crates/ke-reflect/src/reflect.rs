@@ -1,5 +1,17 @@
 use crate::{DecodeError, Decoder, Encoder, Type};
 
+/// What happens to the part of a value that a path leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    /// It becomes the next value of the input.
+    Replace,
+    /// A new item of a list takes its position, or a new entry joins a map or set. The input holds the item, or the key
+    /// and the value.
+    Insert,
+    /// The item or entry goes. For a map or set the input holds the key.
+    Remove,
+}
+
 /// A type with a description, from which its files, comparisons and tools are made.
 ///
 /// Derive it on a struct or an enum. Every field needs a type that implements `Reflect` too, or the mark `rebuilt`; the
@@ -48,16 +60,16 @@ pub trait Reflect: Sized + 'static {
     /// Fails when the bytes are damaged or cut off.
     fn decode(input: &mut Decoder<'_>) -> Result<Self, DecodeError>;
 
-    /// Replaces a part by the next value of `input`, or the whole value when `path` is empty.
+    /// Changes a part of the value. An empty path is the value itself, which can only be replaced.
     ///
     /// Each number of the path is the position of a stored field, an item or an entry of a map. Options and boxes have no
-    /// number of their own.
+    /// number of their own. A type without parts keeps this implementation.
     ///
     /// # Errors
     ///
-    /// Fails when there is no such part, or when its new value can't be read. The value is unchanged then.
-    fn replace(&mut self, path: &[usize], input: &mut Decoder<'_>) -> Result<(), DecodeError> {
-        if !path.is_empty() {
+    /// Fails when there is no such part, or when `input` can't be read. The value is unchanged then.
+    fn edit(&mut self, path: &[usize], edit: Edit, input: &mut Decoder<'_>) -> Result<(), DecodeError> {
+        if !path.is_empty() || edit != Edit::Replace {
             return Err(input.no_part());
         }
         *self = Self::decode(input)?;

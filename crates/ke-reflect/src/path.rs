@@ -1,11 +1,9 @@
 use std::borrow::Cow;
-use std::fmt;
 use std::ops::Range;
 
-use crate::json::{Json, JsonError, JsonWriter};
-use crate::versions::Versions;
+use crate::json::{Json, JsonWriter};
 use crate::walk::skip;
-use crate::{DecodeError, Decoder, Encoder, Field, Fields, Kind, Limits, Reflect, Type};
+use crate::{DecodeError, Decoder, Field, Fields, Kind, Limits, Reflect, Type};
 
 /// One step from a value to a part of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,128 +41,57 @@ fn is_word(character: char) -> bool {
     character.is_alphanumeric() || matches!(character, '_' | '-')
 }
 
-/// Why a part of a value can't be read or changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PartError {
-    /// The path leads nowhere.
-    NoPart {
-        /// The path as far as it could be followed.
-        path: String,
-        /// What is wrong with the next step, and which ones there are.
-        problem: String,
-    },
-    /// The new value was refused.
-    Refused(JsonError),
-}
-
-impl fmt::Display for PartError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoPart { path, problem } if path.is_empty() => f.write_str(problem),
-            Self::NoPart { path, problem } => write!(f, "{path}: {problem}"),
-            Self::Refused(error) => error.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for PartError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::NoPart { .. } => None,
-            Self::Refused(error) => Some(error),
-        }
-    }
-}
-
-/// A change of one part of a value, with what is needed to take it back.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    /// The path to the part.
+/// Why a path leads nowhere.
+#[derive(Debug)]
+pub(crate) struct WrongPath {
+    /// The path as far as it could be followed.
     pub path: String,
-    /// The part before, in the binary form.
-    pub before: Vec<u8>,
-    /// The part afterwards.
-    pub after: Vec<u8>,
-}
-
-/// A part of a value as JSON on one line.
-///
-/// The path is written as in JavaScript: `objects[17].effects[2].Poison.damage`. The number of a list counts from 0, the
-/// key of a map stands in the same brackets, and an enum is followed by the name of its variant. An empty path is the
-/// whole value.
-///
-/// # Errors
-///
-/// Fails when the path leads nowhere, and says which steps there are.
-pub fn read_part<T: Reflect>(value: &T, path: &str) -> Result<String, PartError> {
-    let mut out = Encoder::new();
-    value.encode(&mut out);
-    let part = find(T::describe(), out.as_bytes(), path)?;
-    let mut writer = JsonWriter::one_line();
-    writer.encoded(part.ty, &mut Decoder::new(&out.as_bytes()[part.bytes]));
-    Ok(writer.finish())
-}
-
-/// Gives a part of a value a new value, and leaves everything else as it is.
-///
-/// # Errors
-///
-/// Fails when the path leads nowhere or the new value isn't allowed. The value is unchanged then.
-pub fn write_part<T: Reflect>(value: &mut T, path: &str, json: &Json) -> Result<Change, PartError> {
-    let mut out = Encoder::new();
-    value.encode(&mut out);
-    let part = find(T::describe(), out.as_bytes(), path)?;
-    let after =
-        crate::json::encode(part.ty, part.limits, part.unit, json, &Versions::default()).map_err(PartError::Refused)?;
-    value.replace(&part.positions, &mut Decoder::new(&after)).map_err(|error| refused(&error, json))?;
-    Ok(Change { path: path.to_owned(), before: out.as_bytes()[part.bytes].to_vec(), after })
-}
-
-/// Gives a part of a value the binary form that a [`Change`] has kept, to take the change back or to repeat it.
-///
-/// # Errors
-///
-/// Fails when the path leads nowhere any more. The value is unchanged then.
-pub fn restore_part<T: Reflect>(value: &mut T, path: &str, bytes: &[u8]) -> Result<(), PartError> {
-    let mut out = Encoder::new();
-    value.encode(&mut out);
-    let part = find(T::describe(), out.as_bytes(), path)?;
-    value
-        .replace(&part.positions, &mut Decoder::new(bytes))
-        .map_err(|error| PartError::NoPart { path: path.to_owned(), problem: error.problem.into_owned() })
-}
-
-fn refused(error: &DecodeError, json: &Json) -> PartError {
-    let problem =
-        crate::json::Problem { line: json.line, path: String::new(), text: error.problem.clone().into_owned() };
-    PartError::Refused(problem.into())
+    /// What is wrong with the next step, and which ones there are.
+    pub problem: String,
 }
 
 /// A part of a value in the binary form.
-struct Part {
-    /// The way there, as `Reflect::replace` takes it.
-    positions: Vec<usize>,
-    ty: &'static Type,
-    limits: Limits,
-    unit: &'static str,
-    bytes: Range<usize>,
+pub(crate) struct Part {
+    /// The way there, as `Reflect::edit` takes it.
+    pub positions: Vec<usize>,
+    pub ty: &'static Type,
+    pub limits: Limits,
+    pub unit: &'static str,
+    pub place: Place,
+    /// Where the value stands, or what to say when it isn't there and could only be added.
+    pub bytes: Result<Range<usize>, WrongPath>,
+}
+
+/// What a part is in the value around it.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// It is always there.
+    Fixed,
+    /// It can be added to a list and taken out.
+    Item,
+    /// It can be added to a map and taken out, with this key.
+    Entry(Vec<u8>),
+    /// It can be added to a set and taken out.
+    Member(Vec<u8>),
 }
 
 /// Follows a path through the binary form of a value.
-fn find(root: &'static Type, bytes: &[u8], path: &str) -> Result<Part, PartError> {
+pub(crate) fn find(root: &'static Type, bytes: &[u8], path: &str) -> Result<Part, WrongPath> {
     let mut steps = Steps { path, offset: 0 };
     let mut input = Decoder::new(bytes);
-    let mut part = Part { positions: Vec::new(), ty: root, limits: Limits::default(), unit: "", bytes: 0..0 };
+    let (limits, unit) = (Limits::default(), "");
+    let mut part = Part { positions: Vec::new(), ty: root, limits, unit, place: Place::Fixed, bytes: Ok(0..0) };
     loop {
         let at = steps.offset;
-        let no_part = |problem: String| PartError::NoPart { path: path[..at].to_owned(), problem };
+        let no_part = |problem: String| WrongPath { path: path[..at].to_owned(), problem };
         let broken = |error: DecodeError| no_part(format!("the value doesn't fit its description: {error}"));
         let Some(step) = steps.next().map_err(no_part)? else {
             let start = input.offset();
             skip(part.ty, &mut input).map_err(broken)?;
-            part.bytes = start..input.offset();
+            part.bytes = Ok(start..input.offset());
             return Ok(part);
         };
+        let is_last = steps.offset == path.len();
         // Options and types that only wrap another one have no step of their own.
         loop {
             match &part.ty.kind {
@@ -180,7 +107,8 @@ fn find(root: &'static Type, bytes: &[u8], path: &str) -> Result<Part, PartError
                 _ => break,
             }
         }
-        match &part.ty.kind {
+        let kind = &part.ty.kind;
+        match kind {
             Kind::Struct(fields) => {
                 let position = position(fields, &step).map_err(no_part)?;
                 part.enter(fields, position, &mut input).map_err(broken)?;
@@ -196,7 +124,7 @@ fn find(root: &'static Type, bytes: &[u8], path: &str) -> Result<Part, PartError
                     0
                 } else {
                     let after = steps.offset;
-                    let no_part = |problem: String| PartError::NoPart { path: path[..after].to_owned(), problem };
+                    let no_part = |problem: String| WrongPath { path: path[..after].to_owned(), problem };
                     let Some(step) = steps.next().map_err(no_part)? else {
                         return Err(no_part(format!("the next step is a field; {}", names(&variant.fields))));
                     };
@@ -205,38 +133,52 @@ fn find(root: &'static Type, bytes: &[u8], path: &str) -> Result<Part, PartError
                 part.enter(&variant.fields, position, &mut input).map_err(broken)?;
             }
             Kind::List(item) | Kind::Array { item, .. } => {
-                let count = match &part.ty.kind {
-                    Kind::Array { length, .. } => *length,
-                    _ => input.count().map_err(broken)?,
+                let (place, count) = match kind {
+                    Kind::Array { length, .. } => (Place::Fixed, *length),
+                    _ => (Place::Item, input.count().map_err(broken)?),
                 };
-                let position = step.parse().ok().filter(|position| *position < count);
-                let Some(position) = position else {
-                    return Err(no_part(format!("there is no [{step}]; the list has {count} items, counted from 0")));
-                };
-                part.ty = item();
+                let position = step.parse().unwrap_or(usize::MAX);
+                part.positions.push(position);
+                (part.place, part.ty) = (place, item());
+                if position >= count {
+                    let missing = no_part(format!("there is no [{step}]; the list has {count} items, counted from 0"));
+                    let can_be_added = is_last && position == count && part.place == Place::Item;
+                    return if can_be_added { Ok(Part { bytes: Err(missing), ..part }) } else { Err(missing) };
+                }
                 for _ in 0..position {
                     skip(part.ty, &mut input).map_err(broken)?;
                 }
-                part.positions.push(position);
             }
-            Kind::Map { key, value } => {
-                let count = input.count().map_err(broken)?;
+            Kind::Map { key, .. } | Kind::Set(key) => {
                 let wanted = crate::json::encode_key(key(), &step).map_err(|error| no_part(error.to_string()))?;
+                let count = input.count().map_err(broken)?;
                 let mut position = 0;
-                loop {
+                let is_there = loop {
                     if position == count {
-                        return Err(no_part(format!("there is no [{step}] among the {count} entries")));
+                        break false;
                     }
-                    let start = input.offset();
+                    let start = input.clone();
                     skip(key(), &mut input).map_err(broken)?;
-                    if bytes[start..input.offset()] == wanted {
-                        break;
+                    if start.until(&input) == wanted {
+                        // The member of a set is its own key.
+                        input = if matches!(kind, Kind::Set(_)) { start } else { input };
+                        break true;
                     }
-                    skip(value(), &mut input).map_err(broken)?;
+                    if let Kind::Map { value, .. } = kind {
+                        skip(value(), &mut input).map_err(broken)?;
+                    }
                     position += 1;
-                }
+                };
                 part.positions.push(position);
-                (part.ty, part.limits, part.unit) = (value(), Limits::default(), "");
+                (part.limits, part.unit) = (Limits::default(), "");
+                (part.ty, part.place) = match kind {
+                    Kind::Map { value, .. } => (value(), Place::Entry(wanted)),
+                    _ => (key(), Place::Member(wanted)),
+                };
+                if !is_there {
+                    let missing = no_part(format!("there is no [{step}] among the {count} entries"));
+                    return if is_last { Ok(Part { bytes: Err(missing), ..part }) } else { Err(missing) };
+                }
             }
             _ => return Err(no_part(format!("this value has no parts, so `{step}` leads nowhere"))),
         }
@@ -252,6 +194,7 @@ impl Part {
         let field: &Field = &fields.stored[position];
         let outer = if fields.transparent().is_some() { self.limits } else { Limits::default() };
         self.positions.push(position);
+        self.place = Place::Fixed;
         self.ty = (field.describe)();
         self.limits = field.limits.and(outer);
         if !(fields.transparent().is_some() && field.unit.is_empty()) {

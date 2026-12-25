@@ -41,10 +41,14 @@ pub enum Kind {
     F64,
     /// A text.
     Text,
+    /// Any JSON.
+    Json,
     /// A value or nothing.
     Option(Describe),
     /// Any number of values of one type.
     List(Describe),
+    /// Different values of one type, always in the same order.
+    Set(Describe),
     /// A fixed number of values of one type.
     Array {
         /// Their type.

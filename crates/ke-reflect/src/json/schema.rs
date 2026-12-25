@@ -134,6 +134,15 @@ impl JsonWriter {
                 self.name("items");
                 self.part(root, item(), inner, None);
             }
+            Kind::Set(item) => {
+                self.kind("array");
+                self.name("items");
+                self.part(root, item(), inner, None);
+                self.name("uniqueItems");
+                self.raw("true");
+            }
+            // An empty schema allows everything.
+            Kind::Json => {}
             Kind::Array { item, length } => {
                 self.kind("array");
                 self.name("items");
