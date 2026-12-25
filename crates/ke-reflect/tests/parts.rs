@@ -293,3 +293,11 @@ best: 1.5 -> 0.5"#;
     back.iter().for_each(|change| change.apply(&mut value).expect("the last item of a list goes first"));
     assert_eq!(compare(&value, &before), []);
 }
+
+#[test]
+fn bytes_change_together() {
+    let (before, after) = (Vec::from([1_u8, 2, 3]), Vec::from([1_u8, 9]));
+    let changes = compare(&before, &after);
+    assert_eq!(changes.iter().map(Change::to_string).collect::<Vec<_>>(), [": [1, 2, 3] -> [1, 9]"]);
+    assert_eq!(compare(&vec![1_u16, 2, 3], &vec![1_u16, 9]).len(), 2, "other lists change item by item");
+}

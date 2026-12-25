@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ke_formats::{Reader, ResRef, Result};
 use ke_frame::ObjectId;
-use ke_reflect::{DecodeError, Decoder as Input, Encoder, Reflect, Type};
+use ke_reflect::{DecodeError, Decoder as Input, Edit, Encoder, Reflect, Type};
 
 use crate::{Kind, Text};
 
@@ -114,6 +114,13 @@ impl Reflect for Program {
     fn decode(input: &mut Input<'_>) -> std::result::Result<Self, DecodeError> {
         let stored = StoredProgram::decode(input)?;
         Ok(Self::decoded(stored.name, &stored.code))
+    }
+
+    fn edit(&mut self, path: &[usize], edit: Edit, input: &mut Input<'_>) -> std::result::Result<(), DecodeError> {
+        let mut stored = StoredProgram { name: self.name, code: self.code.to_vec() };
+        stored.edit(path, edit, input)?;
+        *self = Self::decoded(stored.name, &stored.code);
+        Ok(())
     }
 }
 

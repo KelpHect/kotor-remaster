@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
-use ke_reflect::{Reflect, binary, json};
+use ke_reflect::{Reflect, binary, compare, json};
 use ke_script::{Continuation, Effect, Event, Location, Program, Random, Talent, Text, Value};
 
 fn piece() -> Continuation {
@@ -32,6 +32,18 @@ fn a_piece_of_a_script_comes_back_as_it_was() {
     let piece = piece();
     let file = binary::to_document(&piece);
     assert_eq!(binary::from_document::<Continuation>(&file).as_ref(), Ok(&piece));
+}
+
+#[test]
+fn a_change_to_another_script_can_be_taken_back() {
+    let before = piece();
+    let other = Program::new(ResRef::new("k_other").expect("short"), &[0x2d, 0]);
+    let after = Continuation { program: other, position: 1, ..piece() };
+    let mut now = after.clone();
+    for change in compare(&before, &after).into_iter().rev() {
+        change.reversed().apply(&mut now).expect("the part is there");
+    }
+    assert_eq!(now, before);
 }
 
 #[test]

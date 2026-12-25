@@ -52,7 +52,8 @@ impl Comparison {
             }
         }
         match &inside.kind {
-            Kind::List(item) => {
+            // Bytes are one thing, such as a script. Nobody wants to read how each of them has changed.
+            Kind::List(item) if !matches!(item().kind, Kind::Unsigned { bits: 8 }) => {
                 let (left, right) = (a.count()?, b.count()?);
                 return self.items(item(), left, right, a, b);
             }
