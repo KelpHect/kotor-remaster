@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use common::{Code, Play, nothing, ran, resref};
 use ke_formats::{Game, ResId, ResRef, ResType, Walkmesh};
-use ke_frame::{ObjectId, SoundEvent};
+use ke_frame::{Command, ObjectId, PlayerAction, SoundEvent};
 use ke_game::door::Leaf;
 use ke_game::item::{Item, Screen};
 use ke_game::object::{Hook, Kind, Object};
@@ -308,4 +308,26 @@ fn scripts_ask_what_can_be_done_with_a_door() {
     assert_eq!(play.printed(player, all.clone()), ["0", "1", "0", "1", "0"]);
     play.object(id).lock_mut().expect("a lock").open_dc = 26;
     assert_eq!(play.printed(player, all), ["0", "0", "0", "1", "0"]);
+}
+
+#[test]
+fn the_player_sends_the_leader_to_doors_and_boxes() {
+    let (mut play, player) = play(Game::K1);
+    let (door, chest, far) = (door(&mut play, 6.0), chest(&mut play, 1.0), chest(&mut play, 12.0));
+    let order = |play: &mut Play, action, target| play.step_with(vec![Command::Act { action, target }]);
+    order(&mut play, PlayerAction::Open, door);
+    order(&mut play, PlayerAction::Use, chest);
+    let first_the_door = [ran("open", door), ran("open", chest), ran("used", chest)];
+    assert_eq!(wait(&mut play, 6000), first_the_door, "the box waits until it is done with the door");
+    play.act(|ctx| ke_game::item::close(ctx, chest, player));
+
+    order(&mut play, PlayerAction::Use, far);
+    order(&mut play, PlayerAction::Open, door);
+    assert_eq!(wait(&mut play, 6000), [ran("close", door)], "an open door closes, and the other box is forgotten");
+
+    order(&mut play, PlayerAction::Unlock, door);
+    assert!(play.world.objects.get(player).expect("it is there").tasks.is_empty(), "it isn't locked");
+    play.object(door).lock_mut().expect("a lock").locked = true;
+    order(&mut play, PlayerAction::Unlock, door);
+    assert_eq!(wait(&mut play, 1700), [ran("open", door)]);
 }
