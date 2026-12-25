@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::mem;
 use std::sync::Arc;
 
+use ke_formats::Game;
 use ke_math::Vec3;
 
 use crate::canvas::Canvas;
@@ -23,6 +24,8 @@ pub(crate) struct Panel {
     color: Option<Vec3>,
     alpha: f32,
     pub border: Border,
+    /// Where the picture behind everything lies, when it doesn't cover the whole panel.
+    picture: Option<Extent>,
     pub controls: Vec<Control>,
     /// What its screen draws besides them.
     pub marks: Vec<Mark>,
@@ -90,7 +93,7 @@ pub(crate) enum Event {
     Dropped(usize),
     /// Moved it to another value.
     Moved(i32),
-    /// Pressed an arrow key in whose direction it has no neighbour.
+    /// Pressed an arrow key in whose direction it has no neighbour that can be used.
     Beyond(Direction),
     /// Typed a letter into it.
     Typed(char),
@@ -159,6 +162,9 @@ impl Panel {
         if look.placement == Placement::Spread {
             layout.spread(display);
         }
+        if look.placement == Placement::Picture && fit.game == Game::K2 && stretch.is_none() {
+            layout.center(display);
+        }
         for part in look.parts {
             layout.join(load(part)?);
         }
@@ -169,6 +175,7 @@ impl Panel {
             color: layout.color,
             alpha: layout.alpha,
             border: layout.border,
+            picture: layout.picture,
             controls: layout.controls,
             marks: Vec::new(),
             tags,
@@ -190,9 +197,12 @@ impl Panel {
         let is_same =
             self.controls.iter().map(|control| &control.tag).eq(other.controls.iter().map(|control| &control.tag));
         if is_same {
-            (self.home, self.extent) = (other.home, other.extent);
+            (self.home, self.extent, self.picture) = (other.home, other.extent, other.picture);
             for (control, other) in self.controls.iter_mut().zip(&other.controls) {
                 control.home = other.home;
+                if let (Some(list), Some(other)) = (control.as_list_mut(), other.as_list()) {
+                    list.chain = other.chain;
+                }
             }
         }
         is_same
@@ -587,12 +597,7 @@ impl Panel {
         // Controls that can't be used are passed over in the same direction.
         let mut next = active;
         for _ in 0..self.controls.len() {
-            let Some(neighbour) = self.by_id(self.controls[next].links[direction as usize]) else {
-                if next == active {
-                    outcome.events.push((active, Event::Beyond(direction)));
-                }
-                return;
-            };
+            let Some(neighbour) = self.by_id(self.controls[next].links[direction as usize]) else { break };
             next = neighbour;
             if self.can_be_active(next) {
                 if next != active {
@@ -601,6 +606,7 @@ impl Panel {
                 return;
             }
         }
+        outcome.events.push((active, Event::Beyond(direction)));
     }
 
     fn can_be_active(&self, index: usize) -> bool {
@@ -697,7 +703,12 @@ impl Panel {
         if let Some(color) = self.color {
             canvas.fill(color, 1.0);
         }
-        self.border.draw(&mut canvas, whole, 1.0, pulse);
+        self.border.draw(&mut canvas, self.picture.unwrap_or(whole), 1.0, pulse);
+        if let (Some(place), Some(picture)) = (self.picture, &self.border.fill) {
+            for way in [-place.width, place.width] {
+                canvas.mirrored(picture, place.moved([way, 0]));
+            }
+        }
         let levels = self.controls.iter().map(|control| control.wish.level);
         let levels: BTreeSet<i32> = levels.chain(self.marks.iter().map(|mark| mark.spot.level)).collect();
         for level in levels {

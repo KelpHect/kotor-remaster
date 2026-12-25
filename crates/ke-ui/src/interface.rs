@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::mem;
 
+use ke_formats::Game;
 use ke_frame::{Command, DrawList, InterfaceView, KeySetting, Notice, ProgramView};
 use ke_math::Vec2;
 
@@ -269,7 +270,7 @@ impl Interface {
             return;
         }
         self.fit = fit;
-        let is_fitted = |look: &Look| look.placement == Placement::Spread || fit.stretch(look.placement).is_some();
+        let is_fitted = |look: &Look| look.placement == Placement::Spread || fit.game == Game::K2;
         for layer in self.layers.iter_mut().filter(|layer| is_fitted(&layer.look)) {
             if let Some(panel) = load(&mut self.library, &fit, &*layer.screen)
                 && !layer.panel.move_to(&panel)
@@ -448,7 +449,7 @@ impl Interface {
     fn update(&mut self, view: View, deed: &Deed, seconds: f32, output: &mut Output) {
         self.is_new = false;
         output.sounds.extend(&deed.outcome.sounds);
-        (output.cursor, output.hum) = (Cursor::default(), None);
+        (output.cursor, output.hum, output.track) = (Cursor::default(), None, None);
         let nothing = Outcome::default();
         let (mut asked, mut changes) = (Vec::new(), Vec::new());
         let (top, pointed, lowest) = (self.top(), self.pointed(), self.lowest_seen());

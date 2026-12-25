@@ -77,6 +77,8 @@ pub(crate) struct Wish {
     pub lit: bool,
     /// Whether what it is filled with brightens and dims.
     pub pulses: bool,
+    /// The same for its frame.
+    pub frame_pulses: bool,
     /// What it is called when it has no text of its own.
     pub name: Option<Arc<str>>,
     /// What is said about it when the pointer rests on it.
@@ -116,6 +118,8 @@ pub(crate) struct List {
     pub states: Vec<RowState>,
     /// Which ability is chosen, in a list of chains.
     pub column: usize,
+    /// How wide a chain is, when it isn't as wide as the list.
+    pub chain: Option<i32>,
     /// How wide the rows were when they were measured.
     pub measured: i32,
 }
@@ -198,6 +202,15 @@ impl List {
         row.map_or(0, |row| row.abilities(Extent::default()).count())
     }
 
+    /// Where a row is, seen from the inside of the box.
+    fn row_place(&self, row: usize) -> Extent {
+        let place = self.list.rows()[row];
+        match (self.chain, &self.content[row].look) {
+            (Some(width), RowLook::Chain(_)) => Extent { width, ..place },
+            _ => place,
+        }
+    }
+
     /// Goes to the ability before (-1) or after (1) in the same row. Says whether there is one (K1 0x006cdd80).
     pub(crate) fn go_aside(&mut self, step: isize) -> bool {
         let column = self.column.checked_add_signed(step).filter(|column| *column < self.columns());
@@ -210,7 +223,7 @@ impl List {
     pub(crate) fn choose_column(&mut self, [x, y]: [i32; 2]) {
         let inside = self.list.inside();
         let point = [x - inside.left, y - inside.top];
-        let row = self.list.row_at([x, y]).map(|row| (&self.content[row], self.list.rows()[row]));
+        let row = self.list.row_at([x, y]).map(|row| (&self.content[row], self.row_place(row)));
         self.column =
             row.and_then(|(row, place)| row.abilities(place).position(|(_, place)| place.contains(point))).unwrap_or(0);
     }
@@ -281,6 +294,7 @@ impl Control {
             on: self.wish.on,
             disabled: self.wish.disabled,
             pulses: self.wish.pulses,
+            frame_pulses: self.wish.frame_pulses,
             color: self.wish.color,
             fill: self.wish.fill,
             frame: self.wish.frame,
@@ -334,7 +348,7 @@ impl Control {
                 for row in list.list.seen() {
                     let chosen = (list.list.selected == Some(row)).then_some(list.column);
                     let light = RowLight { chosen, is_usable: !self.wish.disabled };
-                    let place = list.list.rows()[row];
+                    let place = list.row_place(row);
                     list.content[row].draw(&mut list.states[row], &list.face, light, &mut inside, place, pulse);
                 }
             }

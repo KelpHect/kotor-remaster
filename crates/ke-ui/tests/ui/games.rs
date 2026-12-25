@@ -4,7 +4,7 @@ use ke_formats::Game;
 use ke_formats::gff::{Struct, Value};
 use ke_frame::{DrawItem, Quad};
 use ke_math::{Vec2, Vec3};
-use ke_ui::{Both, Interface, Look, Screen, Ui, color};
+use ke_ui::{Both, Interface, Look, Placement, Screen, Ui, color};
 
 use crate::memory::{Memory, control, frame, with, with_text};
 
@@ -63,6 +63,42 @@ fn quads(interface: &mut Interface, size: [u32; 2]) -> Vec<Quad> {
     let quads =
         list.items.into_iter().filter_map(|item| if let DrawItem::Quad(quad) = item { Some(quad) } else { None });
     quads.collect()
+}
+
+/// A page that is painted on a picture.
+struct Painted;
+
+impl Screen for Painted {
+    fn look(&self) -> Look {
+        Look { layout: "page", placement: Placement::Picture, ..Look::default() }
+    }
+
+    fn update(&mut self, _: &mut Ui) {}
+}
+
+#[test]
+fn a_picture_that_a_page_is_painted_on_keeps_its_shape() {
+    let mut memory = page(Game::K2, vec![with_text(control(6, 0, "BUTTON", [100, 100, 200, 30]), "Go")]);
+    let layout = memory.layouts.get_mut("page_p").expect("the page");
+    *layout = with(layout.clone(), "BORDER", "FILL", Value::ResRef(b"painting".into()));
+    *layout = with(layout.clone(), "BORDER", "FILLSTYLE", Value::I32(2));
+    memory.images.insert("painting".into(), [1024, 512]);
+    let painting = memory.id("painting");
+    let mut interface = Interface::new(memory);
+    interface.open(Painted);
+    let mut look = |size| {
+        let quads = quads(&mut interface, size);
+        let parts = quads.iter().filter(|quad| quad.image == Some(painting));
+        let parts: Vec<_> = parts.map(|quad| [quad.corners[0].x, quad.corners[2].x, quad.uv[0].x]).collect();
+        let button = interface.describe().into_iter().find(|node| node.tag == "BUTTON").expect("the button");
+        (parts, button.place.min)
+    };
+    // At the sizes of the original it is stretched with the page.
+    assert_eq!(look([1600, 1200]), (vec![[0.0, 1600.0, 0.0]], Vec2::new(200.0, 200.0)));
+    // Otherwise it lies in the middle, and goes on at both sides as in a mirror. So does what lies on it.
+    let (parts, button) = look([2000, 1200]);
+    assert_eq!(parts, [[200.0, 1800.0, 0.0], [-1400.0, 200.0, 1.0], [1800.0, 3400.0, 1.0]]);
+    assert_eq!(button, Vec2::new(400.0, 200.0));
 }
 
 #[test]

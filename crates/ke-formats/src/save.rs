@@ -18,7 +18,8 @@ view! {
         last_module: String = field("LASTMODULE"),
         /// Seconds.
         time_played: u32 = field("TIMEPLAYED"),
-        cheat_used: bool = field("CHEATUSED"),
+        /// Bit 0: the player used a cheat. Bit 1, only in K2: the game had the files of mods (K2 0x00855f30).
+        cheats: u8 = field("CHEATUSED"),
         /// Which hint for playing and which for the story comes next on the load screen.
         gameplay_hint: u8 = field("GAMEPLAYHINT"),
         story_hint: u8 = field("STORYHINT"),

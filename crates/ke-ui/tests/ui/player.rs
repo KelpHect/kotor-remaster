@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 use std::{env, mem};
 
+use ke_formats::Game;
 use ke_frame::{Command, DrawList, ImageId, InterfaceView, Notice, ProgramCommand, ProgramView, SaveView};
-use ke_ui::{Input, Interface, Node, Output, Role, Screen, Sound, Source, View};
+use ke_ui::{Both, Input, Interface, Node, Output, Role, Screen, Sound, Source, View};
 
 use crate::painter::{Picture, paint};
 use crate::scenery::Scenery;
@@ -50,7 +51,7 @@ impl Player {
         let mut interface = Interface::new(shipped.clone());
         interface.open(screen);
         let (output, notices) = (Output::default(), Vec::new());
-        let mut this = Self { interface, view: view(), game, notices, scenery, size, output, shipped };
+        let mut this = Self { interface, view: view(shipped.game()), game, notices, scenery, size, output, shipped };
         this.wait(0.0);
         this
     }
@@ -82,7 +83,7 @@ impl Player {
         }
         self.output.commands.extend(output.commands);
         self.output.program.extend(output.program);
-        (self.output.cursor, self.output.hum) = (output.cursor, output.hum);
+        (self.output.cursor, self.output.hum, self.output.track) = (output.cursor, output.hum, output.track);
         self.output.sounds.extend(output.sounds);
         self.output.pointer = output.pointer.or(self.output.pointer);
         if has_answered {
@@ -190,7 +191,8 @@ impl Player {
         {
             self.size = size;
             self.wait(0.0);
-            for node in self.nodes().iter().filter(|node| node.role != Role::Row) {
+            // The bar on the loading screen of K2 goes from one edge to a part of a unit beyond the other.
+            for node in self.nodes().iter().filter(|node| ![Role::Row, Role::Progress].contains(&node.role)) {
                 let is_inside = node.place.min.x >= 0.0
                     && node.place.min.y >= 0.0
                     && node.place.max.x <= size[0] as f32
@@ -243,17 +245,22 @@ impl Player {
     }
 }
 
-/// A made-up program with three saves.
-fn view() -> ProgramView {
+/// A made-up program with three saves, the last one of which is of another character.
+fn view(game: Game) -> ProgramView {
+    let (portraits, picture) =
+        Both((["po_pfhc1", "po_pbastila"], "load_end_m01aa"), (["po_pfhh01", "po_pbaodur"], "load_201tel")).of(game);
     let save = |number: u32, name: &str, area: &str, played| SaveView {
         folder: format!("{number:06} - {name}"),
         number,
         name: name.into(),
         area: area.into(),
         played,
-        portraits: vec!["po_pfhc1".into(), "po_pbastila".into()],
-        picture: "load_end_m01aa".into(),
+        portraits: portraits.map(str::to_owned).to_vec(),
+        picture: picture.into(),
         has_cheated: false,
+        is_modded: false,
+        hero: if number < 3 { "Zaya Tarn".into() } else { "Bram".into() },
+        saved: 1_104_561_007 + u64::from(number) * 100_000,
     };
     ProgramView {
         saves: vec![

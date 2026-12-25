@@ -5,7 +5,8 @@ use ke_formats::gff::Value;
 use ke_frame::{DrawItem, ImageId, Quad, Rect};
 use ke_math::Vec2;
 use ke_ui::{
-    Ability, AbilityState, Color, Input, Interface, ItemState, Learned, Look, Row, RowLook, Screen, Sound, Ui, color,
+    Ability, AbilityState, Both, Color, Input, Interface, ItemState, Learned, Look, Row, RowLook, Screen, Sound, Ui,
+    color,
 };
 
 use crate::memory::{self, Memory, list, with};
@@ -39,7 +40,12 @@ impl Screen for Closed {
     }
 }
 
-const PICTURES: [(&str, [u32; 2]); 9] = [
+const PICTURES: [(&str, [u32; 2]); 14] = [
+    ("uibit_eqp_itm1", [64, 64]),
+    ("uibit_eqp_itm2", [64, 64]),
+    ("uibit_eqp_itm3", [64, 64]),
+    ("uibit_abi_back", [64, 64]),
+    ("uibit_abi_arrow", [64, 64]),
     ("sword", [64, 64]),
     ("persuade", [32, 32]),
     ("lbl_hex_3", [64, 64]),
@@ -53,16 +59,17 @@ const PICTURES: [(&str, [u32; 2]); 9] = [
 
 /// A list 250 wide and `height` tall, which is 240 wide without its bar, and the names of the pictures in it.
 fn open(height: i32, rows: Vec<Row>) -> (Interface, impl Fn(&Quad) -> &'static str) {
-    open_screen(height, Rows(rows))
+    open_screen(Game::K1, height, Rows(rows))
 }
 
-fn open_screen(height: i32, screen: impl Screen + 'static) -> (Interface, impl Fn(&Quad) -> &'static str) {
+fn open_screen(game: Game, height: i32, screen: impl Screen + 'static) -> (Interface, impl Fn(&Quad) -> &'static str) {
     let mut list = list(0, "LIST", [0, 0, 250, height], 6);
     if let Some(Value::Struct(row)) = list.get_mut("PROTOITEM") {
         let framed = with(row.clone(), "BORDER", "CORNER", Value::ResRef(b"border2d".into()));
         *row = with(framed, "HILIGHT", "CORNER", Value::ResRef(b"border2d".into()));
     }
-    let mut files = Memory::with_layout("list", [640, 480], vec![list]);
+    let mut files = Memory::with_layout("list", Both([640, 480], [800, 600]).of(game), vec![list]);
+    files.is_k2 = game == Game::K2;
     files.images.extend(PICTURES.map(|(name, size)| (name.to_owned(), size)));
     let ids = PICTURES.map(|(name, _)| (files.id(name), name));
     let name = move |quad: &Quad| ids.iter().find(|(id, _)| Some(*id) == quad.image).map_or("", |(_, name)| *name);
@@ -73,7 +80,11 @@ fn open_screen(height: i32, screen: impl Screen + 'static) -> (Interface, impl F
 
 /// After 0.75 seconds everything that pulses is at its darkest, which is 0.4.
 fn quads(interface: &mut Interface, inputs: &[Input], seconds: f32) -> (Vec<Quad>, Vec<Sound>) {
-    let (list, output) = memory::frame(interface, inputs, seconds, [640, 480]);
+    quads_on([640, 480], interface, inputs, seconds)
+}
+
+fn quads_on(size: [u32; 2], interface: &mut Interface, inputs: &[Input], seconds: f32) -> (Vec<Quad>, Vec<Sound>) {
+    let (list, output) = memory::frame(interface, inputs, seconds, size);
     let quad = |item| if let DrawItem::Quad(quad) = item { Some(quad) } else { None };
     (list.items.into_iter().filter_map(quad).collect(), output.sounds)
 }
@@ -134,7 +145,7 @@ fn a_frame_says_what_is_special_about_a_row() {
         frames(&drawn, &name),
         [ink(color::LIT, 0.4), ink(color::PLAIN, 1.0), news, ink(color::PLAIN, 1.0), news]
     );
-    let (mut interface, name) = open_screen(280, Closed(rows()));
+    let (mut interface, name) = open_screen(Game::K1, 280, Closed(rows()));
     let (drawn, _) = quads(&mut interface, &[], 0.75);
     let nothing = ink(color::PLAIN, 0.0);
     let expected = [nothing, nothing, ink(color::CHANGED, 0.0), ink(color::PLAIN, 1.0), news];
@@ -193,6 +204,56 @@ fn abilities_show_how_far_a_character_is() {
         |top| -> Vec<[u8; 4]> { row(top, "border2d").into_iter().step_by(4).map(|(_, color)| color).collect() };
     assert_eq!(frames(0.0), [ink(color::LIT, 0.4)], "the chosen one, pulsing");
     assert_eq!(frames(40.0), [ink(color::OWNED, 0.5), ink(color::LIT, 0.0), ink(color::LIT, 0.0)]);
+}
+
+/// K2 has other pictures and other sizes, and gives its color to what lies under an ability instead of a frame around it.
+#[test]
+fn the_rows_of_k2_have_their_own_measures() {
+    use AbilityState::{Available, Chosen, Known, OutOfReach, Plain};
+    let thing =
+        |count| Row::new("Sword").looking(RowLook::Item { icon: "sword".into(), count, state: ItemState::Usual });
+    let drawn = |height: i32, rows: Vec<Row>, size: [u32; 2]| -> Vec<(&'static str, Rect, [u8; 4])> {
+        let (mut interface, name) = open_screen(Game::K2, height, Rows(rows));
+        let (quads, _) = quads_on(size, &mut interface, &[], 0.75);
+        quads.iter().map(|quad| (name(quad), Rect::new(quad.corners[0], quad.corners[2]), quad.color)).collect()
+    };
+    let of = |all: &[(&'static str, Rect, [u8; 4])], wanted: &str| -> Vec<(Rect, [u8; 4])> {
+        all.iter().filter(|(name, ..)| *name == wanted).map(|(_, place, color)| (*place, *color)).collect()
+    };
+    let ink = |color: Color, alpha: f32| {
+        let color = color.of(Game::K2);
+        [color.x, color.y, color.z, alpha].map(|part| (part * 255.0).round_ties_even() as u8)
+    };
+
+    let things = drawn(108, vec![thing(1), thing(3), thing(400)], [800, 600]);
+    assert_eq!(of(&things, "uibit_eqp_itm1"), [(rect([0.0, 0.0, 36.0, 36.0]), ink(color::LIT, 0.4))]);
+    assert_eq!(of(&things, "uibit_eqp_itm2"), [(rect([0.0, 36.0, 36.0, 72.0]), ink(color::FRAME, 1.0))]);
+    assert_eq!(of(&things, "uibit_eqp_itm3"), [(rect([0.0, 72.0, 36.0, 108.0]), ink(color::FRAME, 1.0))]);
+    assert_eq!(of(&things, "sword")[1].0, rect([0.0, 36.0, 36.0, 72.0]));
+
+    let skill = drawn(42, vec![Row::new("Persuade").looking(RowLook::Skill("persuade".into()))], [800, 600]);
+    assert_eq!(of(&skill, "persuade")[0].0, rect([4.0, 4.0, 37.0, 37.0]));
+
+    // A chain is 262 wide, whatever the list is like, and 44 tall.
+    let rows = vec![chain(&[Plain]), chain(&[Known, Available, OutOfReach]), chain(&[Chosen])];
+    let chains = drawn(132, rows, [800, 600]);
+    let grounds = of(&chains, "uibit_abi_back");
+    let square = |left: f32, top: f32| rect([left, top, left + 40.0, top + 40.0]);
+    let expected = [
+        (square(0.0, 2.0), ink(color::LIT, 0.4)),
+        (square(0.0, 46.0), ink(color::PLAIN, 1.0)),
+        (square(109.0, 46.0), ink(color::FRAME, 1.0)),
+        (square(218.0, 46.0), ink(color::REFUSED, 1.0)),
+        (square(0.0, 90.0), ink(color::LIT, 1.0)),
+    ];
+    assert_eq!(grounds, expected);
+    let icon = |number: usize| of(&chains, "persuade")[number];
+    assert_eq!((icon(1).0, icon(1).1[3], icon(2).1[3]), (rect([4.0, 50.0, 36.0, 82.0]), 255, 64));
+    let arrows: Vec<Rect> = of(&chains, "uibit_abi_arrow").into_iter().map(|(place, _)| place).collect();
+    assert_eq!(arrows, [rect([60.0, 50.0, 92.0, 82.0])]);
+    // On a larger display it grows with the layouts.
+    let wide = drawn(22, vec![chain(&[Plain, Plain, Plain])], [1600, 1200]);
+    assert_eq!(of(&wide, "uibit_abi_back")[2].0, square(480.0, 2.0));
 }
 
 #[test]

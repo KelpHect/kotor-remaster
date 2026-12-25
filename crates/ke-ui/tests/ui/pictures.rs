@@ -1,7 +1,7 @@
 //! Paints screens for a person to look at.
 
 use ke_frame::LoadingView;
-use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Options, Resolution, Saves};
+use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Music, Options, Resolution, Saves};
 use ke_ui::menu::{self, Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Style};
 use ke_ui::{Ability, AbilityState, ItemState, Look, Row, RowLook, Screen, Ui};
 
@@ -239,6 +239,33 @@ fn pages_of_k2() {
         Player::k2(Options::main(), size).show("k2-options");
         Player::k2(Options::gameplay(), size).show("k2-options-gameplay");
         Player::k2(Options::feedback(), size).show("k2-options-feedback");
+        Player::k2(MainMenu::default(), size).show("k2-main-menu");
         Player::k2(Saves::to_load(), size).show("k2-saves");
+        let mut player = Player::k2(Saves::to_save(), size);
+        player.show("k2-saves-save");
+        player.press("BTN_FILTER");
+        player.press_row("LB_GAMES", 1);
+        player.press("BTN_SAVELOAD");
+        player.show("k2-saves-replace");
+        player.press("BTN_CANCEL");
+        player.press_row("LB_GAMES", 0);
+        player.press("BTN_SAVELOAD");
+        player.show("k2-saves-name");
+        let mut player = Player::k2(Movies, size);
+        player.view.movies = ["permov01", "permov02", "permov03", "permov04"].map(str::to_owned).to_vec();
+        player.view.seen_movies = player.view.movies.iter().cloned().collect();
+        player.wait(0.0);
+        player.show("k2-movies");
+        let mut player = Player::k2(Music::default(), size);
+        player.view.known_music = 0xFFFF;
+        player.press_row("LB_MUSIC", 2);
+        player.press("BTN_LOOP");
+        player.press("BTN_PLAY");
+        player.show("k2-music");
+        let mut player = Player::k2(MainMenu::default(), size);
+        let picture = Some("load_201tel".into());
+        player.view.loading = Some(LoadingView { picture, hint: Some(1591), percent: 40 });
+        player.interface.open(Loading);
+        player.show("k2-loading");
     }
 }

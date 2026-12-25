@@ -64,6 +64,8 @@ impl Library {
         let short = match name {
             "areatransition" => "areatrans",
             "computercamera" => "computercam",
+            // It is laid out at one size, unlike K1's, and stretched like all others (K2 0x00881970).
+            "mainmenu" => "mainmenu8x6",
             "optgraphicsadv" => "optgraphicadv",
             "partyselection" => "partyselect",
             name => name,

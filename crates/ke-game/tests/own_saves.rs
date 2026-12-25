@@ -67,7 +67,7 @@ fn the_list_has_every_save_in_the_order_of_the_folders() {
     let on_the_way = Header::of(&world, &ke_game::Content::new(Game::K1), "");
     save(Slot::Automatic, &on_the_way, &world);
     save(Slot::Quick, &Header { played: 7300, has_cheated: true, ..Header::default() }, &world);
-    save(Slot::New, &header, &world);
+    save(Slot::New, &Header { hero: "Zaya".into(), saved: 1_103_000_000, ..header }, &world);
 
     let list = saves.list(CodePage::Western);
     let folders: Vec<_> = list.iter().map(|save| (save.number, save.folder.as_str())).collect();
@@ -82,6 +82,7 @@ fn the_list_has_every_save_in_the_order_of_the_folders() {
         (list[2].name.as_str(), list[2].area.as_str(), list[2].played),
         ("Before the race", "Taris - Upper City", 2)
     );
+    assert_eq!((list[3].hero.as_str(), list[3].saved), ("Zaya", 1_103_000_000));
 }
 
 #[test]
@@ -177,6 +178,9 @@ fn saves_of_the_original_are_listed_and_never_changed() {
         ("TIMEPLAYED", Value::U32(60)),
         ("PORTRAIT0", Value::ResRef(b"po_pmhc4".to_vec())),
         ("SCREENSHOT", Value::String(b"load_danm13".to_vec())),
+        ("PCNAME", Value::String(b"Zo\xeb".to_vec())),
+        // The first of January 2005, half past six and seven seconds.
+        ("TIMESTAMP", Value::U64(127_490_346_070_000_000)),
     ] {
         information.set(label, value);
     }
@@ -188,6 +192,7 @@ fn saves_of_the_original_are_listed_and_never_changed() {
     let [save] = &saves.list(CodePage::Western)[..] else { panic!("one save") };
     assert_eq!((save.number, save.name.as_str(), save.area.as_str()), (7, "Früh", "Dantooine - Enclave"));
     assert_eq!((save.portraits.as_slice(), save.picture.as_str()), (&["po_pmhc4".to_owned()][..], "load_danm13"));
+    assert_eq!((save.hero.as_str(), save.saved), ("Zoë", 1_104_561_007));
     fs::write(folder.join(name).join("Screen.tga"), b"a picture").expect("a file");
     assert_eq!(saves.list(CodePage::Western)[0].picture, "save:000007 - Game6");
     assert_eq!(saves.picture(name).as_deref(), Some(&b"a picture"[..]));

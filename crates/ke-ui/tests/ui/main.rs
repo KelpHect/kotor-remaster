@@ -7,6 +7,7 @@ mod beside;
 mod controls;
 mod front;
 mod games;
+mod k2;
 mod lists;
 mod memory;
 mod menu;

@@ -26,6 +26,8 @@ pub(crate) struct Layout {
     pub color: Option<Vec3>,
     pub alpha: f32,
     pub border: Border,
+    /// Where the picture behind everything lies, when it doesn't cover the whole panel.
+    pub picture: Option<Extent>,
     /// In the order of their numbers, in which they are drawn.
     pub controls: Vec<Control>,
 }
@@ -47,10 +49,14 @@ impl Layout {
             color: background(&root, Vec3::splat(-1.0)),
             alpha: root.f32("ALPHA").unwrap_or(1.0),
             border: loader.border(&root, "BORDER"),
+            picture: None,
             controls,
         })
     }
 }
+
+/// How wide a row with abilities is in K2, in the size of its layouts (K2 0x00899cb0).
+const CHAIN: i32 = 262;
 
 impl Layout {
     /// Lays another layout over this one, at the place it gives for itself. Its numbers go on after those of this one.
@@ -73,8 +79,21 @@ impl Layout {
         stretch.place_all(&mut homes);
         for (control, home) in self.controls.iter_mut().zip(homes) {
             control.home = home;
+            if let Some(list) = control.as_list_mut() {
+                list.chain = Some(stretch.place(Extent::new(0, 0, CHAIN, 0)).width);
+            }
         }
         self.extent = stretch.place(self.extent);
+    }
+
+    /// Puts it into the middle of a display of so many units, all of which it covers from then on.
+    pub(crate) fn center(&mut self, [width, height]: [i32; 2]) {
+        let way = [(width - self.extent.width) / 2, (height - self.extent.height) / 2];
+        for control in &mut self.controls {
+            control.home = control.home.moved(way);
+        }
+        self.picture = Some(Extent { left: way[0], top: way[1], ..self.extent });
+        self.extent = Extent::new(0, 0, width, height);
     }
 
     /// Makes it as large as a display of so many units.
@@ -236,7 +255,16 @@ impl Loader<'_> {
         list.place(extent(structure));
         let row = structure.structure("PROTOITEM").cloned().unwrap_or_default();
         let (face, _) = self.face(&row, face_kind(row.i32("CONTROLTYPE").unwrap_or(0)));
-        List { list, face, row_extent: extent(&row), content: Vec::new(), states: Vec::new(), column: 0, measured: 0 }
+        List {
+            list,
+            face,
+            row_extent: extent(&row),
+            content: Vec::new(),
+            states: Vec::new(),
+            column: 0,
+            chain: None,
+            measured: 0,
+        }
     }
 }
 

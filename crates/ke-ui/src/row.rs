@@ -1,16 +1,18 @@
+use ke_formats::Game;
+
 use crate::canvas::{Canvas, Turn};
 use crate::color::{self, Color};
 use crate::face::{Face, FaceKind, FaceState, Frame};
 use crate::source::Library;
 use crate::text::{Across, Alignment, Down, Text};
-use crate::{Border, Extent, FillStyle, Image, Pulse};
+use crate::{Border, Both, Extent, FillStyle, Image, Pulse};
 
 /// A row of a list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     /// The text.
     pub text: String,
-    /// Its color, when it isn't the layout's.
+    /// Its color, when it isn't the layout's. A button that is lit has another one.
     pub color: Option<Color>,
     /// How tall the row is, when its look doesn't say so.
     pub height: RowHeight,
@@ -42,6 +44,9 @@ pub enum RowLook {
     Framed,
     /// The same for something that the player hasn't seen yet (K1 0x00644790).
     New,
+    /// The same for the row that is chosen, so that it can be told from the others while another control is lit (K2
+    /// 0x008fe150).
+    Marked,
     /// Something to say in a conversation. When it is lit, only its text changes (K1 0x006a6fc0, 0x006a6fe0).
     Reply,
     /// A check box of the options.
@@ -55,7 +60,7 @@ pub enum RowLook {
         /// Whether the box waits for a new key.
         is_waiting: bool,
     },
-    /// A thing with its picture in a hexagon (K1 0x006b5270, 0x006b6710).
+    /// A thing with its picture in a hexagon, or in a frame in K2 (K1 0x006b5270, 0x006b6710, K2 0x008b0c30, 0x008b1250).
     Item {
         /// The name of the picture.
         icon: String,
@@ -64,10 +69,10 @@ pub enum RowLook {
         /// What is special about it.
         state: ItemState,
     },
-    /// A skill with its picture in a hexagon (K1 0x006ab8e0). The value is the name of the picture.
+    /// A skill with its picture in the same (K1 0x006ab8e0, K2 0x008a58e0). The value is the name of the picture.
     Skill(String),
-    /// Up to three abilities that build on each other, with arrows between them (K1 0x006cce30). The row itself has no
-    /// text. [`Ui::column`](crate::Ui::column) says which of them is chosen.
+    /// Up to three abilities that build on each other, with arrows between them (K1 0x006cce30, K2 0x00899cb0). The row itself
+    /// has no text. [`Ui::column`](crate::Ui::column) says which of them is chosen.
     Chain(Vec<Ability>),
 }
 
@@ -94,7 +99,7 @@ pub struct Ability {
     pub state: AbilityState,
 }
 
-/// How far a character is with an ability (K1 0x006ccfd0).
+/// How far a character is with an ability (K1 0x006ccfd0, K2 0x0089a160).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AbilityState {
     /// Only shown, not to be chosen.
@@ -117,6 +122,8 @@ pub(crate) struct RowState {
     /// The text in the second box, or the number of things.
     second: Text,
     icons: Vec<Option<Image>>,
+    /// How tall a row with icons is.
+    side: i32,
     /// The hexagon around an icon, or what lies under those of a chain.
     ground: Option<Image>,
     arrow: Option<Image>,
@@ -129,9 +136,16 @@ const KEY_WIDTH: i32 = 195;
 const KEY_ROOM: i32 = 197;
 
 /// How tall the rows with pictures are. The hexagon of an icon is as wide.
-const ITEM_HEIGHT: i32 = 56;
-const SKILL_HEIGHT: i32 = 42;
-const CHAIN_HEIGHT: i32 = 40;
+const ITEM: Both<i32> = Both(56, 36);
+const SKILL: Both<i32> = Both(42, 42);
+const CHAIN: Both<i32> = Both(40, 44);
+
+/// How much higher a chain is in K2 than what lies under each of its icons.
+const GAP: i32 = 4;
+
+/// The pictures around the icon of a thing: for a single one, for up to 99 and for more.
+const HEXAGONS: [Both<&str>; 3] =
+    [Both("lbl_hex_3", "uibit_eqp_itm1"), Both("lbl_hex_6", "uibit_eqp_itm2"), Both("lbl_hex_7", "uibit_eqp_itm3")];
 
 const ARROW: i32 = 32;
 
@@ -160,33 +174,38 @@ impl Row {
             text.set(content);
             text
         };
+        let game = library.game;
         let mut state = RowState { text: with(&self.text), ..RowState::default() };
         match &self.look {
-            RowLook::Layout | RowLook::Framed | RowLook::New | RowLook::Reply | RowLook::Check => {}
+            RowLook::Layout | RowLook::Framed | RowLook::New | RowLook::Marked | RowLook::Reply | RowLook::Check => {}
             RowLook::Key { key, .. } => state.second = with(key),
             RowLook::Item { icon, count, .. } => {
                 state.icons = vec![library.image(icon)];
-                let hexagon = match count {
-                    0..2 => "lbl_hex_3",
-                    2..100 => "lbl_hex_6",
-                    _ => "lbl_hex_7",
+                let size = match count {
+                    0..2 => 0,
+                    2..100 => 1,
+                    _ => 2,
                 };
-                state.ground = library.image(hexagon);
-                if *count > 1 {
-                    let alignment = Alignment { across: Across::Center, down: Down::Bottom };
+                (state.side, state.ground) = (ITEM.of(game), library.image(HEXAGONS[size].of(game)));
+                if size > 0 {
+                    let across = if size == 2 && game == Game::K2 { Across::Right } else { Across::Center };
+                    let alignment = Alignment { across, down: Down::Bottom };
                     state.second = Text::new(library.font("fnt_d16x16"), color::PLAIN, alignment, false);
                     state.second.set(&count.to_string());
                 }
             }
             RowLook::Skill(icon) => {
                 state.icons = vec![library.image(icon)];
-                state.ground = library.image("lbl_hex_3");
+                (state.side, state.ground) = (SKILL.of(game), library.image(HEXAGONS[0].of(game)));
             }
             RowLook::Chain(abilities) => {
                 state.icons = abilities.iter().map(|ability| library.image(&ability.icon)).collect();
-                state.ground = library.image("lbl_indent");
-                state.arrow = library.image("lbl_skarr");
-                (state.frame.corner, state.frame.edge) = (library.image("border2d"), library.image("border1d"));
+                (state.side, state.ground) =
+                    (CHAIN.of(game), library.image(Both("lbl_indent", "uibit_abi_back").of(game)));
+                state.arrow = library.image(Both("lbl_skarr", "uibit_abi_arrow").of(game));
+                if game == Game::K1 {
+                    (state.frame.corner, state.frame.edge) = (library.image("border2d"), library.image("border1d"));
+                }
             }
         }
         state
@@ -194,9 +213,7 @@ impl Row {
 
     pub(crate) fn height(&self, state: &mut RowState, face: &Face, place: Extent) -> i32 {
         match (&self.look, self.height) {
-            (RowLook::Item { .. }, _) => ITEM_HEIGHT,
-            (RowLook::Skill(_), _) => SKILL_HEIGHT,
-            (RowLook::Chain(_), _) => CHAIN_HEIGHT,
+            (RowLook::Item { .. } | RowLook::Skill(_) | RowLook::Chain(_), _) => state.side,
             (_, RowHeight::Layout) => place.height,
             (_, RowHeight::Fixed(height)) => height,
             // K1 0x006ed610.
@@ -228,16 +245,17 @@ impl Row {
         pulse: &Pulse,
     ) {
         let lit = light.chosen.is_some();
-        let look = FaceState { lit, on: self.on, color: self.color, alpha: 1.0, ..FaceState::default() };
+        let color = self.color.filter(|_| !lit || face.kind != FaceKind::Button);
+        let look = FaceState { lit, on: self.on, color, alpha: 1.0, ..FaceState::default() };
         match &self.look {
             RowLook::Layout => face.draw(&mut state.text, &look, canvas, place, pulse),
-            RowLook::Framed => {
-                let look = FaceState { frame: Some(USUAL), ..look };
-                face.draw(&mut state.text, &look, canvas, place, pulse);
-            }
-            RowLook::New => {
-                let look = FaceState { frame: Some(NEW), ..look };
-                face.draw(&mut state.text, &look, canvas, place, pulse);
+            RowLook::Framed | RowLook::New | RowLook::Marked => {
+                let frame = match self.look {
+                    RowLook::New => NEW,
+                    RowLook::Marked => MARKED,
+                    _ => USUAL,
+                };
+                face.draw(&mut state.text, &FaceState { frame: Some(frame), ..look }, canvas, place, pulse);
             }
             RowLook::Reply => {
                 let color = if lit { Some(color::LIT) } else { self.color };
@@ -265,7 +283,7 @@ impl Row {
                     ItemState::Refused => REFUSED,
                     ItemState::New => NEW,
                 };
-                let icon = IconLook { side: ITEM_HEIGHT, style: FillStyle::Stretched, frame };
+                let icon = IconLook { side: state.side, style: FillStyle::Stretched, frame };
                 // K1 0x006b7680.
                 let strength = if light.is_usable { frame.strength } else { 0.0 };
                 // It is a button in every list, whatever the layout says (K1 0x006b7ee0).
@@ -280,7 +298,9 @@ impl Row {
                 );
             }
             RowLook::Skill(_) => {
-                let icon = IconLook { side: SKILL_HEIGHT, style: FillStyle::Centered, frame: USUAL };
+                let (side, style) =
+                    Both((state.side, FillStyle::Centered), (33, FillStyle::Stretched)).of(canvas.game());
+                let icon = IconLook { side, style, frame: USUAL };
                 icon.draw(state, face, &FaceState { frame: Some(USUAL), ..look }, canvas, place, pulse);
             }
             RowLook::Chain(_) => self.draw_chain(state, light.chosen, canvas, place, pulse),
@@ -289,27 +309,28 @@ impl Row {
 
     /// K1 0x006ccc40.
     fn draw_chain(&self, state: &RowState, chosen: Option<usize>, canvas: &mut Canvas, place: Extent, pulse: &Pulse) {
+        let game = canvas.game();
         for (number, (ability, place)) in self.abilities(place).enumerate() {
             let is_chosen = chosen == Some(number);
-            let (icon_alpha, ground_alpha) = match ability.state {
-                AbilityState::Plain | AbilityState::Known | AbilityState::Chosen => (1.0, 1.0),
-                AbilityState::Available => (DIM, 1.0),
-                AbilityState::OutOfReach => (DIM, DIM),
+            let look = ability.state.look(game, is_chosen);
+            let (place, inside) = match game {
+                Game::K1 => (place, state.frame.inner(place)),
+                Game::K2 => {
+                    let side = place.height - GAP;
+                    let place = Extent::new(place.left, place.top + GAP / 2, side, side);
+                    // The icon has four fifths of it.
+                    let icon = side * 4 / 5;
+                    let way = (side - icon) / 2;
+                    (place, Extent::new(place.left + way, place.top + way, icon, icon))
+                }
             };
-            let (color, frame_alpha) = match ability.state {
-                AbilityState::Known if !is_chosen => (color::OWNED, 0.5),
-                AbilityState::Known | AbilityState::Chosen => (color::OWNED, 1.0),
-                _ if !is_chosen => (color::LIT, 0.0),
-                AbilityState::OutOfReach => (color::REFUSED, 1.0),
-                AbilityState::Plain | AbilityState::Available => (color::LIT, 1.0),
-            };
-            if let Some(ground) = &state.ground {
-                canvas.image(ground, place, Turn::default(), color::WHITE, ground_alpha);
-            }
+            let ground = Border { fill: state.ground, ..Border::picture(FillStyle::Stretched) };
+            let ground = Border { color: look.ground.0, fill_pulses: is_chosen && game == Game::K2, ..ground };
+            ground.draw(canvas, place, look.ground.1, pulse);
             let icon = Border { fill: state.icons[number], ..Border::picture(FillStyle::Centered) };
-            icon.draw(canvas, state.frame.inner(place), icon_alpha, pulse);
-            let frame = Border { color, frame_pulses: is_chosen, ..state.frame.clone() };
-            frame.draw(canvas, place, frame_alpha, pulse);
+            icon.draw(canvas, inside, look.icon, pulse);
+            let frame = Border { color: look.frame.0, frame_pulses: is_chosen, ..state.frame.clone() };
+            frame.draw(canvas, place, look.frame.1, pulse);
         }
         let Some(arrow) = &state.arrow else { return };
         let (width, height) = (place.width, place.height);
@@ -324,6 +345,39 @@ impl Row {
     }
 }
 
+/// How an ability is shown.
+struct AbilityLook {
+    /// How strong its icon is.
+    icon: f32,
+    /// The color and the strength of what lies under the icon.
+    ground: (Color, f32),
+    /// The same for the frame around it, which only K1 has.
+    frame: (Color, f32),
+}
+
+impl AbilityState {
+    /// K1 0x006ccfd0, K2 0x0089a160.
+    fn look(self, game: Game, is_chosen: bool) -> AbilityLook {
+        let ground = match (game, self) {
+            (Game::K1, Self::OutOfReach) => (color::WHITE, DIM),
+            (Game::K1, _) => (color::WHITE, 1.0),
+            (Game::K2, Self::OutOfReach) => (color::REFUSED, 1.0),
+            (Game::K2, Self::Known) => (color::PLAIN, 1.0),
+            (Game::K2, Self::Chosen) => (color::LIT, 1.0),
+            (Game::K2, Self::Plain) if is_chosen => (color::LIT, 1.0),
+            (Game::K2, Self::Plain | Self::Available) => (color::FRAME, 1.0),
+        };
+        let frame = match self {
+            Self::Known if !is_chosen => (color::OWNED, 0.5),
+            Self::Known | Self::Chosen => (color::OWNED, 1.0),
+            _ if !is_chosen => (color::LIT, 0.0),
+            Self::OutOfReach => (color::REFUSED, 1.0),
+            Self::Plain | Self::Available => (color::LIT, 1.0),
+        };
+        AbilityLook { icon: if matches!(self, Self::Available | Self::OutOfReach) { DIM } else { 1.0 }, ground, frame }
+    }
+}
+
 /// What the list does with a row at the moment.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RowLight {
@@ -334,22 +388,23 @@ pub(crate) struct RowLight {
 }
 
 /// The frame of a row that has nothing special about it, of something the character can't use, and of something new.
-const USUAL: Frame = Frame { plain: color::PLAIN, strength: 1.0, lit: color::LIT };
+const USUAL: Frame = Frame { plain: Both(color::PLAIN.0, color::FRAME.1), strength: 1.0, lit: color::LIT };
 const REFUSED: Frame = Frame { plain: color::REFUSED, strength: 1.0, lit: color::REFUSED };
 const NEW: Frame = Frame { plain: color::CHANGED, strength: 0.5, lit: color::CHANGED };
+const MARKED: Frame = Frame { plain: color::CHANGED, strength: 1.0, lit: color::LIT };
 
 /// How a row looks that has an icon in a hexagon at its left end.
 struct IconLook {
-    /// Width and height of the hexagon.
+    /// How large the icon is.
     side: i32,
-    /// How the icon lies in it.
+    /// How it lies in its place.
     style: FillStyle,
     /// The colors of the hexagon.
     frame: Frame,
 }
 
 impl IconLook {
-    /// K1 0x006b4d40, 0x006ab9f0.
+    /// K1 0x006b4d40, 0x006ab9f0, K2 0x008b0ec0, 0x008a5ad0.
     fn draw(
         &self,
         state: &mut RowState,
@@ -359,18 +414,20 @@ impl IconLook {
         place: Extent,
         pulse: &Pulse,
     ) {
-        let side = self.side;
+        let side = state.side;
         let (color, alpha) = if look.lit { (self.frame.lit, 1.0) } else { (self.frame.plain, self.frame.strength) };
         let square = Extent { width: side, height: side, ..place };
         let ground = Border { fill: state.ground, color, fill_pulses: look.lit, ..Border::picture(FillStyle::Tiled) };
         ground.draw(canvas, square, alpha, pulse);
         let icon = Border { fill: state.icons[0], ..Border::picture(self.style) };
-        icon.draw(canvas, square, 1.0, pulse);
+        let way = (side - self.side) / 2;
+        icon.draw(canvas, Extent::new(place.left + way, place.top + way, self.side, self.side), 1.0, pulse);
         let text_place = Extent { left: place.left + side, width: place.width - side, ..place };
         face.draw(&mut state.text, look, canvas, text_place, pulse);
-        // The number of things lies in a box that is part of the hexagon's picture.
-        let width = if state.second.len() <= 2 { 21 } else { 42 };
-        let count_place = Extent::new(place.left + side - width, place.top + 37, width, 19);
+        // The number of things lies in a box that is part of the hexagon's picture. In K2 it is a unit larger.
+        let (width, more) = Both((42, 0), (55, 1)).of(canvas.game());
+        let width = if state.second.len() <= 2 { 21 } else { width };
+        let count_place = Extent::new(place.left + side - width, place.top + side - 19, width + more, 19 + more);
         state.second.draw(canvas, count_place, color::PLAIN, 1.0, pulse);
     }
 }

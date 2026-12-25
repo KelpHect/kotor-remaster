@@ -16,7 +16,7 @@ use ke_formats::{CodePage, ReadError, ResRef};
 use ke_frame::SaveView;
 use ke_reflect::binary::{from_document, to_document};
 
-use super::header::Header;
+use super::header::{Header, seconds};
 use super::{LoadError, OriginalSave};
 use crate::world::World;
 
@@ -119,6 +119,9 @@ impl Saves {
                     _ => own_picture(),
                 },
                 has_cheated: header.has_cheated,
+                is_modded: false,
+                hero: header.hero,
+                saved: header.saved,
             });
         }
         let information = Gff::read(&fs::read(folder.join("savenfo.res")).ok()?).ok()?;
@@ -132,7 +135,10 @@ impl Saves {
             played: information.time_played,
             portraits: information.portraits.iter().filter(|name| !name.is_empty()).map(ResRef::to_string).collect(),
             picture: if has_picture { own_picture() } else { information.screenshot },
-            has_cheated: information.cheat_used,
+            has_cheated: information.cheats & 1 != 0,
+            is_modded: information.cheats & 2 != 0,
+            hero: information.k2_player_name,
+            saved: information.timestamp.map_or(0, seconds),
         })
     }
 

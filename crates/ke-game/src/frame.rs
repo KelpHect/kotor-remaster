@@ -18,14 +18,11 @@ use crate::ambience;
 use crate::animation::Play;
 use crate::appearance::{self, Guise};
 use crate::content::Content;
-use crate::item;
-use crate::map;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
 use crate::party::{self, stealth};
-use crate::trigger;
 use crate::world::World;
-use crate::{combat, effect};
+use crate::{combat, effect, item, map, messages, trigger};
 
 /// The picture of the world after the last step.
 pub fn snapshot(world: &World, content: &Content) -> Snapshot {
@@ -90,6 +87,7 @@ fn menu(world: &World, content: &Content) -> MenuView {
     MenuView {
         people: party::people::view(world, content),
         is_home: party::people::is_home(world, content),
+        hero: messages::hero(world, content),
         credits: world.supplies.purse.credits,
         quests: world.journal.open.view(content),
         ended_quests: world.journal.ended.view(content),

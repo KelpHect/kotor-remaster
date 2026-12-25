@@ -62,6 +62,8 @@ pub(crate) struct FaceState {
     pub disabled: bool,
     /// Whether the filling brightens and dims while it isn't lit.
     pub pulses: bool,
+    /// Whether the frame does so.
+    pub frame_pulses: bool,
     /// Instead of the color of the text.
     pub color: Option<Color>,
     /// Instead of the filling.
@@ -122,6 +124,7 @@ impl Face {
         let mut alpha = state.alpha;
         border.fill = state.fill.unwrap_or(border.fill);
         border.fill_pulses |= state.pulses && !state.lit;
+        border.frame_pulses |= state.frame_pulses;
         if let Some(frame) = state.frame {
             if state.lit {
                 (border.color, border.frame_pulses) = (frame.lit, true);
@@ -132,6 +135,8 @@ impl Face {
         } else if self.kind == FaceKind::Check {
             // K1 0x006de160.
             border.color = if state.lit { color::LIT } else { color::PLAIN };
+        } else if state.disabled && is_button {
+            border.color.1 = color::DISABLED.1;
         }
         border.draw(canvas, frame_place, alpha, pulse);
         // K1 0x00418e00 gives a lit button its color and lets its text pulse.

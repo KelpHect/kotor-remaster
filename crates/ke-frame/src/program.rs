@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use ke_formats::Game;
 
-use crate::Settings;
+use crate::{FigureView, Settings};
 
 /// What the screens outside of a running game show, such as the main menu, the options and the list of saves.
 ///
@@ -25,6 +25,22 @@ pub struct ProgramView {
     pub loading: Option<LoadingView>,
     /// The movie that covers the display, while there is one.
     pub movie: Option<MovieView>,
+    /// Who is in the scene behind the main menu of K2.
+    pub title: TitleView,
+    /// Which pieces of music the player of K2 knows: a bit for each number in the column `unlockplanet` of
+    /// `musictable.2da`. The first digit in the name of a module says which one the way there adds (K2 0x0079fc40).
+    pub known_music: u16,
+    /// The number of the last piece that a screen has played and that came to its end.
+    pub ended_music: Option<u32>,
+}
+
+/// The scene behind the main menu of K2, as the last game of the player left it (K2 0x007b5f50).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TitleView {
+    /// The value of the script variable `GBL_MAIN_SITH_LORD`: from 0 to 3 for somebody of the story, 4 for the player.
+    pub lord: u8,
+    /// What the player's character looked like.
+    pub hero: Option<FigureView>,
 }
 
 /// What the program is doing. Movies and the loading screen lie over that.
@@ -69,6 +85,12 @@ pub struct SaveView {
     pub picture: String,
     /// Whether the player used a cheat.
     pub has_cheated: bool,
+    /// Whether the original played with the files of mods then. K2 marks such saves.
+    pub is_modded: bool,
+    /// The name of the player's character. K2 lists the saves of one character at a time.
+    pub hero: String,
+    /// When it was saved, by the clock on the player's wall: the seconds since 1970 began there.
+    pub saved: u64,
 }
 
 /// What a loading screen shows.

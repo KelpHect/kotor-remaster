@@ -204,10 +204,12 @@ impl Adjust<'_> {
         }
     }
 
-    /// Lets the filling of a button pulse while it is lit.
+    /// Lets the filling of a button, or of a row of a list, pulse while it is lit.
     pub fn pulse_filling(&mut self, tag: &str) {
-        if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
-            face.lit.fill_pulses = true;
+        match self.control(tag).map(|control| &mut control.kind) {
+            Some(Kind::Face(face)) => face.lit.fill_pulses = true,
+            Some(Kind::List(list)) => list.face.lit.fill_pulses = true,
+            _ => {}
         }
     }
 
@@ -340,6 +342,19 @@ pub struct Output {
     pub cursor: Cursor,
     /// A sound that is heard again and again as long as this is there.
     pub hum: Option<Hum>,
+    /// What is heard instead of the program's own music as long as this is there.
+    pub track: Option<Track>,
+}
+
+/// A piece of music that a screen plays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Track {
+    /// The name of its file. Without one there is no music.
+    pub name: Option<String>,
+    /// Another number for each time that a piece begins, also when it is the same piece again.
+    pub number: u32,
+    /// Whether it starts again at its end. Otherwise the program says in [`ProgramView::ended_music`] that it is over.
+    pub is_looping: bool,
 }
 
 /// A sound that a screen makes all the time.
@@ -444,8 +459,8 @@ impl Ui<'_> {
         Some(self.panel.controls[over].tag.to_string())
     }
 
-    /// The arrow key that the player pressed while this control had the keys, when it has no neighbour in that direction. It
-    /// comes again while the key is held.
+    /// The arrow key that the player pressed while this control had the keys, when it has no neighbour in that direction that
+    /// can be used. It comes again while the key is held.
     pub fn beyond(&mut self, tag: &str) -> Option<Direction> {
         if let Some(Event::Beyond(direction)) = self.event(tag) { Some(direction) } else { None }
     }
@@ -761,6 +776,13 @@ impl Ui<'_> {
         }
     }
 
+    /// Lets the frame of a control brighten and dim, whether it is lit or not.
+    pub fn pulse_frame(&mut self, tag: &str) {
+        if let Some(wish) = self.wish(tag) {
+            wish.frame_pulses = true;
+        }
+    }
+
     /// Lets the picture of a control that isn't lit brighten and dim.
     pub fn pulse(&mut self, tag: &str) {
         if let Some(wish) = self.wish(tag) {
@@ -1041,6 +1063,11 @@ impl Ui<'_> {
     /// Makes a sound all the time. It lasts for this frame.
     pub fn hum(&mut self, hum: Hum) {
         self.output.hum = Some(hum);
+    }
+
+    /// Lets a piece of music be heard instead of that of the program. It lasts for this frame.
+    pub fn track(&mut self, track: Track) {
+        self.output.track = Some(track);
     }
 
     /// Opens a screen on top of this one.

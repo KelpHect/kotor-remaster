@@ -104,6 +104,11 @@ pub(crate) fn name(world: &World, content: &Content, object: &Object) -> String 
     content.code_page().decode(object.full_name(content, gender(world)).as_bytes())
 }
 
+/// The name of the character that the player made.
+pub(crate) fn hero(world: &World, content: &Content) -> String {
+    world.objects.get(world.party.player).map(|hero| name(world, content, hero)).unwrap_or_default()
+}
+
 /// Whether texts speak to the player as a woman or a man.
 fn gender(world: &World) -> Gender {
     let player = world.objects.get(world.party.player).and_then(Object::creature);

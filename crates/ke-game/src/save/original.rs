@@ -174,7 +174,7 @@ impl OriginalSave {
     pub(super) fn unpack(&self, content: &Content) -> Result<Unpacked, LoadError> {
         let mut world = World::new(self.information.time_played);
         module::begin(&mut world, content);
-        world.campaign.go_on(self.information.time_played, self.information.cheat_used);
+        world.campaign.go_on(self.information.time_played, self.information.cheats & 1 != 0);
         party::read_globals(&mut world, &self.globals, content);
         if let Some(factions) = &self.factions {
             world.factions = Factions::from_save(&Fac::read(factions, content.code_page()));

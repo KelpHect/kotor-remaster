@@ -23,6 +23,9 @@ pub enum Placement {
     /// controls are stretched, not the letters and the frames, and pictures that are about as tall as wide keep their shape.
     #[default]
     Middle,
+    /// The same for a page that is painted on a picture, which has to keep its shape. On a display of another shape than the
+    /// original's K2 doesn't stretch it, and the picture goes on at both sides as in a mirror.
+    Picture,
     /// In the middle, as large as the display allows without being stretched.
     Fill,
     /// All over the display. There is a layout for each of the original's sizes, with the size at the end of its name, such
@@ -67,7 +70,12 @@ impl Fit {
 
     /// How the places in a layout are stretched, if they are.
     pub(crate) fn stretch(&self, placement: Placement) -> Option<Stretch> {
-        if self.game == Game::K1 || placement != Placement::Middle {
+        let is_stretched = match placement {
+            Placement::Middle => true,
+            Placement::Picture => self.scale == 1.0,
+            Placement::Fill | Placement::Spread => false,
+        };
+        if self.game == Game::K1 || !is_stretched {
             return None;
         }
         let [width, height] = self.units();
@@ -78,7 +86,7 @@ impl Fit {
     /// The pixel of the display where the upper left corner of a panel lies, and its scale. A panel that doesn't fit the
     /// display is made smaller.
     pub(crate) fn place(&self, placement: Placement, extent: Extent) -> (Vec2, f32) {
-        if placement == Placement::Spread {
+        if placement == Placement::Spread || placement == Placement::Picture && self.game == Game::K2 {
             return (Vec2::ZERO, self.scale);
         }
         let display = Vec2::new(self.size[0] as f32, self.size[1] as f32);

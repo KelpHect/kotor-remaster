@@ -219,6 +219,7 @@ pub fn menu() -> MenuView {
     MenuView {
         people: vec![hero(), friend, droid],
         is_home: false,
+        hero: "Kell Vorn".into(),
         credits: 1250,
         items: items(),
         has_used_item: false,

@@ -16,6 +16,7 @@ use crate::minigame::pazaak::card::SIDE_CARDS;
 use crate::party::Companion;
 use crate::party::galaxy::Planet;
 use crate::save::Header;
+use crate::save::header::file_time;
 use crate::save::party::QUEST_ORDERS;
 use crate::world::World;
 
@@ -237,6 +238,8 @@ pub(super) fn information(world: &World, content: &Content, header: &Header) -> 
     draft.int("TIMEPLAYED", header.played);
     draft.int("CHEATUSED", header.has_cheated);
     draft.text("SAVEGAMENAME", &encode(&header.name));
+    draft.text("PCNAME", &encode(&header.hero));
+    draft.int("TIMESTAMP", file_time(header.saved) as i64);
     for (place, portrait) in header.portraits.iter().take(3).enumerate() {
         draft.name(&format!("PORTRAIT{place}"), ResRef::new(portrait.as_str()).unwrap_or_default());
     }

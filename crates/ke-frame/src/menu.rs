@@ -14,6 +14,8 @@ pub struct MenuView {
     /// Whether the party is at home: aboard the Ebon Hawk or in its hideout. The pages then show any of the people without
     /// giving him the lead (K1 0x0054eaa0).
     pub is_home: bool,
+    /// The name of the character that the player made. K2 lists the saves of that one first.
+    pub hero: String,
     /// The money of the party.
     pub credits: i32,
     /// What the party has and nobody wears, in the order of its inventory. Items that are hidden from the player are left

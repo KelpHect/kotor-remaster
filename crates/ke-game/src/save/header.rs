@@ -4,9 +4,9 @@ use ke_formats::{ResId, ResRef, ResType};
 use ke_reflect::Reflect;
 
 use crate::content::Content;
-use crate::frame;
 use crate::output::Output;
 use crate::world::World;
+use crate::{frame, messages};
 
 /// What the list of saved games shows of one, so that nobody has to read its world for that.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
@@ -24,6 +24,10 @@ pub struct Header {
     pub screen: Option<ResRef>,
     /// Whether the player used a cheat.
     pub has_cheated: bool,
+    /// The name of the player's character.
+    pub hero: String,
+    /// When it was saved, by the clock on the player's wall: the seconds since 1970 began there. Whoever saves says so.
+    pub saved: u64,
 }
 
 impl Header {
@@ -45,8 +49,24 @@ impl Header {
             portraits: party.iter().map(|member| member.portrait).filter(|name| !name.is_empty()).collect(),
             screen: next.and_then(|module| ResRef::new(&format!("load_{module}"))),
             has_cheated: world.campaign.has_cheated,
+            hero: messages::hero(world, content),
+            saved: 0,
         }
     }
+}
+
+/// Windows counts the time from the year 1601 in ten millionths of a second. That is this many seconds before 1970.
+const EARLIER: u64 = 11_644_473_600;
+const STEPS: u64 = 10_000_000;
+
+/// The seconds since 1970 for a time of Windows.
+pub(super) fn seconds(file_time: u64) -> u64 {
+    (file_time / STEPS).saturating_sub(EARLIER)
+}
+
+/// The time of Windows for seconds since 1970.
+pub(super) fn file_time(seconds: u64) -> u64 {
+    seconds.saturating_add(EARLIER).saturating_mul(STEPS)
 }
 
 /// The name of a module in `modulesave.2da`.
