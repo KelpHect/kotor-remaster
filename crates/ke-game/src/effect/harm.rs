@@ -12,6 +12,7 @@ use crate::combat::{self, Cause, Hurt};
 use crate::item;
 use crate::object::Object;
 use crate::script::Ctx;
+use crate::task;
 use crate::world::World;
 
 /// Where an effect of damage keeps its numbers. The first places have the damage of each kind, or -1.
@@ -103,9 +104,7 @@ pub(super) fn die(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect) -> Fate {
     let is_mortal = !object.plot && !object.immortal;
     let is_power = effect.subtype & NATURE == MAGICAL && effect.spell != -1;
     if is_mortal && is_power && is_immune(ctx.world, ctx.content, id, Immunity::Death, effect.creator) {
-        if let Some(object) = ctx.world.objects.get_mut(id) {
-            object.tasks.clear();
-        }
+        task::clear(ctx.world, id);
         return Fate::Gone;
     }
     let was_lying = object.remains.is_lying;

@@ -282,10 +282,8 @@ pub fn forget_attacks(world: &mut World, id: ObjectId) {
 /// Lets a creature forget everything that it was to do, in a fight and otherwise, and gives back with whom it fights (K1
 /// 0x004ccd80, 0x004d3770).
 pub(crate) fn clear_orders(world: &mut World, id: ObjectId) -> Option<ObjectId> {
-    forget_attacks(world, id);
-    let object = world.objects.get_mut(id)?;
-    object.tasks.clear();
-    let state = &mut object.creature_mut()?.combat;
+    task::clear(world, id);
+    let state = &mut world.objects.get_mut(id)?.creature_mut()?.combat;
     state.list.clear();
     Some(state.targets.opponent).filter(|opponent| state.alert.is_some() && opponent.is_valid())
 }

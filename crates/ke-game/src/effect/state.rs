@@ -20,6 +20,7 @@ use crate::content::Content;
 use crate::movement::{self, Stop};
 use crate::object::{Creature, Hook, Object};
 use crate::script::Ctx;
+use crate::task;
 use crate::world::World;
 
 /// What effects have made of a creature. It follows from the list of its effects, but also from the order in which they came
@@ -282,8 +283,11 @@ pub(super) fn rule(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect, arrival: Ar
     let Some(creature) = object.creature_mut() else { return Fate::Stays };
     creature.routine.think_soon();
     if state != State::Pushed {
-        object.tasks.clear();
-        object.commandable = false;
+        object.commandable = true;
+        combat::clear_orders(ctx.world, id);
+        if let Some(object) = ctx.world.objects.get_mut(id) {
+            object.commandable = false;
+        }
     }
     let weaker_saves = part_of(effect, Kind::SaveDecrease, &[2, 0, 0, ALL_RACES]);
     let picture = |row| part_of(effect, Kind::Visual, &[row]);
@@ -374,9 +378,7 @@ pub(super) fn entangle(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect, arrival
     if object.plot || is_immune(ctx.world, ctx.content, id, Immunity::Entangle, effect.creator) {
         return Fate::Gone;
     }
-    if let Some(object) = ctx.world.objects.get_mut(id) {
-        object.tasks.clear();
-    }
+    task::clear(ctx.world, id);
     add(ctx, id, part_of(effect, Kind::AttackDecrease, &[2, 0, ALL_RACES]), arrival);
     add(ctx, id, part_of(effect, Kind::AbilityDecrease, &[DEXTERITY, 4]), arrival);
     add(ctx, id, part_of(effect, Kind::LostFaculties, &[lost::LEGS]), arrival);

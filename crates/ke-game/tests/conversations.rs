@@ -259,6 +259,23 @@ fn a_script_holds_the_conversation_up_and_lets_it_go_on() {
 }
 
 #[test]
+fn a_conversation_goes_on_when_a_state_takes_the_tasks_of_whoever_held_it_up() {
+    let mut first = DlgNode { links: vec![to(0)], ..line("Argh!") };
+    first.script.script = resref("hold");
+    let mut scene = Scene::with(Game::K1, dlg(vec![to(0)], vec![first], vec![line("Hm.")]));
+    let hold = Code::new().call(Action::ActionPauseConversation).float(60.0).call(Action::ActionWait);
+    scene.play.script("hold", hold.call(Action::ActionResumeConversation).end());
+    scene.start();
+    (0..120).for_each(|_| drop(scene.play.step()));
+    assert!(scene.view().is_some_and(|view| view.is_paused));
+    let horror =
+        Code::new().float(0.0).object(0).call(Action::EffectHorrified).int(2).call(Action::ApplyEffectToObject);
+    scene.play.printed(scene.guard, horror);
+    (0..2).for_each(|_| drop(scene.play.step()));
+    assert_eq!(scene.shown(), asks(&["Hm."]));
+}
+
+#[test]
 fn everybody_in_the_area_hears_of_a_good_end() {
     let file = Dlg {
         on_end: resref("on_end"),

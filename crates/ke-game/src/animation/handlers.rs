@@ -155,9 +155,11 @@ fn play(ctx: &mut Ctx<'_>, constant: i32, speed: f32, seconds: f32, place: Place
         return;
     }
     if place == Place::Instead {
-        object.tasks.clear();
+        task::clear(ctx.world, caller);
     }
-    object.tasks.push(task::Task::Animate(Task { animation, speed, seconds, is_heard: false }));
+    if let Some(object) = ctx.world.objects.get_mut(caller) {
+        object.tasks.push(task::Task::Animate(Task { animation, speed, seconds, is_heard: false }));
+    }
 }
 
 /// What the constants of scripts mean for a creature.

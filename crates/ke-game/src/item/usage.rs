@@ -21,7 +21,7 @@ use crate::object::{Object, by_rules};
 use crate::party::stealth;
 use crate::power::{self, Cast};
 use crate::script::Ctx;
-use crate::task::{Progress, Task};
+use crate::task::{self, Progress, Task};
 use crate::world::World;
 
 /// What an item is for, as the slots of the display sort it.
@@ -226,11 +226,8 @@ pub fn order_use(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, number: u32, ta
         Property::POWER if property.ready => {
             // Who leads the party drops what he is busy with, unless he fights.
             let is_calm = combat::state(&world.objects, who).is_some_and(|state| !state.is_alert());
-            if is_calm
-                && world.party.leader() == who
-                && let Some(object) = world.objects.get_mut(who)
-            {
-                object.tasks.clear();
+            if is_calm && world.party.leader() == who {
+                task::clear(world, who);
             }
             combat::enlist(ctx, who, Task::Item(Order::Use(Usage::new(id, number, target, place))));
             true
