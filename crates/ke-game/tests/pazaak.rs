@@ -6,8 +6,8 @@ use common::{Code, Play, ran, resref};
 use ke_formats::gff::LocString;
 use ke_formats::{Game, ResRef};
 use ke_frame::{
-    Command, Gain, InterfaceView, Notice, ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakStage, PazaakTable,
-    SoundEvent, Words,
+    Command, InterfaceView, ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakStage, PazaakTable, SoundEvent,
+    Words,
 };
 use ke_game::view;
 use ke_script::Action;
@@ -165,7 +165,11 @@ fn the_wager_is_cut_to_what_the_player_has() {
         make(&mut play, PazaakMove::Begin);
         let change = if play_on(&mut play).has_won { 7 } else { -7 };
         assert_eq!(play.world.supplies.purse.credits, credits + change);
-        assert_eq!(play.output.notices, [Notice::Gain(Gain::Credits(change))]);
+        // The player is told a quarter of a second later.
+        for _ in 0..16 {
+            play.step_with(Vec::new());
+        }
+        assert_eq!(screens(&play).summary.gains.credits, change);
     }
 }
 

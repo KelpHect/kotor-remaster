@@ -194,15 +194,13 @@ pub enum Notice {
         /// What it says.
         text: RisingText,
     },
-    /// The party got or lost something (K1 0x0062eeb0).
-    Gain(Gain),
     /// Something that the player may want to pause for. The settings say whether to.
     Alert(Alert),
     /// Something comes up that the games explain once.
     Lesson(Lesson),
 }
 
-/// A text that rises from somebody's head.
+/// A text that rises from somebody's head. The original has two more that nobody sends: a sneak attack, and being noticed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RisingText {
     /// It lost so many hit points.
@@ -215,34 +213,6 @@ pub enum RisingText {
     Experience(i32),
     /// It has this level now.
     Level(i32),
-    /// It was hit from behind.
-    SneakAttack,
-    /// It was noticed while it hid.
-    Spotted,
-}
-
-/// What the party got or lost.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Gain {
-    /// An entry in the journal, which may be the last one of its quest.
-    Journal {
-        /// Whether the quest is over.
-        is_done: bool,
-    },
-    /// Credits. Below 0 they were lost.
-    Credits(i32),
-    /// Experience points.
-    Experience(i32),
-    /// Experience points for staying unseen.
-    StealthExperience(i32),
-    /// Steps to the light side. Below 0 they lead to the dark side.
-    Alignment(i32),
-    /// Something new in the inventory.
-    ItemReceived,
-    /// Something gone from the inventory.
-    ItemLost,
-    /// Somebody can choose what it learns on its next level.
-    LevelUp,
 }
 
 /// Something that the player may want to pause for.

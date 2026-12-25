@@ -11,8 +11,7 @@ mod table;
 use ke_formats::gff::Gender;
 use ke_formats::{Game, ResRef};
 use ke_frame::{
-    Gain, Notice, ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakSpot, PazaakStage, PazaakView, SoundEvent,
-    SoundMode, Words,
+    ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakSpot, PazaakStage, PazaakView, SoundEvent, SoundMode, Words,
 };
 use ke_reflect::Reflect;
 use ke_script::{Action, Text};
@@ -22,6 +21,7 @@ use self::help::Help;
 use self::table::Table;
 use crate::content::Content;
 use crate::item::{self, Coin};
+use crate::party::summary::{self, News};
 use crate::random::Random;
 use crate::script::{self, Ctx};
 use crate::world::World;
@@ -235,9 +235,8 @@ fn end(ctx: &mut Ctx<'_>, has_won: bool, wager: i32) {
         } else {
             purse.take(Coin::Credits, wager);
         }
-        if purse.credits != before {
-            ctx.output.notices.push(Notice::Gain(Gain::Credits(purse.credits - before)));
-        }
+        let change = purse.credits - before;
+        summary::note(ctx.world, News::Credits(change));
     }
     ctx.world.clock.set_paused(false);
     ctx.run(game.end_script, ObjectId::INVALID);

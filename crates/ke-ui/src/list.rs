@@ -31,6 +31,8 @@ pub(crate) struct ListBox {
     pub whole_rows: bool,
     /// Whether it stays where it is when it gets other rows.
     pub stays: bool,
+    /// Whether its bar is only there when some row is out of sight.
+    pub hides_idle_bar: bool,
     pub selected: Option<usize>,
     /// The first row that is seen, or the first line when a single row is taller than the box.
     first: i32,
@@ -354,7 +356,9 @@ impl ListBox {
 
     /// Draws the bar and the frame, which come before the rows (K1 0x0041a3e0).
     pub(crate) fn draw(&self, canvas: &mut Canvas, pulse: &Pulse) {
-        self.bar.draw(canvas, pulse.arrows, pulse);
+        if !self.hides_idle_bar || self.places() > 1 {
+            self.bar.draw(canvas, pulse.arrows, pulse);
+        }
         self.border.draw(canvas, self.frame(), 1.0, pulse);
         if let Some(color) = self.color {
             canvas.within(self.inside, 1.0).fill(color, 1.0);

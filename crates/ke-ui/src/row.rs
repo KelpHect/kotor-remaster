@@ -42,6 +42,8 @@ pub enum RowLook {
     Framed,
     /// The same for something that the player hasn't seen yet (K1 0x00644790).
     New,
+    /// Something to say in a conversation. When it is lit, only its text changes (K1 0x006a6fc0, 0x006a6fe0).
+    Reply,
     /// A check box of the options.
     Check,
     /// An action, and the key for it in a box of its own (K1 0x006ec250).
@@ -160,7 +162,7 @@ impl Row {
         };
         let mut state = RowState { text: with(&self.text), ..RowState::default() };
         match &self.look {
-            RowLook::Layout | RowLook::Framed | RowLook::New | RowLook::Check => {}
+            RowLook::Layout | RowLook::Framed | RowLook::New | RowLook::Reply | RowLook::Check => {}
             RowLook::Key { key, .. } => state.second = with(key),
             RowLook::Item { icon, count, .. } => {
                 state.icons = vec![library.image(icon)];
@@ -236,6 +238,10 @@ impl Row {
             RowLook::New => {
                 let look = FaceState { frame: Some(NEW), ..look };
                 face.draw(&mut state.text, &look, canvas, place, pulse);
+            }
+            RowLook::Reply => {
+                let color = if lit { Some(color::LIT) } else { self.color };
+                face.draw(&mut state.text, &FaceState { color, ..look }, canvas, place, pulse);
             }
             RowLook::Check => {
                 let face = Face { kind: FaceKind::Check, ..face.clone() };

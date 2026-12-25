@@ -236,7 +236,7 @@ impl Loader<'_> {
         list.place(extent(structure));
         let row = structure.structure("PROTOITEM").cloned().unwrap_or_default();
         let (face, _) = self.face(&row, face_kind(row.i32("CONTROLTYPE").unwrap_or(0)));
-        List { list, face, row_extent: extent(&row), content: Vec::new(), states: Vec::new(), column: 0 }
+        List { list, face, row_extent: extent(&row), content: Vec::new(), states: Vec::new(), column: 0, measured: 0 }
     }
 }
 

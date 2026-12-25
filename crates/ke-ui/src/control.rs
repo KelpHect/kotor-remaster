@@ -7,7 +7,7 @@ use crate::canvas::{Canvas, Turn};
 use crate::color::{self, Color};
 use crate::face::{Face, FaceKind, FaceState, Frame};
 use crate::list::ListBox;
-use crate::row::{Row, RowLight, RowState};
+use crate::row::{Row, RowLight, RowLook, RowState};
 use crate::source::Library;
 use crate::{Border, Extent, Image, Pulse, Sound};
 
@@ -116,6 +116,8 @@ pub(crate) struct List {
     pub states: Vec<RowState>,
     /// Which ability is chosen, in a list of chains.
     pub column: usize,
+    /// How wide the rows were when they were measured.
+    pub measured: i32,
 }
 
 /// A part of a slider under the pointer.
@@ -164,17 +166,18 @@ impl Slider {
 impl List {
     /// Shows other rows. The place the list is scrolled to stays only while the rows are the same.
     pub(crate) fn show(&mut self, rows: &[Row], library: &mut Library) {
-        if self.content == rows {
-            return;
-        }
-        rows.clone_into(&mut self.content);
-        self.states = self.content.iter().map(|row| row.state(&self.face, library)).collect();
         // The rows are measured as wide as the layout makes them, not as wide as the box will (K1 0x006ddc80), but for those
         // of different heights (0x00626b10).
         let mut place = self.row_extent;
         if self.list.is_uneven {
             place.width = self.list.inside().width - 2 * self.list.padding;
         }
+        if self.content == rows && self.measured == place.width {
+            return;
+        }
+        self.measured = place.width;
+        rows.clone_into(&mut self.content);
+        self.states = self.content.iter().map(|row| row.state(&self.face, library)).collect();
         let heights =
             self.content.iter().zip(&mut self.states).map(|(row, state)| row.height(state, &self.face, place));
         let line_height = self.face.text.font.as_ref().map_or(0, |font| font.line_height());
@@ -183,6 +186,12 @@ impl List {
 }
 
 impl List {
+    /// Whether its rows can be pressed. The layout calls the replies of a conversation labels, but they are buttons.
+    pub(crate) fn is_pressable(&self) -> bool {
+        let is_button = matches!(self.face.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check);
+        is_button || self.content.first().is_some_and(|row| row.look == RowLook::Reply)
+    }
+
     /// How many abilities the chosen row has.
     fn columns(&self) -> usize {
         let row = self.list.selected.and_then(|row| self.content.get(row));

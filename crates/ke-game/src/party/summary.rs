@@ -105,14 +105,15 @@ pub(crate) fn note_after_step(world: &mut World, news: News) {
     world.party.summary.late.push(news);
 }
 
-/// Tells the player what came together, once it has been free for a quarter of a second (K1 0x0062ef90, 0x00602eb0).
+/// Tells the player what came together, once it has been free for a quarter of a second and isn't talking (K1 0x0062ef90,
+/// 0x00602eb0).
 pub(crate) fn tell(world: &mut World) {
     const PATIENCE: u64 = 250;
     for news in std::mem::take(&mut world.party.summary.late) {
         note(world, news);
     }
     let now = world.clock.now();
-    let is_free = world.module.stage == Stage::Open;
+    let is_free = world.module.stage == Stage::Open && !world.dialogue.is_active();
     let summary = &mut world.party.summary;
     if !is_free || summary.gathered == Gains::default() {
         summary.free_since = None;

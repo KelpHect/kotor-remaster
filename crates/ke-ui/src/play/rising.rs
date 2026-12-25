@@ -38,8 +38,6 @@ fn look(ui: &mut Ui, text: RisingText) -> (String, Color, f32) {
         RisingText::Miss => (ui.string(1373).to_string(), color::WHITE, 1.5),
         RisingText::Experience(points) => (format!("{} {points}", ui.string(38551)), color::EXPERIENCE, 3.0),
         RisingText::Level(level) => (format!("{} {level}", ui.string(32154)), color::WARNING, 3.0),
-        RisingText::SneakAttack => (ui.string(1391).to_string(), color::WHITE, 1.5),
-        RisingText::Spotted => (ui.string(42403).to_string(), color::WHITE, 1.5),
     }
 }
 

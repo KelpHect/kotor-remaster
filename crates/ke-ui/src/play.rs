@@ -2,6 +2,9 @@
 //!
 //! [`Playing`] is there as long as a game runs, and opens everything else.
 
+mod bark;
+mod computer;
+mod conversation;
 mod gains;
 mod lesson;
 mod map;
@@ -11,8 +14,13 @@ mod playing;
 mod rising;
 mod slot;
 mod target;
+mod way_out;
+
+use ke_frame::FadeView;
 
 pub use playing::Playing;
+
+use crate::{Extent, Spot, Ui};
 
 /// Actions of the player by their rows in `keymap.2da`, to which the original adds 200 (K1 0x00621210).
 mod actions {
@@ -26,6 +34,8 @@ mod actions {
     pub const USUAL: usize = 39;
     pub const DISENGAGE: usize = 40;
     pub const TAKE_BACK: usize = 45;
+    /// The first of nine replies.
+    pub const REPLY: usize = 54;
     pub const LOAD: usize = 63;
     pub const HIDE: usize = 64;
 }
@@ -51,6 +61,13 @@ mod lessons {
     pub const ATTACK_AGAIN: Lesson = Lesson(35);
 }
 
-/// What lies over the world but under the controls, and over them.
+/// What lies over the world but under the controls, over them, and over everything.
 const BELOW: i32 = -1;
 const ABOVE: i32 = 1;
+const OVER_ALL: i32 = 2;
+
+/// Lays a color over the whole display.
+fn veil(ui: &mut Ui, fade: &FadeView, level: i32) {
+    let display = Extent::new(0, 0, ui.display[0], ui.display[1]);
+    ui.fill(Spot { color: fade.color.into(), alpha: fade.opacity, level, ..display.into() });
+}

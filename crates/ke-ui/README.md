@@ -155,7 +155,7 @@ picture you change.
   shows of the world.
 - It moves the pointer when `Output::pointer` says so: the original puts it on a button of every question. The picture of
   the pointer is `Output::cursor`.
-- It plays `Output::sounds`, which are rows of `guisounds.2da`, and the music of the main menu, `mus_theme_cult` in K1
+- It plays `Output::hum` as long as it is there, and `Output::sounds`, which are rows of `guisounds.2da`, and the music of the main menu, `mus_theme_cult` in K1
   (0x005f9af0).
 - It keeps the settings. `KeySetting` holds only the keys that differ from `keymap.2da`.
 

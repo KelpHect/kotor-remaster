@@ -433,7 +433,7 @@ impl Interface {
     fn update(&mut self, view: View, deed: &Deed, seconds: f32, output: &mut Output) {
         self.is_new = false;
         output.sounds.extend(&deed.outcome.sounds);
-        output.cursor = Cursor::default();
+        (output.cursor, output.hum) = (Cursor::default(), None);
         let nothing = Outcome::default();
         let (mut asked, mut changes) = (Vec::new(), Vec::new());
         let (top, pointed, lowest) = (self.top(), self.pointed(), self.lowest_seen());

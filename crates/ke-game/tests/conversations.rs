@@ -8,6 +8,7 @@ use ke_formats::gff::{LocString, Struct};
 use ke_formats::{CodePage, Game, ResId, ResType, TwoDa};
 use ke_frame::{Command, ConversationView, ObjectId, PlayerAction, SoundEvent, StepInput};
 use ke_game::object::{Hook, Kind, Object};
+use ke_game::party::summary::{self, News};
 use ke_game::{dialogue, step, view};
 use ke_script::Action;
 
@@ -497,6 +498,27 @@ fn a_line_waits_a_little_for_somebody_who_isnt_there() {
     scene.play.step();
     scene.play.creature("Actor", 2.0);
     assert_eq!(scene.wait(), 1);
+}
+
+#[test]
+fn the_player_is_told_of_gains_when_the_talk_is_over() {
+    let mut scene = Scene::with(
+        Game::K1,
+        dlg(vec![to(0)], vec![DlgNode { links: vec![to(0)], ..line("Take this.") }], vec![line("Thanks.")]),
+    );
+    scene.start();
+    scene.wait();
+    summary::note(&mut scene.play.world, News::Credits(100));
+    let told = |scene: &Scene| view(&scene.play.world, &scene.play.content, &scene.play.output).summary.number;
+    for _ in 0..60 {
+        scene.play.step();
+    }
+    assert_eq!((scene.shown(), told(&scene)), (asks(&["Thanks."]), 0));
+    scene.choose(0);
+    for _ in 0..20 {
+        scene.play.step();
+    }
+    assert_eq!((scene.shown(), told(&scene)), (Shown::Nothing, 1));
 }
 
 #[test]

@@ -52,7 +52,7 @@ pub use pazaak::{
     PazaakTurn, PazaakView, ShownCard,
 };
 pub use playing::{
-    ActionView, Alert, FightNews, FightView, Gain, Hindrance, Lesson, NearbyKind, NearbyView, Notice, PlayerAction,
+    ActionView, Alert, FightNews, FightView, Hindrance, Lesson, NearbyKind, NearbyView, Notice, PlayerAction,
     PlayingView, RisingText, TargetView, WayOutView,
 };
 pub use program::{Activity, LoadingView, MovieView, ProgramCommand, ProgramView, SaveView};

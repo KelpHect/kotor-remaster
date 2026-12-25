@@ -1,18 +1,18 @@
-use std::mem;
-
-use ke_frame::{Gain, Notice};
+use ke_frame::Gains;
 
 use super::lessons;
 use crate::{Extent, Look, Screen, Sound, Ui};
 
-/// What the party got and lost: the signs beside the small map, and the box that sums it up (K1 0x0062eeb0).
+/// The signs beside the small map for what the party got and lost, and the box that sums it up. The game gathers it until
+/// the player is free (K1 0x0062ef90).
 #[derive(Debug, Default)]
-pub(super) struct Gains {
-    news: News,
-    /// How long until the player is told, once nothing else has its attention.
-    wait: Option<f32>,
+pub(super) struct Signs {
+    /// The number of the last summary. Nothing until the first frame.
+    seen: Option<u32>,
     /// How long each of the signs still pulses.
-    signs: [f32; SIGNS.len()],
+    left: [f32; SIGNS.len()],
+    /// How long until they are heard, too.
+    silence: Option<f32>,
 }
 
 /// The signs, and what they mean, by the place in the table of all texts. Two pairs of them share their places.
@@ -28,79 +28,37 @@ const SIGNS: [(&str, u32); 8] = [
 ];
 const SHARED: [[usize; 2]; 2] = [[2, 3], [4, 5]];
 
-/// How long a sign pulses (K1 0x0062b0b0), and how long the player hears nothing of it (0x00602eb0).
+/// How long a sign pulses (K1 0x0062b0b0), and how long it takes until it is heard (0x00602eb0).
 const PULSE: f32 = 4.0;
-const WAIT: f32 = 0.25;
+const SILENCE: f32 = 0.25;
 
-/// What the player hasn't been told yet.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct News {
-    has_entry: bool,
-    credits: i32,
-    /// Credits came and went.
-    is_mixed: bool,
-    experience: i32,
-    stealth: i32,
-    light: i32,
-    dark: i32,
-    has_received: bool,
-    has_lost: bool,
-    level_up: bool,
-    /// Something for which there is a sound: a new entry, or a sign.
-    rings: bool,
-    quest_is_done: bool,
+/// Which signs there are for this. Of steps to both sides only the larger number counts (K1 0x00625c60).
+fn signs(gains: &Gains) -> [bool; SIGNS.len()] {
+    [
+        gains.journal,
+        gains.credits != 0 || gains.credits_both_ways,
+        gains.experience != 0,
+        gains.stealth_experience != 0,
+        gains.dark > gains.light,
+        gains.light > gains.dark,
+        gains.item_received,
+        gains.item_lost,
+    ]
 }
 
-impl News {
-    fn add(&mut self, gain: Gain) {
-        match gain {
-            Gain::Journal { is_done } => {
-                self.has_entry = true;
-                *if is_done { &mut self.quest_is_done } else { &mut self.rings } = true;
-            }
-            Gain::Credits(credits) => {
-                self.is_mixed |= self.credits.signum() * credits.signum() < 0;
-                self.credits += credits;
-            }
-            Gain::Experience(points) => self.experience += points,
-            Gain::StealthExperience(points) => self.stealth += points,
-            Gain::Alignment(steps) => *if steps > 0 { &mut self.light } else { &mut self.dark } += steps.abs(),
-            Gain::ItemReceived => self.has_received = true,
-            Gain::ItemLost => self.has_lost = true,
-            Gain::LevelUp => self.level_up = true,
+impl Signs {
+    pub(super) fn show(&mut self, ui: &mut Ui) {
+        let summary = &ui.game.summary;
+        if self.seen.replace(summary.number).is_some_and(|seen| seen != summary.number) {
+            self.tell(ui, &summary.gains);
         }
-    }
-
-    /// Which signs it has. Of steps to both sides only the larger number counts (K1 0x00625c60).
-    fn signs(&self) -> [bool; SIGNS.len()] {
-        [
-            self.has_entry,
-            self.credits != 0 || self.is_mixed,
-            self.experience != 0,
-            self.stealth != 0,
-            self.dark > self.light,
-            self.light > self.dark,
-            self.has_received,
-            self.has_lost,
-        ]
-    }
-}
-
-impl Gains {
-    /// `is_free` says whether nothing else has the player's attention.
-    pub(super) fn show(&mut self, ui: &mut Ui, is_free: bool) {
-        for notice in ui.notices {
-            if let Notice::Gain(gain) = notice {
-                self.news.add(*gain);
+        if let Some(silence) = self.silence.filter(|_| ui.is_top) {
+            self.silence = Some(silence - ui.seconds).filter(|silence| *silence > 0.0);
+            if self.silence.is_none() {
+                ui.play(Sound::GAIN);
             }
         }
-        // The first frame only starts to wait.
-        let wait = self.wait.map_or(WAIT, |wait| wait - ui.seconds);
-        self.wait = (is_free && self.news != News::default() && wait > 0.0).then_some(wait);
-        if is_free && wait <= 0.0 {
-            self.tell(ui);
-        }
-        for (left, (sign, meaning)) in self.signs.iter_mut().zip(SIGNS) {
+        for (left, (sign, meaning)) in self.left.iter_mut().zip(SIGNS) {
             *left = (*left - ui.seconds).max(0.0);
             if *left > 0.0 {
                 ui.pulse(sign);
@@ -112,33 +70,36 @@ impl Gains {
         }
     }
 
-    fn tell(&mut self, ui: &mut Ui) {
-        let news = mem::take(&mut self.news);
-        for (is_heard, sound) in
-            [(news.level_up, Sound::LEVEL_UP), (news.rings, Sound::GAIN), (news.quest_is_done, Sound::QUEST_DONE)]
-        {
+    fn tell(&mut self, ui: &mut Ui, gains: &Gains) {
+        for (is_heard, sound) in [
+            (gains.level_up, Sound::LEVEL_UP),
+            (gains.quest_changed, Sound::GAIN),
+            (gains.quest_done, Sound::QUEST_DONE),
+        ] {
             if is_heard {
                 ui.play(sound);
             }
         }
-        let signs = news.signs();
+        let signs = signs(gains);
         for (number, _) in signs.iter().enumerate().filter(|(_, is_there)| **is_there) {
             for pair in SHARED.iter().filter(|pair| pair.contains(&number)) {
-                pair.iter().for_each(|other| self.signs[*other] = 0.0);
+                pair.iter().for_each(|other| self.left[*other] = 0.0);
             }
-            self.signs[number] = PULSE;
-            // The sign of an entry rang already.
-            self.news.rings |= number != 0;
+            self.left[number] = PULSE;
+            // Quests have sounds of their own.
+            if number != 0 {
+                self.silence = Some(SILENCE);
+            }
         }
         if signs.contains(&true) && ui.program.settings.feedback.status_summary {
-            ui.open(Summary(news));
+            ui.open(Summary(gains.clone()));
         }
     }
 }
 
 /// The box that sums up what the party got and lost (K1 0x006272a0, 0x00625c60).
 #[derive(Debug)]
-struct Summary(News);
+struct Summary(Gains);
 
 const BUTTON: &str = "BTN_OK";
 
@@ -161,24 +122,26 @@ impl Screen for Summary {
     }
 
     fn update(&mut self, ui: &mut Ui) {
-        let News { credits, is_mixed, experience, stealth, light, dark, .. } = self.0;
-        let mut credits_text = ui.phrase(if credits < 0 { 42627 } else { 42437 }, &[&credits.abs().to_string()]);
-        if is_mixed {
-            credits_text.insert_str(0, &ui.string(47933));
+        let gains = &self.0;
+        let (light, dark) = (gains.light, gains.dark);
+        let text = if gains.credits < 0 { 42627 } else { 42437 };
+        let mut credits = ui.phrase(text, &[&gains.credits.unsigned_abs().to_string()]);
+        if gains.credits_both_ways {
+            credits.insert_str(0, &ui.string(47933));
         }
-        let experience_text = ui.phrase(42438, &[&experience.to_string()]);
-        let stealth_text = ui.phrase(42439, &[&stealth.to_string()]);
+        let experience = ui.phrase(42438, &[&gains.experience.to_string()]);
+        let stealth = ui.phrase(42439, &[&gains.stealth_experience.to_string()]);
         let net = ui.string(if light > dark { 47935 } else { 47934 });
         let rows = [
-            ("LBL_JOURNAL", self.0.has_entry, None),
-            ("LBL_CREDITS", credits != 0 || is_mixed, Some(credits_text)),
-            ("LBL_XP", experience != 0, Some(experience_text)),
-            ("LBL_STEALTH", stealth != 0, Some(stealth_text)),
+            ("LBL_JOURNAL", gains.journal, None),
+            ("LBL_CREDITS", gains.credits != 0 || gains.credits_both_ways, Some(credits)),
+            ("LBL_XP", gains.experience != 0, Some(experience)),
+            ("LBL_STEALTH", gains.stealth_experience != 0, Some(stealth)),
             ("LBL_DARKSIDE", dark != 0, None),
             ("LBL_LIGHTSIDE", light != 0, None),
             ("LBL_NETSHIFT", light != 0 && dark != 0 && light != dark, Some(net.to_string())),
-            ("LBL_RECEIVED", self.0.has_received, None),
-            ("LBL_LOST", self.0.has_lost, None),
+            ("LBL_RECEIVED", gains.item_received, None),
+            ("LBL_LOST", gains.item_lost, None),
         ];
         let (mut top, mut width) = (FIRST, TEXT);
         for (picture, is_there, text) in rows {
@@ -208,7 +171,7 @@ impl Screen for Summary {
         ui.place(BUTTON, Extent { left: (size[0] - button.width) / 2, top: top - BELOW, ..button });
         if ui.is_first {
             ui.point_at(BUTTON);
-            if self.0.has_entry {
+            if gains.journal {
                 ui.teach(lessons::ENTRY);
             }
         }

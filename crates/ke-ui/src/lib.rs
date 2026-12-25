@@ -67,7 +67,7 @@ pub use mark::Spot;
 pub use panel::Direction;
 pub use pulse::Pulse;
 pub use row::{Ability, AbilityState, ItemState, Row, RowHeight, RowLook};
-pub use screen::{Adjust, Answer, Look, Output, Screen, Ui};
+pub use screen::{Adjust, Answer, Hum, Look, Output, Screen, Ui};
 pub use sight::{NoSight, Seen, Sight};
 pub use sound::Sound;
 pub use source::Source;

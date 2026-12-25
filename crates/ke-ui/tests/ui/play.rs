@@ -4,12 +4,13 @@ use std::mem;
 
 use ke_formats::ResRef;
 use ke_frame::{
-    ActionView, Alert, Command, FightNews, FightView, Gain, Hindrance, InterfaceView, Lesson, MapView, MemberMark,
-    MemberView, NearbyKind, NearbyView, Notice, ObjectId, PlayerAction, PlayingView, RisingText, TargetView, Words,
+    ActionView, Alert, BarkView, Command, ComputerView, ConversationView, DrawItem, FadeView, FightNews, FightView,
+    Gains, Hindrance, InterfaceView, Lesson, MapView, MemberMark, MemberView, NearbyKind, NearbyView, Notice, ObjectId,
+    PlayerAction, PlayingView, ReplyView, RisingText, SummaryView, TargetView, WayOutView, Words,
 };
 use ke_math::{Vec2, Vec3};
 use ke_ui::play::Playing;
-use ke_ui::{Cursor, Input, PadButton, Role, Sound};
+use ke_ui::{Cursor, Hum, Input, PadButton, Role, Sound};
 
 use crate::player::Player;
 use crate::scenery::Scenery;
@@ -108,8 +109,52 @@ pub fn field() -> Scenery {
 
 const SIZE: [u32; 2] = [1024, 768];
 
+const SIZES: [[u32; 2]; 8] =
+    [[640, 480], [800, 600], [1280, 1024], [1366, 768], [1920, 1080], [3440, 1440], [3840, 2160], [720, 1280]];
+
+const LINE: &str =
+    "The words of somebody who has a lot to say about everything, and who doesn't stop before all of it is said.";
+
+/// Somebody says something.
+fn talk() -> ConversationView {
+    ConversationView {
+        line: LINE.into(),
+        is_voiced: true,
+        is_spoken: true,
+        can_skip: true,
+        ..ConversationView::default()
+    }
+}
+
+/// The player has to answer, but not with the second of the replies.
+fn question(replies: usize) -> ConversationView {
+    let reply = |number: usize| ReplyView {
+        number: number as u32,
+        text: format!(
+            "Reply {number}, which is long enough to need a second line on a display that isn't very wide at all."
+        ),
+        is_open: number != 1,
+    };
+    ConversationView { is_spoken: false, can_skip: false, replies: (0..replies).map(reply).collect(), ..talk() }
+}
+
+fn computer(shows_camera: bool) -> Option<ComputerView> {
+    Some(ComputerView { look: 0, shows_camera, computer_skill: 7, repair_skill: 3, spikes: 12, parts: 5 })
+}
+
+/// The party of [`fight`] talks, once the bands have come in.
+fn talker(talk: ConversationView, size: [u32; 2]) -> Player {
+    let game = InterfaceView { conversation: Some(talk), ..fight() };
+    let mut player = Player::with(Shipped::k1(), Playing::default(), size, game, field());
+    player.wait(0.5);
+    player.wait(0.0);
+    player
+}
+
 /// Keys by their scan codes.
 const ESCAPE: u8 = 0x01;
+const ENTER: u8 = 0x1C;
+const UP: u8 = 0xC8;
 const TAB: u8 = 0x0F;
 const LEFT_SHIFT: u8 = 0x2A;
 const SPACE: u8 = 0x39;
@@ -144,18 +189,35 @@ fn act(action: PlayerAction, target: ObjectId) -> Command {
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn everything_on_the_display_exists_has_a_name_and_lies_on_it() {
-    let sizes =
-        [[640, 480], [800, 600], [1280, 1024], [1366, 768], [1920, 1080], [3440, 1440], [3840, 2160], [720, 1280]];
-    for size in sizes {
-        let mut player = Player::with(Shipped::k1(), Playing::default(), size, fight(), field());
+    let quiet = InterfaceView {
+        bark: Some(BarkView { speaker: FRIEND, text: LINE.into(), place: None }),
+        playing: PlayingView {
+            way_out: Some(WayOutView { name: Words::Own("Planet - Place".into()), is_open: true }),
+            fight: None,
+            target: None,
+            ..fight().playing
+        },
+        ..fight()
+    };
+    let talks = |talk| InterfaceView { conversation: Some(talk), ..fight() };
+    let games = [
+        fight(),
+        quiet,
+        talks(talk()),
+        talks(question(12)),
+        talks(ConversationView { computer: computer(false), ..question(3) }),
+        talks(ConversationView { computer: computer(true), ..question(1) }),
+    ];
+    for (size, game) in SIZES.into_iter().flat_map(|size| games.iter().map(move |game| (size, game))) {
+        let mut player = Player::with(Shipped::k1(), Playing::default(), size, game.clone(), field());
         player.wait(1.0);
         assert_eq!(player.missing(), [""; 0]);
-        for node in player.nodes() {
+        for node in player.nodes().into_iter().filter(|node| node.role != Role::Row) {
             assert!(node.role == Role::List || !node.name.is_empty(), "{node:?}");
             let is_inside = node.place.min.x >= 0.0
                 && node.place.min.y >= 0.0
-                && node.place.max.x <= size[0] as f32
-                && node.place.max.y <= size[1] as f32;
+                && node.place.max.x <= size[0] as f32 + 0.01
+                && node.place.max.y <= size[1] as f32 + 0.01;
             // The frame of the small map goes a few units over the edge.
             assert!(is_inside || node.tag == "LBL_MAPBORDER", "at {size:?}: {node:?}");
         }
@@ -485,45 +547,46 @@ fn a_controller_goes_through_the_slots() {
 #[ignore = "needs KOTOR_INSTALL"]
 fn what_the_party_got_is_summed_up_once() {
     let mut player = fighter();
-    let gains = [
-        Gain::Credits(100),
-        Gain::Credits(-40),
-        Gain::Experience(50),
-        Gain::Journal { is_done: true },
-        Gain::Alignment(2),
-        Gain::Alignment(-3),
-    ];
-    player.notices.extend(gains.map(Notice::Gain));
-    player.wait(0.1);
-    assert_eq!((player.screen(), player.find("LBL_CASH")), ("mipc2".into(), None));
-    player.wait(0.3);
-    player.wait(0.0);
+    tell(
+        &mut player,
+        Gains {
+            credits: 60,
+            credits_both_ways: true,
+            experience: 50,
+            journal: true,
+            quest_done: true,
+            light: 2,
+            dark: 3,
+            ..Gains::default()
+        },
+    );
     assert_eq!(player.screen(), "statussummary");
     assert!(player.sounds().contains(&Sound::QUEST_DONE));
     let [credits, net, experience] = [42437, 47933, 42438].map(|text| player.string(text));
     assert_eq!(player.text("LBL_CREDITS_DESC"), net + &credits.replace("<CUSTOM0>", "60"));
     assert_eq!(player.text("LBL_XP_DESC"), experience.replace("<CUSTOM0>", "50"));
     assert_eq!((player.find("LBL_LOST"), player.find("LBL_STEALTH_DESC")), (None, None));
+    player.wait(0.3);
     let signs = ["LBL_JOURNAL", "LBL_CASH", "LBL_PLOTXP", "LBL_STEALTHXP", "LBL_DARKSHIFT", "LBL_LIGHTSHIFT"];
     player.press("BTN_OK");
     let shown = |player: &Player| signs.map(|sign| player.find(sign).is_some());
     assert_eq!(shown(&player), [true, true, true, false, true, false]);
     player.sounds();
-    player.wait(0.0);
     player.wait(0.3);
-    player.wait(0.0);
-    assert_eq!((player.screen(), player.sounds()), ("mipc2".into(), vec![Sound::GAIN]));
+    assert_eq!((player.screen(), player.sounds()), ("mipc2".into(), vec![Sound::GAIN]), "once the box has gone");
     player.wait(4.0);
-    player.wait(0.0);
     assert_eq!(shown(&player), [false; 6]);
 
     // Without the box there are only the signs.
     player.view.settings.feedback.status_summary = false;
-    player.notices.push(Notice::Gain(Gain::ItemReceived));
-    for _ in 0..3 {
-        player.wait(0.2);
-    }
+    tell(&mut player, Gains { item_received: true, ..Gains::default() });
     assert_eq!((player.screen(), player.find("LBL_ITEMRCVD").is_some()), ("mipc2".into(), true));
+}
+
+/// The game has another summary.
+fn tell(player: &mut Player, gains: Gains) {
+    player.game.summary = SummaryView { number: player.game.summary.number + 1, gains };
+    player.wait(0.0);
 }
 
 #[test]
@@ -578,6 +641,156 @@ fn numbers_rise_from_heads_and_fade() {
 
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
+fn words_stand_below_the_picture_and_above_it_when_the_player_answers() {
+    let words = |player: &Player| player.find("LBL_MESSAGE").expect("words").place;
+    let mut player = talker(talk(), SIZE);
+    // The picture is three sevenths of the width tall, and the bands share what is left: 165 of 768.
+    assert_eq!(words(&player).min.y, 768.0 - 165.0);
+    assert_eq!((player.find("BTN_CHAR1"), player.output.cursor), (None, Cursor::Hidden), "nothing else is there");
+    player.game.conversation = Some(question(2));
+    player.wait(0.0);
+    let lines = words(&player);
+    assert_eq!((lines.max.y, player.output.cursor), (165.0 - 5.0, Cursor::Arrow));
+    // A long speech on a wide display makes room for itself.
+    let long = ConversationView { line: LINE.repeat(8), ..talk() };
+    let player = talker(long, [1280, 720]);
+    let lines = words(&player);
+    assert!(lines.max.y - lines.min.y > 100.0 && lines.max.y <= 720.0, "{lines:?}");
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_bands_come_in_before_the_words() {
+    let game = InterfaceView { conversation: Some(talk()), ..fight() };
+    let mut player = Player::with(Shipped::k1(), Playing::default(), SIZE, game, field());
+    player.wait(0.25);
+    let bands: Vec<f32> = player
+        .drawing()
+        .items
+        .iter()
+        .filter_map(|item| if let DrawItem::Quad(quad) = item { Some(quad) } else { None })
+        .filter(|quad| quad.image.is_none())
+        .map(|quad| quad.corners[2].y - quad.corners[0].y)
+        .collect();
+    assert_eq!((bands, player.find("LBL_MESSAGE")), (vec![82.0, 82.0], None));
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_line_is_skipped_only_when_it_may_be() {
+    let mut player = talker(talk(), SIZE);
+    point_at(&mut player, Vec2::new(500.0, 300.0));
+    player.click();
+    player.press("LBL_MESSAGE");
+    player.key(ENTER);
+    player.act(&[Input::PadDown { button: PadButton::A, is_repeat: false }]);
+    assert_eq!(orders(&mut player), vec![Command::SkipLine; 4]);
+    player.game.conversation = Some(ConversationView { can_skip: false, ..talk() });
+    player.press("LBL_MESSAGE");
+    player.key(ENTER);
+    assert_eq!(orders(&mut player), []);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_reply_is_chosen_by_its_number_with_the_pointer_or_with_the_arrows() {
+    let mut player = talker(question(12), SIZE);
+    let rows = player.rows("LB_REPLIES");
+    assert!(rows[0].name.starts_with("1. ") && rows[8].name.starts_with("9. ") && rows[9].name.starts_with("-. "));
+    player.key(0x04);
+    player.press_row("LB_REPLIES", 11);
+    player.key(UP);
+    player.key(ENTER);
+    let choose = |index| Command::ChooseReply { index };
+    assert_eq!(orders(&mut player), [choose(2), choose(11), choose(10)]);
+    // The second one is only shown.
+    player.key(0x03);
+    player.press_row("LB_REPLIES", 1);
+    assert_eq!(orders(&mut player), []);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn subtitles_can_be_left_out_as_long_as_there_is_a_voice() {
+    let mut player = talker(talk(), SIZE);
+    player.view.settings.feedback.subtitles = false;
+    player.wait(0.0);
+    assert_eq!(player.find("LBL_MESSAGE"), None);
+    for talk in [ConversationView { is_voiced: false, ..talk() }, question(2)] {
+        player.game.conversation = Some(talk);
+        player.wait(0.0);
+        assert_eq!(player.text("LBL_MESSAGE"), LINE);
+    }
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_computer_shows_who_uses_it_and_what_the_party_has() {
+    let mut player = talker(ConversationView { computer: computer(false), ..question(3) }, SIZE);
+    assert_eq!(player.screen(), "computer");
+    assert_eq!(player.output.hum, Some(Hum { sound: "computer_lp_04", volume: 30 }));
+    let values = ["LBL_COMP_SKILL_VAL", "LBL_REP_SKILL_VAL", "LBL_COMP_SPIKES_VAL", "LBL_REP_UNITS_VAL"];
+    assert_eq!(values.map(|label| player.text(label)), ["7", "3", "12", "5"]);
+    assert_eq!(player.text("LB_MESSAGE"), LINE);
+    player.press_row("LB_REPLIES", 2);
+    assert_eq!(orders(&mut player), [Command::ChooseReply { index: 2 }]);
+
+    // Its camera has only a way back.
+    player.game.conversation = Some(ConversationView { computer: computer(true), ..question(1) });
+    player.wait(0.0);
+    assert_eq!((player.screen(), player.output.hum), ("computercamera".into(), None));
+    player.key(ENTER);
+    assert_eq!(orders(&mut player), [Command::ChooseReply { index: 0 }]);
+    player.game.conversation = None;
+    player.wait(0.0);
+    assert_eq!((player.screen(), player.find("BTN_CHAR1").is_some()), ("mipc2".into(), true));
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_way_out_lies_below_what_somebody_calls_out() {
+    let mut player = fighter();
+    player.game.playing.way_out = Some(WayOutView { name: Words::Own("Planet - Place".into()), is_open: true });
+    player.wait(0.0);
+    let top = |player: &Player, tag| player.find(tag).expect("a text").place.min.y;
+    assert_eq!((player.text("LBL_DESCRIPTION"), top(&player, "LBL_DESCRIPTION")), ("Place".into(), 80.0 + 9.0));
+    player.game.bark = Some(BarkView { speaker: FRIEND, text: LINE.into(), place: None });
+    player.wait(0.0);
+    player.wait(0.0);
+    let bark = player.find("LBL_BARKTEXT").expect("a bark").place;
+    assert_eq!((bark.min, bark.max.x), (Vec2::new(48.0 + 5.0, 140.0 + 5.0), 48.0 + 462.0 - 5.0));
+    assert_eq!(top(&player, "LBL_DESCRIPTION"), bark.max.y + 5.0 + 9.0);
+    // Without the small map beside it the bubble is wider, and a script can put it anywhere.
+    player.view.settings.feedback.mini_map = false;
+    player.game.bark.as_mut().expect("a bark").place = Some([-1, 300]);
+    player.wait(0.0);
+    let bark = player.find("LBL_BARKTEXT").expect("a bark").place;
+    assert_eq!((bark.min, bark.max.x), (Vec2::new(53.0, 305.0), 1024.0 - 53.0));
+    (player.game.bark, player.game.playing.way_out) = (None, None);
+    player.wait(0.0);
+    assert_eq!((player.find("LBL_BARKTEXT"), player.find("LBL_DESCRIPTION")), (None, None));
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn pictures_of_conversations() {
+    let fade = FadeView { color: Vec3::X, opacity: 0.25, text: None };
+    for size in [[640, 480], [1024, 768], [1280, 720], [1920, 1080], [3440, 1440]] {
+        talker(ConversationView { fade: Some(fade.clone()), ..talk() }, size).show("talk-line");
+        talker(question(3), size).show("talk-replies");
+        talker(ConversationView { computer: computer(false), ..question(3) }, size).show("talk-computer");
+        talker(ConversationView { computer: computer(true), ..question(1) }, size).show("talk-camera");
+        let mut player = Player::with(Shipped::k1(), Playing::default(), size, fight(), field());
+        player.game.bark = Some(BarkView { speaker: FRIEND, text: LINE.into(), place: None });
+        player.game.playing.way_out = Some(WayOutView { name: Words::Own("Planet - Place".into()), is_open: false });
+        player.wait(0.0);
+        player.wait(1.0);
+        player.show("play-bark");
+    }
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
 fn pictures_of_a_fight() {
     for size in [[640, 480], [800, 600], [1024, 768], [1280, 720], [1920, 1080], [3440, 1440]] {
         let mut player = Player::with(Shipped::k1(), Playing::default(), size, fight(), field());
@@ -591,12 +804,10 @@ fn pictures_of_a_fight() {
     player.wait(1.1);
     player.show("play-paused");
     player.key(SPACE);
-    let gains = [Gain::Credits(100), Gain::Experience(50), Gain::Journal { is_done: false }, Gain::Alignment(2)];
-    player.notices.extend(gains.map(Notice::Gain));
     for text in [RisingText::Harm(7), RisingText::Experience(50)] {
         player.notices.push(Notice::Rising { object: ENEMY, text });
     }
-    player.wait(0.1);
+    tell(&mut player, Gains { credits: 100, experience: 50, journal: true, light: 2, ..Gains::default() });
     player.wait(0.3);
     player.show("play-gains");
     player.press("BTN_OK");

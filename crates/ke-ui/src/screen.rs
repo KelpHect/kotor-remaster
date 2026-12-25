@@ -231,6 +231,13 @@ impl Adjust<'_> {
         }
     }
 
+    /// Leaves out the scroll bar of a list as long as all of its rows are in sight.
+    pub fn hide_idle_bar(&mut self, tag: &str) {
+        if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
+            list.list.hides_idle_bar = true;
+        }
+    }
+
     /// Leaves out the rows of a list that don't fit into it as a whole.
     pub fn whole_rows(&mut self, tag: &str) {
         if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
@@ -295,6 +302,17 @@ pub struct Output {
     pub pointer: Option<Vec2>,
     /// What the pointer looks like.
     pub cursor: Cursor,
+    /// A sound that is heard again and again as long as this is there.
+    pub hum: Option<Hum>,
+}
+
+/// A sound that a screen makes all the time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hum {
+    /// The name of the sound.
+    pub sound: &'static str,
+    /// How loud it is, from 0 to 127.
+    pub volume: u8,
 }
 
 /// What a screen works with while it is updated: the values to show, its controls, and what the player just did.
@@ -586,6 +604,11 @@ impl Ui<'_> {
         Vec2::new(round(place.x), round(place.y))
     }
 
+    /// Hides all controls.
+    pub fn hide_all(&mut self) {
+        self.panel.controls.iter_mut().for_each(|control| control.wish.hidden = true);
+    }
+
     /// Hides a control.
     pub fn hide(&mut self, tag: &str) {
         if let Some(wish) = self.wish(tag) {
@@ -800,6 +823,8 @@ impl Ui<'_> {
     pub fn list(&mut self, tag: &str, rows: &[Row]) -> Option<usize> {
         let control = self.control(tag)?;
         let is_active = self.panel.active == Some(control);
+        // Rows of different heights are measured for the place that the list has now.
+        self.panel.controls[control].settle();
         let list = self.panel.controls[control].as_list_mut()?;
         list.show(rows, self.library);
         if is_active && list.list.selected.is_none() {
@@ -830,6 +855,12 @@ impl Ui<'_> {
         let Some(list) = list else { return false };
         list.list.scroll(place - list.list.first());
         list.list.first() == place
+    }
+
+    /// How tall a line of the texts in a list is.
+    pub fn row_line_height(&mut self, tag: &str) -> i32 {
+        let list = self.control(tag).and_then(|control| self.panel.controls[control].as_list());
+        list.and_then(|list| list.face.text.font.as_ref()).map_or(0, |font| font.line_height())
     }
 
     /// How tall the tallest row of a list wants to be.
@@ -912,6 +943,12 @@ impl Ui<'_> {
         self.panel.corner = Some(corner);
     }
 
+    /// Where the layout has the upper left corner of the whole screen.
+    pub fn corner(&self) -> [i32; 2] {
+        let home = self.panel.home();
+        [home.left, home.top]
+    }
+
     /// Width and height of the whole screen.
     pub fn size(&self) -> [i32; 2] {
         let extent = self.panel.extent();
@@ -936,6 +973,11 @@ impl Ui<'_> {
     /// Plays a sound.
     pub fn play(&mut self, sound: Sound) {
         self.output.sounds.push(sound);
+    }
+
+    /// Makes a sound all the time. It lasts for this frame.
+    pub fn hum(&mut self, hum: Hum) {
+        self.output.hum = Some(hum);
     }
 
     /// Opens a screen on top of this one.

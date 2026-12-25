@@ -6,7 +6,6 @@ use ke_math::Vec3;
 
 use crate::canvas::Canvas;
 use crate::control::{Control, Kind, SliderPart};
-use crate::face::FaceKind;
 use crate::fit::{Fit, made_for};
 use crate::layout::Layout;
 use crate::mark::Mark;
@@ -200,6 +199,11 @@ impl Panel {
         self.extent
     }
 
+    /// Where the layout has it.
+    pub(crate) fn home(&self) -> Extent {
+        self.home
+    }
+
     /// Forgets what the screen wanted in the frame before.
     pub(crate) fn reset(&mut self) {
         (self.extent, self.corner) = (self.home, None);
@@ -259,10 +263,7 @@ impl Panel {
         let control = &self.controls[index];
         control.is_enabled()
             && match &control.kind {
-                Kind::List(list) => {
-                    matches!(list.face.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check)
-                        && list.list.row_at(point).is_some()
-                }
+                Kind::List(list) => list.is_pressable() && list.list.row_at(point).is_some(),
                 _ => control.is_navigable(),
             }
     }
@@ -638,7 +639,7 @@ impl Panel {
             Kind::List(list) => {
                 if let Some(row) = list.list.selected {
                     let sound = if list.face.kind.is_toggle() { Sound::CHECK } else { Sound::CLICK };
-                    if matches!(list.face.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check) {
+                    if list.is_pressable() {
                         outcome.sounds.push(sound);
                     }
                     outcome.events.push((control, Event::Row(row)));

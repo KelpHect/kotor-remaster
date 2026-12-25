@@ -1,14 +1,21 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use ke_frame::{
     ActionView, Alert, Command, FightNews, FightView, Hindrance, MemberMark, NearbyView, Notice, ObjectId,
     PlayerAction, PlayingView, ProgramCommand, TargetView,
 };
 
-use super::gains::Gains;
+use super::bark::Bark;
+use super::computer::{Computer, ComputerCamera};
+use super::conversation::Conversation;
+use super::gains::Signs;
 use super::pause::{Pause, PauseReason};
 use super::rising::Rising;
 use super::slot::{Controls, Handled, Reason, Slot, title};
 use super::target::{self, Block};
-use super::{actions, lessons, map, party};
+use super::way_out::WayOut;
+use super::{actions, lessons, map, party, veil};
 use crate::menu::{self, Page, PartySelection};
 use crate::{Adjust, Answer, Color, Cursor, Extent, Look, PadButton, Placement, Screen, Sound, Ui, color, keys};
 
@@ -21,8 +28,10 @@ pub struct Playing {
     reason: Reason,
     block: Block,
     rising: Rising,
-    gains: Gains,
+    signs: Signs,
     news: News,
+    /// Where somebody's words end on the display.
+    bark_end: Rc<Cell<Option<i32>>>,
     /// The slot that a controller has chosen: the three over the target, and then the leader's four.
     chosen: Option<usize>,
     /// How long another click on an enemy says nothing new to the leader, which attacks already.
@@ -189,11 +198,29 @@ impl Screen for Playing {
             match notice {
                 Notice::Alert(alert) => self.hear(ui, *alert),
                 Notice::Lesson(lesson) => drop(ui.teach(*lesson)),
-                Notice::Rising { .. } | Notice::Gain(_) => {}
+                Notice::Rising { .. } => {}
             }
+        }
+        if let Some(talk) = &ui.game.conversation {
+            match talk.computer {
+                None => ui.open_once(Conversation::default()),
+                Some(computer) if computer.shows_camera => ui.open_once(ComputerCamera),
+                Some(computer) => ui.open_once(Computer::new(computer.look)),
+            }
+            self.rising = Rising::default();
+            return ui.hide_all();
         }
         if ui.game.menu.choice.is_some() {
             ui.open_once(PartySelection::default());
+        }
+        if ui.game.playing.way_out.is_some() {
+            ui.open_beside(WayOut::new(self.bark_end.clone()));
+        }
+        if ui.game.bark.is_some() {
+            ui.open_beside(Bark::new(self.bark_end.clone()));
+        }
+        if let Some(fade) = &ui.game.fade {
+            veil(ui, fade, super::OVER_ALL);
         }
         self.attacks = (self.attacks - ui.seconds).max(0.0);
         self.show_pause(ui);
@@ -209,7 +236,7 @@ impl Screen for Playing {
         self.show_slots(ui);
         self.show_target(ui);
         self.rising.show(ui);
-        self.gains.show(ui, ui.is_top);
+        self.signs.show(ui);
         self.use_keys(ui);
         self.use_controller(ui);
     }

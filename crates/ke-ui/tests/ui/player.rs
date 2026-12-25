@@ -82,7 +82,7 @@ impl Player {
         }
         self.output.commands.extend(output.commands);
         self.output.program.extend(output.program);
-        self.output.cursor = output.cursor;
+        (self.output.cursor, self.output.hum) = (output.cursor, output.hum);
         self.output.sounds.extend(output.sounds);
         self.output.pointer = output.pointer.or(self.output.pointer);
         if has_answered {

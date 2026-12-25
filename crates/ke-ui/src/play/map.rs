@@ -11,11 +11,16 @@ pub(super) const BUTTON: &str = "BTN_MINIMAP";
 const PICTURE: Vec2 = Vec2::new(512.0, 256.0);
 const MAP: Vec2 = Vec2::new(440.0, 256.0);
 
+/// Whether the small map is there.
+pub(super) fn is_shown(ui: &Ui) -> bool {
+    let is_wanted = ui.program.settings.feedback.mini_map;
+    is_wanted && ui.game.map.as_ref().is_some_and(|map| map.picture.is_some())
+}
+
 /// The map in the corner: the part of it around the leader, and an arrow that points where the camera looks (K1
 /// 0x0068ab10). What nobody has seen yet lies under dark dots, each as large as four cells of the map (0x00688100).
 pub(super) fn show(ui: &mut Ui) {
-    let is_wanted = ui.program.settings.feedback.mini_map;
-    let map = ui.game.map.as_ref().filter(|_| is_wanted);
+    let map = ui.game.map.as_ref().filter(|_| is_shown(ui));
     let Some((map, picture)) = map.and_then(|map| Some((map, map.picture.as_ref()?))) else {
         ui.hide(BORDER);
         ui.hide(BUTTON);
